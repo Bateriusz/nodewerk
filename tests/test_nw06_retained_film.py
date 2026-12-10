@@ -29,9 +29,9 @@ from test_nw03_package_contract import make_dxil_container
 FOLDER=ROOT/"samples/debris-village-study"
 
 
-def structural_program(document):
+def structural_program(document,render_extent=(1920,1080)):
     film=composition.read(document)
-    lowered=whole.lower_program(document,film,whole.overlay_atlas(film),(1920,1080))
+    lowered=whole.lower_program(document,film,whole.overlay_atlas(film,render_extent),render_extent)
     resources,params,init,frame,selected,generated,_=lowered
     roots=whole.program_roots(selected);root_ids=whole.shader_root_ids(init)
     shaders=[nwp.ShaderRecord(i,s.entry_point,s.target,
@@ -120,7 +120,7 @@ def test_actual_master_rejects_stale_draw_upload_and_wrong_light_shadow_face(act
     with pytest.raises(nwp.PackageValidationError):nwp.encode_package(replace(model,frame=frame))
 
 
-def mixed_program(tmp_path):
+def mixed_program(tmp_path,render_extent=(1920,1080)):
     # This separate source-selected test composition contains a predecessor,
     # unrelated Bunt bank, successor and retained re-entry. It is not appended
     # to the actual Debris product chronology above.
@@ -145,7 +145,7 @@ def mixed_program(tmp_path):
     (tmp_path/"silent-clock.song.json").write_text(json.dumps(song))
     source.nodes["score"].params["sha256"]=[sha256(score).hexdigest()]
     path=tmp_path/"mixed.nwgraph";path.write_text(compiler.emit_semantic_graph_text(source))
-    return structural_program(compiler.load_graph(path))
+    return structural_program(compiler.load_graph(path),render_extent)
 
 
 def test_diagnostic_stock_bunt_retained_reentry_has_disjoint_banks_and_no_product_successor(tmp_path):

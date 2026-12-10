@@ -98,16 +98,50 @@ def mutations(model):
     yield "late-table-upload", replace(model, initialization=[*init, upload])
 
 
+def transposed_camera(model):
+    """Keep the retained bank valid while disagreeing with the master canvas."""
+    bank, = nwp_retained.parse_ownership(model).banks
+    camera = bank.rows[-4]
+    width, height = bank.height, bank.width
+    attachments = {camera.color, camera.depth}
+    resources = [replace(r, width=width, height=height) if r.resource_id in attachments else r
+                 for r in model.resources]
+    outputs = {s.shader_id for s in model.shaders
+               if s.shader_id in bank.shaders and s.entry_point == "RetainedOutputCS"}
+    assert len(outputs) == 1
+    frame = list(model.frame)
+    for i, instruction in enumerate(frame):
+        if instruction.opcode == "frame.set_render_targets" and instruction.operands[0].value == camera.color:
+            assert frame[i + 1].opcode == "frame.set_viewport_scissor"
+            frame[i + 1] = op("frame.set_viewport_scissor", *(("u32", v) for v in (0, 0, width, height)))
+        if instruction.opcode == "frame.dispatch" and instruction.operands[-1].value in outputs:
+            frame[i] = op("frame.dispatch", ("u32", (width + 7) // 8), ("u32", (height + 7) // 8),
+                          ("u32", 1), ("shader_ref", instruction.operands[-1].value))
+    changed = replace(model, resources=resources, frame=frame)
+    # This proves that the negative reaches the master extent check rather
+    # than merely violating the earlier retained viewport/dispatch proof.
+    checked, = nwp_retained.parse_ownership(changed).banks
+    assert (checked.width, checked.height) == (width, height)
+    assert all(r == old for r, old in zip(resources, model.resources) if r.resource_id not in attachments)
+    return changed
+
+
 def test_retained_wire_ownership_requires_complete_init_frame_and_owned_views(tmp_path, monkeypatch):
     direct, auxiliary = standalone(), standalone(auxiliary=True)
     mixed_source = tmp_path / "mixed"
     mixed_source.mkdir()
     document, film, lowered, linked = mixed_program(mixed_source)
     cases = {"direct": direct, "two-producers": auxiliary, "mixed-reentry": linked}
+    for extent in ((2560, 1440), (3840, 2160)):
+        source = tmp_path / f"mixed-{extent[0]}"
+        source.mkdir()
+        cases[f"mixed-reentry-{extent[0]}"] = mixed_program(source, extent)[-1]
     for name, model in cases.items():
         bank, = nwp_retained.parse_ownership(model).banks
         assert len(bank.rows) == (36 if name == "two-producers" else 35)
         assert len(bank.resources) == (69 if name == "two-producers" else 62)
+        assert all((r.width, r.height) == (512, 512) for r in model.resources
+                   if r.pass_family == abi.SURFACE and r.binding_slot not in (2, 3))
         data = wire.encode_package(model)
         assert wire.encode_package(wire.decode_package(data, allow_dev=True)) == data
         logical = schedule.build_logical_schedule(model, frames_in_flight=2)
@@ -151,6 +185,16 @@ def test_retained_wire_ownership_requires_complete_init_frame_and_owned_views(tm
             run = subprocess.run([str(reader), str(nwp), str(result), "roundtrip"], capture_output=True, text=True, timeout=20)
             assert run.returncode == 3 and "package_retained_schedule" in run.stderr, (name, run.stderr)
 
+    for name, model in cases.items():
+        if not name.startswith("mixed-reentry"):
+            continue
+        data = encode_invalid(transposed_camera(model), monkeypatch)
+        valid, diagnostics = wire.validate_package_bytes(data)
+        assert not valid and "package_film_cue_schedule" in {d["code"] for d in diagnostics}, (name, diagnostics)
+        nwp.write_bytes(data)
+        run = subprocess.run([str(reader), str(nwp), str(result), "roundtrip"], capture_output=True, text=True, timeout=20)
+        assert run.returncode == 3 and "package_film_cue_schedule" in run.stderr, (name, run.stderr)
+
 
 def test_retained_studio_overlay_replays_the_whole_init_chain(tmp_path):
     subprocess.run([sys.executable, str(ROOT / "tools/nw08_authoring_runtime_overlay.py"),
@@ -162,6 +206,47 @@ def test_retained_studio_overlay_replays_the_whole_init_chain(tmp_path):
     assert "authoring_reload_in_progress_ && !multipart_init && !authoring_retained_dispatch" in guard
     assert "authoring_signature_unchanged && authoring_root_reused" in guard
     assert "authoring_pipeline_reused && authoring_resources_clean" in guard
+
+
+def test_retained_cue_cannot_use_private_sdf_observer_extent(tmp_path, monkeypatch):
+    import json
+    from types import SimpleNamespace
+    import nw13_audio
+    import nw20_composition as composition
+    import nw20_whole_film as whole
+    from test_nw06_retained_film import structural_program
+    from test_nw20_cue_package_wire import _exercise_readers
+
+    source = FOLDER / "red-house-fragments.nwgraph"
+    score = json.loads((FOLDER / "silent-clock.song.json").read_bytes())
+    score["duration_ticks"] = 12000
+    film = SimpleNamespace(
+        clips=(composition.Clip("retained", "retained", source.name, 0, 12000, 0,
+                                source.read_text(encoding="utf-8"), {}),),
+        credit=None, titles=(), width=160, height=90, score_end=12000, end=12000,
+        score=nw13_audio.compile_to_nwas(score))
+    document = compiler.load_graph(FOLDER / "debris-village-study.nwgraph")
+    cases = []
+    for extent in ((1920, 1080), (160, 90)):
+        # Construct the otherwise valid retained cue through real leaf
+        # lowering, bypassing only the author's public-profile admission.
+        # Restore that admission before either public reader examines it.
+        with monkeypatch.context() as draft:
+            draft.setattr(composition, "read", lambda _: film)
+            draft.setitem(whole.RENDER_PROFILES, "observer-fixture", (160, 90))
+            model = structural_program(document, extent)[-1]
+        bank, = nwp_retained.parse_ownership(model).banks
+        assert (bank.width, bank.height) == extent
+        assert [i for i in model.frame if i.opcode == "frame.select_cue"] == [whole.select(0, 12000, 0)]
+        atlas = next(p.value for p in model.parameters if p.type == "film_overlay_v1")
+        assert len(atlas) == whole.ATLAS_HEADER.size
+        if extent == (1920, 1080):
+            cases.append(("public-retained-fhd", wire.encode_package(model), None))
+        else:
+            assert atlas == whole.overlay_atlas(film, extent, observer=True)
+            cases.append(("private-observer-retained", encode_invalid(model, monkeypatch),
+                          "package_film_cue_schedule"))
+    _exercise_readers(tmp_path, cases)
 
 
 def test_frozen_reader_retains_bounded_draw_metadata_only_with_indexed_feature(tmp_path):

@@ -14,21 +14,21 @@ import nw20_composition as composition
 import nw20_whole_film as whole
 
 
-def _bunt_program(mixed=True):
+def _bunt_program(mixed=True, render_extent=(1920,1080)):
     path=(ROOT/"fixtures/release-samples/candytron-bunt-mixed/candytron-bunt-mixed.nwgraph" if mixed else
           ROOT/"samples/candytron-opening/candytron-opening.nwgraph")
     document=compiler.load_graph(path)
     film=composition.read(document)
-    program=whole.lower_program(document,film,whole.overlay_atlas(film),(1920,1080))
+    program=whole.lower_program(document,film,whole.overlay_atlas(film,render_extent),render_extent)
     return document,film,program
 
 
-def _bunt_structural_package(mixed=True):
+def _bunt_structural_package(mixed=True, render_extent=(1920,1080)):
     """Ordinary authored lowering with explicit non-release container fixtures."""
     from dataclasses import replace
     import nwp_package as nwp
     from test_nw03_package_contract import make_dxil_container
-    _,film,(resources,params,init,frame,selected,generated,_)=_bunt_program(mixed)
+    _,film,(resources,params,init,frame,selected,generated,_)=_bunt_program(mixed,render_extent)
     roots=whole.program_roots(selected)
     root_ids=whole.shader_root_ids(init)
     shaders=[nwp.ShaderRecord(i,s.entry_point,s.target,
@@ -132,13 +132,41 @@ def test_actual_bunt_mixed_rejects_foreign_bank_clock_and_global_suffix():
     with pytest.raises(nwp.PackageValidationError):nwp.encode_package(changed)
 
 
-def test_linked_raster_rejects_other_output_profiles_before_dxc(monkeypatch,tmp_path):
+@pytest.mark.parametrize("render_extent", whole.RENDER_PROFILES.values(), ids=whole.RENDER_PROFILES)
+@pytest.mark.parametrize("mixed", (False, True))
+def test_linked_raster_profiles_preserve_authority_and_exact_canvas(render_extent,mixed):
+    import nwp_package as nwp
+    import nwp_raster
+    import nw06_raster
+    document,film,(_,_,_,frame,_,_,maximum)=_bunt_program(mixed,render_extent)
+    package=_bunt_structural_package(mixed,render_extent)
+    assert nwp.decode_package(nwp.encode_package(package),allow_dev=True)==package
+    proof=nwp_raster.parse_ownership(package)
+    assert all((bank.width,bank.height)==render_extent for bank in proof.banks)
+    assert next(r for r in package.resources if r.resource_id==2).size_bytes==16*render_extent[0]*render_extent[1]
+    assert (7 in {r.resource_id for r in package.resources})==mixed
+    assert (maximum>0)==mixed
+    assert package.audio_song==film.score
+    for ordinal,child in whole.raster_inputs(film).items():
+        expected=nw06_raster.lower_program(child,extent=render_extent)
+        viewport=next(op for op in expected.frame_body if op.opcode=="frame.set_viewport_scissor")
+        starts=[i for i,op in enumerate(frame) if op.opcode=="frame.select_cue"]
+        begin=starts[ordinal]+1
+        end=starts[ordinal+1] if ordinal+1<len(starts) else len(frame)
+        assert next(op for op in frame[begin:end] if op.opcode==viewport.opcode)==viewport
+    # Resolution projection does not rewrite the editable input or its identity.
+    original,original_film,_=_bunt_program(mixed)
+    assert document.semantic_identity()==original.semantic_identity()
+    assert film==original_film
+
+
+def test_linked_raster_rejects_unsupported_output_profiles_before_dxc(monkeypatch,tmp_path):
     document,film,_=_bunt_program()
     def forbidden(*args,**kwargs):
         pytest.fail("unsupported mixed extent reached the offline compiler")
     monkeypatch.setattr(compiler,"resolve_dxc",forbidden)
-    for extent in ((2560,1440),(3840,2160)):
-        with pytest.raises(ValueError,match="linked raster films require the 1920x1080"):
+    for extent in ((1280,720),(4096,2160),(2160,3840)):
+        with pytest.raises(ValueError,match="unsupported whole-film output raster"):
             whole.compile_whole(document,film,whole.overlay_atlas(film,extent),dxc=None,
                 cache_dir=tmp_path,optimization="O2",allow_unpinned_dxc=True,stage=tmp_path,render_extent=extent)
 

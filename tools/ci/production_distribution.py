@@ -1,0 +1,730 @@
+"""Source-bound, offline three-resolution production downloads.
+
+This is a new shipping role. Historical FHD qualification and physical handoff
+predicates are deliberately unchanged. A Windows builder produces unqualified
+inputs; a separate invocation reopens the source and checks all three outputs.
+Only the workflow may publish, after checking that the source is still main.
+"""
+from __future__ import annotations
+
+import argparse
+from contextlib import ExitStack
+from dataclasses import replace
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tools/ci")]
+import release_samples as rs
+import production_targets
+import nw13_physical_film as members
+
+ROLE = "production-three-resolution.v1"
+NATIVE_ROLE = "native-projected-shipping.v1"
+FILM_ROLE = "whole-film-shipping.v1"
+PROFILES = [
+    {"name": "FHD", "render_profile": "1080p", "extent": [1920, 1080]},
+    {"name": "QHD", "render_profile": "1440p", "extent": [2560, 1440]},
+    {"name": "UHD", "render_profile": "2160p", "extent": [3840, 2160]},
+]
+NATIVE_ARMS = ("common", "fallback", "dxr", "dxr-b")
+RECEIPT = "receipt.json"
+SCOPE = ("Offline Windows build and independent source/package/PE verification only. "
+         "No rendered-frame, visual-fidelity, audible-synchronization, physical RTX, "
+         "display, audio-device or performance acceptance is claimed.")
+HEX40 = re.compile(r"[a-f0-9]{40}")
+HEX64 = re.compile(r"[a-f0-9]{64}")
+
+
+def need(condition, message):
+    rs.need(condition, message)
+
+
+def encode(value):
+    return (json.dumps(value, sort_keys=True, indent=2, allow_nan=False) + "\n").encode()
+
+
+def same(left, right):
+    return encode(left) == encode(right)
+
+
+def digest(value):
+    return rs.sha(encode(value))
+
+
+def object_json(raw):
+    return members.json_object(raw)
+
+
+def git(root, *args):
+    return rs.git(root, *args)
+
+
+def blob(raw):
+    return hashlib.sha1(b"blob " + str(len(raw)).encode() + b"\0" + raw).hexdigest()
+
+
+def artifact_key(identifier):
+    stem = re.sub(r"[^a-z0-9-]+", "-", identifier.lower()).strip("-")[:50]
+    need(bool(stem), "empty production artifact name")
+    return stem + "-" + rs.sha(identifier.encode())[:12]
+
+
+def catalog(root, revision):
+    native, _, cube = production_targets.resolve([], root, revision)
+    result = []
+    for kind, entries in (("native", native), ("film", [cube] if cube else [])):
+        for item in entries:
+            target = {**item, "kind": kind, "artifact_key": artifact_key(item["id"]),
+                      "shipping_role": NATIVE_ROLE if kind == "native" else FILM_ROLE,
+                      "variant_roles": list(NATIVE_ARMS) if kind == "native" else ["common"]}
+            target["inputs"] = {p: {"blob": oid, "role": item["input_roles"][p], "name": p}
+                                for p, oid in sorted(item["inputs"].items())}
+            target.pop("input_roles")
+            result.append(target)
+    for slug, sample in sorted(rs.catalog(root, revision).items()):
+        # Fixture enrollment is intentionally integration-only. Recognize an
+        # explicit future fixture classification as well as today's registry.
+        if slug in rs.FIXTURES or sample.get("fixture_only") is True:
+            continue
+        identifier = "sample." + slug
+        result.append({**sample, "id": identifier, "kind": "sample", "slug": slug,
+                       "artifact_key": artifact_key(identifier), "shipping_role": FILM_ROLE,
+                       "variant_roles": ["common"]})
+    ids = [t["id"].casefold() for t in result]
+    need(result and len(set(ids)) == len(ids), "missing or duplicate production enrollment")
+    keys = [t["artifact_key"] for t in result]
+    need(len(set(keys)) == len(keys), "colliding production artifact names")
+    return result
+
+
+def run_identity(environ=None):
+    env = os.environ if environ is None else environ
+    source, repository, run, attempt = (env.get(k, "") for k in
+        ("GITHUB_SHA", "GITHUB_REPOSITORY", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"))
+    need(HEX40.fullmatch(source) is not None, "full source SHA required")
+    need(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*", repository) is not None,
+         "workflow repository required")
+    need(all(re.fullmatch(r"[1-9][0-9]{0,19}", value) for value in (run, attempt)),
+         "workflow run and attempt required")
+    need(env.get("GITHUB_EVENT_NAME") == "push" and env.get("GITHUB_REF") == "refs/heads/main",
+         "production shipping requires a main push")
+    return {"source": source, "repository": repository, "run": run, "attempt": attempt}
+
+
+def make_plan(root=ROOT, environ=None):
+    from release_sample_delivery import toolchain
+    ident = run_identity(environ)
+    need(git(root, "rev-parse", "HEAD").decode().strip() == ident["source"],
+         "production checkout differs from event source")
+    targets = catalog(root, ident["source"])
+    plan = {"version": 1, "role": ROLE, **ident,
+            "tree": git(root, "rev-parse", ident["source"] + "^{tree}").decode().strip(),
+            "profiles": PROFILES, "targets": targets,
+            "toolchain": toolchain(root, ident["source"]),
+            "matrix": {"include": [{"id": t["id"], "artifact_key": t["artifact_key"]} for t in targets]}}
+    return {**plan, "id": digest(plan)}
+
+
+def validate_plan(plan, root=ROOT, environ=None):
+    need(isinstance(plan, dict) and same(plan, make_plan(root, environ)),
+         "production plan differs from exact source/catalog/run/attempt")
+    verify_checkout_sources(root, plan["targets"])
+    return plan
+
+
+def verify_checkout_sources(root, targets):
+    for path, entry in {p: e for t in targets for p, e in t["inputs"].items()}.items():
+        members.member(Path(root).resolve(), path)  # Reject linked/escaped sources before Git reads.
+        # Git applies the source's declared checkout normalization. Documentation
+        # may be CRLF on Windows; artifacts still contain exact canonical blobs,
+        # and any content change must fail this independently computed identity.
+        need(git(root, "hash-object", "--", path).decode().strip() == entry["blob"],
+             "consumed checkout source differs from planned Git blob: " + path)
+
+
+def selected(plan, identifier):
+    matches = [t for t in plan["targets"] if t["id"] == identifier]
+    need(len(matches) == 1, "unknown or duplicate production target")
+    return matches[0]
+
+
+def ordinary_root(root):
+    root = Path(root).absolute()
+    need(root.is_dir() and root.resolve() == root and not root.is_symlink(), "missing or linked production directory")
+    return root
+
+
+def owned_scratch_root(directory):
+    # TemporaryDirectory may use an OS alias (for example a Windows 8.3 TEMP
+    # path). Canonicalize only the private directory we just created, before
+    # writing any members. User-supplied archive roots and members still pass
+    # the unchanged strict ordinary_root/member checks without normalization.
+    return ordinary_root(Path(directory).resolve(strict=True))
+
+
+def write_new(root, name, raw):
+    name = members.relative_name(name)
+    path = root / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    need(path.parent.resolve() == path.parent and not path.is_symlink(), "linked production destination")
+    with path.open("xb") as stream:
+        stream.write(raw)
+
+
+def inventory(root, *, excluded=()):
+    root = ordinary_root(root)
+    files, folded = {}, set()
+    # WindowsPath compares case-insensitively; PosixPath does not. Receipts and
+    # checksum text must use one ordinal namespace on both independent hosts.
+    for path in sorted(root.rglob("*"), key=lambda p: p.relative_to(root).as_posix()):
+        name = members.relative_name(path.relative_to(root).as_posix())
+        need(not path.is_symlink() and not getattr(path, "is_junction", lambda: False)(), "linked production member")
+        need(name.casefold() not in folded, "case-aliased production members")
+        folded.add(name.casefold())
+        if path.is_dir():
+            continue
+        if name not in excluded:
+            files[name] = members.sha(members.member(root, name))
+    return files
+
+
+def stage_sources(repo, target, out):
+    for path, entry in target["inputs"].items():
+        raw = git(repo, "cat-file", "blob", entry["blob"])
+        need(blob(raw) == entry["blob"], "source Git object identity differs")
+        write_new(out, "source/" + entry["name"], raw)
+
+
+def verify_sources(repo, target, root):
+    for path, entry in target["inputs"].items():
+        raw = members.member(root, "source/" + entry["name"]).read_bytes()
+        need(blob(raw) == entry["blob"] and raw == git(repo, "cat-file", "blob", entry["blob"]),
+             "packaged source differs from planned Git blob: " + path)
+
+
+def native_source(repo, plan, target):
+    """Regenerate source authority before applying the existing native projection."""
+    import nw13_artifact_measure as measurement
+    import nw13_film
+    definition = object_json(git(repo, "show", plan["source"] + ":" + target["manifest"]))
+    derivation = None
+    if target["graph_authority"] == "derived-from-tracked-json":
+        name, raw, derivation = measurement._derived_graph_source(repo, definition, plan["source"])
+    else:
+        name = definition["graph"]
+        raw = git(repo, "show", plan["source"] + ":" + name)
+    if target["graph_authority"] in ("imported", "derived-from-tracked-json"):
+        values = [object_json(git(repo, "show", plan["source"] + ":" + definition[k])) for k in ("geometry", "scene")]
+        expected = nw13_film.import_graph(*values, definition, source_name=name).encode()
+        need(raw.replace(b"\r\n", b"\n") == expected, "native graph disagrees with source authority")
+    need(definition["id"] == target["id"] and definition["rendering"]["work_profile"] == "production-v1",
+         "wrong native production authority")
+    return definition, raw, derivation
+
+
+def project_native(repo, plan, target, profile, directory):
+    import nw13_production as production
+    import nwp_package as nwp
+    definition, raw, derivation = native_source(repo, plan, target)
+    original = directory / "original.nwgraph"
+    original.write_bytes(raw)
+    projected = directory / "projected.nwgraph"
+    budget = ({"max_surface_bytes": nwp.NATIVE_UHD_SURFACE_BYTES}
+              if tuple(profile["extent"]) == nwp.NATIVE_UHD_EXTENT else {})
+    production.write_native_variant(repo, {**definition, "graph": str(original)}, tuple(profile["extent"]), projected, **budget)
+    document, _ = production.film_graph(repo, {**definition, "graph": str(projected)})
+    audio = production.playback_song(repo, definition, graph=document)
+    return projected, audio, {"role": NATIVE_ROLE, "original_graph": definition["graph"],
+        "original_graph_sha256": rs.sha(raw), "graph_derivation": derivation,
+        "projection": "nw13_production.write_native_variant", "extent": profile["extent"],
+        "surface_budget_projection": budget,
+        "projected_graph_sha256": members.sha(projected), "score_sha256": rs.sha(audio)}
+
+
+def native_selection(graph):
+    import nw03_compiler as compiler
+    import nw13_film as film
+    import film_resources
+    import nw13_artifact_measure as measurement
+    import nw13_evidence as evidence
+    document = compiler.load_graph(graph)
+    root, = compiler._reachable_shader_roots(document)
+    _, _, _, scene, settings, _ = film.read_film(document, root)
+    rendering = settings["rendering"]
+    selected = evidence.select_lowering("dxr_inline_ray_query", {
+        "d3d_feature_level": "12_0", "highest_shader_model": "6_5", "raytracing_tier": 1.1})
+    return {**selected, "capability_provenance": "compile_target_only_not_observed", "budgets": {
+        **selected["budgets"], "max_ray_length": rendering["max_distance"],
+        "max_samples": rendering["samples"], "max_bounces": rendering["reflection_bounces"],
+        "max_as_boxes": len(scene.objects),
+        "max_as_bytes": film_resources.policy(rendering)["max_acceleration_bytes"],
+        "max_memory_bytes": measurement.film_memory_budget(graph)}}
+
+
+def pe_imports(path):
+    import nw11_pe_dependencies as pe
+    imported = pe.imports(path)
+    need(not pe.forbidden(imported), "production executable has non-inbox dependencies")
+    return sorted(imported)
+
+
+def pinned_dxc_version(capability):
+    import nw03_compiler as compiler
+    version = capability.toolchain_dxc_version
+    # The pinned 1.8.2407 Windows distribution reports 1.8.2407.7. Preserve its
+    # complete measured compiler identity in fingerprints and receipts while
+    # admitting only that source-pinned release and one numeric build suffix.
+    pinned = compiler.load_pinned_dxc_version(ROOT)
+    need(re.fullmatch(re.escape(pinned) + r"(?:\.[0-9]+)?", version) is not None and
+         capability.toolchain_identity == "dxc:" + version, "package has unpinned DXC identity")
+    return version
+
+
+def build_native(repo, plan, target, out, work, dxc):
+    import nw13_artifact_measure as measurement
+    import nw13_physical_inspection as inspection
+    from ci import native_build, release_inputs
+    definition, original, _ = native_source(repo, plan, target)
+    if target["graph_authority"] == "derived-from-tracked-json":
+        write_new(out, "source/" + definition["graph"], original)
+    build = work / "release-template"
+    subprocess.run(["cmake", "--preset", "nw07-release", "-B", str(build),
+                    "-DNW_BUILD_AUDIO=OFF", "-DNW_ENFORCE_PINNED_TOOLCHAIN=ON",
+                    "-DNW_DXC_EXECUTABLE=" + dxc.as_posix()], cwd=repo, check=True)
+    subprocess.run(["cmake", "--build", str(build), "--target", "nw_procedural_image_player",
+                    "--parallel", "2"], cwd=repo, check=True)
+    template = build / "staging/procedural_image_player/nw_procedural_image_player.exe"
+    build_facts = release_inputs.configuration(build)
+    profiles = {}
+    with native_build.controlled_exports(repo, template, dxc, "production.shared-digest-helper", build_jobs=2):
+        for profile in PROFILES:
+            local = work / profile["name"]
+            local.mkdir()
+            graph, audio, projection = project_native(repo, plan, target, profile, local)
+            write_new(out, profile["name"] + "/projected.nwgraph", graph.read_bytes())
+            arms = {}
+            for arm in NATIVE_ARMS:
+                # Each independent build has a distinct empty export/link root.
+                arm_work = local / arm
+                selection = native_selection(graph) if arm.startswith("dxr") else None
+                result = measurement._export(graph, arm_work / "export", arm_work / "build",
+                                             template, dxc, audio, selection=selection, revision=plan["source"])
+                observed = measurement._description(result)
+                inspection.retain_arm_members(arm_work / "export", observed)
+                prefix = ("evidence/" if arm == "dxr-b" else "") + profile["name"] + "/" + arm
+                for source, dest in ((members.PLAYER, "nodewerk-player.exe"),
+                                     ("common.nwp", "common.nwp"), ("link-manifest.json", "link-manifest.json")):
+                    write_new(out, prefix + "/" + dest, (arm_work / "export" / source).read_bytes())
+                if arm.startswith("dxr"):
+                    for file in ("film_inline_ray.dxil", "nw13_inline_ray_payload.h"):
+                        write_new(out, prefix + "/" + file, (arm_work / "build/ray" / file).read_bytes())
+                arms[arm] = {"directory": prefix, "independent_build": profile["name"] + "/" + arm,
+                             "content": observed, "inbox_imports": pe_imports(out / prefix / "nodewerk-player.exe")}
+            assert_independent(arms)
+            profiles[profile["name"]] = {"projection": projection, "arms": arms}
+    return profiles, build_facts
+
+
+def assert_independent(arms):
+    need(isinstance(arms, dict) and set(arms) == set(NATIVE_ARMS), "missing independent native arm")
+    need(len({row["independent_build"] for row in arms.values()}) == 4, "independent build roots are repeated")
+    keys = ("executable_sha256", "package_sha256", "manifest_file_sha256", "dependency_identities")
+    for left, right in (("common", "fallback"), ("dxr", "dxr-b")):
+        need(all(same(arms[left]["content"][key], arms[right]["content"][key]) for key in keys),
+             "independent native builds differ: " + left + "/" + right)
+
+
+def film_source(target, root):
+    if target["kind"] == "sample":
+        return root / "source" / (target["slug"] + ".nwgraph")
+    return root / "source" / target["graph"]
+
+
+def read_film(target, root):
+    import nw03_compiler as compiler
+    import nw20_composition as composition
+    if target["kind"] == "sample":
+        from release_sample_delivery import composition as sample_composition
+        film = sample_composition(root / "source", target["slug"], target)
+        return compiler.load_graph(film_source(target, root)), film
+    document = compiler.load_graph(film_source(target, root))
+    return document, composition.read(document)
+
+
+def build_film(repo, plan, target, out, work, dxc):
+    from ci import release_inputs
+    read_film(target, out)  # Reject unclosed/missing editable sources before linking.
+    build = work / "shared-film-build"
+    profiles = {}
+    build_facts = None
+    for profile in PROFILES:
+        player = work / profile["name"] / "nodewerk-player.exe"
+        player.parent.mkdir()
+        subprocess.run([sys.executable, str(repo / "tools/nodewerkc.py"), "export",
+                        str(film_source(target, out)), str(player), "--render-profile", profile["render_profile"],
+                        "--dxc", str(dxc), "--film-build-dir", str(build)], cwd=repo, check=True)
+        exported = player.with_suffix(".export")
+        for source, name in ((player, "nodewerk-player.exe"), (exported / "film.nwp", "film.nwp"),
+                             (exported / "composition.json", "composition.json")):
+            write_new(out, profile["name"] + "/" + name, source.read_bytes())
+        facts = release_inputs.configuration(build)
+        need(build_facts is None or same(facts, build_facts), "shared film build changed pinned configuration/tools")
+        build_facts = facts
+        profiles[profile["name"]] = {"role": FILM_ROLE, "extent": profile["extent"],
+            "inbox_imports": pe_imports(player), "shared_build": "shared-film-build"}
+    return profiles, build_facts
+
+
+def guide(plan, target):
+    native = target["kind"] == "native"
+    launcher = "common/nodewerk-player.exe" if native else "nodewerk-player.exe"
+    lines = ["# " + target["id"], "", "Run the matching executable on compatible Windows:", "",
+             *(f"- {p['name']} ({p['extent'][0]} x {p['extent'][1]}): `{p['name']}/{launcher}`" for p in PROFILES), ""]
+    if native:
+        lines += ["Common is the default. Each resolution also has `fallback/nodewerk-player.exe` "
+                  "and an optional `dxr/nodewerk-player.exe` requiring compatible ray-query hardware. "
+                  "The independent DXR rebuild is retained under `evidence/`.", ""]
+    lines += ["The original editable inputs are in `source/`; native projected graphs accompany their resolution. "
+              "All runtime media is embedded. `SHA256.txt` lists delivered file hashes; `receipt.json` "
+              "binds the source, run, attempt, tools and offline verification scope.", "",
+              f"Source: `{plan['source']}`. Run: `{plan['run']}`, attempt `{plan['attempt']}`.", "", SCOPE, ""]
+    return "\n".join(lines).encode()
+
+
+def build(plan, identifier, out, dxc, repo=ROOT):
+    validate_plan(plan, repo)
+    need(os.name == "nt", "production executables require the pinned Windows builder")
+    target = selected(plan, identifier)
+    out, dxc = Path(out).absolute(), Path(dxc).resolve(strict=True)
+    need(not out.exists() and not out.is_symlink() and dxc.is_file(), "new production output and pinned DXC required")
+    out.mkdir(parents=True)
+    ordinary_root(out)
+    stage_sources(repo, target, out)
+    with tempfile.TemporaryDirectory(prefix="production-distribution-") as temporary:
+        profiles, build_facts = (build_native if target["kind"] == "native" else build_film)(
+            repo, plan, target, out, owned_scratch_root(temporary), dxc)
+    write_new(out, "README.md", guide(plan, target))
+    files = inventory(out)
+    checksums = "".join(value + "  " + name + "\n" for name, value in files.items()).encode()
+    write_new(out, "SHA256.txt", checksums)
+    receipt = {"version": 1, "role": ROLE, "state": "unqualified-build-input", "scope": SCOPE,
+        "plan": plan["id"], **{k: plan[k] for k in ("source", "tree", "repository", "run", "attempt")},
+        "target": target, "toolchain": plan["toolchain"], "build_facts": build_facts,
+        "profiles": profiles, "files": inventory(out)}
+    write_new(out, RECEIPT, encode(receipt))
+    return receipt
+
+
+def _reassemble_native(graph, audio, actual, temporary):
+    """Independently lower the complete typed program around validated DXIL.
+
+    No executable, HLSL, compiler report or command stream from the artifact is
+    executed. The source compiler supplies every expected descriptor, command,
+    History byte, scene, shader-source fingerprint and score. Existing DXIL is
+    an opaque input to reassembly; this is not a GPU compilation/visual proof.
+    """
+    import nw03_compiler as compiler
+    import nw05_export as exporter
+    import nw13_history as history
+    import nwp_package as nwp
+    document = compiler.load_graph(graph)
+    optimized = exporter.optimizer.optimize_graph(document)
+    version = pinned_dxc_version(actual.capability)
+    used = []
+    def retain_shader(shader, destination, **_):
+        candidates = [s for s in actual.shaders if s.entry_point == shader.entry_point and s.target == shader.target]
+        need(len(candidates) == 1, "native shader role is missing or ambiguous")
+        item = candidates[0]
+        need((item.family, item.thread_group_x, item.thread_group_y, item.thread_group_z) ==
+             (shader.family, *shader.thread_group), "native shader descriptor disagrees with source")
+        validation = compiler.validate_dxil_container(item.blob, allow_test_container=False, reject_debug_reflection=True)
+        need(not validation.get("is_test_container"), "test DXIL in production package")
+        used.append(item.shader_id)
+        Path(destination).write_bytes(item.blob)
+        return {"blob": item.blob, "validation": validation, "measured_dxc_version": version,
+                "dxc_executable": "retained-validated-dxil", "hlsl_sha256": shader.hlsl_sha256,
+                "is_test_container": False}
+    with ExitStack() as stack:
+        # Scoped to this serial verifier invocation; no producer code or
+        # arbitrary plug-in is accepted as the compiler callback.
+        stack.enter_context(patch.object(compiler, "resolve_dxc", return_value="retained-validated-dxil"))
+        stack.enter_context(patch.object(compiler, "query_dxc_version", return_value=version))
+        stack.enter_context(patch.object(compiler, "compile_generated_shader", side_effect=retain_shader))
+        if history.read_feedback(document) is not None:
+            expected, _ = history.build_stateful_package(document, optimized=optimized, allow_test_payloads=False,
+                frames_in_flight=2, packaged_checkpoint_ticks=(), dxc_executable="retained-validated-dxil",
+                optimization="O2", allow_unpinned_dxc=False, cache_dir=None)
+        else:
+            _, expected, _ = exporter._compile_profile_package(optimized, temporary / "reopened.nwp",
+                profile_id=nwp.COMMON_PROFILE_ID, requirements_digest=nwp.COMMON_REQUIREMENTS_DIGEST,
+                generation_modes=exporter._generation_mode_map(optimized, exporter.ExportSettings(byte_ceiling=None)),
+                dxc_executable="retained-validated-dxil", optimization="O2", cache_dir=None,
+                allow_unpinned_dxc=False, allow_test_payloads=False)
+    need(sorted(used) == sorted(s.shader_id for s in actual.shaders), "native shader inventory differs from source")
+    expected = replace(expected, audio_song=audio, flags=expected.flags | nwp.AUDIO_EXTENSION_FLAG)
+    need(nwp.encode_package(expected) == nwp.encode_package(actual),
+         "native program/resources/History/shader-source identity differ from independent lowering")
+
+
+def verify_native(repo, plan, target, root, profile, row, work, *, expected_arms=NATIVE_ARMS):
+    import nwp_package as nwp
+    import nw13_film
+    import nw03_compiler as compiler
+    import nw13_artifact_measure as measurement
+    from nw11_production_binding import embedded_payloads
+    graph, audio, projection = project_native(repo, plan, target, profile, work)
+    need(isinstance(row, dict) and set(row) == {"projection", "arms"}, "malformed native profile role")
+    need(same(row["projection"], projection), "native projection/source evidence differs")
+    need(members.member(root, profile["name"] + "/projected.nwgraph").read_bytes() == graph.read_bytes(),
+         "projected native graph differs from independent source projection")
+    arms = row["arms"]
+    need(expected_arms in (NATIVE_ARMS, ("common",)), "unsupported native verification scope")
+    need(isinstance(arms, dict) and set(arms) == set(expected_arms), "native verification arm inventory differs")
+    for arm in expected_arms:
+        value = arms[arm]
+        need(isinstance(value, dict) and set(value) == {"directory", "independent_build", "content", "inbox_imports"}
+             and isinstance(value["content"], dict) and isinstance(value["inbox_imports"], list),
+             "malformed native arm evidence")
+    if expected_arms == NATIVE_ARMS:
+        assert_independent(arms)
+    package_identity = None
+    for arm in expected_arms:
+        observed = arms[arm]
+        prefix = ("evidence/" if arm == "dxr-b" else "") + profile["name"] + "/" + arm
+        need(observed["directory"] == prefix and observed["independent_build"] == profile["name"] + "/" + arm,
+             "native role path/build identity differs")
+        directory = root / prefix
+        image, package_raw, manifest_raw = (members.member(directory, name).read_bytes() for name in
+            ("nodewerk-player.exe", "common.nwp", "link-manifest.json"))
+        _, embedded, manifest_bytes = embedded_payloads(image)
+        need((embedded, manifest_bytes) == (package_raw, manifest_raw), "native PE does not embed delivered package/manifest")
+        manifest = object_json(manifest_raw)
+        metadata = manifest.get("link_metadata")
+        expected_memory = measurement.film_memory_budget(graph)
+        need(isinstance(metadata, dict) and type(metadata.get("memory_budget_bytes")) is int
+             and metadata["memory_budget_bytes"] == expected_memory,
+             "native manifest memory ceiling differs from independently projected source")
+        need(manifest["package_sha256"] == rs.sha(package_raw) and
+             manifest["present_geometry"] == dict(zip(("width", "height"), profile["extent"])),
+             "native manifest package or extent differs")
+        unsigned = {k: v for k, v in manifest.items() if k != "manifest_sha256"}
+        need(members.hash_value(manifest["manifest_sha256"]) == rs.sha(nwp.canonical_json_bytes(unsigned)),
+             "native link manifest semantic identity differs")
+        description = observed["content"]
+        for key, raw in (("executable_sha256", image), ("package_sha256", package_raw),
+                         ("manifest_file_sha256", manifest_raw), ("audio_song_sha256", audio)):
+            need(members.hash_value(description[key]) == rs.sha(raw), "native build receipt identity differs: " + key)
+        need(members.hash_value(description["manifest_sha256"]) == members.hash_value(manifest["manifest_sha256"]),
+             "native semantic manifest receipt differs")
+        need(same(observed["inbox_imports"], pe_imports(directory / "nodewerk-player.exe")), "native PE dependency evidence differs")
+        model = nwp.decode_package(package_raw, allow_dev=False)
+        need(model.audio_song == audio, "native score differs from independently compiled source")
+        if package_identity is None:
+            _reassemble_native(graph, audio, model, work)
+            package_identity = package_raw
+        need(package_raw == package_identity, "Common/Fallback/DXR command packages differ")
+        lowering = manifest.get("film_lowering")
+        if arm.startswith("dxr"):
+            selected = native_selection(graph)
+            need(isinstance(lowering, dict) and all(same(lowering.get(k), v) for k, v in selected.items()) and
+                 lowering.get("revision") == plan["source"] and lowering.get("command_abi_profile") == nwp.COMMON_PROFILE_ID,
+                 "DXR lowering capability/source provenance differs")
+            raw = members.member(directory, "film_inline_ray.dxil").read_bytes()
+            need(rs.sha(raw) == members.hash_value(lowering["inline_shader_sha256"]) and
+                 image.count(raw) == 1, "DXR payload is not the exact embedded specialization")
+            need(compiler.validate_dxil_container(raw, reject_debug_reflection=True,
+                                                 qualified_shader_model="cs_6_5")["shader_model"] == "cs_6_5",
+                 "DXR payload has wrong shader model")
+            # Recreate the bounds/header from authored source while retaining
+            # only the already-validated binary payload, never builder HLSL.
+            def retain_inline(shader, destination, **_):
+                Path(destination).write_bytes(raw)
+            ray = work / (arm + "-ray")
+            with patch.object(compiler, "compile_generated_shader", side_effect=retain_inline):
+                expected = nw13_film.compile_inline_ray_payload(compiler.load_graph(graph), ray, "retained-validated-dxil")
+            need(all(same(lowering.get(k), v) for k, v in expected.items()) and
+                 members.member(directory, "nw13_inline_ray_payload.h").read_bytes() == (ray / "nw13_inline_ray_payload.h").read_bytes(),
+                 "DXR source-derived bounds/header differ")
+        else:
+            need(not lowering, "Common/Fallback unexpectedly contains optional lowering")
+
+
+def verify_film(target, root, profile, row):
+    import nw20_whole_film as whole
+    import nwp_package as nwp
+    from film_pe import embedded_package
+    from cube_delivery import _render_facts
+    document, film = read_film(target, root)
+    directory = root / profile["name"]
+    image = members.member(directory, "nodewerk-player.exe").read_bytes()
+    raw = members.member(directory, "film.nwp").read_bytes()
+    report = object_json(members.member(directory, "composition.json").read_bytes())
+    need(embedded_package(image) == raw, "whole-film PE does not embed the delivered package")
+    model = nwp.decode_package(raw, allow_dev=False)
+    extent = tuple(profile["extent"])
+    atlas = whole.overlay_atlas(film, extent)
+    resources, params, init, frame, signature, shaders, maximum = whole.lower_program(document, film, atlas, extent)
+    need((list(model.resources), list(model.parameters), list(model.initialization), list(model.frame),
+          list(model.root_signatures), model.audio_song) ==
+         (resources, params, init, frame, whole.program_roots(signature), film.score),
+         "whole-film source/score/resources/commands differ from independent lowering")
+    # Preserve the existing exact Cube UHD specialization when its source
+    # matches the qualified fingerprint. It changes HLSL, not authored input.
+    version = pinned_dxc_version(model.capability)
+    import nw03_compiler as compiler
+    fingerprint = {"graph": document.semantic_identity().digest, "dxil": version, "optimization": "O2",
+                   "scenes": [c.sources for c in film.clips],
+                   "shaders": [(s.hlsl_sha256, s.entry_point, s.target) for s in shaders],
+                   "overlay_sha256": rs.sha(atlas), "score_sha256": rs.sha(film.score)}
+    if whole.uses_reference_lowering(document) and profile["render_profile"] == "2160p":
+        import nw21_whole_uhd_promotion as promotion
+        shaders, promoted = promotion.specialize(shaders, fingerprint, frame, resources, params)
+        if promoted:
+            fingerprint["shaders"] = [(s.hlsl_sha256, s.entry_point, s.target) for s in shaders]
+            if version == promotion.REFERENCE_DXC:
+                promotion.verify_compiled(model)
+                need(rs.sha(raw) == promotion.PROMOTED_NWP, "qualified Cube UHD package differs")
+    need(model.capability.compiler_fingerprint == "sha256:v1:" + rs.sha(nwp.canonical_json_bytes(fingerprint)),
+         "whole-film shader-source fingerprint differs from independently lowered source")
+    need(len(model.shaders) == len(shaders), "whole-film shader inventory differs")
+    roots = whole.shader_root_ids(init)
+    for index, (actual, expected) in enumerate(zip(model.shaders, shaders, strict=True), 1):
+        need(actual == nwp.ShaderRecord(index, expected.entry_point, expected.target, actual.blob, roots[index],
+                                       expected.family, *expected.thread_group), "whole-film shader descriptor differs")
+    expected = {"format": "nwgraph.film-composition-export", "version": 1, "ok": True, "success": True,
+        "delivery_state": "whole-film-executable", "native_assets_verified": True,
+        "source": film_source(target, root).name, "semantic_digest": film.digest,
+        "package_file": "film.nwp", "package_bytes": len(raw), "package_sha256": rs.sha(raw),
+        "render_profile": profile["render_profile"], **_render_facts(model, extent),
+        "clip_count": len(film.clips), "title_count": len(film.titles), "score_sha256": rs.sha(film.score),
+        "score_end": film.score_end, "presentation_end": film.end, "silent_frames": film.end-film.score_end,
+        "title_sha256": rs.sha(atlas), "native_packages": 1, "standalone_cue_builds": 0,
+        "coda_title": film.credit, "shared_prepared_bytes": maximum,
+        "executable_bytes": len(image), "executable_sha256": rs.sha(image),
+        "clips": [dict(label=c.label, begin=c.start, end=c.end, local_begin=c.local_start, source_sha256=c.sources)
+                  for c in film.clips]}
+    need(all(k in report and same(v, report[k]) for k, v in expected.items()),
+         "whole-film compiler report disagrees with independent source/package/PE")
+    need(same(row, {"role": FILM_ROLE, "extent": profile["extent"], "shared_build": "shared-film-build",
+                    "inbox_imports": pe_imports(directory / "nodewerk-player.exe")}), "whole-film delivery role differs")
+
+
+def verify_build_facts(facts, plan, repo, *, native=False):
+    from ci import release_inputs
+    need(isinstance(facts, dict) and set(facts) == {"effective", "tools"}
+         and isinstance(facts["effective"], dict) and isinstance(facts["tools"], dict),
+         "missing build configuration/tools")
+    # Native templates are the same immutable ordinary release inputs used by
+    # the verified digest helper. Their independent generated-player links
+    # enable NW_GENERATED_PLAYER_AUDIO for the actual embedded score.
+    audio = "OFF" if native else "ON"
+    need(all(facts["effective"].get(k) == v for k, v in {**release_inputs.EXPECTED, "NW_BUILD_AUDIO": audio}.items()),
+         "build is not the pinned release configuration")
+    keys = {"CMAKE_TOOLCHAIN_FILE", "CMAKE_CXX_COMPILER", "CMAKE_LINKER", "NW_DXC_EXECUTABLE", "CMAKE_MAKE_PROGRAM"}
+    need(set(facts["tools"]) == keys and all(isinstance(v, str) and HEX64.fullmatch(v) for v in facts["tools"].values()),
+         "missing/malformed actual tool binary identities")
+    # Bind the CMake toolchain definition to the same committed source rather
+    # than accepting an arbitrary file hashed by the builder.
+    need(facts["tools"]["CMAKE_TOOLCHAIN_FILE"] ==
+         rs.sha(git(repo, "show", plan["source"] + ":cmake/toolchains/msvc-x64.cmake")),
+         "build toolchain file is not from the planned source")
+
+
+def expected_files(plan, target, repo):
+    names = {"README.md", "SHA256.txt", *("source/" + e["name"] for e in target["inputs"].values())}
+    if target["kind"] == "native":
+        if target["graph_authority"] == "derived-from-tracked-json":
+            definition, _, _ = native_source(repo, plan, target)
+            names.add("source/" + definition["graph"])
+        for profile in PROFILES:
+            names.add(profile["name"] + "/projected.nwgraph")
+            for arm in NATIVE_ARMS:
+                prefix = ("evidence/" if arm == "dxr-b" else "") + profile["name"] + "/" + arm + "/"
+                names.update(prefix + name for name in ("nodewerk-player.exe", "common.nwp", "link-manifest.json"))
+                if arm.startswith("dxr"):
+                    names.update(prefix + name for name in ("film_inline_ray.dxil", "nw13_inline_ray_payload.h"))
+    else:
+        names.update(profile["name"] + "/" + name for profile in PROFILES
+                     for name in ("nodewerk-player.exe", "film.nwp", "composition.json"))
+    return names
+
+
+def verify(plan, identifier, root, repo=ROOT):
+    validate_plan(plan, repo)
+    target = selected(plan, identifier)
+    root = ordinary_root(root)
+    receipt = object_json(members.member(root, RECEIPT).read_bytes())
+    expected = {"version": 1, "role": ROLE, "state": "unqualified-build-input", "scope": SCOPE,
+        "plan": plan["id"], **{k: plan[k] for k in ("source", "tree", "repository", "run", "attempt")},
+        "target": target, "toolchain": plan["toolchain"]}
+    need(set(receipt) == {*expected, "build_facts", "profiles", "files"} and
+         all(same(receipt[k], value) for k, value in expected.items()), "production receipt source/run/attempt/role differs")
+    actual = inventory(root, excluded=(RECEIPT,))
+    need(set(actual) == expected_files(plan, target, repo) and same(receipt["files"], actual),
+         "missing, additional or changed production file")
+    checksums = "".join(value + "  " + name + "\n" for name, value in actual.items() if name != "SHA256.txt").encode()
+    need(members.member(root, "SHA256.txt").read_bytes() == checksums, "production checksum inventory differs")
+    need(members.member(root, "README.md").read_bytes() == guide(plan, target), "production launch instructions/scope differ")
+    verify_sources(repo, target, root)
+    if target["kind"] == "native" and target["graph_authority"] == "derived-from-tracked-json":
+        definition, regenerated, _ = native_source(repo, plan, target)
+        need(members.member(root, "source/" + definition["graph"]).read_bytes() == regenerated,
+             "packaged derived graph differs from independent source regeneration")
+    verify_build_facts(receipt["build_facts"], plan, repo, native=target["kind"] == "native")
+    need(set(receipt["profiles"]) == {p["name"] for p in PROFILES}, "missing or unknown production resolution")
+    with tempfile.TemporaryDirectory(prefix="production-reopen-") as temporary:
+        scratch = owned_scratch_root(temporary)
+        for profile in PROFILES:
+            row = receipt["profiles"][profile["name"]]
+            if target["kind"] == "native":
+                work = scratch / profile["name"]
+                work.mkdir()
+                verify_native(repo, plan, target, root, profile, row, work)
+            else:
+                verify_film(target, root, profile, row)
+    # No mutable verification flag is injected into the download: publication
+    # authorization comes from this separate successful job and freshness gate.
+    return {"role": ROLE, "plan": plan["id"], "target": identifier, "source": plan["source"],
+            "run": plan["run"], "attempt": plan["attempt"], "receipt_sha256": members.sha(root / RECEIPT),
+            "profiles": [p["name"] for p in PROFILES], "status": "offline-verified"}
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+    planning = sub.add_parser("plan")
+    planning.add_argument("--output", type=Path)
+    for command in ("build", "verify"):
+        child = sub.add_parser(command)
+        child.add_argument("--plan", required=True, type=Path)
+        child.add_argument("--target", required=True)
+        child.add_argument("--out" if command == "build" else "--root", required=True, type=Path)
+        if command == "build":
+            child.add_argument("--dxc", required=True, type=Path)
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "plan":
+            result = make_plan()
+            if args.output:
+                args.output.parent.mkdir(parents=True, exist_ok=True)
+                args.output.write_bytes(encode(result))
+        else:
+            plan = object_json(args.plan.read_bytes())
+            result = (build(plan, args.target, args.out, args.dxc) if args.command == "build"
+                      else verify(plan, args.target, args.root))
+        print(json.dumps(result, sort_keys=True, allow_nan=False))
+    except (ValueError, KeyError, TypeError, OSError, subprocess.CalledProcessError) as error:
+        parser.exit(1, "production distribution rejected: " + str(error) + "\n")
+
+
+if __name__ == "__main__":
+    main()
