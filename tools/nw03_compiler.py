@@ -2502,6 +2502,7 @@ def validate_graph_document(document: GraphDocument) -> list[dict[str, Any]]:
         input_specs = PORT_SPECS.get(node.operator_id, {}).get("inputs", {})
         required_inputs = set(input_specs)
         required_inputs.difference_update(_raster_contract.OPTIONAL_INPUTS.get(node.operator_id, ()))
+        required_inputs.difference_update(_retained_contract.OPTIONAL_INPUTS.get(node.operator_id, ()))
         if node.operator_id == FILM_COMPOSITION_ROOT:
             required_inputs.discard("coda")  # score-end is an ordinary film ending
         for missing in sorted(required_inputs - set(node.inputs)):
@@ -4053,7 +4054,7 @@ def compile_package(
         except (KeyError, ValueError, TypeError, OSError) as exc:
             raise CompilerError(f"whole-film package admission failed: {exc}",
                                 getattr(exc, "diagnostics", ())) from exc
-    if any(n.operator_id=="nw.render.raster_passes" for n in document.nodes.values()):
+    if any(n.operator_id in _raster_contract.RENDER_OPERATORS | _retained_contract.RENDER_OPERATORS for n in document.nodes.values()):
         # The public package-only CLI uses the same typed raster backend as
         # ordinary standalone export. Authored dimensions remain authoritative;
         # generic ShaderExpr/identity/dispatch overrides cannot replace a role.
@@ -4063,14 +4064,13 @@ def compile_package(
             raise CompilerError("procedural raster compilation requires authored dimensions and has no shader or identity overrides")
         import nw05_optimizer
         import nw06_export
-        import nw06_raster
         try:
             identity=document.semantic_identity()
             if identity.is_test and not allow_test_payloads:
                 raise CompilerError("procedural raster release compilation requires the native canonical source identity")
             optimized=nw05_optimizer.optimize_graph(document)
             materialized=optimized.materialize_document(apply_accepted_fusions=False)
-            scene=nw06_raster.read(materialized)
+            scene=nw06_export.raster_backend(materialized).read(materialized)
             output_path.parent.mkdir(parents=True,exist_ok=True)
             with tempfile.TemporaryDirectory(prefix=".nw03-raster-",dir=output_path.parent) as temp:
                 payload,package,report=nw06_export.compile_profile_package(optimized,materialized,Path(temp)/"raster.nwp",

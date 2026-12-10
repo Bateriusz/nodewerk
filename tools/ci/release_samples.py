@@ -41,10 +41,7 @@ LOCAL_SCORES = frozenset({"theta", "nw45-stairwell", "debris-village-study", "ca
                           "candytron-opening", BUNT_FIXTURE})
 # The raster integration witness uses its own authored marker endpoint.
 FIXTURES.add(BUNT_FIXTURE)
-# Draft #121 source increment: this editable child is source admitted while
-# its ordinary retained renderer export is being completed in the same PR.
-# Remove this exact staging entry when the terminal master splice is enrolled.
-SOURCE_ONLY_INPUTS = frozenset({"samples/debris-village-study/red-house-fragments.nwgraph"})
+SOURCE_ONLY_INPUTS = frozenset()
 LOCAL_SCORE_FIELDS = {"format", "version", "tick_rate_hz", "duration_ticks", "instruments",
                       "patterns", "tracks", "automation", "budget"}
 FIELDS = {"children": {".nwgraph"}, "titles": {".json"}, "docs": {".md"},
@@ -65,12 +62,12 @@ SAMPLE_DELIVERY_INPUTS = (
     "tools/ci/release_samples.py", "tools/ci/release_sample_delivery.py",
     "tools/ci/production_targets.py", "tools/ci/product_plan.py", "tools/ci/payload.py",
     "tools/ci/solid_surface_shader_verify.py", "tools/ci/solid_surface_dxil_validator.cc",
-    "tools/ci/raster_shader_verify.py", BUNT_NATIVE_HELPER,
+    "tools/ci/raster_shader_verify.py", "tools/ci/debris_retained_native.py", BUNT_NATIVE_HELPER,
     "tools/ci/film_shader_roles.py", "tools/ci/film_role_demand.py", POSTLIGHT_NATIVE_HELPER,
 )
 SHARED = ("tools/nodewerkc.py","tools/nw20*.py","tools/nw02*.py","tools/nw03*.py","tools/nw05*.py","tools/nw06*.py",
           "tools/nw07*.py","tools/nw08*.py","tools/nw13*.py","tools/film_*.py","tools/audio_*.py",
-          "tools/geometry_dag.py","tools/nwp_package.py","tools/nwp_raster.py","tools/schema_validator.py","schemas/nw13*","schemas/nw06*",
+          "tools/geometry_dag.py","tools/nwp_package.py","tools/nwp_raster.py","tools/nwp_retained.py","tools/schema_validator.py","schemas/nw13*","schemas/nw06*",
           "CMakeLists.txt","CMakePresets.json","cmake/**","include/**","src/core/**","src/platform/**",
           "src/cube/**","src/whole_film/**","src/graph/**","src/player/**","src/package/**","src/audio/**",
           "src/studio/**","shaders/nw06/**","shaders/nw13/**","shaders/nw20/**","shaders/cube/**","shaders/display_fixture.hlsl",
@@ -176,7 +173,7 @@ def _catalog(root,tree):
     for slug in (*SCORES,*sorted(LOCAL_SCORES)):
         prefix=folder(slug)
         local_score=slug in LOCAL_SCORES
-        local={p for p in index if p.startswith(prefix) and p not in SOURCE_ONLY_INPUTS}
+        local={p for p in index if p.startswith(prefix)}
         if not local:continue
         if slug==JOINT_FIXTURE:
             blob(JOINT_NATIVE_HELPER)

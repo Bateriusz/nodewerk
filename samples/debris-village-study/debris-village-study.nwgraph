@@ -91,7 +91,7 @@ node rise nw.film.clip@1.0.0 frequency=initialization residency=logical
   param production rise.nwgraph
   input previous stairs.out
 node score nw.film.score@1.0.0 frequency=initialization residency=logical
-  param sha256 7d0e799e184ff05b6e478ebee5b30b7a1d97e8c42797a96d549014851311f1d1
+  param sha256 e2f0b43a141aeb03953dbd7df130fed6536f0065ceacdbfc3f23a298ccde5441
   param source silent-clock.song.json
 node breakout_wall nw.film.clip@1.0.0 frequency=initialization residency=logical
   param duration 705097
@@ -100,10 +100,16 @@ node breakout_wall nw.film.clip@1.0.0 frequency=initialization residency=logical
   param production breakout-wall.nwgraph
   input previous hund_breakout.out
 node sequence nw.film.compose@1.0.0 frequency=initialization residency=logical
-  input clips breakout_wall.out
+  input clips red_house_fragments.out
   input clock clock.out
   input score score.out
   input titles titles.out
+node red_house_fragments nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param duration 705097
+  param label "Render-to-texture: red house fragments (authored slice)"
+  param local_start 0
+  param production red-house-fragments.nwgraph
+  input previous breakout_wall.out
 node shot nw.film.clip@1.0.0 frequency=initialization residency=logical
   param duration 235033
   param label "Reduced village facade"

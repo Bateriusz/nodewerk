@@ -167,6 +167,40 @@ struct CapabilityRecord {
 
 std::string ComputeProfileFingerprint(const CapabilityRecord& capability);
 
+inline constexpr std::string_view kRetainedInit = "compute.nw06.retained_init";
+inline constexpr std::string_view kRetainedSurface = "graphics.nw06.retained_surface";
+inline constexpr std::string_view kRetainedOutput = "compute.nw06.retained_output";
+inline constexpr std::string_view kRetainedDrawsType = "retained_draws_v1";
+inline constexpr std::array<std::string_view, 7u> kRetainedInitGraphics = {
+    "init.set_render_targets", "init.set_viewport_scissor", "init.set_indexed_mesh",
+    "init.set_graphics_root_signature", "init.set_graphics_descriptor_table",
+    "init.set_graphics_pipeline", "init.execute_indirect",
+};
+
+inline constexpr bool IsRetainedInitGraphics(std::string_view opcode) noexcept {
+    for (const auto allowed : kRetainedInitGraphics) if (opcode == allowed) return true;
+    return false;
+}
+
+inline constexpr std::uint32_t kMaxRetainedDraws = 80u;
+inline constexpr std::uint32_t kMaxRetainedDrawBytes = 16u + 128u * kMaxRetainedDraws;
+
+enum class RetainedState : std::uint32_t {
+    Opaque = 0x100u,
+    Cutout = 0x101u,
+    Darken = 0x102u,
+    Shadow = 0x103u,
+    Ambient = 0x104u,
+    Light = 0x105u,
+    Postlight = 0x106u,
+};
+
+inline constexpr bool ValidRetainedState(std::uint32_t state) noexcept {
+    return state >= static_cast<std::uint32_t>(RetainedState::Opaque) &&
+           state <= static_cast<std::uint32_t>(RetainedState::Postlight);
+}
+
+
 struct ResourceDescriptor {
     std::uint32_t resource_id = 0;
     std::string name;
@@ -318,6 +352,13 @@ struct Package {
 #endif
     std::uint32_t flags = 1u;
 };
+
+struct RetainedDrawBinding {
+    std::uint32_t phase, shader, arguments, vertex, index, root, color, depth;
+};
+
+// Draw binding projection from a validated package or its authenticated frozen copy.
+std::optional<std::vector<RetainedDrawBinding>> ReadRetainedDrawBindings(const Package& package);
 
 // Encoding validates the model first.  On failure no package bytes are
 // returned and diagnostics describe every detected defect.

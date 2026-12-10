@@ -56,6 +56,7 @@ TOOL_FILES = (
     "nw07_contract.py",
     "nwp_package.py",
     "nwp_raster.py",
+    "nw06_retained_layout.py", "nwp_retained.py",
     "offline_shader_pack.py",
 )
 SUPPORT_FILES = (

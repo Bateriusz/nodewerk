@@ -1,4 +1,4 @@
-# NW-42 village to greetings: stock study with saturated transition
+# NW-42 village study and retained red-house fragments
 
 **Prototype, not the fr-041 remake or a release candidate.** Open
 `debris-village-study.nwgraph` in Nodewerk Studio. The linked scene documents
@@ -6,10 +6,74 @@
 `release.nwgraph`, `greet-06.nwgraph`, `greet-02.nwgraph`,
 `greet-03.nwgraph`, `parking-01.nwgraph`, `greet-04.nwgraph`,
 `greet-lines-04.nwgraph`, `fade-black.nwgraph`, `hund-street.nwgraph` and
-`hund-lookout.nwgraph` and `hund-breakout.nwgraph` are ordinary editable Common
+`hund-lookout.nwgraph`, `hund-breakout.nwgraph`, `breakout-wall.nwgraph` and
+`red-house-fragments.nwgraph` are ordinary editable Common
 film graphs: editable solid/placement controls, materials, lights, sampled
-cameras and viewport. Keep the seventeen graph/score data files together. There are no external asset
+cameras and viewport. Keep the nineteen graph/score data files together. There are no external asset
 dependencies, runtime forks, optional vendor feature, or media files.
+
+## Retained red-house slice
+
+`red-house-fragments.nwgraph` is the actual editable retained-image slice for
+House 26446 → Render 10259 → Store 10265 → Material 10264 slot 0 → receiver
+10398 / Explode 10382. Its finite source expands 43 primitive definitions and
+376 placements into 2,580 house triangles, with 19 ordered material ranges.
+The receiver preserves four source branches in order (192, 384, 28 and 28
+quads), generating 632 rigid extruded fragments. Geometry, retained RGB,
+the ten-level Wz3 RGBA15 mip chain and draw arguments are GPU initialization
+roles; the source contains recipes and topology rather than finished meshes
+or a copied raster.
+
+The first palette and analytic surface patterns are authored approximations:
+red/ochre/grey brick, plaster, rust, roof, shutter cutouts, reflected-view glass,
+an authored `SHOP` sign and multiplicative shadow overlays. The default chimney
+color is authored. The cylinder caps use explicit eight-triangle fans. Motion
+uses the source-ordered seven RNG draws per fragment with explicit Z/Y/X
+rotation order and modern binary32 shader arithmetic. The base Hermite camera
+omits both camera-shake layers. Two lights use twelve finite cubemap shadow
+faces, replacing the source stencil volumes; only this slice's fragments cast
+shadows. The independently sourced clothing building and its second retained
+image, omitted scene geometry, original audio and full-demo fidelity remain
+open in NW-42.
+
+The retained child is appended after the existing sixteen clips at ticks
+**[5,170,713, 5,875,810)**, for source event 109/root 9991 at beats [1136,1184).
+The preceding child bytes and all earlier cue times remain unchanged. The
+silent score only extends its endpoint. Source validation and offline shader compilation do not establish
+native draw/readback, image fidelity or natural playback completion. The
+source-selected `retained_level0` output view is restricted to a 512×512
+diagnostic export and still executes the same real fragment consumer. It
+observes the owned packed retained image through ordinary presented-output
+capture; it does not expose an arbitrary private GPU resource.
+
+The bounded native observation uses the existing Studio preview host built
+from the same Windows checkout. From a provisioned release shell:
+
+```powershell
+python tools/ci/debris_retained_native.py --reader out/build/release/nodewerk-studio-preview.exe --dxc (Get-Command dxc.exe -ErrorAction Stop).Source --output out/debris-red-first
+```
+
+Use the actual preview-host build path. The command compiles matched 512²
+receiver/retained-view packages, captures one tick-zero frame per package,
+and checks controlled reader shutdown. It retains raw RGBA32F, recovered PNGs,
+package/source identities, adapter data, events and any first failure. The
+`--persistence` option instead requests ticks 0, 352548, 0 in each session,
+preserving each occurrence; retained image hashes must stay equal and receiver
+tick zero must repeat. Each requested frame/capture has a 60-second deadline
+and shutdown has ten seconds. These reader exits are distinct from natural
+completion of the ordinary 705,097-tick executable. Neither command has been
+claimed as executed merely because source or package checks pass. Cold-session
+and local-tick re-entry observations do not establish Studio edit/hot-reload
+invalidation; changed initialization dependencies require their own rerun.
+
+The existing `windows-native-proofs` job also runs the two-frame observation
+when this film is selected. It authenticates the stock reader's completed
+build against the exact checkout, executable hash, bootstrap and measured
+toolchain before use. A later failure in Bunt's separate raster diagnostics
+does not suppress these Debris observations; it still fails the overall job.
+The Debris artifact keeps both images or the first failure, and does not
+borrow any Bunt draw result. This stage uses a twelve-minute orchestration
+cap without changing the engine fence or the per-frame/shutdown deadlines.
 
 ## Source and rights
 
@@ -623,7 +687,7 @@ first hit the rising plates. These are point witnesses, not a full-frame
 comparison. The cue's modeled admission work changes from 133,181 to
 143,005 (+7.38%); that is not a GPU time or FPS measurement.
 
-The 16-cue development export retains the same program order, role count
+The earlier 16-cue development export retained the same program order, role count
 and audio. One-based shader slots 46 (main) and 47 (prepare) change; slot
 48 (refit), the first fifteen cue programs, and the final composer do not.
 All 17 graphs saved and reopened with the same Studio semantic digests.
@@ -633,7 +697,7 @@ fidelity, a physical RTX result, or completion of the full remake.
 
 ## Remaining source groups and a production route
 
-The connected stock study covers the source interval [784,1136), including the explicit fade plateau. The connected study now also realizes the saturated portion of the independent fade through beat 1020; the independent fade's partial interval now attenuates the stock greeting study in the display domain. This is not a percentage of complete fidelity. Treat the
+The connected stock study covers the source interval [784,1136), including the explicit fade plateau. The appended retained-house slice extends the connected timeline to beat 1184 with the declared omissions above. The connected study also realizes the saturated portion of the independent fade through beat 1020; the independent fade's partial interval attenuates the stock greeting study in the display domain. This is not a percentage of complete fidelity. Treat the
 remaining cameras and independently scheduled effect/runtime roots as
 source-driven groups, not a cut-only sequence or an implied missing shot:
 
@@ -650,7 +714,8 @@ source-driven groups, not a cut-only sequence or an implied missing shot:
 | [1036,1056) | Second Hund base camera, moving city and fixed transit foreground added; original optical shake, luma-dependent grade, glare and capture proof remain open. |
 | [1056,1088) | Hund breakout: base lens, intact translating wordmark and stock directional slab motion. Legacy texture, light, grade, glare and capture proof open. |
 | [1088,1136) | Source-remapped base camera, radial wall study and one quadrant of directional ground lift; the other plates/branches, original texture, post and capture proof remain open. |
-| [1136,1248) | Render-to-target roses, bridge and tumble. |
+| [1136,1184) | Actual retained red-house producer and fragment consumer added; second building, other assemblies, camera shake, original material appearance and matched native reference comparison remain open. |
+| [1184,1248) | Remaining render-to-target, bridge and tumble work. |
 | [1248,1425) | Sunset and long descent, then explicit fade [1408,1424); verify the 1424–1425 tail from actual master rather than calling it another shot. |
 
 Verify the greeting, display-domain fade and black plateau against reference playback before a fidelity decision; current claims concern only the stock renderer's compositing boundary. Introduce only
@@ -662,10 +727,10 @@ The draft is now enrolled under the [version 2 editable film delivery contract](
 introduced by [PR #126](https://github.com/Bateriusz/nodewerk/pull/126)
 ([issue #125](https://github.com/Bateriusz/nodewerk/issues/125)).
 The canonical master basename follows the sample slug, and `delivery.json`
-declares all sixteen linked graphs and the silent 48 kHz score.
+declares all seventeen linked graphs and the silent 48 kHz score.
 The declared NWAS SHA-256 is the same as the master's score node:
-`7d0e799e184ff05b6e478ebee5b30b7a1d97e8c42797a96d549014851311f1d1`.
-The connected clip duration and source score endpoint are both 5,170,713 ticks. The preceding Hund increment retained all twelve child graph blobs. The shaped fade only edits the production parameter on the already-linked greeting child; all other graph and score blobs stay unchanged.
+`e2f0b43a141aeb03953dbd7df130fed6536f0065ceacdbfc3f23a298ccde5441`.
+The connected clip duration and source score endpoint are both **5,875,810 ticks** (122.412708 seconds). The retained-house increment preserves all sixteen earlier child graph blobs, appends the terminal 705,097-tick slice, and changes only the silent score's duration and its two declared compiled identities. Earlier Hund and fade edits remain historical partial-study evidence.
 The migration itself preserved the then-existing camera/scene/audio/master bytes; the subsequent two-shot increment appended two children. The earlier fade increment shortened only the selected camera window at saturation and appended the plateau. The following Hund cameras were appended at their real cut boundaries; each later addition retains preceding linked child blobs, including the shaped fade. After a sample edit the ordinary Windows producer and independent Linux archive
 verifier must establish exact-head compilation and qualification.
 A technically qualified partial study is not the final soundtrack, the

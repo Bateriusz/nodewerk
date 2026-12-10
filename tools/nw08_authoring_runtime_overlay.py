@@ -778,7 +778,12 @@ ExitCode PackagePlayer::RunInitializationInstructions() {""",
                     authoring_init_dispatch_signatures_.size() &&
                 authoring_init_dispatch_signatures_[authoring_dispatch_index] ==
                     dispatch_signature;
-            if (authoring_reload_in_progress_ &&
+            // Retained INIT interleaves graphics writes with compute. Its
+            // packed work and image data are one initialization dependency
+            // chain, so a hot reload always replays that chain in order.
+            const bool authoring_retained_dispatch = init_root_record != nullptr &&
+                init_root_record->family == package::kRetainedInit;
+            if (authoring_reload_in_progress_ && !authoring_retained_dispatch &&
                 authoring_signature_unchanged && authoring_root_reused &&
                 authoring_pipeline_reused && authoring_resources_clean) {
                 // Dependency-based native invalidation: identical dispatch

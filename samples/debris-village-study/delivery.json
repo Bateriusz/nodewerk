@@ -16,7 +16,8 @@
     "parking-01.nwgraph",
     "release.nwgraph",
     "rise.nwgraph",
-    "stairs.nwgraph"
+    "stairs.nwgraph",
+    "red-house-fragments.nwgraph"
   ],
   "titles": [],
   "docs": [
@@ -28,6 +29,6 @@
   "evidence": [],
   "score": {
     "source": "silent-clock.song.json",
-    "sha256": "7d0e799e184ff05b6e478ebee5b30b7a1d97e8c42797a96d549014851311f1d1"
+    "sha256": "e2f0b43a141aeb03953dbd7df130fed6536f0065ceacdbfc3f23a298ccde5441"
   }
 }

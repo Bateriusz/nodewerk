@@ -9,13 +9,14 @@ OPERATORS = {
     "nw.texture.render_once": ("texture", "logical", {"mesh": ("mesh", "logical")}, {
         "materials": "string", "camera": "string", "mips": "enum"}),
     "nw.render.retained_passes": ("image", "gpu", {
-        "texture": ("texture", "logical"), "mesh": ("mesh", "logical")}, {
+        "texture": ("texture", "logical"), "texture_aux": ("texture", "logical"), "mesh": ("mesh", "logical")}, {
         "duration_ticks": "int", "content_aspect": "int2", "camera": "string",
         "lights": "string", "grade": "string", "output_view": "enum",
         "observed_image": "int"}),
 }
 RETAINED_OPERATORS = frozenset(OPERATORS)
 RENDER_OPERATORS = frozenset({"nw.render.retained_passes"})
+OPTIONAL_INPUTS = {"nw.render.retained_passes": frozenset({"texture_aux"})}
 INITIALIZATION_ONLY = RETAINED_OPERATORS - RENDER_OPERATORS
 from nw06_retained_layout import (INIT, SURFACE, OUTPUT, FAMILIES, IMAGE_SIZE,
                                  MIP_OFFSETS, IMAGE_TEXELS, DRAW_MAGIC, DRAW_WORDS,

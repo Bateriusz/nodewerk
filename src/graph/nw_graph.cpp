@@ -1864,6 +1864,7 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
             RuntimeFrequencies(), Frequency::Frame, "nw.lower.hlsl.render");
         schema.inputs = {
             ResourcePort("texture", LogicalType::TextureRecipe, Residency::Logical, TextureDescriptor()),
+            ResourcePort("texture_aux", LogicalType::TextureRecipe, Residency::Logical, TextureDescriptor()),
             ResourcePort("mesh", LogicalType::MeshRecipe, Residency::Logical, MeshDescriptor())};
         schema.outputs = {ResourcePort("image", LogicalType::RenderImage,
                                        Residency::Gpu, RenderImageDescriptor())};
@@ -1874,7 +1875,7 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
             RequiredParam(StringParam("lights", "")),
             RequiredParam(StringParam("grade", "")),
             RequiredParam(EnumParam("output_view", "", {"receiver", "retained_level0"})),
-            RequiredParam(IntParam("observed_image", 0, true, 0.0, 0.0))};
+            RequiredParam(IntParam("observed_image", 0, true, 0.0, 1.0))};
         schema.produces_resource = true;
         schema.resource_descriptor = RenderImageDescriptor();
         registry.Register(std::move(schema));
@@ -5432,6 +5433,7 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
             // alone is sufficient for a normal full-length film.
             if (schema->id == "nw.film.compose" && port.id == "coda") continue;
             if (schema->id == "nw.material.raster_pass" && port.id == "previous") continue;
+            if (schema->id == "nw.render.retained_passes" && port.id == "texture_aux") continue;
             if (seen_input_ports.count(port.id) != 0u) {
                 continue;
             }

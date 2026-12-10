@@ -118,7 +118,7 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
     release_catalog=release_samples.catalog(production_targets.ROOT)
     release_owned=release_samples.owned(release_catalog)
     removed=release_samples.removed_inputs(release_catalog,paths,production_targets.ROOT,base)
-    neutral_paths |= (set(paths)&release_owned)|set(removed)|(set(paths)&release_samples.SOURCE_ONLY_INPUTS)
+    neutral_paths |= (set(paths)&release_owned)|set(removed)
     historical_paths=[p for p in paths if p not in neutral_paths]
     targets,native_inputs,cube=production_targets.resolve(historical_paths)
     target_inputs=set().union(*(set(t["inputs"]) for t in targets))
