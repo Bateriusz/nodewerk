@@ -84,6 +84,16 @@
           "type": "integer",
           "const": 48000
         },
+        "nw07_output_width": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8192
+        },
+        "nw07_output_height": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8192
+        },
         "nw06_output_width": {
           "type": "integer",
           "minimum": 2,
