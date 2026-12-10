@@ -84,3 +84,32 @@ on Linux (no Win32 or real elapsed-time evidence), from this directory:
 g++ -std=c++17 -Wall -Wextra -Werror -pedantic -Iapi_double -I. fixed_worker.cpp api_double/check_fixed_worker.cpp -o /tmp/nw160-fixed-worker-check
 /tmp/nw160-fixed-worker-check
 ```
+
+## Returned process/thread pair (N3-B.1; no creation or release)
+
+The standalone `nw160_returned_pair` library takes sole ownership of the exact
+`PROCESS_INFORMATION` returned by a successful fixed fixture creation. A
+successful transfer clears the caller's slot. A malformed return or nonfresh
+owner leaves the caller's slot alone; the creator must account for its own
+unresolved handles. Never pass partial results of a failed/interrupted call.
+The type cannot authenticate the origin of arbitrary supplied handles: the
+creator must supply the original record without reopening by PID or TID.
+
+`inspect_live` checks the held primary thread and its process relationship and
+reuses the existing held-job check for the original process, expected creation
+time and specific membership. The zero-time waits bracket observations, not
+an atomic snapshot, proof of suspension, or permission to resume. The owner
+has no raw-handle getter or operation that can start a thread. Record both
+explicit close results even on failure. Subsequent close or destruction never
+retries a numeric handle. Destructor cleanup is a fallback, not evidence.
+
+Portable source check (Linux, from this native directory):
+
+```sh
+g++ -std=c++17 -Wall -Wextra -Werror -pedantic -Iapi_double -I. returned_pair.cpp occupied_job.cpp api_double/check_returned_pair.cpp -o /tmp/nw160-returned-pair
+/tmp/nw160-returned-pair
+```
+
+This uses an inert job factory and SDK doubles with the actual pair and
+membership source; it does not call the Windows kernel, create a process,
+qualify a disposable stop authority or establish actual cleanup on Windows.

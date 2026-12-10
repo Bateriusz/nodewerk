@@ -35,3 +35,13 @@ BOOL CompareObjectHandles(HANDLE, HANDLE);
 BOOL QueryPerformanceFrequency(LARGE_INTEGER*);
 BOOL QueryPerformanceCounter(LARGE_INTEGER*);
 BOOL SetEvent(HANDLE);
+
+struct PROCESS_INFORMATION {
+    HANDLE hProcess, hThread;
+    DWORD dwProcessId, dwThreadId;
+};
+DWORD GetThreadId(HANDLE);
+DWORD GetProcessIdOfThread(HANDLE);
+BOOL CloseHandle(HANDLE);
+HANDLE GetCurrentProcess();
+HANDLE GetCurrentThread();
