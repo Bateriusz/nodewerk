@@ -138,7 +138,12 @@ def test_nw10_windows_job_uses_msvc_only_bootstrap_profile():
     assert 'cmake --preset nw07-release -B "$PWD/build/nw10-decoder-off"' not in windows
     assert 'cmake --build "$PWD/build/nw10-decoder-off"' not in windows
     assert "build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe" in windows
-    assert '"--decoder-off-template", $canonicalTemplate,' in windows
+    # Historical sources still reuse the canonical template. UHD-capable
+    # sources need the matched UHD-disabled control for decoder cost only.
+    assert '$decoderOffTemplate = $canonicalTemplate' in windows
+    assert '-DNW10_COMPACT_PACKAGE=OFF -DNW13_NATIVE_UHD_READER=OFF' in windows
+    assert '"--decoder-off-template", $decoderOffTemplate,' in windows
+    assert '--canonical-player-template $canonicalTemplate' in windows
 
 
 def test_windows_bootstrap_cache_is_digest_verified_and_vs_install_is_minimal():

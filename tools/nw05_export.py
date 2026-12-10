@@ -49,6 +49,7 @@ EMBED_FOOTER_SIZE = EMBED_FOOTER.size
 DEFAULT_BYTE_CEILING = 48 * 1024 * 1024
 DEFAULT_MEMORY_BUDGET = 256 * 1024 * 1024
 NATIVE_FILM_MEMORY_BUDGET = 512 * 1024 * 1024
+NATIVE_UHD_MEMORY_BUDGET = 2 * 1024 * 1024 * 1024
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 # Render-target dimension settings.  These are intentionally separate from the
@@ -1045,6 +1046,7 @@ def generate_player_source(
     )
     nw06_runtime = not temporal_fixed_step and (
         "player.nw06.absolute-tick-camera" in runtime_implementations
+        or bool(set(retained.get("code", ())) & nw06_export.RENDER_OPERATORS)
     )
     timeline = manifest.get("timeline", {})
     ticks_per_second = int(timeline.get("ticks_per_second", 48_000))
@@ -1751,8 +1753,13 @@ def _template_build_configuration(template_path: Path) -> dict[str, str]:
             "NW_USE_INBOX_UCRT",
             "NW07_CAPTURE_CONTROLS",
             "NW10_COMPACT_PACKAGE",
+            "NW13_NATIVE_UHD_READER",
         }:
             values[key] = value
+    # Older template caches predate the explicit reader option. Their effective
+    # full-reader default is ON, which a fresh configure now writes explicitly.
+    # Compare and propagate that same effective value across the cache upgrade.
+    values.setdefault("NW13_NATIVE_UHD_READER", "ON")
     if values.get("NW_ENFORCE_PINNED_TOOLCHAIN", "").upper() != "ON":
         raise ExportError(
             "release player template was configured without "
@@ -1822,6 +1829,16 @@ def _build_specialized_player(
         raise ExportError("bounded native export requires a private specialized build root")
     build_root.mkdir(parents=True, exist_ok=True)
     inherited = _template_build_configuration(template_path)
+    if (inherited.get("NW10_COMPACT_PACKAGE", "OFF").upper() == "ON"
+            and manifest.get("film_workload", {}).get("profile") == "production-v1"
+            and manifest.get("present_geometry") == {"width": 3840, "height": 2160}):
+        raise ExportError("native UHD requires the full non-compact package reader",
+                          dependency_path=["native_uhd", "specialized_player", "NW10_COMPACT_PACKAGE"])
+    if (inherited.get("NW13_NATIVE_UHD_READER", "ON").upper() != "ON"
+            and manifest.get("film_workload", {}).get("profile") == "production-v1"
+            and manifest.get("present_geometry") == {"width": 3840, "height": 2160}):
+        raise ExportError("native UHD requires NW13_NATIVE_UHD_READER=ON",
+                          dependency_path=["native_uhd", "specialized_player", "NW13_NATIVE_UHD_READER"])
     inherited_hashes = _specialized_tool_hashes(inherited)
     if build_root.resolve() != template_root.resolve() and (build_root / "CMakeCache.txt").exists():
         # Reject a reused child cache that already belongs to a different
@@ -1879,6 +1896,7 @@ def _build_specialized_player(
         "NW_USE_INBOX_UCRT",
         "NW07_CAPTURE_CONTROLS",
         "NW10_COMPACT_PACKAGE",
+        "NW13_NATIVE_UHD_READER",
     ):
         if name in inherited:
             value = inherited[name]
@@ -2024,15 +2042,21 @@ def _graph_render_dimensions(
        NW-07 default (1920x1080); axes are never mixed with the material
        texture size.  This is what lets a 256x256 procedural material render
        into the certified 1920x1080 production surface.
-    2. Otherwise the first reachable NW-06 ``nw.texture.procedural`` or
+    2. For the actual NW-06 raster path, an authored complete NW-06 output
+       pair sets the raster independently of the material texture.
+    3. Otherwise the first reachable NW-06 ``nw.texture.procedural`` or
        ``nw.texture.noise2d`` texture supplies both dimensions.  This preserves
        the NW-06 proof's 256x256 output semantics.
-    3. Otherwise explicit NW-05 output settings apply, defaulting to 256x256.
+    4. Otherwise explicit NW-05 output settings apply, defaulting to 256x256.
 
     Keys are matched exactly.  A misspelled or newly introduced dimension key
     deliberately does not opt into presentation-sized output, so an accidental
     graph-pass rename cannot silently change the certified artifact size.
     """
+
+    if any(node.operator_id in nw06_export.RENDER_OPERATORS for node in optimized.nodes):
+        import nw06_raster
+        return nw06_raster.effective_render_extent(document)
 
     film_roots = [document.nodes[node.node_id] for node in optimized.nodes
                   if node.operator_id == "nw.shader.film"]
@@ -2063,6 +2087,12 @@ def _graph_render_dimensions(
             setting_dimension(NW07_OUTPUT_WIDTH_SETTING, NW07_DEFAULT_OUTPUT_WIDTH),
             setting_dimension(NW07_OUTPUT_HEIGHT_SETTING, NW07_DEFAULT_OUTPUT_HEIGHT),
         )
+
+    if nw06_export.uses_nw06(optimized):
+        nw06_settings = nw03.normalise_nw06_settings(document.settings)
+        if "nw06_output_width" in nw06_settings:
+            return (int(nw06_settings["nw06_output_width"]),
+                    int(nw06_settings["nw06_output_height"]))
 
     reachable = set(optimized.reachable_node_ids) | set(
         optimized.constants_folded
@@ -3155,30 +3185,27 @@ def _compile_profile_package(
         )
         if diagnostics:
             raise nw03.CompilerError("failed to lower selective shader graph", diagnostics)
-    report = nw03.compile_package(
-        optimized.source_name,
-        destination,
-        document=document,
-        semantic_digest_override=optimized.materialized_semantic_digest(
-            generation_modes
-        ),
-        semantic_digest_test_identity=allow_test_payloads,
-        cache_dir=cache_dir,
-        dxc_executable=dxc_executable,
-        optimization=optimization,
-        allow_unpinned_dxc=allow_unpinned_dxc,
-        allow_test_payloads=allow_test_payloads,
-        shader_thread_group=thread_group,
-        dispatch_groups=dispatch_groups,
-        image_width=width,
-        image_height=height,
-        generated_shaders_override=generated_override,
-        film_reconstruction=film_reconstruction,
-    )
-    package_bytes = destination.read_bytes()
-    package = nwp.decode_package(
-        package_bytes, allow_dev=not bool(package_bytes and package_bytes[16] & 1)
-    )
+    native_uhd = None
+    if nw03._native_uhd_document(document):
+        if (allow_test_payloads or allow_unpinned_dxc or film_reconstruction
+                or profile_id != nwp.COMMON_PROFILE_ID or requirements_digest != nwp.COMMON_REQUIREMENTS_DIGEST):
+            raise ExportError("native UHD requires the ordinary Common release assembler")
+        native_uhd = nw03._compile_native_uhd_model(document,
+            semantic_digest=optimized.materialized_semantic_digest(generation_modes),
+            generated_shaders_override=generated_override, dxc_executable=dxc_executable,
+            cache_dir=cache_dir, optimization=optimization)
+        package, report = native_uhd.model, native_uhd.assembly_rows()
+    else:
+        report = nw03.compile_package(
+            optimized.source_name, destination, document=document,
+            semantic_digest_override=optimized.materialized_semantic_digest(generation_modes),
+            semantic_digest_test_identity=allow_test_payloads, cache_dir=cache_dir,
+            dxc_executable=dxc_executable, optimization=optimization, allow_unpinned_dxc=allow_unpinned_dxc,
+            allow_test_payloads=allow_test_payloads, shader_thread_group=thread_group,
+            dispatch_groups=dispatch_groups, image_width=width, image_height=height,
+            generated_shaders_override=generated_override, film_reconstruction=film_reconstruction)
+        package_bytes = destination.read_bytes()
+        package = nwp.decode_package(package_bytes, allow_dev=not bool(package_bytes and package_bytes[16] & 1))
     if not any(shader.family == nw03.PASS_FAMILY for shader in package.shaders):
         raise ExportError(
             "graph lowering produced no executable procedural shader",
@@ -3263,6 +3290,8 @@ def _compile_profile_package(
             f"profile '{profile_id}' digest mismatch",
             dependency_path=["capability_profile", profile_id, "requirements_digest"],
         )
+    if native_uhd is not None:
+        report = native_uhd.final_report(package)
     report["image_oracle_sha256"] = _graph_image_oracle_sha256(document)
     report["image_oracle_status"] = (
         "available" if report["image_oracle_sha256"] else "unavailable"
@@ -3489,6 +3518,9 @@ def profile_memory_budget(document, *, default=DEFAULT_MEMORY_BUDGET, retained_i
             try:
                 rendering = json.loads(node.params["production"][0])["rendering"]
                 if rendering.get("work_profile") == "production-v1":
+                    from film_resources import native_uhd_projection
+                    if native_uhd_projection(rendering):
+                        return NATIVE_UHD_MEMORY_BUDGET
                     return NATIVE_FILM_MEMORY_BUDGET
             except (ValueError,KeyError,TypeError,AttributeError,IndexError):
                 pass
@@ -4205,6 +4237,10 @@ def export_graph(
                 ).encode("utf-8"),
             )
         raise failure from exc
+
+    if nw06_export.uses_nw06(optimized) and settings.frames_in_flight != 2:
+        raise ExportError("NW-06 raster export requires exactly two frames in flight",
+                          dependency_path=["settings", "frames_in_flight"])
 
     output_directory.parent.mkdir(parents=True, exist_ok=True)
     staging = Path(

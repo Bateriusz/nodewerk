@@ -4,13 +4,7 @@ name: Continuous Integration
     branches:
     - main
     types:
-    - opened
-    - reopened
-    - synchronize
-    - labeled
-  push:
-    branches:
-    - main
+    - ready_for_review
   schedule:
   - cron: 17 3 * * 1
   workflow_dispatch:
@@ -56,17 +50,65 @@ name: Continuous Integration
       native_cpu_reference:
         type: boolean
         default: false
+      candidate_delivery:
+        type: boolean
+        default: false
+      candidate_pr:
+        type: string
+        default: '0'
 permissions:
   contents: read
 concurrency:
-  group: ${{ format('nodewerk-{0}-{1}', inputs.delivery || (github.event.action == 'labeled' && github.event.label.name) || github.event_name, github.event.pull_request.number || github.run_id) }}
+  group: ${{ format('nodewerk-integration-{0}-{1}', inputs.delivery || github.event_name, github.event.pull_request.number || github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   plan:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       plan: ${{ steps.select.outputs.plan }}
     steps:
+    - name: Authenticate explicit candidate before checkout or cache access
+      if: inputs.candidate_delivery
+      uses: actions/github-script@v7
+      env:
+        EXPECTED_SOURCE: ${{ inputs.source }}
+        EXPECTED_PR: ${{ inputs.candidate_pr }}
+        DELIVERY_PROFILE: ${{ inputs.delivery }}
+      with:
+        script: |
+          const source = process.env.EXPECTED_SOURCE;
+          const number = process.env.EXPECTED_PR;
+          const repository = `${context.repo.owner}/${context.repo.repo}`;
+          const profiles = ['production', 'film-small', 'film-inspection', 'film-native',
+            'compact', 'gpu', 'work-graphs', 'audio', 'examples'];
+          if (context.eventName !== 'workflow_dispatch' || !/^[0-9a-f]{40}$/.test(source) ||
+              source !== context.sha || !context.ref.startsWith('refs/heads/') ||
+              !/^(0|[1-9][0-9]*)$/.test(number) || !profiles.includes(process.env.DELIVERY_PROFILE)) {
+            throw new Error('Select the exact source branch, full SHA and an explicit candidate profile');
+          }
+          let base = source;
+          if (number === '0') {
+            const {data: main} = await github.rest.repos.getCommit({...context.repo, ref: 'main'});
+            if (context.ref !== 'refs/heads/main' || main.sha !== source) {
+              throw new Error('A PR number is required outside current main');
+            }
+          } else {
+            const {data: pr} = await github.rest.pulls.get({...context.repo, pull_number: Number(number)});
+            if (pr.state !== 'open' || pr.head.repo?.full_name !== repository || pr.base.ref !== 'main' ||
+                pr.head.sha !== source || context.ref !== `refs/heads/${pr.head.ref}`) {
+              throw new Error('Closed, foreign, stale or mismatched candidate PR');
+            }
+            base = pr.base.sha;
+          }
+          await core.summary.addHeading('Artifact request identity; verification pending').addRaw(JSON.stringify({
+            role: 'artifact-candidate-request', state: 'pending', repository, source, source_ref: context.ref,
+            pr_number: Number(number), base, profile: process.env.DELIVERY_PROFILE,
+            run: String(context.runId), attempt: process.env.GITHUB_RUN_ATTEMPT,
+            integration_approval: false, physical_execution: 'not_triggered'
+          }, null, 2), true).write();
     - uses: actions/checkout@v4
       with:
         ref: ${{ github.sha }}
@@ -78,7 +120,7 @@ jobs:
       env:
         SOURCE: ${{ inputs.source }}
         DELIVERY_PROFILE: ${{ inputs.delivery }}
-      if: inputs.delivery != '' && !inputs.native_cpu_reference
+      if: inputs.delivery != '' && !inputs.native_cpu_reference && !inputs.candidate_delivery
     - name: Require manual native reference at the selected exact revision
       shell: bash
       run: |
@@ -106,7 +148,7 @@ jobs:
         EXPECTED_SHA: ${{ inputs.source || github.sha }}
         BASE_SHA: ${{ github.event.pull_request.base.sha }}
         EVENT: ${{ github.event_name }}
-        PROFILE: ${{ inputs.delivery || (github.event.action == 'labeled' && github.event.label.name) || 'none' }}
+        PROFILE: ${{ inputs.delivery || 'none' }}
     - name: Prove docs-only routing and schemas
       run: |-
         python tools/schema_validator.py
@@ -930,6 +972,9 @@ jobs:
       run: python tools/ci/product_plan.py check
     - name: Install test runner
       run: python -m pip install pytest
+    - name: Check real Windows diagnostic and historical command behavior
+      if: inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).groups.compact
+      run: python -m pytest -q tests/test_ci_diagnostic_command.py tests/test_ci_workflow_separation.py::test_historical_diagnostic_prefix_runs_the_original_command
     - uses: ./.github/actions/windows-build
     - name: Configure NW-07 release build
       run: cmake --preset nw07-release -DNW_ENFORCE_PINNED_TOOLCHAIN=ON
@@ -957,6 +1002,9 @@ jobs:
         $template = (Resolve-Path "build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe").Path
         "NW08A_PLAYER_TEMPLATE=$template" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
         "NW08A_DXC_EXE=$((Get-Command dxc.exe -ErrorAction Stop).Source)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+    - name: Export and natively validate public Bunt in FHD QHD and UHD
+      if: inputs.delivery == ''
+      run: python -m pytest -q tests/test_ci_production_distribution.py::test_real_windows_bunt_three_profile_export_and_native_reader
     - name: Build the frozen runtime inputs and native authoring host
       shell: pwsh
       run: |
@@ -1313,7 +1361,15 @@ jobs:
         EXPECTED: ${{ steps.canonical_ready.outputs.digest }}
       if: fromJSON(needs.plan.outputs.plan).groups.compact
     - name: Configure release player template
-      run: cmake --preset nw07-release -B build/compact-on -DNW10_COMPACT_PACKAGE=ON -DNW_ENFORCE_PINNED_TOOLCHAIN=ON
+      shell: pwsh
+      run: |
+        $readerOptions = @()
+        # Older supported source commits retain their original configuration.
+        if (Select-String -Path build/nw07-release/CMakeCache.txt -Pattern '^NW13_NATIVE_UHD_READER:BOOL=' -Quiet) {
+          $readerOptions = @('-DNW13_NATIVE_UHD_READER=OFF')
+        }
+        cmake --preset nw07-release -B build/compact-on -DNW10_COMPACT_PACKAGE=ON -DNW_ENFORCE_PINNED_TOOLCHAIN=ON @readerOptions
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       if: fromJSON(needs.plan.outputs.plan).groups.compact
     - name: Build release player template and clean-system fixture
       run: |-
@@ -1565,9 +1621,19 @@ jobs:
         Get-Content $outcomePath
       if: fromJSON(needs.plan.outputs.plan).groups.compact
     - name: Measure exact PE linker elimination and compact-decoder closure
+      id: nw10_pe_measure
       shell: pwsh
       run: |
         $ErrorActionPreference = "Stop"
+        function Get-Nw10DiagnosticPrefix([string]$stage) {
+          # Compatible historical source rebuilds predate the optional capture
+          # helper. Always execute their original exact-source commands.
+          if (Test-Path "tools/ci/diagnostic_command.py" -PathType Leaf) {
+            return @("tools/ci/diagnostic_command.py", "--stage", $stage,
+              "--out", "$PWD/build/nw10-ci-diagnostics", "--", "python")
+          }
+          return @()
+        }
         $outcome = Get-Content "$PWD/build/nw10-windows-size-outcome.json" -Raw | ConvertFrom-Json
         if ($outcome.compact_candidate_runtime_status -eq "validated_runnable" -or $outcome.canonical_fallback_exit_code -eq 0) {
           $runtimeStatus = "validated_runnable"
@@ -1586,13 +1652,23 @@ jobs:
         $template = Join-Path $PWD "build/compact-on/staging/procedural_image_player/nw_procedural_image_player.exe"
         $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
 
-        # Reuse the decoder-off template built earlier in this same current-head job.
-        # This is not a clean-build reproducibility boundary; rebuilding the
-        # identical CMake target here only adds latency without strengthening
-        # the PE-ledger control.
+        # Shipping and canonical fallback keep the ordinary UHD-capable reader.
         $canonicalTemplate = Join-Path $PWD "build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe"
         if (-not (Test-Path $canonicalTemplate -PathType Leaf)) {
-          throw "Decoder-off PE-ledger control template was not retained from the current-head build: $canonicalTemplate"
+          throw "Canonical player template was not retained from the current-head build: $canonicalTemplate"
+        }
+        $decoderOffTemplate = $canonicalTemplate
+        if (Select-String -Path build/compact-on/CMakeCache.txt -Pattern '^NW13_NATIVE_UHD_READER:BOOL=' -Quiet) {
+          # Isolate decoder cost: both measurement arms exclude native UHD.
+          # Build before _LINK_ changes so only the later linker control loses
+          # elimination. Historical sources without the option keep their
+          # original same-scope template and exact-source ledger implementation.
+          cmake --preset nw07-release -B build/nw10-decoder-cost-off `
+            -DNW_ENFORCE_PINNED_TOOLCHAIN=ON -DNW10_COMPACT_PACKAGE=OFF -DNW13_NATIVE_UHD_READER=OFF
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build/nw10-decoder-cost-off --target nw_procedural_image_player --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $decoderOffTemplate = Join-Path $PWD "build/nw10-decoder-cost-off/staging/procedural_image_player/nw_procedural_image_player.exe"
         }
         # The link-control export must select the same embedded payload mode
         # as the final artifact.  Otherwise the compact payload/decoder cost
@@ -1606,7 +1682,8 @@ jobs:
         $oldLink = $env:_LINK_
         try {
           $env:_LINK_ = "/OPT:NOREF /OPT:NOICF"
-          python tools/nw10_intro.py `
+          $diagnosticPrefix = @(Get-Nw10DiagnosticPrefix "nw10-link-control")
+          python @diagnosticPrefix tools/nw10_intro.py `
             --output "$PWD/build/nw10-intro-link-control" `
             --report "$PWD/build/nw10-intro-link-control-report.json" `
             --canonical-player-template $canonicalTemplate `
@@ -1627,7 +1704,7 @@ jobs:
           "--final-executable", "$PWD/build/nw10-intro/compact/$stem.exe",
           "--linker-baseline-executable", "$PWD/build/nw10-intro-link-control/compact/$stem.exe",
           "--decoder-on-template", $template,
-          "--decoder-off-template", $canonicalTemplate,
+          "--decoder-off-template", $decoderOffTemplate,
           "--final-package", "$PWD/build/nw10-intro/$stem.nwp",
           "--linker-baseline-package", "$PWD/build/nw10-intro-link-control/$stem.nwp",
           "--final-manifest", "$PWD/build/nw10-intro/$stem.manifest.json",
@@ -1641,14 +1718,28 @@ jobs:
         if ($null -ne $runtimeExitCode) {
           $ledgerArgs += @("--runtime-exit-code", [string]$runtimeExitCode)
         }
-        python @ledgerArgs
+        $diagnosticPrefix = @(Get-Nw10DiagnosticPrefix "nw10-pe-ledger")
+        python @diagnosticPrefix @ledgerArgs
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        python tools/schema_validator.py `
+        $diagnosticPrefix = @(Get-Nw10DiagnosticPrefix "nw10-ledger-schema")
+        python @diagnosticPrefix tools/schema_validator.py `
           --document "$PWD/build/nw10-windows-pe-ledger.json" `
           --schema "$PWD/schemas/nw10-windows-pe-ledger.schema.json"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         Get-Content "$PWD/build/nw10-windows-pe-ledger.json"
       if: fromJSON(needs.plan.outputs.plan).groups.compact
+    - name: Retain the exact NW-10 command failure and available reports
+      if: always() && fromJSON(needs.plan.outputs.plan).groups.compact && steps.nw10_pe_measure.outcome != 'skipped'
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw10-command-diagnostics-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_attempt }}
+        path: |
+          build/nw10-ci-diagnostics/
+          build/nw10-windows-size-outcome.json
+          build/nw10-intro-link-control-report.json
+          build/nw10-windows-pe-ledger.json
+        if-no-files-found: warn
+        retention-days: 7
     - name: Fuzz and parity-test the shipped compact decoder
       shell: pwsh
       run: |
@@ -2120,6 +2211,8 @@ jobs:
       NODEWERK_STRICT_NATIVE: '1'
     outputs:
       receipt: ${{ steps.receipt.outputs.receipt }}
+      native_uhd: ${{ steps.native_uhd.outputs.digest }}
+      native_uhd_id: ${{ steps.uploaded_native_uhd.outputs.artifact-id }}
     steps:
     - uses: actions/checkout@v4
       with:
@@ -2465,6 +2558,34 @@ jobs:
       env:
         CXX: cl.exe
       if: fromJSON(needs.plan.outputs.plan).groups.film
+    - name: Export and inspect real native UHD without graphics execution
+      if: inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).groups.film
+      shell: pwsh
+      run: |
+        python tools/ci/native_uhd_smoke.py build --source $env:CI_REVISION --out build/native-uhd-input --template build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe --dxc (Get-Command dxc.exe).Source
+        exit $LASTEXITCODE
+    - name: Bind the exact native UHD producer inventory
+      if: inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).groups.film
+      id: native_uhd
+      shell: bash
+      run: |
+        python - <<'PY'
+        import hashlib, os
+        from pathlib import Path
+        digest = hashlib.sha256(Path('build/native-uhd-input/receipt.json').read_bytes()).hexdigest()
+        with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+            print('digest=' + digest, file=output)
+        PY
+    - name: Upload native UHD inputs for independent verification
+      if: inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).groups.film
+      id: uploaded_native_uhd
+      uses: actions/upload-artifact@v4
+      with:
+        name: native-uhd-input-${{ github.run_attempt }}-${{ fromJSON(needs.plan.outputs.plan).id }}
+        path: build/native-uhd-input/
+        if-no-files-found: error
+        include-hidden-files: true
+        retention-days: 7
     - name: Locate authenticated film capability probe
       run: python tools/ci/wait_oracle.py capability-probe
       id: probe_ready
@@ -2609,6 +2730,8 @@ jobs:
       receipt: ${{ steps.receipt.outputs.receipt }}
       generated: ${{ steps.generated.outputs.digest }}
       gpu: ${{ steps.gpu.outputs.digest }}
+      isolated_wall: ${{ steps.isolated_wall.outputs.artifact-digest }}
+      isolated_wall_id: ${{ steps.isolated_wall.outputs.artifact-id }}
     steps:
     - uses: actions/checkout@v4
       with:
@@ -2619,10 +2742,12 @@ jobs:
       with:
         python-version: '3.12'
     - name: Verify planned revision and tree
+      id: planned_native_source
       run: python tools/ci/product_plan.py check
     - name: Install test runner
       run: python -m pip install pytest
     - uses: ./.github/actions/windows-build
+      id: pinned_native_setup
     - name: Confirm pinned offline DXC is available
       shell: pwsh
       run: |
@@ -3036,6 +3161,58 @@ jobs:
         python tools/verify_nw04.py --mode Full --fixture "$env:NW04_FIXTURE" --package "$env:NW04_PACKAGE" --summary-json "$env:RUNNER_TEMP\nw04-full.json"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       if: fromJSON(needs.plan.outputs.plan).groups.core
+    - name: Run sixteen bounded Bunt raster captures with the existing PackagePlayer reader
+      shell: pwsh
+      run: |
+        $dxc = (Get-Command dxc -ErrorAction Stop).Source
+        python tools/ci/bunt_raster_native.py --repo . --runtime-build build/clang-cl-dev --fixture "$env:NW04_FIXTURE" --dxc $dxc --bootstrap-provenance "$env:RUNNER_TEMP/nw01-bootstrap-provenance.json" --expected-revision $env:CI_REVISION --output "$env:RUNNER_TEMP/bunt-raster-native"
+        exit $LASTEXITCODE
+      if: fromJSON(needs.plan.outputs.plan).groups.core
+    - name: Upload bounded Bunt raster execution evidence
+      uses: actions/upload-artifact@v4
+      with:
+        name: bunt-raster-native-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: ${{ runner.temp }}/bunt-raster-native/
+        if-no-files-found: warn
+        retention-days: 7
+      if: always() && fromJSON(needs.plan.outputs.plan).groups.core
+    - name: Observe Theta source, reload and raster controls with the existing PackagePlayer reader
+      shell: pwsh
+      timeout-minutes: 12
+      run: |
+        $dxc = (Get-Command dxc -ErrorAction Stop).Source
+        python tools/ci/theta_raster_witness.py --reader-receipt "$env:RUNNER_TEMP/bunt-raster-native/receipt.json" --revision $env:CI_REVISION --dxc $dxc --out "$env:RUNNER_TEMP/theta-raster-native"
+        exit $LASTEXITCODE
+      if: >-
+        !cancelled() && fromJSON(needs.plan.outputs.plan).groups.core && fromJSON(needs.plan.outputs.plan).release_samples.theta
+    - name: Upload Theta raster image and measured attributes
+      uses: actions/upload-artifact@v4
+      with:
+        name: theta-raster-native-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: ${{ runner.temp }}/theta-raster-native/
+        if-no-files-found: warn
+        retention-days: 7
+      if: always() && fromJSON(needs.plan.outputs.plan).groups.core && fromJSON(needs.plan.outputs.plan).release_samples.theta
+    - name: Observe the retained Debris house and fragment receiver
+      shell: pwsh
+      timeout-minutes: 12
+      run: |
+        $dxc = (Get-Command dxc -ErrorAction Stop).Source
+        python tools/ci/debris_retained_native.py --reader "$env:RUNNER_TEMP/bunt-raster-native-reader-build/nodewerk-studio-preview.exe" --reader-receipt "$env:RUNNER_TEMP/bunt-raster-native/receipt.json" --bootstrap-provenance "$env:RUNNER_TEMP/nw01-bootstrap-provenance.json" --expected-revision $env:CI_REVISION --dxc $dxc --output "$env:RUNNER_TEMP/debris-retained-native"
+        exit $LASTEXITCODE
+      if: >-
+        !cancelled() && fromJSON(needs.plan.outputs.plan).groups.core &&
+        fromJSON(needs.plan.outputs.plan).release_samples['debris-village-study']
+    - name: Upload retained Debris native images and source binding
+      uses: actions/upload-artifact@v4
+      with:
+        name: debris-retained-native-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: ${{ runner.temp }}/debris-retained-native/
+        if-no-files-found: warn
+        retention-days: 7
+      if: >-
+        always() && fromJSON(needs.plan.outputs.plan).groups.core &&
+        fromJSON(needs.plan.outputs.plan).release_samples['debris-village-study']
     - name: Prepare pristine exact checkout for Work Graphs
       shell: pwsh
       run: python tools/ci/checked_worktree.py "$env:RUNNER_TEMP/wg-source"
@@ -3123,6 +3300,29 @@ jobs:
         if-no-files-found: error
         retention-days: 7
       if: fromJSON(needs.plan.outputs.plan).delivery == 'work-graphs'
+    - name: Observe the NW-45 swatches and isolated north-wall ray path
+      id: nw45_isolated_observation
+      if: >-
+        ${{ !cancelled() && fromJSON(needs.plan.outputs.plan).nw45_rounded_rect_proof &&
+            steps.planned_native_source.outcome == 'success' && steps.pinned_native_setup.outcome == 'success' }}
+      shell: pwsh
+      run: |
+        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        python tools/ci/profile_command.py tools/ci/nw45_rounded_rect_native.py --isolated-wall `
+          --dxc $dxc --directory "$env:RUNNER_TEMP/nw45-isolated-wall-observation" `
+          --scratch "$env:RUNNER_TEMP/nw45-isolated-wall-scratch"
+        exit $LASTEXITCODE
+    - name: Retain the NW-45 isolated-wall observation and its first failure
+      if: >-
+        ${{ always() && fromJSON(needs.plan.outputs.plan).nw45_rounded_rect_proof &&
+            (steps.nw45_isolated_observation.outcome == 'success' || steps.nw45_isolated_observation.outcome == 'failure') }}
+      uses: actions/upload-artifact@v4
+      id: isolated_wall
+      with:
+        name: nw45-isolated-wall-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/nw45-isolated-wall-observation/
+        if-no-files-found: warn
+        retention-days: 7
     - uses: actions/upload-artifact@v4
       with:
         name: profile-windows-native-proofs
@@ -3782,5 +3982,63 @@ jobs:
       run: |
         python tools/ci/payload.py verify editable-release-samples.v1 build/delivered-release-samples --expected "$EXPECTED"
         python tools/ci/release_sample_delivery.py verify --out build/delivered-release-samples
+    - name: Require immutable native UHD transfer outputs
+      if: inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).groups.film
+      shell: bash
+      env:
+        EXPECTED_ARTIFACT_ID: ${{ needs.windows-film.outputs.native_uhd_id }}
+        EXPECTED_RECEIPT: ${{ needs.windows-film.outputs.native_uhd }}
+      run: |
+        python - <<'PY'
+        import os, re
+        if not re.fullmatch('[1-9][0-9]*', os.environ['EXPECTED_ARTIFACT_ID']):
+            raise SystemExit('Missing native UHD producer artifact ID; rerun the complete integration attempt')
+        if not re.fullmatch('[0-9a-f]{64}', os.environ['EXPECTED_RECEIPT']):
+            raise SystemExit('Missing native UHD producer inventory digest')
+        PY
+    - name: Download the exact native UHD producer artifact
+      if: inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).groups.film
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        artifact-ids: ${{ needs.windows-film.outputs.native_uhd_id }}
+        path: build/delivered-native-uhd
+        merge-multiple: true
+    - name: Independently verify native UHD source, packages, PE and attempt
+      if: inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).groups.film
+      shell: bash
+      env:
+        SOURCE: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+        EXPECTED_RECEIPT: ${{ needs.windows-film.outputs.native_uhd }}
+      run: python tools/ci/native_uhd_smoke.py verify --source "$SOURCE" --root build/delivered-native-uhd --receipt-sha256 "$EXPECTED_RECEIPT"
     - name: Qualified ${{ fromJSON(needs.plan.outputs.plan).revision }} tree ${{ fromJSON(needs.plan.outputs.plan).tree }}
       run: python tools/ci/product_plan.py check
+  candidate-delivery-receipt:
+    needs: [plan, ci-verdict]
+    if: inputs.candidate_delivery && needs.ci-verdict.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ github.sha }}
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Bind successful verification to every immutable candidate archive
+      shell: bash
+      run: python tools/ci/candidate_receipt.py --source "$SOURCE" --profile "$PROFILE"
+      env:
+        SOURCE: ${{ inputs.source }}
+        PROFILE: ${{ inputs.delivery }}
+        GH_TOKEN: ${{ github.token }}
+    - name: Publish the complete verified candidate receipt
+      uses: actions/upload-artifact@v4
+      with:
+        name: verified-candidate-${{ inputs.delivery }}-${{ github.sha }}-${{ github.run_attempt }}
+        path: candidate-receipt.json
+        if-no-files-found: error
+        retention-days: 14

@@ -123,7 +123,7 @@ def _layout(raw):
     return tuple(parts[:4]), digest.hex().encode("ascii")
 
 
-def _program(dump, role, digest, entry_point="CSMain"):
+def _program(dump, role, digest, entry_point="CSMain", *, layered_compositor=False):
     # Operate on raw bytes. Do not normalize whitespace, line endings, LLVM
     # instruction spelling, unknown metadata, comments, buffers or resources.
     lines = dump.split(b"\n")
@@ -139,7 +139,7 @@ def _program(dump, role, digest, entry_point="CSMain"):
     hline = b"; shader hash: " + digest
     need([line for line in lines if line.startswith(b"; shader hash:")] == [hline],
          "disassembled digest differs from checked container")
-    validate_entry(lines, entry_point)
+    validate_entry(lines, entry_point, layered_compositor=layered_compositor)
     lines[lines.index(leaf)] = ident + b' = !{!"pinned compiler pair"}'
     lines[lines.index(hline)] = b"; shader hash: checked against own bitcode"
     return b"\n".join(lines)
@@ -232,17 +232,26 @@ class SolidSurfaceReplay:
              "unexpected validator build output")
         self.tool_ready = True
 
-    def _signature(self, raw, path, role, layout, entry_point="CSMain"):
+    def _signature(self, raw, path, role, layout, entry_point, *, layered_compositor):
         parts, digest = layout
         path.write_bytes(raw)
         need(self._run([self.validator, path]) == b"", "unexpected native validator output")
-        return parts, _program(self._run([self.dxc, "-dumpbin", path]), role, digest, entry_point)
+        return parts, _program(self._run([self.dxc, "-dumpbin", path]), role, digest, entry_point,
+                               layered_compositor=layered_compositor)
 
     def verify(self, *, hlsl: str, slot: int, actual_dxil: bytes, entry_point: str = "CSMain"):
         """Check each sealed slot, including repeated uses of a compiled source."""
+        return self._verify(hlsl, slot, actual_dxil, entry_point, layered_compositor=False)
+
+    def verify_layered_compositor(self, *, hlsl: str, slot: int, actual_dxil: bytes):
+        """Check the single fixed FilmCompose role derived by the layered fixture."""
+        return self._verify(hlsl, slot, actual_dxil, "FilmCompose", layered_compositor=True)
+
+    def _verify(self, hlsl, slot, actual_dxil, entry_point, *, layered_compositor):
         need(type(slot) is int and slot >= 0 and type(hlsl) is str and hlsl
              and type(actual_dxil) is bytes, "invalid entry/source/slot")
-        entry_name(entry_point)  # closed role set, before provisioning or parsing untrusted bytes
+        # Gate the exact entry before provisioning or parsing untrusted bytes.
+        entry_name(entry_point, layered_compositor=layered_compositor)
         layout = _layout(actual_dxil)
         self._setup()
         key = slot, hlsl, entry_point
@@ -255,10 +264,12 @@ class SolidSurfaceReplay:
                             "-Qstrip_reflect", "-Qstrip_debug", "-Fo", path.name, stem + ".hlsl"]) == b"",
                  "compiler emitted diagnostics")
             expected = path.read_bytes()
-            self.compiled[key] = (self._signature(expected, path, "linux", _layout(expected), entry_point), sha(expected))
+            self.compiled[key] = (self._signature(expected, path, "linux", _layout(expected), entry_point,
+                                                  layered_compositor=layered_compositor), sha(expected))
             self.compile_count += 1
         signature, linux_sha = self.compiled[key]
-        actual = self._signature(actual_dxil, self.work / "sealed.dxil", "windows", layout, entry_point)
+        actual = self._signature(actual_dxil, self.work / "sealed.dxil", "windows", layout, entry_point,
+                                 layered_compositor=layered_compositor)
         label = "primary" if entry_point == "CSMain" else entry_point
         need(signature == actual, f"sealed {label} differs from independently compiled program")
         self.checked_slots += 1

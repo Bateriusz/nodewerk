@@ -39,6 +39,12 @@ option(NW06_COMPILE_TONEMAP "Compile tonemap path" ON)
 option(NW10_COMPACT_PACKAGE
     "Compile the opt-in NWC1 compact-package decoder into the player closure"
     OFF)
+option(NW13_NATIVE_UHD_READER
+    "Compile native UHD admission into the full non-compact package reader"
+    ON)
+# The decoder-cost control disables this independently in both measured arms.
+# Normal shipping retains it; frozen and compact readers still reject native UHD.
+add_compile_definitions(NW13_NATIVE_UHD_READER=$<BOOL:${NW13_NATIVE_UHD_READER}>)
 option(NW10_BUILD_DECODER_TESTS
     "Build the shipped compact-decoder fuzz and parity harness"
     OFF)
@@ -322,6 +328,7 @@ target_compile_features(nw_package_player PUBLIC cxx_std_20)
 nw_apply_player_profile(nw_package_player)
 target_compile_definitions(nw_package_player PRIVATE
     NW10_COMPACT_PACKAGE=$<BOOL:${NW10_COMPACT_PACKAGE}>
+    NW06_COMPILE_INDEXED_INSTANCED_INDIRECT=$<BOOL:${NW06_COMPILE_INDEXED_INSTANCED_INDIRECT}>
 )
 if(NW05_FROZEN_EMBEDDED_SPECIALIZATION)
     target_compile_definitions(nw_package_player PRIVATE
