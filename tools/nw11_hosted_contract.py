@@ -14,25 +14,25 @@ import re
 import struct
 from dataclasses import dataclass
 
-# One active, independently frozen stock fixed-view inventory (post-#171).
-# Each value: phase, Git blob ID and SHA-256 of Git LF bytes. Runtime input
-# never sets these expectations. Historical receipts use the matching verifier
-# and source at 431ca44a (post-#170) or 56122628 (pre-#170), not this set.
-# These are bounded model authorities, not a complete binary build manifest.
-# In particular, hashing optional source is not proof of optional execution.
+# Current-only stock fixed-view source inventory after retained/multipart raster
+# integration. Each entry is phase, Git blob, SHA-256 of Git LF bytes. Replay
+# historical receipts only with their matching immutable checker and sources:
+# 89a55242 (25 entries), 431ca44a (20) and 56122628 (15). None is a fallback.
+# This is not a full build manifest; registering an operator or hashing its
+# source does not prove execution.
 MODEL_AUTHORITIES = {
     "tools/nw06_export.py": (
-        "stock lowering, fixed shader selection and camera constants", "99b11c43e6e0d42a00d18086fa201549307d2930",
-        "566a5709e945da2c5d16d3e8d08d0f77d5196023743dd1e34071b0a085b3afd1"),
+        "stock lowering, fixed shader selection and camera constants", "84c2b06ea15e82ed258e99436d3806a8aac166bf",
+        "809981b74dc1b67e778614f13a2ccc7dd194d007bcaca932f22cdc0f9b35f20d"),
     "tools/nw03_compiler.py": (
-        "parsed graph, typed operators and settings", "768164d1f8cb3862afdc9696389ffc8f71c54310",
-        "66771effc303f9d97eb786baf0ae8b3e03cf74b45d3103b73b962960862bb8bd"),
+        "parsed graph, typed operators and settings", "55ec957b043be3d7c5fb24c17347c309c6abae16",
+        "3563282af4dd21d8a890c9c57560bb988ddec334a88db8e5a610fd66dc319514"),
     "tools/nw05_optimizer.py": (
-        "optimized graph and materialization", "de46bec1e0ff4be00006eb52f94f8315946ca6dc",
-        "a5d680647058b54fb1c4df4e901638cfe8ff61dbfe5410ae59c922496531705f"),
+        "optimized graph and materialization", "806974be4dcfbee0712afe518bd4baa2955ed771",
+        "724c1e8af8af06a5d5d9c505e880bd12dfd0718177947fcc971053986c5a6bf8"),
     "tools/nw05_export.py": (
-        "effective dimensions and backend selection", "270b9a0082fecec572ca8e1a4bc1c9c18eae3da3",
-        "55a56a202228a7dc206619db94220b008b092c11015cfc0baff47e07aef2fb13"),
+        "effective dimensions and backend selection", "ad40132b0230b47eecf8c1a8c99e9e91aef337b0",
+        "a473e5396f371824cdcd11541061dd02ea1ae2aba3413c790b00af49a8f4b3f0"),
     "tools/nw11_contract.py": (
         "stock graph/config identity for header", "7f4c1f88413881462d9628b59c213325484bd36e",
         "716bd2f439a90cf72d2d3697573548baa4d2a34285087bd985a76f0901eeb9a8"),
@@ -49,17 +49,26 @@ MODEL_AUTHORITIES = {
         "authored stock scene and clock", "a1500ae3fd0d0aa6413515b22ec06f6ab25378c5",
         "093b8429d4e592e643dc2eb307ea751a0c78d6544961beb580ea56a9361b7091"),
     "tools/nw06_raster_contract.py": (
-        "parsed and optimized typed-operator registration", "34847d7907f2b76ffb5a9dc0cd883a2e3cb5f9c6",
-        "41cc18bf715b888928dfe4b99ad1e384e32dbf176ee52e08431487093d51287a"),
+        "parsed and optimized typed-operator registration", "d3ea403e4b12a1c2b72f5a75107e2ed2926af9e9",
+        "e6b21ed5e0b0981bf9a2a6c9929a956fb822dbbf3173bc3b1118080a6b327747"),
     "tools/nwp_package.py": (
-        "package writer/reader and shared validation guards", "ff0b992c408923c18f62c965af5f10807a8db6c1",
-        "d5da2fad0ae51ffd829d517b6150fb6e78298cc10a226a9ebb6298bd440be69a"),
+        "package writer/reader and shared validation guards", "1fbf7cea07fb5ee965178bfc847b2f121c081a37",
+        "feeeb39a5e3b0c1f3a16f2e609952028be1a4e675683a4ca4b45ce5e86d6792c"),
     "tools/nwp_raster.py": (
-        "shared package family/advertisement guards", "1dae06e8514aa181ad9ab1b9cdb0b6a7adec7d6e",
-        "1749561a0bccd6568029935e53d5a6ff281acb3dd1fe28e904003c2032ef5235"),
+        "shared package family/advertisement guards", "b54ce8929c8af08f2376aa8c9006d35f6a705c97",
+        "2a4970e7ce61152a523e75c9dbb94703efc3d7ffd0f01c606fdef5a9d7b9d3d4"),
+    "tools/nw06_retained_contract.py": (
+        "typed retained operator registry; stock selects none", "235d329a02d98004ab54a3783594c24d714ff96b",
+        "1384ea7c95f44a8bb0091afd32e6e6b9b641183a5308d1191fd4c30f2eea31cc"),
+    "tools/nw06_retained_layout.py": (
+        "family and role constants shared by registry and codec", "4233c4faad137604d73f077621aebcc4b8e7ef6b",
+        "6c984f5ab42fc71e094aab25246646c5f0091c0cb93e031faae5b9c60ac28f35"),
+    "tools/nwp_retained.py": (
+        "shared retained-package advertisement and initialization guards", "b287a860aa5c3ad1fcd7cb82f2722286fa4d9d7f",
+        "cfb42786b79fa8f859fced64255f6a76848357d98f1224d01f16bb56dfd0e0f9"),
     "tools/nw05_schedule.py": (
-        "logical schedule validation and retained report", "c13c9ecc41df3e0a1dd5eba62dd512275bf1dfe3",
-        "b815e7b8d199181ca71507bb94d879137f3229087527e25880566cf6401251e3"),
+        "logical schedule validation and retained report", "629a0e37f5ef1396f388779c157afd71dcfbc7bd",
+        "877111ee9652da5b60c0b62e337c38194817d49de016cff0f34657c322e1d558"),
     "tools/nw06_timeline.py": (
         "absolute camera key encoding and quantization", "88c067027b306dee2882b8a4737e1f53191418bc",
         "c481aafaf948387dfc4eea36f712385d970d3dcc182e6f56c8b49d4b1217a81e"),
@@ -282,6 +291,7 @@ _STOCK_CAMERA = ((0, 0.0), (320000, 2.094395160675049),
 def verify_decoded_stock_view(package):
     """Model/route witnesses only, not a general package validator or PE verifier."""
     import nwp_raster
+    import nwp_retained
 
     cap = package.capability
     _require(cap.profile_id == "nw.common.d3d12.fl12_0.sm6_0.v1"
@@ -290,6 +300,24 @@ def verify_decoded_stock_view(package):
              and not nwp_raster.present(package)
              and not nwp_raster.NEW_FRAME.intersection(cap.required_frame_instructions),
              "not the stock Common package route")
+    # Do not let an advertised typed buffer or a lone role on a partial
+    # package stand in for the stock graph, even without a complete program.
+    families = nwp_raster.FAMILIES | nwp_retained.FAMILIES
+    _require(not any(p.type in ("raster_parts_v2", nwp_retained.TYPE) for p in package.parameters)
+             and families.isdisjoint(r.pass_family for r in package.resources)
+             and families.isdisjoint(r.family for r in package.root_signatures)
+             and families.isdisjoint(s.family for s in package.shaders),
+             "not the stock Common package: retained or raster family/parameter")
+    # A retained init declaration alone is invisible to both emitted-record
+    # detectors. Check declarations and actual instructions independently.
+    retained_init = nwp_retained.INIT_GRAPHICS.keys()
+    _require(retained_init.isdisjoint(cap.required_init_instructions)
+             and retained_init.isdisjoint(i.opcode for i in package.initialization)
+             and not nwp_retained.present(package),
+             "not the stock Common package: retained route")
+    _require("frame.select_cue" not in cap.required_frame_instructions
+             and not any(i.opcode == "frame.select_cue" for i in package.frame),
+             "not the stock Common package: cue route")
     roles = ("frame.set_graphics_pipeline", "frame.execute_indirect", "frame.present")
     sequence = [(ins.opcode, tuple((op.type, op.value) for op in ins.operands))
                 for ins in package.frame if ins.opcode in roles]
@@ -298,6 +326,12 @@ def verify_decoded_stock_view(package):
         (roles[1], (("resource_ref", 7), ("u32", 1))),
         (roles[2], (("resource_ref", 19),))] and package.frame[-1].opcode == roles[2],
         "stock instanced draw or Present changed")
+    _require((len(package.shaders), len(package.initialization), len(package.frame)) == (9, 57, 33)
+             and [(r.resource_id, r.name, r.kind, r.usage, r.width, r.height)
+                  for r in package.resources if r.resource_id in (15, 17)] == [
+                      (15, "depth", "texture2d", "dsv", 1920, 1080),
+                      (17, "input", "texture2d", "rtv_srv", 1920, 1080)],
+             "not the stock FHD instanced package shape")
     for index, (tick, angle) in enumerate(_STOCK_CAMERA):
         for label, param_id, typ, fmt, value in (
                 ("tick", 26 + index, "uint", "<I", tick),
@@ -313,7 +347,9 @@ def verify_recorded_stock_nwp(raw):
     """Check a supplied artifact against the recorded Linux DXC 1.8.2407 A/B.
 
     The complete bytes matched at 431ca44a and its f6234103 integration tree
-    196a9c08. The model inventory does not attest or reproduce the full build.
+    196a9c08; later c1c48d65 integration reproduced them. The 3d17bdf8
+    integration independently round-tripped them with unchanged fixed shader
+    inputs, not a second DXC build. No Windows/native evidence is implied.
     """
     import nwp_package
 

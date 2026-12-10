@@ -1,5 +1,6 @@
 """Synthetic receipt controls backed by the real stock sources, not a native run."""
 import hashlib
+from contextlib import ExitStack
 from dataclasses import replace
 import tempfile
 import json
@@ -67,6 +68,7 @@ class TestPortableTaps(unittest.TestCase):
 
     def test_active_cohort_is_closed_and_crlf_is_only_text_normalization(self):
         admitted = {p: b.replace(b"\r\n", b"\n") for p, b in self.sources.items()}
+        self.assertEqual(len(admitted), 28)
         verify_model_sources({p: b.replace(b"\n", b"\r\n") for p, b in admitted.items()})
         # The actual historical bytes and historical verifier are checked by
         # replay against the immutable prior revision, not sourced by this
@@ -245,14 +247,22 @@ class TestStockRoute(unittest.TestCase):
     def setUpClass(cls):
         import nw03_compiler
         import nw05_optimizer
+        import nwp_package
         import nwp_raster
+        import nwp_retained
 
-        # On the stock path shared registrations and the lightweight package
-        # guards execute; forbid lazy Bunt lowering and heavy ownership parsing.
-        unused = ("nw06_raster", "nw06_raster_mesh", "nw06_raster_shaders")
-        with mock.patch.dict(sys.modules, dict.fromkeys(unused)), mock.patch.object(
-                nwp_raster, "parse_ownership", side_effect=AssertionError("unexpected raster ownership")), \
-                tempfile.TemporaryDirectory() as td:
+        # Cold *and* warm Python sessions must refuse heavy retained/raster or
+        # film lowering here. The lightweight shared package detectors do run.
+        dormant = ("nw06_raster", "nw06_raster_mesh", "nw06_raster_shaders",
+                   "nw06_retained", "nw06_retained_mesh", "nw06_retained_shaders",
+                   "nw06_multipart", "nw06_multipart_layout", "nwp_raster_multipart")
+        with ExitStack() as stack:
+            stack.enter_context(mock.patch.dict(sys.modules, dict.fromkeys(dormant)))
+            for module, name in ((nwp_raster, "parse_ownership"), (nwp_retained, "parse_ownership"),
+                                 (nw03_compiler, "_lower_film_shader"), (nwp_package, "_validate_cue_film"),
+                                 (nwp_package, "_film_overlay_clock")):
+                stack.enter_context(mock.patch.object(module, name, side_effect=AssertionError(name)))
+            td = stack.enter_context(tempfile.TemporaryDirectory())
             cls.parsed = nw03_compiler.load_graph(ROOT / GRAPH)
             cls.optimized = nw05_optimizer.optimize_graph(cls.parsed)
             cls.materialized = cls.optimized.materialize_document(
@@ -266,7 +276,9 @@ class TestStockRoute(unittest.TestCase):
                 verify_stock_graph_stage(stage)
                 # Same node count and IDs: a typed leaf OR the render selector
                 # is enough to leave the admitted stock graph.
-                for name, op in (("torus", "nw.mesh.box"), ("render", "nw.render.raster_passes")):
+                for name, op in (("torus", "nw.mesh.box"), ("render", "nw.render.raster_passes"),
+                                 ("torus", "nw.mesh.fragments"), ("render", "nw.render.retained_passes"),
+                                 ("torus", "nw.mesh.displaced_pair"), ("render", "nw.render.multipart")):
                     with self.subTest(node=name), self.assertRaisesRegex(ValueError, "typed graph"):
                         if isinstance(stage.nodes, dict):
                             rows = {**stage.nodes, name: replace(stage.nodes[name], operator_id=op)}
@@ -274,7 +286,8 @@ class TestStockRoute(unittest.TestCase):
                             rows = tuple(replace(n, operator_id=op) if n.node_id == name else n
                                          for n in stage.nodes)
                         verify_stock_graph_stage(replace(stage, nodes=rows))
-                for changed in ({"nw06_output_height": "720"}, {"raster_passes": "1"}):
+                for changed in ({"nw06_output_height": "720"}, {"raster_passes": "1"},
+                                {"retained_passes": "1"}, {"multipart": "1"}):
                     with self.subTest(setting=changed), self.assertRaisesRegex(ValueError, "settings"):
                         verify_stock_graph_stage(replace(stage, settings={**stage.settings, **changed}))
 
@@ -314,6 +327,95 @@ class TestStockRoute(unittest.TestCase):
         for role in ("frame.set_graphics_pipeline", "frame.execute_indirect", "frame.present"):
             with self.subTest(role=role), self.assertRaisesRegex(ValueError, "instanced"):
                 verify_decoded_stock_view(replace(p, frame=tuple(i for i in p.frame if i.opcode != role)))
+
+    def test_stock_capability_and_decoded_shape(self):
+        p = self.package
+        stock = {
+            "init.create_graphics_pipeline", "init.create_pipeline", "init.create_resource",
+            "init.create_root_signature", "init.dispatch", "init.set_descriptor_table",
+            "init.set_root_constants", "init.set_root_signature",
+        }
+        self.assertEqual(p.capability.required_init_instructions, tuple(sorted(stock)))
+        self.assertEqual({i.opcode for i in p.initialization}, stock)
+        self.assertEqual((len(p.shaders), len(p.initialization), len(p.frame)), (9, 57, 33))
+        # Changed counts or extent: these are decoded controls,
+        # not claims that the serializer would admit the mutated models.
+        for change in (dict(shaders=p.shaders[1:]), dict(initialization=p.initialization[1:]),
+                       dict(frame=(p.frame[0], *p.frame)), dict(resources=tuple(
+                           replace(r, height=720) if r.resource_id == 17 else r for r in p.resources))):
+            with self.subTest(field=next(iter(change))), self.assertRaisesRegex(ValueError, "shape"):
+                verify_decoded_stock_view(replace(p, **change))
+        for change in (dict(frame=(replace(p.frame[0], opcode="frame.select_cue"), *p.frame[1:])),
+                       dict(capability=replace(p.capability, required_frame_instructions=(
+                           *p.capability.required_frame_instructions, "frame.select_cue")))):
+            with self.subTest(field=next(iter(change))), self.assertRaisesRegex(ValueError, "cue"):
+                verify_decoded_stock_view(replace(p, **change))
+
+    def test_retained_init_declarations_and_emissions_are_separate(self):
+        import nwp_retained
+
+        p = self.package
+        stock_cap = p.capability
+        # Independent inventory: a shared detector must not make a new opcode
+        # implicitly covered. Each arm changes only the claim or the emission.
+        graphics_init = {"init.set_render_targets", "init.set_viewport_scissor",
+                         "init.set_indexed_mesh", "init.set_graphics_root_signature",
+                         "init.set_graphics_descriptor_table", "init.set_graphics_pipeline",
+                         "init.execute_indirect"}
+        self.assertEqual(set(nwp_retained.INIT_GRAPHICS), graphics_init)
+        for opcode in sorted(graphics_init):
+            claims = tuple(sorted((*stock_cap.required_init_instructions, opcode)))
+            for where, changed in (
+                    ("declared", replace(p, capability=replace(stock_cap, required_init_instructions=claims))),
+                    ("emitted", replace(p, initialization=(replace(p.initialization[0], opcode=opcode),
+                                                          *p.initialization[1:])))):
+                with self.subTest(opcode=opcode, where=where), self.assertRaisesRegex(ValueError, "retained"):
+                    verify_decoded_stock_view(changed)
+
+    def test_decoded_partial_roles_are_not_stock(self):
+        import nwp_raster
+        import nwp_retained
+
+        p = self.package
+        def first(rows, **changes):
+            return (replace(rows[0], **changes), *rows[1:])
+        for label, change in (
+                ("retained parameter", dict(parameters=first(p.parameters, type="retained_draws_v1"))),
+                ("retained resource", dict(resources=first(p.resources, pass_family="compute.nw06.retained_init"))),
+                ("retained root", dict(root_signatures=first(p.root_signatures, family="graphics.nw06.retained_surface"))),
+                ("retained shader", dict(shaders=first(p.shaders, family="compute.nw06.retained_output"))),
+                ("multipart parameter", dict(parameters=first(p.parameters, type="raster_parts_v2"))),
+                ("shared raster family", dict(root_signatures=first(p.root_signatures, family="graphics.nw06.raster_surface")))):
+            model = replace(p, **change)
+            with self.subTest(label=label):
+                with self.assertRaisesRegex(ValueError, "Common"):
+                    verify_decoded_stock_view(model)
+                # The stock role/parameter predicate must not be a tautological
+                # test of the two product presence helpers.
+                with mock.patch.object(nwp_raster, "present", return_value=False), \
+                        mock.patch.object(nwp_retained, "present", return_value=False), \
+                        self.assertRaisesRegex(ValueError, "family/parameter"):
+                    verify_decoded_stock_view(model)
+
+    def test_wire_rejects_retained_declaration_without_emission(self):
+        import nwp_package as wire
+
+        p = self.package
+        for opcode in ("init.set_indexed_mesh", "init.set_render_targets"):
+            with self.subTest(opcode=opcode):
+                cap = replace(p.capability, required_init_instructions=tuple(sorted(
+                    (*p.capability.required_init_instructions, opcode))))
+                cap = replace(cap, profile_fingerprint=cap.computed_profile_fingerprint())
+                # Produce an integrity-correct negative wire fixture: admit the
+                # real stock model, substitute only its serialized capability
+                # section, then restore the encoder before the ordinary decoder.
+                emit_cap = wire._encode_capability
+                with mock.patch.object(wire, "_encode_capability", return_value=emit_cap(cap)):
+                    raw = wire.encode_package(p)
+                with self.assertRaises(wire.PackageValidationError) as caught:
+                    wire.decode_package(raw)
+                self.assertEqual({d["code"] for d in caught.exception.diagnostics},
+                                 {"package_capability_instruction_mismatch"})
 
     def test_retimed_valid_camera_fails_even_with_identical_angles(self):
         import nw03_compiler
