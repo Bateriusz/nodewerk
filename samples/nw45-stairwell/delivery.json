@@ -15,7 +15,11 @@
   "tools": [
     "build.ps1"
   ],
-  "evidence": [],
+  "evidence": [
+    "evidence/north-wall-cpu-r9.png",
+    "evidence/gallery-traverse-cpu-r9.gif",
+    "evidence/north-wall-cpu-r9.json"
+  ],
   "score": {
     "source": "passage.song.json",
     "sha256": "eb53c5e16a64b9bf08d12f48e4be3738401befe8360ffdf6ea4b961ad8f693cf"

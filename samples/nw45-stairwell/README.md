@@ -108,8 +108,22 @@ Studio writes the existing default Common export settings explicitly.
 Use the ordinary master and export wrapper above; no special runtime is
 required. See the [recipe and remaining visual work](SOURCE-MAP.md#r9-north-wall-product-slice).
 
-The prior owner visual rejection remains open. This source increment does
-not establish original texture fidelity, native image parity or physical
-RTX performance. Near, far and grazing material views and a moving
-traverse must be evaluated on their recorded rendering path before this
-recipe is extended to other receivers.
+The [near/far/grazing comparison](evidence/north-wall-cpu-r9.png) and
+[eight-sample authored-camera traverse](evidence/gallery-traverse-cpu-r9.gif)
+show actual Nodewerk CPU output from the complete room, with the original
+lamps, bloom and tone chain. The left panels retain the clone and existing
+prelight/bump while disabling only postlight; the right panels use R9.
+The stills use diagnostic cameras at 160x90, and the traverse uses the
+unchanged authored camera at 96x54. Nearest-neighbor enlargement and sparse
+motion sampling are explicitly labeled. The shipping graph remains FHD.
+The [receipt](evidence/north-wall-cpu-r9.json) binds these results to the
+published source tree and records the source, ray, depth and export controls.
+
+The field is visibly active, but the result is soft periodic spots rather
+than convincing brick courses, mortar and surface wear. The authored
+traverse also gives the selected wall little screen area. This is a
+failed visual comparison to guide the next correction, not fidelity
+progress inferred from an RGB difference. The prior owner visual rejection
+remains open; do not extend this recipe to other children as accepted
+reconstruction. The CPU images and Linux diagnostic export establish no
+native image parity, real-time playback or physical RTX performance.

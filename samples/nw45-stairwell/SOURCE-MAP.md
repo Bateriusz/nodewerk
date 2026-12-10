@@ -249,12 +249,31 @@ and bump controls; compare selected raw color and unchanged hit/depth
 against all seven prior brick peers before spatial bloom. Keep the actual
 bloom and tone chain for product previews and motion.
 
-The first product image/motion comparisons, exact current Windows export
-and owner visual disposition remain distinct evidence. The earlier owner
-rejection still applies to the complete cinematic. The previous synthetic
+The first [product image comparison](evidence/north-wall-cpu-r9.png) and
+[sampled authored traverse](evidence/gallery-traverse-cpu-r9.gif) now use
+the actual room, lamps, bloom and tone through the unchanged CPU renderer.
+They compare the matched v1 control and R9 at reduced diagnostic extents;
+the shipping sources retain FHD and their original cameras. The
+[exact receipt](evidence/north-wall-cpu-r9.json) records all three constant
+diagnostic cameras, eight original-camera samples, unchanged depth in
+every pair, and all seven old brick peers unchanged before bloom. It also
+records ordinary whole-film Linux diagnostic export: 13 clips, 40 shader
+slots, and unchanged score/resources. The nine gallery shader roles are
+the only linked HLSL changes against the matched v1 control.
+
+The comparison exposes a remaining visible mismatch: broad soft periodic
+spots, without recognizable narrow mortar or source surface wear. The
+authored roof traverse provides limited coverage of this wall. Neither
+the nonzero RGB delta nor source reachability is fidelity approval. Inspect
+the authentic material/bitmap recipe and try the smallest existing-field
+parameter correction before proposing another shared capability or
+applying the recipe to other children.
+
+Exact current Windows export and owner visual disposition remain distinct
+evidence. The earlier owner rejection still applies to the complete
+cinematic. The previous synthetic
 DeviceRemoved51 and unqualified synthetic depth/re-entry claim retain
 their historical scope under the [adopted claim split](https://github.com/Bateriusz/nodewerk/issues/133#issuecomment-7579348303).
-The next finite step is to inspect this actual wall at near, far and grazing
-views under its unchanged lamps and during the existing camera traverse,
-before applying a recipe to additional scenes or introducing another
-support dependency.
+The CPU receipt is not native execution, a real-time motion capture or
+physical RTX qualification. It does not replace the required aligned
+product comparison and owner acceptance.
