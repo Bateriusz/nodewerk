@@ -38,7 +38,7 @@ def stamp(record):
         if type(x) in (str, int) or x is None:
             return x
         raise ValueError("not a frozen fixture receipt")
-    return digest(json.dumps(["nw13-e3.2d-model-v3", value(record)],
+    return digest(json.dumps(["nw13-e3.2d-model-v4", value(record)],
                              ensure_ascii=True, separators=(",", ":")).encode("ascii"))
 
 
@@ -100,6 +100,7 @@ class Link:
 
 @dataclass(frozen=True)
 class Delivery:
+    packager_id: str  # principal responsible for this frozen packaging receipt
     scope: Scope
     final_receipt: str
     pe: bytes
@@ -109,6 +110,7 @@ class Delivery:
 
 @dataclass(frozen=True)
 class Trace:
+    submitter_id: str  # principal responsible for the frozen submitted trace
     compiles: tuple[Compile, ...]
     preliminary: Link
     final: Link
@@ -140,7 +142,11 @@ class Authority:
     header_digest: str
     final_recipe: str
     preliminary_recipe: str
+    # All three are independently prescribed IDs in one principal namespace.
+    # A build origin is not either the submitter identity or the packager identity.
     recorder_origin: str
+    submitter_id: str
+    packager_id: str
     # Pins come from the trusted driver before submission; rows are separately
     # available (or missing) immutable return-recorder evidence. Neither is
     # produced by rehashing a submitted trace, its delivery, or its Archive.
@@ -267,6 +273,40 @@ def _delivery_framing(image, package, manifest):
     return None
 
 
+def _distinct_return_slots(*enrollments):
+    """Check all *available* commitments across the fixed two/four role slots.
+
+    A digest identifies a complete typed return, including its scope and phase,
+    not just its raw bytes. A trusted pin shared by incompatible slots is a
+    contradiction even if neither body is available. If just one side has a
+    body, its canonical commitment can still expose a misplaced trusted pin.
+    An otherwise unidentifiable, missing row remains unavailable.
+    """
+    # These are already enrolled non-return commitments in the same stamp
+    # domain. They cannot be raw-return receipts, even if bodies are missing.
+    other_kinds = {pin for e in enrollments for pin in (e.reference_id,e.archive_id) if pin is not None}
+    seen = {}
+    for arm, e in enumerate(enrollments):
+        _need(type(e.return_ids) is tuple and len(e.return_ids) == 2
+              and type(e.returns) is tuple and len(e.returns) == 2)
+        for phase, (anchor, record) in enumerate(zip(e.return_ids, e.returns)):
+            _need(anchor is None or pe._hex(anchor,64))
+            _need(record is None or type(record) is RawReturn)
+            slot = (arm, phase)
+            for identity in (anchor, None if record is None else stamp(record)):
+                if identity is not None:
+                    _need(identity not in other_kinds and seen.setdefault(identity,slot) == slot)
+
+
+def _check_principals(e, t):
+    """The authority enrolls principals. The two frozen records identify their actors."""
+    _need(type(t) is Trace and type(t.delivery) is Delivery)
+    _need(all(pe._hex(actor,64) for actor in
+              (e.recorder_origin,e.submitter_id,e.packager_id,t.submitter_id,t.delivery.packager_id)))
+    _need(t.submitter_id == e.submitter_id and t.delivery.packager_id == e.packager_id
+          and e.recorder_origin not in (e.submitter_id,e.packager_id))
+
+
 def _match_return(e, scope, link, index):
     """Only the independently enrolled before-packaging observation can prove raw."""
     record, anchor = e.returns[index], e.return_ids[index]
@@ -312,11 +352,9 @@ def observe(enrollment: Authority, trace: Trace, reference: Reference | None,
         _need(pe._hex(enrollment.tool, 64) and pe._hex(enrollment.final_recipe, 64)
               and pe._hex(enrollment.reference_origin, 64) and enrollment.reference_origin != scope.origin)
         _need(pe._hex(enrollment.preliminary_recipe,64) and pe._hex(enrollment.recorder_origin,64)
-              and enrollment.recorder_origin not in (scope.origin,enrollment.reference_origin)
-              and type(enrollment.returns) is tuple and len(enrollment.returns) == 2
-              and type(enrollment.return_ids) is tuple and len(enrollment.return_ids) == 2)
-        before, after = enrollment.return_ids
-        _need(before is None or after is None or before != after)
+              and enrollment.recorder_origin not in (scope.origin,enrollment.reference_origin))
+        _check_principals(enrollment, trace)
+        _distinct_return_slots(enrollment)
         _need(type(trace.delivery.nwp) is bytes and type(trace.delivery.manifest) is bytes
               and digest(trace.delivery.nwp) == enrollment.pins.nwp_sha256
               and digest(trace.delivery.manifest) == enrollment.pins.manifest_sha256)
@@ -415,8 +453,11 @@ def observe_pair(a, b) -> Result:
         _need((first.key.revision, first.key.run, first.key.attempt)
               == (second.key.revision, second.key.run, second.key.attempt))
         _need(all(row[0].reference_origin not in (first.origin, second.origin) for row in (a, b)))
-        _need(all(row[0].recorder_origin not in (first.origin, second.origin,
-                  a[0].reference_origin, b[0].reference_origin) for row in (a,b)))
+        # Before any missing-body result, check the shared A/B namespace.
+        _distinct_return_slots(a[0], b[0])
+        non_recorders = (first.origin,second.origin,a[0].reference_origin,b[0].reference_origin,
+                         a[0].submitter_id,b[0].submitter_id,a[0].packager_id,b[0].packager_id)
+        _need(all(row[0].recorder_origin not in non_recorders for row in (a,b)))
         verdicts = tuple(observe(*row) for row in (a, b))
         _need(Result.INVALID not in verdicts)
         da, db = a[1].delivery, b[1].delivery

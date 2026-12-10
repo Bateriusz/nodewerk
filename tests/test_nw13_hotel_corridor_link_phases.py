@@ -52,7 +52,10 @@ def model(source, original, slot="a", *, equal=False, recompile=False, pre_edit=
     pre_bytes = bytearray(fixed)
     if not equal:
         pre_bytes[-1] ^= 1
-    recorder = m.digest(("fixture-return-recorder-"+slot).encode())
+    # Stable comparable fixture principal IDs, not build/path origins. The
+    # trusted driver enrolls principals before constructing submission or delivery.
+    ids = {x:m.digest(("fixture-principal/"+x).encode()) for x in ("record-"+slot,"submit-"+slot,"package-"+slot)}
+    recorder, submitter, packager = (ids[x+"-"+slot] for x in ("record","submit","package"))
     recorded_path = bytearray()  # a second simulated same-path linker, owned by the recorder
     def capture(phase, seq, recipe):
         snapshot = bytes(recorded_path)
@@ -85,12 +88,12 @@ def model(source, original, slot="a", *, equal=False, recompile=False, pre_edit=
     nw05_export._refresh_manifest_sha256(metadata)
     manifest = nw05_export.optimizer.manifest_bytes(metadata)
     embedded = nw05_export.embed_package(final.raw, shipped.nwp, manifest)
-    delivered = m.Delivery(p, m.stamp(final), embedded, shipped.nwp, manifest)
+    delivered = m.Delivery(packager, p, m.stamp(final), embedded, shipped.nwp, manifest)
     pins = replace(e.pins, pe_sha256=m.digest(embedded), manifest_sha256=m.digest(manifest))
-    trace = m.Trace(compiles, pre, final, delivered)
+    trace = m.Trace(submitter, compiles, pre, final, delivered)
     archive = retain(p, trace)
     enrolled = m.Authority(pins, c.tool, c.argv, m.digest(original.header),
-                           final_recipe, pre_recipe, recorder, anchors, returns, e.reference_origin, m.stamp(reference), m.stamp(archive))
+                           final_recipe, pre_recipe, recorder, submitter, packager, anchors, returns, e.reference_origin, m.stamp(reference), m.stamp(archive))
     return enrolled, trace, reference, archive
 
 
@@ -495,3 +498,76 @@ def test_ambiguous_neutral_body_unavailable_even_with_custody(case,monkeypatch):
     assert decoder(opaque,d.nwp,d.manifest) is None
     monkeypatch.setattr(m,"_delivery_framing",lambda image,p,j: decoder(opaque,p,j))
     assert m.observe(e,t,r,a) is m.Result.UNAVAILABLE
+
+@pytest.mark.parametrize("role", ["submitter","packager"])
+@pytest.mark.parametrize("variant", ["record-disagrees","enrollment-disagrees","recorder-alias"])
+def test_enrolled_principal_bound_to_frozen_record_even_without_return(case,role,variant):
+    e,t,r,a = case
+    e = replace(e,returns=(None,None))
+    new_id = e.recorder_origin if variant=="recorder-alias" else m.digest(b"another fixture principal")
+    if variant != "record-disagrees":
+        e = replace(e,**{role+"_id":new_id})
+    if variant != "enrollment-disagrees":
+        t = (replace(t,submitter_id=new_id) if role=="submitter"
+             else replace(t,delivery=replace(t.delivery,packager_id=new_id)))
+    assert m.observe(e,t,None,None) is m.Result.INVALID
+
+
+def test_principals_in_same_namespace_do_not_identify_a_build(case):
+    e,t,r,a=case
+    assert {e.submitter_id,e.packager_id,e.recorder_origin}.isdisjoint({t.final.scope.origin,e.reference_origin})
+    assert t.submitter_id==e.submitter_id and t.delivery.packager_id==e.packager_id
+    assert m.observe(e,t,r,a) is m.Result.ABSTRACT_PHASE_MODEL_ONLY
+    assert m.observe(replace(e,returns=(None,None)),t,r,a) is m.Result.UNAVAILABLE
+
+
+@pytest.mark.parametrize("other_role", ["submitter","packager"])
+def test_recorder_not_other_arms_enrolled_actor(case,other_role,source,original):
+    b = model(source,original,"b")
+    be,bt,br,ba=b
+    principal=case[0].recorder_origin
+    be=replace(be,**{other_role+"_id":principal},returns=(None,None))
+    bt=(replace(bt,submitter_id=principal) if other_role=="submitter" else
+        replace(bt,delivery=replace(bt.delivery,packager_id=principal)))
+    assert m.observe(be,bt,None,None) is m.Result.UNAVAILABLE
+    assert m.observe_pair(case,(be,bt,None,None)) is m.Result.INVALID
+
+
+@pytest.mark.parametrize("a_phase,b_phase", [(0,0),(0,1),(1,0),(1,1)])
+@pytest.mark.parametrize("donor_evidence", ["anchor-only","body-only","both"])
+def test_missing_body_does_not_hide_trusted_cross_arm_commitment(case,source,original,
+                                                                 a_phase,b_phase,donor_evidence):
+    ae,at,_,_=case
+    be,bt,_,_=model(source,original,"b")
+    donor = ae.return_ids[a_phase]
+    assert donor != be.return_ids[b_phase]
+    if donor_evidence == "anchor-only":
+        ae=replace(ae,returns=_slot(ae.returns,a_phase,None))
+    elif donor_evidence == "body-only":
+        ae=replace(ae,return_ids=_slot(ae.return_ids,a_phase,None))
+    be=replace(be,returns=_slot(be.returns,b_phase,None),return_ids=_slot(be.return_ids,b_phase,donor))
+    assert m.observe_pair((ae,at,None,None),(be,bt,None,None)) is m.Result.INVALID
+
+
+@pytest.mark.parametrize("phase", [0,1])
+def test_sibling_body_exposes_cross_phase_pin_even_with_other_anchor_missing(case,phase):
+    e,t,r,a=case
+    other=1-phase
+    rows=_slot(e.returns,phase,None)
+    ids=_slot(_slot(e.return_ids,phase,e.return_ids[other]),other,None)
+    assert m.observe(replace(e,returns=rows,return_ids=ids),t,None,None) is m.Result.INVALID
+    assert m.observe(replace(e,returns=rows),t,r,a) is m.Result.UNAVAILABLE
+
+@pytest.mark.parametrize("kind", ["archive_id","reference_id"])
+def test_known_nonreturn_commitment_cannot_fill_absent_return(case,kind):
+    e,t,r,a=case
+    ee=replace(e,returns=(None,None),return_ids=(None,getattr(e,kind)))
+    assert m.observe(ee,t,None,None) is m.Result.INVALID
+
+
+def test_recorder_is_independent_even_when_submitter_also_packages(case):
+    e,t,r,a=case
+    principal=e.submitter_id
+    valid=_retained_case(replace(e,packager_id=principal),
+                         replace(t,delivery=replace(t.delivery,packager_id=principal)),r)
+    assert m.observe(*valid) is m.Result.ABSTRACT_PHASE_MODEL_ONLY
