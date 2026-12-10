@@ -17,7 +17,11 @@ if(NOT CMAKE_CXX_COMPILER_VERSION VERSION_EQUAL pinned_compiler OR NOT active_sd
 endif()
 add_library(nw160_job_owner OBJECT private_job.cpp occupied_job.cpp)
 add_executable(nw160_check_empty_job check_job.cpp)
-foreach(t IN ITEMS nw160_job_owner nw160_check_empty_job)
+# Build the fixed worker body only. Do not link it into the historical
+# childless check or provide an occupied launcher before host qualification.
+add_library(nw160_fixed_worker STATIC fixed_worker.cpp)
+target_link_libraries(nw160_fixed_worker PUBLIC kernel32 kernelbase)
+foreach(t IN ITEMS nw160_job_owner nw160_check_empty_job nw160_fixed_worker)
   target_compile_features(${t} PRIVATE cxx_std_17)
   set_target_properties(${t} PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded")
   target_compile_definitions(${t} PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)

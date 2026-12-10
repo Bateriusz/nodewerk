@@ -51,3 +51,36 @@ exact pair/resume ownership, arbiter/guard, watchdog and actual normal and
 last-close fixtures are not implemented by this increment. Do not execute a
 native occupied fixture until the independent external-stop gate is established
 and the coordinator authorizes qualification.
+
+## Fixed worker body (N3-B.1; no occupied launch)
+
+`nw160_fixed_worker` is an isolated static library, not an EXE or an arbitrary
+command runner. Its only inputs are one of two fixed modes and the two borrowed
+event handles. The future monitor must create distinct, dedicated, initially
+nonsignaled **manual-reset** events, pass exactly their allowlisted handles,
+and retain and close them according to their respective ownership roles. The
+child needs SYNCHRONIZE on both and EVENT_MODIFY_STATE on readiness only.
+Numeric aliases and distinct handles of the same object are rejected. The
+worker signals readiness and waits once on unblock. A normal release is
+distinct from an erroneous unblock in the last-close control, expiration of
+the normal wait, a voluntary last-close exit or a fixture error. No thread,
+process or job is opened, created, resumed, stopped or closed by this body.
+
+A voluntary last-close exit requires a successful finite unsignaled wait and
+at least 20 seconds on the worker's monotonic clock. Early timeout, invalid
+clocks or overflow are errors, never evidence of job termination. The
+worker's floor is only its own safeguard: the external arbiter must use **its
+own pre-release observation**, not the readiness timestamp, to compute the
+conservative earliest voluntary exit; compare retained process observations
+within that floor and the original arm deadline. An exit code alone is not
+proof that the job killed the worker, even if it is not one of these codes.
+There is no occupied entry point, external stop, automatic execution or
+hardware qualification in this increment.
+
+To exercise the exact source's Windows API calls with controlled values
+on Linux (no Win32 or real elapsed-time evidence), from this directory:
+
+```sh
+g++ -std=c++17 -Wall -Wextra -Werror -pedantic -Iapi_double -I. fixed_worker.cpp api_double/check_fixed_worker.cpp -o /tmp/nw160-fixed-worker-check
+/tmp/nw160-fixed-worker-check
+```

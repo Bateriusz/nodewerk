@@ -28,3 +28,10 @@ BOOL GetHandleInformation(HANDLE, DWORD*);
 DWORD GetProcessId(HANDLE);
 BOOL GetProcessTimes(HANDLE, FILETIME*, FILETIME*, FILETIME*, FILETIME*);
 BOOL IsProcessInJob(HANDLE, HANDLE, BOOL*);
+
+using LONGLONG = std::int64_t;
+struct LARGE_INTEGER { LONGLONG QuadPart; };
+BOOL CompareObjectHandles(HANDLE, HANDLE);
+BOOL QueryPerformanceFrequency(LARGE_INTEGER*);
+BOOL QueryPerformanceCounter(LARGE_INTEGER*);
+BOOL SetEvent(HANDLE);
