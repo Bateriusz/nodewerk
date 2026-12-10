@@ -318,6 +318,25 @@ def test_actual_raster_resolution_precedence_and_unrelated_path():
     assert export._graph_render_dimensions(other, optimizer.optimize_graph(other)) == before
 
 
+def test_native_nw07_width_override_preserves_absent_axis_and_roundtrips(native_helper,tmp_path):
+    raw=changed(nw07_output_width=384).replace("param direction -0.4 -1 -0.3", "param direction 0 -1 0")
+    source=tmp_path/"presentation.nwgraph";source.write_text(raw,encoding="utf-8")
+    authored=compiler.load_graph(source);identity=authored.semantic_identity()
+    assert not identity.is_test
+    assert export._graph_render_dimensions(authored,optimizer.optimize_graph(authored))==(384,1080)
+    payload=json.loads(native(native_helper,"export-json",source).stdout)
+    assert payload["compiler_settings"]["nw07_output_width"]==384
+    assert "nw07_output_height" not in payload["compiler_settings"]
+    schema_validator.validate_instance(payload,json.loads((ROOT/"schemas/nwgraph-v1.schema.json").read_text()))
+    for command in ("canonical","migrate"):
+        result=native(native_helper,command,source)
+        assert result.returncode==0,result.stdout
+        saved=tmp_path/(command+".nwgraph");saved.write_text(result.stdout,encoding="utf-8")
+        reopened=json.loads(native(native_helper,"export-json",saved).stdout)["compiler_settings"]
+        assert reopened["nw07_output_width"]==384 and "nw07_output_height" not in reopened
+        assert native(native_helper,"digest",saved).stdout.strip()==identity.digest
+
+
 @pytest.mark.parametrize("axis", [1, 8193, 320.0, True])
 def test_direct_raster_bound_precedes_compiler_and_output(tmp_path, axis):
     source = document()
@@ -416,7 +435,8 @@ def test_nw07_rejection_has_diagnostics_and_keeps_ordinary_ir_route(native_helpe
     session = editor.GraphEditorSession.create_nw07_proof()
     assert session.semantic_digest_provenance == "nw02-rejected"
     assert not session.semantic_digest_canonical
-    assert len(session.semantic_digest_status.diagnostics) == 4
+    assert {row["message"] for row in session.semantic_digest_status.diagnostics} == {
+        "unknown compiler setting 'nw07_loop_ticks'", "unknown compiler setting 'nw07_loop_seconds'"}
     assert all(row["source"]["line"] for row in session.semantic_digest_status.diagnostics)
     assert session.to_report()["semantic_digest_diagnostics"]
     optimized = optimizer.optimize_graph(session.document)

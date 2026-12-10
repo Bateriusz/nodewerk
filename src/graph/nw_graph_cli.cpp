@@ -412,6 +412,8 @@ std::string DocumentJson(const GraphDocument& document) {
     if (document.settings.nw06_frames_in_flight) out << ",\"nw06_frames_in_flight\":" << *document.settings.nw06_frames_in_flight;
     if (document.settings.nw06_frame_step_numerator) out << ",\"nw06_frame_step_numerator\":" << *document.settings.nw06_frame_step_numerator;
     if (document.settings.nw06_frame_step_denominator) out << ",\"nw06_frame_step_denominator\":" << *document.settings.nw06_frame_step_denominator;
+    if (document.settings.nw07_output_width) out << ",\"nw07_output_width\":" << *document.settings.nw07_output_width;
+    if (document.settings.nw07_output_height) out << ",\"nw07_output_height\":" << *document.settings.nw07_output_height;
     out << "},\"nodes\":[";
     for (std::size_t i = 0; i < document.nodes.size(); ++i) {
         const NodeDefinition& node = document.nodes[i];

@@ -900,6 +900,17 @@ PARAM_RULES: dict[str, dict[str, dict[str, Any]]] = {
     },
 }
 
+import nw06_raster_contract as _raster_contract
+KNOWN_OPERATORS.update(_raster_contract.RASTER_OPERATORS)
+for _op, (_type, _residency, _inputs, _params) in _raster_contract.OPERATORS.items():
+    OPERATOR_INPUTS[_op] = set(_inputs)
+    _out = "image" if _op == "nw.render.raster_passes" else "out"
+    OUTPUT_PORTS[_op] = {_out}
+    PORT_SPECS[_op] = {
+        "inputs": {name: (typ, 1, residency) for name, (typ, residency) in _inputs.items()},
+        "outputs": {_out: (_type, 1, _residency)},
+    }
+
 SHADER_SEED_BEHAVIORS = {
     "nw.control.seed": {"explicit", "derived-from-graph", "node-id", "derived"},
     "nw.proc.hash_noise": {"explicit", "derived", "derived-from-upstream"},
@@ -1286,7 +1297,8 @@ def parse_graph_text(
             operator_id, version = tokens[2].split("@", 1)
             film_composition = operator_id in FILM_COMPOSITION_OPERATORS
             frequency = "initialization" if film_composition else "frame"
-            residency = "logical" if film_composition else "cpu"
+            residency = (_raster_contract.OPERATORS[operator_id][1] if operator_id in _raster_contract.OPERATORS
+                         else "logical" if film_composition else "cpu")
             film_seed: str | None = None
             for attribute in tokens[3:]:
                 if attribute.startswith("frequency="):
@@ -1972,6 +1984,14 @@ def _validate_film_composition_params(node: GraphNode) -> list[dict[str, Any]]:
 
 
 def _validate_node_parameters(node: GraphNode) -> list[dict[str, Any]]:
+    if node.operator_id in _raster_contract.RASTER_OPERATORS:
+        import nw06_raster
+        try:
+            nw06_raster.node_values(node)
+            return []
+        except (ValueError, TypeError, OverflowError) as exc:
+            return [_diagnostic("invalid_raster_source", str(exc), node_id=node.node_id,
+                                operator_id=node.operator_id)]
     if node.operator_id in FILM_COMPOSITION_OPERATORS:
         return _validate_film_composition_params(node)
     diagnostics: list[dict[str, Any]] = []
@@ -2470,6 +2490,7 @@ def validate_graph_document(document: GraphDocument) -> list[dict[str, Any]]:
         diagnostics.extend(_validate_node_parameters(node))
         input_specs = PORT_SPECS.get(node.operator_id, {}).get("inputs", {})
         required_inputs = set(input_specs)
+        required_inputs.difference_update(_raster_contract.OPTIONAL_INPUTS.get(node.operator_id, ()))
         if node.operator_id == FILM_COMPOSITION_ROOT:
             required_inputs.discard("coda")  # score-end is an ordinary film ending
         for missing in sorted(required_inputs - set(node.inputs)):
@@ -2640,6 +2661,12 @@ def validate_graph_document(document: GraphDocument) -> list[dict[str, Any]]:
                 except (ValueError,TypeError,KeyError,IndexError,AttributeError,OverflowError) as exc:
                     diagnostics.append(_diagnostic("invalid_geometry_precision",str(exc),node_id=n.node_id,
                                                    operator_id=n.operator_id,port_id="geometry"))
+    if not diagnostics and any(n.operator_id in _raster_contract.RASTER_OPERATORS for n in document.nodes.values()):
+        import nw06_raster
+        try:
+            nw06_raster.read(document)
+        except (ValueError, TypeError, KeyError, IndexError, OverflowError) as exc:
+            diagnostics.append(_diagnostic("invalid_raster_source", str(exc)))
     return diagnostics
 
 
@@ -3659,7 +3686,7 @@ def _compiler_fingerprint(
                 "generated": [shader.specialization_key for shader in generated],
                 "dxc_identity": dxc_identity,
                 "optimization": optimization,
-                "bindings": nwp_package.PASS_FAMILY_BINDINGS,
+                "bindings": nwp_package.COMPILER_V1_PASS_FAMILY_BINDINGS,
             }
         )
     )
@@ -4009,6 +4036,40 @@ def compile_package(
         except (KeyError, ValueError, TypeError, OSError) as exc:
             raise CompilerError(f"whole-film package admission failed: {exc}",
                                 getattr(exc, "diagnostics", ())) from exc
+    if any(n.operator_id=="nw.render.raster_passes" for n in document.nodes.values()):
+        # The public package-only CLI uses the same typed raster backend as
+        # ordinary standalone export. Authored dimensions remain authoritative;
+        # generic ShaderExpr/identity/dispatch overrides cannot replace a role.
+        if film_reconstruction or any(value is not None for value in (
+                dev_sidecar_path,semantic_digest_override,semantic_digest_test_identity,
+                shader_thread_group,dispatch_groups,image_width,image_height,generated_shaders_override)):
+            raise CompilerError("procedural raster compilation requires authored dimensions and has no shader or identity overrides")
+        import nw05_optimizer
+        import nw06_export
+        import nw06_raster
+        try:
+            identity=document.semantic_identity()
+            if identity.is_test and not allow_test_payloads:
+                raise CompilerError("procedural raster release compilation requires the native canonical source identity")
+            optimized=nw05_optimizer.optimize_graph(document)
+            materialized=optimized.materialize_document(apply_accepted_fusions=False)
+            scene=nw06_raster.read(materialized)
+            output_path.parent.mkdir(parents=True,exist_ok=True)
+            with tempfile.TemporaryDirectory(prefix=".nw03-raster-",dir=output_path.parent) as temp:
+                payload,package,report=nw06_export.compile_profile_package(optimized,materialized,Path(temp)/"raster.nwp",
+                    dxc_executable=dxc_executable,optimization=optimization,allow_unpinned_dxc=allow_unpinned_dxc,
+                    allow_test_payloads=allow_test_payloads,width=scene.width,height=scene.height)
+                if package.flags&1:
+                    leakage=nwp_package.check_release_leakage(payload)
+                    if leakage:raise CompilerError("release package leakage check failed: "+"; ".join(leakage))
+                report["source_graph"]["canonical_semantic_digest"]=identity.digest
+                report["source_graph"]["semantic_digest_test_identity"]=identity.is_test
+                _atomic_write(output_path,payload)
+            if report_path is not None:
+                _atomic_write(Path(report_path),(json.dumps(report,indent=2,sort_keys=True)+"\n").encode())
+            return report
+        except (KeyError,ValueError,TypeError,OSError) as exc:
+            raise CompilerError(f"procedural raster package admission failed: {exc}",getattr(exc,"diagnostics",())) from exc
     film_dispatch = None
     film_workload = None
     film_roots = [root for root in _reachable_shader_roots(document) if root.operator_id == "nw.shader.film"]
@@ -4150,7 +4211,7 @@ def compile_package(
     bindings_identity = sha256_hex(
         nwp_package.canonical_json_bytes(
             {
-                "pass_family_bindings": nwp_package.PASS_FAMILY_BINDINGS,
+                "pass_family_bindings": nwp_package.COMPILER_V1_PASS_FAMILY_BINDINGS,
                 "convention": ROOT_SIGNATURE_CONVENTION,
             }
         )

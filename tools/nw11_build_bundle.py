@@ -55,6 +55,7 @@ TOOL_FILES = (
     "nw07_evidence.py",
     "nw07_contract.py",
     "nwp_package.py",
+    "nwp_raster.py",
     "offline_shader_pack.py",
 )
 SUPPORT_FILES = (

@@ -277,12 +277,17 @@
     "productions/nw26/sopho-b-control-06.json",
     "productions/nw26/sopho-b-control-07.json",
     "productions/nw26/sopho-b-control-08.json",
-    "productions/nw26/sopho-b-control-09.json"
+    "productions/nw26/sopho-b-control-09.json",
+    "samples/candytron-opening/bunt.nwgraph"
   ],
   "whole_film": {
     "id": "nw20.the_cube",
     "graph": "productions/nw20/the_cube.nwgraph",
-    "profiles": ["1080p", "1440p", "2160p"],
+    "profiles": [
+      "1080p",
+      "1440p",
+      "2160p"
+    ],
     "shots": [
       "productions/nw20/c_break.production.json",
       "productions/nw20/c_intro.production.json",

@@ -31,6 +31,7 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 import nw03_compiler as nw03
 import nw03_oracle as oracle
 import nwp_package as nwp
+import nw06_raster_contract as raster_contract
 
 
 IR_FORMAT = "nw05-optimized-ir"
@@ -1401,7 +1402,8 @@ def _build_ir_nodes(
         node = document.nodes[node_id]
         params = (
             {name: tuple(value) for name, value in node.params.items()}
-            if node.operator_id in {"nw.shader.film","nw.geom.section_loft"} else _normalised_params(node.params)
+            if node.operator_id in {"nw.shader.film","nw.geom.section_loft"} | raster_contract.RASTER_OPERATORS
+            else _normalised_params(node.params)
         )
         inputs: list[IRInput] = []
         for port, (source_node, source_port) in sorted(node.inputs.items()):
@@ -2381,6 +2383,9 @@ def build_link_manifest(
                 "player.nw06.tonemap",
             ]
         )
+    if "nw.render.raster_passes" in used_operators:
+        runtime_implementations.extend(("player.nw06.gpu-initialization",
+                                        "player.nw06.indexed-instanced-indirect"))
     runtime_implementations = sorted(set(runtime_implementations))
 
     runtime_requirements = {
