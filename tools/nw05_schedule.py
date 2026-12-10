@@ -503,7 +503,7 @@ def _usage_state(usage: str) -> str:
         return "NON_PIXEL_SHADER_RESOURCE"
     if usage in {"rtv", "rtv_srv"}:
         return "RENDER_TARGET"
-    if usage == "dsv":
+    if usage in ("dsv", "dsv_srv"):
         return "DEPTH_WRITE"
     if usage == "readback":
         return "COPY_DEST"
@@ -590,6 +590,9 @@ def build_logical_schedule(
     # transient alias pool.
     initialization_roots: set[int] = set()
     init_bound: dict[int, int] = {}
+    retained_root = None
+    retained_bound: dict[int, str] = {}
+    root_by_id = {root.root_signature_id: root for root in package.root_signatures}
 
     for index, instruction in enumerate(package.initialization):
         initialization_order.append(instruction.opcode)
@@ -597,6 +600,9 @@ def build_logical_schedule(
         if opcode in {"init.set_root_signature", "init.set_graphics_root_signature"}:
             # A root-signature switch invalidates prior descriptor bindings.
             init_bound.clear()
+            record = root_by_id.get(instruction.operands[0].value) if instruction.operands else None
+            retained_root = record if record and record.family in {"compute.nw06.retained_init", "graphics.nw06.retained_surface"} else None
+            retained_bound.clear()
         elif opcode in {
             "init.set_descriptor_table",
             "init.set_graphics_descriptor_table",
@@ -604,10 +610,24 @@ def build_logical_schedule(
             "init.set_graphics_root_constants",
         }:
             for resource_id in _resource_refs(instruction):
-                if resource_id in resources_by_id:
-                    init_bound[resource_id] = resource_id
+                if resource_id not in resources_by_id:
+                    continue
+                if retained_root and opcode in {"init.set_descriptor_table", "init.set_graphics_descriptor_table"}:
+                    parameter = instruction.operands[0].value
+                    binding = next((b for b in retained_root.bindings if b.root_parameter == parameter), None)
+                    if binding:
+                        retained_bound[resource_id] = binding.usage
+                    continue
+                init_bound[resource_id] = resource_id
         elif opcode == "init.dispatch":
             initialization_roots.update(init_bound)
+            for rid, usage in retained_bound.items():
+                if usage == "uav":
+                    initialization_roots.add(rid)
+                access_by_id[rid].append(ResourceAccess("initialization", index, opcode,
+                    "write" if usage == "uav" else "read", _usage_state(usage)))
+        elif opcode == "init.set_render_targets":
+            initialization_roots.update(_resource_refs(instruction))
         elif opcode in {
             "init.upload_resource",
             "init.copy_buffer",
@@ -622,22 +642,30 @@ def build_logical_schedule(
         for resource_id in _resource_refs(instruction):
             if resource_id not in resources_by_id:
                 continue
-            access = "write" if opcode.startswith("init.") else "read"
+            usage = resources_by_id[resource_id].usage
+            access = "write"
+            state = _usage_state(usage)
+            if opcode in {"init.set_graphics_descriptor_table", "init.set_descriptor_table"} and resource_id in retained_bound:
+                access, state = "read", _usage_state(retained_bound[resource_id])
+            elif opcode == "init.execute_indirect":
+                access, state = "read", "INDIRECT_ARGUMENT"
+            elif opcode == "init.set_indexed_mesh":
+                access = "read"
+                state = "VERTEX_AND_CONSTANT_BUFFER" if resource_id == instruction.operands[0].value else "INDEX_BUFFER"
+            elif opcode == "init.set_render_targets":
+                state = "RENDER_TARGET" if resource_id == instruction.operands[0].value else "DEPTH_WRITE"
             access_by_id[resource_id].append(
                 ResourceAccess(
                     phase="initialization",
                     index=index,
                     opcode=opcode,
                     access=access,
-                    state=_usage_state(resources_by_id[resource_id].usage),
+                    state=state,
                 )
             )
 
     # Descriptor tables and root constants bind resources for subsequent
     # dispatches in the same frame stream.  Track the current binding set.
-    root_by_id = {
-        root.root_signature_id: root for root in package.root_signatures
-    }
     active_root_signature_id: int | None = None
 
     def binding_usage(root_parameter: int) -> str | None:

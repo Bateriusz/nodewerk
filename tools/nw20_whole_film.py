@@ -278,6 +278,8 @@ def linked_overlay(film, extent, reference):
 
 def raster_inputs(film):
     """Select the closed raster alternative from parsed child operators."""
+    from nw06_export import RENDER_OPERATORS
+
     selected = {}
     documents = {}
     for i, clip in enumerate(film.clips):
@@ -286,7 +288,7 @@ def raster_inputs(film):
             require(child is not None and not issues, f"unusable linked clip: {clip.label}")
             documents[clip.graph] = child
         child = documents[clip.graph]
-        if any(node.operator_id == "nw.render.raster_passes" for node in child.nodes.values()):
+        if any(node.operator_id in RENDER_OPERATORS for node in child.nodes.values()):
             selected[i] = child
     return selected
 
@@ -324,7 +326,8 @@ def lower_program(document,film,atlas,render_extent):
 
 def _lower_raster_program(document,film,atlas,render_extent,raster):
     """Relocate typed leaf records, with only the clock/output aliases shared."""
-    import nw06_raster
+    from nw06_export import raster_backend
+    import nwp_retained
 
     width,height=render_extent
     resources=[gpu_buffer(1,"params","DXGI_FORMAT_R32G32B32A32_FLOAT","cbv",compiler.PARAMETER_BUFFER_BYTES),
@@ -359,7 +362,8 @@ def _lower_raster_program(document,film,atlas,render_extent,raster):
             continue
         key=(clip.graph,render_extent)
         if key not in banks:
-            leaf=nw06_raster.lower_program(raster[ordinal])
+            child=raster[ordinal]
+            leaf=raster_backend(child).lower_program(child)
             require(leaf.parameters and leaf.parameters[0]==parameters[0]
                     and not any(p.name.startswith("nw06.params.") for p in leaf.parameters),
                     "linked raster leaf must use the shared first time parameter without a scalar bank")
@@ -380,8 +384,15 @@ def _lower_raster_program(document,film,atlas,render_extent,raster):
             shader_ids={s.shader_id:len(generated)+i+1 for i,s in enumerate(leaf.shaders)}
             generated.extend(replace(s.generated,specialization_id=f"cue_{ordinal:02d}.{s.generated.specialization_id}")
                              for s in leaf.shaders)
+            parameter_ids={leaf.parameters[0].parameter_id:1}
+            for parameter in leaf.parameters[1:]:
+                if parameter.type == nwp_retained.TYPE:
+                    table_id,payload=nwp_retained.relocate(parameter.value,resource_ids,root_ids,shader_ids)
+                    parameter_ids[parameter.parameter_id]=table_id
+                    parameters.append(replace(parameter,parameter_id=table_id,
+                                              name=f"{nwp_retained.PREFIX}{table_id}",value=payload))
             maps={"resource_ref":resource_ids,"root_signature_ref":root_ids,"shader_ref":shader_ids,
-                  "parameter_ref":{leaf.parameters[0].parameter_id:1}}
+                  "parameter_ref":parameter_ids}
             def relocate(op):
                 args=[]
                 for arg in op.operands:

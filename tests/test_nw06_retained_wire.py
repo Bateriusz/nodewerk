@@ -1,0 +1,199 @@
+"""Closed Debris wire, reader feature and schedule checks without GPU execution."""
+from dataclasses import replace
+from pathlib import Path
+import shutil
+import struct
+import subprocess
+import sys
+
+import pytest
+
+from test_nw06_raster_package import encode_invalid, op, with_capability
+from test_nw03_package_contract import make_dxil_container
+from test_nw06_retained_lowering import two_producers, node
+from test_nw06_retained_film import FOLDER, mixed_program
+
+import nw03_compiler as compiler
+import nw05_schedule as schedule
+import nw06_retained
+import nw06_retained_layout as abi
+import nwp_package as wire
+import nwp_retained
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def standalone(auxiliary=False):
+    document = compiler.load_graph(FOLDER / "red-house-fragments.nwgraph")
+    if auxiliary:
+        document = two_producers(document)
+        node(document, "nw.render.retained_passes").params["observed_image"] = ["1"]
+    leaf = nw06_retained.lower_program(document)
+    stages = {"cs_6_0": 5, "vs_6_0": 1, "ps_6_0": 0}
+    shaders = [wire.ShaderRecord(role.shader_id, role.generated.entry_point, role.generated.target,
+        make_dxil_container(shader_type=stages[role.generated.target]), role.root_signature_id,
+        role.generated.family, *role.generated.thread_group) for role in leaf.shaders]
+    return with_capability(wire.NwpPackage(capability=wire.CapabilityRecord(compiler_fingerprint="sha256:v1:" + "8" * 64),
+        resources=leaf.resources, parameters=leaf.parameters, initialization=leaf.initialization,
+        frame=[*leaf.frame_body, op("frame.present", ("resource_ref", 2))], shaders=shaders,
+        root_signatures=leaf.roots, flags=0))
+
+
+def mutations(model):
+    proof = nwp_retained.parse_ownership(model)
+    bank, = proof.banks
+    rows = bank.rows
+    table = next(p for p in model.parameters if p.type == abi.TABLE_TYPE)
+    wrong_table = bytearray(table.value)
+    struct.pack_into("<I", wrong_table, 12, 1)
+    yield "table-association", replace(model, parameters=[replace(p, value=bytes(wrong_table)) if p == table else p
+                                                          for p in model.parameters])
+    for tag, row, field, word in (
+        ("overlapping-producer-range", 1, abi.FIRST_INDEX, rows[0].first_index),
+        ("producer-range-overflow", 1, abi.INDEX_COUNT, 0xFFFFFFFC),
+        ("wrong-producer-state", 15, abi.STATE, abi.OPAQUE),
+        ("cross-phase-draw", 19, abi.PHASE, 0),
+        ("producer-clock-binding", 0, abi.CLOCK_REF, 1),
+        ("same-sized-argument-resource", 1, abi.ARGUMENT, rows[0].arguments),
+        ("wrong-shadow-face", 20, abi.TARGET_DEPTH, rows[19].depth),
+        ("wrong-material-pixel-shader", 0, abi.PS, rows[1].ps),
+        ("foreign-retained-image", 34, abi.IMAGE, 2),
+        ("reserved-word", 34, 27, 1),
+    ):
+        bad = bytearray(table.value)
+        struct.pack_into("<I", bad, 16 + 128 * row + 4 * field, word)
+        yield tag, replace(model, parameters=[replace(p, value=bytes(bad)) if p == table else p for p in model.parameters])
+    b = bank.rows[-3]
+    x, y = proof.body_spans[0]
+    light_root = next(i for i in range(x, y) if model.frame[i] == op("frame.set_graphics_root_signature", ("root_signature_ref", b.root)))
+    shadow_table = op("frame.set_graphics_descriptor_table", ("u32", 3), ("string", "cbv_srv_uav"),
+                      ("resource_ref", rows[-10].depth))
+    yield "foreign-light-shadow", replace(model, frame=[*model.frame[:light_root + 4], shadow_table, *model.frame[light_root + 5:]])
+    first_draw = next(i for i in range(x, y) if model.frame[i].opcode == "frame.execute_indirect")
+    yield "missing-shadow-face", replace(model, frame=[*model.frame[:first_draw], *model.frame[first_draw + 1:]])
+    yield "late-pose-writer", replace(model, frame=[*model.frame[:first_draw + 1], *model.frame[x+1:x+6], *model.frame[first_draw + 1:]])
+    retained_barrier = op("frame.barrier", ("u32", 4), ("resource_ref", rows[-1].retained))
+    yield "late-image-write-binding", replace(model, frame=[*model.frame[:y-1], retained_barrier, *model.frame[y-1:]])
+    image_read = op("frame.barrier", ("u32", 8), ("resource_ref", rows[-1].retained))
+    image_site = model.frame.index(image_read, x, y)
+    yield "missing-image-pixel-transition", replace(model, frame=[*model.frame[:image_site], *model.frame[image_site+1:]])
+    for name, state, resource in (("nonpixel-image-transition", 7, rows[-1].retained),
+                                  ("foreign-image-transition", 8, rows[-1].pose)):
+        changed = op("frame.barrier", ("u32", state), ("resource_ref", resource))
+        yield name, replace(model, frame=[*model.frame[:image_site], changed, *model.frame[image_site+1:]])
+    post_draw = model.frame.index(op("frame.execute_indirect", ("resource_ref", rows[-1].arguments), ("u32", 1)), image_site, y)
+    yield "late-image-pixel-transition", replace(model, frame=[*model.frame[:image_site],
+        *model.frame[image_site+1:post_draw+1], image_read, *model.frame[post_draw+1:]])
+    upload = op("init.upload_resource", ("resource_ref", bank.table))
+    init = [i for i in model.initialization if i != upload]
+    yield "late-table-upload", replace(model, initialization=[*init, upload])
+
+
+def test_retained_wire_ownership_requires_complete_init_frame_and_owned_views(tmp_path, monkeypatch):
+    direct, auxiliary = standalone(), standalone(auxiliary=True)
+    mixed_source = tmp_path / "mixed"
+    mixed_source.mkdir()
+    document, film, lowered, linked = mixed_program(mixed_source)
+    cases = {"direct": direct, "two-producers": auxiliary, "mixed-reentry": linked}
+    for name, model in cases.items():
+        bank, = nwp_retained.parse_ownership(model).banks
+        assert len(bank.rows) == (36 if name == "two-producers" else 35)
+        assert len(bank.resources) == (69 if name == "two-producers" else 62)
+        data = wire.encode_package(model)
+        assert wire.encode_package(wire.decode_package(data, allow_dev=True)) == data
+        logical = schedule.build_logical_schedule(model, frames_in_flight=2)
+        resources = {r.resource_id: r for r in logical.resources}
+        draw_table = resources[bank.table]
+        assert draw_table.lifetime.persistent and not draw_table.alias_eligible
+        assert sum(a.opcode == "init.dispatch" and a.access == "read" for a in draw_table.access) == len(bank.rows)
+        assert not any(a.phase == "frame" for a in draw_table.access)
+
+    # A new material key can be structurally valid but cannot preserve the
+    # source-selected PSO and shader transcript for the original material.
+    from release_sample_delivery import check_raster_program
+    table = next(p for p in linked.parameters if p.type == abi.TABLE_TYPE)
+    altered = bytearray(table.value)
+    struct.pack_into("<I", altered, 16 + 4 * abi.MATERIAL, 65535)
+    changed = replace(linked, parameters=[replace(p, value=bytes(altered)) if p == table else p for p in linked.parameters])
+    assert wire.decode_package(wire.encode_package(changed), allow_dev=True).shaders == list(linked.shaders)
+    with pytest.raises(ValueError, match="schedule disagrees with source"):
+        check_raster_program(document, film, changed, lowered)
+
+    cxx = shutil.which("c++") or shutil.which("clang++")
+    if not cxx or sys.platform == "win32":
+        pytest.skip("portable C++20 reader; native Windows runs its separate player")
+    reader = tmp_path / "reader"
+    subprocess.run([cxx, "-std=c++20", "-O1", "-Werror=shadow", "-I", str(ROOT / "src"),
+        str(ROOT / "tests/nw06_raster_package_contract.cpp"), str(ROOT / "src/package/nwp_format.cpp"),
+        str(ROOT / "src/player/resource_plan.cpp"), "-o", str(reader)], check=True, timeout=120)
+    nwp = tmp_path / "package.nwp"
+    result = tmp_path / "roundtrip.nwp"
+    for name, model in cases.items():
+        nwp.write_bytes(wire.encode_package(model))
+        run = subprocess.run([str(reader), str(nwp), str(result), "roundtrip"], capture_output=True, text=True, timeout=20)
+        assert run.returncode == 0, (name, run.stderr)
+        assert result.read_bytes() == nwp.read_bytes()
+    for model in (direct, linked):
+        for name, malformed in mutations(model):
+            data = encode_invalid(malformed, monkeypatch)
+            valid, diagnostics = wire.validate_package_bytes(data)
+            assert not valid and "package_retained_schedule" in {d["code"] for d in diagnostics}, (name, diagnostics)
+            nwp.write_bytes(data)
+            run = subprocess.run([str(reader), str(nwp), str(result), "roundtrip"], capture_output=True, text=True, timeout=20)
+            assert run.returncode == 3 and "package_retained_schedule" in run.stderr, (name, run.stderr)
+
+
+def test_retained_studio_overlay_replays_the_whole_init_chain(tmp_path):
+    subprocess.run([sys.executable, str(ROOT / "tools/nw08_authoring_runtime_overlay.py"),
+                    "--repo-root", str(ROOT), "--output-dir", str(tmp_path)], check=True)
+    source = (tmp_path / "package_player.cpp").read_text()
+    site = source.index("const bool authoring_retained_dispatch")
+    guard = source[site:source.index("++authoring_skipped_init_dispatches_", site)]
+    assert "init_root_record->family == package::kRetainedInit" in guard
+    assert "authoring_reload_in_progress_ && !authoring_retained_dispatch" in guard
+    assert "authoring_signature_unchanged && authoring_root_reused" in guard
+    assert "authoring_pipeline_reused && authoring_resources_clean" in guard
+
+
+def test_frozen_reader_retains_bounded_draw_metadata_only_with_indexed_feature(tmp_path):
+    cxx = shutil.which("c++") or shutil.which("clang++")
+    if not cxx or sys.platform == "win32":
+        pytest.skip("portable C++20 frozen feature check")
+    nwp = tmp_path / "retained.nwp"
+    nwp.write_bytes(wire.encode_package(standalone()))
+    src = tmp_path / "frozen.cpp"
+    src.write_text(r'''
+#include "package/nwp_format.h"
+#include <fstream>
+#include <iterator>
+int main(int argc, char** argv) {
+    if (argc != 2) return 2;
+    std::ifstream input(argv[1], std::ios::binary);
+    std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(input)), {});
+    nw::package::Package model;
+    std::vector<nw::package::Diagnostic> diagnostics;
+    const bool parsed = nw::package::DecodePackage(bytes.data(), bytes.size(), model, diagnostics, true);
+#if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+    if (!parsed) return 3;
+    const auto rows = nw::package::ReadRetainedDrawBindings(model);
+    if (!rows || rows->size() != 35u || rows->front().phase != 0u || rows->back().phase != 1u) return 4;
+    // Exact-SHA frozen decode omits CAP opcode lists. Restore the declared
+    // flags here to independently exercise compiled ownership admission.
+    model.capability.required_init_instructions.push_back("init.create_graphics_pipeline_state");
+    for (auto op : nw::package::kRetainedInitGraphics) model.capability.required_init_instructions.emplace_back(op);
+    nw::package::ValidatePackage(model, diagnostics, true);
+    for (const auto& issue : diagnostics) if (issue.code == "package_retained_schedule") return 5;
+#else
+    if (parsed) return 6;
+#endif
+    return 0;
+}
+''')
+    for enabled in (0, 1):
+        reader = tmp_path / f"frozen-{enabled}"
+        subprocess.run([cxx, "-std=c++20", "-O1", "-DNW05_FROZEN_EMBEDDED_SPECIALIZATION=1",
+                        f"-DNW06_COMPILE_INDEXED_INSTANCED_INDIRECT={enabled}", "-I", str(ROOT / "src"),
+                        str(src), str(ROOT / "src/package/nwp_format.cpp"), "-o", str(reader)], check=True, timeout=120)
+        assert (b"RetainedArgsCS" in reader.read_bytes()) == bool(enabled)
+        subprocess.run([str(reader), str(nwp)], check=True, timeout=20)

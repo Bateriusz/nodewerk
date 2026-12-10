@@ -133,7 +133,8 @@ D3D12_RESOURCE_DESC PlacedResourceDesc(
         desc.Flags = static_cast<D3D12_RESOURCE_FLAGS>(
             desc.Flags | D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
     }
-    if (resource.usage == "dsv") {
+    if (resource.usage == "dsv_srv") desc.Format = DXGI_FORMAT_R32_TYPELESS;
+    if (resource.usage == "dsv" || resource.usage == "dsv_srv") {
         desc.Flags = static_cast<D3D12_RESOURCE_FLAGS>(
             desc.Flags | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL);
     }
@@ -345,6 +346,19 @@ std::map<std::uint32_t, DerivedResourceUse> DeriveResourceUses(
                 if (it == uses.end()) continue;
                 it->second.initialized = true;
                 it->second.write = true;
+            }
+        } else if (instruction.opcode == "init.set_render_targets") {
+            for (const auto id : refs) {
+                auto found = uses.find(id);
+                if (found == uses.end()) continue;
+                found->second.initialized = true;
+                found->second.write = true;
+            }
+        } else if (instruction.opcode == "init.set_indexed_mesh" || instruction.opcode == "init.execute_indirect" ||
+                   instruction.opcode == "init.set_graphics_descriptor_table") {
+            for (const auto id : refs) {
+                auto found = uses.find(id);
+                if (found != uses.end()) found->second.read = true;
             }
         }
     }

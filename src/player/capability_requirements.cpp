@@ -137,8 +137,8 @@ DerivedRequirements DeriveRequirements(const Package& pkg) {
             // view; the native requirement derivation must agree with the
             // exporter's derive_capability_requirements().
             derived.descriptor_count += 2u;
-        } else if (resource.usage == "rtv_srv") {
-            // The RTV is a non-shader-visible descriptor; only the SRV view
+        } else if (resource.usage == "rtv_srv" || resource.usage == "dsv_srv") {
+            // The RTV or DSV is non-shader-visible; only the SRV view
             // counts toward the per-frame CBV/SRV/UAV descriptor budget.
             ++derived.descriptor_count;
         } else if (resource.usage == "srv" || resource.usage == "uav" ||
@@ -253,7 +253,7 @@ bool FormatSatisfiesUsage(const QueriedFormatCapability& format,
     if (usage == "rtv") {
         return dimension_supported && format.render_target;
     }
-    if (usage == "dsv") {
+    if (usage == "dsv" || usage == "dsv_srv") {
         return dimension_supported && format.depth_stencil;
     }
     return dimension_supported;

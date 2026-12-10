@@ -29,6 +29,7 @@ OPTIONAL_INPUTS = {"nw.material.raster_pass": frozenset({"previous"})}
 INITIALIZATION_ONLY = frozenset({
     "nw.mesh.box", "nw.mesh.subdivide", "nw.texture.layered", "nw.scene.affine"})
 RASTER_OPERATORS = frozenset(OPERATORS)
+RENDER_OPERATORS = frozenset({"nw.render.raster_passes"})
 INIT_FAMILY = "compute.nw06.raster_init"
 SURFACE_FAMILY = "graphics.nw06.raster_surface"
 OUTPUT_FAMILY = "compute.nw06.raster_output"
