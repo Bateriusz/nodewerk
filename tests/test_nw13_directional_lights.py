@@ -423,3 +423,104 @@ def test_r3_independent_point_and_direction_straddle_old_cutoff(tmp_path):
         assert cpu[1] == 0. and reduced[1] > .15
         assert cpu[2] == pytest.approx(1.50213e-7, rel=3e-5, abs=0.)
         assert reduced[2] == pytest.approx(target, rel=3e-5, abs=0.)
+
+
+def _modeled_common_grayscale_window(image, x, y, radius, threshold, gain):
+    """3x3 grayscale test model of film.hlsl's bloom loop; not executed DXIL."""
+    def rounded(value):
+        try:
+            return _f32(value)
+        except OverflowError:
+            return math.copysign(math.inf, value)
+
+    # Model one explicit binary32 dot schedule. This is not a claim about
+    # compiler contraction, physical arithmetic or the admission of a graph.
+    prefixes = []
+    terms = []
+    total = 0.
+    for ny in range(max(0, y - radius), min(3, y + radius + 1)):
+        for nx in range(max(0, x - radius), min(3, x + radius + 1)):
+            rgb = image[(ny * 3 + nx) * 4: (ny * 3 + nx) * 4 + 3]
+            assert rgb[0] == rgb[1] == rgb[2]
+            products = [rounded(rounded(c) * v) for c, v in zip((.2126, .7152, .0722), rgb)]
+            luminance = rounded(rounded(products[0] + products[1]) + products[2])
+            term = rounded(rgb[0] * max(rounded(luminance - threshold), 0.))
+            terms.append(term)
+            total = rounded(total + term)
+            prefixes.append(total)
+    color = image[(y * 3 + x) * 4]
+    return terms, prefixes, rounded(color + rounded(total * rounded(gain / len(prefixes))))
+
+
+def test_radius_one_bloom_eighth_prefix_is_first_nonfinite_only_in_full_window():
+    from nw13_production import _tone_image
+
+    p = float(3 * 2**61)
+    frame = [p, p, p, 1.] * 9
+    word = lambda value: struct.unpack("<I", struct.pack("<f", value))[0]
+    assert word(p) == 0x5ec00000
+    for gain, cpu_word in ((2.**-64, 0x5f040000), (0., 0x5ec00000)):
+        def stock(radius, threshold):
+            return _tone_image({"effects": {"bloom": {"radius": radius, "threshold": threshold,
+                                                      "intensity": gain}}}, frame, 3, 3)
+
+        cpu = stock(1, 0.)
+        for x, y, taps in ((0, 0, 4), (1, 0, 6), (1, 1, 9)):
+            offset = 4 * (3 * y + x)
+            assert all(word(c) == cpu_word for c in cpu[offset:offset + 3])
+            terms, prefixes, modeled = _modeled_common_grayscale_window(frame, x, y, 1, 0., gain)
+            assert len(prefixes) == taps
+            assert all(word(term) == 0x7e100000 for term in terms)
+            assert word(prefixes[3]) == 0x7f100000
+            if taps >= 6:
+                assert word(prefixes[5]) == 0x7f580000
+            if taps < 9:
+                assert all(math.isfinite(v) for v in prefixes)
+                assert word(modeled) == cpu_word
+            else:
+                assert all(math.isfinite(v) for v in prefixes[:7])
+                assert word(prefixes[6]) == 0x7f7c0000
+                assert prefixes[7:] == [math.inf, math.inf]
+                # The rejection belongs to the prefix, before gain and output.
+                if gain:
+                    assert modeled == math.inf
+                else:
+                    assert math.isnan(modeled)  # Do not constrain the NaN bits.
+
+        for radius, threshold, expected in ((0, 0., cpu_word), (1, p, word(p))):
+            control = stock(radius, threshold)
+            terms, prefixes, modeled = _modeled_common_grayscale_window(frame, 1, 1, radius, threshold, gain)
+            assert len(prefixes) == (1 if radius == 0 else 9)
+            assert all(math.isfinite(v) for v in prefixes)
+            assert all(word(v) == expected for v in (*control[16:19], modeled))
+            if threshold == p:
+                assert all(term == 0. for term in terms)
+
+
+def test_stock_clipped_divisors_and_legacy_bloom_defaults():
+    from nw13_production import _tone_image
+
+    # Uniform input cannot by itself expose padding or an incorrect divisor.
+    frame = [0., 0., 0., 1.] * 9
+    frame[16:19] = [2.] * 3
+    assert _tone_image({}, frame, 3, 3) == frame
+    effect = {"radius": 1, "threshold": 1., "intensity": .5}
+    output = _tone_image({"effects": {"bloom": effect}}, frame, 3, 3)
+    for x, y, divisor in ((0, 0, 4), (1, 0, 6), (1, 1, 9)):
+        i = 4 * (y * 3 + x)
+        # One nonzero lobe: 2 * (.5 * (2 - 1)) == 1.
+        assert output[i:i + 3] == [frame[i] + 1. / divisor] * 3
+        terms, _, modeled = _modeled_common_grayscale_window(frame, x, y, 1, 1., .5)
+        # Common accumulates the unscaled 2; only the final multiplier carries .5.
+        assert len(terms) == divisor and terms.count(2.) == 1
+        assert modeled == _f32(frame[i] + _f32(1. / divisor))
+
+    # A radius-2 corner reaches the center of this 5x5 image at 9 taps:
+    # radius 1 misses it, and radius >=3 dilutes it across a larger window.
+    explicit = {"radius": 2, "threshold": .7, "intensity": .3}
+    for value in (1., 2.):
+        impulse = [0., 0., 0., 1.] * 25
+        impulse[48:51] = [value] * 3
+        defaulted = _tone_image({"effects": {"bloom": {}}}, impulse, 5, 5)
+        assert defaulted == _tone_image({"effects": {"bloom": explicit}}, impulse, 5, 5)
+        assert defaulted[:3] == [value * ((value - .7) * .3) / 9] * 3
