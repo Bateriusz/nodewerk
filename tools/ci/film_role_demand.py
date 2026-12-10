@@ -73,7 +73,18 @@ def authored_cues(film):
                 rows=binding["materials"]
                 active=any("color" in row or ("bump" in row and row["bump"]["height"]!=0)
                            for row in rows.values())
-                if active:
+                if binding["version"] in (2,3):
+                    scene=json.loads(root.params["scene"][0])
+                    ids=tuple(m["id"] for m in scene["materials"])
+                    used={obj["material"] for obj in scene["objects"]}
+                    post=solid.postlight_bindings(binding,ids,used)
+                    canonical=[
+                        (slot,name,tuple(o["id"] for o in scene["objects"] if o["material"]==name),asdict(post[name]))
+                        for slot,name in enumerate(ids) if name in post]
+                    marker=solid.POSTLIGHT_MARKER if binding["version"]==2 else solid.ROUNDED_RECT_MARKER
+                    features.append(Feature(solid.KEY,binding["version"],_digest((binding,canonical)),marker,
+                                            ("CSMain","FilmPrepare","FilmRefit")))
+                elif active:
                     features.append(Feature(solid.KEY,1,_digest(binding),solid.MARKER,("CSMain",)))
             if projected.KEY in options:
                 scene=json.loads(root.params["scene"][0])
@@ -96,10 +107,10 @@ def authored_cues(film):
 
 
 def known_material_markers():
-    from film_solid_surface import MARKER as SOLID
+    from film_solid_surface import MARKER as SOLID, POSTLIGHT_MARKER as POSTLIGHT, ROUNDED_RECT_MARKER as ROUNDED
     from film_projected_surface_hlsl import MARKER as PROJECTED
     from film_screen_layers_hlsl import MARKER as SCREEN
-    return frozenset((SOLID,PROJECTED,SCREEN))
+    return frozenset((SOLID,POSTLIGHT,ROUNDED,PROJECTED,SCREEN))
 
 
 def require(condition,reason):

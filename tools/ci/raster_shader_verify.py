@@ -1,0 +1,159 @@
+"""Closed raster-role replay using the existing authenticated DXC tool pair.
+
+The caller first reconstructs the complete source-selected package program.
+Only compiler-attribution metadata and the independently checked bitcode hash
+line may differ across the pinned Windows/Linux pair. No other IR, signature,
+resource, stage or container content is normalized.
+"""
+from __future__ import annotations
+
+import hashlib
+import re
+import struct
+
+import film_surface_screen
+import nwp_raster
+import nw06_retained_layout as retained
+from offline_shader_pack import validate_dxil_container
+from solid_surface_shader_verify import IDENT, PARTS, sha
+
+
+def need(condition, message):
+    if not condition:
+        raise ValueError("raster shader replay: " + message)
+
+
+# These names are the actual finite compiler roles, not a configurable entry
+# allowlist. The old SolidSurfaceReplay keeps its separate three-role grammar.
+ROLES = {
+    **{entry:("cs_6_0",(64,1,1),nwp_raster.INIT) for entry in (
+        "RasterSeedCS","RasterSubdivideCS","RasterMeshCS","RasterInstanceCS","RasterImageCS","RasterMipCS",
+        "RasterWorkCS","RasterFilterCS","RasterStoreCS","RasterDisplaceCS","RasterBoundsCS","RasterCenterCS","RasterArgsCS")},
+    "RasterVS":("vs_6_0",(1,1,1),nwp_raster.SURFACE),
+    "RasterPS":("ps_6_0",(1,1,1),nwp_raster.SURFACE),
+    "RasterOutputCS":("cs_6_0",(8,8,1),nwp_raster.OUTPUT),
+    **{entry:("cs_6_0",(64,1,1),retained.INIT) for entry in (
+        "RetainedProducerCS","RetainedReceiverCS","RetainedAttenuationCS","RetainedPackCS","RetainedMipCS")},
+    "RetainedArgsCS":("cs_6_0",(1,1,1),retained.INIT),
+    "RetainedPoseCS":("cs_6_0",(64,1,1),retained.OUTPUT),
+    "RetainedOutputCS":("cs_6_0",(8,8,1),retained.OUTPUT),
+    **{entry:("vs_6_0",(1,1,1),retained.SURFACE) for entry in (
+        "RetainedProducerVS","RetainedShadowVS","RetainedCameraVS")},
+    **{entry:("ps_6_0",(1,1,1),retained.SURFACE) for entry in (
+        "RetainedProducerPS","RetainedShadowPS","RetainedAmbientPS","RetainedLightPS","RetainedPostPS")},
+    **{entry:("cs_6_0",(8,8,1),"compute.math_noise") for entry in (
+        "CSMain","FilmPrepare","FilmRefit","FilmCompose",*film_surface_screen.ENTRIES,
+        *film_surface_screen.DOF_ENTRIES,"FilmSurfaceFinalize")},
+}
+PROGRAM = {"cs_6_0":0x50060,"vs_6_0":0x10060,"ps_6_0":0x00060}
+
+
+def role_contract(entry, target, group, family):
+    need(type(entry) is str and entry in ROLES and ROLES[entry]==(target,tuple(group),family),
+         "unsupported entry, target, thread group or family")
+    return entry.encode("ascii")
+
+
+def layout(raw, target):
+    need(target in PROGRAM and len(raw)>=56 and struct.unpack_from("<I",raw,28)==(6,),
+         "unexpected target or part count")
+    stock=validate_dxil_container(raw,allow_test_container=False,reject_debug_reflection=True)
+    need(stock["shader_model"]==target and stock["feature_flags"]==0,
+         "container does not implement the demanded Common shader stage")
+    pos=56
+    parts=[]
+    for expected,offset in zip(PARTS,struct.unpack_from("<6I",raw,32),strict=True):
+        need(pos==offset and pos+8<=len(raw),"noncontiguous part or invalid offset")
+        name,size=struct.unpack_from("<4sI",raw,pos)
+        need(name==expected,"unknown, missing, reordered or duplicate part")
+        start=pos+8;pos=start+size
+        need(pos<=len(raw) and pos%4==0,"invalid part length/alignment")
+        parts.append(raw[start:pos])
+    need(pos==len(raw),"trailing container bytes")
+    dxil=parts[-1]
+    need(len(dxil)>=28,"truncated program")
+    program,words,magic,version,offset,size=struct.unpack_from("<II4sIII",dxil)
+    need((program,magic,version,offset)==(PROGRAM[target],b"DXIL",0x100,16)
+         and words*4==len(dxil),"unexpected stage program header/version")
+    end=24+size
+    need(dxil[24:28]==b"BC\xc0\xde" and 0<=len(dxil)-end<4 and not any(dxil[end:]),
+         "invalid bitcode extent, padding or magic")
+    digest=hashlib.md5(dxil[24:end],usedforsecurity=False).digest()
+    need(parts[-2]==bytes(4)+digest,"shader HASH flags/digest mismatch")
+    return tuple(parts[:4]),digest.hex().encode("ascii")
+
+
+def program(dump, platform, digest, *, entry, target, group, family):
+    name=role_contract(entry,target,group,family)
+    lines=dump.split(b"\n")
+    def metadata_root(label):
+        rows=[line for line in lines if line.startswith(label+b" = ")]
+        need(len(rows)==1,"missing or repeated "+label.decode())
+        match=re.fullmatch(re.escape(label)+rb" = !\{(![0-9]+)\}",rows[0])
+        need(match is not None,"unexpected "+label.decode()+" shape")
+        return match.group(1)
+    ident=metadata_root(b"!llvm.ident")
+    leaf=ident+b' = !{!"'+IDENT[platform]+b'"}'
+    need(lines.count(leaf)==1 and len(re.findall(re.escape(ident)+rb"(?![0-9])",dump))==2,
+         "unexpected or shared compiler identity")
+    hline=b"; shader hash: "+digest
+    need([line for line in lines if line.startswith(b"; shader hash:")]==[hline],
+         "disassembled digest differs from checked container")
+    stage=target[:2].encode("ascii")
+    model=metadata_root(b"!dx.shaderModel")
+    need(lines.count(model+b' = !{!"'+stage+b'", i32 6, i32 0}')==1,"wrong shader-model metadata")
+    entry_id=metadata_root(b"!dx.entryPoints")
+    pattern=re.escape(entry_id)+rb' = !\{void \(\)\* @'+name+rb', !"'+name+rb'", (?:null|![0-9]+), (?:null|![0-9]+), (?:null|![0-9]+)\}'
+    need(lines.count(b"define void @"+name+b"() {")==1
+         and sum(re.fullmatch(pattern,line) is not None for line in lines)==1,
+         "not the source-selected single entry")
+    threads=[line for line in lines if line.startswith(b"; NumThreads=")]
+    if target=="cs_6_0":
+        need(threads==[("; NumThreads=(%d,%d,%d)"%tuple(group)).encode("ascii")],"wrong compute thread group")
+    else:
+        need(not threads and lines.count(b"; "+({"vs_6_0":b"Vertex","ps_6_0":b"Pixel"}[target])+b" Shader")==1,
+             "wrong graphics stage metadata")
+    lines[lines.index(leaf)]=ident+b' = !{!"pinned compiler pair"}'
+    lines[lines.index(hline)]=b"; shader hash: checked against own bitcode"
+    return b"\n".join(lines)
+
+
+class RasterShaderReplay:
+    """Share one existing pinned installer/isolated validator for all films."""
+    def __init__(self, tooling):
+        self.tooling=tooling
+        self.compiled={}
+
+    def signature(self, raw, path, platform, checked, role):
+        parts,digest=checked
+        path.write_bytes(raw)
+        need(self.tooling._run([self.tooling.validator,path])==b"","native DXIL validator emitted diagnostics")
+        dump=self.tooling._run([self.tooling.dxc,"-dumpbin",path])
+        return parts,program(dump,platform,digest,**role)
+
+    def verify(self, *, hlsl, slot, actual_dxil, entry_point, target, thread_group, family):
+        need(type(slot) is int and slot>=0 and type(hlsl) is str and bool(hlsl)
+             and type(actual_dxil) is bytes,"invalid source, slot or sealed bytes")
+        group=tuple(thread_group)
+        role_contract(entry_point,target,group,family)
+        checked=layout(actual_dxil,target)
+        self.tooling._setup()
+        role=dict(entry=entry_point,target=target,group=group,family=family)
+        key=(hlsl,entry_point,target,group,family)
+        if key not in self.compiled:
+            stem=f"raster-{slot}"
+            path=self.tooling.work/(stem+".dxil")
+            path.unlink(missing_ok=True)
+            (self.tooling.work/(stem+".hlsl")).write_bytes(hlsl.encode("utf-8"))
+            need(self.tooling._run([self.tooling.dxc,"-T",target,"-E",entry_point,"-HV","2021","-O2",
+                "-Qstrip_reflect","-Qstrip_debug","-Fo",path.name,stem+".hlsl"])==b"",
+                "compiler emitted diagnostics")
+            expected=path.read_bytes()
+            self.compiled[key]=(self.signature(expected,path,"linux",layout(expected,target),role),sha(expected))
+            self.tooling.compile_count+=1
+        signature,linux_sha=self.compiled[key]
+        actual=self.signature(actual_dxil,self.tooling.work/"raster-sealed.dxil","windows",checked,role)
+        need(signature==actual,"sealed "+entry_point+" differs from independently compiled program")
+        self.tooling.checked_slots+=1
+        return {"windows_dxil_sha256":sha(actual_dxil),"linux_dxil_sha256":linux_sha,
+                "canonical_ir_sha256":sha(signature[1])}

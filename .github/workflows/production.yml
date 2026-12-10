@@ -1,0 +1,92 @@
+name: Production Demos
+'on':
+  push:
+    branches: [main]
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      eligible: ${{ steps.authorize.outputs.eligible }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+      plan_artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      plan_digest: ${{ steps.plan.outputs.digest }}
+    steps:
+    - name: Require a merged PR and the current main revision
+      id: authorize
+      uses: actions/github-script@v7
+      with:
+        script: |
+          if (context.eventName !== 'push' || context.ref !== 'refs/heads/main' ||
+              context.payload.deleted || context.payload.after !== context.sha) {
+            throw new Error('Production requires the exact main push identity');
+          }
+          const {data: main} = await github.rest.repos.getCommit({...context.repo, ref: 'main'});
+          if (main.sha !== context.sha) throw new Error('Main moved; superseded production is not publishable');
+          const prs = await github.paginate(github.rest.repos.listPullRequestsAssociatedWithCommit,
+            {...context.repo, commit_sha: context.sha, per_page: 100});
+          const merged = prs.filter(pr => pr.merged_at && pr.base.ref === 'main' &&
+            pr.base.repo.full_name === `${context.repo.owner}/${context.repo.repo}` &&
+            pr.merge_commit_sha === context.sha);
+          core.setOutput('eligible', merged.length > 0 ? 'true' : 'false');
+          if (!merged.length) {
+            await core.summary.addRaw('No merged PR owns this main update; production was not requested.').write();
+          }
+    - uses: actions/checkout@v4
+      if: steps.authorize.outputs.eligible == 'true'
+      with:
+        ref: ${{ github.sha }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      if: steps.authorize.outputs.eligible == 'true'
+      with:
+        python-version: '3.12'
+    - name: Plan enrolled shipping demos at all three extents
+      id: plan
+      if: steps.authorize.outputs.eligible == 'true'
+      shell: bash
+      run: |
+        python tools/ci/production_distribution.py plan --output production-plan.json > /dev/null
+        python - <<'PY'
+        import hashlib, json, os
+        from pathlib import Path
+        raw = Path('production-plan.json').read_bytes()
+        plan = json.loads(raw)
+        with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+            print('digest=' + hashlib.sha256(raw).hexdigest(), file=output)
+            print('matrix=' + json.dumps(plan['matrix'], separators=(',', ':')), file=output)
+        with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as summary:
+            print(f"Production source `{plan['source']}`; {len(plan['targets'])} demos, each FHD/QHD/UHD.", file=summary)
+            print('Offline distribution only; physical rendering and performance are not qualified here.', file=summary)
+        PY
+    - uses: actions/upload-artifact@v4
+      id: upload
+      if: steps.authorize.outputs.eligible == 'true'
+      with:
+        name: production-plan-${{ github.run_id }}-${{ github.run_attempt }}
+        path: production-plan.json
+        if-no-files-found: error
+        retention-days: 14
+  distribute:
+    name: demo-${{ matrix.id }}
+    needs: plan
+    if: needs.plan.outputs.eligible == 'true'
+    concurrency:
+      group: nodewerk-production-${{ github.sha }}-${{ matrix.artifact_key }}
+      cancel-in-progress: true
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    uses: ./.github/workflows/production-demo.yml
+    with:
+      source: ${{ github.sha }}
+      plan_artifact_id: ${{ needs.plan.outputs.plan_artifact_id }}
+      plan_digest: ${{ needs.plan.outputs.plan_digest }}
+      target: ${{ matrix.id }}
+      artifact_key: ${{ matrix.artifact_key }}

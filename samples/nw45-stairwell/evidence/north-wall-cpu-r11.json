@@ -1,0 +1,1357 @@
+{
+  "version": 1,
+  "claim": "Actual saved north-wall R2 operator/source increment, ordinary Studio/CPU/strict pinned Linux DXC controls. No native readback, original appearance, whole-frame parity or owner acceptance.",
+  "disposition": "Near/grazing show rectangular faces and narrower mortar in the same actual room. Far/authored 160x90 views under-resolve horizontal mortar and show thin dotted vertical joints. This is a geometric shape increment, not qualified filtering or motion. Flat clean surface, original color/dirt/relief and native/full fidelity remain open.",
+  "identity": {
+    "preceding_published_head": "8b1deea0482798daa359ec1561e22658e591314c",
+    "preceding_tree": "e70df7de6635d521b4e303ecdce95e64ef5725d2",
+    "design_r2_sha256": "4942e0340a07da88ba104effd8676b9baefc28256ba1e4ad75f1d1af0ecc3ef0",
+    "design_r2": "https://github.com/Bateriusz/nodewerk/issues/114#issuecomment-7583399691",
+    "coordinator_proceed": "https://github.com/Bateriusz/nodewerk/issues/114#issuecomment-7583517003"
+  },
+  "source_controls": {
+    "claim": "Actual source/Studio/CPU controls for R2; native and full fidelity not established.",
+    "before_source_sha256": "a0b5652fae8e28f19311bdf10e8cef44ed950b5ac1fb48757480f336db90a43f",
+    "after_source_sha256": "c9903a77c8a3fd202ab125d5ec7a15e90c2fc773e35cfb3ba5036b8c6dcb05d5",
+    "scene_identical": true,
+    "other_production_identical": true,
+    "objects": 200,
+    "lights": 6,
+    "selected_receiver": "north_terminal_masonry",
+    "selected_material": "brick_terminal_north",
+    "selected_recipe": {
+      "bump": {
+        "axes": [
+          [
+            0.91,
+            0,
+            0
+          ],
+          [
+            0,
+            1.34,
+            0
+          ]
+        ],
+        "height": 0.0,
+        "phase": [
+          0.4,
+          0.41
+        ]
+      },
+      "color": {
+        "axes": [
+          [
+            0.88,
+            0,
+            0
+          ],
+          [
+            0,
+            1.32,
+            0
+          ]
+        ],
+        "high": [
+          0.3,
+          0.1865,
+          0.1255
+        ],
+        "low": [
+          0.3,
+          0.1865,
+          0.1255
+        ],
+        "phase": [
+          0.33,
+          0.4
+        ]
+      },
+      "postlight": {
+        "course": {
+          "axes": [
+            [
+              -0.88,
+              0,
+              0
+            ],
+            [
+              0,
+              -1.32,
+              0
+            ]
+          ],
+          "high": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "low": [
+            0.12,
+            0.12,
+            0.12
+          ],
+          "phase": [
+            0,
+            0
+          ],
+          "pattern": "rounded_rect_array",
+          "flat_half": [
+            0.22499997913837433,
+            0.14300000667572021
+          ],
+          "inverse_edge": [
+            40.00001525878906,
+            40.00001525878906
+          ],
+          "columns": 2,
+          "rows": 3,
+          "column_step": [
+            0.5,
+            0
+          ],
+          "row_step": [
+            -0.3374999761581421,
+            -0.33399999141693115
+          ]
+        },
+        "ground": [
+          0.25,
+          0.25,
+          0.25
+        ],
+        "wash": {
+          "axes": [
+            [
+              -0.21,
+              0,
+              0
+            ],
+            [
+              0,
+              -0.12,
+              0
+            ]
+          ],
+          "high": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "low": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "phase": [
+            0,
+            0
+          ]
+        }
+      }
+    },
+    "observations": [
+      {
+        "object": "north_terminal_masonry",
+        "origin": [
+          -26,
+          4.2,
+          -7
+        ],
+        "ray": [
+          0,
+          0,
+          -1
+        ],
+        "hit": {
+          "distance": 0.75956,
+          "position": [
+            -26.0,
+            4.2,
+            -7.7595600000000005
+          ],
+          "normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "object_id": "north_terminal_masonry",
+          "material": "brick_terminal_north",
+          "local_point": [
+            -3.0,
+            -1.5300000000000002,
+            0.24044
+          ],
+          "local_normal": [
+            0.0,
+            0.0,
+            1.0
+          ]
+        },
+        "before_rgb": [
+          0.08557572985146678,
+          0.06410349804486422,
+          0.057235078966086185
+        ],
+        "after_rgb": [
+          0.16489599739343025,
+          0.12352112292659008,
+          0.11028635628800024
+        ]
+      },
+      {
+        "object": "north_stair_wall_0",
+        "origin": [
+          5.7,
+          -5.0,
+          -5.63
+        ],
+        "ray": [
+          0,
+          0,
+          -1
+        ],
+        "hit": {
+          "distance": 0.40956000000000037,
+          "position": [
+            5.7,
+            -5.0,
+            -6.03956
+          ],
+          "normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "object_id": "north_stair_wall_0",
+          "material": "brick",
+          "local_point": [
+            0.0,
+            0.0,
+            0.24044
+          ],
+          "local_normal": [
+            0.0,
+            0.0,
+            1.0
+          ]
+        },
+        "before_rgb": [
+          0.07732547652586436,
+          0.05212707126777562,
+          0.042962746399201335
+        ],
+        "after_rgb": [
+          0.07732547652586436,
+          0.05212707126777562,
+          0.042962746399201335
+        ]
+      },
+      {
+        "object": "north_stair_wall_1",
+        "origin": [
+          -6.6,
+          -0.6,
+          -5.63
+        ],
+        "ray": [
+          0,
+          0,
+          -1
+        ],
+        "hit": {
+          "distance": 0.40956000000000037,
+          "position": [
+            -6.6,
+            -0.6,
+            -6.03956
+          ],
+          "normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "object_id": "north_stair_wall_1",
+          "material": "brick",
+          "local_point": [
+            0.0,
+            0.0,
+            0.24044
+          ],
+          "local_normal": [
+            0.0,
+            0.0,
+            1.0
+          ]
+        },
+        "before_rgb": [
+          0.08140306588875473,
+          0.05832130960832344,
+          0.05097263121879966
+        ],
+        "after_rgb": [
+          0.08140306588875473,
+          0.05832130960832344,
+          0.05097263121879966
+        ]
+      },
+      {
+        "object": "south_stair_wall_0",
+        "origin": [
+          5.7,
+          -5.0,
+          5.63
+        ],
+        "ray": [
+          0,
+          0,
+          1
+        ],
+        "hit": {
+          "distance": 0.40956000000000037,
+          "position": [
+            5.7,
+            -5.0,
+            6.03956
+          ],
+          "normal": [
+            0.0,
+            0.0,
+            -1.0
+          ],
+          "object_id": "south_stair_wall_0",
+          "material": "brick",
+          "local_point": [
+            0.0,
+            0.0,
+            -0.24044
+          ],
+          "local_normal": [
+            0.0,
+            0.0,
+            -1.0
+          ]
+        },
+        "before_rgb": [
+          0.7963208200518211,
+          0.3282587805762094,
+          0.1255233757457468
+        ],
+        "after_rgb": [
+          0.7963208200518211,
+          0.3282587805762094,
+          0.1255233757457468
+        ]
+      },
+      {
+        "object": "south_stair_wall_1",
+        "origin": [
+          -6.6,
+          -0.6,
+          5.63
+        ],
+        "ray": [
+          0,
+          0,
+          1
+        ],
+        "hit": {
+          "distance": 0.40956000000000037,
+          "position": [
+            -6.6,
+            -0.6,
+            6.03956
+          ],
+          "normal": [
+            0.0,
+            0.0,
+            -1.0
+          ],
+          "object_id": "south_stair_wall_1",
+          "material": "brick",
+          "local_point": [
+            0.0,
+            0.0,
+            -0.24044
+          ],
+          "local_normal": [
+            0.0,
+            0.0,
+            -1.0
+          ]
+        },
+        "before_rgb": [
+          0.07276673451560525,
+          0.050369868387903395,
+          0.042435182655090144
+        ],
+        "after_rgb": [
+          0.07276673451560525,
+          0.050369868387903395,
+          0.042435182655090144
+        ]
+      },
+      {
+        "object": "south_terminal_masonry",
+        "origin": [
+          -21.25,
+          5.73,
+          7.35
+        ],
+        "ray": [
+          0,
+          0,
+          1
+        ],
+        "hit": {
+          "distance": 0.40956000000000037,
+          "position": [
+            -21.25,
+            5.73,
+            7.7595600000000005
+          ],
+          "normal": [
+            0.0,
+            0.0,
+            -1.0
+          ],
+          "object_id": "south_terminal_masonry",
+          "material": "brick",
+          "local_point": [
+            1.75,
+            0.0,
+            -0.24044
+          ],
+          "local_normal": [
+            0.0,
+            0.0,
+            -1.0
+          ]
+        },
+        "before_rgb": [
+          0.06850895977785695,
+          0.04817711442809978,
+          0.041434605482275316
+        ],
+        "after_rgb": [
+          0.06850895977785695,
+          0.04817711442809978,
+          0.041434605482275316
+        ]
+      },
+      {
+        "object": "paired_ladder_back_0",
+        "origin": [
+          -16.020000000000003,
+          3.66,
+          7.48
+        ],
+        "ray": [
+          -1,
+          0,
+          0
+        ],
+        "hit": {
+          "distance": 0.10955999999999855,
+          "position": [
+            -16.12956,
+            3.66,
+            7.48
+          ],
+          "normal": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "object_id": "paired_ladder_back_0",
+          "material": "brick",
+          "local_point": [
+            0.54044,
+            0.0,
+            0.0
+          ],
+          "local_normal": [
+            1.0,
+            0.0,
+            0.0
+          ]
+        },
+        "before_rgb": [
+          0.06989353268361193,
+          0.04889016946476351,
+          0.041759980150717496
+        ],
+        "after_rgb": [
+          0.06989353268361193,
+          0.04889016946476351,
+          0.041759980150717496
+        ]
+      },
+      {
+        "object": "paired_ladder_back_1",
+        "origin": [
+          -29.68,
+          3.66,
+          -7.48
+        ],
+        "ray": [
+          -1,
+          0,
+          0
+        ],
+        "hit": {
+          "distance": 0.10955999999999855,
+          "position": [
+            -29.789559999999998,
+            3.66,
+            -7.48
+          ],
+          "normal": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "object_id": "paired_ladder_back_1",
+          "material": "brick",
+          "local_point": [
+            0.54044,
+            0.0,
+            0.0
+          ],
+          "local_normal": [
+            1.0,
+            0.0,
+            0.0
+          ]
+        },
+        "before_rgb": [
+          0.07558981862126336,
+          0.05483127183063736,
+          0.048216449582710014
+        ],
+        "after_rgb": [
+          0.07558981862126336,
+          0.05483127183063736,
+          0.048216449582710014
+        ]
+      }
+    ],
+    "packed_scene_sha256": "db1f74017cdc62378373bc814e49eb743ade3c63138d602fc2638936897018be",
+    "studio_semantic_digest": "sha256:v1:c853c70ed764939da5610015db7cfa823443e7d3b9010bf327264bbb12999682"
+  },
+  "actual_workload": {
+    "profile": "production-v1",
+    "raster": [
+      1920,
+      1080
+    ],
+    "thread_group": [
+      8,
+      8,
+      1
+    ],
+    "dispatch_groups": [
+      240,
+      135,
+      1
+    ],
+    "rounded_lanes_per_pass": 2073600,
+    "tile_slots_per_pass": 3240000,
+    "scene_samples_per_pass": 3232504,
+    "max_scene_passes": 1,
+    "max_swept_aabb_tests": 9028383672,
+    "max_rays_per_sample": 7,
+    "max_weighted_field_operations": 912341928960,
+    "max_object_frame_initializations": 200,
+    "max_ray_object_candidates": 4525505600,
+    "max_particle_evaluations": 0,
+    "max_particle_coverage_tests": 0,
+    "max_bloom_taps": 18662400,
+    "max_tonemap_pixels": 2073600,
+    "max_history_composite_lanes": 0,
+    "max_history_copy_bytes": 0,
+    "rgba32f_surface_bytes": 33177600,
+    "work_units": 258698,
+    "work_limit": 4194304,
+    "historical_whole_frame_units": 985029127648,
+    "units": "conservative pixel loop/field evaluations, not time",
+    "live_field_weight": 324,
+    "ray_bvh_tests": 399,
+    "light_bvh_tests": 11,
+    "candidate_frame_iterations": 200,
+    "max_hit_frame_iterations": 1,
+    "camera_lookup_iterations": 12,
+    "history_lookup_iterations": 0,
+    "light_lookup_iterations": 0,
+    "max_acceleration_bytes": 67108864,
+    "peak_particles": 0,
+    "peak_lights": 6,
+    "emitter_schedule_mode": "direct",
+    "max_emitter_schedule_tests": 0,
+    "scene_table_bytes": 43668,
+    "particle_projection_mode": "none",
+    "particle_dispatch_groups": [],
+    "particle_prepared_bytes": 0,
+    "max_particle_projection_slots": 0,
+    "max_particle_eligibility_tests": 0,
+    "max_particle_bin_atomic_ops": 0,
+    "max_particle_bin_membership_tests": 0,
+    "max_particle_bin_mask_writes": 0,
+    "max_particle_binning_work": 0,
+    "particle_binning_work_limit": 536870912,
+    "particle_projection_group_shared_bytes": 0,
+    "max_particle_bin_mask_reads": 0,
+    "particle_bin_axis_count": 32,
+    "max_particle_disc_lane_loads": 0,
+    "prepared_scene_bytes": 33024,
+    "prepared_dispatch_groups": [
+      7,
+      1,
+      1
+    ],
+    "refit_dispatch_groups": [
+      399,
+      1,
+      1
+    ],
+    "max_bvh_refit_leaf_updates": 200,
+    "max_bvh_refit_branch_visits": 2690,
+    "max_bvh_refit_reduction_pairs": 12537,
+    "refit_group_shared_bytes": 1536,
+    "max_frame_preparation_iterations": 214,
+    "group_cache_frame_loads_per_group": 0,
+    "cached_frame_setup_iterations_per_group": 0,
+    "max_cached_frame_setup_iterations": 0,
+    "dispatch_shading_samples": 3232504,
+    "cache_camera": true,
+    "cache_frames": false,
+    "cache_bvh": false,
+    "direct_lights": false,
+    "cache_lights": false,
+    "particle_chunk": 64,
+    "group_shared_bytes": 1664,
+    "solid_surface_shading_work": 459,
+    "solid_surface_code_bytes": 18032,
+    "solid_surface_rounded_rect_work_per_hit": 212,
+    "solid_surface_rounded_rect_dispatch_work": 685290848,
+    "solid_surface_rounded_rect_bounds": [
+      {
+        "receiver": "north_terminal_masonry",
+        "material": "brick_terminal_north",
+        "consumer": "Common",
+        "pattern": "rounded_rect_array",
+        "criterion": "finite_reported_factor_bound",
+        "course_phase_upper": [
+          1.2266635849300657e-05,
+          1.1427402796471144e-05
+        ],
+        "course_phase_fraction": [
+          "35015055426357146427010556391467977529091/2854495385411919762116571938898990272765493248",
+          "32619468549770142765845648575943299941087/2854495385411919762116571938898990272765493248"
+        ],
+        "wash_phase_upper": [
+          3.0159949631070053e-06,
+          9.846687163417302e-07
+        ],
+        "wash_phase_fraction": [
+          "68873149636916308907909422698306751577377/22835963083295358096932575511191922182123945984",
+          "44971716911311151429117858266570008203035/45671926166590716193865151022383844364247891968"
+        ],
+        "factor_upper": [
+          0.02168166712055986,
+          0.02168166712055986,
+          0.02168166712055986
+        ],
+        "factor_fraction": [
+          "71354564114405193183077878438894830274681918430048805448165923/3291009114642412084309938365114701009965471731267159726697218048",
+          "71354564114405193183077878438894830274681918430048805448165923/3291009114642412084309938365114701009965471731267159726697218048",
+          "71354564114405193183077878438894830274681918430048805448165923/3291009114642412084309938365114701009965471731267159726697218048"
+        ]
+      },
+      {
+        "receiver": "north_terminal_masonry",
+        "material": "brick_terminal_north",
+        "consumer": "CPU",
+        "pattern": "rounded_rect_array",
+        "criterion": "finite_reported_factor_bound",
+        "course_phase_upper": [
+          7.0023536471808265e-06,
+          8.90970251049339e-06
+        ],
+        "course_phase_fraction": [
+          "4997046543224998205078903604122028815155/713623846352979940529142984724747568191373312",
+          "6358176175399094234689645879572329974991/713623846352979940529142984724747568191373312"
+        ],
+        "wash_phase_upper": [
+          1.738071405625874e-06,
+          7.55786886372789e-07
+        ],
+        "wash_phase_fraction": [
+          "9922633613750931947600385138667086361393/5708990770823839524233143877797980545530986496",
+          "8629560718023876508543712675395386789067/11417981541647679048466287755595961091061972992"
+        ],
+        "factor_upper": [
+          0.015107442651878557,
+          0.015107442651878557,
+          0.015107442651878557
+        ],
+        "factor_fraction": [
+          "12429682866567465376311748913009434643741564859717035876595795/822752278660603021077484591278675252491367932816789931674304512",
+          "12429682866567465376311748913009434643741564859717035876595795/822752278660603021077484591278675252491367932816789931674304512",
+          "12429682866567465376311748913009434643741564859717035876595795/822752278660603021077484591278675252491367932816789931674304512"
+        ]
+      }
+    ]
+  },
+  "core_file_sha256": {
+    "tools/film_solid_postlight.py": "f9ea59b979047d7cac2d80aa198e9bd311ddac65ed36ac2fd5976f7ecc39e9fc",
+    "tools/film_solid_surface.py": "17989493e2ed31b33fc958cd40b206a3fb3225da6c18256d9acc6ee886ef9e33",
+    "tools/film_solid_postlight_proof.py": "52d7591993ed2af745fa6cced0e4e4d7e1df17132edc8d040bf514e4966d15f7",
+    "tools/nw13_film.py": "d315c3954629c38470542af19f62c405012fd7aab5349bd89ddf7d6f0d3f8b52",
+    "tools/nw03_compiler.py": "24f6eb228a6918ba437b5c42e737ec3df171d0665f468fc1d6f4b27ae23699e6",
+    "tools/ci/film_role_demand.py": "7b4d2d5ccfe3db9ef4df67d98eff5eae50de0974c887473ba1f3a2a3bc5eb514"
+  },
+  "images": {
+    "path": "evidence/north-wall-cpu-r11.png",
+    "sha256": "6ae9837ac9db2eb1958d825ef4d210f31b85d15f0688e9fd9261968f14c52d40",
+    "extent": [
+      688,
+      986
+    ],
+    "render_extent": [
+      160,
+      90
+    ],
+    "display_scale": 2,
+    "display_filter": "nearest neighbor",
+    "encoding": "FrameOracle actual bloom/tone output; clamp/quantize only, no added tone/gamma",
+    "views": [
+      {
+        "view": "near",
+        "tick": 540000,
+        "before": {
+          "source_sha256": "a0b5652fae8e28f19311bdf10e8cef44ed950b5ac1fb48757480f336db90a43f",
+          "diagnostic_source_sha256": "924c6a88d16fbf32713c3cb8d179d05a6c9fde71396e712e4373506ed88344cd",
+          "variant": "r10-012",
+          "view": "near",
+          "tick": 540000,
+          "extent": [
+            160,
+            90
+          ],
+          "camera": {
+            "position": [
+              -26.0,
+              4.2,
+              -5.7
+            ],
+            "target": [
+              -26.0,
+              4.2,
+              -7.76
+            ],
+            "up": [
+              0.0,
+              1.0,
+              0.0
+            ],
+            "forward": [
+              0.0,
+              0.0,
+              -1.0
+            ],
+            "fov_degrees": 52.0,
+            "near": 0.07,
+            "far": 39.0,
+            "aspect": 1.7777777777777777,
+            "shot_id": "material_near",
+            "transition_weight": 0.0,
+            "cut": false
+          },
+          "render_path": "Nodewerk FrameOracle CPU, ordinary Common reference",
+          "scope": "Reduced-raster diagnostic; named near/far/grazing cameras are diagnostic only. Authored view uses unchanged source camera.",
+          "duration_seconds": 32.526865181000176,
+          "finite_rgba": true,
+          "rgba32f_sha256": "234fdbab2f262a6a6c20c7baf93ffa2ae51860a354d8fd7466ed497ba1eb67f9",
+          "png_sha256": "1ddab836a23ee6334fa07e0f12dd1414b3971a575d3e93722818f5d41a9deccd"
+        },
+        "after": {
+          "source_sha256": "c9903a77c8a3fd202ab125d5ec7a15e90c2fc773e35cfb3ba5036b8c6dcb05d5",
+          "diagnostic_source_sha256": "89e6ffba10297b6acff1d39cac8e66ca1cc3e04463518f138b606341fc5f6956",
+          "variant": "r11-rounded",
+          "view": "near",
+          "tick": 540000,
+          "extent": [
+            160,
+            90
+          ],
+          "camera": {
+            "position": [
+              -26.0,
+              4.2,
+              -5.7
+            ],
+            "target": [
+              -26.0,
+              4.2,
+              -7.76
+            ],
+            "up": [
+              0.0,
+              1.0,
+              0.0
+            ],
+            "forward": [
+              0.0,
+              0.0,
+              -1.0
+            ],
+            "fov_degrees": 52.0,
+            "near": 0.07,
+            "far": 39.0,
+            "aspect": 1.7777777777777777,
+            "shot_id": "material_near",
+            "transition_weight": 0.0,
+            "cut": false
+          },
+          "render_path": "Nodewerk FrameOracle CPU, ordinary Common reference",
+          "scope": "Reduced-raster diagnostic; named near/far/grazing cameras are diagnostic only. Authored view uses unchanged source camera.",
+          "duration_seconds": 28.11437941999975,
+          "finite_rgba": true,
+          "rgba32f_sha256": "31295a3652bf4d7c5cad96a3f1047c655218d4dae4b8bbd356649d61d2abcc0e",
+          "png_sha256": "e0a28f099e8cefaa4d894bf3760beac24314917c3338fa486658ae711a972c24"
+        },
+        "before_depth64f_sha256": "ba293ffbd190d73b959c5c004624d7125cdc5e774b56a3f530161a0fbb17de90",
+        "after_depth64f_sha256": "ba293ffbd190d73b959c5c004624d7125cdc5e774b56a3f530161a0fbb17de90",
+        "exact_depth_bytes_equal": true,
+        "changed_rgb_pixels": 5409,
+        "changed_rgb_scope": "Arithmetic change only; not a fidelity metric. Existing spatial bloom may affect neighbors."
+      },
+      {
+        "view": "far",
+        "tick": 540000,
+        "before": {
+          "source_sha256": "a0b5652fae8e28f19311bdf10e8cef44ed950b5ac1fb48757480f336db90a43f",
+          "diagnostic_source_sha256": "8a879926f12c8effe3a4b2e708b14a8196691d4520b42f25dd62992d549b0d0a",
+          "variant": "r10-012",
+          "view": "far",
+          "tick": 540000,
+          "extent": [
+            160,
+            90
+          ],
+          "camera": {
+            "position": [
+              -24.0,
+              5.2,
+              0.0
+            ],
+            "target": [
+              -24.0,
+              5.2,
+              -7.76
+            ],
+            "up": [
+              0.0,
+              1.0,
+              0.0
+            ],
+            "forward": [
+              0.0,
+              0.0,
+              -1.0
+            ],
+            "fov_degrees": 52.0,
+            "near": 0.07,
+            "far": 39.0,
+            "aspect": 1.7777777777777777,
+            "shot_id": "material_far",
+            "transition_weight": 0.0,
+            "cut": false
+          },
+          "render_path": "Nodewerk FrameOracle CPU, ordinary Common reference",
+          "scope": "Reduced-raster diagnostic; named near/far/grazing cameras are diagnostic only. Authored view uses unchanged source camera.",
+          "duration_seconds": 58.79919023099956,
+          "finite_rgba": true,
+          "rgba32f_sha256": "060369e28e82b205873628c0f01d86a5691848bdc4dca429480b8d14b54e6ad4",
+          "png_sha256": "ecd4b55992a04e62a9205532415dadc806272a1f6dd256b2e204d387af5a5a7d"
+        },
+        "after": {
+          "source_sha256": "c9903a77c8a3fd202ab125d5ec7a15e90c2fc773e35cfb3ba5036b8c6dcb05d5",
+          "diagnostic_source_sha256": "56cf5dead23ec250de756198ea0dac76af388fa9049cdc34f28e32524b11504b",
+          "variant": "r11-rounded",
+          "view": "far",
+          "tick": 540000,
+          "extent": [
+            160,
+            90
+          ],
+          "camera": {
+            "position": [
+              -24.0,
+              5.2,
+              0.0
+            ],
+            "target": [
+              -24.0,
+              5.2,
+              -7.76
+            ],
+            "up": [
+              0.0,
+              1.0,
+              0.0
+            ],
+            "forward": [
+              0.0,
+              0.0,
+              -1.0
+            ],
+            "fov_degrees": 52.0,
+            "near": 0.07,
+            "far": 39.0,
+            "aspect": 1.7777777777777777,
+            "shot_id": "material_far",
+            "transition_weight": 0.0,
+            "cut": false
+          },
+          "render_path": "Nodewerk FrameOracle CPU, ordinary Common reference",
+          "scope": "Reduced-raster diagnostic; named near/far/grazing cameras are diagnostic only. Authored view uses unchanged source camera.",
+          "duration_seconds": 43.93477440700008,
+          "finite_rgba": true,
+          "rgba32f_sha256": "03860e5dceda394a9924b7cd2d537a42c3fceee9ee1291ee10acf2612f6bec09",
+          "png_sha256": "d871cc7f9b44f5d0dcb4f6b007c7ca7bc1c21a0051df9aa28f2f0e0aeef98550"
+        },
+        "before_depth64f_sha256": "671a71f0393495fac1843f336275c5add43e83d7360a3eb640b9b87c77c82016",
+        "after_depth64f_sha256": "671a71f0393495fac1843f336275c5add43e83d7360a3eb640b9b87c77c82016",
+        "exact_depth_bytes_equal": true,
+        "changed_rgb_pixels": 3614,
+        "changed_rgb_scope": "Arithmetic change only; not a fidelity metric. Existing spatial bloom may affect neighbors."
+      },
+      {
+        "view": "grazing",
+        "tick": 540000,
+        "before": {
+          "source_sha256": "a0b5652fae8e28f19311bdf10e8cef44ed950b5ac1fb48757480f336db90a43f",
+          "diagnostic_source_sha256": "7aef136c095483eec84f5c038a39d6ac16b216f1ab081d6845c0e32b57d341d6",
+          "variant": "r10-012",
+          "view": "grazing",
+          "tick": 540000,
+          "extent": [
+            160,
+            90
+          ],
+          "camera": {
+            "position": [
+              -19.0,
+              4.2,
+              -6.8
+            ],
+            "target": [
+              -26.0,
+              4.2,
+              -7.76
+            ],
+            "up": [
+              0.0,
+              1.0,
+              0.0
+            ],
+            "forward": [
+              -0.9907265279760471,
+              0.0,
+              -0.13587106669385787
+            ],
+            "fov_degrees": 52.0,
+            "near": 0.07,
+            "far": 39.0,
+            "aspect": 1.7777777777777777,
+            "shot_id": "material_grazing",
+            "transition_weight": 0.0,
+            "cut": false
+          },
+          "render_path": "Nodewerk FrameOracle CPU, ordinary Common reference",
+          "scope": "Reduced-raster diagnostic; named near/far/grazing cameras are diagnostic only. Authored view uses unchanged source camera.",
+          "duration_seconds": 48.710327069000414,
+          "finite_rgba": true,
+          "rgba32f_sha256": "81665d19933a2996f121f9cfada565e857b38b7981fb1e5decaa1164b492d28d",
+          "png_sha256": "043df3a1df340b88c63d6775ff3f89098c3c0b2ab4cc516ff4352df5c0f260ae"
+        },
+        "after": {
+          "source_sha256": "c9903a77c8a3fd202ab125d5ec7a15e90c2fc773e35cfb3ba5036b8c6dcb05d5",
+          "diagnostic_source_sha256": "b8a1977275b5a24c61498e687f0c644592f40733d75615cc9a861c721fed2586",
+          "variant": "r11-rounded",
+          "view": "grazing",
+          "tick": 540000,
+          "extent": [
+            160,
+            90
+          ],
+          "camera": {
+            "position": [
+              -19.0,
+              4.2,
+              -6.8
+            ],
+            "target": [
+              -26.0,
+              4.2,
+              -7.76
+            ],
+            "up": [
+              0.0,
+              1.0,
+              0.0
+            ],
+            "forward": [
+              -0.9907265279760471,
+              0.0,
+              -0.13587106669385787
+            ],
+            "fov_degrees": 52.0,
+            "near": 0.07,
+            "far": 39.0,
+            "aspect": 1.7777777777777777,
+            "shot_id": "material_grazing",
+            "transition_weight": 0.0,
+            "cut": false
+          },
+          "render_path": "Nodewerk FrameOracle CPU, ordinary Common reference",
+          "scope": "Reduced-raster diagnostic; named near/far/grazing cameras are diagnostic only. Authored view uses unchanged source camera.",
+          "duration_seconds": 42.35167388900118,
+          "finite_rgba": true,
+          "rgba32f_sha256": "16a904976ad49a59ef12c700c3a17c6032cc85e25f1dba131a3115c5e58bafba",
+          "png_sha256": "a6e056e4cfbc058208698d1a8002a74203efab3865e1a9dcf74b738fdb3fc638"
+        },
+        "before_depth64f_sha256": "0a6aa79de093bc0aa00fe8496d754fdfb4575cc904645501ead7b760937f3358",
+        "after_depth64f_sha256": "0a6aa79de093bc0aa00fe8496d754fdfb4575cc904645501ead7b760937f3358",
+        "exact_depth_bytes_equal": true,
+        "changed_rgb_pixels": 2051,
+        "changed_rgb_scope": "Arithmetic change only; not a fidelity metric. Existing spatial bloom may affect neighbors."
+      },
+      {
+        "view": "authored",
+        "tick": 507000,
+        "before": {
+          "source_sha256": "a0b5652fae8e28f19311bdf10e8cef44ed950b5ac1fb48757480f336db90a43f",
+          "diagnostic_source_sha256": "18524b26c6cc24ff5b49e5f23d2be533fa1631254889545aa6c085a8e237b5ca",
+          "variant": "r10-012",
+          "view": "authored",
+          "tick": 507000,
+          "extent": [
+            160,
+            90
+          ],
+          "camera": {
+            "position": [
+              -20.46438829500054,
+              3.827167692473815,
+              1.5664766223949895
+            ],
+            "target": [
+              -26.046521973868913,
+              6.1493467228161105,
+              -0.6150415721844292
+            ],
+            "up": [
+              0.0,
+              1.0,
+              0.0
+            ],
+            "forward": [
+              -0.8684871919007637,
+              0.36129244858243287,
+              -0.3394079611641953
+            ],
+            "fov_degrees": 61.0,
+            "near": 0.07,
+            "far": 39.0,
+            "aspect": 1.7777777777777777,
+            "shot_id": "the_terminal_gallery",
+            "transition_weight": 0.0,
+            "cut": false
+          },
+          "render_path": "Nodewerk FrameOracle CPU, ordinary Common reference",
+          "scope": "Reduced-raster diagnostic; named near/far/grazing cameras are diagnostic only. Authored view uses unchanged source camera.",
+          "duration_seconds": 55.884270061999814,
+          "finite_rgba": true,
+          "rgba32f_sha256": "7c07c222e1364ec39cffe2f4690fd2ab4138914858c74d75cda8e823da32c870",
+          "png_sha256": "363c737ad0027637b737c54ee8a1b1204ae1c59accf840f0110cd9a24e8a583d"
+        },
+        "after": {
+          "source_sha256": "c9903a77c8a3fd202ab125d5ec7a15e90c2fc773e35cfb3ba5036b8c6dcb05d5",
+          "diagnostic_source_sha256": "952a6d5a4a60e365ff5cea58779f91832e1dead37bb584e58bdc67f2e3407b1a",
+          "variant": "r11-rounded",
+          "view": "authored",
+          "tick": 507000,
+          "extent": [
+            160,
+            90
+          ],
+          "camera": {
+            "position": [
+              -20.46438829500054,
+              3.827167692473815,
+              1.5664766223949895
+            ],
+            "target": [
+              -26.046521973868913,
+              6.1493467228161105,
+              -0.6150415721844292
+            ],
+            "up": [
+              0.0,
+              1.0,
+              0.0
+            ],
+            "forward": [
+              -0.8684871919007637,
+              0.36129244858243287,
+              -0.3394079611641953
+            ],
+            "fov_degrees": 61.0,
+            "near": 0.07,
+            "far": 39.0,
+            "aspect": 1.7777777777777777,
+            "shot_id": "the_terminal_gallery",
+            "transition_weight": 0.0,
+            "cut": false
+          },
+          "render_path": "Nodewerk FrameOracle CPU, ordinary Common reference",
+          "scope": "Reduced-raster diagnostic; named near/far/grazing cameras are diagnostic only. Authored view uses unchanged source camera.",
+          "duration_seconds": 45.802604960999815,
+          "finite_rgba": true,
+          "rgba32f_sha256": "b6fcb0f8bbc238729c3eeda94c47e8aaf6a3da6c48c5cc9a4f2f3b2b09588c47",
+          "png_sha256": "8489eee64b3c9a42e0def91f68454d13991ead0e601e9ae59728e12ce3a48cd0"
+        },
+        "before_depth64f_sha256": "c00db92d33efa72fb8f905f77a5b80d9e1e9feffa4305a035b9d7f3252f57fb3",
+        "after_depth64f_sha256": "c00db92d33efa72fb8f905f77a5b80d9e1e9feffa4305a035b9d7f3252f57fb3",
+        "exact_depth_bytes_equal": true,
+        "changed_rgb_pixels": 714,
+        "changed_rgb_scope": "Arithmetic change only; not a fidelity metric. Existing spatial bloom may affect neighbors."
+      }
+    ]
+  },
+  "linux_dxc": {
+    "claim": "Strict actual pinned Linux DXC compile of ordinary whole-film roles, canonical container/entry; not Windows replay or native execution.",
+    "toolchain": {
+      "bin/dxc": "e48ba27c7e989726d1219b0b900b15eb1b99b669faa3905da3ffba46c52306a9",
+      "lib/libdxcompiler.so": "da5e0cdfaabcc004b6e29231eec565249835412ad33654e074623d707b5ede11",
+      "lib/libdxil.so": "52893d50f5e9f3eb7e40727735c15bbe5eb728b7cb68afd6d2d4b06e913de934",
+      "include/dxc/dxcapi.h": "165a39385bbd3c90203f2891af377bcc148275b5212769ad53591bc43e249f44",
+      "include/dxc/WinAdapter.h": "94ad84b7d83f50dd775ea09dbde81b287830a8119b47adafa9efbf7c496b5e3e"
+    },
+    "version": "libdxcompiler.so: 1.8(dev;4662-416fab6b); libdxil.so: 1.8",
+    "source_sha256": "c9903a77c8a3fd202ab125d5ec7a15e90c2fc773e35cfb3ba5036b8c6dcb05d5",
+    "roles": [
+      {
+        "entry": "CSMain",
+        "hlsl_sha256": "561e76d94e589b9987adcdb10a936af68c3b8a1ad74f3bfce3b743223b3dfd34",
+        "dxil_sha256": "5a58a7d8ef2cf601603fb1e0d475576ee6c29eab3f33613fdf1911edecef19c9",
+        "hlsl_bytes": 72262,
+        "dxil_bytes": 41224,
+        "seconds": 0.28200818999903277,
+        "diagnostics_empty": true,
+        "container_and_entry_checked": true
+      },
+      {
+        "entry": "FilmPrepare",
+        "hlsl_sha256": "561e76d94e589b9987adcdb10a936af68c3b8a1ad74f3bfce3b743223b3dfd34",
+        "dxil_sha256": "f3b9ad44ecc50170dbe7b10a01fd968dc83fad880cf29aefe897c6d4e2f070df",
+        "hlsl_bytes": 72262,
+        "dxil_bytes": 18876,
+        "seconds": 0.1288340449991665,
+        "diagnostics_empty": true,
+        "container_and_entry_checked": true
+      },
+      {
+        "entry": "FilmRefit",
+        "hlsl_sha256": "561e76d94e589b9987adcdb10a936af68c3b8a1ad74f3bfce3b743223b3dfd34",
+        "dxil_sha256": "964a700d60e718ab53eb9bc65e5b1080dcd8c3b5af6654caf4458bb0cf23aa45",
+        "hlsl_bytes": 72262,
+        "dxil_bytes": 4828,
+        "seconds": 0.04547125599856372,
+        "diagnostics_empty": true,
+        "container_and_entry_checked": true
+      }
+    ]
+  },
+  "ordinary_linux_diagnostic_export": {
+    "format": "nwgraph.film-composition-export",
+    "version": 1,
+    "ok": true,
+    "success": true,
+    "delivery_state": "whole-film-package",
+    "target": "nw45-stairwell",
+    "source": "nw45-stairwell.nwgraph",
+    "semantic_digest": "sha256:v1:90c00dfb9aea99cdba6819dda2900a4af38fb02b4f08bd42b2c384b916bcf8be",
+    "package_bytes": 775384,
+    "package_sha256": "43b28a12c210f0394edd29ad0168545a7034261d24b5a63680eddfaa9d8ccd37",
+    "render_profile": "1080p",
+    "render_extent": [
+      1920,
+      1080
+    ],
+    "render_output_bytes": 33177600,
+    "executable_bytes": 0,
+    "clip_count": 13,
+    "title_count": 0,
+    "score_sha256": "eb53c5e16a64b9bf08d12f48e4be3738401befe8360ffdf6ea4b961ad8f693cf",
+    "score_end": 2976000,
+    "presentation_end": 2976000,
+    "silent_frames": 0,
+    "title_sha256": "9e577914f12e21b8976a4dbe6c5785d1a3173bc5f53fdd21d9dd38aa400502d2",
+    "coda_title": null,
+    "standalone_cue_builds": 0,
+    "native_packages": 1,
+    "mirrored_titles": [],
+    "shared_prepared_bytes": 33024,
+    "shader_specializations": 40,
+    "unique_shader_sources": 16,
+    "clips": [
+      {
+        "label": "Approach / threshold 17164",
+        "begin": 0,
+        "end": 192000,
+        "local_begin": 0,
+        "source_sha256": {
+          "graph": "4fae54632877551804b170c46012cf64b05782d1448a814bb902b149ae4375fe"
+        }
+      },
+      {
+        "label": "Rising modules / sc.es01",
+        "begin": 192000,
+        "end": 432000,
+        "local_begin": 192000,
+        "source_sha256": {
+          "graph": "4fae54632877551804b170c46012cf64b05782d1448a814bb902b149ae4375fe"
+        }
+      },
+      {
+        "label": "Landing return / sc.es02",
+        "begin": 432000,
+        "end": 576000,
+        "local_begin": 432000,
+        "source_sha256": {
+          "graph": "4fae54632877551804b170c46012cf64b05782d1448a814bb902b149ae4375fe"
+        }
+      },
+      {
+        "label": "The timber half-pipe roof",
+        "begin": 576000,
+        "end": 816000,
+        "local_begin": 0,
+        "source_sha256": {
+          "graph": "f8ae6ecb7f2278723152d61cb3738b364df76ae485e7d4e6e6046dee111f2f90"
+        }
+      },
+      {
+        "label": "Across threshold 17155",
+        "begin": 816000,
+        "end": 1056000,
+        "local_begin": 240000,
+        "source_sha256": {
+          "graph": "f8ae6ecb7f2278723152d61cb3738b364df76ae485e7d4e6e6046dee111f2f90"
+        }
+      },
+      {
+        "label": "Threshold 17151 / es04",
+        "begin": 1056000,
+        "end": 1344000,
+        "local_begin": 0,
+        "source_sha256": {
+          "graph": "71b46dd382aff1a77fd352825b6843062cdf4df9c3c1287db3d4ad698625e206"
+        }
+      },
+      {
+        "label": "The warm es05 landing",
+        "begin": 1344000,
+        "end": 1632000,
+        "local_begin": 288000,
+        "source_sha256": {
+          "graph": "71b46dd382aff1a77fd352825b6843062cdf4df9c3c1287db3d4ad698625e206"
+        }
+      },
+      {
+        "label": "Return to the rise / 17138",
+        "begin": 1632000,
+        "end": 1840000,
+        "local_begin": 0,
+        "source_sha256": {
+          "graph": "c9903a77c8a3fd202ab125d5ec7a15e90c2fc773e35cfb3ba5036b8c6dcb05d5"
+        }
+      },
+      {
+        "label": "The last bowed flight / sc.es06",
+        "begin": 1840000,
+        "end": 2048000,
+        "local_begin": 208000,
+        "source_sha256": {
+          "graph": "c9903a77c8a3fd202ab125d5ec7a15e90c2fc773e35cfb3ba5036b8c6dcb05d5"
+        }
+      },
+      {
+        "label": "The terminal roof / sc.es07",
+        "begin": 2048000,
+        "end": 2256000,
+        "local_begin": 416000,
+        "source_sha256": {
+          "graph": "c9903a77c8a3fd202ab125d5ec7a15e90c2fc773e35cfb3ba5036b8c6dcb05d5"
+        }
+      },
+      {
+        "label": "Side threshold / 14790",
+        "begin": 2256000,
+        "end": 2484000,
+        "local_begin": 0,
+        "source_sha256": {
+          "graph": "8d4d2c897ac496e1f0ad6d554e2bf35ac422b9d53822eecdecb89c15175329c6"
+        }
+      },
+      {
+        "label": "The separately placed upper frame / sc.en03i",
+        "begin": 2484000,
+        "end": 2708000,
+        "local_begin": 228000,
+        "source_sha256": {
+          "graph": "8d4d2c897ac496e1f0ad6d554e2bf35ac422b9d53822eecdecb89c15175329c6"
+        }
+      },
+      {
+        "label": "Endlight basin / sc.en03",
+        "begin": 2708000,
+        "end": 2976000,
+        "local_begin": 452000,
+        "source_sha256": {
+          "graph": "8d4d2c897ac496e1f0ad6d554e2bf35ac422b9d53822eecdecb89c15175329c6"
+        }
+      }
+    ],
+    "package_file": "film.nwp",
+    "window_title": "nw45-stairwell"
+  },
+  "export_scope": "Pinned Linux DXC members are verified by digest. Ordinary exporter uses explicit allow_unpinned_dxc only for its different Linux version banner. Not the pinned Windows release toolchain or an executed EXE.",
+  "tests": {
+    "command": "python -m pytest -q tests/test_nw13_solid_rounded_rect.py tests/test_nw13_solid_postlight.py tests/test_nw13_solid_postlight_graph.py tests/test_nw13_solid_surface.py tests/test_solid_surface_shader_verify.py",
+    "result": "45 passed"
+  },
+  "source_semantics": {
+    "pin": "8c8f82c2ae01133370e649bbc05916e7aceecadd",
+    "carrier": "werkkzeug3/data/kkrieger3383.k",
+    "carrier_sha256": "85be9d4da4a14be8090cc21d23a220ad81dbde218eaaf52c47ba0491d0ee71fb",
+    "source_operators": [
+      24857,
+      24864,
+      24876
+    ],
+    "adaptation": "Decoded flat half-size / inverse edge / source-ordered saturated copies, canonical binary32 indexed offsets. Ground .25 is the actual product composition choice.",
+    "unreconstructed": [
+      "original bitmap quantization and wrapped bilinear resampling",
+      "original C0/color/dirt chain",
+      "mesh UV coordinates",
+      "Normals25084 and source relief",
+      "complete source appearance/motion"
+    ]
+  },
+  "native_status": "Approved three-frame stock-reader operation pending; no native success is asserted."
+}
