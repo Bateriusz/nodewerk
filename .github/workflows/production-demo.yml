@@ -1,0 +1,210 @@
+name: Build and verify one production demo
+'on':
+  workflow_call:
+    inputs:
+      source:
+        type: string
+        required: true
+      plan_artifact_id:
+        type: string
+        required: true
+      plan_digest:
+        type: string
+        required: true
+      target:
+        type: string
+        required: true
+      artifact_key:
+        type: string
+        required: true
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      archive_digest: ${{ steps.upload.outputs.artifact-digest }}
+      receipt_digest: ${{ steps.receipt.outputs.digest }}
+    steps:
+    - name: Reject stale production before checkout and Windows setup
+      uses: actions/github-script@v7
+      env:
+        PRODUCTION_SOURCE: ${{ inputs.source }}
+      with:
+        script: |
+          const {data: main} = await github.rest.repos.getCommit({...context.repo, ref: 'main'});
+          if (context.eventName !== 'push' || context.ref !== 'refs/heads/main' ||
+              context.sha !== process.env.PRODUCTION_SOURCE || main.sha !== process.env.PRODUCTION_SOURCE) {
+            throw new Error('Main moved; delayed production must not provision Windows tools or build');
+          }
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ inputs.source }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Download the immutable production plan
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        artifact-ids: ${{ inputs.plan_artifact_id }}
+        path: build/production-plan
+        merge-multiple: true
+    - name: Authenticate the plan before Windows setup
+      shell: bash
+      env:
+        EXPECTED_PLAN: ${{ inputs.plan_digest }}
+      run: |
+        python - <<'PY'
+        import hashlib, os, re
+        from pathlib import Path
+        raw = Path('build/production-plan/production-plan.json').read_bytes()
+        expected = os.environ['EXPECTED_PLAN']
+        if not re.fullmatch('[0-9a-f]{64}', expected) or hashlib.sha256(raw).hexdigest() != expected:
+            raise SystemExit('Production plan transfer differs from the original planner')
+        Path('production-plan.json').write_bytes(raw)
+        PY
+    - uses: ./.github/actions/windows-build
+    - name: Build this demo serially at FHD, QHD and UHD
+      shell: pwsh
+      env:
+        PRODUCTION_TARGET: ${{ inputs.target }}
+      run: |
+        python tools/ci/production_distribution.py build --plan production-plan.json --target $env:PRODUCTION_TARGET --out build/production-distribution --dxc (Get-Command dxc).Source
+        exit $LASTEXITCODE
+    - name: Bind the complete inventory before transfer
+      id: receipt
+      shell: bash
+      run: |
+        python - <<'PY'
+        import hashlib, os
+        from pathlib import Path
+        digest = hashlib.sha256(Path('build/production-distribution/receipt.json').read_bytes()).hexdigest()
+        with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+            print('digest=' + digest, file=output)
+        PY
+    - name: Upload unqualified inputs for the independent verifier
+      id: upload
+      uses: actions/upload-artifact@v4
+      with:
+        name: production-input-${{ inputs.artifact_key }}-${{ github.run_id }}-${{ github.run_attempt }}
+        path: build/production-distribution/
+        if-no-files-found: error
+        retention-days: 3
+        include-hidden-files: true
+  verify-and-publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ inputs.source }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Download the immutable production plan
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        artifact-ids: ${{ inputs.plan_artifact_id }}
+        path: build/production-plan
+        merge-multiple: true
+    - name: Authenticate the independent verifier plan
+      shell: bash
+      env:
+        EXPECTED_PLAN: ${{ inputs.plan_digest }}
+      run: |
+        python - <<'PY'
+        import hashlib, os, re
+        from pathlib import Path
+        raw = Path('build/production-plan/production-plan.json').read_bytes()
+        expected = os.environ['EXPECTED_PLAN']
+        if not re.fullmatch('[0-9a-f]{64}', expected) or hashlib.sha256(raw).hexdigest() != expected:
+            raise SystemExit('Production plan transfer differs from the original planner')
+        Path('production-plan.json').write_bytes(raw)
+        PY
+    - name: Authenticate immutable artifact, source and current attempt
+      uses: actions/github-script@v7
+      env:
+        ARTIFACT_ID: ${{ needs.build.outputs.artifact_id }}
+        ARCHIVE_DIGEST: ${{ needs.build.outputs.archive_digest }}
+        ARTIFACT_KEY: ${{ inputs.artifact_key }}
+      with:
+        script: |
+          const id = process.env.ARTIFACT_ID;
+          const digest = process.env.ARCHIVE_DIGEST;
+          const plan = JSON.parse(require('fs').readFileSync('production-plan.json', 'utf8'));
+          if (!/^[1-9][0-9]*$/.test(id) || !/^[0-9a-f]{64}$/.test(digest) ||
+              plan.source !== context.sha || String(plan.run) !== String(context.runId) ||
+              String(plan.attempt) !== process.env.GITHUB_RUN_ATTEMPT) {
+            throw new Error('Missing or foreign producer identity; rerun the complete production attempt');
+          }
+          const {data: artifact} = await github.rest.actions.getArtifact({...context.repo, artifact_id: Number(id)});
+          const name = `production-input-${process.env.ARTIFACT_KEY}-${context.runId}-${process.env.GITHUB_RUN_ATTEMPT}`;
+          if (artifact.expired || artifact.name !== name || artifact.workflow_run?.id !== context.runId ||
+              artifact.workflow_run?.head_sha !== plan.source || artifact.digest !== `sha256:${digest}`) {
+            throw new Error('Artifact API identity differs from this producer and attempt');
+          }
+    - name: Download only the authenticated immutable artifact
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        artifact-ids: ${{ needs.build.outputs.artifact_id }}
+        path: build/production-distribution
+        merge-multiple: true
+    - name: Independently reopen sources, profiles, packages and PE closure
+      shell: bash
+      env:
+        PRODUCTION_TARGET: ${{ inputs.target }}
+        EXPECTED_RECEIPT: ${{ needs.build.outputs.receipt_digest }}
+      run: |
+        python - <<'PY'
+        import hashlib, os, re
+        from pathlib import Path
+        expected = os.environ['EXPECTED_RECEIPT']
+        actual = hashlib.sha256(Path('build/production-distribution/receipt.json').read_bytes()).hexdigest()
+        if not re.fullmatch('[0-9a-f]{64}', expected) or actual != expected:
+            raise SystemExit('Downloaded inventory differs from the independent producer receipt')
+        PY
+        python tools/ci/production_distribution.py verify --plan production-plan.json --target "$PRODUCTION_TARGET" --root build/production-distribution
+    - name: Reject a superseded main before publication
+      uses: actions/github-script@v7
+      env:
+        PRODUCTION_SOURCE: ${{ inputs.source }}
+      with:
+        script: |
+          const {data: main} = await github.rest.repos.getCommit({...context.repo, ref: 'main'});
+          if (context.eventName !== 'push' || context.ref !== 'refs/heads/main' ||
+              context.sha !== process.env.PRODUCTION_SOURCE || main.sha !== process.env.PRODUCTION_SOURCE) {
+            throw new Error('Main moved; this package must not be published as current production');
+          }
+    - name: Publish one independently verified three-resolution demo
+      id: delivered
+      uses: actions/upload-artifact@v4
+      with:
+        name: demo-${{ inputs.artifact_key }}-FHD-QHD-UHD-${{ inputs.source }}-attempt-${{ github.run_attempt }}
+        path: build/production-distribution/
+        if-no-files-found: error
+        retention-days: 14
+        include-hidden-files: true
+    - name: Record download identity and claim boundary
+      shell: bash
+      env:
+        ARTIFACT_URL: ${{ steps.delivered.outputs.artifact-url }}
+        ARCHIVE_DIGEST: ${{ steps.delivered.outputs.artifact-digest }}
+        PRODUCTION_TARGET: ${{ inputs.target }}
+        PRODUCTION_SOURCE: ${{ inputs.source }}
+      run: |
+        python - <<'PY'
+        import os
+        with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as output:
+            print(f"[{os.environ['PRODUCTION_TARGET']}: FHD, QHD, UHD]({os.environ['ARTIFACT_URL']})", file=output)
+            print(f"Source `{os.environ['PRODUCTION_SOURCE']}`, run `{os.environ['GITHUB_RUN_ID']}`, attempt `{os.environ['GITHUB_RUN_ATTEMPT']}`.", file=output)
+            print(f"Archive SHA-256: `{os.environ['ARCHIVE_DIGEST']}`", file=output)
+            print('Verified offline distribution; visual, audio-device and RTX performance claims require their own physical evidence.', file=output)
+        PY

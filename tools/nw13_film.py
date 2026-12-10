@@ -331,13 +331,24 @@ def admit_film(document, root, *, portable_scene=False, **dispatch_options):
         patterned=(tuple(obj.id for obj in scene.objects.values()
                           if obj.material in scene.film_solid_surfaces)
                    if scene.film_solid_surfaces else ())
+        layered=any(f.postlight for f in (scene.film_solid_surfaces or {}).values())
+        # Material phase/bump proofs use the actual Common scene-table rows.
+        # The v2 radiance envelope counts ordinary light contributions under
+        # its explicit legacy operand premise; it does not exclude stock
+        # receivers geometrically or substitute their canonical transforms.
         packed=scene_table.validate_authored_transforms(scene,cpu_check,portable=portable_scene,
                                                          material_instances=patterned)
         if patterned:
             import film_solid_precision
-            film_solid_precision.certify(scene,rendering,packed,scene.film_portable_transforms,
+            film_solid_precision.certify(scene,rendering,{key:packed[key] for key in patterned},
+                scene.film_portable_transforms,
                 native_limit=film_solid_surface.fp32(float(_literal(ray_length))),
                 native_epsilon=film_solid_surface.fp32(float(_literal(epsilon))))
+        if layered:
+            import film_solid_postlight_proof
+            rounded_bounds=film_solid_postlight_proof.certify(scene,settings,dispatch,packed)
+            if rounded_bounds:
+                workload["solid_surface_rounded_rect_bounds"]=rounded_bounds
     elif workload["work_units"] > workload["work_limit"]:
         raise ValueError(f"film per-frame work {workload['work_units']} exceeds the {dispatch.profile} "
                          f"evaluation budget {workload['work_limit']} for {dispatch.width}x{dispatch.height}")
@@ -919,7 +930,8 @@ def emit_reconstruction(document, root, *, entry_point, **dispatch):
         raise ValueError("analytic surface reconstruction guides not implemented")
     if film_projected_surface_hlsl.MARKER in source:
         raise ValueError("projected_surface fields require Common, not DLSS/DLAA reconstruction")
-    if film_solid_surface.MARKER in source:
+    if any(marker in source for marker in (film_solid_surface.MARKER,film_solid_surface.POSTLIGHT_MARKER,
+                                          film_solid_surface.ROUNDED_RECT_MARKER)):
         raise ValueError("solid-surface fields require Common, not DLSS/DLAA reconstruction")
     if "#define MEDIA_COUNT " in source:
         raise ValueError("film media is only qualified for Common, not DLSS/DLAA reconstruction")

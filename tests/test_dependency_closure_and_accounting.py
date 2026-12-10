@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import shutil
 import struct
+import subprocess
 import sys
 from pathlib import Path
 
@@ -26,6 +27,74 @@ from size_ledger import (  # noqa: E402
     generate_size_comparison_report,
     record_ledger_from_pe_binary,
 )
+
+
+def copy_synthetic_provisioning_sources(root: Path) -> None:
+    target = root / "tools/nw01/toolchain-sources.json"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(REPO_ROOT / "tools/nw01/toolchain-sources.json", target)
+
+
+def commit_synthetic_source(root: Path) -> str:
+    """Commit private test input pins; never use a fixture as production qualification."""
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(root), *args], text=True).strip()
+    if not (root / ".git").exists():
+        git("init", "-q")
+        git("config", "user.email", "fixture@example.invalid")
+        git("config", "user.name", "NW Fixture")
+    copy_synthetic_provisioning_sources(root)
+    git("add", "benchmarks/toolchain-manifest.v1.json", "tools/nw01/toolchain-sources.json")
+    git("commit", "-qm", "Synthetic source pins", "--allow-empty")
+    return git("rev-parse", "HEAD")
+
+
+def seed_synthetic_repro_reports(evidence: Path, revision: str, *, complete_alternatives=False,
+                                 source_repo: Path | None = None) -> None:
+    """Test-only A/B records matching synthetic ledger components."""
+    import hashlib
+    from evidence_checks import REPRO_FILES, release_identity, source_llvm_member_hashes
+    manifest = json.loads((evidence / "toolchain-manifest.v1.json").read_text(encoding="utf-8"))
+    for toolchain, filename in REPRO_FILES.items():
+        ledgers = []
+        for path in sorted((evidence / "ledgers").glob("*.json")):
+            ledger = json.loads(path.read_text(encoding="utf-8"))
+            if ledger["toolchain_id"] != toolchain or ledger["build_profile"] != "release":
+                continue
+            if ledger["verification_status"] != "verified" and complete_alternatives:
+                ledger["verification_status"] = "verified"
+                ledger.pop("unverified_reason", None)
+                component = next(c for c in ledger["distributed_components"] if c["category"] == "executable")
+                component.update(sha256=hashlib.sha256((toolchain + ledger["fixture_id"]).encode()).hexdigest(),
+                                 size_bytes=2048)
+                ledger["total_distributed_bytes"] = 2048
+                path.write_text(json.dumps(ledger, indent=2) + "\n", encoding="utf-8")
+            if ledger["verification_status"] == "verified":
+                ledgers.append(ledger)
+        if not ledgers:
+            continue
+        assert len(ledgers) == 3
+        identity = {**release_identity(manifest, toolchain),
+                    "compiler_sha256": "1" * 64, "linker_sha256": "2" * 64}
+        if toolchain == "clang-cl-lld" and manifest.get("manifest_version") != "1.0.0":
+            identity.update(source_llvm_member_hashes(source_repo or evidence.parent, revision))
+        report = {"schema_version": "1.0.0", "report_id": "nw01-" + toolchain + "-release-reproducibility-v1",
+                  "toolchain_manifest_ref": "benchmarks/toolchain-manifest.v1.json", "build_profile": "release",
+                  "directory_a": "synthetic-a", "directory_b": "synthetic-b",
+                  "source_commit": revision, "build_identity_a": identity, "build_identity_b": identity,
+                  "verification_status": "verified", "all_artifacts_match": True, "missing_files": [],
+                  "mismatch_investigation": {"mismatches_found": 0, "root_causes_investigated": [],
+                                              "remediation_applied": "Synthetic private test"},
+                  "unavailable_measurements": [], "artifacts": []}
+        for ledger in ledgers:
+            c = next(c for c in ledger["distributed_components"] if c["category"] == "executable")
+            report["artifacts"].append({"artifact_name": c["name"], "fixture_id": ledger["fixture_id"],
+                                        "sha256_a": c["sha256"], "sha256_b": c["sha256"],
+                                        "size_bytes_a": c["size_bytes"], "size_bytes_b": c["size_bytes"],
+                                        "hash_match": True})
+        target = evidence / "reproducibility" / filename
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
 
 def build_synthetic_msf_pdb(
@@ -281,16 +350,69 @@ def test_recorded_ledgers_pass_dependency_and_toolchain_comparison(tmp_path: Pat
     assert len(dep_reports) == 6
     assert all(r["closure_verified"] for r in dep_reports)
 
+    manifest = REPO_ROOT / "benchmarks" / "toolchain-manifest.v1.json"
+    before = manifest.read_bytes()
     comparison = generate_size_comparison_report(REPO_ROOT)
+    assert manifest.read_bytes() == before
     assert comparison["selected_toolchain"] == "msvc-ltcg"
     assert comparison["claims_64kib_achievable"] is False
     assert comparison["defer_minimum_size_claim_until_task"] == "NW-10"
     by_fixture = {c["fixture_id"]: c for c in comparison["fixture_comparisons"]}
     for fx in ("empty_player", "clear_present", "compute_shader"):
-        assert by_fixture[fx]["verification_status"] == "verified"
-        assert by_fixture[fx]["clang_cl_lld_bytes"] is not None
-        assert by_fixture[fx]["msvc_ltcg_bytes"] is not None
-        assert by_fixture[fx]["identical_import_closure"] is True
+        assert by_fixture[fx]["verification_status"] == "unverified"
+        assert by_fixture[fx]["clang_cl_lld_bytes"] is None
+        assert by_fixture[fx]["msvc_ltcg_bytes"] is None
+        assert by_fixture[fx]["identical_import_closure"] is False
+
+    # Private historical positive control, never relabelled as current evidence.
+    from schema_validator import ARTIFACT_SCHEMA_MAPPINGS
+    from size_ledger import main as ledger_main
+    from verify_nw01 import main as verify_main
+
+    private = tmp_path / "comparison"
+    for rel, schema in ARTIFACT_SCHEMA_MAPPINGS:
+        for path in (rel, schema):
+            dest = private / path
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(REPO_ROOT / path, dest)
+    for folder in ("shaders", "fixtures"):
+        shutil.copytree(REPO_ROOT / folder, private / folder)
+    revision = "ca5a195b440340d4f51a3aa3f96e9880b7eb834f"
+    for path in [private / "benchmarks/toolchain-manifest.v1.json",
+                 *sorted((private / "benchmarks/ledgers").glob("*.json"))]:
+        path.write_bytes(subprocess.check_output(
+            ["git", "show", revision + ":" + path.relative_to(private).as_posix()], cwd=REPO_ROOT))
+    assert all(c["verification_status"] == "verified"
+               for c in generate_size_comparison_report(private)["fixture_comparisons"])
+    assert ledger_main(["--repo-root", str(private)]) == 0
+    assert verify_main(["--repo-root", str(private), "--mode", "ContractsOnly"]) == 0
+
+    compute = private / "benchmarks/ledgers/compute-fixture-msvc-ltcg-release.json"
+    alternative = private / "benchmarks/ledgers/compute-fixture-clang-cl-release.json"
+    shader_path = private / "shaders/manifest.json"
+    originals = {p: p.read_bytes() for p in (compute, alternative, shader_path)}
+
+    def reject(changes):
+        for p, mutate in changes:
+            doc = json.loads(originals[p])
+            mutate(doc)
+            p.write_text(json.dumps(doc), encoding="utf-8")
+        before = {p: p.read_bytes() for p in originals}
+        assert ledger_main(["--repo-root", str(private)]) == 1
+        assert verify_main(["--repo-root", str(private), "--mode", "ContractsOnly"]) == 1
+        assert {p: p.read_bytes() for p in originals} == before
+        for p, data in originals.items():
+            p.write_bytes(data)
+
+    reject([(compute, lambda d: d["distributed_components"][0].update(sha256=None))])
+    forbidden = lambda d: d["imports"].append(
+        {"dll_name": "dxcompiler.dll", "classification": "windows_inbox", "symbols": ["DxcCreateInstance"]})
+    reject([(compute, forbidden), (alternative, forbidden)])
+    for field in ("offline_dxil_bytes", "embedded_in_executable_bytes"):
+        for bad in (None, 0, 1749):
+            reject([(compute, lambda d: d["shaders"][0].update({field: bad}))])
+    reject([(shader_path, lambda d: d.update(verification_status="unverified"))])
+    reject([(shader_path, lambda d: d["shaders"][0].update(compiled_offline_with_dxc=False))])
 
     # Also test recording measured PE binaries into a copy of the ledgers and running comparison
     from schema_validator import validate_file_against_schema
@@ -298,7 +420,11 @@ def test_recorded_ledgers_pass_dependency_and_toolchain_comparison(tmp_path: Pat
     inventory = json.loads((REPO_ROOT / "benchmarks" / "dependency-inventory.v1.json").read_text(encoding="utf-8"))
     ledger_copy = tmp_path / "empty-player-clang-cl-release.json"
     shutil.copyfile(REPO_ROOT / "benchmarks" / "ledgers" / "empty-player-clang-cl-release.json", ledger_copy)
-    pe_path = tmp_path / "nw_empty_player.exe"
+    # A deployment closure includes every file below the executable's parent.
+    # Keep the historical comparison repository and ledger outputs outside it.
+    good_deploy = tmp_path / "good-deploy"
+    good_deploy.mkdir()
+    pe_path = good_deploy / "nw_empty_player.exe"
     pe_path.write_bytes(build_synthetic_pe64(["kernel32.dll"]))
     updated = record_ledger_from_pe_binary(pe_path, ledger_copy, inventory, repo_root=REPO_ROOT)
     assert updated["verification_status"] == "verified"
@@ -336,9 +462,11 @@ def test_recorded_ledgers_pass_dependency_and_toolchain_comparison(tmp_path: Pat
     bad_ledger = json.loads(bad_ledger_copy.read_text(encoding="utf-8"))
     bad_ledger["verification_status"] = "unverified"
     bad_ledger_copy.write_text(json.dumps(bad_ledger, indent=2) + "\n", encoding="utf-8")
-    bad_pe_path = tmp_path / "bad_empty_player.exe"
+    bad_deploy = tmp_path / "bad-deploy"
+    bad_deploy.mkdir()
+    bad_pe_path = bad_deploy / "bad_empty_player.exe"
     bad_pe_path.write_bytes(build_synthetic_pe64(["kernel32.dll", "ucrtbase.dll", "dxcompiler.dll"]))
-    with pytest.raises(DependencyClosureError):
+    with pytest.raises(DependencyClosureError, match="Forbidden release import 'dxcompiler.dll'"):
         record_ledger_from_pe_binary(bad_pe_path, bad_ledger_copy, inventory, repo_root=REPO_ROOT)
     assert json.loads(bad_ledger_copy.read_text(encoding="utf-8"))["verification_status"] == "unverified"
 
@@ -363,7 +491,11 @@ def test_size_ledger_rebuilds_sections_and_imports_from_inspected_pe(tmp_path: P
         ledger_copy,
     )
     template = json.loads(ledger_copy.read_text(encoding="utf-8"))
+    # Deliberately seed stale symbols in the private fixture; current tracked
+    # pending ledgers no longer claim old observed imports.
+    template["imports"][0]["symbols"] = ["stale_template_symbol"]
     template_symbols = template["imports"][0]["symbols"]
+    ledger_copy.write_text(json.dumps(template), encoding="utf-8")
 
     pe_path = tmp_path / "nw_empty_player.exe"
     pe_path.write_bytes(build_synthetic_pe64(["kernel32.dll"]))

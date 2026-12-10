@@ -13,11 +13,290 @@ from typing import Any, Mapping
 import dependency_check
 import nw05_export
 import nw10_compact as compact
+from ci.release_inputs import cache_entries
 
 
 FORMAT = "nw10-windows-pe-ledger"
 VERSION = 1
 INVALIDATED_GRADIENT_SHA256 = "76c13bcc21da3a17b10b912f5e8ff4270f64749c74b347f174b519cbdd8c96bb"
+REPO_ROOT = Path(__file__).resolve().parents[1]
+DECODER_CONFIGURATION = {
+    "CMAKE_GENERATOR": "Ninja", "CMAKE_BUILD_TYPE": "MinSizeRel",
+    "NW_ACTIVE_TOOLCHAIN_ID": "msvc-ltcg", "NW_BUILD_PROFILE": "release",
+    "NW_ENFORCE_PINNED_TOOLCHAIN": "ON", "NW_USE_INBOX_UCRT": "ON",
+    "NW_ENABLE_CRT_ELIMINATION_EXPERIMENT": "OFF",
+    "NW_ENABLE_UNSAFE_SECTION_MERGE_EXPERIMENT": "OFF",
+    "NW07_CAPTURE_CONTROLS": "OFF", "NW13_NATIVE_UHD_READER": "OFF",
+    "NW05_FROZEN_EMBEDDED_SPECIALIZATION": "OFF",
+    "NW_GENERATED_PLAYER_AUDIO": "OFF", "NW_AUDIO_MEASURE_SYNTHESIS_ONLY": "OFF",
+}
+DECODER_TOOLS = {
+    "CMAKE_COMMAND": "cmake.exe", "CMAKE_CXX_COMPILER": "cl.exe",
+    "CMAKE_LINKER": "link.exe", "NW_DXC_EXECUTABLE": "dxc.exe",
+    "CMAKE_MAKE_PROGRAM": "ninja.exe", "CMAKE_TOOLCHAIN_FILE": "msvc-x64.cmake",
+}
+
+
+def _json_digest(value: Any) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def _pinned_configuration() -> dict[str, str]:
+    manifest = json.loads((REPO_ROOT / "benchmarks/toolchain-manifest.v1.json").read_text(encoding="utf-8"))
+    evaluated = {row["toolchain_id"]: row for row in manifest["evaluated_toolchains"]}
+    pins = manifest["pinned_dependencies"]
+    return {
+        "NW_PINNED_TOOLCHAIN_ID": manifest["selected_toolchain"]["toolchain_id"],
+        "NW_PINNED_CLANG_VERSION": evaluated["clang-cl-lld"]["compiler_version"],
+        "NW_PINNED_MSVC_VERSION": evaluated["msvc-ltcg"]["compiler_version"],
+        "NW_PINNED_MSVC_LINKER_VERSION": evaluated["msvc-ltcg"]["linker_version"],
+        "NW_PINNED_WINDOWS_SDK_VERSION": pins["windows_sdk_version"],
+        "NW_PINNED_DXC_VERSION": pins["dxc_version"],
+        "NW_PINNED_CMAKE_VERSION": pins["cmake_version"],
+        "NW_PINNED_NINJA_VERSION": pins["ninja_version"],
+        "NW_MIN_TESTED_WINDOWS_BUILD": manifest.get("intended_minimum_windows_build", manifest["minimum_tested_windows_build"]),
+    }
+
+
+def _ninja_tokens(value: str) -> list[str]:
+    """Split Ninja build paths, including escaped spaces/drive colons/dollars."""
+    tokens, word = [], []
+    index = 0
+    while index < len(value):
+        char = value[index]
+        if char == "$" and index + 1 < len(value) and value[index + 1] in " $:":
+            word.append(value[index + 1])
+            index += 2
+            continue
+        if char.isspace() or char in ":|":
+            if word:
+                tokens.append("".join(word))
+                word = []
+            if char in ":|":
+                if char == "|" and value[index:index + 2] == "||":
+                    tokens.append("||")
+                    index += 2
+                    continue
+                tokens.append(char)
+        else:
+            word.append(char)
+        index += 1
+    if word:
+        tokens.append("".join(word))
+    return tokens
+
+
+def _ninja_edges(text: str) -> dict[str, dict[str, Any]]:
+    # CMake emits wrapped build statements with Ninja's escaped newline.
+    text = re.sub(r"(?<!\$)\$\r?\n[ \t]*", "", text)
+    edges = {}
+    current = None
+    for line in text.splitlines():
+        if line.startswith("build "):
+            tokens = _ninja_tokens(line[6:])
+            if ":" not in tokens:
+                raise ValueError("malformed generated Ninja build edge")
+            separator = tokens.index(":")
+            # Canonicalize only parsed path tokens. Backslashes in command
+            # bindings or macro string literals are not path separators.
+            outputs = [token.replace("\\", "/") for token in tokens[:separator] if token != "|"]
+            rhs = tokens[separator + 1:]
+            if not outputs or not rhs:
+                raise ValueError("empty generated Ninja build edge")
+            current = {"rule": rhs[0], "inputs": [], "implicit": [], "bindings": {}}
+            kind = "inputs"
+            for token in rhs[1:]:
+                if token == "||":
+                    break  # Scheduling dependencies do not supply linked objects.
+                if token == "|":
+                    kind = "implicit"
+                else:
+                    current[kind].append(token.replace("\\", "/"))
+            for output in outputs:
+                if output in edges:
+                    raise ValueError("duplicate generated Ninja output")
+                edges[output] = current
+        elif line[:1].isspace() and current is not None:
+            binding = re.fullmatch(r"\s+([A-Za-z0-9_]+) = (.*)", line)
+            if binding:
+                key, value = binding.groups()
+                if key in current["bindings"]:
+                    raise ValueError("duplicate generated Ninja edge binding")
+                current["bindings"][key] = value
+        elif line and not line.startswith("#"):
+            current = None
+    return edges
+
+
+def _decoder_graph(root: Path, template: Path, enabled: bool, *, windows: bool = True) -> dict[str, Any]:
+    """Bind compile/link properties to the measured PE's actual Ninja closure."""
+    edges = _ninja_edges((root / "build.ninja").read_text(encoding="utf-8"))
+    target = template.relative_to(root).as_posix()
+    owners = ("nw_procedural_image_player", "nw_player_bootstrap", "nw_package_player")
+    rule_pattern = re.compile(r"CXX_(COMPILER|STATIC_LIBRARY_LINKER|EXECUTABLE_LINKER)__(" +
+                              "|".join(owners) + r")(?:_scanned|_unscanned)?_MinSizeRel")
+    if target not in edges or not edges[target]["rule"].startswith("CXX_EXECUTABLE_LINKER__nw_procedural_image_player_"):
+        raise ValueError("matched decoder measured template has no actual Ninja player link edge")
+    graph, raw_bindings, visited = {}, {}, set()
+    extra = set()
+    reader = None
+    macros = {}
+
+    def normalized(value: str) -> str:
+        for path, replacement in ((root.resolve(), "<BUILD>"), (REPO_ROOT.resolve(), "<SOURCE>")):
+            for spelling in (str(path), path.as_posix(), str(path).replace("/", "\\")):
+                value = value.replace(spelling, replacement)
+        return value
+
+    def visit(output: str):
+        nonlocal reader, macros
+        if output in visited:
+            return
+        visited.add(output)
+        edge = edges.get(output)
+        match = rule_pattern.fullmatch(edge["rule"]) if edge else None
+        if match is None:
+            raise ValueError("matched decoder closure has a missing or foreign compile/link edge")
+        operation, owner = match.groups()
+        bindings = dict(edge["bindings"])
+        if operation == "COMPILER":
+            definitions = bindings.get("DEFINES", "") + " " + bindings.get("FLAGS", "")
+            if re.search(r"(?<!\S)[/-]U(?:NW13_NATIVE_UHD_READER|NW10_COMPACT_PACKAGE|NW05_FROZEN_EMBEDDED_SPECIALIZATION)(?!\S)", definitions):
+                raise ValueError("matched decoder actual compile edge undefines a required scope macro")
+            values = {}
+            for key, value in re.findall(r"(?<!\S)[/-]D(NW[A-Za-z0-9_]+)(?:=([^\s]+))?", definitions):
+                values.setdefault(key, []).append(value or "1")
+            if values.get("NW13_NATIVE_UHD_READER") != ["0"]:
+                raise ValueError("matched decoder actual compile edge must define NW13_NATIVE_UHD_READER=0")
+            expected_compact = [str(int(enabled))] if owner != "nw_procedural_image_player" else None
+            if values.get("NW10_COMPACT_PACKAGE") != expected_compact:
+                raise ValueError("matched decoder actual compile edge has the wrong NW10_COMPACT_PACKAGE definition")
+            if values.get("NW05_FROZEN_EMBEDDED_SPECIALIZATION", ["0"]) != ["0"]:
+                raise ValueError("matched decoder actual compile edge enables frozen specialization")
+            source = [normalized(item) for item in edge["inputs"]]
+            if (len(source) != 1 or not source[0].startswith("<SOURCE>/") or
+                    ".." in source[0].split("/") or
+                    output not in {f"CMakeFiles/{owner}.dir/{source[0][len('<SOURCE>/'):]}.{extension}"
+                                   for extension in ("obj", "o")}):
+                raise ValueError("matched decoder compile edge has a foreign source or object owner")
+            if source == ["<SOURCE>/src/package/nwp_format.cpp"] and owner == "nw_package_player":
+                if reader is not None:
+                    raise ValueError("matched decoder closure has duplicate package-reader compilation")
+                reader, macros = output, {"NW13_NATIVE_UHD_READER": "0", "NW10_COMPACT_PACKAGE": str(int(enabled))}
+            if source == ["<SOURCE>/src/package/nw_compact.cpp"]:
+                if owner not in ("nw_player_bootstrap", "nw_package_player") or not enabled:
+                    raise ValueError("matched decoder closure has an unexpected compact object")
+                extra.add(output)
+            for key in ("DEFINES", "FLAGS"):
+                bindings[key] = re.sub(r"(?<!\S)[/-]DNW10_COMPACT_PACKAGE=[01](?!\S)", "", bindings.get(key, ""))
+                bindings[key] = " ".join(bindings[key].split())
+        if output == target:
+            libraries = bindings.get("LINK_LIBRARIES", "").split()
+            cabinet = [item for item in libraries if item.strip('"').casefold() == "cabinet.lib"]
+            if len(cabinet) != (int(enabled) if windows else 0):
+                raise ValueError("matched decoder player link has unexpected cabinet import-library selection")
+            bindings["LINK_LIBRARIES"] = " ".join(item for item in libraries if item not in cabinet)
+        selected = {key: normalized(bindings.get(key, "")) for key in (
+            "DEFINES", "FLAGS", "INCLUDES", "LINK_FLAGS", "LANGUAGE_COMPILE_FLAGS",
+            "LINK_LIBRARIES", "LINK_PATH", "LINK_PATHS", "LAUNCHER", "CODE_CHECK", "PRE_LINK", "POST_BUILD")}
+        raw_bindings[output] = selected
+        graph[output] = {"rule": edge["rule"], "owner": owner,
+                         "inputs": [normalized(item) for item in edge["inputs"]],
+                         "implicit": [normalized(item) for item in edge["implicit"]],
+                         "bindings_sha256": _json_digest(selected)}
+        if operation != "COMPILER":
+            for dependency in edge["inputs"] + edge["implicit"]:
+                if dependency in edges or dependency.lower().endswith((".obj", ".o")):
+                    visit(dependency)
+
+    visit(target)
+    if reader is None or {row["owner"] for row in graph.values()} != set(owners):
+        raise ValueError("matched decoder actual player closure is missing its package reader or bootstrap")
+    expected_extra = {f"CMakeFiles/{owner}.dir/src/package/nw_compact.cpp" for owner in owners[1:]}
+    actual_extra = {re.sub(r"\.(?:obj|o)$", "", item) for item in extra}
+    if actual_extra != (expected_extra if enabled else set()):
+        raise ValueError("matched decoder compact-only object closure differs from the intended two archives")
+    for output in extra:
+        owner = graph[output]["owner"]
+        reference = reader if owner == "nw_package_player" else next((name for name, row in graph.items()
+            if row["owner"] == owner and row["inputs"] == ["<SOURCE>/src/player/package_loader.cpp"]), None)
+        if reference is None or raw_bindings[output] != raw_bindings[reference]:
+            raise ValueError("matched decoder extra object does not use its archive's common compile settings")
+    compact_edges = {key: graph[key] for key in sorted(extra)}
+    shared = {key: {**row, "inputs": [item for item in row["inputs"] if item not in extra],
+                   "implicit": [item for item in row["implicit"] if item not in extra]}
+              for key, row in graph.items() if key not in extra}
+    return {"root": target, "reader_compile_edge": reader, "reader_defines": macros,
+            "shared_edges": shared, "compact_only_edges": compact_edges}
+
+
+def _decoder_configuration(template: Path, enabled: bool) -> dict[str, Any]:
+    """Inspect each actual decoder template tree, separate from ordinary shipping."""
+    root = nw05_export._cmake_build_root_from_template(template)
+    entries = cache_entries(root)
+    expected = {**DECODER_CONFIGURATION, **_pinned_configuration(),
+                "NW10_COMPACT_PACKAGE": "ON" if enabled else "OFF"}
+    for key, value in expected.items():
+        if entries.get(key, (None, None))[1] != value:
+            raise ValueError(f"matched decoder configuration mismatch: {key}")
+    home = entries.get("CMAKE_HOME_DIRECTORY", (None, ""))[1]
+    if not home or Path(home).resolve() != REPO_ROOT.resolve():
+        raise ValueError("matched decoder template has a foreign source directory")
+    for key, (kind, value) in entries.items():
+        if key.startswith("NW") and kind == "BOOL" and value not in ("ON", "OFF"):
+            raise ValueError(f"matched decoder has noncanonical Boolean configuration: {key}")
+        if key.startswith("NW") and kind != "BOOL" and value and any(
+            marker in key for marker in ("GENERATED", "PAYLOAD", "ASSETS", "EMBEDDED")
+        ):
+            raise ValueError(f"matched decoder template has foreign generated/payload settings: {key}")
+
+    effective = {key: value for key, (kind, value) in entries.items()
+                 if key in expected or (key.startswith("NW") and kind == "BOOL")
+                 or key.startswith("NW_PINNED_") or key == "NW_WINDOWS_SDK_VERSION"}
+    cache_flags = {key: value for key, (_, value) in entries.items()
+                   if key.startswith(("CMAKE_CXX_FLAGS", "CMAKE_EXE_LINKER_FLAGS", "CMAKE_STATIC_LINKER_FLAGS"))}
+    if not all(key in cache_flags for key in ("CMAKE_CXX_FLAGS", "CMAKE_EXE_LINKER_FLAGS")):
+        raise ValueError("matched decoder compile/link cache flags are missing")
+    generated_graph = _decoder_graph(root, template, enabled)
+
+    # Do not resolve missing cached tools from PATH: both trees must identify
+    # the actual configured, pinned tools. Hash bytes without publishing paths.
+    tools = {}
+    paths = {**DECODER_TOOLS, "NW_TOOLCHAIN_MANIFEST_JSON": "toolchain-manifest.v1.json"}
+    for key, name in paths.items():
+        value = entries.get(key, (None, ""))[1]
+        path = Path(value)
+        if (not value or not path.is_absolute() or not path.is_file()
+                or path.stat().st_size == 0 or path.name.casefold() != name):
+            raise ValueError(f"matched decoder has missing or foreign configured tool: {key}")
+        owned = {"CMAKE_TOOLCHAIN_FILE": REPO_ROOT / "cmake/toolchains/msvc-x64.cmake",
+                 "NW_TOOLCHAIN_MANIFEST_JSON": REPO_ROOT / "benchmarks/toolchain-manifest.v1.json"}
+        if key in owned and path.resolve() != owned[key].resolve():
+            raise ValueError(f"matched decoder has foreign source-owned tool: {key}")
+        with path.open("rb") as stream:
+            tools[key] = hashlib.file_digest(stream, "sha256").hexdigest()
+    return {"effective_configuration": effective, "tools_sha256": tools,
+            "cache_flags_sha256": _json_digest(cache_flags),
+            "generated_flags_sha256": _json_digest(generated_graph["shared_edges"]),
+            "generated_graph": generated_graph}
+
+
+def matched_decoder_scope(on_template: Path, off_template: Path,
+                          on_pe: Mapping[str, Any], off_pe: Mapping[str, Any]) -> dict[str, Any]:
+    on = _decoder_configuration(on_template, True)
+    off = _decoder_configuration(off_template, False)
+    for key in ("tools_sha256", "cache_flags_sha256", "generated_flags_sha256"):
+        if on[key] != off[key]:
+            raise ValueError(f"unmatched decoder control: {key}")
+    on_options = {key: value for key, value in on["effective_configuration"].items() if key != "NW10_COMPACT_PACKAGE"}
+    off_options = {key: value for key, value in off["effective_configuration"].items() if key != "NW10_COMPACT_PACKAGE"}
+    if on_options != off_options:
+        raise ValueError("unmatched decoder control: effective configuration differs beyond NW10_COMPACT_PACKAGE")
+    proof = {"format": "nw10-matched-decoder-scope", "version": 1, "status": "verified",
+             "only_configuration_delta": "NW10_COMPACT_PACKAGE",
+             "decoder_on": {"template_sha256": on_pe["sha256"], **on},
+             "decoder_off": {"template_sha256": off_pe["sha256"], **off}}
+    return {**proof, "sha256": _json_digest(proof)}
 
 # IMAGE_DLLCHARACTERISTICS_* values that the release profile must retain.
 MITIGATION_HIGH_ENTROPY_VA = 0x0020
@@ -465,15 +744,19 @@ def build_report(
             "template build tree; linker elimination cannot be verified"
         )
 
+    decoder_scope = matched_decoder_scope(
+        decoder_on_template, decoder_off_template, decoder_on, decoder_off
+    )
+
     linker_saved = int(linker_baseline["total_bytes"]) - int(final["total_bytes"])
     linker_pe_saved = int(linker_baseline["pe_image_file_bytes"]) - int(final["pe_image_file_bytes"])
     decoder_delta = int(decoder_on["total_bytes"]) - int(decoder_off["total_bytes"])
     decoder_pe_delta = int(decoder_on["pe_image_file_bytes"]) - int(decoder_off["pe_image_file_bytes"])
 
-    if linker_saved < 0 or linker_pe_saved < 0:
-        raise ValueError("linker elimination control is unexpectedly smaller than the optimized artifact")
-    if decoder_delta < 0 or decoder_pe_delta < 0:
-        raise ValueError("compact decoder ON build is unexpectedly smaller than decoder OFF control")
+    if linker_saved <= 0 or linker_pe_saved <= 0:
+        raise ValueError("linker elimination must have strictly positive file and PE byte savings")
+    if decoder_delta <= 0 or decoder_pe_delta <= 0:
+        raise ValueError("compact decoder ON/OFF comparison must have strictly positive file and PE byte cost")
 
     added_imports = sorted(
         set(decoder_on["imports"]) - set(decoder_off["imports"])
@@ -510,8 +793,8 @@ def build_report(
                 "identical release link"
             ),
             "decoder_control_method": (
-                "otherwise identical release template with "
-                "NW10_COMPACT_PACKAGE=OFF"
+                "matched release templates differing only in NW10_COMPACT_PACKAGE; "
+                "NW13_NATIVE_UHD_READER=OFF and NW05_FROZEN_EMBEDDED_SPECIALIZATION=OFF in both"
             ),
         },
         "final_artifact": {
@@ -588,6 +871,7 @@ def build_report(
         },
         "compact_decoder": {
             "status": "verified",
+            "matched_scope": decoder_scope,
             "decoder_on_template_bytes": decoder_on["total_bytes"],
             "decoder_off_template_bytes": decoder_off["total_bytes"],
             "template_bytes_added": decoder_delta,

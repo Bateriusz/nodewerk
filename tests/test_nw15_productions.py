@@ -29,7 +29,9 @@ def test_editable_original_native_production_regenerates_and_admits(code):
     _,dispatch,work=nw13_film.admit_film(graph,compiler._reachable_shader_roots(graph)[0])
     assert dispatch.extent==(1920,1080) and dispatch.groups==(240,135,1)
     assert len(scene.shots)==8 and tuple(scene.cuts)==tuple(s.start_tick for s in scene.shots[1:])
-    assert prepared.stats["nodes"]<=512 and work["work_units"]<=work["work_limit"]
+    geometry=json.loads((ROOT/p["geometry"]).read_text())
+    assert prepared.stats["nodes"]<=geometry["budget"]["max_nodes"]
+    assert work["work_units"]<=work["work_limit"]
     assert 60*author.HZ<=scene.duration_ticks<=120*author.HZ
     assert {s.id for s in scene.shots}=={
         nw13_scene.camera_state(scene,t).shot_id for t in p["fixed_ticks"]}
@@ -323,3 +325,36 @@ def test_native_fixed_tick_set_contains_every_named_visible_cue_within_one_frame
     else:
         assert all(timeline.at(m["presentation_tick"])["action_tick"]<m["presentation_tick"]
                    for m in named if m["id"].startswith("disruptor"))
+
+
+@pytest.mark.parametrize(("code","end","song_sha"),[
+    ("latchkey","latchkey_end","853ed0f6bd6cf8ccfe61e3eb1fcfedd9c6d7d4d3a29852d917889a889bd1446e"),
+    ("umbra","umbra_end","683f412ebfc9f1ffb222475f37f4711099f5ef5076e259c2759b7cdfe87820a5"),
+],ids=["latchkey","umbra"])
+def test_reauthored_films_keep_existing_native_targets_ending_and_score(code,end,song_sha):
+    registry=json.loads((ROOT/"ci/production-targets.v1.json").read_text())
+    target=registry["native"][f"nw15.{code}"]
+    p=nw13_production.load_production(ROOT,target["manifest"])
+    assert p["id"]==f"nw15.{code}"
+    assert {"path":"docs/nw15/visual-reauthoring.md","role":"reference-metadata"} in target["additional_inputs"]
+    assert hashlib.sha256((ROOT/p["song"]).read_bytes()).hexdigest()==song_sha
+    _,(_,_,_,scene,_,_)=nw13_production.film_graph(ROOT,p)
+    assert scene.shots[-1].id==end
+    assert scene.shots[-1].end_tick==scene.duration_ticks
+
+
+def test_flight_rail_keeps_authored_ticks_without_pausing_at_interior_waypoints():
+    from model import flight_curve,points,tick,track
+    # Straight acceleration and an independent lateral apex. The lead craft
+    # must continue forwards through its authored waypoint, not ease to rest.
+    controls=points((0,(0.,0.,0.)),(3,(1.,0.,3.)),(6,(0.,0.,6.)))
+    keys=track("position",flight_curve(controls))["keys"]
+    by_tick={row["tick"]:row for row in keys}
+    assert [by_tick[tick(t)]["value"] for t,_,_ in controls]==[list(v) for _,v,_ in controls]
+    assert all(0<=row["value"][0]<=1 for row in keys)
+    assert all(a["value"][2]<b["value"][2] for a,b in zip(keys,keys[1:]))
+    waypoint=next(i for i,row in enumerate(keys) if row["tick"]==tick(3))
+    previous,at,following=keys[waypoint-1:waypoint+2]
+    speed=lambda a,b: (b["value"][2]-a["value"][2])*author.HZ/(b["tick"]-a["tick"])
+    assert speed(previous,at)==pytest.approx(speed(at,following),abs=.01)
+    assert speed(previous,at)>.9

@@ -17,8 +17,8 @@ MEASURED_APPLICATIONS = ("common_baseline.exe", "optional_variant.exe", "fallbac
                          "canonical_release.exe", "canonical_reference.exe")
 
 
-def _power_profiles(system: Path, executables: Path, applications=MEASURED_APPLICATIONS) -> dict[str, dict]:
-    """Read the effective PREFERRED_PSTATE setting from the installed NVIDIA driver."""
+def read_driver_dword_profiles(system: Path, executables: Path, applications, setting_id: int) -> dict[str, dict]:
+    """Read an effective DWORD setting using the actual application/global/base/default profiles."""
     # NVDRS_SETTING_V1 and NVDRS_APPLICATION_V4 from NVIDIA's public NVAPI ABI.
     u32, handle = ctypes.c_uint32, ctypes.c_void_p
     unicode_string = ctypes.c_uint16 * 2048
@@ -63,7 +63,6 @@ def _power_profiles(system: Path, executables: Path, applications=MEASURED_APPLI
                                ctypes.POINTER(Application))
     get_setting = bind(0x73BF8338, handle, handle, u32, ctypes.POINTER(Setting))
     value_list = bind(0x2EC39F90, u32, ctypes.POINTER(u32), ctypes.POINTER(SettingValues))
-    power_mode_id = 0x1057EB71
     session = handle()
     checked(bind(0x0150E828)())
     checked(create(ctypes.byref(session)))
@@ -84,7 +83,7 @@ def _power_profiles(system: Path, executables: Path, applications=MEASURED_APPLI
             for candidate in (profile, global_profile, base_profile):
                 if candidate:
                     setting.version = ctypes.sizeof(setting) | (1 << 16)
-                    status = get_setting(session, candidate, power_mode_id, ctypes.byref(setting))
+                    status = get_setting(session, candidate, setting_id, ctypes.byref(setting))
                     if status != -160:  # NVAPI_SETTING_NOT_FOUND
                         checked(status)
                         break
@@ -92,17 +91,22 @@ def _power_profiles(system: Path, executables: Path, applications=MEASURED_APPLI
                 values = SettingValues()
                 values.version = ctypes.sizeof(values) | (1 << 16)
                 count = u32(len(values.values))
-                checked(value_list(power_mode_id, ctypes.byref(count), ctypes.byref(values)))
+                checked(value_list(setting_id, ctypes.byref(count), ctypes.byref(values)))
                 if values.value_type != 0:
-                    raise ValueError("NVIDIA default power management setting is not a DWORD")
+                    raise ValueError("NVIDIA default driver setting is not a DWORD")
                 modes[name] = {"value": values.default[0], "location": 3}
                 continue
-            if setting.setting_id != power_mode_id or setting.value_type != 0:
-                raise ValueError("NVIDIA power management setting is not a DWORD")
+            if setting.setting_id != setting_id or setting.value_type != 0:
+                raise ValueError("NVIDIA driver setting is not a DWORD")
             modes[name] = {"value": setting.current[0], "location": setting.location}
     finally:
         destroy(session)
     return modes
+
+
+def _power_profiles(system: Path, executables: Path, applications=MEASURED_APPLICATIONS) -> dict[str, dict]:
+    """Read the effective PREFERRED_PSTATE setting from the installed NVIDIA driver."""
+    return read_driver_dword_profiles(system, executables, applications, 0x1057EB71)
 
 
 def _system() -> Path:
