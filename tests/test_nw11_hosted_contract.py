@@ -1,17 +1,20 @@
 """Synthetic receipt controls backed by the real stock sources, not a native run."""
 import hashlib
+from dataclasses import replace
 import tempfile
 import json
 from pathlib import Path
 import struct
 import sys
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
 from nw11_hosted_contract import (
     GRAPH, SOURCE_DIGESTS, Origin, UpstreamArm, inspect_portable, verify_model_sources,
+    verify_stock_graph_stage, verify_decoded_stock_view, verify_recorded_stock_nwp,
 )
 
 
@@ -221,3 +224,113 @@ class TestPortableTaps(unittest.TestCase):
         self.doc["arms"][0]["capture_sha256"] = "0"*64
         with self.assertRaises(ValueError):
             self.check()
+
+
+class TestStockRoute(unittest.TestCase):
+    """No native/compiler toolchain: placeholder shaders, real graph and NWP codec."""
+
+    @classmethod
+    def export(cls, optimized, directory):
+        import nw05_export
+        import nwp_package as nwp
+
+        raw, _, report = nw05_export._compile_profile_package(
+            optimized, directory / "stock.nwp", profile_id=nwp.COMMON_PROFILE_ID,
+            requirements_digest=nwp.COMMON_REQUIREMENTS_DIGEST, generation_modes={},
+            dxc_executable=None, optimization="O2", cache_dir=None,
+            allow_unpinned_dxc=False, allow_test_payloads=True)
+        return nwp.decode_package(raw), report
+
+    @classmethod
+    def setUpClass(cls):
+        import nw03_compiler
+        import nw05_optimizer
+        import nwp_raster
+
+        # On the stock path shared registrations and the lightweight package
+        # guards execute; forbid lazy Bunt lowering and heavy ownership parsing.
+        unused = ("nw06_raster", "nw06_raster_mesh", "nw06_raster_shaders")
+        with mock.patch.dict(sys.modules, dict.fromkeys(unused)), mock.patch.object(
+                nwp_raster, "parse_ownership", side_effect=AssertionError("unexpected raster ownership")), \
+                tempfile.TemporaryDirectory() as td:
+            cls.parsed = nw03_compiler.load_graph(ROOT / GRAPH)
+            cls.optimized = nw05_optimizer.optimize_graph(cls.parsed)
+            cls.materialized = cls.optimized.materialize_document(
+                generation_modes={}, apply_accepted_fusions=False)
+            cls.package, cls.report = cls.export(cls.optimized, Path(td))
+
+    def test_graph_discriminators_in_all_three_stages(self):
+        for label in ("parsed", "optimized", "materialized"):
+            stage = getattr(self, label)
+            with self.subTest(stage=label):
+                verify_stock_graph_stage(stage)
+                # Same node count and IDs: a typed leaf OR the render selector
+                # is enough to leave the admitted stock graph.
+                for name, op in (("torus", "nw.mesh.box"), ("render", "nw.render.raster_passes")):
+                    with self.subTest(node=name), self.assertRaisesRegex(ValueError, "typed graph"):
+                        if isinstance(stage.nodes, dict):
+                            rows = {**stage.nodes, name: replace(stage.nodes[name], operator_id=op)}
+                        else:
+                            rows = tuple(replace(n, operator_id=op) if n.node_id == name else n
+                                         for n in stage.nodes)
+                        verify_stock_graph_stage(replace(stage, nodes=rows))
+                for changed in ({"nw06_output_height": "720"}, {"raster_passes": "1"}):
+                    with self.subTest(setting=changed), self.assertRaisesRegex(ValueError, "settings"):
+                        verify_stock_graph_stage(replace(stage, settings={**stage.settings, **changed}))
+
+    def test_decoded_roles_and_independent_schedule(self):
+        p = self.package
+        verify_decoded_stock_view(p)
+        import nwp_package
+        with self.assertRaisesRegex(ValueError, "recorded offline"):
+            verify_recorded_stock_nwp(nwp_package.encode_package(p))
+        self.assertEqual(self.report["fixture"]["name"], "nw06_procedural_scene")
+        schedule = self.report["runtime_plan"]["logical_schedule"]
+        self.assertEqual(schedule["initialization_order"], [s.opcode for s in p.initialization])
+        self.assertEqual(schedule["frame_order"], [s.opcode for s in p.frame])
+        self.assertEqual((len(p.initialization), len(p.frame), schedule["frames_in_flight"]),
+                         (57, 33, 2))
+
+    def test_package_discriminators_and_stock_roles(self):
+        p = self.package
+        cap = p.capability
+        def first(rows, **changes):
+            return (replace(rows[0], **changes), *rows[1:])
+
+        # Independent mutations at each decoded record family, without making
+        # a malformed candidate look like a validated release package.
+        for kw in (dict(resources=first(p.resources, pass_family="compute.nw06.raster_init")),
+                   dict(root_signatures=first(p.root_signatures, family="graphics.nw06.raster_surface")),
+                   dict(shaders=first(p.shaders, family="compute.nw06.raster_output")),
+                   dict(initialization=first(p.initialization, opcode="init.create_graphics_pipeline_state")),
+                   dict(frame=first(p.frame, opcode="frame.set_indexed_mesh")),
+                   dict(frame=first(p.frame, opcode="frame.set_viewport_scissor")),
+                   dict(capability=replace(cap, required_init_instructions=(
+                       *cap.required_init_instructions, "init.create_graphics_pipeline_state"))),
+                   dict(capability=replace(cap, required_frame_instructions=(
+                       *cap.required_frame_instructions, "frame.set_indexed_mesh")))):
+            with self.subTest(record=next(iter(kw))), self.assertRaisesRegex(ValueError, "Common"):
+                verify_decoded_stock_view(replace(p, **kw))
+        for role in ("frame.set_graphics_pipeline", "frame.execute_indirect", "frame.present"):
+            with self.subTest(role=role), self.assertRaisesRegex(ValueError, "instanced"):
+                verify_decoded_stock_view(replace(p, frame=tuple(i for i in p.frame if i.opcode != role)))
+
+    def test_retimed_valid_camera_fails_even_with_identical_angles(self):
+        import nw03_compiler
+        import nw05_optimizer
+
+        before = self.parsed.source_text
+        self.assertEqual(before.count("320000:2.0943951023931953"), 1)
+        with tempfile.TemporaryDirectory() as td:
+            graph = Path(td) / "retimed.nwgraph"
+            graph.write_text(before.replace("320000:2.0943951023931953", "320001:2.0943951023931953"),
+                             encoding="utf-8")
+            doc = nw03_compiler.load_graph(graph)
+            actual, _ = self.export(nw05_optimizer.optimize_graph(doc), Path(td))
+        def curve(p):
+            return {r.name: r.value for r in p.parameters if ".curve_" in r.name}
+        a, b = curve(self.package), curve(actual)
+        self.assertEqual(a.keys(), b.keys())
+        self.assertEqual([k for k in a if a[k] != b[k]], ["nw06.params.10.curve_tick_1"])
+        with self.assertRaisesRegex(ValueError, "curve_tick_1"):
+            verify_decoded_stock_view(actual)

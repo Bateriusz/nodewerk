@@ -14,42 +14,90 @@ import re
 import struct
 from dataclasses import dataclass
 
-# The one active stock fixed-view source cohort (post-#170). It is a model
-# input contract, not authenticated Git/run provenance or a build manifest.
-# Historical D1.1 receipts use the original verifier at 56122628e747ab21f0781673559f39e29978c84b
-# and that revision's source bytes. Never admit a historic cohort here, either
-# as a whole or by allowing independent old/new digests per file.
-# Include the whole compiler (typed setting grammar, bounds and paired axes),
-# optimizer and effective dimension selector, not just the exporter call site.
-# The scene header also consumes the stock config and NW11 graph contract.
-# These are Git LF contents, not hashes of Windows working-tree text.
-# The stock NW06 exporter supplies slots 1..7 (camera and light share one
-# source): generated geometry/noise, instances, material, scene data, VS, PS.
-# Mesh keeps canonical PS while Ray keeps canonical VS. Optional payloads
-# below are role-specific; post-processing and the Asteroid Tunnel showcase
-# are unrelated to these pre-bloom samples. These hashes are not PE bindings.
-SOURCE_DIGESTS = {
-    "tools/nw06_export.py": "748b68940f4437a06bf0fcc936e9f2846e1e7d8e3ec717b62a24fa998c9ed7e3",
-    "tools/nw03_compiler.py": "e8856a7d869b5809330a1dfa91bd5838c7a59cfae686e24d26e2b56ed07f4098",
-    "tools/nw05_optimizer.py": "837d012f529baaa09187187edd4acf2279d7491152d62e872e839c94f3dc6466",
-    "tools/nw05_export.py": "3bd23f1863bbefd337a8a60d4eb7f4d7a3445af5b97e5f3c8009c6ec756e34e9",
-    "tools/nw11_contract.py": "716bd2f439a90cf72d2d3697573548baa4d2a34285087bd985a76f0901eeb9a8",
-    "benchmarks/nw07/canonical-production.v1.json": "3740d6a0ee7604dd5b51469456c8db7d54ff60826411541df5ff8eddc7da810b",
-    "tools/nw06_procedural.py": "8c5fdd9ec85776679733df80c5012182ddf8084cf10b6abb6d0b76e5a9b867e4",
-    "shaders/nw06/nw06_generate_cs.hlsl": "f18bea56adf0da908ba6fc4bf6687e584b0f67b7e098ea5c7c9e5854a9a7be71",
-    "shaders/nw06/nw06_instances_cs.hlsl": "6ee7723792039a45945a4a13a8cd37ef78ed5333d855da4b6348eb9feda76eb4",
-    "shaders/nw06/nw06_material_cs.hlsl": "164af56bc506bd00cc8ea8869ab59a62348a455897d7691ab9cf38d253e4b155",
-    "shaders/nw06/nw06_scene_data_cs.hlsl": "13d9bfeb247408adb2d9aaeecfb43fc8914a938762e9fa0265681e5cb8acaee4",
-    "shaders/nw06/nw06_scene_vs.hlsl": "f0d909b5a20817508f885d7f8754f628dd95dfa3b6898066bff9a5f7e8af4300",
-    "shaders/nw06/nw06_scene_ps.hlsl": "f263d0dee0ff7ebc89beeeb604b3ae9f495ef50d3d503b92f3888395089d1e91",
-    "fixtures/nw07/production_loop.nwgraph": "093b8429d4e592e643dc2eb307ea751a0c78d6544961beb580ea56a9361b7091",
-    "shaders/nw11/mesh/nw11_torus_amplification.as.hlsl": "e3c35d77982bc459b95f421ad52d58e56d05a70e9f8f274900e0aed20f597b90",
-    "shaders/nw11/mesh/nw11_torus_meshlet.ms.hlsl": "76d2abbb9a8212a87ff96328d8375741df194bd1ee110ff2fd9ee625daea2f2e",
-    "shaders/nw11/reflection/nw11_deform_cs.hlsl": "d9a5f8560a76e840896915ea5744466e50fc629c87397f01cec47976dede1648",
-    "shaders/nw11/reflection/nw11_reflection_fixture.hlsli": "36a27df4458eff8ba0d0acc2906ee6071107647e6f55a5e7926f9531068d9e1d",
-    "shaders/nw11/reflection/nw11_scene_rayquery_ps.hlsl": "7afc2437e19ce5a113136a4c797bdc553c1caf0a613f2cbb767bba92df9ade85",
-    "tools/nw11_graph_scene.py": "f2201913f8466648b7e1cfa369479ca64ff284e046b28cec438eb2bf2a9bdda5",
+# One active, independently frozen stock fixed-view inventory (post-#171).
+# Each value: phase, Git blob ID and SHA-256 of Git LF bytes. Runtime input
+# never sets these expectations. Historical receipts use the matching verifier
+# and source at 431ca44a (post-#170) or 56122628 (pre-#170), not this set.
+# These are bounded model authorities, not a complete binary build manifest.
+# In particular, hashing optional source is not proof of optional execution.
+MODEL_AUTHORITIES = {
+    "tools/nw06_export.py": (
+        "stock lowering, fixed shader selection and camera constants", "99b11c43e6e0d42a00d18086fa201549307d2930",
+        "566a5709e945da2c5d16d3e8d08d0f77d5196023743dd1e34071b0a085b3afd1"),
+    "tools/nw03_compiler.py": (
+        "parsed graph, typed operators and settings", "768164d1f8cb3862afdc9696389ffc8f71c54310",
+        "66771effc303f9d97eb786baf0ae8b3e03cf74b45d3103b73b962960862bb8bd"),
+    "tools/nw05_optimizer.py": (
+        "optimized graph and materialization", "de46bec1e0ff4be00006eb52f94f8315946ca6dc",
+        "a5d680647058b54fb1c4df4e901638cfe8ff61dbfe5410ae59c922496531705f"),
+    "tools/nw05_export.py": (
+        "effective dimensions and backend selection", "270b9a0082fecec572ca8e1a4bc1c9c18eae3da3",
+        "55a56a202228a7dc206619db94220b008b092c11015cfc0baff47e07aef2fb13"),
+    "tools/nw11_contract.py": (
+        "stock graph/config identity for header", "7f4c1f88413881462d9628b59c213325484bd36e",
+        "716bd2f439a90cf72d2d3697573548baa4d2a34285087bd985a76f0901eeb9a8"),
+    "benchmarks/nw07/canonical-production.v1.json": (
+        "stock header input", "05413bb337d5d6f79eeaee6b6c1e20eec155f71f",
+        "3740d6a0ee7604dd5b51469456c8db7d54ff60826411541df5ff8eddc7da810b"),
+    "tools/nw06_procedural.py": (
+        "stock geometry and instance specifications", "6c7044c50aa13e12d765340a0d1e44ec84491a6a",
+        "8c5fdd9ec85776679733df80c5012182ddf8084cf10b6abb6d0b76e5a9b867e4"),
+    "tools/nw11_graph_scene.py": (
+        "optional fixture header lowering", "81eb956afff99bf42059014fdb8f39fe085f8e98",
+        "f2201913f8466648b7e1cfa369479ca64ff284e046b28cec438eb2bf2a9bdda5"),
+    "fixtures/nw07/production_loop.nwgraph": (
+        "authored stock scene and clock", "a1500ae3fd0d0aa6413515b22ec06f6ab25378c5",
+        "093b8429d4e592e643dc2eb307ea751a0c78d6544961beb580ea56a9361b7091"),
+    "tools/nw06_raster_contract.py": (
+        "parsed and optimized typed-operator registration", "34847d7907f2b76ffb5a9dc0cd883a2e3cb5f9c6",
+        "41cc18bf715b888928dfe4b99ad1e384e32dbf176ee52e08431487093d51287a"),
+    "tools/nwp_package.py": (
+        "package writer/reader and shared validation guards", "ff0b992c408923c18f62c965af5f10807a8db6c1",
+        "d5da2fad0ae51ffd829d517b6150fb6e78298cc10a226a9ebb6298bd440be69a"),
+    "tools/nwp_raster.py": (
+        "shared package family/advertisement guards", "1dae06e8514aa181ad9ab1b9cdb0b6a7adec7d6e",
+        "1749561a0bccd6568029935e53d5a6ff281acb3dd1fe28e904003c2032ef5235"),
+    "tools/nw05_schedule.py": (
+        "logical schedule validation and retained report", "c13c9ecc41df3e0a1dd5eba62dd512275bf1dfe3",
+        "b815e7b8d199181ca71507bb94d879137f3229087527e25880566cf6401251e3"),
+    "tools/nw06_timeline.py": (
+        "absolute camera key encoding and quantization", "88c067027b306dee2882b8a4737e1f53191418bc",
+        "c481aafaf948387dfc4eea36f712385d970d3dcc182e6f56c8b49d4b1217a81e"),
+    "shaders/nw06/nw06_generate_cs.hlsl": (
+        "pre-bloom fixed shader", "0911ac02d8746f5eacd14b7e26bce35a39e1ea28",
+        "f18bea56adf0da908ba6fc4bf6687e584b0f67b7e098ea5c7c9e5854a9a7be71"),
+    "shaders/nw06/nw06_instances_cs.hlsl": (
+        "pre-bloom fixed shader", "17d94a36574d93635f8510f6839090b2154e6324",
+        "6ee7723792039a45945a4a13a8cd37ef78ed5333d855da4b6348eb9feda76eb4"),
+    "shaders/nw06/nw06_material_cs.hlsl": (
+        "pre-bloom fixed shader", "a098e6bc224e35ef507c28fbb2086702fb5b3f6e",
+        "164af56bc506bd00cc8ea8869ab59a62348a455897d7691ab9cf38d253e4b155"),
+    "shaders/nw06/nw06_scene_data_cs.hlsl": (
+        "pre-bloom fixed shader", "356c249a3f77ac8bf300a1fb0196b1d47e2572af",
+        "13d9bfeb247408adb2d9aaeecfb43fc8914a938762e9fa0265681e5cb8acaee4"),
+    "shaders/nw06/nw06_scene_vs.hlsl": (
+        "pre-bloom fixed shader", "5dc87c83056656428794396c9caabd654e23f1e2",
+        "f0d909b5a20817508f885d7f8754f628dd95dfa3b6898066bff9a5f7e8af4300"),
+    "shaders/nw06/nw06_scene_ps.hlsl": (
+        "pre-bloom fixed shader", "f0b6eeecec1ae73675606c48af1ab040b8c84772",
+        "f263d0dee0ff7ebc89beeeb604b3ae9f495ef50d3d503b92f3888395089d1e91"),
+    "shaders/nw11/mesh/nw11_torus_amplification.as.hlsl": (
+        "optional reference source (not execution)", "860abd6d36f96682b7ca335730509e1bda050a30",
+        "e3c35d77982bc459b95f421ad52d58e56d05a70e9f8f274900e0aed20f597b90"),
+    "shaders/nw11/mesh/nw11_torus_meshlet.ms.hlsl": (
+        "optional reference source (not execution)", "c34b743511116f69acf844d13fd29ebf452c043d",
+        "76d2abbb9a8212a87ff96328d8375741df194bd1ee110ff2fd9ee625daea2f2e"),
+    "shaders/nw11/reflection/nw11_deform_cs.hlsl": (
+        "optional reference source (not execution)", "beb6ee3b3084bdd60763d19d851513696fd7d22b",
+        "d9a5f8560a76e840896915ea5744466e50fc629c87397f01cec47976dede1648"),
+    "shaders/nw11/reflection/nw11_reflection_fixture.hlsli": (
+        "optional reference source (not execution)", "82a33afd67d4907f81ee1e63c99f515705622279",
+        "36a27df4458eff8ba0d0acc2906ee6071107647e6f55a5e7926f9531068d9e1d"),
+    "shaders/nw11/reflection/nw11_scene_rayquery_ps.hlsl": (
+        "optional reference source (not execution)", "5720485b8051e74d0de26dabf1c5115576459bda",
+        "7afc2437e19ce5a113136a4c797bdc553c1caf0a613f2cbb767bba92df9ade85"),
 }
+SOURCE_DIGESTS = {p: row[2] for p, row in MODEL_AUTHORITIES.items()}
 GRAPH = "fixtures/nw07/production_loop.nwgraph"
 TAPS = ((1232, 620), (1016, 540))
 _RGBA = struct.Struct("<8f")
@@ -136,10 +184,14 @@ class UpstreamArm:
 def verify_model_sources(contents):
     """Check trusted repository TEXT; accept checkout CRLF as the same Git LF text."""
     _require(contents.keys() == SOURCE_DIGESTS.keys(), "missing/foreign model source")
-    for path, digest in SOURCE_DIGESTS.items():
+    for path, (_, git_blob, sha256) in MODEL_AUTHORITIES.items():
         data = contents[path]
-        _require(type(data) is bytes and hashlib.sha256(data.replace(b"\r\n", b"\n")).hexdigest()
-                 == digest, "stale D1.1 model source: " + path)
+        _require(type(data) is bytes, "invalid model source type: " + path)
+        canonical = data.replace(b"\r\n", b"\n")
+        frame = b"blob " + str(len(canonical)).encode("ascii") + b"\0"
+        _require(hashlib.sha256(canonical).hexdigest() == sha256
+                 and hashlib.sha1(frame + canonical).hexdigest() == git_blob,
+                 "stale D1.1 model source: " + path)
 
 
 def inspect_portable(receipt: bytes, captures: dict[str, bytes], *,
@@ -186,3 +238,87 @@ def inspect_portable(receipt: bytes, captures: dict[str, bytes], *,
         _require(err <= .008, "outside exploratory D1.1 envelope for " + role)
         errors[role] = err
     return {"classification": "PORTABLE_MODEL_MATCH", "max_abs_rgb_error": errors}
+
+
+# Independent predicates for the one stock graph and decoded Common package.
+# The receipt consumer above still accepts no claims about native execution.
+_STOCK_NODES = {
+    "texture": "nw.texture.noise2d", "texture_gpu": "nw.residency.generate_texture",
+    "torus": "nw.mesh.torus", "mesh_gpu": "nw.residency.generate_mesh",
+    "instances": "nw.scene.instances", "scene_gpu": "nw.residency.generate_instances",
+    "material": "nw.material.standard", "camera": "nw.camera.curve",
+    "sun": "nw.light.directional", "twist": "nw.animation.twist",
+    "render": "nw.render.instanced", "bloom": "nw.post.bloom",
+    "tonemap": "nw.post.tonemap", "screen": "nw.render.present",
+}
+_STOCK_SETTINGS = {
+    "optimization": "O2", "deterministic": "true", "api": "d3d12",
+    "feature_level": "12_0", "shader_model": "6_0", "frequency_policy": "strict",
+    "shader_blob_policy": "stable", "quantization_policy": "none",
+    "quantization_bits": "0", "quantization_step": "0",
+    "nw06_ticks_per_second": "48000", "nw06_output_width": "1920",
+    "nw06_output_height": "1080", "nw06_frames_in_flight": "2",
+    "nw06_frame_step_numerator": "800", "nw06_frame_step_denominator": "1",
+    "nw07_output_width": "1920", "nw07_output_height": "1080",
+    "nw07_loop_ticks": "960000", "nw07_loop_seconds": "20",
+}
+
+
+def verify_stock_graph_stage(stage):
+    """Call on each actual parsed, optimized and materialized stock graph."""
+    rows = stage.nodes.values() if isinstance(stage.nodes, dict) else stage.nodes
+    observed = [(node.node_id, node.operator_id) for node in rows]
+    _require(len(observed) == len(_STOCK_NODES) and dict(observed) == _STOCK_NODES,
+             "not the stock typed graph")
+    _require(stage.settings == _STOCK_SETTINGS, "not the stock effective settings")
+
+
+# Fixed coordinate pairs, not independent sets of angles and ticks. Values
+# are the four serialized FP32 values in the ordinary stock Common NWP.
+_STOCK_CAMERA = ((0, 0.0), (320000, 2.094395160675049),
+                 (640000, 4.188790321350098), (960000, 6.2831854820251465))
+
+
+def verify_decoded_stock_view(package):
+    """Model/route witnesses only, not a general package validator or PE verifier."""
+    import nwp_raster
+
+    cap = package.capability
+    _require(cap.profile_id == "nw.common.d3d12.fl12_0.sm6_0.v1"
+             and cap.requirements_digest == "sha256:v1:d2c53aeaebb76024b3ec89f59814a00e84aaa5131e190a802ede0a956302e17a"
+             and not cap.optional_profile_id and not cap.optional_requirements_digest
+             and not nwp_raster.present(package)
+             and not nwp_raster.NEW_FRAME.intersection(cap.required_frame_instructions),
+             "not the stock Common package route")
+    roles = ("frame.set_graphics_pipeline", "frame.execute_indirect", "frame.present")
+    sequence = [(ins.opcode, tuple((op.type, op.value) for op in ins.operands))
+                for ins in package.frame if ins.opcode in roles]
+    _require(sequence == [
+        (roles[0], (("shader_ref", 6),)),
+        (roles[1], (("resource_ref", 7), ("u32", 1))),
+        (roles[2], (("resource_ref", 19),))] and package.frame[-1].opcode == roles[2],
+        "stock instanced draw or Present changed")
+    for index, (tick, angle) in enumerate(_STOCK_CAMERA):
+        for label, param_id, typ, fmt, value in (
+                ("tick", 26 + index, "uint", "<I", tick),
+                ("value", 30 + index, "float", "<f", angle)):
+            name = f"nw06.params.10.curve_{label}_{index}"
+            matched = [(p.parameter_id, p.type, p.phase, p.component_count, p.value)
+                       for p in package.parameters if p.name == name]
+            _require(matched == [(param_id, typ, "initialization", 1, struct.pack(fmt, value))],
+                     "wrong stock camera tick/value: " + name)
+
+
+def verify_recorded_stock_nwp(raw):
+    """Check a supplied artifact against the recorded Linux DXC 1.8.2407 A/B.
+
+    The complete bytes matched at 431ca44a and its f6234103 integration tree
+    196a9c08. The model inventory does not attest or reproduce the full build.
+    """
+    import nwp_package
+
+    _require(type(raw) is bytes and len(raw) == 43654
+             and hashlib.sha256(raw).hexdigest() ==
+             "4b27848e978be6fdbba33bc5c0fee6d66eb7104ce0f6412a72cfb8f7ff95fca9",
+             "not the recorded offline stock NWP")
+    verify_decoded_stock_view(nwp_package.decode_package(raw))
