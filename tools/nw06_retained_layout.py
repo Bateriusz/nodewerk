@@ -1,4 +1,4 @@
-"""Finite retained-lit v1 ABI shared by the compiler and package readers.
+"""Retained-lit layouts: frozen v1 ABI and source-side v2 draw planning.
 
 Identifiers here are a canonical *local* allocation, not an ownership proof.
 Readers derive ownership from RDL1 references, roots and the complete schedule;
@@ -136,19 +136,22 @@ def root_roles(image_count=1, observed_image=0):
     return tuple(result)
 
 
+def _append_row(rows, phase, role, order, image_index, vb, ib, first, count, vfirst, vcount,
+                pose, root, color, depth, state, material=0, image=0, light=0,
+                face=UINT_MAX, receiver=0):
+    draw = len(rows)
+    rows.append((draw, phase, role, order, image_index, ARGUMENT_BASE+draw,
+                 vb, ib, first, count, vfirst, vcount, pose, 0, 1,
+                 DRAW_SHADER_BASE+2*draw, DRAW_SHADER_BASE+2*draw+1, root,
+                 color, depth, state, material, image, light, face,
+                 CLOCK if phase else 0, TABLE, receiver, 0, 0, 0, 0))
+
+
 def draw_rows(producers, fragment_count):
     """Build literal RDL1 rows from (material ranges, palette) per producer."""
     if not 1 <= len(producers) <= MAX_IMAGES or not 1 <= fragment_count <= MAX_FRAGMENTS:
         raise ValueError("retained source count outside finite bank")
     rows = []
-    def append(phase, role, order, image_index, vb, ib, first, count, vfirst, vcount,
-               pose, root, color, depth, state, material=0, image=0, light=0, face=UINT_MAX):
-        draw = len(rows)
-        rows.append((draw, phase, role, order, image_index, ARGUMENT_BASE+draw,
-                     vb, ib, first, count, vfirst, vcount, pose, 0, 1,
-                     DRAW_SHADER_BASE+2*draw, DRAW_SHADER_BASE+2*draw+1, root,
-                     color, depth, state, material, image, light, face,
-                     CLOCK if phase else 0, TABLE, 0, 0, 0, 0, 0))
     for image_index, (ranges, palette) in enumerate(producers):
         if not 1 <= len(ranges) <= 32 or len(ranges) != len(palette):
             raise ValueError("retained producer material range count")
@@ -157,20 +160,20 @@ def draw_rows(producers, fragment_count):
         for order, (span, material) in enumerate(zip(ranges, palette, strict=True)):
             if span["material"] != material["id"]:
                 raise ValueError("retained material range order differs")
-            append(0, PRODUCER_ROLE, order, image_index, vb, ib, span["first_index"], span["index_count"],
+            _append_row(rows, 0, PRODUCER_ROLE, order, image_index, vb, ib, span["first_index"], span["index_count"],
                    span["first_vertex"], span["vertex_count"], 0, root, color, depth,
                    MATERIAL_STATES[material["state"]], material["id"])
     nindex, nvertex = 36*fragment_count, 24*fragment_count
     for light in range(2):
         for face in range(6):
-            append(1, SHADOW_ROLE, 6*light+face, UINT_MAX, VERTICES, INDICES, 0, nindex, 0, nvertex,
+            _append_row(rows, 1, SHADOW_ROLE, 6*light+face, UINT_MAX, VERTICES, INDICES, 0, nindex, 0, nvertex,
                    POSES, SHADOW_ROOT, SHADOW_COLOR, SHADOW_DEPTHS[6*light+face], SHADOW, light=light+1, face=face)
-    append(1, AMBIENT_ROLE, 0, UINT_MAX, VERTICES, INDICES, 0, nindex, 0, nvertex,
+    _append_row(rows, 1, AMBIENT_ROLE, 0, UINT_MAX, VERTICES, INDICES, 0, nindex, 0, nvertex,
            POSES, AMBIENT_ROOT, COLOR, DEPTH, AMBIENT)
     for light, root in enumerate((LIGHT0_ROOT, LIGHT1_ROOT)):
-        append(1, LIGHT_ROLE, light, UINT_MAX, VERTICES, INDICES, 0, nindex, 0, nvertex,
+        _append_row(rows, 1, LIGHT_ROLE, light, UINT_MAX, VERTICES, INDICES, 0, nindex, 0, nvertex,
                POSES, root, COLOR, DEPTH, LIGHT, light=light+1)
-    append(1, POST_ROLE, 0, UINT_MAX, VERTICES, INDICES, 0, nindex, 0, nvertex,
+    _append_row(rows, 1, POST_ROLE, 0, UINT_MAX, VERTICES, INDICES, 0, nindex, 0, nvertex,
            POSES, POST_ROOT, COLOR, DEPTH, POST, image=producer_resources(0)[4])
     return tuple(rows)
 
@@ -179,6 +182,79 @@ def draw_blob(rows, table_id=TABLE):
     if not 17 <= len(rows) <= MAX_DRAWS or any(len(row) != DRAW_WORDS for row in rows):
         raise ValueError("retained draw table size")
     return struct.pack("<4I", DRAW_MAGIC, DRAW_VERSION, len(rows), table_id) + b"".join(struct.pack("<32I", *row) for row in rows)
+
+
+# RDL2 reuses the 32-word record width, not RDL1's admission or families.
+# Word 27 is an ordinal (never a relocatable resource ID).
+RECEIVER_INDEX = 27
+V2_DRAW_MAGIC = 0x324C4452
+V2_POST_AUX_ROOT = 60
+
+
+@dataclass(frozen=True)
+class DrawPlanV2:
+    rows: tuple
+    roots: tuple
+
+    def table_bytes(self):
+        return struct.pack("<4I", V2_DRAW_MAGIC, 2, len(self.rows), TABLE) + b"".join(
+            struct.pack("<32I", *row) for row in self.rows)
+
+
+def draw_plan_v2(producers, receivers, observed_image):
+    """Lower admitted source pairs into a local bank, before package relocation.
+
+    Palette order and range order are not interchangeable: the same material
+    can occur in two distinct source mesh passes. The range ordinal identifies
+    that source span; material IDs do not select runtime behavior.
+    """
+    if not 1 <= len(producers) == len(receivers) <= MAX_IMAGES:
+        raise ValueError("RDL2 requires one or two matched image/receiver bindings")
+    if sum(len(p.ranges) for p in producers) + 12 + 4*len(receivers) > MAX_DRAWS:
+        raise ValueError("RDL2 source exceeds the aggregate draw limit")
+    roots = [RootRole(r.id, r.family + ".v2", r.bindings, r.graphics)
+             for r in root_roles(len(producers), observed_image)]
+    if len(receivers) == 2:
+        first_post = next(r for r in roots if r.id == POST_ROOT)
+        bindings = tuple((name, access, slot, producer_resources(1)[4] if name == "image" else resource)
+                         for name, access, slot, resource in first_post.bindings)
+        roots.append(RootRole(V2_POST_AUX_ROOT, first_post.family, bindings, True))
+    rows = []
+    for i, producer in enumerate(producers):
+        palette = {m["id"]: m for m in producer.palette}
+        vb, ib, color, depth, _, _ = producer_resources(i)
+        for order, span in enumerate(producer.ranges):
+            material = palette[span["material"]]
+            _append_row(rows, 0, PRODUCER_ROLE, order, i, vb, ib,
+                        span["first_index"], span["index_count"], span["first_vertex"],
+                        span["vertex_count"], 0, producer_roots(i)[1], color, depth,
+                        MATERIAL_STATES[material["state"]], material["id"], receiver=UINT_MAX)
+
+    spans = []
+    total = 0
+    for receiver in receivers:
+        count = len(receiver.faces)
+        spans.append((36*total, 36*count, 24*total, 24*count))
+        total += count
+    for light in range(2):
+        for face in range(6):
+            order = 6*light + face
+            _append_row(rows, 1, SHADOW_ROLE, order, UINT_MAX, VERTICES, INDICES,
+                        0, 36*total, 0, 24*total, POSES, SHADOW_ROOT, SHADOW_COLOR,
+                        SHADOW_DEPTHS[order], SHADOW, light=light+1, face=face, receiver=UINT_MAX)
+
+    for role, state, root, light in ((AMBIENT_ROLE, AMBIENT, AMBIENT_ROOT, 0),
+                                     (LIGHT_ROLE, LIGHT, LIGHT0_ROOT, 1),
+                                     (LIGHT_ROLE, LIGHT, LIGHT1_ROOT, 2),
+                                     (POST_ROLE, POST, POST_ROOT, 0)):
+        for i, (receiver, span) in enumerate(zip(receivers, spans, strict=True)):
+            post = role == POST_ROLE
+            draw_root = V2_POST_AUX_ROOT if post and i else root
+            order = (light-1)*len(receivers)+i if role == LIGHT_ROLE else i
+            _append_row(rows, 1, role, order, i, VERTICES, INDICES, *span, POSES,
+                        draw_root, COLOR, DEPTH, state, receiver.material,
+                        image=producer_resources(i)[4] if post else 0, light=light, receiver=i)
+    return DrawPlanV2(tuple(rows), tuple(roots))
 
 
 @dataclass(frozen=True)

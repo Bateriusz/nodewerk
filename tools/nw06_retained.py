@@ -13,6 +13,7 @@ import struct
 
 import nw06_retained_contract as contract
 import nw06_retained_mesh as mesh
+import nw06_retained_layout as abi
 from nw06_raster import object_exact, integer, f32, vector, strict_json, effective_render_extent
 
 
@@ -304,6 +305,7 @@ class RetainedScene:
     observed_image: int
     version: int = 1
     receivers: tuple = ()
+    draw_plan: abi.DrawPlanV2 | None = None
 
     @property
     def viewport(self):
@@ -410,8 +412,6 @@ def read(document):
         if version == 2 and any(max(abs(x) for point in face.uv for x in point)>4096 for _,face in faces):
             fail("fragments", "UV exceeds finite bound")
         receivers.append(RetainedReceiver(f, faces, material, ambient))
-    if version == 2 and sum(len(p.ranges) for p in producers) + 12 + 4*len(receivers) > 80:
-        fail("assembly", "draw count exceeds 80")
     grade=strict_json(rv["grade"],render.node_id)
     object_exact(grade,("c0","c1","gain"),"grade")
     grade=dict(c0=_rgb(grade["c0"],"grade"),c1=_rgb(grade["c1"],"grade"),gain=f32(grade["gain"],0,4,"grade"))
@@ -425,7 +425,8 @@ def read(document):
                          first.assembly,first.palette,first.camera,receivers[0].recipe,camera(strict_json(rv["camera"],render.node_id)),
                          scene_lights,grade,rv["output_view"],first.ranges,first.triangles,
                          tuple(row for receiver in receivers for row in receiver.faces),
-                         tuple(producers),rv["observed_image"],version,tuple(receivers) if version == 2 else ())
+                         tuple(producers),rv["observed_image"],version,tuple(receivers) if version == 2 else (),
+                         abi.draw_plan_v2(producers, receivers, rv["observed_image"]) if version == 2 else None)
 
 
 def lower_program(document, extent=None):

@@ -147,3 +147,102 @@ def test_selected_clothing_curve_matches_frozen_integer_oracle():
     assert corrected[128] == 16742
     assert ((sum(corrected[i] for i in [0, 0, 0, 255]) + 2) >> 2) >> 7 == 64
     assert corrected[64] >> 7 == 44
+
+
+def test_rdl2_source_to_wire_preserves_disjoint_draw_and_root_ownership():
+    graph = compiler.load_graph(CLOTHING_FIXTURE / "dual-receiver-fhd.nwgraph")
+    plan = retained.read(graph).draw_plan
+    data = plan.table_bytes()
+    assert struct.unpack_from("<4s3I", data) == (b"RDL2", 2, 22, 10)
+    rows = list(struct.iter_unpack("<32I", data[16:]))
+    assert len(data) == 2832 and all(r[28:] == (0, 0, 0, 0) for r in rows)
+    # Wire expectations are literals, not obtained by calling the writer's
+    # helpers again. Positive IDs from separate resource/root/shader namespaces.
+    assert [(r[4], r[8:12], r[17:20], r[21], r[27]) for r in rows[:2]] == [
+        (0, (0, 36, 0, 36), (11, 102, 103), 15706, 0xffffffff),
+        (1, (0, 288, 0, 288), (19, 118, 119), 15704, 0xffffffff),
+    ]
+    assert [r[19] for r in rows[2:14]] == list(range(40, 52))
+    assert all(r[2] == 1 and r[8:12] == (0, 72, 0, 48) and r[27] == 0xffffffff
+               for r in rows[2:14])
+    assert [r[2] for r in rows[14:]] == [2, 2, 3, 3, 3, 3, 4, 4]
+    assert [r[23] for r in rows[14:]] == [0, 0, 1, 1, 2, 2, 0, 0]
+    assert [(r[27], r[4], r[8:12], r[21]) for r in rows[14:]] == [
+        (0, 0, (0, 36, 0, 24), 10264), (1, 1, (36, 36, 24, 24), 9985)] * 4
+    assert [r[22] for r in rows[14:]] == [0]*6 + [104, 120]
+    assert len({r[5] for r in rows}) == 22
+    assert len({shader for r in rows for shader in r[15:17]}) == 44
+    assert all(root.family.endswith(".v2") for root in plan.roots)
+    roots = {root.id: root for root in plan.roots}
+    assert [roots[r[17]].bindings[-1] for r in rows[-2:]] == [
+        ("image", "srv", 1, 104), ("image", "srv", 1, 120)]
+    assert len(roots) == len(plan.roots)
+    # A local plan is not a qualified package; the legacy wire reader and
+    # standard export must not reinterpret a partial v2 implementation.
+    import nwp_retained
+    with pytest.raises(ValueError, match="header or size"):
+        nwp_retained.decode(data)
+    with pytest.raises(ValueError, match="v2 package lowering is not available"):
+        retained.lower_program(graph)
+
+
+def test_rdl2_view_and_source_pass_edits_replay_their_own_bindings():
+    def source(name):
+        return compiler.load_graph(CLOTHING_FIXTURE / (name + ".nwgraph"))
+
+    a = retained.read(source("dual-image0")).draw_plan
+    b = retained.read(source("dual-image1")).draw_plan
+    assert a.table_bytes() == b.table_bytes()
+    changed = [(x, y) for x, y in zip(a.roots, b.roots, strict=True) if x != y]
+    assert len(changed) == 1
+    x, y = changed[0]
+    assert (x.id, y.id) == (59, 59)
+    assert x.bindings[2] == ("image", "srv", 1, 104)
+    assert y.bindings[2] == ("image", "srv", 1, 120)
+
+    graph = source("dual-receiver-fhd")
+    geom = graph.nodes["house_aux"]
+    recipe = json.loads(geom.params["recipe"][0])
+    extra = deepcopy(recipe["placements"][0])
+    extra["source_pass"] = 0
+    recipe["placements"].append(extra)
+    geom.params["recipe"] = [json.dumps(recipe)]
+    scene = retained.read(graph)
+    assert [s["source_pass"] for s in scene.producers[1].ranges] == [0, 8]
+    # One palette row, two separate source pass ranges; no merge or duplication.
+    assert [(r[3], r[8:12], r[21]) for r in scene.draw_plan.rows[1:3]] == [
+        (0, (0, 288, 0, 288), 15704), (1, (288, 288, 288, 288), 15704)]
+
+    render = graph.nodes["render"]
+    for port in ("texture_aux", "mesh_aux"):
+        del render.inputs[port]
+    for node in ("house_aux", "retained_aux", "fragments_aux"):
+        del graph.nodes[node]
+    materials = json.loads(render.params["receiver_materials"][0])
+    materials["rows"] = [r for r in materials["rows"] if r["mesh_input"] == "mesh"]
+    render.params["receiver_materials"] = [json.dumps(materials)]
+    solo = retained.read(graph).draw_plan
+    assert len(solo.rows) == 17 and {r[27] for r in solo.rows[-4:]} == {0}
+    assert not any(root.id == 60 for root in solo.roots)
+
+
+def test_frozen_real_v1_table_bytes_are_unchanged(scene):
+    from hashlib import sha256
+    assert scene.draw_plan is None
+    wire = layout.draw_blob(layout.draw_rows(((scene.ranges, scene.palette),), len(scene.faces)))
+    assert sha256(wire).hexdigest() == "6a1bf80ff01d5f489109252ff3602376b8101563b93b9d12fdc9836f78e0e0e9"
+
+
+def test_rdl2_aggregate_limit_counts_source_passes_not_palette_rows():
+    graph = compiler.load_graph(CLOTHING_FIXTURE / "dual-receiver-fhd.nwgraph")
+    house = graph.nodes["house"]
+    raw = json.loads(house.params["recipe"][0])
+    placement = raw["placements"][0]
+    raw["placements"].extend(dict(placement, source_pass=i) for i in range(100, 158))
+    house.params["recipe"] = [json.dumps(raw)]
+    plan = retained.read(graph).draw_plan
+    assert len(plan.rows) == 80
+    raw["placements"].append(dict(placement, source_pass=158))
+    house.params["recipe"] = [json.dumps(raw)]
+    assert any("aggregate draw limit" in d["message"]
+               for d in compiler.validate_graph_document(graph))
