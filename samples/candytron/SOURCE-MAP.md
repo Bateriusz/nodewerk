@@ -26,3 +26,35 @@ product scenes or a change to the original master chronology.
 Project data attribution: Farbrausch and contributors, [CC BY 3.0](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/LICENSE).
 The procedural mesh adaptation retains its separate BSD notice in
 `tools/nw06_raster_mesh.py`.
+
+
+## start004 projected-material clock: portable source witness
+
+From the repository root, run `python -B samples/candytron/verify_start004_clock.py`
+and `python -B samples/candytron/check_start004_controls.py`. The first
+command reads the real connected master and the stock Bunt/start004 sources,
+independently checks **379,082 displayed ticks**, and reports signed pre-wrap
+values separately from wrapped coordinates. Add `--fr-project PATH` to verify
+the original Git blob (not a line-ending-converted copy); it is not included
+or fetched. With an extracted source kit, pass the matching Nodewerk checkout
+as `--sdk-root PATH` to the verifier. These programs are not export inputs.
+
+Source: the [two Spline 12 keys](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L3547-L3550),
+[first cut](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L4201-L4208),
+[two returns and reset](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L4434-L4464).
+The label-7 matrix belongs to the projected glyph in pass 1 (zero-based),
+stage 0. For a selected child tick, first reconstruct the absolute master
+tick: `begin + (child_tick - local_begin)`. The source clock takes one floor
+after that addition. Independently rounding the two components yields a
+spurious phase of −6 at the start of the second short return, instead of +1.
+
+This is an exact rational clock and **ideal** two-key pre-wrap translation,
+not a bit-for-bit model of GenSpline's floating-point interpolation and
+signed conversion. The stock late-layer multiplier is black at every sampled
+entry and last tick; a wrapped sampler also masks integer-period errors.
+Neither a black frame nor the wrapped result certifies the raw clock.
+
+Nothing here activates a track or changes an exported film. The existing
+start004 child remains an environment witness, not a restored room or actor.
+Actual shader Tick/parameter binding, independent pre-wrap readback and
+discriminating nonblack pixels remain open; no native, RTX or fidelity result.
