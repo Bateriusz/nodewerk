@@ -590,6 +590,7 @@ def build_logical_schedule(
     # transient alias pool.
     initialization_roots: set[int] = set()
     init_bound: dict[int, int] = {}
+    immutable_reads: set[int] = set()
 
     for index, instruction in enumerate(package.initialization):
         initialization_order.append(instruction.opcode)
@@ -597,6 +598,7 @@ def build_logical_schedule(
         if opcode in {"init.set_root_signature", "init.set_graphics_root_signature"}:
             # A root-signature switch invalidates prior descriptor bindings.
             init_bound.clear()
+            immutable_reads.clear()
         elif opcode in {
             "init.set_descriptor_table",
             "init.set_graphics_descriptor_table",
@@ -605,9 +607,17 @@ def build_logical_schedule(
         }:
             for resource_id in _resource_refs(instruction):
                 if resource_id in resources_by_id:
-                    init_bound[resource_id] = resource_id
+                    resource = resources_by_id[resource_id]
+                    if opcode == "init.set_descriptor_table" and resource.usage == "srv":
+                        immutable_reads.add(resource_id)
+                    else:
+                        init_bound[resource_id] = resource_id
         elif opcode == "init.dispatch":
             initialization_roots.update(init_bound)
+            for resource_id in sorted(immutable_reads):
+                access_by_id[resource_id].append(ResourceAccess(
+                    phase="initialization", index=index, opcode=opcode,
+                    access="read", state="NON_PIXEL_SHADER_RESOURCE"))
         elif opcode in {
             "init.upload_resource",
             "init.copy_buffer",
@@ -622,7 +632,7 @@ def build_logical_schedule(
         for resource_id in _resource_refs(instruction):
             if resource_id not in resources_by_id:
                 continue
-            access = "write" if opcode.startswith("init.") else "read"
+            access = "read" if opcode == "init.set_descriptor_table" and resource_id in immutable_reads else "write"
             access_by_id[resource_id].append(
                 ResourceAccess(
                     phase="initialization",

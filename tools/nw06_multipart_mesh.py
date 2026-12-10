@@ -143,7 +143,8 @@ groupshared float3 Low[64];groupshared float3 High[64];
     }}else{{
         uint j=id-{pair}u;
         uv=float2(j==1||j==2,j>=2);pos=float3((uv.x-.5)*{f(g['flash_size'])},(.5-uv.y)*{f(g['flash_size'])},{f(g['flash_z'])});
-        normal=float3(0,0,-1);
+        // The viewer-facing original Grid side flips U before its second quarter X turn.
+        uv=1.0-uv;normal=float3(0,0,-1);
     }}
     Vertices.Store3(32*id,asuint(pos));Vertices.Store3(32*id+12,asuint(normal));Vertices.Store2(32*id+24,asuint(uv));
 }}

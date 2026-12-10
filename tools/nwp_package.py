@@ -156,7 +156,7 @@ KNOWN_RESOURCE_USAGES = frozenset(
     {"uav", "srv", "cbv", "sampler", "rtv", "dsv", "readback", "uav_srv", "rtv_srv"}
 )
 KNOWN_PARAMETER_TYPES = frozenset(
-    {"float", "float2", "float3", "float4", "uint", "int", "film_scene_v1", "film_overlay_v1"}
+    {"float", "float2", "float3", "float4", "uint", "int", "film_scene_v1", "film_overlay_v1", "raster_parts_v2"}
 )
 KNOWN_PARAMETER_PHASES = frozenset({"initialization", "frame", "timeline"})
 KNOWN_TIMELINE_INTERPOLATIONS = frozenset({"none", "linear", "step"})
@@ -220,6 +220,11 @@ PASS_FAMILY_BINDINGS: dict[str, dict[str, tuple[str, int, int]]] = {
         "output": ("uav", 0, 0),
     },
 }
+
+# The generic v1 compiler historically fingerprints this complete transcript,
+# even for a graph using only math_noise. Keep that identity independent of
+# newer backends; their own lowering fingerprints own their additional roles.
+COMPILER_V1_PASS_FAMILY_BINDINGS = {name: dict(bindings) for name, bindings in PASS_FAMILY_BINDINGS.items()}
 
 # These literal families are contextually admitted only after the closed
 # schedule proves every raster record and bank. The old NW-06 contracts stay
@@ -2562,8 +2567,10 @@ def _validate_resources(
                 )
         seen_bindings.add(binding_key)
         seen_binding_ids.setdefault(binding_key, set()).add(resource.resource_id)
-        if resource.pass_family in nwp_raster.FAMILIES and not nwp_raster.descriptor_shape(resource):
-            error("package_resource_binding_contract", "new raster descriptor does not have an exact declared role shape")
+        if resource.pass_family in nwp_raster.FAMILIES:
+            if not nwp_raster.descriptor_shape(resource):
+                error("package_resource_binding_contract", "new raster descriptor does not have an exact declared role shape")
+            continue
 
         family_contract = PASS_FAMILY_BINDINGS.get(resource.pass_family)
         if family_contract is None:
@@ -3101,7 +3108,7 @@ def _validate_instructions(
 
 
 def _validate_parameters(
-    parameters: Sequence[ParameterRecord], diagnostics: list[dict[str, Any]], *, cue_film=False
+    parameters: Sequence[ParameterRecord], diagnostics: list[dict[str, Any]], *, cue_film=False, raster_ownership=None
 ) -> None:
     seen: set[int] = set()
     for parameter in parameters:
@@ -3142,6 +3149,10 @@ def _validate_parameters(
             if ((not cue_film and parameter.name != fst.PARAMETER)
                     or parameter.phase!="initialization" or not fst.validate(parameter.value)):
                 error("package_film_scene_table","invalid initialization scene table")
+        if parameter.type == "raster_parts_v2":
+            expected_components = len(parameter.value) // 4
+            if raster_ownership is None:
+                error("package_raster_parts", "raster part payload requires a closed multipart bank")
         if parameter.type == "film_overlay_v1":
             expected_components = len(parameter.value)//4
             if (not cue_film or parameter.name != "nw.buffer.init.8" or parameter.phase != "initialization"
@@ -3335,6 +3346,7 @@ def _validate_root_signatures(
     resource_names = {(item.pass_family, item.name) for item in resources}
     for record in root_signatures:
         proved_raster = raster_ownership is not None and record.root_signature_id in raster_ownership.root_ids
+        proved_multipart = proved_raster and record.convention == f"{record.family}.v2"
         def error(code: str, message: str) -> None:
             diagnostics.append(
                 package_diagnostic(code, message, section=SECTION_ROOT_SIGNATURES)
@@ -3357,7 +3369,7 @@ def _validate_root_signatures(
                 f"root signature {record.root_signature_id} uses unknown pass family "
                 f"'{record.family}'",
             )
-        elif record.convention != f"{record.family}.v1":
+        elif not proved_multipart and record.convention != f"{record.family}.v1":
             error(
                 "package_root_signature_convention",
                 f"root signature {record.root_signature_id} convention "
@@ -3500,6 +3512,8 @@ def _validate_root_signatures(
                     f"{binding.root_parameter} for multiple bindings",
                 )
             root_parameters.add(binding.root_parameter)
+            if proved_multipart:
+                continue  # The table, producer and frame proof owns the v2 binding shape.
             expected = contract.get(binding.name)
             if record.family == "compute.math_noise" and binding.name in ("film_current","film_previous"):
                 expected = ("srv", 1 if binding.name=="film_current" else 2, 0)
@@ -3911,7 +3925,10 @@ def _validate_cue_film(package, scene_tables, diagnostics, *, raster_ownership=N
     cue_roots = [r for r in package.root_signatures
                  if raster_ownership is None or r.root_signature_id not in raster_ownership.root_ids]
     raster_spans = dict(raster_ownership.body_spans) if raster_ownership else {}
-    params = {p.name:p for p in package.parameters}
+    cue_parameters = [p for p in package.parameters if raster_ownership is None or p.type != "raster_parts_v2"]
+    params = {p.name:p for p in cue_parameters}
+    if len({p.name for p in package.parameters}) != len(package.parameters):
+        fail(); return
 
     def dimension(name, value):
         p = params.get(name)
@@ -3939,7 +3956,7 @@ def _validate_cue_film(package, scene_tables, diagnostics, *, raster_ownership=N
             or (raster_ownership is not None and (width, height) != (1920, 1080))
             or package.capability.profile_id != COMMON_PROFILE_ID
             or len(cue_roots) != 1 or cue_roots[0].root_signature_id != 1
-            or len(params) != len(package.parameters) or len(params) != 5 + len(scene_tables)
+            or len(params) != 5 + len(scene_tables)
             or time is None or (time.parameter_id,time.type,time.phase,time.component_count,time.value) != (1,"uint","frame",1,bytes(4))
             or not dimension("nw05.present.width",width) or not dimension("nw05.present.height",height)
             or not dimension("nw13.film.duration_ticks",clock[1])
@@ -4128,7 +4145,7 @@ def validate_package_model(package: NwpPackage) -> list[dict[str, Any]]:
             raster_ownership = nwp_raster.parse_ownership(package)
         except (nwp_raster.RasterError, KeyError, IndexError, TypeError, ValueError) as exc:
             diagnostics.append(package_diagnostic("package_raster_schedule", str(exc), section=SECTION_FRAME))
-    _validate_parameters(package.parameters, diagnostics, cue_film=cue_film)
+    _validate_parameters(package.parameters, diagnostics, cue_film=cue_film, raster_ownership=raster_ownership)
     scene_tables = [p for p in package.parameters if p.type=="film_scene_v1"]
     before_cue = len(diagnostics)
     extended = bool(cue_film and _validate_cue_film(package, scene_tables, diagnostics, raster_ownership=raster_ownership))
@@ -4228,8 +4245,7 @@ def prepared_scene_commands(groups, shader_id, *, refit_groups=None, particle_gr
 
 
 def _validate_prepared_scene(package,scene_tables,diagnostics):
-    from film_scene_table import prepared_layout_from_blob,refit_groups_from_blob,particle_groups_from_blob,PREPARED_NAME
-    resources=[r for r in package.resources if r.name==PREPARED_NAME]
+    resources=[r for r in package.resources if r.name=="film_prepared"]
     shaders=[s for s in package.shaders if s.entry_point=="FilmPrepare"]
     refit_shaders=[s for s in package.shaders if s.entry_point=="FilmRefit"]
     particle_shaders=[s for s in package.shaders if s.entry_point=="FilmParticles"]
@@ -4245,6 +4261,7 @@ def _validate_prepared_scene(package,scene_tables,diagnostics):
     if (len(resources)!=1 or len(shaders)!=1 or len(scene_tables)!=1 or len(refit_shaders)>1 or
             len(particle_shaders)>1 or (particles and not refit)):
         error();return
+    from film_scene_table import prepared_layout_from_blob,refit_groups_from_blob,particle_groups_from_blob
     try:
         blob=scene_tables[0].value
         size,groups=prepared_layout_from_blob(blob,bool(package.history),refit=refit,particles=particles)

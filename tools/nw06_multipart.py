@@ -193,11 +193,14 @@ def lower(document, scene, extent):
         return nwp.ResourceDescriptor(rid,name,"buffer",fmt,usage,family,slot,0,size_bytes=size)
     resources=[buffer(1,"params",64,0,"cbv",compiler.PASS_FAMILY,float4),
                buffer(2,"output",16*w*h,0,"uav",compiler.PASS_FAMILY,uint)]
+    image_stages=tuple(images.producers(scene))
     all_images=(scene.height_image,*scene.textures)
     work_bytes=8*max(t["width"]*t["height"]*len(t["branches"]) for t in all_images)
     sizes={0:12*pair,1:24*((pair+63)//64),2:24,3:32*(pair+4),4:4*(2*ni+6),
-           5:4*scene.height_image["width"]*scene.height_image["height"],6:work_bytes,7:work_bytes,8:208,
+           5:4*scene.height_image["width"]*scene.height_image["height"],6:work_bytes,8:208,
            layout.INSTANCE_SLOT:80*scene.instances["count"],layout.INSTANCE_SLOT+1:80}
+    if any(7 in stage.slots for stage in image_stages):
+        sizes[7]=work_bytes
     for i,tex in enumerate(scene.textures):
         end,_,_=mip_layout(tex)[-1]
         sizes[layout.IMAGE_SLOT+i]=4*(end+1)
@@ -231,7 +234,7 @@ def lower(document, scene, extent):
         roles.append(RasterShader(sid,rid,shader));return sid
     def table(prefix,index,resource):
         return op(prefix,("u32",index),("string","cbv_srv_uav"),("resource_ref",resource))
-    stages=(*images.producers(scene),*mesh.geometry(scene), *(mesh.instances(scene,i) for i in range(2)),
+    stages=(*image_stages,*mesh.geometry(scene), *(mesh.instances(scene,i) for i in range(2)),
             *(mesh.arguments(i) for i in range(len(scene.parts))))
     for stage in stages:
         if stage.slots not in init_roots:

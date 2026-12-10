@@ -49,7 +49,8 @@ HELPERS = (
     "film_surface_screen.py",
     "hardware_evidence_devices.py", "hardware_evidence_host.py", "nw11_contract.py",
     "nw11_pe_dependencies.py", "nw11_production_binding.py", "nw13_evidence.py",
-    "nw13_physical_film.py", "nw13_work_graph_protocol.py", "nwp_package.py",
+    "nw13_physical_film.py", "nw13_work_graph_protocol.py", "nwp_package.py", "nwp_raster.py",
+    "nw06_multipart_layout.py", "nwp_raster_multipart.py",
     "offline_shader_pack.py", "presentation_metrics.py", "validation_gpu_telemetry.py",
 )
 HEX40 = re.compile(r"[0-9a-f]{40}")

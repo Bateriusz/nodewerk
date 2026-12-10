@@ -319,6 +319,16 @@ struct Package {
     std::uint32_t flags = 1u;
 };
 
+inline constexpr std::string_view kRasterPartsType = "raster_parts_v2";
+
+struct RasterDrawArguments {
+    std::uint32_t vertex_shader, argument_resource;
+};
+
+// Draw binding projection of immutable part tables. Callers must already
+// have validated the package or authenticated its generated embedded bytes.
+std::optional<std::vector<RasterDrawArguments>> RasterArgumentBindings(const Package& package);
+
 // Encoding validates the model first.  On failure no package bytes are
 // returned and diagnostics describe every detected defect.
 std::vector<std::uint8_t> EncodePackage(const Package& package,

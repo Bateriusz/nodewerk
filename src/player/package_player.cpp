@@ -1767,6 +1767,20 @@ bool PackagePlayer::BindWholeFilmDxrOps() {
 
 #endif
 bool PackagePlayer::BuildFrameInstructionPlan() {
+#if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+    const auto raster_arguments = package::RasterArgumentBindings(package_);
+    if (!raster_arguments) return false;
+    std::uint32_t graphics_shader = 0u;
+    auto bind_raster_part = [&](FrameOp& draw) {
+        const auto part = std::find_if(raster_arguments->begin(), raster_arguments->end(),
+            [&](const auto& entry) { return entry.vertex_shader == graphics_shader; });
+        if (part == raster_arguments->end()) return true; // legacy indirect draw
+        if (draw.resource_a != part->argument_resource || draw.max_draw_count != 1u) return false;
+        draw.resource_a = part->argument_resource;
+        draw.shader_id = part->vertex_shader;
+        return true;
+    };
+#endif
 #if NW05_FROZEN_EMBEDDED_SPECIALIZATION
     // The generated NW-07 release has already verified the exact embedded
     // package SHA-256 and the exporter ran the full semantic validator over
@@ -1837,6 +1851,9 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
                 });
 #endif
             for (const auto& parameter : package_.parameters) {
+#if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+                if (parameter.type == package::kRasterPartsType) continue;
+#endif
 #if NW09_FORCE_STATEFUL_PACKAGE_MODEL
                 if (parameter.type == "film_scene_v1") continue;
 #endif
@@ -1951,6 +1968,9 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
         } else if (instruction.opcode == "frame.set_graphics_pipeline") {
             op.type = FrameOp::Type::SetGraphicsPipeline;
             op.shader_id = operands[0].u32;
+#if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+            graphics_shader = op.shader_id;
+#endif
         } else if (instruction.opcode == "frame.set_indexed_mesh") {
             op.type = FrameOp::Type::SetIndexedMesh;
             op.resource_a = operands[0].u32;
@@ -1969,6 +1989,9 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
             op.type = FrameOp::Type::ExecuteIndirect;
             op.resource_a = operands[0].u32;
             op.max_draw_count = operands[1].u32;
+#if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+            if (!bind_raster_part(op)) return false;
+#endif
         } else if (instruction.opcode == "frame.copy_buffer") {
             op.type = FrameOp::Type::CopyBuffer;
             op.resource_a = operands[0].u32;
@@ -2285,6 +2308,9 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
                 });
 #endif
             for (const auto& parameter : package_.parameters) {
+#if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+                if (parameter.type == package::kRasterPartsType) continue;
+#endif
                 if (parameter.type == "film_scene_v1" || parameter.type == "film_overlay_v1") continue;
 #if NW06_COMPILE_FRAME_PARAMETER_BINDINGS
                 if (use_prefixed_parameters &&
@@ -2686,6 +2712,7 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
                 return false;
             }
             op.shader_id = instruction.operands[0].u32;
+            graphics_shader = op.shader_id;
             const package::ShaderRecord* shader = nullptr;
             for (const auto& candidate : package_.shaders) {
                 if (candidate.shader_id == op.shader_id) {
@@ -2777,6 +2804,7 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
             }
             op.resource_a = instruction.operands[0].u32;
             op.max_draw_count = instruction.operands[1].u32;
+            if (!bind_raster_part(op)) return false;
             const package::ResourceDescriptor* args =
                 FindPackageResource(package_, op.resource_a);
             if (args == nullptr || args->kind != "buffer" ||
@@ -4133,13 +4161,14 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
     };
 #if NW06_COMPILE_GPU_INITIALIZATION
     ID3D12RootSignature* init_root_signature = nullptr;
+    const package::RootSignatureRecord* init_root_record = nullptr;
     bool init_raster = false;
     std::array<std::uint32_t, package::kMaxRootSignatureDwordCost>
         init_constants{};
     std::uint32_t init_constant_count = 0u;
     std::vector<std::pair<std::uint32_t, D3D12_GPU_DESCRIPTOR_HANDLE>>
         init_tables;
-    std::vector<std::uint32_t> init_bound_resources;
+    std::vector<std::pair<std::uint32_t, D3D12_RESOURCE_STATES>> init_bound_resources;
 #endif
     for (const auto& instruction : package_.initialization) {
         if (instruction.opcode == "init.create_resource") {
@@ -4856,7 +4885,7 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
             }
             init_tables.clear();
             init_bound_resources.clear();
-            const auto* init_root_record = FindRootSignatureRecord(package_, instruction.operands[0].u32);
+            init_root_record = FindRootSignatureRecord(package_, instruction.operands[0].u32);
             init_raster = init_root_record != nullptr && init_root_record->family == "compute.nw06.raster_init";
             if (init_raster) init_constant_count = 0u;
             if (init_root_signature == nullptr) {
@@ -4900,6 +4929,9 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
             const std::size_t byte_limit =
                 static_cast<std::size_t>(init_constant_count) * 4u;
             for (const auto& parameter : package_.parameters) {
+#if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+                if (parameter.type == package::kRasterPartsType) continue;
+#endif
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
                 if (parameter.type == "film_overlay_v1") continue;
 #endif
@@ -4953,8 +4985,12 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                             "init.set_descriptor_table",
                             "initialization descriptor target has no descriptor");
             }
-            init_tables.emplace_back(instruction.operands[0].u32, handle);
-            init_bound_resources.push_back(resource_id);
+            const auto parameter = instruction.operands[0].u32;
+            const auto* binding = init_raster ? FindRootBinding(*init_root_record, parameter) : nullptr;
+            const auto usage_state = binding && binding->usage == "srv"
+                ? D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE : D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+            init_tables.emplace_back(parameter, handle);
+            init_bound_resources.emplace_back(resource_id, usage_state);
 #endif
         } else if (NW06_IF_GPU_INITIALIZATION(instruction.opcode == "init.dispatch")) {
 #if NW06_COMPILE_GPU_INITIALIZATION
@@ -5014,27 +5050,21 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
             ID3D12GraphicsCommandList* list = frame.command_list;
             ID3D12DescriptorHeap* heaps[1] = {state->cbv_srv_uav_heap};
             list->SetDescriptorHeaps(1u, heaps);
-            for (const std::uint32_t resource_id :
-                 init_bound_resources) {
+            for (const auto& [resource_id, usage_state] : init_bound_resources) {
                 for (auto& slot : state->resources) {
                     if (slot.resource_id != resource_id ||
                         slot.resource == nullptr) {
                         continue;
                     }
-                    if (slot.state !=
-                        D3D12_RESOURCE_STATE_UNORDERED_ACCESS) {
+                    if (slot.state != usage_state) {
                         D3D12_RESOURCE_BARRIER barrier{};
-                        barrier.Type =
-                            D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+                        barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
                         barrier.Transition.pResource = slot.resource;
                         barrier.Transition.StateBefore = slot.state;
-                        barrier.Transition.StateAfter =
-                            D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-                        barrier.Transition.Subresource =
-                            D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+                        barrier.Transition.StateAfter = usage_state;
+                        barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
                         list->ResourceBarrier(1u, &barrier);
-                        slot.state =
-                            D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+                        slot.state = usage_state;
                     }
                 }
             }
@@ -5051,7 +5081,8 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                            instruction.operands[1].u32,
                            instruction.operands[2].u32);
             if (init_raster) {
-                for (const auto resource_id : init_bound_resources) {
+                for (const auto& [resource_id, usage_state] : init_bound_resources) {
+                    if (usage_state != D3D12_RESOURCE_STATE_UNORDERED_ACCESS) continue;
                     for (const auto& slot : state->resources) {
                         if (slot.resource_id != resource_id || slot.resource == nullptr) continue;
                         D3D12_RESOURCE_BARRIER barrier{};
@@ -5293,18 +5324,28 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                     D3D12_TEXTURE_DATA_PITCH_ALIGNMENT));
             }
 #endif
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION || NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+            const package::ParameterRecord* immutable_payload = nullptr;
+            const auto& upload_target = placement->descriptor;
+            const bool raster_table = upload_target.pass_family == "compute.nw06.raster_init" &&
+                upload_target.binding_slot == 8u && upload_target.usage == "srv";
+            if (raster_table
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
-            const package::ParameterRecord* cue_payload = nullptr;
-            if (!state->cues.empty() && placement->descriptor.usage == "srv") {
+                || (!state->cues.empty() && upload_target.usage == "srv")
+#endif
+            ) {
                 const auto name = "nw.buffer.init." + std::to_string(resource_id);
                 const auto found = std::find_if(package_.parameters.begin(), package_.parameters.end(),
-                    [&](const auto& p) { return p.name == name &&
-                        (p.type == "film_scene_v1" || p.type == "film_overlay_v1"); });
+                    [&](const auto& p) {
+                        if (p.name != name) return false;
+                        return raster_table ? p.type == package::kRasterPartsType
+                                            : (p.type == "film_scene_v1" || p.type == "film_overlay_v1");
+                    });
                 if (found == package_.parameters.end() || found->value.size() != upload_bytes)
                     return Fail(ExitCode::PackageValidationFailed, "package_validation",
-                                "invalid_cue_payload", "resource", name, "missing or wrong size",
-                                "init.upload_resource", "immutable cue table does not match the SRV");
-                cue_payload = &*found;
+                                "invalid_immutable_payload", "resource", name, "missing or wrong size",
+                                "init.upload_resource", "immutable initialization payload does not match the SRV");
+                immutable_payload = &*found;
             }
 #endif
             if (state->frames.empty() || state->frames[0].upload == nullptr ||
@@ -5348,9 +5389,9 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                             "per-frame upload ring Map failed");
             }
             std::memset(mapped, 0, static_cast<std::size_t>(upload_bytes));
-#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
-            if (cue_payload != nullptr) {
-                std::memcpy(mapped, cue_payload->value.data(), cue_payload->value.size());
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION || NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+            if (immutable_payload != nullptr) {
+                std::memcpy(mapped, immutable_payload->value.data(), immutable_payload->value.size());
             } else
 #endif
 #if NW05_COMPILE_PROCEDURAL_TEXTURE_UPLOAD
@@ -5447,6 +5488,9 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                 {
                     std::size_t offset = 0u;
                     for (const auto& parameter : package_.parameters) {
+#if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+                        if (parameter.type == package::kRasterPartsType) continue;
+#endif
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
                         if (parameter.type == "film_overlay_v1") continue;
 #endif
@@ -6748,6 +6792,11 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
                                 "renderAtTick",
                                 "frame.execute_indirect requires an active "
                                 "graphics pipeline");
+                }
+                if (op.shader_id && op.shader_id != state->graphics_pipeline_shader) {
+                    return Fail(ExitCode::PackageValidationFailed, "package_validation", "raster_part_pipeline",
+                                "draw", "declared raster part pipeline", "foreign", "renderAtTick",
+                                "multipart draw argument binding requires its declared graphics pipeline");
                 }
                 for (const auto& pipeline : state->pipelines) {
                     if (pipeline.shader_id != state->graphics_pipeline_shader || !pipeline.explicit_indexed_mesh) continue;

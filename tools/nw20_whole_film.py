@@ -326,6 +326,7 @@ def lower_program(document,film,atlas,render_extent):
 def _lower_raster_program(document,film,atlas,render_extent,raster):
     """Relocate typed leaf records, with only the clock/output aliases shared."""
     import nw06_raster
+    import nwp_raster_multipart as multipart
 
     width,height=render_extent
     resources=[gpu_buffer(1,"params","DXGI_FORMAT_R32G32B32A32_FLOAT","cbv",compiler.PARAMETER_BUFFER_BYTES),
@@ -381,8 +382,15 @@ def _lower_raster_program(document,film,atlas,render_extent,raster):
             shader_ids={s.shader_id:len(generated)+i+1 for i,s in enumerate(leaf.shaders)}
             generated.extend(replace(s.generated,specialization_id=f"cue_{ordinal:02d}.{s.generated.specialization_id}")
                              for s in leaf.shaders)
+            parameter_ids={leaf.parameters[0].parameter_id:1}
+            for parameter in leaf.parameters[1:]:
+                if parameter.type != multipart.TYPE:
+                    continue
+                table_id,payload=multipart.relocate(parameter.value,resource_ids,root_ids,shader_ids)
+                parameter_ids[parameter.parameter_id]=table_id
+                parameters.append(replace(parameter,parameter_id=table_id,name=f"{multipart.PREFIX}{table_id}",value=payload))
             maps={"resource_ref":resource_ids,"root_signature_ref":root_ids,"shader_ref":shader_ids,
-                  "parameter_ref":{leaf.parameters[0].parameter_id:1}}
+                  "parameter_ref":parameter_ids}
             def relocate(op):
                 args=[]
                 for arg in op.operands:

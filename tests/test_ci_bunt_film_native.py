@@ -160,13 +160,17 @@ def test_bunt_native_failure_stops_before_requesting_the_second_frame(tmp_path,m
     reader.write_text('''import hashlib,json,sys
 from pathlib import Path
 package=Path(sys.argv[sys.argv.index("--package")+1])
+stats=Path(sys.argv[sys.argv.index("--stats-json")+1])
 print(json.dumps(dict(event="ready",package_sha256=hashlib.sha256(package.read_bytes()).hexdigest(),
  adapter_identity_queried=True,adapter_vendor_id=1,adapter_device_id=1,adapter_subsystem_id=0,
  adapter_luid_low=1,adapter_luid_high=0,adapter_is_software=True,driver_version="unit-test-only",windows_build_number=1)),flush=True)
 for line in sys.stdin:
  print(line.strip(),file=sys.stderr,flush=True)
  if line.startswith("render "):
-  print(json.dumps(dict(event="render-failed",ok=False,tick=int(line.split()[1]),exit_code=7)),flush=True)
+  stats.write_text(json.dumps(dict(fence_retired=False,session_renders=1,width=1920,height=1080,
+   frame_instructions=["frame.draw_indexed_instanced_indirect"],runtime_cpu_submit_ms=5001.25)))
+  print('NW_PLAYER_DIAGNOSTICS=[{"code":"ExecutionFenceTimeout","stage":"renderAtTick","message":"protocol simulation only"}]',file=sys.stderr,flush=True)
+  print(json.dumps(dict(event="render-failed",ok=False,tick=int(line.split()[1]),exit_code=50,device_removed=False)),flush=True)
  elif line.strip()=="quit":break
 ''')
     package=tmp_path/"protocol_only.txt";package.write_text("Not a native package")
@@ -174,11 +178,36 @@ for line in sys.stdin:
     monkeypatch.setattr(native.subprocess,"Popen",lambda argv,**kw:real_popen([sys.executable,*argv],**kw))
     receipt={"sessions":[],"frames_submitted":0,"frames_captured":0}
     folder=tmp_path/"capture"
-    with pytest.raises(ValueError,match="native render/readback failed"):
+    with pytest.raises(ValueError,match="native render/readback failed") as failure:
         native._capture_session(reader,package,native.DIRECT["a"],folder,receipt,
                                 lambda *a:pytest.fail("a failed frame cannot reach comparison"))
     assert receipt["frames_submitted"]==1 and receipt["frames_captured"]==0
-    assert (folder/"stderr.log").read_text().splitlines()==["render 30000","quit"]
+    stderr=(folder/"stderr.log").read_text().splitlines()
+    assert stderr[0]=="render 30000" and stderr[-1]=="quit" and len(stderr)==3
+    files,diagnostics=native._failure_diagnostics(tmp_path,failure.value,receipt)
+    assert diagnostics["session"]=={"package_sha256":native.filehash(package),"return_code":0}
+    assert "native render/readback failed" in diagnostics["message"]
+    assert json.loads(files["failure/events.json"])[-1]=={
+        "event":"render-failed","ok":False,"tick":30000,"exit_code":50,"device_removed":False}
+    assert json.loads(files["failure/stats.json"])["fence_retired"] is False
+    assert b'"code":"ExecutionFenceTimeout"' in files["failure/stderr.log"]
+    # This subprocess models the failure protocol only. Its exact observations
+    # must survive archive delivery after the producer's temporary files vanish.
+    body={**native.base_receipt({}),"outcome":"failed","ordinary":{},"reader":None,"direct":None,
+          "stage":"capture stock sessions","failure":"ValueError","diagnostics":diagnostics,
+          "progress":{"frames_submitted":1,"frames_captured":0,"adapter":receipt["adapter"],
+                      "session_ms":[receipt["sessions"][0]["elapsed_ms"]]},
+          "first_pair":{},"first_mismatch":None}
+    archive=tmp_path/native.PROOF_FILE
+    native._archive(archive,body,files)
+    import shutil
+    shutil.rmtree(folder)
+    delivered,observations=native.read_proof(archive)
+    native.check_failure(delivered,observations,{})
+    assert observations==files
+    changed={**observations,"failure/stats.json":b'{"fence_retired":true}'}
+    with pytest.raises(ValueError,match="diagnostic bytes differ"):
+        native.check_failure(delivered,changed,{})
 
 
 def test_bunt_failed_envelope_remains_failed_and_rejects_stale_attempt(tmp_path,monkeypatch):
@@ -186,6 +215,7 @@ def test_bunt_failed_envelope_remains_failed_and_rejects_stale_attempt(tmp_path,
            "plan":"5"*64,"run":"42","attempt":"2"}
     body={**native.base_receipt(ident),"outcome":"failed","ordinary":None,"reader":None,"direct":None,
           "stage":"freeze ordinary ZIP","failure":"ValueError",
+          "diagnostics":native._failure_diagnostics(tmp_path,ValueError("ordinary source failure"),{})[1],
           "progress":{"frames_submitted":0,"frames_captured":0,"adapter":None,"session_ms":[]},
           "first_pair":{},"first_mismatch":None}
     monkeypatch.setattr(native,"require_trusted_helper",lambda *args:None)
@@ -197,6 +227,23 @@ def test_bunt_failed_envelope_remains_failed_and_rejects_stale_attempt(tmp_path,
         native.verify(ROOT,{**ident,"attempt":"3"},{},archive,{},b"",tmp_path,tmp_path,None)
     with pytest.raises(ValueError,match="missing selected Bunt native proof"):
         native.read_proof(tmp_path/"missing.zip")
+    # Oversized failures remain bounded, explicitly partial observations; they
+    # cannot consume the receipt or raw-frame budget or become passing proof.
+    errors=tmp_path/"errors.log"
+    limit=native.DIAGNOSTIC_FILES["stderr"][1]
+    errors.write_bytes(b"first native diagnostic\n"+b"x"*limit)
+    capture={"failure_session":{"package_sha256":"a"*64,"return_code":50,"events":[],
+                                "stats":tmp_path/"missing-stats.json","stderr":errors}}
+    files,diagnostics=native._failure_diagnostics(tmp_path,ValueError(str(tmp_path)+"/native "+"x"*8192),capture)
+    assert str(tmp_path) not in diagnostics["message"] and diagnostics["message_truncated"]
+    assert len(diagnostics["message"].encode())==native.FAILURE_MESSAGE_BYTES
+    assert len(files["failure/stderr.log"])==limit
+    assert diagnostics["files"]["stderr"]["observed_bytes"]==errors.stat().st_size>limit
+    bounded={**body,"diagnostics":diagnostics}
+    native.check_failure(bounded,files,None)
+    malformed=deepcopy(bounded);malformed["diagnostics"]["message"]+="x"
+    with pytest.raises(ValueError,match="malformed Bunt failure diagnostics"):
+        native.check_failure(malformed,files,None)
 
 
 def test_bunt_missing_malformed_failed_and_stale_proof_preserve_ordinary_peers(tmp_path,monkeypatch,capsys):
@@ -224,6 +271,7 @@ def test_bunt_missing_malformed_failed_and_stale_proof_preserve_ordinary_peers(t
     archive=output/native.PROOF_FILE
     body={**native.base_receipt(ident),"outcome":"failed","ordinary":None,"reader":None,"direct":None,
           "stage":"freeze ordinary ZIP","failure":"ValueError",
+          "diagnostics":native._failure_diagnostics(tmp_path,ValueError("ordinary source failure"),{})[1],
           "progress":{"frames_submitted":0,"frames_captured":0,"adapter":None,"session_ms":[]},
           "first_pair":{},"first_mismatch":None}
     for kind,error,reason in (("missing",ValueError,"missing selected Bunt"),
