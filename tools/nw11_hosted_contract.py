@@ -309,6 +309,53 @@ _STOCK_UINT_ROWS = (
 )
 
 
+# Register assignments are enrolled from nw06_export._root_signature calls;
+# the serialized RTS0 hashes come independently from the recorded stock NWP.
+# A generic legal table layout can connect the same frame slot to a different
+# shader register. Check both the reflection-free bytes and the binding rows.
+def _stock_selected_roots(package):
+    layouts = {
+        6: ("graphics.nw06.instanced", "498ddf630b026189658bf5caf4663c49d99d4ea5b87dbf2ffb46542addeda65f",
+            (("params", "cbv", 0), ("texture", "srv", 0), ("instances", "srv", 1),
+             ("materials", "srv", 2), ("camera", "srv", 3), ("light", "srv", 4))),
+        7: ("compute.nw06.post", "fdf9ac35b9ce9808b9e77c109985722c7e21dd5b9633d9bc02f61ed8a499c758",
+            (("params", "cbv", 0), ("input", "srv", 0), ("bloom", "srv", 1), ("output", "uav", 0))),
+    }
+    for rid, (family, digest, entries) in layouts.items():
+        roots = [r for r in package.root_signatures if r.root_signature_id == rid]
+        _require(len(roots) == 1, "wrong stock root layout count")
+        root = roots[0]
+        expected = tuple((name, usage, register, 0, index)
+                         for index, (name, usage, register) in enumerate(entries))
+        bindings = tuple((b.name, b.usage, b.slot, b.space, b.root_parameter) for b in root.bindings)
+        _require((root.family, root.convention, root.dword_cost) == (family, family + ".v1", 13)
+                 and bindings == expected and hashlib.sha256(root.blob).hexdigest() == digest,
+                 "wrong stock root layout: " + str(rid))
+
+    # Resolve the selected PSOs to those roots, not merely to frame IDs.
+    init = [(i, row.opcode, tuple((o.type, o.value) for o in row.operands))
+            for i, row in enumerate(package.initialization)
+            if row.opcode in ("init.create_pipeline", "init.create_graphics_pipeline")
+            and any(o.type == "shader_ref" and o.value in (6, 7, 8, 9) for o in row.operands)]
+    _require(init == [(31, "init.create_pipeline", (("shader_ref", 8), ("root_signature_ref", 7))),
+                      (32, "init.create_pipeline", (("shader_ref", 9), ("root_signature_ref", 7))),
+                      (33, "init.create_graphics_pipeline",
+                       (("shader_ref", 6), ("shader_ref", 7), ("root_signature_ref", 6)))],
+             "wrong stock root pipeline linkage")
+
+
+def _stock_output_barriers(frame):
+    # Only the selected color→bloom→output chain. An extra barrier against
+    # one of these resources also changes this witness, even if the five
+    # expected barriers are present. Other resource lifetimes are not proved.
+    expected = ((9, 3, 17), (20, 14, 17), (21, 4, 18), (27, 14, 18), (31, 4, 19))
+    actual = [(i, tuple((o.type, o.value) for o in row.operands))
+              for i, row in enumerate(frame) if row.opcode == "frame.barrier"
+              and any(o.type == "resource_ref" and o.value in (17, 18, 19) for o in row.operands)]
+    _require(actual == [(i, (("u32", state), ("resource_ref", rid))) for i, state, rid in expected],
+             "wrong stock pass boundary state/target")
+
+
 def _stock_frame_route(package):
     # Fixed instruction positions are intentional: the evidence concerns only
     # these particular binds, targets, timing and dispatches in the stock tape.
@@ -323,6 +370,11 @@ def _stock_frame_route(package):
         (0, "frame.set_timeline", (("u32", 46), ("u64", 0))),
         (10, "frame.set_graphics_root_signature", (("root_signature_ref", 6),)),
         (11, "frame.set_graphics_root_constants", (("u32", 0), ("resource_ref", 14), ("u32", 8))),
+        (12, "frame.set_graphics_descriptor_table", table(1, 2)),
+        (13, "frame.set_graphics_descriptor_table", table(2, 6)),
+        (14, "frame.set_graphics_descriptor_table", table(3, 9)),
+        (15, "frame.set_graphics_descriptor_table", table(4, 11)),
+        (16, "frame.set_graphics_descriptor_table", table(5, 13)),
         (18, "frame.set_render_targets", (("resource_ref", 17), ("resource_ref", 15))),
         (22, "frame.set_root_signature", (("root_signature_ref", 7),)),
         (23, "frame.set_root_constants", (("u32", 0), ("resource_ref", 16), ("u32", 10))),
@@ -368,7 +420,9 @@ def _stock_fhd_operands(package):
         matches = [p for p in package.parameters if p.name == name or p.parameter_id == index]
         _require(matches == [ParameterRecord(index, name, "uint", phase, 1, struct.pack("<I", value))],
                  "wrong stock fixed parameter: " + name)
+    _stock_selected_roots(package)
     _stock_frame_route(package)
+    _stock_output_barriers(package.frame)
 
 
 def verify_decoded_stock_view(package):

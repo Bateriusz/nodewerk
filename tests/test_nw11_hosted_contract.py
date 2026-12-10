@@ -511,6 +511,76 @@ class TestStockRoute(unittest.TestCase):
                 rows[position] = replace(rows[position], operands=tuple(ops))
                 verify_decoded_stock_view(replace(p, frame=tuple(rows)))
 
+    def test_decoder_valid_root_register_swap_requires_the_exact_stock_layout(self):
+        import nwp_package as w
+
+        # Each alternate is a coherent, serializable layout for a different
+        # program. Keep *all* frame operands, roots, shader and resource IDs.
+        for rid, names, count, flags in ((7, ("input", "bloom"), 10, 0),
+                                         (6, ("camera", "light"), 8, 1)):
+            with self.subTest(root=rid):
+                root = next(r for r in self.package.root_signatures if r.root_signature_id == rid)
+                parameters = {b.name: b.root_parameter for b in root.bindings}
+                remap = {names[0]: parameters[names[1]], names[1]: parameters[names[0]]}
+                bindings = tuple(replace(b, root_parameter=remap[b.name]) if b.name in remap else b
+                                 for b in root.bindings)
+                blob = w.make_root_signature_blob(
+                    root.family, bindings, constant_dwords={"params": count}, flags=flags)
+                self.assertNotEqual(blob, root.blob)
+                def package_with(changed):
+                    return replace(self.package, root_signatures=tuple(
+                        changed if r == root else r for r in self.package.root_signatures))
+                coherent = package_with(replace(root, bindings=bindings, blob=blob))
+                model = w.decode_package(w.encode_package(coherent))
+                self.assertEqual(model.frame, self.package.frame)
+                self.assertEqual(model.shaders, self.package.shaders)
+                self.assertEqual(model.resources, self.package.resources)
+                with self.assertRaisesRegex(ValueError, "root layout"):
+                    verify_decoded_stock_view(model)
+                # The decoded-only API independently refuses either half of a
+                # disagreement; these two are not claimed as valid wire inputs.
+                for part in (replace(root, bindings=bindings), replace(root, blob=blob)):
+                    with self.assertRaisesRegex(ValueError, "root layout"):
+                        verify_decoded_stock_view(package_with(part))
+
+    def test_selected_pipeline_root_linkage(self):
+        for index, rid in ((31, 6), (32, 6), (33, 7)):
+            with self.subTest(index=index), self.assertRaisesRegex(ValueError, "root pipeline linkage"):
+                rows = list(self.package.initialization)
+                ops = rows[index].operands
+                rows[index] = replace(rows[index], operands=(*ops[:-1], replace(ops[-1], value=rid)))
+                verify_decoded_stock_view(replace(self.package, initialization=tuple(rows)))
+
+    def test_valid_pass_boundary_state_and_target_substitutions(self):
+        import nwp_package as w
+
+        # Keep the same declared operations, dispatches and Present. Either a
+        # different legal state or a different existing resource breaks the
+        # respective handoff. Test an early duplicate affecting a live target.
+        for index, state, resource in ((9, 14, 17), (9, 3, 18),
+                                       (20, 4, 17), (20, 14, 18),
+                                       (21, 14, 18), (21, 4, 19),
+                                       (27, 4, 18), (27, 14, 17),
+                                       (31, 14, 19), (31, 4, 18), (1, 4, 19)):
+            with self.subTest(index=index, state=state, resource=resource):
+                rows = list(self.package.frame)
+                rows[index] = w.Instruction("frame.barrier", (w.InstructionOperand("u32", state),
+                                                             w.InstructionOperand("resource_ref", resource)))
+                model = w.decode_package(w.encode_package(replace(self.package, frame=tuple(rows))))
+                with self.assertRaisesRegex(ValueError, "pass boundary"):
+                    verify_decoded_stock_view(model)
+
+    def test_stock_graphics_camera_and_light_table_links(self):
+        import nwp_package as w
+
+        rows = list(self.package.frame)
+        left, right = rows[15], rows[16]
+        rows[15] = replace(left, operands=left.operands[:-1] + right.operands[-1:])
+        rows[16] = replace(right, operands=right.operands[:-1] + left.operands[-1:])
+        model = w.decode_package(w.encode_package(replace(self.package, frame=tuple(rows))))
+        with self.assertRaisesRegex(ValueError, "dispatch bindings"):
+            verify_decoded_stock_view(model)
+
     def test_valid_render_dimensions_do_not_imply_stock_extent(self):
         import nwp_package as w
 
