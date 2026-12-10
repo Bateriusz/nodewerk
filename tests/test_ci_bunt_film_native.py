@@ -6,6 +6,7 @@ from pathlib import Path
 import struct
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -14,6 +15,179 @@ sys.path[:0]=[str(ROOT/"tools/ci"),str(ROOT/"tools")]
 import bunt_film_native as native
 import nw03_compiler as compiler
 import nw20_composition as composition
+
+
+def wait_lines(stage="frame_wait",target=24):
+    begin=(f"NW_NATIVE_FENCE_BEGIN=stage:{stage} target:{target} timeout_ms:360000 "
+           "qpc:1 qpc_known:1 qpc_frequency:1000 frequency_known:1")
+    returned=(f"NW_NATIVE_FENCE=stage:{stage} target:{target} exit:0 timeout_ms:360000 "
+              "pre:23 pre_known:1 post:24 post_known:1 event_called:1 event_hr:0x00000000 "
+              "wait_called:1 wait:0x00000000 wait_error:0 qpc_before:1 qpc_after:2 qpc_frequency:1000 reason:0x00000000")
+    return begin,returned
+
+
+def test_offline_wait_failure_custody_matches_stage_and_preserves_bounded_begin(tmp_path):
+    observer=native.wait_observation
+    begin,returned=wait_lines()
+    path=tmp_path/"stderr.log"
+    path.write_text(begin+"\n"+wait_lines("shutdown_wait")[1]+"\n")
+    record=observer.outer_expiry_record(path,"fhd_session")
+    assert record["begin"]==begin and record["returned"] is None
+    assert record["wait_result"]=="unavailable" and "result unavailable" in record["message"]
+    assert observer.valid_outer_expiry(record,path.read_bytes())
+    bad=deepcopy(record);bad["returned"]=wait_lines("shutdown_wait")[1]
+    assert not observer.valid_outer_expiry(bad)
+    bad=deepcopy(record);bad["scope"]=[]
+    assert not observer.valid_outer_expiry(bad)
+    path.write_text(begin+"\n"+returned+"\n"+wait_lines(target=25)[0]+"\n"+"x"*20000+"\n")
+    record=observer.outer_expiry_record(path,"fhd_session")
+    assert record["begin"]==wait_lines(target=25)[0] and record["returned"] is None
+    assert record["diagnostics_incomplete"]
+    bounded,observed=observer.bounded_stderr(path,16*1024,record)
+    assert len(bounded)==16*1024<observed and record["begin"].encode() in bounded.splitlines()
+    assert observer.valid_outer_expiry(record,bounded)
+    path.write_text(begin+"\n"+returned+"\n")
+    record=observer.outer_expiry_record(path,"fhd_session")
+    assert record["wait_result"]=="observed" and record["returned"]==returned
+    assert observer.valid_outer_expiry(record,path.read_bytes())
+    path.write_text(begin+"\n"+returned+"\n"+begin.replace("qpc_known:1","qpc_known:0")+"\n")
+    record=observer.outer_expiry_record(path,"small_native_phase")
+    assert record["begin"] is None and record["returned"] is None and record["diagnostics_incomplete"]
+    assert observer.valid_outer_expiry(record,path.read_bytes())
+
+
+@pytest.mark.parametrize("owner",["small","fhd"])
+@pytest.mark.parametrize("mode",["never","late"])
+def test_offline_deadline_keeps_begin_without_promoting_late_cleanup(tmp_path,monkeypatch,owner,mode):
+    """Real pipe custody with a short controlled remainder; no GPU is simulated."""
+    import bunt_raster_native as small
+    module=small if owner=="small" else native
+    begin,returned=wait_lines()
+    script=tmp_path/"blocked_reader.py"
+    script.write_text('''import hashlib,json,sys,time
+from pathlib import Path
+assert "--observe-native-failure" in sys.argv
+assert sys.argv[sys.argv.index("--offline-frame-wait-ms")+1]=="360000"
+package=Path(sys.argv[sys.argv.index("--package")+1])
+ready=dict(event="ready",package_sha256=hashlib.sha256(package.read_bytes()).hexdigest(),
+ adapter_identity_queried=True,adapter_vendor_id=1,adapter_device_id=1,adapter_subsystem_id=0,
+ adapter_luid_low=1,adapter_luid_high=0,adapter_is_software=True,driver_version="protocol-only",windows_build_number=1)
+print(json.dumps(ready),flush=True)
+for line in sys.stdin:
+ print(line.strip(),file=sys.stderr,flush=True)
+ if line.startswith("render "):
+  print(BEGIN_LINE,file=sys.stderr,flush=True)
+  if MODE=="never":
+   while True:time.sleep(10)
+ elif line.strip()=="quit":
+  print(RETURN_LINE,file=sys.stderr,flush=True)
+  break
+'''.replace("BEGIN_LINE",repr(begin)).replace("RETURN_LINE",repr(returned)).replace('MODE==',repr(mode)+'=='))
+    package=tmp_path/"unit.txt";package.write_text("Protocol-only input; no package or native image")
+    clock=[0.0]
+    real_queue=module.queue.Queue
+    class RemainingBudgetQueue(real_queue):
+        def get(self,*args,**kwargs):
+            value=super().get(*args,**kwargs)
+            if isinstance(value,str) and json.loads(value).get("event")=="ready":
+                # Models work already consumed under the SAME 360s budget.
+                clock[0]=359.85
+            return value
+    monkeypatch.setattr(module.time,"monotonic",lambda:clock[0])
+    monkeypatch.setattr(module.queue,"Queue",RemainingBudgetQueue)
+    real_popen=subprocess.Popen
+    def launch(argv,**kwargs):
+        process=real_popen([sys.executable,*argv],**kwargs)
+        wait=process.wait
+        process.wait=lambda timeout=None:wait(timeout=min(timeout,.2) if timeout is not None else None)
+        return process
+    monkeypatch.setattr(module.subprocess,"Popen",launch)
+    prior=9 if owner=="small" and mode=="late" else 0
+    receipt={"sessions":[],"frames_submitted":prior,"frames_captured":prior}
+    folder=tmp_path/"session"
+    with pytest.raises(native.wait_observation.OuterDeadlineExpired) as failure:
+        if owner=="small":
+            small.capture_session(script,package,(40000,60000),folder,receipt,360,
+                validation=True,offline_frame_wait_ms=360000,observe_native_failure=True)
+        else:
+            native._capture_session(script,package,(30000,40000),folder,receipt,
+                lambda *args:pytest.fail("outer expiry cannot reach capture"),offline_frame_wait_ms=360000)
+    assert receipt["frames_submitted"]==prior+1 and receipt["frames_captured"]==prior
+    lines=(folder/"stderr.log").read_text().splitlines()
+    assert sum(line.startswith("render ") for line in lines)==1 and begin in lines
+    observation=(receipt["outer_deadline"] if owner=="small" else receipt["failure_session"]["outer_deadline"])
+    assert observation["scope"]==("small_native_phase" if owner=="small" else "fhd_session")
+    assert observation["begin"]==begin and observation["returned"]==(returned if mode=="late" else None)
+    assert observation["wait_result"]==("observed" if mode=="late" else "unavailable")
+    assert observation["status"]=="outer_deadline_expired"
+    assert native.wait_observation.valid_outer_expiry(observation,(folder/"stderr.log").read_bytes())
+    if owner=="fhd":
+        files,details=native._failure_diagnostics(tmp_path,failure.value,receipt)
+        ident={"source":"1"*40}
+        body={**native.base_receipt(ident),"outcome":"failed","ordinary":{},"reader":None,"direct":None,
+              "stage":"capture stock sessions","failure":"OuterDeadlineExpired","diagnostics":details,
+              "progress":{"frames_submitted":1,"frames_captured":0,"adapter":receipt["adapter"],
+                          "session_ms":[receipt["sessions"][0]["elapsed_ms"]]},"first_pair":{},"first_mismatch":None}
+        archive=tmp_path/native.PROOF_FILE
+        native._archive(archive,body,files)
+        monkeypatch.setattr(native,"require_trusted_helper",lambda *args:None)
+        with pytest.raises(ValueError,match="selected Bunt native collection failed"):
+            native.verify(ROOT,ident,{},archive,{},b"",{},tmp_path,None)
+        bad=deepcopy(body);bad["diagnostics"]["outer_deadline"]["wait_result"]="completed"
+        with pytest.raises(ValueError,match="invalid outer deadline observation"):
+            native.check_failure(bad,files,{})
+    # Expiry before a later launch never starts another process or resets the
+    # shared native budget, even though its session would have its own inner wait.
+    if owner=="small":
+        clock[0]=360.0
+        monkeypatch.setattr(module.subprocess,"Popen",lambda *args,**kwargs:pytest.fail("expired phase cannot launch another session"))
+        with pytest.raises(native.wait_observation.OuterDeadlineExpired):
+            small.capture_session(script,package,(40000,),tmp_path/"later",receipt,360,
+                offline_frame_wait_ms=360000,observe_native_failure=True)
+
+
+def test_shared_capture_default_preserves_argv_and_statistics(tmp_path,monkeypatch):
+    """The omitted option is Theta's existing shared-helper consumer contract."""
+    script=tmp_path/"default_reader.py"
+    script.write_text('''import hashlib,json,sys
+from pathlib import Path
+offline=(int(sys.argv[sys.argv.index("--offline-frame-wait-ms")+1])
+         if "--offline-frame-wait-ms" in sys.argv else None)
+assert offline is None or offline==360000
+package=Path(sys.argv[sys.argv.index("--package")+1])
+stats=Path(sys.argv[sys.argv.index("--stats-json")+1])
+adapter=dict(adapter_identity_queried=True,adapter_vendor_id=1,adapter_device_id=1,adapter_subsystem_id=0,
+ adapter_luid_low=1,adapter_luid_high=0,adapter_is_software=True,driver_version="protocol-only",windows_build_number=1)
+sha=hashlib.sha256(package.read_bytes()).hexdigest()
+print(json.dumps(dict(event="ready",package_sha256=sha,**adapter)),flush=True)
+for line in sys.stdin:
+ if line.startswith("render "):
+  observed=dict(**adapter,fence_retired=True,package_sha256=sha,session_renders=1,
+   width=1920,height=1080,post_initialization_allocation_violation=False)
+  if offline is not None and package.read_text()!="omit-observed":observed["offline_frame_wait_ms"]=offline
+  stats.write_text(json.dumps(observed))
+  print(json.dumps(dict(event="rendered",ok=True,tick=int(line.split()[1]),capture=True,stats=True,exit_code=0)),flush=True)
+ elif line.strip()=="quit":
+  print(json.dumps(dict(event="shutdown",ok=True,fence_retired=True,session_renders=1)),flush=True)
+  break
+''')
+    package=tmp_path/"unit.txt";package.write_text("protocol only")
+    real_popen=subprocess.Popen
+    monkeypatch.setattr(native.subprocess,"Popen",lambda argv,**kw:real_popen([sys.executable,*argv],**kw))
+    receipt={"sessions":[],"frames_submitted":0,"frames_captured":0}
+    result=native._capture_session(script,package,(30000,),tmp_path/"capture",receipt,lambda *args:{"unit_only":True})
+    assert "offline_frame_wait_ms" not in result["stats"] and "outer_deadline" not in result
+    assert "failure_session" not in receipt
+    receipt={"sessions":[],"frames_submitted":0,"frames_captured":0}
+    result=native._capture_session(script,package,(30000,),tmp_path/"explicit",receipt,
+        lambda *args:{"unit_only":True},offline_frame_wait_ms=360000)
+    assert result["stats"]["offline_frame_wait_ms"]==360000
+    package.write_text("omit-observed")
+    receipt={"sessions":[],"frames_submitted":0,"frames_captured":0}
+    with pytest.raises(ValueError,match="readback statistics"):
+        native._capture_session(script,package,(30000,40000),tmp_path/"missing-stat",receipt,
+            lambda *args:pytest.fail("unchecked effective policy cannot reach comparison"),offline_frame_wait_ms=360000)
+    assert receipt["frames_submitted"]==1 and receipt["frames_captured"]==0
 
 
 def test_bunt_finite_comparison_owns_actual_sources_and_two_declared_edits():
@@ -123,7 +297,8 @@ def capture_receipt():
                      finite_opaque_pixels=native.WIDTH*native.HEIGHT,nonblack_pixels=0 if (child,local)==("a",174541) else 1)
             rows.append(row);captures[role,tick]=row
         stats={**adapter,"adapter_identity_queried":True,"fence_retired":True,"package_sha256":hashes[role],
-               "session_renders":len(ticks),"width":native.WIDTH,"height":native.HEIGHT}
+               "session_renders":len(ticks),"width":native.WIDTH,"height":native.HEIGHT,
+               "offline_frame_wait_ms":native.OFFLINE_FRAME_WAIT_MS}
         sessions.append(dict(events=events,captures=rows,stats=stats,package_sha256=hashes[role],elapsed_ms=100))
     eligibility={**captures["a",30000],"package_sha256":hashes["a"],"reader_sha256":reader,
                  "checked_before_next_render":True,"elapsed_ms":50,"stats":{**sessions[0]["stats"],"session_renders":1}}
@@ -149,6 +324,9 @@ def test_bunt_receipt_requires_complete_local_clock_controls_and_first_frame():
         lambda b:b["sessions"][0]["events"][-1].update(fence_retired=False),
         lambda b:b["sessions"][1]["captures"][0].update(sha256=b["sessions"][0]["captures"][1]["sha256"]),
         lambda b:b["stills"].pop("60000"),
+        lambda b:b["sessions"][0]["stats"].pop("offline_frame_wait_ms"),
+        lambda b:b["sessions"][0]["stats"].update(offline_frame_wait_ms=5000),
+        lambda b:b["eligibility"]["stats"].update(offline_frame_wait_ms=5000),
     )
     for change in mutations:
         wrong=deepcopy(body);change(wrong)

@@ -89,6 +89,16 @@ ExitCode ObserveStudioFenceWait(const char* stage, ID3D12Device* device, ID3D12F
     LARGE_INTEGER before{}, after{}, frequency{};
     const BOOL frequency_valid = QueryPerformanceFrequency(&frequency);
     const BOOL have_before = QueryPerformanceCounter(&before);
+    // The collector's shared deadline can expire before this wait returns.
+    // Preserve entry into this exact invocation without claiming completion.
+    std::fprintf(stderr,
+                 "NW_NATIVE_FENCE_BEGIN=stage:%s target:%llu timeout_ms:%lu qpc:%lld "
+                 "qpc_known:%u qpc_frequency:%lld frequency_known:%u\n",
+                 stage, static_cast<unsigned long long>(target),
+                 static_cast<unsigned long>(timeout_ms),
+                 static_cast<long long>(have_before ? before.QuadPart : 0), have_before ? 1u : 0u,
+                 static_cast<long long>(frequency_valid ? frequency.QuadPart : 0), frequency_valid ? 1u : 0u);
+    std::fflush(stderr);
     StudioFenceTrace trace{};
     const ExitCode result = WaitForFenceValue(fence, target, event, timeout_ms,
 #if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
