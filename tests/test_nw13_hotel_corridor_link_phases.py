@@ -571,3 +571,73 @@ def test_recorder_is_independent_even_when_submitter_also_packages(case):
     valid=_retained_case(replace(e,packager_id=principal),
                          replace(t,delivery=replace(t.delivery,packager_id=principal)),r)
     assert m.observe(*valid) is m.Result.ABSTRACT_PHASE_MODEL_ONLY
+
+
+_ALL_SLOT_PAIRS = [(0,1), (0,2), (0,3), (1,2), (1,3), (2,3)]
+
+
+@pytest.mark.parametrize("left,right", _ALL_SLOT_PAIRS)
+@pytest.mark.parametrize("swapped", [False, True])
+def test_distinct_return_pins_without_either_body(case,source,original,left,right,swapped):
+    # Slot order: A/pre, A/final, B/pre, B/final. Never supply the missing
+    # bodies through a side channel; the traces are identical in both controls.
+    arms=[case,model(source,original,"b")]
+    ids=[v for e,*_ in arms for v in e.return_ids]
+    assert len(set(ids)) == 4
+    if swapped:
+        ids[left],ids[right] = ids[right],ids[left]
+    for arm,(e,t,r,a) in enumerate(arms):
+        records=tuple(None if 2*arm+i in (left,right) else v for i,v in enumerate(e.returns))
+        arms[arm]=(replace(e,returns=records,return_ids=tuple(ids[2*arm:2*arm+2])),t,r,a)
+    expected = m.Result.INVALID if swapped else m.Result.UNAVAILABLE
+    assert m.observe_pair(*arms) is expected
+    # An unrelated missing reference/archive does not hide a proven contradiction.
+    assert m.observe_pair(*(row[:2]+(None,None) for row in arms)) is expected
+    if left//2 == right//2:
+        assert m.observe(*arms[left//2]) is expected
+
+
+def test_unknown_pin_and_missing_body_are_not_a_foreign_slot(case):
+    e,t,r,a = case
+    unknown = m.digest(b"opaque model anchor, no identified return")
+    ee = replace(e,return_ids=(unknown,e.return_ids[1]),returns=(None,e.returns[1]))
+    assert m.observe(ee,t,r,a) is m.Result.UNAVAILABLE
+    assert m.observe(replace(ee,returns=e.returns),t,r,a) is m.Result.INVALID
+
+
+@pytest.mark.parametrize("role", ["untyped-link", "wrong-link-scope", "untyped-argv", "archive-disagrees"])
+def test_missing_returns_do_not_excuse_invalid_projection_inputs(case,role):
+    from types import SimpleNamespace
+    e,t,r,a = case
+    ee = replace(e,returns=(None,None))
+    if role == "untyped-link":
+        t = replace(t,preliminary=SimpleNamespace(**vars(t.preliminary)))
+        a = None
+    elif role == "wrong-link-scope":
+        t = replace(t,preliminary=replace(t.preliminary,scope=replace(t.preliminary.scope,build="other")))
+        a = None
+    elif role == "untyped-argv":
+        ee = replace(ee,argv=list(ee.argv))
+    else:
+        a = replace(a,trace_digest=m.digest(b"other retained trace"))
+    assert m.observe(ee,t,r,a) is m.Result.INVALID
+
+
+def test_return_projections_never_supply_missing_positive_receipts(case,source,original):
+    other=model(source,original,"b")
+    for e,t,r,a in (case,other):
+        assert m.observe(e,t,r,a) is m.Result.ABSTRACT_PHASE_MODEL_ONLY
+        assert m.observe(replace(e,returns=(None,None)),t,r,a) is m.Result.UNAVAILABLE
+        assert m.observe(e,t,r,None) is m.Result.UNAVAILABLE
+        assert m.observe(e,t,None,a) is m.Result.UNAVAILABLE
+
+
+@pytest.mark.parametrize("donor,recipient", [(i,j) for i in range(4) for j in range(4) if i!=j])
+def test_foreign_slot_pin_can_be_identified_without_donor_pin_or_body(case,source,original,donor,recipient):
+    arms=[case,model(source,original,"b")]
+    ids=[v for e,*_ in arms for v in e.return_ids]
+    ids[recipient],ids[donor]=ids[donor],None
+    for arm,(e,t,r,a) in enumerate(arms):
+        records=tuple(None if 2*arm+i in (donor,recipient) else v for i,v in enumerate(e.returns))
+        arms[arm]=(replace(e,returns=records,return_ids=tuple(ids[2*arm:2*arm+2])),t,r,a)
+    assert m.observe_pair(*arms) is m.Result.INVALID

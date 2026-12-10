@@ -298,6 +298,34 @@ def _distinct_return_slots(*enrollments):
                     _need(identity not in other_kinds and seen.setdefault(identity,slot) == slot)
 
 
+def _veto_foreign_return_pins(*rows):
+    """Negative evidence only. Call after validating each supplied arm trace.
+
+    The raw bytes alone attest nothing. But if their typed projection under a
+    prescribed role hashes to an enrolled pin for a *different* role, that pin
+    describes the wrong slot. A mismatch or a match in its own slot establishes
+    no capture; only _match_return can admit the actual independent body.
+    """
+    absent = {(arm, phase): pin for arm, (e, _) in enumerate(rows)
+              for phase, (pin, body) in enumerate(zip(e.return_ids, e.returns))
+              if pin is not None and body is None}
+    if not absent:
+        return
+    for arm, (e, trace) in enumerate(rows):
+        scope = original(e.pins)
+        path = scope.build+"/native/nw05-generated/nw05_generated_player.exe"
+        for phase, (role, seq, recipe, raw) in enumerate((
+            ("preliminary", 1, e.preliminary_recipe, trace.preliminary.raw),
+            ("final", 3, e.final_recipe, trace.final.raw),
+        )):
+            foreign = [pin for slot, pin in absent.items() if slot != (arm, phase)]
+            if foreign:
+                projected = stamp(RawReturn(scope, role, seq, e.recorder_origin,
+                    "successful-link-return-before-packaging", e.tool, e.argv, recipe,
+                    path, len(raw), digest(raw)))
+                _need(projected not in foreign)
+
+
 def _check_principals(e, t):
     """The authority enrolls principals. The two frozen records identify their actors."""
     _need(type(t) is Trace and type(t.delivery) is Delivery)
@@ -348,7 +376,10 @@ def observe(enrollment: Authority, trace: Trace, reference: Reference | None,
             archive: Archive | None) -> Result:
     """Replay all present obligations before returning unavailable for a missing authority."""
     try:
+        _need(type(enrollment) is Authority and type(enrollment.pins) is pe.Pins)
         scope = original(enrollment.pins)
+        _need(pe._hex(scope.origin,64) and type(enrollment.argv) is tuple
+              and all(type(arg) is str for arg in enrollment.argv))
         _need(pe._hex(enrollment.tool, 64) and pe._hex(enrollment.final_recipe, 64)
               and pe._hex(enrollment.reference_origin, 64) and enrollment.reference_origin != scope.origin)
         _need(pe._hex(enrollment.preliminary_recipe,64) and pe._hex(enrollment.recorder_origin,64)
@@ -362,7 +393,7 @@ def observe(enrollment: Authority, trace: Trace, reference: Reference | None,
         _need(type(trace.compiles) is tuple and 1 <= len(trace.compiles) <= 2)
         previous = -1
         for c in trace.compiles:
-            _need(c.scope == scope and type(c.sequence) is int and c.sequence in (0, 2)
+            _need(type(c) is Compile and c.scope == scope and type(c.sequence) is int and c.sequence in (0, 2)
                   and c.sequence > previous and c.tool == enrollment.tool and c.argv == enrollment.argv
                   and c.include == scope.build+"/ray/nw13_inline_ray_payload.h"
                   and type(c.obj) is bytes and c.member and digest(c.header) == enrollment.header_digest)
@@ -373,12 +404,12 @@ def observe(enrollment: Authority, trace: Trace, reference: Reference | None,
             references[stamp(c)] = c
 
         if reference is not None:
-            _need(reference.scope == scope and reference.producer == "independent-reference-link"
+            _need(type(reference) is Reference and reference.scope == scope and reference.producer == "independent-reference-link"
                   and (reference.origin, reference.tool, reference.compile_argv, reference.final_recipe)
                   == (enrollment.reference_origin, enrollment.tool, enrollment.argv, enrollment.final_recipe)
                   and stamp(reference) == enrollment.reference_id)
         if archive is not None:
-            _need(archive.scope == scope and archive.producer == "independent-retention"
+            _need(type(archive) is Archive and archive.scope == scope and archive.producer == "independent-retention"
                   and archive.trace_digest == stamp(trace) and stamp(archive) == enrollment.archive_id)
 
         prior = None
@@ -386,7 +417,7 @@ def observe(enrollment: Authority, trace: Trace, reference: Reference | None,
         raw_proven = True
         used = set()
         for phase, seq, link in (("preliminary", 1, trace.preliminary), ("final", 3, trace.final)):
-            _need(link.scope == scope and link.phase == phase and type(link.sequence) is int and link.sequence == seq
+            _need(type(link) is Link and link.scope == scope and link.phase == phase and type(link.sequence) is int and link.sequence == seq
                   and link.output_path == scope.build+"/native/nw05-generated/nw05_generated_player.exe"
                   and link.prior_link == prior and type(link.raw) is bytes)
             # Authenticated compile identity, actual final membership and both selected sections.
@@ -436,6 +467,7 @@ def observe(enrollment: Authority, trace: Trace, reference: Reference | None,
         lower = metadata["film_lowering"]
         _need(lower["payload_sha256"] == "sha256:"+enrollment.header_digest
               and lower["inline_shader_bytes"] == len(shader) and lower["bounds_count"] == 17)
+        _veto_foreign_return_pins((enrollment, trace))
         if reference is None or archive is None or not raw_proven:
             return Result.UNAVAILABLE
         return Result.ABSTRACT_PHASE_MODEL_ONLY
@@ -462,6 +494,7 @@ def observe_pair(a, b) -> Result:
         _need(Result.INVALID not in verdicts)
         da, db = a[1].delivery, b[1].delivery
         _need((da.pe, da.nwp, da.manifest) == (db.pe, db.nwp, db.manifest))
+        _veto_foreign_return_pins((a[0], a[1]), (b[0], b[1]))
         return Result.UNAVAILABLE if Result.UNAVAILABLE in verdicts else Result.ABSTRACT_PHASE_MODEL_ONLY
     except (AttributeError, IndexError, TypeError, ValueError):
         return Result.INVALID
