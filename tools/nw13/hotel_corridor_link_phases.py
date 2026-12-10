@@ -38,7 +38,7 @@ def stamp(record):
         if type(x) in (str, int) or x is None:
             return x
         raise ValueError("not a frozen fixture receipt")
-    return digest(json.dumps(["nw13-e3.2d-model-v2", value(record)],
+    return digest(json.dumps(["nw13-e3.2d-model-v3", value(record)],
                              ensure_ascii=True, separators=(",", ":")).encode("ascii"))
 
 
@@ -116,6 +116,22 @@ class Trace:
 
 
 @dataclass(frozen=True)
+class RawReturn:
+    """Immutable fixture-recorder observation, not issued by a submitted Link or Archive."""
+    scope: Scope
+    phase: str
+    sequence: int
+    recorder: str
+    event: str
+    tool: str
+    argv: tuple[str, ...]
+    recipe: str
+    path: str
+    length: int
+    sha256: str
+
+
+@dataclass(frozen=True)
 class Authority:
     """Trusted test driver's prescription and anchors, never enrollment from a submission."""
     pins: pe.Pins
@@ -123,6 +139,13 @@ class Authority:
     argv: tuple[str, ...]
     header_digest: str
     final_recipe: str
+    preliminary_recipe: str
+    recorder_origin: str
+    # Pins come from the trusted driver before submission; rows are separately
+    # available (or missing) immutable return-recorder evidence. Neither is
+    # produced by rehashing a submitted trace, its delivery, or its Archive.
+    return_ids: tuple[str | None, str | None]
+    returns: tuple[RawReturn | None, RawReturn | None]
     reference_origin: str  # independently enrolled, not the candidate build origin
     reference_id: str  # commitment to independent reference producer + scoped inventory
     archive_id: str  # commitment to independently retained run, attempt, producer and trace
@@ -184,40 +207,82 @@ def _physical_end(image):
 
 
 def _delivery_framing(image, package, manifest):
-    """Recognize delivery framing independently of PE-declared physical extents.
+    """Negative evidence only: an anchored package + semantic manifest + footer relation.
 
-    Two stock byte anchors suffice even when the version, lengths or checksums
-    disagree: a complete known package+manifest at the footer, or an NWP
-    signature and a delimited JSON object at the two declared body offsets.
-    A mapped NWEMB1 string in a stock reader is not a delivery. Check all
-    occurrences; later mapped padding or another literal does not erase one.
+    Inspect disjoint regions following each *whole* known package, independent
+    of section extents and marker positions. Decode exactly one JSON object;
+    do not discard whitespace belonging to the actual linked manifest length.
+    True: corroborated delivery; None: an ambiguous known package/body; False:
+    no such evidence. None is never treated as proof of raw provenance.
     """
-    footer = nw05_export.EMBED_MAGIC
-    known = (type(package) is bytes and package.startswith(nwp_package.MAGIC)
-             and type(manifest) is bytes and manifest.startswith(b"{"))
-    def known_pair_at(end):
-        return (known and end >= len(package)+len(manifest) and image.endswith(manifest, 0, end)
-                and image.endswith(package, 0, end-len(manifest)))
+    if not package.startswith(nwp_package.MAGIC):
+        return None
+    begin = image.find(package)
+    if begin < 0:
+        return False
+    expected_obj = json.loads(manifest, object_pairs_hook=pe._unique_pairs)
+    expected = nwp_package.canonical_json_bytes(expected_obj)
+    package_hash = sha256(package).digest()
+    decoder = json.JSONDecoder(object_pairs_hook=pe._unique_pairs)
+    whitespace = " \t\n\r"
+    while begin >= 0:
+        start = begin+len(package)
+        following = image.find(package, start)
+        stop = following if following >= 0 else len(image)
+        # surrogateescape preserves binary bytes *after* JSON. Only valid UTF-8
+        # inside the manifest is eligible for semantic comparison.
+        segment = image[start:stop].decode("utf-8", "surrogateescape")
+        first = len(segment)-len(segment.lstrip(whitespace))
+        try:
+            obj, end = decoder.raw_decode(segment, first)
+            count = len(segment[:end].encode("utf-8"))
+            same = type(obj) is dict and nwp_package.canonical_json_bytes(obj) == expected
+            related = (type(obj) is dict and type(expected_obj) is dict
+                       and obj.get("format") == expected_obj.get("format") == "nw09-stateful-link-manifest"
+                       and obj.get("package_sha256") == package_hash.hex())
+        except (ValueError, RecursionError):
+            same = related = False
+        if same or related:
+            pos = start+count
+            while True:
+                left = stop-pos
+                if same and stop == len(image) and left < len(nw05_export.EMBED_MAGIC):
+                    if nw05_export.EMBED_MAGIC.startswith(image[pos:stop]):
+                        return True
+                # A known body pair and framing marker corroborate a truncated
+                # or length-damaged footer. Correct *independent* lengths also
+                # identify a footer with a damaged marker, even with padding.
+                if same and image.startswith(nw05_export.EMBED_MAGIC, pos, stop):
+                    return True
+                if left >= nw05_export.EMBED_FOOTER_SIZE:
+                    _, _, n, m, ps, ms = nw05_export.EMBED_FOOTER.unpack_from(image,pos)
+                    if ((n,m) == (len(package),pos-start)
+                        or (ps == package_hash
+                            and ms == sha256(image[start:pos]).digest())):
+                        return True
+                if left == 0 or image[pos] not in b" \t\n\r":
+                    break
+                pos += 1
+        begin = following
+    return None
 
-    # At EOF even a lost/truncated footer can leave both exact bodies adjacent.
-    # An isolated NWP signature or embedded reader constant is not this pair.
-    for prefix in range(len(footer)):
-        if image.endswith(footer[:prefix]) and known_pair_at(len(image)-prefix):
-            return True
 
-    i = image.find(footer)
-    while i != -1:
-        if known_pair_at(i):
-            return True
-        sizes_offset = i+len(footer)+4  # version is not an authenticity signal
-        if sizes_offset+16 <= len(image):
-            n, m = struct.unpack_from("<QQ", image, sizes_offset)
-            if (n >= len(nwp_package.MAGIC) and m >= 2 and n+m <= i
-                    and image.startswith(nwp_package.MAGIC, i-n-m)
-                    and image[i-m:i-m+1] == b"{" and image[i-1:i] == b"}"):
-                return True
-        i = image.find(footer, i+len(footer))
-    return False
+def _match_return(e, scope, link, index):
+    """Only the independently enrolled before-packaging observation can prove raw."""
+    record, anchor = e.returns[index], e.return_ids[index]
+    _need(anchor is None or pe._hex(anchor,64))
+    if record is None:
+        return False
+    _need(type(record) is RawReturn and record.scope == scope and record.phase == link.phase
+          and type(record.sequence) is int and record.sequence == link.sequence
+          and record.recorder == e.recorder_origin and record.event == "successful-link-return-before-packaging"
+          and (record.tool,record.argv,record.recipe,record.path) == (e.tool,e.argv,link.recipe,link.output_path)
+          and type(record.length) is int and record.length == len(link.raw)
+          and record.sha256 == digest(link.raw))
+    if anchor is None:
+        return False
+    _need(stamp(record) == anchor)
+    return True
 
 
 def _raw_boundary(image, package, manifest):
@@ -228,15 +293,14 @@ def _raw_boundary(image, package, manifest):
         pass
     else:
         raise ValueError("stock delivered envelope in place of a raw linkage")
-    _need(not _delivery_framing(image, package, manifest))
+    framing = _delivery_framing(image, package, manifest)
+    _need(framing is not True)
     end = _physical_end(image)
     tail = image[end:]
     if not tail:
-        return True
-    # A bad hash, corrupt length or truncated footer does not erase the
-    # framing. A partial package/footer prefix is also not a valid raw image.
-    for framing in (nwp_package.MAGIC, nw05_export.EMBED_MAGIC):
-        _need(framing not in tail and not framing.startswith(tail))
+        return framing is False
+    # Even an independently observed opaque linker tail remains outside this
+    # closed model. Uncorroborated magic/substrings cannot prove delivery.
     return False
 
 
@@ -247,6 +311,15 @@ def observe(enrollment: Authority, trace: Trace, reference: Reference | None,
         scope = original(enrollment.pins)
         _need(pe._hex(enrollment.tool, 64) and pe._hex(enrollment.final_recipe, 64)
               and pe._hex(enrollment.reference_origin, 64) and enrollment.reference_origin != scope.origin)
+        _need(pe._hex(enrollment.preliminary_recipe,64) and pe._hex(enrollment.recorder_origin,64)
+              and enrollment.recorder_origin not in (scope.origin,enrollment.reference_origin)
+              and type(enrollment.returns) is tuple and len(enrollment.returns) == 2
+              and type(enrollment.return_ids) is tuple and len(enrollment.return_ids) == 2)
+        before, after = enrollment.return_ids
+        _need(before is None or after is None or before != after)
+        _need(type(trace.delivery.nwp) is bytes and type(trace.delivery.manifest) is bytes
+              and digest(trace.delivery.nwp) == enrollment.pins.nwp_sha256
+              and digest(trace.delivery.manifest) == enrollment.pins.manifest_sha256)
         references = {}
         _need(type(trace.compiles) is tuple and 1 <= len(trace.compiles) <= 2)
         previous = -1
@@ -285,8 +358,11 @@ def observe(enrollment: Authority, trace: Trace, reference: Reference | None,
             used.add(link.compile_receipt)
             sections = pe._sections(link.raw, len(link.raw))
             # Always classify each return, even after an unknown tail.
-            raw_proven = _raw_boundary(link.raw, trace.delivery.nwp, trace.delivery.manifest) and raw_proven
-            _need(pe._hex(link.recipe, 64) and (phase != "final" or link.recipe == enrollment.final_recipe))
+            ordinary = _raw_boundary(link.raw, trace.delivery.nwp, trace.delivery.manifest)
+            index = 0 if phase == "preliminary" else 1
+            _need(link.recipe == (enrollment.preliminary_recipe,enrollment.final_recipe)[index])
+            captured = _match_return(enrollment,scope,link,index)
+            raw_proven = raw_proven and ordinary and captured
             off = link.bounds.object_offset
             bounds = c.obj[off:off+408]
             _need(len(bounds) == 408 and digest(bounds) == pre._BOUNDS)
@@ -325,7 +401,7 @@ def observe(enrollment: Authority, trace: Trace, reference: Reference | None,
         if reference is None or archive is None or not raw_proven:
             return Result.UNAVAILABLE
         return Result.ABSTRACT_PHASE_MODEL_ONLY
-    except (AttributeError, IndexError, KeyError, TypeError, ValueError, nw05_export.ExportError):
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError, RecursionError, nw05_export.ExportError):
         return Result.INVALID
 
 
@@ -339,6 +415,8 @@ def observe_pair(a, b) -> Result:
         _need((first.key.revision, first.key.run, first.key.attempt)
               == (second.key.revision, second.key.run, second.key.attempt))
         _need(all(row[0].reference_origin not in (first.origin, second.origin) for row in (a, b)))
+        _need(all(row[0].recorder_origin not in (first.origin, second.origin,
+                  a[0].reference_origin, b[0].reference_origin) for row in (a,b)))
         verdicts = tuple(observe(*row) for row in (a, b))
         _need(Result.INVALID not in verdicts)
         da, db = a[1].delivery, b[1].delivery

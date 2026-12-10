@@ -22,7 +22,8 @@ def retain(scope, trace):
     return m.Archive(scope, "independent-retention", m.stamp(trace))
 
 
-def model(source, original, slot="a", *, equal=False, recompile=False):
+def model(source, original, slot="a", *, equal=False, recompile=False, pre_edit=bytes, final_edit=bytes,
+          tool=joined.TOOL, argv_extra=(), final_recipe=None):
     key, v = joined._data(source, original, slot=slot)
     e, = v.enrollments
     p = m.original(e.pins)
@@ -34,12 +35,36 @@ def model(source, original, slot="a", *, equal=False, recompile=False):
     bb = m.Span(member, 0, imports.raw(0x1400), 0x1400, 408)
     dx = m.Span(member, 408, imports.raw(0x1260), 0x1260, len(r.offline_dxil))
     header = p.build+"/ray/nw13_inline_ray_payload.h"
-    c = m.Compile(p, 0, joined.TOOL, ("fixture-compiler", "/c", "film.cpp", "/I"+p.build+"/ray"),
+    c = m.Compile(p, 0, tool, ("fixture-compiler", "/c", "film.cpp", "/I"+p.build+"/ray", *argv_extra),
                   r.sources, header, r.header_read, r.offline_dxil, member, bounds+r.offline_dxil)
-    final_recipe = m.digest(b"fixture final linker / selected member / effective flags")
+    final_recipe = final_recipe or m.digest(b"fixture final linker / selected member / effective flags")
+    pre_recipe = m.digest(b"fixture preliminary recipe")
     reference = m.Reference(p, "independent-reference-link", imports.INVENTORY,
                             e.reference_origin,c.tool,c.argv,final_recipe)
     compiles = (c, replace(c, sequence=2)) if recompile else (c,)
+
+    # Separate recorder oracle, pre-enrolled from the controlled fixture recipe,
+    # never from submitted Link bytes, an embedded delivery or a refreshed Archive.
+    # This models a recorder, not evidence that a Windows linker actually ran.
+    fixed = imports.fixture()
+    fixed[bb.file_offset:bb.file_offset+bb.size] = bounds
+    fixed[dx.file_offset:dx.file_offset+dx.size] = r.offline_dxil
+    pre_bytes = bytearray(fixed)
+    if not equal:
+        pre_bytes[-1] ^= 1
+    recorder = m.digest(("fixture-return-recorder-"+slot).encode())
+    recorded_path = bytearray()  # a second simulated same-path linker, owned by the recorder
+    def capture(phase, seq, recipe):
+        snapshot = bytes(recorded_path)
+        return m.RawReturn(p, phase, seq, recorder, "successful-link-return-before-packaging",
+                           c.tool, c.argv, recipe, p.build+"/native/nw05-generated/nw05_generated_player.exe",
+                           len(snapshot), m.digest(snapshot))
+    recorded_path[:] = pre_edit(bytes(pre_bytes))
+    before = capture("preliminary",1,pre_recipe)
+    recorded_path[:] = final_edit(bytes(fixed))
+    after = capture("final",3,final_recipe)
+    returns = (before,after)
+    anchors = tuple(map(m.stamp, returns))
 
     # Model both returns writing a single path (one mutable buffer). Capture bytes
     # at each return, not via a second lookup after it has been overwritten.
@@ -48,10 +73,10 @@ def model(source, original, slot="a", *, equal=False, recompile=False):
     if not equal:
         shared_output[-1] ^= 1  # mapped contents/imports under comparison untouched
     pre = m.Link(p, 1, "preliminary", p.build+"/native/nw05-generated/nw05_generated_player.exe",
-                 None, m.stamp(c), ((member, m.digest(c.obj)),), bb, dx, bytes(shared_output),m.digest(b"fixture preliminary recipe"))
+                 None, m.stamp(c), ((member, m.digest(c.obj)),), bb, dx, pre_edit(bytes(shared_output)),pre_recipe)
     shared_output[:] = shipped.pe[:n]
     final = replace(pre, sequence=3, phase="final", prior_link=m.stamp(pre),
-                    compile_receipt=m.stamp(compiles[-1]), raw=bytes(shared_output),recipe=final_recipe)
+                    compile_receipt=m.stamp(compiles[-1]), raw=final_edit(bytes(shared_output)),recipe=final_recipe)
     # As in stock export_graph, specialize the ordinary dependency list after
     # the preliminary link and serialize using the stock manifest writer.
     metadata = json.loads(shipped.manifest)
@@ -65,7 +90,7 @@ def model(source, original, slot="a", *, equal=False, recompile=False):
     trace = m.Trace(compiles, pre, final, delivered)
     archive = retain(p, trace)
     enrolled = m.Authority(pins, c.tool, c.argv, m.digest(original.header),
-                           final_recipe, e.reference_origin, m.stamp(reference), m.stamp(archive))
+                           final_recipe, pre_recipe, recorder, anchors, returns, e.reference_origin, m.stamp(reference), m.stamp(archive))
     return enrolled, trace, reference, archive
 
 
@@ -229,7 +254,7 @@ def _retained_case(e, t, r, *, pre=None, final=None, compiles=None, manifest=Non
 
 
 @pytest.mark.parametrize("change", ["toolchain", "compile-argv", "final-recipe"])
-def test_reference_must_match_effective_candidate_not_just_equal_imports(case, change):
+def test_reference_must_match_effective_candidate_not_just_equal_imports(case, change, source, original):
     e,t,r,_ = case
     c, = t.compiles
     if change == "toolchain":
@@ -237,9 +262,9 @@ def test_reference_must_match_effective_candidate_not_just_equal_imports(case, c
     if change == "compile-argv":
         c = replace(c,argv=(*c.argv,"/DANOTHER_CONFIG"))
     recipe = m.digest(b"another fixture link recipe") if change == "final-recipe" else e.final_recipe
-    after = _retained_case(replace(e,tool=c.tool,argv=c.argv,final_recipe=recipe),t,r,
-              compiles=(c,),pre=replace(t.preliminary,compile_receipt=m.stamp(c)),
-              final=replace(t.final,compile_receipt=m.stamp(c),recipe=recipe))
+    # The independent raw recorder genuinely observed the changed build fixture.
+    updated = model(source,original,tool=c.tool,argv_extra=c.argv[len(e.argv):],final_recipe=recipe)
+    after = (replace(updated[0],reference_id=e.reference_id),updated[1],r,updated[3])
     assert m.observe(*after) is m.Result.INVALID
     # Fresh correctly matched independent reference restores only limited model success.
     rr = replace(r,tool=c.tool,compile_argv=c.argv,final_recipe=recipe)
@@ -255,21 +280,21 @@ def test_final_link_itself_and_separate_reference_origin(case):
     assert m.observe(replace(e,reference_id=m.stamp(self_ref),reference_origin=self_ref.origin),t,self_ref,a) is m.Result.INVALID
 
 
-def test_preliminary_vs_final_use_stock_ordinary_dll_set_not_full_inventory(case):
+def test_preliminary_vs_final_use_stock_ordinary_dll_set_not_full_inventory(case,source,original):
     e,t,r,_ = case
     pre = t.preliminary
     # The supported synthetic PE has the same named import in ordinary and delay tables.
     raw = pre.raw.replace(b"MappedName",b"Other_Name")
     assert m.imp.decode(raw) != r.inventory
     assert nw05_export._pe_runtime_dependencies(raw) == nw05_export._pe_runtime_dependencies(t.final.raw)
-    assert m.observe(*_retained_case(e,t,r,pre=replace(pre,raw=raw))) is m.Result.ABSTRACT_PHASE_MODEL_ONLY
+    assert m.observe(*model(source,original,pre_edit=lambda x:x.replace(b"MappedName",b"Other_Name"))) is m.Result.ABSTRACT_PHASE_MODEL_ONLY
     # Changing the ordinary DLL breaks stock compatibility. The same DLL with different
     # final symbols instead passes stock's comparison, then fails the independent comparison.
     dll = pre.raw.replace(b"Static.dll",b"WrongX.dll")
     assert nw05_export._pe_runtime_dependencies(dll) != nw05_export._pe_runtime_dependencies(t.final.raw)
-    assert m.observe(*_retained_case(e,t,r,pre=replace(pre,raw=dll))) is m.Result.INVALID
+    assert m.observe(*model(source,original,pre_edit=lambda x:x.replace(b"Static.dll",b"WrongX.dll"))) is m.Result.INVALID
     final = replace(t.final,raw=t.final.raw.replace(b"MappedName",b"Other_Name"))
-    assert m.observe(*_retained_case(e,t,r,final=final)) is m.Result.INVALID
+    assert m.observe(*model(source,original,final_edit=lambda x:x.replace(b"MappedName",b"Other_Name"))) is m.Result.INVALID
 
 
 @pytest.mark.parametrize("phase", ["preliminary", "final"])
@@ -298,23 +323,25 @@ def test_recognizable_delivery_not_raw_even_when_extractor_rejects(case, phase, 
     assert m.observe(ee,tt,None,None) is m.Result.INVALID
 
 
-def test_unrecognized_tail_not_certified_but_mapped_magic_not_an_overlay(case):
+def test_unrecognized_tail_not_certified_but_mapped_magic_not_an_overlay(case,source,original):
     e,t,r,_ = case
     p = t.preliminary
-    assert m.observe(*_retained_case(e,t,r,pre=replace(p,raw=p.raw+b"opaque"))) is m.Result.UNAVAILABLE
-    local = bytearray(p.raw)
-    local[-16:-8] = nw05_export.EMBED_MAGIC
-    assert m.observe(*_retained_case(e,t,r,pre=replace(p,raw=bytes(local)))) is m.Result.ABSTRACT_PHASE_MODEL_ONLY
+    # Even a genuinely recorded linker output with an unmodeled tail is not certified.
+    assert m.observe(*model(source,original,pre_edit=lambda x:x+b"opaque")) is m.Result.UNAVAILABLE
+    assert m.observe(*_retained_case(e,t,r,pre=replace(p,raw=p.raw+b"opaque"))) is m.Result.INVALID
+    marker = lambda x: x[:-16]+nw05_export.EMBED_MAGIC+x[-8:]
+    assert m.observe(*model(source,original,pre_edit=marker)) is m.Result.ABSTRACT_PHASE_MODEL_ONLY
 
 
-def test_delay_library_is_final_reference_not_stock_ordinary_dll_set(case):
+def test_delay_library_is_final_reference_not_stock_ordinary_dll_set(case,source,original):
     e,t,r,_ = case
     p, f = t.preliminary,t.final
     change = lambda raw: raw.replace(b"Delay.dll",b"Other.dll")
     assert nw05_export._pe_runtime_dependencies(change(p.raw)) == nw05_export._pe_runtime_dependencies(f.raw)
     assert m.imp.decode(change(f.raw)).delay != r.inventory.delay
-    assert m.observe(*_retained_case(e,t,r,pre=replace(p,raw=change(p.raw)))) is m.Result.ABSTRACT_PHASE_MODEL_ONLY
-    assert m.observe(*_retained_case(e,t,r,final=replace(f,raw=change(f.raw)))) is m.Result.INVALID
+    assert m.observe(*model(source,original,pre_edit=change)) is m.Result.ABSTRACT_PHASE_MODEL_ONLY
+    assert m.observe(*model(source,original,final_edit=change)) is m.Result.INVALID
+
 
 @pytest.mark.parametrize("phase", ["preliminary", "final"])
 def test_checksum_disagreement_precedes_extent_and_missing_inputs(case, phase, monkeypatch):
@@ -335,11 +362,11 @@ def test_footer_shape_uses_two_body_anchors_not_just_a_mapped_string(case):
     package, manifest = t.delivery.nwp,t.delivery.manifest
     # Pure data layout, no PE: section positions and EOF are not inputs here.
     framed = nw05_export.embed_package(b"",package,manifest)
-    assert m._delivery_framing(framed+b"padding",b"unknown",b"unknown")
+    assert m._delivery_framing(framed+b"padding",package,manifest)
     assert m._delivery_framing(framed[:-5],package,manifest)
     assert m._delivery_framing(package+manifest,package,manifest)
     assert m._delivery_framing(package+manifest+nw05_export.EMBED_MAGIC[:3],package,manifest)
-    assert m._delivery_framing(framed[:-32],b"unknown",b"unknown")
+    assert m._delivery_framing(framed[:-32],package,manifest)
     assert not m._delivery_framing(nw05_export.EMBED_MAGIC+b"ordinary mapped bytes"*6,package,manifest)
     assert not m._delivery_framing(package,package,manifest)
 
@@ -373,3 +400,98 @@ def test_resealed_manifest_cannot_override_stock_observations(case, change):
     assert rr.inventory == m.imp.decode(tt.final.raw)
     assert m.observe(ee,tt,rr,aa) is m.Result.INVALID
     assert m.observe(ee,tt,None,None) is m.Result.INVALID
+
+
+def _slot(pair, index, value):
+    out = list(pair)
+    out[index] = value
+    return tuple(out)
+
+
+@pytest.mark.parametrize("index", [0,1])
+@pytest.mark.parametrize("missing", ["observation", "anchor", "both"])
+def test_missing_independent_raw_return_never_admits(case,index,missing):
+    e,t,r,a = case
+    e = replace(e, returns=_slot(e.returns,index,None) if missing != "anchor" else e.returns,
+                return_ids=_slot(e.return_ids,index,None) if missing != "observation" else e.return_ids)
+    assert m.observe(e,t,r,a) is m.Result.UNAVAILABLE
+
+
+@pytest.mark.parametrize("field", ["origin", "revision", "run", "attempt", "phase", "sequence", "recorder", "packager-event",
+    "tool", "argv", "recipe", "path", "length", "digest"])
+def test_supplied_return_contradiction_precedes_missing_sibling(case,field):
+    e,t,r,a = case
+    x = e.returns[1]
+    changes = {"origin":{"scope":replace(x.scope,origin=e.reference_origin)},
+               "revision":{"scope":replace(x.scope,key=replace(x.scope.key,revision="1"*40))},
+               "run":{"scope":replace(x.scope,key=replace(x.scope.key,run=x.scope.key.run+1))},
+               "attempt":{"scope":replace(x.scope,key=replace(x.scope.key,attempt=x.scope.key.attempt+1))},
+               "phase":{"phase":"preliminary"}, "sequence":{"sequence":1},
+               "recorder":{"recorder":x.scope.origin}, "packager-event":{"event":"packaging-complete"},
+               "tool":{"tool":m.digest(b"other tool")}, "argv":{"argv":(*x.argv,"other")},
+               "recipe":{"recipe":e.preliminary_recipe}, "path":{"path":x.scope.output},
+               "length":{"length":x.length-1}, "digest":{"sha256":m.digest(b"another full output")}}
+    y = replace(x,**changes[field])
+    # Even a matching expected stamp cannot license wrong public semantics.
+    e = replace(e,returns=(None,y),return_ids=(None,m.stamp(y)))
+    assert m.observe(e,t,None,None) is m.Result.INVALID
+
+
+def test_equal_outputs_cannot_swap_phase_or_borrow_another_arm(source,original,allow_fixture):
+    a = model(source,original,"a",equal=True)
+    b = model(source,original,"b",equal=True)
+    e,t,r,ar = a
+    assert e.returns[0].sha256 == e.returns[1].sha256 and e.return_ids[0] != e.return_ids[1]
+    assert m.observe(replace(e,returns=e.returns[::-1]),t,r,ar) is m.Result.INVALID
+    assert m.observe(replace(e,returns=(None,None),return_ids=e.return_ids[:1]*2),t,r,ar) is m.Result.INVALID
+    assert m.observe(replace(e,recorder_origin=t.final.scope.origin),t,r,ar) is m.Result.INVALID
+    assert m.observe(replace(e,returns=b[0].returns,return_ids=b[0].return_ids),t,r,ar) is m.Result.INVALID
+    missing = (replace(e,returns=(None,None)),t,r,ar)
+    be,bt,br,ba = b
+    invalid = (replace(be,returns=(be.returns[1],None)),bt,br,ba)
+    assert m.observe_pair(missing,invalid) is m.Result.INVALID
+    assert m.observe_pair(missing,b) is m.Result.UNAVAILABLE
+
+
+def test_new_archive_and_submitter_digest_do_not_mint_return_authority(case):
+    e,t,r,_ = case
+    p = t.preliminary
+    other = replace(p,raw=p.raw[:-1]+bytes([p.raw[-1]^2]))
+    ee,tt,rr,aa = _retained_case(e,t,r,pre=other)
+    assert m.observe(ee,tt,rr,aa) is m.Result.INVALID
+    supplied = replace(e.returns[0],sha256=m.digest(other.raw))
+    assert m.observe(replace(ee,returns=(supplied,e.returns[1])),tt,rr,aa) is m.Result.INVALID
+    assert m.observe(replace(ee,returns=(None,e.returns[1])),tt,rr,aa) is m.Result.UNAVAILABLE
+
+
+@pytest.mark.parametrize("phase", ["preliminary","final"])
+@pytest.mark.parametrize("case_type", ["whitespace", "damaged-marker", "both"])
+def test_non_executable_envelope_veto_without_custody(case,monkeypatch,phase,case_type):
+    e,t,r,a = case
+    d=t.delivery
+    # Abstract data-only stock package/manifest/footer, no executable prefix, no PE edits.
+    manifest = d.manifest if case_type == "damaged-marker" else b" \t\r\n"+d.manifest+b"\n "
+    packet = bytearray(nw05_export.embed_package(b"",d.nwp,manifest))
+    if case_type == "whitespace":
+        packet[-1] ^= 1
+    else:
+        packet[-nw05_export.EMBED_FOOTER_SIZE] ^= 1
+    with pytest.raises(nw05_export.ExportError):
+        nw05_export.extract_embedded_package(bytes(packet))
+    # Exercise role selection and verdict ordering through separate safe input seams.
+    original_check = m._delivery_framing
+    assert original_check(bytes(packet),d.nwp,d.manifest) is True
+    target = getattr(t,phase).raw
+    monkeypatch.setattr(m,"_delivery_framing",lambda image,p,j:
+                        original_check(bytes(packet) if image == target else image,p,j))
+    assert m.observe(replace(e,returns=(None,None)),t,None,None) is m.Result.INVALID
+
+
+def test_ambiguous_neutral_body_unavailable_even_with_custody(case,monkeypatch):
+    e,t,r,a=case
+    d=t.delivery
+    decoder=m._delivery_framing
+    opaque=d.nwp+b'{"duplicate":1,"duplicate":1}'+bytes(nw05_export.EMBED_FOOTER_SIZE)
+    assert decoder(opaque,d.nwp,d.manifest) is None
+    monkeypatch.setattr(m,"_delivery_framing",lambda image,p,j: decoder(opaque,p,j))
+    assert m.observe(e,t,r,a) is m.Result.UNAVAILABLE
