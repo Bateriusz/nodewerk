@@ -35,8 +35,8 @@ def box_blur_row(row,span,vertical):
     return values
 
 
-@lru_cache(maxsize=1)
-def source_height():
+@lru_cache(maxsize=2)
+def source_height(translation=.527):
     # 173/184..283. Every source Y row of this particular recipe is equal.
     # Fade64(black,white,65534) gives 32766 from an original 32767 white.
     dim=1024
@@ -46,7 +46,7 @@ def source_height():
     for vertical in (False,False,True,True):
         row=box_blur_row(row,.015,vertical)
     # Transform 1432, source offset and fixed-matrix half-extent subtraction.
-    shift=round(single(single(.527)*dim*65536-(dim*65536)//2))
+    shift=round(single(single(translation)*dim*65536-(dim*65536)//2))
     result=[]
     for i in range(dim):
         q=(i*65536+shift)%(dim*65536)

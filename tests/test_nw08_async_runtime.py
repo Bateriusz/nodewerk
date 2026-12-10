@@ -961,6 +961,8 @@ def test_authoring_overlay_dependency_invalidates_init_dispatches(
     assert "authoring_resources_clean" in skip_block
     assert "authoring_root_reused" in skip_block
     assert "authoring_pipeline_reused" in skip_block
+    assert 'init_root_record->convention == "compute.nw06.raster_init.v2"' in cpp
+    assert "authoring_reload_in_progress_ && !multipart_init" in skip_block
     assert "authoring_signature_unchanged" in skip_block
     assert "continue;" in skip_block
     # The skip happens before the command list is reset or the dispatch is

@@ -3045,14 +3045,15 @@ jobs:
         if-no-files-found: warn
         retention-days: 7
       if: always() && fromJSON(needs.plan.outputs.plan).groups.core
-    - name: Observe two Theta raster frames with the existing PackagePlayer reader
+    - name: Observe Theta source, reload and raster controls with the existing PackagePlayer reader
       shell: pwsh
       timeout-minutes: 12
       run: |
         $dxc = (Get-Command dxc -ErrorAction Stop).Source
         python tools/ci/theta_raster_witness.py --reader-receipt "$env:RUNNER_TEMP/bunt-raster-native/receipt.json" --revision $env:CI_REVISION --dxc $dxc --out "$env:RUNNER_TEMP/theta-raster-native"
         exit $LASTEXITCODE
-      if: fromJSON(needs.plan.outputs.plan).groups.core && fromJSON(needs.plan.outputs.plan).release_samples.theta
+      if: >-
+        !cancelled() && fromJSON(needs.plan.outputs.plan).groups.core && fromJSON(needs.plan.outputs.plan).release_samples.theta
     - name: Upload Theta raster image and measured attributes
       uses: actions/upload-artifact@v4
       with:

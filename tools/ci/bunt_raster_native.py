@@ -194,10 +194,17 @@ def check_rendered(event, tick):
          "native frame stopped: " + json.dumps(event, sort_keys=True))
 
 
-def capture_session(reader, package, ticks, folder, receipt, deadline, *, source=False, extent=(WIDTH, HEIGHT), frame_budget=16):
+def capture_session(reader, package, ticks, folder, receipt, deadline, *, source=False, extent=(WIDTH, HEIGHT), frame_budget=16,
+                    reload_after_first=None):
     """Do not enqueue another frame until the current result/capture is valid."""
     folder.mkdir()
     package_sha, reader_sha = digest(package), digest(reader)
+    final_package_sha = package_sha
+    if reload_after_first is not None:
+        edited_path, dispatch_count = reload_after_first
+        need(len(ticks) == 2 and ticks[0] == ticks[1] and dispatch_count > 0, "invalid edited reload capture")
+        final_package_sha = digest(edited_path)
+        need(final_package_sha != package_sha, "reload must change the package")
     stats_path = folder / "stats.json"
     argv = [str(reader), "--package", str(package), "--session", "--allow-software-adapter",
             "--width", str(extent[0]), "--height", str(extent[1]), "--stats-json", str(stats_path),
@@ -235,12 +242,24 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
             adapter = check_ready(event(), package_sha)
             previous = receipt.setdefault("adapter", adapter)
             need(previous == adapter, "adapter changed between diagnostic/source sessions")
-            for tick in ticks:
+            for index, tick in enumerate(ticks):
+                if index == 1 and reload_after_first is not None:
+                    send("load " + str(edited_path.resolve()))
+                    loaded = event()
+                    need(loaded.get("event") == "reload" and loaded.get("ok") is True and
+                         loaded.get("requires_device_recreation") is False and loaded.get("exit_code") == 0 and
+                         loaded.get("package_sha256") == final_package_sha and loaded.get("reused_resources", 0) > 0 and
+                         loaded.get("executed_init_dispatches") == dispatch_count and loaded.get("skipped_init_dispatches") == 0,
+                         "edited package did not replay the full bank in this reader: " + json.dumps(loaded))
+                    body["reload"] = loaded
                 need(receipt["frames_submitted"] < frame_budget, "native frame budget exceeded")
                 send(f"render {tick}")
                 receipt["frames_submitted"] += 1
                 check_rendered(event(), tick)
-                measured = scan_capture(folder / f"tick_{tick}.rgba32f", source_tick=tick if source else None, extent=extent)
+                capture_path = folder / f"tick_{tick}.rgba32f"
+                if index == 0 and reload_after_first is not None:
+                    capture_path = capture_path.rename(folder / "before-edit.rgba32f")
+                measured = scan_capture(capture_path, source_tick=tick if source else None, extent=extent)
                 body["captures"].append({"tick": tick, **measured})
                 receipt["frames_captured"] += 1
             send("quit")
@@ -250,13 +269,15 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
             thread.join(timeout=1)
             need(pending.get(timeout=1) is None and pending.empty(), "unexpected extra reader event")
             stats = json.loads(stats_path.read_bytes())
-            need(stats.get("package_sha256") == package_sha and stats.get("fence_retired") is True and
+            need(stats.get("package_sha256") == final_package_sha and stats.get("fence_retired") is True and
                  stats.get("session_renders") == len(ticks) and stats.get("frames_rendered") == len(ticks) and
                  (stats.get("width"), stats.get("height")) == extent and
                  stats.get("post_initialization_allocation_violation") is False and
                  all(stats.get(k) == adapter[k] for k in ADAPTER_KEYS), "inconsistent reader statistics")
             body["stats_sha256"] = digest(stats_path)
             need(digest(package) == package_sha and digest(reader) == reader_sha, "native input changed during capture")
+            if reload_after_first is not None:
+                need(digest(edited_path) == final_package_sha, "edited package changed during capture")
             return body
         finally:
             if proc.poll() is None:

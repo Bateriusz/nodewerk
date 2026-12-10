@@ -110,3 +110,53 @@ for line in sys.stdin:
     assert receipt["frames_submitted"] == 1 and receipt["frames_captured"] == 0
     assert (folder / "stderr.log").read_text().splitlines() == ["render 0", "quit"]
     assert json.loads((folder / "events.json").read_bytes())[-1]["event"] == "render-failed"
+
+
+def test_theta_in_place_reload_protocol_requires_same_device_and_complete_bank(tmp_path,monkeypatch):
+    # This subprocess models the stock protocol, not the native player or GPU.
+    driver=tmp_path/"script.py"
+    driver.write_text('''import hashlib,json,struct,sys
+from pathlib import Path
+arg=lambda key: Path(sys.argv[sys.argv.index(key)+1])
+p=arg("--package");folder=arg("--capture-dir");stats=arg("--stats-json")
+sha=lambda:hashlib.sha256(p.read_bytes()).hexdigest()
+emit=lambda **row: print(json.dumps(row),flush=True)
+adapter=dict(adapter_vendor_id=1,adapter_device_id=1,adapter_subsystem_id=0,
+ adapter_luid_low=1,adapter_luid_high=0,adapter_is_software=True,driver_version="protocol",windows_build_number=1)
+emit(event="ready",package_sha256=sha(),adapter_identity_queried=True,**adapter)
+count=0
+for line in sys.stdin:
+ cmd=line.strip()
+ if cmd.startswith("load "):
+  p=Path(cmd[5:]);recreate=p.name=="recreate"
+  emit(event="reload",ok=True,requires_device_recreation=recreate,exit_code=0,package_sha256=sha(),
+   reused_resources=20,executed_init_dispatches=94 if p.name!="partial" else 89,
+   skipped_init_dispatches=0 if p.name!="partial" else 5)
+ elif cmd.startswith("render "):
+  tick=int(cmd.split()[1]);count+=1;color=float(count==2)
+  (folder/f"tick_{tick}.rgba32f").write_bytes(struct.pack("<4f",color,color,color,1))
+  stats.write_text(json.dumps(dict(**adapter,package_sha256=sha(),fence_retired=True,width=1,height=1,
+   session_renders=count,frames_rendered=count,post_initialization_allocation_violation=False)))
+  emit(event="rendered",ok=True,tick=tick,capture=True,stats=True,exit_code=0)
+ elif cmd=="quit":
+  emit(event="shutdown",ok=True,fence_retired=True,session_renders=count);break
+''',encoding="utf-8")
+    initial=tmp_path/"original";initial.write_bytes(b"original")
+    popen=subprocess.Popen
+    monkeypatch.setattr(native.subprocess,"Popen",lambda argv,**kw:popen([sys.executable,*argv],**kw))
+    for mode in ("edited","recreate","partial"):
+        altered=tmp_path/mode;altered.write_bytes(mode.encode())
+        receipt={"sessions":[],"frames_submitted":0,"frames_captured":0}
+        folder=tmp_path/("capture-"+mode)
+        def run():
+            return native.capture_session(driver,initial,(146086,146086),folder,receipt,time.monotonic()+10,
+                                          extent=(1,1),frame_budget=4,reload_after_first=(altered,94))
+        if mode=="edited":
+            session=run()
+            assert [r["event"] for r in session["events"]]==["ready","rendered","reload","rendered","shutdown"]
+            assert [r["sha256"] for r in session["captures"]]==[
+                native.digest(folder/"before-edit.rgba32f"),native.digest(folder/"tick_146086.rgba32f")]
+            assert session["captures"][0]["sha256"]!=session["captures"][1]["sha256"]
+        else:
+            with pytest.raises(ValueError,match="replay the full bank"):run()
+            assert receipt["frames_submitted"]==receipt["frames_captured"]==1

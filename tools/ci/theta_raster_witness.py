@@ -1,6 +1,6 @@
-"""One real source frame and one isolated attribute/state diagnostic.
+"""Real source, in-place reload, cold edited and isolated diagnostic frames.
 
-Both use the same stock PackagePlayer. The diagnostic redirects only selected
+All four use the same stock PackagePlayer. The diagnostic redirects only selected
 triangles, exposes real generated attributes and defines the three flat title
 inputs for the numeric control. It does not enter the ordinary release ZIP.
 """
@@ -200,28 +200,71 @@ def readings(raw):
     return dict(vertices_and_instances=samples,flash_and_actual_bounds_center=flash,base_order_reverse=codes)
 
 
+def height_edit(raw):
+    old=b"0.5270000100135803"
+    need(raw.count(old)==1,"height affine translation marker differs")
+    return raw.replace(old,b"0.530",1)
+
+
+def check_height_edit(original,edited):
+    """The source edit changes DXIL in exactly one scratch-dependent INIT role."""
+    need(original.resources==edited.resources and original.parameters==edited.parameters and
+         original.root_signatures==edited.root_signatures and original.initialization==edited.initialization and
+         original.frame==edited.frame and len(original.shaders)==len(edited.shaders),
+         "height edit must preserve the allocation, immutable table and dispatch program")
+    changed=[]
+    for before,after in zip(original.shaders,edited.shaders,strict=True):
+        need(replace(after,blob=before.blob)==before,"height edit changed shader binding metadata")
+        if after.blob!=before.blob:
+            changed.append((after.shader_id,after.entry_point))
+    need(changed==[(6,"RasterFilterCS")],"height edit must replace the actual affine shader")
+    dispatches=sum(op.opcode=="init.dispatch" for op in edited.initialization)
+    need(dispatches>6,"missing multipart initialization")
+    return dispatches
+
+
+def check_reload_pixels(before,reloaded,cold):
+    need(before!=cold,"height edit produced the original presented image")
+    need(reloaded==cold,"in-place edited reload differs from cold edited load")
+
+
+def eligible_reader(receipt_path,revision,tree,dxc):
+    import bunt_raster_native as host
+    info=json.loads(receipt_path.read_bytes())
+    # build_reader checks the fresh CMake build and the active compiler, linker
+    # and Ninja before execute records the executable and enters offline-packages.
+    need(info.get("format")=="nodewerk.bunt-raster-native" and info.get("version")==1 and
+         info.get("revision")==revision and info.get("tree")==tree,"reader provenance differs from checkout")
+    need(info.get("phase") in ("offline-packages","native-capture","independent-witness","complete") and
+         info.get("status") in ("stopped","passed"),"shared reader build did not complete")
+    reader=Path(info["reader"]["path"])
+    need(host.digest(reader)==info["reader"]["sha256"] and info["reader"]["observer"]=="PackagePlayer.readbackPresentedOutput",
+         "reader observer or bytes differ")
+    tools_file=receipt_path.parent/"toolchain.json"
+    need(host.digest(tools_file)==info["toolchain_sha256"],"reader toolchain receipt changed")
+    tooling=json.loads(tools_file.read_bytes())
+    need(host.digest(receipt_path.parent/"bootstrap-provenance.json")==tooling["bootstrap_sha256"],
+         "reader bootstrap provenance changed")
+    need(host.digest(dxc)==tooling["files"]["dxc.exe"]["sha256"],"offline compiler differs from the reader toolchain")
+    return reader,info
+
+
 def run(args,receipt):
     import bunt_raster_native as host
     from bunt_film_native import derive_png
     import tempfile
     import shutil
     need(sys.platform=="win32","requires the Windows D3D12 observer")
-    info=json.loads(args.reader_receipt.read_bytes())
     revision=host.git(ROOT,"rev-parse","HEAD")
-    need(info["revision"]==args.revision==revision and info["tree"]==host.git(ROOT,"rev-parse","HEAD^{tree}"),
-         "reader provenance differs from the checked-out source")
-    need(info.get("status")=="passed","shared native raster controls did not pass")
-    reader=Path(info["reader"]["path"])
-    need(host.digest(reader)==info["reader"]["sha256"] and info["reader"]["observer"]=="PackagePlayer.readbackPresentedOutput",
-         "reader observer or bytes differ")
-    tools_file=args.reader_receipt.parent/"toolchain.json"
-    need(host.digest(tools_file)==info["toolchain_sha256"],"reader toolchain receipt changed")
-    tooling=json.loads(tools_file.read_bytes())
-    need(host.digest(args.dxc)==tooling["files"]["dxc.exe"]["sha256"],"offline compiler differs from the reader toolchain")
+    tree=host.git(ROOT,"rev-parse","HEAD^{tree}")
+    need(args.revision==revision,"requested revision differs from checkout")
+    reader,info=eligible_reader(args.reader_receipt,revision,tree,args.dxc)
     source=ROOT/"samples/theta/wormhole.nwgraph"
     need(not host.git(ROOT,"diff","--name-only","HEAD","--","tools","src","samples/theta/wormhole.nwgraph"),
          "worktree differs from the qualified source")
-    receipt.update(revision=revision,tree=info["tree"],adapter=info["adapter"],reader_sha256=host.digest(reader),
+    if "adapter" in info:
+        receipt["adapter"]=info["adapter"]
+    receipt.update(revision=revision,tree=tree,shared_raster_status=info["status"],reader_sha256=host.digest(reader),
                    dxc_sha256=host.digest(args.dxc),parent_source_sha256=host.digest(source))
     raw=source.read_bytes()
     for key,old,new in (("width",1920,WIDTH),("height",1080,HEIGHT)):
@@ -230,18 +273,34 @@ def run(args,receipt):
         raw=raw.replace(a,f"setting nw06_output_{key} {new}".encode())
     reduced=args.out/"wormhole-320x180.nwgraph";reduced.write_bytes(raw)
     receipt.update(source_sha256=host.digest(reduced),phase="ordinary compile")
-    package=args.out/"wormhole-320x180.nwp"
-    host.command([sys.executable,ROOT/"tools/nodewerkc.py","compile-package",reduced,package,"--dxc",args.dxc],
-                 cwd=ROOT,log=args.out/"ordinary-compile.log",timeout=180)
-    original=nwp.decode_package(package.read_bytes(),allow_dev=False)
+    def compile_source(graph):
+        output=graph.with_suffix(".nwp")
+        host.command([sys.executable,ROOT/"tools/nodewerkc.py","compile-package",graph,output,"--dxc",args.dxc],
+                     cwd=ROOT,log=args.out/(graph.stem+"-compile.log"),timeout=180)
+        return output,nwp.decode_package(output.read_bytes(),allow_dev=False)
+    package,original=compile_source(reduced)
+    altered=args.out/"wormhole-height-edit.nwgraph"
+    altered.write_bytes(height_edit(raw))
+    edited,edited_model=compile_source(altered)
+    dispatches=check_height_edit(original,edited_model)
     doc=compiler.load_graph(reduced)
-    receipt.update(ordinary_sha256=host.digest(package),phase="ordinary native frame")
+    receipt.update(ordinary_sha256=host.digest(package),edited_source_sha256=host.digest(altered),
+                   edited_package_sha256=host.digest(edited),expected_reload_dispatches=dispatches,
+                   phase="ordinary and in-place edited frames")
     deadline=time.monotonic()+360
-    def capture(path,name):
+    def capture(path,name,*,reload_after_first=None):
         folder=args.out/name
-        host.capture_session(reader,path,(TICK,),folder,receipt,deadline,extent=(WIDTH,HEIGHT),frame_budget=2)
+        ticks=(TICK,TICK) if reload_after_first else (TICK,)
+        host.capture_session(reader,path,ticks,folder,receipt,deadline,extent=(WIDTH,HEIGHT),frame_budget=4,
+                             reload_after_first=reload_after_first)
         return folder/f"tick_{TICK}.rgba32f"
-    frame=capture(package,"source")
+    reloaded=capture(package,"source",reload_after_first=(edited,dispatches))
+    frame=reloaded.with_name("before-edit.rgba32f")
+    receipt["phase"]="cold edited comparison"
+    cold=capture(edited,"cold-edit")
+    check_reload_pixels(frame.read_bytes(),reloaded.read_bytes(),cold.read_bytes())
+    receipt["edited_comparison"]={"bytes_compared":cold.stat().st_size,"cold_sha256":host.digest(cold),
+                                  "reloaded_sha256":host.digest(reloaded),"original_sha256":host.digest(frame)}
     rgb=tuple(struct.iter_unpack("<4f",frame.read_bytes()))
     colored=sum(max(p[:3])-min(p[:3])>1/255 for p in rgb)
     need(colored>20 and len(set(rgb))>25,"ordinary source did not produce colored band detail")
@@ -256,7 +315,7 @@ def run(args,receipt):
         receipt["phase"]="diagnostic native frame"
         observed=capture(saved,"diagnostic")
     receipt["controls"]=readings(observed.read_bytes())
-    need(receipt["frames_submitted"]==receipt["frames_captured"]==2,"incomplete two-frame capture")
+    need(receipt["frames_submitted"]==receipt["frames_captured"]==4,"incomplete four-frame capture")
     receipt["phase"]="complete"
 
 
@@ -269,7 +328,7 @@ def main():
     parser.add_argument("--out",type=Path,required=True)
     args=parser.parse_args()
     args.out.mkdir(parents=True,exist_ok=False)
-    receipt=dict(format="nodewerk.multipart-raster-witness.v1",extent=[WIDTH,HEIGHT],tick=TICK,frame_budget=2,
+    receipt=dict(format="nodewerk.multipart-raster-witness.v1",extent=[WIDTH,HEIGHT],tick=TICK,frame_budget=4,
                  phase="reader eligibility",sessions=[],frames_submitted=0,frames_captured=0,status="stopped")
     try:
         run(args,receipt)
