@@ -33,6 +33,39 @@ def test_bunt_finite_comparison_owns_actual_sources_and_two_declared_edits():
     assert native.NATIVE_FRAME_COUNT==sum(map(len,native.DIRECT.values()))+len(native.MIXED)==19
 
 
+@pytest.mark.parametrize("version",["1.8.2407.7","1.8.2407.12"])
+def test_bunt_direct_stock_replay_matches_ordinary_graph_derived_export(tmp_path,monkeypatch,version):
+    import nw05_export as export
+    import nw05_optimizer as optimizer
+    import nwp_package as nwp
+    from test_nw03_package_contract import make_dxil_container
+    source=ROOT/"fixtures/release-samples/joint-material-layers/stock.nwgraph"
+    document=compiler.load_graph(source);optimized=optimizer.optimize_graph(document)
+    monkeypatch.setattr(compiler,"resolve_dxc",lambda _:Path(__file__))
+    monkeypatch.setattr(compiler,"query_dxc_version",lambda _:version)
+    monkeypatch.setattr(compiler,"compile_generated_shader",lambda *a,**kw:{
+        "blob":make_dxil_container(),"measured_dxc_version":version})
+    # Execute the ordinary standalone package route, including its post-compiler
+    # graph packing. The DXIL is explicitly structural, never native evidence.
+    raw,model,_=export._compile_profile_package(optimized,tmp_path/"stock.nwp",
+        profile_id=nwp.COMMON_PROFILE_ID,requirements_digest=nwp.COMMON_REQUIREMENTS_DIGEST,
+        generation_modes=export._generation_mode_map(optimized,export.ExportSettings(byte_ceiling=None)),
+        dxc_executable=None,optimization="O2",cache_dir=None,allow_unpinned_dxc=False,allow_test_payloads=True)
+    assert model.resources[0].size_bytes==256
+    assert any(p.name=="nw05.panel.half_extents" for p in model.parameters)
+    image=export.embed_package(b"structural PE envelope only",raw,b"{}")
+    replay=native.direct_program(source,image,allow_dev=True)
+    assert replay["package_sha256"]==native.sha(raw) and len(replay["shaders"])==3
+    wrong=replace(model,parameters=[p for p in model.parameters if p.name!="nw05.panel.half_extents"])
+    with pytest.raises(ValueError,match="ordinary lowering"):
+        native.direct_program(source,export.embed_package(b"structural",nwp.encode_package(wrong),b"{}"),allow_dev=True)
+    unlisted=replace(model.capability,toolchain_dxc_version="1.8.2407.99",toolchain_identity="dxc:1.8.2407.99")
+    unlisted=replace(unlisted,profile_fingerprint=unlisted.computed_profile_fingerprint())
+    wrong=replace(model,capability=unlisted)
+    with pytest.raises(ValueError,match="genuine pinned Windows DXIL"):
+        native.direct_program(source,export.embed_package(b"structural",nwp.encode_package(wrong),b"{}"),allow_dev=True)
+
+
 def test_bunt_stream_compares_all_bytes_and_rejects_nonfinite_pixels(tmp_path):
     width,height=257,256
     pixel=struct.pack("<4f",.25,.5,.75,1)

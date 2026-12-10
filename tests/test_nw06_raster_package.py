@@ -34,6 +34,47 @@ def primitive_model():
     return init, frame, resources, shaders, roots
 
 
+def test_frozen_reader_strips_raster_parser_and_rejects_it_when_feature_absent(tmp_path):
+    import os
+    import shutil
+    import subprocess
+    import pytest
+    cxx=shutil.which("c++") or shutil.which("clang++")
+    if os.name=="nt" or not cxx:
+        pytest.skip("portable feature closure; the real specialized PE has its existing Windows test")
+    root=Path(__file__).resolve().parents[1]
+    driver=tmp_path/"frozen.cpp"
+    driver.write_text('''#include "package/nwp_format.h"
+#include <fstream>
+#include <iterator>
+#include <vector>
+int main(int argc,char** argv){
+    if(argc!=2)return 2;
+    std::ifstream input(argv[1],std::ios::binary);
+    std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(input)),{});
+    nw::package::Package package;std::vector<nw::package::Diagnostic> diagnostics;
+    if(!nw::package::DecodePackage(bytes.data(),bytes.size(),package,diagnostics))return 3;
+    // Frozen decode intentionally omits CAP string lists; reintroduce the one
+    // source-advertised feature to exercise semantic admission in both builds.
+    package.capability.required_init_instructions.push_back("init.create_graphics_pipeline_state");
+    diagnostics.clear();nw::package::ValidatePackage(package,diagnostics,true);
+    for(const auto& d:diagnostics)if(d.code=="package_raster_schedule")return 1;
+    return 0;
+}
+''',encoding="utf-8")
+    source=tmp_path/"raster.nwp";source.write_bytes(nwp.encode_package(raster_source_model()))
+    for enabled in (0,1):
+        binary=tmp_path/f"reader-{enabled}"
+        result=subprocess.run([cxx,"-std=c++20","-O1","-DNW05_FROZEN_EMBEDDED_SPECIALIZATION=1",
+            f"-DNW06_COMPILE_INDEXED_INSTANCED_INDIRECT={enabled}","-I",str(root/"src"),
+            str(driver),str(root/"src/package/nwp_format.cpp"),"-o",str(binary)],
+            capture_output=True,text=True,timeout=120)
+        assert result.returncode==0,result.stderr
+        assert (b"nw06.params." in binary.read_bytes())==bool(enabled)
+        result=subprocess.run([str(binary),str(source)],capture_output=True,text=True,timeout=20)
+        assert result.returncode==1-enabled,result.stderr
+
+
 def primitive_diagnostics(init, frame, resources, shaders, roots):
     diagnostics = []
     # This unit tests the instruction layer. Empty shader/root blobs are not

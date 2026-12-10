@@ -2657,6 +2657,7 @@ bool ParseRootSignatureBlob(
     return true;
 }
 
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION || NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
 using RasterType = OperandType;
 struct RasterArg { RasterType type; std::uint64_t number; std::string_view text = {}; };
 
@@ -3049,6 +3050,8 @@ bool ParseRasterOwnership(const Package& package, RasterOwnership& proof) {
     }
     return true;
 }
+
+#endif  // generic reader or generated indexed raster feature
 
 bool ValidateRootSignatures(
     const std::vector<RootSignatureRecord>& records,
@@ -4040,12 +4043,12 @@ bool ValidateCueFilm(const Package& package, bool& extended, const RasterOwnersh
             !entry_is(shader(b+9, layout.refit_x, layout.refit_y, 1u), "FilmRefit")) return false;
         if (particles && (!layout.particle_x || layout.particle_x > 65535u || o - b < 14u ||
             !entry_is(shader(b+11, layout.particle_x, 1u, 1u), "FilmParticles") || !barrier(b+12,7u))) return false;
-        const auto raster = b + (particles ? 13u : 11u);
-        if (!entry_is(shader(raster, (width+7)/8, (height+7)/8, 1u), "CSMain") ||
-            (o - raster - 1u)%3u || (particles && o != raster + 1u)) return false;
+        const auto primary = b + (particles ? 13u : 11u);
+        if (!entry_is(shader(primary, (width+7)/8, (height+7)/8, 1u), "CSMain") ||
+            (o - primary - 1u)%3u || (particles && o != primary + 1u)) return false;
         std::uint64_t needed = layout.bytes;
         std::vector<std::string_view> entries;
-        for (auto k = raster + 1; k < o; k += 3) {
+        for (auto k = primary + 1; k < o; k += 3) {
             const auto post = shader(k+2);
             if (!post || !((barrier(k,2u) && barrier(k+1,7u)) || (barrier(k,7u) && barrier(k+1,2u)))) return false;
             const std::string_view name = post->entry_point;
@@ -4097,13 +4100,20 @@ bool ValidatePackage(const Package& package,
                       std::string(kSectionAudio));
     }
 #endif
-    RasterOwnership raster_proof;
     const RasterOwnership* raster = nullptr;
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION || NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+    RasterOwnership raster_proof;
     if (HasRasterRecords(package)) {
         if (ParseRasterOwnership(package, raster_proof)) raster = &raster_proof;
         else AddDiagnostic(diagnostics, "package_raster_schedule",
             "raster package has no closed initialization, binding and ownership proof", std::string(kSectionFrame));
     }
+#else
+    // Frozen legacy players have no indexed-raster runtime. Keep admission
+    // fail-closed without retaining the optional ownership parser and recipes.
+    if (HasRasterRecords(package)) AddDiagnostic(diagnostics, "package_raster_schedule",
+        "indexed raster is absent from this generated player", std::string(kSectionFrame));
+#endif
     bool cue_film = false, extended_cue_buffers = false, dormant_film_prepared = false;
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
     const auto has_opcode = [&](std::string_view code) {
@@ -4293,7 +4303,7 @@ bool ValidatePackage(const Package& package,
                     valid=valid && matches(i,"frame.dispatch",{{Type::U32,(screen_w+span-1)/span},
                         {Type::U32,(screen_h+span-1)/span},{Type::U32,1u},{Type::ShaderRef,id}});
                     if(dispatches>2){
-                        auto barrier=[&](std::size_t at,unsigned r){return matches(at,"frame.barrier",{{Type::U32,4u},{Type::ResourceRef,r}});};
+                        auto barrier=[&](std::size_t at,unsigned resource){return matches(at,"frame.barrier",{{Type::U32,4u},{Type::ResourceRef,resource}});};
                         valid=valid && i>=2 && ((barrier(i-2,2)&&barrier(i-1,7))||(barrier(i-2,7)&&barrier(i-1,2)));
                     }
                 }

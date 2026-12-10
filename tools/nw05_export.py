@@ -2037,6 +2037,10 @@ def _graph_render_dimensions(
     graph-pass rename cannot silently change the certified artifact size.
     """
 
+    if any(node.operator_id == "nw.render.raster_passes" for node in optimized.nodes):
+        import nw06_raster
+        return nw06_raster.effective_render_extent(document)
+
     film_roots = [document.nodes[node.node_id] for node in optimized.nodes
                   if node.operator_id == "nw.shader.film"]
     if film_roots:

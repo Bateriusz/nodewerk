@@ -18,6 +18,8 @@ SCREEN_LAYERS_FIXTURE = "screen-layers"
 JOINT_FIXTURE = "joint-material-layers"
 BUNT_FIXTURE = "candytron-bunt-mixed"
 BUNT_NATIVE_HELPER = "tools/ci/bunt_film_native.py"
+BUNT_PROOF_INPUTS = frozenset({"samples/candytron-opening/bunt.nwgraph",
+                              "fixtures/release-samples/joint-material-layers/stock.nwgraph"})
 POSTLIGHT_FIXTURE = "layered-solid-material"
 JOINT_NATIVE_HELPER = "tools/ci/joint_material_native.py"
 POSTLIGHT_NATIVE_HELPER = "tools/ci/layered_material_native.py"
@@ -270,4 +272,6 @@ def select(catalog,paths,*,comprehensive=False,explicit=False):
     from fnmatch import fnmatchcase
     if explicit:return {}
     shared=comprehensive or any(any(fnmatchcase(p,pat) for pat in SHARED) for p in paths)
-    return {s:t for s,t in catalog.items() if shared or set(paths).intersection(t["inputs"])}
+    changed=set(paths)
+    return {s:t for s,t in catalog.items() if shared or changed.intersection(t["inputs"])
+            or (s==BUNT_FIXTURE and changed.intersection(BUNT_PROOF_INPUTS))}

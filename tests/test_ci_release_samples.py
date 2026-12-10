@@ -100,6 +100,45 @@ def test_bunt_source_replay_owns_initialization_stages_and_every_return():
     nwp.decode_package(nwp.encode_package(changed),allow_dev=True)
     with pytest.raises(ValueError,match="schedule disagrees with source"):
         delivery.raster_program_rows(document,film,changed)
+
+
+def test_bunt_proof_selection_tracks_both_external_sources_and_rejects_stale_copies():
+    import bunt_film_native as native
+    targets=rs.catalog(ROOT)
+    actual="samples/candytron-opening/bunt.nwgraph"
+    stock="fixtures/release-samples/joint-material-layers/stock.nwgraph"
+    assert set(rs.select(targets,[actual]))=={"candytron-opening",rs.BUNT_FIXTURE}
+    assert set(rs.select(targets,[stock]))=={rs.JOINT_FIXTURE,rs.BUNT_FIXTURE}
+    assert set(rs.select(targets,["fixtures/release-samples/joint-material-layers/README.md"]))=={rs.JOINT_FIXTURE}
+    film=delivery.nw20_composition.read(delivery.nw03_compiler.load_graph(ROOT/targets[rs.BUNT_FIXTURE]["graph"]))
+    for changed in ("a","sdf"):
+        a=(ROOT/actual).read_bytes();s=(ROOT/stock).read_bytes()
+        with pytest.raises(ValueError,match="unchanged"):
+            native.check_sources(film,a+(b"\n" if changed=="a" else b""),s+(b"\n" if changed=="sdf" else b""))
+
+
+def test_bunt_ordinary_coda_replays_only_shared_compositor(tmp_path):
+    from dataclasses import replace
+    from test_nw20_whole_film import _bunt_program,_bunt_structural_package
+    import nwp_package as nwp
+    import nw20_whole_film as whole
+    document,_,_=_bunt_program(False)
+    source=Path(document.source_name).read_text(encoding="utf-8")
+    source=source.replace("node sequence nw.film.compose@",'node tail nw.film.coda@1.0.0 frequency=initialization residency=logical\n'
+        '  param duration 100\n  param text "Bunt"\nnode sequence nw.film.compose@')+"  input coda tail.out\n"
+    document,diagnostics=delivery.nw03_compiler.parse_graph_text(source,source_name=str(document.source_name))
+    assert not diagnostics
+    film=delivery.nw20_composition.read(document)
+    assert film.end==174642 and film.credit is not None
+    lowered=whole.lower_program(document,film,whole.overlay_atlas(film),(1920,1080))
+    resources,params,init,frame,selected,generated,_=lowered
+    model=replace(_bunt_structural_package(False),resources=resources,parameters=params,
+                  initialization=init,frame=frame,root_signatures=whole.program_roots(selected))
+    nwp.decode_package(nwp.encode_package(model),allow_dev=True)
+    rows=delivery.raster_program_rows(document,film,model,lowered)
+    assert len(rows)==len(generated)==29
+    assert all([x[0] for x in row["occurrences"]]==[0] for row in rows[:-1])
+    assert rows[-1]["entry"]=="FilmCompose" and rows[-1]["occurrences"]==[]
 @pytest.mark.parametrize("kind",["unknown","missing","partial","unlisted","duplicate","traversal","foreign","raw","reserved","duplicate-key"])
 def test_declared_roles_fail_closed(tmp_path,kind):
     root=repo(tmp_path);folder=root/FOLDER;mf=folder/"delivery.json"

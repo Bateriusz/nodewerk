@@ -136,7 +136,7 @@ def texture_recipe(raw, label):
                 clean[name] = tuple(edges)
             placements = row["placements"]
             if type(placements) is not list or not 1 <= len(placements) <= 8: fail(at, "expected one to eight placements")
-            placed = []
+            placed, bounds = [], []
             for p in placements:
                 object_exact(p, ("glyph", "origin_q16", "scale_q16"), at+".placement")
                 if p["glyph"] not in clean: fail(at, "undefined glyph")
@@ -149,7 +149,13 @@ def texture_recipe(raw, label):
                     if converted[0] != converted[1]: edges.append(converted)
                 if len(edges) < 3: fail(at, "degenerate glyph placement")
                 placed.append(tuple(edges))
-            layers.append(dict(type="glyph_outline", rgba8=_rgba(row["rgba8"], at+".rgba8"), edges=tuple(placed)))
+                # Conservative half-open pixel bounds, clipped to the image.
+                # A sample outside this box cannot cross the placed outline.
+                points = [v for edge in edges for v in edge]
+                bounds.append(tuple(max(0, min((w,h)[k], min(v[k] for v in points)//65536)) for k in range(2)) +
+                              tuple(max(0, min((w,h)[k], -(-max(v[k] for v in points)//65536))) for k in range(2)))
+            layers.append(dict(type="glyph_outline", rgba8=_rgba(row["rgba8"], at+".rgba8"),
+                               edges=tuple(placed), pixel_bounds=tuple(bounds)))
         else: fail(at, "unsupported layer type")
     return dict(width=w, height=h, base_rgba8=base, layers=tuple(layers))
 
@@ -278,6 +284,28 @@ def _admit_geometry(scene):
         if mesh.dot(nearest,nearest) < .125**2: fail("light", "continuous vertex distance below 1/8")
 
 
+def effective_render_extent(document):
+    """The closed raster leaf shares ordinary NW07/NW06/NW05 precedence.
+
+    Its bitmap recipes are independent of render size. Unlike the legacy
+    NW06 noise-texture closure, it contains no nw.texture dimensions to use
+    as a fallback. Missing output settings therefore retain NW05's 256².
+    """
+    import nw03_compiler as compiler
+    settings = compiler.normalise_nw06_settings(document.settings)
+    def dimension(name, default):
+        try:
+            value = float(str(settings.get(name, default)).strip())
+        except ValueError:
+            return default
+        return max(1, min(8192, int(value))) if math.isfinite(value) and value.is_integer() else default
+    if any(key in settings for key in ("nw07_output_width", "nw07_output_height")):
+        return dimension("nw07_output_width", 1920), dimension("nw07_output_height", 1080)
+    if "nw06_output_width" in settings:
+        return int(settings["nw06_output_width"]), int(settings["nw06_output_height"])
+    return dimension("nw05_output_width", 256), dimension("nw05_output_height", 256)
+
+
 def read(document):
     """Read exactly one presented, fully reached stateless raster closure."""
     nodes=document.nodes
@@ -305,8 +333,8 @@ def read(document):
     duration=integer(rv["duration_ticks"],1,0xfffffffe,render.node_id+".duration")
     aspect=vector(rv["content_aspect"],2,1,65535,"content_aspect",True)
     if math.gcd(*aspect)!=1: fail("content_aspect","expected reduced rational")
-    width=integer(int(document.settings.get("nw06_output_width","1920")),2,8192,"output width")
-    height=integer(int(document.settings.get("nw06_output_height","1080")),2,8192,"output height")
+    width,height=effective_render_extent(document)
+    integer(width,2,8192,"output width");integer(height,2,8192,"output height")
     mg=source(render,"mesh","nw.residency.generate_mesh")
     subdiv=source(mg,"mesh","nw.mesh.subdivide")
     box=source(subdiv,"mesh","nw.mesh.box")

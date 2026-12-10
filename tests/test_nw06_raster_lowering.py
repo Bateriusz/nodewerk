@@ -167,3 +167,35 @@ def test_public_package_cli_uses_same_raster_backend_and_preserves_prior_artifac
     with pytest.raises(compiler.CompilerError,match="no shader or identity overrides"):
         compiler.compile_package(source,package,document=small,allow_test_payloads=True,generated_shaders_override=[])
     assert package.read_bytes()==original
+
+
+@pytest.mark.parametrize("settings,extent",[
+    ({},(1920,1080)),
+    ({"nw06_output_width":None,"nw06_output_height":None},(256,256)),
+    ({"nw07_output_width":"384"},(384,1080)),
+])
+def test_raster_effective_extent_agrees_in_ordinary_cli_and_linked_admission(tmp_path,document,capsys,settings,extent):
+    import nodewerkc
+    import nw20_composition as composition
+    from test_nw06_export import _export_graph
+    changed=deepcopy(document)
+    for key,value in settings.items():
+        if value is None:changed.settings.pop(key)
+        else:changed.settings[key]=value
+    source=tmp_path/"extent.nwgraph";source.write_text(compiler.emit_semantic_graph_text(changed),encoding="utf-8")
+    scene=raster.read(changed);assert (scene.width,scene.height)==extent
+    standalone=_export_graph(tmp_path,source,"ordinary").artifacts[nwp.COMMON_PROFILE_ID].package
+    package=tmp_path/"package.nwp"
+    assert nodewerkc.main(["compile-package",str(source),str(package),"--allow-test-payloads"])==0
+    capsys.readouterr();cli=nwp.decode_package(package.read_bytes(),allow_dev=True)
+    for model in (standalone,cli):
+        color=next(r for r in model.resources if r.name=="color")
+        output=next(r for r in model.resources if r.name=="output")
+        assert (color.width,color.height)==extent and output.size_bytes==16*extent[0]*extent[1]
+    # The current ordinary composition canvas is FHD. A differently sized leaf
+    # must reject there, rather than silently acquire FHD in the linked path.
+    peer=lambda *_:source.read_bytes()
+    assert composition._linked_graph(peer,"extent.nwgraph",*extent)[2]==scene.duration
+    if extent!=(1920,1080):
+        with pytest.raises(ValueError,match="authored canvas"):
+            composition._linked_graph(peer,"extent.nwgraph",1920,1080)

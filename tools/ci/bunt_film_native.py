@@ -380,8 +380,10 @@ def direct_program(source,image,*,allow_dev=False):
 
     raw,manifest=export.extract_embedded_package(image)
     model=nwp.decode_package(raw,allow_dev=allow_dev)
-    need(model.capability.toolchain_dxc_version=="1.8.2407.7"
-         and model.capability.toolchain_identity=="dxc:1.8.2407.7","direct export requires genuine pinned Windows DXIL")
+    versions=rs.load((Path(__file__).resolve().parents[2]/"tools/nw01/tool-version-identities.json").read_bytes())
+    version=model.capability.toolchain_dxc_version
+    need(version in versions["dxc"][compiler.PINNED_DXC_VERSION]["reported_versions"]
+         and model.capability.toolchain_identity=="dxc:"+version,"direct export requires genuine pinned Windows DXIL")
     document=compiler.load_graph(source)
     optimized=optimizer.optimize_graph(document)
     modes=export._generation_mode_map(optimized,export.ExportSettings(byte_ceiling=None))
@@ -393,7 +395,7 @@ def direct_program(source,image,*,allow_dev=False):
         need(len(generated)==len(model.shaders),"direct raster shader count differs from source")
         rows=[{"shader_id":role.shader_id,"entry_point":role.generated.entry_point,"target":role.generated.target,
                "family":role.generated.family,"hlsl_sha256":role.generated.hlsl_sha256,"blob":shader.blob,
-               "measured_dxc_version":"1.8.2407.7"} for role,shader in zip(leaf.shaders,model.shaders,strict=True)]
+               "measured_dxc_version":version} for role,shader in zip(leaf.shaders,model.shaders,strict=True)]
         expected=raster.build_package(materialized,rows,(WIDTH,HEIGHT),semantic_digest=optimized.ir_sha256(),allow_test_payloads=False)
     else:
         roots=compiler._reachable_shader_roots(materialized)
@@ -409,8 +411,19 @@ def direct_program(source,image,*,allow_dev=False):
         need(len(generated)==len(model.shaders),"direct SDF shader count differs from source")
         expected=compiler._build_package(materialized,generated,
              {s.specialization_key:{"blob":actual.blob} for s,actual in zip(generated,model.shaders,strict=True)},
-             semantic_digest=optimized.materialized_semantic_digest(modes),dxc_identity="dxc:1.8.2407.7",
-             dxc_version="1.8.2407.7",optimization="O2",release=True,film_dispatch=dispatch)
+             semantic_digest=optimized.materialized_semantic_digest(modes),dxc_identity="dxc:"+version,
+             dxc_version=version,optimization="O2",release=True,film_dispatch=dispatch)
+        # Standalone export repacks the compiler model through graph-derived
+        # resource and render semantics (including the 256-byte CBV and panel).
+        # Reconstruct the compiler report from source-selected shader roles;
+        # artifact records supply only the already compiled shader bytecode.
+        report={"fixture":{"shaders":[dict(shader_id=i,specialization_id=s.specialization_id,
+            execution_root=s.execution_root or s.specialization_id,execution_order=s.execution_order,
+            output_region=s.output_region,region_count=s.region_count,unfused=s.unfused,
+            blob_sha256=sha(actual.blob)) for i,(s,actual) in enumerate(zip(generated,model.shaders,strict=True),1)]}}
+        need(not optimized.quantization,"direct unchanged SDF witness has unexpected quantization")
+        expected=export._build_graph_derived_package(materialized,optimized,expected,report,
+                 width=WIDTH,height=HEIGHT,dispatch_groups=dispatch.groups)
     need(expected==model,"direct artifact records or source/compiler identity differ from ordinary lowering")
     return {"source_sha256":sha(Path(source).read_bytes()),"exe_sha256":sha(image),"package_sha256":sha(raw),
         "manifest_sha256":sha(manifest),"package_bytes":len(raw),"exe_bytes":len(image),

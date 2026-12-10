@@ -536,6 +536,8 @@ void EncodeCompilerSettings(CanonicalWriter& writer,
     if (settings.nw06_frames_in_flight) values["nw06_frames_in_flight"] = std::to_string(*settings.nw06_frames_in_flight);
     if (settings.nw06_frame_step_numerator) values["nw06_frame_step_numerator"] = std::to_string(*settings.nw06_frame_step_numerator);
     if (settings.nw06_frame_step_denominator) values["nw06_frame_step_denominator"] = std::to_string(*settings.nw06_frame_step_denominator);
+    if (settings.nw07_output_width) values["nw07_output_width"] = std::to_string(*settings.nw07_output_width);
+    if (settings.nw07_output_height) values["nw07_output_height"] = std::to_string(*settings.nw07_output_height);
     writer.MapHeader(static_cast<std::uint32_t>(values.size()));
     for (const auto& [key, value] : values) {
         writer.String(key);
@@ -546,13 +548,15 @@ void EncodeCompilerSettings(CanonicalWriter& writer,
     EncodeQuantization(writer, settings.quantization);
 }
 
-void EmitNw06Settings(std::ostream& out, const CompilerSettings& settings) {
+void EmitRasterSettings(std::ostream& out, const CompilerSettings& settings) {
     if (settings.nw06_ticks_per_second) out << "setting nw06_ticks_per_second " << *settings.nw06_ticks_per_second << "\n";
     if (settings.nw06_output_width) out << "setting nw06_output_width " << *settings.nw06_output_width << "\n";
     if (settings.nw06_output_height) out << "setting nw06_output_height " << *settings.nw06_output_height << "\n";
     if (settings.nw06_frames_in_flight) out << "setting nw06_frames_in_flight " << *settings.nw06_frames_in_flight << "\n";
     if (settings.nw06_frame_step_numerator) out << "setting nw06_frame_step_numerator " << *settings.nw06_frame_step_numerator << "\n";
     if (settings.nw06_frame_step_denominator) out << "setting nw06_frame_step_denominator " << *settings.nw06_frame_step_denominator << "\n";
+    if (settings.nw07_output_width) out << "setting nw07_output_width " << *settings.nw07_output_width << "\n";
+    if (settings.nw07_output_height) out << "setting nw07_output_height " << *settings.nw07_output_height << "\n";
 }
 
 void EncodeResourceDescriptor(CanonicalWriter& writer,
@@ -2914,6 +2918,8 @@ bool ValidateCompilerSettings(const CompilerSettings& settings,
     nw06_range("nw06_frames_in_flight", settings.nw06_frames_in_flight, 2u, 2u);
     nw06_range("nw06_frame_step_numerator", settings.nw06_frame_step_numerator, 1u, 0xffffffffu);
     nw06_range("nw06_frame_step_denominator", settings.nw06_frame_step_denominator, 1u, 0xffffffffu);
+    nw06_range("nw07_output_width", settings.nw07_output_width, 1u, 8192u);
+    nw06_range("nw07_output_height", settings.nw07_output_height, 1u, 8192u);
     if (settings.nw06_output_width.has_value() != settings.nw06_output_height.has_value()) {
         error("nw06_output_width and nw06_output_height must be authored together");
     }
@@ -3699,12 +3705,16 @@ bool ApplySetting(const std::string& key, const std::string& value,
         settings.frequency_policy = value;
     } else if (key == "shader_blob_policy") {
         settings.shader_blob_policy = value;
-    } else if (key == "nw05_output_width" || key == "nw05_output_height") {
+    } else if (key == "nw05_output_width" || key == "nw05_output_height" ||
+               key == "nw07_output_width" || key == "nw07_output_height") {
         std::uint32_t axis = 0;
         if (!FromCharsU32(value, axis) || !axis || axis > 8192u) {
             return invalid(key + " must be a raster axis in 1..8192");
         }
-        (key == "nw05_output_width" ? settings.output_width : settings.output_height) = axis;
+        if (key == "nw05_output_width") settings.output_width = axis;
+        else if (key == "nw05_output_height") settings.output_height = axis;
+        else if (key == "nw07_output_width") settings.nw07_output_width = axis;
+        else settings.nw07_output_height = axis;
     } else if (key == "nw06_ticks_per_second" || key == "nw06_output_width" ||
                key == "nw06_output_height" || key == "nw06_frames_in_flight" ||
                key == "nw06_frame_step_numerator" || key == "nw06_frame_step_denominator") {
@@ -4901,7 +4911,7 @@ std::string BuildCanonicalText(
         << document.profile.requirements_digest << "\n";
     if (document.settings.output_width) out << "setting nw05_output_width " << *document.settings.output_width << "\n";
     if (document.settings.output_height) out << "setting nw05_output_height " << *document.settings.output_height << "\n";
-    EmitNw06Settings(out, document.settings);
+    EmitRasterSettings(out, document.settings);
     out << "setting optimization " << document.settings.optimization << "\n";
     out << "setting deterministic "
         << (document.settings.deterministic ? "true" : "false") << "\n";
@@ -5612,7 +5622,7 @@ std::string EmitDocumentText(const GraphDocument& document) {
         << document.profile.requirements_digest << "\n";
     if (document.settings.output_width) out << "setting nw05_output_width " << *document.settings.output_width << "\n";
     if (document.settings.output_height) out << "setting nw05_output_height " << *document.settings.output_height << "\n";
-    EmitNw06Settings(out, document.settings);
+    EmitRasterSettings(out, document.settings);
     out << "setting optimization " << document.settings.optimization << "\n";
     out << "setting deterministic "
         << (document.settings.deterministic ? "true" : "false") << "\n";

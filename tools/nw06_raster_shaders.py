@@ -135,12 +135,16 @@ def image(scene,index):
                 starts.append(len(flattened))
             metadata.append(array("int4",f"Glyph{li}",("int4("+",".join(str(x) for x in e)+")" for e in flattened)))
             metadata.append(array("uint",f"GlyphStarts{li}",(str(x)+"u" for x in starts)))
+            metadata.append(array("uint4",f"GlyphBounds{li}",("uint4("+",".join(str(x)+"u" for x in box)+")"
+                                                            for box in layer["pixel_bounds"])))
             body.append(f"""{{
         uint covered=0u;
         for(uint sy=0u;sy<4u;++sy)for(uint sx=0u;sx<4u;++sx){{
             int2 sampleQ=int2(pixel)*65536+int2((2u*sx+1u)*8192u,(2u*sy+1u)*8192u);
             bool insideAny=false;
             for(uint glyph=0u;glyph<{len(layer['edges'])}u;++glyph){{
+                uint4 bounds=GlyphBounds{li}[glyph];
+                if(any(pixel<bounds.xy)||any(pixel>=bounds.zw))continue;
                 bool inside=false;
                 for(uint e=GlyphStarts{li}[glyph];e<GlyphStarts{li}[glyph+1u];++e){{
                     int4 edge=Glyph{li}[e];int dy=edge.w;

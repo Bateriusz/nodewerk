@@ -110,6 +110,48 @@ def test_dead_side_closure_rejects(document):
     with pytest.raises(ValueError,match="dead side"): raster.read(changed)
 
 
+def test_glyph_pixel_bounds_cover_clipped_mirrored_and_offscreen_samples(document):
+    import nw06_raster_shaders as shaders
+    sys.path.insert(0,str(ROOT/"tools/ci"))
+    import bunt_raster_reference as reference
+    actual=raster.read(document).textures[1]["layers"][0]
+    assert [(b[2]-b[0],b[3]-b[1]) for b in actual["pixel_bounds"]]==[(57,65),(58,65),(57,65)]
+    changed=deepcopy(document)
+    recipe=json.loads(changed.nodes["digits"].params["recipe"][0])
+    recipe.update(width=16,height=16,base_rgba8=[200,150,100,255])
+    layer=recipe["layers"][0]
+    layer["contours_q16"]={"X":[[[0,0],[65536,0],[65536,65536],[0,65536]]]}
+    layer["placements"]=[
+        {"glyph":"X","origin_q16":[-8192,8192],"scale_q16":[32768,32768]},
+        {"glyph":"X","origin_q16":[65536,49152],"scale_q16":[-16384,16384]},
+        {"glyph":"X","origin_q16":[131072,131072],"scale_q16":[16384,16384]},
+    ]
+    changed.nodes["digits"].params["recipe"]=[json.dumps(recipe)]
+    scene=raster.read(changed);texture=scene.textures[1];layer=texture["layers"][0]
+    assert layer["pixel_bounds"]==((0,2,6,10),(12,12,16,16),(16,16,16,16))
+    # Independently walk exact integer crossings without a bounding guard.
+    # Any inside subsample must belong to its compiler-derived pixel box.
+    for edges,box in zip(layer["edges"],layer["pixel_bounds"],strict=True):
+        for y in range(16):
+            for x in range(16):
+                for sy in range(4):
+                    for sx in range(4):
+                        px=x*65536+(2*sx+1)*8192;py=y*65536+(2*sy+1)*8192;inside=False
+                        for a,b in edges:
+                            dy=b[1]-a[1]
+                            if dy and ((a[1]>py)!=(b[1]>py)):
+                                lhs=(px-a[0])*dy;rhs=(py-a[1])*(b[0]-a[0])
+                                if (lhs<rhs if dy>0 else lhs>rhs):inside=not inside
+                        if inside:assert box[0]<=x<box[2] and box[1]<=y<box[3]
+    assert reference.glyph_coverage(layer,8,8)==0
+    assert reference.texture_pixel(texture,8,8)==(199,149,99,254)
+    hlsl=shaders.image(scene,1)
+    assert "if(any(pixel<bounds.xy)||any(pixel>=bounds.zw))continue;" in hlsl
+    # A skipped outline still reaches the layer-level zero-coverage Fade64;
+    # its two truncated products decay the background even without coverage.
+    assert hlsl.index("continue;")<hlsl.index("for(uint e=")<hlsl.index("color=Fade64(color,")
+
+
 def test_real_studio_edit_save_reopen_restores_native_source_identity(tmp_path,monkeypatch):
     monkeypatch.delenv("NODEWERK_NW03_TEST_DIGEST",raising=False)
     executable=compiler._ensure_nw02_digest_binary()

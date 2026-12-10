@@ -191,21 +191,28 @@ def raster_role_sources(film,model):
     proof=nwp_raster.parse_ownership(model)
     raster=nw20_whole_film.raster_inputs(film)
     starts=[i for i,op in enumerate(model.frame) if op.opcode=="frame.select_cue"]
-    need(len(starts)==len(film.clips),"raster replay requires the ordinary no-coda cue schedule")
+    need(len(starts)==len(film.clips)+(film.credit is not None),"raster replay cue count differs from source")
     sources={s.shader_id:[] for s in model.shaders}
     overlay=None
-    for ordinal,(clip,start,end) in enumerate(zip(film.clips,starts,(*starts[1:],len(model.frame)),strict=True)):
-        need(tuple(a.value for a in model.frame[start].operands)==(clip.start,clip.end,clip.local_start),
+    for ordinal,(start,end) in enumerate(zip(starts,(*starts[1:],len(model.frame)),strict=True)):
+        clip=film.clips[ordinal] if ordinal<len(film.clips) else None
+        clock=(clip.start,clip.end,clip.local_start) if clip is not None else (film.score_end,film.end,0)
+        need(tuple(a.value for a in model.frame[start].operands)==clock,
              "raster replay cue differs from the source-selected local clock")
         body=tuple(model.frame[start+1:end-8])
-        if ordinal in raster:
+        if clip is None:
+            need(body==(nw20_whole_film.ins("frame.set_timeline",("u32",1),("u64",0)),),
+                 "raster coda must contain only the shared timeline and compositor")
+            slots=()
+        elif ordinal in raster:
             banks=[b for b in proof.banks if b.body==body]
             need(len(banks)==1,"raster source occurrence has no unique initialized bank")
             slots=banks[0].shaders
         else:
             slots={a.value for op in body for a in op.operands if a.type=="shader_ref"}
-        source=rs.sha(clip.graph.encode("utf-8"))
-        for slot in slots:sources[slot].append([ordinal,source])
+        if clip is not None:
+            source=rs.sha(clip.graph.encode("utf-8"))
+            for slot in slots:sources[slot].append([ordinal,source])
         suffix=model.frame[end-8:end]
         need(suffix[0].opcode=="frame.global_clock" and suffix[-2].opcode=="frame.dispatch"
              and suffix[-1].opcode=="frame.present","missing shared compositor/Present suffix")
