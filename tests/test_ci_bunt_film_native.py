@@ -159,6 +159,7 @@ def test_bunt_native_failure_stops_before_requesting_the_second_frame(tmp_path,m
     reader=tmp_path/"protocol_only.py"
     reader.write_text('''import hashlib,json,sys
 from pathlib import Path
+assert "--observe-native-failure" in sys.argv
 package=Path(sys.argv[sys.argv.index("--package")+1])
 stats=Path(sys.argv[sys.argv.index("--stats-json")+1])
 print(json.dumps(dict(event="ready",package_sha256=hashlib.sha256(package.read_bytes()).hexdigest(),
@@ -171,7 +172,9 @@ for line in sys.stdin:
    frame_instructions=["frame.draw_indexed_instanced_indirect"],runtime_cpu_submit_ms=5001.25)))
   print('NW_PLAYER_DIAGNOSTICS=[{"code":"ExecutionFenceTimeout","stage":"renderAtTick","message":"protocol simulation only"}]',file=sys.stderr,flush=True)
   print(json.dumps(dict(event="render-failed",ok=False,tick=int(line.split()[1]),exit_code=50,device_removed=False)),flush=True)
- elif line.strip()=="quit":break
+ elif line.strip()=="quit":
+  print("NW_NATIVE_FENCE=stage:shutdown_wait target:1 exit:0 post:1 unit_only:1",file=sys.stderr,flush=True)
+  break
 ''')
     package=tmp_path/"protocol_only.txt";package.write_text("Not a native package")
     real_popen=subprocess.Popen
@@ -183,7 +186,8 @@ for line in sys.stdin:
                                 lambda *a:pytest.fail("a failed frame cannot reach comparison"))
     assert receipt["frames_submitted"]==1 and receipt["frames_captured"]==0
     stderr=(folder/"stderr.log").read_text().splitlines()
-    assert stderr[0]=="render 30000" and stderr[-1]=="quit" and len(stderr)==3
+    assert stderr[0]=="render 30000" and stderr[-2]=="quit" and len(stderr)==4
+    assert stderr[-1].startswith("NW_NATIVE_FENCE=stage:shutdown_wait ")
     files,diagnostics=native._failure_diagnostics(tmp_path,failure.value,receipt)
     assert diagnostics["session"]=={"package_sha256":native.filehash(package),"return_code":0}
     assert "native render/readback failed" in diagnostics["message"]
@@ -191,6 +195,7 @@ for line in sys.stdin:
         "event":"render-failed","ok":False,"tick":30000,"exit_code":50,"device_removed":False}
     assert json.loads(files["failure/stats.json"])["fence_retired"] is False
     assert b'"code":"ExecutionFenceTimeout"' in files["failure/stderr.log"]
+    assert b"NW_NATIVE_FENCE=stage:shutdown_wait target:1 exit:0 post:1 unit_only:1" in files["failure/stderr.log"]
     # This subprocess models the failure protocol only. Its exact observations
     # must survive archive delivery after the producer's temporary files vanish.
     body={**native.base_receipt({}),"outcome":"failed","ordinary":{},"reader":None,"direct":None,
