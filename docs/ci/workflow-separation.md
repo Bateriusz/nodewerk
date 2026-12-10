@@ -290,6 +290,17 @@ Benchmark time to build feedback separately from integration time and
 production availability. Report actual scopes, queue/setup/work time, cache,
 runner minutes and worker policy. Do not invent a speedup for unobserved work.
 
+Preserve the first failing command in a small diagnostic artifact when the
+complete job log is too large or unavailable. The NW-10 command wrapper streams
+the original output, retains at most 64 KiB per command, preserves the actual
+child exit code and records selected source separately from the control SHA.
+Diagnostic records are explicitly nonqualifying; upload them after failure
+without letting them satisfy the failed ledger or completion receipt. Older
+supported source rebuilds lacking the wrapper still execute their original
+commands. The independently approved
+[matched decoder-cost control](native-uhd-distribution.md#matched-decoder-cost-control-amendment)
+keeps the UHD implementation from contaminating the compact decoder comparison.
+
 Exercise the production builder/verifier with the new profile role before
 adoption, and inspect its first postmerge current-main run and all expected
 three-resolution downloads. Do not claim that a premerge simulation proves

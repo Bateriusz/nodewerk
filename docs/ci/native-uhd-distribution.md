@@ -309,3 +309,60 @@ must exercise the real compiler, codec and player configuration before this
 amendment is considered implemented. Final adoption still requires the
 owner's integration decision and inspection of the first real postmerge
 current-main downloads. Rendered-frame and hardware acceptance remain separate.
+
+## Matched decoder-cost control amendment
+
+Independent Astra and Sol design reviews approved this control on 2026-12-10;
+the coordinator recorded PROCEED before implementation. Native UHD introduces
+an additional difference between the ordinary and compact templates: the
+ordinary reader contains the complete native UHD proof and the compact reader
+excludes it. Comparing those two shipping templates no longer isolates decoder
+cost, even if the resulting difference happens to be positive.
+
+| Template role | Compact decoder | Native UHD reader |
+| --- | --- | --- |
+| Ordinary shipping, canonical fallback and its linker control | OFF | ON |
+| Decoder-cost OFF control only | OFF | OFF |
+| Actual compact template and decoder-cost ON measurement | ON | OFF |
+
+`NW13_NATIVE_UHD_READER` defaults to ON in CMake and direct C++ compilation.
+Its effective permission additionally requires both frozen and compact flags
+to be OFF. Setting it ON never enables UHD in either specialized reader.
+Apply the option to every native-UHD descriptor, capacity, final proof and
+History guard. OFF retains the ordinary bounds; it does not change the wire
+format or create another admissible oversized package shape. Specialized
+exports inherit the template option and reject native UHD when it is OFF.
+The authenticated ordinary shared-template contract continues to require ON.
+
+The existing authoring integration owner builds one additional ordinary
+decoder-OFF control with native UHD OFF, before modifying `_LINK_`. Only the
+ledger's decoder-OFF input uses it. Canonical fallback and the exact final
+versus no-elimination linker comparison keep their original shipping roles.
+Before calculating decoder cost, verify actual CMake cache configuration,
+matching release/compiler/linker settings and pinned tool identities; only the
+compact toggle may differ. Reject missing or mismatched scope even when the
+size delta is positive. Retain the matched scope and both PE identities in the
+current measurement, including an archived failed runtime attempt. Existing
+payload identity, imports, mitigations, LTCG and positive qualified-size
+requirements remain. Historical v1 reports are not rewritten.
+
+Exercise real ordinary, UHD-disabled ordinary, compact, frozen and combined
+C++ readers: ordinary accepts the bounded native UHD fixtures; all disabled
+or specialized readers reject them, including explicit UHD ON with compact.
+The disabled ordinary reader must still accept ordinary FHD. Verify exporter
+configuration inheritance, unmatched positive-size controls and missing or
+foreign tool evidence. The actual Windows matched measurement remains a
+hosted integration requirement.
+
+Older supported exact-source delivery rebuilds use their own implementation,
+which predates both the new option and the optional diagnostic helper. Detect
+the available option in the checked-out build configuration and preserve the
+original command path when it is absent. Never substitute newer source bytes
+into a historical rebuild or bypass its ledger/schema commands.
+
+The failed PE-ledger step in [run 48554576284](https://github.com/Bateriusz/nodewerk/actions/runs/48554576284)
+motivated this inspection, but its original first error was unavailable when
+the amendment was designed. The source-level comparison defect is established;
+attributing that particular hosted failure to it still requires command-level
+evidence. Bounded failure capture supplies that evidence on the corrected
+candidate without weakening a failed gate.

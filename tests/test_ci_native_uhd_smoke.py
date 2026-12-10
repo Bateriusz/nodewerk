@@ -9,6 +9,19 @@ import native_uhd_smoke as smoke
 from ci import release_inputs
 
 
+@pytest.mark.parametrize("reader", [None, "OFF"], ids=["missing", "disabled"])
+def test_shared_shipping_template_requires_native_uhd_reader(tmp_path, reader):
+    entries = dict(release_inputs.EXPECTED)
+    if reader is None:
+        entries.pop("NW13_NATIVE_UHD_READER")
+    else:
+        entries["NW13_NATIVE_UHD_READER"] = reader
+    (tmp_path / "CMakeCache.txt").write_text(
+        "".join(f"{key}:BOOL={value}\n" for key, value in entries.items()), encoding="utf-8")
+    with pytest.raises(ValueError, match="configuration mismatch: NW13_NATIVE_UHD_READER"):
+        release_inputs.configuration(tmp_path)
+
+
 @pytest.fixture
 def context(event, monkeypatch):
     monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")

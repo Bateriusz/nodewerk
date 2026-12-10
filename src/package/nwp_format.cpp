@@ -1115,7 +1115,7 @@ bool AdvertisesCueBuffers(const CapabilityRecord& cap) {
         cap.required_frame_instructions.end(), "frame.select_cue") != cap.required_frame_instructions.end();
 }
 
-#if !NW10_COMPACT_PACKAGE
+#if !NW10_COMPACT_PACKAGE && NW13_NATIVE_UHD_READER
 constexpr auto kNativeUhdSurface = 16ull * 3840 * 2160;
 
 bool AdvertisesNativeUhdBuffers(const CapabilityRecord& cap) {
@@ -1150,7 +1150,7 @@ constexpr bool AdvertisesNativeUhdBuffers(const CapabilityRecord&) { return fals
 #endif
 
 std::uint64_t BufferLimit(const ResourceDescriptor& r, bool extended, bool native_uhd) {
-#if !NW10_COMPACT_PACKAGE
+#if !NW10_COMPACT_PACKAGE && NW13_NATIVE_UHD_READER
     if (native_uhd && !extended && NativeUhdSurfaceDescriptor(r)) return kNativeUhdSurface;
 #else
     (void)native_uhd;
@@ -1164,7 +1164,7 @@ std::uint64_t BufferLimit(const ResourceDescriptor& r, bool extended, bool nativ
 }
 
 std::uint64_t CapabilityBufferLimit(bool extended, bool native_uhd) {
-#if !NW10_COMPACT_PACKAGE
+#if !NW10_COMPACT_PACKAGE && NW13_NATIVE_UHD_READER
     if (native_uhd && !extended) return kNativeUhdSurface;
 #else
     (void)native_uhd;
@@ -3564,7 +3564,7 @@ bool ValidateCueFilm(const Package& package, bool& extended) {
 #endif
 
 
-#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION && !NW10_COMPACT_PACKAGE
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION && !NW10_COMPACT_PACKAGE && NW13_NATIVE_UHD_READER
 // A completed native NFS1 program, never a shader-only compiler intermediate.
 // Preparse candidates only bound descriptors; this authorizes larger surfaces.
 bool ValidateNativeUhd(const Package& package) {
@@ -3756,7 +3756,7 @@ bool ValidatePackage(const Package& package,
             "cue film is not an exact bounded Common scene, overlay and audio schedule",
             std::string(kSectionFrame));
 #endif
-#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION && !NW10_COMPACT_PACKAGE
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION && !NW10_COMPACT_PACKAGE && NW13_NATIVE_UHD_READER
     if (!cue_film && package.capability.limit_max_buffer_bytes > kMaxBufferBytes) {
         native_uhd = ValidateNativeUhd(package);
         if (!native_uhd) AddDiagnostic(diagnostics, "package_native_uhd_program",
@@ -4184,7 +4184,7 @@ bool ValidatePackage(const Package& package,
                        op("frame.present", {{Type::ResourceRef, 5u}}) && index==package.frame.size();
             };
             auto sampled_element_limit = table_scene ? kMaxBufferBytes / 16u : 1920ull * 1080u;
-#if !NW10_COMPACT_PACKAGE
+#if !NW10_COMPACT_PACKAGE && NW13_NATIVE_UHD_READER
             if (native_uhd) sampled_element_limit = kNativeUhdSurface / 16u;
 #endif
             if (sampled && (package.history.size() != 1u ||

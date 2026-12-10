@@ -148,6 +148,38 @@ def test_native_uhd_qualification_reuses_integration_and_is_required_before_verd
     assert "native_uhd_smoke" not in workflow("pr-build.yml")
 
 
+@pytest.mark.skipif(not shutil.which("pwsh"), reason="actual PowerShell is required")
+@pytest.mark.parametrize("capture", [False, True])
+@pytest.mark.parametrize("status", [0, 17])
+def test_historical_diagnostic_prefix_runs_the_original_command(tmp_path, capture, status):
+    """Exercise the actual workflow prefix, including a historical helper absence."""
+    integration = workflow("ci.yml")
+    measure = integration.split("      id: nw10_pe_measure\n", 1)[1]
+    function = "        function Get-Nw10DiagnosticPrefix" + measure.split(
+        "        function Get-Nw10DiagnosticPrefix", 1)[1].split("        $outcome =", 1)[0]
+    if capture:
+        helper = tmp_path / "tools/ci/diagnostic_command.py"
+        helper.parent.mkdir(parents=True)
+        shutil.copy2(ROOT / "tools/ci/diagnostic_command.py", helper)
+    (tmp_path / "child.py").write_text(
+        f"import sys\nprint('child: ' + sys.argv[1])\nraise SystemExit({status})\n", encoding="utf-8")
+    harness = tmp_path / "probe.ps1"
+    harness.write_text(textwrap.dedent(function) + '\n' + '\n'.join([
+        '$diagnosticPrefix = @(Get-Nw10DiagnosticPrefix "compatibility-probe")',
+        'python @diagnosticPrefix child.py "literal & value"',
+        'exit $LASTEXITCODE',
+    ]), encoding="utf-8")
+    result = subprocess.run([shutil.which("pwsh"), "-NoProfile", "-File", str(harness)],
+                            cwd=tmp_path, text=True, capture_output=True)
+    assert result.returncode == status, result.stdout + result.stderr
+    assert result.stdout.strip() == "child: literal & value"
+    receipt = tmp_path / "build/nw10-ci-diagnostics/compatibility-probe/diagnostic.json"
+    assert receipt.exists() == capture
+    if capture:
+        observed = json.loads(receipt.read_text(encoding="utf-8"))
+        assert observed["child_exit_code"] == status and observed["qualifying_evidence"] is False
+
+
 def test_complete_production_retry_preserves_prior_immutable_peer_downloads():
     publish = workflow("production-demo.yml").split(
         "    - name: Publish one independently verified three-resolution demo\n", 1)[1]

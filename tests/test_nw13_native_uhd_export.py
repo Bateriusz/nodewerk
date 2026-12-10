@@ -158,3 +158,41 @@ def test_ordinary_uhd_link_rejects_compact_reader_before_linking(tmp_path, monke
         exporter._build_specialized_player(tmp_path / "template.exe", "unused", {
             "film_workload": {"profile": "production-v1"},
             "present_geometry": {"width": 3840, "height": 2160}}, nwp.COMMON_PROFILE_ID)
+
+
+@pytest.mark.parametrize("disabled", ["OFF", "0", "FALSE"])
+def test_ordinary_uhd_link_rejects_disabled_native_reader_before_linking(tmp_path, monkeypatch, disabled):
+    from types import SimpleNamespace
+    monkeypatch.setattr(exporter, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(exporter, "_cmake_build_root_from_template", lambda _: tmp_path)
+    monkeypatch.setattr(exporter, "_template_build_configuration", lambda _: {
+        "NW10_COMPACT_PACKAGE": "OFF", "NW13_NATIVE_UHD_READER": disabled})
+    def forbidden(*_, **__):
+        raise AssertionError("disabled native UHD reader reached a linker")
+    monkeypatch.setattr(exporter, "_specialized_tool_hashes", forbidden)
+    with pytest.raises(exporter.ExportError, match="NW13_NATIVE_UHD_READER=ON"):
+        exporter._build_specialized_player(tmp_path / "template.exe", "unused", {
+            "film_workload": {"profile": "production-v1"},
+            "present_geometry": {"width": 3840, "height": 2160}}, nwp.COMMON_PROFILE_ID)
+
+
+@pytest.mark.parametrize("setting,expected", [(None, "1"), ("OFF", "0")], ids=["default-on", "control-off"])
+def test_native_reader_option_reaches_actual_cmake_decoder_commands(tmp_path, setting, expected):
+    import json
+    import re
+    import shutil
+    import subprocess
+    cmake = shutil.which("cmake")
+    assert cmake, "the portable toolchain must provide CMake"
+    command = [cmake, "-S", str(ROOT), "-B", str(tmp_path / "cmake"), "-G", "Ninja",
+               "-DNW_BUILD_PROFILE=dev", "-DNW_ENFORCE_PINNED_TOOLCHAIN=OFF",
+               "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"]
+    if setting is not None:
+        command.append("-DNW13_NATIVE_UHD_READER=" + setting)
+    result = subprocess.run(command, capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stdout + result.stderr
+    rows = json.loads((tmp_path / "cmake/compile_commands.json").read_text(encoding="utf-8"))
+    decoders = [row for row in rows if row["file"].replace("\\", "/").endswith("/nwp_format.cpp")]
+    assert decoders
+    assert all(re.search(r"(?:^|\s)[-/]DNW13_NATIVE_UHD_READER=" + expected + r"(?=\s|$)",
+                         row["command"]) for row in decoders)

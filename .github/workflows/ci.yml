@@ -972,6 +972,9 @@ jobs:
       run: python tools/ci/product_plan.py check
     - name: Install test runner
       run: python -m pip install pytest
+    - name: Check real Windows diagnostic and historical command behavior
+      if: inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).groups.compact
+      run: python -m pytest -q tests/test_ci_diagnostic_command.py tests/test_ci_workflow_separation.py::test_historical_diagnostic_prefix_runs_the_original_command
     - uses: ./.github/actions/windows-build
     - name: Configure NW-07 release build
       run: cmake --preset nw07-release -DNW_ENFORCE_PINNED_TOOLCHAIN=ON
@@ -1355,7 +1358,15 @@ jobs:
         EXPECTED: ${{ steps.canonical_ready.outputs.digest }}
       if: fromJSON(needs.plan.outputs.plan).groups.compact
     - name: Configure release player template
-      run: cmake --preset nw07-release -B build/compact-on -DNW10_COMPACT_PACKAGE=ON -DNW_ENFORCE_PINNED_TOOLCHAIN=ON
+      shell: pwsh
+      run: |
+        $readerOptions = @()
+        # Older supported source commits retain their original configuration.
+        if (Select-String -Path build/nw07-release/CMakeCache.txt -Pattern '^NW13_NATIVE_UHD_READER:BOOL=' -Quiet) {
+          $readerOptions = @('-DNW13_NATIVE_UHD_READER=OFF')
+        }
+        cmake --preset nw07-release -B build/compact-on -DNW10_COMPACT_PACKAGE=ON -DNW_ENFORCE_PINNED_TOOLCHAIN=ON @readerOptions
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       if: fromJSON(needs.plan.outputs.plan).groups.compact
     - name: Build release player template and clean-system fixture
       run: |-
@@ -1607,9 +1618,19 @@ jobs:
         Get-Content $outcomePath
       if: fromJSON(needs.plan.outputs.plan).groups.compact
     - name: Measure exact PE linker elimination and compact-decoder closure
+      id: nw10_pe_measure
       shell: pwsh
       run: |
         $ErrorActionPreference = "Stop"
+        function Get-Nw10DiagnosticPrefix([string]$stage) {
+          # Compatible historical source rebuilds predate the optional capture
+          # helper. Always execute their original exact-source commands.
+          if (Test-Path "tools/ci/diagnostic_command.py" -PathType Leaf) {
+            return @("tools/ci/diagnostic_command.py", "--stage", $stage,
+              "--out", "$PWD/build/nw10-ci-diagnostics", "--", "python")
+          }
+          return @()
+        }
         $outcome = Get-Content "$PWD/build/nw10-windows-size-outcome.json" -Raw | ConvertFrom-Json
         if ($outcome.compact_candidate_runtime_status -eq "validated_runnable" -or $outcome.canonical_fallback_exit_code -eq 0) {
           $runtimeStatus = "validated_runnable"
@@ -1628,13 +1649,23 @@ jobs:
         $template = Join-Path $PWD "build/compact-on/staging/procedural_image_player/nw_procedural_image_player.exe"
         $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
 
-        # Reuse the decoder-off template built earlier in this same current-head job.
-        # This is not a clean-build reproducibility boundary; rebuilding the
-        # identical CMake target here only adds latency without strengthening
-        # the PE-ledger control.
+        # Shipping and canonical fallback keep the ordinary UHD-capable reader.
         $canonicalTemplate = Join-Path $PWD "build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe"
         if (-not (Test-Path $canonicalTemplate -PathType Leaf)) {
-          throw "Decoder-off PE-ledger control template was not retained from the current-head build: $canonicalTemplate"
+          throw "Canonical player template was not retained from the current-head build: $canonicalTemplate"
+        }
+        $decoderOffTemplate = $canonicalTemplate
+        if (Select-String -Path build/compact-on/CMakeCache.txt -Pattern '^NW13_NATIVE_UHD_READER:BOOL=' -Quiet) {
+          # Isolate decoder cost: both measurement arms exclude native UHD.
+          # Build before _LINK_ changes so only the later linker control loses
+          # elimination. Historical sources without the option keep their
+          # original same-scope template and exact-source ledger implementation.
+          cmake --preset nw07-release -B build/nw10-decoder-cost-off `
+            -DNW_ENFORCE_PINNED_TOOLCHAIN=ON -DNW10_COMPACT_PACKAGE=OFF -DNW13_NATIVE_UHD_READER=OFF
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build/nw10-decoder-cost-off --target nw_procedural_image_player --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $decoderOffTemplate = Join-Path $PWD "build/nw10-decoder-cost-off/staging/procedural_image_player/nw_procedural_image_player.exe"
         }
         # The link-control export must select the same embedded payload mode
         # as the final artifact.  Otherwise the compact payload/decoder cost
@@ -1648,7 +1679,8 @@ jobs:
         $oldLink = $env:_LINK_
         try {
           $env:_LINK_ = "/OPT:NOREF /OPT:NOICF"
-          python tools/nw10_intro.py `
+          $diagnosticPrefix = @(Get-Nw10DiagnosticPrefix "nw10-link-control")
+          python @diagnosticPrefix tools/nw10_intro.py `
             --output "$PWD/build/nw10-intro-link-control" `
             --report "$PWD/build/nw10-intro-link-control-report.json" `
             --canonical-player-template $canonicalTemplate `
@@ -1669,7 +1701,7 @@ jobs:
           "--final-executable", "$PWD/build/nw10-intro/compact/$stem.exe",
           "--linker-baseline-executable", "$PWD/build/nw10-intro-link-control/compact/$stem.exe",
           "--decoder-on-template", $template,
-          "--decoder-off-template", $canonicalTemplate,
+          "--decoder-off-template", $decoderOffTemplate,
           "--final-package", "$PWD/build/nw10-intro/$stem.nwp",
           "--linker-baseline-package", "$PWD/build/nw10-intro-link-control/$stem.nwp",
           "--final-manifest", "$PWD/build/nw10-intro/$stem.manifest.json",
@@ -1683,14 +1715,28 @@ jobs:
         if ($null -ne $runtimeExitCode) {
           $ledgerArgs += @("--runtime-exit-code", [string]$runtimeExitCode)
         }
-        python @ledgerArgs
+        $diagnosticPrefix = @(Get-Nw10DiagnosticPrefix "nw10-pe-ledger")
+        python @diagnosticPrefix @ledgerArgs
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        python tools/schema_validator.py `
+        $diagnosticPrefix = @(Get-Nw10DiagnosticPrefix "nw10-ledger-schema")
+        python @diagnosticPrefix tools/schema_validator.py `
           --document "$PWD/build/nw10-windows-pe-ledger.json" `
           --schema "$PWD/schemas/nw10-windows-pe-ledger.schema.json"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         Get-Content "$PWD/build/nw10-windows-pe-ledger.json"
       if: fromJSON(needs.plan.outputs.plan).groups.compact
+    - name: Retain the exact NW-10 command failure and available reports
+      if: always() && fromJSON(needs.plan.outputs.plan).groups.compact && steps.nw10_pe_measure.outcome != 'skipped'
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw10-command-diagnostics-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_attempt }}
+        path: |
+          build/nw10-ci-diagnostics/
+          build/nw10-windows-size-outcome.json
+          build/nw10-intro-link-control-report.json
+          build/nw10-windows-pe-ledger.json
+        if-no-files-found: warn
+        retention-days: 7
     - name: Fuzz and parity-test the shipped compact decoder
       shell: pwsh
       run: |

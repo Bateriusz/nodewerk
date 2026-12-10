@@ -50,7 +50,7 @@ int main(int argc, char** argv) {
             for (const auto& issue : diagnostics) std::cerr << issue.code << ": " << issue.message << '\n';
             return 3;
         }
-#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION && !NW10_COMPACT_PACKAGE
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION && !NW10_COMPACT_PACKAGE && NW13_NATIVE_UHD_READER
         if (expected == "capacity") {
             const auto static_check = nw::player::ValidateEmittedRequirementsAgainstPackage(model);
             if (!static_check.ok()) {
@@ -73,14 +73,24 @@ int main(int argc, char** argv) {
     return 0;
 }
 ''', encoding="ascii")
-    variants = {"normal": (0, 0), "frozen": (1, 0), "compact": (0, 1), "combined": (1, 1)}
+    # Omit the new definition on the normal reader to prove its default stays
+    # enabled. Explicit ON must not override compact/frozen hard rejection.
+    variants = {
+        "normal": (0, 0, None),
+        "native-uhd-off": (0, 0, 0),
+        "frozen": (1, 0, 1),
+        "compact": (0, 1, 1),
+        "combined": (1, 1, 1),
+    }
 
     def build(item):
-        name, (frozen, compact) = item
+        name, (frozen, compact, native_uhd) = item
         executable = directory / name
         command = [cxx, "-std=c++20", "-O0", "-Wno-unused-function", "-I", str(ROOT / "src"),
                    f"-DNW05_FROZEN_EMBEDDED_SPECIALIZATION={frozen}", f"-DNW10_COMPACT_PACKAGE={compact}",
                    str(source), str(ROOT / "src/package/nwp_format.cpp")]
+        if native_uhd is not None:
+            command.append(f"-DNW13_NATIVE_UHD_READER={native_uhd}")
         if name == "normal":
             command.append(str(ROOT / "src/player/capability_requirements.cpp"))
         subprocess.run([*command, "-o", str(executable)], check=True, capture_output=True, text=True)
@@ -205,7 +215,7 @@ def test_native_uhd_source_variants_capacity_and_specialized_readers(native_read
     # Silent stateless data has minor 0: a frozen rejection must not merely be
     # an unsupported audio/History extension hiding a large-resource admission.
     assert _silent(native_models["stateless-clear"]).version_minor == 0
-    for name in ("frozen", "compact", "combined"):
+    for name in ("native-uhd-off", "frozen", "compact", "combined"):
         _read(native_readers[name], tmp_path, [ordinary, *((key, raw, "reject") for key, raw, _ in positive)])
     assert nwp.MAX_BUFFER_BYTES == 64 * 1024 * 1024
     for size in (nwp.MAX_BUFFER_BYTES + 16, nwp.NATIVE_UHD_SURFACE_BYTES):
@@ -277,4 +287,20 @@ def test_native_uhd_exact_program_rejects_resealed_mutations(native_readers, nat
         with pytest.raises(nwp.PackageValidationError):
             nwp.decode_package(understated, allow_dev=False)
         cases.append((name + "-understated-capacity", understated, "reject"))
-    _read(native_readers["normal"], tmp_path, cases)
+    for reader in native_readers.values():
+        _read(reader, tmp_path, cases)
+
+
+def test_native_uhd_disabled_reader_preserves_source_derived_fhd(native_readers, tmp_path, codec_dxc):
+    targets = {target["id"]: target for target in shipping.catalog(ROOT, "HEAD")}
+    cases = []
+    for identifier in ("nw15.latchkey", "nw14.hotel_corridor.native"):
+        work = tmp_path / identifier
+        work.mkdir()
+        graph, audio, _ = shipping.project_native(ROOT, {"source": "HEAD"}, targets[identifier],
+                                                   shipping.PROFILES[0], work)
+        model = lower_native(graph, audio, work)
+        assert model.capability.limit_max_buffer_bytes <= nwp.MAX_BUFFER_BYTES
+        cases.append((identifier, nwp.encode_package(model), "accept"))
+    for name in ("normal", "native-uhd-off", "compact"):
+        _read(native_readers[name], tmp_path, cases)

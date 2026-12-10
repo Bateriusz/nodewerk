@@ -1752,8 +1752,13 @@ def _template_build_configuration(template_path: Path) -> dict[str, str]:
             "NW_USE_INBOX_UCRT",
             "NW07_CAPTURE_CONTROLS",
             "NW10_COMPACT_PACKAGE",
+            "NW13_NATIVE_UHD_READER",
         }:
             values[key] = value
+    # Older template caches predate the explicit reader option. Their effective
+    # full-reader default is ON, which a fresh configure now writes explicitly.
+    # Compare and propagate that same effective value across the cache upgrade.
+    values.setdefault("NW13_NATIVE_UHD_READER", "ON")
     if values.get("NW_ENFORCE_PINNED_TOOLCHAIN", "").upper() != "ON":
         raise ExportError(
             "release player template was configured without "
@@ -1828,6 +1833,11 @@ def _build_specialized_player(
             and manifest.get("present_geometry") == {"width": 3840, "height": 2160}):
         raise ExportError("native UHD requires the full non-compact package reader",
                           dependency_path=["native_uhd", "specialized_player", "NW10_COMPACT_PACKAGE"])
+    if (inherited.get("NW13_NATIVE_UHD_READER", "ON").upper() != "ON"
+            and manifest.get("film_workload", {}).get("profile") == "production-v1"
+            and manifest.get("present_geometry") == {"width": 3840, "height": 2160}):
+        raise ExportError("native UHD requires NW13_NATIVE_UHD_READER=ON",
+                          dependency_path=["native_uhd", "specialized_player", "NW13_NATIVE_UHD_READER"])
     inherited_hashes = _specialized_tool_hashes(inherited)
     if build_root.resolve() != template_root.resolve() and (build_root / "CMakeCache.txt").exists():
         # Reject a reused child cache that already belongs to a different
@@ -1885,6 +1895,7 @@ def _build_specialized_player(
         "NW_USE_INBOX_UCRT",
         "NW07_CAPTURE_CONTROLS",
         "NW10_COMPACT_PACKAGE",
+        "NW13_NATIVE_UHD_READER",
     ):
         if name in inherited:
             value = inherited[name]
