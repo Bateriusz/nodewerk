@@ -57,6 +57,7 @@ struct Options {
     bool session = false;
     bool allow_software_adapter = false;
     bool profile_gpu_stages = false;
+    bool observe_native_failure = false;
     std::string capture_dir;
     std::string stats_path;
     std::uint64_t memory_budget_bytes = 0u;
@@ -68,7 +69,7 @@ void Usage() {
         "usage: nodewerk-studio-preview --package <nwp> [--tick N] "
         "[--width N] [--height N] [--capture-dir DIR] "
         "[--memory-budget N] [--stats-json PATH] [--session] "
-        "[--allow-software-adapter] [--visible] [--profile-gpu-stages]\n");
+        "[--allow-software-adapter] [--visible] [--profile-gpu-stages] [--observe-native-failure]\n");
 }
 
 bool ParseU64(const char* text, std::uint64_t* value) {
@@ -125,11 +126,14 @@ bool ParseArgs(int argc, char** argv, Options* options) {
             options->allow_software_adapter = true;
         } else if (arg == "--profile-gpu-stages") {
             options->profile_gpu_stages = true;
+        } else if (arg == "--observe-native-failure") {
+            options->observe_native_failure = true;
         } else {
             return false;
         }
     }
-    return !options->package_path.empty() && (!options->profile_gpu_stages || options->headless);
+    return !options->package_path.empty() &&
+           (options->headless || (!options->profile_gpu_stages && !options->observe_native_failure));
 }
 
 void AppendJsonEscaped(std::string* out, const std::string& value) {
@@ -698,6 +702,7 @@ int main(int argc, char** argv) {
     config.enable_validation = false;
     config.allow_software_adapter = options.allow_software_adapter;
     config.profile_gpu_stages = options.profile_gpu_stages;
+    config.observe_native_failure = options.observe_native_failure;
     config.profile_history_reuse = options.profile_gpu_stages;
     config.memory_budget_bytes = options.memory_budget_bytes;
     config.force_non_aliased_plan = true;

@@ -381,6 +381,7 @@ def adapter_from(ready, package_sha):
 def capture_session(reader, package, directory, tick, rows, expected_adapter, deadline, receipt):
     stats_path = directory/"stats.json"
     command = [str(reader), "--package", str(package), "--session", f"--{ADAPTER_POLICY}",
+               "--observe-native-failure",
                "--width", str(WIDTH), "--height", str(HEIGHT), "--stats-json", str(stats_path),
                "--capture-dir", str(directory)]
     started = time.monotonic()
@@ -555,6 +556,7 @@ def main():
     receipt = {"role":ROLE,"plan":plan["id"],"source_commit":revision,"source_tree":plan["tree"],
                "workflow_run":os.environ["GITHUB_RUN_ID"],"workflow_attempt":os.environ["GITHUB_RUN_ATTEMPT"],
                "extent":EXTENT,"adapter_policy":ADAPTER_POLICY,"host_seconds":HOST_SECONDS,
+               "reader_observation":"--observe-native-failure",
                "cleanup_seconds":CLEANUP_SECONDS,"arm_order":[label for label,_ in ARM_TICKS],"arms":outcomes,
                "scope":"One-cue, untitled 160x90 diagnostic Common observations.",
                "status":"failed"}

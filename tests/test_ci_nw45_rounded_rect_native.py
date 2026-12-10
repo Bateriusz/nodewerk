@@ -151,6 +151,7 @@ mode = (arm.parent/'mode').read_text()
 with (arm.parent/'calls').open('a') as log:
     print(arm.name, file=log, flush=True)
     assert args.count('--allow-software-adapter') == 1 and '--session' in args
+    assert args.count('--observe-native-failure') == 1
     adapter = dict(adapter_vendor_id=1,adapter_device_id=2,adapter_subsystem_id=3,adapter_luid_low=4,
                    adapter_luid_high=-1,adapter_is_software=True,driver_version='1',windows_build_number=26100)
     if mode == 'adapter' and arm.name == 'room-before':
@@ -221,3 +222,161 @@ def test_stock_protocol_one_render_each_and_stop_first_failure(tmp_path,source_c
     assert (tmp_path/"calls").read_text().splitlines() == commands
     if mode == "timeout":
         assert time.monotonic()-started < 3.
+
+
+# D3D interfaces are stand-ins. The four functions controlling wait,
+# shutdown, and release are compiled from the build-time authoring overlay.
+_SHUTDOWN_FIXTURE = r'''
+#include <cassert>
+#include <cstdint>
+#include <cstring>
+#include <memory>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#define _WIN32 1
+#define NW_STUDIO_NATIVE_OBSERVATION 1
+using HANDLE = void*;
+using HRESULT = int;
+using DWORD = unsigned long;
+constexpr HRESULT S_OK = 0;
+constexpr DWORD WAIT_OBJECT_0 = 0, WAIT_TIMEOUT = 258, WAIT_FAILED = 0xffffffff;
+constexpr DWORD kFenceTimeoutMs = 5000;
+constexpr bool FAILED(HRESULT value) { return value < 0; }
+enum class ExitCode { Success, GpuSubmissionFailed, ExecutionFenceTimeout, DeviceRemoved };
+struct Resource { void Release() {} };
+using ID3D12Resource = Resource;
+struct ID3D12Device : Resource {};
+struct ID3D12Fence : Resource {
+    std::uint64_t completed = 16;
+    std::vector<std::uint64_t> registrations;
+    std::uint64_t GetCompletedValue() { return completed; }
+    HRESULT SetEventOnCompletion(std::uint64_t target, HANDLE) {
+        registrations.push_back(target);
+        return S_OK;
+    }
+};
+struct StudioFenceTrace {
+    std::uint64_t before{};
+    HRESULT event_result{};
+    DWORD wait_result{}, wait_error{};
+    bool read_before{}, registered_event{}, waited{};
+};
+struct StageResult {
+    std::string_view stage;
+    std::uint64_t target;
+    ExitCode result;
+    bool operator==(const StageResult&) const = default;
+};
+std::vector<StageResult> observed;
+std::vector<DWORD> outcomes;
+std::size_t calls = 0;
+DWORD WaitForSingleObject(HANDLE value, DWORD timeout) {
+    assert(timeout == 5000 && calls < outcomes.size());
+    const DWORD result = outcomes[calls++];
+    if (result == WAIT_OBJECT_0) {
+        auto& fence = *static_cast<ID3D12Fence*>(value);
+        fence.completed = fence.registrations.back();
+    }
+    return result;
+}
+DWORD GetLastError() { return 7; }
+void CloseHandle(HANDLE) {}
+struct PlatformState {
+    struct Frame { std::uint64_t fence_value; Resource *upload{}, *command_list{}, *allocator{}; };
+    struct Slot { Resource *upload{}, *resource{}; };
+    struct Pipeline { Resource* pipeline_state{}; };
+    struct Root { Resource* root_signature{}; };
+    struct Window { void Destroy() {} } window;
+    struct Profile { int allocation_bytes() const { return 0; } void Reset() {} } stage_profile;
+    std::vector<Frame> frames{{17}};
+    std::vector<Slot> resources;
+    std::vector<Pipeline> pipelines;
+    std::vector<Root> root_signatures;
+    std::vector<Resource*> backbuffers;
+    std::vector<std::pair<Resource*,int>> deferred_readbacks;
+    Resource *package_heap{}, *display_texture{}, *display_pipeline{}, *display_root_signature{},
+             *timestamp_readback{}, *timestamp_heap{}, *rtv_heap{}, *cbv_srv_uav_heap{}, *sampler_heap{},
+             *swapchain{}, *queue{}, *adapter{}, *factory{};
+    int display_texture_allocation_bytes{};
+    ID3D12Fence* fence{};
+    ID3D12Device* device{};
+    HANDLE fence_event{};
+    bool device_removal_observed = false;
+};
+class PackagePlayer {
+public:
+    struct Config { bool observe_native_failure = true; } config_;
+    std::unique_ptr<PlatformState> platform_ = std::make_unique<PlatformState>();
+    bool initialized_ = true, shutting_down_ = false, minimized_ = false, suspended_ = false;
+    int sampled_history_cache_ = 0, shutdown_count_ = 0;
+    bool sampled_history_reuse_enabled_ = false;
+    ExitCode last_exit_ = ExitCode::Success;
+    ExitCode Fail(ExitCode code, const char*, const char*, const char*, const char*, const char*,
+                  const char*, const char*) { return last_exit_ = code; }
+    bool CheckD3D12Validation(const char*) { return false; }
+    void RemoveEngineResourceAllocation(int) {}
+    void ReleaseAliasedResourceHeap(Resource*) {}
+    ExitCode WaitForAllFrames(const char* stage);
+    ExitCode shutdown();
+    void ReleasePlatform() noexcept;
+};
+// @wait@
+ExitCode ObserveStudioFenceWait(const char* stage, ID3D12Device*, ID3D12Fence* fence,
+                               std::uint64_t target, HANDLE event, DWORD timeout, bool&) {
+    StudioFenceTrace trace{};
+    const ExitCode result = WaitForFenceValue(fence,target,event,timeout,&trace);
+    observed.push_back({stage,target,result});
+    return result;
+}
+// @shutdown@
+
+void exercise(std::uint64_t completed, std::vector<DWORD> schedule, ExitCode expected,
+              std::vector<StageResult> records, bool observe = true) {
+    ID3D12Fence fence;
+    fence.completed = completed;
+    ID3D12Device device;
+    PackagePlayer player;
+    player.platform_->fence = &fence;
+    player.platform_->device = &device;
+    player.platform_->fence_event = &fence;
+    player.config_.observe_native_failure = observe;
+    calls = 0;
+    outcomes = std::move(schedule);
+    observed.clear();
+    assert(player.shutdown() == expected && player.shutdown_count_ == 1 && player.platform_ == nullptr);
+    assert(calls == outcomes.size() && fence.registrations == std::vector<std::uint64_t>(calls,17));
+    assert(observed == records);
+}
+int main() {
+    using enum ExitCode;
+    exercise(16,{WAIT_OBJECT_0},Success,{{"shutdown_wait",17,Success}});
+    exercise(UINT64_MAX,{},DeviceRemoved,{{"shutdown_wait",17,DeviceRemoved},
+                                        {"release_platform_wait",17,DeviceRemoved}});
+    exercise(16,{WAIT_TIMEOUT,WAIT_OBJECT_0},ExecutionFenceTimeout,{{"shutdown_wait",17,ExecutionFenceTimeout},
+                                                                 {"release_platform_wait",17,Success}});
+    exercise(16,{WAIT_OBJECT_0},Success,{},false);
+}
+'''
+
+
+def test_generated_shutdown_observes_first_wait_and_only_existing_fallback(tmp_path):
+    overlay = tmp_path/"overlay"
+    subprocess.run([sys.executable, ROOT/"tools/nw08_authoring_runtime_overlay.py",
+                    "--repo-root",ROOT,"--output-dir",overlay],check=True)
+    code = (overlay/"package_player.cpp").read_text()
+
+    def function_body(begin, end):
+        start = code.index(begin)
+        return code[start:code.index(end,start)]
+
+    wait = function_body("ExitCode WaitForFenceValue(",
+                         '#if NW_STUDIO_NATIVE_OBSERVATION\n#include "studio/nw_studio_native_observation.h"')
+    drain = function_body("ExitCode PackagePlayer::WaitForAllFrames(","bool PackagePlayer::CheckDeviceRemoved(")
+    shutdown = function_body("ExitCode PackagePlayer::shutdown()", "std::string PackagePlayer::diagnostics_json()")
+    source = tmp_path/"shutdown.cpp"
+    source.write_text(_SHUTDOWN_FIXTURE.replace("// @wait@",wait).replace("// @shutdown@",drain+shutdown))
+    executable = tmp_path/"shutdown-probe"
+    subprocess.run(["c++","-std=c++20","-Wall","-Wextra","-Werror",source,"-o",executable],check=True)
+    subprocess.run([executable],check=True)
