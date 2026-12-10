@@ -124,9 +124,9 @@ def test_official_artifact_must_belong_to_current_upload_window_and_exact_name()
 
 
 def test_exact_tracked_legacy_source_is_independently_interpreted_not_imported(tmp_path, monkeypatch):
-    assets, song, roles, cues = facts.expected_source(ROOT)
+    assets, song, roles, authored = facts.expected_source(ROOT)
     assert assets == ROOT / "fixtures/nw12a"
-    assert song.startswith(b"NWAS") and len(roles) == 2*len(cues)+4
+    assert song.startswith(b"NWAS") and len(roles) == 2*len(authored["cues"])+4
     for role, (_, record) in roles.items():
         pid = role.split(":")[0]
         if pid == "release":

@@ -16,14 +16,17 @@ ROOT_PATHS = (
     "tools/ci/nw12a_verdict_bootstrap.py",
     "tools/ci/nw12a_verdict_entry.py", "tools/ci/nw12a_verdict.py",
     "tools/ci/nw12a_side_archive.py", "tools/ci/nw12a_side_verify.py", "tools/ci/wait_oracle.py",
-    "tools/nwp_package.py", "tools/nwp_raster.py", "tools/nwp_retained.py",
-    "tools/nw06_retained_layout.py", "tools/film_scene_table.py", "tools/film_surface_screen.py",
+    "tools/nwp_package.py", "tools/nwp_raster.py", "tools/nwp_raster_multipart.py", "tools/nwp_retained.py",
+    "tools/nw06_multipart_layout.py", "tools/nw06_retained_layout.py", "tools/film_scene_table.py", "tools/film_surface_screen.py",
     "tools/offline_shader_pack.py", "tools/audio_song.py", "tools/dependency_check.py",
     "tools/audio_demo.py", "tools/audio_demo_capture.py", "tools/ci/nw12a_warp_probe.cpp",
     "fixtures/nw12a/PLAY-NEON-BREACH.cmd", "fixtures/nw12a/README.txt",
-    "fixtures/nw12a/development-score.json", "fixtures/nw12a/finale.txt", "fixtures/nw12a/glyphs.txt",
+    "fixtures/nw12a/story.json", "fixtures/nw12a/development-score.json", "fixtures/nw12a/finale.txt", "fixtures/nw12a/glyphs.txt",
     "fixtures/nw12a/hotel_echo.nwgraph", "fixtures/nw12a/neon_breach.nwgraph",
     "fixtures/nw12a/orbit_atlas.nwgraph", "fixtures/nw12a/portal_particles.nwgraph",
+    "fixtures/nw12a/neon_breach_instances.hlsl", "fixtures/nw12a/neon_breach_scene.hlsli",
+    "fixtures/nw12a/neon_breach_scene_vs.hlsl", "fixtures/nw12a/neon_breach_scene_ps.hlsl",
+    "fixtures/nw12a/neon_breach_tonemap.hlsl",
 )
 
 

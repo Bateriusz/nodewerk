@@ -10,7 +10,7 @@ import time
 from urllib.parse import urlparse
 from urllib.request import build_opener, HTTPRedirectHandler, Request
 
-from nw12a_archive_authority import EarlierUpload, archive_inventory, _time
+from nw12a_archive_authority import EarlierUpload, api_zip_digest, archive_inventory, upload_zip_digest, _time
 from nw12a_side_archive import _MAX_INPUT, read_members, sha
 from nw12a_side_verify import PREVIEW, PRODUCER, RELEASE, canonical, typed_json, verify_cases
 from wait_oracle import Api, authenticated, nw12a_terminal_receipt
@@ -40,10 +40,10 @@ class _ArchiveRedirect(HTTPRedirectHandler):
 
 def _download(api: Api, artifact: dict, destination: Path, cap: int):
     identifier = artifact.get("id")
-    digest = artifact.get("digest")
+    digest = api_zip_digest(artifact.get("digest"))
     size = artifact.get("size_in_bytes")
     if (type(identifier) is not int or not _ID.fullmatch(str(identifier)) or type(size) is not int
-            or not 1 <= size <= cap or type(digest) is not str or not re.fullmatch("sha256:[a-f0-9]{64}", digest)):
+            or not 1 <= size <= cap):
         raise ValueError("missing bounded GitHub immutable archive metadata")
     if destination.exists():
         raise ValueError("NW12A verifier only downloads into a fresh path")
@@ -62,7 +62,7 @@ def _download(api: Api, artifact: dict, destination: Path, cap: int):
                 raise ValueError("NW12A ZIP length or time exceeded independently approved limit")
             check.update(chunk)
             file.write(chunk)
-    if total != size or f"sha256:{check.hexdigest()}" != digest:
+    if total != size or check.hexdigest() != digest:
         raise ValueError("downloaded NW12A ZIP differs from exact Actions metadata")
     return destination
 
@@ -230,7 +230,7 @@ def verify_live(snapshot: Path, scratch: Path, env: dict) -> None:
     for role, admitted in inventory.items():
         row, expected_zip = _bind_artifact(api, name=admitted.name, marker=side[role],
                                            run=run, start=current["run_started_at"])
-        if row.get("digest") != admitted.digest or expected_zip != admitted.digest[7:]:
+        if api_zip_digest(row.get("digest")) != admitted.digest or upload_zip_digest(expected_zip) != admitted.digest:
             raise ValueError("NW12A upload step, immutable archive ID and service digest disagree")
         archive = _download(api, row, scratch / f"{role}.zip", _MAX_INPUT)
         if role == "release":
@@ -239,4 +239,7 @@ def verify_live(snapshot: Path, scratch: Path, env: dict) -> None:
             previews = read_members(archive, PREVIEW)
     verify_cases(inputs, proof, context, {"id": generated_id, "inventory_sha256": generated["digest"]},
                  snapshot=snapshot, release_side=releases, preview_side=previews)
-    print("NW12A verified read-only exact Windows runtime and explicit side archives; no physical execution")
+    if requested:
+        print("NW12A verified authenticated runtime receipts and independently decoded both explicit archives; no physical execution")
+    else:
+        print("NW12A verified authenticated runtime and structured frame receipts; no side archive or independent pixel claim")

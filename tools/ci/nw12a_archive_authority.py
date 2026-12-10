@@ -16,7 +16,7 @@ import stat
 import subprocess
 from tempfile import TemporaryDirectory
 import time
-from typing import Callable, Mapping
+from typing import Callable, Mapping, NewType
 
 _SHA1 = re.compile(r"[0-9a-f]{40}")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -27,6 +27,23 @@ _SAFE_COMPONENT = re.compile(r"[A-Za-z0-9_.-]+")
 _MAX_FILES = 128
 _MAX_OBJECT_BYTES = 16 * 1024 * 1024
 _MAX_SNAPSHOT_BYTES = 48 * 1024 * 1024
+
+
+ZipDigest = NewType("ZipDigest", str)
+
+
+def api_zip_digest(value: object) -> ZipDigest:
+    """GitHub REST uses the exact prefixed SHA-256 form."""
+    if type(value) is not str or not value.startswith("sha256:"):
+        raise ValueError("malformed Actions ZIP digest")
+    return upload_zip_digest(value[7:])
+
+
+def upload_zip_digest(value: object) -> ZipDigest:
+    """The upload-action marker contains the full bare lowercase 64 hex digits."""
+    if type(value) is not str or not _SHA256.fullmatch(value):
+        raise ValueError("malformed Actions ZIP digest")
+    return ZipDigest(value)
 
 
 def _positive(value: object) -> bool:
@@ -61,7 +78,7 @@ class Artifact:
     name: str
     run: int
     created: datetime
-    digest: str
+    digest: ZipDigest | None
     expired: bool
 
 
@@ -85,14 +102,10 @@ def _artifact(row: object, run: int) -> Artifact:
             or not isinstance(workflow, dict) or type(workflow.get("id")) is not int
             or workflow["id"] != run or type(row.get("expired")) is not bool):
         raise ValueError("malformed or foreign run artifact row")
-    digest = row.get("digest")
-    if not (type(digest) is str and digest.startswith("sha256:") and _SHA256.fullmatch(digest[7:])):
-        # Older unrelated Actions artifacts may predate service digests; only
-        # NW12A side rows need this field. Do not waive it in that namespace.
-        if name.casefold().startswith(_PREFIX) or digest is not None:
-            raise ValueError("malformed Actions ZIP digest")
-        digest = ""
-    return Artifact(identifier, name, run, _time(row.get("created_at")), digest[7:], row["expired"])
+    value = row.get("digest")
+    # Old unrelated artifacts may predate service digests. Scoped side rows cannot.
+    digest = None if value is None and not name.casefold().startswith(_PREFIX) else api_zip_digest(value)
+    return Artifact(identifier, name, run, _time(row.get("created_at")), digest, row["expired"])
 
 
 def archive_inventory(
