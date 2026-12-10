@@ -16,8 +16,10 @@ SOLID_SURFACE_FIXTURE = "solid-surface"
 PROJECTED_FIXTURE = "projected-material"
 SCREEN_LAYERS_FIXTURE = "screen-layers"
 JOINT_FIXTURE = "joint-material-layers"
+POSTLIGHT_FIXTURE = "layered-solid-material"
 JOINT_NATIVE_HELPER = "tools/ci/joint_material_native.py"
-FIXTURES = {FIXTURE, MEDIA_FIXTURE, SOLID_SURFACE_FIXTURE, PROJECTED_FIXTURE, SCREEN_LAYERS_FIXTURE, JOINT_FIXTURE}
+POSTLIGHT_NATIVE_HELPER = "tools/ci/layered_material_native.py"
+FIXTURES = {FIXTURE, MEDIA_FIXTURE, SOLID_SURFACE_FIXTURE, PROJECTED_FIXTURE, SCREEN_LAYERS_FIXTURE, JOINT_FIXTURE, POSTLIGHT_FIXTURE}
 JOB = "windows-release-samples"
 ROLE = "editable-release-samples.v1"
 SCORES = {
@@ -52,7 +54,7 @@ SAMPLE_DELIVERY_INPUTS = (
     "tools/ci/release_samples.py", "tools/ci/release_sample_delivery.py",
     "tools/ci/production_targets.py", "tools/ci/product_plan.py", "tools/ci/payload.py",
     "tools/ci/solid_surface_shader_verify.py", "tools/ci/solid_surface_dxil_validator.cc",
-    "tools/ci/film_shader_roles.py", "tools/ci/film_role_demand.py",
+    "tools/ci/film_shader_roles.py", "tools/ci/film_role_demand.py", POSTLIGHT_NATIVE_HELPER,
 )
 SHARED = ("tools/nodewerkc.py","tools/nw20*.py","tools/nw02*.py","tools/nw03*.py","tools/nw05*.py",
           "tools/nw07*.py","tools/nw08*.py","tools/nw13*.py","tools/film_*.py","tools/audio_*.py",
