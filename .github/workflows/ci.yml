@@ -2603,6 +2603,8 @@ jobs:
       receipt: ${{ steps.receipt.outputs.receipt }}
       generated: ${{ steps.generated.outputs.digest }}
       gpu: ${{ steps.gpu.outputs.digest }}
+      rounded_rect: ${{ steps.rounded_rect.outputs.artifact-digest }}
+      rounded_rect_id: ${{ steps.rounded_rect.outputs.artifact-id }}
     steps:
     - uses: actions/checkout@v4
       with:
@@ -2617,6 +2619,24 @@ jobs:
     - name: Install test runner
       run: python -m pip install pytest
     - uses: ./.github/actions/windows-build
+    - name: Observe the NW-45 rounded-rectangle control and actual near views
+      if: fromJSON(needs.plan.outputs.plan).nw45_rounded_rect_proof
+      shell: pwsh
+      run: |
+        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        python tools/ci/profile_command.py tools/ci/nw45_rounded_rect_native.py `
+          --dxc $dxc --directory "$env:RUNNER_TEMP/nw45-rounded-rect-observation" `
+          --scratch "$env:RUNNER_TEMP/nw45-rounded-rect-scratch"
+        exit $LASTEXITCODE
+    - name: Retain the NW-45 observation, including its first failure
+      if: always() && fromJSON(needs.plan.outputs.plan).nw45_rounded_rect_proof
+      uses: actions/upload-artifact@v4
+      id: rounded_rect
+      with:
+        name: nw45-rounded-rect-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/nw45-rounded-rect-observation/
+        if-no-files-found: warn
+        retention-days: 7
     - name: Confirm pinned offline DXC is available
       shell: pwsh
       run: |

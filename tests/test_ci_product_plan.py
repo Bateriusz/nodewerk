@@ -21,8 +21,34 @@ def states(p):
     needs["windows-nw23-proof"]["outputs"].update(comparison="2"*64,comparison_id="102")
     needs[pp.WHOLE_FILM_JOB]["outputs"].update(signal="3"*64,signal_id="103",rings="5"*64,rings_id="105")
     if p.get("section_loft_proof"):needs[pp.WHOLE_FILM_JOB]["outputs"].update(loft="6"*64,loft_id="106")
+    if p.get("nw45_rounded_rect_proof"):
+        needs["windows-native-proofs"]["outputs"].update(rounded_rect="7"*64,rounded_rect_id="107")
     needs[pp.release_samples.JOB]["outputs"].update(samples="4"*64,samples_id="104")
     return needs
+
+def test_nw45_proof_routes_source_only_and_requires_its_artifact():
+    job = "windows-native-proofs"
+    source = plan([pp.NW45_ROUNDED_RECT_SOURCE])
+    assert source["nw45_rounded_rect_proof"] and source["jobs"][job]
+    assert not source["groups"]["core"] and not source["jobs"]["generated-runtime"]
+    assert source["release_samples"].keys() == {"nw45-stairwell"}
+    for path in ("tools/film_solid_postlight.py", "tools/nw03_compiler.py", "src/studio/nw_studio_preview_host.cpp",
+                 "tools/ci/nw45_rounded_rect_native.py", "src/package/nwp_format.cpp"):
+        assert plan([path])["nw45_rounded_rect_proof"], path
+    for path in ("docs/architecture/contract.md", "samples/nw45-stairwell/README.md",
+                 "fixtures/nw14/hotel_corridor.production.json"):
+        assert not plan([path])["nw45_rounded_rect_proof"], path
+    assert plan([], event="schedule")["nw45_rounded_rect_proof"]
+    assert not plan([], event="workflow_dispatch", profile="audio")["nw45_rounded_rect_proof"]
+
+    peer = states(source)
+    pp.verdict(source, peer)
+    peer[job]["outputs"].pop("rounded_rect_id")
+    with pytest.raises(ValueError, match="malformed rounded_rect payload receipt"):
+        pp.verdict(source, peer)
+    peer[job]["result"] = "failure"
+    with pytest.raises(ValueError, match="windows-native-proofs: required=True, actual=failure"):
+        pp.verdict(source, peer)
 
 def test_owned_plans():
     d=plan(["docs/architecture/contract.md"]); assert d["docs_only"] and not any(d["jobs"].values())
