@@ -1453,6 +1453,95 @@ def test_shared_headless_warp_runner_requires_native_exit_and_fresh_timestamps(t
         warp.run(artifacts, reports)
 
 
+@pytest.mark.parametrize("fault", [
+    None, "probe-failed", "probe-malformed", "probe-timeout", "missing-selected", "wrong-selected",
+    "duplicate-selected", "stale-launch", "foreign-commit", "wrong-role", "wrong-pe", "wrong-package",
+    "binding-stale", "binding-duplicate", "binding-specialization", "pe-before-launch",
+    "missing-report", "unsupported-with-samples", "nonfinite", "unpaired", "short-run", "timeout",
+])
+def test_nw52_stock_observation_keeps_four_fresh_distinct_bound_arms(tmp_path, monkeypatch, fault):
+    import hashlib
+    from types import SimpleNamespace
+    import nw11_warp_smoke as warp
+
+    source, luid = "d" * 40, "00000001:0123ABCD"
+    rows = []
+    for arm in warp.COMMON:
+        # Same bytes for baseline and fallback of each family; launches must still be distinct.
+        spec = "analytic" if "analytic" in arm else "common"
+        file = tmp_path / (arm + ".exe")
+        file.write_bytes(spec.encode())
+        rows.append({"file": file.name, "specialization": spec,
+                     "sha256": hashlib.sha256(file.read_bytes()).hexdigest(),
+                     "package_sha256": hashlib.sha256(("nwp:" + spec).encode()).hexdigest(),
+                     "canonical_package_sha256": "a" * 64})
+    bindings = {"commit": source, "artifacts": rows}
+    if fault == "binding-stale":
+        bindings["commit"] = "0" * 40
+    if fault == "binding-duplicate":
+        rows.append(rows[0].copy())
+    if fault == "binding-specialization":
+        rows[0]["specialization"] = "mesh"
+    if fault == "pe-before-launch":
+        (tmp_path / rows[0]["file"]).write_bytes(b"foreign PE")
+    (tmp_path / "nw11-production-binding.json").write_text(json.dumps(bindings))
+    launches = {}
+
+    def invoke(cmd, **kw):
+        if cmd[1:] == ["--hosted-warp-luid"]:
+            assert Path(cmd[0]).name == "nw11_capability_probe.exe" and kw["timeout"] == 10
+            if fault == "probe-timeout":
+                raise warp.subprocess.TimeoutExpired(cmd, 10)
+            return SimpleNamespace(returncode=int(fault == "probe-failed"),
+                                   stdout=b"arbitrary" if fault == "probe-malformed" else (luid + "\r\n").encode())
+        def option(key):
+            return cmd[cmd.index(key) + 1]
+
+        arm = Path(cmd[0]).stem
+        assert option("--role") == arm and option("--commit") == source
+        assert option("--adapter-luid") == luid and kw["timeout"] == 60
+        report = Path(option("--benchmark-json"))
+        assert not report.exists()
+        if fault == "timeout":
+            raise warp.subprocess.TimeoutExpired(cmd, 60)
+        launch = option("--launch-id")
+        assert launch and launch not in launches.values()
+        launches[arm] = launch
+        row = next(r for r in rows if r["file"] == Path(cmd[0]).name)
+        record = {"format": "nw11-raw-run.v1", "task": "NW-11", "role": arm, "status": "eligible",
+                  "launch_id": launch, "tested_commit": source, "executable_sha256": row["sha256"],
+                  "package_sha256": row["package_sha256"], "adapter": {"adapter_luid": luid},
+                  "timing": {"warmup_start_qpc_ms": 99, "measurement_start_qpc_ms": 100,
+                             "measurement_end_qpc_ms": 1200},
+                  "measurement": {"gpu_time_samples": [0.2], "cpu_submit_samples": [0.1]}}
+        for problem, key, wrong in (("stale-launch", "launch_id", "old"), ("foreign-commit", "tested_commit", "f"*40),
+                                    ("wrong-role", "role", "other"), ("wrong-pe", "executable_sha256", "0"*64),
+                                    ("wrong-package", "package_sha256", row["canonical_package_sha256"])):
+            if fault == problem:
+                record[key] = wrong
+        if fault == "nonfinite":
+            record["measurement"]["gpu_time_samples"] = [float("nan")]
+        if fault == "unpaired":
+            record["measurement"]["cpu_submit_samples"] = [1, 2]
+        if fault == "short-run":
+            record["timing"]["measurement_end_qpc_ms"] = 100.25
+        if fault != "missing-report":
+            report.write_text(json.dumps(record))
+        marker = "NODEWERK_SELECTED_ADAPTER_LUID=" + luid + "\n"
+        stderr = {"wrong-selected": marker.replace(luid, "00000000:00000000"),
+                  "missing-selected": "", "duplicate-selected": marker * 2}.get(fault, marker)
+        return SimpleNamespace(returncode=3 if fault == "unsupported-with-samples" else 0,
+                               stderr=stderr, stdout=marker)  # stdout does not authenticate selection
+
+    monkeypatch.setattr(warp.subprocess, "run", invoke)
+    if fault:
+        with pytest.raises(ValueError):
+            warp.run(tmp_path, tmp_path / "out", observe_commit=source)
+    else:
+        warp.run(tmp_path, tmp_path / "out", observe_commit=source)
+        assert tuple(launches) == warp.COMMON and len(set(launches.values())) == 4
+
+
 def test_nw11_toolchain_payload_and_dependency_records(
     tmp_path: Path,
 ) -> None:

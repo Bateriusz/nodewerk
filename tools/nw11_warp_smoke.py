@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import math
+import re
+import uuid
 from pathlib import Path
 import subprocess
 import sys
@@ -11,7 +15,80 @@ import sys
 COMMON = ("nw11_common_baseline", "nw11_common_analytic", "nw11_fallback_common", "nw11_fallback_analytic")
 
 
-def run(directory: Path, output: Path) -> None:
+def _warp_luid(directory: Path) -> str:
+    # Input directory is the existing verified gpu-ready payload, after embedding.
+    probe = directory / "nw11_capability_probe.exe"
+    try:
+        result = subprocess.run([str(probe.resolve()), "--hosted-warp-luid"],
+                                capture_output=True, timeout=10)
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError("DXGI WARP query timed out") from exc
+    if result.returncode or not re.fullmatch(rb"[0-9A-F]{8}:[0-9A-F]{8}\r?\n", result.stdout):
+        raise ValueError(f"DXGI WARP adapter query failed (exit {result.returncode})")
+    return result.stdout.strip().decode("ascii")
+
+
+def _bindings(directory: Path, commit: str) -> dict:
+    data = json.loads((directory / "nw11-production-binding.json").read_bytes())
+    if not re.fullmatch("[0-9a-f]{40}", commit) or not isinstance(data, dict) or data.get("commit") != commit:
+        raise ValueError("missing or stale post-embed source identity")
+    rows = data.get("artifacts")
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        raise ValueError("missing post-embed artifacts")
+    expected = {}
+    for name in COMMON:
+        filename = name + ".exe"
+        matches = [row for row in rows if row.get("file") == filename]
+        if len(matches) != 1:
+            raise ValueError(f"{name}: missing or duplicate post-embed binding")
+        row = matches[0]
+        if (row.get("specialization") != ("analytic" if name.endswith("_analytic") else "common")
+                or not all(isinstance(row.get(k), str) and re.fullmatch("[0-9a-f]{64}", row[k])
+                           for k in ("sha256", "package_sha256"))
+                or hashlib.sha256((directory / filename).read_bytes()).hexdigest() != row["sha256"]):
+            raise ValueError(f"{name}: wrong specialization or post-embed PE identity")
+        expected[name] = row
+    return expected
+
+
+def _check_observation(name: str, data: dict, stderr: str, luid: str, commit: str,
+                       launch: str, bound: dict) -> None:
+    marker = "NODEWERK_SELECTED_ADAPTER_LUID="
+    selected = [line for line in stderr.splitlines() if line.startswith(marker)]
+    fields = {"format": "nw11-raw-run.v1", "task": "NW-11", "launch_id": launch,
+              "tested_commit": commit, "role": name, "status": "eligible",
+              "executable_sha256": bound["sha256"], "package_sha256": bound["package_sha256"]}
+    if selected != [marker + luid] or not isinstance(data, dict) or any(
+            data.get(k) != v for k, v in fields.items()):
+        raise ValueError(f"{name}: wrong actual selected adapter, launch or embedded identity")
+    measured = data.get("measurement")
+    if not isinstance(measured, dict):
+        raise ValueError(f"{name}: missing frame observations")
+    gpu, cpu = measured.get("gpu_time_samples"), measured.get("cpu_submit_samples")
+
+    def numbers(values, *, positive):
+        return isinstance(values, list) and bool(values) and all(
+            type(x) in (float, int) and math.isfinite(x) and (x > 0 if positive else x >= 0)
+            for x in values)
+    timing = data.get("timing")
+    if not isinstance(timing, dict):
+        raise ValueError(f"{name}: missing stock measurement interval")
+    clock = [timing.get(k) for k in ("warmup_start_qpc_ms", "measurement_start_qpc_ms",
+                                     "measurement_end_qpc_ms")]
+    if (not numbers(clock, positive=True) or not clock[0] <= clock[1] < clock[2]
+            or not 1000 <= clock[2] - clock[1] <= 60000):
+        raise ValueError(f"{name}: inconsistent one-second stock measurement interval")
+    if not numbers(gpu, positive=True) or not numbers(cpu, positive=False) or len(gpu) != len(cpu):
+        raise ValueError(f"{name}: missing, invalid or unpaired frame observations")
+    # The stock synchronous software path waits for the frame fence before
+    # mapping its two timestamp queries. This is not a draw or pixel oracle.
+
+
+def run(directory: Path, output: Path, *, observe_commit: str | None = None) -> None:
+    strict = observe_commit is not None
+    if strict:
+        bindings = _bindings(directory, observe_commit)
+        luid = _warp_luid(directory)
     output.mkdir(parents=True, exist_ok=True)
     for name in COMMON:
         executable = directory / (name + ".exe")
@@ -21,6 +98,10 @@ def run(directory: Path, output: Path) -> None:
         report.unlink(missing_ok=True)
         command = [str(executable.resolve()), "--allow-software", "--headless", "--benchmark-json",
                    str(report.resolve()), "--warmup-seconds", "0", "--runs", "1", "--run-seconds", "1"]
+        if strict:
+            launch = uuid.uuid4().hex
+            command.extend(["--adapter-luid", luid, "--launch-id", launch, "--commit", observe_commit,
+                            "--role", name])
         try:
             result = subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=60)
         except subprocess.TimeoutExpired as exc:
@@ -31,9 +112,12 @@ def run(directory: Path, output: Path) -> None:
         if result.returncode != 0:
             raise ValueError(f"{name}: hosted WARP command-path exited {result.returncode}")
         try:
-            samples = json.loads(report.read_text(encoding="utf-8"))["measurement"]["gpu_time_samples"]
+            data = json.loads(report.read_text(encoding="utf-8"))
+            samples = data["measurement"]["gpu_time_samples"]
         except (OSError, ValueError, KeyError, TypeError) as exc:
             raise ValueError(f"{name}: no fresh, readable GPU timing report at {report}") from exc
+        if strict:
+            _check_observation(name, data, result.stderr, luid, observe_commit, launch, bindings[name])
         if not isinstance(samples, list) or not samples:
             raise ValueError(f"{name}: hosted WARP command-path produced no GPU timestamp samples")
         print(f"{name}: hosted WARP command-path recorded {len(samples)} GPU timestamps", flush=True)
@@ -43,9 +127,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--executables", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--observe-commit", metavar="FULL_SHA",
+                        help="Opt in to DXGI WARP selection and per-launch post-embed identity checks.")
     args = parser.parse_args()
     try:
-        run(args.executables, args.output)
+        run(args.executables, args.output, observe_commit=args.observe_commit)
     except (OSError, ValueError) as exc:
         print(f"NW11 hosted WARP: {exc}", file=sys.stderr)
         return 1
