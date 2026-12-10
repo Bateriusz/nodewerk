@@ -71,12 +71,18 @@ def test_hosted_reader_reuse_authenticates_build_without_borrowing_draw_result(t
 
 
 def test_retained_native_stage_remains_selected_after_unrelated_diagnostic_failure():
-    import yaml
-    workflow=yaml.safe_load((ROOT/".github/workflows/ci.yml").read_text(encoding="utf-8"))
-    steps=workflow["jobs"]["windows-native-proofs"]["steps"]
-    stage=next(s for s in steps if s.get("name")=="Observe the retained Debris house and fragment receiver")
-    assert "!cancelled()" in stage["if"]
-    assert "release_samples['debris-village-study']" in stage["if"]
-    assert not stage.get("continue-on-error",False)
-    assert "--reader-receipt" in stage["run"] and "--expected-revision" in stage["run"]
-    assert "--persistence" not in stage["run"]
+    import re
+    # Match the checked-in workflow's step boundaries, as the existing CI
+    # contract tests do. The portable runner installs pytest, not PyYAML.
+    workflow=(ROOT/".github/workflows/ci.yml").read_text(encoding="utf-8")
+    native=workflow.split("\n  windows-native-proofs:\n",1)[1]
+    native=re.split(r"(?m)^  [a-z][a-z0-9-]+:\s*$",native,maxsplit=1)[0]
+    [stage]=[step for step in native.split("\n    - ")
+             if step.startswith("name: Observe the retained Debris house and fragment receiver\n")]
+    [condition]=re.findall(r"(?m)^      if: (.+(?:\n        .+)*)",stage)
+    assert "!cancelled()" in condition
+    assert "release_samples['debris-village-study']" in condition
+    continued=re.findall(r"(?m)^      continue-on-error: (.+)$",stage)
+    assert continued in ([],["false"])
+    assert "--reader-receipt" in stage and "--expected-revision" in stage
+    assert "--persistence" not in stage
