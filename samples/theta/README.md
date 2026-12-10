@@ -5,14 +5,18 @@ clock. Open `theta.nwgraph` in Nodewerk Studio, with the ten editable
 Common scene graphs and JSON peers beside it. The soundtrack is an original
 procedural timing-marker sequence, not a reconstruction of the music.
 
-The saved `wormhole.nwgraph` supplies samples 333914 through 834782. It
+The saved `wormhole.nwgraph` supplies samples 333914 through 959999. It
 generates two displaced 255-cell face-grid bands, bends and centers the
 actual pair, draws 26 affine instances, then draws a separate flash grid.
 Source material and camera timing use the same sampled clock. The output
 adds the masked Theta layer before subtracting the FR layer, with RGB
 saturation at each step. The masks use fresh editable rectangle shapes.
-The master retains its opening white overlay and resumes Generation 11 at
-local sample 834783.
+The wormhole continues through original event 39 (beats 38–46), after the
+last title has faded at beat 40. At beat 46 the master resumes Generation 11
+at its original local sample 960000, under the white hold. The opening
+overlay and cross-cut flash timing are unchanged. The cross-cut rises over
+beats 42–46, holds to 48 and falls to 52; its scalar white smoothstep is
+not the original per-channel linear Screen ramp.
 
 The height lookup uses periodic wide-truncated Q16 coordinates. The original
 signed overflow result at large coordinates remains unknown. The source
@@ -65,7 +69,7 @@ windows, title order and placement intervals, score hash and observed source
 peers against the independent authoring ledger. The report separates the
 authored prefix from the full reference timeline. Negative controls mutate
 in-memory admitted records (one-tick clip/title drift, stale score identity,
-missing peer and reordered clips); they check the witness, not the compiler.
+missing peer, reordered clips, the old beat-40 cut and a reset return clock); they check the witness, not the compiler.
 They do not change the saved graphs or authoring ledger.
 
 On Windows the optional sample helper runs the same check, then invokes the
