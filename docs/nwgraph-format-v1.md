@@ -71,6 +71,11 @@ two-digit `\xHH` escapes are decoded first, so `8"00"` and
 `"\x38\x30\x30"` also denote `800`. Unterminated quotes and non-ASCII token
 separators are rejected. The same six bounds apply to programmatic documents;
 this is an explicit field list, not acceptance of arbitrary `nw06_*` keys.
+Physical source lines end only at LF, matching the native reader. CRLF remains
+valid, and CR, vertical tab and form feed can separate tokens within a physical
+line. Unicode line separators cannot terminate a value or comment or introduce
+another setting. Public validation reads the original UTF-8 bytes without
+universal-newline conversion, and diagnostic line numbers count physical LFs.
 
 Studio binds canonical evaluation to the current document model. It retains
 the original source bytes when that model is unchanged and emits its current

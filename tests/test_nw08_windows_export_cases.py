@@ -130,3 +130,44 @@ def test_decoded_contract_rejects_independent_artifact_defects(structural_packag
         schedule["frames_in_flight"] = 3
     with pytest.raises(ValueError, match="NW06 saved-source export"):
         integration._nw06_decoded_contract(package, schedule)
+
+
+def test_reencoded_swapped_post_shader_identifiers_are_rejected(structural_package):
+    package = replace(structural_package, shaders=[
+        replace(row, shader_id={8: 9, 9: 8}.get(row.shader_id, row.shader_id))
+        for row in structural_package.shaders])
+    # This is a valid, freshly encoded container. Its unchanged dispatch IDs
+    # now select the wrong actual decoded entry points.
+    decoded = nwp.decode_package(nwp.encode_package(package), allow_dev=True)
+    with pytest.raises(ValueError, match="dispatch work or shader binding"):
+        integration._nw06_decoded_contract(decoded, {"frames_in_flight": 2})
+
+
+@pytest.mark.parametrize("phase,index", [("initialization", index) for index in range(5)] + [("frame", 0), ("frame", 1)])
+def test_reencoded_incomplete_or_excess_dispatch_work_is_rejected(structural_package, phase, index):
+    rows = list(getattr(structural_package, phase))
+    opcode = "init.dispatch" if phase == "initialization" else "frame.dispatch"
+    position = [number for number, row in enumerate(rows) if row.opcode == opcode][index]
+    operands = list(rows[position].operands)
+    operands[0] = replace(operands[0], value=1 if operands[0].value != 1 else 2)
+    rows[position] = replace(rows[position], operands=tuple(operands))
+    package = replace(structural_package, **{phase: rows})
+    decoded = nwp.decode_package(nwp.encode_package(package), allow_dev=True)
+    with pytest.raises(ValueError, match="dispatch work or shader binding"):
+        integration._nw06_decoded_contract(decoded, {"frames_in_flight": 2})
+
+
+def test_reencoded_consistent_shader_renumbering_keeps_actual_entry_bindings(structural_package):
+    def instructions(rows):
+        return [replace(row, operands=tuple(replace(operand, value=operand.value + 100)
+                    if operand.type == "shader_ref" else operand for operand in row.operands)) for row in rows]
+    package = replace(structural_package,
+        shaders=[replace(row, shader_id=row.shader_id + 100) for row in structural_package.shaders],
+        initialization=instructions(structural_package.initialization), frame=instructions(structural_package.frame))
+    decoded = nwp.decode_package(nwp.encode_package(package), allow_dev=True)
+    result = integration._nw06_decoded_contract(decoded, {"frames_in_flight": 2})
+    assert [(row["entry_point"], row["shader_id"], row["groups"]) for row in result["frame_dispatches"]] == [
+        ("BloomCS", 108, (20, 12, 1)), ("TonemapCS", 109, (40, 23, 1))]
+    assert result["initialization_dispatch_bindings"][0]["groups"] == (1024, 1, 1)
+    assert result["graphics_pipeline"]["vertex"]["shader_id"] == 106
+    assert result["graphics_pipeline"]["pixel"]["shader_id"] == 107

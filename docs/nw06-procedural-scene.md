@@ -231,6 +231,12 @@ the source, IR, materialized, artifact, and tool identities. Independent package
 decoding checks the nine shader entries, procedural initialization, vertex and
 index storage, indexed indirect draw, color/depth/bloom/Present sizes, exact
 timeline parameters, and the delivered two-frame schedule.
+Every initialization and post dispatch resolves its shader reference to the
+decoded entry point and checks work dimensions derived from the independent
+source recipe and decoded resource counts. The graphics pipeline binds the
+selected SceneVS/ScenePS pair. Tests re-encode valid containers with exchanged
+post shader IDs or incorrect dispatch work and require rejection; consistently
+renumbering all shader references preserves their semantic bindings.
 
 The aggregate `gui_cli_export_equivalence` check passes in an ordinary run only
 when both the existing NW-07 pair and this NW-06 pair pass. Missing, failed, or

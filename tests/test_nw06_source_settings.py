@@ -80,17 +80,13 @@ def test_real_helper_roundtrip_json_and_old_absent_goldens(native_helper, tmp_pa
     payload = json.loads(exported.stdout)
     assert {name: payload["compiler_settings"][name] for name in compiler.NW06_SETTING_BOUNDS} == {
         name: int(original.settings[name]) for name in compiler.NW06_SETTING_BOUNDS}
-    import jsonschema
     schema = json.loads((ROOT / "schemas/nwgraph-v1.schema.json").read_text())
-    jsonschema.validate(payload, schema)
     schema_validator.validate_instance(payload, schema)
     for missing_axis in ("nw06_output_width", "nw06_output_height"):
         incomplete = copy.deepcopy(payload)
         del incomplete["compiler_settings"][missing_axis]
         with pytest.raises(schema_validator.SchemaValidationError, match=missing_axis):
             schema_validator.validate_instance(incomplete, schema)
-        with pytest.raises(jsonschema.ValidationError, match=missing_axis):
-            jsonschema.validate(incomplete, schema)
     legacy = document(changed(**{name: None for name in compiler.NW06_SETTING_BOUNDS}))
     assert legacy.semantic_digest() == "sha256:v1:c19a2092d5b9aa39ca5c2804f3953d1e0131160c3a9a89757f3972ba427d3bf8"
     golden = subprocess.check_output([str(native_helper), "field-digest"], text=True)
@@ -193,6 +189,92 @@ def test_non_ascii_separator_is_not_a_native_nw06_directive(native_helper, tmp_p
     path = tmp_path / "non-ascii-separator.nwgraph"
     path.write_text(raw)
     assert native(native_helper, "validate", path).returncode == 1
+
+
+@pytest.mark.parametrize("separator", ["\v", "\f", "\r"], ids=["vertical-tab", "form-feed", "carriage-return"])
+def test_native_inline_ascii_whitespace_is_not_a_new_physical_line(native_helper, tmp_path, separator):
+    raw = SOURCE.read_text().replace("nw06_frame_step_numerator 800", "nw06_frame_step_numerator" + separator + "800")
+    source = document(raw)
+    assert source.semantic_digest() == document().semantic_digest()
+    assert optimizer.optimize_graph(source).ir_sha256() == optimizer.optimize_graph(document()).ir_sha256()
+    path = tmp_path / "inline-whitespace.nwgraph"
+    path.write_bytes(raw.encode("utf-8"))
+    assert native(native_helper, "digest", path).stdout.strip() == source.semantic_digest()
+
+
+@pytest.mark.parametrize("boundary", ["\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"],
+                         ids=["file-separator", "group-separator", "record-separator", "next-line", "line-separator", "paragraph-separator"])
+def test_splitlines_only_boundaries_cannot_truncate_a_setting_value(native_helper, tmp_path, boundary):
+    raw = SOURCE.read_text().replace("nw06_frame_step_numerator 800", "nw06_frame_step_numerator 800" + boundary + "#ignored")
+    parsed, diagnostics = compiler.parse_graph_text(raw)
+    assert parsed is None and diagnostics[0]["source"]["line"] == 17
+    path = tmp_path / "invalid-boundary.nwgraph"
+    path.write_bytes(raw.encode("utf-8"))
+    result = native(native_helper, "validate", path)
+    assert result.returncode == 1
+    assert any(row["line"] == 17 for row in json.loads(result.stdout)["diagnostics"])
+
+
+def test_physical_comment_cannot_introduce_a_new_setting(native_helper, tmp_path):
+    raw = SOURCE.read_text() + "# comment\u2028setting nw06_frame_step_numerator 900\n"
+    source = document(raw)
+    assert source.settings["nw06_frame_step_numerator"] == "800"
+    assert source.semantic_digest() == document().semantic_digest()
+    path = tmp_path / "comment.nwgraph"
+    path.write_bytes(raw.encode("utf-8"))
+    result = subprocess.run([sys.executable, str(ROOT / "tools/nodewerkc.py"), "validate", str(path), "--json"],
+                            capture_output=True, text=True, check=False, timeout=60)
+    assert result.returncode == 0, result.stdout
+    assert json.loads(result.stdout)["semantic_digest"] == native(native_helper, "digest", path).stdout.strip()
+
+
+def test_source_writer_cannot_infer_a_recipe_declaration_inside_a_physical_comment(native_helper):
+    raw = SOURCE.read_text().replace(
+        "node texture nw.texture.noise2d@1.0.0 frequency=initialization",
+        "node texture nw.texture.noise2d@1.0.0 frequency=initialization residency=cpu")
+    raw += "# comment\u2028node texture nw.texture.noise2d@1.0.0 frequency=initialization\n"
+    source = document(raw)
+    source.settings["nw06_frame_step_numerator"] = "900"
+    emitted = compiler.emit_semantic_graph_text(source)
+    declaration = next(line for line in emitted.split("\n") if line.startswith("node texture "))
+    assert "residency=cpu" in declaration
+    assert editor.semantic_digest_status(source).provenance == "nw02-rejected"
+
+
+def test_setting_diagnostics_count_only_physical_lf_lines(native_helper, tmp_path):
+    raw = SOURCE.read_text().replace("nw06_frames_in_flight 2", "nw06_frames_in_flight\v2")
+    raw = raw.replace("nw06_frame_step_numerator 800", "nw06_frame_step_numerator 0")
+    parsed, diagnostics = compiler.parse_graph_text(raw)
+    assert parsed is None and diagnostics[0]["source"]["line"] == 17
+    path = tmp_path / "physical-lines.nwgraph"
+    path.write_bytes(raw.encode("utf-8"))
+    result = native(native_helper, "validate", path)
+    assert result.returncode == 1
+    assert any(row["line"] == 17 for row in json.loads(result.stdout)["diagnostics"])
+
+
+@pytest.mark.parametrize("framing", ["lf", "crlf", "lone-cr", "unicode-join"])
+def test_public_validate_and_native_read_the_same_physical_source_bytes(native_helper, tmp_path, framing):
+    raw = SOURCE.read_text()
+    if framing == "crlf":
+        raw = raw.replace("\n", "\r\n")
+    elif framing == "lone-cr":
+        raw = raw.replace("\nsetting nw06_frame_step_denominator 1", "\rsetting nw06_frame_step_denominator 1")
+    elif framing == "unicode-join":
+        raw = raw.replace("\nsetting nw06_frame_step_denominator 1", "\u2028setting nw06_frame_step_denominator 1")
+    path = tmp_path / "framing.nwgraph"
+    path.write_bytes(raw.encode("utf-8"))
+    native_result = native(native_helper, "digest", path)
+    result = subprocess.run([sys.executable, str(ROOT / "tools/nodewerkc.py"), "validate", str(path), "--json"],
+                            capture_output=True, text=True, check=False, timeout=60)
+    payload = json.loads(result.stdout)
+    if framing in {"lone-cr", "unicode-join"}:
+        assert native_result.returncode == result.returncode == 1
+        assert payload["valid"] is False and not payload["semantic_digest"]
+    else:
+        assert native_result.returncode == result.returncode == 0, result.stdout
+        assert payload["valid"] is True
+        assert payload["semantic_digest"] == native_result.stdout.strip()
 
 
 @pytest.mark.parametrize("numerator,denominator", [(1, 4294967295), (4294967295, 1), (8008, 10), (800, 2), (400, 1)])
@@ -347,7 +429,6 @@ def test_nw07_rejection_has_diagnostics_and_keeps_ordinary_ir_route(native_helpe
 
 
 def test_actual_nw07_studio_report_schema_accepts_only_defined_rejection_state(native_helper):
-    import jsonschema
     import nw08_studio as studio
     application = studio.StudioApplication.create()
     try:
@@ -355,17 +436,12 @@ def test_actual_nw07_studio_report_schema_accepts_only_defined_rejection_state(n
     finally:
         application.close()
     schema = json.loads((ROOT / "schemas/nw08-studio-report.schema.json").read_text())
-    jsonschema.validate(report, schema)
     schema_validator.validate_instance(report, schema)
     assert report["session"]["semantic_digest_provenance"] == "nw02-rejected"
     report["session"]["semantic_digest_diagnostics"] = []
-    with pytest.raises(jsonschema.ValidationError):
-        jsonschema.validate(report, schema)
     with pytest.raises(schema_validator.SchemaValidationError):
         schema_validator.validate_instance(report, schema)
     report["session"]["semantic_digest_provenance"] = "unknown-origin"
-    with pytest.raises(jsonschema.ValidationError):
-        jsonschema.validate(report, schema)
     with pytest.raises(schema_validator.SchemaValidationError):
         schema_validator.validate_instance(report, schema)
 

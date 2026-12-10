@@ -205,6 +205,38 @@ def _nw06_decoded_contract(package: nwp.NwpPackage, schedule: dict[str, Any]) ->
     require(len(package.shaders) == 9 and
             {(row.entry_point, row.target) for row in package.shaders} == expected_shaders,
             "the nine selected shader entries differ")
+    shader_by_id = {row.shader_id: row for row in package.shaders}
+    require(len(shader_by_id) == 9, "shader identifiers are not unique")
+    thread_shapes = {
+        "GenerateGeometryCS": (64, 1, 1), "GenerateInstancesCS": (64, 1, 1),
+        "MaterialCS": (1, 1, 1), "CameraDataCS": (1, 1, 1), "LightDataCS": (1, 1, 1),
+        "SceneVS": (1, 1, 1), "ScenePS": (1, 1, 1),
+        "BloomCS": (8, 8, 1), "TonemapCS": (8, 8, 1),
+    }
+    require(all((row.thread_group_x, row.thread_group_y, row.thread_group_z)
+                == thread_shapes[row.entry_point] for row in package.shaders),
+            "decoded shader thread shape differs from its source entry")
+
+    def shader(identifier: int):
+        require(identifier in shader_by_id, "instruction refers to an absent shader")
+        return shader_by_id[identifier]
+
+    def dispatches(rows, opcode: str) -> list[dict[str, Any]]:
+        result = []
+        for row in rows:
+            if row.opcode != opcode:
+                continue
+            require(tuple(operand.type for operand in row.operands) == ("u32", "u32", "u32", "shader_ref"),
+                    "dispatch operand contract differs")
+            selected = shader(row.operands[3].value)
+            require(selected.target == "cs_6_0", "dispatch does not select a compute entry")
+            result.append({"entry_point": selected.entry_point, "shader_id": selected.shader_id,
+                           "groups": tuple(operand.value for operand in row.operands[:3])})
+        return result
+
+    def expected_dispatch(entry: str, work: tuple[int, int, int]):
+        threads = thread_shapes[entry]
+        return entry, tuple((size + group - 1) // group for size, group in zip(work, threads))
     texture, depth, color, bloom, output = (resource(name) for name in ("texture", "depth", "input", "bloom", "output"))
     require((texture.kind, texture.format) == ("texture2d", "DXGI_FORMAT_R8G8B8A8_UNORM")
             and (depth.kind, depth.format) == ("texture2d", "DXGI_FORMAT_D32_FLOAT")
@@ -228,12 +260,45 @@ def _nw06_decoded_contract(package: nwp.NwpPackage, schedule: dict[str, Any]) ->
     }
     actual_uints = {name: uint(name) for name in expected_uints}
     require(actual_uints == expected_uints, "raster or exact rational metadata differs")
+    major, minor = uint("nw06.params.1.major_segments"), uint("nw06.params.1.minor_segments")
+    vertex_count, index_count = major * minor, major * minor * 6
+    instance_count = uint("nw06.params.5.count")
+    require((major, minor, instance_count) == (64, 32, 256)
+            and (uint("nw06.params.1.width"), uint("nw06.params.1.height")) == (texture.width, texture.height)
+            and uint("nw06.params.5.index_count") == index_count,
+            "decoded generator controls differ from the selected source recipe")
+    require(resource("vertices").size_bytes == vertex_count * 32
+            and resource("indices").size_bytes == index_count * 4
+            and resource("instances").size_bytes == instance_count * 80
+            and resource("materials").size_bytes == 32
+            and resource("camera").size_bytes == 48 and resource("light").size_bytes == 32,
+            "decoded procedural storage differs from its generator counts")
     init_ops, frame_ops = ([row.opcode for row in rows] for rows in (package.initialization, package.frame))
     require(init_ops.count("init.dispatch") == 5 and "init.upload_resource" not in init_ops,
             "procedural initialization schedule differs")
     require(init_ops.count("init.create_graphics_pipeline") == 1 and
             frame_ops.count("frame.execute_indirect") == 1 and "frame.draw" not in frame_ops,
             "indexed instanced graphics schedule differs")
+    initialization_dispatches = dispatches(package.initialization, "init.dispatch")
+    expected_initialization = [
+        expected_dispatch("GenerateGeometryCS", (max(texture.width * texture.height, vertex_count, index_count), 1, 1)),
+        expected_dispatch("GenerateInstancesCS", (instance_count, 1, 1)),
+        expected_dispatch("MaterialCS", (resource("materials").size_bytes // 32, 1, 1)),
+        expected_dispatch("CameraDataCS", (resource("camera").size_bytes // 48, 1, 1)),
+        expected_dispatch("LightDataCS", (resource("light").size_bytes // 32, 1, 1)),
+    ]
+    require([(row["entry_point"], row["groups"]) for row in initialization_dispatches] == expected_initialization,
+            "initialization dispatch work or shader binding differs")
+    graphics = next(row for row in package.initialization if row.opcode == "init.create_graphics_pipeline")
+    vertex, pixel = shader(graphics.operands[0].value), shader(graphics.operands[1].value)
+    require((vertex.entry_point, vertex.target, pixel.entry_point, pixel.target)
+            == ("SceneVS", "vs_6_0", "ScenePS", "ps_6_0")
+            and vertex.root_signature_id == pixel.root_signature_id == graphics.operands[2].value,
+            "graphics pipeline does not bind the selected SceneVS/ScenePS pair")
+    selected_graphics = [row for row in package.frame if row.opcode == "frame.set_graphics_pipeline"]
+    require(len(selected_graphics) == 1 and selected_graphics[0].operands[0].value == vertex.shader_id
+            and frame_ops.index("frame.set_graphics_pipeline") < frame_ops.index("frame.execute_indirect"),
+            "indexed draw does not select its created SceneVS/ScenePS pipeline")
     draws = [row for row in package.frame if row.opcode == "frame.execute_indirect"]
     require(resource("args").size_bytes == 20
             and tuple(operand.value for operand in draws[0].operands) == (resource("args").resource_id, 1),
@@ -241,16 +306,19 @@ def _nw06_decoded_contract(package: nwp.NwpPackage, schedule: dict[str, Any]) ->
     present = [row for row in package.frame if row.opcode == "frame.present"]
     require(len(present) == 1 and present[0].operands[0].value == output.resource_id and frame_ops[-1] == "frame.present",
             "Present does not consume the decoded output")
-    dispatches = [tuple(operand.value for operand in row.operands) for row in package.frame if row.opcode == "frame.dispatch"]
-    require(dispatches == [(20, 12, 1, 8), (40, 23, 1, 9)], "bloom/output dispatch extent differs")
+    frame_dispatches = dispatches(package.frame, "frame.dispatch")
+    require([(row["entry_point"], row["groups"]) for row in frame_dispatches] == [
+        expected_dispatch("BloomCS", (bloom.width, bloom.height, 1)),
+        expected_dispatch("TonemapCS", (color.width, color.height, 1)),
+    ], "bloom/output dispatch work or shader binding differs")
     require(schedule.get("frames_in_flight") == 2, "delivered schedule does not use two frames in flight")
-    require(resource("vertices").size_bytes == 2048 * 32 and resource("indices").size_bytes == 12288 * 4,
-            "the source torus vertex/index recipe changed")
     return {"output_extent": [320, 180], "material_extent": [256, 256], "bloom_extent": [160, 90],
             "resources": [row.to_dict() for row in (texture, depth, color, bloom, output)],
             "parameters": actual_uints, "frames_in_flight": schedule["frames_in_flight"],
             "initialization_dispatches": 5, "indexed_indirect_draws": 1,
-            "frame_dispatches": dispatches, "shaders": [row.to_dict() for row in package.shaders]}
+            "initialization_dispatch_bindings": initialization_dispatches,
+            "graphics_pipeline": {"vertex": vertex.to_dict(), "pixel": pixel.to_dict()},
+            "frame_dispatches": frame_dispatches, "shaders": [row.to_dict() for row in package.shaders]}
 
 
 def _nw06_export_case(work: Path, player_template: str, dxc: str, *, allow_test_payloads: bool) -> dict[str, Any]:

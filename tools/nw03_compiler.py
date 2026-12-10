@@ -1193,7 +1193,6 @@ def parse_graph_text(
     source_name: str = "<memory>",
 ) -> tuple[GraphDocument | None, list[dict[str, Any]]]:
     diagnostics: list[dict[str, Any]] = []
-    lines = text.splitlines()
     schema_version = 1
     seen_header = False
     profile_id = ""
@@ -1203,7 +1202,10 @@ def parse_graph_text(
     nodes: dict[str, GraphNode] = {}
     layout: dict[str, tuple[float, float]] = {}
     current: GraphNode | None = None
-    for line_number, raw_line in enumerate(lines, start=1):
+    # Match the native reader's physical LF lines. CR/VT/FF are inline token
+    # whitespace, and Unicode separators cannot end a directive or comment.
+    # Keep the existing token grammar for directives outside the six settings.
+    for line_number, raw_line in enumerate(text.split("\n"), start=1):
         tokens = _tokenize_line(raw_line)
         tokens, setting_lex_error = _nw06_setting_tokens(raw_line, tokens)
         if setting_lex_error:
@@ -1523,7 +1525,7 @@ def emit_semantic_graph_text(document: GraphDocument) -> str:
     """The existing editor's source writer, shared with canonical model binding."""
     settings = normalise_nw06_settings(document.settings)
     implicit_recipes: dict[str, str] = {}
-    for line in document.source_text.splitlines():
+    for line in document.source_text.split("\n"):
         tokens = _tokenize_line(line)
         if (len(tokens) >= 3 and tokens[0] == "node"
                 and tokens[2].split("@", 1)[0] in {"nw.texture.noise2d", "nw.mesh.torus"}
