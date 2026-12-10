@@ -163,6 +163,14 @@ def ordinary_root(root):
     return root
 
 
+def owned_scratch_root(directory):
+    # TemporaryDirectory may use an OS alias (for example a Windows 8.3 TEMP
+    # path). Canonicalize only the private directory we just created, before
+    # writing any members. User-supplied archive roots and members still pass
+    # the unchanged strict ordinary_root/member checks without normalization.
+    return ordinary_root(Path(directory).resolve(strict=True))
+
+
 def write_new(root, name, raw):
     name = members.relative_name(name)
     path = root / name
@@ -403,7 +411,7 @@ def build(plan, identifier, out, dxc, repo=ROOT):
     stage_sources(repo, target, out)
     with tempfile.TemporaryDirectory(prefix="production-distribution-") as temporary:
         profiles, build_facts = (build_native if target["kind"] == "native" else build_film)(
-            repo, plan, target, out, Path(temporary), dxc)
+            repo, plan, target, out, owned_scratch_root(temporary), dxc)
     write_new(out, "README.md", guide(plan, target))
     files = inventory(out)
     checksums = "".join(value + "  " + name + "\n" for name, value in files.items()).encode()
@@ -672,10 +680,11 @@ def verify(plan, identifier, root, repo=ROOT):
     verify_build_facts(receipt["build_facts"], plan, repo, native=target["kind"] == "native")
     need(set(receipt["profiles"]) == {p["name"] for p in PROFILES}, "missing or unknown production resolution")
     with tempfile.TemporaryDirectory(prefix="production-reopen-") as temporary:
+        scratch = owned_scratch_root(temporary)
         for profile in PROFILES:
             row = receipt["profiles"][profile["name"]]
             if target["kind"] == "native":
-                work = Path(temporary) / profile["name"]
+                work = scratch / profile["name"]
                 work.mkdir()
                 verify_native(repo, plan, target, root, profile, row, work)
             else:

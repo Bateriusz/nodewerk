@@ -136,6 +136,9 @@ def test_native_uhd_qualification_reuses_integration_and_is_required_before_verd
     film = integration.split("\n  windows-film:\n", 1)[1].split("\n  windows-native-proofs:\n", 1)[0]
     verdict = integration.split("\n  ci-verdict:\n", 1)[1].split("\n  candidate-delivery-receipt:\n", 1)[0]
     assert "native_uhd_smoke.py build" in film and "--template build/nw07-release/staging/" in film
+    assert film.index("Install authenticated release inputs") < film.index("native_uhd_smoke.py build")
+    assert film.index("native_uhd_smoke.py build") < film.index("Locate authenticated film capability probe")
+    assert film.index("native_uhd_smoke.py build") < film.index("Independently export, smoke-test and measure common/optional artifacts")
     assert "native_uhd_smoke.py verify" in verdict
     assert verdict.index("Require immutable native UHD") < verdict.index("Download the exact native UHD")
     assert verdict.index("native_uhd_smoke.py verify") < verdict.index("- name: Qualified ")

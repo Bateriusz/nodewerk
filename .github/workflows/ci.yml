@@ -2503,6 +2503,34 @@ jobs:
       env:
         CXX: cl.exe
       if: fromJSON(needs.plan.outputs.plan).groups.film
+    - name: Export and inspect real native UHD without graphics execution
+      if: inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).groups.film
+      shell: pwsh
+      run: |
+        python tools/ci/native_uhd_smoke.py build --source $env:CI_REVISION --out build/native-uhd-input --template build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe --dxc (Get-Command dxc.exe).Source
+        exit $LASTEXITCODE
+    - name: Bind the exact native UHD producer inventory
+      if: inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).groups.film
+      id: native_uhd
+      shell: bash
+      run: |
+        python - <<'PY'
+        import hashlib, os
+        from pathlib import Path
+        digest = hashlib.sha256(Path('build/native-uhd-input/receipt.json').read_bytes()).hexdigest()
+        with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+            print('digest=' + digest, file=output)
+        PY
+    - name: Upload native UHD inputs for independent verification
+      if: inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).groups.film
+      id: uploaded_native_uhd
+      uses: actions/upload-artifact@v4
+      with:
+        name: native-uhd-input-${{ github.run_attempt }}-${{ fromJSON(needs.plan.outputs.plan).id }}
+        path: build/native-uhd-input/
+        if-no-files-found: error
+        include-hidden-files: true
+        retention-days: 7
     - name: Locate authenticated film capability probe
       run: python tools/ci/wait_oracle.py capability-probe
       id: probe_ready
@@ -2628,34 +2656,6 @@ jobs:
         if-no-files-found: ignore
         retention-days: 7
       if: always()
-    - name: Export and inspect real native UHD without graphics execution
-      if: inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).groups.film
-      shell: pwsh
-      run: |
-        python tools/ci/native_uhd_smoke.py build --source $env:CI_REVISION --out build/native-uhd-input --template build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe --dxc (Get-Command dxc.exe).Source
-        exit $LASTEXITCODE
-    - name: Bind the exact native UHD producer inventory
-      if: inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).groups.film
-      id: native_uhd
-      shell: bash
-      run: |
-        python - <<'PY'
-        import hashlib, os
-        from pathlib import Path
-        digest = hashlib.sha256(Path('build/native-uhd-input/receipt.json').read_bytes()).hexdigest()
-        with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
-            print('digest=' + digest, file=output)
-        PY
-    - name: Upload native UHD inputs for independent verification
-      if: inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).groups.film
-      id: uploaded_native_uhd
-      uses: actions/upload-artifact@v4
-      with:
-        name: native-uhd-input-${{ github.run_attempt }}-${{ fromJSON(needs.plan.outputs.plan).id }}
-        path: build/native-uhd-input/
-        if-no-files-found: error
-        include-hidden-files: true
-        retention-days: 7
     - name: Record exact-source completion
       run: python tools/ci/product_plan.py receipt --job windows-film
       id: receipt

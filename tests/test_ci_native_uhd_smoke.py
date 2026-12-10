@@ -51,6 +51,40 @@ def test_cross_host_inventory_uses_ordinal_relative_names(tmp_path, monkeypatch)
         h + "  " + p + "\n" for p,h in expected.items())
 
 
+@pytest.mark.parametrize("alternate_layout", [False, True], ids=("history", "stateless"))
+def test_owned_scratch_alias_is_canonical_before_actual_retention(tmp_path, alternate_layout):
+    from nw13_physical_inspection import retain_arm_members
+    # Exercise the actual retained-member helper and both export layouts.
+    # The payload only tests path/PE-trailer binding; other tests prove NWP.
+    real = tmp_path / "owned"
+    real.mkdir()
+    alias = real / ".." / "owned"
+    package, manifest = b"explicit package-path fixture", b"{}"
+    image = exporter.embed_package(build_synthetic_pe64(["kernel32.dll"]), package, manifest)
+    (real / shipping.members.PLAYER).write_bytes(image)
+    stem = shipping.members.PLAYER.removesuffix(".exe")
+    (real / (stem + ".nwp" if alternate_layout else "common.nwp")).write_bytes(package)
+    (real / (stem + ".manifest.json" if alternate_layout else "link-manifest.json")).write_bytes(manifest)
+    measured = {"executable_sha256": shipping.rs.sha(image), "package_sha256": shipping.rs.sha(package),
+                "manifest_file_sha256": shipping.rs.sha(manifest)}
+    assert (alias / shipping.members.PLAYER).is_file()
+    assert not (alias / shipping.members.PLAYER).is_symlink()
+    with pytest.raises(ValueError, match="not an ordinary immutable bundle member"):
+        retain_arm_members(alias, measured)
+    canonical = shipping.owned_scratch_root(alias)
+    assert canonical == real.resolve()
+    retain_arm_members(canonical, measured)
+    assert (canonical / "common.nwp").read_bytes() == package
+    assert (canonical / "link-manifest.json").read_bytes() == manifest
+    # Resolving an owned TemporaryDirectory is not permission to normalize
+    # received archive roots or to accept mutated retained members.
+    with pytest.raises(ValueError, match="missing or linked"):
+        shipping.ordinary_root(alias)
+    (canonical / "common.nwp").write_bytes(b"changed")
+    with pytest.raises(ValueError, match="differs from its embedded"):
+        retain_arm_members(canonical, measured)
+
+
 def test_checkout_proof_accepts_git_eol_normalization_but_rejects_changes(tmp_path):
     shipping.git(tmp_path, "init", "-q")
     shipping.git(tmp_path, "config", "core.autocrlf", "false")

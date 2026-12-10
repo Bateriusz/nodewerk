@@ -119,7 +119,7 @@ def build(source, out, template, dxc, repo=ROOT):
     shipping.write_new(out, CHECKER, checker.read_bytes())
     rows = {}
     with tempfile.TemporaryDirectory(prefix="native-uhd-qualification-") as temporary:
-        work = Path(temporary)
+        work = shipping.owned_scratch_root(temporary)
         with native_build.controlled_exports(repo, template, dxc, "native-uhd.shared-digest-helper", build_jobs=2):
             for target in value["targets"]:
                 local, staged = work / target["id"], out / "targets" / target["id"]
@@ -185,6 +185,7 @@ def verify(source, root, receipt_sha256, repo=ROOT):
     shipping.need(isinstance(receipt["cases"], dict) and set(receipt["cases"]) == set(CASES),
                   "qualification case inventory differs")
     with tempfile.TemporaryDirectory(prefix="native-uhd-reopen-") as temporary:
+        scratch = shipping.owned_scratch_root(temporary)
         for target in value["targets"]:
             row = receipt["cases"][target["id"]]
             shipping.need(isinstance(row, dict) and set(row) == {"profile", "native_decoder"},
@@ -195,7 +196,7 @@ def verify(source, root, receipt_sha256, repo=ROOT):
                 definition, original, _ = shipping.native_source(repo, value, target)
                 shipping.need(shipping.members.member(staged, "source/" + definition["graph"]).read_bytes() == original,
                               "qualification derived source differs")
-            local = Path(temporary) / target["id"]
+            local = scratch / target["id"]
             local.mkdir()
             shipping.verify_native(repo, value, target, staged, PROFILE, row["profile"], local,
                                    expected_arms=("common",))
