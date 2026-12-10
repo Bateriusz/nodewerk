@@ -54,6 +54,15 @@ signed conversion. The stock late-layer multiplier is black at every sampled
 entry and last tick; a wrapped sampler also masks integer-period errors.
 Neither a black frame nor the wrapped result certifies the raw clock.
 
+The donor authority is the complete [qualified Bunt opening graph](https://github.com/Bateriusz/nodewerk/blob/f62341039c856b4b9dc079176ca41bdcd002de82/samples/candytron-opening/bunt.nwgraph), not selected fields or a second local copy.
+The late-layer observations are pinned to the [complete pre-increment
+start004 child](https://github.com/Bateriusz/nodewerk/blob/c29149e338f11e21e99acb80f4177b8fd39b2ed6/samples/candytron/start004.nwgraph).
+The verifier authenticates SHA-256 over Git LF source bytes, then parses
+those same bytes. It also accepts a uniform CRLF checkout by converting
+CRLF to LF; mixed endings, bare CR, BOM and all other byte changes fail.
+These pins describe this source witness only, not a restriction on future
+authorized scene edits. Requalify the witness when changing its baseline.
+
 Nothing here activates a track or changes an exported film. The existing
 start004 child remains an environment witness, not a restored room or actor.
 Actual shader Tick/parameter binding, independent pre-wrap readback and

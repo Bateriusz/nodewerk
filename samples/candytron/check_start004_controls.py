@@ -42,7 +42,15 @@ class ClockControls(unittest.TestCase):
             ("candytron.nwgraph", 'param production "bunt.nwgraph"',
              'param production "start003.nwgraph"', "connected Bunt"),
             ("bunt.nwgraph", "param coordinates camera_position", "param coordinates camera_normal",
-             "two-pass donor"),
+             "Bunt donor: canonical source mismatch"),
+            # Same valid pass and recipe shapes as the accepted donor.
+            ("bunt.nwgraph", "param uv_scale 0.500274658203125 ", "param uv_scale 0.5 ",
+             "Bunt donor: canonical source mismatch"),
+            ("bunt.nwgraph", "[6,5,8,0]", "[7,5,8,0]", "Bunt donor: canonical source mismatch"),
+            # One valid interior Spline 11 RGB key: entry/last and the three
+            # old midpoint observations alone cannot distinguish this edit.
+            ("start004.nwgraph", r'5961,\"value_q16\":[-65024,-65024,-65280]',
+             r'5961,\"value_q16\":[-64768,-65024,-65280]', "start004 stock child: canonical source mismatch"),
         ]
         for file, old, new, message in cases:
             with self.subTest(file=file, control=new), tempfile.TemporaryDirectory() as tmp:
@@ -52,8 +60,32 @@ class ClockControls(unittest.TestCase):
                         self.assertEqual(text.count(old), 1)
                         text = text.replace(old, new)
                     (Path(tmp) / name).write_text(text, encoding="utf-8")
+                if file == "bunt.nwgraph":
+                    import nw03_compiler as compiler
+                    import nw06_raster as raster
+                    # These are genuine admissible donors, not malformed files.
+                    scene = raster.read(compiler.load_graph(Path(tmp) / file))
+                    self.assertEqual(len(scene.passes), 2)
                 with self.assertRaisesRegex(ValueError, message):
                     ref.connected_source(Path(tmp) / "candytron.nwgraph")
+
+    def test_line_ending_contract_for_both_pinned_inputs(self):
+        for name, digest in (("bunt.nwgraph", ref.BUNT_SOURCE_SHA256),
+                             ("start004.nwgraph", ref.START004_SOURCE_SHA256)):
+            # Fixtures may themselves be a uniform CRLF Windows checkout.
+            canonical = (HERE / name).read_bytes().replace(b"\r\n", b"\n")
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                target = Path(tmp) / name
+                for accepted in (canonical, canonical.replace(b"\n", b"\r\n")):
+                    target.write_bytes(accepted)
+                    self.assertIsNotNone(ref.pinned_graph(target, digest, name))
+                for wrong, error in ((canonical.replace(b"\n", b"\r\n", 1), "line endings"),
+                                     (canonical.replace(b"\n", b"\r", 1), "line endings"),
+                                     (b"\xef\xbb\xbf" + canonical, "canonical source mismatch"),
+                                     (canonical + b" ", "canonical source mismatch")):
+                    target.write_bytes(wrong)
+                    with self.assertRaisesRegex(ValueError, error):
+                        ref.pinned_graph(target, digest, name)
 
     def test_foreign_source_not_treated_as_original(self):
         with self.assertRaisesRegex(ValueError, "pinned original Git blob"):

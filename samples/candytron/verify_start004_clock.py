@@ -14,6 +14,10 @@ Q = 1 << 16
 U = Q * Q                          # denominator for ideal, signed, pre-wrap UV
 SAMPLES_PER_BEAT = 20045
 FR_BLOB = "7a46df95f4affc861172dc6a0d224ad66ea4645b"
+# Independent historical inputs, not digests computed from a sibling in this kit.
+# See SOURCE-MAP.md for revisions, paths and source-only baseline policy.
+BUNT_SOURCE_SHA256 = "e34fd960603753e070ab716ea3385ce8857b45365f564dcc513aac4853f44e68"
+START004_SOURCE_SHA256 = "48864d448e0d44cf677b56dce2016ace6df8e614b4d45198616d20e39eda60e4"
 SOURCE_CUTS = ((0x080000, 0x180000), (0x553000, 0x560000), (0x577000, 0x580000))
 LOCAL_STARTS = (0, 349083, 366810)
 RESET_Q16 = 0x7fee
@@ -96,6 +100,24 @@ def authenticate_project(path):
                     r"store Spline_12;", text), "original Spline 12 keys differ")
 
 
+def pinned_graph(path, expected, role):
+    """Authenticate and parse the SAME bytes, allowing only uniform CRLF checkout conversion."""
+    import nw03_compiler as compiler
+
+    raw = path.read_bytes()
+    if b"\r" in raw:
+        canonical = raw.replace(b"\r\n", b"\n")
+        check(b"\r" not in canonical and canonical.replace(b"\n", b"\r\n") == raw,
+              role + ": mixed or bare CR line endings")
+    else:
+        canonical = raw
+    check(hashlib.sha256(canonical).hexdigest() == expected, role + ": canonical source mismatch")
+    document, diagnostics = compiler.parse_graph_text(canonical.decode("utf-8"), source_name=str(path))
+    check(document is not None and not any(d.get("severity") == "error" for d in diagnostics),
+          role + ": invalid graph")
+    return document
+
+
 def connected_source(graph):
     import nw03_compiler as compiler
     import nw06_raster as raster
@@ -131,7 +153,7 @@ def connected_source(graph):
     check(opening == (["bunt.nwgraph"], ["0"], cuts[0].master_start), "wrong connected Bunt donor")
     # Inspect the existing no-track donor, not a fictional active raster
     # binding on the current (SDF) start004 child.
-    donor = raster.read(compiler.load_graph(graph.with_name("bunt.nwgraph")))
+    donor = raster.read(pinned_graph(graph.with_name("bunt.nwgraph"), BUNT_SOURCE_SHA256, "Bunt donor"))
     check(len(donor.passes) == 2 and
           [(p["coordinates"], p["uv_translation"], p["blend"]) for p in donor.passes] ==
           [("camera_normal", (0., 0., 0.), "replace"),
@@ -142,7 +164,7 @@ def connected_source(graph):
     # Spline 11 is *after* projected sampling. The actual editable late layer
     # masks both endpoints, so those final pixels cannot prove a clock.
     import film_screen_layers
-    leaf = compiler.load_graph(graph.with_name("start004.nwgraph"))
+    leaf = pinned_graph(graph.with_name("start004.nwgraph"), START004_SOURCE_SHA256, "start004 stock child")
     presented, = (n for n in leaf.nodes.values() if n.operator_id == "nw.render.present")
     renderer = leaf.nodes[presented.inputs["image"][0]]
     check(renderer.operator_id == "nw.render.film", "expected stock environment receiver only")
