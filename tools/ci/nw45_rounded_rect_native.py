@@ -34,6 +34,11 @@ import nwp_package as nwp
 import release_samples as rs
 
 ROLE = "nw45-rounded-rect-common.v1"
+DIAGNOSTIC_ROLE = "nw45-room-before-infoqueue.v1"
+FAILED_ROOM_PACKAGE = {"bytes": 115038, "sha256": "78834095eb1471e4b13d90635cb5d37c2cf9d467912735363526b8b7f7e06a89"}
+FAILED_ROOM_SOURCE_SHA = "924c6a88d16fbf32713c3cb8d179d05a6c9fde71396e712e4373506ed88344cd"
+FAILED_ROOM_ARTIFACT = {"run": "48545624736", "artifact": "16403824450",
+                        "sha256": "11abc94484c37e0d250a9809257aa76297eca187ca77288cc9fc4616929e37b1"}
 SOURCE = "samples/nw45-stairwell/end-gallery.nwgraph"
 RECEIVER = "brick_terminal_north"
 BEFORE_BLOB = "90727baef583a3757b761b2b1322a0a0b1cd6e62"
@@ -378,12 +383,16 @@ def adapter_from(ready, package_sha):
     return adapter
 
 
-def capture_session(reader, package, directory, tick, rows, expected_adapter, deadline, receipt):
+def capture_session(reader, package, directory, tick, rows, expected_adapter, deadline, receipt, *, validation=False):
     stats_path = directory/"stats.json"
     command = [str(reader), "--package", str(package), "--session", f"--{ADAPTER_POLICY}",
                "--observe-native-failure",
                "--width", str(WIDTH), "--height", str(HEIGHT), "--stats-json", str(stats_path),
                "--capture-dir", str(directory)]
+    validation_events = Queue(1) if validation else None
+    validation_records = []
+    if validation:
+        command.append("--validation")
     started = time.monotonic()
     remaining(deadline)
     proc = subprocess.Popen(command, cwd=reader.parent, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -408,12 +417,20 @@ def capture_session(reader, package, directory, tick, rows, expected_adapter, de
                         except Full:
                             if "too many stock events" not in errors:
                                 errors.append("too many stock events")
+                    elif validation_events is not None and block.startswith(b"NW_NATIVE_VALIDATION"):
+                        if not validation_records:
+                            validation_records.append(block.rstrip(b"\r\n"))
+                            validation_events.put_nowait(validation_records[0])
+                        elif len(validation_records) == 1:
+                            validation_records.append(block.rstrip(b"\r\n"))
+                            errors.append("duplicate D3D12 validation readiness record")
         except OSError:
             errors.append("stock log read failed")
         finally:
-            if event_stream:
+            closed = events if event_stream else validation_events
+            if closed is not None:
                 try:
-                    events.put_nowait(None)
+                    closed.put_nowait(None)
                 except Full:
                     pass
 
@@ -444,6 +461,15 @@ def capture_session(reader, package, directory, tick, rows, expected_adapter, de
         adapter = adapter_from(event(), package_sha)
         receipt["adapter"] = adapter
         need(expected_adapter is None or adapter == expected_adapter, "stock reader changed observed adapters")
+        if validation_events is not None:
+            try:
+                validation_ready = validation_events.get(timeout=remaining(deadline))
+            except Empty:
+                raise TimeoutError("stock reader did not report D3D12 validation readiness") from None
+            receipt["validation_callback"] = (validation_ready == b"NW_NATIVE_VALIDATION=enabled:1 callback:1"
+                                              and len(validation_records) == 1)
+            need(receipt["validation_callback"] and not errors,
+                 "stock reader did not register an observable D3D12 InfoQueue callback")
         remaining(deadline)
         send(f"render {tick}".encode("ascii"))
         outstanding = True
@@ -490,6 +516,8 @@ def capture_session(reader, package, directory, tick, rows, expected_adapter, de
             proc.stdin.close()
             receipt["process_exit"] = proc.returncode
             receipt["log_errors"] = errors
+            if validation:
+                receipt["validation_callback"] = (validation_records == [b"NW_NATIVE_VALIDATION=enabled:1 callback:1"])
             receipt["elapsed_ms"] = round((time.monotonic()-started)*1000)
             receipt["observed_files"] = {}
             for name in ("events.jsonl", "stderr.txt", "stats.json", f"tick_{tick}.rgba32f", "presented.png"):
@@ -515,12 +543,12 @@ def capture_all(reader, directory, rows, outcomes, reader_identity):
     return round((time.monotonic()-started)*1000)
 
 
-def build_reader(revision, dxc, scratch):
+def build_reader(revision, dxc, scratch, *, validation=False):
     with stock.exact_reader_sdk(ROOT, ROOT, revision, scratch) as (sdk, _):
         runtime, build = scratch/"runtime", scratch/"reader"
         stock._tool(["cmake", "--preset", "nw07-release", "-B", str(runtime), "-DNW_BUILD_AUDIO=ON",
                      f"-DNW_DXC_EXECUTABLE={dxc}"], sdk, 180)
-        files, closure, elapsed = stock.build_reader(ROOT,sdk,revision,runtime,build)
+        files, closure, elapsed = stock.build_reader(ROOT,sdk,revision,runtime,build,validation=validation)
         tools = stock._compiler_paths(build,stock._cmake_version(sdk))
         pins = rs.load((sdk/"benchmarks/toolchain-manifest.v1.json").read_bytes())["pinned_dependencies"]
         windows_sdk = os.environ.get("WindowsSDKVersion", "").rstrip("\\/")
@@ -532,8 +560,37 @@ def build_reader(revision, dxc, scratch):
         tool_paths = {**tools, "cmake": Path(cmake), "dxcompiler.dll": dxc.with_name("dxcompiler.dll"),
                       "dxil.dll": dxc.with_name("dxil.dll"), "dxc.exe": dxc}
         return build/stock.READER, {"source_closure":closure, "build_elapsed_ms":elapsed,
+            "build_profile":"dev" if validation else "release",
             "outputs": {name: {"bytes": len(raw), "sha256": digest(raw)} for name,raw in files.items()},
             "toolchain": {**measured, "binary_identities": {name:identity(path) for name,path in tool_paths.items()}}}
+
+
+def diagnose_room_before(before, directory, scratch, dxc, revision, receipt):
+    """One dev-reader diagnostic on the previously failing release-reader input."""
+    label, tick = ARM_TICKS[1]
+    arm = receipt["arms"][label]
+    folder = directory/label
+    folder.mkdir()
+    source, package = folder/f"{label}.nwgraph",folder/"input.nwp"
+    source.write_bytes(room_observer(before))
+    arm["source"] = identity(source)
+    need(arm["source"]["sha256"] == FAILED_ROOM_SOURCE_SHA, "diagnostic source differs from the c669 failed arm")
+    receipt["stage"] = "compile and replay exact failed Common package"
+    arm["replay"] = prepare_package(source,package,dxc,scratch/label)
+    arm["package"] = identity(package)
+    need(arm["package"] == FAILED_ROOM_PACKAGE and identity(source) == arm["source"] and
+         arm["replay"]["source_sha256"] == FAILED_ROOM_SOURCE_SHA,
+         "diagnostic can only launch the exact c669 failed package")
+    receipt["stage"] = "build exact debug-layer stock reader"
+    reader, receipt["reader"] = build_reader(revision,dxc,scratch,validation=True)
+    reader_identity = receipt["reader"]["outputs"][stock.READER]
+    need(identity(reader) == reader_identity and identity(package) == FAILED_ROOM_PACKAGE,
+         "diagnostic reader or package changed before launch")
+    receipt["stage"] = "observe one room-before submission with the InfoQueue"
+    arm["status"] = "running"
+    capture_session(reader,package,folder,tick,(),None,time.monotonic()+HOST_SECONDS,arm,validation=True)
+    need(identity(reader) == reader_identity, "diagnostic reader changed during the session")
+    arm["status"] = "rendered under validation"
 
 
 def main():
@@ -541,6 +598,7 @@ def main():
     parser.add_argument("--directory",type=Path,required=True)
     parser.add_argument("--scratch",type=Path,required=True)
     parser.add_argument("--dxc",type=Path,required=True)
+    parser.add_argument("--diagnose-room-before",action="store_true")
     args = parser.parse_args()
     directory,scratch,dxc = (p.resolve() for p in (args.directory,args.scratch,args.dxc))
     need(sys.platform == "win32", "the stock-reader proof requires Windows")
@@ -552,14 +610,19 @@ def main():
          "observer requires the planned checkout and role")
     directory.mkdir()
     scratch.mkdir()
-    outcomes = {label:{"tick":tick,"status":"pending"} for label,tick in ARM_TICKS}
+    arms = ARM_TICKS[1:2] if args.diagnose_room_before else ARM_TICKS
+    outcomes = {label:{"tick":tick,"status":"pending"} for label,tick in arms}
     receipt = {"role":ROLE,"plan":plan["id"],"source_commit":revision,"source_tree":plan["tree"],
                "workflow_run":os.environ["GITHUB_RUN_ID"],"workflow_attempt":os.environ["GITHUB_RUN_ATTEMPT"],
                "extent":EXTENT,"adapter_policy":ADAPTER_POLICY,"host_seconds":HOST_SECONDS,
                "reader_observation":"--observe-native-failure",
-               "cleanup_seconds":CLEANUP_SECONDS,"arm_order":[label for label,_ in ARM_TICKS],"arms":outcomes,
+               "cleanup_seconds":CLEANUP_SECONDS,"arm_order":[label for label,_ in arms],"arms":outcomes,
                "scope":"One-cue, untitled 160x90 diagnostic Common observations.",
                "status":"failed"}
+    if args.diagnose_room_before:
+        receipt.update(role=DIAGNOSTIC_ROLE,scope="One c669 failed-room submission under D3D12 validation.",
+                       reader_observation="--observe-native-failure --validation",
+                       diagnostic_against=FAILED_ROOM_ARTIFACT, qualification="failed at c669")
     try:
         receipt["stage"] = "bind pinned setup and source"
         receipt["setup"] = {p:digest(rs.git(ROOT,"show",f"{revision}:{p}")) for p in rs.PINNED_SETUP_INPUTS}
@@ -567,10 +630,15 @@ def main():
         need(receipt["dxc"][dxc.name]["sha256"] == stock.FIXED_DXC_EXE, "observer DXC executable differs from its pin")
         receipt["dxc_version"] = compiler.query_dxc_version(str(dxc))
         before,after = source_pair(ROOT,revision)
-        control,old_course = swatch_source(before,after)
         receipt["room_camera"] = {"position":NEAR_POSITION,"target":NEAR_TARGET,"fov_degrees":52}
         receipt["room_original"] = {"before":digest(before),"before_git_blob":BEFORE_BLOB,"after":digest(after),"path":SOURCE}
         (directory/"room-original-before.nwgraph").write_bytes(before)
+        if args.diagnose_room_before:
+            diagnose_room_before(before,directory,scratch,dxc,revision,receipt)
+            print("NW-45 qualification remains failed at c669; retained the separate D3D12 validation observation.",
+                  file=sys.stderr)
+            return 1
+        control,old_course = swatch_source(before,after)
         (directory/"room-original-after.nwgraph").write_bytes(after)
         rows = intervals(control,old_course)
         (directory/"swatch-intervals.json").write_text(encode(rows)+"\n",encoding="utf-8")
@@ -592,7 +660,7 @@ def main():
         receipt["status"] = "passed"
     except Exception as exc:
         receipt["error"] = {"type":type(exc).__name__,"message":str(exc)[:2048]}
-        for label,_ in ARM_TICKS:
+        for label,_ in arms:
             path = directory/label/"input.nwp"
             if path.is_file() and "package" not in outcomes[label]:
                 outcomes[label]["package"] = identity(path)
@@ -604,4 +672,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

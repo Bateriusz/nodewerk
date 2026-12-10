@@ -152,12 +152,24 @@ with (arm.parent/'calls').open('a') as log:
     print(arm.name, file=log, flush=True)
     assert args.count('--allow-software-adapter') == 1 and '--session' in args
     assert args.count('--observe-native-failure') == 1
+    assert args.count('--validation') == int(mode.startswith('validation'))
     adapter = dict(adapter_vendor_id=1,adapter_device_id=2,adapter_subsystem_id=3,adapter_luid_low=4,
                    adapter_luid_high=-1,adapter_is_software=True,driver_version='1',windows_build_number=26100)
     if mode == 'adapter' and arm.name == 'room-before':
         adapter['adapter_device_id'] = 7
     def emit(**kw):
         print(json.dumps(kw), flush=True)
+    validation = 'NW_NATIVE_VALIDATION=enabled:1 callback:1'
+    if mode in ('validation-rendered','validation-rejected','validation-duplicate','validation-bad-package'):
+        print(validation,file=sys.stderr,flush=True)
+    if mode == 'validation-duplicate':
+        print(validation,file=sys.stderr,flush=True)
+    if mode == 'validation-unavailable':
+        print('NW_NATIVE_VALIDATION=enabled:1 callback:0',file=sys.stderr,flush=True)
+    if mode == 'validation-malformed':
+        print(validation+' ',file=sys.stderr,flush=True)
+    if mode == 'validation-bad-package':
+        package = '0'*64
     emit(event='ready',package_sha256=package,adapter_identity_queried=True,**adapter)
     command = sys.stdin.readline().strip()
     print(command, file=log, flush=True)
@@ -166,6 +178,11 @@ with (arm.parent/'calls').open('a') as log:
         sys.exit(0)
     assert command.startswith('render ')
     tick = int(command.split()[1])
+    if mode == 'validation-rejected':
+        print('NW_D3D12_MESSAGE=category=3 severity=1 id=99 description=synthetic queue rejection',
+              file=sys.stderr,flush=True)
+        emit(event='render-failed',ok=False,tick=tick,exit_code=51,device_removed=True)
+        sys.exit(51)
     if mode == 'timeout' and arm.name == 'swatches':
         import time
         time.sleep(120)
@@ -222,6 +239,124 @@ def test_stock_protocol_one_render_each_and_stop_first_failure(tmp_path,source_c
     assert (tmp_path/"calls").read_text().splitlines() == commands
     if mode == "timeout":
         assert time.monotonic()-started < 3.
+
+
+@pytest.mark.parametrize("mode,error,rendered",[
+    ("validation-rendered",None,True),
+    ("validation-rejected","stock reader render or capture failed",True),
+    ("validation-absent","did not report D3D12 validation readiness",False),
+    ("validation-unavailable","did not register",False),
+    ("validation-malformed","did not register",False),
+    ("validation-bad-package","does not bind package",False),
+    ("validation-duplicate","did not register|unexpected output",None),
+], ids=("rendered","rejected","absent","unavailable","malformed","wrong-package","duplicate"))
+def test_infoqueue_diagnostic_readiness_and_first_failure(tmp_path,monkeypatch,mode,error,rendered):
+    reader = tmp_path/"fake_reader.py"
+    reader.write_text(textwrap.dedent(_FAKE_READER),encoding="utf-8")
+    (tmp_path/"mode").write_text(mode,encoding="utf-8")
+    host = subprocess.Popen
+    monkeypatch.setattr(native.subprocess,"Popen",lambda argv,**kw:host([sys.executable,*argv],**kw))
+    folder = tmp_path/"room-before"
+    folder.mkdir()
+    package = folder/"input.nwp"
+    package.write_bytes(b"diagnostic test only")
+    (folder/"frame-input.rgba32f").write_bytes(native.FLOAT4.pack(0,0,0,1)*native.WIDTH*native.HEIGHT)
+    result = {"package":native.identity(package)}
+    args = (reader,package,folder,540000,(),None,time.monotonic()+2.,result)
+    if error:
+        with pytest.raises((ValueError,TimeoutError),match=error):
+            native.capture_session(*args,validation=True)
+    else:
+        native.capture_session(*args,validation=True)
+        assert result["frame"]["finite_opaque_pixels"] == 14400
+    commands = (tmp_path/"calls").read_text().splitlines()
+    assert commands.count("room-before") == 1 and commands.count("render 540000") <= 1
+    if rendered is not None:
+        assert ("render 540000" in commands) == rendered
+    if mode == "validation-rejected":
+        assert result["process_exit"] == 51 and "frame" not in result
+        logs = (folder/"stderr.txt").read_text()
+        assert "NW_D3D12_MESSAGE=category=3 severity=1 id=99 description=synthetic queue rejection" in logs
+        assert result["observed_files"]["stderr.txt"] == native.identity(folder/"stderr.txt")
+    if mode == "validation-duplicate":
+        assert not result["validation_callback"]
+
+
+def test_diagnostic_refuses_changed_recompiled_package(tmp_path,source_control,monkeypatch):
+    before,*_ = source_control
+    def fake_build(source,package,dxc,stage):
+        package.write_bytes(b"not the archived package")
+        return {"source_sha256":native.identity(source)["sha256"]}
+    monkeypatch.setattr(native,"prepare_package",fake_build)
+    monkeypatch.setattr(native,"build_reader",lambda *_,**__:pytest.fail("reader built before package identity matched"))
+    body = {"arms":{"room-before":{"status":"pending"}}}
+    with pytest.raises(ValueError,match="exact c669 failed package"):
+        native.diagnose_room_before(before,tmp_path,tmp_path/"scratch",tmp_path/"dxc","a"*40,body)
+    assert body["arms"]["room-before"]["source"]["sha256"] == native.FAILED_ROOM_SOURCE_SHA
+
+
+def test_diagnostic_frame_does_not_replace_failed_qualification(tmp_path,source_control,monkeypatch):
+    before,after,*_ = source_control
+    out,scratch,dxc = (tmp_path/name for name in ("out","scratch","dxc.exe"))
+    for path in (dxc,dxc.with_name("dxcompiler.dll"),dxc.with_name("dxil.dll")):
+        path.write_bytes(b"mock pinned tool")
+    plan = {"nw45_rounded_rect_proof":True,"id":"plan","revision":"a"*40,"tree":"b"*40}
+    monkeypatch.setenv("PLAN",json.dumps(plan))
+    monkeypatch.setenv("GITHUB_RUN_ID","1")
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT","1")
+    monkeypatch.setattr(native.sys,"platform","win32")
+    monkeypatch.setattr(native.sys,"argv",["probe","--directory",str(out),"--scratch",str(scratch),
+                                           "--dxc",str(dxc),"--diagnose-room-before"])
+    monkeypatch.setattr(native.rs,"git",lambda _,cmd,key:({"HEAD":plan["revision"],"HEAD^{tree}":plan["tree"]}[key].encode()
+                                                          if cmd == "rev-parse" else b"setup"))
+    monkeypatch.setattr(native.stock,"FIXED_DXC_EXE",native.digest(dxc.read_bytes()))
+    monkeypatch.setattr(native.compiler,"query_dxc_version",lambda _:"mock tool")
+    monkeypatch.setattr(native,"source_pair",lambda *_:(before,after))
+    monkeypatch.setattr(native,"capture_all",lambda *_,**__:pytest.fail("ordinary qualification was launched"))
+    def observe(before_graph,dest,work,compiler,revision,receipt):
+        assert (before_graph,dest,work,compiler,revision) == (before,out,scratch,dxc,plan["revision"])
+        receipt["arms"]["room-before"]["status"] = "rendered under validation"
+    monkeypatch.setattr(native,"diagnose_room_before",observe)
+
+    assert native.main() == 1
+    receipt = json.loads((out/"receipt.json").read_bytes())
+    assert receipt["role"] == native.DIAGNOSTIC_ROLE
+    assert receipt["status"] == "failed" and receipt["qualification"] == "failed at c669"
+    assert receipt["diagnostic_against"] == native.FAILED_ROOM_ARTIFACT
+    assert list(receipt["arms"]) == ["room-before"]
+    assert receipt["arms"]["room-before"]["status"] == "rendered under validation"
+
+
+def test_late_diagnosis_preserves_selected_native_work_and_blocks_completion_receipt():
+    workflow = (ROOT/".github/workflows/ci.yml").read_text()
+    job = workflow.split("\n  windows-native-proofs:\n",1)[1].split("\n  generated-runtime:\n",1)[0]
+    steps = job.split("\n    - ")
+    def step_index(label):
+        matches = [i for i,block in enumerate(steps) if label in block]
+        assert len(matches) == 1
+        return matches[0]
+
+    verify = step_index("id: planned_native_source")
+    setup = step_index("id: pinned_native_setup")
+    original = step_index("Observe the NW-45 rounded-rectangle control")
+    ordinary_upload = step_index("id: rounded_rect\n")
+    diagnosis = step_index("id: nw45_room_diagnosis")
+    upload = step_index("Retain the NW-45 InfoQueue diagnosis")
+    profile = step_index("name: profile-windows-native-proofs")
+    gate = step_index("Preserve the failed NW-45 qualification")
+    complete = step_index("Record exact-source completion")
+    assert verify < setup < original < ordinary_upload < diagnosis < upload < profile < gate < complete
+    assert "steps.planned_native_source.outcome == 'success'" in steps[diagnosis]
+    assert "steps.pinned_native_setup.outcome == 'success'" in steps[diagnosis]
+    for index in (diagnosis,upload,gate):
+        assert "!cancelled()" in steps[index] and "env.NW45_INFOQUEUE_DIAGNOSTIC == 'true'" in steps[index]
+    for index in (original,ordinary_upload,complete):
+        assert "env.NW45_INFOQUEUE_DIAGNOSTIC != 'true'" in steps[index]
+    assert "continue-on-error: true" in steps[diagnosis]
+    assert "throw 'NW-45 qualification remains failed at c669." in steps[gate]
+    assert "steps.rounded_rect.outputs.artifact-id" in job and "id: rounded_rect" not in steps[upload]
+    for name in ("Seal generated payload", "Run required NW-04 native lifecycle", "Anchor Work Graphs delivery digest"):
+        assert job.index(name) < job.index("id: nw45_room_diagnosis")
 
 
 # D3D interfaces are stand-ins. The four functions controlling wait,

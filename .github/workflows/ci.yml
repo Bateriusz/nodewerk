@@ -2599,6 +2599,14 @@ jobs:
       PLAN: ${{ needs.plan.outputs.plan }}
       CI_REVISION: ${{ fromJSON(needs.plan.outputs.plan).revision }}
       NODEWERK_STRICT_NATIVE: '1'
+      NW45_INFOQUEUE_DIAGNOSTIC: >-
+        ${{ github.event_name == 'pull_request' && github.event.number == 120 &&
+            github.repository == 'Bateriusz/nodewerk' &&
+            github.event.pull_request.head.repo.full_name == github.repository &&
+            github.event.pull_request.head.ref == 'dot/nw45-stairwell-r4' &&
+            github.event.pull_request.base.repo.full_name == github.repository &&
+            github.event.pull_request.base.ref == 'main' &&
+            fromJSON(needs.plan.outputs.plan).nw45_rounded_rect_proof }}
     outputs:
       receipt: ${{ steps.receipt.outputs.receipt }}
       generated: ${{ steps.generated.outputs.digest }}
@@ -2615,12 +2623,14 @@ jobs:
       with:
         python-version: '3.12'
     - name: Verify planned revision and tree
+      id: planned_native_source
       run: python tools/ci/product_plan.py check
     - name: Install test runner
       run: python -m pip install pytest
     - uses: ./.github/actions/windows-build
+      id: pinned_native_setup
     - name: Observe the NW-45 rounded-rectangle control and actual near views
-      if: fromJSON(needs.plan.outputs.plan).nw45_rounded_rect_proof
+      if: fromJSON(needs.plan.outputs.plan).nw45_rounded_rect_proof && env.NW45_INFOQUEUE_DIAGNOSTIC != 'true'
       shell: pwsh
       run: |
         $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
@@ -2629,7 +2639,7 @@ jobs:
           --scratch "$env:RUNNER_TEMP/nw45-rounded-rect-scratch"
         exit $LASTEXITCODE
     - name: Retain the NW-45 observation, including its first failure
-      if: always() && fromJSON(needs.plan.outputs.plan).nw45_rounded_rect_proof
+      if: always() && fromJSON(needs.plan.outputs.plan).nw45_rounded_rect_proof && env.NW45_INFOQUEUE_DIAGNOSTIC != 'true'
       uses: actions/upload-artifact@v4
       id: rounded_rect
       with:
@@ -3137,6 +3147,42 @@ jobs:
         if-no-files-found: error
         retention-days: 7
       if: fromJSON(needs.plan.outputs.plan).delivery == 'work-graphs'
+    - name: Diagnose the exact failed NW-45 room submission under D3D12 validation
+      id: nw45_room_diagnosis
+      if: >-
+        ${{ !cancelled() && env.NW45_INFOQUEUE_DIAGNOSTIC == 'true' &&
+            steps.planned_native_source.outcome == 'success' && steps.pinned_native_setup.outcome == 'success' }}
+      # The required qualification gate below retains the original failure.
+      continue-on-error: true
+      shell: pwsh
+      run: |
+        $capability = Get-WindowsCapability -Online |
+          Where-Object { $_.Name -like 'Tools.Graphics.DirectX*' } |
+          Select-Object -First 1
+        if ($null -eq $capability) {
+          throw 'The Windows Graphics Tools capability is unavailable for the NW-45 diagnosis.'
+        }
+        if ($capability.State -ne 'Installed') {
+          Add-WindowsCapability -Online -Name $capability.Name -ErrorAction Stop
+          if ((Get-WindowsCapability -Online -Name $capability.Name -ErrorAction Stop).State -ne 'Installed') {
+            throw 'Windows Graphics Tools could not be activated for the NW-45 diagnosis.'
+          }
+        }
+        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        python tools/ci/profile_command.py tools/ci/nw45_rounded_rect_native.py --diagnose-room-before `
+          --dxc $dxc --directory "$env:RUNNER_TEMP/nw45-room-before-infoqueue" `
+          --scratch "$env:RUNNER_TEMP/nw45-room-before-scratch"
+        exit $LASTEXITCODE
+    - name: Retain the NW-45 InfoQueue diagnosis and its first failure
+      if: >-
+        ${{ !cancelled() && env.NW45_INFOQUEUE_DIAGNOSTIC == 'true' &&
+            (steps.nw45_room_diagnosis.outcome == 'success' || steps.nw45_room_diagnosis.outcome == 'failure') }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw45-room-before-infoqueue-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/nw45-room-before-infoqueue/
+        if-no-files-found: warn
+        retention-days: 7
     - uses: actions/upload-artifact@v4
       with:
         name: profile-windows-native-proofs
@@ -3144,7 +3190,12 @@ jobs:
         if-no-files-found: ignore
         retention-days: 7
       if: always()
+    - name: Preserve the failed NW-45 qualification
+      if: ${{ !cancelled() && env.NW45_INFOQUEUE_DIAGNOSTIC == 'true' }}
+      shell: pwsh
+      run: throw 'NW-45 qualification remains failed at c669. The one-shot InfoQueue result is diagnostic only.'
     - name: Record exact-source completion
+      if: env.NW45_INFOQUEUE_DIAGNOSTIC != 'true'
       run: python tools/ci/product_plan.py receipt --job windows-native-proofs
       id: receipt
   generated-runtime:
