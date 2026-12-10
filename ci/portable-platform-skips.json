@@ -1,4 +1,12 @@
 {
+  "tests/test_ci_production_distribution.py::test_real_windows_bunt_three_profile_export_and_native_reader": "pinned Windows whole-film linker and CPU-only package checker required",
+  "tests/test_ci_diagnostic_command.py::test_real_windows_high_bit_exit_preserves_status_and_unsigned_record[2147483648]": "requires real Windows DWORD process exit status",
+  "tests/test_ci_diagnostic_command.py::test_real_windows_high_bit_exit_preserves_status_and_unsigned_record[3221225477]": "requires real Windows DWORD process exit status",
+  "tests/test_ci_diagnostic_command.py::test_real_windows_high_bit_exit_preserves_status_and_unsigned_record[4294967295]": "requires real Windows DWORD process exit status",
+  "tests/test_ci_workflow_separation.py::test_historical_diagnostic_prefix_runs_the_original_command[0-False]": "actual PowerShell is required",
+  "tests/test_ci_workflow_separation.py::test_historical_diagnostic_prefix_runs_the_original_command[0-True]": "actual PowerShell is required",
+  "tests/test_ci_workflow_separation.py::test_historical_diagnostic_prefix_runs_the_original_command[17-False]": "actual PowerShell is required",
+  "tests/test_ci_workflow_separation.py::test_historical_diagnostic_prefix_runs_the_original_command[17-True]": "actual PowerShell is required",
   "tests/test_nw01_windows_harness.py::test_archive_accepts_relative_package_path": "PowerShell harness behaviour tests require NW_HARNESS_BEHAVIOR_TESTS=1 on Windows",
   "tests/test_nw01_windows_harness.py::test_archive_classifies_current_incomplete_full_as_non_certifying": "PowerShell harness behaviour tests require NW_HARNESS_BEHAVIOR_TESTS=1 on Windows",
   "tests/test_nw01_windows_harness.py::test_archive_flags_full_summary_without_source_commit": "PowerShell harness behaviour tests require NW_HARNESS_BEHAVIOR_TESTS=1 on Windows",

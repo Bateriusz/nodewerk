@@ -1669,6 +1669,52 @@ class _WindowsName:
     name = "nt"
 
 
+@pytest.mark.parametrize("reader", [None, "ON", "OFF"], ids=["legacy-absent", "enabled", "disabled"])
+def test_specialized_player_inherits_native_reader_configuration(tmp_path, monkeypatch, reader):
+    build_root, template = _specialized_template_tree(tmp_path)
+    cache = build_root / "CMakeCache.txt"
+    if reader is not None:
+        cache.write_text(cache.read_text(encoding="utf-8") +
+                         f"NW13_NATIVE_UHD_READER:BOOL={reader}\n", encoding="utf-8")
+    configuration = nw05_export._template_build_configuration(template)
+    effective_reader = "ON" if reader is None else reader
+    assert configuration["NW13_NATIVE_UHD_READER"] == effective_reader
+    calls = []
+    def runner(command, **_):
+        calls.append(command)
+        if reader is None and len(calls) == 1:
+            # A real configure materializes the formerly implicit CMake
+            # default. The inherited and configured effective values agree.
+            cache.write_text(cache.read_text(encoding="utf-8") +
+                             "NW13_NATIVE_UHD_READER:BOOL=ON\n", encoding="utf-8")
+        return subprocess.CompletedProcess(command, 0, "", "")
+    monkeypatch.setattr(nw05_export, "os", _WindowsName())
+    monkeypatch.setattr(nw05_export.subprocess, "run", runner)
+    assert nw05_export._build_specialized_player(template, "// source\n", {}, nwp.COMMON_PROFILE_ID) == b"fixture-exe"
+    passed = [arg for arg in calls[0] if arg.startswith("-DNW13_NATIVE_UHD_READER=")]
+    assert passed == ["-DNW13_NATIVE_UHD_READER=" + effective_reader]
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("reader", ["ON", "OFF"])
+def test_specialized_player_rejects_native_reader_drift_before_link(tmp_path, monkeypatch, reader):
+    build_root, template = _specialized_template_tree(tmp_path)
+    cache = build_root / "CMakeCache.txt"
+    original = cache.read_text(encoding="utf-8")
+    cache.write_text(original + f"NW13_NATIVE_UHD_READER:BOOL={reader}\n", encoding="utf-8")
+    calls = []
+    def runner(command, **_):
+        calls.append(command)
+        changed = "OFF" if reader == "ON" else "ON"
+        cache.write_text(original + f"NW13_NATIVE_UHD_READER:BOOL={changed}\n", encoding="utf-8")
+        return subprocess.CompletedProcess(command, 0, "", "")
+    monkeypatch.setattr(nw05_export, "os", _WindowsName())
+    monkeypatch.setattr(nw05_export.subprocess, "run", runner)
+    with pytest.raises(nw05_export.ExportError, match="effective toolchain/profile"):
+        nw05_export._build_specialized_player(template, "// source\n", {}, nwp.COMMON_PROFILE_ID)
+    assert len(calls) == 1
+
+
 def _cmake_output_runner(
     calls: list[subprocess.CompletedProcess[str]],
     *,
