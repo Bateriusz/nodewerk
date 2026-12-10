@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -11,6 +12,7 @@ sys.path.insert(0, str(REPO_ROOT / "tools"))
 
 import nw08a_presentation_cases as cases  # noqa: E402
 import nw08a_windows_build_checks as build_checks  # noqa: E402
+import nw05_export  # noqa: E402
 
 
 def test_presentation_case_tool_exports_explicit_geometry(tmp_path: Path) -> None:
@@ -45,6 +47,15 @@ def _write_build_checks_evidence(
     second_executable_sha256: str | None = None,
 ) -> tuple[Path, Path]:
     digest = "sha256:v1:test-build-inputs"
+    stem = "nw_common_d3d12_fl12_0_sm6_0_v1"
+    package = b"synthetic test package"
+    manifest = b"synthetic test manifest"
+    binding = hashlib.sha256(manifest).digest()
+    player_bytes = complete_bytes - len(package) - len(binding) - nw05_export.EMBED_FOOTER_SIZE
+    image = nw05_export.embed_package(b"MZ" + b"\0" * (player_bytes - 2), package, binding)
+    sha = lambda data: hashlib.sha256(data).hexdigest()
+    within = complete_bytes <= 262144
+    stretch = complete_bytes <= 131072
     summary = {
         "format": "nw07-verification-summary",
         "mode": "BuildChecks",
@@ -56,14 +67,15 @@ def _write_build_checks_evidence(
                 "evidence": {
                     "reproducible": True,
                     "matches_frozen_digest": True,
-                    "within_ceiling": True,
+                    "within_ceiling": within,
+                    "ceiling_mandatory_gate": False,
                     "release_grade": True,
                     "test_payload": False,
                     "complete_distribution_bytes": complete_bytes,
                     "build_inputs_digest": digest,
-                    "package_sha256": "package-sha256",
-                    "manifest_sha256": "manifest-sha256",
-                    "executable_sha256": "executable-sha256",
+                    "package_sha256": sha(package),
+                    "manifest_sha256": sha(manifest),
+                    "executable_sha256": sha(image),
                 },
             }
         ],
@@ -79,13 +91,44 @@ def _write_build_checks_evidence(
                 "matches_frozen_digest": True,
             },
             "artifact": {
-                "package_sha256": "package-sha256",
-                "manifest_sha256": "manifest-sha256",
+                "package_sha256": sha(package),
+                "manifest_sha256": sha(manifest),
                 "executable_sha256": executable_sha256,
-                "link_manifest_sha256": "link-manifest-sha256",
+                "link_manifest_sha256": sha(manifest),
+                "package_bytes": len(package),
+                "manifest_bytes": len(manifest),
+                "executable_bytes": complete_bytes,
                 "size_accounting": {
                     "complete_distribution_bytes": complete_bytes,
+                    "required_non_system_bytes": complete_bytes,
+                    "player_image_bytes": player_bytes,
+                    "embedded_package_bytes": len(package),
+                    "embedded_manifest_bytes": len(binding),
+                    "embedded_footer_bytes": nw05_export.EMBED_FOOTER_SIZE,
+                    "system_dependency_bytes": 0,
+                    "all_required_bytes_accounted": True,
+                    "ceiling": 262144,
+                    "within_ceiling": within,
+                    "stretch_ceiling": 131072,
+                    "within_stretch": stretch,
+                    "stretch_mandatory_gate": False,
                 },
+            },
+            "distribution": {
+                "single_executable": True,
+                "complete_distribution_bytes": complete_bytes,
+                "ceiling": 262144,
+                "ceiling_mandatory_gate": False,
+                "within_ceiling": within,
+                "stretch_ceiling": 131072,
+                "within_stretch": stretch,
+                "stretch_status": "measured_within_stretch" if stretch else "measured_above_stretch",
+                "stretch_mandatory_gate": False,
+                "all_required_non_system_bytes_accounted": True,
+                "system_dependency_bytes": 0,
+                "runtime_dxc_required": False,
+                "editor_required": False,
+                "developer_runtime_required": False,
             },
         }
 
@@ -95,13 +138,19 @@ def _write_build_checks_evidence(
     )
     repro = root / "verification" / "repro"
     repro.mkdir(parents=True)
+    for arm in ("clean-a", "clean-b"):
+        directory = repro / arm
+        directory.mkdir()
+        (directory / f"{stem}.exe").write_bytes(image)
+        (directory / f"{stem}.nwp").write_bytes(package)
+        (directory / f"{stem}.manifest.json").write_bytes(manifest)
     (repro / "clean-a-report.json").write_text(
-        json.dumps(report("executable-sha256"), indent=2, sort_keys=True) + "\n",
+        json.dumps(report(sha(image)), indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
     )
     (repro / "clean-b-report.json").write_text(
         json.dumps(
-            report(second_executable_sha256 or "executable-sha256"),
+            report(second_executable_sha256 or sha(image)),
             indent=2,
             sort_keys=True,
         )
@@ -152,12 +201,15 @@ def test_windows_build_checks_record_rejects_size_above_hard_limit(
     summary, verification = _write_build_checks_evidence(
         tmp_path, complete_bytes=262145
     )
-    with pytest.raises(
-        build_checks.BuildChecksRecordError, match="262144-byte hard limit"
-    ):
-        build_checks.build_record(
-            summary_path=summary, verification_root=verification
-        )
+    record = build_checks.build_record(summary_path=summary, verification_root=verification)
+    assert record["success"] is True
+    assert record["within_hard_ceiling"] is False
+    assert record["ceiling_mandatory_gate"] is False
+    data = json.loads(summary.read_text(encoding="utf-8"))
+    data["checks"][0]["evidence"]["within_ceiling"] = True
+    summary.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(build_checks.BuildChecksRecordError, match="false or missing size-class"):
+        build_checks.build_record(summary_path=summary, verification_root=verification)
 
 
 def test_windows_build_checks_cli_writes_the_record(tmp_path: Path) -> None:
@@ -216,7 +268,8 @@ def test_windows_validation_workflow_builds_template_and_records_checks() -> Non
     assert "compiled_frozen" in workflow
     assert "--planner-self-test" in workflow
     producer = (REPO_ROOT/"tools/canonical_export_reproducibility.py").read_text()
-    assert "262144" in producer and "link_manifest_sha256" in producer
+    assert "verify_distribution_report" in producer and "link_manifest_sha256" in producer
+    assert "--allow-over-256-kib" in workflow
     assert "actions/upload-artifact@v4" in workflow
 
 

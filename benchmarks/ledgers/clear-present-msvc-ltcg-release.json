@@ -4,16 +4,16 @@
   "fixture_id": "clear_present",
   "build_profile": "release",
   "toolchain_id": "msvc-ltcg",
-  "compiler_version": "19.40.33821",
-  "linker_version": "14.40.33821.0",
-  "verification_status": "verified",
-  "total_distributed_bytes": 168960,
+  "compiler_version": "19.44.35230",
+  "linker_version": "14.44.35230.0",
+  "verification_status": "unverified",
+  "total_distributed_bytes": null,
   "distributed_components": [
     {
       "name": "nw_clear_present_fixture.exe",
       "category": "executable",
-      "size_bytes": 168960,
-      "sha256": "5b3ecb7775379ce637104292b854dc47eaa6b3f49afebb7f5b593356bdc8f478",
+      "size_bytes": null,
+      "sha256": null,
       "counted_in_total_distributed_bytes": true
     }
   ],
@@ -37,183 +37,42 @@
       "name": "dxgi.dll",
       "exclusion_basis": "windows_11_inbox_os_component",
       "counted_in_total_distributed_bytes": false
-    },
-    {
-      "name": "ucrtbase.dll",
-      "exclusion_basis": "windows_11_inbox_os_component",
-      "counted_in_total_distributed_bytes": false
-    },
-    {
-      "name": "nvwgf2umx.dll",
-      "exclusion_basis": "installed_display_driver_component",
-      "counted_in_total_distributed_bytes": false
     }
   ],
   "executable_sections": [
     {
       "name": ".text",
-      "virtual_size_bytes": 103776,
-      "raw_size_bytes": 103936,
-      "characteristics": "CNT_CODE|MEM_EXECUTE|MEM_READ"
+      "virtual_size_bytes": null,
+      "raw_size_bytes": null,
+      "characteristics": "unverified"
     },
     {
       "name": ".rdata",
-      "virtual_size_bytes": 52088,
-      "raw_size_bytes": 52224,
-      "characteristics": "CNT_INITIALIZED_DATA|MEM_READ"
-    },
-    {
-      "name": ".data",
-      "virtual_size_bytes": 7200,
-      "raw_size_bytes": 3072,
-      "characteristics": "CNT_INITIALIZED_DATA|MEM_READ|MEM_WRITE"
-    },
-    {
-      "name": ".pdata",
-      "virtual_size_bytes": 5208,
-      "raw_size_bytes": 5632,
-      "characteristics": "CNT_INITIALIZED_DATA|MEM_READ"
-    },
-    {
-      "name": ".fptable",
-      "virtual_size_bytes": 256,
-      "raw_size_bytes": 512,
-      "characteristics": "CNT_INITIALIZED_DATA|MEM_READ|MEM_WRITE"
-    },
-    {
-      "name": ".rsrc",
-      "virtual_size_bytes": 480,
-      "raw_size_bytes": 512,
-      "characteristics": "CNT_INITIALIZED_DATA|MEM_READ"
-    },
-    {
-      "name": ".reloc",
-      "virtual_size_bytes": 1680,
-      "raw_size_bytes": 2048,
-      "characteristics": "CNT_INITIALIZED_DATA|MEM_DISCARDABLE|MEM_READ"
+      "virtual_size_bytes": null,
+      "raw_size_bytes": null,
+      "characteristics": "unverified"
     }
   ],
   "imports": [
     {
-      "dll_name": "d3d12.dll",
+      "dll_name": "kernel32.dll",
       "classification": "windows_inbox",
-      "symbols": [
-        "#102",
-        "#101"
-      ]
-    },
-    {
-      "dll_name": "dxgi.dll",
-      "classification": "windows_inbox",
-      "symbols": [
-        "CreateDXGIFactory2"
-      ]
+      "symbols": []
     },
     {
       "dll_name": "user32.dll",
       "classification": "windows_inbox",
-      "symbols": [
-        "UpdateWindow",
-        "DispatchMessageA",
-        "DestroyWindow",
-        "ShowWindow",
-        "RegisterClassA",
-        "DefWindowProcA",
-        "CreateWindowExA",
-        "TranslateMessage",
-        "PeekMessageA"
-      ]
+      "symbols": []
     },
     {
-      "dll_name": "kernel32.dll",
+      "dll_name": "d3d12.dll",
       "classification": "windows_inbox",
-      "symbols": [
-        "LoadLibraryExW",
-        "WriteConsoleW",
-        "CreateFileW",
-        "HeapReAlloc",
-        "HeapSize",
-        "GetFileSizeEx",
-        "SetFilePointerEx",
-        "GetProcessHeap",
-        "GetStringTypeW",
-        "SetStdHandle",
-        "SetEnvironmentVariableW",
-        "FreeEnvironmentStringsW",
-        "GetEnvironmentStringsW",
-        "OutputDebugStringA",
-        "GetCurrentProcess",
-        "WaitForSingleObject",
-        "GetModuleHandleA",
-        "CreateToolhelp32Snapshot",
-        "GetLastError",
-        "QueryPerformanceFrequency",
-        "CloseHandle",
-        "Module32FirstW",
-        "GetProcAddress",
-        "GetCurrentProcessId",
-        "FreeLibrary",
-        "Module32NextW",
-        "CreateEventA",
-        "QueryPerformanceCounter",
-        "GetProcessTimes",
-        "WideCharToMultiByte",
-        "RtlCaptureContext",
-        "RtlLookupFunctionEntry",
-        "RtlVirtualUnwind",
-        "UnhandledExceptionFilter",
-        "SetUnhandledExceptionFilter",
-        "TerminateProcess",
-        "IsProcessorFeaturePresent",
-        "GetCurrentThreadId",
-        "GetSystemTimeAsFileTime",
-        "InitializeSListHead",
-        "IsDebuggerPresent",
-        "GetStartupInfoW",
-        "GetModuleHandleW",
-        "RtlUnwindEx",
-        "SetLastError",
-        "EnterCriticalSection",
-        "LeaveCriticalSection",
-        "DeleteCriticalSection",
-        "InitializeCriticalSectionAndSpinCount",
-        "TlsAlloc",
-        "TlsGetValue",
-        "TlsSetValue",
-        "TlsFree",
-        "EncodePointer",
-        "RaiseException",
-        "RtlPcToFileHeader",
-        "GetStdHandle",
-        "WriteFile",
-        "GetModuleFileNameW",
-        "ExitProcess",
-        "GetModuleHandleExW",
-        "GetCommandLineA",
-        "GetCommandLineW",
-        "HeapAlloc",
-        "HeapFree",
-        "FlsAlloc",
-        "FlsGetValue",
-        "FlsSetValue",
-        "FlsFree",
-        "InitializeCriticalSectionEx",
-        "VirtualProtect",
-        "CompareStringW",
-        "LCMapStringW",
-        "GetFileType",
-        "FlushFileBuffers",
-        "GetConsoleOutputCP",
-        "GetConsoleMode",
-        "FindClose",
-        "FindFirstFileExW",
-        "FindNextFileW",
-        "IsValidCodePage",
-        "GetACP",
-        "GetOEMCP",
-        "GetCPInfo",
-        "MultiByteToWideChar"
-      ]
+      "symbols": []
+    },
+    {
+      "dll_name": "dxgi.dll",
+      "classification": "windows_inbox",
+      "symbols": []
     }
   ],
   "shaders": [],
@@ -223,16 +82,50 @@
     "notes": "No executable packer or payload decompressor is permitted in the NW-01 baseline."
   },
   "runtime_metrics": {
-    "startup_time_ms": 323.167,
-    "cpu_time_ms": 265.625,
-    "gpu_time_ms": 0.005,
-    "committed_memory_bytes": 100663296,
-    "gpu_committed_memory_bytes": 20971520
+    "startup_time_ms": null,
+    "cpu_time_ms": null,
+    "gpu_time_ms": null,
+    "committed_memory_bytes": null,
+    "gpu_committed_memory_bytes": null
   },
-  "unavailable_measurements": [],
+  "unavailable_measurements": [
+    {
+      "metric": "total_distributed_bytes",
+      "reason": "NW-51 current toolchain migration: fresh qualification has not yet been measured. Historical NW-01 evidence remains at ca5a195b440340d4f51a3aa3f96e9880b7eb834f."
+    },
+    {
+      "metric": "executable_sections",
+      "reason": "NW-51 current toolchain migration: fresh qualification has not yet been measured. Historical NW-01 evidence remains at ca5a195b440340d4f51a3aa3f96e9880b7eb834f."
+    },
+    {
+      "metric": "imports[*].symbols",
+      "reason": "NW-51 current toolchain migration: fresh qualification has not yet been measured. Historical NW-01 evidence remains at ca5a195b440340d4f51a3aa3f96e9880b7eb834f."
+    },
+    {
+      "metric": "startup_time_ms",
+      "reason": "NW-51 current toolchain migration: fresh qualification has not yet been measured. Historical NW-01 evidence remains at ca5a195b440340d4f51a3aa3f96e9880b7eb834f."
+    },
+    {
+      "metric": "cpu_time_ms",
+      "reason": "NW-51 current toolchain migration: fresh qualification has not yet been measured. Historical NW-01 evidence remains at ca5a195b440340d4f51a3aa3f96e9880b7eb834f."
+    },
+    {
+      "metric": "gpu_time_ms",
+      "reason": "NW-51 current toolchain migration: fresh qualification has not yet been measured. Historical NW-01 evidence remains at ca5a195b440340d4f51a3aa3f96e9880b7eb834f."
+    },
+    {
+      "metric": "committed_memory_bytes",
+      "reason": "NW-51 current toolchain migration: fresh qualification has not yet been measured. Historical NW-01 evidence remains at ca5a195b440340d4f51a3aa3f96e9880b7eb834f."
+    },
+    {
+      "metric": "gpu_committed_memory_bytes",
+      "reason": "NW-51 current toolchain migration: fresh qualification has not yet been measured. Historical NW-01 evidence remains at ca5a195b440340d4f51a3aa3f96e9880b7eb834f."
+    }
+  ],
   "budget_claim_policy": {
     "claims_64kib_achievable": false,
     "defer_minimum_size_claim_until_task": "NW-10",
     "statement": "MSVC/LTCG comparison ledger retained for toolchain comparison without claiming an unmeasured size or claiming a 64 KiB budget before NW-10."
-  }
+  },
+  "unverified_reason": "NW-51 current toolchain migration: fresh qualification has not yet been measured. Historical NW-01 evidence remains at ca5a195b440340d4f51a3aa3f96e9880b7eb834f."
 }

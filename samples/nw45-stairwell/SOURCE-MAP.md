@@ -206,3 +206,55 @@ source-aligned reduced brick/wood/light witness and shared material
 design are separate High work; coordinate with #127 rather than
 forking the film surface path. The full reference material/lighting
 comparison and new native visual acceptance remain outstanding.
+
+## R9 north-wall product slice
+
+The first v2 product receiver is the inward +Z face of
+`north_terminal_masonry` in the actual `end-gallery.nwgraph`. This follows
+the [accepted R3 binding and coordinate plan](https://github.com/Bateriusz/nodewerk/issues/133#issuecomment-7482413702)
+and the [adopted conditional material/effects contract](https://github.com/Bateriusz/nodewerk/issues/133#issuecomment-7578852076).
+The qualified implementation is [#140](https://github.com/Bateriusz/nodewerk/pull/140),
+integrated at `7577edffcc455b11826f9ccaf5b4a344cf113f13`.
+
+Clone ordinary `brick` as `brick_terminal_north`, including its base color,
+emission, roughness, specular and the existing prelight color and signed
+bump fields. Only `north_terminal_masonry` binds the clone. The seven
+remaining brick receivers retain their existing slot and recipe. All 200
+objects, six point lights, transforms, camera tracks, action/presentation
+clocks, bloom and tone settings stay as authored in R8. All other children,
+the 13-window master and the original procedural score are unchanged.
+
+The new shading-only postlight recipe is independently editable:
+
+| Field | Authored controls |
+|---|---|
+| Ground | RGB (0.5, 0.5, 0.5) |
+| Staggered course | U (-0.88, 0, 0), V (0, -1.32, 0), phase (0, 0); low (0.25, 0.25, 0.25), high (0.5, 0.4, 0.3) |
+| Wash | U (-0.21, 0, 0), V (0, -0.12, 0), phase (0, 0); low (0.5, 0.5, 0.5), high (0.25, 0.5, 0.5) |
+
+The signs follow the selected source face orientation. The phase origin
+and analytic colors are deliberate authored approximations; they are not
+recovered UV coordinates or original bitmap pixels. This is ordinary
+per-material binding, not a new per-face material system. The slab's caps,
+its opposite face and other source receivers are not qualified by this
+first inward-face comparison.
+
+The product child is semantically the qualified real-room fixture from
+#140, with the explicit default settings written by normal Studio Save.
+It was changed and reopened through `GraphEditorSession`, with the same
+semantic digest across Save/Reopen, and passed ordinary portable film
+admission. The neutral image comparator must preserve this clone and its
+prelight/bump, disabling only postlight. Independently edit course, wash
+and bump controls; compare selected raw color and unchanged hit/depth
+against all seven prior brick peers before spatial bloom. Keep the actual
+bloom and tone chain for product previews and motion.
+
+The first product image/motion comparisons, exact current Windows export
+and owner visual disposition remain distinct evidence. The earlier owner
+rejection still applies to the complete cinematic. The previous synthetic
+DeviceRemoved51 and unqualified synthetic depth/re-entry claim retain
+their historical scope under the [adopted claim split](https://github.com/Bateriusz/nodewerk/issues/133#issuecomment-7579348303).
+The next finite step is to inspect this actual wall at near, far and grazing
+views under its unchanged lamps and during the existing camera traverse,
+before applying a recipe to additional scenes or introducing another
+support dependency.

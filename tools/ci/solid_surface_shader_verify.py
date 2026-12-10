@@ -1,4 +1,4 @@
-"""Independent, feature-only check of sealed Windows CSMain against shipping source.
+"""Independent, feature-only check of sealed Windows Common film entries against shipping source.
 
 No producer-generated HLSL, downloaded executable, system DXC, or release
 compiler override. The caller authenticates the exact source, cue, material,
@@ -25,6 +25,7 @@ import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from offline_shader_pack import validate_dxil_container
+from film_shader_roles import entry_name, validate_entry
 
 URL = ("https://github.com/microsoft/DirectXShaderCompiler/releases/download/"
        "v1.8.2407/linux_dxc_2024_07_31.x86_64.tar.gz")
@@ -122,7 +123,7 @@ def _layout(raw):
     return tuple(parts[:4]), digest.hex().encode("ascii")
 
 
-def _program(dump, role, digest):
+def _program(dump, role, digest, entry_point="CSMain", *, layered_compositor=False):
     # Operate on raw bytes. Do not normalize whitespace, line endings, LLVM
     # instruction spelling, unknown metadata, comments, buffers or resources.
     lines = dump.split(b"\n")
@@ -138,11 +139,7 @@ def _program(dump, role, digest):
     hline = b"; shader hash: " + digest
     need([line for line in lines if line.startswith(b"; shader hash:")] == [hline],
          "disassembled digest differs from checked container")
-    need(lines.count(b"; NumThreads=(8,8,1)") == 1 and
-         lines.count(b"define void @CSMain() {") == 1 and
-         len([line for line in lines if re.fullmatch(
-             rb'![0-9]+ = !\{void \(\)\* @CSMain, !"CSMain", null, ![0-9]+, ![0-9]+\}', line)]) == 1,
-         "not the scheduled Common primary entry")
+    validate_entry(lines, entry_point, layered_compositor=layered_compositor)
     lines[lines.index(leaf)] = ident + b' = !{!"pinned compiler pair"}'
     lines[lines.index(hline)] = b"; shader hash: checked against own bitcode"
     return b"\n".join(lines)
@@ -235,33 +232,46 @@ class SolidSurfaceReplay:
              "unexpected validator build output")
         self.tool_ready = True
 
-    def _signature(self, raw, path, role, layout):
+    def _signature(self, raw, path, role, layout, entry_point, *, layered_compositor):
         parts, digest = layout
         path.write_bytes(raw)
         need(self._run([self.validator, path]) == b"", "unexpected native validator output")
-        return parts, _program(self._run([self.dxc, "-dumpbin", path]), role, digest)
+        return parts, _program(self._run([self.dxc, "-dumpbin", path]), role, digest, entry_point,
+                               layered_compositor=layered_compositor)
 
-    def verify(self, *, hlsl: str, slot: int, actual_dxil: bytes):
+    def verify(self, *, hlsl: str, slot: int, actual_dxil: bytes, entry_point: str = "CSMain"):
         """Check each sealed slot, including repeated uses of a compiled source."""
+        return self._verify(hlsl, slot, actual_dxil, entry_point, layered_compositor=False)
+
+    def verify_layered_compositor(self, *, hlsl: str, slot: int, actual_dxil: bytes):
+        """Check the single fixed FilmCompose role derived by the layered fixture."""
+        return self._verify(hlsl, slot, actual_dxil, "FilmCompose", layered_compositor=True)
+
+    def _verify(self, hlsl, slot, actual_dxil, entry_point, *, layered_compositor):
         need(type(slot) is int and slot >= 0 and type(hlsl) is str and hlsl
              and type(actual_dxil) is bytes, "invalid entry/source/slot")
+        # Gate the exact entry before provisioning or parsing untrusted bytes.
+        entry_name(entry_point, layered_compositor=layered_compositor)
         layout = _layout(actual_dxil)
         self._setup()
-        key = slot, hlsl
+        key = slot, hlsl, entry_point
         if key not in self.compiled:
             stem = f"shader-{slot}"
             path = self.work / (stem + ".dxil")
             path.unlink(missing_ok=True)
             (self.work / (stem + ".hlsl")).write_bytes(hlsl.encode("utf-8"))
-            need(self._run([self.dxc, "-T", "cs_6_0", "-E", "CSMain", "-HV", "2021", "-O2",
+            need(self._run([self.dxc, "-T", "cs_6_0", "-E", entry_point, "-HV", "2021", "-O2",
                             "-Qstrip_reflect", "-Qstrip_debug", "-Fo", path.name, stem + ".hlsl"]) == b"",
                  "compiler emitted diagnostics")
             expected = path.read_bytes()
-            self.compiled[key] = (self._signature(expected, path, "linux", _layout(expected)), sha(expected))
+            self.compiled[key] = (self._signature(expected, path, "linux", _layout(expected), entry_point,
+                                                  layered_compositor=layered_compositor), sha(expected))
             self.compile_count += 1
         signature, linux_sha = self.compiled[key]
-        actual = self._signature(actual_dxil, self.work / "sealed.dxil", "windows", layout)
-        need(signature == actual, "sealed primary differs from independently compiled program")
+        actual = self._signature(actual_dxil, self.work / "sealed.dxil", "windows", layout, entry_point,
+                                 layered_compositor=layered_compositor)
+        label = "primary" if entry_point == "CSMain" else entry_point
+        need(signature == actual, f"sealed {label} differs from independently compiled program")
         self.checked_slots += 1
         return {"windows_dxil_sha256": sha(actual_dxil), "linux_dxil_sha256": linux_sha,
                 "canonical_ir_sha256": sha(signature[1])}

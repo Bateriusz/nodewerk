@@ -192,8 +192,13 @@ def test_film_entrypoint_caps_both_real_link_invocations_and_pins_once(tmp_path,
     ))
     template = tmp_path / "template.exe"
     template.touch()
-    (tmp_path / "CMakeCache.txt").write_text(
-        "CMAKE_GENERATOR:INTERNAL=Ninja\nNW_ENFORCE_PINNED_TOOLCHAIN:BOOL=ON\n", encoding="utf-8")
+    entries = ["CMAKE_GENERATOR:INTERNAL=Ninja", "NW_ENFORCE_PINNED_TOOLCHAIN:BOOL=ON"]
+    for key in nw05_export._SPECIALIZED_TOOL_KEYS:
+        tool = tmp_path / key
+        tool.write_bytes(key.encode("ascii"))
+        entries.append(f"{key}:FILEPATH={tool}")
+    template_cache = "\n".join(entries) + "\n"
+    (tmp_path / "CMakeCache.txt").write_text(template_cache, encoding="utf-8")
     monkeypatch.setattr(film, "os", SimpleNamespace(name="nt", environ=env))
     monkeypatch.setattr(nw05_export, "os", SimpleNamespace(name="nt"))
     monkeypatch.setattr(film.production, "measured_revision", lambda *a, **k: "a" * 40)
@@ -218,6 +223,14 @@ def test_film_entrypoint_caps_both_real_link_invocations_and_pins_once(tmp_path,
             linked = Path(argv[2]) / "nw05-generated/nw05_generated_player.exe"
             linked.parent.mkdir(exist_ok=True)
             linked.write_bytes(b"fresh native fixture")
+        else:
+            root = Path(argv[argv.index("-B") + 1])
+            for key in nw05_export._SPECIALIZED_TOOL_KEYS:
+                if key == "CMAKE_COMMAND":
+                    assert Path(argv[0]) == tmp_path / key
+                else:
+                    assert f"-D{key}={tmp_path / key}" in argv
+            (root / "CMakeCache.txt").write_text(template_cache, encoding="utf-8")
         return subprocess.CompletedProcess(argv, 0, "", "")
 
     def verify_actual_argv(role):

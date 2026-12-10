@@ -405,7 +405,14 @@ std::string DocumentJson(const GraphDocument& document) {
         << ",\"quantization_bits\":"
         << document.settings.quantization.bits
         << ",\"quantization_step\":"
-        << document.settings.quantization.step << "},\"nodes\":[";
+        << document.settings.quantization.step;
+    if (document.settings.nw06_ticks_per_second) out << ",\"nw06_ticks_per_second\":" << *document.settings.nw06_ticks_per_second;
+    if (document.settings.nw06_output_width) out << ",\"nw06_output_width\":" << *document.settings.nw06_output_width;
+    if (document.settings.nw06_output_height) out << ",\"nw06_output_height\":" << *document.settings.nw06_output_height;
+    if (document.settings.nw06_frames_in_flight) out << ",\"nw06_frames_in_flight\":" << *document.settings.nw06_frames_in_flight;
+    if (document.settings.nw06_frame_step_numerator) out << ",\"nw06_frame_step_numerator\":" << *document.settings.nw06_frame_step_numerator;
+    if (document.settings.nw06_frame_step_denominator) out << ",\"nw06_frame_step_denominator\":" << *document.settings.nw06_frame_step_denominator;
+    out << "},\"nodes\":[";
     for (std::size_t i = 0; i < document.nodes.size(); ++i) {
         const NodeDefinition& node = document.nodes[i];
         if (i != 0) out << ",";

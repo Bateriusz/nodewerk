@@ -530,6 +530,12 @@ void EncodeCompilerSettings(CanonicalWriter& writer,
     values["shader_blob_policy"] = settings.shader_blob_policy;
     if (settings.output_width) values["nw05_output_width"] = std::to_string(*settings.output_width);
     if (settings.output_height) values["nw05_output_height"] = std::to_string(*settings.output_height);
+    if (settings.nw06_ticks_per_second) values["nw06_ticks_per_second"] = std::to_string(*settings.nw06_ticks_per_second);
+    if (settings.nw06_output_width) values["nw06_output_width"] = std::to_string(*settings.nw06_output_width);
+    if (settings.nw06_output_height) values["nw06_output_height"] = std::to_string(*settings.nw06_output_height);
+    if (settings.nw06_frames_in_flight) values["nw06_frames_in_flight"] = std::to_string(*settings.nw06_frames_in_flight);
+    if (settings.nw06_frame_step_numerator) values["nw06_frame_step_numerator"] = std::to_string(*settings.nw06_frame_step_numerator);
+    if (settings.nw06_frame_step_denominator) values["nw06_frame_step_denominator"] = std::to_string(*settings.nw06_frame_step_denominator);
     writer.MapHeader(static_cast<std::uint32_t>(values.size()));
     for (const auto& [key, value] : values) {
         writer.String(key);
@@ -538,6 +544,15 @@ void EncodeCompilerSettings(CanonicalWriter& writer,
     // Quantization is written separately from the full-precision authoring
     // parameters, exactly as the authoring schema requires.
     EncodeQuantization(writer, settings.quantization);
+}
+
+void EmitNw06Settings(std::ostream& out, const CompilerSettings& settings) {
+    if (settings.nw06_ticks_per_second) out << "setting nw06_ticks_per_second " << *settings.nw06_ticks_per_second << "\n";
+    if (settings.nw06_output_width) out << "setting nw06_output_width " << *settings.nw06_output_width << "\n";
+    if (settings.nw06_output_height) out << "setting nw06_output_height " << *settings.nw06_output_height << "\n";
+    if (settings.nw06_frames_in_flight) out << "setting nw06_frames_in_flight " << *settings.nw06_frames_in_flight << "\n";
+    if (settings.nw06_frame_step_numerator) out << "setting nw06_frame_step_numerator " << *settings.nw06_frame_step_numerator << "\n";
+    if (settings.nw06_frame_step_denominator) out << "setting nw06_frame_step_denominator " << *settings.nw06_frame_step_denominator << "\n";
 }
 
 void EncodeResourceDescriptor(CanonicalWriter& writer,
@@ -2746,6 +2761,22 @@ bool ValidateCompilerSettings(const CompilerSettings& settings,
         error("unsupported shader_blob_policy '" +
               settings.shader_blob_policy + "'");
     }
+    auto nw06_range = [&](const char* name, const std::optional<std::uint32_t>& value,
+                          std::uint32_t minimum, std::uint32_t maximum) {
+        if (value && (*value < minimum || *value > maximum)) {
+            error(std::string(name) + " must be an unsigned integer in " +
+                  std::to_string(minimum) + ".." + std::to_string(maximum));
+        }
+    };
+    nw06_range("nw06_ticks_per_second", settings.nw06_ticks_per_second, 48000u, 48000u);
+    nw06_range("nw06_output_width", settings.nw06_output_width, 2u, 8192u);
+    nw06_range("nw06_output_height", settings.nw06_output_height, 2u, 8192u);
+    nw06_range("nw06_frames_in_flight", settings.nw06_frames_in_flight, 2u, 2u);
+    nw06_range("nw06_frame_step_numerator", settings.nw06_frame_step_numerator, 1u, 0xffffffffu);
+    nw06_range("nw06_frame_step_denominator", settings.nw06_frame_step_denominator, 1u, 0xffffffffu);
+    if (settings.nw06_output_width.has_value() != settings.nw06_output_height.has_value()) {
+        error("nw06_output_width and nw06_output_height must be authored together");
+    }
     static const std::set<std::string> kQuantizationPolicies = {
         "none", "unorm8", "uint8", "float16"};
     if (kQuantizationPolicies.count(settings.quantization.policy) == 0u) {
@@ -3534,6 +3565,28 @@ bool ApplySetting(const std::string& key, const std::string& value,
             return invalid(key + " must be a raster axis in 1..8192");
         }
         (key == "nw05_output_width" ? settings.output_width : settings.output_height) = axis;
+    } else if (key == "nw06_ticks_per_second" || key == "nw06_output_width" ||
+               key == "nw06_output_height" || key == "nw06_frames_in_flight" ||
+               key == "nw06_frame_step_numerator" || key == "nw06_frame_step_denominator") {
+        std::uint32_t number = 0;
+        std::uint32_t minimum = 1u;
+        std::uint32_t maximum = 0xffffffffu;
+        if (key == "nw06_ticks_per_second") minimum = maximum = 48000u;
+        if (key == "nw06_frames_in_flight") minimum = maximum = 2u;
+        if (key == "nw06_output_width" || key == "nw06_output_height") {
+            minimum = 2u;
+            maximum = 8192u;
+        }
+        if (!FromCharsU32(value, number) || number < minimum || number > maximum) {
+            return invalid(key + " must be an unsigned ASCII-decimal integer in " +
+                           std::to_string(minimum) + ".." + std::to_string(maximum));
+        }
+        if (key == "nw06_ticks_per_second") settings.nw06_ticks_per_second = number;
+        else if (key == "nw06_output_width") settings.nw06_output_width = number;
+        else if (key == "nw06_output_height") settings.nw06_output_height = number;
+        else if (key == "nw06_frames_in_flight") settings.nw06_frames_in_flight = number;
+        else if (key == "nw06_frame_step_numerator") settings.nw06_frame_step_numerator = number;
+        else settings.nw06_frame_step_denominator = number;
     } else if (key == "quantization_policy") {
         settings.quantization.policy = value;
     } else if (key == "quantization_bits") {
@@ -4694,6 +4747,7 @@ std::string BuildCanonicalText(
         << document.profile.requirements_digest << "\n";
     if (document.settings.output_width) out << "setting nw05_output_width " << *document.settings.output_width << "\n";
     if (document.settings.output_height) out << "setting nw05_output_height " << *document.settings.output_height << "\n";
+    EmitNw06Settings(out, document.settings);
     out << "setting optimization " << document.settings.optimization << "\n";
     out << "setting deterministic "
         << (document.settings.deterministic ? "true" : "false") << "\n";
@@ -5403,6 +5457,7 @@ std::string EmitDocumentText(const GraphDocument& document) {
         << document.profile.requirements_digest << "\n";
     if (document.settings.output_width) out << "setting nw05_output_width " << *document.settings.output_width << "\n";
     if (document.settings.output_height) out << "setting nw05_output_height " << *document.settings.output_height << "\n";
+    EmitNw06Settings(out, document.settings);
     out << "setting optimization " << document.settings.optimization << "\n";
     out << "setting deterministic "
         << (document.settings.deterministic ? "true" : "false") << "\n";

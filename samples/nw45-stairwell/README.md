@@ -4,8 +4,8 @@ A 62-second, thirteen-window production candidate. It follows selected
 `s.end.stairs01` architecture from the `sc.en01` threshold through
 `sc.es07`, then looks into the connected `wood.01` environment and
 Endlight chamber. It is not a level or a recreation of the interactive game.
-Open `nw45-stairwell.nwgraph` in Nodewerk Studio built from the qualified
-solid-surface baseline `c496d506a5c781a56355662e2b206c731ba213c0` or compatible
+Open `nw45-stairwell.nwgraph` in Nodewerk Studio built from the layered
+solid-material baseline `7577edffcc455b11826f9ccaf5b4a344cf113f13` or compatible
 later. Keep its five linked editable scenes and `passage.song.json` beside it.
 There are no imported visual or audio assets.
 
@@ -90,3 +90,26 @@ walls and eighteen timber braces using the existing stock material
 contract. The R7 playback succeeded but the appearance was not accepted;
 this projection repair does not recreate the original procedural bitmap
 layers. See [R8 evidence and remaining material work](SOURCE-MAP.md#r8-material-projection-repair--stock-route-not-fidelity-approval).
+
+## R9 north-wall material candidate
+
+The terminal gallery now uses the qualified v2 postlight option for
+`north_terminal_masonry` alone. Its `brick_terminal_north` material clones
+the existing brick color, bump and ordinary material values, then adds
+independent staggered course and wash factors after lighting. The seven
+other brick receivers keep their original binding. The complete room still
+has 200 objects and six lights; its geometry, cameras, clocks, bloom and
+the other four children are unchanged.
+
+This is the first actual product application of [#140](https://github.com/Bateriusz/nodewerk/pull/140),
+following the [accepted north-wall plan](https://github.com/Bateriusz/nodewerk/issues/133#issuecomment-7482413702).
+The source was edited, saved and reopened through the ordinary Studio model.
+Studio writes the existing default Common export settings explicitly.
+Use the ordinary master and export wrapper above; no special runtime is
+required. See the [recipe and remaining visual work](SOURCE-MAP.md#r9-north-wall-product-slice).
+
+The prior owner visual rejection remains open. This source increment does
+not establish original texture fidelity, native image parity or physical
+RTX performance. Near, far and grazing material views and a moving
+traverse must be evaluated on their recorded rendering path before this
+recipe is extended to other receivers.
