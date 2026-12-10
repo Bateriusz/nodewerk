@@ -308,6 +308,8 @@ def test_actual_raster_resolution_precedence_and_unrelated_path():
     assert export._graph_render_dimensions(authored, optimizer.optimize_graph(authored)) == (1920, 1080)
     del authored.settings["nw07_output_height"]
     assert export._graph_render_dimensions(authored, optimizer.optimize_graph(authored)) == (1920, 1080)
+    del authored.settings["nw07_output_width"]
+    assert export._graph_render_dimensions(authored, optimizer.optimize_graph(authored)) == (320, 180)
     fallback = document(changed(nw06_output_width=None, nw06_output_height=None))
     assert export._graph_render_dimensions(fallback, optimizer.optimize_graph(fallback)) == (256, 256)
     other = compiler.load_graph(ROOT / "fixtures/nw08/shader_edit_probe.nwgraph")
