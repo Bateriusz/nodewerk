@@ -426,6 +426,8 @@ class RasterLeafProgram:
     duration: int
     clock_id: int = 1
     output_id: int = 2
+    # Authoring metadata only; not serialized into the package or Player.
+    projection_windows: tuple[projection.Window, ...] = ()
 
 
 def mip_layout(texture):
@@ -539,7 +541,8 @@ def lower_program(document, extent=None):
                   ins("frame.set_descriptor_table",("u32",2),("string","cbv_srv_uav"),("resource_ref",2)),
                   ins("frame.barrier",("u32",4),("resource_ref",2)),
                   ins("frame.dispatch",("u32",(w+7)//8),("u32",(h+7)//8),("u32",1),("shader_ref",output_shader))))
-    return RasterLeafProgram(tuple(resources),parameters,tuple(roots),tuple(roles),tuple(init),tuple(frame),scene.duration)
+    return RasterLeafProgram(tuple(resources),parameters,tuple(roots),tuple(roles),tuple(init),tuple(frame),scene.duration,
+                             projection_windows=scene.passes[-1].get(projection.FIELD, ()))
 
 
 def build_package(document,shader_rows,extent,*,semantic_digest,allow_test_payloads):

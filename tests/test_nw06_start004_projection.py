@@ -42,10 +42,42 @@ CUTS = (
 )
 DURATION = 379082
 MAX_CANDIDATE = 1 << 20
+SOURCE_COMMIT = "36c29016f85bb150cdd8e0b1576df3211851ca7e"
+SOURCE_TREE = "bd8472120bdc6277427c98033891ba1f74a2e1eb"
+SOURCE_DIRECTORY = "samples/candytron"
 
 
 def document():
     return compiler.load_graph(FIXTURE / NAME)
+
+
+def pinned_source():
+    def git(*args):
+        # An absent historical object is a failure, not permission to trust
+        # the current worktree or a manifest resealed with that worktree.
+        return subprocess.check_output(
+            ["git", "--no-replace-objects", "-C", str(ROOT), *args], timeout=15)
+
+    assert git("rev-parse", "--verify", f"{SOURCE_COMMIT}^{{tree}}").strip() == SOURCE_TREE.encode()
+    requested = {f"{SOURCE_DIRECTORY}/{name}" for name in PEERS | {MASTER, STOCK}}
+    records = git("ls-tree", "-z", "-l", SOURCE_TREE, "--", *sorted(requested))
+    authority, blobs = {}, {}
+    seen = set()
+    for line in records.rstrip(b"\0").split(b"\0"):
+        info, raw_path = line.split(b"\t", 1)
+        path = raw_path.decode("ascii")
+        mode, kind, blob, length = info.decode("ascii").split()
+        assert path in requested and path not in seen and (mode, kind) == ("100644", "blob")
+        seen.add(path)
+        length = int(length)
+        assert 0 < length <= 224600 and re.fullmatch("[0-9a-f]{40}", blob)
+        raw = git("cat-file", "blob", blob)
+        assert len(raw) == length and sha1(f"blob {length}\0".encode() + raw).hexdigest() == blob
+        name = path.rsplit("/", 1)[1]
+        authority[name] = {"bytes": length, "blob": blob, "sha256": sha256(raw).hexdigest()}
+        blobs[name] = raw
+    assert seen == requested and sum(authority[name]["bytes"] for name in PEERS) == 590826
+    return authority, blobs
 
 
 def source_bytes():
@@ -53,23 +85,16 @@ def source_bytes():
         raw_manifest = stream.read(4097)
     assert len(raw_manifest) <= 4096
     manifest = json.loads(raw_manifest)
-    assert manifest["main"] == "36c29016f85bb150cdd8e0b1576df3211851ca7e"
-    assert manifest["tree"] == "bd8472120bdc6277427c98033891ba1f74a2e1eb"
-    assert set(manifest["inputs"]) == PEERS | {MASTER, STOCK}
-    assert all(type(value["bytes"]) is int and 0 < value["bytes"] <= 224600
-               for value in manifest["inputs"].values())
-    assert sum(manifest["inputs"][name]["bytes"] for name in PEERS) == 590826
-    result = {}
-    for name, expected in manifest["inputs"].items():
+    authority, pinned = pinned_source()
+    assert manifest == {"main": SOURCE_COMMIT, "tree": SOURCE_TREE, "inputs": authority}, (
+        "staging manifest differs from independently pinned Git source")
+    for name, expected in authority.items():
         path = SAMPLE / name
         assert path.is_file() and not path.is_symlink() and path.resolve().parent == SAMPLE
         with path.open("rb") as stream:
             raw = stream.read(expected["bytes"] + 1)
-        assert len(raw) == expected["bytes"] and sha256(raw).hexdigest() == expected["sha256"]
-        assert sha1(f"blob {len(raw)}\0".encode() + raw).hexdigest() == expected["blob"]
-        result[name] = raw
-    assert sum(len(result[name]) for name in PEERS) == 590826
-    return result
+        assert raw == pinned[name], f"checkout peer differs from independently pinned Git source: {name}"
+    return pinned
 
 
 def stage(folder, original):
@@ -353,3 +378,95 @@ def test_linked_companion_uses_real_compiler_route_and_preserves_stock_peers(tmp
                    for op in body[at:boundary])
     for right, neighbor in ((523625, "clip_03"), (1876322, "clip_09"), (1919957, "clip_12")):
         assert next(c.node for c in film.clips if c.start <= right < c.end) == neighbor
+
+
+def test_jointly_resealed_equal_length_peer_fails_independent_git_authority(tmp_path, monkeypatch):
+    original = source_bytes()
+    published = json.loads((FIXTURE / "source-authority.json").read_bytes())
+    sample = tmp_path / "mutable-sample"
+    fixture = tmp_path / "mutable-fixture"
+    sample.mkdir()
+    fixture.mkdir()
+    name = "start003.nwgraph"
+    raw = original[name]
+    changed = raw.replace(b"layout film 880 270", b"layout film 881 270", 1)
+    assert len(changed) == len(raw) and changed != raw
+    # This is still a valid document, with a harmless-looking layout change.
+    assert compiler.parse_graph_text(changed.decode("utf-8"))[0] is not None
+    for peer, data in original.items():
+        (sample / peer).write_bytes(changed if peer == name else data)
+    manifest_path = fixture / "source-authority.json"
+    manifest_path.write_text(json.dumps(published), encoding="utf-8")
+    monkeypatch.setattr(sys.modules[__name__], "SAMPLE", sample)
+    monkeypatch.setattr(sys.modules[__name__], "FIXTURE", fixture)
+    with pytest.raises(AssertionError, match="checkout peer differs.*start003"):
+        source_bytes()
+    published["inputs"][name].update({
+        "sha256": sha256(changed).hexdigest(),
+        "blob": sha1(f"blob {len(changed)}\0".encode() + changed).hexdigest(),
+    })
+    manifest_path.write_text(json.dumps(published), encoding="utf-8")
+    with pytest.raises(AssertionError, match="manifest differs from independently pinned Git source"):
+        source_bytes()
+
+
+def adjust_cue_length(doc, node, offset):
+    params = doc.nodes[node].params
+    params["duration"] = [str(int(params["duration"][0]) + offset)]
+
+
+@pytest.mark.parametrize(("change", "intersection"), [
+    ("offset", r"\[349084,366810\)"),
+    ("tail", r"\[366810,366811\)"),
+    ("translated", r"\[349083,366810\)"),
+])
+def test_ordinary_linker_rejects_every_misaligned_active_projection_intersection(tmp_path, change, intersection):
+    path = stage(tmp_path.resolve(), source_bytes())
+    doc = compiler.load_graph(path)
+    if change == "offset":
+        # Sol's original reproduction: p=6 instead of p=1 at the opening,
+        # and the final cue tick crosses into the next track interval.
+        doc.nodes["clip_08"].params["local_start"] = ["349084"]
+    elif change == "tail":
+        # The first interval remains aligned; only its added last tick is
+        # inside the next track interval. Checking only the start misses it.
+        adjust_cue_length(doc, "clip_08", 1)
+        adjust_cue_length(doc, "clip_09", -1)
+    else:
+        adjust_cue_length(doc, "clip_07", 1)
+        adjust_cue_length(doc, "clip_09", -1)
+    path.write_text(editor.emit_graph_text(doc), encoding="utf-8")
+    doc = compiler.load_graph(path)
+    film = composition.read(doc)
+    cue = next(c for c in film.clips if c.node == "clip_08")
+    local_end = cue.local_start + cue.end - cue.start
+    if change == "offset":
+        assert (cue.start, cue.end, cue.local_start, local_end) == (1858595, 1876322, 349084, 366811)
+        assert (source_phase(349083), source_phase(349084), source_phase(local_end - 1)) == (1, 6, 1)
+    elif change == "tail":
+        assert (cue.start, cue.end, cue.local_start, local_end) == (1858595, 1876323, 349083, 366811)
+    else:
+        assert (cue.start, cue.end, cue.local_start, local_end) == (1858596, 1876323, 349083, 366810)
+    extent = (1920, 1080)
+    with pytest.raises(ValueError, match=r"linked raster projection clock origin mismatch for clip_08.*" + intersection):
+        whole.lower_program(doc, film, whole.overlay_atlas(film, extent), extent)
+
+
+def test_ordinary_linker_allows_translated_cue_in_exact_neutral_gap(tmp_path):
+    path = stage(tmp_path.resolve(), source_bytes())
+    leaf_path = path.with_name(NAME)
+    leaf = compiler.load_graph(leaf_path)
+    raw = track(leaf)
+    del raw["windows"][1]
+    store_track(leaf, raw)
+    leaf_path.write_text(editor.emit_graph_text(leaf), encoding="utf-8")
+    doc = compiler.load_graph(path)
+    adjust_cue_length(doc, "clip_07", 1)
+    adjust_cue_length(doc, "clip_09", -1)
+    path.write_text(editor.emit_graph_text(doc), encoding="utf-8")
+    doc = compiler.load_graph(path)
+    film = composition.read(doc)
+    extent = (1920, 1080)
+    _, _, _, frame, _, _, _ = whole.lower_program(doc, film, whole.overlay_atlas(film, extent), extent)
+    assert any(op.opcode == "frame.select_cue" and _values(op) == (1858596, 1876323, 349083)
+               for op in frame)

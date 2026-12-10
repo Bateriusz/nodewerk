@@ -442,10 +442,21 @@ def _lower_raster_program(document,film,atlas,render_extent,raster):
             require(body and body[0]==ins("frame.set_timeline",("u32",1),("u64",0))
                     and not any(op.opcode=="frame.present" for op in body),
                     "linked raster body must own its local clock and leave Present to the master")
-            banks[key]=(body,leaf.duration)
-        body,duration=banks[key]
-        require(0<=clip.local_start<clip.local_start+clip.end-clip.start<=duration,
+            banks[key]=(body,leaf.duration,leaf.projection_windows)
+        body,duration,projection_windows=banks[key]
+        local_end=clip.local_start+clip.end-clip.start
+        require(0<=clip.local_start<local_end<=duration,
                 "linked raster cue exceeds its source duration")
+        # Player supplies raw effective local Tick, and the track restores
+        # absolute time from its own anchor. On every nonempty intersection
+        # the two affine origins must match; gaps do not read a track clock.
+        for window in projection_windows:
+            first=max(clip.local_start,window.local_begin)
+            past=min(local_end,window.local_end)
+            if first<past:
+                require(clip.start-clip.local_start==window.master_begin-window.local_begin,
+                        f"linked raster projection clock origin mismatch for {clip.node} "
+                        f"on local ticks [{first},{past})")
         blocks.append([select(clip.start,clip.end,clip.local_start),*body])
     legacy_resources=[r for r in resources if r.pass_family==FAMILY]
     if any(p.type=="film_scene_v1" for p in parameters):
