@@ -62,7 +62,7 @@ SAMPLE_DELIVERY_INPUTS = (
     "tools/ci/release_samples.py", "tools/ci/release_sample_delivery.py",
     "tools/ci/production_targets.py", "tools/ci/product_plan.py", "tools/ci/payload.py",
     "tools/ci/solid_surface_shader_verify.py", "tools/ci/solid_surface_dxil_validator.cc",
-    "tools/ci/raster_shader_verify.py", BUNT_NATIVE_HELPER,
+    "tools/ci/raster_shader_verify.py", BUNT_NATIVE_HELPER, "tools/ci/native_wait_observation.py",
     "tools/ci/film_shader_roles.py", "tools/ci/film_role_demand.py", POSTLIGHT_NATIVE_HELPER,
 )
 SHARED = ("tools/nodewerkc.py","tools/nw20*.py","tools/nw02*.py","tools/nw03*.py","tools/nw05*.py","tools/nw06*.py",

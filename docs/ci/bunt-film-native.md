@@ -17,6 +17,14 @@ prove the source-selected mixed schedule. The separate sixteen 64×48 semantic
 frames retain their existing `windows-native-proofs` owner. This comparison
 adds no job, runner, manual-dispatch requirement or physical-performance claim.
 
+The scoped [offline-wait amendment R2](https://github.com/Bateriusz/nodewerk/issues/113#issuecomment-7586756430)
+and [readiness decision](https://github.com/Bateriusz/nodewerk/issues/113#issuecomment-7586781715)
+replace only R3's inner frame-wait restriction for the two Bunt offline semantic
+helpers. The current first FHD frame actually completed its original fence after
+the five-second cutoff during cleanup; that failed run supplied no capture.
+The separate small-source timeout remains unexplained. Neither historical result
+qualifies a new source revision or substitutes for the required current pixels.
+
 ## Fixed observations
 
 | Session | Exact ticks, in submission order | Frames |
@@ -58,13 +66,60 @@ has a 360-second process bound. The existing 90-minute release-sample job
 remains the overall bound, including the other selected ordinary exports.
 The receipt records actual reader-build and session times and first-frame
 eligibility time. These limits are failure bounds, not measured performance.
-Native fence limits and authored production quality are unchanged.
+Each Bunt caller explicitly passes `--offline-frame-wait-ms 360000` to the
+headless Studio session. Only the generated authoring overlay's final synchronous
+frame wait uses that finite override. Shipping sources, the ordinary/default
+5000 ms policy, and initialization/readback/shutdown waits retain their original
+behavior. The shared helper's omitted-option path used by Theta keeps its
+original arguments and statistics. Authored production quality is unchanged.
+
+The outer monotonic session deadline never restarts per frame. Check remaining
+time before launch, every render and each acknowledgement. An inner wait may
+outlast the remaining outer budget; the existing watchdog/cleanup then stops
+the process without accepting its late pixels. A stuck frame may consume the
+remaining existing session budget. This is a declared failure-latency cost,
+not a performance target or an extension of the aggregate collection deadline.
+
+The proof's fixed `capture_policy` binds the selected wait and existing session
+and cleanup limits. Each opted-in capture's statistics must report the actual
+`offline_frame_wait_ms`; the independent verifier checks this separately before
+passing the original statistics fields to the shared lifecycle validator.
 
 On failure, retain only the first bounded actual/direct pair, if available,
 the failed stage/type and observed submission/capture counts. Do not retry in
 the collector. Preserve ordinary ZIPs even if the native envelope reports
 failure. The verifier rejects a failed envelope after independently checking
 ordinary peers; it does not convert an unsupported result into a pass.
+
+The existing opt-in fence observer flushes one bounded `NW_NATIVE_FENCE_BEGIN`
+line before the original wait and a separate actual return record afterward.
+Each explicit Bunt session writes a capture-time `commands.jsonl`: launch role
+and package identity, consecutive submit ordinals/ticks/stderr offsets, checked
+acknowledgements and existing quit requests. It is at most 4 KiB, 256 bytes per
+line and `2 * expected_tick_count + 3` records (23 for the largest session).
+The failed envelope retains it as `failure/commands.jsonl`. Default Theta
+sessions do not create or require it.
+
+The verifier derives the active command from this raw journal, checks its role's
+fixed tick sequence, package identity and actual retained stdout acknowledgements,
+and rejects overlapping commands, invalid offsets or invented acknowledgements.
+It then recomputes the observation from the complete original stderr suffix
+after that command's independently derived offset. Receipt cursor/tick fields
+never authorize the scan. Earlier frames cannot supply a missing wait record;
+launch, acknowledged capture and shutdown expiry have no active render.
+
+The journal proves collector submission/acknowledgement custody. Native BEGIN
+and RETURN lines separately establish actual wait entry and return. Internal
+file hashes bind consistency; existing archive/run/source custody authenticates
+the evidence. Missing or partial journal/stdout cannot authorize an active wait.
+Truncated, reconstructed or incomplete stderr always yields unavailable wait
+evidence. Bounded begin/return lines may remain as context in the 16 KiB log,
+but reinjected context cannot satisfy independent verification.
+On outer expiry, `diagnostics.outer_deadline` states the actual scope and whether
+the wait return was observed. With no matching return it says `outer deadline
+expired; wait result unavailable`; it infers no GPU timeout or removal. A
+shutdown return for the same target cannot replace the frame-wait result. A
+late return during bounded cleanup is retained without changing the failure.
 
 Successful verification authenticates the exact source/tree/plan/run/attempt,
 ordinary ZIP/PE/package hashes, source-selected CS/VS/PS roles and bindings,

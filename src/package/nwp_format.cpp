@@ -26,6 +26,9 @@
 #ifndef NW05_FROZEN_EMBEDDED_SPECIALIZATION
 #define NW05_FROZEN_EMBEDDED_SPECIALIZATION 0
 #endif
+#ifndef NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+#define NW06_COMPILE_INDEXED_INSTANCED_INDIRECT 1
+#endif
 
 namespace nw::package {
 
@@ -2657,7 +2660,7 @@ bool ParseRootSignatureBlob(
     return true;
 }
 
-#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION || NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+#if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
 using RasterType = OperandType;
 struct RasterArg { RasterType type; std::uint64_t number; std::string_view text = {}; };
 
@@ -3051,7 +3054,7 @@ bool ParseRasterOwnership(const Package& package, RasterOwnership& proof) {
     return true;
 }
 
-#endif  // generic reader or generated indexed raster feature
+#endif  // indexed raster compile feature
 
 bool ValidateRootSignatures(
     const std::vector<RootSignatureRecord>& records,
@@ -4101,7 +4104,7 @@ bool ValidatePackage(const Package& package,
     }
 #endif
     const RasterOwnership* raster = nullptr;
-#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION || NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+#if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
     RasterOwnership raster_proof;
     if (HasRasterRecords(package)) {
         if (ParseRasterOwnership(package, raster_proof)) raster = &raster_proof;
@@ -4109,7 +4112,7 @@ bool ValidatePackage(const Package& package,
             "raster package has no closed initialization, binding and ownership proof", std::string(kSectionFrame));
     }
 #else
-    // Frozen legacy players have no indexed-raster runtime. Keep admission
+    // This generated player has no indexed-raster runtime. Keep admission
     // fail-closed without retaining the optional ownership parser and recipes.
     if (HasRasterRecords(package)) AddDiagnostic(diagnostics, "package_raster_schedule",
         "indexed raster is absent from this generated player", std::string(kSectionFrame));

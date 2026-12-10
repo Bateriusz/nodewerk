@@ -221,6 +221,11 @@ PASS_FAMILY_BINDINGS: dict[str, dict[str, tuple[str, int, int]]] = {
     },
 }
 
+# The generic v1 compiler historically fingerprints this complete transcript,
+# even for a graph using only math_noise. Keep that identity independent of
+# newer backends; their own lowering fingerprints own their additional roles.
+COMPILER_V1_PASS_FAMILY_BINDINGS = {name: dict(bindings) for name, bindings in PASS_FAMILY_BINDINGS.items()}
+
 # These literal families are contextually admitted only after the closed
 # schedule proves every raster record and bank. The old NW-06 contracts stay
 # unchanged, including their required parameter roots.

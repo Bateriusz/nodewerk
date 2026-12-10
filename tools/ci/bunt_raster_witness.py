@@ -119,8 +119,25 @@ uint EvidenceLane(uint2 p){
 }
 float4 RasterPS(RasterVarying input,uint primitive:SV_PrimitiveID):SV_Target{
     uint group=primitive/3u,rotation=primitive%3u;uint2 pixel=uint2(input.position.xy);
-    uint lane=EvidenceLane(pixel-EvidenceCells[group]);
 """
+    if case==6 and pass_index==0:
+        # ShippingSampler differentiates shader-computed UVs. All quad lanes
+        # must execute it before evidence lanes return or discard; otherwise
+        # neighboring sampler pixels have undefined derivatives (D3D 16.8.2).
+        source+=f"""    uint column=(pixel.x-16u)/4u;float2 local=float2((pixel.x-16u)%4u,pixel.y-12u);
+    float2 uv=0;
+    if(column==0u)uv=float2(1.5,1.5)/256.0;
+    else if(column==1u)uv=float2(-0.125,-0.125)/256.0;
+    else if(column==2u)uv=0;
+    else if(column==3u)uv=(float2(1.5,1.5)+local)/256.0;
+    else if(column==4u)uv=(float2(1.5,1.5)+local*2.0)/256.0;
+    else if(column==5u)uv=(float2(1.5,1.5)+local*{shaders.f(2**7.5)})/256.0;
+    else if(column==6u)uv=float2(-3.375,2.25)/256.0;
+    else uv=asfloat(uint2(0x7fc00000u,0x7fc00000u));
+    input.uv0=uv;input.color0=1;
+    float4 sampled=ShippingSampler(input);
+"""
+    source+="    uint lane=EvidenceLane(pixel-EvidenceCells[group]);\n"
     if pass_index==0:
         source+="""    if(lane!=0xffffffffu){if(lane/2u!=rotation)discard;return Encode24(input.evidence[lane%2u]);}
 """
@@ -139,20 +156,7 @@ float4 RasterPS(RasterVarying input,uint primitive:SV_PrimitiveID):SV_Target{
     if case!=6 or pass_index:
         color=COLORS[case][pass_index]
         return source+f"    return float4(float3({','.join(str(v) for v in color)})/255.0,1);\n}}\n"
-    return source+f"""    uint column=(pixel.x-16u)/4u;float2 local=float2((pixel.x-16u)%4u,pixel.y-12u);
-    float2 uv=0;
-    if(column==0u)uv=float2(1.5,1.5)/256.0;
-    else if(column==1u)uv=float2(-0.125,-0.125)/256.0;
-    else if(column==2u)uv=0;
-    else if(column==3u)uv=(float2(1.5,1.5)+local)/256.0;
-    else if(column==4u)uv=(float2(1.5,1.5)+local*2.0)/256.0;
-    else if(column==5u)uv=(float2(1.5,1.5)+local*{shaders.f(2**7.5)})/256.0;
-    else if(column==6u)uv=float2(-3.375,2.25)/256.0;
-    else uv=asfloat(uint2(0x7fc00000u,0x7fc00000u));
-    input.uv0=uv;input.color0=1;
-    return ShippingSampler(input);
-}}
-"""
+    return source+"    return sampled;\n}\n"
 
 
 def diagnostic_roles(scene,leaf,case):
