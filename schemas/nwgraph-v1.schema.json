@@ -109,10 +109,16 @@
           "maximum": 4294967295
         }
       },
-      "dependentRequired": {
-        "nw06_output_width": ["nw06_output_height"],
-        "nw06_output_height": ["nw06_output_width"]
-      },
+      "allOf": [
+        {
+          "if": {"required": ["nw06_output_width"]},
+          "then": {"required": ["nw06_output_height"]}
+        },
+        {
+          "if": {"required": ["nw06_output_height"]},
+          "then": {"required": ["nw06_output_width"]}
+        }
+      ],
       "additionalProperties": false
     },
     "nodes": {

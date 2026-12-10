@@ -685,13 +685,14 @@ def test_failing_helper_cannot_masquerade_as_canonical_identity(
     monkeypatch.setattr(compiler, "_NW02_DIGEST_CACHE", {})
     dxc = make_mock_dxc(tmp_path)
     package_path = tmp_path / "failing-helper.nwp"
-    report = compiler.compile_package(
-        FIXTURE,
-        package_path,
-        dxc_executable=str(dxc),
-        allow_test_payloads=True,
-    )
-    assert report["package"]["release"] is False
-    assert report["toolchain"]["semantic_digest_test_identity"] is True
-    package = nwp.decode_package(package_path.read_bytes())
-    assert (package.flags & 1) == 0
+    # A running executable that violates the helper protocol is distinct from
+    # an unavailable helper or a structured source rejection. Even explicit
+    # test payload permission must not hide that malformed response.
+    with pytest.raises(compiler.CompilerError, match="malformed rejection response"):
+        compiler.compile_package(
+            FIXTURE,
+            package_path,
+            dxc_executable=str(dxc),
+            allow_test_payloads=True,
+        )
+    assert not package_path.exists()

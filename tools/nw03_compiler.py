@@ -1092,6 +1092,59 @@ def normalise_nw06_settings(settings: dict[str, str]) -> dict[str, str]:
     return result
 
 
+def _nw06_setting_tokens(line: str, legacy: list[str]) -> tuple[list[str], str]:
+    """Use native quote/escape tokenization only for the six NW06 directives."""
+    tokens: list[str] = []
+    token = ""
+    quoted = started = False
+    legacy_known = len(legacy) >= 2 and legacy[0] == "setting" and legacy[1] in NW06_SETTING_BOUNDS
+    index = 0
+    while index < len(line):
+        character = line[index]
+        if quoted:
+            if character == "\\" and index + 1 < len(line):
+                index += 1
+                escaped = line[index]
+                if escaped == "x" and re.fullmatch(r"[0-9a-fA-F]{2}", line[index + 1:index + 3]):
+                    token += chr(int(line[index + 1:index + 3], 16))
+                    index += 2
+                else:
+                    token += {"n": "\n", "r": "\r", "t": "\t"}.get(escaped, escaped)
+            elif character == '"':
+                quoted = False
+            else:
+                token += character
+        elif character == "#":
+            break
+        elif character == '"':
+            quoted = started = True
+        elif character in " \t\n\r\v\f":
+            if started or token:
+                tokens.append(token)
+                token, started = "", False
+                if not legacy_known and (tokens[0] != "setting" or
+                        len(tokens) == 2 and tokens[1] not in NW06_SETTING_BOUNDS):
+                    return legacy, ""
+        else:
+            token += character
+            started = True
+        index += 1
+    candidate = tokens + ([token] if started or token else [])
+    def known(row: list[str]) -> bool:
+        return len(row) >= 2 and row[0] == "setting" and row[1] in NW06_SETTING_BOUNDS
+
+    unterminated_key = (quoted and len(candidate) == 2 and candidate[0] == "setting"
+                        and any(candidate[1].startswith(name + separator)
+                                for name in NW06_SETTING_BOUNDS for separator in " \t\r\n\v\f"))
+    if not (known(candidate) or known(legacy) or unterminated_key):
+        return legacy, ""
+    if quoted:
+        return candidate, "unterminated quoted string"
+    if known(legacy) and not known(candidate):
+        return candidate, "NW06 setting directive requires native ASCII token separators"
+    return candidate, ""
+
+
 def _tokenize_line(line: str) -> list[str]:
     tokens: list[str] = []
     current: list[str] = []
@@ -1152,6 +1205,10 @@ def parse_graph_text(
     current: GraphNode | None = None
     for line_number, raw_line in enumerate(lines, start=1):
         tokens = _tokenize_line(raw_line)
+        tokens, setting_lex_error = _nw06_setting_tokens(raw_line, tokens)
+        if setting_lex_error:
+            diagnostics.append(_diagnostic("parse_error", setting_lex_error, line=line_number))
+            continue
         if not tokens:
             continue
         keyword = tokens[0]
@@ -1452,6 +1509,68 @@ def _normalise_settings(settings: dict[str, str]) -> dict[str, str]:
     return result
 
 
+def _quote_graph_token(value: str) -> str:
+    if not value:
+        return '""'
+    if any(character.isspace() or character in {'#', '"', "\\"} for character in value):
+        escaped = (value.replace("\\", "\\\\").replace('"', '\\"')
+                   .replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t"))
+        return f'"{escaped}"'
+    return value
+
+
+def emit_semantic_graph_text(document: GraphDocument) -> str:
+    """The existing editor's source writer, shared with canonical model binding."""
+    settings = normalise_nw06_settings(document.settings)
+    implicit_recipes: dict[str, str] = {}
+    for line in document.source_text.splitlines():
+        tokens = _tokenize_line(line)
+        if (len(tokens) >= 3 and tokens[0] == "node"
+                and tokens[2].split("@", 1)[0] in {"nw.texture.noise2d", "nw.mesh.torus"}
+                and not any(token.startswith("residency=") for token in tokens[3:])):
+            implicit_recipes[tokens[1]] = tokens[2]
+    lines = [f"nwgraph {document.schema_version}",
+             f"profile {document.profile_id} {document.requirements_digest}"]
+    lines.extend(f"setting {key} {settings[key]}" for key in sorted(settings))
+    for node_id in sorted(document.nodes):
+        node = document.nodes[node_id]
+        # Preserve these two source omissions: the canonical registry infers
+        # logical recipes, while historical Python IR retains its CPU default.
+        # An explicit or changed residency is always emitted truthfully.
+        residency = "" if (implicit_recipes.get(node_id) == node.operator_key and node.residency == "cpu") else f" residency={node.residency}"
+        lines.append(f"node {node.node_id} {node.operator_id}@{node.version} "
+                     f"frequency={node.frequency}{residency}")
+        for name in sorted(node.params):
+            if name != "__seed__":
+                joined = " ".join(_quote_graph_token(str(token)) for token in node.params[name])
+                lines.append(f"  param {name} {joined}".rstrip())
+        if node.params.get("__seed__"):
+            lines.append("  seed " + " ".join(str(token) for token in node.params["__seed__"]))
+        if node.history is not None:
+            lines.append("  history "
+                         f"state-type {_quote_graph_token(node.history.state_type)} "
+                         f"initial {_quote_graph_token(node.history.initial_value)} "
+                         f"reset {_quote_graph_token(node.history.reset_policy)} "
+                         f"step-rate {node.history.step_rate_hz}")
+        for port in sorted(node.inputs):
+            source_node, source_port = node.inputs[port]
+            lines.append(f"  input {port} {source_node}.{source_port}")
+    return "\n".join(lines) + "\n"
+
+
+def _canonical_source_text(document: GraphDocument) -> str:
+    """Retain parsed raw bytes, but never hash stale text for a changed model."""
+    settings = normalise_nw06_settings(document.settings)
+    parsed, diagnostics = parse_graph_text(document.source_text, source_name=document.source_name)
+    if (parsed is not None and not any(row.get("severity") == "error" for row in diagnostics)
+            and parsed.schema_version == document.schema_version
+            and parsed.profile_id == document.profile_id
+            and parsed.requirements_digest == document.requirements_digest
+            and parsed.settings == settings and parsed.nodes == document.nodes):
+        return document.source_text
+    return emit_semantic_graph_text(document)
+
+
 def _is_wellformed_profile_id(value: str) -> bool:
     if not value.startswith("nw.") or len(value) < 6:
         return False
@@ -1718,7 +1837,8 @@ def verified_parallel_digest_helper(build, *, temporary_root=None):
 
 
 def _native_nw02_digest(document: GraphDocument) -> str | None:
-    key = hashlib.sha256(document.source_text.encode("utf-8")).hexdigest()
+    source_text = _canonical_source_text(document)
+    key = hashlib.sha256(source_text.encode("utf-8")).hexdigest()
     scoped = _PARALLEL_DIGEST_HELPER.get()
     cache = scoped[1] if scoped is not None else _NW02_DIGEST_CACHE
     executable = scoped[0] if scoped is not None else _ensure_nw02_digest_binary()
@@ -1735,7 +1855,7 @@ def _native_nw02_digest(document: GraphDocument) -> str | None:
         )
         temporary = Path(raw_path)
         with os.fdopen(fd, "wb") as stream:
-            stream.write(document.source_text.encode("utf-8"))
+            stream.write(source_text.encode("utf-8"))
         process = subprocess.run(
             [str(executable), "digest", str(temporary)],
             capture_output=True,

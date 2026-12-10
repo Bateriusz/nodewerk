@@ -33,6 +33,7 @@ if str(TOOLS_DIR) not in sys.path:
 import nw03_compiler  # noqa: E402
 import nw05_export  # noqa: E402
 import nw05_optimizer  # noqa: E402
+import nw06_export  # noqa: E402
 import nw06_procedural  # noqa: E402
 import nw06_timeline  # noqa: E402
 import nw07_contract  # noqa: E402
@@ -138,24 +139,6 @@ class TimelineState:
 # ---------------------------------------------------------------------------
 
 
-def _quote_token(value: str) -> str:
-    if value == "":
-        return '""'
-    if any(
-        character.isspace() or character in {'#', '"', "\\"}
-        for character in value
-    ):
-        escaped = (
-            value.replace("\\", "\\\\")
-            .replace('"', '\\"')
-            .replace("\n", "\\n")
-            .replace("\r", "\\r")
-            .replace("\t", "\\t")
-        )
-        return f'"{escaped}"'
-    return value
-
-
 def _emit_number(value: float) -> str:
     if not math.isfinite(value):
         raise EditorError("editor layout coordinates must be finite")
@@ -172,38 +155,7 @@ def emit_graph_text(document: nw03_compiler.GraphDocument) -> str:
     emitted in a separate ``layout`` directive set, exactly as the NW-02
     textual schema requires.
     """
-    lines = [
-        "nwgraph " + str(document.schema_version),
-        f"profile {document.profile_id} {document.requirements_digest}",
-    ]
-    for key in sorted(document.settings):
-        lines.append(f"setting {key} {document.settings[key]}")
-    for node_id in sorted(document.nodes):
-        node = document.nodes[node_id]
-        attributes = f"frequency={node.frequency} residency={node.residency}"
-        lines.append(
-            f"node {node.node_id} {node.operator_id}@{node.version} {attributes}"
-        )
-        for name in sorted(node.params):
-            if name == "__seed__":
-                continue
-            tokens = node.params[name]
-            joined = " ".join(_quote_token(str(token)) for token in tokens)
-            lines.append(f"  param {name} {joined}".rstrip())
-        seed_tokens = node.params.get("__seed__")
-        if seed_tokens:
-            lines.append("  seed " + " ".join(str(token) for token in seed_tokens))
-        if node.history is not None:
-            lines.append(
-                "  history "
-                f"state-type {_quote_token(node.history.state_type)} "
-                f"initial {_quote_token(node.history.initial_value)} "
-                f"reset {_quote_token(node.history.reset_policy)} "
-                f"step-rate {node.history.step_rate_hz}"
-            )
-        for port in sorted(node.inputs):
-            source_node, source_port = node.inputs[port]
-            lines.append(f"  input {port} {source_node}.{source_port}")
+    lines = nw03_compiler.emit_semantic_graph_text(document).splitlines()
     for node_id in sorted(document.layout):
         if node_id not in document.nodes:
             continue
@@ -1132,8 +1084,9 @@ class GraphEditorSession:
         # another renderer's existing transport defaults.
         retained, _ = nw05_optimizer.reachable_node_ports(
             self._document, nw05_optimizer.semantic_outputs(self._document))
-        nw06 = any(self._document.nodes[node_id].operator_id in
-                   ("nw.render.instanced", "nw.render.gbuffer") for node_id in retained)
+        nw06 = any(self._document.nodes[node_id].operator_id in nw06_export.NW06_OPERATORS
+                   or self._document.nodes[node_id].operator_id in nw06_export.NW06_OPERATOR_ALIASES
+                   for node_id in retained)
         source_settings = nw03_compiler.normalise_nw06_settings(self._document.settings)
         frame_step = nw06_timeline.RationalFrameStep(
             int(source_settings.get("nw06_frame_step_numerator", "1" if nw06 else "800")),
@@ -1175,6 +1128,7 @@ class GraphEditorSession:
         ]
         if document is None or errors:
             raise EditorError("editor draft is not serializable", errors)
+        status = semantic_digest_status(document)
         fd, temporary_name = tempfile.mkstemp(
             prefix=".nw08-save-", suffix=".nwgraph", dir=str(destination.parent)
         )
@@ -1190,7 +1144,13 @@ class GraphEditorSession:
             except FileNotFoundError:
                 pass
         self._source_path = destination
-        self._document.source_name = str(destination)
+        # Diagnostics belong to the bytes just saved, not the pre-save source
+        # line order. Saving does not introduce a new canonical export gate.
+        self._document = document
+        self._digest_status = status
+        self._digest = status.digest
+        self._digest_provenance = status.provenance
+        self._hashes = structural_hashes(document)
         return destination
 
     # -- export via the existing compiler/export/package path -------------
