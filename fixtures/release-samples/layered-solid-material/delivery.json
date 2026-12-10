@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "children": [
+    "stock.nwgraph",
+    "v2.nwgraph",
+    "stale-factor.nwgraph"
+  ],
+  "titles": [],
+  "docs": [
+    "README.md"
+  ],
+  "tools": [],
+  "evidence": []
+}

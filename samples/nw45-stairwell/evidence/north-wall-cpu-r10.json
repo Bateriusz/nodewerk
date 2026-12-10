@@ -1,0 +1,700 @@
+{
+  "version": 1,
+  "claim": "Single legal-parameter actual-room authoring candidate, ordinary Studio Save/Reopen/admission, source controls and CPU images. No original pixel, native, real-time playback, RTX or fidelity approval.",
+  "disposition": "Promoted as a visibly clearer staggered-course candidate after one intermediate trial. Joints remain broad and rounded, surface wear and geometric-normal relief remain absent, source transforms/UVs and native motion/filtering are unqualified. Owner visual rejection remains open.",
+  "identity": {
+    "preceding_published_head": "c7e349fd8378222563f94a8b949b9396e40ec49d",
+    "preceding_tree": "4f9bb38488bca8e39660b49d29a05c96bcb90b24",
+    "engine_revision": "7577edffcc455b11826f9ccaf5b4a344cf113f13",
+    "r9_source_sha256": "44c520b122cfa3d3193b329b5a1f7295ca02306d00ea49c9a5373d325d8c6884",
+    "r10_source_sha256": "a0b5652fae8e28f19311bdf10e8cef44ed950b5ac1fb48757480f336db90a43f",
+    "studio_semantic_digest": "sha256:v1:d4017a81042b6aaed245878319b0e44924ce9656468358b968eadccb5d2ffb0b"
+  },
+  "selected_material": {
+    "bump": {
+      "axes": [
+        [
+          0.91,
+          0,
+          0
+        ],
+        [
+          0,
+          1.34,
+          0
+        ]
+      ],
+      "height": 0.0,
+      "phase": [
+        0.4,
+        0.41
+      ]
+    },
+    "color": {
+      "axes": [
+        [
+          0.88,
+          0,
+          0
+        ],
+        [
+          0,
+          1.32,
+          0
+        ]
+      ],
+      "high": [
+        0.3,
+        0.1865,
+        0.1255
+      ],
+      "low": [
+        0.3,
+        0.1865,
+        0.1255
+      ],
+      "phase": [
+        0.33,
+        0.4
+      ]
+    },
+    "postlight": {
+      "course": {
+        "axes": [
+          [
+            -0.88,
+            0,
+            0
+          ],
+          [
+            0,
+            -1.32,
+            0
+          ]
+        ],
+        "high": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "low": [
+          0.12,
+          0.12,
+          0.12
+        ],
+        "phase": [
+          0,
+          0
+        ],
+        "stagger": true
+      },
+      "ground": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "wash": {
+        "axes": [
+          [
+            -0.21,
+            0,
+            0
+          ],
+          [
+            0,
+            -0.12,
+            0
+          ]
+        ],
+        "high": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "low": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "phase": [
+          0,
+          0
+        ]
+      }
+    }
+  },
+  "authored_changes": {
+    "receiver": "north_terminal_masonry",
+    "material": "brick_terminal_north",
+    "scope": "Only this existing material row changes. Scene, ordinary material parameters, every other row, camera tracks, action/presentation clocks, six lights, geometry, bloom/tone and the master/score/other children are unchanged.",
+    "neutralizations": "Constant prelight endpoints remove the old unrelated spots. Zero bump removes broad mismatched pulse relief. Unit wash makes its multiplier spatially constant. Coordinates/phases stay editable and are retained, but their color/wash endpoint equality intentionally neutralizes those fields.",
+    "trial": "The low 0.12 candidate uses exactly the documented isolation settings of the earlier low 0 and low 0.24 experiments; only that endpoint differs among those three. The comparison to R9 includes all listed neutralizations, not only one endpoint edit."
+  },
+  "preservation": {
+    "scene_identical": true,
+    "all_other_production_identical": true,
+    "objects": 200,
+    "lights": 6,
+    "packed_scene_sha256": "db1f74017cdc62378373bc814e49eb743ade3c63138d602fc2638936897018be"
+  },
+  "raw_source_controls": {
+    "source_sha256": "a0b5652fae8e28f19311bdf10e8cef44ed950b5ac1fb48757480f336db90a43f",
+    "all_8_hit_records_equal": true,
+    "all_7_old_peer_raw_rgb_exactly_equal": true,
+    "north_before_rgb": [
+      0.03648858784787599,
+      0.03183054169221814,
+      0.02785444719920421
+    ],
+    "observations": [
+      {
+        "object": "north_terminal_masonry",
+        "hit": {
+          "distance": 0.75956,
+          "position": [
+            -26.0,
+            4.2,
+            -7.7595600000000005
+          ],
+          "normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "object_id": "north_terminal_masonry",
+          "material": "brick_terminal_north",
+          "local_point": [
+            -3.0,
+            -1.5300000000000002,
+            0.24044
+          ],
+          "local_normal": [
+            0.0,
+            0.0,
+            1.0
+          ]
+        },
+        "rgb": [
+          0.08557572985146678,
+          0.06410349804486422,
+          0.057235078966086185
+        ]
+      },
+      {
+        "object": "north_stair_wall_0",
+        "hit": {
+          "distance": 0.40956000000000037,
+          "position": [
+            5.7,
+            -5.0,
+            -6.03956
+          ],
+          "normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "object_id": "north_stair_wall_0",
+          "material": "brick",
+          "local_point": [
+            0.0,
+            0.0,
+            0.24044
+          ],
+          "local_normal": [
+            0.0,
+            0.0,
+            1.0
+          ]
+        },
+        "rgb": [
+          0.07732547652586436,
+          0.05212707126777562,
+          0.042962746399201335
+        ]
+      },
+      {
+        "object": "north_stair_wall_1",
+        "hit": {
+          "distance": 0.40956000000000037,
+          "position": [
+            -6.6,
+            -0.6,
+            -6.03956
+          ],
+          "normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "object_id": "north_stair_wall_1",
+          "material": "brick",
+          "local_point": [
+            0.0,
+            0.0,
+            0.24044
+          ],
+          "local_normal": [
+            0.0,
+            0.0,
+            1.0
+          ]
+        },
+        "rgb": [
+          0.08140306588875473,
+          0.05832130960832344,
+          0.05097263121879966
+        ]
+      },
+      {
+        "object": "south_stair_wall_0",
+        "hit": {
+          "distance": 0.40956000000000037,
+          "position": [
+            5.7,
+            -5.0,
+            6.03956
+          ],
+          "normal": [
+            0.0,
+            0.0,
+            -1.0
+          ],
+          "object_id": "south_stair_wall_0",
+          "material": "brick",
+          "local_point": [
+            0.0,
+            0.0,
+            -0.24044
+          ],
+          "local_normal": [
+            0.0,
+            0.0,
+            -1.0
+          ]
+        },
+        "rgb": [
+          0.7963208200518211,
+          0.3282587805762094,
+          0.1255233757457468
+        ]
+      },
+      {
+        "object": "south_stair_wall_1",
+        "hit": {
+          "distance": 0.40956000000000037,
+          "position": [
+            -6.6,
+            -0.6,
+            6.03956
+          ],
+          "normal": [
+            0.0,
+            0.0,
+            -1.0
+          ],
+          "object_id": "south_stair_wall_1",
+          "material": "brick",
+          "local_point": [
+            0.0,
+            0.0,
+            -0.24044
+          ],
+          "local_normal": [
+            0.0,
+            0.0,
+            -1.0
+          ]
+        },
+        "rgb": [
+          0.07276673451560525,
+          0.050369868387903395,
+          0.042435182655090144
+        ]
+      },
+      {
+        "object": "south_terminal_masonry",
+        "hit": {
+          "distance": 0.40956000000000037,
+          "position": [
+            -21.25,
+            5.73,
+            7.7595600000000005
+          ],
+          "normal": [
+            0.0,
+            0.0,
+            -1.0
+          ],
+          "object_id": "south_terminal_masonry",
+          "material": "brick",
+          "local_point": [
+            1.75,
+            0.0,
+            -0.24044
+          ],
+          "local_normal": [
+            0.0,
+            0.0,
+            -1.0
+          ]
+        },
+        "rgb": [
+          0.06850895977785695,
+          0.04817711442809978,
+          0.041434605482275316
+        ]
+      },
+      {
+        "object": "paired_ladder_back_0",
+        "hit": {
+          "distance": 0.10955999999999855,
+          "position": [
+            -16.12956,
+            3.66,
+            7.48
+          ],
+          "normal": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "object_id": "paired_ladder_back_0",
+          "material": "brick",
+          "local_point": [
+            0.54044,
+            0.0,
+            0.0
+          ],
+          "local_normal": [
+            1.0,
+            0.0,
+            0.0
+          ]
+        },
+        "rgb": [
+          0.06989353268361193,
+          0.04889016946476351,
+          0.041759980150717496
+        ]
+      },
+      {
+        "object": "paired_ladder_back_1",
+        "hit": {
+          "distance": 0.10955999999999855,
+          "position": [
+            -29.789559999999998,
+            3.66,
+            -7.48
+          ],
+          "normal": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "object_id": "paired_ladder_back_1",
+          "material": "brick",
+          "local_point": [
+            0.54044,
+            0.0,
+            0.0
+          ],
+          "local_normal": [
+            1.0,
+            0.0,
+            0.0
+          ]
+        },
+        "rgb": [
+          0.07558981862126336,
+          0.05483127183063736,
+          0.048216449582710014
+        ]
+      }
+    ]
+  },
+  "render_method": {
+    "renderer": "nw13_film.FrameOracle.sample",
+    "scene": "Complete actual gallery; no proxy wall or generated imagery.",
+    "diagnostic_extent": [
+      160,
+      90
+    ],
+    "shipping_extent": [
+      1920,
+      1080
+    ],
+    "diagnostic_cameras": "Only near/far/grazing use recorded fixed cameras; authored view uses the unchanged original camera at local507000/global2139000.",
+    "postprocessing": "Unchanged authored bloom and tone chain. PNG clamps/quantizes final RGB without applying another tone curve.",
+    "limits": "Reduced raster, stills only. This does not certify FHD filtering, moving stability or native execution. Historical R9 motion is not a current R10 motion receipt."
+  },
+  "views": [
+    {
+      "view": "near",
+      "local_tick": 540000,
+      "extent": [
+        160,
+        90
+      ],
+      "camera": {
+        "position": [
+          -26.0,
+          4.2,
+          -5.7
+        ],
+        "target": [
+          -26.0,
+          4.2,
+          -7.76
+        ],
+        "up": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "forward": [
+          0.0,
+          0.0,
+          -1.0
+        ],
+        "fov_degrees": 52.0,
+        "near": 0.07,
+        "far": 39.0,
+        "aspect": 1.7777777777777777,
+        "shot_id": "material_near",
+        "transition_weight": 0.0,
+        "cut": false
+      },
+      "all_depth_bytes_equal": true,
+      "depth64f_sha256": "ba293ffbd190d73b959c5c004624d7125cdc5e774b56a3f530161a0fbb17de90",
+      "changed_rgb_values": 26730,
+      "max_abs_display_rgb": 0.23258565366268158,
+      "mean_abs_display_rgb": 0.0852709754642651,
+      "images": {
+        "r9": {
+          "source_sha256": "44c520b122cfa3d3193b329b5a1f7295ca02306d00ea49c9a5373d325d8c6884",
+          "diagnostic_source_sha256": "84041cb85d2e65b52662976128a72f2f65abbb529ab40a8191c1aa0ba6856a38",
+          "rgba32f_sha256": "5dd93f9835cfa1680a0d00beaddfd53876d037c351c692202c35308b74f8ac9a",
+          "png_sha256": "49cc97a6b28102a519518106df9c4939d302c5080614590e49115356540d5277"
+        },
+        "r10": {
+          "source_sha256": "a0b5652fae8e28f19311bdf10e8cef44ed950b5ac1fb48757480f336db90a43f",
+          "diagnostic_source_sha256": "924c6a88d16fbf32713c3cb8d179d05a6c9fde71396e712e4373506ed88344cd",
+          "rgba32f_sha256": "234fdbab2f262a6a6c20c7baf93ffa2ae51860a354d8fd7466ed497ba1eb67f9",
+          "png_sha256": "1ddab836a23ee6334fa07e0f12dd1414b3971a575d3e93722818f5d41a9deccd"
+        }
+      }
+    },
+    {
+      "view": "far",
+      "local_tick": 540000,
+      "extent": [
+        160,
+        90
+      ],
+      "camera": {
+        "position": [
+          -24.0,
+          5.2,
+          0.0
+        ],
+        "target": [
+          -24.0,
+          5.2,
+          -7.76
+        ],
+        "up": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "forward": [
+          0.0,
+          0.0,
+          -1.0
+        ],
+        "fov_degrees": 52.0,
+        "near": 0.07,
+        "far": 39.0,
+        "aspect": 1.7777777777777777,
+        "shot_id": "material_far",
+        "transition_weight": 0.0,
+        "cut": false
+      },
+      "all_depth_bytes_equal": true,
+      "depth64f_sha256": "671a71f0393495fac1843f336275c5add43e83d7360a3eb640b9b87c77c82016",
+      "changed_rgb_values": 19176,
+      "max_abs_display_rgb": 0.2461353987455368,
+      "mean_abs_display_rgb": 0.06027958858137329,
+      "images": {
+        "r9": {
+          "source_sha256": "44c520b122cfa3d3193b329b5a1f7295ca02306d00ea49c9a5373d325d8c6884",
+          "diagnostic_source_sha256": "7db1623deee505c16db3d6bc60b01d3680ac2c02bc42866f69421443cf79560e",
+          "rgba32f_sha256": "193a9eb09b6cc4bbee80e0eff434124465d101252772a34bbe2f5d75fcb9d8cd",
+          "png_sha256": "e8464f6c3114f4d0f1edabc60bc5c0ef17f243602c3f086618c0169a32f421d8"
+        },
+        "r10": {
+          "source_sha256": "a0b5652fae8e28f19311bdf10e8cef44ed950b5ac1fb48757480f336db90a43f",
+          "diagnostic_source_sha256": "8a879926f12c8effe3a4b2e708b14a8196691d4520b42f25dd62992d549b0d0a",
+          "rgba32f_sha256": "060369e28e82b205873628c0f01d86a5691848bdc4dca429480b8d14b54e6ad4",
+          "png_sha256": "ecd4b55992a04e62a9205532415dadc806272a1f6dd256b2e204d387af5a5a7d"
+        }
+      }
+    },
+    {
+      "view": "grazing",
+      "local_tick": 540000,
+      "extent": [
+        160,
+        90
+      ],
+      "camera": {
+        "position": [
+          -19.0,
+          4.2,
+          -6.8
+        ],
+        "target": [
+          -26.0,
+          4.2,
+          -7.76
+        ],
+        "up": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "forward": [
+          -0.9907265279760471,
+          0.0,
+          -0.13587106669385787
+        ],
+        "fov_degrees": 52.0,
+        "near": 0.07,
+        "far": 39.0,
+        "aspect": 1.7777777777777777,
+        "shot_id": "material_grazing",
+        "transition_weight": 0.0,
+        "cut": false
+      },
+      "all_depth_bytes_equal": true,
+      "depth64f_sha256": "0a6aa79de093bc0aa00fe8496d754fdfb4575cc904645501ead7b760937f3358",
+      "changed_rgb_values": 10638,
+      "max_abs_display_rgb": 0.22194615006446838,
+      "mean_abs_display_rgb": 0.032691133238582144,
+      "images": {
+        "r9": {
+          "source_sha256": "44c520b122cfa3d3193b329b5a1f7295ca02306d00ea49c9a5373d325d8c6884",
+          "diagnostic_source_sha256": "3b8ec853925d3d4e75b901411549c9c5b542491d1beb95410e4e96b32eb8f121",
+          "rgba32f_sha256": "98df4eacea7bdc1b8a56a626b00731411c24257921097d0f0456e6ef6d9eb7ad",
+          "png_sha256": "12f028c5bc317ca3e8688cb5b3fc4bbe2403f26d2559b3f8f6dd2598855f355e"
+        },
+        "r10": {
+          "source_sha256": "a0b5652fae8e28f19311bdf10e8cef44ed950b5ac1fb48757480f336db90a43f",
+          "diagnostic_source_sha256": "7aef136c095483eec84f5c038a39d6ac16b216f1ab081d6845c0e32b57d341d6",
+          "rgba32f_sha256": "81665d19933a2996f121f9cfada565e857b38b7981fb1e5decaa1164b492d28d",
+          "png_sha256": "043df3a1df340b88c63d6775ff3f89098c3c0b2ab4cc516ff4352df5c0f260ae"
+        }
+      }
+    },
+    {
+      "view": "authored",
+      "local_tick": 507000,
+      "extent": [
+        160,
+        90
+      ],
+      "camera": {
+        "position": [
+          -20.46438829500054,
+          3.827167692473815,
+          1.5664766223949895
+        ],
+        "target": [
+          -26.046521973868913,
+          6.1493467228161105,
+          -0.6150415721844292
+        ],
+        "up": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "forward": [
+          -0.8684871919007637,
+          0.36129244858243287,
+          -0.3394079611641953
+        ],
+        "fov_degrees": 61.0,
+        "near": 0.07,
+        "far": 39.0,
+        "aspect": 1.7777777777777777,
+        "shot_id": "the_terminal_gallery",
+        "transition_weight": 0.0,
+        "cut": false
+      },
+      "all_depth_bytes_equal": true,
+      "depth64f_sha256": "c00db92d33efa72fb8f905f77a5b80d9e1e9feffa4305a035b9d7f3252f57fb3",
+      "changed_rgb_values": 3567,
+      "max_abs_display_rgb": 0.23961934447288513,
+      "mean_abs_display_rgb": 0.01133478624228802,
+      "images": {
+        "r9": {
+          "source_sha256": "44c520b122cfa3d3193b329b5a1f7295ca02306d00ea49c9a5373d325d8c6884",
+          "diagnostic_source_sha256": "307caa0cf2859487c4655a6e96dbd81cb5bbaed259de80802625fc86a941956d",
+          "rgba32f_sha256": "2427b038aab13dbb717a5f9a9c13c298c1e735a2b6927fd1d12e2a30cbe95050",
+          "png_sha256": "8b9fbd695e1c04a9491896790cde71fa6c0927f04886ce6cbd577f0b69f3cd1b"
+        },
+        "r10": {
+          "source_sha256": "a0b5652fae8e28f19311bdf10e8cef44ed950b5ac1fb48757480f336db90a43f",
+          "diagnostic_source_sha256": "18524b26c6cc24ff5b49e5f23d2be533fa1631254889545aa6c085a8e237b5ca",
+          "rgba32f_sha256": "7c07c222e1364ec39cffe2f4690fd2ab4138914858c74d75cda8e823da32c870",
+          "png_sha256": "363c737ad0027637b737c54ee8a1b1204ae1c59accf840f0110cd9a24e8a583d"
+        }
+      }
+    }
+  ],
+  "source_reference": {
+    "revision": "8c8f82c2ae01133370e649bbc05916e7aceecadd",
+    "carrier": "werkkzeug3/data/kkrieger3383.k",
+    "carrier_git_blob": "228792226269f92ba4387165b9ada59ef31daeab",
+    "carrier_sha256": "85be9d4da4a14be8090cc21d23a220ad81dbde218eaaf52c47ba0491d0ee71fb",
+    "material": "17836 mat.bricks.big02",
+    "shape": "24853 Flat -> 24857 GlowRectOld -> 24864 TransformMul -> 24876 TransformMul -> 24885 flat.bricks.big01",
+    "glow_rect": "Flat half-size approximately(0.225,0.143), falloff radius(0.025,0.025), center(0.5,0.5), power0.25, mode1. This differs from a fixed pulse.",
+    "transform_copies": "One linear additive step(0.5,0), then two steps approximately(-0.3375,-0.334), wrapped bilinear. Not a binary half-row mapping.",
+    "remaining": "Source independently mixes bitmap dirt/noise and derives lighting normals from a separate height branch. Current R10 does not recreate these graphs or source colors.",
+    "attribution": "The .kkrieger carrier is attributed to .theprodukkt/farbrausch under its source data notice (CC BY 3.0). R10 is newly authored Nodewerk data; no carrier/media is shipped."
+  },
+  "delivered_image": {
+    "file": "north-wall-cpu-r10.png",
+    "sha256": "2cb7ce8530029205aaffdecde8521700e7c7bebf9294f86e78ff24b6c2813704",
+    "bytes": 103056
+  },
+  "next_step": "Review the actual saved candidate and ordinary exact-source CI export; obtain current native still/motion and owner visual comparison. Keep further shape/relief authoring on this wall before considering another scene or shared operator.",
+  "diagnostic_export": {
+    "method": "Ordinary nodewerkc linked export; Linux DXC archive 1.8.2407 with explicit --allow-unpinned-dxc because its executable reports a development banner.",
+    "claim": "Diagnostic compile, not pinned Windows shipping build or execution.",
+    "clips": 13,
+    "package_bytes": 774344,
+    "package_sha256": "0da10828986ded92bece8980713dff930be69bf07f49e4ef8717c56480911690",
+    "extent": [
+      1920,
+      1080
+    ],
+    "presentation_end_tick": 2976000,
+    "score_end_tick": 2976000,
+    "shader_slots": 40,
+    "unique_hlsl_sources": 16,
+    "score_sha256": "eb53c5e16a64b9bf08d12f48e4be3738401befe8360ffdf6ea4b961ad8f693cf"
+  },
+  "unchanged_source_peers_sha256": {
+    "nw45-stairwell.nwgraph": "d92b935e33573c46b81b5b4c8a93bb60b34cc8cf470b89fdff5136bd5435b80e",
+    "passage.nwgraph": "4fae54632877551804b170c46012cf64b05782d1448a814bb902b149ae4375fe",
+    "vault.nwgraph": "f8ae6ecb7f2278723152d61cb3738b364df76ae485e7d4e6e6046dee111f2f90",
+    "high-stair.nwgraph": "71b46dd382aff1a77fd352825b6843062cdf4df9c3c1287db3d4ad698625e206",
+    "wood-side.nwgraph": "8d4d2c897ac496e1f0ad6d554e2bf35ac422b9d53822eecdecb89c15175329c6",
+    "passage.song.json": "27ccd136bf2061cb2669ec57457c298636758f3b892dcee4acbb64d20abcb7a0",
+    "build.ps1": "e01220bb6c3afb1bc3c897e38fa06f7d91563c46fffa3d96a8dd30f661fbc99f"
+  }
+}

@@ -118,8 +118,17 @@ def test_nw07_render_dimensions_are_not_the_material_texture_size() -> None:
     document = nw03.load_graph(GRAPH)
     optimized = optimizer.optimize_graph(document)
     assert nw05_export._graph_render_dimensions(document, optimized) == (1920, 1080)
-    # The NW-06 proof keeps deriving its render size from the 256x256 material
-    # texture unless it explicitly opts into NW-07 dimensions.
+    # Removing only the NW-07 pair exposes the actual fixture's authored
+    # NW-06 pair before the material texture can supply a fallback.
+    for name in ("nw07_output_width", "nw07_output_height"):
+        document.settings.pop(name, None)
+    assert (document.settings["nw06_output_width"],
+            document.settings["nw06_output_height"]) == ("1920", "1080")
+    assert nw05_export._graph_render_dimensions(
+        document, optimizer.optimize_graph(document)
+    ) == (1920, 1080)
+    # The stock NW-06 graph retains its authored 256x256 output pair. Separate
+    # fallback cases below remove both pairs before using the texture size.
     nw06 = REPO_ROOT / "fixtures" / "nw06" / "procedural_scene.nwgraph"
     nw06_document = nw03.load_graph(nw06)
     nw06_optimized = optimizer.optimize_graph(nw06_document)
@@ -139,7 +148,8 @@ def test_nw07_dimension_settings_override_material_texture_without_mixing_axes(
     overrides: dict[str, str], expected: tuple[int, int]
 ) -> None:
     document = nw03.load_graph(GRAPH)
-    for name in ("nw07_output_width", "nw07_output_height"):
+    for name in ("nw07_output_width", "nw07_output_height",
+                 "nw06_output_width", "nw06_output_height"):
         document.settings.pop(name, None)
     document.settings.update(overrides)
     optimized = optimizer.optimize_graph(document)
@@ -148,12 +158,13 @@ def test_nw07_dimension_settings_override_material_texture_without_mixing_axes(
 
 def test_unknown_nw07_dimension_keys_do_not_override_the_material_texture() -> None:
     document = nw03.load_graph(GRAPH)
-    for name in ("nw07_output_width", "nw07_output_height"):
+    for name in ("nw07_output_width", "nw07_output_height",
+                 "nw06_output_width", "nw06_output_height"):
         document.settings.pop(name, None)
     document.settings["nw07_output_widths"] = "1280"
     optimized = optimizer.optimize_graph(document)
-    # Exact key matching preserves NW-06's texture-derived 256x256 output when a
-    # future graph pass introduces or renames a dimension setting.
+    # With both authored output pairs absent, an unknown near-match cannot
+    # displace the texture-derived 256x256 fallback.
     assert nw05_export._graph_render_dimensions(document, optimized) == (256, 256)
 
 

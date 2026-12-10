@@ -1,0 +1,392 @@
+# Selected source route and remaining differences
+
+**Reference:** .kkrieger by .theprodukkt/farbrausch, [fr_public project data
+at exact revision](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/data/kkrieger3383.k),
+editable v13 blob `228792226269f92ba4387165b9ada59ef31daeab`. The [data
+notice](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/data/LICENSE)
+specifies [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)
+for the carrier. Historical code explains scene/multipass semantics; neither
+it nor the carrier is executed or shipped. This attribution is not a claim
+about a separate retail build, external assets, capture, or source recording.
+The Nodewerk work is a new procedural interpretation of a selected source
+route, with newly authored geometry, surface fields, cameras and score.
+
+## Source-root scene coverage
+
+The authored cameras select connected environments from source store
+`17170 / s.end.stairs01`. Upstream portal bounds are visibility datums, not
+drawn walls or dimension authority for the new CSG openings. Bounds below are
+represented in this store's source coordinates; the source graph is not a
+claim about final placement in every higher-level reference instance.
+
+| Architectural datum | Source geometry / placement | Current evidence and boundary |
+|---|---|---|
+| Entry: 17164, `sc.en01` ↔ `sc.es01`; center X .5 | Visibility X[−.5,1.5], Y[−1,16], Z[−8,8]; repeated stairs from 17080. | Entry view and stairs only, not a reconstruction of all `sc.en01`. |
+| 17160, `sc.es01` ↔ `sc.es02`; center X −15 | Visibility X[−15.5,−14.5], Y[2,19], Z[−8,8]. | Existing passage and landing. Original source width, bend-weight/mesh seams, material atlas and each original step are not verified. |
+| 17155 `sc.es02` ↔ `sc.es03`; center X −31 | `17150→17143→17136→17130→17121` positions reusable 17080 at (−32,10,0). Source roof `17078→17062→17057→17040→17033→17020→9368` proceeds through half-pipe/Bend2 and a scaled rotated mesh. | Rebasing, an open elliptical CSG roof and representative ray hits reproduce the useful shape technique, not the vertex/UV map, glazing, or original curvature profile. |
+| 17151 `sc.es03` ↔ `sc.es04`, then 17145 ↔ `sc.es05` | Centers X −47 and −63. `17144→17132→17126→17118→17109` places 17080 at (−48,15,0), `17137→17125→17124→17116→17108→17104` at (−64,20,0). Warm point 17117 range 10. | Two entered/photographed modules in the camera route with authored chamber dimensions and stock visual fields. |
+| 17138 `sc.es05` ↔ `sc.es06`; center X −79 | Visibility X[−79.5,−78.5], Y[21,38], Z[−8,8]. `17131→17122→17112→17106→17102→17096` places 17080 at (−80,25,0) before its eased bend. Live 17113 point is (−82,32,0), range 20. Unconnected lookalike 17100 is not used. | Local `(x+80,y−25,z)`; center ray clears and side ray hits source-aligned opening. Stock curved vault, independent timber treads, reveal perspective, and source-placed point with independent brightness/fill. |
+| 17133 `sc.es06` ↔ `sc.es07`; center X −95.5 | `17170→17168→17167→17165→17162→17158→17147→17139→17133` is a real input chain. Transform 17139 contributes (−95.5,30,0) to local portal X[−.5,.5], Y[−2,15], Z[−8,8]. Portal forwards its **input** 17127, not its linked es06 sector: the source [scene implementation](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genscene.cpp#L1370-L1455) registers the incoming transform and keeps linked sectors as visibility references. | Store-frame bounds X[−96,−95], Y[28,45], Z[−8,8], not a second transform for es06. The independently modeled solid threshold is at local X −15.5. |
+| Terminal chamber, `sc.es07` / 17127 | `17127→17123→17114→17107→17103` unites 17097, 17098 and 17099. For 17097, 17087→17089 constructs one slab, 17090 shifts Z+8, 17093 makes its half-turn pair, 17097 shifts X−7.5. For 17098, the `o.r1.end.leddar00` branch shifts X−.5 and uses its half-turn repeat with translation −15. For 17099, the reused `o.r1.wood.roof00` / 17057 shifts X−7.5. The scene and 17115 light inherit 17139. 17115's local (−12,7,1), range 16, becomes (−107.5,37,1) in the store, or (−27.5,12,1) in the authored child. | Center and jamb openings, two separated brick sides, paired stepped fixtures and a roof arch are independently drawable, ray-traced solids. Material, slab height/thickness, opening sizes and bright end wall are authored. The visible closure is a staging choice, not source topology evidence that other routes are closed. |
+| `wood.01` side branch, 14790 | The authored carrier connects `sc.en03`, `sc.es07`, and `sc.en03i` through three physically separate input placements under assembly 14827. See the exact transform below. | Three extra views of the transformed side threshold, independently placed fixed door frame, and selected Endlight basin/raised platform motif. Other areas, any branch-select behavior, and original engine/game logic remain outside scope. |
+
+## Side coda source trace and relative placement
+
+The selected [authored carrier](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/data/kkrieger3383.k)
+root `14869 / 101` contains `14868→14860→14853→14837→14827`. Common
+ancestor 14853 supplies translation (−292,27.375,220), removed here
+because all three inputs below share it:
+
+- **Outer side** `14827→14810→14805→14796→14790→14784`. 14810's
+  translation is (0,22.375,164). Portal 14790 has local bounds X[−4,4],
+  Y[9,22], Z[−50,−39], giving assembly bounds X[−4,4], Y[31.375,44.375],
+  Z[114,125]. The source portal's actual input is sc.en03/14784;
+  sc.es07/17127 and sc.en03i/14801 are links, not geometry child inputs.
+  Read [the portal handler](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genscene.cpp#L1370-L1455)
+  and the source transform stack separately. Delay/activation and visibility
+  logic are not reimplemented.
+- **Stair branch** `14827→14811→14800→17170`. 14811 uses a quarter turn
+  around Y and translation (0,.25,17). The source [Euler transform
+  convention](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/_types.cpp#L2692-L2737)
+  maps stair-store (x,y,z) to assembly (z,y+.25,17−x). Inverse mapping
+  of 14790 thus lands at stair-store X[−108,−97], Y[31.125,44.125],
+  Z[−4,4]. The new child's published asset space is side-local
+  `(x,y−7.5,z+44.5)`. The previous last camera becomes (1.65,.415,.77),
+  with its correctly turned forward vector. That point is 1.085 units
+  below the original portal AABB; the camera gains height in the next
+  authored motion. The camera path and new solid opening do not imply
+  original continuous overlap visibility or historical collision.
+- **Interior** `14827→14814→14801→14795`. 14814 places sc.en03i at
+  (0,32,132.625), independent of 14810. The extra 14785 branch offset
+  (0,1.125,3.5) gives side-local (0,10.75,−27.875), or
+  (0,3.25,16.625) in the authored child before modern frame sizing.
+  Sibling 14788 links the multi-piece door assembly 14865; the authored
+  coda includes a fixed stock frame and leads into the room, not that
+  asset's modeled moving door or interaction.
+- **Endlight room:** `14784→14775→14767→4436→4435` groups the visible
+  selected primitives, three lights, elevation structure and
+  `4431 / o.r1.end.brunnen`. Geometry under 4431 has the 4424, 4408,
+  and 4409 placements; its other sibling 4434 reaches the 4422 placement
+  and geometry via `4412→17825 / o.r1.end.elev01`. The new chamber
+  makes an original hollow cylinder-based basin and a separate static
+  grated platform. Three live light positions after child rebase:
+  4428 (−8.75,4.5,46), 4429 (8,10.5,23.5), 4430 (−9,6.5,52.5)
+  with source ranges 28, 20 and 18; brightness and additional fills are
+  authored. No representation of trigger/elevator movement or other
+  non-geometric behavior. Shaft texture, grated material, well
+  proportions, historic post effect and exact canopy are not reproduced.
+
+The new scene deliberately turns the stock brick recipe's first color
+and bump axes into local Z for its X-facing walls; ceiling/timber field
+uses X/Z. This uses the existing general-purpose signed independent
+fields, not a bespoke drawing path or original bitmap compositor.
+
+## Material, light and composition residuals
+
+Source class 0xd0 is the legacy one-material multipass implementation
+([material code](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genmaterial.cpp#L158-L367)),
+not the different NW-42 Material 2.0 stack. The live graph downstream of the
+selected `sc.es06` and `sc.es07` parents resolves these six exact stores.
+The later Endlight room has additional metal and furnishing source
+materials; its generated plank/metal trim and light appearance are
+scoped stock substitutes, not a claim of re-created material graphs.
+Numbered positions below are legacy graph bitmap slots, not Nodewerk inputs.
+
+| Source material | Live source inputs | Stock representation in this candidate / residual |
+|---|---|---|
+| 17836 `mat.bricks.big02` (0x20f) | Color 0: 25047 `t.wall.04d`; layered 2: 25085 `flat.bricks.big.bright01`, 3: 17926 `flat.drippings.01c4wood02`; independent lighting bump 4: 25089 `b.bricks.big01`. | `brick` uses independent analytic RGB and signed tangent bump at fixed geometric depth. It does not reconstruct the selected mesh's UVs, per-layer transforms, brick tint/drip multiplication or bitmap bump function. |
+| 13595 `mat.wood.00` (0x20f) | Color 0: 25737 `t.wood.drrty01`; bump 4: 13793 `flat.wood.drrty01bmp`. | `vault_wood` is a stock projected field on new stock elliptical solids. No original wood grain, dirt maps, shrinkwrap, mesh directions or filtering/mip equivalence. |
+| 25718 `mat.wood.drrty01b0` (0x20f) | Color 0: 25788 `t.wood.drrty01b0`; bump 4: 25775 `b.wood.drrty01b`. | `timber` is independently adjustable RGB/bump on treads/paired fixtures. Exact finish, scale and texel tangent direction are not established. |
+| 15844 `mat.wood.00b` (0x20f) | Color 0: 25737; layer 1: 15088 `flat.rect.01`; primary bump 4: 13793. Link 5: 15062 `b.rect.01` resolves, but is not sampled in the observed 0xd0 + 0x20f light/texture paths. | Treat the two distinct live color appearances as authored timber and trim, not a reproduced composite. Do not propose second-bump support based on an unconsumed link. |
+| 22353 / 22355 `mat.glow.opaque.01c/.01d` (0x8117) | Environment slot 6: 22351/22352 `t.glow.opaque.01c/.01d`; separate late depth-equal pass under stored flags, not a baked point light. | Emissive porcelain and authored, separately positioned point lights/louvres. No reproduction of the environment-projection texture, late depth-equal combiner or whether a matched view looks identical. |
+
+The source's base/light/shadow/multiplicative-color pass sequence is not
+recreated by claiming multiple passes for a stock Common solid. The engine
+already shades direct points, occlusion and independent RGB/normal fields on
+the actual opaque architecture. 0x20f does **not** set the legacy 0x0400
+alpha gate; these wall/wood findings do not establish a need for alpha
+coverage, arbitrary texture sampling, additional bump layers, a new runtime
+or DXR. Exact layering, environment/glow appearance, historic sampling and
+compositing should be compared in representative source/native stills first;
+record a concrete requirement and a reduced control before enlarging the
+operator contract.
+
+## Reusable editable composition recipes
+
+Use a scratch copy of the complete linked project in Studio. These are
+existing generic Common operators, not new engine requirements. The values
+below are from the actual editable children; the expected properties
+describe what a focused check should distinguish, not new native observations.
+
+| Recipe / child | Editable operator chain and controls | Positive and negative witness |
+|---|---|---|
+| Open architectural threshold, `passage.nwgraph` | `box_entry_gate_solid` half extents (0.24, 3.2, 6.45); `opening_entry_gate` half extents (0.36, 2.4, 2.4) → `offset_entry_gate` translate (0, −0.65, 0); subtract the latter from the former in `portal_entry_gate`. | At the instance transform, a ray through the aperture clears while a lateral ray hits the jamb. A solid-only control closes the opening; keep the ray, camera and instance placement fixed. Visibility bounds from the source are not this drawable solid. |
+| Hollow elliptical rib, `vault.nwgraph` | Scale radius-1 cylinders `rib_master_outer` and `rib_master_inner` by (4.94,1,5.78) and (4.67,1,5.51), respectively; half heights 0.115 and 0.235. Subtract the inner from the outer (`rib_master_hollow`), then intersect with translated `rib_master_top` in `rib_master_sweep`. | Compare the center void, shell and cut side at one instance. Removing the subtraction fills the void; removing the intersection restores the full ring. The wider/longer cutter must pass through the shell, not leave a coincident cap. |
+| Independent surface appearance, `wood-side.nwgraph` | In `film.production.solid_surface.materials.brick`, edit `color.high` independently of `bump.height` (0.041). The color axes are (0,0,0.88) and (0,1.32,0); bump axes (0,0,0.91) and (0,1.34,0), keeping fields on the X-facing walls. | Compare color/depth at identical camera, tick and lighting; a color-only edit and bump-to-zero edit should change shaded RGB without changing hit depth. Use a visible brick patch; do not infer a texture/UV reproduction or test a face with collapsed projected coordinates. |
+| Open basin and separate grate, `wood-side.nwgraph` | `open_basin` subtracts `raised_void` (cylinder radius 2.52, half height 0.58, Y offset 0.18) from `basin_outer` (radius 3.03, half height 0.48). `platform_grate` repeats a box of half extents (0.05,0.046,1.7), seven copies at X spacing 0.48. | Check rim hit and cavity ray separately from grate hit/gap; preserve the basin and platform instance transforms. A solid-only basin control fills its cavity. A grate is separate stationary geometry, not an animated elevator or historical collision proof. |
+
+For a changed child use the normal linked master Save/Reopen and export path.
+Retain the unchanged master timeline and score when the edit is visual only.
+Compare like-for-like render extent and camera sample; archive the exact
+editable revision, actual source/EXE/NWP identities, and the observed
+color/depth or ray result separately. Do not modify the shipping graph merely
+to run these controls. The current R4/R5 author receipts are local evidence;
+native reference-aligned stills and moving sequences remain outstanding.
+
+Further evidence to converge on production: capture aligned entrance,
+high/low stair, transition, terminal roof, fixed frame and basin stills + one moving traverse with
+legal reference handling; check proportional discrepancies, brace/roof
+shapes, tile scale/dirt, introduced closure tone, contrast and camera
+readability rather than treating graph reachability as fidelity. Qualify one
+native FHD Common EXE and validate real playback/video and sound. No score
+impersonation, added CI lane, or claimed visual/RTX result.
+
+## R8 material projection repair — stock route, not fidelity approval
+
+The R7 native FHD playback completed all 13 cues without audio underruns
+or clock discontinuities, but the owner rejected the visual appearance
+([observation](https://github.com/Bateriusz/nodewerk/pull/120#issuecomment-7474939760)).
+The first four children's broad side brick faces are Z-normal and their
+local X/Y mapping is correct; Wood-side's X-normal side walls correctly
+use Z/Y. A blanket axis swap would therefore break working surfaces.
+
+Three transverse walls and eighteen timber braces used inappropriate
+local material axes. For the unrotated thin X-normal
+`es07_closing_wall`, bind an otherwise identical `brick_zy` with Z/Y
+color and bump axes. For the unrotated thin Z-normal `closed_backing`
+and `endlight_rear`, bind `brick_xy` with X/Y axes. The nine pairs of
+rotated timber braces in Wood-side have a thin local X extent; bind
+`timber_yz` so the long local Y and cross-section Z face coordinates
+both contribute. Keep the original material rows, frequencies, phases,
+colors, bump heights and treads; only clone/rebind the required rows.
+No geometry, lights, camera, cut, master or score changes.
+
+Focused CPU material-response witness against main `fb9e8f07c4e299de45bf0259bc9eddcce632d3fc`:
+copied exact `film_solid_surface.py` ranges 1–29, 53–88, 142–189
+(3967 ASCII bytes, FNV-1a 6b1d1d19), with the stock binary32 helper;
+the unused transform-cache import was stubbed. At the positive thin-axis
+face, local Y=.1, 257 evenly spaced samples across the full horizontal
+extent, use the authored rigid translations and `material_point` /
+`response`. The unmodified configurations had zero horizontal red
+span and zero horizontal shading-normal component span; corrected
+ranges are:
+
+| Face | Red span (linear) | Horizontal shading-normal span |
+|---|---:|---:|
+| es07_closing_wall | 0.198357 | 0.224753 |
+| closed_backing | 0.198334 | 0.224750 |
+| endlight_rear | 0.198357 | 0.224748 |
+
+For the first left/right rotated brace pair (+/-36 degrees), sample
+257 points along local Y on X=.116, Z=.1 with the rigid inverse and
+world normal/tangent. Old red span < 5e-8, lengthwise shading-normal
+span < 1e-14; corrected red span approximately .0995312 and
+lengthwise normal component span .107327. This is a reduced exact
+stock-function coordinate/response check, not full graph admission,
+wire precision certification, shader execution, ray sampling or a
+reference-aligned image. Existing Common export and independent shader
+proof must qualify the exact new graph revision.
+
+### Remaining first material slice
+
+The pinned source material class 0xd0 uses independent texture slots and
+a post-light combiner, with a separate bump input; the stock v1 field
+computes one separable periodic pulse weight and one RGB endpoint
+interpolation plus an independent single bump. Even with correct axes,
+all its RGB colors lie on a single line segment. As a neutral capability
+discriminator (not source pixels), take base RGB (.8,.5,.3), independent
+multipliers (1,.5,1) and (.5,1,.5). The base and separately modulated
+colors have nonzero cross product (.0375,0,-.1); no two-endpoint RGB
+interpolation can reproduce these three colors. The v1 schema also
+has no independent color-layer fields. Thus do not mistake the axis
+repair for restored brick courses, independent dirt/drip layers or
+wood grain. NW-41 already established that the typed NW06 raster texture
+edge cannot connect directly to an ordinary film shader. The next
+source-aligned reduced brick/wood/light witness and shared material
+design are separate High work; coordinate with #127 rather than
+forking the film surface path. The full reference material/lighting
+comparison and new native visual acceptance remain outstanding.
+
+## R9 north-wall product slice
+
+The first v2 product receiver is the inward +Z face of
+`north_terminal_masonry` in the actual `end-gallery.nwgraph`. This follows
+the [accepted R3 binding and coordinate plan](https://github.com/Bateriusz/nodewerk/issues/133#issuecomment-7482413702)
+and the [adopted conditional material/effects contract](https://github.com/Bateriusz/nodewerk/issues/133#issuecomment-7578852076).
+The qualified implementation is [#140](https://github.com/Bateriusz/nodewerk/pull/140),
+integrated at `7577edffcc455b11826f9ccaf5b4a344cf113f13`.
+
+Clone ordinary `brick` as `brick_terminal_north`, including its base color,
+emission, roughness, specular and the existing prelight color and signed
+bump fields. Only `north_terminal_masonry` binds the clone. The seven
+remaining brick receivers retain their existing slot and recipe. All 200
+objects, six point lights, transforms, camera tracks, action/presentation
+clocks, bloom and tone settings stay as authored in R8. All other children,
+the 13-window master and the original procedural score are unchanged.
+
+The R9 shading-only postlight recipe was independently editable:
+
+| Field | Authored controls |
+|---|---|
+| Ground | RGB (0.5, 0.5, 0.5) |
+| Staggered course | U (-0.88, 0, 0), V (0, -1.32, 0), phase (0, 0); low (0.25, 0.25, 0.25), high (0.5, 0.4, 0.3) |
+| Wash | U (-0.21, 0, 0), V (0, -0.12, 0), phase (0, 0); low (0.5, 0.5, 0.5), high (0.25, 0.5, 0.5) |
+
+The signs follow the selected source face orientation. The phase origin
+and analytic colors are deliberate authored approximations; they are not
+recovered UV coordinates or original bitmap pixels. This is ordinary
+per-material binding, not a new per-face material system. The slab's caps,
+its opposite face and other source receivers are not qualified by this
+first inward-face comparison.
+
+The R9 product child was semantically the qualified real-room fixture from
+#140, with the explicit default settings written by normal Studio Save.
+It was changed and reopened through `GraphEditorSession`, with the same
+semantic digest across Save/Reopen, and passed ordinary portable film
+admission. The R9 neutral image comparator preserves this clone and its
+prelight/bump, disabling only postlight. Independently edit course, wash
+and bump controls; compare selected raw color and unchanged hit/depth
+against all seven prior brick peers before spatial bloom. Keep the actual
+bloom and tone chain for product previews and motion.
+
+The first [product image comparison](evidence/north-wall-cpu-r9.png) and
+[sampled authored traverse](evidence/gallery-traverse-cpu-r9.gif) now use
+the actual room, lamps, bloom and tone through the unchanged CPU renderer.
+They compare the matched v1 control and R9 at reduced diagnostic extents;
+the shipping sources retain FHD and their original cameras. The
+[exact receipt](evidence/north-wall-cpu-r9.json) records all three constant
+diagnostic cameras, eight original-camera samples, unchanged depth in
+every pair, and all seven old brick peers unchanged before bloom. It also
+records ordinary whole-film Linux diagnostic export: 13 clips, 40 shader
+slots, and unchanged score/resources. The nine gallery shader roles are
+the only linked HLSL changes against the matched v1 control.
+
+The comparison exposes a remaining visible mismatch: broad soft periodic
+spots, without recognizable narrow mortar or source surface wear. The
+authored roof traverse provides limited coverage of this wall. Neither
+the nonzero RGB delta nor source reachability is fidelity approval. Inspect
+the authentic material/bitmap recipe and try the smallest existing-field
+parameter correction before proposing another shared capability or
+applying the recipe to other children.
+
+Exact current Windows export and owner visual disposition remain distinct
+evidence. The earlier owner rejection still applies to the complete
+cinematic. The previous synthetic
+DeviceRemoved51 and unqualified synthetic depth/re-entry claim retain
+their historical scope under the [adopted claim split](https://github.com/Bateriusz/nodewerk/issues/133#issuecomment-7579348303).
+The CPU receipt is not native execution, a real-time motion capture or
+physical RTX qualification. It does not replace the required aligned
+product comparison and owner acceptance.
+
+## R10 single intermediate course trial
+
+The R9 images led to one bounded intermediate trial using existing legal
+material parameters. With constant prelight, zero bump and unit wash/ground,
+course low zero produced recognizable blocks with very wide dark joints;
+low 0.24 narrowed the edge at only four percent factor contrast. R10 uses
+low 0.12, high unit RGB, the same isolation settings and the unchanged
+course axes/phases/stagger. The
+[four actual-room comparisons](evidence/north-wall-cpu-r10.png) show useful
+course readability at near, far and grazing views and on the existing
+camera track. This supported saving the candidate on the single north
+receiver; it did not establish source fidelity or approve other scenes.
+
+The selected prelight endpoints are both RGB (0.3, 0.1865, 0.1255), so their
+old periodic spots are neutral. Bump height is zero, deliberately removing
+the mismatched broad pulse relief. Both wash endpoints and ground are
+unit RGB, leaving wash spatially constant. Their original coordinates and
+phases remain stored and independently editable. Compared to the isolated
+low-zero and low-0.24 experiments, only course low changes. Compared to R9,
+all these neutralizations change, as recorded in the
+[current receipt](evidence/north-wall-cpu-r10.json). Ordinary material
+color/emission/roughness/specular and the complete scene remain unchanged.
+All seven other brick peers have identical raw RGB and hit records.
+
+The authentic material still supplies the shape target. In the pinned
+carrier, `17836 / mat.bricks.big02` reaches
+`24853 Flat -> 24857 GlowRectOld -> 24864 TransformMul -> 24876 TransformMul`
+through `24885 / flat.bricks.big01` and the live 25085 color branch.
+GlowRectOld 24857 has center (0.5, 0.5), flat half-size approximately
+(0.225, 0.143), falloff radii (0.025, 0.025), power 0.25 and mode 1.
+Its [shape implementation](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genbitmap.cpp#L944-L1035)
+separates a flat rectangle from its rounded edge. The two
+[TransformMul operations](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genbitmap.cpp#L1806-L1888)
+use linear additive wrapped copies: one sample-coordinate step (0.5, 0),
+then two approximately (-0.3375, -0.334). These source shapes and offsets
+are not reconstructed by the fixed quartic pulse and half-row stagger.
+The source also mixes independent bitmap dirt/noise and derives lighting
+normals through 25084 from a separate height branch. R10 does not recreate
+those operations, source palette, bitmap filtering or mesh UVs.
+
+The current candidate has broad rounded joints and a flat, clean surface.
+Its readability improvement is a local authoring result; the complete
+cinematic retains the owner's visual rejection. No engine operator or new
+dependency was required for this step. Current exact-source Windows
+delivery, native still/motion comparison, filtering adequacy and owner
+acceptance remain open. The R9 motion receipt is historical and cannot
+qualify this new source. If further authoring cannot give an acceptable
+edge/relief, design a bounded flat-extent/edge-radius field against this
+same wall before implementing a shared capability.
+
+## R11 source-shaped rounded rectangle array
+
+The bounded R10 trial exposed a precise missing control: independent flat
+extent and edge falloff. The [approved R2 design](https://github.com/Bateriusz/nodewerk/issues/114#issuecomment-7583399691)
+adds that reusable course pattern to the existing `solid_surface` binding.
+It is applied to the same actual north wall, with ground .25 to avoid the
+unit-ground composition saturating away most of the joint. The
+[four actual views](evidence/north-wall-cpu-r11.png) compare the combined
+shape/ground edit with R10. Near/grazing show rectangular faces and narrower
+mortar. Far/authored views at 160x90 under-resolve the thin horizontal joints
+and show dotted vertical marks. Distant filtering and moving stability are
+unqualified; no source wear or normal-map relief is present.
+
+The source is Farbrausch `fr_public` commit
+`8c8f82c2ae01133370e649bbc05916e7aceecadd`, carrier
+`werkkzeug3/data/kkrieger3383.k`, blob
+`228792226269f92ba4387165b9ada59ef31daeab`, SHA-256
+`85be9d4da4a14be8090cc21d23a220ad81dbde218eaaf52c47ba0491d0ee71fb`.
+Material 17836's live 25085 color branch reaches GlowRectOld 24857 and
+TransformMul 24864/24876 through the ancestry recorded for R10 above.
+
+| Source control | Saved R11 adaptation |
+|---|---|
+| GlowRectOld flat half-size | (0.22499997913837433, 0.14300000667572021) |
+| GlowRectOld radius 0.024999991059303284 | Explicit binary32 inverse edge (40.00001525878906, 40.00001525878906) |
+| TransformMul 24864, one additional horizontal copy | Two columns, step (0.5, 0) |
+| TransformMul 24876, two additional copies | Three rows, step (-0.3374999761581421, -0.33399999141693115) |
+| Local field placement | R10 axes (-0.88, 0, 0) / (0, -1.32, 0), phase (0, 0) |
+| Product color isolation | Ground .25, R10 course low .12/high 1, unit wash, zero bump |
+
+The patch is a flat rectangle plus clamped elliptical falloff. Columns and
+rows accumulate in source order with saturation. Derived offsets use exact
+rational indexed modulo and one binary32 rounding; this modern analytic
+canonicalization is explicit. It does not reproduce the source bitmap's
+iterative wrapped bilinear resampling, original C0 intensity, quantization,
+mesh UVs, noise/dirt, other color-chain operations or Normals 25084. Existing
+source material metadata and the untouched recipes remain editable.
+
+Only the selected postlight recipe and `solid_surface.version` change from
+R10. The full scene/NFS1 bytes, other production fields, all eight inspected
+hit records and seven peer RGB records are identical. The CPU depth arrays
+are identical at all four recorded cameras/ticks. The image pipeline retains
+the actual radius-one bloom and tone stage; PNG encoding only clamps and
+quantizes their output and applies no additional tone curve. The
+[receipt](evidence/north-wall-cpu-r11.json) records the source identities and
+comparators. The R9 motion and R10 stills retain their historical source scope.
+
+The actual compiler reports selected factor bounds of approximately
+0.021681667121 (Common) and 0.015107442652 (CPU). These are separate outward
+bounds against each consumer's selected ray, not CPU/native pixel tolerances.
+The new pattern uses the specifically adopted finite-reported-bound rule;
+all legacy quartic rows keep their 1/255 cutoff, including in mixed version 3
+documents. Phase error below 1/256, finite arithmetic and complete conditional
+direct-light/post-effect proofs remain required. The six patches and three
+rows reserve 212 additional work units per selected hit. The ordinary
+compiler exposes exact fractions and full work/byte accounting.
+
+Actual pinned Linux DXC compilation and whole-film FHD package export are
+author evidence. They are separate from the required stock-reader native
+swatch/room observations, exact-source CI and two independent final reviews.
+Those qualification gates remain open at this checkpoint, along with full
+reference-aligned motion, original material detail and owner acceptance.

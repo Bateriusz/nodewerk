@@ -177,6 +177,14 @@ def _linked_graph(read_peer, name, width, height):
             raise ValueError("expected one Present output")
         present = presents[0]
         render = child.nodes[present.inputs["image"][0]]
+        import nw06_export
+        if render.operator_id in nw06_export.RENDER_OPERATORS:
+            # This is the same closed, stateless typed leaf admitted by
+            # ordinary NW06 export. It has no peer reader or child player.
+            scene = nw06_export.raster_backend(child).read(child)
+            require((scene.width, scene.height) == (width, height),
+                    "raster clip must use the composition's authored canvas")
+            return name, text, scene.duration, {"graph": sha256(data).hexdigest()}
         if render.operator_id != "nw.render.film":
             raise ValueError("Present must be fed by a stateless film render")
         root = child.nodes[render.inputs["shader"][0]]

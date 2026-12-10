@@ -1,0 +1,357 @@
+nwgraph 1
+profile nw.common.d3d12.fl12_0.sm6_0.v1 sha256:v1:d2c53aeaebb76024b3ec89f59814a00e84aaa5131e190a802ede0a956302e17a
+setting api d3d12
+setting deterministic true
+setting feature_level 12_0
+setting frequency_policy strict
+setting nw05_output_height 1080
+setting nw05_output_width 1920
+setting optimization O2
+setting quantization_bits 0
+setting quantization_policy none
+setting quantization_step 0
+setting shader_blob_policy stable
+setting shader_model 6_0
+node box_alignment_17133_crossbar nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.354 0.12 2.56
+node box_alignment_17133_face_n1 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.349 1.87 0.07
+node box_alignment_17133_solid nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.274 3.2 6.45
+node box_alignment_17138_crossbar nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.347 0.12 2.56
+node box_alignment_17138_face_n1 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.342 1.87 0.07
+node box_alignment_17138_signal nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.045 0.04 0.68
+node box_alignment_17138_solid nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.267 3.2 6.45
+node box_carryover_practical_lintel nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.18 0.14 4.4
+node box_es06_edge_00 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.028 0.039 2.52
+node box_es06_tread_00 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.333 0.24 2.47
+node box_es07_closing_wall nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.235 5.02 8.25
+node box_es07_stone_joint_00 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.027 0.023 7.75
+node box_es07_wide_floor nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 7.99 0.33 8.25
+node box_lamp_housing_0 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.22 0.81 0.24
+node box_landing_overlap nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 4.67 0.35 6.55
+node box_north_gallery_post_0 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.06 0.48 0.054
+node box_north_gallery_rail nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 8.37 0.073 0.072
+node box_north_stair_wall_0 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 4.5 4.0 0.24
+node box_north_stair_wall_1 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 8.0 5.54 0.24
+node box_north_terminal_masonry nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 8.02 6.12 0.24
+node box_north_terminal_pier_0 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.28 5.3 0.33
+node box_north_terminal_pier_collar_0 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.36 0.18 0.1
+node box_north_terminal_plinth nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 8.02 0.37 0.31
+node box_north_walk_banding_0 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 2.46 0.067 0.042
+node box_paired_ladder_back_0 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.54 2.85 0.18
+node box_paired_ladder_rail_0_0 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.052 2.67 0.07
+node box_paired_ladder_rung_0_00 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.465 0.058 0.068
+node box_terminal_horizontal_band_0 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.14 0.043 3.86
+node box_terminal_light_bar nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.054 0.064 3.64
+node box_terminal_reveal_panel nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.11 2.38 3.67
+node box_terminal_step nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.81 0.38 4.29
+node box_terminal_vertical_band_0 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.14 2.31 0.048
+node corridor_render nw.render.film@1.0.0 frequency=frame residency=gpu
+  input shader film.out
+node es06_rib_template_ellipse nw.geom.scale@1.0.0 frequency=initialization residency=logical
+  param scale 4.94 1 5.78
+  input child es06_rib_template_outer.out
+node es06_rib_template_half nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset 4.915 0 0
+  input child es06_rib_template_top.out
+node es06_rib_template_hollow nw.geom.subtract@1.0.0 frequency=initialization residency=logical
+  input a es06_rib_template_ellipse.out
+  input b es06_rib_template_void.out
+node es06_rib_template_inner nw.geom.cylinder@1.0.0 frequency=initialization residency=logical
+  param half_height 0.253
+  param radius 1
+node es06_rib_template_outer nw.geom.cylinder@1.0.0 frequency=initialization residency=logical
+  param half_height 0.133
+  param radius 1
+node es06_rib_template_sweep nw.geom.intersection@1.0.0 frequency=initialization residency=logical
+  input a es06_rib_template_hollow.out
+  input b es06_rib_template_half.out
+node es06_rib_template_top nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 4.94 0.253 5.9
+node es06_rib_template_void nw.geom.scale@1.0.0 frequency=initialization residency=logical
+  param scale 4.67 1 5.51
+  input child es06_rib_template_inner.out
+node film nw.shader.film@1.0.0 frequency=frame residency=logical
+  param production "{\"effects\":{\"bloom\":{\"intensity\":0.17,\"radius\":1,\"threshold\":1.2},\"tonemap\":{\"exposure\":1.35,\"gamma\":2.2,\"operator\":\"reinhard\"}},\"geometry_budget\":{},\"rendering\":{\"epsilon\":0.0022,\"height\":1080,\"max_distance\":37.0,\"max_steps\":106,\"miss_radiance\":[0.012,0.011,0.014],\"reflection_bounces\":0,\"samples\":1,\"shadows\":true,\"width\":1920,\"work_profile\":\"production-v1\"},\"solid_surface\":{\"materials\":{\"brick\":{\"bump\":{\"axes\":[[0.91,0,0],[0,1.34,0]],\"height\":0.041,\"phase\":[0.4,0.41]},\"color\":{\"axes\":[[0.88,0,0],[0,1.32,0]],\"high\":[0.4,0.238,0.149],\"low\":[0.2,0.135,0.102],\"phase\":[0.33,0.4]}},\"brick_terminal_north\":{\"bump\":{\"axes\":[[0.91,0,0],[0,1.34,0]],\"height\":0.0,\"phase\":[0.4,0.41]},\"color\":{\"axes\":[[0.88,0,0],[0,1.32,0]],\"high\":[0.3,0.1865,0.1255],\"low\":[0.3,0.1865,0.1255],\"phase\":[0.33,0.4]},\"postlight\":{\"course\":{\"axes\":[[-0.88,0,0],[0,-1.32,0]],\"column_step\":[0.5,0],\"columns\":2,\"flat_half\":[0.22499997913837433,0.14300000667572021],\"high\":[1.0,1.0,1.0],\"inverse_edge\":[40.00001525878906,40.00001525878906],\"low\":[0.12,0.12,0.12],\"pattern\":\"rounded_rect_array\",\"phase\":[0,0],\"row_step\":[-0.3374999761581421,-0.33399999141693115],\"rows\":3},\"ground\":[0.25,0.25,0.25],\"wash\":{\"axes\":[[-0.21,0,0],[0,-0.12,0]],\"high\":[1.0,1.0,1.0],\"low\":[1.0,1.0,1.0],\"phase\":[0,0]}}},\"brick_zy\":{\"bump\":{\"axes\":[[0,0,0.91],[0,1.34,0]],\"height\":0.041,\"phase\":[0.4,0.41]},\"color\":{\"axes\":[[0,0,0.88],[0,1.32,0]],\"high\":[0.4,0.238,0.149],\"low\":[0.2,0.135,0.102],\"phase\":[0.33,0.4]}},\"timber\":{\"bump\":{\"axes\":[[0.82,0,0],[0,0,0.54]],\"height\":-0.022,\"phase\":[0.63,0.51]},\"color\":{\"axes\":[[1.03,0,0],[0,0,0.68]],\"high\":[0.32,0.157,0.067],\"low\":[0.18,0.086,0.038],\"phase\":[0.41,0.63]}},\"vault_wood\":{\"bump\":{\"axes\":[[0,0.4,0],[0,0,1.07]],\"height\":0.025,\"phase\":[0.57,0.42]},\"color\":{\"axes\":[[0,0.31,0],[0,0,1.21]],\"high\":[0.32,0.175,0.084],\"low\":[0.145,0.072,0.037],\"phase\":[0.47,0.38]}}},\"version\":3}}"
+  param scene "{\"bounds\":{\"maximum\":[12.0,13.2,9.0],\"minimum\":[-32.5,-10.0,-9.0]},\"cameras\":[{\"id\":\"eye\",\"shots\":[{\"end_tick\":208000,\"id\":\"return_to_the_rise\",\"position\":[7.12,-6.46,1.45],\"position_track\":{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":0,\"value\":[7.12,-6.46,1.45]},{\"interpolation\":\"smoothstep\",\"tick\":60000,\"value\":[6.94,-5.97,1.71]},{\"interpolation\":\"smoothstep\",\"tick\":130000,\"value\":[5.45,-5.06,1.19]},{\"interpolation\":\"smoothstep\",\"tick\":208000,\"value\":[-0.76,-3.3,0.72]}],\"value_type\":\"vec3\"},\"projection\":{\"aspect\":1.7777777777777777,\"far\":39,\"fov_degrees\":59,\"near\":0.07},\"start_tick\":0,\"target\":[11.26,-5.88,-2.3],\"target_track\":{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":0,\"value\":[11.26,-5.88,-2.3]},{\"interpolation\":\"smoothstep\",\"tick\":60000,\"value\":[7.11,-4.21,-4.12]},{\"interpolation\":\"smoothstep\",\"tick\":130000,\"value\":[0.08,-2.65,-1.62]},{\"interpolation\":\"smoothstep\",\"tick\":208000,\"value\":[-9.5,-1.23,0.51]}],\"value_type\":\"vec3\"},\"up\":[0,1,0]},{\"end_tick\":416000,\"id\":\"last_bowed_flight\",\"position\":[-0.76,-3.3,0.72],\"position_track\":{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":208000,\"value\":[-0.76,-3.3,0.72]},{\"interpolation\":\"smoothstep\",\"tick\":282000,\"value\":[-4.3,-1.99,0.53]},{\"interpolation\":\"smoothstep\",\"tick\":355000,\"value\":[-9.7,0.67,0.95]},{\"interpolation\":\"smoothstep\",\"tick\":416000,\"value\":[-13.9,3.05,0.51]}],\"value_type\":\"vec3\"},\"projection\":{\"aspect\":1.7777777777777777,\"far\":39,\"fov_degrees\":60,\"near\":0.07},\"start_tick\":208000,\"target\":[-9.5,-1.23,0.51],\"target_track\":{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":208000,\"value\":[-9.5,-1.23,0.51]},{\"interpolation\":\"smoothstep\",\"tick\":282000,\"value\":[-10.94,0.97,0.29]},{\"interpolation\":\"smoothstep\",\"tick\":355000,\"value\":[-15.72,3.54,0.09]},{\"interpolation\":\"smoothstep\",\"tick\":416000,\"value\":[-20.32,4.35,0.67]}],\"value_type\":\"vec3\"},\"up\":[0,1,0]},{\"end_tick\":624000,\"id\":\"the_terminal_gallery\",\"position\":[-13.9,3.05,0.51],\"position_track\":{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":416000,\"value\":[-13.9,3.05,0.51]},{\"interpolation\":\"smoothstep\",\"tick\":477000,\"value\":[-18.7,3.4,0.74]},{\"interpolation\":\"smoothstep\",\"tick\":540000,\"value\":[-22.5,4.32,2.52]},{\"interpolation\":\"smoothstep\",\"tick\":586000,\"value\":[-23.05,4.78,2.15]},{\"interpolation\":\"smoothstep\",\"tick\":624000,\"value\":[-23.27,5.04,1.65]}],\"value_type\":\"vec3\"},\"projection\":{\"aspect\":1.7777777777777777,\"far\":39,\"fov_degrees\":61,\"near\":0.07},\"start_tick\":416000,\"target\":[-20.32,4.35,0.67],\"target_track\":{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":416000,\"value\":[-20.32,4.35,0.67]},{\"interpolation\":\"smoothstep\",\"tick\":477000,\"value\":[-24.44,5.1,0.1]},{\"interpolation\":\"smoothstep\",\"tick\":540000,\"value\":[-27.9,7.36,-1.44]},{\"interpolation\":\"smoothstep\",\"tick\":586000,\"value\":[-26.65,7.43,-1.63]},{\"interpolation\":\"smoothstep\",\"tick\":624000,\"value\":[-26.47,7.92,-1.42]}],\"value_type\":\"vec3\"},\"up\":[0,1,0]}]}],\"cues\":[{\"id\":\"return_to_the_rise\",\"tick\":0},{\"id\":\"last_bowed_flight\",\"tick\":208000},{\"id\":\"the_terminal_gallery\",\"tick\":416000}],\"cuts\":[208000,416000],\"duration_ticks\":624000,\"format\":\"nw13.scene\",\"lights\":[{\"color\":[1,0.878,0.753],\"id\":\"source_es06_17113\",\"intensity\":26.0,\"position\":[-2,7,0],\"range\":20.0,\"type\":\"point\"},{\"color\":[1,1,1],\"id\":\"source_es07_17115\",\"intensity\":32.0,\"position\":[-27.5,12,1],\"range\":16.0,\"type\":\"point\"},{\"color\":[1,0.58,0.24],\"id\":\"carryover_practical\",\"intensity\":26.0,\"position\":[6.4,-4.64,3.5],\"range\":12.0,\"type\":\"point\"},{\"color\":[0.48,0.67,1],\"id\":\"es06_rim\",\"intensity\":19.0,\"position\":[-7.32,4.27,-4.36],\"range\":10.5,\"type\":\"point\"},{\"color\":[1,0.57,0.23],\"id\":\"es07_side_fill\",\"intensity\":34.0,\"position\":[-22.9,5.4,5.6],\"range\":13.0,\"type\":\"point\"},{\"color\":[0.49,0.72,1],\"id\":\"es07_terminal_rim\",\"intensity\":22.0,\"position\":[-28.85,7.1,-3.8],\"range\":10.0,\"type\":\"point\"}],\"materials\":[{\"base_color\":[0.44,0.26,0.18,1],\"emission\":[0.034,0.017,0.012],\"id\":\"brick\",\"roughness\":0.91,\"specular\":0.24},{\"base_color\":[0.24,0.23,0.21,1],\"emission\":[0.015,0.013,0.012],\"id\":\"stone\",\"roughness\":0.85,\"specular\":0.31},{\"base_color\":[0.3,0.155,0.069,1],\"emission\":[0.025,0.012,0.007],\"id\":\"timber\",\"roughness\":0.77,\"specular\":0.32},{\"base_color\":[0.29,0.17,0.082,1],\"emission\":[0.038,0.017,0.009],\"id\":\"vault_wood\",\"roughness\":0.79,\"specular\":0.29},{\"base_color\":[0.095,0.079,0.066,1],\"emission\":[0.011,0.01,0.009],\"id\":\"black_steel\",\"roughness\":0.61,\"specular\":0.5},{\"base_color\":[0.42,0.235,0.12,1],\"emission\":[0.034,0.015,0.006],\"id\":\"oxidized_metal\",\"roughness\":0.51,\"specular\":0.52},{\"base_color\":[0.7,0.51,0.27,1],\"emission\":[2.5,1.32,0.56],\"id\":\"porcelain\",\"roughness\":0.6,\"specular\":0.32},{\"base_color\":[0.44,0.26,0.18,1],\"emission\":[0.034,0.017,0.012],\"id\":\"brick_zy\",\"roughness\":0.91,\"specular\":0.24},{\"base_color\":[0.44,0.26,0.18,1],\"emission\":[0.034,0.017,0.012],\"id\":\"brick_terminal_north\",\"roughness\":0.91,\"specular\":0.24}],\"objects\":[{\"geometry\":\"box_north_stair_wall_0\",\"id\":\"north_stair_wall_0\",\"material\":\"brick\",\"transform\":{\"position\":[5.7,-5.0,-6.28]}},{\"geometry\":\"box_north_stair_wall_1\",\"id\":\"north_stair_wall_1\",\"material\":\"brick\",\"transform\":{\"position\":[-6.6,-0.6,-6.28]}},{\"geometry\":\"box_north_terminal_masonry\",\"id\":\"north_terminal_masonry\",\"material\":\"brick_terminal_north\",\"transform\":{\"position\":[-23.0,5.73,-8.0]}},{\"geometry\":\"box_north_terminal_plinth\",\"id\":\"north_terminal_plinth\",\"material\":\"stone\",\"transform\":{\"position\":[-23.0,0.4,-7.71]}},{\"geometry\":\"box_north_terminal_pier_0\",\"id\":\"north_terminal_pier_0\",\"material\":\"stone\",\"transform\":{\"position\":[-16.14,5.95,-7.56]}},{\"geometry\":\"box_north_terminal_pier_collar_0\",\"id\":\"north_terminal_pier_collar_0\",\"material\":\"oxidized_metal\",\"transform\":{\"position\":[-16.14,4.25,-7.18]}},{\"geometry\":\"box_north_terminal_pier_0\",\"id\":\"north_terminal_pier_1\",\"material\":\"stone\",\"transform\":{\"position\":[-18.96,5.95,-7.56]}},{\"geometry\":\"box_north_terminal_pier_collar_0\",\"id\":\"north_terminal_pier_collar_1\",\"material\":\"oxidized_metal\",\"transform\":{\"position\":[-18.96,4.25,-7.18]}},{\"geometry\":\"box_north_terminal_pier_0\",\"id\":\"north_terminal_pier_2\",\"material\":\"stone\",\"transform\":{\"position\":[-21.76,5.95,-7.56]}},{\"geometry\":\"box_north_terminal_pier_collar_0\",\"id\":\"north_terminal_pier_collar_2\",\"material\":\"oxidized_metal\",\"transform\":{\"position\":[-21.76,4.25,-7.18]}},{\"geometry\":\"box_north_terminal_pier_0\",\"id\":\"north_terminal_pier_3\",\"material\":\"stone\",\"transform\":{\"position\":[-24.6,5.95,-7.56]}},{\"geometry\":\"box_north_terminal_pier_collar_0\",\"id\":\"north_terminal_pier_collar_3\",\"material\":\"oxidized_metal\",\"transform\":{\"position\":[-24.6,4.25,-7.18]}},{\"geometry\":\"box_north_terminal_pier_0\",\"id\":\"north_terminal_pier_4\",\"material\":\"stone\",\"transform\":{\"position\":[-27.38,5.95,-7.56]}},{\"geometry\":\"box_north_terminal_pier_collar_0\",\"id\":\"north_terminal_pier_collar_4\",\"material\":\"oxidized_metal\",\"transform\":{\"position\":[-27.38,4.25,-7.18]}},{\"geometry\":\"box_north_terminal_pier_0\",\"id\":\"north_terminal_pier_5\",\"material\":\"stone\",\"transform\":{\"position\":[-30.18,5.95,-7.56]}},{\"geometry\":\"box_north_terminal_pier_collar_0\",\"id\":\"north_terminal_pier_collar_5\",\"material\":\"oxidized_metal\",\"transform\":{\"position\":[-30.18,4.25,-7.18]}},{\"geometry\":\"box_north_walk_banding_0\",\"id\":\"north_walk_banding_0\",\"material\":\"oxidized_metal\",\"transform\":{\"position\":[4.5,-5.89,-6.008]}},{\"geometry\":\"box_north_walk_banding_0\",\"id\":\"north_walk_banding_1\",\"material\":\"oxidized_metal\",\"transform\":{\"position\":[-5.3,-1.82,-6.008]}},{\"geometry\":\"box_north_walk_banding_0\",\"id\":\"north_walk_banding_2\",\"material\":\"oxidized_metal\",\"transform\":{\"position\":[-11.25,1.02,-6.008]}},{\"geometry\":\"box_north_gallery_rail\",\"id\":\"north_gallery_rail\",\"material\":\"oxidized_metal\",\"transform\":{\"position\":[-6.93,-1.75,-2.7],\"rotation\":[0,0,-18.25]}},{\"geometry\":\"box_north_gallery_post_0\",\"id\":\"north_gallery_post_0\",\"material\":\"black_steel\",\"transform\":{\"position\":[0.04,-4.1,-2.7]}},{\"geometry\":\"box_north_gallery_post_0\",\"id\":\"north_gallery_post_1\",\"material\":\"black_steel\",\"transform\":{\"position\":[-3.3,-2.95,-2.7]}},{\"geometry\":\"box_north_gallery_post_0\",\"id\":\"north_gallery_post_2\",\"material\":\"black_steel\",\"transform\":{\"position\":[-6.77,-1.79,-2.7]}},{\"geometry\":\"box_north_gallery_post_0\",\"id\":\"north_gallery_post_3\",\"material\":\"black_steel\",\"transform\":{\"position\":[-10.22,-0.62,-2.7]}},{\"geometry\":\"box_north_gallery_post_0\",\"id\":\"north_gallery_post_4\",\"material\":\"black_steel\",\"transform\":{\"position\":[-13.55,0.53,-2.7]}},{\"geometry\":\"box_north_stair_wall_0\",\"id\":\"south_stair_wall_0\",\"material\":\"brick\",\"transform\":{\"position\":[5.7,-5.0,6.28]}},{\"geometry\":\"box_north_stair_wall_1\",\"id\":\"south_stair_wall_1\",\"material\":\"brick\",\"transform\":{\"position\":[-6.6,-0.6,6.28]}},{\"geometry\":\"box_north_terminal_masonry\",\"id\":\"south_terminal_masonry\",\"material\":\"brick\",\"transform\":{\"position\":[-23.0,5.73,8.0]}},{\"geometry\":\"box_north_terminal_plinth\",\"id\":\"south_terminal_plinth\",\"material\":\"stone\",\"transform\":{\"position\":[-23.0,0.4,7.71]}},{\"geometry\":\"box_north_terminal_pier_0\",\"id\":\"south_terminal_pier_0\",\"material\":\"stone\",\"transform\":{\"position\":[-16.14,5.95,7.56]}},{\"geometry\":\"box_north_terminal_pier_collar_0\",\"id\":\"south_terminal_pier_collar_0\",\"material\":\"oxidized_metal\",\"transform\":{\"position\":[-16.14,4.25,7.18]}},{\"geometry\":\"box_north_terminal_pier_0\",\"id\":\"south_terminal_pier_1\",\"material\":\"stone\",\"transform\":{\"position\":[-18.96,5.95,7.56]}},{\"geometry\":\"box_north_terminal_pier_collar_0\",\"id\":\"south_terminal_pier_collar_1\",\"material\":\"oxidized_metal\",\"transform\":{\"position\":[-18.96,4.25,7.18]}},{\"geometry\":\"box_north_terminal_pier_0\",\"id\":\"south_terminal_pier_2\",\"material\":\"stone\",\"transform\":{\"position\":[-21.76,5.95,7.56]}},{\"geometry\":\"box_north_terminal_pier_collar_0\",\"id\":\"south_terminal_pier_collar_2\",\"material\":\"oxidized_metal\",\"transform\":{\"position\":[-21.76,4.25,7.18]}},{\"geometry\":\"box_north_terminal_pier_0\",\"id\":\"south_terminal_pier_3\",\"material\":\"stone\",\"transform\":{\"position\":[-24.6,5.95,7.56]}},{\"geometry\":\"box_north_terminal_pier_collar_0\",\"id\":\"south_terminal_pier_collar_3\",\"material\":\"oxidized_metal\",\"transform\":{\"position\":[-24.6,4.25,7.18]}},{\"geometry\":\"box_north_terminal_pier_0\",\"id\":\"south_terminal_pier_4\",\"material\":\"stone\",\"transform\":{\"position\":[-27.38,5.95,7.56]}},{\"geometry\":\"box_north_terminal_pier_collar_0\",\"id\":\"south_terminal_pier_collar_4\",\"material\":\"oxidized_metal\",\"transform\":{\"position\":[-27.38,4.25,7.18]}},{\"geometry\":\"box_north_terminal_pier_0\",\"id\":\"south_terminal_pier_5\",\"material\":\"stone\",\"transform\":{\"position\":[-30.18,5.95,7.56]}},{\"geometry\":\"box_north_terminal_pier_collar_0\",\"id\":\"south_terminal_pier_collar_5\",\"material\":\"oxidized_metal\",\"transform\":{\"position\":[-30.18,4.25,7.18]}},{\"geometry\":\"box_north_walk_banding_0\",\"id\":\"south_walk_banding_0\",\"material\":\"oxidized_metal\",\"transform\":{\"position\":[4.5,-5.89,6.008]}},{\"geometry\":\"box_north_walk_banding_0\",\"id\":\"south_walk_banding_1\",\"material\":\"oxidized_metal\",\"transform\":{\"position\":[-5.3,-1.82,6.008]}},{\"geometry\":\"box_north_walk_banding_0\",\"id\":\"south_walk_banding_2\",\"material\":\"oxidized_metal\",\"transform\":{\"position\":[-11.25,1.02,6.008]}},{\"geometry\":\"box_north_gallery_rail\",\"id\":\"south_gallery_rail\",\"material\":\"oxidized_metal\",\"transform\":{\"position\":[-6.93,-1.75,2.7],\"rotation\":[0,0,-18.25]}},{\"geometry\":\"box_north_gallery_post_0\",\"id\":\"south_gallery_post_0\",\"material\":\"black_steel\",\"transform\":{\"position\":[0.04,-4.1,2.7]}},{\"geometry\":\"box_north_gallery_post_0\",\"id\":\"south_gallery_post_1\",\"material\":\"black_steel\",\"transform\":{\"position\":[-3.3,-2.95,2.7]}},{\"geometry\":\"box_north_gallery_post_0\",\"id\":\"south_gallery_post_2\",\"material\":\"black_steel\",\"transform\":{\"position\":[-6.77,-1.79,2.7]}},{\"geometry\":\"box_north_gallery_post_0\",\"id\":\"south_gallery_post_3\",\"material\":\"black_steel\",\"transform\":{\"position\":[-10.22,-0.62,2.7]}},{\"geometry\":\"box_north_gallery_post_0\",\"id\":\"south_gallery_post_4\",\"material\":\"black_steel\",\"transform\":{\"position\":[-13.55,0.53,2.7]}},{\"geometry\":\"box_landing_overlap\",\"id\":\"landing_overlap\",\"material\":\"stone\",\"transform\":{\"position\":[5.45,-8.44,0]}},{\"geometry\":\"box_carryover_practical_lintel\",\"id\":\"carryover_practical_lintel\",\"material\":\"oxidized_metal\",\"transform\":{\"position\":[5.55,-4.36,0]}},{\"geometry\":\"portal_alignment_17138\",\"id\":\"alignment_17138\",\"material\":\"stone\",\"transform\":{\"position\":[1.0,-2.3400000000000003,0]}},{\"geometry\":\"box_alignment_17138_face_n1\",\"id\":\"alignment_17138_face_n1\",\"material\":\"oxidized_metal\",\"transform\":{\"position\":[1.0,-3.6100000000000003,-2.47]}},{\"geometry\":\"box_alignment_17138_face_n1\",\"id\":\"alignment_17138_lip_n1\",\"material\":\"black_steel\",\"transform\":{\"position\":[1.0,-3.6100000000000003,-2.6100000000000003]}},{\"geometry\":\"box_alignment_17138_face_n1\",\"id\":\"alignment_17138_face_p1\",\"material\":\"oxidized_metal\",\"transform\":{\"position\":[1.0,-3.6100000000000003,2.47]}},{\"geometry\":\"box_alignment_17138_face_n1\",\"id\":\"alignment_17138_lip_p1\",\"material\":\"black_steel\",\"transform\":{\"position\":[1.0,-3.6100000000000003,2.6100000000000003]}},{\"geometry\":\"box_alignment_17138_crossbar\",\"id\":\"alignment_17138_crossbar\",\"material\":\"oxidized_metal\",\"transform\":{\"position\":[1.0,-1.6600000000000006,0]}},{\"geometry\":\"box_alignment_17138_signal\",\"id\":\"alignment_17138_signal\",\"material\":\"porcelain\",\"transform\":{\"position\":[1.29,-1.5200000000000005,0]}},{\"geometry\":\"portal_alignment_17133\",\"id\":\"alignment_17133\",\"material\":\"stone\",\"transform\":{\"position\":[-15.5,3.85,0]}},{\"geometry\":\"box_alignment_17133_face_n1\",\"id\":\"alignment_17133_face_n1\",\"material\":\"oxidized_metal\",\"transform\":{\"position\":[-15.5,2.58,-2.47]}},{\"geometry\":\"box_alignment_17133_face_n1\",\"id\":\"alignment_17133_lip_n1\",\"material\":\"black_steel\",\"transform\":{\"position\":[-15.5,2.58,-2.6100000000000003]}},{\"geometry\":\"box_alignment_17133_face_n1\",\"id\":\"alignment_17133_face_p1\",\"material\":\"oxidized_metal\",\"transform\":{\"position\":[-15.5,2.58,2.47]}},{\"geometry\":\"box_alignment_17133_face_n1\",\"id\":\"alignment_17133_lip_p1\",\"material\":\"black_steel\",\"transform\":{\"position\":[-15.5,2.58,2.6100000000000003]}},{\"geometry\":\"box_alignment_17133_crossbar\",\"id\":\"alignment_17133_crossbar\",\"material\":\"oxidized_metal\",\"transform\":{\"position\":[-15.5,4.529999999999999,0]}},{\"geometry\":\"box_alignment_17138_signal\",\"id\":\"alignment_17133_signal\",\"material\":\"porcelain\",\"transform\":{\"position\":[-15.21,4.67,0]}},{\"geometry\":\"box_es06_tread_00\",\"id\":\"es06_tread_00\",\"material\":\"timber\",\"transform\":{\"position\":[0.21750000000000003,-5.396462604970443,0]}},{\"geometry\":\"box_es06_edge_00\",\"id\":\"es06_edge_00\",\"material\":\"black_steel\",\"transform\":{\"position\":[0.5275000000000001,-5.195462604970443,0]}},{\"geometry\":\"box_es06_tread_00\",\"id\":\"es06_tread_01\",\"material\":\"timber\",\"transform\":{\"position\":[-0.4475,-5.0733295535018375,0]}},{\"geometry\":\"box_es06_edge_00\",\"id\":\"es06_edge_01\",\"material\":\"black_steel\",\"transform\":{\"position\":[-0.1375,-4.872329553501837,0]}},{\"geometry\":\"box_es06_tread_00\",\"id\":\"es06_tread_02\",\"material\":\"timber\",\"transform\":{\"position\":[-1.1125,-4.7515992842645005,0]}},{\"geometry\":\"box_es06_edge_00\",\"id\":\"es06_edge_02\",\"material\":\"black_steel\",\"transform\":{\"position\":[-0.8025,-4.5505992842645,0]}},{\"geometry\":\"box_es06_tread_00\",\"id\":\"es06_tread_03\",\"material\":\"timber\",\"transform\":{\"position\":[-1.7775,-4.431451448765455,0]}},{\"geometry\":\"box_es06_edge_00\",\"id\":\"es06_edge_03\",\"material\":\"black_steel\",\"transform\":{\"position\":[-1.4675,-4.2304514487654545,0]}},{\"geometry\":\"box_es06_tread_00\",\"id\":\"es06_tread_04\",\"material\":\"timber\",\"transform\":{\"position\":[-2.4425,-4.1130692351681,0]}},{\"geometry\":\"box_es06_edge_00\",\"id\":\"es06_edge_04\",\"material\":\"black_steel\",\"transform\":{\"position\":[-2.1325,-3.9120692351681003,0]}},{\"geometry\":\"box_es06_tread_00\",\"id\":\"es06_tread_05\",\"material\":\"timber\",\"transform\":{\"position\":[-3.1075,-3.7966393682921966,0]}},{\"geometry\":\"box_es06_edge_00\",\"id\":\"es06_edge_05\",\"material\":\"black_steel\",\"transform\":{\"position\":[-2.7975,-3.5956393682921965,0]}},{\"geometry\":\"box_es06_tread_00\",\"id\":\"es06_tread_06\",\"material\":\"timber\",\"transform\":{\"position\":[-3.7725,-3.482352109613884,0]}},{\"geometry\":\"box_es06_edge_00\",\"id\":\"es06_edge_06\",\"material\":\"black_steel\",\"transform\":{\"position\":[-3.4625,-3.281352109613884,0]}},{\"geometry\":\"box_es06_tread_00\",\"id\":\"es06_tread_07\",\"material\":\"timber\",\"transform\":{\"position\":[-4.437500000000001,-3.170401257265663,0]}},{\"geometry\":\"box_es06_edge_00\",\"id\":\"es06_edge_07\",\"material\":\"black_steel\",\"transform\":{\"position\":[-4.127500000000001,-2.969401257265663,0]}},{\"geometry\":\"box_es06_tread_00\",\"id\":\"es06_tread_08\",\"material\":\"timber\",\"transform\":{\"position\":[-5.1025,-2.8609841460364116,0]}},{\"geometry\":\"box_es06_edge_00\",\"id\":\"es06_edge_08\",\"material\":\"black_steel\",\"transform\":{\"position\":[-4.7925,-2.659984146036412,0]}},{\"geometry\":\"box_es06_tread_00\",\"id\":\"es06_tread_09\",\"material\":\"timber\",\"transform\":{\"position\":[-5.767500000000001,-2.5543016473713758,0]}},{\"geometry\":\"box_es06_edge_00\",\"id\":\"es06_edge_09\",\"material\":\"black_steel\",\"transform\":{\"position\":[-5.457500000000001,-2.3533016473713757,0]}},{\"geometry\":\"box_es06_tread_00\",\"id\":\"es06_tread_10\",\"material\":\"timber\",\"transform\":{\"position\":[-6.4325,-2.250558169372166,0]}},{\"geometry\":\"box_es06_edge_00\",\"id\":\"es06_edge_10\",\"material\":\"black_steel\",\"transform\":{\"position\":[-6.1225000000000005,-2.049558169372166,0]}},{\"geometry\":\"box_es06_tread_00\",\"id\":\"es06_tread_11\",\"material\":\"timber\",\"transform\":{\"position\":[-7.097500000000001,-1.9499616567967697,0]}},{\"geometry\":\"box_es06_edge_00\",\"id\":\"es06_edge_11\",\"material\":\"black_steel\",\"transform\":{\"position\":[-6.787500000000001,-1.7489616567967696,0]}},{\"geometry\":\"box_es06_tread_00\",\"id\":\"es06_tread_12\",\"material\":\"timber\",\"transform\":{\"position\":[-7.7625,-1.6527235910595384,0]}},{\"geometry\":\"box_es06_edge_00\",\"id\":\"es06_edge_12\",\"material\":\"black_steel\",\"transform\":{\"position\":[-7.452500000000001,-1.4517235910595383,0]}},{\"geometry\":\"box_es06_tread_00\",\"id\":\"es06_tread_13\",\"material\":\"timber\",\"transform\":{\"position\":[-8.4275,-1.3590589902311987,0]}},{\"geometry\":\"box_es06_edge_00\",\"id\":\"es06_edge_13\",\"material\":\"black_steel\",\"transform\":{\"position\":[-8.1175,-1.1580589902311986,0]}},{\"geometry\":\"box_es06_tread_00\",\"id\":\"es06_tread_14\",\"material\":\"timber\",\"transform\":{\"position\":[-9.0925,-1.0691864090388432,0]}},{\"geometry\":\"box_es06_edge_00\",\"id\":\"es06_edge_14\",\"material\":\"black_steel\",\"transform\":{\"position\":[-8.782499999999999,-0.8681864090388433,0]}},{\"geometry\":\"box_es06_tread_00\",\"id\":\"es06_tread_15\",\"material\":\"timber\",\"transform\":{\"position\":[-9.7575,-0.7833279388659355,0]}},{\"geometry\":\"box_es06_edge_00\",\"id\":\"es06_edge_15\",\"material\":\"black_steel\",\"transform\":{\"position\":[-9.4475,-0.5823279388659356,0]}},{\"geometry\":\"box_es06_tread_00\",\"id\":\"es06_tread_16\",\"material\":\"timber\",\"transform\":{\"position\":[-10.4225,-0.5017092077523082,0]}},{\"geometry\":\"box_es06_edge_00\",\"id\":\"es06_edge_16\",\"material\":\"black_steel\",\"transform\":{\"position\":[-10.112499999999999,-0.3007092077523082,0]}},{\"geometry\":\"box_es06_tread_00\",\"id\":\"es06_tread_17\",\"material\":\"timber\",\"transform\":{\"position\":[-11.0875,-0.22455938039416545,0]}},{\"geometry\":\"box_es06_edge_00\",\"id\":\"es06_edge_17\",\"material\":\"black_steel\",\"transform\":{\"position\":[-10.7775,-0.023559380394165462,0]}},{\"geometry\":\"box_es06_tread_00\",\"id\":\"es06_tread_18\",\"material\":\"timber\",\"transform\":{\"position\":[-11.7525,0.04788884185592013,0]}},{\"geometry\":\"box_es06_edge_00\",\"id\":\"es06_edge_18\",\"material\":\"black_steel\",\"transform\":{\"position\":[-11.442499999999999,0.2488888418559201,0]}},{\"geometry\":\"box_es06_tread_00\",\"id\":\"es06_tread_19\",\"material\":\"timber\",\"transform\":{\"position\":[-12.4175,0.3153992209890052,0]}},{\"geometry\":\"box_es06_edge_00\",\"id\":\"es06_edge_19\",\"material\":\"black_steel\",\"transform\":{\"position\":[-12.1075,0.5163992209890051,0]}},{\"geometry\":\"box_es06_tread_00\",\"id\":\"es06_tread_20\",\"material\":\"timber\",\"transform\":{\"position\":[-13.0825,0.5777319823397782,0]}},{\"geometry\":\"box_es06_edge_00\",\"id\":\"es06_edge_20\",\"material\":\"black_steel\",\"transform\":{\"position\":[-12.772499999999999,0.7787319823397781,0]}},{\"geometry\":\"box_es06_tread_00\",\"id\":\"es06_tread_21\",\"material\":\"timber\",\"transform\":{\"position\":[-13.7475,0.8346438145865567,0]}},{\"geometry\":\"box_es06_edge_00\",\"id\":\"es06_edge_21\",\"material\":\"black_steel\",\"transform\":{\"position\":[-13.4375,1.0356438145865567,0]}},{\"geometry\":\"box_es06_tread_00\",\"id\":\"es06_tread_22\",\"material\":\"timber\",\"transform\":{\"position\":[-14.4125,1.085887869751287,0]}},{\"geometry\":\"box_es06_edge_00\",\"id\":\"es06_edge_22\",\"material\":\"black_steel\",\"transform\":{\"position\":[-14.1025,1.286887869751287,0]}},{\"geometry\":\"box_es07_wide_floor\",\"id\":\"es07_wide_floor\",\"material\":\"stone\",\"transform\":{\"position\":[-23.28,0.455,0]}},{\"geometry\":\"box_es07_closing_wall\",\"id\":\"es07_closing_wall\",\"material\":\"brick_zy\",\"transform\":{\"position\":[-30.87,5.42,0]}},{\"geometry\":\"box_es07_stone_joint_00\",\"id\":\"es07_stone_joint_00\",\"material\":\"black_steel\",\"transform\":{\"position\":[-17.5,0.796,0]}},{\"geometry\":\"box_es07_stone_joint_00\",\"id\":\"es07_stone_joint_01\",\"material\":\"black_steel\",\"transform\":{\"position\":[-18.42,0.796,0]}},{\"geometry\":\"box_es07_stone_joint_00\",\"id\":\"es07_stone_joint_02\",\"material\":\"black_steel\",\"transform\":{\"position\":[-19.34,0.796,0]}},{\"geometry\":\"box_es07_stone_joint_00\",\"id\":\"es07_stone_joint_03\",\"material\":\"black_steel\",\"transform\":{\"position\":[-20.26,0.796,0]}},{\"geometry\":\"box_es07_stone_joint_00\",\"id\":\"es07_stone_joint_04\",\"material\":\"black_steel\",\"transform\":{\"position\":[-21.18,0.796,0]}},{\"geometry\":\"box_es07_stone_joint_00\",\"id\":\"es07_stone_joint_05\",\"material\":\"black_steel\",\"transform\":{\"position\":[-22.1,0.796,0]}},{\"geometry\":\"box_es07_stone_joint_00\",\"id\":\"es07_stone_joint_06\",\"material\":\"black_steel\",\"transform\":{\"position\":[-23.02,0.796,0]}},{\"geometry\":\"box_es07_stone_joint_00\",\"id\":\"es07_stone_joint_07\",\"material\":\"black_steel\",\"transform\":{\"position\":[-23.94,0.796,0]}},{\"geometry\":\"box_es07_stone_joint_00\",\"id\":\"es07_stone_joint_08\",\"material\":\"black_steel\",\"transform\":{\"position\":[-24.86,0.796,0]}},{\"geometry\":\"box_es07_stone_joint_00\",\"id\":\"es07_stone_joint_09\",\"material\":\"black_steel\",\"transform\":{\"position\":[-25.78,0.796,0]}},{\"geometry\":\"outer_es06_shell_sweep\",\"id\":\"outer_es06_shell\",\"material\":\"vault_wood\",\"transform\":{\"position\":[-6.94,1.6,0],\"rotation\":[0,0,90]}},{\"geometry\":\"outer_es07_shell_sweep\",\"id\":\"outer_es07_shell\",\"material\":\"vault_wood\",\"transform\":{\"position\":[-23.0,6.05,0],\"rotation\":[0,0,90]}},{\"geometry\":\"es06_rib_template_sweep\",\"id\":\"es06_rib_template\",\"material\":\"oxidized_metal\",\"transform\":{\"position\":[3.0,-2.53,0],\"rotation\":[0,0,90]}},{\"geometry\":\"es06_rib_template_sweep\",\"id\":\"gallery_rib_00\",\"material\":\"oxidized_metal\",\"transform\":{\"position\":[0.88,-0.8,0],\"rotation\":[0,0,90]}},{\"geometry\":\"es06_rib_template_sweep\",\"id\":\"gallery_rib_01\",\"material\":\"oxidized_metal\",\"transform\":{\"position\":[-1.5,0.85,0],\"rotation\":[0,0,90]}},{\"geometry\":\"es06_rib_template_sweep\",\"id\":\"gallery_rib_02\",\"material\":\"oxidized_metal\",\"transform\":{\"position\":[-3.85,1.6,0],\"rotation\":[0,0,90]}},{\"geometry\":\"es06_rib_template_sweep\",\"id\":\"gallery_rib_03\",\"material\":\"oxidized_metal\",\"transform\":{\"position\":[-6.4,1.6,0],\"rotation\":[0,0,90]}},{\"geometry\":\"es06_rib_template_sweep\",\"id\":\"gallery_rib_04\",\"material\":\"oxidized_metal\",\"transform\":{\"position\":[-9.0,1.6,0],\"rotation\":[0,0,90]}},{\"geometry\":\"es06_rib_template_sweep\",\"id\":\"gallery_rib_05\",\"material\":\"oxidized_metal\",\"transform\":{\"position\":[-11.55,1.6,0],\"rotation\":[0,0,90]}},{\"geometry\":\"es06_rib_template_sweep\",\"id\":\"gallery_rib_06\",\"material\":\"oxidized_metal\",\"transform\":{\"position\":[-13.91,1.6,0],\"rotation\":[0,0,90]}},{\"geometry\":\"es06_rib_template_sweep\",\"id\":\"gallery_rib_07\",\"material\":\"oxidized_metal\",\"transform\":{\"position\":[-16.94,6.05,0],\"rotation\":[0,0,90]}},{\"geometry\":\"es06_rib_template_sweep\",\"id\":\"gallery_rib_08\",\"material\":\"oxidized_metal\",\"transform\":{\"position\":[-19.38,6.05,0],\"rotation\":[0,0,90]}},{\"geometry\":\"es06_rib_template_sweep\",\"id\":\"gallery_rib_09\",\"material\":\"oxidized_metal\",\"transform\":{\"position\":[-21.79,6.05,0],\"rotation\":[0,0,90]}},{\"geometry\":\"es06_rib_template_sweep\",\"id\":\"gallery_rib_10\",\"material\":\"oxidized_metal\",\"transform\":{\"position\":[-24.2,6.05,0],\"rotation\":[0,0,90]}},{\"geometry\":\"es06_rib_template_sweep\",\"id\":\"gallery_rib_11\",\"material\":\"oxidized_metal\",\"transform\":{\"position\":[-26.65,6.05,0],\"rotation\":[0,0,90]}},{\"geometry\":\"es06_rib_template_sweep\",\"id\":\"gallery_rib_12\",\"material\":\"oxidized_metal\",\"transform\":{\"position\":[-29.03,6.05,0],\"rotation\":[0,0,90]}},{\"geometry\":\"box_paired_ladder_back_0\",\"id\":\"paired_ladder_back_0\",\"material\":\"brick\",\"transform\":{\"position\":[-16.67,3.66,7.48]}},{\"geometry\":\"box_paired_ladder_rail_0_0\",\"id\":\"paired_ladder_rail_0_0\",\"material\":\"black_steel\",\"transform\":{\"position\":[-17.110000000000003,3.72,7.13]}},{\"geometry\":\"box_paired_ladder_rail_0_0\",\"id\":\"paired_ladder_rail_0_2\",\"material\":\"black_steel\",\"transform\":{\"position\":[-16.23,3.72,7.13]}},{\"geometry\":\"box_paired_ladder_rung_0_00\",\"id\":\"paired_ladder_rung_0_00\",\"material\":\"timber\",\"transform\":{\"position\":[-16.67,1.43,7.1]}},{\"geometry\":\"box_paired_ladder_rung_0_00\",\"id\":\"paired_ladder_rung_0_01\",\"material\":\"timber\",\"transform\":{\"position\":[-16.67,1.8499999999999999,7.1]}},{\"geometry\":\"box_paired_ladder_rung_0_00\",\"id\":\"paired_ladder_rung_0_02\",\"material\":\"timber\",\"transform\":{\"position\":[-16.67,2.27,7.1]}},{\"geometry\":\"box_paired_ladder_rung_0_00\",\"id\":\"paired_ladder_rung_0_03\",\"material\":\"timber\",\"transform\":{\"position\":[-16.67,2.69,7.1]}},{\"geometry\":\"box_paired_ladder_rung_0_00\",\"id\":\"paired_ladder_rung_0_04\",\"material\":\"timber\",\"transform\":{\"position\":[-16.67,3.11,7.1]}},{\"geometry\":\"box_paired_ladder_rung_0_00\",\"id\":\"paired_ladder_rung_0_05\",\"material\":\"timber\",\"transform\":{\"position\":[-16.67,3.5300000000000002,7.1]}},{\"geometry\":\"box_paired_ladder_rung_0_00\",\"id\":\"paired_ladder_rung_0_06\",\"material\":\"timber\",\"transform\":{\"position\":[-16.67,3.95,7.1]}},{\"geometry\":\"box_paired_ladder_rung_0_00\",\"id\":\"paired_ladder_rung_0_07\",\"material\":\"timber\",\"transform\":{\"position\":[-16.67,4.37,7.1]}},{\"geometry\":\"box_paired_ladder_rung_0_00\",\"id\":\"paired_ladder_rung_0_08\",\"material\":\"timber\",\"transform\":{\"position\":[-16.67,4.79,7.1]}},{\"geometry\":\"box_paired_ladder_rung_0_00\",\"id\":\"paired_ladder_rung_0_09\",\"material\":\"timber\",\"transform\":{\"position\":[-16.67,5.21,7.1]}},{\"geometry\":\"box_paired_ladder_rung_0_00\",\"id\":\"paired_ladder_rung_0_10\",\"material\":\"timber\",\"transform\":{\"position\":[-16.67,5.63,7.1]}},{\"geometry\":\"box_paired_ladder_rung_0_00\",\"id\":\"paired_ladder_rung_0_11\",\"material\":\"timber\",\"transform\":{\"position\":[-16.67,6.05,7.1]}},{\"geometry\":\"box_paired_ladder_back_0\",\"id\":\"paired_ladder_back_1\",\"material\":\"brick\",\"transform\":{\"position\":[-30.33,3.66,-7.48]}},{\"geometry\":\"box_paired_ladder_rail_0_0\",\"id\":\"paired_ladder_rail_1_0\",\"material\":\"black_steel\",\"transform\":{\"position\":[-30.77,3.72,-7.13]}},{\"geometry\":\"box_paired_ladder_rail_0_0\",\"id\":\"paired_ladder_rail_1_2\",\"material\":\"black_steel\",\"transform\":{\"position\":[-29.889999999999997,3.72,-7.13]}},{\"geometry\":\"box_paired_ladder_rung_0_00\",\"id\":\"paired_ladder_rung_1_00\",\"material\":\"timber\",\"transform\":{\"position\":[-30.33,1.43,-7.1]}},{\"geometry\":\"box_paired_ladder_rung_0_00\",\"id\":\"paired_ladder_rung_1_01\",\"material\":\"timber\",\"transform\":{\"position\":[-30.33,1.8499999999999999,-7.1]}},{\"geometry\":\"box_paired_ladder_rung_0_00\",\"id\":\"paired_ladder_rung_1_02\",\"material\":\"timber\",\"transform\":{\"position\":[-30.33,2.27,-7.1]}},{\"geometry\":\"box_paired_ladder_rung_0_00\",\"id\":\"paired_ladder_rung_1_03\",\"material\":\"timber\",\"transform\":{\"position\":[-30.33,2.69,-7.1]}},{\"geometry\":\"box_paired_ladder_rung_0_00\",\"id\":\"paired_ladder_rung_1_04\",\"material\":\"timber\",\"transform\":{\"position\":[-30.33,3.11,-7.1]}},{\"geometry\":\"box_paired_ladder_rung_0_00\",\"id\":\"paired_ladder_rung_1_05\",\"material\":\"timber\",\"transform\":{\"position\":[-30.33,3.5300000000000002,-7.1]}},{\"geometry\":\"box_paired_ladder_rung_0_00\",\"id\":\"paired_ladder_rung_1_06\",\"material\":\"timber\",\"transform\":{\"position\":[-30.33,3.95,-7.1]}},{\"geometry\":\"box_paired_ladder_rung_0_00\",\"id\":\"paired_ladder_rung_1_07\",\"material\":\"timber\",\"transform\":{\"position\":[-30.33,4.37,-7.1]}},{\"geometry\":\"box_paired_ladder_rung_0_00\",\"id\":\"paired_ladder_rung_1_08\",\"material\":\"timber\",\"transform\":{\"position\":[-30.33,4.79,-7.1]}},{\"geometry\":\"box_paired_ladder_rung_0_00\",\"id\":\"paired_ladder_rung_1_09\",\"material\":\"timber\",\"transform\":{\"position\":[-30.33,5.21,-7.1]}},{\"geometry\":\"box_paired_ladder_rung_0_00\",\"id\":\"paired_ladder_rung_1_10\",\"material\":\"timber\",\"transform\":{\"position\":[-30.33,5.63,-7.1]}},{\"geometry\":\"box_paired_ladder_rung_0_00\",\"id\":\"paired_ladder_rung_1_11\",\"material\":\"timber\",\"transform\":{\"position\":[-30.33,6.05,-7.1]}},{\"geometry\":\"box_lamp_housing_0\",\"id\":\"lamp_housing_0\",\"material\":\"black_steel\",\"transform\":{\"position\":[2.98,-3.06,5.9]}},{\"geometry\":\"fixture_glass\",\"id\":\"lamp_core_0\",\"material\":\"porcelain\",\"transform\":{\"position\":[2.98,-3.06,5.65]}},{\"geometry\":\"fixture_louvre\",\"id\":\"lamp_grille_0\",\"material\":\"black_steel\",\"transform\":{\"position\":[2.98,-3.06,5.46],\"rotation\":[0,90,0]}},{\"geometry\":\"box_lamp_housing_0\",\"id\":\"lamp_housing_1\",\"material\":\"black_steel\",\"transform\":{\"position\":[-3.8,0.92,-5.94]}},{\"geometry\":\"fixture_glass\",\"id\":\"lamp_core_1\",\"material\":\"porcelain\",\"transform\":{\"position\":[-3.8,0.92,-5.69]}},{\"geometry\":\"fixture_louvre\",\"id\":\"lamp_grille_1\",\"material\":\"black_steel\",\"transform\":{\"position\":[-3.8,0.92,-5.5],\"rotation\":[0,90,0]}},{\"geometry\":\"box_lamp_housing_0\",\"id\":\"lamp_housing_2\",\"material\":\"black_steel\",\"transform\":{\"position\":[-9.97,3.5,5.92]}},{\"geometry\":\"fixture_glass\",\"id\":\"lamp_core_2\",\"material\":\"porcelain\",\"transform\":{\"position\":[-9.97,3.5,5.67]}},{\"geometry\":\"fixture_louvre\",\"id\":\"lamp_grille_2\",\"material\":\"black_steel\",\"transform\":{\"position\":[-9.97,3.5,5.4799999999999995],\"rotation\":[0,90,0]}},{\"geometry\":\"box_lamp_housing_0\",\"id\":\"lamp_housing_3\",\"material\":\"black_steel\",\"transform\":{\"position\":[-17.21,4.96,-7.35]}},{\"geometry\":\"fixture_glass\",\"id\":\"lamp_core_3\",\"material\":\"porcelain\",\"transform\":{\"position\":[-17.21,4.96,-7.1]}},{\"geometry\":\"fixture_louvre\",\"id\":\"lamp_grille_3\",\"material\":\"black_steel\",\"transform\":{\"position\":[-17.21,4.96,-6.909999999999999],\"rotation\":[0,90,0]}},{\"geometry\":\"box_lamp_housing_0\",\"id\":\"lamp_housing_4\",\"material\":\"black_steel\",\"transform\":{\"position\":[-23.06,6.06,7.31]}},{\"geometry\":\"fixture_glass\",\"id\":\"lamp_core_4\",\"material\":\"porcelain\",\"transform\":{\"position\":[-23.06,6.06,7.06]}},{\"geometry\":\"fixture_louvre\",\"id\":\"lamp_grille_4\",\"material\":\"black_steel\",\"transform\":{\"position\":[-23.06,6.06,6.869999999999999],\"rotation\":[0,90,0]}},{\"geometry\":\"box_lamp_housing_0\",\"id\":\"lamp_housing_5\",\"material\":\"black_steel\",\"transform\":{\"position\":[-27.3,6.14,-7.32]}},{\"geometry\":\"fixture_glass\",\"id\":\"lamp_core_5\",\"material\":\"porcelain\",\"transform\":{\"position\":[-27.3,6.14,-7.07]}},{\"geometry\":\"fixture_louvre\",\"id\":\"lamp_grille_5\",\"material\":\"black_steel\",\"transform\":{\"position\":[-27.3,6.14,-6.88],\"rotation\":[0,90,0]}},{\"geometry\":\"box_terminal_light_bar\",\"id\":\"terminal_light_bar\",\"material\":\"porcelain\",\"transform\":{\"position\":[-30.51,6.42,0]}},{\"geometry\":\"box_terminal_step\",\"id\":\"terminal_step\",\"material\":\"stone\",\"transform\":{\"position\":[-29.4,1.19,0]}},{\"geometry\":\"box_terminal_reveal_panel\",\"id\":\"terminal_reveal_panel\",\"material\":\"black_steel\",\"transform\":{\"position\":[-30.56,5.24,0]}},{\"geometry\":\"box_terminal_horizontal_band_0\",\"id\":\"terminal_horizontal_band_0\",\"material\":\"oxidized_metal\",\"transform\":{\"position\":[-30.41,2.89,0]}},{\"geometry\":\"box_terminal_horizontal_band_0\",\"id\":\"terminal_horizontal_band_1\",\"material\":\"oxidized_metal\",\"transform\":{\"position\":[-30.41,3.96,0]}},{\"geometry\":\"box_terminal_horizontal_band_0\",\"id\":\"terminal_horizontal_band_2\",\"material\":\"oxidized_metal\",\"transform\":{\"position\":[-30.41,5.05,0]}},{\"geometry\":\"box_terminal_horizontal_band_0\",\"id\":\"terminal_horizontal_band_3\",\"material\":\"oxidized_metal\",\"transform\":{\"position\":[-30.41,6.15,0]}},{\"geometry\":\"box_terminal_horizontal_band_0\",\"id\":\"terminal_horizontal_band_4\",\"material\":\"oxidized_metal\",\"transform\":{\"position\":[-30.41,7.82,0]}},{\"geometry\":\"box_terminal_vertical_band_0\",\"id\":\"terminal_vertical_band_0\",\"material\":\"oxidized_metal\",\"transform\":{\"position\":[-30.4,5.19,-3.83]}},{\"geometry\":\"box_terminal_vertical_band_0\",\"id\":\"terminal_vertical_band_1\",\"material\":\"oxidized_metal\",\"transform\":{\"position\":[-30.4,5.19,-2.78]}},{\"geometry\":\"box_terminal_vertical_band_0\",\"id\":\"terminal_vertical_band_2\",\"material\":\"oxidized_metal\",\"transform\":{\"position\":[-30.4,5.19,2.78]}},{\"geometry\":\"box_terminal_vertical_band_0\",\"id\":\"terminal_vertical_band_3\",\"material\":\"oxidized_metal\",\"transform\":{\"position\":[-30.4,5.19,3.83]}}],\"tick_rate_hz\":48000,\"version\":1}"
+  input geometry scene_solids.out
+node fixture_fin nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.051 0.66 0.041
+node fixture_glass nw.geom.capsule@1.0.0 frequency=initialization residency=logical
+  param half_height 0.62
+  param radius 0.145
+node fixture_louvre nw.geom.repeat@1.0.0 frequency=initialization residency=logical
+  param counts 1 1 7
+  param spacing 1 1 0.28
+  input child fixture_fin.out
+node hotel_screen nw.render.present@1.0.0 frequency=frame residency=gpu
+  input image corridor_render.image
+node offset_alignment_17133 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset 0 -0.65 0
+  input child opening_alignment_17133.out
+node offset_alignment_17138 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset 0 -0.65 0
+  input child opening_alignment_17138.out
+node opening_alignment_17133 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.394 2.4 2.4
+node opening_alignment_17138 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.387 2.4 2.4
+node outer_es06_shell_ellipse nw.geom.scale@1.0.0 frequency=initialization residency=logical
+  param scale 4.85 1 5.7
+  input child outer_es06_shell_outer.out
+node outer_es06_shell_half nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset 4.824999999999999 0 0
+  input child outer_es06_shell_top.out
+node outer_es06_shell_hollow nw.geom.subtract@1.0.0 frequency=initialization residency=logical
+  input a outer_es06_shell_ellipse.out
+  input b outer_es06_shell_void.out
+node outer_es06_shell_inner nw.geom.cylinder@1.0.0 frequency=initialization residency=logical
+  param half_height 7.68
+  param radius 1
+node outer_es06_shell_outer nw.geom.cylinder@1.0.0 frequency=initialization residency=logical
+  param half_height 7.56
+  param radius 1
+node outer_es06_shell_sweep nw.geom.intersection@1.0.0 frequency=initialization residency=logical
+  input a outer_es06_shell_hollow.out
+  input b outer_es06_shell_half.out
+node outer_es06_shell_top nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 4.85 7.68 5.82
+node outer_es06_shell_void nw.geom.scale@1.0.0 frequency=initialization residency=logical
+  param scale 4.6899999999999995 1 5.54
+  input child outer_es06_shell_inner.out
+node outer_es07_shell_ellipse nw.geom.scale@1.0.0 frequency=initialization residency=logical
+  param scale 4.85 1 5.7
+  input child outer_es07_shell_outer.out
+node outer_es07_shell_half nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset 4.824999999999999 0 0
+  input child outer_es07_shell_top.out
+node outer_es07_shell_hollow nw.geom.subtract@1.0.0 frequency=initialization residency=logical
+  input a outer_es07_shell_ellipse.out
+  input b outer_es07_shell_void.out
+node outer_es07_shell_inner nw.geom.cylinder@1.0.0 frequency=initialization residency=logical
+  param half_height 7.82
+  param radius 1
+node outer_es07_shell_outer nw.geom.cylinder@1.0.0 frequency=initialization residency=logical
+  param half_height 7.7
+  param radius 1
+node outer_es07_shell_sweep nw.geom.intersection@1.0.0 frequency=initialization residency=logical
+  input a outer_es07_shell_hollow.out
+  input b outer_es07_shell_half.out
+node outer_es07_shell_top nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 4.85 7.82 5.82
+node outer_es07_shell_void nw.geom.scale@1.0.0 frequency=initialization residency=logical
+  param scale 4.6899999999999995 1 5.54
+  input child outer_es07_shell_inner.out
+node portal_alignment_17133 nw.geom.subtract@1.0.0 frequency=initialization residency=logical
+  input a box_alignment_17133_solid.out
+  input b offset_alignment_17133.out
+node portal_alignment_17138 nw.geom.subtract@1.0.0 frequency=initialization residency=logical
+  input a box_alignment_17138_solid.out
+  input b offset_alignment_17138.out
+node scene_solids nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a scene_solids_part35.out
+  input b box_terminal_vertical_band_0.out
+node scene_solids_part1 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a box_north_stair_wall_0.out
+  input b box_north_stair_wall_1.out
+node scene_solids_part10 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a scene_solids_part9.out
+  input b box_carryover_practical_lintel.out
+node scene_solids_part11 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a scene_solids_part10.out
+  input b portal_alignment_17138.out
+node scene_solids_part12 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a scene_solids_part11.out
+  input b box_alignment_17138_face_n1.out
+node scene_solids_part13 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a scene_solids_part12.out
+  input b box_alignment_17138_crossbar.out
+node scene_solids_part14 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a scene_solids_part13.out
+  input b box_alignment_17138_signal.out
+node scene_solids_part15 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a scene_solids_part14.out
+  input b portal_alignment_17133.out
+node scene_solids_part16 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a scene_solids_part15.out
+  input b box_alignment_17133_face_n1.out
+node scene_solids_part17 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a scene_solids_part16.out
+  input b box_alignment_17133_crossbar.out
+node scene_solids_part18 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a scene_solids_part17.out
+  input b box_es06_tread_00.out
+node scene_solids_part19 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a scene_solids_part18.out
+  input b box_es06_edge_00.out
+node scene_solids_part2 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a scene_solids_part1.out
+  input b box_north_terminal_masonry.out
+node scene_solids_part20 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a scene_solids_part19.out
+  input b box_es07_wide_floor.out
+node scene_solids_part21 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a scene_solids_part20.out
+  input b box_es07_closing_wall.out
+node scene_solids_part22 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a scene_solids_part21.out
+  input b box_es07_stone_joint_00.out
+node scene_solids_part23 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a scene_solids_part22.out
+  input b outer_es06_shell_sweep.out
+node scene_solids_part24 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a scene_solids_part23.out
+  input b outer_es07_shell_sweep.out
+node scene_solids_part25 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a scene_solids_part24.out
+  input b es06_rib_template_sweep.out
+node scene_solids_part26 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a scene_solids_part25.out
+  input b box_paired_ladder_back_0.out
+node scene_solids_part27 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a scene_solids_part26.out
+  input b box_paired_ladder_rail_0_0.out
+node scene_solids_part28 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a scene_solids_part27.out
+  input b box_paired_ladder_rung_0_00.out
+node scene_solids_part29 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a scene_solids_part28.out
+  input b fixture_glass.out
+node scene_solids_part3 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a scene_solids_part2.out
+  input b box_north_terminal_plinth.out
+node scene_solids_part30 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a scene_solids_part29.out
+  input b fixture_louvre.out
+node scene_solids_part31 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a scene_solids_part30.out
+  input b box_lamp_housing_0.out
+node scene_solids_part32 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a scene_solids_part31.out
+  input b box_terminal_light_bar.out
+node scene_solids_part33 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a scene_solids_part32.out
+  input b box_terminal_step.out
+node scene_solids_part34 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a scene_solids_part33.out
+  input b box_terminal_reveal_panel.out
+node scene_solids_part35 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a scene_solids_part34.out
+  input b box_terminal_horizontal_band_0.out
+node scene_solids_part4 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a scene_solids_part3.out
+  input b box_north_terminal_pier_0.out
+node scene_solids_part5 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a scene_solids_part4.out
+  input b box_north_terminal_pier_collar_0.out
+node scene_solids_part6 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a scene_solids_part5.out
+  input b box_north_walk_banding_0.out
+node scene_solids_part7 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a scene_solids_part6.out
+  input b box_north_gallery_rail.out
+node scene_solids_part8 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a scene_solids_part7.out
+  input b box_north_gallery_post_0.out
+node scene_solids_part9 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a scene_solids_part8.out
+  input b box_landing_overlap.out
+layout box_alignment_17133_crossbar 800 1725
+layout box_alignment_17133_face_n1 800 1650
+layout box_alignment_17133_solid 600 1350
+layout box_alignment_17138_crossbar 800 1200
+layout box_alignment_17138_face_n1 800 1125
+layout box_alignment_17138_signal 800 1275
+layout box_alignment_17138_solid 600 825
+layout box_carryover_practical_lintel 800 750
+layout box_es06_edge_00 800 1875
+layout box_es06_tread_00 800 1800
+layout box_es07_closing_wall 800 2025
+layout box_es07_stone_joint_00 800 2100
+layout box_es07_wide_floor 800 1950
+layout box_lamp_housing_0 800 4425
+layout box_landing_overlap 800 675
+layout box_north_gallery_post_0 800 600
+layout box_north_gallery_rail 800 525
+layout box_north_stair_wall_0 800 0
+layout box_north_stair_wall_1 800 75
+layout box_north_terminal_masonry 800 150
+layout box_north_terminal_pier_0 800 300
+layout box_north_terminal_pier_collar_0 800 375
+layout box_north_terminal_plinth 800 225
+layout box_north_walk_banding_0 800 450
+layout box_paired_ladder_back_0 800 3975
+layout box_paired_ladder_rail_0_0 800 4050
+layout box_paired_ladder_rung_0_00 800 4125
+layout box_terminal_horizontal_band_0 800 4725
+layout box_terminal_light_bar 800 4500
+layout box_terminal_reveal_panel 800 4650
+layout box_terminal_step 800 4575
+layout box_terminal_vertical_band_0 800 4800
+layout corridor_render 1440 300
+layout es06_rib_template_ellipse 400 3450
+layout es06_rib_template_half 600 3825
+layout es06_rib_template_hollow 600 3675
+layout es06_rib_template_inner 200 3525
+layout es06_rib_template_outer 200 3375
+layout es06_rib_template_sweep 800 3900
+layout es06_rib_template_top 400 3750
+layout es06_rib_template_void 400 3600
+layout film 1220 300
+layout fixture_fin 600 4275
+layout fixture_glass 800 4200
+layout fixture_louvre 800 4350
+layout hotel_screen 1660 300
+layout offset_alignment_17133 600 1500
+layout offset_alignment_17138 600 975
+layout opening_alignment_17133 400 1425
+layout opening_alignment_17138 400 900
+layout outer_es06_shell_ellipse 400 2250
+layout outer_es06_shell_half 600 2625
+layout outer_es06_shell_hollow 600 2475
+layout outer_es06_shell_inner 200 2325
+layout outer_es06_shell_outer 200 2175
+layout outer_es06_shell_sweep 800 2700
+layout outer_es06_shell_top 400 2550
+layout outer_es06_shell_void 400 2400
+layout outer_es07_shell_ellipse 400 2850
+layout outer_es07_shell_half 600 3225
+layout outer_es07_shell_hollow 600 3075
+layout outer_es07_shell_inner 200 2925
+layout outer_es07_shell_outer 200 2775
+layout outer_es07_shell_sweep 800 3300
+layout outer_es07_shell_top 400 3150
+layout outer_es07_shell_void 400 3000
+layout portal_alignment_17133 800 1575
+layout portal_alignment_17138 800 1050
+layout scene_solids 1000 4875
