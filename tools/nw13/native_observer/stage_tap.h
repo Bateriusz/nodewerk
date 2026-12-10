@@ -196,6 +196,14 @@ public:
         e->phase = Phase::failed_signal;
         return fail();
     }
+    // Observe the actual stock wait's first read before it branches. A later
+    // plausible read cannot erase an already observed impossible value.
+    constexpr bool observe_before_wait(const Ticket& t, const Owner& observer,
+                                       Value fresh_completed) noexcept {
+        Entry* e = find(t);
+        if (failed_ || !e || (e->phase != Phase::pending && e->phase != Phase::retired)) return fail();
+        return observe(observer, fresh_completed);
+    }
     // Normal wait success is insufficient without a checked completed value.
     // A failed wait cannot be turned into a successful operation by cleanup.
     constexpr bool finish_wait(const Ticket& t, const Owner& observer,
@@ -524,6 +532,15 @@ public:
             closure_[i].clear();
             return true;
         }
+        return fail();
+    }
+    bool observe_wait_start(ID3D12Fence* fence, Value target, Value completed) noexcept {
+        if (!active() || ledger_.failed() || !thread() || fence != owner_.fence) return fail();
+        // The generated stock wait supplies its one actual GetCompletedValue
+        // result here, not a second read or the wait's projected exit code.
+        for (std::size_t i = 0; i < frame_count_; ++i)
+            if (ticket_[i].target == target)
+                return ledger_.observe_before_wait(ticket_[i], owner_, completed);
         return fail();
     }
     bool cleanup_after_failure() noexcept {

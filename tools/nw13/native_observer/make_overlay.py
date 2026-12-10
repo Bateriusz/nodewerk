@@ -65,6 +65,17 @@ CPP = [('tap',
   'constexpr DWORD kFenceTimeoutMs = 5000u;\n'
   'constexpr std::uint64_t kFrameUploadAlignment = 64u * 1024u;\n',
   'static_assert(kMaxFramesInFlight == 3u, "review N3-L1 ledger capacity after stock ring change");\n'),
+ ('stock_wait_owner_parameter',
+  '',
+  '                           std::uint64_t value,\n                           HANDLE fence_event,\n',
+  '                           d4tap::NativeSession* nw154_wait_owner,\n'),
+ ('stock_wait_observation',
+  '',
+  '#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR\n'
+  '    if (trace) {\n'
+  '        trace->read_before = true;\n',
+  '    if (!nw154_wait_owner || !nw154_wait_owner->observe_wait_start(fence, value, completed))\n'
+  '        return completed == UINT64_MAX ? ExitCode::DeviceRemoved : ExitCode::GpuSubmissionFailed;\n'),
  ('checked_wait',
   '',
   '\n'
@@ -78,7 +89,9 @@ CPP = [('tap',
   '        if (owner) owner->failure_boundary("invalid_wait_binding");\n'
   '        return ExitCode::GpuSubmissionFailed;\n'
   '    }\n'
-  '    const ExitCode result = (WaitForFenceValue)(fence, target, event, timeout);\n'
+  '    const ExitCode result = (WaitForFenceValue)(fence, owner, target, event, timeout);\n'
+  '    // Preserve a typed removal even if a later read is numerically complete.\n'
+  '    if (result == ExitCode::DeviceRemoved) owner->real_removal();\n'
   '    if (!owner->after_wait(fence, target, result == ExitCode::Success)) {\n'
   '        owner->failure_boundary("wait_did_not_qualify_retirement");\n'
   '        return result == ExitCode::Success ? ExitCode::GpuSubmissionFailed : result;\n'
@@ -964,8 +977,59 @@ def admit_compile(actual, described, build, env):
     require(Path(actual[0]).is_absolute() and Path(actual[0]).resolve() == expected.resolve()
             and expected.is_file() and Path.cwd().resolve() == build.resolve(),
             "foreign compiler or object working directory")
-    require(any(a in ("-c","/c") for a in actual)
-            and not any(a.lower() in ("-link","/link") or a.startswith("@") for a in actual), "compile only")
+    object_mode(actual)
+    object_destination(actual, build)
+
+
+def object_mode(actual):
+    require(any(a in ("-c", "/c") for a in actual) and
+            not any(a.lower() in ("-link", "/link", "-e", "/e", "-ep", "/ep", "-p", "/p") or
+                    a.lower().startswith(("-zs", "/zs")) or a.startswith("@") for a in actual),
+            "object compilation only; syntax/preprocess-only flags are forbidden")
+
+
+def object_destination(actual, build):
+    outputs = [a[3:] for a in actual if a.startswith(("-Fo", "/Fo"))]
+    require(len(outputs) == 1 and bool(outputs[0]), "one canonical object output is required")
+    named = build/outputs[0].replace("\\", "/")
+    destination = named.parent.resolve()/named.name
+    target = (build/"CMakeFiles/nw154_native_object.dir").resolve()
+    require(target.is_relative_to(build.resolve()) and destination.is_relative_to(target) and
+            destination.name == "package_player.cpp.obj", "foreign object output destination")
+    try:
+        existing = destination.lstat()
+    except FileNotFoundError:
+        existing = None
+    require(existing is None or (stat.S_ISREG(existing.st_mode) and existing.st_nlink == 1 and
+            not getattr(existing, "st_file_attributes", 0) & 0x400),
+            "preexisting object output is not an ordinary single-link file")
+    return destination
+
+
+def invalidate_compile_receipt(build):
+    # Called before every per-compile admission gate. A rejected attempted
+    # replacement must not leave the previous success in the result location.
+    (build/"nw154-object-compile.json").unlink(missing_ok=True)
+
+
+def read_object_identity(path, build):
+    require(path.exists(), "native object output missing after successful compiler exit")
+    def fingerprint(info):
+        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size > 0 and
+                not getattr(info, "st_file_attributes", 0) & 0x400,
+                "native object output is not an ordinary nonempty single-link file")
+        return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
+    first = fingerprint(path.lstat())
+    digest, size = sha256(), 0
+    with path.open("rb") as stream:
+        require(fingerprint(os.fstat(stream.fileno())) == first, "native object identity changed")
+        while chunk := stream.read(1024 * 1024):
+            digest.update(chunk)
+            size += len(chunk)
+        require(fingerprint(os.fstat(stream.fileno())) == first, "native object changed while hashing")
+    require(fingerprint(path.lstat()) == first and size == first[2], "native object identity changed")
+    return {"path": path.relative_to(build.resolve()).as_posix(), "bytes": size,
+            "sha256": digest.hexdigest()}
 
 
 ACTIVE_SITES = ("init_dispatch", "init_history", "init_upload", "render", "output_copy")
@@ -977,8 +1041,8 @@ def preprocessor_command(actual):
     MSVC /EP expands the actual Windows TU without compiling or linking it.
     This additional inspection never substitutes for the original object call.
     """
-    require(not any(a.lower() in ("/e", "-e", "/ep", "-ep", "/p", "-p") or
-                    a.startswith(("/Fp", "-Fp", "/Yu", "-Yu", "/Yc", "-Yc"))
+    object_mode(actual)
+    require(not any(a.startswith(("/Fp", "-Fp", "/Yu", "-Yu", "/Yc", "-Yc"))
                     for a in actual[1:]), "unadmitted preprocessing/PCH option")
     return [a for a in actual if a not in ("/c", "-c", "/showIncludes", "-showIncludes")
             and not a.startswith(("/Fo", "-Fo", "/Fd", "-Fd"))] + ["/EP"]
@@ -1012,6 +1076,9 @@ def verify_preprocessed(data):
             text.count(b"(WaitForFenceValue)(") == 1 and
             text.count(b"Nw154CheckedWait(nw154_owner_.get(),") == 10,
             "unwrapped or missing active native wait")
+    require(text.count(b"nw154_wait_owner->observe_wait_start(fence,value,completed)") == 1 and
+            b"if(result==ExitCode::DeviceRemoved)owner->real_removal();" in text,
+            "original wait observation or typed-removal guard missing")
     require(b"teardown_before_any_platform_owner_release" in text and
             b"player_failure_before_arguments" in text and
             b"copy_failure_before_deferred_allocation" in text,
@@ -1022,10 +1089,11 @@ def verify_preprocessed(data):
 
 
 def compile_object(actual, private, build):
-    require(sys.platform == "win32", "actual native compiler launch requires Windows")
     # A prior success cannot describe an attempted replacement compile.
+    invalidate_compile_receipt(build)
+    require(sys.platform == "win32", "actual native compiler launch requires Windows")
     receipt = build/"nw154-object-compile.json"
-    receipt.unlink(missing_ok=True)
+    output = object_destination(actual, build)
     pp = preprocessor_command(actual)
     start = time.monotonic()
     result = subprocess.run(pp, shell=False, capture_output=True)
@@ -1034,8 +1102,15 @@ def compile_object(actual, private, build):
     require(result.returncode == 0, "native preprocessing failed; object was not compiled")
     sites = verify_preprocessed(result.stdout)
     preprocessing_seconds = time.monotonic() - start
+    # Remove any previous object immediately before the admitted compiler call,
+    # including a stray output from preprocessing. Exit zero alone is no proof.
+    output.unlink(missing_ok=True)
     start = time.monotonic()
     compiled = subprocess.run(actual, shell=False)
+    object_seconds = time.monotonic() - start
+    if compiled.returncode:
+        return compiled.returncode
+    observed = read_object_identity(output, build)
     # This is compilation evidence only. No acquisition, GPU execution,
     # observed lifetime, safe teardown or runnable containment is attested.
     record = {"schema": "nw154.n3l1.object-compile.v1", "kind": "compile_only",
@@ -1045,9 +1120,16 @@ def compile_object(actual, private, build):
               "preprocess_argv": pp, "object_argv": actual,
               "preprocess_sha256": sha256(result.stdout).hexdigest(),
               "preprocess_seconds": preprocessing_seconds, "sites": sites,
-              "object_exit": compiled.returncode,
-              "object_seconds": time.monotonic() - start}
-    receipt.write_text(json.dumps(record, indent=2)+"\n", encoding="utf-8")
+              "object_exit": 0, "object": observed, "object_seconds": object_seconds}
+    descriptor, temporary = tempfile.mkstemp(prefix="nw154-object-compile.", suffix=".tmp", dir=build)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as stream:
+            stream.write(json.dumps(record, indent=2)+"\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, receipt)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
     return compiled.returncode
 
 
@@ -1057,6 +1139,8 @@ def main():
         parser.add_argument("--"+name, type=Path, required=True)
     parser.add_argument("--compile", nargs=argparse.REMAINDER)
     opt = parser.parse_args()
+    if opt.compile is not None:
+        invalidate_compile_receipt(opt.private_build)
     require(opt.stock_build.resolve() != opt.private_build.resolve(), "use an isolated configure directory")
     ordinary, private, described = verify_commands(opt.stock_build, opt.private_build, opt.runtime)
     if opt.compile is None:

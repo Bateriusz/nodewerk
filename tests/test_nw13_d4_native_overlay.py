@@ -33,6 +33,8 @@ def preprocessor_double():
                      "nw154_owner_->signal(*state, frame, fence_value, true);",
                      "nw154_owner_->signal(*state, frame, fence_value, false);"])
     rows.extend(["Nw154CheckedWait(nw154_owner_.get(),f,t,e,d);" for _ in range(10)])
+    rows.extend(["nw154_wait_owner->observe_wait_start(fence,value,completed);",
+                 "if(result==ExitCode::DeviceRemoved)owner->real_removal();"])
     rows.extend(["ExitCode PackagePlayer::readbackDisplayOutput(){ display_copy_not_admitted; }",
                  "bool PackagePlayer::IsAuthoringRetainedResource(){ return false; }",
                  "teardown_before_any_platform_owner_release player_failure_before_arguments",
@@ -41,6 +43,10 @@ def preprocessor_double():
 
 
 def compiler_double(args, **kwargs):
+    if "/EP" not in args:
+        output = m.object_destination(args,Path.cwd())
+        output.parent.mkdir(parents=True,exist_ok=True)
+        output.write_bytes(b"explicit inert object-emission control")
     return subprocess.CompletedProcess(args, 0, stdout=preprocessor_double() if "/EP" in args else b"",
                                        stderr=b"")
 
@@ -344,6 +350,8 @@ class NativeOverlayTest(unittest.TestCase):
                               "import make_overlay as m\nm.DXIL_SHA="+repr(pins)+"\n"
                               "def note(args,**kw):\n"
                               " if '/EP' in args: return subprocess.CompletedProcess(args,0,stdout="+repr(preprocessor_double())+",stderr=b'')\n"
+                              " output=m.object_destination(args,Path.cwd())\n output.parent.mkdir(parents=True,exist_ok=True)\n"
+                              " output.write_bytes(b'explicit inert object-emission control')\n"
                               " Path('unit.obj').write_bytes(b'test marker')\n"
                               " return subprocess.CompletedProcess(args,0)\n"
                               "with patch.object(sys,'platform','win32'), patch.object(subprocess,'run',side_effect=note): raise SystemExit(m.main())\n")
@@ -425,6 +433,8 @@ class NativeOverlayTest(unittest.TestCase):
             "display Map remains": good.replace(b"display_copy_not_admitted;", b"display_copy_not_admitted; readback->Map(0,0,0);"),
             "unwrapped wait": good+b"\nWaitForFenceValue(f,t,e,d);",
             "missing member wait": good.replace(b"Nw154CheckedWait(nw154_owner_.get(),f,t,e,d);",b"",1),
+            "lost original wait observation": good.replace(b"nw154_wait_owner->observe_wait_start(fence,value,completed);",b""),
+            "lost typed removal": good.replace(b"if(result==ExitCode::DeviceRemoved)owner->real_removal();",b""),
             "missing no-unwind boundary": good.replace(b"teardown_before_any_platform_owner_release",b""),
             "binary data": good+b"\x00",
         }
@@ -440,7 +450,7 @@ class NativeOverlayTest(unittest.TestCase):
                         not v.startswith(("/Fo","/Fd"))]+["/EP"]
             self.assertEqual(m.preprocessor_command(args), expected)
             for flag in ("/E","/EP","/P","/Yuheader.h","/Ycother.h","/Fpforeign.pch"):
-                with self.subTest(flag=flag), self.assertRaisesRegex(ValueError,"preprocessing/PCH"):
+                with self.subTest(flag=flag), self.assertRaisesRegex(ValueError,"forbidden|preprocessing/PCH"):
                     m.preprocessor_command(args+[flag])
             with mock.patch.object(sys,"platform","linux"), mock.patch.object(subprocess,"run") as call:
                 with self.assertRaisesRegex(ValueError,"requires Windows"):
@@ -461,11 +471,89 @@ class NativeOverlayTest(unittest.TestCase):
                 with mock.patch.object(subprocess,"run",side_effect=results) as call:
                     self.assertEqual(m.compile_object(args,b,diag),37)
                     self.assertEqual(call.call_args_list[1].args[0],args)
-                    record=json.loads(receipt.read_text())
-                    self.assertEqual(record["object_exit"],37)
-                    self.assertEqual(record["kind"],"compile_only")
-                    self.assertEqual(record["source_sha256"],
-                                     {p.name:sha256(p.read_bytes()).hexdigest() for p in b.iterdir()})
+                    self.assertFalse(receipt.exists())
+
+
+    def test_compile_attempt_invalidates_prior_receipt_before_admission(self):
+        with tempfile.TemporaryDirectory() as d:
+            diag,a,b,dx,env,pins,opts=self.fake_build(Path(d))
+            receipt=diag/"nw154-object-compile.json"
+            for gate in ("verify_commands","generate","admit_compile"):
+                receipt.write_text('{"object_exit":0,"old":true}')
+                with mock.patch.dict(os.environ,env,clear=True), mock.patch.object(m,"DXIL_SHA",pins), \
+                     mock.patch.object(Path,"cwd",return_value=diag), mock.patch.object(sys,"argv",["test",*opts]), \
+                     mock.patch.object(m,gate,side_effect=ValueError("controlled admission refusal")), \
+                     mock.patch.object(subprocess,"run") as call:
+                    with self.subTest(gate=gate),self.assertRaisesRegex(ValueError,"controlled admission refusal"):
+                        m.main()
+                    self.assertFalse(receipt.exists())
+                    call.assert_not_called()
+
+    def test_object_only_modes_and_single_canonical_destination(self):
+        with tempfile.TemporaryDirectory() as d:
+            diag,a,b,dx,env,pins,opts=self.fake_build(Path(d))
+            args=opts[opts.index("--compile")+1:]
+            with mock.patch.object(Path,"cwd",return_value=diag):
+                m.admit_compile(args,args,diag,env)
+                for flag in ("/Zs","-Zs","/E","/EP","/P","/link","@foreign.rsp"):
+                    with self.subTest(flag=flag),self.assertRaises(ValueError):
+                        m.admit_compile([*args,flag],[*args,flag],diag,env)
+            output=m.object_destination(args,diag)
+            output.parent.mkdir(parents=True)
+            variants=[[*args,"/Fo"+str(output)],
+                      [a for a in args if not a.startswith("/Fo")],
+                      ["/Fo"+str(diag/"outside.obj") if a.startswith("/Fo") else a for a in args]]
+            for variant in variants:
+                with self.subTest(argv=variant),self.assertRaises(ValueError):
+                    m.object_destination(variant,diag)
+            peer=diag/"peer.obj";peer.write_bytes(b"preserve peer")
+            output.symlink_to(peer)
+            with self.assertRaisesRegex(ValueError,"not an ordinary"):
+                m.object_destination(args,diag)
+            self.assertEqual(peer.read_bytes(),b"preserve peer")
+
+    def test_compile_receipt_requires_fresh_observed_object_and_atomic_publish(self):
+        with tempfile.TemporaryDirectory() as d:
+            diag,a,b,dx,env,pins,opts=self.fake_build(Path(d))
+            args=opts[opts.index("--compile")+1:]
+            output=m.object_destination(args,diag);output.parent.mkdir(parents=True)
+            receipt=diag/"nw154-object-compile.json"
+            pp=subprocess.CompletedProcess([],0,stdout=preprocessor_double(),stderr=b"")
+            for arm in ("absent","stale","empty","symlink","hardlink"):
+                output.unlink(missing_ok=True)
+                if arm=="stale":output.write_bytes(b"old unrelated object")
+                peer=diag/"peer.obj";peer.write_bytes(b"unchanged peer")
+                def run(command,**kwargs):
+                    if "/EP" in command:return pp
+                    self.assertFalse(output.exists())
+                    if arm=="empty":output.write_bytes(b"")
+                    if arm=="symlink":output.symlink_to(peer)
+                    if arm=="hardlink":output.hardlink_to(peer)
+                    return subprocess.CompletedProcess(command,0)
+                with mock.patch.object(sys,"platform","win32"), mock.patch.object(subprocess,"run",side_effect=run):
+                    with self.subTest(arm=arm),self.assertRaisesRegex(ValueError,"object output"):
+                        m.compile_object(args,b,diag)
+                    self.assertFalse(receipt.exists())
+                    self.assertEqual(peer.read_bytes(),b"unchanged peer")
+            output.unlink(missing_ok=True)
+            output.write_bytes(b"old unrelated object")
+            def emit(command,**kwargs):
+                if "/EP" in command:return pp
+                self.assertFalse(output.exists())
+                output.write_bytes(b"new inert object bytes")
+                return subprocess.CompletedProcess(command,0)
+            with mock.patch.object(sys,"platform","win32"), mock.patch.object(subprocess,"run",side_effect=emit), \
+                 mock.patch.object(os,"replace",wraps=os.replace) as replace:
+                self.assertEqual(m.compile_object(args,b,diag),0)
+                replace.assert_called_once()
+                record=json.loads(receipt.read_text())
+                self.assertEqual(record["object"],{"path":output.relative_to(diag).as_posix(),"bytes":22,
+                                                    "sha256":sha256(b"new inert object bytes").hexdigest()})
+                self.assertEqual(record["object_exit"],0)
+                self.assertEqual(record["kind"],"compile_only")
+                self.assertEqual(record["source_sha256"],
+                                 {p.name:sha256(p.read_bytes()).hexdigest() for p in b.iterdir()})
+                self.assertEqual(list(diag.glob("nw154-object-compile.*.tmp")),[])
 
 
 API_DOUBLE_HEADER = r'''#pragma once
@@ -513,8 +601,26 @@ struct ID3D12Heap : IUnknown {};
 struct ID3D12Fence : IUnknown {
     std::uint64_t completed = 0;
     unsigned reads = 0;
-    std::uint64_t GetCompletedValue() noexcept { ++reads; return completed; }
+    bool scripted_first = false;
+    std::uint64_t first_value = 0;
+    unsigned event_calls = 0;
+    HRESULT SetEventOnCompletion(std::uint64_t, HANDLE) noexcept { ++event_calls; return 0; }
+    std::uint64_t GetCompletedValue() noexcept {
+        ++reads;
+        if (scripted_first) { scripted_first = false; return first_value; }
+        return completed;
+    }
 };
+inline constexpr DWORD WAIT_TIMEOUT=258, WAIT_OBJECT_0=0;
+inline DWORD fake_wait_result=WAIT_OBJECT_0;
+inline unsigned fake_wait_calls=0;
+inline ID3D12Fence* fake_wait_completion=nullptr;
+inline std::uint64_t fake_wait_complete_value=0;
+inline DWORD WaitForSingleObject(HANDLE, DWORD timeout) noexcept {
+    assert(timeout==5000);++fake_wait_calls;
+    if(fake_wait_completion)fake_wait_completion->completed=fake_wait_complete_value;
+    return fake_wait_result;
+}
 struct ID3D12Resource : IUnknown {
     D3D12_RESOURCE_DESC description{};
     D3D12_RESOURCE_DESC GetDesc() const noexcept { return description; }
@@ -693,6 +799,7 @@ struct Fixture {
     NativeSession owner; // destroyed before the controlled objects above
     Fixture(bool bind_owner=true, bool create_stage=true) {
         fake_adds=fake_releases=0;
+        fake_wait_calls=0;fake_wait_result=WAIT_OBJECT_0;fake_wait_completion=nullptr;
         state.factory=&factory; state.adapter=&adapter; state.device=&device;
         state.queue=&queue; state.fence=&fence; state.fence_event=&event;
         state.package_heap=&heap; state.cbv_srv_uav_heap=&descriptors;
@@ -722,12 +829,29 @@ struct Fixture {
 // Test-only enum and diagnostic boundary; native interfaces below are inert.
 // Actual generated release lambda + three exact authored guard blocks are
 // inserted by the Python test, so losing a local cleanup call is observable.
-enum class ExitCode { Success, GpuSubmissionFailed };
+enum class ExitCode { Success, GpuSubmissionFailed, DeviceRemoved, ExecutionFenceTimeout };
 template<class... Args> ExitCode Fail(ExitCode code, Args...) { return code; }
 namespace d4tap = nw::d4tap;
 /* EXTRACTED_COPY_GUARD_ADAPTERS */
+/* EXTRACTED_STOCK_WAIT_AND_WRAPPER */
 
 int main(int argc, char** argv) {
+    if(argc==2 && std::strncmp(argv[1],"wait_",5)==0) {
+        Fixture x;x.issue(0,1);
+        if(std::strcmp(argv[1],"wait_initial_rewind")==0) {
+            x.complete(1,1);x.issue(1,2);fake_releases=0;
+            x.fence.first_value=0;x.fence.completed=2;
+        } else {
+            if(std::strcmp(argv[1],"wait_between_reads_rewind")==0)x.issue(1,3);
+            x.fence.first_value=std::strcmp(argv[1],"wait_removed")==0?sentinel:
+                std::strcmp(argv[1],"wait_between_reads_rewind")==0?3:2;
+            x.fence.completed=1;
+        }
+        x.fence.scripted_first=true;
+        (void)Nw154CheckedWait(&x.owner,&x.fence,
+             std::strcmp(argv[1],"wait_initial_rewind")==0?2:1,&x.event,5000);
+        return 1;
+    }
     if(argc==2 && (std::strncmp(argv[1],"copy_pending_",13)==0 ||
                   std::strncmp(argv[1],"copy_unfenced_",14)==0)) {
         Fixture x;
@@ -804,6 +928,26 @@ int main(int argc, char** argv) {
     test("duplicate reserved target denied before a second Execute",[]{Fixture x;x.issue(0,3);assert(x.owner.recording(x.state,x.state.frames[1]));assert(!x.owner.before_execute(x.state,x.state.frames[1],Site::init_history,3));x.fence.completed=3;assert(x.owner.cleanup_after_failure());});
     test("frame pointer generation mismatch refuses",[]{Fixture x;Frame impostor=x.state.frames[0];assert(!x.owner.recording(x.state,impostor));});
     test("ordinary repeated wait for retired stock target remains valid",[]{Fixture x;x.issue(0,1);x.complete(1,1);x.complete(1,1);assert(!x.owner.failed());});
+    test("extracted stock fast wait preserves its two actual reads",[]{
+        Fixture x;x.issue(0,1);x.fence.completed=1;const unsigned reads=x.fence.reads;
+        assert(Nw154CheckedWait(&x.owner,&x.fence,1,&x.event,5000)==ExitCode::Success);
+        assert(x.fence.reads==reads+2&&fake_wait_calls==0&&x.fence.event_calls==0);
+        assert(!x.owner.failed()&&x.resource.references==1);
+    });
+    test("extracted stock event wait keeps normal below-target admission",[]{
+        Fixture x;x.issue(0,1);const unsigned reads=x.fence.reads;
+        fake_wait_completion=&x.fence;fake_wait_complete_value=1;
+        assert(Nw154CheckedWait(&x.owner,&x.fence,1,&x.event,5000)==ExitCode::Success);
+        assert(x.fence.reads==reads+2&&fake_wait_calls==1&&x.fence.event_calls==1);
+        assert(!x.owner.failed()&&x.resource.references==1);
+    });
+    test("extracted stock timeout preserves typed error and late cleanup only",[]{
+        Fixture x;x.issue(0,1);const unsigned reads=x.fence.reads;
+        fake_wait_result=WAIT_TIMEOUT;fake_wait_completion=&x.fence;fake_wait_complete_value=1;
+        assert(Nw154CheckedWait(&x.owner,&x.fence,1,&x.event,5000)==ExitCode::ExecutionFenceTimeout);
+        assert(x.fence.reads==reads+3&&fake_wait_calls==1&&x.fence.event_calls==1);
+        assert(x.owner.failed()&&!x.owner.allow_work()&&x.resource.references==1);
+    });
     test("extracted copy refusal releases local readback and accounting exactly once",[]{
         for(int guard=0;guard<3;++guard) {
             Fixture x;unsigned removed=0;
@@ -880,6 +1024,9 @@ class NativeLifetimeDoubleTest(unittest.TestCase):
                         " if(which==1)return copy_guard_1(x,removed);\n"
                         " return copy_guard_2(x,removed);\n}")
         native = NATIVE_ADAPTER_CPP.replace("/* EXTRACTED_COPY_GUARD_ADAPTERS */", "\n".join(adapters))
+        wait=cpp[cpp.index("ExitCode WaitForFenceValue("):cpp.index(m.BEGIN+"checked_wait")]
+        wrapper=guards["checked_wait"].split("#define WaitForFenceValue")[0]
+        native=native.replace("/* EXTRACTED_STOCK_WAIT_AND_WRAPPER */",wait+wrapper)
         cls.programs = {}
         for name, body in (("ledger", LEDGER_POLICY_CPP), ("adapter", native)):
             source, output = folder/(name+".cpp"), folder/name
@@ -902,8 +1049,8 @@ class NativeLifetimeDoubleTest(unittest.TestCase):
     def test_actual_header_native_adapter_on_inert_interfaces(self):
         result = subprocess.run([self.programs["adapter"]], capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)
-        self.assertEqual(len(re.findall(r"^PASS ",result.stdout,re.M)),22)
-        self.assertIn("22 native-adapter API-double cases passed",result.stdout)
+        self.assertEqual(len(re.findall(r"^PASS ",result.stdout,re.M)),25)
+        self.assertIn("25 native-adapter API-double cases passed",result.stdout)
 
     def test_unresolved_paths_reach_boundary_before_any_release(self):
         cases = {"unfenced_"+site:"unfenced_before_unwind" for site in m.ACTIVE_SITES}
@@ -912,6 +1059,8 @@ class NativeLifetimeDoubleTest(unittest.TestCase):
                      sentinel="sentinel_cannot_be_repaired_by_number")
         cases.update({f"copy_{phase}_{i}":"copy_local_owner_release"
                       for phase in ("pending","unfenced") for i in range(3)})
+        cases.update({"wait_"+arm:"wait_did_not_qualify_retirement"
+                      for arm in ("removed","overissued","initial_rewind","between_reads_rewind")})
         for arm,reason in cases.items():
             with self.subTest(arm=arm):
                 result = subprocess.run([self.programs["adapter"],arm], capture_output=True,text=True,timeout=10)
