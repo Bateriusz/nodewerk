@@ -10,12 +10,12 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass
+import hashlib
 import io
 import json
 from pathlib import Path
 import stat
 import subprocess
-import tempfile
 import zipfile
 
 import nw45_rounded_rect_native as nw
@@ -81,7 +81,7 @@ def members(data, names):
 
 
 def read_archive(path, spec):
-    nw.need(not path.is_symlink() and path.is_file(), f"{spec.role}: not an ordinary archive")
+    nw.need(stat.S_ISREG(path.lstat().st_mode), f"{spec.role}: not an ordinary archive")
     with path.open("rb") as stream:
         raw = stream.read(spec.size + 1)
     nw.need(len(raw) == spec.size and nw.digest(raw) == spec.digest, f"{spec.role}: service ZIP mismatch")
@@ -96,20 +96,62 @@ def read_archive(path, spec):
     return files, receipt
 
 
-def stock_inventory(files, receipt, root, revision):
-    actual = nw.stock.reader_sources(root, revision, checkout=root)
-    nw.need(actual == CLOSURE == receipt["reader"]["source_closure"], "current reader source closure changed")
+# Only read existing Git objects. An unavailable Git object / local file is
+# not evidence of divergent bytes. Keep checking other independent inputs.
+class Gaps:
+    def __init__(self):
+        self.items = []
+
+    def read(self, label, fn, *args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except (OSError, subprocess.SubprocessError):
+            self.items.append(label)
+            return None
+
+
+def git_read(root, *args):
+    return subprocess.run(["git", "-C", str(root), *args], check=True,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout
+
+
+def ordinary_bytes(path):
+    nw.need(stat.S_ISREG(path.lstat().st_mode), "nonordinary checkout input")
+    return path.read_bytes()
+
+
+def stock_inventory(files, receipt):
     outputs = receipt["reader"]["outputs"]
     nw.need(set(outputs) == {*DERIVED, PE}, "incorrect reader output set")
     for name in outputs:
         nw.need(identity(files["reader/" + name]) == outputs[name], f"reader output changed: {name}")
     nw.need(outputs[PE] == {"bytes": 819200, "sha256": PE_HASH}, "obsolete stock reader")
+    nw.need(receipt["reader"]["source_closure"] == CLOSURE, "incorrect reader closure")
     return outputs[PE]
 
 
-def sources(root, revision):
-    before, after = nw.source_pair(root, revision)
-    nw.need(nw.digest(after) == nw.ISOLATED_ORIGINAL["after"], "unexpected editable room revision")
+def reader_closure(root, revision, gaps):
+    raw = gaps.read("Git reader build closure", git_read, root, "ls-tree", "-rz", revision, "--",
+                    *nw.stock.BUILD_TREE)
+    if raw is None:
+        return
+    index = {}
+    for entry in filter(None, raw.split(b"\0")):
+        meta, name = entry.split(b"\t", 1)
+        mode, kind, oid = meta.decode("ascii").split()
+        path = name.decode("ascii")
+        nw.need(mode in ("100644", "100755") and kind == "blob" and path not in index,
+                "nonordinary reader build source")
+        index[path] = [mode, oid]
+        body = gaps.read("reader source: " + path, ordinary_bytes, root/path)
+        if body is not None:
+            prefix = b"blob " + str(len(body)).encode() + b"\0"
+            nw.need(hashlib.sha1(prefix + body).hexdigest() == oid, "reader checkout differs: " + path)
+    digest = nw.digest(json.dumps(index, sort_keys=True, separators=(",", ":")).encode())
+    nw.need({"files": len(index), "sha256": digest} == CLOSURE, "current reader source closure changed")
+
+
+def graphs_from(before, after):
     control, old_course = nw.swatch_source(before, after)
     graphs = {"swatches": control}
     for arm, original in zip(ARMS[1:], (before, after), strict=True):
@@ -118,79 +160,113 @@ def sources(root, revision):
         nw.need(nw.digest(graph) == nw.ISOLATED_NEAR[arm.removeprefix("room-")] and
                 (len(scene["objects"]), len(scene["lights"])) == (200, 6), "not the full near-camera room")
         graphs[arm] = graph
-    return (before, after), graphs, nw.intervals(control, old_course)
+    return graphs, nw.intervals(control, old_course)
 
 
-def compare_lowering(raw, graph_path, historical):
-    """Verify live CPU lowering and HLSL roles, not a fresh DXIL compile."""
-    doc, program = nw.observer_source(graph_path)
-    atlas = nw.whole.overlay_atlas(program, nw.EXTENT, observer=True)
-    res, params, init, frame, root, shaders, _ = nw.whole.lower_program(
-        doc, program, atlas, nw.EXTENT, observer=True)
-    package = nw.nwp.decode_package(raw, allow_dev=False)
-    nw.need(nw.nwp.encode_package(package) == raw and not package.history and
-            package.capability.profile_id == nw.nwp.COMMON_PROFILE_ID and
-            package.capability.emitted_shader_targets == ("cs_6_0",), "noncanonical Common package")
-    nw.need((list(package.resources), list(package.parameters), list(package.initialization),
-             list(package.frame), list(package.root_signatures), package.audio_song) ==
-            (res, params, init, frame, [root], program.score), "current package lowering differs")
-    nw.need(len(shaders) == len(package.shaders) == len(historical["shaders"]), "shader count differs")
-    entries = []
-    for i, (src, wire, record) in enumerate(zip(shaders, package.shaders, historical["shaders"], strict=True), 1):
-        nw.need(wire == nw.nwp.ShaderRecord(i, src.entry_point, src.target, wire.blob, 1, nw.whole.FAMILY,
-                                           *src.thread_group), f"current shader descriptor differs at {i}")
-        row = {"slot": i, "entry": src.entry_point, "hlsl_sha256": src.hlsl_sha256,
-               "dxil_sha256": nw.digest(wire.blob)}
-        nw.need(row == record, f"current HLSL / historical DXIL inventory differs at slot {i}")
-        entries.append(row["entry"])
-    nw.need(set(entries) == {"CSMain", "FilmPrepare", "FilmRefit", "FilmCompose"}, "wrong Common shader roles")
-    cue, = nw.authored_cues(program)
-    tick = dict(nw.ARM_TICKS)[graph_path.stem]
-    nw.need(cue.begin <= tick < cue.end and tick - cue.begin + cue.local_start ==
-            historical["source_tick"] == historical["global_tick"] == tick, "wrong playback coordinate")
-    return entries
+def historical_package(raw, source, arm, receipt, version):
+    """Check stored release wire against its authenticated *historical* inventory."""
+    model = nw.nwp.decode_package(raw, allow_dev=False)
+    cap = model.capability
+    nw.need(nw.nwp.encode_package(model) == raw and not model.history and
+            cap.profile_id == nw.nwp.COMMON_PROFILE_ID and cap.emitted_shader_targets == ("cs_6_0",) and
+            cap.toolchain_dxc_version == version and cap.toolchain_identity == "dxc:" + version,
+            "noncanonical historical Common package")
+    roles = ("CSMain", "FilmPrepare", "FilmRefit", "FilmCompose")
+    tick = dict(nw.ARM_TICKS)[arm]
+    record = receipt["replay"]
+    nw.need(len(model.shaders) == len(record["shaders"]) == len(roles), "wrong shader count")
+    for i, (entry, wire, row) in enumerate(zip(roles, model.shaders, record["shaders"], strict=True), 1):
+        nw.need(wire == nw.nwp.ShaderRecord(i, entry, "cs_6_0", wire.blob, 1, nw.whole.FAMILY, 8, 8, 1)
+                and (row["slot"], row["entry"], row["dxil_sha256"]) == (i, entry, nw.digest(wire.blob)),
+                f"historical DXIL/descriptor differs at slot {i}")
+
+    def ops(seq, name):
+        return [tuple(arg.value for arg in op.operands) for op in seq if op.opcode == name]
+
+    end = 2400 if arm == "swatches" else 624000
+    nw.need(ops(model.initialization, "init.create_pipeline") == [(s, 1) for s in range(1, 5)] and
+            [row[-1] for row in ops(model.frame, "frame.dispatch")] == [2, 3, 1, 4] and
+            ops(model.frame, "frame.select_cue") == [(0, end, 0)] and
+            model.frame[-1].opcode == "frame.present", "wrong historical pipeline topology")
+    nw.need(receipt["tick"] == record["source_tick"] == record["global_tick"] == tick and
+            record["cue_range"] == [0, end] and record["cue_local_start"] == 0 and
+            receipt["source"] == identity(source) and record["source_sha256"] == nw.digest(source) and
+            record["score_sha256"] == nw.digest(model.audio_song), "wrong historical source/score binding")
+    return {**identity(raw), "tick": tick, "entries": roles}
 
 
 def inspect(full_zip, reader_zip):
-    loaded, missing = {}, []
+    gaps = Gaps()
+    loaded = {}
     for spec, path in ((HISTORY, full_zip), (STOCK, reader_zip)):
-        if not path.exists() and not path.is_symlink():
-            missing.append(spec.role)
-        else:
-            loaded[spec.role] = read_archive(path, spec)
-    if missing:
-        return {"status": "UNAVAILABLE", "missing_archives": missing}
-    full, history = loaded[HISTORY.role]
-    stock, current = loaded[STOCK.role]
-    revision = nw.rs.git(ROOT, "rev-parse", "HEAD").decode("ascii").strip()
-    reader = stock_inventory(stock, current, ROOT, revision)
-    setup = {p: nw.digest(nw.rs.git(ROOT, "show", f"{revision}:{p}")) for p in nw.rs.PINNED_SETUP_INPUTS}
-    nw.need(current["setup"] == setup, "reader setup differs from current pinned build inputs")
-    if subprocess.run(["git", "-C", str(ROOT), "cat-file", "-e", nw.BEFORE_BLOB + "^{blob}"],
-                      capture_output=True, check=False).returncode:
-        return {"status": "UNAVAILABLE", "reason": "original before Git blob unavailable"}
-    originals, graphs, rows = sources(ROOT, revision)
-    for role, original in zip(("before", "after"), originals, strict=True):
-        path = f"room-original-{role}.nwgraph"
-        nw.need(full[path] == stock[path] == original, "original room bytes differ from Git")
-    nw.need(full["swatch-intervals.json"] == stock["swatch-intervals.json"] and
-            json.loads(full["swatch-intervals.json"]) == json.loads(nw.encode(rows)), "wrong swatch intervals")
-    nw.need(history["dxc"] == current["dxc"] and history["dxc_version"] == current["dxc_version"],
-            "historical and reader compiler identities differ")
-    packages = {}
-    with tempfile.TemporaryDirectory() as tmp:
+        value = gaps.read(spec.role, read_archive, path, spec)
+        if value is not None:
+            loaded[spec.role] = value
+    result = {"status": "UNAVAILABLE"}
+    if not loaded:
+        return {**result, "unavailable": gaps.items}
+
+    revision = gaps.read("Git HEAD", git_read, ROOT, "rev-parse", "HEAD")
+    if revision is not None:
+        revision = revision.decode("ascii").strip()
+        result["source"] = revision
+
+    # Archive-internal facts do not depend on other archives, Git history or
+    # compiler availability. Never mask a contradiction using an earlier gap.
+    if STOCK.role in loaded:
+        stock, current = loaded[STOCK.role]
+        result["reader"] = stock_inventory(stock, current)
+        if revision is not None:
+            reader_closure(ROOT, revision, gaps)
+            for path in nw.rs.PINNED_SETUP_INPUTS:
+                blob = gaps.read("reader setup: " + path, git_read, ROOT, "show", revision + ":" + path)
+                if blob is not None:
+                    nw.need(nw.digest(blob) == current["setup"][path], "reader setup changed: " + path)
+    if HISTORY.role in loaded:
+        full, history = loaded[HISTORY.role]
+        packages = {}
         for arm in ARMS:
             package = full[f"{arm}/input.nwp"]
             nw.need((len(package), nw.digest(package)) == FULL_NWP[arm] and
                     history["arms"][arm]["package"] == identity(package), f"{arm}: wrong full package")
-            name = f"{arm}/{arm}.nwgraph"
-            nw.need(full[name] == graphs[arm], f"{arm}: wrong derived graph")
-            graph = Path(tmp) / (arm + ".nwgraph")
-            graph.write_bytes(graphs[arm])
-            entries = compare_lowering(package, graph, history["arms"][arm]["replay"])
-            packages[arm] = {**identity(package), "tick": dict(nw.ARM_TICKS)[arm], "entries": entries}
-    return {"status": "UNAVAILABLE", "reason": "current independent pinned Windows DXIL replay missing",
-            "source": revision, "reader": reader, "full_package_inventory": packages}
+            packages[arm] = historical_package(package, full[f"{arm}/{arm}.nwgraph"], arm,
+                                               history["arms"][arm], history["dxc_version"])
+        result["historical_full_package_inventory"] = packages
+
+    # Independently anchor each original. The immutable before blob can be
+    # missing in a shallow checkout; this says nothing about available after bytes.
+    before = gaps.read("original before Git blob", git_read, ROOT, "cat-file", "blob", nw.BEFORE_BLOB)
+    after = None if revision is None else gaps.read("original after Git blob", git_read, ROOT, "show",
+                                                     revision + ":" + nw.SOURCE)
+    checkout = gaps.read("editable room checkout", ordinary_bytes, ROOT/nw.SOURCE)
+    for name, body in (("before", before), ("after", after), ("after", checkout)):
+        if body is not None:
+            nw.need(nw.digest(body) == nw.ISOLATED_ORIGINAL[name], "unexpected original " + name)
+            for files, _ in loaded.values():
+                nw.need(files[f"room-original-{name}.nwgraph"] == body, "wrong original " + name)
+    if before is not None and after is not None:
+        derived = gaps.read("portable graph derivation", graphs_from, before, after)
+        if derived is not None:
+            compare_graphs(loaded, *derived)
+    if HISTORY.role in loaded and STOCK.role in loaded:
+        nw.need(history["dxc"] == current["dxc"] and history["dxc_version"] == current["dxc_version"],
+                "historical and reader compiler identities differ")
+    # observer_source / whole.lower_program call the canonical NW-02 native
+    # graph-identity helper (and may build it). Do not invoke either here or
+    # replace canonical identity with a historical, caller-supplied or test digest.
+    return {**result, "unavailable": gaps.items + ["current canonical graph identity and source lowering",
+                                                   "independent current pinned Windows DXIL replay"]}
+
+
+def compare_graphs(loaded, graphs, intervals):
+    for files, _ in loaded.values():
+        nw.need(files["swatches/swatches.nwgraph"] == graphs["swatches"] and
+                json.loads(files["swatch-intervals.json"]) == json.loads(nw.encode(intervals)),
+                "wrong swatch or intervals")
+    if HISTORY.role in loaded:
+        full, _ = loaded[HISTORY.role]
+        for arm in ARMS[1:]:
+            nw.need(full[f"{arm}/{arm}.nwgraph"] == graphs[arm], f"{arm}: wrong full derived graph")
 
 
 def main(argv=None):
@@ -200,7 +276,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         result = inspect(args.full_archive, args.reader_archive)
-    except (ValueError, KeyError, OSError, zipfile.BadZipFile) as exc:
+    except (ValueError, KeyError, zipfile.BadZipFile) as exc:
         print(json.dumps({"status": "INVALID", "reason": str(exc)}))
         return 1
     print(json.dumps(result, sort_keys=True))

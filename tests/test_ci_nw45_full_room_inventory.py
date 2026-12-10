@@ -4,6 +4,7 @@ import io
 import json
 from pathlib import Path
 import stat
+import subprocess
 import sys
 import warnings
 import zipfile
@@ -82,7 +83,7 @@ def test_cli_honest_missing_and_wrong_archive_precedence(tmp_path, capsys):
     full, stock = tmp_path/"full", tmp_path/"reader"
     args = ["--full-archive", str(full), "--reader-archive", str(stock)]
     assert inv.main(args) == 2
-    assert json.loads(capsys.readouterr().out) == {"status": "UNAVAILABLE", "missing_archives": [
+    assert json.loads(capsys.readouterr().out) == {"status": "UNAVAILABLE", "unavailable": [
         inv.HISTORY.role, inv.STOCK.role]}
     stock.write_bytes(b"not the enrolled reader archive")
     assert inv.main(args) == 1
@@ -101,8 +102,8 @@ def test_full_inputs_are_distinct_from_the_wall_artifact():
 
 
 def test_rederive_full_observers_instead_of_one_wall():
-    originals, graphs, _ = inv.sources(ROOT, "HEAD")
-    assert len(originals) == 2
+    before, after = inv.nw.source_pair(ROOT, "HEAD")
+    graphs, _ = inv.graphs_from(before, after)
     assert list(graphs) == list(inv.ARMS)
     assert inv.nw.digest(graphs["swatches"]) == "3ffeec12cbf504879d66ecafa5508f72e991951bbc49a295e972e59370b85688"
     for arm in inv.ARMS[1:]:
@@ -111,3 +112,116 @@ def test_rederive_full_observers_instead_of_one_wall():
         cam, = scene["cameras"][0]["shots"]
         assert cam["position"] == [-26, 4.2, -5.7] and cam["target"] == [-26, 4.2, -7.76]
         assert [production["rendering"][key] for key in ("width", "height")] == [160, 90]
+
+
+def only_git(monkeypatch, revision):
+    """Cold invocation: only fixed object lookups; refuse shells and helper launches."""
+    allowed = {("rev-parse", "HEAD"), ("ls-tree", "-rz", revision, "--", *inv.nw.stock.BUILD_TREE),
+               ("cat-file", "blob", inv.nw.BEFORE_BLOB),
+               *(("show", revision + ":" + path) for path in (*inv.nw.rs.PINNED_SETUP_INPUTS, inv.nw.SOURCE))}
+    launch = subprocess.Popen
+    seen = []
+
+    def checked(args, *rest, **kwargs):
+        assert not kwargs.get("shell") and not kwargs.get("executable")
+        assert isinstance(args, (list, tuple)) and list(args[:3]) == ["git", "-C", str(inv.ROOT)]
+        assert tuple(args[3:]) in allowed
+        seen.append(tuple(args[3:]))
+        return launch(args, *rest, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", checked)
+    return seen
+
+
+@pytest.fixture
+def inert_reader(tmp_path, monkeypatch):
+    # Test-only service enrollment. No executable payloads or synthesized
+    # native/compiler results: the public CLI always uses fixed real pins.
+    revision = inv.git_read(ROOT, "rev-parse", "HEAD").decode().strip()
+    before, after = inv.nw.source_pair(ROOT, revision)
+    graphs, rows = inv.graphs_from(before, after)
+    outputs = {name: b"inert:" + name.encode() for name in inv.DERIVED}
+    outputs[inv.PE] = b"x" * 819200
+    files = {"reader/" + name: body for name, body in outputs.items()}
+    files.update({"room-original-before.nwgraph": before, "room-original-after.nwgraph": after,
+                  "swatches/swatches.nwgraph": graphs["swatches"], "swatch-intervals.json": inv.nw.encode(rows).encode()})
+    spec = replace(inv.STOCK, role="inert-stock-unit")
+    receipt = {"role": spec.role, "workflow_run": spec.run, "workflow_attempt": "1", "source_commit": spec.commit,
+               "source_tree": spec.tree, "arm_order": list(inv.ARMS), "extent": [160, 90],
+               "reader": {"outputs": {name: inv.identity(body) for name, body in outputs.items()},
+                          "source_closure": inv.CLOSURE},
+               "setup": {p: inv.nw.digest(inv.git_read(ROOT, "show", revision + ":" + p)) for p in inv.nw.rs.PINNED_SETUP_INPUTS}}
+    files["receipt.json"] = json.dumps(receipt).encode()
+    raw = pack(files.items())
+    file = tmp_path / "inert-reader.zip"
+    file.write_bytes(raw)
+    monkeypatch.setattr(inv, "STOCK", replace(spec, names=frozenset(files), size=len(raw),
+                                               digest=inv.nw.digest(raw), receipt=inv.nw.digest(files["receipt.json"])))
+    monkeypatch.setattr(inv, "PE_HASH", inv.nw.digest(outputs[inv.PE]))
+    return revision, file
+
+
+def test_cold_public_intake_explicit_git_only(inert_reader, tmp_path, capsys, monkeypatch):
+    revision, stock = inert_reader
+    seen = only_git(monkeypatch, revision)
+    assert inv.main(["--full-archive", str(tmp_path/"absent"), "--reader-archive", str(stock)]) == 2
+    report = json.loads(capsys.readouterr().out)
+    assert report["status"] == "UNAVAILABLE" and report["reader"]["sha256"] == inv.PE_HASH
+    assert ("cat-file", "blob", inv.nw.BEFORE_BLOB) in seen
+    assert report["unavailable"] == [inv.HISTORY.role, "current canonical graph identity and source lowering",
+                                     "independent current pinned Windows DXIL replay"]
+
+
+@pytest.mark.parametrize("old_missing", [True, False])
+def test_present_source_contradiction_wins_over_missing_full_archive(inert_reader, tmp_path, capsys,
+                                                                    monkeypatch, old_missing):
+    revision, stock = inert_reader
+    original = inv.git_read
+    def changed(root, *args):
+        if old_missing and args[0] == "cat-file":
+            raise subprocess.CalledProcessError(128, ["git"])
+        if args == ("show", revision + ":" + inv.nw.SOURCE):
+            return b"changed current editable room"
+        return original(root, *args)
+    monkeypatch.setattr(inv, "git_read", changed)
+    assert inv.main(["--full-archive", str(tmp_path/"absent"), "--reader-archive", str(stock)]) == 1
+    assert json.loads(capsys.readouterr().out) == {"status": "INVALID", "reason": "unexpected original after"}
+
+
+@pytest.mark.parametrize("dirty,expected", [(True,1), (False,2)])
+def test_unreadable_source_does_not_hide_later_divergence(inert_reader, tmp_path, capsys, monkeypatch, dirty, expected):
+    _, stock = inert_reader
+    ordinary = inv.ordinary_bytes
+    def local(path):
+        if path.name == "CMakeLists.txt":
+            raise PermissionError("test-only unreadable tracked source")
+        if dirty and path.name == "CMakePresets.json":
+            return b"changed checkout bytes"
+        return ordinary(path)
+    monkeypatch.setattr(inv, "ordinary_bytes", local)
+    assert inv.main(["--full-archive", str(tmp_path/"absent"), "--reader-archive", str(stock)]) == expected
+    report = json.loads(capsys.readouterr().out)
+    if dirty:
+        assert report == {"status": "INVALID", "reason": "reader checkout differs: CMakePresets.json"}
+    else:
+        assert report["status"] == "UNAVAILABLE" and "reader source: CMakeLists.txt" in report["unavailable"]
+
+
+@pytest.mark.parametrize("other,expected", [(b"wrong",1), (None,2)])
+def test_unreadable_archive_is_not_divergent_and_cannot_mask_wrong_peer(tmp_path, capsys, monkeypatch, other, expected):
+    full, stock = tmp_path/"full", tmp_path/"stock"
+    full.write_bytes(b"present but unreadable")
+    if other is not None:
+        stock.write_bytes(other)
+    original = Path.open
+    def denied(path, *args, **kwargs):
+        if path == full:
+            raise PermissionError("denied")
+        return original(path, *args, **kwargs)
+    monkeypatch.setattr(Path, "open", denied)
+    assert inv.main(["--full-archive", str(full), "--reader-archive", str(stock)]) == expected
+    row = json.loads(capsys.readouterr().out)
+    if other is None:
+        assert row == {"status": "UNAVAILABLE", "unavailable": [inv.HISTORY.role, inv.STOCK.role]}
+    else:
+        assert row == {"status": "INVALID", "reason": inv.STOCK.role + ": service ZIP mismatch"}
