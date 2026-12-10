@@ -1,5 +1,6 @@
 """Synthetic receipt controls backed by the real stock sources, not a native run."""
 import hashlib
+import tempfile
 import json
 from pathlib import Path
 import struct
@@ -60,6 +61,65 @@ class TestPortableTaps(unittest.TestCase):
         self.assertIn(b"setting nw07_output_width 1920", self.sources[GRAPH])
         self.assertIn(b"param count 256", self.sources[GRAPH])
         self.assertEqual(self.check()["classification"], "PORTABLE_MODEL_MATCH")
+
+    def test_active_cohort_is_closed_and_crlf_is_only_text_normalization(self):
+        admitted = {p: b.replace(b"\r\n", b"\n") for p, b in self.sources.items()}
+        verify_model_sources({p: b.replace(b"\n", b"\r\n") for p, b in admitted.items()})
+        # The actual historical bytes and historical verifier are checked by
+        # replay against the immutable prior revision, not sourced by this
+        # current test from a live branch, the network or shallow CI history.
+        for key in admitted:
+            with self.subTest(missing=key), self.assertRaisesRegex(ValueError, "missing"):
+                verify_model_sources({p: b for p, b in admitted.items() if p != key})
+            with self.subTest(changed=key), self.assertRaisesRegex(ValueError, "stale"):
+                verify_model_sources({**admitted, key: admitted[key] + b"\r"})
+        with self.assertRaisesRegex(ValueError, "foreign"):
+            verify_model_sources({**admitted, "unknown": b""})
+        compiler = "tools/nw03_compiler.py"
+        blob = admitted[compiler]
+        for old, new in ((b'"nw06_ticks_per_second": (48_000, 48_000)',
+                          b'"nw06_ticks_per_second": (24_000, 48_000)'),
+                         (b'if ("nw06_output_width" in result) != ("nw06_output_height" in result)',
+                          b'if ("nw06_output_width" in result) == ("nw06_output_height" in result)')):
+            self.assertIn(old, blob)
+            with self.subTest(normalizer=old), self.assertRaisesRegex(ValueError, "stale"):
+                verify_model_sources({**admitted, compiler: blob.replace(old, new)})
+
+    def test_stock_timing_raster_and_header_inputs(self):
+        import nw03_compiler as compiler
+        import nw05_export as export
+        import nw05_optimizer as optimizer
+        import nw11_graph_scene as scene
+
+        expected = {"nw06_output_width": "1920", "nw06_output_height": "1080",
+                    "nw06_ticks_per_second": "48000", "nw06_frames_in_flight": "2",
+                    "nw06_frame_step_numerator": "800", "nw06_frame_step_denominator": "1"}
+        # Exercise the actual stock settings path used to build the Common NWP.
+        doc = compiler.load_graph(ROOT / GRAPH)
+        optimized = optimizer.optimize_graph(doc)
+        materialized = optimized.materialize_document(generation_modes={}, apply_accepted_fusions=False)
+        settings = compiler.normalise_nw06_settings(materialized.settings)
+        self.assertEqual({k: settings[k] for k in expected}, expected)
+        self.assertEqual(export._graph_render_dimensions(materialized, optimized), (1920, 1080))
+        graph = self.sources[GRAPH].replace(b"\r\n", b"\n")
+        for field in ("nw06_frame_step_numerator", "nw06_output_width", "nw07_output_width"):
+            source = ("setting " + field + " ").encode()
+            a = source + (b"800" if field.endswith("numerator") else b"1920") + b"\n"
+            self.assertEqual(graph.count(a), 1)
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "stale"):
+                verify_model_sources({**self.sources, GRAPH: graph.replace(a, source+b"801\n")})
+        # The generator embeds the config file's raw hash. Materialize the
+        # exact Git-LF representation qualified by the offline comparison so
+        # an autocrlf checkout cannot silently change what this control tests.
+        config = "benchmarks/nw07/canonical-production.v1.json"
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            for name in (GRAPH, config):
+                dest = root / name
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(self.sources[name].replace(b"\r\n", b"\n"))
+            header = scene.emit_header(scene.lower(root / GRAPH, repo_root=root))
+        self.assertEqual(digest(header.encode()), "480eba4177764881f1194f9abbd6189678a69245242c62a9c25c596109c28184")
 
     def test_stale_model_is_not_validated(self):
         bad = dict(self.sources)

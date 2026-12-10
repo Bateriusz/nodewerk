@@ -14,7 +14,14 @@ import re
 import struct
 from dataclasses import dataclass
 
-# Content pins for the graph and the source inputs of the D1.1 reference.
+# The one active stock fixed-view source cohort (post-#170). It is a model
+# input contract, not authenticated Git/run provenance or a build manifest.
+# Historical D1.1 receipts use the original verifier at 56122628e747ab21f0781673559f39e29978c84b
+# and that revision's source bytes. Never admit a historic cohort here, either
+# as a whole or by allowing independent old/new digests per file.
+# Include the whole compiler (typed setting grammar, bounds and paired axes),
+# optimizer and effective dimension selector, not just the exporter call site.
+# The scene header also consumes the stock config and NW11 graph contract.
 # These are Git LF contents, not hashes of Windows working-tree text.
 # The stock NW06 exporter supplies slots 1..7 (camera and light share one
 # source): generated geometry/noise, instances, material, scene data, VS, PS.
@@ -22,7 +29,12 @@ from dataclasses import dataclass
 # below are role-specific; post-processing and the Asteroid Tunnel showcase
 # are unrelated to these pre-bloom samples. These hashes are not PE bindings.
 SOURCE_DIGESTS = {
-    "tools/nw06_export.py": "51224c05dc3e93983104704759773ae6a3b61e18ea34c76d28085058a6e506f9",
+    "tools/nw06_export.py": "748b68940f4437a06bf0fcc936e9f2846e1e7d8e3ec717b62a24fa998c9ed7e3",
+    "tools/nw03_compiler.py": "e8856a7d869b5809330a1dfa91bd5838c7a59cfae686e24d26e2b56ed07f4098",
+    "tools/nw05_optimizer.py": "837d012f529baaa09187187edd4acf2279d7491152d62e872e839c94f3dc6466",
+    "tools/nw05_export.py": "3bd23f1863bbefd337a8a60d4eb7f4d7a3445af5b97e5f3c8009c6ec756e34e9",
+    "tools/nw11_contract.py": "716bd2f439a90cf72d2d3697573548baa4d2a34285087bd985a76f0901eeb9a8",
+    "benchmarks/nw07/canonical-production.v1.json": "3740d6a0ee7604dd5b51469456c8db7d54ff60826411541df5ff8eddc7da810b",
     "tools/nw06_procedural.py": "8c5fdd9ec85776679733df80c5012182ddf8084cf10b6abb6d0b76e5a9b867e4",
     "shaders/nw06/nw06_generate_cs.hlsl": "f18bea56adf0da908ba6fc4bf6687e584b0f67b7e098ea5c7c9e5854a9a7be71",
     "shaders/nw06/nw06_instances_cs.hlsl": "6ee7723792039a45945a4a13a8cd37ef78ed5333d855da4b6348eb9feda76eb4",
