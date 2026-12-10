@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-# Standalone compile feasibility only. Never include this project from another
+# N3-L1 standalone object compilation only. Never include this project from another
 # build. Requires the ordinary, separately configured Studio Ninja build with
 # compile_commands.json and the pinned generated headers it already uses.
 if(NOT CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR OR
@@ -61,6 +61,10 @@ add_custom_command(OUTPUT ${files}
 add_library(nw154_native_object OBJECT EXCLUDE_FROM_ALL ${files})
 # An OUTPUT rule can stay current while Ninja recompiles only the object.
 # Intercept every such compilation, including a direct Ninja object build.
+# The launcher first inspects /EP output from this admitted MSVC/SDK command,
+# proving five active guarded submissions and four excluded textual sites;
+# only then runs the unchanged object command. This is not a GPU/native
+# retirement receipt. Missing real Windows compilation remains an explicit gate.
 set_property(TARGET nw154_native_object PROPERTY CXX_COMPILER_LAUNCHER
   "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/make_overlay.py"
   --private-build "${CMAKE_CURRENT_BINARY_DIR}" --stock-build "${NW154_STOCK_STUDIO_BUILD}"

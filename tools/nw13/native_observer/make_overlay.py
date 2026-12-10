@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 import sys
 import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -29,65 +30,706 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def edge(role, phase, indent, target="0", observed="0"):
-    command_list = "list" if role == "render" else "frame.command_list"
-    return (" " * indent + f"d4tap::queue_edge(d4tap::Role::{role}, d4tap::Edge::{phase}, "
-            f"state->queue, {command_list}, state->fence, {target}, {observed});\n")
+# Frozen two-sided insertion contexts for the exact ordinary generated source.
+# Every insertion reverses to PINS; no stock runtime file is edited.
+HEADER = [('header',
+  '',
+  '\n'
+  '#ifndef NW08_AUTHORING_RUNTIME\n'
+  '#define NW08_AUTHORING_RUNTIME 0\n'
+  '#endif\n'
+  '\n'
+  '// Minimal package-driven Windows 11 x64 D3D12 player.\n',
+  '#define NW154_N1_PRIVATE_HEADER 1\nnamespace nw::d4tap { class NativeSession; }\n'),
+ ('owner_member',
+  '',
+  '    ExitCode Fail(ExitCode code,\n'
+  '                  const char* category,\n'
+  '                  const char* diagnostic_code,\n',
+  '    std::unique_ptr<d4tap::NativeSession> nw154_owner_;\n')]
 
-
-# Insertion only. Each (left, right) names an exact two-sided cut; never
-# instrument the post-split dispatch, a display copy, or an init signal.
-HEADER = [
-    ("header", "#pragma once\n", "\n#ifndef NW08_AUTHORING_RUNTIME",
-     "#define NW154_N1_PRIVATE_HEADER 1\n"),
-]
-CPP = [
-    ("tap", "#include <d3d12.h>\n", "#if defined(NW23_WHOLE_FILM_DXR)",
-     '#ifndef NW154_N1_PRIVATE_HEADER\n#error "Mismatched N1 object header"\n#endif\n'
-     '#include "stage_tap.h"\n'),
-    ("remember", "", "    // NW08 overlay insertion point: per-frame pass timing begins here.\n",
-     "    d4tap::LastDispatch nw154_last{};\n"),
-    ("dispatch", "                list->Dispatch(op.group_x, dispatch_groups_y, op.group_z);\n",
-     "#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION\n                stage_profile.End(list, dispatch_query);",
-     "                nw154_last = {op.instruction_index, op.shader_id, pipeline};\n"),
-    ("barrier", "                    ++stats_.uav_barrier_count;\n                    slot->uav_accessed_in_frame = true;\n",
-     "                }\n                break;\n", "                    d4tap::after_uav_barrier(list, slot->resource, slot->resource_id,\n"
-     "                        op.instruction_index, tick, frame_tick, nw154_last);\n"),
-    ("render_before", "", "    state->queue->ExecuteCommandLists(1u, lists);\n#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION\n"
-     "    if (config_.profile_gpu_stages && config_.headless)", edge("render", "before_execute", 4)),
-    ("render_after", "    state->queue->ExecuteCommandLists(1u, lists);\n",
-     "#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION\n    if (config_.profile_gpu_stages && config_.headless)",
-     edge("render", "after_execute", 4)),
-    ("render_signal_failure", '        if (FAILED(state->queue->Signal(state->fence, fence_value))) {\n',
-     '            return Fail(ExitCode::GpuSubmissionFailed, "gpu_execution",\n'
-     '                        "queue_signal_failed",', edge("render", "signal_failed", 12, "fence_value")),
-    ("render_signal", '        frame.fence_value = fence_value;\n', '        return ExitCode::Success;\n    };\n',
-     edge("render", "signaled", 8, "fence_value")),
-    ("render_wait_failure", "", '            return Fail(wait, "gpu_execution", "fence_wait_failed", "fence",\n'
-     '                        "completed", "timeout_or_failure", "renderAtTick",\n                        "frame fence wait failed");',
-     edge("render", "wait_failed", 12, "fence_value")),
-    ("render_retired", '                        "frame fence wait failed");\n        }\n', '        frame.fence_value = 0u;\n',
-     edge("render", "waited", 8, "fence_value", "state->fence->GetCompletedValue()")),
-    ("copy_before", '                    "readback", "readback command list close failed");\n    }\n'
-     '    ID3D12CommandList* lists[] = {frame.command_list};\n', '    state->queue->ExecuteCommandLists(1u, lists);\n',
-     edge("output_copy", "before_execute", 4)),
-    ("copy_after", '    ID3D12CommandList* lists[] = {frame.command_list};\n    state->queue->ExecuteCommandLists(1u, lists);\n',
-     '    const std::uint64_t fence_value = next_fence_value_++;\n    if (FAILED(state->queue->Signal(state->fence, fence_value))) {\n'
-     '        defer_release();\n        return Fail(ExitCode::GpuSubmissionFailed, "readback",\n                    "readback_signal_failed",',
-     edge("output_copy", "after_execute", 4)),
-    ("copy_signal_failure", '    if (FAILED(state->queue->Signal(state->fence, fence_value))) {\n',
-     '        defer_release();\n        return Fail(ExitCode::GpuSubmissionFailed, "readback",\n                    "readback_signal_failed",',
-     edge("output_copy", "signal_failed", 8, "fence_value")),
-    ("copy_signal", '                    "readback", "readback queue signal failed");\n    }\n    frame.fence_value = fence_value;\n',
-     '    const ExitCode wait = WaitForFenceValue(\n', edge("output_copy", "signaled", 4, "fence_value")),
-    ("copy_wait_failure", '    if (wait != ExitCode::Success) {\n',
-     '        defer_release();\n        return wait;\n    }\n    void* mapped = nullptr;\n'
-     '    D3D12_RANGE range{0u, static_cast<SIZE_T>(readback_bytes)};',
-     edge("output_copy", "wait_failed", 8, "fence_value")),
-    ("copy_retired", '        defer_release();\n        return wait;\n    }\n',
-     '    void* mapped = nullptr;\n    D3D12_RANGE range{0u, static_cast<SIZE_T>(readback_bytes)};',
-     edge("output_copy", "waited", 4, "fence_value", "state->fence->GetCompletedValue()")),
-]
+CPP = [('tap',
+  '',
+  '#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR\n#include "whole_film_dxr_native.h"\n',
+  '#ifndef NW154_N1_PRIVATE_HEADER\n'
+  '#error "Mismatched N3-L1 object header"\n'
+  '#endif\n'
+  '#if defined(NW13_INLINE_RAY) || defined(NW23_WHOLE_FILM_DXR) || defined(NW11_PRODUCTION_EXPERIMENT) '
+  '|| NW_PLAYER_DLSS || NW05_FROZEN_EMBEDDED_SPECIALIZATION\n'
+  '#error "N3-L1 admits only the stock nonfrozen Common authoring object"\n'
+  '#endif\n'
+  '#include "stage_tap.h"\n'),
+ ('ring_capacity',
+  '',
+  '#if defined(_WIN32)\n'
+  'constexpr DWORD kFenceTimeoutMs = 5000u;\n'
+  'constexpr std::uint64_t kFrameUploadAlignment = 64u * 1024u;\n',
+  'static_assert(kMaxFramesInFlight == 3u, "review N3-L1 ledger capacity after stock ring change");\n'),
+ ('checked_wait',
+  '',
+  '\n'
+  '#if NW_PACKAGE_PLAYER_D3D12_VALIDATION\n'
+  'void D3D12ImmediateMessageCallback(\n'
+  '    D3D12_MESSAGE_CATEGORY category,\n',
+  '\n'
+  'ExitCode Nw154CheckedWait(d4tap::NativeSession* owner, ID3D12Fence* fence,\n'
+  '                        std::uint64_t target, HANDLE event, DWORD timeout) noexcept {\n'
+  '    if (!owner || !owner->wait_admitted(fence, target, event, timeout)) {\n'
+  '        if (owner) owner->failure_boundary("invalid_wait_binding");\n'
+  '        return ExitCode::GpuSubmissionFailed;\n'
+  '    }\n'
+  '    const ExitCode result = (WaitForFenceValue)(fence, target, event, timeout);\n'
+  '    if (!owner->after_wait(fence, target, result == ExitCode::Success)) {\n'
+  '        owner->failure_boundary("wait_did_not_qualify_retirement");\n'
+  '        return result == ExitCode::Success ? ExitCode::GpuSubmissionFailed : result;\n'
+  '    }\n'
+  '    return result;\n'
+  '}\n'
+  '#define WaitForFenceValue(...) Nw154CheckedWait(nw154_owner_.get(), __VA_ARGS__)\n'),
+ ('failure_no_unwind',
+  '',
+  '#if NW05_FROZEN_EMBEDDED_SPECIALIZATION\n'
+  '    (void)category;\n'
+  '    (void)diagnostic_code;\n'
+  '    (void)requirement;\n',
+  '    if (nw154_owner_ && code != ExitCode::Success)\n'
+  '        nw154_owner_->failure_boundary("player_failure_before_diagnostic_allocation");\n'),
+ ('failure_argument_boundary',
+  '',
+  'void PackagePlayer::AddFailureDiagnostics(\n'
+  '    const std::vector<CapabilityRequirementFailure>& failures,\n',
+  '// Fail arguments can allocate strings. The private boundary runs first, even\n'
+  '// when an older initialization slot is still outstanding.\n'
+  '#define Fail(code, ...) ([&](ExitCode nw154_failure_code) { \\\n'
+  '    if (nw154_owner_ && nw154_failure_code != ExitCode::Success) \\\n'
+  '        nw154_owner_->failure_boundary("player_failure_before_arguments"); \\\n'
+  '    return (this->Fail)(nw154_failure_code, __VA_ARGS__); \\\n'
+  '}(code))\n'),
+ ('owner_before_initialize',
+  '',
+  '    if (initialized_ || initialization_count_ != 0u) {\n'
+  '        return Fail(ExitCode::InvalidArguments, "lifecycle",\n'
+  '                    "initialization_already_performed", "initialization",\n'
+  '                    "exactly once", "already performed", "initialize",\n'
+  '                    "initialize(package) may run only once per player instance");\n'
+  '    }\n'
+  '    diagnostics_.clear();\n'
+  '    last_exit_ = ExitCode::Success;\n',
+  '    if (nw154_owner_ || !config_.headless || config_.create_window || config_.presentation_window ||\n'
+  '        !config_.wait_for_gpu_each_frame || config_.profile_gpu_stages || capabilities_overridden_ || '
+  'allocation_query_ ||\n'
+  '        pkg.capability.profile_id != package::kCommonProfileId ||\n'
+  '        pkg.capability.requirements_digest != package::kCommonRequirementsDigest ||\n'
+  '        !pkg.capability.optional_profile_id.empty() || '
+  '!pkg.capability.optional_requirements_digest.empty())\n'
+  '        return Fail(ExitCode::InvalidArguments, "nw154_lifetime", "private_profile_not_admitted",\n'
+  '                    "profile", "fixed Common headless owner", "unadmitted", "N3-L1", "private native '
+  'profile refused");\n'
+  '    nw154_owner_.reset(new (std::nothrow) d4tap::NativeSession());\n'
+  '    if (!nw154_owner_ || !nw154_owner_->begin(this, pkg.resources.size(), pkg.root_signatures.size(), '
+  'pkg.shaders.size()))\n'
+  '        return Fail(ExitCode::GpuSubmissionFailed, "nw154_lifetime", "missing_session_custody",\n'
+  '                    "owner", "registered before initialize", "unavailable", "N3-L1", "native owner '
+  'binding missing");\n'),
+ ('bind_native_before_init',
+  '',
+  '    const auto require_operands =\n'
+  '        [this](const package::Instruction& instruction,\n'
+  '               std::size_t expected) -> bool {\n',
+  '    if (!nw154_owner_ || !(nw154_owner_->bind(*state)))\n'
+  '        return Fail(ExitCode::GpuSubmissionFailed, "nw154_lifetime", "native_binding_refused",\n'
+  '                    "ownership", "admitted", "refused", "N3-L1", "native ownership guard '
+  'refused");\n'),
+ ('render_admission',
+  '',
+  '#if defined(_WIN32) && defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR\n'
+  '    std::array<std::uint32_t,2> ray_ids{}; std::uint32_t ray_count=0;\n',
+  '    if (!nw154_owner_ || !(nw154_owner_->allow_work()))\n'
+  '        return Fail(ExitCode::GpuSubmissionFailed, "nw154_lifetime", "prior_session_failure",\n'
+  '                    "ownership", "admitted", "refused", "N3-L1", "native ownership guard '
+  'refused");\n'),
+ ('copy_admission',
+  '',
+  '    if (bytes == nullptr) {\n'
+  '        return Fail(ExitCode::InvalidArguments, "readback",\n'
+  '                    "readback_buffer_missing", "destination", "available",\n',
+  '    if (!nw154_owner_ || !(nw154_owner_->allow_work()))\n'
+  '        return Fail(ExitCode::GpuSubmissionFailed, "nw154_lifetime", "prior_copy_session_failure",\n'
+  '                    "ownership", "admitted", "refused", "N3-L1", "native ownership guard '
+  'refused");\n'),
+ ('copy_range_failure',
+  '',
+  '        if (offset > readback_bytes || length > readback_bytes - offset)\n'
+  '            return ExitCode::InvalidArguments;\n',
+  '        if (offset > readback_bytes || length > readback_bytes - offset)\n'
+  '            nw154_owner_->failure_boundary("invalid_copy_range");\n'),
+ ('display_refusal',
+  '',
+  '    if (bytes == nullptr) {\n'
+  '        return Fail(ExitCode::InvalidArguments, "readback",\n'
+  '                    "display_readback_buffer_missing", "destination",\n',
+  '    (void)bytes;\n'
+  '    return Fail(ExitCode::InvalidArguments, "nw154_lifetime", "display_copy_not_admitted",\n'
+  '                "operation", "Common output copy", "display copy", "N3-L1", "private display copy '
+  'refused");\n'
+  '#if 0 // This unadmitted operation has no preprocessed Execute site.\n'),
+ ('display_exclusion_end',
+  '',
+  '}\n'
+  '\n'
+  '\n'
+  '#if NW08_AUTHORING_RUNTIME\n'
+  'bool PackagePlayer::IsAuthoringRetainedResource(\n'
+  '    std::uint32_t resource_id) const noexcept {\n',
+  '#endif // N3-L1 display exclusion\n'),
+ ('init_dispatch_execute',
+  '',
+  '            state->queue->ExecuteCommandLists(1u, lists);\n'
+  '            const std::uint64_t fence_value = next_fence_value_++;\n'
+  '            if (FAILED(state->queue->Signal(state->fence, fence_value))) {\n'
+  '                return Fail(ExitCode::GpuSubmissionFailed,\n'
+  '                            "gpu_execution", "queue_signal_failed", "signal",\n'
+  '                            "succeeded", "failed", "init.dispatch",\n',
+  '            if (!nw154_owner_ || !(nw154_owner_->before_execute(*state, frame, '
+  'd4tap::lifetime::Site::init_dispatch, next_fence_value_)))\n'
+  '                return Fail(ExitCode::GpuSubmissionFailed, "nw154_lifetime", "submission_admission",\n'
+  '                            "ownership", "admitted", "refused", "N3-L1", "native ownership guard '
+  'refused");\n'),
+ ('init_dispatch_signal_failure',
+  '',
+  '                return Fail(ExitCode::GpuSubmissionFailed,\n'
+  '                            "gpu_execution", "queue_signal_failed", "signal",\n'
+  '                            "succeeded", "failed", "init.dispatch",\n',
+  '                (void)nw154_owner_->signal(*state, frame, fence_value, false);\n'
+  '                nw154_owner_->failure_boundary("failed_init_signal");\n'),
+ ('init_dispatch_signal_success',
+  '',
+  '            const ExitCode wait = WaitForFenceValue(\n'
+  '                state->fence, fence_value, state->fence_event,\n',
+  '            if (!nw154_owner_ || !(nw154_owner_->signal(*state, frame, fence_value, true)))\n'
+  '                return Fail(ExitCode::GpuSubmissionFailed, "nw154_lifetime", '
+  '"signal_binding_refused",\n'
+  '                            "ownership", "admitted", "refused", "N3-L1", "native ownership guard '
+  'refused");\n'),
+ ('init_history_execute',
+  '',
+  '            state->queue->ExecuteCommandLists(1u, lists);\n'
+  '            const std::uint64_t fence_value = next_fence_value_++;\n'
+  '            if (FAILED(state->queue->Signal(state->fence, fence_value))) {\n'
+  '                return Fail(ExitCode::GpuSubmissionFailed, "gpu_execution",\n',
+  '            if (!nw154_owner_ || !(nw154_owner_->before_execute(*state, frame, '
+  'd4tap::lifetime::Site::init_history, next_fence_value_)))\n'
+  '                return Fail(ExitCode::GpuSubmissionFailed, "nw154_lifetime", "submission_admission",\n'
+  '                            "ownership", "admitted", "refused", "N3-L1", "native ownership guard '
+  'refused");\n'),
+ ('init_history_signal_failure',
+  '',
+  '                return Fail(ExitCode::GpuSubmissionFailed, "gpu_execution",\n'
+  '                            "queue_signal_failed", "signal", "succeeded",\n',
+  '                (void)nw154_owner_->signal(*state, frame, fence_value, false);\n'
+  '                nw154_owner_->failure_boundary("failed_init_signal");\n'),
+ ('init_history_signal_success',
+  '',
+  '            frame.fence_value = fence_value;\n'
+  '#endif\n'
+  '        } else if (instruction.opcode == "init.upload_resource") {\n',
+  '            if (!nw154_owner_ || !(nw154_owner_->signal(*state, frame, fence_value, true)))\n'
+  '                return Fail(ExitCode::GpuSubmissionFailed, "nw154_lifetime", '
+  '"signal_binding_refused",\n'
+  '                            "ownership", "admitted", "refused", "N3-L1", "native ownership guard '
+  'refused");\n'),
+ ('init_upload_execute',
+  '',
+  '            state->queue->ExecuteCommandLists(1u, lists);\n'
+  '            const std::uint64_t fence_value = next_fence_value_++;\n'
+  '            if (FAILED(state->queue->Signal(state->fence, fence_value))) {\n'
+  '                return Fail(ExitCode::GpuSubmissionFailed,\n'
+  '                            "gpu_execution", "queue_signal_failed", "signal",\n'
+  '                            "succeeded", "failed", "init.upload_resource",\n',
+  '            if (!nw154_owner_ || !(nw154_owner_->before_execute(*state, frame, '
+  'd4tap::lifetime::Site::init_upload, next_fence_value_)))\n'
+  '                return Fail(ExitCode::GpuSubmissionFailed, "nw154_lifetime", "submission_admission",\n'
+  '                            "ownership", "admitted", "refused", "N3-L1", "native ownership guard '
+  'refused");\n'),
+ ('init_upload_signal_failure',
+  '',
+  '                return Fail(ExitCode::GpuSubmissionFailed,\n'
+  '                            "gpu_execution", "queue_signal_failed", "signal",\n'
+  '                            "succeeded", "failed", "init.upload_resource",\n',
+  '                (void)nw154_owner_->signal(*state, frame, fence_value, false);\n'
+  '                nw154_owner_->failure_boundary("failed_init_signal");\n'),
+ ('init_upload_signal_success',
+  '',
+  '            frame.fence_value = fence_value;\n'
+  '        }\n'
+  '    }\n'
+  '    // Initialization is complete only when the ordered upload/copy submissions\n',
+  '            if (!nw154_owner_ || !(nw154_owner_->signal(*state, frame, fence_value, true)))\n'
+  '                return Fail(ExitCode::GpuSubmissionFailed, "nw154_lifetime", '
+  '"signal_binding_refused",\n'
+  '                            "ownership", "admitted", "refused", "N3-L1", "native ownership guard '
+  'refused");\n'),
+ ('render_execute',
+  '',
+  '    state->queue->ExecuteCommandLists(1u, lists);\n#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION\n',
+  '    if (!nw154_owner_ || !(nw154_owner_->before_execute(*state, frame, d4tap::lifetime::Site::render, '
+  'next_fence_value_)))\n'
+  '        return Fail(ExitCode::GpuSubmissionFailed, "nw154_lifetime", "render_submission_admission",\n'
+  '                    "ownership", "admitted", "refused", "N3-L1", "native ownership guard '
+  'refused");\n'),
+ ('render_signal_failure',
+  '',
+  '            return Fail(ExitCode::GpuSubmissionFailed, "gpu_execution",\n'
+  '                        "queue_signal_failed", "signal", "succeeded", "failed",\n',
+  '            (void)nw154_owner_->signal(*state, frame, fence_value, false);\n'
+  '            nw154_owner_->failure_boundary("failed_render_signal");\n'),
+ ('render_signal_success',
+  '',
+  '        frame.fence_value = fence_value;\n'
+  '        return ExitCode::Success;\n'
+  '    };\n'
+  '\n'
+  '    if (CheckDeviceRemoved("renderAtTick")) {\n',
+  '        if (!nw154_owner_ || !(nw154_owner_->signal(*state, frame, fence_value, true)))\n'
+  '            return Fail(ExitCode::GpuSubmissionFailed, "nw154_lifetime", "signal_binding_refused",\n'
+  '                        "ownership", "admitted", "refused", "N3-L1", "native ownership guard '
+  'refused");\n'),
+ ('copy_execute',
+  '',
+  '    state->queue->ExecuteCommandLists(1u, lists);\n'
+  '    const std::uint64_t fence_value = next_fence_value_++;\n'
+  '    if (FAILED(state->queue->Signal(state->fence, fence_value))) {\n'
+  '        defer_release();\n'
+  '        return Fail(ExitCode::GpuSubmissionFailed, "readback",\n'
+  '                    "readback_signal_failed", "signal", "succeeded", "failed",\n',
+  '    if (!nw154_owner_ || !(nw154_owner_->before_execute(*state, frame, '
+  'd4tap::lifetime::Site::output_copy, next_fence_value_, readback)))\n'
+  '        return Fail(ExitCode::GpuSubmissionFailed, "nw154_lifetime", "copy_submission_admission",\n'
+  '                    "ownership", "admitted", "refused", "N3-L1", "native ownership guard '
+  'refused");\n'),
+ ('copy_signal_failure',
+  '',
+  '        defer_release();\n'
+  '        return Fail(ExitCode::GpuSubmissionFailed, "readback",\n'
+  '                    "readback_signal_failed", "signal", "succeeded", "failed",\n',
+  '        (void)nw154_owner_->signal(*state, frame, fence_value, false);\n'
+  '        nw154_owner_->failure_boundary("failed_copy_signal");\n'),
+ ('copy_signal_success',
+  '',
+  '    frame.fence_value = fence_value;\n'
+  '    const ExitCode wait = WaitForFenceValue(\n'
+  '        state->fence, fence_value, state->fence_event, kFenceTimeoutMs);\n'
+  '    if (wait != ExitCode::Success) {\n'
+  '        defer_release();\n'
+  '        return wait;\n'
+  '    }\n'
+  '    void* mapped = nullptr;\n',
+  '    if (!nw154_owner_ || !(nw154_owner_->signal(*state, frame, fence_value, true)))\n'
+  '        return Fail(ExitCode::GpuSubmissionFailed, "nw154_lifetime", "signal_binding_refused",\n'
+  '                    "ownership", "admitted", "refused", "N3-L1", "native ownership guard '
+  'refused");\n'),
+ ('whole_ray_refusal',
+  '',
+  '        state->queue->ExecuteCommandLists(1,commands);\n'
+  '        frame.fence_value=next_fence_value_++;\n',
+  '        if (!nw154_owner_ || !(nw154_owner_->refused_operation()))\n'
+  '            return Fail(ExitCode::GpuSubmissionFailed, "nw154_lifetime", '
+  '"optional_init_not_admitted",\n'
+  '                        "ownership", "admitted", "refused", "N3-L1", "native ownership guard '
+  'refused");\n'),
+ ('inline_ray_refusal',
+  '',
+  '        state->queue->ExecuteCommandLists(1, commands);\n'
+  '        frame.fence_value = next_fence_value_++;\n',
+  '        if (!nw154_owner_ || !(nw154_owner_->refused_operation()))\n'
+  '            return Fail(ExitCode::GpuSubmissionFailed, "nw154_lifetime", '
+  '"optional_init_not_admitted",\n'
+  '                        "ownership", "admitted", "refused", "N3-L1", "native ownership guard '
+  'refused");\n'),
+ ('instance_copy_refusal',
+  '',
+  '        state->queue->ExecuteCommandLists(1u, lists);\n'
+  '        const std::uint64_t fence_value = next_fence_value_++;\n',
+  '        if (!nw154_owner_ || !(nw154_owner_->refused_operation()))\n'
+  '            return Fail(ExitCode::GpuSubmissionFailed, "nw154_lifetime", '
+  '"optional_init_not_admitted",\n'
+  '                        "ownership", "admitted", "refused", "N3-L1", "native ownership guard '
+  'refused");\n'),
+ ('initialization_reset_a',
+  '',
+  '            if (FAILED(frame.allocator->Reset()) ||\n'
+  '                FAILED(frame.command_list->Reset(frame.allocator, nullptr))) {\n'
+  '                return Fail(ExitCode::CommandListRecordingFailed,\n'
+  '                            "command_list", "command_list_reset_failed",\n'
+  '                            "reset", "succeeded", "failed", "init.dispatch",\n',
+  '            if (!nw154_owner_ || !(nw154_owner_->recording(*state, frame)))\n'
+  '                return Fail(ExitCode::GpuSubmissionFailed, "nw154_lifetime", '
+  '"reset_generation_not_retired",\n'
+  '                            "ownership", "admitted", "refused", "N3-L1", "native ownership guard '
+  'refused");\n'),
+ ('initialization_reset_b',
+  '',
+  '            if (FAILED(frame.allocator->Reset()) ||\n'
+  '                FAILED(frame.command_list->Reset(frame.allocator, nullptr))) {\n'
+  '                return Fail(ExitCode::CommandListRecordingFailed,\n'
+  '                            "command_list", "command_list_reset_failed",\n'
+  '                            "reset", "succeeded", "failed",\n'
+  '                            "init.upload_history_state",\n',
+  '            if (!nw154_owner_ || !(nw154_owner_->recording(*state, frame)))\n'
+  '                return Fail(ExitCode::GpuSubmissionFailed, "nw154_lifetime", '
+  '"reset_generation_not_retired",\n'
+  '                            "ownership", "admitted", "refused", "N3-L1", "native ownership guard '
+  'refused");\n'),
+ ('initialization_reset_c',
+  '',
+  '            if (FAILED(frame.allocator->Reset()) ||\n'
+  '                FAILED(frame.command_list->Reset(frame.allocator, nullptr))) {\n'
+  '                return Fail(ExitCode::CommandListRecordingFailed,\n'
+  '                            "command_list", "command_list_reset_failed",\n'
+  '                            "reset", "succeeded", "failed",\n'
+  '                            "init.upload_resource",\n',
+  '            if (!nw154_owner_ || !(nw154_owner_->recording(*state, frame)))\n'
+  '                return Fail(ExitCode::GpuSubmissionFailed, "nw154_lifetime", '
+  '"reset_generation_not_retired",\n'
+  '                            "ownership", "admitted", "refused", "N3-L1", "native ownership guard '
+  'refused");\n'),
+ ('initialization_upload_a',
+  '',
+  '            if (FAILED(frame.upload->Map(0u, &read_range, &mapped)) ||\n'
+  '                mapped == nullptr) {\n'
+  '                return Fail(ExitCode::ResourceAllocationFailed, "resource",\n'
+  '                            "history_upload_map_failed", "mapped", "available",\n',
+  '            if (!nw154_owner_ || !(nw154_owner_->writable(*state, frame)))\n'
+  '                return Fail(ExitCode::GpuSubmissionFailed, "nw154_lifetime", '
+  '"upload_generation_not_retired",\n'
+  '                            "ownership", "admitted", "refused", "N3-L1", "native ownership guard '
+  'refused");\n'),
+ ('initialization_upload_b',
+  '',
+  '            if (FAILED(frame.upload->Map(0u, &read_range, &mapped)) ||\n'
+  '                mapped == nullptr) {\n'
+  '                return Fail(ExitCode::ResourceAllocationFailed, "resource",\n'
+  '                            "upload_map_failed", "mapped", "available",\n',
+  '            if (!nw154_owner_ || !(nw154_owner_->writable(*state, frame)))\n'
+  '                return Fail(ExitCode::GpuSubmissionFailed, "nw154_lifetime", '
+  '"upload_generation_not_retired",\n'
+  '                            "ownership", "admitted", "refused", "N3-L1", "native ownership guard '
+  'refused");\n'),
+ ('render_reset_a',
+  '',
+  '    if (FAILED(frame.allocator->Reset()) ||\n'
+  '        FAILED(frame.command_list->Reset(frame.allocator, nullptr))) {\n'
+  '        return Fail(ExitCode::CommandListRecordingFailed, "command_list",\n',
+  '    if (!nw154_owner_ || !(nw154_owner_->recording(*state, frame)))\n'
+  '        return Fail(ExitCode::GpuSubmissionFailed, "nw154_lifetime", "reset_generation_not_retired",\n'
+  '                    "ownership", "admitted", "refused", "N3-L1", "native ownership guard '
+  'refused");\n'),
+ ('render_upload_a',
+  '',
+  '            if (FAILED(frame.upload->Map(0u, &read_range, &mapped)) ||\n'
+  '                mapped == nullptr) {\n'
+  '                return Fail(ExitCode::ResourceAllocationFailed, "resource",\n'
+  '                            "history_reset_map_failed", "mapped", "available",\n',
+  '            if (!nw154_owner_ || !(nw154_owner_->writable(*state, frame)))\n'
+  '                return Fail(ExitCode::GpuSubmissionFailed, "nw154_lifetime", '
+  '"upload_generation_not_retired",\n'
+  '                            "ownership", "admitted", "refused", "N3-L1", "native ownership guard '
+  'refused");\n'),
+ ('output_reset_a',
+  '',
+  '    if (FAILED(frame.allocator->Reset()) ||\n'
+  '        FAILED(frame.command_list->Reset(frame.allocator, nullptr))) {\n'
+  '        release_now();\n'
+  '        return Fail(ExitCode::CommandListRecordingFailed, "readback",\n'
+  '                    "readback_reset_failed", "reset", "succeeded", "failed",\n',
+  '    if (!nw154_owner_ || !(nw154_owner_->recording(*state, frame)))\n'
+  '        return Fail(ExitCode::GpuSubmissionFailed, "nw154_lifetime", "reset_generation_not_retired",\n'
+  '                    "ownership", "admitted", "refused", "N3-L1", "native ownership guard '
+  'refused");\n'),
+ ('descriptor_a_a',
+  '',
+  '                    state->device->CreateSampler(&sampler, handle);\n'
+  '                    slot->cpu_handle = handle;\n',
+  '                    if (!nw154_owner_ || !(nw154_owner_->descriptor_write(handle)))\n'
+  '                        return Fail(ExitCode::GpuSubmissionFailed, "nw154_lifetime", '
+  '"descriptor_is_live",\n'
+  '                                    "ownership", "admitted", "refused", "N3-L1", "native ownership '
+  'guard refused");\n'),
+ ('descriptor_b_a',
+  '',
+  '                        state->device->CreateConstantBufferView(&view, handle);\n'
+  '                    } else if (placement->descriptor.usage == "uav"\n',
+  '                        if (!nw154_owner_ || !(nw154_owner_->descriptor_write(handle)))\n'
+  '                            return Fail(ExitCode::GpuSubmissionFailed, "nw154_lifetime", '
+  '"descriptor_is_live",\n'
+  '                                        "ownership", "admitted", "refused", "N3-L1", "native '
+  'ownership guard refused");\n'),
+ ('descriptor_c_a',
+  '',
+  '                        state->device->CreateUnorderedAccessView(\n'
+  '                            slot->resource, nullptr, &view, handle);\n',
+  '                        if (!nw154_owner_ || !(nw154_owner_->descriptor_write(handle)))\n'
+  '                            return Fail(ExitCode::GpuSubmissionFailed, "nw154_lifetime", '
+  '"descriptor_is_live",\n'
+  '                                        "ownership", "admitted", "refused", "N3-L1", "native '
+  'ownership guard refused");\n'),
+ ('descriptor_d_a',
+  '',
+  '                        state->device->CreateShaderResourceView(\n'
+  '                            slot->resource, &view, handle);\n',
+  '                        if (!nw154_owner_ || !(nw154_owner_->descriptor_write(handle)))\n'
+  '                            return Fail(ExitCode::GpuSubmissionFailed, "nw154_lifetime", '
+  '"descriptor_is_live",\n'
+  '                                        "ownership", "admitted", "refused", "N3-L1", "native '
+  'ownership guard refused");\n'),
+ ('descriptor_d_b',
+  '',
+  '                        state->device->CreateShaderResourceView(\n'
+  '                            slot->resource, &srv, srv_handle);\n',
+  '                        if (!nw154_owner_ || !(nw154_owner_->descriptor_write(srv_handle)))\n'
+  '                            return Fail(ExitCode::GpuSubmissionFailed, "nw154_lifetime", '
+  '"descriptor_is_live",\n'
+  '                                        "ownership", "admitted", "refused", "N3-L1", "native '
+  'ownership guard refused");\n'),
+ ('descriptor_e_a',
+  '',
+  '                state->device->CreateRenderTargetView(slot->resource, nullptr,\n'
+  '                                                      handle);\n',
+  '                if (!nw154_owner_ || !(nw154_owner_->descriptor_write(handle)))\n'
+  '                    return Fail(ExitCode::GpuSubmissionFailed, "nw154_lifetime", '
+  '"descriptor_is_live",\n'
+  '                                "ownership", "admitted", "refused", "N3-L1", "native ownership guard '
+  'refused");\n'),
+ ('descriptor_f_a',
+  '',
+  '                state->device->CreateDepthStencilView(slot->resource, nullptr,\n'
+  '                                                      handle);\n',
+  '                if (!nw154_owner_ || !(nw154_owner_->descriptor_write(handle)))\n'
+  '                    return Fail(ExitCode::GpuSubmissionFailed, "nw154_lifetime", '
+  '"descriptor_is_live",\n'
+  '                                "ownership", "admitted", "refused", "N3-L1", "native ownership guard '
+  'refused");\n'),
+ ('resource_creation_guard',
+  '',
+  '                const D3D12_RESOURCE_DESC desc =\n'
+  '                    MakeResourceDesc(placement->descriptor);\n',
+  '                if (slot->resource)\n'
+  '                    return Fail(ExitCode::GpuSubmissionFailed, "nw154_lifetime", '
+  '"resource_generation_replacement",\n'
+  '                                "resource", "first creation", "replacement", "N3-L1", "live source '
+  'replacement refused");\n'),
+ ('copy_no_deferred_allocation',
+  '',
+  '        if (readback != nullptr) {\n'
+  '            state->deferred_readbacks.emplace_back(\n'
+  '                readback, readback_allocation.SizeInBytes);\n'
+  '            readback = nullptr;\n'
+  '        }\n'
+  '        // Keep accounting live until the deferred release actually happens.\n',
+  '        nw154_owner_->failure_boundary("copy_failure_before_deferred_allocation");\n'
+  '        release_now();\n'
+  '#if 0 // The legacy post-submit allocation is outside the private route.\n'),
+ ('copy_end_legacy_defer',
+  '',
+  '    };\n'
+  '    if (frame.allocator == nullptr || frame.command_list == nullptr) {\n'
+  '        release_now();\n',
+  '#endif\n'),
+ ('copy_release_guard',
+  '',
+  '        if (readback != nullptr) readback->Release();\n'
+  '        RemoveEngineResourceAllocation(readback_allocation.SizeInBytes);\n'
+  '    };\n'
+  '    auto defer_release = [&]() {\n'
+  '        if (readback != nullptr) {\n'
+  '            state->deferred_readbacks.emplace_back(\n'
+  '                readback, readback_allocation.SizeInBytes);\n'
+  '            readback = nullptr;\n'
+  '        }\n'
+  '        // Keep accounting live until the deferred release actually happens.\n',
+  '        if (nw154_owner_->failed()) nw154_owner_->failure_boundary("copy_local_owner_release");\n'),
+ ('remember',
+  '',
+  '    // NW08 overlay insertion point: per-frame pass timing begins here.\n'
+  '    for (const auto& op : operations) {\n',
+  '    d4tap::LastDispatch nw154_last{};\n'),
+ ('dispatch',
+  '',
+  '#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION\n                stage_profile.End(list, dispatch_query);\n',
+  '                nw154_last = {op.instruction_index, op.shader_id, pipeline};\n'),
+ ('barrier',
+  '',
+  '                }\n'
+  '                break;\n'
+  '            }\n'
+  '#if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT\n',
+  '                    if (!nw154_owner_ || !(d4tap::after_uav_barrier(*nw154_owner_, *state, list, '
+  'slot->resource, slot->resource_id,\n'
+  '                            op.instruction_index, tick, frame_tick, nw154_last)))\n'
+  '                        return Fail(ExitCode::GpuSubmissionFailed, "nw154_lifetime", '
+  '"stage_destination_not_admitted",\n'
+  '                                    "ownership", "admitted", "refused", "N3-L1", "native ownership '
+  'guard refused");\n'),
+ ('all_frames_admission',
+  '',
+  '#if NW05_FROZEN_EMBEDDED_SPECIALIZATION\n'
+  '    (void)stage;\n'
+  '#endif\n'
+  '#if defined(_WIN32)\n'
+  '    PlatformState* state = platform_.get();\n',
+  '    if (nw154_owner_ && nw154_owner_->failed()) {\n'
+  '        nw154_owner_->failure_boundary("failed_session_wait_all");\n'
+  '        return ExitCode::GpuSubmissionFailed;\n'
+  '    }\n'),
+ ('simulated_removal',
+  '',
+  '        Fail(ExitCode::DeviceRemoved, "device", "device_removed", "device",\n'
+  '             "available", "removed", stage,\n',
+  '        if (nw154_owner_) nw154_owner_->failure_boundary("simulated_removal_is_not_retirement");\n'),
+ ('real_removal',
+  '',
+  '            Fail(ExitCode::DeviceRemoved, "device", "device_removed", "device",\n'
+  '                 "available", "removed", stage,\n',
+  '            if (nw154_owner_) { nw154_owner_->real_removal();\n'
+  '                nw154_owner_->failure_boundary("real_removal_has_no_teardown_proof"); }\n'),
+ ('teardown_no_unwind',
+  '',
+  '#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR\n'
+  '    whole_dxr_ready_=false;whole_dxr_count_=0;\n',
+  '    if (nw154_owner_) nw154_owner_->teardown_entry();\n'),
+ ('release_after_checked_drain',
+  '',
+  '    for (auto& deferred : state->deferred_readbacks) {\n'
+  '        if (deferred.first != nullptr) deferred.first->Release();\n',
+  '    if (nw154_owner_) nw154_owner_->release();\n'),
+ ('rewind_refusal',
+  '',
+  '    if (!requiresHistoryReplayForAuthoring()) {\n'
+  '        return ExitCode::Success;\n'
+  '    }\n'
+  '    if (!initialized_ || platform_ == nullptr) {\n',
+  '    if (!nw154_owner_ || !(nw154_owner_->refused_operation()))\n'
+  '        return Fail(ExitCode::GpuSubmissionFailed, "nw154_lifetime", '
+  '"authoring_rewind_not_admitted",\n'
+  '                    "ownership", "admitted", "refused", "N3-L1", "native ownership guard '
+  'refused");\n'),
+ ('reload_refusal',
+  '',
+  '    auto finish = [&](ExitCode code, bool recreate) {\n'
+  '        result.exit_code = code;\n'
+  '        result.requires_device_recreation = recreate;\n',
+  '    if (!nw154_owner_ || !nw154_owner_->refused_operation()) {\n'
+  '        if (nw154_owner_) nw154_owner_->failure_boundary("authoring_reload_not_admitted");\n'
+  '        result.exit_code = ExitCode::InvalidArguments;\n'
+  '        result.requires_device_recreation = true;\n'
+  '        return result;\n'
+  '    }\n'),
+ ('resize_refusal',
+  '',
+  '    resetReconstructionHistory();\n'
+  '#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION\n'
+  '    sampled_history_cache_ = {};\n',
+  '    if (!nw154_owner_ || !(nw154_owner_->refused_operation()))\n'
+  '        return Fail(ExitCode::GpuSubmissionFailed, "nw154_lifetime", "resize_not_admitted",\n'
+  '                    "ownership", "admitted", "refused", "N3-L1", "native ownership guard '
+  'refused");\n'),
+ ('render_public_admission',
+  '',
+  '#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR\n'
+  '    whole_dxr_count_=0;\n'
+  '#endif\n'
+  '    if (!initialized_) {\n',
+  '    if (!nw154_owner_ || !(nw154_owner_->allow_work()))\n'
+  '        return Fail(ExitCode::GpuSubmissionFailed, "nw154_lifetime", "prior_public_render_failure",\n'
+  '                    "ownership", "admitted", "refused", "N3-L1", "native ownership guard '
+  'refused");\n'),
+ ('capabilities_refusal',
+  '',
+  '    capabilities_ = capabilities;\n'
+  '    capabilities_overridden_ = true;\n'
+  '}\n'
+  '\n'
+  'void PackagePlayer::SetResourceAllocationQueryForTesting(\n',
+  '    if (nw154_owner_) { nw154_owner_->failure_boundary("private_mutator_not_admitted"); return; }\n'),
+ ('allocation_query_refusal',
+  '',
+  '    allocation_query_ = query;\n'
+  '    allocation_user_data_ = user_data;\n'
+  '}\n'
+  '\n'
+  'void PackagePlayer::SetForceDeviceRemovedForTesting(bool removed) noexcept {\n',
+  '    if (nw154_owner_) { nw154_owner_->failure_boundary("private_mutator_not_admitted"); return; }\n'),
+ ('capture_callback_refusal',
+  '',
+  '    instrumentation_.SetCaptureHook(hook, user_data);\n'
+  '}\n'
+  '#endif\n'
+  '\n'
+  '#if NW05_FROZEN_EMBEDDED_SPECIALIZATION\n',
+  '    if (!nw154_owner_ || !nw154_owner_->refused_operation()) {\n'
+  '        if (nw154_owner_) nw154_owner_->failure_boundary("capture_consumer_not_admitted");\n'
+  '        return;\n'
+  '    }\n'),
+ ('reinitialize_bytes',
+  '',
+  '    if (initialized_ || initialization_count_ != 0u) {\n'
+  '        return Fail(ExitCode::InvalidArguments, "lifecycle",\n'
+  '                    "initialization_already_performed", "initialization",\n'
+  '                    "exactly once", "already performed", "initialize",\n'
+  '                    "initialize(package) may run only once per player instance");\n'
+  '    }\n'
+  '#if NW05_FROZEN_EMBEDDED_SPECIALIZATION\n'
+  '    package::Package decoded;\n',
+  '    if (nw154_owner_)\n'
+  '        return Fail(ExitCode::InvalidArguments, "nw154_lifetime", "reinitialize_not_admitted",\n'
+  '                    "session", "one initialization", "repeat", "N3-L1", "private reinitialization '
+  'refused");\n'),
+ ('reinitialize_file',
+  '',
+  '    if (initialized_ || initialization_count_ != 0u) {\n'
+  '        return Fail(ExitCode::InvalidArguments, "lifecycle",\n'
+  '                    "initialization_already_performed", "initialization",\n'
+  '                    "exactly once", "already performed", "initialize",\n'
+  '                    "initialize(package) may run only once per player instance");\n'
+  '    }\n'
+  '    const PackageLoadResult loaded = LoadPackageFromFile(package_path);\n',
+  '    if (nw154_owner_)\n'
+  '        return Fail(ExitCode::InvalidArguments, "nw154_lifetime", "reinitialize_not_admitted",\n'
+  '                    "session", "one initialization", "repeat", "N3-L1", "private reinitialization '
+  'refused");\n'),
+ ('diagnostic_argument_failure',
+  '',
+  '    if (!config_.headless || config_.diagnostic_dispatch_cutoff == UINT32_MAX ||\n'
+  '        length == 0u || offset % 4u != 0u || length % 4u != 0u)\n',
+  '    if (nw154_owner_ && (!config_.headless || config_.diagnostic_dispatch_cutoff == UINT32_MAX ||\n'
+  '        length == 0u || offset % 4u != 0u || length % 4u != 0u))\n'
+  '        nw154_owner_->failure_boundary("invalid_diagnostic_arguments");\n'),
+ ('test_plan_refusal',
+  '',
+  '#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION\n'
+  '    if (!platform_) platform_ = std::make_unique<PlatformState>();\n',
+  '    if (!nw154_owner_ || !nw154_owner_->refused_operation()) {\n'
+  '        if (nw154_owner_) nw154_owner_->failure_boundary("test_mutator_not_admitted");\n'
+  '        return false;\n'
+  '    }\n'),
+ ('test_apply_refusal',
+  '',
+  '#if NW05_FROZEN_EMBEDDED_SPECIALIZATION\n'
+  '    const auto frame_tick = EffectiveTimelineTick(tick);\n'
+  '    const auto& operations = frame_ops_;\n'
+  '    constexpr bool composed = false;\n'
+  '#else\n'
+  '    FrameSelection selected;\n'
+  '    if (!SelectFrameRange(tick, selected)) return false;\n',
+  '    if (!nw154_owner_ || !nw154_owner_->refused_operation()) {\n'
+  '        if (nw154_owner_) nw154_owner_->failure_boundary("test_mutator_not_admitted");\n'
+  '        return false;\n'
+  '    }\n'),
+ ('shutdown_failure_sticky',
+  '',
+  '    if (result != ExitCode::Success) {\n        last_exit_ = result;\n    }\n    return result;\n',
+  '    if (nw154_owner_ && nw154_owner_->failed() && result == ExitCode::Success)\n'
+  '        result = ExitCode::GpuSubmissionFailed;\n')]
 
 
 def instrument(data, cuts):
@@ -322,6 +964,89 @@ def admit_compile(actual, described, build, env):
             and not any(a.lower() in ("-link","/link") or a.startswith("@") for a in actual), "compile only")
 
 
+ACTIVE_SITES = ("init_dispatch", "init_history", "init_upload", "render", "output_copy")
+
+
+def preprocessor_command(actual):
+    """The admitted compiler/options/inputs, with only compile outputs removed.
+
+    MSVC /EP expands the actual Windows TU without compiling or linking it.
+    This additional inspection never substitutes for the original object call.
+    """
+    require(not any(a.lower() in ("/e", "-e", "/ep", "-ep", "/p", "-p") or
+                    a.startswith(("/Fp", "-Fp", "/Yu", "-Yu", "/Yc", "-Yc"))
+                    for a in actual[1:]), "unadmitted preprocessing/PCH option")
+    return [a for a in actual if a not in ("/c", "-c", "/showIncludes", "-showIncludes")
+            and not a.startswith(("/Fo", "-Fo", "/Fd", "-Fd"))] + ["/EP"]
+
+
+def verify_preprocessed(data):
+    """Inspect compiler output, never a hand-written reachability substitute."""
+    require(type(data) is bytes and b"\x00" not in data, "invalid preprocessor output")
+    # All identifiers and guard strings are ASCII, independent of the active
+    # Windows compiler's encoding for unrelated comments/source literals.
+    text = re.sub(rb"\s+", b"", data)
+    require(text.count(b"->ExecuteCommandLists(") == 5 and
+            text.count(b"->Signal(") == 5, "active submission-site inventory differs")
+    for role in ACTIVE_SITES:
+        require(text.count(("d4tap::lifetime::Site::"+role+",next_fence_value_").encode()) == 1,
+                "active ownership site missing or duplicated: "+role)
+    require(text.count(b"nw154_owner_->signal(*state,frame,fence_value,true)") == 5 and
+            text.count(b"nw154_owner_->signal(*state,frame,fence_value,false)") == 5,
+            "active Signal guards differ")
+    require(b"optional_init_not_admitted" not in text and
+            b"state->deferred_readbacks.emplace_back(" not in text,
+            "excluded optional/deferred operation remains active")
+    start = text.find(b"ExitCodePackagePlayer::readbackDisplayOutput(")
+    end = text.find(b"boolPackagePlayer::IsAuthoringRetainedResource(", start)
+    require(start >= 0 and end > start and b"display_copy_not_admitted" in text[start:end] and
+            b"->ExecuteCommandLists(" not in text[start:end] and b"->Map(" not in text[start:end],
+            "display exclusion is not active")
+    # The helper is the sole ordinary wait caller; every member call is the
+    # checked wrapper after preprocessing. Count from the actual pinned TU.
+    require(text.count(b"WaitForFenceValue(") == 1 and
+            text.count(b"(WaitForFenceValue)(") == 1 and
+            text.count(b"Nw154CheckedWait(nw154_owner_.get(),") == 10,
+            "unwrapped or missing active native wait")
+    require(b"teardown_before_any_platform_owner_release" in text and
+            b"player_failure_before_arguments" in text and
+            b"copy_failure_before_deferred_allocation" in text,
+            "ownership failure boundary missing")
+    return {"active_sites": list(ACTIVE_SITES), "excluded_sites":
+            ["whole_ray", "inline_ray", "instance_copy", "display_copy"],
+            "execute_calls": 5, "signal_calls": 5, "checked_member_waits": 10}
+
+
+def compile_object(actual, private, build):
+    require(sys.platform == "win32", "actual native compiler launch requires Windows")
+    # A prior success cannot describe an attempted replacement compile.
+    receipt = build/"nw154-object-compile.json"
+    receipt.unlink(missing_ok=True)
+    pp = preprocessor_command(actual)
+    start = time.monotonic()
+    result = subprocess.run(pp, shell=False, capture_output=True)
+    (build/"nw154-preprocessed.cpp").write_bytes(result.stdout)
+    (build/"nw154-preprocess.stderr").write_bytes(result.stderr)
+    require(result.returncode == 0, "native preprocessing failed; object was not compiled")
+    sites = verify_preprocessed(result.stdout)
+    preprocessing_seconds = time.monotonic() - start
+    start = time.monotonic()
+    compiled = subprocess.run(actual, shell=False)
+    # This is compilation evidence only. No acquisition, GPU execution,
+    # observed lifetime, safe teardown or runnable containment is attested.
+    record = {"schema": "nw154.n3l1.object-compile.v1", "kind": "compile_only",
+              "source_sha256": {name:sha256((private/name).read_bytes()).hexdigest()
+                                for name in (*PINS, "stage_tap.h")},
+              "compiler_sha256": sha256(Path(actual[0]).read_bytes()).hexdigest(),
+              "preprocess_argv": pp, "object_argv": actual,
+              "preprocess_sha256": sha256(result.stdout).hexdigest(),
+              "preprocess_seconds": preprocessing_seconds, "sites": sites,
+              "object_exit": compiled.returncode,
+              "object_seconds": time.monotonic() - start}
+    receipt.write_text(json.dumps(record, indent=2)+"\n", encoding="utf-8")
+    return compiled.returncode
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("stock-build","private-build","runtime"):
@@ -337,7 +1062,7 @@ def main():
     # generation rule. Verify both inventories/bytes without altering them.
     generate(private, ordinary, check_only=True)
     admit_compile(opt.compile, described, opt.private_build, os.environ)
-    return subprocess.run(opt.compile, shell=False).returncode
+    return compile_object(opt.compile, private, opt.private_build)
 
 
 if __name__ == "__main__":
