@@ -22,8 +22,8 @@ Status flags(HANDLE h, DWORD expected, const char* stage) noexcept {
 }
 }
 
-bool FixedWorkerEvents::retain_new(HANDLE& slot, HANDLE returned) noexcept {
-    if (!returned || returned == INVALID_HANDLE_VALUE || returned == GetCurrentThread() ||
+bool FixedWorkerEvents::retain_new(HANDLE& slot, HANDLE returned, HANDLE occupied_job) noexcept {
+    if (!returned || returned == occupied_job || returned == INVALID_HANDLE_VALUE || returned == GetCurrentThread() ||
         returned == GetCurrentProcess() || returned == worker_[ready] ||
         returned == worker_[unblock] || returned == monitor_[ready] ||
         returned == monitor_[unblock]) {
@@ -35,17 +35,17 @@ bool FixedWorkerEvents::retain_new(HANDLE& slot, HANDLE returned) noexcept {
     return true;
 }
 
-Status FixedWorkerEvents::acquire() noexcept {
+Status FixedWorkerEvents::acquire(HANDLE occupied_job) noexcept {
     SECURITY_ATTRIBUTES inheritable{static_cast<DWORD>(sizeof(SECURITY_ATTRIBUTES)), nullptr, TRUE};
     constexpr DWORD signal_and_wait = SYNCHRONIZE | EVENT_MODIFY_STATE;
     // Two unnamed fresh objects, not a handle supplied by the caller or an
     // OpenEvent by name. No initially-set flag. Only the signaler gets write.
     HANDLE r = CreateEventExW(&inheritable, nullptr, CREATE_EVENT_MANUAL_RESET, signal_and_wait);
     if (!r) return api("event.create_ready");
-    if (!retain_new(worker_[ready], r)) return mismatch("event.invalid_worker_ready");
+    if (!retain_new(worker_[ready], r, occupied_job)) return mismatch("event.invalid_worker_ready");
     HANDLE u = CreateEventExW(nullptr, nullptr, CREATE_EVENT_MANUAL_RESET, signal_and_wait);
     if (!u) return api("event.create_unblock");
-    if (!retain_new(monitor_[unblock], u)) return mismatch("event.invalid_monitor_unblock");
+    if (!retain_new(monitor_[unblock], u, occupied_job)) return mismatch("event.invalid_monitor_unblock");
 
     const HANDLE self = GetCurrentProcess();
     HANDLE copy = nullptr;
@@ -54,14 +54,14 @@ Status FixedWorkerEvents::acquire() noexcept {
         receipt_.uncertain_acquisition = true; // do not adopt an undefined output on failure
         return first;
     }
-    if (!retain_new(monitor_[ready], copy)) return mismatch("event.invalid_monitor_ready");
+    if (!retain_new(monitor_[ready], copy, occupied_job)) return mismatch("event.invalid_monitor_ready");
     copy = nullptr;
     if (!DuplicateHandle(self, u, self, &copy, SYNCHRONIZE, TRUE, 0)) {
         const Status first = api("event.duplicate_unblock");
         receipt_.uncertain_acquisition = true;
         return first;
     }
-    if (!retain_new(worker_[unblock], copy)) return mismatch("event.invalid_worker_unblock");
+    if (!retain_new(worker_[unblock], copy, occupied_job)) return mismatch("event.invalid_worker_unblock");
 
     Status observed = flags(worker_[ready], HANDLE_FLAG_INHERIT, "event.worker_ready_flags");
     if (!observed.ok()) return observed;
@@ -88,9 +88,13 @@ Status FixedWorkerEvents::acquire() noexcept {
 }
 
 Status FixedWorkerEvents::prepare() noexcept {
+    return prepare_separate_from(nullptr);
+}
+
+Status FixedWorkerEvents::prepare_separate_from(HANDLE occupied_job) noexcept {
     if (attempted_ || closed_) return mismatch("event.not_fresh");
     attempted_ = true;
-    const Status first = acquire();
+    const Status first = acquire(occupied_job);
     if (!first.ok()) (void)close();
     return first;
 }

@@ -26,8 +26,10 @@ public:
     [[nodiscard]] FixedEventClose close() noexcept;
 
 private:
-    Status acquire() noexcept;
-    bool retain_new(HANDLE& slot, HANDLE returned) noexcept;
+    friend class FixedWorkerAttributes;
+    Status prepare_separate_from(HANDLE occupied_job) noexcept;
+    Status acquire(HANDLE occupied_job) noexcept;
+    bool retain_new(HANDLE& slot, HANDLE returned, HANDLE occupied_job) noexcept;
     std::array<HANDLE, 2> worker_{};
     std::array<HANDLE, 2> monitor_{};
     bool attempted_ = false, closed_ = false;

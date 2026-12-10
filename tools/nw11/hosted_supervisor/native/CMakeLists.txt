@@ -27,7 +27,10 @@ target_link_libraries(nw160_returned_pair PUBLIC nw160_job_owner kernel32)
 # Nonlaunching monitor-side storage for the two fixed fixture events.
 add_library(nw160_fixed_events STATIC fixed_events.cpp)
 target_link_libraries(nw160_fixed_events PUBLIC kernel32 kernelbase)
-foreach(t IN ITEMS nw160_fixed_events nw160_job_owner nw160_check_empty_job nw160_fixed_worker nw160_returned_pair)
+# Only fixed data/attribute preparation, not linked to any EXE.
+add_library(nw160_fixed_attributes STATIC fixed_attributes.cpp)
+target_link_libraries(nw160_fixed_attributes PUBLIC nw160_job_owner nw160_fixed_events kernel32)
+foreach(t IN ITEMS nw160_fixed_attributes nw160_fixed_events nw160_job_owner nw160_check_empty_job nw160_fixed_worker nw160_returned_pair)
   target_compile_features(${t} PRIVATE cxx_std_17)
   set_target_properties(${t} PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded")
   target_compile_definitions(${t} PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)

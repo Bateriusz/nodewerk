@@ -54,6 +54,7 @@ public:
     [[nodiscard]] CloseResult close() noexcept;
 
 private:
+    friend class FixedWorkerAttributes; // no public handle export
     explicit PrivateJob(HANDLE h) noexcept : handle_(h) {}
     HANDLE handle_;
 };
