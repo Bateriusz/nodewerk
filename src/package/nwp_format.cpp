@@ -2322,6 +2322,7 @@ bool ValidateInstructions(
 struct FilmClock {
     std::uint32_t score_end = 0u, end = 0u, width = 0u, height = 0u;
     bool HasCoda() const { return end > score_end; }
+    bool IsObserver() const { return width == 160u && height == 90u; }
 };
 
 // CFA1 is a fixed header followed by contiguous, checked byte-mask rows.
@@ -2332,11 +2333,12 @@ std::optional<FilmClock> FilmOverlayClock(const std::vector<std::uint8_t>& blob)
     if (blob.size() < header || blob.size() > kMaxBlobBytes || blob.size() % 4u) return {};
     auto u = [&](std::size_t at) { return ReadU32(blob.data() + at); };
     const auto count = u(4), score = u(8), end = u(12), width = u(20), height = u(24);
+    const FilmClock clock{score, end, width, height};
+    const bool observer = clock.IsObserver() && count == 0u && score == end && blob.size() == header;
     const bool known_extent = (width == 1920u && height == 1080u) ||
         (width == 2560u && height == 1440u) || (width == 3840u && height == 2160u);
     if (u(0) != 0x31414643u || u(16) != count ||
-        !score || score > end || end > 0xfffffffeu || !known_extent) return {};
-    const FilmClock clock{score, end, width, height};
+        !score || score > end || end > 0xfffffffeu || !(known_extent || observer)) return {};
     const std::size_t rows = static_cast<std::size_t>(count) + (clock.HasCoda() ? 1u : 0u);
     if (rows > (blob.size() - header) / stride) return {};
     std::size_t cursor = header + rows * stride;
@@ -4084,6 +4086,7 @@ bool ValidateCueFilm(const Package& package, bool& extended, const RasterOwnersh
         [](const auto& p) { return p.type == "film_scene_v1"; });
     if (raster && (width != 1920u || height != 1080u)) return false;
     if ((width > 1920u && (clock->HasCoda() || !AdvertisesCueBuffers(package.capability))) || (clock->HasCoda() && starts.size() < 2u) ||
+        (clock->IsObserver() && starts.size() != 1u) ||
         !time || time->parameter_id != 1u || time->type != "uint" || time->phase != "frame" ||
         time->component_count != 1u || time->value.size() != 4u || ReadU32(time->value.data()) != 0u ||
         !dimension("nw05.present.width", width) || !dimension("nw05.present.height", height) ||
@@ -4188,7 +4191,8 @@ bool ValidateCueFilm(const Package& package, bool& extended, const RasterOwnersh
         if (a.size() != 3 || a[0].type != Type::U32 || a[1].type != Type::U32 || a[2].type != Type::U32 ||
             stop_op - begin_op < 9u) return false;
         const auto begin = a[0].u32, end = a[1].u32, local = a[2].u32;
-        if (begin != cursor || end <= begin || end > max_tick || local > max_tick - (end - begin)) return false;
+        if (begin != cursor || (clock->IsObserver() && local != 0u) ||
+            end <= begin || end > max_tick || local > max_tick - (end - begin)) return false;
         cursor = end;
         const auto o = stop_op - 8u;
         const auto compose = shader(o+6, (width+7)/8, (height+7)/8, 1u);

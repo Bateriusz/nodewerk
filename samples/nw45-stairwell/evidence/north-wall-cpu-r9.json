@@ -1,0 +1,929 @@
+{
+  "version": 1,
+  "claim": "Editable source admission, ordinary linked Linux export, and actual-room CPU image diagnostic. No native, RTX, real-time playback or fidelity acceptance.",
+  "disposition": "The R9 recipe is visibly active but produces soft periodic spots. Recognizable source brick courses, mortar and surface wear are not established. The prior owner visual rejection remains open; do not extend this recipe to other children as accepted reconstruction.",
+  "identity": {
+    "published_product_head": "8923dff3bc80061b5bb1567b9ece51fec8b4af22",
+    "local_author_head": "739cd4fc8f334fccd6ebed6bad71b50a329db6ae",
+    "equal_product_tree": "9648ad8e6c2ae1009fbcf1479a20fa6a74b49f25",
+    "engine_main": "7577edffcc455b11826f9ccaf5b4a344cf113f13",
+    "end_gallery_source_sha256": "44c520b122cfa3d3193b329b5a1f7295ca02306d00ea49c9a5373d325d8c6884",
+    "r8_end_gallery_source_sha256": "f5dea23af5663d8c4d024407b21f78ec903b418cc6736f1d4a6d3e13c87b0b83",
+    "studio_semantic_digest": "sha256:v1:284f2ea8972b31d3ca5e841a47120f450d61a1dc8a532e52d5b6bb3ff1afccfa",
+    "reference_fixture": "fixtures/nw13/solid-postlight-room.nwgraph",
+    "fixture_nodes_and_emitted_hlsl_equal": true
+  },
+  "source_controls": {
+    "objects": 200,
+    "lights": 6,
+    "receiver": "north_terminal_masonry",
+    "material_clone": "brick_terminal_north",
+    "ordinary_clone_values_and_existing_prelight_bump_equal": true,
+    "all_other_scene_and_production_values_equal": true,
+    "all_hit_records_equal_for_all_controls": true,
+    "all_seven_old_brick_peer_raw_rgb_exactly_equal_for_all_controls": true,
+    "packed_scene_sha256_for_all_controls": {
+      "matched": "db1f74017cdc62378373bc814e49eb743ade3c63138d602fc2638936897018be",
+      "course": "db1f74017cdc62378373bc814e49eb743ade3c63138d602fc2638936897018be",
+      "wash": "db1f74017cdc62378373bc814e49eb743ade3c63138d602fc2638936897018be",
+      "bump": "db1f74017cdc62378373bc814e49eb743ade3c63138d602fc2638936897018be",
+      "candidate": "db1f74017cdc62378373bc814e49eb743ade3c63138d602fc2638936897018be"
+    },
+    "selected_ray": {
+      "origin": [
+        -26,
+        4.2,
+        -7
+      ],
+      "ray": [
+        0,
+        0,
+        -1
+      ],
+      "hit": {
+        "distance": 0.75956,
+        "position": [
+          -26.0,
+          4.2,
+          -7.7595600000000005
+        ],
+        "normal": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "object_id": "north_terminal_masonry",
+        "material": "brick_terminal_north",
+        "local_point": [
+          -3.0,
+          -1.5300000000000002,
+          0.24044
+        ],
+        "local_normal": [
+          0.0,
+          0.0,
+          1.0
+        ]
+      }
+    },
+    "selected_raw_rgb": [
+      {
+        "control": "matched",
+        "rgb_linear_before_bloom": [
+          0.08606055602793357,
+          0.06346998357679251,
+          0.05565303972723251
+        ]
+      },
+      {
+        "control": "course",
+        "rgb_linear_before_bloom": [
+          0.03641731962702373,
+          0.031793164606667194,
+          0.027843523726571933
+        ]
+      },
+      {
+        "control": "wash",
+        "rgb_linear_before_bloom": [
+          0.038990857221735765,
+          0.03183054169221814,
+          0.02785444719920421
+        ]
+      },
+      {
+        "control": "bump",
+        "rgb_linear_before_bloom": [
+          0.037505561830033694,
+          0.033094856036935946,
+          0.029228871252646886
+        ]
+      },
+      {
+        "control": "candidate",
+        "rgb_linear_before_bloom": [
+          0.03648858784787599,
+          0.03183054169221814,
+          0.02785444719920421
+        ]
+      }
+    ],
+    "peer_raw_rgb": [
+      {
+        "object": "north_stair_wall_0",
+        "origin": [
+          5.7,
+          -5.0,
+          -5.63
+        ],
+        "ray": [
+          0,
+          0,
+          -1
+        ],
+        "rgb_linear_before_bloom": [
+          0.07732547652586436,
+          0.05212707126777562,
+          0.042962746399201335
+        ]
+      },
+      {
+        "object": "north_stair_wall_1",
+        "origin": [
+          -6.6,
+          -0.6,
+          -5.63
+        ],
+        "ray": [
+          0,
+          0,
+          -1
+        ],
+        "rgb_linear_before_bloom": [
+          0.08140306588875473,
+          0.05832130960832344,
+          0.05097263121879966
+        ]
+      },
+      {
+        "object": "south_stair_wall_0",
+        "origin": [
+          5.7,
+          -5.0,
+          5.63
+        ],
+        "ray": [
+          0,
+          0,
+          1
+        ],
+        "rgb_linear_before_bloom": [
+          0.7963208200518211,
+          0.3282587805762094,
+          0.1255233757457468
+        ]
+      },
+      {
+        "object": "south_stair_wall_1",
+        "origin": [
+          -6.6,
+          -0.6,
+          5.63
+        ],
+        "ray": [
+          0,
+          0,
+          1
+        ],
+        "rgb_linear_before_bloom": [
+          0.07276673451560525,
+          0.050369868387903395,
+          0.042435182655090144
+        ]
+      },
+      {
+        "object": "south_terminal_masonry",
+        "origin": [
+          -21.25,
+          5.73,
+          7.35
+        ],
+        "ray": [
+          0,
+          0,
+          1
+        ],
+        "rgb_linear_before_bloom": [
+          0.06850895977785695,
+          0.04817711442809978,
+          0.041434605482275316
+        ]
+      },
+      {
+        "object": "paired_ladder_back_0",
+        "origin": [
+          -16.020000000000003,
+          3.66,
+          7.48
+        ],
+        "ray": [
+          -1,
+          0,
+          0
+        ],
+        "rgb_linear_before_bloom": [
+          0.06989353268361193,
+          0.04889016946476351,
+          0.041759980150717496
+        ]
+      },
+      {
+        "object": "paired_ladder_back_1",
+        "origin": [
+          -29.68,
+          3.66,
+          -7.48
+        ],
+        "ray": [
+          -1,
+          0,
+          0
+        ],
+        "rgb_linear_before_bloom": [
+          0.07558981862126336,
+          0.05483127183063736,
+          0.048216449582710014
+        ]
+      }
+    ],
+    "controls": {
+      "matched": "Keep cloned slot, v1 prelight color and bump. Remove only postlight and set solid_surface.version to 1.",
+      "course": "Add 0.125 to course.phase[0] only.",
+      "wash": "Add 0.125 to wash.phase[0] only.",
+      "bump": "Set selected clone bump.height to 0 only.",
+      "candidate": "Unmodified R9 child."
+    }
+  },
+  "render_method": {
+    "renderer": "nw13_film.FrameOracle.sample",
+    "engine_revision": "7577edffcc455b11826f9ccaf5b4a344cf113f13",
+    "scene": "Complete actual 200-object, six-light gallery; ordinary Common CPU reference.",
+    "postprocessing": "Actual authored bloom and tone chain, unmodified. PNG directly clamps/quantizes its final RGB; no second tone curve.",
+    "diagnostic_documents": "Copy actual graph; change both nw05_output_width/height and production.rendering width/height to the recorded extent. Save/Reopen through GraphEditorSession and check unchanged semantic digest across that Save/Reopen.",
+    "stills": "160x90 at local tick 540000. Replace only the camera track with the recorded constant near/far/grazing camera, FOV 52 degrees; retain scene, lamps, bloom and tone.",
+    "motion": "96x54 with unchanged original authored camera. Eight bin-centered samples within local [416000,624000), global [2048000,2256000).",
+    "extent_limit": "Reduced diagnostic raster changes spatial sampling; not equivalent to shipping FHD. Shipping graph extent remains 1920x1080.",
+    "display": "Nearest-neighbor enlargement: stills 2x; motion 3x. GIF has 8 frames at 540 ms/frame, approximating the 4.333-second authored interval; no interpolated frames."
+  },
+  "stills": {
+    "near": {
+      "all_depth_bytes_equal": true,
+      "changed_rgb_values": 26730,
+      "max_abs_display_rgb": 0.12701457738876343,
+      "mean_abs_display_rgb": 0.04354560546059575,
+      "images": {
+        "matched": {
+          "diagnostic_source_sha256": "519327d4f5bd07fb9cc7c94ded31269906ec1daabfe187c955ab8ab9cff76333",
+          "png_sha256": "0c579f1d2143ef9e703cb9c51ce97eeb914bd3bb9de55626378e8f1af7e654be",
+          "rgba32f_sha256": "c8c9e0d1d409530ff7dcaf1bc8b66b4587150df6dbdf5494ee249491deb3476b",
+          "depth64f_sha256": "ba293ffbd190d73b959c5c004624d7125cdc5e774b56a3f530161a0fbb17de90"
+        },
+        "candidate": {
+          "diagnostic_source_sha256": "84041cb85d2e65b52662976128a72f2f65abbb529ab40a8191c1aa0ba6856a38",
+          "png_sha256": "49cc97a6b28102a519518106df9c4939d302c5080614590e49115356540d5277",
+          "rgba32f_sha256": "5dd93f9835cfa1680a0d00beaddfd53876d037c351c692202c35308b74f8ac9a",
+          "depth64f_sha256": "ba293ffbd190d73b959c5c004624d7125cdc5e774b56a3f530161a0fbb17de90"
+        }
+      },
+      "camera": {
+        "position": [
+          -26.0,
+          4.2,
+          -5.7
+        ],
+        "target": [
+          -26.0,
+          4.2,
+          -7.76
+        ],
+        "up": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "forward": [
+          0.0,
+          0.0,
+          -1.0
+        ],
+        "fov_degrees": 52.0,
+        "near": 0.07,
+        "far": 39.0,
+        "aspect": 1.7777777777777777,
+        "shot_id": "material_near",
+        "transition_weight": 0.0,
+        "cut": false
+      }
+    },
+    "far": {
+      "all_depth_bytes_equal": true,
+      "changed_rgb_values": 19176,
+      "max_abs_display_rgb": 0.15065661072731018,
+      "mean_abs_display_rgb": 0.029509256910532713,
+      "images": {
+        "matched": {
+          "diagnostic_source_sha256": "c4f50c24d657567382da1ecd90a31c76ccafedb116028e12dffd14433e22e460",
+          "png_sha256": "6bd6cb425646a341ee8eb710e975d3918608967d11bd23e440e8ddc19c42f0b5",
+          "rgba32f_sha256": "ebbf7db96f1f619cb2c3000de414116c3d18f85040858ef4e8dd748a9c7a61d0",
+          "depth64f_sha256": "671a71f0393495fac1843f336275c5add43e83d7360a3eb640b9b87c77c82016"
+        },
+        "candidate": {
+          "diagnostic_source_sha256": "7db1623deee505c16db3d6bc60b01d3680ac2c02bc42866f69421443cf79560e",
+          "png_sha256": "e8464f6c3114f4d0f1edabc60bc5c0ef17f243602c3f086618c0169a32f421d8",
+          "rgba32f_sha256": "193a9eb09b6cc4bbee80e0eff434124465d101252772a34bbe2f5d75fcb9d8cd",
+          "depth64f_sha256": "671a71f0393495fac1843f336275c5add43e83d7360a3eb640b9b87c77c82016"
+        }
+      },
+      "camera": {
+        "position": [
+          -24.0,
+          5.2,
+          0.0
+        ],
+        "target": [
+          -24.0,
+          5.2,
+          -7.76
+        ],
+        "up": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "forward": [
+          0.0,
+          0.0,
+          -1.0
+        ],
+        "fov_degrees": 52.0,
+        "near": 0.07,
+        "far": 39.0,
+        "aspect": 1.7777777777777777,
+        "shot_id": "material_far",
+        "transition_weight": 0.0,
+        "cut": false
+      }
+    },
+    "grazing": {
+      "all_depth_bytes_equal": true,
+      "changed_rgb_values": 10638,
+      "max_abs_display_rgb": 0.12378305196762085,
+      "mean_abs_display_rgb": 0.016503969451964452,
+      "images": {
+        "matched": {
+          "diagnostic_source_sha256": "f3dbb92cc3a8de64124588a7b5103319738248a99d547e6783f43d968201dfd8",
+          "png_sha256": "bba6ddb57847f4c6f1309e5dd9f1125274ee3805c8eb4ef1facf9977e9e455cc",
+          "rgba32f_sha256": "69ecb8a4306994f29848d134cd92134a8c002385e84cb673c8edc781ddfdd58b",
+          "depth64f_sha256": "0a6aa79de093bc0aa00fe8496d754fdfb4575cc904645501ead7b760937f3358"
+        },
+        "candidate": {
+          "diagnostic_source_sha256": "3b8ec853925d3d4e75b901411549c9c5b542491d1beb95410e4e96b32eb8f121",
+          "png_sha256": "12f028c5bc317ca3e8688cb5b3fc4bbe2403f26d2559b3f8f6dd2598855f355e",
+          "rgba32f_sha256": "98df4eacea7bdc1b8a56a626b00731411c24257921097d0f0456e6ef6d9eb7ad",
+          "depth64f_sha256": "0a6aa79de093bc0aa00fe8496d754fdfb4575cc904645501ead7b760937f3358"
+        }
+      },
+      "camera": {
+        "position": [
+          -19.0,
+          4.2,
+          -6.8
+        ],
+        "target": [
+          -26.0,
+          4.2,
+          -7.76
+        ],
+        "up": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "forward": [
+          -0.9907265279760471,
+          0.0,
+          -0.13587106669385787
+        ],
+        "fov_degrees": 52.0,
+        "near": 0.07,
+        "far": 39.0,
+        "aspect": 1.7777777777777777,
+        "shot_id": "material_grazing",
+        "transition_weight": 0.0,
+        "cut": false
+      }
+    }
+  },
+  "motion": [
+    {
+      "local_tick": 429000,
+      "global_tick": 2061000,
+      "images": {
+        "matched": {
+          "diagnostic_source_sha256": "add9581e3794020de6303ab302692ae19643e9e14c8fe3efbce4d4bd4b7e5a14",
+          "png_sha256": "3b6f9bfc2fc4c80956adf531fe263fe6a5e7c08e207274209360a9cc178b28dd",
+          "rgba32f_sha256": "54c2661e09c2eed80cb7d191a5e255e6569a428f56ee2f0901c3c46a50d3656d",
+          "depth64f_sha256": "495699bfbc57959a51db6430acc122d998afba244a6f97cf4e6c92371bc1880c"
+        },
+        "candidate": {
+          "diagnostic_source_sha256": "4472f8d8d70b52d2d4ab537df9f623e9d1bf42758fbfc05e3424a1d38f41bab1",
+          "png_sha256": "41a435e914a4bc168c423c21e81ce30da0c05c49b2d10599015f3219c1ab38a5",
+          "rgba32f_sha256": "46678f06fdf124f60bfa013f97543e0f95db5a5f24ea501665f43dac2e302760",
+          "depth64f_sha256": "495699bfbc57959a51db6430acc122d998afba244a6f97cf4e6c92371bc1880c"
+        }
+      },
+      "camera": {
+        "position": [
+          -14.461097184345826,
+          3.0909133363585495,
+          0.5368859067499042
+        ],
+        "target": [
+          -20.8016084165635,
+          4.437671435054035,
+          0.6033697093589332
+        ],
+        "up": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "forward": [
+          -0.978126235471546,
+          0.2077591823312787,
+          0.010256200041941721
+        ],
+        "fov_degrees": 61.0,
+        "near": 0.07,
+        "far": 39.0,
+        "aspect": 1.7777777777777777,
+        "shot_id": "the_terminal_gallery",
+        "transition_weight": 0.0,
+        "cut": false
+      },
+      "all_depth_bytes_equal": true,
+      "changed_rgb_values": 1137,
+      "max_abs_display_rgb": 0.14765098690986633,
+      "mean_abs_display_rgb": 0.004763890491844511
+    },
+    {
+      "local_tick": 455000,
+      "global_tick": 2087000,
+      "images": {
+        "matched": {
+          "diagnostic_source_sha256": "add9581e3794020de6303ab302692ae19643e9e14c8fe3efbce4d4bd4b7e5a14",
+          "png_sha256": "41882654ba637171bd8819757ff0e72740ffcb870c3011ada1c768bf8761d109",
+          "rgba32f_sha256": "24a400d613f1560f64e300ce166b4f7482169fcc9394477786d5de65f8dbfac4",
+          "depth64f_sha256": "cd1c890742e75cca28f9184bac73364232f332d212b506a4bd24e81ce34ef303"
+        },
+        "candidate": {
+          "diagnostic_source_sha256": "4472f8d8d70b52d2d4ab537df9f623e9d1bf42758fbfc05e3424a1d38f41bab1",
+          "png_sha256": "556ec9b1988dff9d7192cb7eb25688b8a1b5b0a50df71a7742834693a47e9a2c",
+          "rgba32f_sha256": "2a8c4d5a9df94a1041c1296d48ca65151231b7c83f428833d1424323c60d91ea",
+          "depth64f_sha256": "cd1c890742e75cca28f9184bac73364232f332d212b506a4bd24e81ce34ef303"
+        }
+      },
+      "camera": {
+        "position": [
+          -17.277304708323605,
+          3.296261801648596,
+          0.6718291839405061
+        ],
+        "target": [
+          -23.218853207977762,
+          4.877703860675563,
+          0.2689450658865719
+        ],
+        "up": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "forward": [
+          -0.9642871556454886,
+          0.2566610817038729,
+          -0.06538631810807953
+        ],
+        "fov_degrees": 61.0,
+        "near": 0.07,
+        "far": 39.0,
+        "aspect": 1.7777777777777777,
+        "shot_id": "the_terminal_gallery",
+        "transition_weight": 0.0,
+        "cut": false
+      },
+      "all_depth_bytes_equal": true,
+      "changed_rgb_values": 1029,
+      "max_abs_display_rgb": 0.14808467030525208,
+      "mean_abs_display_rgb": 0.004624946589999422
+    },
+    {
+      "local_tick": 481000,
+      "global_tick": 2113000,
+      "images": {
+        "matched": {
+          "diagnostic_source_sha256": "add9581e3794020de6303ab302692ae19643e9e14c8fe3efbce4d4bd4b7e5a14",
+          "png_sha256": "8545d800c9627879c4be225e657d9bd716e4b2a7e2423a4533e6e23186a43e71",
+          "rgba32f_sha256": "921cf8ae0e6a3ee5b5c053ae725710dc7087392416f0787b412b6d2cc5ddeb80",
+          "depth64f_sha256": "93426ed4d1899bbc0338c55bfcd806b2a2c19d436c76228ca83ee014c4517784"
+        },
+        "candidate": {
+          "diagnostic_source_sha256": "4472f8d8d70b52d2d4ab537df9f623e9d1bf42758fbfc05e3424a1d38f41bab1",
+          "png_sha256": "897ae4d22715352a7a878ccf4bdc5f25770e5d0337ad6bfc6089571154bad5fd",
+          "rgba32f_sha256": "bbfb262988d4db8e7bab87ef0f7bd621c633d14a3a84ab01006c0af4808b304b",
+          "depth64f_sha256": "93426ed4d1899bbc0338c55bfcd806b2a2c19d436c76228ca83ee014c4517784"
+        }
+      },
+      "camera": {
+        "position": [
+          -18.744010925945922,
+          3.41065527680796,
+          0.7606156442588793
+        ],
+        "target": [
+          -24.480073106256025,
+          5.126174919115206,
+          0.08216399316928419
+        ],
+        "up": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "forward": [
+          -0.9519767936786567,
+          0.2847135957107281,
+          -0.11259819143650678
+        ],
+        "fov_degrees": 61.0,
+        "near": 0.07,
+        "far": 39.0,
+        "aspect": 1.7777777777777777,
+        "shot_id": "the_terminal_gallery",
+        "transition_weight": 0.0,
+        "cut": false
+      },
+      "all_depth_bytes_equal": true,
+      "changed_rgb_values": 1251,
+      "max_abs_display_rgb": 0.1471286416053772,
+      "mean_abs_display_rgb": 0.005585263714140642
+    },
+    {
+      "local_tick": 507000,
+      "global_tick": 2139000,
+      "images": {
+        "matched": {
+          "diagnostic_source_sha256": "add9581e3794020de6303ab302692ae19643e9e14c8fe3efbce4d4bd4b7e5a14",
+          "png_sha256": "599c9c28b31162c74187aa15bd7d89a1fc499a03f8894b0b4d6ed58dfcb4bea3",
+          "rgba32f_sha256": "64633cf9ad66f66f9e5eed02ab500f8d6fc32bb90eaa01a48ba1e62aeb8cf333",
+          "depth64f_sha256": "b32cf27b8b7cb879abd63c3128483a78c9dfd1718837b704263c3a1f1209b00c"
+        },
+        "candidate": {
+          "diagnostic_source_sha256": "4472f8d8d70b52d2d4ab537df9f623e9d1bf42758fbfc05e3424a1d38f41bab1",
+          "png_sha256": "1f0aca395e8986b2338f654ea57dfde5429ac946865b6612413e71ebf218ca68",
+          "rgba32f_sha256": "2d10092a0d110b63e141b3001c2e3f7e3e47ce63c069482a81490f309298aac5",
+          "depth64f_sha256": "b32cf27b8b7cb879abd63c3128483a78c9dfd1718837b704263c3a1f1209b00c"
+        }
+      },
+      "camera": {
+        "position": [
+          -20.46438829500054,
+          3.827167692473815,
+          1.5664766223949895
+        ],
+        "target": [
+          -26.046521973868913,
+          6.1493467228161105,
+          -0.6150415721844292
+        ],
+        "up": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "forward": [
+          -0.8684871919007637,
+          0.36129244858243287,
+          -0.3394079611641953
+        ],
+        "fov_degrees": 61.0,
+        "near": 0.07,
+        "far": 39.0,
+        "aspect": 1.7777777777777777,
+        "shot_id": "the_terminal_gallery",
+        "transition_weight": 0.0,
+        "cut": false
+      },
+      "all_depth_bytes_equal": true,
+      "changed_rgb_values": 1278,
+      "max_abs_display_rgb": 0.14662565290927887,
+      "mean_abs_display_rgb": 0.00565954518251489
+    },
+    {
+      "local_tick": 533000,
+      "global_tick": 2165000,
+      "images": {
+        "matched": {
+          "diagnostic_source_sha256": "add9581e3794020de6303ab302692ae19643e9e14c8fe3efbce4d4bd4b7e5a14",
+          "png_sha256": "7cde9faf03b41eb3998cf5de4fda3ca9cdb723b31547c2bde5d3ab171e647f8c",
+          "rgba32f_sha256": "a3dbcee7e8856b9ba467bf9f868d8405e497199709ea5b75775443adcdc22383",
+          "depth64f_sha256": "8a114b44395dd63ec09584bd620488e886a0361032404d147168cf05f24147e0"
+        },
+        "candidate": {
+          "diagnostic_source_sha256": "4472f8d8d70b52d2d4ab537df9f623e9d1bf42758fbfc05e3424a1d38f41bab1",
+          "png_sha256": "1e57ec5a055138e49716dfd3a63af5737b42767ba4d9e5e6627284682f81220d",
+          "rgba32f_sha256": "fc05dcdb1c61e2f0fb5718a3a0f43c442e9b0ea1378604e8c67a1d379d06ae35",
+          "depth64f_sha256": "8a114b44395dd63ec09584bd620488e886a0361032404d147168cf05f24147e0"
+        }
+      },
+      "camera": {
+        "position": [
+          -22.36968449931413,
+          4.288449931412894,
+          2.458957475994513
+        ],
+        "target": [
+          -27.78134430727023,
+          7.282496570644719,
+          -1.38718792866941
+        ],
+        "up": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "forward": [
+          -0.7430457971076541,
+          0.4110963827317414,
+          -0.5280934647441954
+        ],
+        "fov_degrees": 61.0,
+        "near": 0.07,
+        "far": 39.0,
+        "aspect": 1.7777777777777777,
+        "shot_id": "the_terminal_gallery",
+        "transition_weight": 0.0,
+        "cut": false
+      },
+      "all_depth_bytes_equal": true,
+      "changed_rgb_values": 1188,
+      "max_abs_display_rgb": 0.13125118613243103,
+      "mean_abs_display_rgb": 0.005075444939734085
+    },
+    {
+      "local_tick": 559000,
+      "global_tick": 2191000,
+      "images": {
+        "matched": {
+          "diagnostic_source_sha256": "add9581e3794020de6303ab302692ae19643e9e14c8fe3efbce4d4bd4b7e5a14",
+          "png_sha256": "27e27106a436ec3ce1c286a713faff3c333868fb172d70a58b68b11b95526fdc",
+          "rgba32f_sha256": "9f15655d605d773bfb69f87d105ff6630aa58fdef35c49f62ebc5fcd9db31a7b",
+          "depth64f_sha256": "bd1bbf9608c09661e5e5518ae0c1698d61c9b7d575d514ead1d2cc947ef1b94e"
+        },
+        "candidate": {
+          "diagnostic_source_sha256": "4472f8d8d70b52d2d4ab537df9f623e9d1bf42758fbfc05e3424a1d38f41bab1",
+          "png_sha256": "b49200dc936a283315648ce14d9f2bfe212acd7ebf838034d420fc29f3b516af",
+          "rgba32f_sha256": "2e6803afbfa6c8642f7d0f80697cdd172d17249e41ef858e3e549c87758cffbc",
+          "depth64f_sha256": "bd1bbf9608c09661e5e5518ae0c1698d61c9b7d575d514ead1d2cc947ef1b94e"
+        }
+      },
+      "camera": {
+        "position": [
+          -22.703984137420893,
+          4.490604914933837,
+          2.3827743075532175
+        ],
+        "target": [
+          -27.43639968767979,
+          7.385961617489932,
+          -1.510467247472672
+        ],
+        "up": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "forward": [
+          -0.6982411624535683,
+          0.4271935142297255,
+          -0.5744257832440557
+        ],
+        "fov_degrees": 61.0,
+        "near": 0.07,
+        "far": 39.0,
+        "aspect": 1.7777777777777777,
+        "shot_id": "the_terminal_gallery",
+        "transition_weight": 0.0,
+        "cut": false
+      },
+      "all_depth_bytes_equal": true,
+      "changed_rgb_values": 1176,
+      "max_abs_display_rgb": 0.12670907378196716,
+      "mean_abs_display_rgb": 0.00483732363937323
+    },
+    {
+      "local_tick": 585000,
+      "global_tick": 2217000,
+      "images": {
+        "matched": {
+          "diagnostic_source_sha256": "add9581e3794020de6303ab302692ae19643e9e14c8fe3efbce4d4bd4b7e5a14",
+          "png_sha256": "d849f06ad767f37e137dc5cccc29939f3783c4025dba778e76e23985f693ddee",
+          "rgba32f_sha256": "9736e14bc48b751d4334b55d52e9ed35440fd5d0e8e18cbebe613c7e2a1b693e",
+          "depth64f_sha256": "81a4b46d2d8f365d4a218aaed4e1b37df09c1bea7188ac53cafaaec89b886da6"
+        },
+        "candidate": {
+          "diagnostic_source_sha256": "4472f8d8d70b52d2d4ab537df9f623e9d1bf42758fbfc05e3424a1d38f41bab1",
+          "png_sha256": "75835908af0c6d46ed7c68918fbdf86a6b2e2697ba51c3df7ba6206d2853565d",
+          "rgba32f_sha256": "496845fa60e5226b23cce3e998ee9f3eb887f7e4a1a061704bc74a6de9884335",
+          "depth64f_sha256": "81a4b46d2d8f365d4a218aaed4e1b37df09c1bea7188ac53cafaaec89b886da6"
+        }
+      },
+      "camera": {
+        "position": [
+          -23.049231527903345,
+          4.779357277882798,
+          2.1505169721377495
+        ],
+        "target": [
+          -26.651746527492396,
+          7.429902194460426,
+          -1.6297345278211555
+        ],
+        "up": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "forward": [
+          -0.6151739923181488,
+          0.452613326616443,
+          -0.6455246980128237
+        ],
+        "fov_degrees": 61.0,
+        "near": 0.07,
+        "far": 39.0,
+        "aspect": 1.7777777777777777,
+        "shot_id": "the_terminal_gallery",
+        "transition_weight": 0.0,
+        "cut": false
+      },
+      "all_depth_bytes_equal": true,
+      "changed_rgb_values": 1179,
+      "max_abs_display_rgb": 0.11086389422416687,
+      "mean_abs_display_rgb": 0.00467665032042888
+    },
+    {
+      "local_tick": 611000,
+      "global_tick": 2243000,
+      "images": {
+        "matched": {
+          "diagnostic_source_sha256": "add9581e3794020de6303ab302692ae19643e9e14c8fe3efbce4d4bd4b7e5a14",
+          "png_sha256": "9966d1480d8d817d00217fde1d427eff980e3d81507322bb454168f141ae7aeb",
+          "rgba32f_sha256": "d20512eb7e4e45760b1c195b488e8d60f2a12cdd1e7cb350fcb7a8014a681ece",
+          "depth64f_sha256": "b61eb9f5970784249deb5a5fcccbb266a1ebe9b2d71d3d52e69b9b6631e9edcd"
+        },
+        "candidate": {
+          "diagnostic_source_sha256": "4472f8d8d70b52d2d4ab537df9f623e9d1bf42758fbfc05e3424a1d38f41bab1",
+          "png_sha256": "840cbd5e71a45d5a4552fd7d32fa105eeb7a65d41c658f3e5710fe5164c84323",
+          "rgba32f_sha256": "3ea1854fee9aea37d99cdd8700a6abef4ecb84b127694b37dce8938925872315",
+          "depth64f_sha256": "b61eb9f5970784249deb5a5fcccbb266a1ebe9b2d71d3d52e69b9b6631e9edcd"
+        }
+      },
+      "camera": {
+        "position": [
+          -23.210373232249598,
+          4.969532001749526,
+          1.785515381250911
+        ],
+        "target": [
+          -26.518785537250327,
+          7.787194926374107,
+          -1.4769164601253826
+        ],
+        "up": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "forward": [
+          -0.6088363420486009,
+          0.5185253317917443,
+          -0.6003747070714592
+        ],
+        "fov_degrees": 61.0,
+        "near": 0.07,
+        "far": 39.0,
+        "aspect": 1.7777777777777777,
+        "shot_id": "the_terminal_gallery",
+        "transition_weight": 0.0,
+        "cut": false
+      },
+      "all_depth_bytes_equal": true,
+      "changed_rgb_values": 663,
+      "max_abs_display_rgb": 0.08835409581661224,
+      "mean_abs_display_rgb": 0.002492123043908136
+    }
+  ],
+  "linked_export": {
+    "method": "nodewerkc export samples/nw45-stairwell/nw45-stairwell.nwgraph with ordinary linked Common lowering and Linux DXC 1.8.2407 archive, explicit --allow-unpinned-dxc.",
+    "compiler_limit": "The Linux DXC executable reports a development build banner. This is diagnostic compilation, not a pinned Windows shipping build or execution result.",
+    "extent": [
+      1920,
+      1080
+    ],
+    "clips": 13,
+    "shader_slots": 40,
+    "unique_hlsl_sources": 16,
+    "package_bytes": 775232,
+    "package_sha256": "30a7cec1bc4dc0c1eff806b932880c4498f1bf72a454321166453fdb5413c841",
+    "presentation_end_tick": 2976000,
+    "score_end_tick": 2976000,
+    "declared_score_sha256": "eb53c5e16a64b9bf08d12f48e4be3738401befe8360ffdf6ea4b961ad8f693cf",
+    "all_matched_candidate_resources_parameters_init_frame_roots_equal": true,
+    "score_identical": true,
+    "changed_shader_roles": [
+      {
+        "slot": 22,
+        "entry": "CSMain",
+        "specialization": "cue_07.CSMain",
+        "before_hlsl": "44e908fc0e9fb2f37e7eac6792aa0893b79b86ce9509110004c209a771665bc6",
+        "after_hlsl": "1e44d4855e541da6433986b822a797b29203961604df70db9e39ef8e25db4daf"
+      },
+      {
+        "slot": 23,
+        "entry": "FilmPrepare",
+        "specialization": "cue_07.FilmPrepare",
+        "before_hlsl": "44e908fc0e9fb2f37e7eac6792aa0893b79b86ce9509110004c209a771665bc6",
+        "after_hlsl": "1e44d4855e541da6433986b822a797b29203961604df70db9e39ef8e25db4daf"
+      },
+      {
+        "slot": 24,
+        "entry": "FilmRefit",
+        "specialization": "cue_07.FilmRefit",
+        "before_hlsl": "44e908fc0e9fb2f37e7eac6792aa0893b79b86ce9509110004c209a771665bc6",
+        "after_hlsl": "1e44d4855e541da6433986b822a797b29203961604df70db9e39ef8e25db4daf"
+      },
+      {
+        "slot": 25,
+        "entry": "CSMain",
+        "specialization": "cue_08.CSMain",
+        "before_hlsl": "44e908fc0e9fb2f37e7eac6792aa0893b79b86ce9509110004c209a771665bc6",
+        "after_hlsl": "1e44d4855e541da6433986b822a797b29203961604df70db9e39ef8e25db4daf"
+      },
+      {
+        "slot": 26,
+        "entry": "FilmPrepare",
+        "specialization": "cue_08.FilmPrepare",
+        "before_hlsl": "44e908fc0e9fb2f37e7eac6792aa0893b79b86ce9509110004c209a771665bc6",
+        "after_hlsl": "1e44d4855e541da6433986b822a797b29203961604df70db9e39ef8e25db4daf"
+      },
+      {
+        "slot": 27,
+        "entry": "FilmRefit",
+        "specialization": "cue_08.FilmRefit",
+        "before_hlsl": "44e908fc0e9fb2f37e7eac6792aa0893b79b86ce9509110004c209a771665bc6",
+        "after_hlsl": "1e44d4855e541da6433986b822a797b29203961604df70db9e39ef8e25db4daf"
+      },
+      {
+        "slot": 28,
+        "entry": "CSMain",
+        "specialization": "cue_09.CSMain",
+        "before_hlsl": "44e908fc0e9fb2f37e7eac6792aa0893b79b86ce9509110004c209a771665bc6",
+        "after_hlsl": "1e44d4855e541da6433986b822a797b29203961604df70db9e39ef8e25db4daf"
+      },
+      {
+        "slot": 29,
+        "entry": "FilmPrepare",
+        "specialization": "cue_09.FilmPrepare",
+        "before_hlsl": "44e908fc0e9fb2f37e7eac6792aa0893b79b86ce9509110004c209a771665bc6",
+        "after_hlsl": "1e44d4855e541da6433986b822a797b29203961604df70db9e39ef8e25db4daf"
+      },
+      {
+        "slot": 30,
+        "entry": "FilmRefit",
+        "specialization": "cue_09.FilmRefit",
+        "before_hlsl": "44e908fc0e9fb2f37e7eac6792aa0893b79b86ce9509110004c209a771665bc6",
+        "after_hlsl": "1e44d4855e541da6433986b822a797b29203961604df70db9e39ef8e25db4daf"
+      }
+    ],
+    "other_31_shader_roles_unchanged": true,
+    "unchanged_r8_source_peers_sha256": {
+      "vault.nwgraph": "f8ae6ecb7f2278723152d61cb3738b364df76ae485e7d4e6e6046dee111f2f90",
+      "build.ps1": "e01220bb6c3afb1bc3c897e38fa06f7d91563c46fffa3d96a8dd30f661fbc99f",
+      "high-stair.nwgraph": "71b46dd382aff1a77fd352825b6843062cdf4df9c3c1287db3d4ad698625e206",
+      "wood-side.nwgraph": "8d4d2c897ac496e1f0ad6d554e2bf35ac422b9d53822eecdecb89c15175329c6",
+      "nw45-stairwell.nwgraph": "d92b935e33573c46b81b5b4c8a93bb60b34cc8cf470b89fdff5136bd5435b80e",
+      "passage.nwgraph": "4fae54632877551804b170c46012cf64b05782d1448a814bb902b149ae4375fe",
+      "passage.song.json": "27ccd136bf2061cb2669ec57457c298636758f3b892dcee4acbb64d20abcb7a0"
+    }
+  },
+  "delivered_images": {
+    "north-wall-cpu-r9.png": {
+      "sha256": "be290867899afef45e089f5a001ccb04d96ef5c200f797a4e181352da040dd3c",
+      "bytes": 63980
+    },
+    "gallery-traverse-cpu-r9.gif": {
+      "sha256": "21b70ad922cf513d27931eea556b7975c24f670b297b85f6828e3e7a6f903e3c",
+      "bytes": 331672
+    }
+  },
+  "next_visible_question": "Can existing field parameters yield narrow staggered mortar and independent surface wear? Inspect the authentic material/bitmap operator recipe and an isolated CPU material spike before proposing another engine capability.",
+  "source_links": [
+    "https://github.com/Bateriusz/nodewerk/pull/120#issuecomment-7474939760",
+    "https://github.com/Bateriusz/nodewerk/issues/133#issuecomment-7482413702",
+    "https://github.com/Bateriusz/nodewerk/pull/140",
+    "https://github.com/Bateriusz/nodewerk/pull/120#issuecomment-7572451456",
+    "https://github.com/Bateriusz/nodewerk/issues/133#issuecomment-7578852076",
+    "https://github.com/Bateriusz/nodewerk/issues/133#issuecomment-7579348303"
+  ]
+}

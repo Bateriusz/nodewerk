@@ -254,6 +254,57 @@ void D3D12ImmediateMessageCallback(
 """,
         "authoring DRED before device creation")
     cpp = replace_once(cpp,
+        r"""        if (SUCCEEDED(device->QueryInterface(
+                IID_PPV_ARGS(&platform_->info_queue1))) &&
+            platform_->info_queue1 != nullptr) {
+            const HRESULT callback_hr =
+                platform_->info_queue1->RegisterMessageCallback(
+                    D3D12ImmediateMessageCallback,
+                    D3D12_MESSAGE_CALLBACK_FLAG_NONE, nullptr,
+                    &platform_->info_queue_callback_cookie);
+            if (FAILED(callback_hr)) {
+                platform_->info_queue_callback_cookie = 0u;
+                platform_->info_queue1->Release();
+                platform_->info_queue1 = nullptr;
+            }
+        }
+    }
+#endif
+
+    QueriedAdapterCapabilities queried{};""",
+        r"""#if NW_STUDIO_NATIVE_OBSERVATION
+        bool native_validation_callback = false;
+#endif
+        if (SUCCEEDED(device->QueryInterface(
+                IID_PPV_ARGS(&platform_->info_queue1))) &&
+            platform_->info_queue1 != nullptr) {
+            const HRESULT callback_hr =
+                platform_->info_queue1->RegisterMessageCallback(
+                    D3D12ImmediateMessageCallback,
+                    D3D12_MESSAGE_CALLBACK_FLAG_NONE, nullptr,
+                    &platform_->info_queue_callback_cookie);
+#if NW_STUDIO_NATIVE_OBSERVATION
+            native_validation_callback = SUCCEEDED(callback_hr);
+#endif
+            if (FAILED(callback_hr)) {
+                platform_->info_queue_callback_cookie = 0u;
+                platform_->info_queue1->Release();
+                platform_->info_queue1 = nullptr;
+            }
+        }
+#if NW_STUDIO_NATIVE_OBSERVATION
+        if (config_.observe_native_failure) {
+            std::fprintf(stderr, "NW_NATIVE_VALIDATION=enabled:1 callback:%u\n",
+                         native_validation_callback ? 1u : 0u);
+            std::fflush(stderr);
+        }
+#endif
+    }
+#endif
+
+    QueriedAdapterCapabilities queried{};""",
+        "authoring validation callback observation")
+    cpp = replace_once(cpp,
         r"""    };
 
     if (CheckDeviceRemoved("renderAtTick")) {

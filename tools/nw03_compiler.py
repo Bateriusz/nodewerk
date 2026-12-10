@@ -2897,6 +2897,7 @@ def _lower_film_shader(document, root, entry_point, target, thread_group, dispat
         if target != SHADER_TARGET and (
             nw13_film.film_solid_surface.MARKER in hlsl
             or nw13_film.film_solid_surface.POSTLIGHT_MARKER in hlsl
+            or nw13_film.film_solid_surface.ROUNDED_RECT_MARKER in hlsl
         ):
             raise ValueError("solid-surface fields require the Common cs_6_0 film target")
         if target != SHADER_TARGET and nw13_film.film_screen_layers_hlsl.MARKER in hlsl:

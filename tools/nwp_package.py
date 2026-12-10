@@ -118,6 +118,8 @@ MAX_BUFFER_BYTES = 64 * 1024 * 1024
 # early reader can only check absolute ceilings; validate_package_model then
 # proves each exact allocation and all cue dispatches from the CFA1/NFS data.
 _CUE_EXTENTS = {(1920, 1080), (2560, 1440), (3840, 2160)}
+# The stock Common observer has one untitled cue and the canonical empty CFA1.
+_CUE_OBSERVER_EXTENT = (160, 90)
 _MAX_CUE_OUTPUT = 16 * 3840 * 2160
 _MAX_CUE_PREPARED = (MAX_BUFFER_BYTES + _MAX_CUE_OUTPUT
                      + 40 * 1920 * 1080 + 40 * 960 * 540)
@@ -3894,8 +3896,11 @@ def _film_overlay_clock(blob):
     if not _FILM_ATLAS_HEADER.size <= len(blob) <= MAX_BLOB_BYTES or len(blob) % 4:
         return None
     magic, count, score_end, end, coda, width, height = _FILM_ATLAS_HEADER.unpack_from(blob)
+    observer = ((width, height) == _CUE_OBSERVER_EXTENT and count == 0 and score_end == end
+                and len(blob) == _FILM_ATLAS_HEADER.size)
     if (magic != 0x31414643 or coda != count
-            or not 0 < score_end <= end <= _MAX_FILM_TICK or (width, height) not in _CUE_EXTENTS):
+            or not 0 < score_end <= end <= _MAX_FILM_TICK
+            or not (observer or (width, height) in _CUE_EXTENTS)):
         return None
     # The legacy coda row exists only when presentation outlasts the score.
     rows = count + (end > score_end)
@@ -3974,8 +3979,10 @@ def _validate_cue_film(package, scene_tables, diagnostics, *, raster_ownership=N
     if clock is None:
         fail(); return
     width, height = clock[2:]
+    observer = (width, height) == _CUE_OBSERVER_EXTENT
     extended = width > 1920
     if ((extended and (clock[1] != clock[0] or not _advertises_cue_buffers(package.capability))) or len(starts) < 1 + (clock[1] > clock[0])
+            or (observer and len(starts) != 1)
             or starts[0] != 0 or (not scene_tables and raster_ownership is None) or package.history or package.release_checkpoints
             or (raster_ownership is not None and (width, height) != (1920, 1080))
             or package.capability.profile_id != COMMON_PROFILE_ID
@@ -4063,7 +4070,7 @@ def _validate_cue_film(package, scene_tables, diagnostics, *, raster_ownership=N
         if (tuple(a.type for a in args) != ("u32","u32","u32") or len(block) < 8):
             fail(); return
         begin, end, local = (a.value for a in args)
-        if (begin != cursor or not begin < end <= _MAX_FILM_TICK
+        if (begin != cursor or (observer and local != 0) or not begin < end <= _MAX_FILM_TICK
                 or not 0 <= local <= _MAX_FILM_TICK - (end-begin)):
             fail(); return
         cursor = end

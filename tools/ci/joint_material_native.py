@@ -469,7 +469,7 @@ def configure_header_runtime(sdk,ordinary_sdk,ordinary_runtime,runtime,dxc):
     _build_check(_compiler_paths(runtime,version)==_compiler_paths(ordinary_runtime,version),"reader-tool-mismatch")
 
 
-def build_reader(root,sdk,revision,runtime,build):
+def build_reader(root,sdk,revision,runtime,build,*,validation=False):
     started=time.monotonic_ns()
     need(rs.git(sdk,"rev-parse","HEAD").decode().strip()==revision,"reader checkout is not shipping source")
     require_trusted_helper(root,revision)
@@ -483,11 +483,13 @@ def build_reader(root,sdk,revision,runtime,build):
     need(not build.exists(),"stock reader build path is not fresh")
     _tool(["cmake","--build",str(runtime),"--target","nw_offline_shaders","nw_offline_display_shader",
            "--parallel","2"],sdk,180)
-    flags=[f"-D{k}={v}" for k,v in BUILD_SETTINGS.items() if k not in ("CMAKE_GENERATOR","NW_ACTIVE_TOOLCHAIN_ID")]
+    settings=({**BUILD_SETTINGS,"CMAKE_BUILD_TYPE":"Debug","NW_BUILD_PROFILE":"dev"}
+              if validation else BUILD_SETTINGS)
+    flags=[f"-D{k}={v}" for k,v in settings.items() if k not in ("CMAKE_GENERATOR","NW_ACTIVE_TOOLCHAIN_ID")]
     _tool(["cmake","-S",str(sdk/"src/studio"),"-B",str(build),"-G","Ninja",*flags,
            "-DCMAKE_TOOLCHAIN_FILE="+str(sdk/TOOLCHAIN_FILE),"-DNW_STUDIO_ROOT="+str(sdk),
            "-DNW_STUDIO_RUNTIME_BUILD_DIR="+str(runtime)],sdk,180)
-    _cache(build,BUILD_SETTINGS,{**paths,"CMAKE_HOME_DIRECTORY":sdk/"src/studio",
+    _cache(build,settings,{**paths,"CMAKE_HOME_DIRECTORY":sdk/"src/studio",
                  "NW_STUDIO_ROOT":sdk,"NW_STUDIO_RUNTIME_BUILD_DIR":runtime})
     version=_cmake_version(sdk)
     _build_check(_compiler_paths(build,version)==_compiler_paths(runtime,version),"reader-tool-mismatch")
