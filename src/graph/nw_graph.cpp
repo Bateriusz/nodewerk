@@ -1878,6 +1878,8 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
                                        Residency::Logical, MeshDescriptor())};
         schema.params = {RequiredParam(StringParam("recipe", ""))};
         schema.resource_descriptor = MeshDescriptor();
+        registry.Register(schema);
+        schema.version = SemanticVersion{2, 0, 0};
         registry.Register(std::move(schema));
     }
     {
@@ -1894,6 +1896,9 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
                          RequiredParam(StringParam("camera", "")),
                          RequiredParam(EnumParam("mips", "", {"wz3_rgba15_full"}))};
         schema.resource_descriptor = TextureDescriptor();
+        registry.Register(schema);
+        schema.version = SemanticVersion{2, 0, 0};
+        schema.params.push_back(RequiredParam(StringParam("rgb_curve", "")));
         registry.Register(std::move(schema));
     }
     {
@@ -1917,6 +1922,11 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
             RequiredParam(IntParam("observed_image", 0, true, 0.0, 1.0))};
         schema.produces_resource = true;
         schema.resource_descriptor = RenderImageDescriptor();
+        registry.Register(schema);
+        schema.version = SemanticVersion{2, 0, 0};
+        schema.inputs.push_back(ResourcePort("mesh_aux", LogicalType::MeshRecipe,
+                                            Residency::Logical, MeshDescriptor()));
+        schema.params.push_back(RequiredParam(StringParam("receiver_materials", "")));
         registry.Register(std::move(schema));
     }
 
@@ -5472,7 +5482,8 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
             // alone is sufficient for a normal full-length film.
             if (schema->id == "nw.film.compose" && port.id == "coda") continue;
             if (schema->id == "nw.material.raster_pass" && port.id == "previous") continue;
-            if (schema->id == "nw.render.retained_passes" && port.id == "texture_aux") continue;
+            if (schema->id == "nw.render.retained_passes" &&
+                (port.id == "texture_aux" || port.id == "mesh_aux")) continue;
             if (seen_input_ports.count(port.id) != 0u) {
                 continue;
             }

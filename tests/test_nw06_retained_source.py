@@ -98,3 +98,52 @@ def test_source_observer_has_exact_view_and_size_scope(document):
     render.params["output_view"]=["receiver"];render.params["observed_image"]=["1"]
     with pytest.raises(ValueError,match="actual declared image"):
         retained.read(changed)
+
+
+CLOTHING_FIXTURE = ROOT / "fixtures/nw06/retained-clothing"
+
+
+def test_dual_source_keeps_closed_mesh_image_pairs_and_source_planes():
+    graph = compiler.load_graph(CLOTHING_FIXTURE / "dual-receiver-fhd.nwgraph")
+    scene = retained.read(graph)
+    assert scene.viewport == (420, 0, 1080, 1080)
+    assert [len(producer.triangles) for producer in scene.producers] == [12, 96]
+    assert [producer.ranges[0]["source_pass"] for producer in scene.producers] == [8, 8]
+    assert scene.producers[1].camera["near"] == 128
+    assert [receiver.material for receiver in scene.receivers] == [10264, 9985]
+    assert [receiver.recipe["motion"]["time_offset"] for receiver in scene.receivers] == [.5, -.375]
+    assert [[face.source_face for _, face in receiver.faces] for receiver in scene.receivers] == [[292], [233]]
+    for input_changes, message in (
+        ({"mesh_aux": None}, "owned pair"),
+        ({"mesh_aux": ("fragments", "out")}, "duplicate retained source"),
+        ({"texture_aux": ("retained", "out")}, "duplicate retained source"),
+    ):
+        changed = deepcopy(graph)
+        for port, binding in input_changes.items():
+            if binding is None:
+                del changed.nodes["render"].inputs[port]
+            else:
+                changed.nodes["render"].inputs[port] = binding
+        with pytest.raises(ValueError, match=message):
+            retained.read(changed)
+    changed = deepcopy(graph)
+    bindings = json.loads(changed.nodes["render"].params["receiver_materials"][0])
+    bindings["rows"][1]["texture_input"] = "texture"
+    changed.nodes["render"].params["receiver_materials"] = [json.dumps(bindings)]
+    with pytest.raises(ValueError, match="foreign receiver material"):
+        retained.read(changed)
+
+
+def test_selected_clothing_curve_matches_frozen_integer_oracle():
+    from hashlib import sha256
+
+    graph = compiler.load_graph(CLOTHING_FIXTURE / "dual-image1.nwgraph")
+    scene = retained.read(graph)
+    assert scene.producers[0].curve is None
+    corrected = retained.curve_lut(*scene.producers[1].curve)
+    assert sha256(struct.pack("<256I", *corrected)).hexdigest() == (
+        "722ee29674bd889886c43d0d12501e81ac80bdf53206e5e9f94a7251dd8f6e25"
+    )
+    assert corrected[128] == 16742
+    assert ((sum(corrected[i] for i in [0, 0, 0, 255]) + 2) >> 2) >> 7 == 64
+    assert corrected[64] >> 7 == 44

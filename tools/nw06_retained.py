@@ -4,6 +4,8 @@ Source admission and CPU geometry here are not a native renderer or fidelity
 oracle. Lowering generates GPU initialization and the exact owned draw bank.
 """
 from dataclasses import dataclass, replace
+from decimal import Context, Decimal, ROUND_HALF_EVEN, localcontext
+from functools import lru_cache
 import hashlib
 import math
 import re
@@ -19,7 +21,7 @@ def fail(label, message):
 
 
 def node_values(node):
-    output, residency, _, spec = contract.OPERATORS[node.operator_id]
+    output, residency, _, spec = contract.operator_specs(node.version)[node.operator_id]
     object_exact(node.params, tuple(spec), node.node_id)
     if node.residency != residency: fail(node.node_id, "incorrect typed residency")
     if node.operator_id in contract.INITIALIZATION_ONLY and node.frequency != "initialization":
@@ -99,31 +101,44 @@ def steps(raw, at):
     return tuple(result)
 
 
-def assembly(raw, at="assembly"):
-    object_exact(raw,("version","prototypes","placements","transform"),at)
-    integer(raw["version"],1,1,at+".version")
+def assembly(raw, at="assembly", *, version=1):
+    fields = ("version", "prototypes", "placements", "transform")
+    if version == 2 and "range_order" in raw:
+        fields += ("range_order",)
+    object_exact(raw, fields, at)
+    integer(raw["version"], version, version, at+".version")
     prototypes=tuple(primitive(row,f"{at}.prototype[{i}]") for i,row in enumerate(_list(raw["prototypes"],1,contract.MAX_PROTOTYPES,at)))
     ids={p["id"] for p in prototypes}
     if len(ids)!=len(prototypes): fail(at,"duplicate prototype ID")
     placements=[]; used=set()
-    for i,row in enumerate(_list(raw["placements"],1,contract.MAX_PLACEMENTS,at+".placements")):
+    maximum = contract.MAX_V2_PLACEMENTS if version == 2 else contract.MAX_PLACEMENTS
+    for i,row in enumerate(_list(raw["placements"],1,maximum,at+".placements")):
         label=f"{at}.placement[{i}]"
-        object_exact(row,("prototype","material","steps"),label)
+        fields = ("prototype", "material", "steps")
+        object_exact(row, fields + (("source_pass",) if version == 2 else ()), label)
         ref=integer(row["prototype"],0,65535,label+".prototype")
         if ref not in ids: fail(label,"foreign primitive")
         used.add(ref)
         placements.append(dict(prototype=ref,material=integer(row["material"],0,65535,label+".material"),steps=steps(row["steps"],label+".steps")))
+        if version == 2:
+            placements[-1]["source_pass"] = integer(row["source_pass"], 0, 65535, label+".source_pass")
     if used!=ids: fail(at,"unreferenced primitive")
-    return dict(version=1,prototypes=prototypes,placements=tuple(placements),transform=_srt(raw["transform"],at+".transform"))
+    result = dict(version=version, prototypes=prototypes, placements=tuple(placements),
+                  transform=_srt(raw["transform"],at+".transform"))
+    if "range_order" in raw:
+        result["range_order"] = tuple(vector(pair, 2, 0, 65535, at+".range_order", True)
+                                      for pair in _list(raw["range_order"], 1, 80, at+".range_order"))
+    return result
 
 
-def fragments(raw, at="fragments"):
+def fragments(raw, at="fragments", *, version=1):
     object_exact(raw,("version","branches","extrude","flatness","motion"),at)
-    integer(raw["version"],1,1,at+".version")
+    integer(raw["version"],version,version,at+".version")
     branches=[]; ids=set()
     for i,row in enumerate(_list(raw["branches"],1,4,at+".branches")):
         label=f"{at}.branch[{i}]"
-        object_exact(row,("id","primitive","steps","displacement","uv_source","uv_srt","translation"),label)
+        final_field = "post_transform" if version == 2 else "translation"
+        object_exact(row, ("id", "primitive", "steps", "displacement", "uv_source", "uv_srt", final_field), label)
         ident=integer(row["id"],0,65535,label+".id")
         if ident in ids: fail(label,"duplicate branch ID")
         ids.add(ident); p=primitive(row["primitive"],label+".primitive")
@@ -135,7 +150,9 @@ def fragments(raw, at="fragments"):
                        domain=vector(noise["domain"],3,2**-16,16,label),amplitude=vector(noise["amplitude"],3,-1,1,label))
         if row["uv_source"] not in ("position","uv"): fail(label,"unknown UV source")
         branches.append(dict(id=ident,primitive=p,steps=steps(row["steps"],label),displacement=noise,
-                             uv_source=row["uv_source"],uv_srt=_srt(row["uv_srt"],label),translation=vector(row["translation"],3,-128,128,label)))
+                             uv_source=row["uv_source"],uv_srt=_srt(row["uv_srt"],label)))
+        branches[-1][final_field] = (_srt(row[final_field], label+".post_transform") if version == 2 else
+                                     vector(row[final_field], 3, -128, 128, label+".translation"))
     m=raw["motion"]
     object_exact(m,("seed","center","rotation_rate","gravity","delay_constant","delay_distance","delay_power","delay_random",
                     "source_time_scale","time_scale","time_offset","translation","rng_axes"),at+".motion")
@@ -143,9 +160,9 @@ def fragments(raw, at="fragments"):
     motion=dict(seed=integer(m["seed"],1,1,at),center=vector(m["center"],3,-128,128,at),rotation_rate=vector(m["rotation_rate"],3,0,8,at),
                 gravity=vector(m["gravity"],3,-64,64,at),translation=vector(m["translation"],3,-128,128,at),rng_axes="zyx")
     for key,low,high in (("delay_constant",0,16),("delay_distance",0,4),("delay_power",.125,2),("delay_random",0,4),
-                         ("source_time_scale",0,1),("time_scale",0,16),("time_offset",0,16)):
+                         ("source_time_scale",0,1),("time_scale",0,16),("time_offset",-16 if version == 2 else 0,16)):
         motion[key]=f32(m[key],low,high,at+"."+key)
-    return dict(version=1,branches=tuple(branches),extrude=f32(raw["extrude"],.001,2,at),
+    return dict(version=version,branches=tuple(branches),extrude=f32(raw["extrude"],.001,2,at),
                 flatness=f32(raw["flatness"],0,.5,at),motion=motion)
 
 
@@ -168,12 +185,16 @@ def palette(raw, at="materials"):
     return tuple(result)
 
 
-def fixed_camera(raw, at="producer camera"):
+def fixed_camera(raw, at="producer camera", *, version=1):
     object_exact(raw,("position","rotation_turns","projection_scale","near","far","ambient","default_light"),at)
     light=raw["default_light"]
     object_exact(light,("position","rgb","range","gain"),at)
+    near = f32(raw["near"], .0625, 256 if version == 2 else 16, at+".near")
+    far = f32(raw["far"], 32, 4096, at+".far")
+    if version == 2 and near >= far:
+        fail(at, "producer near plane must precede its far plane")
     return dict(position=vector(raw["position"],3,-4096,4096,at),rotation_turns=vector(raw["rotation_turns"],3,-16,16,at),
-                projection_scale=vector(raw["projection_scale"],2,.125,32,at),near=f32(raw["near"],.0625,16,at),far=f32(raw["far"],32,4096,at),
+                projection_scale=vector(raw["projection_scale"],2,.125,32,at),near=near,far=far,
                 ambient=_rgb(raw["ambient"],at),default_light=dict(position=vector(light["position"],3,-4096,4096,at),
                 rgb=_rgb(light["rgb"],at),range=f32(light["range"],.125,4096,at),gain=f32(light["gain"],0,4,at)))
 
@@ -192,8 +213,9 @@ def camera(raw, at="receiver camera"):
                 far=f32(raw["far"],32,4096,at),time_scale=f32(raw["time_scale"],0,1,at))
 
 
-def lights(raw, at="lights"):
-    object_exact(raw,("ambient","rows","shadow_size","shadow_near","shadow_bias"),at)
+def lights(raw, at="lights", *, version=1):
+    fields = ("rows", "shadow_size", "shadow_near", "shadow_bias")
+    object_exact(raw, fields + (("ambient",) if version == 1 else ()), at)
     if raw["shadow_size"]!=512: fail(at,"shadow faces must be 512 square")
     rows=[]
     for row in _list(raw["rows"],2,2,at):
@@ -203,8 +225,42 @@ def lights(raw, at="lights"):
                          position=vector(row["position"],3,-4096,4096,at),rgb=_rgb(row["rgb"],at),gain=f32(row["gain"],0,4,at),range=f32(row["range"],1,4096,at)))
     if tuple(r["kind"] for r in rows)!=("directional","point") or rows[0]["id"]==rows[1]["id"]:
         fail(at,"expected distinct directional then point light")
-    return dict(ambient=_rgb(raw["ambient"],at),rows=tuple(rows),shadow_size=512,
-                shadow_near=f32(raw["shadow_near"],.0625,.5,at),shadow_bias=f32(raw["shadow_bias"],0,.001,at))
+    result = dict(rows=tuple(rows), shadow_size=512,
+                  shadow_near=f32(raw["shadow_near"],.0625,.5,at),shadow_bias=f32(raw["shadow_bias"],0,.001,at))
+    if version == 1:
+        result["ambient"] = _rgb(raw["ambient"], at)
+    return result
+
+
+def rgb_curve(raw, at="rgb_curve"):
+    mode = raw.get("mode") if type(raw) is dict else None
+    if mode == "identity":
+        object_exact(raw, ("mode", "version"), at)
+        integer(raw["version"], 1, 1, at+".version")
+        return None
+    object_exact(raw, ("mode", "version", "contrast", "brightness"), at)
+    integer(raw["version"], 1, 1, at+".version")
+    if mode != "wz3_hscb_rgb":
+        fail(at, "unknown RGB curve")
+    return (f32(raw["contrast"], .125, 4, at+".contrast"),
+            f32(raw["brightness"], 0, 4, at+".brightness"))
+
+
+@lru_cache(maxsize=32)
+def curve_lut(contrast, brightness):
+    """Wz3 GetGamma table, evaluated with the v2 binary32/Decimal80 rule."""
+    squared = f32(contrast * contrast, .125**2, 16, "rgb_curve.contrast squared")
+    with localcontext(Context(prec=80, rounding=ROUND_HALF_EVEN)):
+        exponent = Decimal.from_float(squared)
+        gain = Decimal.from_float(brightness)
+        table = tuple(int(((Decimal(i * 32) + Decimal("0.01")) / 32768)**exponent * 32768 * gain)
+                      for i in range(1025))
+    result = []
+    for byte in range(256):
+        value = (byte << 7) | (byte >> 1)
+        index, fraction = divmod(value, 32)
+        result.append(min(32767, table[index] + ((table[index+1] - table[index]) * fraction >> 5)))
+    return tuple(result)
 
 
 @dataclass(frozen=True)
@@ -214,6 +270,15 @@ class RetainedProducer:
     camera: dict
     ranges: tuple
     triangles: tuple
+    curve: tuple | None = None
+
+
+@dataclass(frozen=True)
+class RetainedReceiver:
+    recipe: dict
+    faces: tuple
+    material: int
+    ambient: tuple
 
 
 @dataclass(frozen=True)
@@ -237,6 +302,8 @@ class RetainedScene:
     faces: tuple
     producers: tuple
     observed_image: int
+    version: int = 1
+    receivers: tuple = ()
 
     @property
     def viewport(self):
@@ -244,44 +311,107 @@ class RetainedScene:
         return ((self.width-w)//2,(self.height-h)//2,w,h)
 
 
+def receiver_materials(raw, count):
+    at = "receiver_materials"
+    object_exact(raw, ("version", "rows"), at)
+    integer(raw["version"], 1, 1, at+".version")
+    result = {}
+    ports = {"mesh": "texture", "mesh_aux": "texture_aux"} if count == 2 else {"mesh": "texture"}
+    ids = set()
+    for row in _list(raw["rows"], count, count, at+".rows"):
+        object_exact(row, ("id", "ambient", "mesh_input", "texture_input"), at)
+        mesh_port, texture_port = row["mesh_input"], row["texture_input"]
+        material = integer(row["id"], 0, 65535, at+".id")
+        if (type(mesh_port) is not str or mesh_port not in ports or ports[mesh_port] != texture_port or
+                mesh_port in result or material in ids):
+            fail(at, "duplicate or foreign receiver material binding")
+        result[mesh_port] = (material, _rgb(row["ambient"], at+".ambient"))
+        ids.add(material)
+    return tuple(result[port] for port in ports)
+
+
 def read(document):
     nodes=document.nodes; presents=[n for n in nodes.values() if n.operator_id=="nw.render.present"]
     if len(presents)!=1: fail("closure","one Present required")
-    reached=set()
+    reached={presents[0].node_id}
+    render_port=presents[0].inputs.get("image")
+    render_node=nodes.get(render_port[0]) if render_port else None
+    if render_node is None or render_node.operator_id not in contract.RENDER_OPERATORS:
+        fail("closure", "Present needs the retained renderer")
+    version = {"1.0.0": 1, contract.V2: 2}.get(render_node.version)
+    if version is None:
+        fail("closure", "unsupported retained source version")
+
     def source(n,port,expected):
         pair=n.inputs.get(port)
         if pair is None or pair[0] not in nodes: fail(n.node_id,"missing producer "+port)
         result=nodes[pair[0]]
-        if result.operator_id!=expected or pair[1]!=("image" if expected in contract.RENDER_OPERATORS else "out"):
+        if (result.operator_id!=expected or result.version!=render_node.version or
+                pair[1]!=("image" if expected in contract.RENDER_OPERATORS else "out")):
             fail(n.node_id,"unexpected producer on "+port)
+        if version == 2 and result.node_id in reached:
+            fail(n.node_id, "duplicate retained source ownership on "+port)
+        if version == 2:
+            valid_inputs=contract.operator_specs(result.version)[expected][2]
+            if set(result.inputs) - valid_inputs.keys():
+                fail(result.node_id, "undeclared retained input")
         reached.add(result.node_id); return result
-    reached.add(presents[0].node_id)
+
     render=source(presents[0],"image","nw.render.retained_passes")
-    image_nodes=[source(render,"texture","nw.texture.render_once")]
-    if "texture_aux" in render.inputs:image_nodes.append(source(render,"texture_aux","nw.texture.render_once"))
+    has_aux = "texture_aux" in render.inputs
+    if version == 2 and has_aux != ("mesh_aux" in render.inputs):
+        fail(render.node_id, "auxiliary mesh and texture must form an owned pair")
+    texture_ports = ("texture", "texture_aux") if has_aux else ("texture",)
+    mesh_ports = ("mesh", "mesh_aux") if has_aux and version == 2 else ("mesh",)
+    image_nodes = [source(render, port, "nw.texture.render_once") for port in texture_ports]
     if len({n.node_id for n in image_nodes})!=len(image_nodes):fail("images","retained producers must have distinct source identities")
     houses=[source(image,"mesh","nw.mesh.assembly") for image in image_nodes]
-    receiver=source(render,"mesh","nw.mesh.fragments")
+    fragment_nodes = [source(render, port, "nw.mesh.fragments") for port in mesh_ports]
     if reached!=set(nodes): fail("closure","dead side source or undeclared dependency")
-    rv,fv=node_values(render),node_values(receiver)
+    rv=node_values(render)
     if rv["output_view"] not in ("receiver","retained_level0") or not 0<=rv["observed_image"]<len(image_nodes):
         fail("output_view","view must select the actual declared image")
     producers=[]
+    placement_remaining = contract.MAX_V2_PLACEMENTS
+    triangle_remaining = contract.MAX_V2_PRODUCER_TRIANGLES
     for image,house in zip(image_nodes,houses,strict=True):
         iv,hv=node_values(image),node_values(house)
         if iv["mips"]!="wz3_rgba15_full": fail("mips","expected complete Wz3 RGBA15 chain")
-        a=assembly(strict_json(hv["recipe"],house.node_id)); p=palette(strict_json(iv["materials"],image.node_id))
-        ranges,triangles=mesh.assembly_ranges(a,tuple(row["id"] for row in p))
-        if len(triangles)>contract.MAX_PRODUCER_TRIANGLES: fail("assembly","triangle count exceeds 4096")
-        for _,_,face in mesh.assembly_faces(a):
+        a=assembly(strict_json(hv["recipe"],house.node_id), version=version)
+        p=palette(strict_json(iv["materials"],image.node_id))
+        if version == 2:
+            placement_remaining -= len(a["placements"])
+            if placement_remaining < 0: fail("assembly", "aggregate placement count exceeds 2048")
+        active_faces=mesh.assembly_faces(a, triangle_limit=triangle_remaining if version == 2 else contract.MAX_PRODUCER_TRIANGLES)
+        ranges,triangles=mesh.assembly_ranges(a,tuple(row["id"] for row in p),active_faces)
+        if version == 2:
+            triangle_remaining -= len(triangles)
+            material_states={row["id"]:row["state"] for row in p}
+            draw_states=[material_states[span["material"]] for span in ranges]
+            if "darken" in draw_states and any(state != "darken" for state in draw_states[draw_states.index("darken"):]):
+                fail("assembly", "darkening ranges must be terminal")
+        for _,_,face in active_faces:
             for point in face.positions:
                 if max(map(abs,mesh.srt(point,a["transform"])))>128: fail("assembly","position exceeds 128")
             if any(max(map(abs,u))>4096 for u in face.uv): fail("assembly","UV exceeds finite bound")
-        producers.append(RetainedProducer(a,p,fixed_camera(strict_json(iv["camera"],image.node_id)),ranges,triangles))
-    f=fragments(strict_json(fv["recipe"],receiver.node_id)); faces=mesh.receiver_faces(f)
-    if not 1<=len(faces)<=contract.MAX_FRAGMENTS: fail("fragments","expected 1..1024 active quads")
-    if any(len(face.positions)!=4 or max(abs(x) for p in face.positions for x in p)>128 for _,face in faces):
-        fail("fragments","invalid quad or position bound")
+        curve = rgb_curve(strict_json(iv["rgb_curve"], image.node_id)) if version == 2 else None
+        producers.append(RetainedProducer(a,p,fixed_camera(strict_json(iv["camera"],image.node_id), version=version),ranges,triangles,curve))
+    scene_lights=lights(strict_json(rv["lights"],render.node_id), version=version)
+    bindings = receiver_materials(strict_json(rv["receiver_materials"], render.node_id), len(fragment_nodes)) if version == 2 else ((0, scene_lights["ambient"]),)
+    receivers = []
+    fragment_remaining = contract.MAX_V2_FRAGMENTS if version == 2 else contract.MAX_FRAGMENTS
+    for receiver, (material, ambient) in zip(fragment_nodes, bindings, strict=True):
+        f=fragments(strict_json(node_values(receiver)["recipe"],receiver.node_id), version=version)
+        faces=mesh.receiver_faces(f)
+        if not 1<=len(faces)<=fragment_remaining: fail("fragments", "active quad count outside finite bank")
+        fragment_remaining -= len(faces)
+        if any(len(face.positions)!=4 or max(abs(x) for p in face.positions for x in p)>128 for _,face in faces):
+            fail("fragments","invalid quad or position bound")
+        if version == 2 and any(max(abs(x) for point in face.uv for x in point)>4096 for _,face in faces):
+            fail("fragments", "UV exceeds finite bound")
+        receivers.append(RetainedReceiver(f, faces, material, ambient))
+    if version == 2 and sum(len(p.ranges) for p in producers) + 12 + 4*len(receivers) > 80:
+        fail("assembly", "draw count exceeds 80")
     grade=strict_json(rv["grade"],render.node_id)
     object_exact(grade,("c0","c1","gain"),"grade")
     grade=dict(c0=_rgb(grade["c0"],"grade"),c1=_rgb(grade["c1"],"grade"),gain=f32(grade["gain"],0,4,"grade"))
@@ -292,9 +422,10 @@ def read(document):
     if rv["output_view"]=="retained_level0" and (width,height)!=(512,512): fail("observation","retained view requires 512 square")
     first=producers[0]
     return RetainedScene(render.node_id,tuple(sorted(nodes)),width,height,integer(rv["duration_ticks"],1,0xfffffffe,"duration"),aspect,
-                         first.assembly,first.palette,first.camera,f,camera(strict_json(rv["camera"],render.node_id)),
-                         lights(strict_json(rv["lights"],render.node_id)),grade,rv["output_view"],first.ranges,first.triangles,faces,
-                         tuple(producers),rv["observed_image"])
+                         first.assembly,first.palette,first.camera,receivers[0].recipe,camera(strict_json(rv["camera"],render.node_id)),
+                         scene_lights,grade,rv["output_view"],first.ranges,first.triangles,
+                         tuple(row for receiver in receivers for row in receiver.faces),
+                         tuple(producers),rv["observed_image"],version,tuple(receivers) if version == 2 else ())
 
 
 def lower_program(document, extent=None):
@@ -306,6 +437,8 @@ def lower_program(document, extent=None):
     from nw06_export import _root_signature
     from nw06_raster import RasterLeafProgram, RasterShader
     scene=read(document)
+    if scene.version == 2:
+        fail("lowering", "retained v2 package lowering is not available")
     if extent is not None:
         width,height=vector(extent,2,2,8192,"output extent",True)
         scene=replace(scene,width=width,height=height)

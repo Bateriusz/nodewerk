@@ -275,11 +275,18 @@ uint4 Load15(uint i){uint a=ImageWork[2u*i],b=ImageWork[2u*i+1u];return uint4(a&
 """
 
 
-def pack():
-    return HEADER+"Texture2D<float4> Color:register(t0);\nRWBuffer<uint> ImageWork:register(u0);\nRWBuffer<uint> Image:register(u1);\n"+PACK+THREAD+"""void RetainedPackCS(uint3 id:SV_DispatchThreadID){
+def pack(lookup=None):
+    correction = ""
+    table = ""
+    packed = "c"
+    if lookup is not None:
+        table = array("uint", "CorrectedRgb15", (f"{value}u" for value in lookup))
+        correction = "expanded.rgb=uint3(CorrectedRgb15[c.r],CorrectedRgb15[c.g],CorrectedRgb15[c.b]);"
+        packed = "expanded>>7u"
+    return HEADER+"Texture2D<float4> Color:register(t0);\nRWBuffer<uint> ImageWork:register(u0);\nRWBuffer<uint> Image:register(u1);\n"+table+PACK+THREAD+f"""void RetainedPackCS(uint3 id:SV_DispatchThreadID){{
     uint i=id.x;if(i>=262144u)return;uint4 c=(uint4)floor(saturate(Color.Load(int3(i%512u,i/512u,0)))*255.0+.5);
-    uint4 expanded=(c<<7u)|(c>>1u);Store15(i,expanded);Image[i]=Pack(c);
-}
+    uint4 expanded=(c<<7u)|(c>>1u);{correction}Store15(i,expanded);Image[i]=Pack({packed});
+}}
 """
 
 
