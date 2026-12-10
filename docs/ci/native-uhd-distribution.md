@@ -366,3 +366,41 @@ the amendment was designed. The source-level comparison defect is established;
 attributing that particular hosted failure to it still requires command-level
 evidence. Bounded failure capture supplies that evidence on the corrected
 candidate without weakening a failed gate.
+
+## Reconciliation with retained Debris and multipart Theta
+
+The main integrations of #121 and #119 add authored retained RDL1 and
+multipart RPT2 sources to the existing release catalog. The whole-film linker
+selects each authored raster backend and passes the requested render extent.
+Retained ownership exposes the already-validated camera width/height; both
+readers bind those camera attachments to the CFA1/master output while keeping
+producer and shadow roles at 512×512. The wire records and existing controls
+for source replay, multipart tables, light faces and re-entry remain intact.
+
+Actual Theta profile export exposed three identical fullscreen flash masks:
+their separate FHD atlas is 6,220,948 bytes, but QHD and UHD would require
+11,059,348 and 24,883,348 bytes. The bounded
+[CFA1 storage rule](../nwp-format-v1.md#whole-film-cfa1-title-mask-storage)
+shares exact prior mask allocations only for overflowing expanded atlases.
+QHD then uses 3,686,548 bytes and UHD 8,294,548, both within the existing
+8 MiB individual-blob bound. Fitting atlas bytes, row timing/fades, image masks,
+shader behavior and the source score remain unchanged. No generic cap is raised.
+
+Independent Astra and Sol design reviews approved these demonstrated repairs,
+and the coordinator recorded [PROCEED](https://github.com/Bateriusz/nodewerk/pull/172#issuecomment-7591981549)
+under the owner's existing integration authorization. Acceptance includes real
+authored source closure at all three profiles, Python and compiled C++ reader
+positives, a transposed retained camera bank whose isolated proof still passes,
+closed atlas alias negatives and format-valid source-tamper rejection. Codec
+fixtures prove structural/source behavior only. Published-head review, actual
+Windows integration and post-merge production remain separately observed.
+
+The subsequent #120 integration adds the public `nw45-stairwell` source to
+the same derived catalog. Its rounded-masonry semantics and existing native
+proof remain intact. Its private 160×90 observer is a separate single,
+untitled SDF cue: neither public raster projection nor mask sharing admits
+that extent. Both readers reject an otherwise valid retained observer bank,
+while the ordinary FHD retained cue and SDF observer remain valid. Independent
+design reviews and the [coordinator reconciliation decision](https://github.com/Bateriusz/nodewerk/pull/172#issuecomment-7592241749)
+cover this overlap; source-backed Stairwell export and verification exercise
+all three shipping profiles without replacing its existing hosted proofs.

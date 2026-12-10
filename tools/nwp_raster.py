@@ -39,15 +39,22 @@ def advertised(capability):
     return NEW_PIPELINE in capability.required_init_instructions
 
 
-def present(package):
-    return (advertised(package.capability)
-            or any(r.pass_family in FAMILIES for r in package.resources)
-            or any(r.family in FAMILIES for r in (*package.root_signatures, *package.shaders))
-            or any(i.opcode == NEW_PIPELINE for i in package.initialization)
-            or any(i.opcode in NEW_FRAME for i in package.frame))
+def present(package, other=None):
+    own = (any(p.type == "raster_parts_v2" for p in package.parameters)
+           or any(r.pass_family in FAMILIES for r in package.resources)
+           or any(r.family in FAMILIES for r in (*package.root_signatures, *package.shaders)))
+    if own:
+        return True
+    if other is None:
+        return (advertised(package.capability)
+                or any(i.opcode == NEW_PIPELINE for i in package.initialization)
+                or any(i.opcode in NEW_FRAME for i in package.frame))
+    spans = {i for a, b in other.body_spans for i in range(a, b)}
+    return (any(i.opcode == NEW_PIPELINE and at not in other.init_indices for at, i in enumerate(package.initialization))
+            or any(i.opcode in NEW_FRAME and at not in spans for at, i in enumerate(package.frame)))
 
 
-def descriptor_shape(resource):
+def _v1_descriptor_shape(resource):
     """Only exact new-family shapes may defer the *duplicate slot* check.
 
     This is deliberately not an acceptance predicate: ordinary size/limits
@@ -59,9 +66,8 @@ def descriptor_shape(resource):
     if r.pass_family == INIT:
         if r.kind != "buffer" or (r.width, r.height, r.depth) != (0, 0, 0):
             return False
-        if not 0 <= r.binding_slot < len(STORAGE):
-            return False
-        if (r.name, r.usage, r.format) != STORAGE[r.binding_slot]:
+        if (not 0 <= r.binding_slot < len(STORAGE)
+                or (r.name, r.usage, r.format) != STORAGE[r.binding_slot]):
             return False
         size = r.size_bytes
         if r.binding_slot <= 2:
@@ -84,6 +90,15 @@ def descriptor_shape(resource):
     return False  # output and clock have existing ordinary alias descriptors
 
 
+def descriptor_shape(resource):
+    from nwp_raster_multipart import storage_shape
+
+    r = resource
+    return (_v1_descriptor_shape(r) or
+            (r.pass_family == INIT and r.kind == "buffer" and not (r.width or r.height or r.depth)
+             and not (r.binding_space or r.flags) and r.array_size == r.mip_levels == 1 and storage_shape(r)))
+
+
 @dataclass(frozen=True)
 class RasterBank:
     graphics_root: int
@@ -101,6 +116,7 @@ class RasterBank:
     width: int
     height: int
     body: tuple
+    parts: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -114,6 +130,7 @@ class RasterOwnership:
     body_spans: tuple[tuple[int, int], ...]
     # Exact root parameter -> resource role views validated at every use.
     bindings: tuple[tuple[int, int, int], ...]
+    part_table_ids: frozenset[int] = frozenset()
 
     def binds(self, root_id, parameter, resource_id):
         return (root_id, parameter, resource_id) in self.bindings
@@ -147,11 +164,11 @@ def _unique(records, id_field):
     return result
 
 
-def _root(record, family, bindings):
+def _root(record, family, bindings, *, version=1):
     # Dense ordering is part of the ordinary compiler ABI, not a name fallback.
     expected = tuple((name, usage, slot, 0, i) for i, (name, usage, slot) in enumerate(bindings))
     actual = tuple((b.name, b.usage, b.slot, b.space, b.root_parameter) for b in record.bindings)
-    require(record.family == family and record.convention == family + ".v1"
+    require(record.family == family and record.convention == f"{family}.v{version}"
             and actual == expected and record.dword_cost == len(expected),
             "raster root has an undeclared binding form")
     import nwp_package as nwp
@@ -168,9 +185,11 @@ def _shader(record, family, root_id, entry, target, group):
             (family, root_id, entry, target, *group, 0), "raster shader role, stage or root mismatch")
 
 
-def parse_ownership(package):
+def parse_ownership(package, other=None):
     """Return a proof for every supplied new record, or raise RasterError."""
-    require(present(package) and advertised(package.capability), "raster closure requires its capability opcode")
+    import nwp_raster_multipart as multipart
+
+    require(present(package, other) and advertised(package.capability), "raster closure requires its capability opcode")
     require(not package.history and not package.release_checkpoints, "stateless raster closure contains history")
     resources = _unique(package.resources, "resource_id")
     roots = _unique(package.root_signatures, "root_signature_id")
@@ -197,19 +216,31 @@ def parse_ownership(package):
     require(alias(clock, "params", "cbv", FLOAT4, 64) and alias(output, "output", "uav", UINT),
             "raster clock/output alias descriptors differ from the ordinary package ABI")
 
+    part_tables, table_by_root = multipart.tables(package.parameters, resources)
+    uploads = {}
     pipelines = {}
     init_blocks = []
     claimed_init = set()
     created_resources, created_roots, created_shaders = set(), set(), set()
     init = tuple(package.initialization)
+    other_init = other.init_indices if other else frozenset()
+    other_spans = dict(other.body_spans) if other else {}
     i = 0
     while i < len(init):
+        if i in other_init:
+            i += 1
+            continue
         op = init[i]
         if op.opcode == "init.create_resource":
             rid, = _args(op, op.opcode, ("resource_ref",))
             require(rid in resources and rid not in created_resources, "missing or duplicate resource creation")
             created_resources.add(rid)
             if rid in new_resources: claimed_init.add(i)
+        elif op.opcode == "init.upload_resource" and len(op.operands) == 1 and op.operands[0].value in part_tables:
+            rid, = _args(op, op.opcode, ("resource_ref",))
+            require(rid in created_resources and rid not in uploads, "raster table upload must follow unique creation")
+            uploads[rid] = i
+            claimed_init.add(i)
         elif op.opcode == "init.create_root_signature":
             rid, = _args(op, op.opcode, ("root_signature_ref",))
             require(rid in roots and rid not in created_roots, "missing or duplicate root creation")
@@ -275,6 +306,7 @@ def parse_ownership(package):
         _exact(seq[-1], "frame.present", ("resource_ref", 2))
         candidates = [(0, len(seq) - 1)]
     banks = {}
+    multipart_banks = {}
     binding_views = set()
 
     def resource(rid, slot=None, family=INIT):
@@ -283,6 +315,8 @@ def parse_ownership(package):
         return resources[rid]
 
     for start, stop in candidates:
+        if other_spans.get(start) == stop:
+            continue
         require(stop >= start, "truncated mixed-cue suffix")
         body = seq[start:stop]
         touches = any(op.opcode in NEW_FRAME or any(
@@ -307,6 +341,14 @@ def parse_ownership(package):
         resource(vertex, 3); resource(index, 4)
         gr, = _args(body[4], "frame.set_graphics_root_signature", ("root_signature_ref",))
         require(gr in new_roots and roots[gr].family == SURFACE, "missing graphics surface root")
+        if roots[gr].convention == SURFACE + ".v2":
+            table = table_by_root.get(gr)
+            require(table is not None and part_tables[table][0].root == gr, "frame does not start with the first declared part")
+            bank = multipart.frame_bank(body, table, part_tables[table], color, depth, c.width, c.height,
+                                        vertex, index, resources, roots, shaders, pipelines, binding_views)
+            require(multipart_banks.setdefault(table, bank) == bank, "re-entry must repeat the original multipart commands")
+            spans.append((start, stop))
+            continue
         count = len(roots[gr].bindings) - 2
         require(count in (1, 2), "surface requires one or two material images")
         _root(roots[gr], SURFACE, [("time", "cbv", 0),
@@ -356,7 +398,7 @@ def parse_ownership(package):
         else:
             banks[gr] = preliminary
         spans.append((start, stop))
-    require(banks, "new raster records have no reachable raster body")
+    require(banks or multipart_banks, "new raster records have no reachable raster body")
 
     used_resources, used_roots, used_shaders, used_blocks = set(), set(), set(), set()
     result_banks = []
@@ -430,23 +472,39 @@ def parse_ownership(package):
             for level, (block, count) in enumerate(zip(image_blocks, candidates[0])):
                 consume(block, (f"image{image_index}",), (image,),
                         "RasterImageCS" if level == 0 else "RasterMipCS", count)
+        require(all(_v1_descriptor_shape(resources[rid]) for rid in bank_resources), "mixed raster versions in one bank")
         require(order == sorted(order), "bank generators do not follow the prescribed dependency order")
         require(not (used_resources & bank_resources or used_roots & bank_roots or used_shaders & bank_shaders),
                 "two raster banks overlap ownership")
         used_resources.update(bank_resources); used_roots.update(bank_roots); used_shaders.update(bank_shaders)
         result_banks.append(RasterBank(gr, out_root, frozenset(bank_resources), frozenset(bank_roots),
             frozenset(bank_shaders), vertex, index, args, color, depth, images, instance, width, height, body))
+    require(set(multipart_banks) == set(part_tables) == set(uploads), "orphan raster part table or missing upload")
+    for table, bank in multipart_banks.items():
+        owned, bank_roots, bank_shaders, bank_blocks = multipart.prove_initialization(
+            bank, uploads[table], init_blocks, resources, roots, shaders, binding_views)
+        require(not (used_resources & owned or used_roots & bank_roots or used_shaders & bank_shaders
+                     or used_blocks & bank_blocks), "two raster banks overlap ownership")
+        used_resources.update(owned)
+        used_roots.update(bank_roots)
+        used_shaders.update(bank_shaders)
+        used_blocks.update(bank_blocks)
+        first = bank.parts[0]
+        images = tuple(dict.fromkeys((*(p.material for p in bank.parts), *bank.masks)))
+        result_banks.append(RasterBank(first.root, bank.output_root, frozenset(owned), frozenset(bank_roots),
+            frozenset(bank_shaders), bank.vertex, bank.index, first.arguments, bank.color, bank.depth,
+            images, first.instance, bank.width, bank.height, bank.body, bank.parts))
     require(used_resources == new_resources and used_roots == new_roots and used_shaders == new_shaders
             and used_blocks == {b[0] for b in init_blocks}, "orphan raster resource, root, shader or initializer")
     # The exact parser above consumes all new initialization. No legacy command
     # may smuggle an owned resource or root into another epoch.
     for index, op in enumerate(init):
-        if index in claimed_init: continue
+        if index in claimed_init or index in other_init: continue
         require(op.opcode != NEW_PIPELINE and not any(
             a.value in (new_resources if a.type == "resource_ref" else new_roots if a.type == "root_signature_ref" else new_shaders)
             for a in op.operands if a.type in ("resource_ref", "root_signature_ref", "shader_ref")),
             "unclaimed initializer references owned raster records")
-    owned_frame_indices = {i for start, stop in spans for i in range(start, stop)}
+    owned_frame_indices = {i for start, stop in (*spans, *other_spans.items()) for i in range(start, stop)}
     for index, op in enumerate(seq):
         if index in owned_frame_indices: continue
         require(op.opcode not in NEW_FRAME and not any(
@@ -461,4 +519,13 @@ def parse_ownership(package):
                 rid, = _args(op, "init.create_resource", ("resource_ref",))
                 require(rid in (1, 2), "standalone raster has an undeclared initialization operation")
     return RasterOwnership(tuple(result_banks), frozenset(used_resources), frozenset(used_roots),
-        frozenset(used_shaders), frozenset(claimed_init), tuple(spans), tuple(sorted(binding_views)))
+        frozenset(used_shaders), frozenset(claimed_init), tuple(spans), tuple(sorted(binding_views)), frozenset(part_tables))
+
+
+def combine_ownership(left, right):
+    if left is None or right is None:
+        return left or right
+    return RasterOwnership(left.banks + right.banks, left.resource_ids | right.resource_ids,
+                           left.root_ids | right.root_ids, left.shader_ids | right.shader_ids,
+                           left.init_indices | right.init_indices, tuple(sorted(left.body_spans + right.body_spans)),
+                           tuple(sorted(left.bindings + right.bindings)), left.part_table_ids | right.part_table_ids)

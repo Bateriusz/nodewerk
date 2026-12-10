@@ -24,10 +24,23 @@ OPERATORS = {
         "light": ("light", "cpu")}, {
         "duration_ticks": "int", "content_aspect": "int2", "screen_layers": "string"}),
 }
+RENDER_OPERATORS = frozenset({"nw.render.raster_passes", "nw.render.multipart"})
+OPERATORS.update({
+    "nw.texture.channels15": ("texture", "logical", {}, {"recipe": "string"}),
+    "nw.mesh.displaced_pair": ("mesh", "logical", {"height": ("texture", "logical")}, {"recipe": "string"}),
+    "nw.scene.repeated_affine": ("scene", "cpu", {}, {"recipe": "string"}),
+    "nw.camera.tracked": ("camera", "cpu", {}, {"recipe": "string"}),
+    "nw.render.multipart": ("image", "gpu", {
+        "mesh": ("mesh", "gpu"), "scene": ("scene", "gpu"), "camera": ("camera", "cpu"),
+        **{f"image{i}": ("texture", "gpu") for i in range(6)}}, {
+        "duration_ticks": "int", "content_aspect": "int2", "clock": "string",
+        "parts": "string", "layers": "string", "checker_motion": "string"}),
+})
 OPTIONAL_PARAMETERS = {"nw.render.raster_passes": frozenset({"screen_layers"})}
 OPTIONAL_INPUTS = {"nw.material.raster_pass": frozenset({"previous"})}
 INITIALIZATION_ONLY = frozenset({
-    "nw.mesh.box", "nw.mesh.subdivide", "nw.texture.layered", "nw.scene.affine"})
+    "nw.mesh.box", "nw.mesh.subdivide", "nw.texture.layered", "nw.scene.affine",
+    "nw.texture.channels15", "nw.mesh.displaced_pair", "nw.scene.repeated_affine"})
 RASTER_OPERATORS = frozenset(OPERATORS)
 INIT_FAMILY = "compute.nw06.raster_init"
 SURFACE_FAMILY = "graphics.nw06.raster_surface"

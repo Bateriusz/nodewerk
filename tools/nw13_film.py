@@ -346,7 +346,9 @@ def admit_film(document, root, *, portable_scene=False, **dispatch_options):
                 native_epsilon=film_solid_surface.fp32(float(_literal(epsilon))))
         if layered:
             import film_solid_postlight_proof
-            film_solid_postlight_proof.certify(scene,settings,dispatch,packed)
+            rounded_bounds=film_solid_postlight_proof.certify(scene,settings,dispatch,packed)
+            if rounded_bounds:
+                workload["solid_surface_rounded_rect_bounds"]=rounded_bounds
     elif workload["work_units"] > workload["work_limit"]:
         raise ValueError(f"film per-frame work {workload['work_units']} exceeds the {dispatch.profile} "
                          f"evaluation budget {workload['work_limit']} for {dispatch.width}x{dispatch.height}")
@@ -928,7 +930,8 @@ def emit_reconstruction(document, root, *, entry_point, **dispatch):
         raise ValueError("analytic surface reconstruction guides not implemented")
     if film_projected_surface_hlsl.MARKER in source:
         raise ValueError("projected_surface fields require Common, not DLSS/DLAA reconstruction")
-    if film_solid_surface.MARKER in source or film_solid_surface.POSTLIGHT_MARKER in source:
+    if any(marker in source for marker in (film_solid_surface.MARKER,film_solid_surface.POSTLIGHT_MARKER,
+                                          film_solid_surface.ROUNDED_RECT_MARKER)):
         raise ValueError("solid-surface fields require Common, not DLSS/DLAA reconstruction")
     if "#define MEDIA_COUNT " in source:
         raise ValueError("film media is only qualified for Common, not DLSS/DLAA reconstruction")

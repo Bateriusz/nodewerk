@@ -13,6 +13,7 @@ import struct
 
 import film_surface_screen
 import nwp_raster
+import nw06_retained_layout as retained
 from offline_shader_pack import validate_dxil_container
 from solid_surface_shader_verify import IDENT, PARTS, sha
 
@@ -26,10 +27,20 @@ def need(condition, message):
 # allowlist. The old SolidSurfaceReplay keeps its separate three-role grammar.
 ROLES = {
     **{entry:("cs_6_0",(64,1,1),nwp_raster.INIT) for entry in (
-        "RasterSeedCS","RasterSubdivideCS","RasterMeshCS","RasterInstanceCS","RasterImageCS","RasterMipCS")},
+        "RasterSeedCS","RasterSubdivideCS","RasterMeshCS","RasterInstanceCS","RasterImageCS","RasterMipCS",
+        "RasterWorkCS","RasterFilterCS","RasterStoreCS","RasterDisplaceCS","RasterBoundsCS","RasterCenterCS","RasterArgsCS")},
     "RasterVS":("vs_6_0",(1,1,1),nwp_raster.SURFACE),
     "RasterPS":("ps_6_0",(1,1,1),nwp_raster.SURFACE),
     "RasterOutputCS":("cs_6_0",(8,8,1),nwp_raster.OUTPUT),
+    **{entry:("cs_6_0",(64,1,1),retained.INIT) for entry in (
+        "RetainedProducerCS","RetainedReceiverCS","RetainedAttenuationCS","RetainedPackCS","RetainedMipCS")},
+    "RetainedArgsCS":("cs_6_0",(1,1,1),retained.INIT),
+    "RetainedPoseCS":("cs_6_0",(64,1,1),retained.OUTPUT),
+    "RetainedOutputCS":("cs_6_0",(8,8,1),retained.OUTPUT),
+    **{entry:("vs_6_0",(1,1,1),retained.SURFACE) for entry in (
+        "RetainedProducerVS","RetainedShadowVS","RetainedCameraVS")},
+    **{entry:("ps_6_0",(1,1,1),retained.SURFACE) for entry in (
+        "RetainedProducerPS","RetainedShadowPS","RetainedAmbientPS","RetainedLightPS","RetainedPostPS")},
     **{entry:("cs_6_0",(8,8,1),"compute.math_noise") for entry in (
         "CSMain","FilmPrepare","FilmRefit","FilmCompose",*film_surface_screen.ENTRIES,
         *film_surface_screen.DOF_ENTRIES,"FilmSurfaceFinalize")},

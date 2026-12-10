@@ -1046,7 +1046,7 @@ def generate_player_source(
     )
     nw06_runtime = not temporal_fixed_step and (
         "player.nw06.absolute-tick-camera" in runtime_implementations
-        or "nw.render.raster_passes" in retained.get("code", ())
+        or bool(set(retained.get("code", ())) & nw06_export.RENDER_OPERATORS)
     )
     timeline = manifest.get("timeline", {})
     ticks_per_second = int(timeline.get("ticks_per_second", 48_000))
@@ -2054,7 +2054,7 @@ def _graph_render_dimensions(
     graph-pass rename cannot silently change the certified artifact size.
     """
 
-    if any(node.operator_id == "nw.render.raster_passes" for node in optimized.nodes):
+    if any(node.operator_id in nw06_export.RENDER_OPERATORS for node in optimized.nodes):
         import nw06_raster
         return nw06_raster.effective_render_extent(document)
 

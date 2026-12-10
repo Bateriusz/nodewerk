@@ -1,6 +1,7 @@
 """Primitive wire and ownership tests; none of these claims native drawing."""
 from dataclasses import replace
 from pathlib import Path
+import struct
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
@@ -67,7 +68,11 @@ int main(int argc,char** argv){
     return 0;
 }
 ''',encoding="utf-8")
-    source=tmp_path/"raster.nwp";source.write_bytes(nwp.encode_package(raster_source_model()))
+    sources = []
+    for name in ("candytron-opening/bunt.nwgraph", "theta/wormhole.nwgraph"):
+        source = tmp_path / (Path(name).stem + ".nwp")
+        source.write_bytes(nwp.encode_package(raster_source_model(name)))
+        sources.append(source)
     for frozen,enabled in ((0,0),(0,1),(1,0),(1,1)):
         binary=tmp_path/f"reader-{frozen}-{enabled}"
         result=subprocess.run([cxx,"-std=c++20","-O1",f"-DNW05_FROZEN_EMBEDDED_SPECIALIZATION={frozen}",
@@ -76,8 +81,12 @@ int main(int argc,char** argv){
             capture_output=True,text=True,timeout=120)
         assert result.returncode==0,result.stderr
         assert (b"nw06.params." in binary.read_bytes())==bool(enabled)
-        result=subprocess.run([str(binary),str(source)],capture_output=True,text=True,timeout=20)
-        assert result.returncode==1-enabled,result.stderr
+        assert (b"RasterArgsCS" in binary.read_bytes())==bool(enabled)
+        for source in sources:
+            result=subprocess.run([str(binary),str(source)],capture_output=True,text=True,timeout=20)
+            # The frozen feature-off decoder keeps its 16-byte scalar payload cap.
+            expected = 3 if frozen and not enabled and source.stem == "wormhole" else 1 - enabled
+            assert result.returncode == expected, (source.name, result.stderr)
 
 
 def primitive_diagnostics(init, frame, resources, shaders, roots):
@@ -123,8 +132,8 @@ def test_raster_mesh_rejects_bad_stride_and_partial_triangle():
         assert "package_indexed_mesh" in primitive_diagnostics(init, frame, changed, shaders, roots)
 
 
-def raster_source_model():
-    """Use the real saved Bunt source/lowering; payloads are structural fixtures.
+def raster_source_model(sample="candytron-opening/bunt.nwgraph"):
+    """Use real saved source and lowering with structural container fixtures.
 
     This is deliberately not a rendering test. Actual development-DXC and
     qualified Windows captures are separate evidence and cannot be substituted
@@ -133,7 +142,7 @@ def raster_source_model():
     import nw03_compiler as compiler
     import nw06_raster as raster
     from test_nw03_package_contract import make_dxil_container
-    source = Path(raster.__file__).resolve().parents[1] / "samples/candytron-opening/bunt.nwgraph"
+    source = Path(raster.__file__).resolve().parents[1] / "samples" / sample
     document = compiler.load_graph(source)
     leaf = raster.lower_program(document)
     shaders = [nwp.ShaderRecord(role.shader_id, role.generated.entry_point, role.generated.target,
@@ -146,6 +155,63 @@ def raster_source_model():
         root_signatures=list(leaf.roots), initialization=list(leaf.initialization),
         frame=[*leaf.frame_body, op("frame.present", ("resource_ref",2))], shaders=shaders, flags=0)
     return with_capability(result)
+
+
+def theta_linked_model():
+    """Lower the real mixed master, using only structural shader containers."""
+    import hashlib
+    import nw03_compiler as compiler
+    import nw20_composition as composition
+    import nw20_whole_film as whole
+    from test_nw03_package_contract import make_dxil_container
+
+    source = Path(__file__).resolve().parents[1] / "samples/theta/theta.nwgraph"
+    document = compiler.load_graph(source)
+    film = composition.read(document)
+    resources, params, init, frame, selected, generated, _ = whole.lower_program(
+        document, film, whole.overlay_atlas(film), (1920, 1080))
+    root_ids = whole.shader_root_ids(init)
+    stage_types = {"cs_6_0": 5, "vs_6_0": 1, "ps_6_0": 0}
+    shaders = [nwp.ShaderRecord(i, s.entry_point, s.target, make_dxil_container(shader_type=stage_types[s.target]),
+                                root_ids[i], s.family, *s.thread_group) for i, s in enumerate(generated, 1)]
+    fingerprint = "sha256:v1:" + hashlib.sha256(source.read_bytes() + b"structural-test-fixture").hexdigest()
+    return with_capability(nwp.NwpPackage(capability=nwp.CapabilityRecord(compiler_fingerprint=fingerprint),
+        resources=resources, parameters=params, initialization=init, frame=frame, shaders=shaders,
+        root_signatures=whole.program_roots(selected), audio_song=film.score, flags=nwp.AUDIO_EXTENSION_FLAG))
+
+
+def malformed_part_models(model):
+    from nwp_raster_multipart import decode, HEADER, ROW, TYPE
+
+    table = next(p for p in model.parameters if p.type == TYPE)
+    _, (band_a, band_b, flash) = decode(table.value)
+    capacity = max(p.first_index + p.index_count for p in (band_a, band_b, flash))
+    for name, row, field, word in (
+        ("overlapping-index-range", 1, 4, band_a.first_index),
+        ("index-capacity", 1, 4, capacity - 3),
+        ("index-overflow", 1, 4, 0xfffffffc),
+        ("overlapping-vertex-range", 1, 6, band_a.first_vertex),
+        ("instance-capacity", 2, 10, flash.instance_count + 1),
+        ("nonzero-first-instance", 0, 9, 1),
+        ("foreign-material-resource", 1, 14, band_a.material),
+        ("foreign-argument-resource", 1, 1, band_a.arguments),
+        ("stale-graphics-root", 1, 13, band_a.root),
+        ("nonzero-reserved", 2, 15, 1),
+    ):
+        changed = bytearray(table.value)
+        struct.pack_into("<I", changed, HEADER.size + row * ROW.size + field * 4, word)
+        yield name, replace(model, parameters=[replace(p, value=bytes(changed)) if p == table else p
+                                               for p in model.parameters])
+    upload = next(i for i, instruction in enumerate(model.initialization) if instruction ==
+                  op("init.upload_resource", ("resource_ref", table.parameter_id)))
+    init = list(model.initialization)
+    init.append(init.pop(upload))
+    yield "late-table-upload", replace(model, initialization=init)
+    init.pop()
+    yield "missing-table-upload", replace(model, initialization=init)
+    roots = [replace(root, convention=root.family + ".v1") if root.root_signature_id == band_b.root else root
+             for root in model.root_signatures]
+    yield "mixed-root-conventions", replace(model, root_signatures=roots)
 
 
 def with_capability(model):
@@ -213,6 +279,51 @@ def test_actual_raster_source_has_closed_ownership_and_public_roundtrip():
     assert not nwp.validate_package_model(model)
     encoded = nwp.encode_package(model)
     assert nwp.encode_package(nwp.decode_package(encoded)) == encoded
+
+
+def test_multipart_ranges_linked_relocation_and_plan(monkeypatch):
+    import nw05_schedule as schedule
+    import nwp_raster as raster
+    from nwp_raster_multipart import TYPE, decode
+
+    direct = raster_source_model("theta/wormhole.nwgraph")
+    linked = theta_linked_model()
+    banks = []
+    for model in (direct, linked):
+        table = next(p for p in model.parameters if p.type == TYPE)
+        rid, rows = decode(table.value)
+        proof = raster.parse_ownership(model)
+        assert len(proof.banks) == 1 and proof.banks[0].parts == rows
+        assert rid == table.parameter_id and table.name == f"nw.buffer.init.{rid}"
+        assert proof.part_table_ids == frozenset({rid}) and len(table.value) == 208
+        assert [(p.first_index, p.index_count, p.first_vertex, p.vertex_count, p.instance_count) for p in rows] == [
+            (0, 6132, 0, 2056, 26), (6132, 6132, 2056, 2056, 26), (12264, 6, 4112, 4, 1)]
+        assert rows[0].instance == rows[1].instance != rows[2].instance
+        banks.append((rid, rows))
+
+        encoded = nwp.encode_package(model)
+        assert nwp.encode_package(nwp.decode_package(encoded)) == encoded
+        logical = schedule.build_logical_schedule(model, frames_in_flight=2)
+        resources = {resource.resource_id: resource for resource in logical.resources}
+        table_resource = resources[rid]
+        assert table_resource.lifetime.persistent and not table_resource.alias_eligible
+        assert [a.state for a in table_resource.access if a.opcode == "init.dispatch"] == ["NON_PIXEL_SHADER_RESOURCE"] * 3
+        assert not any(a.phase == "frame" for a in table_resource.access)
+        for row in rows:
+            uses = [a for a in resources[row.arguments].access if a.phase == "frame"]
+            assert len(uses) == 1 and (uses[0].opcode, uses[0].state) == ("frame.execute_indirect", "INDIRECT_ARGUMENT")
+        for name, changed in malformed_part_models(model):
+            valid, diagnostics = nwp.validate_package_bytes(encode_invalid(changed, monkeypatch))
+            assert not valid and any(d["code"] == "package_raster_schedule" for d in diagnostics), (name, diagnostics)
+
+    (direct_table, direct_rows), (linked_table, linked_rows) = banks
+    assert direct_table != linked_table
+    for before, after in zip(direct_rows, linked_rows):
+        for field in ("arguments", "vertex", "index", "instance", "vs", "ps", "root", "material"):
+            assert getattr(before, field) != getattr(after, field), field
+    cues = [tuple(o.value for o in instruction.operands) for instruction in linked.frame
+            if instruction.opcode == "frame.select_cue"]
+    assert cues[:3] == [(0, 333914, 0), (333914, 834783, 0), (834783, 1001740, 834783)]
 
 
 def test_public_raster_decoders_reject_closed_schedule_mutations(monkeypatch):
@@ -351,6 +462,16 @@ def test_cpp_raster_reader_and_two_bank_planner_reject_reencoded_mutations(tmp_p
         run=subprocess.run([str(binary),str(source),str(output),"roundtrip"],capture_output=True,text=True,timeout=20)
         assert run.returncode==3 and "package_" in run.stderr,(name,run.stderr)
 
+    for multipart in (raster_source_model("theta/wormhole.nwgraph"), theta_linked_model()):
+        source.write_bytes(nwp.encode_package(multipart))
+        run=subprocess.run([str(binary),str(source),str(output),"roundtrip"],capture_output=True,text=True,timeout=20)
+        assert run.returncode==0,run.stderr
+        assert output.read_bytes()==source.read_bytes()
+        for name,changed in malformed_part_models(multipart):
+            source.write_bytes(encode_invalid(changed,monkeypatch))
+            run=subprocess.run([str(binary),str(source),str(output),"roundtrip"],capture_output=True,text=True,timeout=20)
+            assert run.returncode==3 and "package_raster_schedule" in run.stderr,(name,run.stderr)
+
     def change_operand(frame,index,operand,value):
         args=list(frame[index].operands)
         args[operand]=replace(args[operand],value=value)
@@ -477,3 +598,53 @@ def test_cpp_raster_reader_and_two_bank_planner_reject_reencoded_mutations(tmp_p
         changes.append(("active-root3",replace(opening,frame=frame)))
         for name,changed in changes:
             reject_linked(f"dormant-{extent}-{name}",changed)
+
+def test_changed_valid_multipart_table_cannot_inherit_source_replay():
+    import sys
+    import struct
+    import pytest
+    root=Path(__file__).resolve().parents[1]
+    sys.path.insert(0,str(root/"tools/ci"))
+    import nw03_compiler as compiler
+    import nw20_composition
+    import release_sample_delivery
+    model=theta_linked_model()
+    document=compiler.load_graph(root/"samples/theta/theta.nwgraph")
+    film=nw20_composition.read(document)
+    release_sample_delivery.check_raster_program(document,film,model)
+    parameters=list(model.parameters)
+    index=next(i for i,p in enumerate(parameters) if p.type=="raster_parts_v2")
+    payload=bytearray(parameters[index].value)
+    # A shorter valid instance range keeps every resource, shader and binding.
+    struct.pack_into("<I",payload,16+10*4,25)
+    parameters[index]=replace(parameters[index],value=bytes(payload))
+    changed=nwp.decode_package(nwp.encode_package(replace(model,parameters=parameters)),allow_dev=True)
+    with pytest.raises(ValueError,match="disagrees with source"):
+        release_sample_delivery.check_raster_program(document,film,changed)
+
+
+def test_archived_theta_tripod_inverse_cannot_inherit_source_replay():
+    import pytest
+    import nw03_compiler as compiler
+    import nw20_composition
+    root = Path(__file__).resolve().parents[1]
+    sys.path.insert(0, str(root / "tools/ci"))
+    import release_sample_delivery as delivery
+
+    doc = compiler.load_graph(root / "samples/theta/theta.nwgraph")
+    film = nw20_composition.read(doc)
+    package = theta_linked_model()
+    delivery.check_raster_program(doc, film, package)
+
+    params = list(package.parameters)
+    index = next(i for i, p in enumerate(params) if p.parameter_id == 23)
+    payload = bytearray(params[index].value)
+    # Archived Windows 519114bf master. These are the six affine [0,2]
+    # residues recorded in parameter 23 beneath the rotating tetrahedra.
+    for slot, offset in enumerate((344, 484, 1324, 1464, 2304, 2444)):
+        assert payload[offset:offset+4] == bytes(4)
+        payload[offset:offset+4] = bytes.fromhex("bc08f223" if slot % 2 else "bc08f2a3")
+    params[index] = replace(params[index], value=bytes(payload))
+    stale = nwp.decode_package(nwp.encode_package(replace(package, parameters=params)), allow_dev=True)
+    with pytest.raises(ValueError, match="disagrees with source"):
+        delivery.check_raster_program(doc, film, stale)

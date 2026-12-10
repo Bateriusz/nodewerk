@@ -6,12 +6,15 @@ render frames, qualify physical hardware or publish production downloads.
 """
 from copy import deepcopy
 from dataclasses import replace
+import base64
 import json
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
+import zlib
 
 import pytest
 
@@ -100,6 +103,20 @@ def test_sample_enrollment_includes_public_only(monkeypatch, plan):
     samples = [t for t in catalog if t["kind"] == "sample"]
     assert [t["id"] for t in samples] == ["sample.theta"]
     assert samples[0]["inputs"] == public["inputs"]
+
+
+def test_real_public_samples_preserve_catalog_and_fixture_exclusions(plan):
+    samples = rs.catalog(ROOT, plan["source"])
+    public = {slug for slug, item in samples.items()
+              if slug not in rs.FIXTURES and item.get("fixture_only") is not True}
+    actual = {t["slug"] for t in plan["targets"] if t["kind"] == "sample"}
+    assert actual == public
+    assert {"debris-village-study", "theta", "candytron-opening", "nw45-stairwell"} <= actual
+    assert not actual.intersection(rs.FIXTURES)
+    for slug in actual:
+        target = shipping.selected(plan, "sample." + slug)
+        assert target["inputs"] == samples[slug]["inputs"]
+        assert target["graph"] == samples[slug]["graph"]
 
 
 @pytest.mark.parametrize("identifier", [t["id"] for t in shipping.catalog(ROOT, "HEAD") if t["kind"] == "native"])
@@ -275,6 +292,158 @@ def test_public_bunt_three_profiles_reopen_source_and_all_shader_roots(tmp_path,
     seal_film_fixture(out, plan, target, profiles)
     with pytest.raises(ValueError, match="independent lowering"):
         shipping.verify(plan, target["id"], out)
+
+
+@pytest.mark.parametrize("slug", ["debris-village-study", "theta"])
+def test_public_retained_and_multipart_films_three_profiles_reopen_source(tmp_path, codec_dxc, plan, slug):
+    import nw06_retained_layout as retained_abi
+    import nwp_raster
+    import nwp_retained
+    from test_ci_film_atlas_aliases import pack_atlas
+
+    target = shipping.selected(plan, "sample." + slug)
+    target, out, profiles = film_fixture(tmp_path, codec_dxc, plan, target)
+    document, film = shipping.read_film(target, out)
+    expected_source = {entry["name"] for entry in target["inputs"].values()}
+    assert set(shipping.inventory(out / "source")) == expected_source
+    for entry in target["inputs"].values():
+        assert shipping.blob((out / "source" / entry["name"]).read_bytes()) == entry["blob"]
+    declaration = shipping.object_json((out / "source/delivery.json").read_bytes())
+    assert {clip.target for clip in film.clips} == set(declaration["children"])
+    assert rs.sha(film.score) == declaration["score"]["sha256"] == target["score_sha256"]
+    assert film.credit is None and film.end == film.score_end == target["end"]
+
+    for profile in shipping.PROFILES:
+        directory = out / profile["name"]
+        model = nwp.decode_package((directory / "film.nwp").read_bytes(), allow_dev=False)
+        retained = nwp_retained.parse_ownership(model) if nwp_retained.present(model) else None
+        raster = nwp_raster.parse_ownership(model, retained) if nwp_raster.present(model, retained) else None
+        extent = tuple(profile["extent"])
+        assert {shader.target for shader in model.shaders} == {"cs_6_0", "vs_6_0", "ps_6_0"}
+        if slug == "debris-village-study":
+            bank, = retained.banks
+            assert (bank.width, bank.height) == extent
+            cameras = [r for r in model.resources if r.resource_id in bank.resources
+                       and r.pass_family == retained_abi.SURFACE and r.binding_slot in (2, 3)]
+            assert {r.binding_slot for r in cameras} == {2, 3}
+            assert all((r.width, r.height, r.size_bytes) == (*extent, 4 * extent[0] * extent[1]) for r in cameras)
+            assert film.clips[-1].target == "red-house-fragments.nwgraph"
+            assert len(retained.body_spans) == 1 and raster is None
+        else:
+            assert retained is None
+            assert raster.part_table_ids and any(bank.parts for bank in raster.banks)
+            assert all((bank.width, bank.height) == extent for bank in raster.banks)
+            # The real authored artwork is a full-screen constant mask. This
+            # independent source expansion proves every stored pixel, timing,
+            # fade, rectangle and offset without calling the atlas builder.
+            rows = []
+            for title in film.titles:
+                art = title.asset
+                pixels = zlib.decompress(base64.b64decode(art["mask"], validate=True))
+                assert art["extent"] == [16, 9] and art["center"] == [0, .5] and art["size"] == [1, 1]
+                assert pixels == b"\xff" * (16 * 9)
+                rows.append((title.start, title.end, title.fade_in, title.fade_out,
+                             (0, 0, *extent), b"\xff" * (extent[0] * extent[1])))
+            assert len(rows) == 3
+            aliases = None if profile["name"] == "FHD" else {1: 0, 2: 0}
+            expected = pack_atlas(rows, extent, score=film.score_end, aliases=aliases)
+            atlas = next(p.value for p in model.parameters if p.type == "film_overlay_v1")
+            assert atlas == expected
+            assert len(atlas) == {"FHD": 6220948, "QHD": 3686548, "UHD": 8294548}[profile["name"]]
+        shipping.verify_film(target, out, profile, profiles[profile["name"]])
+    seal_film_fixture(out, plan, target, profiles)
+    assert shipping.verify(plan, target["id"], out)["status"] == "offline-verified"
+
+
+def test_public_stairwell_three_profiles_reopen_source(tmp_path, codec_dxc, plan):
+    target = shipping.selected(plan, "sample.nw45-stairwell")
+    target, out, profiles = film_fixture(tmp_path, codec_dxc, plan, target)
+    _, film = shipping.read_film(target, out)
+    assert set(shipping.inventory(out / "source")) == {entry["name"] for entry in target["inputs"].values()}
+    for entry in target["inputs"].values():
+        assert shipping.blob((out / "source" / entry["name"]).read_bytes()) == entry["blob"]
+    declaration = shipping.object_json((out / "source/delivery.json").read_bytes())
+    assert {clip.target for clip in film.clips} == set(declaration["children"])
+    assert rs.sha(film.score) == declaration["score"]["sha256"] == target["score_sha256"]
+    assert film.credit is None and film.end == film.score_end == target["end"]
+    for profile in shipping.PROFILES:
+        shipping.verify_film(target, out, profile, profiles[profile["name"]])
+    seal_film_fixture(out, plan, target, profiles)
+    assert shipping.verify(plan, target["id"], out)["status"] == "offline-verified"
+
+
+def test_resealed_film_alias_cannot_select_another_source_mask(tmp_path, codec_dxc):
+    import nw20_composition as composition
+    from test_ci_film_atlas_aliases import HEADER, ROW
+
+    # A short independently authored A/B/A film needs aliases at QHD. Both
+    # physical regions have the same shape but different pixels, so changing
+    # the final A reference to B is format-valid and visibly source-wrong.
+    out = tmp_path / "delivery"
+    source = out / "source/fixtures/whole_film"
+    shutil.copytree(ROOT / "fixtures/whole_film", source)
+    path = source / "signal.nwgraph"
+    document = compiler.load_graph(path)
+    layers = [{"id": name, "extent": [16, 9], "center": [0, .5], "size": [1, 1],
+               "mask": base64.b64encode(zlib.compress(bytes([value]) * (16 * 9))).decode("ascii")}
+              for name, value in (("mask_a", 255), ("mask_b", 127))]
+    (source / "aliases.json").write_bytes(shipping.encode({"layers": layers}))
+    previous = "title_start"
+    for index, layer in enumerate(("mask_a", "mask_b", "mask_a")):
+        title = deepcopy(document.nodes["title_start"])
+        title.node_id = "alias_" + str(index)
+        title.operator_id = "nw.film.title"
+        title.params = {"begin": [str(3000 * index)], "end": [str(3000 * (index + 1))],
+                        "fade_in": ["0"], "fade_out": ["1"], "source": ["aliases.json"], "layer": [layer]}
+        title.inputs = {"previous": (previous, "out")}
+        document.nodes[title.node_id] = title
+        previous = title.node_id
+    document.nodes["compose"].inputs["titles"] = (previous, "out")
+    path.write_text(compiler.emit_semantic_graph_text(document), encoding="utf-8")
+    document = compiler.load_graph(path)
+    film = composition.read(document)
+    target = {"id": "fixture.aliases", "kind": "film", "graph": "fixtures/whole_film/signal.nwgraph"}
+    profile = shipping.PROFILES[1]
+    exported = tmp_path / "QHD-export"
+    report = whole.export(document, exported, dxc="synthetic-codec-test", generic_assets=True,
+                          render_profile=profile["render_profile"])
+    raw = (exported / "film.nwp").read_bytes()
+    evidence = {"role": shipping.FILM_ROLE, "extent": profile["extent"],
+                "inbox_imports": [], "shared_build": "shared-film-build"}
+
+    def install(payload, atlas):
+        image = pe(payload)
+        report.update(delivery_state="whole-film-executable", native_assets_verified=True,
+                      package_bytes=len(payload), package_sha256=rs.sha(payload), title_sha256=rs.sha(atlas),
+                      executable_bytes=len(image), executable_sha256=rs.sha(image))
+        directory = out / profile["name"]
+        directory.mkdir(exist_ok=True)
+        for name, value in (("film.nwp", payload), ("nodewerk-player.exe", image), ("composition.json", shipping.encode(report))):
+            (directory / name).write_bytes(value)
+
+    model = nwp.decode_package(raw, allow_dev=False)
+    atlas = next(p.value for p in model.parameters if p.type == "film_overlay_v1")
+    offsets = [ROW.unpack_from(atlas, HEADER.size + ROW.size * i)[6] for i in range(3)]
+    assert offsets[0] == offsets[2] != offsets[1]
+    install(raw, atlas)
+    shipping.verify_film(target, out, profile, evidence)
+
+    tampered = bytearray(atlas)
+    struct.pack_into("<I", tampered, HEADER.size + 2 * ROW.size + 24, offsets[1])
+    changed_atlas = bytes(tampered)
+    assert nwp._film_overlay_clock(changed_atlas) == (film.score_end, film.end, *profile["extent"])
+    # Recompile the same source with the substituted buffer so the package's
+    # compiler fingerprint also truthfully binds the forged atlas. No stale
+    # checksum, report field, shader descriptor or PE can explain rejection.
+    changed, *_ = whole.compile_whole(document, film, changed_atlas, dxc="synthetic-codec-test",
+        cache_dir=None, optimization="O2", allow_unpinned_dxc=False, stage=tmp_path / "tamper",
+        render_extent=tuple(profile["extent"]))
+    admitted = nwp.decode_package(changed, allow_dev=False)
+    assert admitted.shaders == model.shaders and admitted.frame == model.frame
+    assert admitted.resources == model.resources and admitted.audio_song == model.audio_song
+    install(changed, changed_atlas)
+    with pytest.raises(ValueError, match="independent lowering"):
+        shipping.verify_film(target, out, profile, evidence)
 
 
 @pytest.mark.skipif(os.name != "nt", reason="pinned Windows whole-film linker and CPU-only package checker required")

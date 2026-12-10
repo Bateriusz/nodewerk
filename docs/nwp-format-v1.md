@@ -404,3 +404,36 @@ including the viewport. A smaller standalone package does not become a reduced
 linked-film contract. A raster-only cue film has no unused SDF prepared
 workspace. Legacy all-SDF and old NW-06 rules are unchanged when no new raster
 record or instruction is supplied.
+
+Retained RDL1 camera color and depth attachments obey the same exact master
+extent rule. Their producer-image and shadow attachments retain their separate
+512×512 roles; equal byte area does not substitute for matching camera width
+and height. The retained ownership proof exposes its checked camera extent to
+the cue validator without changing the RDL1 wire layout.
+
+## Whole-film CFA1 title mask storage
+
+The CFA1 header and title rows retain independent cue intervals, fades,
+positions, dimensions and word offsets. First-use masks occupy contiguous,
+four-byte-aligned slices after the complete row table, with zero padding and
+no trailing bytes. The individual atlas blob remains bounded by 8 MiB.
+
+Existing fitting atlases keep their exact bytes. Only QHD/UHD atlases without
+a coda whose complete unshared padded representation would exceed that bound
+may share mask storage. The exporter reuses the first physical offset for a
+previous mask only after comparing its complete bytes and exact width/height.
+It preserves every title row and compositing operation, including overlapping
+titles; no shader change or image-quality reduction follows from sharing.
+
+Both readers admit an alias only to the exact start of an earlier physically
+stored mask with the same shape. Metadata, interior, padding, forward,
+different-shape and coda references are invalid. An alias in an FHD or fitting
+atlas is also invalid; the C++ unshared-size calculation uses 64-bit arithmetic.
+Readers prove the closed storage layout. Independent source verification
+separately rejects a structurally valid reference to a different authored mask.
+New shared atlases require this reader revision; historical source-bound
+rebuilds retain their original encoder and reader.
+
+The private 160×90 observer retains its exact empty 28-byte CFA1 header,
+single untitled SDF cue, zero local start and no coda. It cannot contain mask
+aliases or owned retained/raster banks and is not a shipping render profile.

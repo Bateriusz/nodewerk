@@ -1,0 +1,32 @@
+{
+  "fixtures/release-samples/solid-surface/wall.nwgraph": {
+    "source": "0bd357bc5edd65bb81dc98c091b8abb4828d1205b20bf64c0d4ca7b46d0455b3",
+    "report": "e2df7f0b74dc8135c7c814565210a674dcfd122544c80278154737a0704767f4",
+    "scene": "e1ce88294f6d2d462815f25c96189372fad8e4f483bea9766e23ffbfa5262351",
+    "hlsl": {
+      "CSMain": "10a76179e3e167915ca5a25016539cadadc467e25ad9c11d57a6a6655b1c30ef",
+      "FilmPrepare": "1c6df9bc615c3c38745b3254ffa5519de5ed3ac497d607ef1b6cf319a2c999ec",
+      "FilmRefit": "5e0e53df9071ba75a7bb69edffe068c989a38611ad7e60bd8725ad2afcd8e3ee"
+    }
+  },
+  "fixtures/release-samples/layered-solid-material/v2.nwgraph": {
+    "source": "efe94b0703442ae9da3c521c07fff334fcaa4723c160a96656562a50d856b4d3",
+    "report": "3a2eb13497caf7bbbfe271027fc7d5c42e0207acfc6e0a376b87bb92810ec176",
+    "scene": "d2ae2793516e79e7eff01ee8db842470a061fcf8056b324d3a75e6ba555be62d",
+    "hlsl": {
+      "CSMain": "f450b2c2c06a344a105ce8dd76eba618d3e876f7f0fa74b9b204ca22f38c074c",
+      "FilmPrepare": "75d09fdfdf62bb503995a81d7db0d6861764557dda25363a4de6685c638968a8",
+      "FilmRefit": "8fbe7984df98fc3d68aefb2a2e726bcc2bb5446535dbab36019c25173eaa29dc"
+    }
+  },
+  "fixtures/nw13/solid-postlight-room.nwgraph": {
+    "source": "3f0046694fe0e6444b3510ec944d5e7dfa025acb988ca5720ff664400553c44e",
+    "report": "3a497da018806652eaab8511ba1f706cfdc43f9da721cee552ae47772b45010b",
+    "scene": "db1f74017cdc62378373bc814e49eb743ade3c63138d602fc2638936897018be",
+    "hlsl": {
+      "CSMain": "1e44d4855e541da6433986b822a797b29203961604df70db9e39ef8e25db4daf",
+      "FilmPrepare": "ea7ac16e4f82f9ac992264831f6045dbc3ca6382dd41a9f6e1908262587403bb",
+      "FilmRefit": "86034fa86982badc6063cf97c59e992efc29f8e43e8a81e85253eb78cb4b75c9"
+    }
+  }
+}

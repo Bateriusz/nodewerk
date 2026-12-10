@@ -27,6 +27,7 @@ import nw05_optimizer as optimizer
 import nw05_schedule as schedule
 import nw06_timeline as timeline
 import nw06_raster_contract as raster_contract
+import nw06_retained_contract as retained_contract
 
 try:  # Script-style imports from tools/.
     import nw06_procedural as procedural
@@ -56,8 +57,17 @@ NW06_OPERATORS = frozenset(
         "nw.residency.generate_texture",
         "nw.residency.generate_mesh",
         "nw.residency.generate_instances",
-    } | raster_contract.RASTER_OPERATORS
+    } | raster_contract.RASTER_OPERATORS | retained_contract.RETAINED_OPERATORS
 )
+RENDER_OPERATORS = raster_contract.RENDER_OPERATORS | retained_contract.RENDER_OPERATORS
+
+
+def raster_backend(document):
+    if any(n.operator_id in retained_contract.RENDER_OPERATORS for n in document.nodes.values()):
+        import nw06_retained
+        return nw06_retained
+    import nw06_raster
+    return nw06_raster
 
 # Operator aliases accepted for authoring convenience.  They lower to exactly
 # the same package semantics and do not create a second runtime path.
@@ -276,7 +286,7 @@ def _compile_fixed_shaders(
 
 def _compile_raster_shaders(document, extent, *, dxc_executable, optimization,
                             allow_unpinned_dxc, allow_test_payloads, working_directory):
-    import nw06_raster as raster
+    raster=raster_backend(document)
     leaf=raster.lower_program(document,extent)
     binary=None if allow_test_payloads else nw03.resolve_dxc(dxc_executable)
     if not allow_test_payloads and not binary:
@@ -537,8 +547,8 @@ def build_package(
     height: int,
     allow_test_payloads: bool,
 ) -> nwp.NwpPackage:
-    if any(n.operator_id == "nw.render.raster_passes" for n in document.nodes.values()):
-        import nw06_raster as raster
+    if any(n.operator_id in RENDER_OPERATORS for n in document.nodes.values()):
+        raster=raster_backend(document)
         return raster.build_package(document,shader_rows,(width,height),semantic_digest=optimized.ir_sha256(),
                                     allow_test_payloads=allow_test_payloads)
     source_settings = _admit_raster_settings(document, width, height)
@@ -1205,7 +1215,7 @@ def compile_profile_package(
     width: int = 256,
     height: int = 256,
 ) -> tuple[bytes, nwp.NwpPackage, dict[str, Any]]:
-    raster_path=any(n.operator_id == "nw.render.raster_passes" for n in document.nodes.values())
+    raster_path=any(n.operator_id in RENDER_OPERATORS for n in document.nodes.values())
     # Validate direct callers before creating outputs or invoking DXC.
     _admit_raster_settings(document, width, height)
     optimized = replace(optimized, settings=nw03.normalise_nw06_settings(optimized.settings))
@@ -1343,7 +1353,8 @@ def compile_profile_package(
             "semantic_digest": optimized.ir_sha256(),
         },
         "fixture": {
-            "name": "nw06_raster_passes" if raster_path else "nw06_procedural_scene",
+            "name": ("nw06_retained_passes" if any(n.operator_id in retained_contract.RENDER_OPERATORS for n in document.nodes.values())
+                     else "nw06_raster_passes") if raster_path else "nw06_procedural_scene",
             "specializations": len(rows),
             "shaders": report_rows,
             "unique_shader_blob_count": len({row["blob"] for row in rows}),

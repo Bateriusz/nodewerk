@@ -901,10 +901,12 @@ PARAM_RULES: dict[str, dict[str, dict[str, Any]]] = {
 }
 
 import nw06_raster_contract as _raster_contract
+import nw06_retained_contract as _retained_contract
 KNOWN_OPERATORS.update(_raster_contract.RASTER_OPERATORS)
-for _op, (_type, _residency, _inputs, _params) in _raster_contract.OPERATORS.items():
+KNOWN_OPERATORS.update(_retained_contract.RETAINED_OPERATORS)
+for _op, (_type, _residency, _inputs, _params) in {**_raster_contract.OPERATORS, **_retained_contract.OPERATORS}.items():
     OPERATOR_INPUTS[_op] = set(_inputs)
-    _out = "image" if _op == "nw.render.raster_passes" else "out"
+    _out = "image" if _op in _raster_contract.RENDER_OPERATORS | _retained_contract.RENDER_OPERATORS else "out"
     OUTPUT_PORTS[_op] = {_out}
     PORT_SPECS[_op] = {
         "inputs": {name: (typ, 1, residency) for name, (typ, residency) in _inputs.items()},
@@ -1297,7 +1299,8 @@ def parse_graph_text(
             operator_id, version = tokens[2].split("@", 1)
             film_composition = operator_id in FILM_COMPOSITION_OPERATORS
             frequency = "initialization" if film_composition else "frame"
-            residency = (_raster_contract.OPERATORS[operator_id][1] if operator_id in _raster_contract.OPERATORS
+            residency = (_retained_contract.OPERATORS[operator_id][1] if operator_id in _retained_contract.OPERATORS
+                         else _raster_contract.OPERATORS[operator_id][1] if operator_id in _raster_contract.OPERATORS
                          else "logical" if film_composition else "cpu")
             film_seed: str | None = None
             for attribute in tokens[3:]:
@@ -1984,6 +1987,14 @@ def _validate_film_composition_params(node: GraphNode) -> list[dict[str, Any]]:
 
 
 def _validate_node_parameters(node: GraphNode) -> list[dict[str, Any]]:
+    if node.operator_id in _retained_contract.RETAINED_OPERATORS:
+        import nw06_retained
+        try:
+            nw06_retained.node_values(node)
+            return []
+        except (ValueError, TypeError, OverflowError) as exc:
+            return [_diagnostic("invalid_retained_source", str(exc), node_id=node.node_id,
+                                operator_id=node.operator_id)]
     if node.operator_id in _raster_contract.RASTER_OPERATORS:
         import nw06_raster
         try:
@@ -2491,6 +2502,7 @@ def validate_graph_document(document: GraphDocument) -> list[dict[str, Any]]:
         input_specs = PORT_SPECS.get(node.operator_id, {}).get("inputs", {})
         required_inputs = set(input_specs)
         required_inputs.difference_update(_raster_contract.OPTIONAL_INPUTS.get(node.operator_id, ()))
+        required_inputs.difference_update(_retained_contract.OPTIONAL_INPUTS.get(node.operator_id, ()))
         if node.operator_id == FILM_COMPOSITION_ROOT:
             required_inputs.discard("coda")  # score-end is an ordinary film ending
         for missing in sorted(required_inputs - set(node.inputs)):
@@ -2667,6 +2679,12 @@ def validate_graph_document(document: GraphDocument) -> list[dict[str, Any]]:
             nw06_raster.read(document)
         except (ValueError, TypeError, KeyError, IndexError, OverflowError) as exc:
             diagnostics.append(_diagnostic("invalid_raster_source", str(exc)))
+    if not diagnostics and any(n.operator_id in _retained_contract.RETAINED_OPERATORS for n in document.nodes.values()):
+        import nw06_retained
+        try:
+            nw06_retained.read(document)
+        except (ValueError, TypeError, KeyError, IndexError, OverflowError) as exc:
+            diagnostics.append(_diagnostic("invalid_retained_source", str(exc)))
     return diagnostics
 
 
@@ -2879,6 +2897,7 @@ def _lower_film_shader(document, root, entry_point, target, thread_group, dispat
         if target != SHADER_TARGET and (
             nw13_film.film_solid_surface.MARKER in hlsl
             or nw13_film.film_solid_surface.POSTLIGHT_MARKER in hlsl
+            or nw13_film.film_solid_surface.ROUNDED_RECT_MARKER in hlsl
         ):
             raise ValueError("solid-surface fields require the Common cs_6_0 film target")
         if target != SHADER_TARGET and nw13_film.film_screen_layers_hlsl.MARKER in hlsl:
@@ -4149,7 +4168,7 @@ def _compile_package_work(
         except (KeyError, ValueError, TypeError, OSError) as exc:
             raise CompilerError(f"whole-film package admission failed: {exc}",
                                 getattr(exc, "diagnostics", ())) from exc
-    if any(n.operator_id=="nw.render.raster_passes" for n in document.nodes.values()):
+    if any(n.operator_id in _raster_contract.RENDER_OPERATORS | _retained_contract.RENDER_OPERATORS for n in document.nodes.values()):
         # The public package-only CLI uses the same typed raster backend as
         # ordinary standalone export. Authored dimensions remain authoritative;
         # generic ShaderExpr/identity/dispatch overrides cannot replace a role.
@@ -4159,14 +4178,13 @@ def _compile_package_work(
             raise CompilerError("procedural raster compilation requires authored dimensions and has no shader or identity overrides")
         import nw05_optimizer
         import nw06_export
-        import nw06_raster
         try:
             identity=document.semantic_identity()
             if identity.is_test and not allow_test_payloads:
                 raise CompilerError("procedural raster release compilation requires the native canonical source identity")
             optimized=nw05_optimizer.optimize_graph(document)
             materialized=optimized.materialize_document(apply_accepted_fusions=False)
-            scene=nw06_raster.read(materialized)
+            scene=nw06_export.raster_backend(materialized).read(materialized)
             output_path.parent.mkdir(parents=True,exist_ok=True)
             with tempfile.TemporaryDirectory(prefix=".nw03-raster-",dir=output_path.parent) as temp:
                 payload,package,report=nw06_export.compile_profile_package(optimized,materialized,Path(temp)/"raster.nwp",

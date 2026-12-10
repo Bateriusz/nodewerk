@@ -167,9 +167,9 @@ def build_reader(repo, runtime, output, identity):
     return reader
 
 
-def scan_capture(path, *, source_tick=None):
+def scan_capture(path, *, source_tick=None, extent=(WIDTH, HEIGHT)):
     raw = Path(path).read_bytes()
-    need(len(raw) == FRAME_BYTES, "incomplete 64x48 RGBA32F capture")
+    need(len(raw) == extent[0] * extent[1] * 16, "incomplete RGBA32F capture")
     nonblack = 0
     maximum = 0.0
     for rgba in struct.iter_unpack("<4f", raw):
@@ -182,7 +182,7 @@ def scan_capture(path, *, source_tick=None):
         need(nonblack == 0 if source_tick in BLACK_TICKS else nonblack > 0,
              "source black/interior control differs at tick " + str(source_tick))
     return {"file": str(path), "sha256": hashlib.sha256(raw).hexdigest(),
-            "bytes": len(raw), "pixels": WIDTH * HEIGHT, "nonblack_pixels": nonblack,
+            "bytes": len(raw), "pixels": extent[0] * extent[1], "nonblack_pixels": nonblack,
             "maximum_rgb": maximum}
 
 
@@ -202,6 +202,7 @@ def check_rendered(event, tick):
 
 
 def capture_session(reader, package, ticks, folder, receipt, deadline, *, source=False, validation=False,
+                    extent=(WIDTH, HEIGHT), frame_budget=16, reload_after_first=None,
                     offline_frame_wait_ms=None, observe_native_failure=False, observation_role=None):
     """Do not enqueue another frame until the current result/capture is valid."""
     need(offline_frame_wait_ms is None or
@@ -211,10 +212,16 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
          (offline_frame_wait_ms is not None and observation_role in roles), "invalid Bunt observation role")
     folder.mkdir()
     package_sha, reader_sha = digest(package), digest(reader)
+    final_package_sha = package_sha
+    if reload_after_first is not None:
+        edited_path, dispatch_count = reload_after_first
+        need(len(ticks) == 2 and ticks[0] == ticks[1] and dispatch_count > 0, "invalid edited reload capture")
+        final_package_sha = digest(edited_path)
+        need(final_package_sha != package_sha, "reload must change the package")
     stats_path = folder / "stats.json"
     commands_path = folder / "commands.jsonl"
     argv = [str(reader), "--package", str(package), "--session", "--allow-software-adapter",
-            "--width", str(WIDTH), "--height", str(HEIGHT), "--stats-json", str(stats_path),
+            "--width", str(extent[0]), "--height", str(extent[1]), "--stats-json", str(stats_path),
             "--capture-dir", str(folder)]
     if validation:
         argv.append("--validation")
@@ -239,7 +246,7 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
                 folder / "stderr.log", "small_native_phase", commands=commands_path, events=events,
                 roles=roles, package_sha256=package_sha)
             raise wait_observation.OuterDeadlineExpired()
-        raise ValueError("native sixteen-frame time budget exhausted")
+        raise ValueError("native capture time budget exhausted")
     def time_left():
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -277,8 +284,17 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
             adapter = check_ready(event(), package_sha)
             previous = receipt.setdefault("adapter", adapter)
             need(previous == adapter, "adapter changed between diagnostic/source sessions")
-            for tick in ticks:
-                need(receipt["frames_submitted"] < 16, "native frame budget exceeded")
+            for index, tick in enumerate(ticks):
+                if index == 1 and reload_after_first is not None:
+                    send("load " + str(edited_path.resolve()))
+                    loaded = event()
+                    need(loaded.get("event") == "reload" and loaded.get("ok") is True and
+                         loaded.get("requires_device_recreation") is False and loaded.get("exit_code") == 0 and
+                         loaded.get("package_sha256") == final_package_sha and loaded.get("reused_resources", 0) > 0 and
+                         loaded.get("executed_init_dispatches") == dispatch_count and loaded.get("skipped_init_dispatches") == 0,
+                         "edited package did not replay the full bank in this reader: " + json.dumps(loaded))
+                    body["reload"] = loaded
+                need(receipt["frames_submitted"] < frame_budget, "native frame budget exceeded")
                 time_left()
                 if journal is not None:
                     journal.submit(tick, os.fstat(errors.fileno()).st_size)
@@ -287,7 +303,10 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
                 check_rendered(event(), tick)
                 if journal is not None:
                     journal.acknowledge(tick)
-                measured = scan_capture(folder / f"tick_{tick}.rgba32f", source_tick=tick if source else None)
+                capture_path = folder / f"tick_{tick}.rgba32f"
+                if index == 0 and reload_after_first is not None:
+                    capture_path = capture_path.rename(folder / "before-edit.rgba32f")
+                measured = scan_capture(capture_path, source_tick=tick if source else None, extent=extent)
                 body["captures"].append({"tick": tick, **measured})
                 receipt["frames_captured"] += 1
             if journal is not None:
@@ -299,9 +318,9 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
             thread.join(timeout=1)
             need(pending.get(timeout=1) is None and pending.empty(), "unexpected extra reader event")
             stats = json.loads(stats_path.read_bytes())
-            need(stats.get("package_sha256") == package_sha and stats.get("fence_retired") is True and
+            need(stats.get("package_sha256") == final_package_sha and stats.get("fence_retired") is True and
                  stats.get("session_renders") == len(ticks) and stats.get("frames_rendered") == len(ticks) and
-                 (stats.get("width"), stats.get("height")) == (WIDTH, HEIGHT) and
+                 (stats.get("width"), stats.get("height")) == extent and
                  stats.get("post_initialization_allocation_violation") is False and
                  all(stats.get(k) == adapter[k] for k in ADAPTER_KEYS), "inconsistent reader statistics")
             if offline_frame_wait_ms is not None:
@@ -309,6 +328,8 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
                      stats["offline_frame_wait_ms"] == offline_frame_wait_ms, "wrong effective offline frame wait")
             body["stats_sha256"] = digest(stats_path)
             need(digest(package) == package_sha and digest(reader) == reader_sha, "native input changed during capture")
+            if reload_after_first is not None:
+                need(digest(edited_path) == final_package_sha, "edited package changed during capture")
             return body
         finally:
             if proc.poll() is None:

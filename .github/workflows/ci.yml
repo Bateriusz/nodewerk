@@ -2724,6 +2724,8 @@ jobs:
       receipt: ${{ steps.receipt.outputs.receipt }}
       generated: ${{ steps.generated.outputs.digest }}
       gpu: ${{ steps.gpu.outputs.digest }}
+      isolated_wall: ${{ steps.isolated_wall.outputs.artifact-digest }}
+      isolated_wall_id: ${{ steps.isolated_wall.outputs.artifact-id }}
     steps:
     - uses: actions/checkout@v4
       with:
@@ -2734,10 +2736,12 @@ jobs:
       with:
         python-version: '3.12'
     - name: Verify planned revision and tree
+      id: planned_native_source
       run: python tools/ci/product_plan.py check
     - name: Install test runner
       run: python -m pip install pytest
     - uses: ./.github/actions/windows-build
+      id: pinned_native_setup
     - name: Confirm pinned offline DXC is available
       shell: pwsh
       run: |
@@ -3166,6 +3170,43 @@ jobs:
         if-no-files-found: warn
         retention-days: 7
       if: always() && fromJSON(needs.plan.outputs.plan).groups.core
+    - name: Observe Theta source, reload and raster controls with the existing PackagePlayer reader
+      shell: pwsh
+      timeout-minutes: 12
+      run: |
+        $dxc = (Get-Command dxc -ErrorAction Stop).Source
+        python tools/ci/theta_raster_witness.py --reader-receipt "$env:RUNNER_TEMP/bunt-raster-native/receipt.json" --revision $env:CI_REVISION --dxc $dxc --out "$env:RUNNER_TEMP/theta-raster-native"
+        exit $LASTEXITCODE
+      if: >-
+        !cancelled() && fromJSON(needs.plan.outputs.plan).groups.core && fromJSON(needs.plan.outputs.plan).release_samples.theta
+    - name: Upload Theta raster image and measured attributes
+      uses: actions/upload-artifact@v4
+      with:
+        name: theta-raster-native-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: ${{ runner.temp }}/theta-raster-native/
+        if-no-files-found: warn
+        retention-days: 7
+      if: always() && fromJSON(needs.plan.outputs.plan).groups.core && fromJSON(needs.plan.outputs.plan).release_samples.theta
+    - name: Observe the retained Debris house and fragment receiver
+      shell: pwsh
+      timeout-minutes: 12
+      run: |
+        $dxc = (Get-Command dxc -ErrorAction Stop).Source
+        python tools/ci/debris_retained_native.py --reader "$env:RUNNER_TEMP/bunt-raster-native-reader-build/nodewerk-studio-preview.exe" --reader-receipt "$env:RUNNER_TEMP/bunt-raster-native/receipt.json" --bootstrap-provenance "$env:RUNNER_TEMP/nw01-bootstrap-provenance.json" --expected-revision $env:CI_REVISION --dxc $dxc --output "$env:RUNNER_TEMP/debris-retained-native"
+        exit $LASTEXITCODE
+      if: >-
+        !cancelled() && fromJSON(needs.plan.outputs.plan).groups.core &&
+        fromJSON(needs.plan.outputs.plan).release_samples['debris-village-study']
+    - name: Upload retained Debris native images and source binding
+      uses: actions/upload-artifact@v4
+      with:
+        name: debris-retained-native-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: ${{ runner.temp }}/debris-retained-native/
+        if-no-files-found: warn
+        retention-days: 7
+      if: >-
+        always() && fromJSON(needs.plan.outputs.plan).groups.core &&
+        fromJSON(needs.plan.outputs.plan).release_samples['debris-village-study']
     - name: Prepare pristine exact checkout for Work Graphs
       shell: pwsh
       run: python tools/ci/checked_worktree.py "$env:RUNNER_TEMP/wg-source"
@@ -3253,6 +3294,29 @@ jobs:
         if-no-files-found: error
         retention-days: 7
       if: fromJSON(needs.plan.outputs.plan).delivery == 'work-graphs'
+    - name: Observe the NW-45 swatches and isolated north-wall ray path
+      id: nw45_isolated_observation
+      if: >-
+        ${{ !cancelled() && fromJSON(needs.plan.outputs.plan).nw45_rounded_rect_proof &&
+            steps.planned_native_source.outcome == 'success' && steps.pinned_native_setup.outcome == 'success' }}
+      shell: pwsh
+      run: |
+        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        python tools/ci/profile_command.py tools/ci/nw45_rounded_rect_native.py --isolated-wall `
+          --dxc $dxc --directory "$env:RUNNER_TEMP/nw45-isolated-wall-observation" `
+          --scratch "$env:RUNNER_TEMP/nw45-isolated-wall-scratch"
+        exit $LASTEXITCODE
+    - name: Retain the NW-45 isolated-wall observation and its first failure
+      if: >-
+        ${{ always() && fromJSON(needs.plan.outputs.plan).nw45_rounded_rect_proof &&
+            (steps.nw45_isolated_observation.outcome == 'success' || steps.nw45_isolated_observation.outcome == 'failure') }}
+      uses: actions/upload-artifact@v4
+      id: isolated_wall
+      with:
+        name: nw45-isolated-wall-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/nw45-isolated-wall-observation/
+        if-no-files-found: warn
+        retention-days: 7
     - uses: actions/upload-artifact@v4
       with:
         name: profile-windows-native-proofs
