@@ -2,6 +2,94 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://nodewerk.invalid/schemas/nw10-windows-pe-ledger.schema.json",
   "title": "Nodewerk NW-10 exact Windows PE byte ledger",
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "decoderArm": {
+      "type": "object",
+      "required": [
+        "template_sha256", "effective_configuration", "tools_sha256",
+        "cache_flags_sha256", "generated_flags_sha256", "generated_graph"
+      ],
+      "properties": {
+        "template_sha256": {"$ref": "#/$defs/sha256"},
+        "cache_flags_sha256": {"$ref": "#/$defs/sha256"},
+        "generated_flags_sha256": {"$ref": "#/$defs/sha256"},
+        "generated_graph": {
+          "type": "object",
+          "required": ["root", "reader_compile_edge", "reader_defines", "shared_edges", "compact_only_edges"],
+          "properties": {
+            "root": {"type": "string"},
+            "reader_compile_edge": {"type": "string"},
+            "reader_defines": {
+              "type": "object",
+              "required": ["NW13_NATIVE_UHD_READER", "NW10_COMPACT_PACKAGE"],
+              "properties": {
+                "NW13_NATIVE_UHD_READER": {"const": "0"},
+                "NW10_COMPACT_PACKAGE": {"enum": ["0", "1"]}
+              }
+            },
+            "shared_edges": {"type": "object", "additionalProperties": {"$ref": "#/$defs/decoderEdge"}},
+            "compact_only_edges": {"type": "object", "additionalProperties": {"$ref": "#/$defs/decoderEdge"}}
+          }
+        },
+        "effective_configuration": {
+          "type": "object",
+          "required": [
+            "NW10_COMPACT_PACKAGE", "NW13_NATIVE_UHD_READER",
+            "NW05_FROZEN_EMBEDDED_SPECIALIZATION", "NW_ENFORCE_PINNED_TOOLCHAIN",
+            "NW_BUILD_PROFILE", "NW_ACTIVE_TOOLCHAIN_ID", "CMAKE_BUILD_TYPE", "CMAKE_GENERATOR"
+          ],
+          "properties": {
+            "NW10_COMPACT_PACKAGE": {"enum": ["ON", "OFF"]},
+            "NW13_NATIVE_UHD_READER": {"const": "OFF"},
+            "NW05_FROZEN_EMBEDDED_SPECIALIZATION": {"const": "OFF"},
+            "NW_ENFORCE_PINNED_TOOLCHAIN": {"const": "ON"},
+            "NW_BUILD_PROFILE": {"const": "release"},
+            "NW_ACTIVE_TOOLCHAIN_ID": {"const": "msvc-ltcg"},
+            "CMAKE_BUILD_TYPE": {"const": "MinSizeRel"},
+            "CMAKE_GENERATOR": {"const": "Ninja"}
+          }
+        },
+        "tools_sha256": {
+          "type": "object",
+          "required": [
+            "CMAKE_COMMAND", "CMAKE_CXX_COMPILER", "CMAKE_LINKER", "NW_DXC_EXECUTABLE",
+            "CMAKE_MAKE_PROGRAM", "CMAKE_TOOLCHAIN_FILE", "NW_TOOLCHAIN_MANIFEST_JSON"
+          ],
+          "additionalProperties": {"$ref": "#/$defs/sha256"}
+        }
+      }
+    },
+    "decoderEdge": {
+      "type": "object",
+      "required": ["rule", "owner", "inputs", "implicit", "bindings_sha256"],
+      "properties": {
+        "rule": {"type": "string"},
+        "owner": {"enum": ["nw_procedural_image_player", "nw_player_bootstrap", "nw_package_player"]},
+        "inputs": {"type": "array", "items": {"type": "string"}},
+        "implicit": {"type": "array", "items": {"type": "string"}},
+        "bindings_sha256": {"$ref": "#/$defs/sha256"}
+      }
+    },
+    "matchedDecoderScope": {
+      "type": "object",
+      "required": [
+        "format", "version", "status", "only_configuration_delta", "decoder_on", "decoder_off", "sha256"
+      ],
+      "properties": {
+        "format": {"const": "nw10-matched-decoder-scope"},
+        "version": {"const": 1},
+        "status": {"const": "verified"},
+        "only_configuration_delta": {"const": "NW10_COMPACT_PACKAGE"},
+        "decoder_on": {"$ref": "#/$defs/decoderArm"},
+        "decoder_off": {"$ref": "#/$defs/decoderArm"},
+        "sha256": {"$ref": "#/$defs/sha256"}
+      }
+    }
+  },
   "type": "object",
   "required": [
     "format",
@@ -112,6 +200,9 @@
         "runtime_import_added"
       ],
       "properties": {
+        "matched_scope": {
+          "$ref": "#/$defs/matchedDecoderScope"
+        },
         "status": {
           "const": "verified"
         },
@@ -125,6 +216,17 @@
         },
         "runtime_import_added": {
           "const": "cabinet.dll"
+        }
+      }
+    },
+    "current_attempt": {
+      "type": "object",
+      "properties": {
+        "compact_decoder": {
+          "type": "object",
+          "properties": {
+            "matched_scope": {"$ref": "#/$defs/matchedDecoderScope"}
+          }
         }
       }
     },

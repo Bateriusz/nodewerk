@@ -25,6 +25,17 @@ name: Artifact Delivery
         type: string
         required: false
         description: Exact prior PR CI run for premerge delivery, or trusted physical Full run for legacy CleanSystem
+  workflow_call:
+    inputs:
+      source:
+        type: string
+        required: true
+      profile:
+        type: string
+        required: true
+      qualified_run:
+        type: string
+        default: ''
 permissions:
   contents: read
 jobs:
@@ -37,6 +48,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      pull-requests: read
   native-cpu-reference:
     if: inputs.qualified_run == '' && inputs.profile == 'film-native' && inputs.source == github.sha
     uses: ./.github/workflows/ci.yml
@@ -47,6 +59,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      pull-requests: read
   reject-reference-mismatch:
     if: inputs.qualified_run == '' && inputs.profile == 'film-native' && inputs.source != github.sha
     runs-on: ubuntu-latest

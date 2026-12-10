@@ -446,16 +446,21 @@ def test_cpp_raster_reader_and_two_bank_planner_reject_reencoded_mutations(tmp_p
     run=subprocess.run([str(binary),str(source),str(output),"ownership-only"],capture_output=True,text=True,timeout=20)
     assert run.returncode==3 and "package_raster_schedule" in run.stderr
 
-    # Full ordinary CFA1/audio packages (one-cue and mixed) must pass both
-    # public readers, without the planner unit's intentionally absent suffix.
-    from test_nw20_whole_film import _bunt_structural_package
-    for mixed in (False,True):
-        linked=_bunt_structural_package(mixed)
-        source.write_bytes(nwp.encode_package(linked))
-        assert nwp.encode_package(nwp.decode_package(source.read_bytes()))==source.read_bytes()
+    def reject_linked(name,changed,*,preserve_capability=False):
+        if preserve_capability:
+            # Deliberately inconsistent CAP still has its correct fingerprint,
+            # section directory and final checksum; reader admission must fail.
+            cap=replace(changed.capability,profile_fingerprint=changed.capability.computed_profile_fingerprint())
+            with monkeypatch.context() as unsafe:
+                unsafe.setattr(nwp,"validate_package_model",lambda *_a,**_k: [])
+                encoded=nwp.encode_package(replace(changed,capability=cap))
+        else:
+            encoded=encode_invalid(changed,monkeypatch)
+        valid,diagnostics=nwp.validate_package_bytes(encoded)
+        assert not valid and diagnostics,(name,diagnostics)
+        source.write_bytes(encoded)
         run=subprocess.run([str(binary),str(source),str(output),"roundtrip"],capture_output=True,text=True,timeout=20)
-        assert run.returncode==0,run.stderr
-        assert output.read_bytes()==source.read_bytes()
+        assert run.returncode==3 and "package_" in run.stderr,(name,run.stderr)
 
     for multipart in (raster_source_model("theta/wormhole.nwgraph"), theta_linked_model()):
         source.write_bytes(nwp.encode_package(multipart))
@@ -467,31 +472,132 @@ def test_cpp_raster_reader_and_two_bank_planner_reject_reencoded_mutations(tmp_p
             run=subprocess.run([str(binary),str(source),str(output),"roundtrip"],capture_output=True,text=True,timeout=20)
             assert run.returncode==3 and "package_raster_schedule" in run.stderr,(name,run.stderr)
 
-    # Keeping the old compositor root does not authorize an arbitrary missing
-    # resource binding. Only its untouched, unused film_prepared/u1/root3 is
-    # dormant after the full all-raster whole-cue proof has succeeded.
-    opening=_bunt_structural_package(False)
-    original=opening.root_signatures[0]
-    changes=[]
-    for field,value in (("name","other_prepared"),("root_parameter",2),("slot",2)):
-        bindings=tuple(replace(b,**{field:value}) if b.name=="film_prepared" else b for b in original.bindings)
-        changed=replace(original,bindings=bindings,
-                        blob=nwp.make_root_signature_blob(original.family,bindings,{"params":4}))
-        changes.append((field,replace(opening,root_signatures=[changed,*opening.root_signatures[1:]])))
-    prepared=next(r for r in _bunt_structural_package(True).resources if r.resource_id==7)
-    changes.append(("unused-resource7",replace(opening,resources=[*opening.resources,prepared],
-        initialization=[op("init.create_resource",("resource_ref",7)),*opening.initialization])))
-    frame=list(opening.frame)
-    frame.insert(len(frame)-3,op("frame.set_descriptor_table",("u32",3),("string","cbv_srv_uav"),("resource_ref",2)))
-    changes.append(("active-root3",replace(opening,frame=frame)))
-    for name,changed in changes:
-        encoded=encode_invalid(changed,monkeypatch)
-        valid,diagnostics=nwp.validate_package_bytes(encoded)
-        assert not valid and diagnostics,(name,diagnostics)
-        source.write_bytes(encoded)
-        run=subprocess.run([str(binary),str(source),str(output),"roundtrip"],capture_output=True,text=True,timeout=20)
-        assert run.returncode==3 and "package_" in run.stderr,(name,run.stderr)
+    def change_operand(frame,index,operand,value):
+        args=list(frame[index].operands)
+        args[operand]=replace(args[operand],value=value)
+        frame[index]=replace(frame[index],operands=tuple(args))
 
+    # One compiled binary checks the full source-lowered CFA1/audio contracts
+    # at each supported extent, including every repeated mixed-film bank.
+    from test_nw20_whole_film import _bunt_structural_package
+    profiles=((1920,1080),(2560,1440),(3840,2160))
+    packages={(mixed,extent):_bunt_structural_package(mixed,render_extent=extent)
+              for mixed in (False,True) for extent in profiles}
+    for mixed in (False,True):
+        for profile_index,(width,height) in enumerate(profiles):
+            extent=(width,height)
+            label=f"{'mixed' if mixed else 'all-raster'}-{width}x{height}"
+            linked=packages[mixed,extent]
+            proof=raster.parse_ownership(linked)
+            assert all((bank.width,bank.height)==extent for bank in proof.banks)
+            assert (7 in {r.resource_id for r in linked.resources})==mixed
+            source.write_bytes(nwp.encode_package(linked))
+            assert nwp.encode_package(nwp.decode_package(source.read_bytes()))==source.read_bytes()
+            run=subprocess.run([str(binary),str(source),str(output),"roundtrip"],capture_output=True,text=True,timeout=20)
+            assert run.returncode==0,(label,run.stderr)
+            assert output.read_bytes()==source.read_bytes()
+            plan={row[0]:row[1:] for row in (list(map(int,line.split())) for line in run.stdout.splitlines())}
+            for bank in proof.banks:
+                spans=[(start,stop) for start,stop in proof.body_spans
+                       if linked.frame[start+1].operands[0].value==bank.color]
+                last=max(i for start,stop in spans for i in range(start,stop)
+                         if linked.frame[i].opcode=="frame.execute_indirect")
+                for rid in (bank.vertex,bank.index,bank.arguments):
+                    assert plan[rid][1:]==[last,0],(label,rid,plan[rid])
+                assert plan[bank.depth][1]==last,(label,bank.depth,plan[bank.depth])
+
+            first=proof.banks[0]
+            start,stop=proof.body_spans[0]
+            changes=[]
+            changes.append(("mismatched-depth-extent",replace(linked,resources=[
+                replace(r,width=width+1,size_bytes=4*(width+1)*height) if r.resource_id==first.depth else r
+                for r in linked.resources])))
+
+            # Swapping every bank's dimensions preserves pixel area and output
+            # size. Repeated bodies, viewports and output dispatches agree too;
+            # this still cannot authorize a transposed, unsupported cue extent.
+            surfaces={rid for bank in proof.banks for rid in (bank.color,bank.depth)}
+            frame=list(linked.frame)
+            for begin,end in proof.body_spans:
+                change_operand(frame,begin+2,0,0)
+                change_operand(frame,begin+2,1,0)
+                change_operand(frame,begin+2,2,height)
+                change_operand(frame,begin+2,3,width)
+                change_operand(frame,end-1,0,(height+7)//8)
+                change_operand(frame,end-1,1,(width+7)//8)
+            changes.append(("same-area-transposed-banks",replace(linked,frame=frame,resources=[
+                replace(r,width=height,height=width) if r.resource_id in surfaces else r for r in linked.resources])))
+            changes.append(("oversized-bank",replace(linked,resources=[
+                replace(r,width=8193,size_bytes=4*8193*height) if r.resource_id in (first.color,first.depth) else r
+                for r in linked.resources])))
+
+            foreign=packages[mixed,profiles[(profile_index+1)%len(profiles)]]
+            atlas=next(p for p in foreign.parameters if p.type=="film_overlay_v1")
+            # The substituted CFA1 atlas is itself valid for another supported
+            # profile; current banks/output must match the master's exact extent.
+            changes.append(("foreign-atlas-extent",replace(linked,
+                parameters=[replace(p,value=atlas.value) if p.type=="film_overlay_v1" else p for p in linked.parameters],
+                resources=[replace(r,size_bytes=len(atlas.value)) if r.resource_id==8 else r for r in linked.resources])))
+            frame=list(linked.frame)
+            change_operand(frame,start+2,0,width)
+            changes.append(("out-of-bounds-viewport",replace(linked,frame=frame)))
+            frame=list(linked.frame)
+            change_operand(frame,stop-1,0,frame[stop-1].operands[0].value+1)
+            changes.append(("raster-output-dispatch",replace(linked,frame=frame)))
+            frame=list(linked.frame)
+            composite=next(i for i,row in enumerate(frame) if row.opcode=="frame.global_clock")+6
+            assert frame[composite].opcode=="frame.dispatch"
+            change_operand(frame,composite,0,frame[composite].operands[0].value+1)
+            changes.append(("compositor-dispatch",replace(linked,frame=frame)))
+            for rid,alias in ((1,"foreign_clock"),(2,"foreign_output")):
+                changes.append((alias,replace(linked,resources=[replace(r,name=alias) if r.resource_id==rid else r
+                                                              for r in linked.resources])))
+            # CAP is derived again from the forged allocation. A higher claim
+            # does not grant an output larger than the exact CFA1 surface.
+            changes.append(("forged-output-capacity-grant",replace(linked,resources=[
+                replace(r,size_bytes=r.size_bytes+16) if r.resource_id==2 else r for r in linked.resources])))
+            for name,changed in changes:
+                reject_linked(label+"-"+name,changed)
+
+            if mixed:
+                second=proof.banks[1]
+                for opcode,operand,value in (("frame.set_indexed_mesh",0,second.vertex),
+                                              ("frame.set_graphics_descriptor_table",2,second.images[0]),
+                                              ("frame.set_render_targets",0,second.color)):
+                    frame=list(linked.frame)
+                    at=next(i for i in range(start,stop) if frame[i].opcode==opcode)
+                    change_operand(frame,at,operand,value)
+                    reject_linked(label+"-foreign-bank-"+opcode,replace(linked,frame=frame))
+                cap=replace(linked.capability,required_init_instructions=tuple(
+                    name for name in linked.capability.required_init_instructions if name!=raster.NEW_PIPELINE))
+                reject_linked(label+"-missing-raster-capability",replace(linked,capability=cap),preserve_capability=True)
+                cap=replace(linked.capability,limit_max_buffer_bytes=linked.capability.limit_max_buffer_bytes-1)
+                reject_linked(label+"-understated-capacity",replace(linked,capability=cap),preserve_capability=True)
+                cap=replace(linked.capability,limit_max_buffer_bytes=nwp.NATIVE_UHD_SURFACE_BYTES,
+                    required_frame_instructions=tuple(name for name in linked.capability.required_frame_instructions
+                                                     if name not in ("frame.select_cue","frame.global_clock")))
+                reject_linked(label+"-native-uhd-capability-over-cue",replace(linked,capability=cap),preserve_capability=True)
+
+    # Keeping the old compositor root does not authorize an arbitrary missing
+    # resource binding at any extent. Only untouched, unused prepared/u1/root3
+    # is dormant after the full all-raster whole-cue proof has succeeded.
+    for extent in profiles:
+        opening=packages[False,extent]
+        original=opening.root_signatures[0]
+        changes=[]
+        for field,value in (("name","other_prepared"),("root_parameter",2),("slot",2)):
+            bindings=tuple(replace(b,**{field:value}) if b.name=="film_prepared" else b for b in original.bindings)
+            changed=replace(original,bindings=bindings,
+                            blob=nwp.make_root_signature_blob(original.family,bindings,{"params":4}))
+            changes.append((field,replace(opening,root_signatures=[changed,*opening.root_signatures[1:]])))
+        prepared=next(r for r in packages[True,extent].resources if r.resource_id==7)
+        changes.append(("unused-resource7",replace(opening,resources=[*opening.resources,prepared],
+            initialization=[op("init.create_resource",("resource_ref",7)),*opening.initialization])))
+        frame=list(opening.frame)
+        frame.insert(len(frame)-3,op("frame.set_descriptor_table",("u32",3),("string","cbv_srv_uav"),("resource_ref",2)))
+        changes.append(("active-root3",replace(opening,frame=frame)))
+        for name,changed in changes:
+            reject_linked(f"dormant-{extent}-{name}",changed)
 
 def test_changed_valid_multipart_table_cannot_inherit_source_replay():
     import sys
