@@ -7,18 +7,73 @@ workflow. Follow the [preflight checklist](preflight.md), the
 [ADR 0011](../architecture/0011-product-ci.md). A green software or WARP result
 is not physical evidence. Do not use CI as an unbounded diagnostic loop.
 
+## Execution cadence and result meaning
+
+Follow the [workflow responsibility matrix](../ci-routing.md) and
+[separation decision](workflow-separation.md). Ordinary PR updates run one
+cached Windows **PR Build** for the real compiler, player and Studio. Keep
+its `pr-build` result distinct from **ci-verdict**. Full portable collection,
+selected native/negative/runtime checks and existing production readbacks
+belong to explicitly requested integration. Changing the trigger does not
+remove a check or resolve an outstanding hosted-to-physical transfer.
+
+Only the PR `ready_for_review` event starts required PR integration. Ordinary
+open/synchronize and unrelated labels must not create even a skipped
+`ci-verdict`. A compatible legacy `deliver:<profile>` label is input to that
+explicit transition, not a trigger; reject conflicting or unknown delivery
+profiles before work. Keep manual and scheduled regressions distinct from the
+PR-associated check. Before integration, verify the successful receipt against
+current head/base/tested merge/tree. A stale green result does not qualify
+new source, and a fast build cannot discharge missing integration.
+
+Focused tests, general diagnostics, qualification artifacts and RTX artifacts
+are separate explicit workflows. Focused selectors are existing pytest paths
+or node IDs, passed as data, with nonempty collection and normal exit handling.
+Candidate execution must authenticate an open same-repository PR targeting
+main and require its current branch/head to equal the selected workflow
+branch/SHA before checkout and cache setup. Use read-only permissions, no
+persisted credentials and the branch's cache context; never execute PR code
+after a main-context dispatch. New candidate delivery receipts name their own
+source, workflow, run, attempt and role. Historical `qualified_run` redelivery
+keeps its existing exact synthetic-merge/attempt verifier and is not broadened
+to generic dispatch results.
+
+Main updates own production distribution. Each selected registered native
+demo, Cube and non-fixture editable sample has one independently verified
+download containing FHD 1920x1080, QHD 2560x1440 and UHD 3840x2160. Fixture-only
+samples remain in integration and qualification. A demo's three profiles share
+its build owner and reusable configuration; independent native A/B obligations
+still require separate builds. Independently regenerate derived inputs and
+the explicit extent projection, reopen and re-lower every delivered profile,
+and verify source/package/PE closure before publication. Keep the new
+`production-distribution.v2` shipping role separate from historical FHD
+qualification. Check that the selected source is still current main before
+publishing, cancel superseded runs, retain independently verified peers if a
+different demo fails, and leave the overall failed run red. Offline shipping
+does not claim visual fidelity, audible synchronization or hardware performance.
+
+Preserve the current hash-verified portable tool cache and exact preinstalled
+MSVC/LLVM selection. Start PR Build with one Windows owner and two Ninja jobs;
+production with at most four demo shards, serial profile work and two Ninja
+jobs per runner. Keep integration's measured native 2x2 and film 1x2 policy
+and serial WARP. Avoid nested export pools and redundant toolchain setup;
+measure queue, setup, work, critical path and runner-minutes before changing
+capacity. These are starting resource policies, not guaranteed elapsed times.
+
 ## Hosted and physical verification policy
 
 These rules apply to every product, renderer and output size. Assign each
 claim to the environment that can prove it. Keep three kinds of evidence
 separate:
 
-1. **Production export.** Hosted production CI must build the complete,
-   unchanged authored packages and executables for every product the plan
+1. **Production export.** Hosted production CI must build the complete
+   authored packages and executables for every product the plan
    selects. Independently validate the delivered bytes against the exact
    source, plan and toolchain, including the applicable semantic, capability,
    fallback and negative controls. A smaller execution fixture is not the
-   production artifact.
+   production artifact. The explicit distribution projection may change only
+   the declared output extent/work profile and dimensions for FHD/QHD/UHD;
+   preserve authored scene, schedule, score and other semantic content.
 2. **Hosted functional execution.** Use a bounded, deterministic witness on
    the actual supported hosted path (including software rendering where
    applicable). Exercise the contract in question: run the relevant operations
@@ -123,8 +178,11 @@ retroactive PASS, or waiver of a supported failure follows.
 
 | Owner | Required evidence | Explicitly not claimed |
 |---|---|---|
+| PR Build | Exact PR synthetic merge; pinned cached tools; real compiler, player and Studio outputs; syntax/entry checks and failure propagation | No full test suite, integration verdict, rendering or physical result |
+| Focused tests | Authenticated current PR branch/head, selected existing tests, nonempty collection and actual outcomes | No whole-repository coverage or integration approval |
 | Planner / portable | Trusted event and exact checkout/merge/tree, dependency roles, complete selected job/test ownership, malformed/unknown inputs; actual schema/compiler/decoder/export tests | No Windows execution or physical result |
-| Windows production | Pinned flags and toolchain, shared launchers and one authored Cube graph, three actual native profiles, exact compiled data and hashes, separately staged ordinary product artifacts | No mandatory full-UHD WARP raster, physical PSO or hardware image result |
+| Integration Windows production | Pinned flags and toolchain, shared launchers and one authored Cube graph, three actual native profiles, exact compiled data and hashes, separately staged ordinary product artifacts | No mandatory full-UHD WARP raster, physical PSO or hardware image result |
+| Postmerge production distribution | Exact current-main plan and inputs, all three profiles for each shipping demo, applicable independent builds, independent semantic/package/PE verification and immutable artifact identity | No physical acceptance, PR integration approval or full-resolution hosted raster |
 | Windows bounded comparison proof | Reverify exact UHD Common/NWD2/root; on real WARP require forced capability-only Auto fallback, one known small Common dispatch, complete checked readback, fence/lifecycle, real Windows PowerShell 5.1 process regression and bundle verification | Not full-film/production-UHD pixels, actual DXR hardware or performance qualification |
 | Other selected Windows roles | Existing authoring, geometry, release closure, Work Graphs, legacy Common/fallback and small film CPU/WARP/feature evidence according to their respective plans | No new proxy for RTX |
 | Verdict | Report failed/cancelled/skipped required producers or missing/stale receipts first; verify only expected exact-source payloads from acknowledged producers, fail closed | No failed or missing gate is marked green |
@@ -148,10 +206,12 @@ If a local platform is unavailable, state that explicitly; prefer cheap hosted
 checks as early as dependency correctness permits. Test semantic roles and
 artifact pairs, not total lines/steps or a global frozen target count.
 
-Share one pinned configuration/build wherever possible. Send exact
+Share one pinned configuration/build wherever possible within each owner. Send exact
 source/tree/plan/toolchain/profile/input receipts with immutable payloads.
 Independently verify them before execution or use. Do not build separately for
-each scene or backend. Ordinary production and comparison are separate release
+each scene or backend when they can share the configuration; preserve required
+independent builds. Separate demo shards may run in parallel within the stated
+runner cap. Ordinary production and comparison are separate release
 roles; a later optional-proof failure cannot suppress already qualified
 ordinary outputs. If the comparison is selected, a smoke failure is required
 red and the qualified comparison ZIP must not upload. Retain only bounded,
@@ -221,6 +281,9 @@ newly introduced comparison row when it truly was not planned and skipped.
 
 | Evidence | Rule retained |
 |---|---|
+| [Narrow sample run 48513151510](https://github.com/Bateriusz/nodewerk/actions/runs/48513151510), [main run 48508511039](https://github.com/Bateriusz/nodewerk/actions/runs/48508511039) | The sample export took 82 seconds while portable pytest took 1053 seconds; main's critical path also contained 900 seconds of native exports and 528 seconds of readback. Separate build feedback, explicit integration and distribution before tuning workers. Different scopes are not a measured like-for-like speedup. |
+| [NW-51 #166](https://github.com/Bateriusz/nodewerk/issues/166), [merged toolchain PR #169](https://github.com/Bateriusz/nodewerk/pull/169) | Preserve verified exact preinstalled compilers and portable cache reuse. Compiler/SDK directories are not distributable build caches; an optimization must not relax source-owned historical toolchain identity. |
+| [Hotel transfer #138 / PR #162](https://github.com/Bateriusz/nodewerk/pull/162), [shared RTX support #154 / PR #168](https://github.com/Bateriusz/nodewerk/pull/168), [optional eligibility #160 / PR #163](https://github.com/Bateriusz/nodewerk/pull/163) | These own distinct unfinished proof transfers. Workflow cadence neither completes their native/physical evidence nor retroactively qualifies their first failures. Keep selected integration obligations until each reviewed replacement is adopted. |
 | NW-14A [routing finding](https://github.com/Bateriusz/nodewerk/pull/56#issuecomment-7262130802), [lane/contract fixes](https://github.com/Bateriusz/nodewerk/pull/56#issuecomment-7262782478), [hosted baseline](https://github.com/Bateriusz/nodewerk/pull/56#issuecomment-7263025672) | Check mixed shared/product edits, rehashed plan forgery, legacy delivery and exact relative artifact verification. Preserve real native tests and remove unrelated waits without centralizing independent lanes. |
 | NW-15A [MSVC/portable build](https://github.com/Bateriusz/nodewerk/actions/runs/46539067489), [incompatible CRT import correction](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7296889989) | Match actual flags and platform closure before publication. Test exception-free Windows compilation, pinned imports/size proof, and clean-checkout line endings. |
 | NW-18 [worker cap/result overwrite findings](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7311105152), [matched workers](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7315958909), [WARP divergence](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7317153395) | Pin the helper; do not use ambient MinGW. Separate work/memory caps from outcomes, preserve result ownership and historical CLI, and investigate actual render parity failures rather than accepting a timing gain. |

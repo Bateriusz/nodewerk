@@ -1,0 +1,208 @@
+# Separate development feedback, integration and delivery
+
+Status: design proposal; implementation and final adoption are not yet qualified.
+Baseline: `7577edffcc455b11826f9ccaf5b4a344cf113f13`.
+
+The owner requested this redesign on 2026-12-10, authorized the coordinator to
+change CI and related criteria, and requested production downloads containing
+FHD, QHD and UHD variants after integration to main. This authorizes design and
+implementation. Final independent reviews, applicable qualification and the
+owner's final integration/adoption decision still apply.
+
+## Observed problem and alternatives
+
+The feedback loop performs much more work than a buildability check:
+
+| Observed attempt 1 | User-visible wall time | Dominant work |
+| --- | --- | --- |
+| [Narrow sample PR, 48513151510](https://github.com/Bateriusz/nodewerk/actions/runs/48513151510) | 20m06s | Windows export 82s; full portable pytest 1053s |
+| [Main, 48508511039](https://github.com/Bateriusz/nodewerk/actions/runs/48508511039) | 34m03s | Native exports 900s, 1440p readback 528s, portable pytest 1052s |
+| [Shared PR, 48501780252](https://github.com/Bateriusz/nodewerk/actions/runs/48501780252) | 40m33s | Native exports 1066s, 1440p readback 626s |
+
+These are different scopes, not a matched speedup experiment. The main and
+toolchain-cutover logs show verified CMake/Ninja/DXC cache hits and exact
+preinstalled MSVC/LLVM. Their complete Windows setup takes 60-67 seconds.
+Preserve the existing Windows composite action, cache key and hash verification.
+
+The NW-18 matched one/two-worker experiment reduced wall time from 30m19s to
+19m56s, but its film arm became slower. Adding workers globally is therefore
+not the solution to automatic exports, long portable tests and renderer work.
+See [ADR 0011](../architecture/0011-product-ci.md) for the original cohort.
+
+Alternatives considered:
+
+* Keep broad CI on each push and tune caches/workers: leaves the observed
+  17-minute portable barrier and production readbacks in the editing loop.
+* Remove slow tests: loses independent verification and previously detected
+  failures; rejected.
+* Separate execution by purpose: chosen. Preserve integration evidence, run
+  it explicitly when the candidate is ready, and give ordinary edits a real
+  native compile result without the delivery and qualification workload.
+
+## Workflow responsibilities
+
+| Workflow | Trigger and identity | Work and result |
+| --- | --- | --- |
+| PR Build | PR open, reopen, synchronize against main; exact synthetic merge | One Windows owner, cached pinned tools, Python syntax/entry-point checks, native `nodewerkc`, `nw_procedural_image_player` and `nodewerk-studio-preview`. No full pytest, raster execution or demo publication. Result `pr-build` means buildability only. |
+| PR Focused Tests | Explicit dispatch **on the PR source branch**, for an open same-repository PR and full expected head SHA equal to the workflow SHA | Requested existing pytest paths/node IDs, Linux or Windows. Parameters are data, never shell commands. Reject empty, escaping, option-like, unknown or closed/stale PR inputs. No task-specific workflow file needs to be merged. Result is scoped test evidence. |
+| Integration | PR `ready_for_review` event against main; manual/scheduled runs remain regression evidence | Existing source-bound synthetic merge plan, full portable inventory, required native, negative, independent build/artifact checks and `ci-verdict`. Default edits do not invoke it. New head/base invalidates stale merge qualification. Existing implementation remains reusable for delivery. |
+| Diagnostic Artifacts | Explicit dispatch with exact source SHA | General compiler/player/Studio diagnostic executables and exact hashes/configuration. No physical PASS or production qualification. |
+| Qualification Artifacts | Explicit dispatch with exact source/profile | Existing tested build and independent verifier routes for selected offline qualification material. No implicit physical dispatch. Historical redelivery uses the original exact verifier and immutable artifacts. |
+| RTX Artifacts | Explicit dispatch with exact source/profile | Existing immutable GPU, compact or native-film hardware bundles and verified delivery receipts. Keep same-head reviews, CI and physical handoff conditions. Producing the bundle does not run hardware or satisfy physical acceptance. |
+| Production | Main update after integration; exact current main | Registered native productions, Cube and non-fixture editable release samples. Each demo download contains FHD 1920x1080, QHD 2560x1440 and UHD 3840x2160. Offline build and independent source/package/PE verification only. No full-size hosted render, CPU crops or diagnostic package. |
+
+Physical Validation remains an independent, explicitly requested trusted-main
+workflow. Existing audition workflows retain their manual scopes.
+
+The old `ci.yml` remains the integration implementation so historical receipt
+consumers keep its identity. Its only PR trigger becomes `ready_for_review`.
+Remove automatic open/synchronize/main-push and label triggers; retain manual
+and weekly full regression. Click Ready for review to request qualification;
+after a repair, return the PR to draft and then ready to qualify its new exact
+synthetic merge. An unrelated label must not create even a skipped
+`ci-verdict` check. A PR opened directly as ready still needs an explicit
+draft-to-ready transition. Direct manual/scheduled regression runs do not
+replace a PR-associated required check.
+
+For compatibility, legacy `deliver:<profile>` labels may be selected when the
+explicit ready transition occurs. Conflicting/unknown delivery labels fail
+before work; they never trigger work by themselves. This preserves the old
+`ci.yml`/pull_request/synthetic-merge artifact receipt and historical redelivery
+protocol. New manual qualification/RTX wrappers execute the existing reusable
+producer/verifier at the selected exact source and have their own workflow
+identity. They do not advertise integration approval. Their candidate-source
+mode must verify workflow branch/SHA and open same-repository PR head, and
+publish source/run/attempt/role receipts. Keep the historical `qualified_run`
+redelivery verifier unchanged; it must not accept a generic dispatch result as
+the old PR qualification record. A coordinator checks exact required PR CI,
+reviews and bundle identity before any physical handoff.
+
+The fast result must never use the `ci-verdict` name. Do not mark missing,
+cancelled, stale or failed integration as green. Keep the required-check name
+and exact-head independent reviews. No branch protection, ruleset or external
+coordinator configuration is weakened. Final integration must verify current
+head/base/tested merge/tree against the successful integration receipt.
+Confirm required-check continuity in the actual GitHub rules and the owner's
+external coordinator configuration before adoption; do not infer it from a
+missing permission. Current API observations report an unprotected main and
+an empty repository ruleset list; the external configuration is not inferred.
+
+Focused tests execute arbitrary selected-PR code, including pytest collection.
+They therefore run with read-only permissions, no secrets and no persisted Git
+credentials, under the PR branch's own dispatch/cache context. Never dispatch
+on main and then replace its checkout with PR code. Before any code or Windows
+cache setup, verify the open PR, same source repository, base main, current
+branch and expected full head SHA. Keep this identity in the result. A focused
+branch run cannot save into main's portable-tool cache; GitHub's branch cache
+scope and the existing composite save guard both enforce that boundary.
+
+## Test and evidence transfer
+
+This changes *when* work runs. It does not erase existing obligations:
+
+| Current obligation | New owner |
+| --- | --- |
+| Real Windows compiler/player/authoring compilation | Every PR Build, also integration |
+| Full portable test inventory and allowed skips | Explicit integration and scheduled regression |
+| Core reproducibility, native lifecycle, Studio/geometry/compact/GPU contracts | Existing integration jobs and independent receipts |
+| Whole-film source and selected editable sample archive verification | Integration; production also authenticates its own delivered outputs |
+| Production-scale historical hosted readback | Retained in integration until its separately reviewed replacement is adopted |
+| Optional diagnostic probes and qualification packages | Explicit corresponding artifact workflow |
+| Device/driver image, RTX dispatch, display/audio and performance | Existing physical claims and exact artifact/role, never a build-only substitute |
+
+The existing #138 work owns the concrete Hotel Corridor proof transfer;
+#144/#145 is a separate canonical-chart consumer, and #154/#168 owns shared
+physical evidence custody. Their first observations, unresolved
+physical gates and separate adoption decisions remain traceable. This workflow
+split is not a retrospective PASS or an automatic resolution of those tasks.
+Current cache behavior from #166/#169 remains unchanged. The #150 oracle lesson
+also applies: never pair a current consumer with a different run attempt merely
+because a producer succeeded earlier.
+
+## Production and source authority
+
+Use the existing production and editable-sample registries; reject duplicates,
+missing inputs and unknown runnable entries. Enrolled `fixture_only` release
+samples remain in integration/qualification, not ordinary production downloads.
+The baseline therefore has seven registered native productions/studies and
+Cube; newly merged non-fixture samples enter the production catalog through
+their existing enrollment. A matrix shard owns one demo and
+all three resolutions. The production plan names source SHA/tree, each input
+Git blob, profile extents, toolchain and expected variant roles. All outputs
+are independently checked against that exact plan and source, not trusted
+because a builder or checksum manifest says they are valid.
+
+For whole-film graphs, use ordinary `nodewerkc export --render-profile` and
+the existing package/PE verifiers. Preserve canonical source graphs and scores.
+For native productions with `derived-from-tracked-json` authority, independently
+regenerate and stage the source graph first using `_derived_graph_source` and
+its original tracked JSON closure; its logical graph path is not a tracked
+file. Bind that regenerated content explicitly. Then use the existing
+`write_native_variant` transformation,
+which projects only render extent/work profile and output dimensions. Bind
+the original graph and this explicit transformation to a new shipping role;
+do not alter the historical FHD qualification predicate to accept arbitrary
+extents. Regenerate the expected projected graph independently and verify
+authored content, score, package resources, render extent and executable
+closure. The new profile-aware shipping role independently reopens and
+re-lowers every output profile. Existing FHD-only `release_sample_delivery`
+qualification, native execution and fixture-specific controls remain owned
+by integration; they are not called implicitly from production shipping.
+Keep required independent A/B builds where the source contract
+requires them. A copied build cannot stand in for the second build.
+
+Publish one downloadable package per demo only after all three extents pass
+and a current-main freshness check still matches the planned revision. Reject
+a superseded source before publication, and cancel obsolete main runs.
+Include relative launch instructions, hashes, source identity and build-only
+claim boundaries. A failure in one demo does not suppress independently
+verified peers, but the overall production run remains failed. This does not
+claim visual fidelity, audible synchronization or hardware performance.
+
+## Capacity, cache and cancellation
+
+* PR Build uses one Windows runner and one root build shared by compiler and
+  player. Studio consumes generated headers locally, avoiding a second runner,
+  toolchain setup or artifact transfer. Start with two Ninja jobs; measure the
+  actual hosted result before promising a 1-2 minute feedback target.
+* Production starts with at most four independent demo shards in parallel.
+  Each owns all resolutions and one build worker with two Ninja jobs. Retain
+  two workers times two jobs for existing independent native export batches;
+  never nest that pool under another same-host export pool. Linker thread and
+  memory bounds remain part of the existing budget.
+* Integration keeps the measured native 2x2 and film 1x2 policy and serial
+  WARP per host. Preserve authenticated early readiness overlap and
+  independent runtime owners; avoid a new global producer completion barrier.
+* Cache only verified portable tool payloads under the existing identity.
+  Exact preinstalled MSVC/LLVM reuse remains. Do not cache opaque installed
+  Microsoft toolchains, foreign object trees or previous-head proof results.
+* Cancel superseded PR Build runs within that PR and superseded production
+  runs within main. Explicit integration, diagnostics and hardware campaigns
+  have separate concurrency groups and retain their selected exact identity.
+
+## Verification and rollout
+
+Before hosted work: actionlint/YAML; positive and negative trigger selection
+(including unrelated labels before and after failed integration);
+actual fast-build command construction and exit propagation; focused selector
+and stale PR rejection; complete registry/profile coverage; tampered/missing
+variant and input rejection; exact attempt/source binding; required existing
+CI routing and portable ownership tests. Test real shell behavior in Windows.
+
+Publish the first coherent increment as a Draft PR. Observe one automatic
+PR Build, repair actual failures with targeted evidence, and request explicit
+integration once the implementation and relevant local tests are ready.
+Benchmark time to build feedback separately from integration time and
+production availability. Report actual scopes, queue/setup/work time, cache,
+runner minutes and worker policy. Do not invent a speedup for unobserved work.
+
+Exercise the production builder/verifier with the new profile role before
+adoption, and inspect its first postmerge current-main run and all expected
+three-resolution downloads. Do not claim that a premerge simulation proves
+the postmerge event or actual delivered artifacts.
+
+Final review checks the executable triggers, evidence-transfer table and all
+CI instructions together. Update `AGENTS.md`, the design contract, preflight,
+routing and ADR entry points to describe the actual behavior. Adoption occurs
+with the owner's final acceptance and integration, not while this proposal is
+still a draft. Until then, main's existing CI remains authoritative.

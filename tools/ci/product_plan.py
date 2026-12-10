@@ -261,7 +261,18 @@ def facts():
         base=head=None;profile="none"
         if event=="pull_request":
             pr=raw["pull_request"];base=pr["base"]["sha"];head=pr["head"]["sha"]
-            if raw.get("action")=="labeled":profile=raw.get("label",{}).get("name","none")
+            if raw.get("action")=="ready_for_review":
+                # Selection is data on the explicit qualification event. Label
+                # changes themselves never start the integration workflow.
+                labels=[item.get("name","") if isinstance(item,dict) else item
+                        for item in pr.get("labels",[])]
+                deliveries=[label for label in labels if isinstance(label,str) and label.startswith("deliver:")]
+                if len(deliveries)>1 or any(label.removeprefix("deliver:") not in PROFILES[1:] for label in deliveries):
+                    raise ValueError("select at most one known delivery label before requesting integration")
+                if deliveries:profile=deliveries[0]
+            elif raw.get("action")=="labeled":
+                # Retain deterministic reconstruction of historical run plans.
+                profile=raw.get("label",{}).get("name","none")
         elif event=="workflow_dispatch":
             inputs=raw.get("inputs") or {}
             expected=inputs.get("source") or expected

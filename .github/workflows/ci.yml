@@ -4,13 +4,7 @@ name: Continuous Integration
     branches:
     - main
     types:
-    - opened
-    - reopened
-    - synchronize
-    - labeled
-  push:
-    branches:
-    - main
+    - ready_for_review
   schedule:
   - cron: 17 3 * * 1
   workflow_dispatch:
@@ -56,17 +50,65 @@ name: Continuous Integration
       native_cpu_reference:
         type: boolean
         default: false
+      candidate_delivery:
+        type: boolean
+        default: false
+      candidate_pr:
+        type: string
+        default: '0'
 permissions:
   contents: read
 concurrency:
-  group: ${{ format('nodewerk-{0}-{1}', inputs.delivery || (github.event.action == 'labeled' && github.event.label.name) || github.event_name, github.event.pull_request.number || github.run_id) }}
+  group: ${{ format('nodewerk-integration-{0}-{1}', inputs.delivery || github.event_name, github.event.pull_request.number || github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   plan:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       plan: ${{ steps.select.outputs.plan }}
     steps:
+    - name: Authenticate explicit candidate before checkout or cache access
+      if: inputs.candidate_delivery
+      uses: actions/github-script@v7
+      env:
+        EXPECTED_SOURCE: ${{ inputs.source }}
+        EXPECTED_PR: ${{ inputs.candidate_pr }}
+        DELIVERY_PROFILE: ${{ inputs.delivery }}
+      with:
+        script: |
+          const source = process.env.EXPECTED_SOURCE;
+          const number = process.env.EXPECTED_PR;
+          const repository = `${context.repo.owner}/${context.repo.repo}`;
+          const profiles = ['production', 'film-small', 'film-inspection', 'film-native',
+            'compact', 'gpu', 'work-graphs', 'audio', 'examples'];
+          if (context.eventName !== 'workflow_dispatch' || !/^[0-9a-f]{40}$/.test(source) ||
+              source !== context.sha || !context.ref.startsWith('refs/heads/') ||
+              !/^(0|[1-9][0-9]*)$/.test(number) || !profiles.includes(process.env.DELIVERY_PROFILE)) {
+            throw new Error('Select the exact source branch, full SHA and an explicit candidate profile');
+          }
+          let base = source;
+          if (number === '0') {
+            const {data: main} = await github.rest.repos.getCommit({...context.repo, ref: 'main'});
+            if (context.ref !== 'refs/heads/main' || main.sha !== source) {
+              throw new Error('A PR number is required outside current main');
+            }
+          } else {
+            const {data: pr} = await github.rest.pulls.get({...context.repo, pull_number: Number(number)});
+            if (pr.state !== 'open' || pr.head.repo?.full_name !== repository || pr.base.ref !== 'main' ||
+                pr.head.sha !== source || context.ref !== `refs/heads/${pr.head.ref}`) {
+              throw new Error('Closed, foreign, stale or mismatched candidate PR');
+            }
+            base = pr.base.sha;
+          }
+          await core.summary.addHeading('Explicit artifact candidate').addRaw(JSON.stringify({
+            role: 'artifact-candidate', repository, source, source_ref: context.ref,
+            pr_number: Number(number), base, profile: process.env.DELIVERY_PROFILE,
+            run: String(context.runId), attempt: process.env.GITHUB_RUN_ATTEMPT,
+            integration_approval: false, physical_execution: 'not_triggered'
+          }, null, 2), true).write();
     - uses: actions/checkout@v4
       with:
         ref: ${{ github.sha }}
@@ -78,7 +120,7 @@ jobs:
       env:
         SOURCE: ${{ inputs.source }}
         DELIVERY_PROFILE: ${{ inputs.delivery }}
-      if: inputs.delivery != '' && !inputs.native_cpu_reference
+      if: inputs.delivery != '' && !inputs.native_cpu_reference && !inputs.candidate_delivery
     - name: Require manual native reference at the selected exact revision
       shell: bash
       run: |
@@ -106,7 +148,7 @@ jobs:
         EXPECTED_SHA: ${{ inputs.source || github.sha }}
         BASE_SHA: ${{ github.event.pull_request.base.sha }}
         EVENT: ${{ github.event_name }}
-        PROFILE: ${{ inputs.delivery || (github.event.action == 'labeled' && github.event.label.name) || 'none' }}
+        PROFILE: ${{ inputs.delivery || 'none' }}
     - name: Prove docs-only routing and schemas
       run: |-
         python tools/schema_validator.py
