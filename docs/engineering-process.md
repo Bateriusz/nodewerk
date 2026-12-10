@@ -182,9 +182,48 @@ implementation progress; comments, analyses and completed delegations do not.
 A draft makes work inspectable, not ready, approved, validated or authorized
 to merge. Mark it ready for review once the intended implementation is
 complete and the existing review-entry conditions are met. Pending or failed
-CI does not delay opening the draft or become a pass. Follow normal CI routing
-and cost rules; do not launch unnecessary full runs just to report progress.
+CI does not delay opening the draft or become a pass. Under the
+[CI cadence](#development-and-qualification-cadence), that explicit transition
+requests comprehensive PR integration. Do not launch a full run merely to
+report progress.
 All existing design, review, validation, adoption and merge gates still apply.
+
+### Development and qualification cadence
+
+The [CI responsibility matrix](ci-routing.md) separates the editing loop from
+integration and delivery. A normal PR update runs the real compiler, player
+and Studio build in **PR Build**. Its `pr-build` result is a buildability
+observation, not a substitute for functional tests, independent review or
+integration qualification. Authors use the manual focused-test workflow for
+the existing tests relevant to the current increment. The selection and exact
+source are evidence; no task-specific workflow file needs to survive the PR.
+
+Once the candidate is ready for its applicable integration scope, the
+coordinator requests it by the explicit draft-to-**Ready for review** transition.
+`ci.yml` then evaluates the actual synthetic merge and returns the existing
+required **ci-verdict**. A PR opened directly as ready still needs this explicit
+transition. A subsequent relevant source or base change invalidates stale
+qualification; request the changed candidate again by returning to draft and
+ready. Labels never start integration, and manual/scheduled regressions provide
+their own evidence rather than replacing the PR-associated check. The
+integration decision still verifies exact head/base/tested merge/tree, run and
+attempt immediately before merging.
+
+Diagnostics, qualification material and RTX bundles use their dedicated manual
+workflows and retain their distinct claim boundaries. Candidate execution runs
+under the exact selected PR branch, with an authenticated current open
+same-repository PR, base main and read-only access. It must not be a main
+dispatch that swaps in unreviewed PR code. A prepared bundle does not establish
+physical acceptance or supply a missing integration result. After integration,
+the production workflow builds the current main and publishes each verified
+demo with FHD, QHD and UHD; it does not qualify a PR retrospectively.
+
+The cadence change preserves the full portable inventory, existing selected
+native and runtime checks and outstanding physical gates. A further transfer
+of a test obligation requires the existing reviewed replacement procedure.
+Report time to build feedback, explicit integration time and production
+availability separately, with actual source, scope, cache and runner costs.
+Adoption follows the [same final-revision rule](#adoption-and-applicability).
 
 ## Coordinator decision before full high-risk implementation
 
@@ -258,6 +297,8 @@ before merge or closure; a reviewer cannot supply owner authority.
    evidence or a targeted reproducer before spending on broad CI again.
    Rerun unchanged only for a documented suspected transient, stating the
    distinguishing outcome; retain the failed attempt. No looping on red.
+   For an owner-approved end to historical CI investigation without a cause,
+   follow the [claim-transfer and stop rule](ci/design-contract.md#transferring-a-claim-or-stopping-a-historical-investigation).
 2. **Second instance of a failure class:** count relevant historical and
    concurrent manifestations across tasks, components, branches and PRs. In
    intake/investigation the coordinator and author consult the relevant

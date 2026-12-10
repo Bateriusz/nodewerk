@@ -341,15 +341,22 @@ def transport_trace(production: Mapping[str, Any], repo_root: Path, *,
     return result
 
 
-def write_native_variant(repo_root, production, extent, destination):
+def write_native_variant(repo_root, production, extent, destination, *, max_surface_bytes=None):
     """An editable production graph at a chosen internal raster, not a resized window."""
     from nw08_editor import emit_graph_text
     if len(extent)!=2 or any(type(v) is not int or v<=0 for v in extent):
         raise ProductionError("native raster must have two positive integer dimensions")
+    if max_surface_bytes is not None:
+        import nwp_package
+        if (tuple(extent) != nwp_package.NATIVE_UHD_EXTENT or type(max_surface_bytes) is not int
+                or max_surface_bytes != nwp_package.NATIVE_UHD_SURFACE_BYTES):
+            raise ProductionError("explicit native shipping surface budget requires exact UHD")
     graph, _ = film_graph(repo_root, production)
     root, = nw03_compiler._reachable_shader_roots(graph)
     settings = json.loads(root.params["production"][0])
     settings["rendering"].update(width=extent[0], height=extent[1], work_profile="production-v1")
+    if max_surface_bytes is not None:
+        settings["rendering"].setdefault("resource_budget", {})["max_surface_bytes"] = max_surface_bytes
     root.params["production"] = [json.dumps(settings, sort_keys=True, separators=(",",":"))]
     graph.settings.update(nw05_output_width=str(extent[0]), nw05_output_height=str(extent[1]))
     nw13_film.admit_film(graph, root)

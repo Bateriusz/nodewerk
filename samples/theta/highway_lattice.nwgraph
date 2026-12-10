@@ -1,0 +1,207 @@
+nwgraph 1
+profile nw.common.d3d12.fl12_0.sm6_0.v1 sha256:v1:d2c53aeaebb76024b3ec89f59814a00e84aaa5131e190a802ede0a956302e17a
+setting api d3d12
+setting deterministic true
+setting feature_level 12_0
+setting frequency_policy strict
+setting nw05_output_height 1080
+setting nw05_output_width 1920
+setting optimization O2
+setting quantization_bits 0
+setting quantization_policy none
+setting quantization_step 0
+setting shader_blob_policy stable
+setting shader_model 6_0
+node crossbar_exit_dash_train nw.geom.repeat@1.0.0 frequency=initialization residency=logical
+  param counts 1 1 3
+  param spacing 1 1 0.58
+  input child rail_lane_dash.out
+node crossbar_exit_plates nw.geom.repeat@1.0.0 frequency=initialization residency=logical
+  param counts 1 1 3
+  param spacing 1 1 0.58
+  input child rail_tile_shape.out
+node crossbar_exit_stripe_train nw.geom.repeat@1.0.0 frequency=initialization residency=logical
+  param counts 1 1 3
+  param spacing 1 1 0.58
+  input child rail_stripe_shape.out
+node film nw.shader.film@1.0.0 frequency=frame residency=logical
+  param production "{\"geometry_budget\":{},\"rendering\":{\"epsilon\":0.0025,\"height\":1080,\"max_distance\":34,\"max_steps\":102,\"miss_radiance\":[0.014,0.028,0.034],\"reflection_bounces\":0,\"samples\":1,\"shadows\":true,\"width\":1920,\"work_profile\":\"production-v1\"}}"
+  param scene "{\"bounds\":{\"maximum\":[37,37,37],\"minimum\":[-37,-37,-37]},\"cameras\":[{\"id\":\"main\",\"shots\":[{\"end_tick\":1335652,\"id\":\"highway_lattice\",\"position\":[-0.29,0.17,-6.18],\"position_track\":{\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":0,\"value\":[-0.29,0.17,-6.18]},{\"interpolation\":\"smoothstep\",\"tick\":88696,\"value\":[0.05,0.21,-6.09]},{\"interpolation\":\"smoothstep\",\"tick\":208696,\"value\":[0.23,0.09,-4.43]},{\"interpolation\":\"smoothstep\",\"tick\":417391,\"value\":[0.18,0.08,-1.58]},{\"interpolation\":\"smoothstep\",\"tick\":584348,\"value\":[-0.13,0.37,0.65]},{\"interpolation\":\"smoothstep\",\"tick\":709565,\"value\":[0.08,0.12,2.38]},{\"interpolation\":\"smoothstep\",\"tick\":829565,\"value\":[0.19,-0.02,3.78]},{\"interpolation\":\"smoothstep\",\"tick\":876522,\"value\":[0.22,0.09,4.52]},{\"interpolation\":\"smoothstep\",\"tick\":980870,\"value\":[-0.04,0.18,5.78]},{\"interpolation\":\"smoothstep\",\"tick\":1168696,\"value\":[0.15,0.22,8.09]},{\"interpolation\":\"smoothstep\",\"tick\":1252174,\"value\":[0.23,0.26,9.19]},{\"interpolation\":\"smoothstep\",\"tick\":1335652,\"value\":[0.44,0.45,9.77]}]},\"projection\":{\"aspect\":1.7777777777777777,\"far\":28,\"fov_degrees\":57,\"near\":0.07},\"start_tick\":0,\"target\":[2.43,0.23,-5.88],\"target_track\":{\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":0,\"value\":[2.43,0.23,-5.88]},{\"interpolation\":\"smoothstep\",\"tick\":88696,\"value\":[0.12,0.29,-2.61]},{\"interpolation\":\"smoothstep\",\"tick\":208696,\"value\":[0.42,0.19,-0.9]},{\"interpolation\":\"smoothstep\",\"tick\":417391,\"value\":[0.43,0.19,1.93]},{\"interpolation\":\"smoothstep\",\"tick\":584348,\"value\":[-0.3,0.18,4.33]},{\"interpolation\":\"smoothstep\",\"tick\":709565,\"value\":[0.05,0.17,6.41]},{\"interpolation\":\"smoothstep\",\"tick\":829565,\"value\":[0.1,0.17,7.66]},{\"interpolation\":\"smoothstep\",\"tick\":876522,\"value\":[0.25,0.25,8.62]},{\"interpolation\":\"smoothstep\",\"tick\":980870,\"value\":[0.29,0.24,9.34]},{\"interpolation\":\"smoothstep\",\"tick\":1168696,\"value\":[0.52,0.23,11.46]},{\"interpolation\":\"smoothstep\",\"tick\":1252174,\"value\":[0.97,0.29,12.41]},{\"interpolation\":\"smoothstep\",\"tick\":1335652,\"value\":[3.51,0.49,9.99]}]},\"up\":[0,1,0]}]}],\"cuts\":[],\"duration_ticks\":1335652,\"format\":\"nw13.scene\",\"lights\":[{\"color\":[0.96,0.98,1],\"id\":\"source_light_proxy\",\"intensity\":11,\"position\":[-0.34,0.52,3.2],\"range\":8,\"type\":\"point\"},{\"color\":[0.27,0.66,1],\"id\":\"upper_reflected_strip\",\"intensity\":13,\"position\":[-2.4,1.31,7.88],\"range\":6,\"type\":\"point\"},{\"color\":[0.8,0.53,0.34],\"id\":\"near_reflected_strip\",\"intensity\":15,\"position\":[0.76,-0.38,-3.55],\"range\":7,\"type\":\"point\"}],\"materials\":[{\"base_color\":[0.18,0.28,0.32,1],\"emission\":[0.008,0.025,0.032],\"id\":\"steel\",\"metallic\":0.74,\"roughness\":0.31},{\"base_color\":[0.48,0.16,0.042,1],\"emission\":[0.081,0.018,0.006],\"id\":\"burnish\",\"metallic\":0.62,\"roughness\":0.26},{\"base_color\":[0.26,0.56,0.58,1],\"emission\":[0.2,0.33,0.32],\"id\":\"rail_glow\",\"metallic\":0.4,\"roughness\":0.34},{\"base_color\":[0.034,0.051,0.06,1],\"emission\":[0.003,0.005,0.006],\"id\":\"dark\",\"metallic\":0.32,\"roughness\":0.44},{\"base_color\":[0.028,0.057,0.063,1],\"emission\":[0.004,0.012,0.016],\"id\":\"road_shell\",\"metallic\":0.58,\"roughness\":0.43},{\"base_color\":[0.39,0.66,0.72,1],\"emission\":[0.13,0.41,0.49],\"id\":\"road_edgemark\",\"metallic\":0.26,\"roughness\":0.3},{\"base_color\":[0.22,0.69,0.78,1],\"emission\":[0.18,0.67,0.91],\"id\":\"traffic_cold\",\"metallic\":0.31,\"roughness\":0.22},{\"base_color\":[0.74,0.37,0.11,1],\"emission\":[0.86,0.43,0.09],\"id\":\"traffic_hot\",\"metallic\":0.33,\"roughness\":0.27},{\"base_color\":[0.34,0.08,0.19,1],\"emission\":[0.17,0.032,0.084],\"id\":\"underlight\",\"metallic\":0.62,\"roughness\":0.36},{\"base_color\":[0.3,0.39,0.39,1],\"emission\":[0.035,0.064,0.071],\"id\":\"ceramic\",\"metallic\":0.22,\"roughness\":0.28}],\"objects\":[{\"geometry\":\"trunk_plates\",\"id\":\"trunk\",\"material\":\"road_shell\",\"transform\":{\"position\":[0,-0.76,1.45],\"rotation\":[0,0,0],\"scale\":[1.24,0.87,1]}},{\"geometry\":\"trunk_stripe_train\",\"id\":\"trunk_left_stripe\",\"material\":\"road_edgemark\",\"parent\":\"trunk\",\"transform\":{\"position\":[-1.1,0.082,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"trunk_stripe_train\",\"id\":\"trunk_right_stripe\",\"material\":\"rail_glow\",\"parent\":\"trunk\",\"transform\":{\"position\":[1.1,0.082,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"trunk_dash_train\",\"id\":\"trunk_center_dash\",\"material\":\"burnish\",\"parent\":\"trunk\",\"transform\":{\"position\":[0,0.09,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"upper_crossing_plates\",\"id\":\"upper_crossing\",\"material\":\"road_shell\",\"transform\":{\"position\":[-2.44,1.54,8.35],\"rotation\":[0,90,0],\"scale\":[0.73,1,1]}},{\"geometry\":\"upper_crossing_stripe_train\",\"id\":\"upper_crossing_left_stripe\",\"material\":\"road_edgemark\",\"parent\":\"upper_crossing\",\"transform\":{\"position\":[-1.1,0.082,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"upper_crossing_stripe_train\",\"id\":\"upper_crossing_right_stripe\",\"material\":\"rail_glow\",\"parent\":\"upper_crossing\",\"transform\":{\"position\":[1.1,0.082,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"upper_crossing_dash_train\",\"id\":\"upper_crossing_center_dash\",\"material\":\"underlight\",\"parent\":\"upper_crossing\",\"transform\":{\"position\":[0,0.09,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"crossbar_exit_plates\",\"id\":\"crossbar_exit\",\"material\":\"road_shell\",\"transform\":{\"position\":[0.35,-0.19,9.94],\"rotation\":[0,180,0],\"scale\":[0.73,1,1]}},{\"geometry\":\"crossbar_exit_stripe_train\",\"id\":\"crossbar_exit_left_stripe\",\"material\":\"road_edgemark\",\"parent\":\"crossbar_exit\",\"transform\":{\"position\":[-1.1,0.082,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"crossbar_exit_stripe_train\",\"id\":\"crossbar_exit_right_stripe\",\"material\":\"rail_glow\",\"parent\":\"crossbar_exit\",\"transform\":{\"position\":[1.1,0.082,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"crossbar_exit_dash_train\",\"id\":\"crossbar_exit_center_dash\",\"material\":\"burnish\",\"parent\":\"crossbar_exit\",\"transform\":{\"position\":[0,0.09,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"raised_link_plates\",\"id\":\"raised_link\",\"material\":\"road_shell\",\"transform\":{\"position\":[-2.58,0.73,1.82],\"rotation\":[0,-31,0],\"scale\":[0.73,1,1]}},{\"geometry\":\"raised_link_stripe_train\",\"id\":\"raised_link_left_stripe\",\"material\":\"road_edgemark\",\"parent\":\"raised_link\",\"transform\":{\"position\":[-1.1,0.082,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"raised_link_stripe_train\",\"id\":\"raised_link_right_stripe\",\"material\":\"rail_glow\",\"parent\":\"raised_link\",\"transform\":{\"position\":[1.1,0.082,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"raised_link_dash_train\",\"id\":\"raised_link_center_dash\",\"material\":\"underlight\",\"parent\":\"raised_link\",\"transform\":{\"position\":[0,0.09,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"viaduct_plates\",\"id\":\"viaduct\",\"material\":\"dark\",\"transform\":{\"position\":[1.49,-1.47,3.54],\"rotation\":[0,0,0],\"scale\":[0.73,1,1]}},{\"geometry\":\"viaduct_stripe_train\",\"id\":\"viaduct_left_stripe\",\"material\":\"road_edgemark\",\"parent\":\"viaduct\",\"transform\":{\"position\":[-1.1,0.082,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"viaduct_stripe_train\",\"id\":\"viaduct_right_stripe\",\"material\":\"rail_glow\",\"parent\":\"viaduct\",\"transform\":{\"position\":[1.1,0.082,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"viaduct_dash_train\",\"id\":\"viaduct_center_dash\",\"material\":\"burnish\",\"parent\":\"viaduct\",\"transform\":{\"position\":[0,0.09,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"under_truss\",\"id\":\"continuous_under_road\",\"material\":\"road_shell\",\"transform\":{\"position\":[0,-0.91,1.68],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"overhead_beam\",\"id\":\"portal_beam_0\",\"material\":\"steel\",\"transform\":{\"position\":[0,1.4,-2.72],\"rotation\":[0,0,5],\"scale\":[1,1,1]}},{\"geometry\":\"inclined_strut\",\"id\":\"portal_strut_0_0\",\"material\":\"ceramic\",\"transform\":{\"position\":[-1.61,0.56,-2.72],\"rotation\":[0,0,-8],\"scale\":[1,1,1]}},{\"geometry\":\"inclined_strut\",\"id\":\"portal_strut_0_2\",\"material\":\"ceramic\",\"transform\":{\"position\":[1.61,0.56,-2.72],\"rotation\":[0,0,8],\"scale\":[1,1,1]}},{\"geometry\":\"overhead_beam\",\"id\":\"portal_beam_1\",\"material\":\"steel\",\"transform\":{\"position\":[0,1.4,-0.20000000000000018],\"rotation\":[0,0,-5],\"scale\":[1,1,1]}},{\"geometry\":\"inclined_strut\",\"id\":\"portal_strut_1_0\",\"material\":\"ceramic\",\"transform\":{\"position\":[-1.61,0.56,-0.20000000000000018],\"rotation\":[0,0,-8],\"scale\":[1,1,1]}},{\"geometry\":\"inclined_strut\",\"id\":\"portal_strut_1_2\",\"material\":\"ceramic\",\"transform\":{\"position\":[1.61,0.56,-0.20000000000000018],\"rotation\":[0,0,8],\"scale\":[1,1,1]}},{\"geometry\":\"overhead_beam\",\"id\":\"portal_beam_2\",\"material\":\"steel\",\"transform\":{\"position\":[0,1.4,2.32],\"rotation\":[0,0,5],\"scale\":[1,1,1]}},{\"geometry\":\"inclined_strut\",\"id\":\"portal_strut_2_0\",\"material\":\"ceramic\",\"transform\":{\"position\":[-1.61,0.56,2.32],\"rotation\":[0,0,-8],\"scale\":[1,1,1]}},{\"geometry\":\"inclined_strut\",\"id\":\"portal_strut_2_2\",\"material\":\"ceramic\",\"transform\":{\"position\":[1.61,0.56,2.32],\"rotation\":[0,0,8],\"scale\":[1,1,1]}},{\"geometry\":\"overhead_beam\",\"id\":\"portal_beam_3\",\"material\":\"steel\",\"transform\":{\"position\":[0,1.4,4.84],\"rotation\":[0,0,-5],\"scale\":[1,1,1]}},{\"geometry\":\"inclined_strut\",\"id\":\"portal_strut_3_0\",\"material\":\"ceramic\",\"transform\":{\"position\":[-1.61,0.56,4.84],\"rotation\":[0,0,-8],\"scale\":[1,1,1]}},{\"geometry\":\"inclined_strut\",\"id\":\"portal_strut_3_2\",\"material\":\"ceramic\",\"transform\":{\"position\":[1.61,0.56,4.84],\"rotation\":[0,0,8],\"scale\":[1,1,1]}},{\"geometry\":\"overhead_beam\",\"id\":\"portal_beam_4\",\"material\":\"steel\",\"transform\":{\"position\":[0,1.4,7.359999999999999],\"rotation\":[0,0,5],\"scale\":[1,1,1]}},{\"geometry\":\"inclined_strut\",\"id\":\"portal_strut_4_0\",\"material\":\"ceramic\",\"transform\":{\"position\":[-1.61,0.56,7.359999999999999],\"rotation\":[0,0,-8],\"scale\":[1,1,1]}},{\"geometry\":\"inclined_strut\",\"id\":\"portal_strut_4_2\",\"material\":\"ceramic\",\"transform\":{\"position\":[1.61,0.56,7.359999999999999],\"rotation\":[0,0,8],\"scale\":[1,1,1]}},{\"geometry\":\"overhead_beam\",\"id\":\"portal_beam_5\",\"material\":\"steel\",\"transform\":{\"position\":[0,1.4,9.879999999999999],\"rotation\":[0,0,-5],\"scale\":[1,1,1]}},{\"geometry\":\"inclined_strut\",\"id\":\"portal_strut_5_0\",\"material\":\"ceramic\",\"transform\":{\"position\":[-1.61,0.56,9.879999999999999],\"rotation\":[0,0,-8],\"scale\":[1,1,1]}},{\"geometry\":\"inclined_strut\",\"id\":\"portal_strut_5_2\",\"material\":\"ceramic\",\"transform\":{\"position\":[1.61,0.56,9.879999999999999],\"rotation\":[0,0,8],\"scale\":[1,1,1]}},{\"geometry\":\"overhead_running_light\",\"id\":\"overhead_line_0\",\"material\":\"road_edgemark\",\"transform\":{\"position\":[-1.49,1.35,3.48],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"overhead_running_light\",\"id\":\"overhead_line_2\",\"material\":\"road_edgemark\",\"transform\":{\"position\":[1.49,1.35,3.48],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"shuttle_slim\",\"id\":\"shuttle_0_00\",\"material\":\"road_shell\",\"tracks\":[{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"linear\",\"tick\":0,\"value\":[-0.57,-0.55,-7.65]},{\"interpolation\":\"linear\",\"tick\":333913,\"value\":[-0.69,-0.5,-4.0995]},{\"interpolation\":\"linear\",\"tick\":709565,\"value\":[-0.67,-0.53,-0.4175]},{\"interpolation\":\"linear\",\"tick\":1064348,\"value\":[-0.43,-0.47,3.133]},{\"interpolation\":\"linear\",\"tick\":1335652,\"value\":[-0.35,-0.38,5.5]}]}],\"transform\":{\"position\":[0,0,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"shuttle_light\",\"id\":\"beacon_0_00\",\"material\":\"traffic_cold\",\"parent\":\"shuttle_0_00\",\"transform\":{\"position\":[0,0.026,-0.058],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"shuttle_slim\",\"id\":\"shuttle_0_01\",\"material\":\"road_shell\",\"tracks\":[{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"linear\",\"tick\":0,\"value\":[-0.68899978,-0.50347994,2.26304348]},{\"interpolation\":\"linear\",\"tick\":333913,\"value\":[-0.80899978,-0.45347994,5.95124348]},{\"interpolation\":\"linear\",\"tick\":709565,\"value\":[-0.78899978,-0.48347994,9.77604348]},{\"interpolation\":\"linear\",\"tick\":1064348,\"value\":[-0.54899978,-0.42347994,13.46424348]},{\"interpolation\":\"linear\",\"tick\":1335652,\"value\":[-0.46899978,-0.33347994,15.92304348]}]}],\"transform\":{\"position\":[0,0,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"shuttle_light\",\"id\":\"beacon_0_01\",\"material\":\"traffic_cold\",\"parent\":\"shuttle_0_01\",\"transform\":{\"position\":[0,0.026,-0.058],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"shuttle_slim\",\"id\":\"shuttle_0_02\",\"material\":\"road_shell\",\"tracks\":[{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"linear\",\"tick\":0,\"value\":[-0.53933507,-0.53765796,0.17608696]},{\"interpolation\":\"linear\",\"tick\":333913,\"value\":[-0.65933507,-0.48765796,4.00198696]},{\"interpolation\":\"linear\",\"tick\":709565,\"value\":[-0.63933507,-0.51765796,7.96958696]},{\"interpolation\":\"linear\",\"tick\":1064348,\"value\":[-0.39933507,-0.45765796,11.79548696]},{\"interpolation\":\"linear\",\"tick\":1335652,\"value\":[-0.31933507,-0.36765796,14.34608696]}]}],\"transform\":{\"position\":[0,0,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"shuttle_light\",\"id\":\"beacon_0_02\",\"material\":\"traffic_cold\",\"parent\":\"shuttle_0_02\",\"transform\":{\"position\":[0,0.026,-0.058],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"shuttle_slim\",\"id\":\"shuttle_0_03\",\"material\":\"road_shell\",\"tracks\":[{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"linear\",\"tick\":0,\"value\":[-0.45890224,-0.58208329,-1.91086957]},{\"interpolation\":\"linear\",\"tick\":333913,\"value\":[-0.57890224,-0.53208329,1.63963043]},{\"interpolation\":\"linear\",\"tick\":709565,\"value\":[-0.55890224,-0.56208329,5.32163043]},{\"interpolation\":\"linear\",\"tick\":1064348,\"value\":[-0.31890224,-0.50208329,8.87213043]},{\"interpolation\":\"linear\",\"tick\":1335652,\"value\":[-0.23890224,-0.41208329,11.23913043]}]}],\"transform\":{\"position\":[0,0,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"shuttle_light\",\"id\":\"beacon_0_03\",\"material\":\"traffic_cold\",\"parent\":\"shuttle_0_03\",\"transform\":{\"position\":[0,0.026,-0.058],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"shuttle_slim\",\"id\":\"shuttle_0_04\",\"material\":\"road_shell\",\"tracks\":[{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"linear\",\"tick\":0,\"value\":[-0.6292936,-0.5998706,-3.99782609]},{\"interpolation\":\"linear\",\"tick\":333913,\"value\":[-0.7492936,-0.5498706,-0.30962609]},{\"interpolation\":\"linear\",\"tick\":709565,\"value\":[-0.7292936,-0.5798706,3.51517391]},{\"interpolation\":\"linear\",\"tick\":1064348,\"value\":[-0.4892936,-0.5198706,7.20337391]},{\"interpolation\":\"linear\",\"tick\":1335652,\"value\":[-0.4092936,-0.4298706,9.66217391]}]}],\"transform\":{\"position\":[0,0,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"shuttle_light\",\"id\":\"beacon_0_04\",\"material\":\"traffic_cold\",\"parent\":\"shuttle_0_04\",\"transform\":{\"position\":[0,0.026,-0.058],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"shuttle_slim\",\"id\":\"shuttle_0_05\",\"material\":\"road_shell\",\"tracks\":[{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"linear\",\"tick\":0,\"value\":[-0.66581845,-0.57625151,-6.08478261]},{\"interpolation\":\"linear\",\"tick\":333913,\"value\":[-0.78581845,-0.52625151,-2.25888261]},{\"interpolation\":\"linear\",\"tick\":709565,\"value\":[-0.76581845,-0.55625151,1.70871739]},{\"interpolation\":\"linear\",\"tick\":1064348,\"value\":[-0.52581845,-0.49625151,5.53461739]},{\"interpolation\":\"linear\",\"tick\":1335652,\"value\":[-0.44581845,-0.40625151,8.08521739]}]}],\"transform\":{\"position\":[0,0,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"shuttle_light\",\"id\":\"beacon_0_05\",\"material\":\"traffic_cold\",\"parent\":\"shuttle_0_05\",\"transform\":{\"position\":[0,0.026,-0.058],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"shuttle_slim\",\"id\":\"shuttle_0_06\",\"material\":\"road_shell\",\"tracks\":[{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"linear\",\"tick\":0,\"value\":[-0.48601504,-0.50078524,3.82826087]},{\"interpolation\":\"linear\",\"tick\":333913,\"value\":[-0.60601504,-0.45078524,7.37876087]},{\"interpolation\":\"linear\",\"tick\":709565,\"value\":[-0.58601504,-0.48078524,11.06076087]},{\"interpolation\":\"linear\",\"tick\":1064348,\"value\":[-0.34601504,-0.42078524,14.61126087]},{\"interpolation\":\"linear\",\"tick\":1335652,\"value\":[-0.26601504,-0.33078524,16.97826087]}]}],\"transform\":{\"position\":[0,0,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"shuttle_light\",\"id\":\"beacon_0_06\",\"material\":\"traffic_cold\",\"parent\":\"shuttle_0_06\",\"transform\":{\"position\":[0,0.026,-0.058],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"shuttle_slim\",\"id\":\"shuttle_1_00\",\"material\":\"road_shell\",\"tracks\":[{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"linear\",\"tick\":0,\"value\":[0.57,-0.45698821,-0.76086957]},{\"interpolation\":\"linear\",\"tick\":333913,\"value\":[0.69,-0.40698821,3.72113043]},{\"interpolation\":\"linear\",\"tick\":709565,\"value\":[0.67,-0.43698821,8.36913043]},{\"interpolation\":\"linear\",\"tick\":1064348,\"value\":[0.43,-0.37698821,12.85113043]},{\"interpolation\":\"linear\",\"tick\":1335652,\"value\":[0.35,-0.28698821,15.83913043]}]}],\"transform\":{\"position\":[0,0,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"shuttle_light\",\"id\":\"beacon_1_00\",\"material\":\"traffic_hot\",\"parent\":\"shuttle_1_00\",\"transform\":{\"position\":[0,0.026,-0.058],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"shuttle_slim\",\"id\":\"shuttle_1_01\",\"material\":\"road_shell\",\"tracks\":[{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"linear\",\"tick\":0,\"value\":[0.68899978,-0.43053522,-2.84782609]},{\"interpolation\":\"linear\",\"tick\":333913,\"value\":[0.80899978,-0.38053522,1.77187391]},{\"interpolation\":\"linear\",\"tick\":709565,\"value\":[0.78899978,-0.41053522,6.56267391]},{\"interpolation\":\"linear\",\"tick\":1064348,\"value\":[0.54899978,-0.35053522,11.18237391]},{\"interpolation\":\"linear\",\"tick\":1335652,\"value\":[0.46899978,-0.26053522,14.26217391]}]}],\"transform\":{\"position\":[0,0,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"shuttle_light\",\"id\":\"beacon_1_01\",\"material\":\"traffic_hot\",\"parent\":\"shuttle_1_01\",\"transform\":{\"position\":[0,0.026,-0.058],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"shuttle_slim\",\"id\":\"shuttle_1_02\",\"material\":\"road_shell\",\"tracks\":[{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"linear\",\"tick\":0,\"value\":[0.53933507,-0.4451517,-4.93478261]},{\"interpolation\":\"linear\",\"tick\":333913,\"value\":[0.65933507,-0.3951517,-0.17738261]},{\"interpolation\":\"linear\",\"tick\":709565,\"value\":[0.63933507,-0.4251517,4.75621739]},{\"interpolation\":\"linear\",\"tick\":1064348,\"value\":[0.39933507,-0.3651517,9.51361739]},{\"interpolation\":\"linear\",\"tick\":1335652,\"value\":[0.31933507,-0.2751517,12.68521739]}]}],\"transform\":{\"position\":[0,0,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"shuttle_light\",\"id\":\"beacon_1_02\",\"material\":\"traffic_hot\",\"parent\":\"shuttle_1_02\",\"transform\":{\"position\":[0,0.026,-0.058],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"shuttle_slim\",\"id\":\"shuttle_1_03\",\"material\":\"road_shell\",\"tracks\":[{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"linear\",\"tick\":0,\"value\":[0.45890224,-0.52613312,4.97826087]},{\"interpolation\":\"linear\",\"tick\":333913,\"value\":[0.57890224,-0.47613312,9.46026087]},{\"interpolation\":\"linear\",\"tick\":709565,\"value\":[0.55890224,-0.50613312,14.10826087]},{\"interpolation\":\"linear\",\"tick\":1064348,\"value\":[0.31890224,-0.44613312,18.59026087]},{\"interpolation\":\"linear\",\"tick\":1335652,\"value\":[0.23890224,-0.35613312,21.57826087]}]}],\"transform\":{\"position\":[0,0,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"shuttle_light\",\"id\":\"beacon_1_03\",\"material\":\"traffic_hot\",\"parent\":\"shuttle_1_03\",\"transform\":{\"position\":[0,0.026,-0.058],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"shuttle_slim\",\"id\":\"shuttle_1_04\",\"material\":\"road_shell\",\"tracks\":[{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"linear\",\"tick\":0,\"value\":[0.6292936,-0.52262048,2.89130435]},{\"interpolation\":\"linear\",\"tick\":333913,\"value\":[0.7492936,-0.47262048,7.51100435]},{\"interpolation\":\"linear\",\"tick\":709565,\"value\":[0.7292936,-0.50262048,12.30180435]},{\"interpolation\":\"linear\",\"tick\":1064348,\"value\":[0.4892936,-0.44262048,16.92150435]},{\"interpolation\":\"linear\",\"tick\":1335652,\"value\":[0.4092936,-0.35262048,20.00130435]}]}],\"transform\":{\"position\":[0,0,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"shuttle_light\",\"id\":\"beacon_1_04\",\"material\":\"traffic_hot\",\"parent\":\"shuttle_1_04\",\"transform\":{\"position\":[0,0.026,-0.058],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"shuttle_slim\",\"id\":\"shuttle_1_05\",\"material\":\"road_shell\",\"tracks\":[{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"linear\",\"tick\":0,\"value\":[0.66581845,-0.48372104,0.80434783]},{\"interpolation\":\"linear\",\"tick\":333913,\"value\":[0.78581845,-0.43372104,5.56174783]},{\"interpolation\":\"linear\",\"tick\":709565,\"value\":[0.76581845,-0.46372104,10.49534783]},{\"interpolation\":\"linear\",\"tick\":1064348,\"value\":[0.52581845,-0.40372104,15.25274783]},{\"interpolation\":\"linear\",\"tick\":1335652,\"value\":[0.44581845,-0.31372104,18.42434783]}]}],\"transform\":{\"position\":[0,0,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"shuttle_light\",\"id\":\"beacon_1_05\",\"material\":\"traffic_hot\",\"parent\":\"shuttle_1_05\",\"transform\":{\"position\":[0,0.026,-0.058],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"shuttle_slim\",\"id\":\"shuttle_1_06\",\"material\":\"road_shell\",\"tracks\":[{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"linear\",\"tick\":0,\"value\":[0.48601504,-0.4417321,-1.2826087]},{\"interpolation\":\"linear\",\"tick\":333913,\"value\":[0.60601504,-0.3917321,3.1993913]},{\"interpolation\":\"linear\",\"tick\":709565,\"value\":[0.58601504,-0.4217321,7.8473913]},{\"interpolation\":\"linear\",\"tick\":1064348,\"value\":[0.34601504,-0.3617321,12.3293913]},{\"interpolation\":\"linear\",\"tick\":1335652,\"value\":[0.26601504,-0.2717321,15.3173913]}]}],\"transform\":{\"position\":[0,0,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"shuttle_light\",\"id\":\"beacon_1_06\",\"material\":\"traffic_hot\",\"parent\":\"shuttle_1_06\",\"transform\":{\"position\":[0,0.026,-0.058],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"shuttle_slim\",\"id\":\"shuttle_1_07\",\"material\":\"road_shell\",\"tracks\":[{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"linear\",\"tick\":0,\"value\":[0.49582355,-0.43151612,-3.36956522]},{\"interpolation\":\"linear\",\"tick\":333913,\"value\":[0.61582355,-0.38151612,1.25013478]},{\"interpolation\":\"linear\",\"tick\":709565,\"value\":[0.59582355,-0.41151612,6.04093478]},{\"interpolation\":\"linear\",\"tick\":1064348,\"value\":[0.35582355,-0.35151612,10.66063478]},{\"interpolation\":\"linear\",\"tick\":1335652,\"value\":[0.27582355,-0.26151612,13.74043478]}]}],\"transform\":{\"position\":[0,0,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"shuttle_light\",\"id\":\"beacon_1_07\",\"material\":\"traffic_hot\",\"parent\":\"shuttle_1_07\",\"transform\":{\"position\":[0,0.026,-0.058],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"shuttle_slim\",\"id\":\"shuttle_1_08\",\"material\":\"road_shell\",\"tracks\":[{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"linear\",\"tick\":0,\"value\":[0.67309942,-0.46155518,-5.45652174]},{\"interpolation\":\"linear\",\"tick\":333913,\"value\":[0.79309942,-0.41155518,-0.69912174]},{\"interpolation\":\"linear\",\"tick\":709565,\"value\":[0.77309942,-0.44155518,4.23447826]},{\"interpolation\":\"linear\",\"tick\":1064348,\"value\":[0.53309942,-0.38155518,8.99187826]},{\"interpolation\":\"linear\",\"tick\":1335652,\"value\":[0.45309942,-0.29155518,12.16347826]}]}],\"transform\":{\"position\":[0,0,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"shuttle_light\",\"id\":\"beacon_1_08\",\"material\":\"traffic_hot\",\"parent\":\"shuttle_1_08\",\"transform\":{\"position\":[0,0.026,-0.058],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"shuttle_slim\",\"id\":\"shuttle_1_09\",\"material\":\"road_shell\",\"tracks\":[{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"linear\",\"tick\":0,\"value\":[0.61760887,-0.52999984,4.45652174]},{\"interpolation\":\"linear\",\"tick\":333913,\"value\":[0.73760887,-0.47999984,8.93852174]},{\"interpolation\":\"linear\",\"tick\":709565,\"value\":[0.71760887,-0.50999984,13.58652174]},{\"interpolation\":\"linear\",\"tick\":1064348,\"value\":[0.47760887,-0.44999984,18.06852174]},{\"interpolation\":\"linear\",\"tick\":1335652,\"value\":[0.39760887,-0.35999984,21.05652174]}]}],\"transform\":{\"position\":[0,0,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"shuttle_light\",\"id\":\"beacon_1_09\",\"material\":\"traffic_hot\",\"parent\":\"shuttle_1_09\",\"transform\":{\"position\":[0,0.026,-0.058],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"shuttle_slim\",\"id\":\"shuttle_1_10\",\"material\":\"road_shell\",\"tracks\":[{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"linear\",\"tick\":0,\"value\":[0.4546323,-0.50934563,2.36956522]},{\"interpolation\":\"linear\",\"tick\":333913,\"value\":[0.5746323,-0.45934563,6.98926522]},{\"interpolation\":\"linear\",\"tick\":709565,\"value\":[0.5546323,-0.48934563,11.78006522]},{\"interpolation\":\"linear\",\"tick\":1064348,\"value\":[0.3146323,-0.42934563,16.39976522]},{\"interpolation\":\"linear\",\"tick\":1335652,\"value\":[0.2346323,-0.33934563,19.47956522]}]}],\"transform\":{\"position\":[0,0,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"shuttle_light\",\"id\":\"beacon_1_10\",\"material\":\"traffic_hot\",\"parent\":\"shuttle_1_10\",\"transform\":{\"position\":[0,0.026,-0.058],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"shuttle_slim\",\"id\":\"shuttle_1_11\",\"material\":\"road_shell\",\"tracks\":[{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"linear\",\"tick\":0,\"value\":[0.55212012,-0.46432642,0.2826087]},{\"interpolation\":\"linear\",\"tick\":333913,\"value\":[0.67212012,-0.41432642,5.0400087]},{\"interpolation\":\"linear\",\"tick\":709565,\"value\":[0.65212012,-0.44432642,9.9736087]},{\"interpolation\":\"linear\",\"tick\":1064348,\"value\":[0.41212012,-0.38432642,14.7310087]},{\"interpolation\":\"linear\",\"tick\":1335652,\"value\":[0.33212012,-0.29432642,17.9026087]}]}],\"transform\":{\"position\":[0,0,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"shuttle_light\",\"id\":\"beacon_1_11\",\"material\":\"traffic_hot\",\"parent\":\"shuttle_1_11\",\"transform\":{\"position\":[0,0.026,-0.058],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"shuttle_slim\",\"id\":\"shuttle_1_12\",\"material\":\"road_shell\",\"tracks\":[{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"linear\",\"tick\":0,\"value\":[0.68997515,-0.43232062,-1.80434783]},{\"interpolation\":\"linear\",\"tick\":333913,\"value\":[0.80997515,-0.38232062,2.67765217]},{\"interpolation\":\"linear\",\"tick\":709565,\"value\":[0.78997515,-0.41232062,7.32565217]},{\"interpolation\":\"linear\",\"tick\":1064348,\"value\":[0.54997515,-0.35232062,11.80765217]},{\"interpolation\":\"linear\",\"tick\":1335652,\"value\":[0.46997515,-0.26232062,14.79565217]}]}],\"transform\":{\"position\":[0,0,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"shuttle_light\",\"id\":\"beacon_1_12\",\"material\":\"traffic_hot\",\"parent\":\"shuttle_1_12\",\"transform\":{\"position\":[0,0.026,-0.058],\"rotation\":[0,0,0],\"scale\":[1,1,1]}}],\"tick_rate_hz\":48000,\"version\":1}"
+  input geometry geometry_library.out
+node geometry_library nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a geometry_librarya.out
+  input b geometry_libraryb.out
+node geometry_librarya nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a geometry_libraryaa.out
+  input b geometry_libraryab.out
+node geometry_libraryaa nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a geometry_libraryaaa.out
+  input b geometry_libraryaab.out
+node geometry_libraryaaa nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a trunk_plates.out
+  input b trunk_stripe_train.out
+node geometry_libraryaab nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a trunk_dash_train.out
+  input b geometry_libraryaabb.out
+node geometry_libraryaabb nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a upper_crossing_plates.out
+  input b upper_crossing_stripe_train.out
+node geometry_libraryab nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a geometry_libraryaba.out
+  input b geometry_libraryabb.out
+node geometry_libraryaba nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a upper_crossing_dash_train.out
+  input b crossbar_exit_plates.out
+node geometry_libraryabb nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a crossbar_exit_stripe_train.out
+  input b geometry_libraryabbb.out
+node geometry_libraryabbb nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a crossbar_exit_dash_train.out
+  input b raised_link_plates.out
+node geometry_libraryb nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a geometry_libraryba.out
+  input b geometry_librarybb.out
+node geometry_libraryba nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a geometry_librarybaa.out
+  input b geometry_librarybab.out
+node geometry_librarybaa nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a raised_link_stripe_train.out
+  input b raised_link_dash_train.out
+node geometry_librarybab nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a viaduct_plates.out
+  input b geometry_librarybabb.out
+node geometry_librarybabb nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a viaduct_stripe_train.out
+  input b viaduct_dash_train.out
+node geometry_librarybb nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a geometry_librarybba.out
+  input b geometry_librarybbb.out
+node geometry_librarybba nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a under_truss.out
+  input b geometry_librarybbab.out
+node geometry_librarybbab nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a overhead_beam.out
+  input b inclined_strut.out
+node geometry_librarybbb nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a overhead_running_light.out
+  input b geometry_librarybbbb.out
+node geometry_librarybbbb nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a shuttle_slim.out
+  input b shuttle_light.out
+node inclined_strut nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.067 0.79 0.087
+node overhead_beam nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 1.72 0.068 0.093
+node overhead_running_light nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.036 0.022 6.1
+node present nw.render.present@1.0.0 frequency=frame residency=gpu
+  input image render.image
+node rail_lane_dash nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.026 0.018 0.065
+node rail_stripe_shape nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.028 0.015 0.151
+node rail_tile_shape nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 1.22 0.07 0.155
+node raised_link_dash_train nw.geom.repeat@1.0.0 frequency=initialization residency=logical
+  param counts 1 1 18
+  param spacing 1 1 0.51
+  input child rail_lane_dash.out
+node raised_link_plates nw.geom.repeat@1.0.0 frequency=initialization residency=logical
+  param counts 1 1 18
+  param spacing 1 1 0.51
+  input child rail_tile_shape.out
+node raised_link_stripe_train nw.geom.repeat@1.0.0 frequency=initialization residency=logical
+  param counts 1 1 18
+  param spacing 1 1 0.51
+  input child rail_stripe_shape.out
+node render nw.render.film@1.0.0 frequency=frame residency=gpu
+  input shader film.out
+node shuttle_light nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.022 0.013 0.043
+node shuttle_slim nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.048 0.028 0.102
+node trunk_dash_train nw.geom.repeat@1.0.0 frequency=initialization residency=logical
+  param counts 1 1 34
+  param spacing 1 1 0.48
+  input child rail_lane_dash.out
+node trunk_plates nw.geom.repeat@1.0.0 frequency=initialization residency=logical
+  param counts 1 1 34
+  param spacing 1 1 0.48
+  input child rail_tile_shape.out
+node trunk_stripe_train nw.geom.repeat@1.0.0 frequency=initialization residency=logical
+  param counts 1 1 34
+  param spacing 1 1 0.48
+  input child rail_stripe_shape.out
+node under_truss nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 1.34 0.075 8.9
+node upper_crossing_dash_train nw.geom.repeat@1.0.0 frequency=initialization residency=logical
+  param counts 1 1 10
+  param spacing 1 1 0.55
+  input child rail_lane_dash.out
+node upper_crossing_plates nw.geom.repeat@1.0.0 frequency=initialization residency=logical
+  param counts 1 1 10
+  param spacing 1 1 0.55
+  input child rail_tile_shape.out
+node upper_crossing_stripe_train nw.geom.repeat@1.0.0 frequency=initialization residency=logical
+  param counts 1 1 10
+  param spacing 1 1 0.55
+  input child rail_stripe_shape.out
+node viaduct_dash_train nw.geom.repeat@1.0.0 frequency=initialization residency=logical
+  param counts 1 1 6
+  param spacing 1 1 2.69
+  input child rail_lane_dash.out
+node viaduct_plates nw.geom.repeat@1.0.0 frequency=initialization residency=logical
+  param counts 1 1 6
+  param spacing 1 1 2.69
+  input child rail_tile_shape.out
+node viaduct_stripe_train nw.geom.repeat@1.0.0 frequency=initialization residency=logical
+  param counts 1 1 6
+  param spacing 1 1 2.69
+  input child rail_stripe_shape.out
+layout crossbar_exit_dash_train 1155 207
+layout crossbar_exit_plates 705 207
+layout crossbar_exit_stripe_train 930 207
+layout film 1410 92
+layout geometry_library 255 969
+layout geometry_librarya 480 715
+layout geometry_libraryaa 705 588
+layout geometry_libraryaaa 30 588
+layout geometry_libraryaab 480 588
+layout geometry_libraryaabb 255 588
+layout geometry_libraryab 255 715
+layout geometry_libraryaba 930 588
+layout geometry_libraryabb 30 715
+layout geometry_libraryabbb 1155 588
+layout geometry_libraryb 30 969
+layout geometry_libraryba 30 842
+layout geometry_librarybaa 705 715
+layout geometry_librarybab 1155 715
+layout geometry_librarybabb 930 715
+layout geometry_librarybb 1155 842
+layout geometry_librarybba 480 842
+layout geometry_librarybbab 255 842
+layout geometry_librarybbb 930 842
+layout geometry_librarybbbb 705 842
+layout inclined_strut 480 461
+layout overhead_beam 255 461
+layout overhead_running_light 705 461
+layout present 1870 92
+layout rail_lane_dash 480 80
+layout rail_stripe_shape 255 80
+layout rail_tile_shape 30 80
+layout raised_link_dash_train 480 334
+layout raised_link_plates 30 334
+layout raised_link_stripe_train 255 334
+layout render 1640 92
+layout shuttle_light 1155 461
+layout shuttle_slim 930 461
+layout trunk_dash_train 1155 80
+layout trunk_plates 705 80
+layout trunk_stripe_train 930 80
+layout under_truss 30 461
+layout upper_crossing_dash_train 480 207
+layout upper_crossing_plates 30 207
+layout upper_crossing_stripe_train 255 207
+layout viaduct_dash_train 1155 334
+layout viaduct_plates 705 334
+layout viaduct_stripe_train 930 334

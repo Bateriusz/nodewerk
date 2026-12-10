@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "children": [
+    "bunt.nwgraph"
+  ],
+  "titles": [],
+  "docs": [
+    "README.md"
+  ],
+  "tools": [
+    "build.ps1"
+  ],
+  "evidence": [],
+  "score": {
+    "source": "marker.song.json",
+    "sha256": "91aabe0004d33629e02dd9e20d23e3a4358e538e266bfb24ecd72db7d68b94bd"
+  }
+}
