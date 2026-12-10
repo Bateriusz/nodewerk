@@ -98,6 +98,35 @@ def vertex(part,vertex_id):
     raise ValueError("outside source face grid")
 
 
+def normal(part,index):
+    """Sum the oriented triangle areas touching this retained face-grid vertex."""
+    offset=0
+    for axis in range(3):
+        nx=(255,1,1)[(axis+1)%3]
+        ny=(255,1,1)[(axis+2)%3]
+        count=(nx+1)*(ny+1)
+        for side in (-1,1):
+            if offset<=index<offset+count:
+                gx,gy=(index-offset)%(nx+1),(index-offset)//(nx+1)
+                total=[0.,0.,0.]
+                for y in range(max(0,gy-1),min(ny,gy+1)):
+                    for x in range(max(0,gx-1),min(nx,gx+1)):
+                        a=offset+y*(nx+1)+x
+                        for triangle in ((a,a+1,a+nx+2),(a,a+nx+2,a+nx+1)):
+                            if index not in triangle:
+                                continue
+                            p,q,r=(vertex(part,k)[0] for k in triangle)
+                            u=tuple(b-a for a,b in zip(p,q))
+                            v=tuple(b-a for a,b in zip(p,r))
+                            for k in range(3):
+                                b,c=(k+1)%3,(k+2)%3
+                                total[k]+=side*(u[b]*v[c]-u[c]*v[b])
+                length=math.hypot(*total)
+                return tuple(t/length for t in total) if length else (0.,0.,0.)
+            offset+=count
+    raise ValueError("outside source face grid")
+
+
 def instance(index):
     angle=2*math.pi*single(-.028)*index
     z=10.875*sum(single(.89000004529953)**i for i in range(index))

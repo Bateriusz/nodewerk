@@ -10,7 +10,6 @@ import hashlib
 import json
 from pathlib import Path
 import struct
-import subprocess
 import sys
 import time
 
@@ -189,9 +188,9 @@ def readings(raw):
             cs,sn,z=reference.instance(25 if part else 0)
             scale=(cs*cs+sn*sn)**.5
             inst=(cs*pos[0]-sn*pos[1],sn*pos[0]+cs*pos[1],scale*pos[2]+z)
-            expected=(*pos,*uv,*inst)
-            measured=[number(8+32*(4*part+j)+k,9) for k in range(8)]
-            need(all(abs(a-b)<=.006 for a,b in zip(measured,expected)),f"generated vertex/UV/instance mismatch at {part}/{index}: {measured} vs {expected}")
+            expected=(*pos,*uv,*inst,*reference.normal(part,index))
+            measured=[number(8+32*(4*part+j)+k,9) for k in range(11)]
+            need(all(abs(a-b)<=.006 for a,b in zip(measured,expected)),f"generated vertex/UV/instance/normal mismatch at {part}/{index}: {measured} vs {expected}")
             samples.append(measured)
     flash=[number(256+k,81) for k in range(11)]
     expected=(-128,128,11.75,1,1,-128,128,11.75,*reference.center())
@@ -275,7 +274,7 @@ def main():
     try:
         run(args,receipt)
         receipt["status"]="passed"
-    except (ValueError,KeyError,RuntimeError,OSError,subprocess.SubprocessError) as exc:
+    except Exception as exc:
         receipt["reason"]=str(exc)
     finally:
         (args.out/"receipt.json").write_text(json.dumps(receipt,indent=2,sort_keys=True)+"\n",encoding="utf-8")

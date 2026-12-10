@@ -128,12 +128,12 @@ def test_theta_diagnostic_measures_generated_vertices_bounds_instance_and_order(
             cs,sn,z=expected.instance(25 if part else 0)
             x,y,h=local
             world=(cs*x-sn*y,sn*x+cs*y,(cs**2+sn**2)**.5*h+z)
-            encode_fields(8+32*(4*part+j),9,(*local,*uv,*world))
+            encode_fields(8+32*(4*part+j),9,(*local,*uv,*world,*expected.normal(part,index)))
     encode_fields(256,81,(-128,128,11.75,1,1,-128,128,11.75,*expected.center()))
     for x,value in zip(theta.CHECK_X,(204,178,255)):
         pixel(x,84,(value,)*3)
     assert len(theta.readings(data)["vertices_and_instances"])==8
-    for x,y,value,reason in ((8,9,0,"generated vertex"),(256+8,81,0,"computed pair bounds"),
+    for x,y,value,reason in ((8,9,0,"generated vertex"),(8+9,9,0,"normal"),(256+8,81,0,"computed pair bounds"),
                              (270,84,51,"no-write"),(271,84,255,"ordered RGB"),(272,84,178,"ordered RGB")):
         offset=16*(theta.WIDTH*y+x)
         original=data[offset:offset+16]

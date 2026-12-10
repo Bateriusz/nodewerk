@@ -6,13 +6,14 @@ the included eligibility witness; no subsequent command is queued on failure.
 """
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 import argparse
 import hashlib
 import json
 import math
 import os
 from pathlib import Path
+from typing import Callable
 import queue
 import shutil
 import struct
@@ -182,7 +183,7 @@ def scan_frame(path,*,baseline=None,width=WIDTH,height=HEIGHT):
     return {"bytes":count*16,"sha256":digest.hexdigest(),"finite_opaque_pixels":count,"nonblack_pixels":nonblack}
 
 
-def _capture_session(reader,package,ticks,folder,receipt,on_frame):
+def _capture_session(reader,package,ticks,folder,receipt,on_frame,*,frame_limit=NATIVE_FRAME_COUNT):
     folder.mkdir()
     package_sha=filehash(package);reader_sha=filehash(reader)
     stats_path=folder/"stats.json"
@@ -222,7 +223,7 @@ def _capture_session(reader,package,ticks,folder,receipt,on_frame):
             adapter=adapter_identity(ready,package_sha)
             need(exact(receipt.setdefault("adapter",adapter),adapter),"adapter changed between direct and linked sessions")
             for count,tick in enumerate(ticks,1):
-                need(receipt["frames_submitted"]<NATIVE_FRAME_COUNT,"nineteen-frame budget exceeded")
+                need(receipt["frames_submitted"]<frame_limit,"native proof frame budget exceeded")
                 need(time.monotonic()<deadline,"existing stock session deadline expired")
                 send(f"render {tick}");receipt["frames_submitted"]+=1
                 path=folder/f"tick_{tick}.rgba32f"
@@ -410,7 +411,7 @@ def direct_program(source,image,*,allow_dev=False):
         rows=[{"shader_id":role.shader_id,"entry_point":role.generated.entry_point,"target":role.generated.target,
                "family":role.generated.family,"hlsl_sha256":role.generated.hlsl_sha256,"blob":shader.blob,
                "measured_dxc_version":version} for role,shader in zip(leaf.shaders,model.shaders,strict=True)]
-        expected=raster.build_package(materialized,rows,(WIDTH,HEIGHT),semantic_digest=optimized.ir_sha256(),allow_test_payloads=False)
+        expected=raster.build_package(materialized,rows,(WIDTH,HEIGHT),semantic_digest=optimized.ir_sha256(),allow_test_payloads=allow_dev and model.flags==0)
     else:
         roots=compiler._reachable_shader_roots(materialized)
         need(len(roots)==1 and roots[0].operator_id==nw13_film.OPERATOR,"direct SDF requires one ordinary film root")
@@ -456,25 +457,25 @@ def require_trusted_helper(root,revision):
              "Bunt orchestration differs from exact shipping source")
 
 
-def base_receipt(ident):
-    return {"version":1,"role":ROLE,"job":rs.JOB,"identity":ident}
+def base_receipt(ident,role=ROLE):
+    return {"version":1,"role":role,"job":rs.JOB,"identity":ident}
 
 
-def ordinary_identity(zip_sha,image,fields,source_hashes):
+def ordinary_identity(zip_sha,image,fields,source_hashes,*,roles=DIRECT):
     from film_pe import embedded_package
     raw=embedded_package(image)
     need(reader_contract._sha(zip_sha) and fields["executable_sha256"]==sha(image)
-         and fields["package_sha256"]==sha(raw) and set(source_hashes)==set(DIRECT)
+         and fields["package_sha256"]==sha(raw) and set(source_hashes)==set(roles)
          and all(reader_contract._sha(v) for v in source_hashes.values()),"wrong frozen ordinary Bunt input")
     return {"zip_sha256":zip_sha,"executable_sha256":sha(image),"executable_bytes":len(image),
             "package_sha256":sha(raw),"package_bytes":len(raw),"direct_source_sha256":source_hashes},raw
 
 
-def program_receipt(programs,images):
+def program_receipt(programs,images,*,roles=DIRECT):
     """Keep a bounded source/role identity, while replay consumes full HLSL."""
     import nw05_export
     result={}
-    need(set(programs)==set(images)==set(DIRECT),"wrong direct program inventory")
+    need(set(programs)==set(images)==set(roles),"wrong direct program inventory")
     for role,program in programs.items():
         raw,_=nw05_export.extract_embedded_package(images[role])
         model=nwp.decode_package(raw,allow_dev=False)
@@ -486,13 +487,38 @@ def program_receipt(programs,images):
     return result
 
 
-def shipping_programs(sdk,sources,images):
+@dataclass(frozen=True)
+class RasterFilmProof:
+    slug: str
+    role: str
+    archive: str
+    sources: dict
+    stills: dict
+    frame_limit: int
+    collect: Callable
+    check_capture: Callable
+
+    @property
+    def executables(self):
+        return {key:f"direct/{key}.exe" for key in self.sources}
+
+
+def proof_for(slug):
+    if slug==rs.BUNT_FIXTURE:
+        return RasterFilmProof(slug,ROLE,PROOF_FILE,SOURCE_FILES,STILL_FILES,NATIVE_FRAME_COUNT,collect,check_capture)
+    if slug=="theta":
+        import theta_film_native
+        return theta_film_native.proof()
+    raise ValueError("unknown direct/linked raster subject: "+slug)
+
+
+def shipping_programs(sdk,sources,images,slug=rs.BUNT_FIXTURE):
     env={k:os.environ[k] for k in ("PATH","TMPDIR","TEMP","TMP","SystemRoot","LANG","LC_ALL") if k in os.environ}
     env["PYTHONDONTWRITEBYTECODE"]="1"
     result=subprocess.run([sys.executable,"-B",str(sdk/HELPER),"_direct-program","--sources",str(sources),
-                           "--images",str(images)],cwd=sdk,env=env,check=True,stdout=subprocess.PIPE,timeout=120)
+                           "--images",str(images),"--slug",slug],cwd=sdk,env=env,check=True,stdout=subprocess.PIPE,timeout=120)
     programs=rs.load(result.stdout)
-    need(type(programs) is dict and set(programs)==set(DIRECT),"wrong independently lowered direct programs")
+    need(type(programs) is dict and set(programs)==set(proof_for(slug).sources),"wrong independently lowered direct programs")
     return programs
 
 
@@ -578,11 +604,12 @@ def _failure_diagnostics(private,exc,capture):
     return files,details
 
 
-def produce(root,sdk,ident,cfg,dest,work,freeze,*,dxc):
+def produce(root,sdk,ident,cfg,dest,work,freeze,*,dxc,slug=rs.BUNT_FIXTURE,reader_cache=None):
     """All ordinary ZIPs already exist; the separate proof cannot replace them."""
     from whole_film_proof import windows_imports
     import nw05_export
-    archive=dest/PROOF_FILE
+    case=proof_for(slug)
+    archive=dest/case.archive
     stage="freeze ordinary ZIP";frozen=None;reader_record=None;direct=None;capture={}
     with tempfile.TemporaryDirectory(prefix="native-bunt-",dir=work) as directory:
         private=Path(directory)
@@ -598,12 +625,25 @@ def produce(root,sdk,ident,cfg,dest,work,freeze,*,dxc):
                     runtime=private/"pinned-header-runtime"
                     reader_contract.configure_header_runtime(shipping,sdk,work/"shared-pinned-ninja",runtime,dxc)
                 build=private/"reader"
-                files,closure,_=reader_contract.build_reader(root,shipping,ident["source"],runtime,build)
-                elapsed=(time.monotonic_ns()-started)//1000000
-                reader_contract._verify_fixed_headers(root,ident["source"],files)
-                reader_contract._verify_overlay(root,ident["source"],files,private/"verify-overlay")
-                reader=build/reader_contract.READER
-                reader_record=reader_contract._reader_record(files,closure,cfg,elapsed,windows_imports(reader))
+                if reader_cache:
+                    cached_revision,reader_record,files=reader_cache["reader"]
+                    need(cached_revision==ident["source"],"cached reader has another source revision")
+                    files=dict(files)
+                    build.mkdir()
+                    reader=build/reader_contract.READER
+                    reader.write_bytes(files[reader_contract.READER])
+                    need(filehash(reader)==reader_record["outputs"][reader_contract.READER]["sha256"],"cached reader changed")
+                    built=False
+                else:
+                    files,closure,_=reader_contract.build_reader(root,shipping,ident["source"],runtime,build)
+                    elapsed=(time.monotonic_ns()-started)//1000000
+                    reader_contract._verify_fixed_headers(root,ident["source"],files)
+                    reader_contract._verify_overlay(root,ident["source"],files,private/"verify-overlay")
+                    reader=build/reader_contract.READER
+                    reader_record=reader_contract._reader_record(files,closure,cfg,elapsed,windows_imports(reader))
+                    if reader_cache is not None:
+                        reader_cache["reader"]=(ident["source"],reader_record,dict(files))
+                    built=True
                 stage="prepare direct exports"
                 reader_contract._tool(["cmake","--build",str(runtime),"--target","nw_procedural_image_player",
                                        "--parallel","2"],shipping,180)
@@ -612,13 +652,13 @@ def produce(root,sdk,ident,cfg,dest,work,freeze,*,dxc):
                 image_folder=private/"direct";image_folder.mkdir()
                 env={k:v for k,v in os.environ.items() if k not in ("PYTHONPATH","PYTHONHOME")}
                 env["PYTHONDONTWRITEBYTECODE"]="1"
-                for role,source in SOURCE_FILES.items():
+                for role,source in case.sources.items():
                     subprocess.run([sys.executable,"-B",str(shipping/HELPER),"_export-direct","--source",str(sources/source),
                         "--output",str(image_folder/(role+".exe")),"--template",str(template),"--build",str(private/"direct-build"),
                         "--dxc",str(dxc)],cwd=shipping,env=env,check=True,timeout=360)
-                images={role:(image_folder/(role+".exe")).read_bytes() for role in DIRECT}
-                programs=shipping_programs(shipping,sources,image_folder)
-                direct=program_receipt(programs,images)
+                images={role:(image_folder/(role+".exe")).read_bytes() for role in case.sources}
+                programs=shipping_programs(shipping,sources,image_folder,slug)
+                direct=program_receipt(programs,images,roles=case.sources)
                 need({k:v["source_sha256"] for k,v in direct.items()}==frozen["direct_source_sha256"],
                      "direct exports differ from frozen linked child sources")
                 packages={}
@@ -630,19 +670,19 @@ def produce(root,sdk,ident,cfg,dest,work,freeze,*,dxc):
                      {**{k:v["package_sha256"] for k,v in direct.items()},"mixed":frozen["package_sha256"]},
                      "reader packages are not the literal ordinary embedded bytes")
                 stage="capture stock sessions"
-                collect(reader,packages,private,private/"stills",capture)
-                observed=check_capture(capture,{role:filehash(path) for role,path in packages.items()},filehash(reader))
-                need(all(path.read_bytes()==files[name] for name,path in reader_contract.reader_files(runtime,build).items()),
+                case.collect(reader,packages,private,private/"stills",capture)
+                observed=case.check_capture(capture,{role:filehash(path) for role,path in packages.items()},filehash(reader))
+                need(not built or all(path.read_bytes()==files[name] for name,path in reader_contract.reader_files(runtime,build).items()),
                      "reader inputs changed after capture")
-                need(all(filehash(image_folder/(role+".exe"))==direct[role]["exe_sha256"] for role in DIRECT),
+                need(all(filehash(image_folder/(role+".exe"))==direct[role]["exe_sha256"] for role in case.sources),
                      "ordinary direct executable changed after capture")
-                files.update({DIRECT_EXES[role]:image for role,image in images.items()})
-                files.update({name:private/"stills"/Path(name).name for name in STILL_FILES.values()})
+                files.update({case.executables[role]:image for role,image in images.items()})
+                files.update({name:private/"stills"/Path(name).name for name in case.stills.values()})
             stage="record proof"
-            need(filehash(dest/(rs.BUNT_FIXTURE+"-fhd.zip"))==frozen["zip_sha256"],"frozen mixed ZIP changed after capture")
-            body={**base_receipt(ident),"outcome":"passed","ordinary":frozen,"reader":reader_record,
+            need(filehash(dest/(slug+"-fhd.zip"))==frozen["zip_sha256"],"frozen mixed ZIP changed after capture")
+            body={**base_receipt(ident,case.role),"outcome":"passed","ordinary":frozen,"reader":reader_record,
                   "direct":direct,"capture":capture,"observations":observed}
-            _archive(private/PROOF_FILE,body,files)
+            _archive(private/case.archive,body,files)
         except (ValueError,RuntimeError,OSError,subprocess.CalledProcessError,subprocess.TimeoutExpired,zipfile.BadZipFile) as exc:
             reason=exc.check if isinstance(exc,reader_contract.ReaderBuildCheck) else type(exc).__name__
             reason=reason if reason in FAILURES else "ValueError"
@@ -651,25 +691,26 @@ def produce(root,sdk,ident,cfg,dest,work,freeze,*,dxc):
             failure_files.update(diagnostic_files)
             progress={"frames_submitted":capture.get("frames_submitted",0),"frames_captured":capture.get("frames_captured",0),
                       "adapter":capture.get("adapter"),"session_ms":[row.get("elapsed_ms",0) for row in capture.get("sessions",[])]}
-            body={**base_receipt(ident),"outcome":"failed","ordinary":frozen,"reader":reader_record,"direct":direct,
+            body={**base_receipt(ident,case.role),"outcome":"failed","ordinary":frozen,"reader":reader_record,"direct":direct,
                   "stage":stage,"failure":reason,"progress":progress,"first_pair":pair,
                   "diagnostics":diagnostics,
                   "first_mismatch":exc.offset if isinstance(exc,FrameMismatch) else None}
-            (private/PROOF_FILE).unlink(missing_ok=True)
-            _archive(private/PROOF_FILE,body,failure_files)
-            print("Bunt native collection failed:",stage,reason,diagnostics["message"],flush=True)
+            (private/case.archive).unlink(missing_ok=True)
+            _archive(private/case.archive,body,failure_files)
+            print(slug+" native collection failed:",stage,reason,diagnostics["message"],flush=True)
         need(not archive.exists() and not archive.is_symlink(),"Bunt proof destination already exists")
         with tempfile.TemporaryDirectory(prefix="bunt-publish-",dir=dest.parent) as staged:
-            path=Path(staged)/PROOF_FILE
-            shutil.copyfile(private/PROOF_FILE,path);path.replace(archive)
+            path=Path(staged)/case.archive
+            shutil.copyfile(private/case.archive,path);path.replace(archive)
 
 
-def read_proof(path):
+def read_proof(path,slug=rs.BUNT_FIXTURE):
+    case=proof_for(slug)
     from whole_film_proof import EXE_LIMIT,PACKAGE_LIMIT,RECEIPT_LIMIT
     need(path.is_file() and not path.is_symlink(),"missing selected Bunt native proof envelope")
     limits={"receipt.json":RECEIPT_LIMIT,reader_contract.READER:EXE_LIMIT,
-            **{name:PACKAGE_LIMIT for name in reader_contract.DERIVED},**{name:EXE_LIMIT for name in DIRECT_EXES.values()},
-            **{name:WIDTH*HEIGHT*3+100000 for name in STILL_FILES.values()},**{name:FRAME_BYTES for name in FAILURE_FILES.values()},
+            **{name:PACKAGE_LIMIT for name in reader_contract.DERIVED},**{name:EXE_LIMIT for name in case.executables.values()},
+            **{name:WIDTH*HEIGHT*3+100000 for name in case.stills.values()},**{name:FRAME_BYTES for name in FAILURE_FILES.values()},
             **{name:limit for name,limit in DIAGNOSTIC_FILES.values()}}
     with zipfile.ZipFile(path) as archive:
         members=archive.infolist()
@@ -687,16 +728,16 @@ def read_proof(path):
     return body,files
 
 
-def check_failure(body,files,frozen):
+def check_failure(body,files,frozen,*,frame_limit=NATIVE_FRAME_COUNT,session_limit=4):
     fields=set(base_receipt(body["identity"]))|{"outcome","ordinary","reader","direct","stage","failure","progress","first_pair","first_mismatch","diagnostics"}
     need(set(body)==fields and body["stage"] in STAGES and body["failure"] in FAILURES
          and (body["ordinary"] is None if body["stage"]=="freeze ordinary ZIP" else exact(body["ordinary"],frozen)),
          "malformed Bunt failure identity")
     progress=body["progress"]
     need(type(progress) is dict and set(progress)=={"frames_submitted","frames_captured","adapter","session_ms"}
-         and reader_contract._integer(progress["frames_submitted"],0,NATIVE_FRAME_COUNT)
+         and reader_contract._integer(progress["frames_submitted"],0,frame_limit)
          and reader_contract._integer(progress["frames_captured"],0,progress["frames_submitted"])
-         and type(progress["session_ms"]) is list and len(progress["session_ms"])<=4
+         and type(progress["session_ms"]) is list and len(progress["session_ms"])<=session_limit
          and all(reader_contract._integer(v,0,2**32-1) for v in progress["session_ms"]),"malformed failed-frame budget")
     if progress["adapter"] is not None:
         adapter_identity({**progress["adapter"],"event":"ready","adapter_identity_queried":True,"package_sha256":"0"*64},"0"*64)
@@ -736,23 +777,25 @@ def check_failure(body,files,frozen):
          "invalid first mismatch position")
 
 
-def verify(root,ident,cfg,archive,frozen,raw,sources,work,replay):
+def verify(root,ident,cfg,archive,frozen,raw,sources,work,replay,slug=rs.BUNT_FIXTURE):
     """Independent host: source replay and receipt checks, no delivered PE execution."""
     from whole_film_proof import windows_imports
     import nw05_export
     from raster_shader_verify import RasterShaderReplay
     require_trusted_helper(root,ident["source"])
-    body,files=read_proof(archive);expected=base_receipt(ident)
+    case=proof_for(slug)
+    body,files=read_proof(archive,slug);expected=base_receipt(ident,case.role)
     need(type(body) is dict and all(k in body and exact(body[k],v) for k,v in expected.items()),
          "Bunt source/tree/plan/job/run identity differs")
     if body.get("outcome")=="failed":
-        check_failure(body,files,frozen)
-        raise ValueError(f"selected Bunt native collection failed: {body['stage']} ({body['failure']}): "
+        check_failure(body,files,frozen,frame_limit=case.frame_limit,session_limit=len(case.sources)+1)
+        subject="Bunt" if slug==rs.BUNT_FIXTURE else "Theta"
+        raise ValueError(f"selected {subject} native collection failed: {body['stage']} ({body['failure']}): "
                          +body["diagnostics"]["message"])
     need(set(body)==set(expected)|{"outcome","ordinary","reader","direct","capture","observations"}
          and body["outcome"]=="passed" and exact(body["ordinary"],frozen) and sha(raw)==frozen["package_sha256"],
          "Bunt proof does not bind the exact checked ordinary artifact")
-    need(set(files)=={reader_contract.READER,*reader_contract.DERIVED,*DIRECT_EXES.values(),*STILL_FILES.values()},
+    need(set(files)=={reader_contract.READER,*reader_contract.DERIVED,*case.executables.values(),*case.stills.values()},
          "incomplete Bunt success proof inventory")
     reader_files={name:files[name] for name in (reader_contract.READER,*reader_contract.DERIVED)}
     reader_contract._verify_fixed_headers(root,ident["source"],reader_files)
@@ -764,26 +807,26 @@ def verify(root,ident,cfg,archive,frozen,raw,sources,work,replay):
                                             record["build_elapsed_ms"],windows_imports(reader))
     need(exact(record,measured),"stock reader source, toolchain, headers, overlay or executable identity differs")
     images=work/"direct";images.mkdir()
-    for role,name in DIRECT_EXES.items():(images/(role+".exe")).write_bytes(files[name])
+    for role,name in case.executables.items():(images/(role+".exe")).write_bytes(files[name])
     sdk=work/"shipping"
     rs.git(root,"-c","core.autocrlf=false","worktree","add","--detach",str(sdk),ident["source"])
     try:
         need(rs.git(sdk,"rev-parse","HEAD").decode().strip()==ident["source"],"wrong direct replay checkout")
-        programs=shipping_programs(sdk,sources,images)
+        programs=shipping_programs(sdk,sources,images,slug)
     finally:rs.git(root,"worktree","remove","--force",str(sdk))
-    direct=program_receipt(programs,{role:files[name] for role,name in DIRECT_EXES.items()})
+    direct=program_receipt(programs,{role:files[name] for role,name in case.executables.items()},roles=case.sources)
     need(exact(body["direct"],direct) and {k:v["source_sha256"] for k,v in direct.items()}==frozen["direct_source_sha256"],
          "direct exports disagree with exact linked sources or source-selected programs")
     shader_replay=RasterShaderReplay(replay)
     for role,program in programs.items():
-        model=nwp.decode_package(nw05_export.extract_embedded_package(files[DIRECT_EXES[role]])[0],allow_dev=False)
+        model=nwp.decode_package(nw05_export.extract_embedded_package(files[case.executables[role]])[0],allow_dev=False)
         for row,shader in zip(program["shaders"],model.shaders,strict=True):
             shader_replay.verify(hlsl=row["hlsl"],slot=row["slot"],actual_dxil=shader.blob,entry_point=row["entry"],
                                   target=row["target"],thread_group=row["group"],family=row["family"])
     hashes={**{k:v["package_sha256"] for k,v in direct.items()},"mixed":frozen["package_sha256"]}
-    observed=check_capture(body["capture"],hashes,sha(files[reader_contract.READER]))
+    observed=case.check_capture(body["capture"],hashes,sha(files[reader_contract.READER]))
     need(exact(body["observations"],observed),"altered Bunt native observations")
-    for tick,name in STILL_FILES.items():
+    for tick,name in case.stills.items():
         still=files[name];entry=body["capture"]["stills"][tick]
         need(len(still)==entry["bytes"] and sha(still)==entry["sha256"],"derived still differs from its capture receipt")
         check_png(still)
@@ -796,12 +839,13 @@ def main():
     sub=parser.add_subparsers(dest="command",required=True)
     probe=sub.add_parser("_direct-program")
     probe.add_argument("--sources",type=Path,required=True);probe.add_argument("--images",type=Path,required=True)
+    probe.add_argument("--slug",choices=(rs.BUNT_FIXTURE,"theta"),default=rs.BUNT_FIXTURE)
     build=sub.add_parser("_export-direct")
     for name in ("source","output","template","build","dxc"):build.add_argument("--"+name,type=Path,required=True)
     args=parser.parse_args()
     if args.command=="_direct-program":
         print(json.dumps({role:direct_program(args.sources/source,(args.images/(role+".exe")).read_bytes())
-                          for role,source in SOURCE_FILES.items()},separators=(",",":"),allow_nan=False))
+                          for role,source in proof_for(args.slug).sources.items()},separators=(",",":"),allow_nan=False))
     else:export_direct(args.source,args.output,args.template,args.build,args.dxc)
 
 

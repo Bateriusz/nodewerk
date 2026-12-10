@@ -108,10 +108,14 @@ def toolchain(repo, bootstrap_path, dxc, revision):
     version = subprocess.run([str(dxc), "--version"], capture_output=True, text=True,
                              timeout=remaining(20), check=True)
     banner = (version.stdout + "\n" + version.stderr).strip()
-    versions = re.findall(r"(?<!\d)\d+\.\d+\.\d+\.\d+(?!\d)", banner)
     identities = json.loads((repo / "tools/nw01/tool-version-identities.json").read_bytes())
-    accepted = identities["dxc"]["1.8.2407"]["reported_versions"]
-    need(bool(versions) and all(v in accepted for v in versions), "unqualified actual DXC banner: " + banner)
+    # The pinned distribution reports separate compiler and DXIL-validator
+    # versions. The validator's 101.8 prefix is not a compiler release number.
+    # Match the observed full banner exactly; do not strip digits or accept a
+    # known compiler token alongside an unknown validator/version token.
+    compiler_banner = identities["dxc"]["1.8.2407"]["reported_banner"]
+    expected = compiler_banner + " (416fab6b5); dxil.dll: 1.8(101.8.2407.12)"
+    need(banner == expected, "unqualified actual DXC banner: " + banner)
     sdk = data["visual_studio"]["windows_sdk_version"]
     need(os.environ.get("WindowsSDKVersion", "").rstrip("\\/") == sdk,
          "active Windows SDK differs from bootstrap")

@@ -335,3 +335,114 @@ def test_bunt_archive_freeze_binds_actual_child_hashes_and_rejects_replaced_zip(
     archive.write_bytes(b"another ordinary artifact")
     with pytest.raises(ValueError,match="ZIP changed"):
         delivery.freeze_bunt(ROOT,target,ident,archive,tmp_path/"verify",cfg,verified=verified)
+
+
+def test_theta_release_cut_sources_and_exact_overlay():
+    import theta_film_native as theta
+    catalog=theta.rs.catalog(ROOT)
+    assert set(theta.rs.select(catalog,[theta.HELPER]))=={"theta"}
+    master=ROOT/"samples/theta/theta.nwgraph"
+    film=composition.read(compiler.load_graph(master))
+    assert theta.check_sources(film)=={r:native.filehash(master.parent/n) for r,n in theta.SOURCE_FILES.items()}
+    row=film.titles[0]
+    for wrong in (replace(row,node="other"),replace(row,fade_in=.1),replace(row,end=row.end-1)):
+        with pytest.raises(ValueError,match="entry overlay"):
+            theta.check_sources(replace(film,titles=(wrong,*film.titles[1:])))
+    clips=tuple(replace(c,local_start=0) if c.node=="generation11_return" else c for c in film.clips)
+    with pytest.raises(ValueError,match="local tick"):
+        theta.check_sources(replace(film,clips=clips))
+
+
+def test_theta_release_compares_both_cut_sides_and_overlay_with_first_failure(tmp_path,monkeypatch):
+    """Simulated protocol verifies sequencing, comparison and mutations, never GPU execution."""
+    import theta_film_native as theta
+    w,h=4,2
+    monkeypatch.setattr(theta,"EXTENT",(w,h))
+    monkeypatch.setattr(native,"FRAME_BYTES",16*w*h)
+    monkeypatch.setattr(native.reader_contract,"WIDTH",w)
+    monkeypatch.setattr(native.reader_contract,"HEIGHT",h)
+    scan=native.scan_frame
+    derive=native.derive_png
+    monkeypatch.setattr(native,"scan_frame",lambda path,**kw:scan(path,width=w,height=h,**kw))
+    monkeypatch.setattr(native,"derive_png",lambda path,output:derive(path,output,w,h))
+    theta.uniform_hash.cache_clear()
+    adapter=capture_receipt()[0]["adapter"]
+    roles=(*theta.DIRECT,"mixed")
+    packages={r:tmp_path/(r+".nwp") for r in roles}
+    for r,p in packages.items():p.write_text(r)
+    hashes={r:native.filehash(p) for r,p in packages.items()}
+    observer=tmp_path/"observer";observer.write_bytes(b"protocol-test-only")
+    data={("generation11",333913):.25,("generation11",834783):.5,("wormhole",0):0,
+          ("wormhole",146086):.75,("wormhole",500868):.0625}
+    linked={t:(1 if t==333914 else data[r,l]) for t,r,l in theta.PAIRS}
+    def fake(reader,package,ticks,folder,body,on_frame,*,frame_limit):
+        folder.mkdir()
+        role=package.stem
+        assert frame_limit==10 and body.setdefault("adapter",adapter)==adapter
+        ready=dict(event="ready",adapter_identity_queried=True,package_sha256=hashes[role],**adapter)
+        session=dict(events=[ready],captures=[],package_sha256=hashes[role],elapsed_ms=100)
+        body["sessions"].append(session)
+        for i,tick in enumerate(ticks,1):
+            body["frames_submitted"]+=1
+            color=linked[tick] if role=="mixed" else data[role,tick]
+            path=folder/f"tick_{tick}.rgba32f";path.write_bytes(struct.pack("<4f",color,color,color,1)*w*h)
+            stats={**adapter,"package_sha256":hashes[role],"fence_retired":True,"adapter_identity_queried":True,
+                   "width":w,"height":h,"session_renders":i}
+            session["events"].append(dict(event="rendered",ok=True,tick=tick,capture=True,stats=True,exit_code=0))
+            session["captures"].append(dict(tick=tick,**on_frame(tick,path,20,stats)))
+            body["frames_captured"]+=1
+            body.pop("first_pending",None)
+        session.update(stats=stats)
+        session["events"].append(dict(event="shutdown",ok=True,fence_retired=True,session_renders=len(ticks)))
+    monkeypatch.setattr(native,"_capture_session",fake)
+    try:
+        body={}
+        theta.collect(observer,packages,tmp_path,tmp_path/"stills",body)
+        result=theta.check_capture(body,hashes,native.filehash(observer))
+        assert result["frames"]==10 and result["direct_linked_comparisons"]==5
+        for wrong in (
+            lambda b:b["comparisons"][3].update(direct=["wormhole",500869]),
+            lambda b:b["comparisons"][1].update(overlay=None),
+            lambda b:b["sessions"][-1]["captures"][1].update(sha256=theta.uniform_hash(0)),
+            lambda b:b["eligibility"].update(checked_before_next_render=False),
+            lambda b:b["sessions"][-1]["events"][-1].update(fence_retired=False),
+        ):
+            mutated=deepcopy(body);wrong(mutated)
+            with pytest.raises(ValueError):theta.check_capture(mutated,hashes,native.filehash(observer))
+        failed=tmp_path/"first-wrong-frame";failed.mkdir()
+        linked[333914]=0
+        stopped={}
+        with pytest.raises(native.FrameMismatch):
+            theta.collect(observer,packages,failed,failed/"stills",stopped)
+        assert stopped["frames_submitted"]==7 and stopped["frames_captured"]==6
+        assert all(p.is_file() for p in stopped["first_pending"])
+    finally:
+        theta.uniform_hash.cache_clear()
+
+
+def test_theta_direct_programs_match_ordinary_export_for_both_real_children(tmp_path,monkeypatch):
+    import nwp_package as nwp
+    import nw05_export as export
+    import nw05_optimizer as optimizer
+    from test_nw03_package_contract import make_dxil_container
+    version="1.8.2407.7"
+    monkeypatch.setattr(compiler,"resolve_dxc",lambda _:Path(__file__))
+    monkeypatch.setattr(compiler,"query_dxc_version",lambda _:version)
+    monkeypatch.setattr(compiler,"compile_generated_shader",lambda *a,**kw:{
+        "blob":make_dxil_container(),"measured_dxc_version":version})
+    for name,count in (("generation11",3),("wormhole",101)):
+        path=ROOT/"samples/theta"/(name+".nwgraph")
+        optimized=optimizer.optimize_graph(compiler.load_graph(path))
+        raw,model,_=export._compile_profile_package(optimized,tmp_path/(name+".nwp"),
+            profile_id=nwp.COMMON_PROFILE_ID,requirements_digest=nwp.COMMON_REQUIREMENTS_DIGEST,
+            generation_modes=export._generation_mode_map(optimized,export.ExportSettings(byte_ceiling=None)),
+            dxc_executable=None,optimization="O2",cache_dir=None,allow_unpinned_dxc=False,allow_test_payloads=True)
+        if name=="wormhole":
+            # The raster exporter labels its structural bytecode "test".
+            # Exercise the replay's record comparison using the pinned ID but
+            # retain the development flag and the explicitly synthetic payload.
+            cap=replace(model.capability,toolchain_dxc_version=version,toolchain_identity="dxc:"+version)
+            model=replace(model,capability=replace(cap,profile_fingerprint=cap.computed_profile_fingerprint()))
+            raw=nwp.encode_package(model)
+        record=native.direct_program(path,export.embed_package(b"structural PE",raw,b"{}"),allow_dev=True)
+        assert len(record["shaders"])==count and record["source_sha256"]==native.filehash(path)
