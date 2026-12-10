@@ -39,17 +39,20 @@ def _frames(output, authored):
     output.mkdir()
     frames, thumbs = [], []
     for index, tick in enumerate(facts._TICKS):
-        # Distinct authenticated ticks 0 and 1 deliberately repeat exactly
-        # the same synthetic pixels; other frames have different interiors.
-        phase = 0 if index == 1 else index
+        # The first two ticks repeat full content. Tick three changes raw
+        # alpha only, and tick four changes RGB outside the sampled interior.
+        # Others have different interiors: none of these edges is reversible.
+        phase = 0 if index < 4 else index
         border = (126, 43+phase, 201)
         stripe = (25+phase, 172, 75)
         row = bytes(border)*380 + bytes(stripe)*1540
-        rgb = row*1080
-        packed = [struct.pack("<4f", *(v / 255 for v in color), 1.0) for color in (border, stripe)]
+        corner = (127, *border[1:]) if index == 3 else border
+        rgb = bytes(corner) + row[3:] + row*1079
+        alpha = 0.5 if index == 2 else 1.0
+        packed = [struct.pack("<4f", *(v / 255 for v in color), alpha) for color in (border, stripe, corner)]
         raw_row = packed[0]*380 + packed[1]*1540
-        raw_hash = hashlib.sha256()
-        for _ in range(1080):
+        raw_hash = hashlib.sha256(packed[2] + raw_row[16:])
+        for _ in range(1079):
             raw_hash.update(raw_row)
         extrema = [v for color in packed for v in struct.unpack("<4f", color)[:3]]
         # Exact independent metric sample, with truthful synthetic values.
@@ -288,6 +291,10 @@ assert "audio_demo" not in sys.modules and "nw05_export" not in sys.modules
     assert a["tick"] != b["tick"] and a["png"] != b["png"]
     assert preview[a["png"]] == preview[b["png"]]
     assert all(a[k] == b[k] for k in ("rgba32f_sha256","rgb8_sha256","png_sha256","interior_sha256"))
+    alpha, corner = runtime["preview_frames"][2:4]
+    assert alpha["rgba32f_sha256"] != a["rgba32f_sha256"]
+    assert alpha["rgb8_sha256"] == a["rgb8_sha256"] and preview[alpha["png"]] == preview[a["png"]]
+    assert corner["rgb8_sha256"] != a["rgb8_sha256"] and corner["interior_sha256"] == a["interior_sha256"]
 
 
 def test_full_service_rejects_rest_inventory_vs_upload_mark_and_stream_digest(
@@ -425,6 +432,45 @@ def test_full_no_delivery_rejects_resealed_interior_cardinality_and_quantized_ex
             frame["rgb_min"], frame["rgb_max"] = 0.5, 0.5 + 2**-7
             assert round(frame["rgb_min"]*255) == 128 and round(frame["rgb_max"]*255) == 129
             frame["interior_distinct_colors"] = 9  # 2^3 = 8 maximum
+        _verify_sealed_no_delivery(tmp_path, monkeypatch, case, error,
+                                  (inputs,mutated,context,generated,release,preview))
+
+
+def test_full_no_delivery_rejects_resealed_forward_derivative_conflicts_and_false_change(
+    tmp_path, parser_product, monkeypatch
+):
+    inputs, runtime, context, generated, release, preview = parser_product
+    for case, error in (
+        ("raw-extrema", "RGBA32F extrema/RGB8"),
+        ("raw-rgb8", "RGBA32F extrema/RGB8"),
+        ("png-rgb8", "PNG/RGB8"),
+        ("rgb8-interior", "RGB8/interior"),
+        ("false-change", "RGB8/interior"),
+    ):
+        mutated = copy.deepcopy(runtime)
+        a, b, alpha, corner = mutated["preview_frames"][:4]
+        if case == "raw-extrema":
+            assert a["rgba32f_sha256"] == b["rgba32f_sha256"]
+            b["rgb_max"] = 0.9  # still finite, ordered, and nonuniform
+        elif case == "raw-rgb8":
+            assert a["rgba32f_sha256"] == b["rgba32f_sha256"]
+            b["rgb8_sha256"] = "3"*64
+        elif case == "png-rgb8":
+            assert a["rgba32f_sha256"] != alpha["rgba32f_sha256"] and a["png_sha256"] == alpha["png_sha256"]
+            alpha["rgb8_sha256"] = "3"*64
+        elif case == "rgb8-interior":
+            assert a["png_sha256"] != corner["png_sha256"] and a["rgba32f_sha256"] != corner["rgba32f_sha256"]
+            corner["rgb8_sha256"] = a["rgb8_sha256"]
+            corner["interior_sha256"] = "3"*64
+        else:
+            # Keep all distinct tick names/acknowledgments, then reseal the
+            # single interior lie for eleven otherwise identical images.
+            for frame in mutated["preview_frames"]:
+                for key in ("rgba32f_sha256", "png_sha256", "rgb8_sha256", "rgb_min", "rgb_max",
+                            "interior_sha256", "interior_distinct_colors"):
+                    frame[key] = a[key]
+                mutated["preview_members"][frame["png"]] = frame["png_sha256"]
+            mutated["preview_frames"][-1]["interior_sha256"] = "3"*64
         _verify_sealed_no_delivery(tmp_path, monkeypatch, case, error,
                                   (inputs,mutated,context,generated,release,preview))
 

@@ -169,6 +169,7 @@ def _verify_preview_frames(frames, hashes):
             or any(type(h) is not str or not _HEX.fullmatch(h) for h in hashes.values())):
         raise ValueError("runtime did not retain exact NW12A preview member inventory")
     digests = ("png_sha256", "rgb8_sha256", "rgba32f_sha256", "interior_sha256")
+    raw_derivatives, png_derivatives, rgb8_derivatives = {}, {}, {}
     interior_colors = {}
     visible = False
     for tick, frame in zip(_TICKS, frames, strict=True):
@@ -199,6 +200,17 @@ def _verify_preview_frames(frames, hashes):
         same = interior_colors.setdefault(frame["interior_sha256"], colors)
         if same != colors:
             raise ValueError("NW12A preview interior digest has contradictory color counts")
+        # Each edge is forward-only: quantization (including ignored alpha)
+        # and interior sampling are lossy, so matching derivatives do not
+        # imply matching input digests.
+        rgb8 = frame["rgb8_sha256"]
+        for known, identity, derivative, description in (
+            (raw_derivatives, frame["rgba32f_sha256"], (low, high, rgb8), "RGBA32F extrema/RGB8"),
+            (png_derivatives, frame["png_sha256"], rgb8, "PNG/RGB8"),
+            (rgb8_derivatives, rgb8, frame["interior_sha256"], "RGB8/interior"),
+        ):
+            if known.setdefault(identity, derivative) != derivative:
+                raise ValueError(f"NW12A preview contradictory {description} derivation")
         visible |= colors > 1
     if not visible or len(interior_colors) < 2:
         raise ValueError("uniform or unchanged NW12A preview interiors")
