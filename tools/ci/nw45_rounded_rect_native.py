@@ -34,6 +34,19 @@ import nwp_package as nwp
 import release_samples as rs
 
 ROLE = "nw45-rounded-rect-common.v1"
+ISOLATED_ROLE = "nw45-isolated-wall-common.v1"
+ISOLATED_ROI_PATH = "fixtures/nw13/nw45-isolated-wall-roi.json"
+ISOLATED_ROI_SHA = "005860b8535de18c2be0da71925122896c4ad6e2e0f7b3ba8b21555345c26d3c"
+ISOLATED_WALL = "north_terminal_masonry"
+ISOLATED_GEOMETRY = "box_north_terminal_masonry"
+ISOLATED_ORIGINAL = {
+    "before": "a0b5652fae8e28f19311bdf10e8cef44ed950b5ac1fb48757480f336db90a43f",
+    "after": "c9903a77c8a3fd202ab125d5ec7a15e90c2fc773e35cfb3ba5036b8c6dcb05d5",
+}
+ISOLATED_NEAR = {
+    "before": "924c6a88d16fbf32713c3cb8d179d05a6c9fde71396e712e4373506ed88344cd",
+    "after": "89e6ffba10297b6acff1d39cac8e66ca1cc3e04463518f138b606341fc5f6956",
+}
 DIAGNOSTIC_ROLE = "nw45-room-before-infoqueue.v1"
 FAILED_ROOM_PACKAGE = {"bytes": 115038, "sha256": "78834095eb1471e4b13d90635cb5d37c2cf9d467912735363526b8b7f7e06a89"}
 FAILED_ROOM_SOURCE_SHA = "924c6a88d16fbf32713c3cb8d179d05a6c9fde71396e712e4373506ed88344cd"
@@ -107,6 +120,58 @@ def room_observer(raw):
     production["rendering"].update(width=WIDTH, height=HEIGHT)
     return rewrite(raw, {"setting nw05_output_width": WIDTH, "setting nw05_output_height": HEIGHT,
                          "  param production": encode(encode(production)), "  param scene": encode(encode(scene))})
+
+
+def isolated_wall_source(original, arm, roi):
+    """Prune the approved near view to its single source receiver and box."""
+    need(digest(original) == ISOLATED_ORIGINAL[arm], f"isolated wall original source drift: {arm}")
+    raw = room_observer(original)
+    need(digest(raw) == ISOLATED_NEAR[arm], f"isolated wall near-view source drift: {arm}")
+    document, _, scene, production = parsed(raw)
+    objects = [item for item in scene["objects"] if item["id"] == ISOLATED_WALL]
+    materials = [item for item in scene["materials"] if item["id"] == RECEIVER]
+    geometry = document.nodes[ISOLATED_GEOMETRY]
+    need(len(scene["objects"]) == 200 and len(scene["lights"]) == 6 and
+         len(objects) == len(materials) == 1 and objects[0]["geometry"] == ISOLATED_GEOMETRY and
+         objects[0]["material"] == RECEIVER and objects[0]["transform"] == {"position": [-23.0, 5.73, -8.0]} and
+         geometry.operator_id == "nw.geom.box" and geometry.params == {"half_extents": ["8.02", "6.12", "0.24"]},
+         "isolated wall must retain the approved source box and material")
+    scene["objects"], scene["materials"] = objects, materials
+    bindings = production["solid_surface"]["materials"]
+    production["solid_surface"]["materials"] = {RECEIVER: bindings[RECEIVER]}
+    filtered = rewrite(raw, {"  param scene": encode(encode(scene)),
+                             "  param production": encode(encode(production))})
+    header, *nodes = filtered.decode("utf-8").split("\nnode ")
+    keep = {"film", "corridor_render", "hotel_screen", ISOLATED_GEOMETRY}
+    retained = [node for node in nodes if node.split()[0] in keep]
+    filtered = ("\nnode ".join([header, *retained]).rstrip() + "\n").encode("utf-8")
+    filtered = rewrite(filtered, {"  input geometry": f"{ISOLATED_GEOMETRY}.out"})
+    isolated, _, result_scene, result_production = parsed(filtered)
+    need(set(isolated.nodes) == keep and result_scene == scene and result_production == production and
+         digest(filtered) == roi["source_sha256"][arm], f"isolated wall derived source drift: {arm}")
+    return filtered
+
+
+def frozen_wall_roi(raw):
+    need(digest(raw) == ISOLATED_ROI_SHA, "isolated wall frozen ROI differs from the reviewed table")
+    return rs.load(raw)
+
+
+def wall_pixel_result(raw, arm, roi):
+    """Use only the separately fixed independent RGB values at reviewed pixels."""
+    need(len(raw) == FRAME_BYTES, "incomplete isolated wall RGBA32F frame")
+    rejected = []
+    errors = []
+    for row in roi["rows"]:
+        x, y = row["pixel"]
+        *rgb, alpha = FLOAT4.unpack_from(raw, (y * WIDTH + x) * FLOAT4.size)
+        need(alpha == roi["alpha"] and all(map(math.isfinite, rgb)), "invalid isolated wall pixel")
+        expected = row["arms"][arm]["independent_rgb"]
+        error = max(abs(actual - reference) for actual, reference in zip(rgb, expected, strict=True))
+        errors.append(error)
+        if error > roi["absolute_rgb_tolerance"]:
+            rejected.append(row["pixel"])
+    return {"tested_pixels": len(errors), "rejected_pixels": rejected, "max_absolute_rgb_error": max(errors)}
 
 
 def source_pair(root, revision):
@@ -338,7 +403,7 @@ def read_bounded(path, limit):
     return data
 
 
-def capture_frame(folder, tick, rows):
+def capture_frame(folder, tick, rows, *, wall_roi=None):
     path = folder / f"tick_{tick}.rgba32f"
     raw = read_bounded(path, FRAME_BYTES)
     need(len(raw) == FRAME_BYTES, "incomplete 160x90 stock RGBA32F frame")
@@ -365,8 +430,14 @@ def capture_frame(folder, tick, rows):
             need(all(a<=Fraction(v)<=b for (a,b),v in zip(bounds,rgb,strict=True)),
                  f"{row['material']} RGB outside its rational interval at ({x}, {y})")
     need(len(tested) == (144 if rows else 0), "wrong frozen ROI count")
-    return {"raw_sha256": digest(raw), "png_sha256": digest(png), "bytes": len(raw),
-            "finite_opaque_pixels": WIDTH*HEIGHT, "tested_roi_pixels": len(tested)}
+    result = {"raw_sha256": digest(raw), "png_sha256": digest(png), "bytes": len(raw),
+              "finite_opaque_pixels": WIDTH*HEIGHT, "tested_roi_pixels": len(tested)}
+    if wall_roi is not None:
+        arm = folder.name.removeprefix("room-")
+        wall = wall_pixel_result(raw, arm, wall_roi)
+        result["isolated_wall_rgb"] = wall
+        need(not wall["rejected_pixels"], f"isolated wall {arm} RGB outside frozen tolerance at {wall['rejected_pixels']}")
+    return result
 
 
 def adapter_from(ready, package_sha):
@@ -383,7 +454,7 @@ def adapter_from(ready, package_sha):
     return adapter
 
 
-def capture_session(reader, package, directory, tick, rows, expected_adapter, deadline, receipt, *, validation=False):
+def capture_session(reader, package, directory, tick, rows, expected_adapter, deadline, receipt, *, validation=False, wall_roi=None):
     stats_path = directory/"stats.json"
     command = [str(reader), "--package", str(package), "--session", f"--{ADAPTER_POLICY}",
                "--observe-native-failure",
@@ -483,7 +554,7 @@ def capture_session(reader, package, directory, tick, rows, expected_adapter, de
         need(type(stats) is dict and set(actual) <= set(stats) and
              encode({k: stats[k] for k in actual}) == encode(actual),
              "stock stats disagree with package, adapter, extent, render count or retired fence")
-        receipt["frame"] = capture_frame(directory, tick, rows)
+        receipt["frame"] = capture_frame(directory, tick, rows, wall_roi=wall_roi)
         remaining(deadline)
         send(b"quit")
         quit_sent = True
@@ -526,7 +597,7 @@ def capture_session(reader, package, directory, tick, rows, expected_adapter, de
                     receipt["observed_files"][name] = identity(path)
 
 
-def capture_all(reader, directory, rows, outcomes, reader_identity):
+def capture_all(reader, directory, rows, outcomes, reader_identity, *, wall_roi=None):
     started = time.monotonic()
     deadline = started + HOST_SECONDS
     adapter = None
@@ -536,8 +607,17 @@ def capture_all(reader, directory, rows, outcomes, reader_identity):
         need(identity(reader) == reader_identity and identity(directory/label/"input.nwp") == arm["package"],
              "stock reader or candidate package differs from its planned bytes")
         adapter = capture_session(reader, directory/label/"input.nwp", directory/label, tick,
-                                  rows if label == "swatches" else (), adapter, deadline, arm)
+                                  rows if label == "swatches" else (), adapter, deadline, arm,
+                                  wall_roi=wall_roi if label != "swatches" else None)
         need(identity(reader) == reader_identity, "stock reader changed during the session")
+        if wall_roi is not None and label == "room-before":
+            before = read_bounded(directory/label/f"tick_{tick}.rgba32f", FRAME_BYTES)
+            need(digest(before) == arm["frame"]["raw_sha256"], "isolated wall stale-control input changed")
+            stale = wall_pixel_result(before, "after", wall_roi)
+            stale.update(input_raw_sha256=digest(before), expectation_arm="room-after")
+            arm["stale_before_against_after"] = stale
+            need(stale["rejected_pixels"] == [row["pixel"] for row in wall_roi["rows"] if row["kind"] == "joint"],
+                 "isolated wall stale-v2 control did not reject all four joint pixels")
         remaining(deadline)
         arm["status"] = "passed"
     return round((time.monotonic()-started)*1000)
@@ -563,6 +643,23 @@ def build_reader(revision, dxc, scratch, *, validation=False):
             "build_profile":"dev" if validation else "release",
             "outputs": {name: {"bytes": len(raw), "sha256": digest(raw)} for name,raw in files.items()},
             "toolchain": {**measured, "binary_identities": {name:identity(path) for name,path in tool_paths.items()}}}
+
+
+def retain_isolated_reader(directory, scratch, reader_record):
+    """Retain the already-built PE and generated inputs under their measured identities."""
+    original = stock.reader_files(scratch/"runtime",scratch/"reader")
+    need(set(original) == set(reader_record["outputs"]) and reader_record["build_profile"] == "release",
+         "isolated wall reader inventory does not match the stock release build")
+    for name, source in original.items():
+        target = directory/"reader"/name
+        expected = reader_record["outputs"][name]
+        need(identity(source) == expected, f"stock reader build output changed: {name}")
+        target.parent.mkdir(parents=True,exist_ok=True)
+        shutil.copyfile(source,target)
+        need(identity(target) == expected, f"retained stock reader output differs: {name}")
+    reader_record["retained_inventory"] = {
+        f"reader/{name}": expected for name,expected in reader_record["outputs"].items()
+    }
 
 
 def diagnose_room_before(before, directory, scratch, dxc, revision, receipt):
@@ -598,7 +695,9 @@ def main():
     parser.add_argument("--directory",type=Path,required=True)
     parser.add_argument("--scratch",type=Path,required=True)
     parser.add_argument("--dxc",type=Path,required=True)
-    parser.add_argument("--diagnose-room-before",action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--diagnose-room-before",action="store_true")
+    mode.add_argument("--isolated-wall",action="store_true")
     args = parser.parse_args()
     directory,scratch,dxc = (p.resolve() for p in (args.directory,args.scratch,args.dxc))
     need(sys.platform == "win32", "the stock-reader proof requires Windows")
@@ -623,6 +722,10 @@ def main():
         receipt.update(role=DIAGNOSTIC_ROLE,scope="One c669 failed-room submission under D3D12 validation.",
                        reader_observation="--observe-native-failure --validation",
                        diagnostic_against=FAILED_ROOM_ARTIFACT, qualification="failed at c669")
+    if args.isolated_wall:
+        receipt.update(role=ISOLATED_ROLE, scope="Sixteen swatches and isolated north-wall ray observations.",
+                       wall_roi_sha256=ISOLATED_ROI_SHA, retained_objects=1, retained_lights=6,
+                       removed_objects=199)
     try:
         receipt["stage"] = "bind pinned setup and source"
         receipt["setup"] = {p:digest(rs.git(ROOT,"show",f"{revision}:{p}")) for p in rs.PINNED_SETUP_INPUTS}
@@ -642,8 +745,17 @@ def main():
         (directory/"room-original-after.nwgraph").write_bytes(after)
         rows = intervals(control,old_course)
         (directory/"swatch-intervals.json").write_text(encode(rows)+"\n",encoding="utf-8")
+        wall_roi = None
+        if args.isolated_wall:
+            raw_roi = (ROOT / ISOLATED_ROI_PATH).read_bytes()
+            wall_roi = frozen_wall_roi(raw_roi)
+            (directory/"frozen-wall-roi.json").write_bytes(raw_roi)
+            room_sources = tuple(isolated_wall_source(original, name, wall_roi)
+                                 for name, original in (("before", before), ("after", after)))
+        else:
+            room_sources = (room_observer(before), room_observer(after))
         receipt["stage"] = "compile and replay exact Common roles"
-        for (label,_),raw in zip(ARM_TICKS,(control,room_observer(before),room_observer(after)),strict=True):
+        for (label,_),raw in zip(ARM_TICKS,(control,*room_sources),strict=True):
             arm = directory/label
             arm.mkdir()
             graph, package = arm/f"{label}.nwgraph",arm/"input.nwp"
@@ -652,11 +764,18 @@ def main():
             outcomes[label]["replay"] = prepare_package(graph,package,dxc,scratch/label)
             need(outcomes[label]["replay"]["source_sha256"] == outcomes[label]["source"]["sha256"] and
                  identity(graph) == outcomes[label]["source"], "observer source changed during compilation or replay")
+            if wall_roi is not None and label != "swatches":
+                need({row["entry"] for row in outcomes[label]["replay"]["shaders"]} ==
+                     {"FilmPrepare", "FilmRefit", "CSMain", "FilmCompose"},
+                     "isolated wall did not replay the four ordinary Common entries")
             outcomes[label]["package"] = identity(package)
         receipt["stage"] = "build exact stock reader"
         reader, receipt["reader"] = build_reader(revision,dxc,scratch)
+        if args.isolated_wall:
+            retain_isolated_reader(directory,scratch,receipt["reader"])
         receipt["stage"] = "observe sequential stock sessions"
-        receipt["host_elapsed_ms"] = capture_all(reader,directory,rows,outcomes,receipt["reader"]["outputs"][stock.READER])
+        receipt["host_elapsed_ms"] = capture_all(reader,directory,rows,outcomes,
+                                                 receipt["reader"]["outputs"][stock.READER],wall_roi=wall_roi)
         receipt["status"] = "passed"
     except Exception as exc:
         receipt["error"] = {"type":type(exc).__name__,"message":str(exc)[:2048]}

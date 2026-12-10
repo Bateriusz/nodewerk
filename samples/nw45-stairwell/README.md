@@ -115,11 +115,35 @@ are unchanged.
 The [R11 receipt](evidence/north-wall-cpu-r11.json) binds the saved source,
 Studio Save/Reopen, exact scene and peer controls, four unchanged depth arrays,
 actual compiler bounds and Linux diagnostic export. These are CPU stills at
-160x90, enlarged 2x; shipping remains Full HD. The approved native control is
-a separate three-frame operation, and its actual execution/qualification
-remains pending at this author checkpoint. CPU images and successful DXC
-compilation do not qualify native parity, playback or fidelity. See the
+160x90, enlarged 2x. Shipping remains Full HD. See the
 [source mapping and numeric scope](SOURCE-MAP.md#r11-source-shaped-rounded-rectangle-array).
+
+The hosted Common proof owns three 160×90 first captures. It checks all
+144 frozen RGB samples from sixteen arithmetic swatches, followed by two
+ordinary ray captures of the actual north-wall box at source tick 540000.
+Those observers retain the actual near camera, material, six lights and
+effects and remove the other 199 objects. Each arm checks all 14,400 pixels
+for finite RGB and opaque alpha. The two wall arms each check eight fixed
+source-derived RGB values at absolute error at most 0.005 per channel. The
+first wall capture must reject the after-edit values at all four joint
+positions when substituted as a stale v2 result. The same stock release
+reader and adapter must complete and retire all three sessions. The frozen
+values and the scoped adoption are recorded separately.
+[Reviewed comparator](../../fixtures/nw13/nw45-isolated-wall-roi.json) ·
+[Scoped adoption](https://github.com/Bateriusz/nodewerk/issues/114#issuecomment-7587813516)
+
+The earlier full-room hosted observation passed the swatches and failed the
+before-edit room with device removal. The after-edit room stayed pending.
+The one-shot InfoQueue follow-up reproduced removal after queue submission
+before the fence signal and later exited with an access violation
+(`0xC0000005`). The cause is unresolved. The isolated witness has one box
+and a different occlusion context. Its frozen pixels exercise lighting and
+tone mapping, while its bloom threshold is unreached there. Full-room
+physical comparison, playback, presentation, performance and owner visual
+acceptance remain open. The unchanged product continues through the
+ordinary full-HD export and independent artifact verification lanes.
+[Original observation](https://github.com/Bateriusz/nodewerk/actions/runs/48545624736) ·
+[InfoQueue follow-up](https://github.com/Bateriusz/nodewerk/actions/runs/48550532893)
 
 ## R10 north-wall course candidate
 

@@ -29,7 +29,8 @@ FILM_DXR_ROLE = "whole-film-rings-inline-dxr.v1"
 WHOLE_FILM_GRAPH = "fixtures/whole_film/signal.nwgraph"
 NW45_ROUNDED_RECT_SOURCE = "samples/nw45-stairwell/end-gallery.nwgraph"
 NW45_OBSERVER_INPUTS = (NW45_ROUNDED_RECT_SOURCE, "tools/ci/nw45_rounded_rect_native.py",
-                        "tests/test_ci_nw45_rounded_rect_native.py", release_samples.JOINT_NATIVE_HELPER,
+                        "tests/test_ci_nw45_rounded_rect_native.py", "fixtures/nw13/nw45-isolated-wall-roi.json",
+                        release_samples.JOINT_NATIVE_HELPER,
                         "tools/nw11_toolchain_identity.py", ".github/workflows/ci.yml", *release_samples.SHARED)
 SECTION_LOFT_ROLE = "whole-film-closed-sections.v1"
 SECTION_LOFT_INPUTS = ("fixtures/section_loft/**","tools/section_loft*.py","tests/test_nw29_section_loft*.py",
@@ -366,7 +367,7 @@ def require_job(plan,needs,name):
     elif name==release_samples.JOB:
         payloads.append(("samples","samples_id"))
     elif name=="windows-native-proofs" and plan.get("nw45_rounded_rect_proof") is True:
-        payloads.append(("rounded_rect","rounded_rect_id"))
+        payloads.append(("isolated_wall","isolated_wall_id"))
     for binding,identifier in payloads:
         sha=outputs.get(binding)
         exact_id=outputs.get(identifier) if identifier else None
@@ -453,7 +454,7 @@ def main():
             if plan["jobs"][WHOLE_FILM_JOB]:
                 print(f'- Whole-film proof: native exports of `{WHOLE_FILM_GRAPH}` ({WHOLE_FILM_ROLE}) and Rings ({FILM_DXR_ROLE}); hosted software only',file=f)
             if plan["nw45_rounded_rect_proof"]:
-                print('- NW-45 Common observation: sixteen rounded-rectangle swatches and both actual near views at 160×90.',file=f)
+                print('- NW-45 Common observation: sixteen rounded-rectangle swatches and both isolated north-wall ray views at 160×90.',file=f)
             if plan["cube_player"]:
                 print(f'- Cube: one whole-film target `{plan["cube_target"]["id"]}`; zero standalone Cube roles',file=f)
                 if 'profiles' in plan['cube_target']:

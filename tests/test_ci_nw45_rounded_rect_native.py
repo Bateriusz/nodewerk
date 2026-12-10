@@ -4,6 +4,7 @@ from dataclasses import replace
 from fractions import Fraction
 from pathlib import Path
 import json
+import struct
 import subprocess
 import sys
 import textwrap
@@ -327,7 +328,7 @@ def test_diagnostic_frame_does_not_replace_failed_qualification(tmp_path,source_
     assert receipt["arms"]["room-before"]["status"] == "rendered under validation"
 
 
-def test_late_diagnosis_preserves_selected_native_work_and_blocks_completion_receipt():
+def test_isolated_witness_keeps_peer_steps_and_required_completion():
     workflow = (ROOT/".github/workflows/ci.yml").read_text()
     job = workflow.split("\n  windows-native-proofs:\n",1)[1].split("\n  generated-runtime:\n",1)[0]
     steps = job.split("\n    - ")
@@ -338,25 +339,207 @@ def test_late_diagnosis_preserves_selected_native_work_and_blocks_completion_rec
 
     verify = step_index("id: planned_native_source")
     setup = step_index("id: pinned_native_setup")
-    original = step_index("Observe the NW-45 rounded-rectangle control")
-    ordinary_upload = step_index("id: rounded_rect\n")
-    diagnosis = step_index("id: nw45_room_diagnosis")
-    upload = step_index("Retain the NW-45 InfoQueue diagnosis")
+    observe = step_index("id: nw45_isolated_observation")
+    upload = step_index("id: isolated_wall")
     profile = step_index("name: profile-windows-native-proofs")
-    gate = step_index("Preserve the failed NW-45 qualification")
     complete = step_index("Record exact-source completion")
-    assert verify < setup < original < ordinary_upload < diagnosis < upload < profile < gate < complete
-    assert "steps.planned_native_source.outcome == 'success'" in steps[diagnosis]
-    assert "steps.pinned_native_setup.outcome == 'success'" in steps[diagnosis]
-    for index in (diagnosis,upload,gate):
-        assert "!cancelled()" in steps[index] and "env.NW45_INFOQUEUE_DIAGNOSTIC == 'true'" in steps[index]
-    for index in (original,ordinary_upload,complete):
-        assert "env.NW45_INFOQUEUE_DIAGNOSTIC != 'true'" in steps[index]
-    assert "continue-on-error: true" in steps[diagnosis]
-    assert "throw 'NW-45 qualification remains failed at c669." in steps[gate]
-    assert "steps.rounded_rect.outputs.artifact-id" in job and "id: rounded_rect" not in steps[upload]
+    assert verify < setup < observe < upload < profile < complete
+    assert "steps.planned_native_source.outcome == 'success'" in steps[observe]
+    assert "steps.pinned_native_setup.outcome == 'success'" in steps[observe]
+    assert "!cancelled()" in steps[observe] and "--isolated-wall" in steps[observe]
+    assert "continue-on-error" not in steps[observe] and "if:" not in steps[complete]
+    assert "always()" in steps[upload] and "nw45_isolated_observation.outcome == 'failure'" in steps[upload]
+    assert "github.run_attempt" in steps[upload] and "steps.isolated_wall.outputs.artifact-id" in job
+    assert "NW45_INFOQUEUE_DIAGNOSTIC" not in job and "--diagnose-room-before" not in job
     for name in ("Seal generated payload", "Run required NW-04 native lifecycle", "Anchor Work Graphs delivery digest"):
-        assert job.index(name) < job.index("id: nw45_room_diagnosis")
+        assert job.index(name) < job.index("id: nw45_isolated_observation")
+
+
+@pytest.fixture(scope="module")
+def isolated_wall_frames(source_control):
+    before,after,*_ = source_control
+    raw_roi = (ROOT/native.ISOLATED_ROI_PATH).read_bytes()
+    roi = native.frozen_wall_roi(raw_roi)
+    sources = {"before": native.isolated_wall_source(before,"before",roi),
+               "after": native.isolated_wall_source(after,"after",roi)}
+    _,_,_,production = native.parsed(sources["after"])
+    production["solid_surface"]["materials"][native.RECEIVER]["postlight"]["course"]["row_step"] = [0,0]
+    sources["zero-row"] = native.rewrite(sources["after"],{"  param production": native.encode(native.encode(production))})
+    assert {name:native.digest(source) for name,source in sources.items()} == roi["source_sha256"]
+    frames, depths = {}, {}
+    for name, source in sources.items():
+        doc,root,_,_ = native.parsed(source)
+        rgba,depth,_ = native.film.FrameOracle(doc,root).sample(roi["tick"])
+        frames[name] = struct.pack(f"<{len(rgba)}f",*rgba)
+        depths[name] = depth
+    assert depths["before"] == depths["after"] == depths["zero-row"]
+    return roi, sources, frames
+
+
+def test_isolated_wall_filter_preserves_actual_context_and_rejects_source_drift(source_control):
+    before,after,*_ = source_control
+    raw_roi = (ROOT/native.ISOLATED_ROI_PATH).read_bytes()
+    roi = native.frozen_wall_roi(raw_roi)
+    assert roi["point_count"] == 8 and roi["absolute_rgb_tolerance"] == .005 and roi["alpha"] == 1
+    assert {tuple(row["pixel"]) for row in roi["rows"]} == {
+        (24,18),(104,18),(24,68),(104,68),(65,21),(116,21),(23,66),(14,21)}
+    for arm, original in (("before",before),("after",after)):
+        near = native.room_observer(original)
+        _,_,full_scene,full_prod = native.parsed(near)
+        filtered = native.isolated_wall_source(original,arm,roi)
+        doc,root,scene,production = native.parsed(filtered)
+        assert len(doc.nodes) == 4 and len(full_scene["objects"]) == 200 and len(scene["objects"]) == 1
+        assert scene["objects"][0] == next(item for item in full_scene["objects"]
+                                           if item["id"] == native.ISOLATED_WALL)
+        assert tuple(scene["materials"]) == tuple(item for item in full_scene["materials"]
+                                                   if item["id"] == native.RECEIVER)
+        assert {k:v for k,v in scene.items() if k not in ("objects","materials")} == {
+            k:v for k,v in full_scene.items() if k not in ("objects","materials")}
+        assert {k:v for k,v in production.items() if k != "solid_surface"} == {
+            k:v for k,v in full_prod.items() if k != "solid_surface"}
+        assert production["solid_surface"]["materials"] == {
+            native.RECEIVER:full_prod["solid_surface"]["materials"][native.RECEIVER]}
+        (_,_,_,_,_,_),dispatch,_ = native.film.admit_film(doc,root,portable_scene=True)
+        assert dispatch.extent == native.EXTENT
+        assert scene["cameras"][0]["shots"][0]["start_tick"] <= roi["tick"] < scene["cameras"][0]["shots"][0]["end_tick"]
+    for raw, arm in ((after,"before"),(before.replace(b"5.73",b"5.74"),"before"),
+                     (after.replace(b"1.2",b"1.3",1),"after")):
+        with pytest.raises(ValueError,match="original source drift"):
+            native.isolated_wall_source(raw,arm,roi)
+    with pytest.raises(ValueError,match="reviewed table"):
+        native.frozen_wall_roi(raw_roi.replace(b"0.005",b"0.1",1))
+
+
+def test_isolated_wall_actual_cpu_rays_and_stale_v2_and_zero_rows(isolated_wall_frames,tmp_path):
+    roi,_,frames = isolated_wall_frames
+    for arm in ("before","after"):
+        folder = tmp_path/f"room-{arm}"
+        folder.mkdir()
+        (folder/f"tick_{roi['tick']}.rgba32f").write_bytes(frames[arm])
+        checked = native.capture_frame(folder,roi["tick"],(),wall_roi=roi)
+        assert checked["finite_opaque_pixels"] == 14400
+        assert checked["isolated_wall_rgb"]["rejected_pixels"] == []
+        assert checked["isolated_wall_rgb"]["tested_pixels"] == 8
+        assert checked["isolated_wall_rgb"]["max_absolute_rgb_error"] < .00006
+    assert native.wall_pixel_result(frames["before"],"after",roi)["rejected_pixels"] == [
+        row["pixel"] for row in roi["rows"] if row["kind"] == "joint"]
+    assert native.wall_pixel_result(frames["zero-row"],"after",roi)["rejected_pixels"] == [
+        row["pixel"] for row in roi["rows"] if row["kind"] == "brick"]
+    # A pixel outside the ROI still belongs to the full-frame alpha/finite gate.
+    (folder/f"tick_{roi['tick']}.rgba32f").write_bytes(native.FLOAT4.pack(0,0,0,.5)+frames["after"][16:])
+    with pytest.raises(ValueError,match="nonopaque alpha"):
+        native.capture_frame(folder,roi["tick"],(),wall_roi=roi)
+
+
+@pytest.mark.parametrize("stale_after",(False,True),ids=("ordinary-wall","stale-v2"))
+def test_isolated_wall_protocol_retains_first_capture_and_rejects_stale_after(
+        tmp_path,source_control,isolated_wall_frames,monkeypatch,stale_after):
+    *_, rows = source_control
+    roi,_,frames = isolated_wall_frames
+    reader = tmp_path/"fake_reader.py"
+    reader.write_text(textwrap.dedent(_FAKE_READER),encoding="utf-8")
+    (tmp_path/"mode").write_text("ordinary",encoding="utf-8")
+    host = subprocess.Popen
+    monkeypatch.setattr(native.subprocess,"Popen",lambda argv,**kw:host([sys.executable,*argv],**kw))
+    outcomes = {}
+    for label,tick in native.ARM_TICKS:
+        folder = tmp_path/label
+        folder.mkdir()
+        package = folder/"input.nwp"
+        package.write_bytes(label.encode())
+        arm = label.removeprefix("room-")
+        frame = _ideal_frame(rows) if label == "swatches" else frames["before" if stale_after else arm]
+        (folder/"frame-input.rgba32f").write_bytes(frame)
+        outcomes[label] = {"status":"pending","package":native.identity(package)}
+    args = (reader,tmp_path,rows,outcomes,native.identity(reader))
+    if stale_after:
+        with pytest.raises(ValueError,match="after RGB outside frozen tolerance"):
+            native.capture_all(*args,wall_roi=roi)
+        assert "frame" not in outcomes["room-after"]
+        assert outcomes["room-after"]["observed_files"]["tick_540000.rgba32f"]["sha256"] == native.digest(frames["before"])
+    else:
+        native.capture_all(*args,wall_roi=roi)
+        assert outcomes["room-after"]["status"] == "passed"
+    assert outcomes["swatches"]["frame"]["tested_roi_pixels"] == 144
+    before = outcomes["room-before"]
+    control = before["stale_before_against_after"]
+    assert control["input_raw_sha256"] == before["frame"]["raw_sha256"] == native.digest(frames["before"])
+    assert control["rejected_pixels"] == [row["pixel"] for row in roi["rows"] if row["kind"] == "joint"]
+    assert (tmp_path/"calls").read_text().splitlines() == [
+        "swatches","render 0","quit","room-before","render 540000","quit","room-after","render 540000","quit"]
+
+
+def test_isolated_wall_retains_exact_existing_reader_artifacts(tmp_path):
+    work,folder = tmp_path/"work",tmp_path/"observation"
+    paths = native.stock.reader_files(work/"runtime",work/"reader")
+    record = {"build_profile":"release","outputs":{}}
+    for name,path in paths.items():
+        path.parent.mkdir(parents=True,exist_ok=True)
+        path.write_bytes(name.encode())
+        record["outputs"][name] = native.identity(path)
+    native.retain_isolated_reader(folder,work,record)
+    assert set(record["retained_inventory"]) == {f"reader/{name}" for name in paths}
+    assert {name:native.identity(folder/name) for name in record["retained_inventory"]} == record["retained_inventory"]
+    paths[native.stock.READER].write_bytes(b"substituted reader")
+    with pytest.raises(ValueError,match="build output changed"):
+        native.retain_isolated_reader(tmp_path/"foreign",work,record)
+
+
+def test_isolated_wall_cli_binds_receipt_to_current_plan_and_reader(tmp_path,source_control,monkeypatch):
+    before,after,*_ = source_control
+    directory,scratch,dxc = (tmp_path/name for name in ("observation","scratch","dxc.exe"))
+    for path in (dxc,dxc.with_name("dxcompiler.dll"),dxc.with_name("dxil.dll")):
+        path.write_bytes(b"fixture tool")
+    plan = {"nw45_rounded_rect_proof":True,"id":"fixture-plan","revision":"a"*40,"tree":"b"*40}
+    monkeypatch.setenv("PLAN",json.dumps(plan))
+    monkeypatch.setenv("GITHUB_RUN_ID","19")
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT","2")
+    monkeypatch.setattr(native.sys,"platform","win32")
+    monkeypatch.setattr(native.sys,"argv",["probe","--directory",str(directory),"--scratch",str(scratch),
+                                           "--dxc",str(dxc),"--isolated-wall"])
+    monkeypatch.setattr(native.rs,"git",lambda _,cmd,key:({"HEAD":plan["revision"],"HEAD^{tree}":plan["tree"]}[key].encode()
+                                                          if cmd == "rev-parse" else b"setup"))
+    monkeypatch.setattr(native.stock,"FIXED_DXC_EXE",native.identity(dxc)["sha256"])
+    monkeypatch.setattr(native.compiler,"query_dxc_version",lambda _:"fixture toolchain")
+    monkeypatch.setattr(native,"source_pair",lambda *_:(before,after))
+
+    def prepare(graph,package,*_):
+        package.write_bytes(b"fixture-package/" + graph.read_bytes())
+        return {"source_sha256":native.identity(graph)["sha256"],
+                "shaders":[{"entry":name} for name in ("FilmPrepare","FilmRefit","CSMain","FilmCompose")]}
+
+    def build(revision,compiler,work):
+        assert (revision,compiler,work) == (plan["revision"],dxc,scratch)
+        paths = native.stock.reader_files(work/"runtime",work/"reader")
+        for name,path in paths.items():
+            path.parent.mkdir(parents=True,exist_ok=True)
+            path.write_bytes(name.encode())
+        return paths[native.stock.READER], {"build_profile":"release",
+            "source_closure":{"files":159,"sha256":"a"*64},
+            "outputs":{name:native.identity(path) for name,path in paths.items()}}
+
+    def capture(reader,folder,rows,arms,reader_identity,*,wall_roi):
+        assert reader_identity == native.identity(reader) == native.identity(folder/"reader"/native.stock.READER)
+        assert len(rows) == 16 and wall_roi["point_count"] == 8
+        assert list(arms) == [name for name,_ in native.ARM_TICKS]
+        assert all(record["status"] == "pending" for record in arms.values())
+        arms["swatches"]["status"] = "passed"
+        arms["room-before"]["status"] = "running"
+        raise ValueError("fixture capture failure")
+
+    monkeypatch.setattr(native,"prepare_package",prepare)
+    monkeypatch.setattr(native,"build_reader",build)
+    monkeypatch.setattr(native,"capture_all",capture)
+    with pytest.raises(ValueError,match="fixture capture failure"):
+        native.main()
+    receipt = json.loads((directory/"receipt.json").read_bytes())
+    assert receipt["role"] == native.ISOLATED_ROLE != native.ROLE
+    assert (receipt["plan"],receipt["source_commit"],receipt["source_tree"]) == (plan["id"],plan["revision"],plan["tree"])
+    assert (receipt["workflow_run"],receipt["workflow_attempt"]) == ("19","2")
+    assert receipt["status"] == "failed"
+    assert [receipt["arms"][label]["status"] for label,_ in native.ARM_TICKS] == ["passed","failed","pending"]
+    assert native.identity(directory/"frozen-wall-roi.json")["sha256"] == receipt["wall_roi_sha256"]
+    assert receipt["reader"]["retained_inventory"]["reader/"+native.stock.READER] == receipt["reader"]["outputs"][native.stock.READER]
 
 
 # D3D interfaces are stand-ins. The four functions controlling wait,

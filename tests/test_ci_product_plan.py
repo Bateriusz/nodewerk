@@ -22,7 +22,7 @@ def states(p):
     needs[pp.WHOLE_FILM_JOB]["outputs"].update(signal="3"*64,signal_id="103",rings="5"*64,rings_id="105")
     if p.get("section_loft_proof"):needs[pp.WHOLE_FILM_JOB]["outputs"].update(loft="6"*64,loft_id="106")
     if p.get("nw45_rounded_rect_proof"):
-        needs["windows-native-proofs"]["outputs"].update(rounded_rect="7"*64,rounded_rect_id="107")
+        needs["windows-native-proofs"]["outputs"].update(isolated_wall="7"*64,isolated_wall_id="107")
     needs[pp.release_samples.JOB]["outputs"].update(samples="4"*64,samples_id="104")
     return needs
 
@@ -33,7 +33,8 @@ def test_nw45_proof_routes_source_only_and_requires_its_artifact():
     assert not source["groups"]["core"] and not source["jobs"]["generated-runtime"]
     assert source["release_samples"].keys() == {"nw45-stairwell"}
     for path in ("tools/film_solid_postlight.py", "tools/nw03_compiler.py", "src/studio/nw_studio_preview_host.cpp",
-                 "tools/ci/nw45_rounded_rect_native.py", "src/package/nwp_format.cpp"):
+                 "tools/ci/nw45_rounded_rect_native.py", "fixtures/nw13/nw45-isolated-wall-roi.json",
+                 "src/package/nwp_format.cpp"):
         assert plan([path])["nw45_rounded_rect_proof"], path
     for path in ("docs/architecture/contract.md", "samples/nw45-stairwell/README.md",
                  "fixtures/nw14/hotel_corridor.production.json"):
@@ -43,9 +44,22 @@ def test_nw45_proof_routes_source_only_and_requires_its_artifact():
 
     peer = states(source)
     pp.verdict(source, peer)
-    peer[job]["outputs"].pop("rounded_rect_id")
-    with pytest.raises(ValueError, match="malformed rounded_rect payload receipt"):
+    output = peer[job]["outputs"]
+    complete = output["receipt"]
+    output.update(rounded_rect=output.pop("isolated_wall"),rounded_rect_id=output.pop("isolated_wall_id"))
+    with pytest.raises(ValueError, match="malformed isolated_wall payload receipt"):
         pp.verdict(source, peer)
+    output.update(isolated_wall=output["rounded_rect"],isolated_wall_id="forged")
+    with pytest.raises(ValueError, match="malformed isolated_wall payload receipt"):
+        pp.verdict(source, peer)
+    output.update(isolated_wall_id=output["rounded_rect_id"],receipt="0"*64)
+    with pytest.raises(ValueError, match="stale completion receipt"):
+        pp.verdict(source, peer)
+    output["receipt"] = complete
+    pp.verdict(source,peer)
+    mixed = plan([pp.NW45_ROUNDED_RECT_SOURCE,"src/player/package_player.cpp"])
+    assert mixed["jobs"][job] and mixed["jobs"]["generated-runtime"]
+    assert mixed["jobs"][pp.release_samples.JOB] and mixed["nw45_rounded_rect_proof"]
     peer[job]["result"] = "failure"
     with pytest.raises(ValueError, match="windows-native-proofs: required=True, actual=failure"):
         pp.verdict(source, peer)
