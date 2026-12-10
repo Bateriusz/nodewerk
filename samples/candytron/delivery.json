@@ -23,7 +23,7 @@
   ],
   "tools": [
     "build.ps1",
-    "check_start004_controls.py",
+    "test_candytron_start004_controls.py",
     "verify_start004_clock.py"
   ],
   "evidence": [],

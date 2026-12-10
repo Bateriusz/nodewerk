@@ -31,7 +31,7 @@ The procedural mesh adaptation retains its separate BSD notice in
 ## start004 projected-material clock: portable source witness
 
 From the repository root, run `python -B samples/candytron/verify_start004_clock.py`
-and `python -B samples/candytron/check_start004_controls.py`. The first
+and `python -B samples/candytron/test_candytron_start004_controls.py`. The first
 command reads the real connected master and the stock Bunt/start004 sources,
 independently checks **379,082 displayed ticks**, and reports signed pre-wrap
 values separately from wrapped coordinates. Add `--fr-project PATH` to verify
