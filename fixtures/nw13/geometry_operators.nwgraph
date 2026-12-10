@@ -11,6 +11,8 @@ node cylinder nw.geom.cylinder@1.0.0 frequency=initialization
 node capsule nw.geom.capsule@1.0.0 frequency=initialization
   param radius 0.3
   param half_height 1
+node loft nw.geom.section_loft@1.0.0 frequency=initialization
+  param sections "[[-1,0,0,0.7,0.5],[0,0.2,0,1,0.8],[1,0,0,0.6,0.4]]"
 node torus nw.geom.torus@1.0.0 frequency=initialization
   param major_radius 1
   param minor_radius 0.2

@@ -80,7 +80,9 @@ def prepare(document, mode: str):
     # Quality's fixed input is later checked against the live pinned SDK's
     # supported/optimal dimensions. The package never silently scales it.
     extent = (1280, 720) if mode == "dlss-quality" else FULL_HD
-    product = json.loads(root.params["production"][0])
+    product = nw13_film.film_solid_surface.strict_production(root.params["production"][0])
+    if nw13_film.film_solid_surface.KEY in product:
+        raise ValueError("solid-surface fields require Common, not DLSS/DLAA reconstruction")
     effects = product.get("effects", {})
     tone = effects.pop("tonemap", None)
     if tone is not None and (not isinstance(tone, dict) or tone.get("operator", "reinhard") != "reinhard"):

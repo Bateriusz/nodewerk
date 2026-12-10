@@ -19,6 +19,7 @@ from film_wire_numeric import TRANSFORM_PIVOT_EPSILON
 
 import nw13_geometry as geometry
 import film_surfaces
+import film_solid_surface
 import nw13_particles as particles
 import nw13_scene as scene_module
 
@@ -324,7 +325,7 @@ class Renderer:
         hit = self.trace(origin, direction, ignore=ignore, max_distance=distance - self.epsilon * 2.0)
         return hit is not None
 
-    def _direct(self,hit,view_direction):
+    def _direct(self,hit,view_direction,*,projection=None):
         material = self.scene.materials[hit.material]
         normal = hit.normal
         if self.scene.film_surfaces is not None:
@@ -341,7 +342,22 @@ class Renderer:
                 camera_distance=math.dist(hit.position,eye)
             return film_surfaces.shade(config,config["objects"][hit.object_id],self.action_tick,
                                        material.base_color,hit.position,normal,camera_distance,hit.local_point,hit.local_normal)
-        color = [0.025 + material.base_color[0] * 0.04, 0.025 + material.base_color[1] * 0.04, 0.025 + material.base_color[2] * 0.04]
+        base, shading_normal = material.base_color[:3], normal
+        fields = self.scene.film_solid_surfaces
+        field = fields.get(hit.material) if fields else None
+        if field is not None:
+            inverse = self.scene.film_portable_transforms[hit.object_id]
+            p = film_solid_surface.material_point(inverse,hit.position)
+            base, shading_normal = film_solid_surface.response(field,inverse,p,normal,base)
+        postlight = field.postlight if field is not None else None
+        projected=self.scene.film_projected_surfaces
+        if projected and projection is None:
+            raise RenderError("projected_surface requires the resolved camera basis")
+        if projected and (layers:=projected.get(hit.material)):
+            from film_projected_surface import color_at
+            eye,basis,tick=projection
+            base=color_at(layers,base,eye,basis,hit.position,hit.normal,tick)
+        color = [0.025 + base[0] * 0.04, 0.025 + base[1] * 0.04, 0.025 + base[2] * 0.04]
         for light in self.scene.lights.values():
             intensity = light.intensity * self.light_gain.get(light.id, 1.0)
             if intensity == 0.0:
@@ -351,30 +367,41 @@ class Renderer:
             distance = _length(to_light)
             if not self.epsilon <= distance < light.range:
                 continue
+            if postlight and (not film_solid_surface.normal_ok(normal) or
+                              not film_solid_surface.normal_ok(shading_normal)):
+                continue
             direction = _normalize(to_light)
             ndotl = max(0.0, _dot(normal, direction))
             if ndotl <= 0.0:
                 continue
+            if field is not None and field.bump is not None:
+                ndotl = _dot(shading_normal,direction)
+                if ndotl <= 0.0:
+                    continue
             falloff = (1.0 - distance / light.range) ** 2
             attenuation = falloff * intensity / (1.0 + distance * distance)
             shadow = 0.0 if self._shadowed(hit.position, at, hit.object_id) else 1.0
             for channel in range(3):
-                color[channel] += material.base_color[channel] * light.color[channel] * ndotl * attenuation * shadow
+                color[channel] += base[channel] * light.color[channel] * ndotl * attenuation * shadow
             half_vector = _normalize((direction[0] - view_direction[0], direction[1] - view_direction[1], direction[2] - view_direction[2]))
-            specular = max(0.0, _dot(normal, half_vector)) ** max(2.0, 64.0 * (1.0 - material.roughness))
+            specular = max(0.0, _dot(shading_normal, half_vector)) ** max(2.0, 64.0 * (1.0 - material.roughness))
             specular_strength = material.specular * (0.25 + material.metallic)
             for channel in range(3):
                 color[channel] += specular * specular_strength * light.color[channel] * attenuation * shadow
         for channel in range(3):
             color[channel] += material.emission[channel]
+        if postlight is not None:
+            from film_solid_postlight import factor
+            return [x*y for x,y in zip(color,factor(postlight,p),strict=True)]
         return color
 
-    def shade(self, hit: Hit, view_direction: Sequence[float], bounce: int = 0) -> tuple[float,float,float]:
+    def shade(self, hit: Hit, view_direction: Sequence[float], bounce: int = 0, *, projection=None) -> tuple[float,float,float]:
         # Preserve the historical blend order while avoiding recursion for
         # legitimate high-bounce materials.
         layers=[]
         while True:
-            color=self._direct(hit,view_direction)
+            color=(self._direct(hit,view_direction) if projection is None else
+                   self._direct(hit,view_direction,projection=projection))
             material=self.scene.materials[hit.material]
             if bounce>=self.reflection_bounces or material.metallic<=.2:break
             normal=hit.normal
@@ -428,6 +455,11 @@ class Renderer:
         forward = _normalize(camera.forward)
         right = _normalize(_cross(forward, camera.up))
         up = _normalize(_cross(right, forward))
+        projection=None
+        if self.scene.film_projected_surfaces:
+            if type(tick) is not int or not 0<=tick<=self.scene.duration_ticks:
+                raise RenderError("projected_surface requires an in-range integer presentation tick")
+            projection=(camera.position,(right,up,forward),tick)
         tangent = math.tan(math.radians(camera.fov_degrees) * 0.5)
         image = [0.0] * (region_width * region_height * 4)
         depth = [math.inf] * (region_width * region_height)
@@ -454,7 +486,8 @@ class Renderer:
                     if hit is None:
                         color = self._miss(direction)
                     else:
-                        color = self.shade(hit, direction)
+                        color = (self.shade(hit,direction) if projection is None else
+                                 self.shade(hit,direction,projection=projection))
                         depth[local_pixel] = min(depth[local_pixel],(hit.distance + near_distance) * view_projection)
                     if medium:
                         end = far_distance if hit is None else min(far_distance, hit.distance + near_distance)

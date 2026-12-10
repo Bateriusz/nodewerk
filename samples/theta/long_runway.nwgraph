@@ -1,0 +1,112 @@
+nwgraph 1
+profile nw.common.d3d12.fl12_0.sm6_0.v1 sha256:v1:d2c53aeaebb76024b3ec89f59814a00e84aaa5131e190a802ede0a956302e17a
+setting api d3d12
+setting deterministic true
+setting feature_level 12_0
+setting frequency_policy strict
+setting nw05_output_height 1080
+setting nw05_output_width 1920
+setting optimization O2
+setting quantization_bits 0
+setting quantization_policy none
+setting quantization_step 0
+setting shader_blob_policy stable
+setting shader_model 6_0
+node bracket nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.31 0.1 0.06
+node faceted_center nw.geom.sphere@1.0.0 frequency=initialization residency=logical
+  param radius 0.67
+node film nw.shader.film@1.0.0 frequency=frame residency=logical
+  param production "{\"geometry_budget\":{},\"rendering\":{\"epsilon\":0.0025,\"height\":1080,\"max_distance\":28,\"max_steps\":82,\"miss_radiance\":[0.014,0.016,0.028],\"reflection_bounces\":0,\"samples\":1,\"shadows\":true,\"width\":1920,\"work_profile\":\"production-v1\"}}"
+  param scene "{\"bounds\":{\"maximum\":[37,37,37],\"minimum\":[-37,-37,-37]},\"cameras\":[{\"id\":\"main\",\"shots\":[{\"end_tick\":333913,\"id\":\"long_runway\",\"position\":[0.18,0.19,-5.34],\"position_track\":{\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":0,\"value\":[0.18,0.19,-5.34]},{\"interpolation\":\"smoothstep\",\"tick\":83478,\"value\":[0.14,0.23,-2.96]},{\"interpolation\":\"smoothstep\",\"tick\":166957,\"value\":[0.11,0.29,-0.23]},{\"interpolation\":\"smoothstep\",\"tick\":250435,\"value\":[0.07,0.26,2.44]},{\"interpolation\":\"smoothstep\",\"tick\":333913,\"value\":[0.03,0.27,4.62]}]},\"projection\":{\"aspect\":1.7777777777777777,\"far\":28,\"fov_degrees\":47,\"near\":0.07},\"start_tick\":0,\"target\":[0.12,0.18,-1.76],\"target_track\":{\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":0,\"value\":[0.12,0.18,-1.76]},{\"interpolation\":\"smoothstep\",\"tick\":83478,\"value\":[0.17,0.16,0.45]},{\"interpolation\":\"smoothstep\",\"tick\":166957,\"value\":[0.01,0.31,3.47]},{\"interpolation\":\"smoothstep\",\"tick\":250435,\"value\":[0.01,0.16,5.98]},{\"interpolation\":\"smoothstep\",\"tick\":333913,\"value\":[0.07,0.25,7.93]}]},\"up\":[0,1,0]}]}],\"cuts\":[],\"duration_ticks\":333913,\"format\":\"nw13.scene\",\"lights\":[{\"color\":[0.61,0.71,1],\"id\":\"overhead\",\"intensity\":38,\"position\":[0.45,2.19,2.42],\"range\":12,\"type\":\"point\"},{\"color\":[0.42,0.84,0.99],\"id\":\"ground_line\",\"intensity\":22,\"position\":[-2.08,0.07,-3.18],\"range\":13,\"type\":\"point\"},{\"color\":[1,0.46,0.22],\"id\":\"forward\",\"intensity\":24,\"position\":[0.82,0.66,-4.65],\"position_track\":{\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":0,\"value\":[0.82,0.66,-4.65]},{\"interpolation\":\"smoothstep\",\"tick\":166957,\"value\":[0.82,0.67,-0.38]},{\"interpolation\":\"smoothstep\",\"tick\":333913,\"value\":[0.82,0.7,4.55]}]},\"range\":9,\"type\":\"point\"}],\"materials\":[{\"base_color\":[0.18,0.28,0.32,1],\"emission\":[0.008,0.025,0.032],\"id\":\"steel\",\"metallic\":0.74,\"roughness\":0.31},{\"base_color\":[0.5,0.62,0.62,1],\"emission\":[0.032,0.067,0.067],\"id\":\"silver\",\"metallic\":0.56,\"roughness\":0.28},{\"base_color\":[0.071,0.23,0.27,1],\"emission\":[0.022,0.13,0.16],\"id\":\"cyan\",\"metallic\":0.37,\"roughness\":0.32},{\"base_color\":[0.48,0.16,0.042,1],\"emission\":[0.081,0.018,0.006],\"id\":\"burnish\",\"metallic\":0.62,\"roughness\":0.26},{\"base_color\":[0.26,0.56,0.58,1],\"emission\":[0.2,0.33,0.32],\"id\":\"rail_glow\",\"metallic\":0.4,\"roughness\":0.34},{\"base_color\":[0.034,0.051,0.06,1],\"emission\":[0.003,0.005,0.006],\"id\":\"dark\",\"metallic\":0.32,\"roughness\":0.44},{\"base_color\":[0.19,0.12,0.33,1],\"emission\":[0.024,0.012,0.09],\"id\":\"dusk\",\"metallic\":0.42,\"roughness\":0.38},{\"base_color\":[0,0,0,1],\"emission\":[1.2,1.2,1.2],\"id\":\"paper_white\",\"metallic\":0,\"roughness\":0.5}],\"objects\":[{\"geometry\":\"hall_floor\",\"id\":\"overshadow_floor\",\"material\":\"dark\",\"transform\":{\"position\":[0,-1.35,1.43],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"support\",\"id\":\"gangway_0_00\",\"material\":\"steel\",\"transform\":{\"position\":[-1.63,-0.34,-1.24],\"rotation\":[0,0,-16],\"scale\":[1,0.72,1]}},{\"geometry\":\"bracket\",\"id\":\"bracket_0_00\",\"material\":\"dusk\",\"parent\":\"gangway_0_00\",\"transform\":{\"position\":[0.11,0.39,0],\"rotation\":[0,0,12],\"scale\":[1,1,1]}},{\"geometry\":\"support\",\"id\":\"gangway_0_01\",\"material\":\"steel\",\"transform\":{\"position\":[-1.69,-0.34,-0.4],\"rotation\":[0,5,-16],\"scale\":[1,0.77,1]}},{\"geometry\":\"bracket\",\"id\":\"bracket_0_01\",\"material\":\"silver\",\"parent\":\"gangway_0_01\",\"transform\":{\"position\":[0.11,0.39,0],\"rotation\":[0,0,12],\"scale\":[1,1,1]}},{\"geometry\":\"support\",\"id\":\"gangway_0_02\",\"material\":\"steel\",\"transform\":{\"position\":[-1.75,-0.34,0.43999999999999995],\"rotation\":[0,10,-16],\"scale\":[1,0.82,1]}},{\"geometry\":\"bracket\",\"id\":\"bracket_0_02\",\"material\":\"dusk\",\"parent\":\"gangway_0_02\",\"transform\":{\"position\":[0.11,0.39,0],\"rotation\":[0,0,12],\"scale\":[1,1,1]}},{\"geometry\":\"support\",\"id\":\"gangway_0_03\",\"material\":\"steel\",\"transform\":{\"position\":[-1.8099999999999998,-0.34,1.28],\"rotation\":[0,15,-16],\"scale\":[1,0.87,1]}},{\"geometry\":\"bracket\",\"id\":\"bracket_0_03\",\"material\":\"silver\",\"parent\":\"gangway_0_03\",\"transform\":{\"position\":[0.11,0.39,0],\"rotation\":[0,0,12],\"scale\":[1,1,1]}},{\"geometry\":\"support\",\"id\":\"gangway_0_04\",\"material\":\"steel\",\"transform\":{\"position\":[-1.8699999999999999,-0.34,2.12],\"rotation\":[0,20,-16],\"scale\":[1,0.9199999999999999,1]}},{\"geometry\":\"bracket\",\"id\":\"bracket_0_04\",\"material\":\"dusk\",\"parent\":\"gangway_0_04\",\"transform\":{\"position\":[0.11,0.39,0],\"rotation\":[0,0,12],\"scale\":[1,1,1]}},{\"geometry\":\"support\",\"id\":\"gangway_0_05\",\"material\":\"steel\",\"transform\":{\"position\":[-1.93,-0.34,2.96],\"rotation\":[0,25,-16],\"scale\":[1,0.97,1]}},{\"geometry\":\"bracket\",\"id\":\"bracket_0_05\",\"material\":\"silver\",\"parent\":\"gangway_0_05\",\"transform\":{\"position\":[0.11,0.39,0],\"rotation\":[0,0,12],\"scale\":[1,1,1]}},{\"geometry\":\"support\",\"id\":\"gangway_0_06\",\"material\":\"steel\",\"transform\":{\"position\":[-1.9899999999999998,-0.34,3.8],\"rotation\":[0,30,-16],\"scale\":[1,1.02,1]}},{\"geometry\":\"bracket\",\"id\":\"bracket_0_06\",\"material\":\"dusk\",\"parent\":\"gangway_0_06\",\"transform\":{\"position\":[0.11,0.39,0],\"rotation\":[0,0,12],\"scale\":[1,1,1]}},{\"geometry\":\"support\",\"id\":\"gangway_0_07\",\"material\":\"steel\",\"transform\":{\"position\":[-2.05,-0.34,4.64],\"rotation\":[0,35,-16],\"scale\":[1,1.07,1]}},{\"geometry\":\"bracket\",\"id\":\"bracket_0_07\",\"material\":\"silver\",\"parent\":\"gangway_0_07\",\"transform\":{\"position\":[0.11,0.39,0],\"rotation\":[0,0,12],\"scale\":[1,1,1]}},{\"geometry\":\"support\",\"id\":\"gangway_1_00\",\"material\":\"steel\",\"transform\":{\"position\":[1.63,-0.34,-1.24],\"rotation\":[0,0,16],\"scale\":[1,0.72,1]}},{\"geometry\":\"bracket\",\"id\":\"bracket_1_00\",\"material\":\"dusk\",\"parent\":\"gangway_1_00\",\"transform\":{\"position\":[-0.11,0.39,0],\"rotation\":[0,0,-12],\"scale\":[1,1,1]}},{\"geometry\":\"support\",\"id\":\"gangway_1_01\",\"material\":\"steel\",\"transform\":{\"position\":[1.69,-0.34,-0.4],\"rotation\":[0,-5,16],\"scale\":[1,0.77,1]}},{\"geometry\":\"bracket\",\"id\":\"bracket_1_01\",\"material\":\"silver\",\"parent\":\"gangway_1_01\",\"transform\":{\"position\":[-0.11,0.39,0],\"rotation\":[0,0,-12],\"scale\":[1,1,1]}},{\"geometry\":\"support\",\"id\":\"gangway_1_02\",\"material\":\"steel\",\"transform\":{\"position\":[1.75,-0.34,0.43999999999999995],\"rotation\":[0,-10,16],\"scale\":[1,0.82,1]}},{\"geometry\":\"bracket\",\"id\":\"bracket_1_02\",\"material\":\"dusk\",\"parent\":\"gangway_1_02\",\"transform\":{\"position\":[-0.11,0.39,0],\"rotation\":[0,0,-12],\"scale\":[1,1,1]}},{\"geometry\":\"support\",\"id\":\"gangway_1_03\",\"material\":\"steel\",\"transform\":{\"position\":[1.8099999999999998,-0.34,1.28],\"rotation\":[0,-15,16],\"scale\":[1,0.87,1]}},{\"geometry\":\"bracket\",\"id\":\"bracket_1_03\",\"material\":\"silver\",\"parent\":\"gangway_1_03\",\"transform\":{\"position\":[-0.11,0.39,0],\"rotation\":[0,0,-12],\"scale\":[1,1,1]}},{\"geometry\":\"support\",\"id\":\"gangway_1_04\",\"material\":\"steel\",\"transform\":{\"position\":[1.8699999999999999,-0.34,2.12],\"rotation\":[0,-20,16],\"scale\":[1,0.9199999999999999,1]}},{\"geometry\":\"bracket\",\"id\":\"bracket_1_04\",\"material\":\"dusk\",\"parent\":\"gangway_1_04\",\"transform\":{\"position\":[-0.11,0.39,0],\"rotation\":[0,0,-12],\"scale\":[1,1,1]}},{\"geometry\":\"support\",\"id\":\"gangway_1_05\",\"material\":\"steel\",\"transform\":{\"position\":[1.93,-0.34,2.96],\"rotation\":[0,-25,16],\"scale\":[1,0.97,1]}},{\"geometry\":\"bracket\",\"id\":\"bracket_1_05\",\"material\":\"silver\",\"parent\":\"gangway_1_05\",\"transform\":{\"position\":[-0.11,0.39,0],\"rotation\":[0,0,-12],\"scale\":[1,1,1]}},{\"geometry\":\"support\",\"id\":\"gangway_1_06\",\"material\":\"steel\",\"transform\":{\"position\":[1.9899999999999998,-0.34,3.8],\"rotation\":[0,-30,16],\"scale\":[1,1.02,1]}},{\"geometry\":\"bracket\",\"id\":\"bracket_1_06\",\"material\":\"dusk\",\"parent\":\"gangway_1_06\",\"transform\":{\"position\":[-0.11,0.39,0],\"rotation\":[0,0,-12],\"scale\":[1,1,1]}},{\"geometry\":\"support\",\"id\":\"gangway_1_07\",\"material\":\"steel\",\"transform\":{\"position\":[2.05,-0.34,4.64],\"rotation\":[0,-35,16],\"scale\":[1,1.07,1]}},{\"geometry\":\"bracket\",\"id\":\"bracket_1_07\",\"material\":\"silver\",\"parent\":\"gangway_1_07\",\"transform\":{\"position\":[-0.11,0.39,0],\"rotation\":[0,0,-12],\"scale\":[1,1,1]}},{\"geometry\":\"pipe_0\",\"id\":\"shielded_conduit_0\",\"material\":\"cyan\",\"transform\":{\"position\":[-1.01,-0.52,1.77],\"rotation\":[90,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"pipe_cap_0\",\"id\":\"pipe_capfront_0\",\"material\":\"burnish\",\"transform\":{\"position\":[-1.01,-0.49,5.83],\"rotation\":[90,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"foot_repeat_0\",\"id\":\"foot_line_0\",\"material\":\"rail_glow\",\"transform\":{\"position\":[-1.35,-1.2,2.12],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"pipe_1\",\"id\":\"shielded_conduit_1\",\"material\":\"cyan\",\"transform\":{\"position\":[1.01,-0.52,1.77],\"rotation\":[90,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"pipe_cap_1\",\"id\":\"pipe_capfront_1\",\"material\":\"burnish\",\"transform\":{\"position\":[1.01,-0.49,5.83],\"rotation\":[90,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"foot_repeat_1\",\"id\":\"foot_line_1\",\"material\":\"burnish\",\"transform\":{\"position\":[1.35,-1.2,2.12],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"faceted_center\",\"id\":\"subdivided_core_proxy\",\"material\":\"dusk\",\"transform\":{\"position\":[0,0.06,7.48],\"rotation\":[0,0,0],\"scale\":[1.22,1.08,1.38]}},{\"geometry\":\"terminal_card_shape\",\"id\":\"terminal_white_card\",\"material\":\"paper_white\",\"tracks\":[{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":0,\"value\":[16,0,5.08]},{\"interpolation\":\"smoothstep\",\"tick\":271303,\"value\":[16,0,5.08]},{\"interpolation\":\"smoothstep\",\"tick\":271304,\"value\":[3.22,0.25,5.08]},{\"interpolation\":\"smoothstep\",\"tick\":292174,\"value\":[1.27,0.25,5.08]},{\"interpolation\":\"smoothstep\",\"tick\":313044,\"value\":[0.1,0.25,5.08]},{\"interpolation\":\"smoothstep\",\"tick\":333913,\"value\":[0.04,0.25,5.08]}]}],\"transform\":{\"position\":[0,0,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}}],\"tick_rate_hz\":48000,\"version\":1}"
+  input geometry geometry_library.out
+node foot_0 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.19 0.06 0.1
+node foot_1 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.19 0.06 0.1
+node foot_repeat_0 nw.geom.repeat@1.0.0 frequency=initialization residency=logical
+  param counts 1 1 12
+  param spacing 1 1 0.66
+  input child foot_0.out
+node foot_repeat_1 nw.geom.repeat@1.0.0 frequency=initialization residency=logical
+  param counts 1 1 12
+  param spacing 1 1 0.66
+  input child foot_1.out
+node geometry_library nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a geometry_librarya.out
+  input b geometry_libraryb.out
+node geometry_librarya nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a geometry_libraryaa.out
+  input b geometry_libraryab.out
+node geometry_libraryaa nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a hall_floor.out
+  input b support.out
+node geometry_libraryab nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a bracket.out
+  input b geometry_libraryabb.out
+node geometry_libraryabb nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a pipe_0.out
+  input b pipe_cap_0.out
+node geometry_libraryb nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a geometry_libraryba.out
+  input b geometry_librarybb.out
+node geometry_libraryba nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a foot_repeat_0.out
+  input b geometry_librarybab.out
+node geometry_librarybab nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a pipe_1.out
+  input b pipe_cap_1.out
+node geometry_librarybb nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a foot_repeat_1.out
+  input b geometry_librarybbb.out
+node geometry_librarybbb nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a faceted_center.out
+  input b terminal_card_shape.out
+node hall_floor nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 3.25 0.12 7.8
+node pipe_0 nw.geom.cylinder@1.0.0 frequency=initialization residency=logical
+  param half_height 5.46
+  param radius 0.08
+node pipe_1 nw.geom.cylinder@1.0.0 frequency=initialization residency=logical
+  param half_height 5.46
+  param radius 0.08
+node pipe_cap_0 nw.geom.torus@1.0.0 frequency=initialization residency=logical
+  param major_radius 0.38
+  param minor_radius 0.057
+node pipe_cap_1 nw.geom.torus@1.0.0 frequency=initialization residency=logical
+  param major_radius 0.38
+  param minor_radius 0.057
+node present nw.render.present@1.0.0 frequency=frame residency=gpu
+  input image render.image
+node render nw.render.film@1.0.0 frequency=frame residency=gpu
+  input shader film.out
+node support nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.14 0.99 0.17
+node terminal_card_shape nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 1.3 0.71 0.023
+layout bracket 480 80
+layout faceted_center 1155 207
+layout film 1410 92
+layout foot_0 1155 80
+layout foot_1 705 207
+layout foot_repeat_0 30 207
+layout foot_repeat_1 930 207
+layout geometry_library 930 461
+layout geometry_librarya 930 334
+layout geometry_libraryaa 255 334
+layout geometry_libraryab 705 334
+layout geometry_libraryabb 480 334
+layout geometry_libraryb 705 461
+layout geometry_libraryba 30 461
+layout geometry_librarybab 1155 334
+layout geometry_librarybb 480 461
+layout geometry_librarybbb 255 461
+layout hall_floor 30 80
+layout pipe_0 705 80
+layout pipe_1 255 207
+layout pipe_cap_0 930 80
+layout pipe_cap_1 480 207
+layout present 1870 92
+layout render 1640 92
+layout support 255 80
+layout terminal_card_shape 30 334

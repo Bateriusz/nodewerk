@@ -167,12 +167,19 @@ def ordered_tree(boxes):
     return visit(0,len(boxes)) if boxes else None
 
 
+_UNUSED_TRACKED_INVERSE = (
+    (1.0, 0.0, 0.0, 0.0),
+    (0.0, 1.0, 0.0, 0.0),
+    (0.0, 0.0, 1.0, 0.0),
+    (0.0, 0.0, 0.0, 1.0),
+)
+
+
 def _object_records(objects, object_ids, material_ids, geometry_ids, scene, *, portable=False):
     from nw13_render import invert_matrix
     import nw13_scene
-    # Keep the existing source/packed kernel for all animated frames and
-    # every ancestor they can consume. Only the isolated world-static rows
-    # get the same exact binary32 matrix used by their new swept leaf.
+    # Isolated world-static rows share the packed inverse used by their
+    # swept leaf. Rows in animated chains keep their live parent jumps.
     world={}
     if portable:
         import film_wire_transform
@@ -188,7 +195,23 @@ def _object_records(objects, object_ids, material_ids, geometry_ids, scene, *, p
                 cached[cur.id]=NONE,world[cur.id]
                 continue
             jump=object_ids.get(cur.parent,NONE)
-            local=invert_matrix(cur.local_matrix(0))
+            if portable and cur.tracks:
+                # frameAt takes the authored TRS + logical-parent branch
+                # whenever any key span is nonempty. Neither a static
+                # descendant fold nor the affine proof reads this inverse
+                # slot for a tracked row. Keep its ABI storage finite and
+                # deterministic, without a host-libm calculation no reader
+                # uses. Preserve the logical parent and historical writer.
+                cached[cur.id]=jump,_UNUSED_TRACKED_INVERSE
+                continue
+            if portable and cur.parent and scene.objects[cur.parent].tracks:
+                # The parent moves at runtime, so this cache ends at the local
+                # TRS. Keep binary64 for folds by untracked descendants. Only
+                # OBJECT.pack rounds the resulting block to binary32.
+                precise = film_wire_transform.inverse_local(*cur.local_components(0))
+                local = tuple(tuple(float(v) if v != 0 else 0.0 for v in row) for row in precise)
+            else:
+                local=invert_matrix(cur.local_matrix(0))
             if not cur.tracks and cur.parent and not scene.objects[cur.parent].tracks:
                 jump,prior=cached[cur.parent]
                 local=nw13_scene.multiply_matrix(local,prior)
@@ -211,7 +234,7 @@ def _object_records(objects, object_ids, material_ids, geometry_ids, scene, *, p
     return rows,curves,curve
 
 
-def validate_authored_transforms(scene,cpu_check, *, portable=False):
+def validate_authored_transforms(scene,cpu_check, *, portable=False, material_instances=()):
     """Check the very same binary32 table the production shader will traverse."""
     from film_affine_wire import transform_failure
     objects=list(scene.objects.values())
@@ -225,6 +248,15 @@ def validate_authored_transforms(scene,cpu_check, *, portable=False):
     if failure:
         index,tick,reason=failure
         raise ValueError(f"film object {objects[index].id} at tick {tick}: {reason} not safe for binary32 ray or offset; normalize scene units or separate the controls")
+    if material_instances:
+        packed={}
+        for identifier in material_instances:
+            record=OBJECT.unpack_from(rows,ids[identifier]*OBJECT.size)
+            if record[-17]!=NONE:
+                raise ValueError(f"solid_surface instance {identifier!r}: prepared inverse is not a single packed static transform")
+            flat=record[-16:]
+            packed[identifier]=tuple(flat[i:i+4] for i in range(0,16,4))
+        return packed
 
 
 def pack(scene, recipes, bounds, geometry_ids, tree, epsilon, *, portable=False):

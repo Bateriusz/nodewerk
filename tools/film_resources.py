@@ -59,6 +59,16 @@ def policy(rendering):
         if type(value) is not int or not 1<=value<=2**63-1:raise ValueError(f"{key} must be a positive signed-64-bit budget")
     return result
 
+
+def native_uhd_projection(rendering):
+    """The explicit, bounded native shipping raster; ordinary defaults stay 64 MiB."""
+    return (isinstance(rendering, dict) and isinstance(rendering.get("resource_budget", {}), dict)
+            and rendering.get("work_profile") == "production-v1"
+            and type(rendering.get("width")) is int and type(rendering.get("height")) is int
+            and (rendering["width"], rendering["height"]) == nwp.NATIVE_UHD_EXTENT
+            and type(rendering.get("resource_budget", {}).get("max_surface_bytes")) is int
+            and rendering["resource_budget"]["max_surface_bytes"] == nwp.NATIVE_UHD_SURFACE_BYTES)
+
 def require(name,needed,available,remedy):
     if needed>available:
         raise ValueError(f"film {name}: requires {needed}, available {available}; {remedy}")
@@ -137,6 +147,8 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
     policy_=policy(rendering)
     raster_bytes = dispatch.width * dispatch.height * 16
     limit = min(policy_["max_surface_bytes"], nwp.MAX_BUFFER_BYTES)
+    if not dispatch.composition_output and native_uhd_projection(rendering):
+        limit = nwp.NATIVE_UHD_SURFACE_BYTES
     if dispatch.composition_output:
         # The private composition caller has already checked the exact
         # raster profile. Preserve any explicit authored lower allowance.
@@ -149,7 +161,11 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
     for key,r in recipes.items():
         factor=math.prod(r["parameters"]["counts"]) if r["operator"]=="nw.geom.repeat" else 1
         if r["operator"]=="nw.geom.repeat" and r["children"][0]["operator"] in {"nw.geom.box","nw.geom.sphere"}:factor=1
-        fields[key]=(32 if r["operator"]=="nw.geom.displace" else 1)+factor*sum(fields[c["id"]] for c in r["children"])
+        weight=32 if r["operator"]=="nw.geom.displace" else 1
+        if r["operator"]=="nw.geom.section_loft":
+            import section_loft
+            weight=section_loft.profile(r["parameters"]).work
+        fields[key]=weight+factor*sum(fields[c["id"]] for c in r["children"])
     objects=list(scene.objects.values())
     boxes=list(box_generator(scene,bounds,rendering["epsilon"]))
     # A shadow ray can be longer than a primary ray. Charge its real finite light range.

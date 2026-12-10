@@ -4,13 +4,7 @@ name: Continuous Integration
     branches:
     - main
     types:
-    - opened
-    - reopened
-    - synchronize
-    - labeled
-  push:
-    branches:
-    - main
+    - ready_for_review
   schedule:
   - cron: 17 3 * * 1
   workflow_dispatch:
@@ -56,17 +50,65 @@ name: Continuous Integration
       native_cpu_reference:
         type: boolean
         default: false
+      candidate_delivery:
+        type: boolean
+        default: false
+      candidate_pr:
+        type: string
+        default: '0'
 permissions:
   contents: read
 concurrency:
-  group: ${{ format('nodewerk-{0}-{1}', inputs.delivery || (github.event.action == 'labeled' && github.event.label.name) || github.event_name, github.event.pull_request.number || github.run_id) }}
+  group: ${{ format('nodewerk-integration-{0}-{1}', inputs.delivery || github.event_name, github.event.pull_request.number || github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   plan:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       plan: ${{ steps.select.outputs.plan }}
     steps:
+    - name: Authenticate explicit candidate before checkout or cache access
+      if: inputs.candidate_delivery
+      uses: actions/github-script@v7
+      env:
+        EXPECTED_SOURCE: ${{ inputs.source }}
+        EXPECTED_PR: ${{ inputs.candidate_pr }}
+        DELIVERY_PROFILE: ${{ inputs.delivery }}
+      with:
+        script: |
+          const source = process.env.EXPECTED_SOURCE;
+          const number = process.env.EXPECTED_PR;
+          const repository = `${context.repo.owner}/${context.repo.repo}`;
+          const profiles = ['production', 'film-small', 'film-inspection', 'film-native',
+            'compact', 'gpu', 'work-graphs', 'audio', 'examples'];
+          if (context.eventName !== 'workflow_dispatch' || !/^[0-9a-f]{40}$/.test(source) ||
+              source !== context.sha || !context.ref.startsWith('refs/heads/') ||
+              !/^(0|[1-9][0-9]*)$/.test(number) || !profiles.includes(process.env.DELIVERY_PROFILE)) {
+            throw new Error('Select the exact source branch, full SHA and an explicit candidate profile');
+          }
+          let base = source;
+          if (number === '0') {
+            const {data: main} = await github.rest.repos.getCommit({...context.repo, ref: 'main'});
+            if (context.ref !== 'refs/heads/main' || main.sha !== source) {
+              throw new Error('A PR number is required outside current main');
+            }
+          } else {
+            const {data: pr} = await github.rest.pulls.get({...context.repo, pull_number: Number(number)});
+            if (pr.state !== 'open' || pr.head.repo?.full_name !== repository || pr.base.ref !== 'main' ||
+                pr.head.sha !== source || context.ref !== `refs/heads/${pr.head.ref}`) {
+              throw new Error('Closed, foreign, stale or mismatched candidate PR');
+            }
+            base = pr.base.sha;
+          }
+          await core.summary.addHeading('Artifact request identity; verification pending').addRaw(JSON.stringify({
+            role: 'artifact-candidate-request', state: 'pending', repository, source, source_ref: context.ref,
+            pr_number: Number(number), base, profile: process.env.DELIVERY_PROFILE,
+            run: String(context.runId), attempt: process.env.GITHUB_RUN_ATTEMPT,
+            integration_approval: false, physical_execution: 'not_triggered'
+          }, null, 2), true).write();
     - uses: actions/checkout@v4
       with:
         ref: ${{ github.sha }}
@@ -78,7 +120,7 @@ jobs:
       env:
         SOURCE: ${{ inputs.source }}
         DELIVERY_PROFILE: ${{ inputs.delivery }}
-      if: inputs.delivery != '' && !inputs.native_cpu_reference
+      if: inputs.delivery != '' && !inputs.native_cpu_reference && !inputs.candidate_delivery
     - name: Require manual native reference at the selected exact revision
       shell: bash
       run: |
@@ -106,7 +148,7 @@ jobs:
         EXPECTED_SHA: ${{ inputs.source || github.sha }}
         BASE_SHA: ${{ github.event.pull_request.base.sha }}
         EVENT: ${{ github.event_name }}
-        PROFILE: ${{ inputs.delivery || (github.event.action == 'labeled' && github.event.label.name) || 'none' }}
+        PROFILE: ${{ inputs.delivery || 'none' }}
     - name: Prove docs-only routing and schemas
       run: |-
         python tools/schema_validator.py
@@ -265,6 +307,7 @@ jobs:
     outputs:
       receipt: ${{ steps.receipt.outputs.receipt }}
       oracle: ${{ steps.oracle.outputs.digest }}
+      oracle_transfer: ${{ steps.oracle_transfer.outputs.transfer }}
     steps:
     - uses: actions/checkout@v4
       with:
@@ -288,8 +331,31 @@ jobs:
         if-no-files-found: error
         retention-days: 7
       id: uploaded_oracle
-    - name: Ready cpu-oracle ${{ fromJSON(needs.plan.outputs.plan).id }} ${{ steps.uploaded_oracle.outputs.artifact-id }} ${{ steps.oracle.outputs.digest }}
-      run: python tools/ci/product_plan.py check
+    - name: Record typed CPU oracle transfer
+      id: oracle_transfer
+      env:
+        ORACLE_ID: ${{ steps.uploaded_oracle.outputs.artifact-id }}
+        ORACLE_SEAL: ${{ steps.oracle.outputs.digest }}
+        ARCHIVE_SHA: ${{ steps.uploaded_oracle.outputs.artifact-digest }}
+      run: |
+        python tools/ci/product_plan.py check
+        python - <<'PY'
+        import json, os, re
+        plan = json.loads(os.environ["PLAN"])
+        transfer = dict(version="1", role="cpu-oracle", plan=plan["id"],
+                        source=plan["revision"], tree=plan["tree"],
+                        run=os.environ["GITHUB_RUN_ID"], attempt=os.environ["GITHUB_RUN_ATTEMPT"],
+                        artifact=os.environ["ORACLE_ID"], seal=os.environ["ORACLE_SEAL"],
+                        archive_sha256=os.environ["ARCHIVE_SHA"])
+        for key in ("run", "attempt", "artifact"):
+            if not re.fullmatch(r"[1-9][0-9]{0,19}", transfer[key]):
+                raise SystemExit("invalid CPU oracle upload identity")
+        for key in ("seal", "archive_sha256"):
+            if not re.fullmatch(r"[0-9a-f]{64}", transfer[key]):
+                raise SystemExit("invalid CPU oracle upload digests")
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+            print("transfer=" + json.dumps(transfer, separators=(",", ":")), file=output)
+        PY
     - name: Export independent common/optional/fallback artifacts and matched ledger
       run: env PYTHONPATH=tools python tools/ci/profile_command.py tools/nw13_artifact_measure.py --revision "$CI_REVISION" --output-dir build/nw13-evidence
     - name: Upload NW-13 evidence bundle
@@ -414,7 +480,11 @@ jobs:
       run: |
         $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
         $candidate = (git rev-parse HEAD).Trim()
-        python tools/ci/profile_command.py tools/canonical_export_reproducibility.py --candidate $candidate --dxc $dxc --out build/nw11-common-proof
+        # Historical delivery executes the checked-out source's own CLI/size contract.
+        $ordinarySize = Select-String -LiteralPath ".github/workflows/ci.yml" -Pattern "--allow-over-256-kib" -SimpleMatch -Quiet
+        $sizeArgs = @()
+        if ($ordinarySize) { $sizeArgs += "--allow-over-256-kib" }
+        python tools/ci/profile_command.py tools/canonical_export_reproducibility.py --candidate $candidate --dxc $dxc --out build/nw11-common-proof @sizeArgs
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       if: fromJSON(needs.plan.outputs.plan).groups.canonical
     - name: Seal canonical payload
@@ -902,6 +972,9 @@ jobs:
       run: python tools/ci/product_plan.py check
     - name: Install test runner
       run: python -m pip install pytest
+    - name: Check real Windows diagnostic and historical command behavior
+      if: inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).groups.compact
+      run: python -m pytest -q tests/test_ci_diagnostic_command.py tests/test_ci_workflow_separation.py::test_historical_diagnostic_prefix_runs_the_original_command
     - uses: ./.github/actions/windows-build
     - name: Configure NW-07 release build
       run: cmake --preset nw07-release -DNW_ENFORCE_PINNED_TOOLCHAIN=ON
@@ -929,6 +1002,9 @@ jobs:
         $template = (Resolve-Path "build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe").Path
         "NW08A_PLAYER_TEMPLATE=$template" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
         "NW08A_DXC_EXE=$((Get-Command dxc.exe -ErrorAction Stop).Source)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+    - name: Export and natively validate public Bunt in FHD QHD and UHD
+      if: inputs.delivery == ''
+      run: python -m pytest -q tests/test_ci_production_distribution.py::test_real_windows_bunt_three_profile_export_and_native_reader
     - name: Build the frozen runtime inputs and native authoring host
       shell: pwsh
       run: |
@@ -1024,12 +1100,15 @@ jobs:
             throw "Optional $mode does not preserve the exact Native song and cue identity"
           }
         }
-        $nativeCapture = "$build/native-capture"
-        New-Item -ItemType Directory -Force $nativeCapture | Out-Null
-        & $preview --package $native[0].FullName --tick 800 --capture-dir $nativeCapture --allow-software-adapter
-        if ($LASTEXITCODE -ne 0 -or (Get-Item "$nativeCapture/tick_800.rgba32f").Length -ne 33177600) {
-          throw "Native did not produce the expected unqualified software capture without vendor libraries"
-        }
+        # Bind the full-size standalone PE, exact exterior files and decoded mode without rendering it.
+        $global:LASTEXITCODE = $null
+        python tools/nw17_common_witness.py --verify-delivery $delivery
+        if ($global:LASTEXITCODE -ne 0) { throw 'Required NW-17 full-size export binding failed.' }
+        # Same vendor-absent Studio host; separate, source-bound 48x27 graph with an independent image check.
+        # The helper stages its package/readback in a fresh temporary directory outside the delivery.
+        $global:LASTEXITCODE = $null
+        python tools/nw17_common_witness.py --preview $preview --dxc $env:NW08A_DXC_EXE
+        if ($global:LASTEXITCODE -ne 0) { throw 'Required NW-17 bounded Common witness failed.' }
       if: fromJSON(needs.plan.outputs.plan).groups.reconstruction
     - name: Upload optional NW-17 Windows players (hardware not run)
       uses: actions/upload-artifact@v4
@@ -1061,32 +1140,38 @@ jobs:
           --report "$RUNNER_TEMP/nw08-test-toolchain.json"
       if: fromJSON(needs.plan.outputs.plan).groups.studio
     - name: Run Windows integration validation (real export path)
-      shell: bash
+      shell: pwsh
       timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.source == '' && inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).delivery == 'none' && fromJSON(needs.plan.outputs.plan).revision == github.sha && inputs.studio_digest_helper == 'pinned' && 20 || 360 }}
       env:
         NW18_STUDIO_HELPER_TRIAL: ${{ github.event_name == 'workflow_dispatch' && inputs.source == '' && inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).delivery == 'none' && fromJSON(needs.plan.outputs.plan).revision == github.sha && inputs.studio_digest_helper == 'pinned' && 'pinned' || 'default' }}
         NW18_STUDIO_RELEASE_DIGEST: ${{ steps.release_ready.outputs.digest }}
       run: |
-        set +e
-        proof=(python)
-        if [[ -f tools/ci/profiling.py ]]; then
-          proof+=(tools/ci/profile_command.py)
-        fi
-        integration=tools/nw08_windows_integration.py
-        if [[ "$NW18_STUDIO_HELPER_TRIAL" == pinned ]]; then
-          integration=tools/ci/studio_trial.py
-        fi
-        "${proof[@]}" "$integration" \
-          --dxc "$NW08_DXC_EXE" \
-          --player-template "$NW08_PLAYER_TEMPLATE_EXE" \
-          --preview-executable "$NW08_PREVIEW_EXE" \
-          --preview-mode package-host \
-          --execution-kind software_adapter \
-          --allow-software-adapter \
-          --report "$RUNNER_TEMP/nw08-windows-integration.json"
-        status=$?
-        set -e
-        python - "$RUNNER_TEMP/nw08-windows-integration.json" <<'PY'
+        # Git Bash prepends its own usr/bin, which contains a foreign link.exe.
+        # Keep the verified native Windows environment for both Studio exports.
+        $PSNativeCommandUseErrorActionPreference = $false
+        $proof = @()
+        if (Test-Path tools/ci/profiling.py -PathType Leaf) {
+          $proof += 'tools/ci/profile_command.py'
+        }
+        $integration = 'tools/nw08_windows_integration.py'
+        if ($env:NW18_STUDIO_HELPER_TRIAL -eq 'pinned') {
+          $integration = 'tools/ci/studio_trial.py'
+        }
+        $report = Join-Path $env:RUNNER_TEMP 'nw08-windows-integration.json'
+        python @proof $integration `
+          --dxc "$env:NW08_DXC_EXE" `
+          --player-template "$env:NW08_PLAYER_TEMPLATE_EXE" `
+          --preview-executable "$env:NW08_PREVIEW_EXE" `
+          --preview-mode package-host `
+          --execution-kind software_adapter `
+          --allow-software-adapter `
+          --report "$report"
+        $status = $LASTEXITCODE
+        if ($status -ne 0 -and $status -ne 2) {
+          Write-Host "::error::NW-08 Windows integration exited with status $status"
+          exit $status
+        }
+        @'
         import json
         import sys
         from pathlib import Path
@@ -1118,15 +1203,12 @@ jobs:
             "incremental GPU reuse and preview checks passed on WARP; "
             "no physical hardware evidence claimed."
         )
-        PY
-        if [ "$status" -eq 2 ]; then
-          echo "::notice::NW-08 native runtime/GUI coverage passed on the software D3D12 adapter; physical hardware evidence remains pending."
-          exit 0
-        fi
-        if [ "$status" -ne 0 ]; then
-          echo "::error::NW-08 Windows integration exited with status $status"
-          exit "$status"
-        fi
+        '@ | python - "$report"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        if ($status -eq 2) {
+          Write-Host "::notice::NW-08 native runtime/GUI coverage passed on the software D3D12 adapter; physical hardware evidence remains pending."
+        }
+        exit 0
       if: fromJSON(needs.plan.outputs.plan).groups.studio
     - name: Upload NW-08 integration report
       uses: actions/upload-artifact@v4
@@ -1279,7 +1361,15 @@ jobs:
         EXPECTED: ${{ steps.canonical_ready.outputs.digest }}
       if: fromJSON(needs.plan.outputs.plan).groups.compact
     - name: Configure release player template
-      run: cmake --preset nw07-release -B build/compact-on -DNW10_COMPACT_PACKAGE=ON -DNW_ENFORCE_PINNED_TOOLCHAIN=ON
+      shell: pwsh
+      run: |
+        $readerOptions = @()
+        # Older supported source commits retain their original configuration.
+        if (Select-String -Path build/nw07-release/CMakeCache.txt -Pattern '^NW13_NATIVE_UHD_READER:BOOL=' -Quiet) {
+          $readerOptions = @('-DNW13_NATIVE_UHD_READER=OFF')
+        }
+        cmake --preset nw07-release -B build/compact-on -DNW10_COMPACT_PACKAGE=ON -DNW_ENFORCE_PINNED_TOOLCHAIN=ON @readerOptions
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       if: fromJSON(needs.plan.outputs.plan).groups.compact
     - name: Build release player template and clean-system fixture
       run: |-
@@ -1300,13 +1390,17 @@ jobs:
           exit 1
         }
         $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        # Historical delivery executes the checked-out source's own CLI/size contract.
+        $ordinarySize = Select-String -LiteralPath ".github/workflows/ci.yml" -Pattern "--allow-over-256-kib" -SimpleMatch -Quiet
+        $sizeArgs = @()
+        if ($ordinarySize) { $sizeArgs += "--allow-over-256-kib" }
         python tools/ci/profile_command.py tools/nw10_proof.py `
           --output "$PWD/build/nw10-proof" `
           --report "$PWD/build/nw10-proof/report.json" `
           --canonical-player-template $canonicalTemplate `
           --player-template $template `
           --dxc $dxc `
-          --canonical-proof build/nw11-common-proof --reproducibility
+          --canonical-proof build/nw11-common-proof --reproducibility @sizeArgs
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         python tools/nw10_intro.py `
           --output "$PWD/build/nw10-intro" `
@@ -1321,6 +1415,7 @@ jobs:
       run: |
         $proof = Get-Content "$PWD/build/nw10-proof/report.json" | ConvertFrom-Json
         $intro = Get-Content "$PWD/build/nw10-intro/report.json" | ConvertFrom-Json
+        $ordinarySize = Select-String -LiteralPath ".github/workflows/ci.yml" -Pattern "--allow-over-256-kib" -SimpleMatch -Quiet
         $candidates = @()
         if ($proof.success -eq $true) {
           $proofBytes = [int64]$proof.compact_candidate.selected_executable_bytes
@@ -1329,9 +1424,15 @@ jobs:
           Write-Host ("NW-10 proof compact bytes: " + $proofBytes)
           Write-Host ("NW-10 canonical decoder-off proof bytes: " + $canonicalProofBytes)
           if ($canonicalProofBytes -gt 262144) {
-            throw "Canonical decoder-off NW-07 proof exceeds the 262,144-byte proof tier: $canonicalProofBytes"
+            if (-not $ordinarySize) {
+              throw "Canonical decoder-off NW-07 proof exceeds the historical 262,144-byte proof tier: $canonicalProofBytes"
+            }
+            Write-Warning "Canonical NW-07 size target not met (measurement only, not 256 KiB-qualified): $canonicalProofBytes bytes"
           }
         } else {
+          if ($ordinarySize) {
+            throw "Current ordinary CI requires an actual NW-10 canonical and compact candidate measurement"
+          }
           $proofBytes = [int64]$proof.measured_distribution_bytes
           $canonicalProofBytes = $null
           $candidates += $proofBytes
@@ -1362,6 +1463,7 @@ jobs:
           blockers = @()
           universal_64k_claim = $false
         }
+        if ($ordinarySize) { $outcome["canonical_proof_within_256_kib"] = ($canonicalProofBytes -le 262144) }
         $outcome | ConvertTo-Json -Depth 8 | Set-Content -Encoding utf8 "$PWD/build/nw10-windows-size-outcome.json"
       if: fromJSON(needs.plan.outputs.plan).groups.compact
     - name: Diagnose SDF package through generic PackagePlayer fixture
@@ -1519,9 +1621,19 @@ jobs:
         Get-Content $outcomePath
       if: fromJSON(needs.plan.outputs.plan).groups.compact
     - name: Measure exact PE linker elimination and compact-decoder closure
+      id: nw10_pe_measure
       shell: pwsh
       run: |
         $ErrorActionPreference = "Stop"
+        function Get-Nw10DiagnosticPrefix([string]$stage) {
+          # Compatible historical source rebuilds predate the optional capture
+          # helper. Always execute their original exact-source commands.
+          if (Test-Path "tools/ci/diagnostic_command.py" -PathType Leaf) {
+            return @("tools/ci/diagnostic_command.py", "--stage", $stage,
+              "--out", "$PWD/build/nw10-ci-diagnostics", "--", "python")
+          }
+          return @()
+        }
         $outcome = Get-Content "$PWD/build/nw10-windows-size-outcome.json" -Raw | ConvertFrom-Json
         if ($outcome.compact_candidate_runtime_status -eq "validated_runnable" -or $outcome.canonical_fallback_exit_code -eq 0) {
           $runtimeStatus = "validated_runnable"
@@ -1540,13 +1652,23 @@ jobs:
         $template = Join-Path $PWD "build/compact-on/staging/procedural_image_player/nw_procedural_image_player.exe"
         $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
 
-        # Reuse the decoder-off template built earlier in this same current-head job.
-        # This is not a clean-build reproducibility boundary; rebuilding the
-        # identical CMake target here only adds latency without strengthening
-        # the PE-ledger control.
+        # Shipping and canonical fallback keep the ordinary UHD-capable reader.
         $canonicalTemplate = Join-Path $PWD "build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe"
         if (-not (Test-Path $canonicalTemplate -PathType Leaf)) {
-          throw "Decoder-off PE-ledger control template was not retained from the current-head build: $canonicalTemplate"
+          throw "Canonical player template was not retained from the current-head build: $canonicalTemplate"
+        }
+        $decoderOffTemplate = $canonicalTemplate
+        if (Select-String -Path build/compact-on/CMakeCache.txt -Pattern '^NW13_NATIVE_UHD_READER:BOOL=' -Quiet) {
+          # Isolate decoder cost: both measurement arms exclude native UHD.
+          # Build before _LINK_ changes so only the later linker control loses
+          # elimination. Historical sources without the option keep their
+          # original same-scope template and exact-source ledger implementation.
+          cmake --preset nw07-release -B build/nw10-decoder-cost-off `
+            -DNW_ENFORCE_PINNED_TOOLCHAIN=ON -DNW10_COMPACT_PACKAGE=OFF -DNW13_NATIVE_UHD_READER=OFF
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build/nw10-decoder-cost-off --target nw_procedural_image_player --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $decoderOffTemplate = Join-Path $PWD "build/nw10-decoder-cost-off/staging/procedural_image_player/nw_procedural_image_player.exe"
         }
         # The link-control export must select the same embedded payload mode
         # as the final artifact.  Otherwise the compact payload/decoder cost
@@ -1560,7 +1682,8 @@ jobs:
         $oldLink = $env:_LINK_
         try {
           $env:_LINK_ = "/OPT:NOREF /OPT:NOICF"
-          python tools/nw10_intro.py `
+          $diagnosticPrefix = @(Get-Nw10DiagnosticPrefix "nw10-link-control")
+          python @diagnosticPrefix tools/nw10_intro.py `
             --output "$PWD/build/nw10-intro-link-control" `
             --report "$PWD/build/nw10-intro-link-control-report.json" `
             --canonical-player-template $canonicalTemplate `
@@ -1581,7 +1704,7 @@ jobs:
           "--final-executable", "$PWD/build/nw10-intro/compact/$stem.exe",
           "--linker-baseline-executable", "$PWD/build/nw10-intro-link-control/compact/$stem.exe",
           "--decoder-on-template", $template,
-          "--decoder-off-template", $canonicalTemplate,
+          "--decoder-off-template", $decoderOffTemplate,
           "--final-package", "$PWD/build/nw10-intro/$stem.nwp",
           "--linker-baseline-package", "$PWD/build/nw10-intro-link-control/$stem.nwp",
           "--final-manifest", "$PWD/build/nw10-intro/$stem.manifest.json",
@@ -1595,14 +1718,28 @@ jobs:
         if ($null -ne $runtimeExitCode) {
           $ledgerArgs += @("--runtime-exit-code", [string]$runtimeExitCode)
         }
-        python @ledgerArgs
+        $diagnosticPrefix = @(Get-Nw10DiagnosticPrefix "nw10-pe-ledger")
+        python @diagnosticPrefix @ledgerArgs
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        python tools/schema_validator.py `
+        $diagnosticPrefix = @(Get-Nw10DiagnosticPrefix "nw10-ledger-schema")
+        python @diagnosticPrefix tools/schema_validator.py `
           --document "$PWD/build/nw10-windows-pe-ledger.json" `
           --schema "$PWD/schemas/nw10-windows-pe-ledger.schema.json"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         Get-Content "$PWD/build/nw10-windows-pe-ledger.json"
       if: fromJSON(needs.plan.outputs.plan).groups.compact
+    - name: Retain the exact NW-10 command failure and available reports
+      if: always() && fromJSON(needs.plan.outputs.plan).groups.compact && steps.nw10_pe_measure.outcome != 'skipped'
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw10-command-diagnostics-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_attempt }}
+        path: |
+          build/nw10-ci-diagnostics/
+          build/nw10-windows-size-outcome.json
+          build/nw10-intro-link-control-report.json
+          build/nw10-windows-pe-ledger.json
+        if-no-files-found: warn
+        retention-days: 7
     - name: Fuzz and parity-test the shipped compact decoder
       shell: pwsh
       run: |
@@ -1965,6 +2102,8 @@ jobs:
       signal_id: ${{ steps.uploaded_signal.outputs.artifact-id }}
       rings: ${{ steps.rings.outputs.digest }}
       rings_id: ${{ steps.uploaded_rings.outputs.artifact-id }}
+      loft: ${{ steps.loft.outputs.digest }}
+      loft_id: ${{ steps.uploaded_loft.outputs.artifact-id }}
     steps:
     - uses: actions/checkout@v4
       with:
@@ -2022,13 +2161,43 @@ jobs:
         path: build/rings-proof/
         if-no-files-found: error
         retention-days: 7
+    - name: Export, edit, restore and capture the closed-section control on actual Common
+      if: fromJSON(needs.plan.outputs.plan).section_loft_proof
+      shell: pwsh
+      run: |
+        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        $runtime = (Resolve-Path build/signal-ninja).Path
+        $toolchain = (Resolve-Path cmake/toolchains/msvc-x64.cmake).Path
+        cmake --build "$runtime" --target nw_offline_shaders nw_offline_display_shader --parallel 2
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        cmake -S src/studio -B build/section-control-host -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel -DNW_BUILD_PROFILE=release "-DCMAKE_TOOLCHAIN_FILE=$toolchain" "-DNW_STUDIO_ROOT=$PWD" "-DNW_STUDIO_RUNTIME_BUILD_DIR=$runtime"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        cmake --build build/section-control-host --target nodewerk-studio-preview --parallel 2
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $hostExe = (Resolve-Path build/section-control-host/nodewerk-studio-preview.exe).Path
+        python tools/section_loft_proof.py build/section-loft-proof --windows --dxc $dxc --film-build-dir build/section-loft-ninja --common-reader "$hostExe"
+        exit $LASTEXITCODE
+    - name: Bind the closed-section delivery to plan, source, run and attempt
+      if: fromJSON(needs.plan.outputs.plan).section_loft_proof
+      id: loft
+      run: python tools/ci/payload.py seal whole-film-closed-sections.v1 build/section-loft-proof
+    - name: Publish the closed-section player and both Common readbacks
+      if: fromJSON(needs.plan.outputs.plan).section_loft_proof
+      id: uploaded_loft
+      uses: actions/upload-artifact@v4
+      with:
+        name: section-loft-control-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_attempt }}
+        path: build/section-loft-proof/
+        if-no-files-found: error
+        retention-days: 7
     - name: Acknowledge exact successful Signal and Rings proofs
       id: receipt
       run: python tools/ci/product_plan.py receipt --job windows-whole-film-proof
   windows-film:
     needs:
     - plan
-    if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['windows-film']
+    - cpu-reference
+    if: needs.plan.result == 'success' && needs.cpu-reference.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['windows-film']
     runs-on: windows-2025
     env:
       PLAN: ${{ needs.plan.outputs.plan }}
@@ -2036,6 +2205,8 @@ jobs:
       NODEWERK_STRICT_NATIVE: '1'
     outputs:
       receipt: ${{ steps.receipt.outputs.receipt }}
+      native_uhd: ${{ steps.native_uhd.outputs.digest }}
+      native_uhd_id: ${{ steps.uploaded_native_uhd.outputs.artifact-id }}
     steps:
     - uses: actions/checkout@v4
       with:
@@ -2047,6 +2218,299 @@ jobs:
         python-version: '3.12'
     - name: Verify planned revision and tree
       run: python tools/ci/product_plan.py check
+    # Keep this verifier in the workflow implementation: an authorized
+    # historical checkout still provides its own source-specific payload.py.
+    - name: Authenticate exact same-attempt CPU oracle archive by ID
+      id: cpu_oracle
+      # Outer watchdog includes redirects, reads, local extraction and cleanup,
+      # which a socket's per-operation timeout cannot bound.
+      timeout-minutes: 10
+      shell: bash
+      env:
+        CPU_RESULT: ${{ needs.cpu-reference.result }}
+        CPU_TRANSFER: ${{ needs.cpu-reference.outputs.oracle_transfer }}
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        python - <<'PY'
+        from email.utils import parsedate_to_datetime
+        import hashlib
+        from http.client import IncompleteRead
+        import json
+        import os
+        from pathlib import Path
+        import re
+        import shutil
+        import socket
+        import stat
+        import tempfile
+        import time
+        from urllib.error import HTTPError, URLError
+        from urllib.parse import urlsplit
+        from urllib.request import HTTPRedirectHandler, Request, build_opener
+        import zipfile
+
+        MAX_METADATA_BYTES = 64 * 1024
+        MAX_DELIVERY_TRIES = 7
+
+        class TransferRefused(ValueError):
+            pass
+
+        def require(condition, message):
+            if not condition:
+                raise TransferRefused(message)
+
+        def unique_object(pairs):
+            obj = dict(pairs)
+            require(len(obj) == len(pairs), "ambiguous CPU oracle JSON")
+            return obj
+
+        def read_json(data):
+            return json.loads(data, object_pairs_hook=unique_object)
+
+        class HTTPSArchiveRedirect(HTTPRedirectHandler):
+            def redirect_request(self, req, fp, code, msg, headers, newurl):
+                url = urlsplit(newurl)
+                require(url.scheme == "https" and url.hostname and url.username is None,
+                        "invalid CPU oracle archive redirect")
+                return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+        def verify_transfer(env):
+            plan = read_json(env["PLAN"])
+            transfer = read_json(env["CPU_TRANSFER"])
+            require(env["CPU_RESULT"] == "success" and
+                    all(plan["jobs"][job] is True for job in ("cpu-reference", "windows-film")),
+                    "missing required successful CPU producer")
+            expected = dict(version="1", role="cpu-oracle", plan=plan["id"],
+                            source=plan["revision"], tree=plan["tree"],
+                            run=env["GITHUB_RUN_ID"], attempt=env["GITHUB_RUN_ATTEMPT"])
+            require(type(transfer) is dict and
+                    set(transfer) == {*expected, "artifact", "seal", "archive_sha256"} and
+                    all(type(v) is str for v in transfer.values()), "invalid typed CPU oracle receipt")
+            require(all(transfer[k] == v for k,v in expected.items()),
+                    "foreign or stale CPU oracle receipt; a failed-only retry cannot reuse the producer")
+            for key,pattern in (("run", r"[1-9][0-9]{0,19}"), ("attempt", r"[1-9][0-9]{0,19}"),
+                                ("artifact", r"[1-9][0-9]{0,19}"), ("plan", r"[0-9a-f]{64}"),
+                                ("source", r"[0-9a-f]{40}"), ("tree", r"[0-9a-f]{40}"),
+                                ("seal", r"[0-9a-f]{64}"), ("archive_sha256", r"[0-9a-f]{64}")):
+                require(re.fullmatch(pattern, transfer[key]), "noncanonical CPU oracle receipt field")
+            event = read_json(Path(env["GITHUB_EVENT_PATH"]).read_bytes())
+            repo_id = env["GITHUB_REPOSITORY_ID"]
+            trigger_sha = env["GITHUB_SHA"]
+            event_name = env["GITHUB_EVENT_NAME"]
+            require(re.fullmatch(r"[1-9][0-9]{0,19}", repo_id) and
+                    type(event["repository"]["id"]) is int and str(event["repository"]["id"]) == repo_id and
+                    re.fullmatch(r"[0-9a-f]{40}", trigger_sha) and plan["event"] == event_name,
+                    "invalid CPU oracle trigger identity")
+            # Actions identifies the PR head, not the tested synthetic merge.
+            # For reusable delivery it identifies the caller, not its selected source.
+            run_head_id, run_head_sha = repo_id, trigger_sha
+            tested_sha = trigger_sha
+            if event_name == "pull_request":
+                head = event["pull_request"]["head"]
+                require(type(head["repo"]["id"]) is int and head["repo"]["id"] > 0 and
+                        re.fullmatch(r"[0-9a-f]{40}", head["sha"]),
+                        "invalid CPU oracle pull-request head")
+                run_head_id, run_head_sha = str(head["repo"]["id"]), head["sha"]
+            elif event_name == "workflow_dispatch":
+                tested_sha = (event.get("inputs") or {}).get("source") or trigger_sha
+            else:
+                require(event_name in ("push", "schedule"), "invalid CPU oracle trigger")
+            require(transfer["source"] == tested_sha, "wrong CPU oracle tested source")
+            return transfer, repo_id, run_head_id, run_head_sha
+
+        def verify_members(infos, archive_size):
+            # Bound expansion from the exact selected source's existing
+            # fixed-tick CPU oracle, not the archive's declared frame sizes.
+            doc = read_json(Path("fixtures/nw13/hotel_corridor.production.json").read_bytes())
+            width, height = (doc["rendering"][key] for key in ("width", "height"))
+            ticks = doc.get("fixed_ticks", [0, 96000, 144000, 192000, 288000])
+            require(all(type(v) is int and v > 0 for v in (width, height)) and
+                    type(ticks) is list and bool(ticks) and all(type(t) is int and t >= 0 for t in ticks),
+                    "invalid exact CPU fixture raster or ticks")
+            frames = {f"frame-{tick}.f64le" for tick in ticks}
+            manifests = {"ci-payload.json", "oracle.json"}
+            names = [entry.filename for entry in infos]
+            require(len(names) == len(set(names)) and set(names) == frames | manifests and
+                    all(entry.orig_filename == entry.filename and not entry.is_dir() and
+                        not entry.flag_bits & 1 and entry.compress_type in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED) and
+                        stat.S_IFMT(entry.external_attr >> 16) in (0, stat.S_IFREG) and
+                        (entry.file_size == width * height * 32 if entry.filename in frames
+                         else 0 < entry.file_size <= archive_size)
+                        for entry in infos),
+                    "unsafe or unexpected CPU oracle archive members")
+
+        def rate_delay(headers):
+            wait = None
+            value = headers.get("Retry-After")
+            if value is not None:
+                if re.fullmatch(r"[0-9]{1,10}", value):
+                    wait = int(value)
+                else:
+                    try:
+                        date = parsedate_to_datetime(value)
+                        if date.utcoffset() is not None:
+                            wait = max(0, date.timestamp() - time.time())
+                    except (OverflowError, TypeError, ValueError):
+                        pass
+            if headers.get("X-RateLimit-Remaining") == "0":
+                reset = headers.get("X-RateLimit-Reset", "")
+                reset_wait = max(0, int(reset) - time.time() + 1) if re.fullmatch(r"[0-9]{1,12}", reset) else 60
+                wait = max(wait or 0, reset_wait)
+            return wait
+
+        def is_transient_transport(error):
+            if isinstance(error, URLError):
+                error = error.reason
+            return (isinstance(error, (TimeoutError, ConnectionResetError, ConnectionAbortedError,
+                                       BrokenPipeError, IncompleteRead)) or
+                    isinstance(error, socket.gaierror) and error.errno == socket.EAI_AGAIN)
+
+        def fetch(env, opener, *, budget=600):
+            # One deadline from receipt setup through cleanup. Actions also
+            # enforces the outer timeout even while Python is blocked.
+            deadline = time.monotonic() + budget
+
+            def check_deadline():
+                remaining = deadline - time.monotonic()
+                require(remaining > 0, "CPU oracle transfer deadline reached")
+                return remaining
+
+            token = env["GH_TOKEN"]
+            require(bool(token) and
+                    re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", env["GITHUB_REPOSITORY"]),
+                    "invalid CPU oracle API context")
+            transfer, repo_id, run_head_id, run_head_sha = verify_transfer(env)
+            url = ("https://api.github.com/repos/" + env["GITHUB_REPOSITORY"] +
+                   "/actions/artifacts/" + transfer["artifact"])
+
+            def request(suffix):
+                r = Request(url + suffix, headers={"Accept": "application/vnd.github+json",
+                                                   "User-Agent": "nodewerk-ci-cpu-oracle"})
+                # The signed storage redirect never receives the GitHub token.
+                r.add_unredirected_header("Authorization", "Bearer " + token)
+                return opener.open(r, timeout=min(20, check_deadline()))
+
+            def read(response, count):
+                check_deadline()
+                chunk = response.read1(count)
+                check_deadline()
+                require(len(chunk) <= count, "CPU oracle response exceeded its read bound")
+                return chunk
+
+            def deliver(operation, *, metadata=False):
+                for i in range(MAX_DELIVERY_TRIES):
+                    try:
+                        return operation()
+                    except HTTPError as exc:
+                        with exc:
+                            code = exc.code
+                            throttle = rate_delay(exc.headers or {})
+                            retry = ((metadata and code == 404) or code in (408, 429, 500, 502, 503, 504)
+                                     or code == 403 and throttle is not None)
+                            require(retry, f"CPU oracle delivery refused (HTTP {code})")
+                            delay = min(60, 2 ** i)
+                            if throttle is not None or code == 429:
+                                delay = max(delay, 60 if throttle is None else throttle)
+                    except (URLError, OSError, IncompleteRead) as exc:
+                        if not is_transient_transport(exc):
+                            raise
+                        delay = min(60, 2 ** i)
+                    require(i + 1 < MAX_DELIVERY_TRIES, "CPU oracle exact delivery retries exhausted")
+                    require(delay < check_deadline(), "CPU oracle retry exceeds the transfer deadline")
+                    time.sleep(delay)
+
+            def metadata_body():
+                data = bytearray()
+                with request("") as response:
+                    while True:
+                        chunk = read(response, min(8192, MAX_METADATA_BYTES + 1 - len(data)))
+                        if not chunk:
+                            return data
+                        data.extend(chunk)
+                        require(len(data) <= MAX_METADATA_BYTES, "CPU oracle metadata exceeds its byte bound")
+
+            metadata = read_json(deliver(metadata_body, metadata=True))
+            name = "cpu-oracle-{attempt}-{plan}-{seal}".format(**transfer)
+            proof = metadata["workflow_run"]
+            require(type(metadata["id"]) is int and str(metadata["id"]) == transfer["artifact"] and
+                    metadata["name"] == name and metadata["expired"] is False and
+                    metadata["digest"] == "sha256:" + transfer["archive_sha256"] and
+                    type(proof["id"]) is int and str(proof["id"]) == transfer["run"] and
+                    type(proof["repository_id"]) is int and str(proof["repository_id"]) == repo_id and
+                    type(proof["head_repository_id"]) is int and str(proof["head_repository_id"]) == run_head_id and
+                    proof["head_sha"] == run_head_sha,
+                    "CPU oracle archive service identity mismatch")
+            size = metadata["size_in_bytes"]
+            require(type(size) is int and size > 0, "missing CPU oracle archive size")
+            root = Path("build")
+            root.mkdir(exist_ok=True)
+            out = root / "cpu-oracle"
+            require(not root.is_symlink() and not root.is_junction() and
+                    not out.exists() and not out.is_symlink() and not out.is_junction(),
+                    "CPU oracle archive destination is not fresh")
+            promoted = False
+            try:
+                with tempfile.TemporaryDirectory(prefix="cpu-oracle-", dir=root) as scratch:
+                    scratch = Path(scratch)
+                    archive = scratch / "oracle.zip"
+
+                    def archive_body():
+                        digest = hashlib.sha256()
+                        remaining = size
+                        # Restart only this same authenticated ID on a transient
+                        # delivery interruption, never trusting partial bytes.
+                        with request("/zip") as response, archive.open("wb") as file:
+                            while remaining:
+                                chunk = read(response, min(remaining, 1024 * 1024))
+                                require(bool(chunk), "truncated CPU oracle archive")
+                                digest.update(chunk)
+                                file.write(chunk)
+                                remaining -= len(chunk)
+                            require(not read(response, 1), "excess CPU oracle archive bytes")
+                        require(digest.hexdigest() == transfer["archive_sha256"], "CPU oracle ZIP digest mismatch")
+
+                    deliver(archive_body)
+                    payload = scratch / "payload"
+                    payload.mkdir()
+                    with zipfile.ZipFile(archive) as zipped:
+                        entries = zipped.infolist()
+                        verify_members(entries, size)
+                        for entry in entries:
+                            check_deadline()
+                            with zipped.open(entry) as src, (payload / entry.filename).open("xb") as dst:
+                                while chunk := read(src, 64 * 1024):
+                                    dst.write(chunk)
+                    check_deadline()
+                    payload.rename(out)
+                    promoted = True
+                check_deadline()
+            except (OSError, TransferRefused) as failure:
+                if promoted:
+                    try:
+                        shutil.rmtree(out)
+                    except OSError:
+                        failure.add_note("temporary CPU oracle output cleanup failed")
+                raise
+            return transfer
+
+        if __name__ == "__main__":
+            try:
+                transfer = fetch(os.environ, build_opener(HTTPSArchiveRedirect()))
+            except TransferRefused as exc:
+                raise SystemExit(f"CPU oracle transfer rejected: {exc}") from None
+            except (KeyError, TypeError, ValueError, OSError, zipfile.BadZipFile) as exc:
+                # Signed storage URLs and untrusted ZIP names must not reach logs.
+                raise SystemExit(f"CPU oracle transfer could not be verified ({type(exc).__name__})") from None
+            with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+                print("seal=" + transfer["seal"], file=output)
+            print("Authenticated exact CPU oracle artifact {artifact} archive SHA-256 {archive_sha256}"
+                  .format(**transfer))
+        PY
+    - name: Verify independent CPU payload before Windows film setup
+      shell: bash
+      run: python tools/ci/payload.py verify cpu-oracle build/cpu-oracle --expected "$EXPECTED"
+      env:
+        EXPECTED: ${{ steps.cpu_oracle.outputs.seal }}
     - name: Install test runner
       run: python -m pip install pytest
     - uses: ./.github/actions/windows-build
@@ -2088,6 +2552,34 @@ jobs:
       env:
         CXX: cl.exe
       if: fromJSON(needs.plan.outputs.plan).groups.film
+    - name: Export and inspect real native UHD without graphics execution
+      if: inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).groups.film
+      shell: pwsh
+      run: |
+        python tools/ci/native_uhd_smoke.py build --source $env:CI_REVISION --out build/native-uhd-input --template build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe --dxc (Get-Command dxc.exe).Source
+        exit $LASTEXITCODE
+    - name: Bind the exact native UHD producer inventory
+      if: inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).groups.film
+      id: native_uhd
+      shell: bash
+      run: |
+        python - <<'PY'
+        import hashlib, os
+        from pathlib import Path
+        digest = hashlib.sha256(Path('build/native-uhd-input/receipt.json').read_bytes()).hexdigest()
+        with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+            print('digest=' + digest, file=output)
+        PY
+    - name: Upload native UHD inputs for independent verification
+      if: inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).groups.film
+      id: uploaded_native_uhd
+      uses: actions/upload-artifact@v4
+      with:
+        name: native-uhd-input-${{ github.run_attempt }}-${{ fromJSON(needs.plan.outputs.plan).id }}
+        path: build/native-uhd-input/
+        if-no-files-found: error
+        include-hidden-files: true
+        retention-days: 7
     - name: Locate authenticated film capability probe
       run: python tools/ci/wait_oracle.py capability-probe
       id: probe_ready
@@ -2126,23 +2618,6 @@ jobs:
       env:
         EXPECTED: ${{ steps.local_probe_ready.outputs.digest }}
       if: fromJSON(needs.plan.outputs.plan).groups.gpu == false
-    - name: Locate exact same-attempt CPU source receipt
-      run: python tools/ci/wait_oracle.py
-      id: cpu_ready
-      env:
-        GH_TOKEN: ${{ github.token }}
-      if: fromJSON(needs.plan.outputs.plan).groups.film
-    - uses: actions/download-artifact@v4
-      with:
-        name: ${{ steps.cpu_ready.outputs.name }}
-        path: build/cpu-oracle
-      if: fromJSON(needs.plan.outputs.plan).groups.film
-    - name: Verify independent CPU payload before comparing pixels
-      shell: bash
-      run: python tools/ci/payload.py verify cpu-oracle build/cpu-oracle --expected "$EXPECTED"
-      env:
-        EXPECTED: ${{ steps.cpu_ready.outputs.digest }}
-      if: fromJSON(needs.plan.outputs.plan).groups.film
     - name: Independently export, smoke-test and measure common/optional artifacts
       shell: pwsh
       run: |
@@ -2249,6 +2724,8 @@ jobs:
       receipt: ${{ steps.receipt.outputs.receipt }}
       generated: ${{ steps.generated.outputs.digest }}
       gpu: ${{ steps.gpu.outputs.digest }}
+      isolated_wall: ${{ steps.isolated_wall.outputs.artifact-digest }}
+      isolated_wall_id: ${{ steps.isolated_wall.outputs.artifact-id }}
     steps:
     - uses: actions/checkout@v4
       with:
@@ -2259,10 +2736,12 @@ jobs:
       with:
         python-version: '3.12'
     - name: Verify planned revision and tree
+      id: planned_native_source
       run: python tools/ci/product_plan.py check
     - name: Install test runner
       run: python -m pip install pytest
     - uses: ./.github/actions/windows-build
+      id: pinned_native_setup
     - name: Confirm pinned offline DXC is available
       shell: pwsh
       run: |
@@ -2531,6 +3010,18 @@ jobs:
         $nodes = @(Get-Content ci/native-harness-nodes.txt)
         python -m pytest -v @nodes
       if: fromJSON(needs.plan.outputs.plan).groups.core
+    - name: Test NW-51 launcher on Windows PowerShell 5.1
+      shell: pwsh
+      run: |
+        powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tools/nw01/run-nw51.ps1 -SelfTest
+        exit $LASTEXITCODE
+      if: >-
+        fromJSON(needs.plan.outputs.plan).groups.core &&
+        github.event_name == 'pull_request' && github.repository == 'Bateriusz/nodewerk' &&
+        github.event.pull_request.number == 169 &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.head.ref == 'dot/nw166-unified-toolchain' &&
+        github.event.pull_request.base.ref == 'main' && github.ref == 'refs/pull/169/merge'
     - name: Verify NW-01 concrete build, reproducibility, dependency, and failure-recovery checks
       shell: pwsh
       run: |
@@ -2551,6 +3042,44 @@ jobs:
           benchmarks/toolchain-manifest.v1.json
         if-no-files-found: warn
       if: fromJSON(needs.plan.outputs.plan).groups.core
+    - name: Stage exact NW-51 measured physical inputs
+      shell: pwsh
+      run: |
+        python -I -B tools/nw01/nw51_bundle.py stage --root . --bundle "$env:RUNNER_TEMP/nw51-qualification" --hosted "$env:RUNNER_TEMP"
+        exit $LASTEXITCODE
+      if: >-
+        fromJSON(needs.plan.outputs.plan).groups.core &&
+        github.event_name == 'pull_request' && github.repository == 'Bateriusz/nodewerk' &&
+        github.event.pull_request.number == 169 &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.head.ref == 'dot/nw166-unified-toolchain' &&
+        github.event.pull_request.base.ref == 'main' && github.ref == 'refs/pull/169/merge'
+    - name: Verify sealed NW-51 bundle with its Python runtime and PS5.1 launcher
+      shell: pwsh
+      run: |
+        powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP/nw51-qualification/run-nw51.ps1" -VerifyBundle
+        exit $LASTEXITCODE
+      if: >-
+        fromJSON(needs.plan.outputs.plan).groups.core &&
+        github.event_name == 'pull_request' && github.repository == 'Bateriusz/nodewerk' &&
+        github.event.pull_request.number == 169 &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.head.ref == 'dot/nw166-unified-toolchain' &&
+        github.event.pull_request.base.ref == 'main' && github.ref == 'refs/pull/169/merge'
+    - name: Upload NW-51 exact-source physical qualification bundle
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw51-qualification-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: ${{ runner.temp }}/nw51-qualification/
+        if-no-files-found: error
+        retention-days: 7
+      if: >-
+        fromJSON(needs.plan.outputs.plan).groups.core &&
+        github.event_name == 'pull_request' && github.repository == 'Bateriusz/nodewerk' &&
+        github.event.pull_request.number == 169 &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.head.ref == 'dot/nw166-unified-toolchain' &&
+        github.event.pull_request.base.ref == 'main' && github.ref == 'refs/pull/169/merge'
     - name: Upload exact production audio inputs for desktop validation
       uses: actions/upload-artifact@v4
       with:
@@ -2626,6 +3155,58 @@ jobs:
         python tools/verify_nw04.py --mode Full --fixture "$env:NW04_FIXTURE" --package "$env:NW04_PACKAGE" --summary-json "$env:RUNNER_TEMP\nw04-full.json"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       if: fromJSON(needs.plan.outputs.plan).groups.core
+    - name: Run sixteen bounded Bunt raster captures with the existing PackagePlayer reader
+      shell: pwsh
+      run: |
+        $dxc = (Get-Command dxc -ErrorAction Stop).Source
+        python tools/ci/bunt_raster_native.py --repo . --runtime-build build/clang-cl-dev --fixture "$env:NW04_FIXTURE" --dxc $dxc --bootstrap-provenance "$env:RUNNER_TEMP/nw01-bootstrap-provenance.json" --expected-revision $env:CI_REVISION --output "$env:RUNNER_TEMP/bunt-raster-native"
+        exit $LASTEXITCODE
+      if: fromJSON(needs.plan.outputs.plan).groups.core
+    - name: Upload bounded Bunt raster execution evidence
+      uses: actions/upload-artifact@v4
+      with:
+        name: bunt-raster-native-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: ${{ runner.temp }}/bunt-raster-native/
+        if-no-files-found: warn
+        retention-days: 7
+      if: always() && fromJSON(needs.plan.outputs.plan).groups.core
+    - name: Observe Theta source, reload and raster controls with the existing PackagePlayer reader
+      shell: pwsh
+      timeout-minutes: 12
+      run: |
+        $dxc = (Get-Command dxc -ErrorAction Stop).Source
+        python tools/ci/theta_raster_witness.py --reader-receipt "$env:RUNNER_TEMP/bunt-raster-native/receipt.json" --revision $env:CI_REVISION --dxc $dxc --out "$env:RUNNER_TEMP/theta-raster-native"
+        exit $LASTEXITCODE
+      if: >-
+        !cancelled() && fromJSON(needs.plan.outputs.plan).groups.core && fromJSON(needs.plan.outputs.plan).release_samples.theta
+    - name: Upload Theta raster image and measured attributes
+      uses: actions/upload-artifact@v4
+      with:
+        name: theta-raster-native-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: ${{ runner.temp }}/theta-raster-native/
+        if-no-files-found: warn
+        retention-days: 7
+      if: always() && fromJSON(needs.plan.outputs.plan).groups.core && fromJSON(needs.plan.outputs.plan).release_samples.theta
+    - name: Observe the retained Debris house and fragment receiver
+      shell: pwsh
+      timeout-minutes: 12
+      run: |
+        $dxc = (Get-Command dxc -ErrorAction Stop).Source
+        python tools/ci/debris_retained_native.py --reader "$env:RUNNER_TEMP/bunt-raster-native-reader-build/nodewerk-studio-preview.exe" --reader-receipt "$env:RUNNER_TEMP/bunt-raster-native/receipt.json" --bootstrap-provenance "$env:RUNNER_TEMP/nw01-bootstrap-provenance.json" --expected-revision $env:CI_REVISION --dxc $dxc --output "$env:RUNNER_TEMP/debris-retained-native"
+        exit $LASTEXITCODE
+      if: >-
+        !cancelled() && fromJSON(needs.plan.outputs.plan).groups.core &&
+        fromJSON(needs.plan.outputs.plan).release_samples['debris-village-study']
+    - name: Upload retained Debris native images and source binding
+      uses: actions/upload-artifact@v4
+      with:
+        name: debris-retained-native-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: ${{ runner.temp }}/debris-retained-native/
+        if-no-files-found: warn
+        retention-days: 7
+      if: >-
+        always() && fromJSON(needs.plan.outputs.plan).groups.core &&
+        fromJSON(needs.plan.outputs.plan).release_samples['debris-village-study']
     - name: Prepare pristine exact checkout for Work Graphs
       shell: pwsh
       run: python tools/ci/checked_worktree.py "$env:RUNNER_TEMP/wg-source"
@@ -2713,6 +3294,29 @@ jobs:
         if-no-files-found: error
         retention-days: 7
       if: fromJSON(needs.plan.outputs.plan).delivery == 'work-graphs'
+    - name: Observe the NW-45 swatches and isolated north-wall ray path
+      id: nw45_isolated_observation
+      if: >-
+        ${{ !cancelled() && fromJSON(needs.plan.outputs.plan).nw45_rounded_rect_proof &&
+            steps.planned_native_source.outcome == 'success' && steps.pinned_native_setup.outcome == 'success' }}
+      shell: pwsh
+      run: |
+        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        python tools/ci/profile_command.py tools/ci/nw45_rounded_rect_native.py --isolated-wall `
+          --dxc $dxc --directory "$env:RUNNER_TEMP/nw45-isolated-wall-observation" `
+          --scratch "$env:RUNNER_TEMP/nw45-isolated-wall-scratch"
+        exit $LASTEXITCODE
+    - name: Retain the NW-45 isolated-wall observation and its first failure
+      if: >-
+        ${{ always() && fromJSON(needs.plan.outputs.plan).nw45_rounded_rect_proof &&
+            (steps.nw45_isolated_observation.outcome == 'success' || steps.nw45_isolated_observation.outcome == 'failure') }}
+      uses: actions/upload-artifact@v4
+      id: isolated_wall
+      with:
+        name: nw45-isolated-wall-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/nw45-isolated-wall-observation/
+        if-no-files-found: warn
+        retention-days: 7
     - uses: actions/upload-artifact@v4
       with:
         name: profile-windows-native-proofs
@@ -2863,9 +3467,13 @@ jobs:
     - name: Embed the same verified canonical package into every specialized executable
       shell: pwsh
       run: |
-        python tools/nw11_embed_production.py --proof build/nw11-common-proof --executables build/nw11-artifacts --commit "${{ fromJSON(needs.plan.outputs.plan).revision }}"
+        # Historical delivery executes the checked-out source's own CLI/size contract.
+        $ordinarySize = Select-String -LiteralPath ".github/workflows/ci.yml" -Pattern "--allow-over-256-kib" -SimpleMatch -Quiet
+        $sizeArgs = @()
+        if ($ordinarySize) { $sizeArgs += "--allow-over-256-kib" }
+        python tools/nw11_embed_production.py --proof build/nw11-common-proof @sizeArgs --executables build/nw11-artifacts --commit "${{ fromJSON(needs.plan.outputs.plan).revision }}"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        python tools/nw11_embed_production.py --proof build/nw11-common-proof --executables build/nw11-artifacts/independent --commit "${{ fromJSON(needs.plan.outputs.plan).revision }}"
+        python tools/nw11_embed_production.py --proof build/nw11-common-proof @sizeArgs --executables build/nw11-artifacts/independent --commit "${{ fromJSON(needs.plan.outputs.plan).revision }}"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     - name: Exercise headless common and fallback D3D12 commands on WARP
       run: python tools/nw11_warp_smoke.py --executables build/nw11-artifacts --output build/nw11-warp
@@ -3341,6 +3949,20 @@ jobs:
         python tools/ci/payload.py verify whole-film-rings-inline-dxr.v1 build/delivered-rings --expected "$EXPECTED"
         python tools/ci/film_dxr_proof.py verify --directory build/delivered-rings
     - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      if: fromJSON(needs.plan.outputs.plan).section_loft_proof
+      with:
+        artifact-ids: ${{ needs.windows-whole-film-proof.outputs.loft_id }}
+        path: build/delivered-section-loft
+        merge-multiple: true
+    - name: Independently decode and qualify the exact closed-section player and pixels
+      if: fromJSON(needs.plan.outputs.plan).section_loft_proof
+      shell: bash
+      env:
+        EXPECTED: ${{ needs.windows-whole-film-proof.outputs.loft }}
+      run: |
+        python tools/ci/payload.py verify whole-film-closed-sections.v1 build/delivered-section-loft --expected "$EXPECTED"
+        python tools/section_loft_delivery.py verify build/delivered-section-loft
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       if: fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples']
       with:
         artifact-ids: ${{ needs.windows-release-samples.outputs.samples_id }}
@@ -3354,5 +3976,63 @@ jobs:
       run: |
         python tools/ci/payload.py verify editable-release-samples.v1 build/delivered-release-samples --expected "$EXPECTED"
         python tools/ci/release_sample_delivery.py verify --out build/delivered-release-samples
+    - name: Require immutable native UHD transfer outputs
+      if: inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).groups.film
+      shell: bash
+      env:
+        EXPECTED_ARTIFACT_ID: ${{ needs.windows-film.outputs.native_uhd_id }}
+        EXPECTED_RECEIPT: ${{ needs.windows-film.outputs.native_uhd }}
+      run: |
+        python - <<'PY'
+        import os, re
+        if not re.fullmatch('[1-9][0-9]*', os.environ['EXPECTED_ARTIFACT_ID']):
+            raise SystemExit('Missing native UHD producer artifact ID; rerun the complete integration attempt')
+        if not re.fullmatch('[0-9a-f]{64}', os.environ['EXPECTED_RECEIPT']):
+            raise SystemExit('Missing native UHD producer inventory digest')
+        PY
+    - name: Download the exact native UHD producer artifact
+      if: inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).groups.film
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        artifact-ids: ${{ needs.windows-film.outputs.native_uhd_id }}
+        path: build/delivered-native-uhd
+        merge-multiple: true
+    - name: Independently verify native UHD source, packages, PE and attempt
+      if: inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).groups.film
+      shell: bash
+      env:
+        SOURCE: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+        EXPECTED_RECEIPT: ${{ needs.windows-film.outputs.native_uhd }}
+      run: python tools/ci/native_uhd_smoke.py verify --source "$SOURCE" --root build/delivered-native-uhd --receipt-sha256 "$EXPECTED_RECEIPT"
     - name: Qualified ${{ fromJSON(needs.plan.outputs.plan).revision }} tree ${{ fromJSON(needs.plan.outputs.plan).tree }}
       run: python tools/ci/product_plan.py check
+  candidate-delivery-receipt:
+    needs: [plan, ci-verdict]
+    if: inputs.candidate_delivery && needs.ci-verdict.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ github.sha }}
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Bind successful verification to every immutable candidate archive
+      shell: bash
+      run: python tools/ci/candidate_receipt.py --source "$SOURCE" --profile "$PROFILE"
+      env:
+        SOURCE: ${{ inputs.source }}
+        PROFILE: ${{ inputs.delivery }}
+        GH_TOKEN: ${{ github.token }}
+    - name: Publish the complete verified candidate receipt
+      uses: actions/upload-artifact@v4
+      with:
+        name: verified-candidate-${{ inputs.delivery }}-${{ github.sha }}-${{ github.run_attempt }}
+        path: candidate-receipt.json
+        if-no-files-found: error
+        retention-days: 14

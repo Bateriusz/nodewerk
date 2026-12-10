@@ -38,6 +38,30 @@ WITNESSES = (
 )
 
 
+# Exact time-zero controlled TRS from the two hosted NW-27 tracked rows.
+# The alternative cos(Z) values are the neighboring binary64 results that
+# independently replay the complete observed Windows/Linux cache matrix.
+TRACKED_WITNESSES = (
+    ((-.005311, 0., -.007966), 0.9999999903349225, 0.9999999903349226,
+     (0.0, 1.6543612251060553e-24)),
+    ((-.005311, 0., -.020358), 0.9999999368759355, 0.9999999368759354,
+     (-1.3234889800848443e-23, 0.0)),
+)
+IDENTITY_BYTES = struct.pack("<16f", *(float(i % 5 == 0) for i in range(16)))
+
+
+def tracked_identity_only(data):
+    """Expected writer delta in tests, not used by any native/ZIP reader."""
+    expected = bytearray(data)
+    h = table.HEADER.unpack_from(data)
+    for i in range(h[2]):
+        offset = h[7] + i*table.OBJECT.size
+        o = table.OBJECT.unpack_from(data,offset)
+        if o[13] or o[15] or o[17]:
+            expected[offset+76:offset+140] = IDENTITY_BYTES
+    return bytes(expected)
+
+
 def encoded(matrix):
     return struct.pack("<16f", *(v for row in wire._pack_matrix(matrix) for v in row))
 
@@ -109,10 +133,15 @@ def test_cache_contracts_static_ancestors_but_stops_at_animation(monkeypatch):
     rows, curves, _ = table._object_records(*args,portable=True)
     by_id = dict(zip(objects,table.OBJECT.iter_unpack(rows)))
     assert set(wire.cached(src))=={"peer"}
-    assert len(inverted)==5 and peer.local_matrix(0) not in inverted
+    # Anchor and top have equal source transforms. The static child below
+    # moving uses the analytic local inverse; only top is inverted here.
+    assert inverted==[top.local_matrix(0),shared.local_matrix(0),child.local_matrix(0)]
     for name in objects:
         i=ids[name]*table.OBJECT.size
-        if name!="peer":
+        if name=="moving":
+            assert rows[i:i+76]==before[i:i+76]
+            assert rows[i+76:i+140]==IDENTITY_BYTES
+        elif name!="peer":
             assert rows[i:i+table.OBJECT.size]==before[i:i+table.OBJECT.size]
     assert curves==old_keys
     assert by_id["moving"][0]==ids["shared"] and by_id["shared"][18]==table.NONE
@@ -121,6 +150,40 @@ def test_cache_contracts_static_ancestors_but_stops_at_animation(monkeypatch):
     assert by_id["moving"][15] == 2 and list(table.KEY.iter_unpack(curves))[1][:4]==(60,9,58,40)
     expected=scene.multiply_matrix(top.local_matrix(0),scene.multiply_matrix(shared.local_matrix(0),peer.local_matrix(0)))
     assert_inverse(expected,decoded_affine(by_id["peer"][19:]))
+
+
+@pytest.mark.parametrize("rotation,linux,windows,residue", TRACKED_WITNESSES,
+                         ids=("dawn", "cloudburst"))
+def test_tracked_unused_cache_is_host_independent(monkeypatch,rotation,linux,windows,residue):
+    angle = math.radians(rotation[2])
+    assert math.nextafter(linux,windows)==windows
+    original_cos = math.cos
+    curve = scene.TypedTrack("transform.rotation","vec3",(
+        scene.TrackKey(0,rotation,"smoothstep"),scene.TrackKey(60,(13.5,0.,32.0),"smoothstep")))
+    parent = scene.SceneObject("parent","geom","mat",None,position=(.7,.3,.2),
+                               rotation=(0,5,46),scale=(.75,1.3,2.4))
+    moving = scene.SceneObject("moving","geom","mat","parent",position=(0.,0.,-0.),
+                               scale=(.99,1.,1.),tracks={"transform.rotation":curve})
+    child = scene.SceneObject("child","geom","mat","moving",position=(1.2,-.1,.4),
+                              rotation=(-34,56,89),scale=(-1.5,2,.75))
+    # Force the writer to resolve a static descendant before its tracked parent.
+    objects = {o.id:o for o in (child,moving,parent)}
+    ids = {n:i for i,n in enumerate(objects)}
+    start = table.OBJECT.size*ids["moving"]
+    all_wires=[]
+    for cos_z, legacy in zip((linux,windows),residue,strict=True):
+        monkeypatch.setattr(scene.math,"cos",lambda a:cos_z if a==angle else original_cos(a))
+        args = (list(objects.values()),ids,{"mat":0},{"geom":0},SimpleNamespace(objects=objects))
+        old,old_keys,_ = table._object_records(*args)
+        assert struct.unpack_from("<f",old,start+84)==(legacy,)
+        new,new_keys,_ = table._object_records(*args,portable=True)
+        assert bytes(new)==bytes(old[:start+76])+IDENTITY_BYTES+bytes(old[start+140:])
+        assert new_keys==old_keys
+        assert table.OBJECT.unpack_from(new)[18]==ids["moving"]
+        assert table.OBJECT.unpack_from(new,start)[0]==ids["parent"]
+        assert table.OBJECT.unpack_from(new,start)[15]==2
+        all_wires.append((new,new_keys))
+    assert all_wires[0]==all_wires[1]
 
 
 # Stable reference for dynamic parent tests, deliberately not the portable encoder.
@@ -139,15 +202,26 @@ def test_native_fixture_verifier_rejects_archive_static_residue(tmp_path,portabl
     model=nwp_package.decode_package(raw)
     actual,=[p.value for p in model.parameters if p.type=="film_scene_v1"]
     header=table.HEADER.unpack_from(actual)
-    assert header[2]==5
+    assert header[2]==7
     warm=header[7]+table.OBJECT.size
     cool=warm+table.OBJECT.size
     assert struct.unpack_from("<f",actual,warm+100)==(0.0,)
     assert struct.unpack_from("<f",actual,cool+100)==(0.0,)
     prior,_=_legacy_table(folder/"orb.nwgraph")
-    for i in (0,3,4):
+    for i in (0,3,4,5,6):
         offset=header[7]+i*table.OBJECT.size
-        assert actual[offset:offset+table.OBJECT.size]==prior[offset:offset+table.OBJECT.size]
+        if i in (0,5,6):
+            assert actual[offset:offset+76]==prior[offset:offset+76]
+            assert actual[offset+76:offset+140]==IDENTITY_BYTES
+        else:
+            assert actual[offset:offset+table.OBJECT.size]==prior[offset:offset+table.OBJECT.size]
+    # The same Chromatic Transit source consumed on Windows carries genuine animation at
+    # both archived time-zero angles, with different logical parent paths.
+    for i,(rotation,_,_,_) in zip((5,6),TRACKED_WITNESSES,strict=True):
+        row=table.OBJECT.unpack_from(actual,header[7]+i*table.OBJECT.size)
+        assert row[0]==(4 if i==5 else 0) and row[15]==2
+        tick,*v,mode=table.KEY.unpack_from(actual,header[11]+row[14]*table.KEY.size)
+        assert tick==0 and tuple(v)==tuple(map(wire.fp32,rotation)) and mode==2
     # The animated globe reaches the last, world-static anchor; the attached
     # bead jumps to the globe. This is the traversal Windows actually builds.
     assert table.OBJECT.unpack_from(actual,header[7])[0]==4
@@ -304,7 +378,7 @@ def test_mixed_animated_ancestry_preserves_legacy_bytes(tmp_path,portable_dxc,sc
     source,target=_edited_scene(tmp_path,edit)
     objects,leaves,fields,keys=_scene_archive(tmp_path,source,target)
     prior,_=_legacy_table(source/"orb.nwgraph")
-    assert _embedded_scene(tmp_path/"stock-export/film.nwp")==prior
+    assert _embedded_scene(tmp_path/"stock-export/film.nwp")==tracked_identity_only(prior)
     assert keys[0][1] == keys[1][1] == 33554432
     assert objects[1][18]==0 and objects[0][9]==wire.fp32(scale)
     if scale==1.:
@@ -368,7 +442,7 @@ def test_animated_wire_envelope_preserves_spatial_admission(
     source,target=_edited_scene(tmp_path,edit)
     objects,leaves,fields,keys=_scene_archive(tmp_path,source,target)
     prior,_=_legacy_table(source/"orb.nwgraph")
-    assert _embedded_scene(tmp_path/"stock-export/film.nwp")==prior
+    assert _embedded_scene(tmp_path/"stock-export/film.nwp")==tracked_identity_only(prior)
     document=whole.compiler.load_graph(source/"orb.nwgraph")
     film_root=whole.compiler._reachable_shader_roots(document)[0]
     _,_,work=whole.nw13_film.admit_film(document,film_root,portable_scene=True)
@@ -425,7 +499,7 @@ def test_varying_nonunit_scale_preserves_spatial_admission(
     source,target=_edited_scene(tmp_path,edit)
     objects,leaves,fields,keys=_scene_archive(tmp_path,source,target)
     prior,old_work=_legacy_table(source/"orb.nwgraph")
-    assert _embedded_scene(tmp_path/"stock-export/film.nwp")==prior
+    assert _embedded_scene(tmp_path/"stock-export/film.nwp")==tracked_identity_only(prior)
     assert old_work["work_units"]==expected and old_work["work_limit"]==budget
     if camera:
         assert leaves[1][0]==99999.71875 and leaves[1][4]==100000.28125
@@ -450,3 +524,50 @@ def test_historical_direct_uses_unchanged_legacy_cached_policy(monkeypatch):
     direct=whole.scene_program(clip,0,16,1)[0]
     monkeypatch.setattr(wire,"inverse_local",lambda *a: pytest.fail("historical path selected portable inverse"))
     assert whole.scene_program(clip,0,16,1)[0]==direct
+
+
+def test_portable_tripod_rods_follow_animated_parent_with_exact_local_inverse(monkeypatch):
+    graph = whole.compiler.load_graph(ROOT / "samples/theta/tripod_array.nwgraph")
+    film_root = whole.compiler._reachable_shader_roots(graph)[0]
+    film, _, _ = whole.nw13_film.admit_film(graph, film_root, portable_scene=True)
+    objects = film[3].objects
+    ids = {name: i for i, name in enumerate(objects)}
+    geometry = {obj.geometry: 0 for obj in objects.values()}
+    materials = {obj.material: 0 for obj in objects.values()}
+    rods = [f"edge_{group}_{edge}" for group in range(3) for edge in ("01", "02")]
+
+    def rows(y):
+        changed = dict(objects)
+        for name in rods:
+            obj = objects[name]
+            x, orig_y, z = obj.rotation
+            assert x == 19.01280518072315 and orig_y == 0 and abs(z) == 147.93805631718644
+            assert obj.scale == (1, 1, 1) and not obj.tracks
+            changed[name] = replace(obj, rotation=(x, y, z))
+        data, curves, _ = table._object_records(
+            list(changed.values()), ids, materials, geometry, SimpleNamespace(objects=changed), portable=True)
+        for name in rods:
+            parent = ids[objects[name].parent]
+            parent_row = table.OBJECT.unpack_from(data, parent * table.OBJECT.size)
+            first, count = parent_row[14:16]
+            assert count > 1 and parent_row[18] == table.NONE
+            assert struct.pack("<16f", *parent_row[19:]) == IDENTITY_BYTES
+            keys = [table.KEY.unpack_from(curves, (first + i) * table.KEY.size) for i in range(count)]
+            assert keys[0][0] == 0 and keys[-1][0] > 0 and keys[0][1:4] != keys[-1][1:4]
+
+            child_row = table.OBJECT.unpack_from(data, ids[name] * table.OBJECT.size)
+            assert child_row[0] == child_row[18] == parent
+            assert not any(child_row[i] for i in (13, 15, 17))
+            expected = bytes(4) if y == 0 else struct.pack("<f", -math.sin(math.radians(y)))
+            assert struct.pack("<f", child_row[21]) == expected
+        return bytes(data), bytes(curves)
+
+    angle = math.radians(147.93805631718644)
+    host_cos = math.cos
+    def alternate_cos(a):
+        return math.nextafter(host_cos(a), math.inf) if abs(a) == angle else host_cos(a)
+    for y in (0., 1e-14, -1e-14):
+        expected = rows(y)
+        with monkeypatch.context() as alternate:
+            alternate.setattr(math, "cos", alternate_cos)
+            assert rows(y) == expected

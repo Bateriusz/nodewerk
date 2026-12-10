@@ -47,10 +47,11 @@ def prepare(root, definitions, selected):
         depth=1+max((metrics[c][0] for c in children),default=-1)
         instances=factor*max((metrics[c][1] for c in children),default=1)
         primitives=factor*sum((metrics[c][2] for c in children),0) if children else 1
-        evals=1+(1 if simple else factor)*sum(metrics[c][3] for c in children)
+        loft=geom.loft_profile(params) if op=="nw.geom.section_loft" else None
+        evals=(loft.work if loft else 1)+(1 if simple else factor)*sum(metrics[c][3] for c in children)
         row=[key,op,params,children]; rows.append(row)
         # Actual canonical records plus materialized Python metadata estimate.
-        memory+=len(geom.canonical_json_bytes(row))+512+8*len(children)
+        memory+=len(geom.canonical_json_bytes(row))+512+8*len(children)+(loft.memory if loft else 0)
         check("max_memory_bytes",memory,defined.max_memory_bytes,key)
         check("max_nodes",len(rows),defined.max_nodes,key);check("max_depth",depth,defined.max_depth,key)
         check("max_repetition_instances",instances,defined.max_repetition_instances,key)

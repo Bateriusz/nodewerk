@@ -460,3 +460,196 @@ recorded only as observed.
 | Mesh shader, SER, OMM and Micro-Mesh | adoption status recorded per technique and workload |
 | real display/audio alignment | pending; use the NW-12 physical validation path |
 
+
+
+## Optional color and bump for ordinary solids
+
+In the film node's `production` JSON, the versioned `solid_surface`
+option binds source controls to an existing solid material ID. Edit the
+child in Studio, save it, reopen the parent and export the ordinary linked
+film. For example, with a solid material named `plaster`:
+
+```json
+{
+  "solid_surface": {
+    "version": 1,
+    "materials": {
+      "plaster": {
+        "color": {
+          "axes": [[1, 0, 0], [0, 1, 0]],
+          "phase": [0.5, 0.5],
+          "low": [0.25, 0.24, 0.21],
+          "high": [0.85, 0.39, 0.2]
+        },
+        "bump": {
+          "axes": [[1.25, 0, 0], [0, 1.5, 0]],
+          "phase": [0.625, 0.5],
+          "height": -0.12
+        }
+      }
+    }
+  }
+}
+```
+
+Include color, bump, or both. Each projection maps the local solid point
+to two phases in periods; changing a row's scale changes spacing. The
+periodic cell has a smooth boundary; color interpolates linear RGB
+endpoints, and signed bump height perturbs only the shading normal.
+The material point is reconstructed only for shading, from the accepted
+binary32 world-space hit and canonical prepared inverse. CPU preview and
+Common use ordered binary32 products/additions for that mapping and the
+field projection, not the CPU marcher's double-precision local point.
+Height is a world-distance scalar; the same world-to-local inverse maps
+the field derivative back to the world tangent plane. A zero bump
+height has no shading effect. Neither channel changes opacity, hit,
+depth, silhouette, geometry, occlusion rays, reflection direction, cut
+or audio. Nonuniform and reflected static ancestry are supported when
+a canonical prepared inverse and safe binary32 phase/gradient bounds
+are available.
+
+The compiler requires less than 1/256-period phase error per active row,
+relative to finite operands of the same selected hit. It includes the rounded
+ray product and sum, the packed affine and projection, and circular wrapping.
+The CPU reference accounts for its near-advanced origin without extending
+the ray budget; native Common starts at the packed eye and can use different
+reflection reach at the metallic cutoff. The check is not backend geometry
+parity or screen-space antialiasing. A fine pattern that cannot be certified
+on a long ray or at a large offset fails with a material/instance and path
+diagnostic. Rebase or reorient the scene, reduce effective frequency, or
+shorten an unneeded ray segment; no fixed world-distance/frequency cap is
+imposed. A disabled bump does not activate this check.
+
+An active bump additionally requires every executed derivative intermediate
+to be finite, including the weighted local axis **before** inverse and
+signed height. The compiler propagates the phase and arithmetic errors
+through the tangent and normalization, requiring a numerical chord error
+below 1/256 on the unit shading normal for the same valid selected hit.
+This is not a limit on the authored tilt. Only the shading copy of the
+geometric normal is safely conditioned; the geometric ray, hit, depth,
+shadow and reflection decisions still use the original normal. An invalid
+legacy geometric direction keeps the unperturbed result instead of claiming
+a certified bump. For a fixed unit light direction the chord bounds
+diffuse-cosine error; for a non-unit vector scale by its length and add
+dot rounding. It does not claim exact gate parity at grazing, or exact
+specular/final color.
+
+Native Common isolates the ordered bump-normal math in one internal scalar
+call per shaded bump hit. The input is a bitwise copy of the geometric
+normal; its original computation and geometric facing gate remain free to
+use the stock arithmetic. The returned normal is private to shading. The
+boundary adds no render resource or wire data and does not specify which
+permitted geometric contraction a particular driver uses.
+
+Supported for stateless ordinary linked-film Common solids. It is not
+a texture operator, a portable material graph interface, an animation
+of the transform, or a displacement. Unsupported profiles, tracked
+ancestors and optional patterned DXR/DLSS builds fail explicitly.
+Existing objects without these controls and existing optional paths
+do not enable new rendering behavior. See the [editable qualification
+fixture](../fixtures/release-samples/solid-surface/) and [independent
+archive verification](ci/editable-release-samples.md).
+
+## Optional rounded rectangle course arrays
+
+`solid_surface` version 3 adds `rounded_rect_array` to the existing postlight
+course. It uses the same editable material binding, static local coordinates,
+Common renderer, ordinary exporter and package ABI. Version 1/2 documents keep
+their existing accepted inputs and generated programs. A version 3 document
+must contain a reachable new course; other bound materials may retain the
+legacy color, bump and quartic postlight fields.
+
+The following is a complete postlight recipe. The course has no `stagger`
+member: the explicit column and row steps determine its ordered copies.
+The wash retains the legacy quartic field.
+
+```json
+{
+  "ground": [0.25, 0.25, 0.25],
+  "course": {
+    "axes": [[-0.88, 0, 0], [0, -1.32, 0]],
+    "phase": [0, 0],
+    "low": [0.12, 0.12, 0.12],
+    "high": [1, 1, 1],
+    "pattern": "rounded_rect_array",
+    "flat_half": [0.22499997913837433, 0.14300000667572021],
+    "inverse_edge": [40.00001525878906, 40.00001525878906],
+    "columns": 2,
+    "rows": 3,
+    "column_step": [0.5, 0],
+    "row_step": [-0.3374999761581421, -0.33399999141693115]
+  },
+  "wash": {
+    "axes": [[-0.21, 0, 0], [0, -0.12, 0]],
+    "phase": [0, 0],
+    "low": [1, 1, 1],
+    "high": [1, 1, 1]
+  }
+}
+```
+
+Put this recipe in a material's `postlight` member and set the containing
+`solid_surface.version` to 3. Every floating control is converted directly
+from its authored decimal to binary32. Nonfinite values, nonzero underflow,
+duplicate or unknown members, mixed course keys and unused bindings reject.
+Counts must use positive JSON integer spellings: `2.0`, `2e0` and booleans
+are rejected. There is no separate per-demo copy-count limit.
+
+Each flat half-size is in [0,.5), each inverse edge is positive normal
+binary32, and exact rational admission requires
+`flat_half + 1/inverse_edge <= .5` on each axis. This makes the patch vanish
+continuously at periodic cell boundaries. Both step vectors are in [-1,1].
+For each copy index, lowering computes exact rational `index*step mod 1`,
+rounds once to nearest-even binary32, flushes subnormal output and folds a
+rounded 1 back to 0. CPU and Common consume those same bit constants.
+
+After the existing local projection, evaluate the wrapped base coordinate,
+then add row and column offsets in that order, with a binary32 rounding after
+each addition and explicit floor/subtract wrapping. The clamped axis distance
+is `clamp(max(abs(q-.5)-flat_half,0)*inverse_edge,0,1)`. A patch has weight
+`clamp(1-(ax*ax+ay*ay),0,1)`. Accumulate columns left to right with saturation
+after every addition, then accumulate rows top to bottom the same way. Mix
+the existing course endpoints with this weight. Wash, ground and the final
+`2*clamp((4*ground*course)*wash,0,1)` composition are unchanged. This field
+does not supply a rounded-array derivative or normal map.
+
+The compiler reserves `32*rows*columns + 4*rows + 8` additional work units
+per selected shaded hit above existing material work. It checks the real
+per-pixel sample budget and reports total work across scene passes and halo
+samples. Before enumerating offsets it also calculates the exact expanded
+template size using fixed-width bit literals and scoped identifiers. The
+complete ordinary shader is checked before array emission, and final source
+and compiled blob limits remain in force. Raising a work budget cannot bypass
+the existing 8 MiB shader/blob limit.
+
+### Numeric claim and diagnostics
+
+Every projected coordinate still requires a conditional phase bound below
+1/256; existing finite inverse, direct-light and post-effect proofs remain
+required. The new shape reports its own conservative factor bound instead of
+using the quartic derivative estimate. With `U=2^-24`, `Z=2^-126`,
+`n=rows*columns`, inverse edges `ix,iy` and phase errors `eu,ev`, the bound is:
+
+```
+Epatch = 2*ix*(eu+16*U+4*Z) + 2*iy*(ev+16*U+4*Z) + 64*U+16*Z
+Ecourse = min(1,n*Epatch + 4*(n+rows)*(U+Z))
+```
+
+The existing RGB endpoint/wash/product bound then propagates this course
+error through actual contrast and ground. Both factors lie in [0,2], so the
+reported factor bound can be capped at 2. Diagnostics expose exact rational
+fractions and upward-rounded decimal bounds for each receiver and consumer
+under `solid_surface_rounded_rect_bounds`.
+
+The [approved R2 criterion](https://github.com/Bateriusz/nodewerk/issues/114#issuecomment-7583517003)
+uses a finite reported factor bound for the new shape. Every legacy quartic
+row retains the existing 1/255 factor cutoff, including in a mixed version 3
+document. A bound compares material arithmetic with that consumer's exact
+selected ray and canonical source. It does not certify geometric hit
+agreement, whole-frame CPU/native parity, antialiasing or source-demo fidelity.
+Native and actual image controls remain separate evidence.
+
+The first product consumer is the north wall in
+[`samples/nw45-stairwell`](../samples/nw45-stairwell/). Its decoded source
+shape is an adaptation of GlowRectOld and ordered TransformMul copies;
+original bitmap quantization/filtering, color detail and bump remain open.
