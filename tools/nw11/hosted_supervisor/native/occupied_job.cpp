@@ -5,6 +5,8 @@
 namespace nw160 {
 namespace {
 constexpr Status pass{Kind::Ok, "ok", 0};
+// The enrolled N3-B.1 cohort is at most the guard's monitor and worker.
+constexpr DWORD max_lifetime_processes = 2;
 Status api(const char* stage) noexcept {
     return {Kind::ApiFailure, stage, GetLastError()};
 }
@@ -37,8 +39,10 @@ static_assert(offsetof(PidBuffer, listed) ==
 Status detail::inspect_borrowed_accounting(HANDLE job, DWORD total,
                                           const ExpectedMembers& expected) noexcept {
     if (!valid(job)) return mismatch("accounting.job_handle");
-    if (expected.count > 2 || total < expected.count)
+    if (expected.count > max_lifetime_processes || total < expected.count)
         return mismatch("accounting.expected_count", expected.count);
+    if (total > max_lifetime_processes)
+        return mismatch("accounting.expected_total", total);
     for (DWORD i = 0; i < 2; ++i) {
         if ((i < expected.count) != (expected.pids[i] != 0))
             return mismatch("accounting.expected_pid_inventory");
@@ -73,8 +77,13 @@ Status detail::inspect_borrowed_accounting(HANDLE job, DWORD total,
         return mismatch("pid_list.assigned", list.assigned);
     if (list.listed != expected.count)
         return mismatch("pid_list.listed", list.listed);
-    if (written < header + list.listed * static_cast<DWORD>(sizeof(ULONG_PTR)))
+    // Counts are validated and bounded before computing the logical extent.
+    // Buffer capacity by itself does not authenticate trailing bytes.
+    const DWORD required = header + list.listed * static_cast<DWORD>(sizeof(ULONG_PTR));
+    if (written < required)
         return mismatch("pid_list.truncated", written);
+    if (written != required)
+        return mismatch("pid_list.returned_bytes", written);
     bool found[2]{};
     for (DWORD i = 0; i < list.listed; ++i) {
         bool match = false;

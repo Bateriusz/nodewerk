@@ -7,11 +7,16 @@
 using namespace nw160;
 namespace {
 int j, p;
+constexpr DWORD more_data_error = 234; // ERROR_MORE_DATA in the inert SDK double.
+constexpr DWORD pid_bytes(DWORD count) {
+    return static_cast<DWORD>(offsetof(JOBOBJECT_BASIC_PROCESS_ID_LIST, ProcessIdList))
+        + count * static_cast<DWORD>(sizeof(ULONG_PTR));
+}
 struct Fake {
     DWORD total = 2, active = 2, assigned = 2, listed = 2;
     ULONG_PTR ids[2] = {23, 17};
     DWORD accounting_bytes = sizeof(JOBOBJECT_BASIC_ACCOUNTING_INFORMATION);
-    DWORD list_bytes = 8 + 2 * sizeof(ULONG_PTR);
+    DWORD list_bytes = pid_bytes(2);
     DWORD flags = 0, pid = 17;
     FILETIME created{10, 20};
     DWORD waits[2] = {WAIT_TIMEOUT, WAIT_TIMEOUT};
@@ -69,10 +74,46 @@ BOOL IsProcessInJob(HANDLE process, HANDLE job, BOOL* member_out) {
 }
 int main() {
     reset(); check(accounts().ok() && fake.queries == 2);
-    reset(); fake.active = fake.assigned = fake.listed = 0; fake.list_bytes = 8;
-    check(detail::inspect_borrowed_accounting(&j, 2, {0, {0, 0}}).ok());
-    reset(); fake.total = fake.active = fake.assigned = fake.listed = 1; fake.ids[0] = 17; fake.list_bytes = 8 + sizeof(ULONG_PTR);
+    for (DWORD total = 0; total <= 2; ++total) {
+        reset(); fake.total = total; fake.active = fake.assigned = fake.listed = 0;
+        fake.list_bytes = pid_bytes(0);
+        check(detail::inspect_borrowed_accounting(&j, total, {0, {0, 0}}).ok() && fake.queries == 2);
+    }
+    reset(); fake.total = fake.active = fake.assigned = fake.listed = 1;
+    fake.ids[0] = 17; fake.list_bytes = pid_bytes(1);
     check(detail::inspect_borrowed_accounting(&j, 1, {1, {17, 0}}).ok());
+
+    // Matching counts cannot authorize malformed or whole-slot trailing data.
+    for (const DWORD written : {pid_bytes(0)+1, pid_bytes(1)}) {
+        reset(); fake.active = fake.assigned = fake.listed = 0; fake.list_bytes = written;
+        stage(detail::inspect_borrowed_accounting(&j, 2, {0, {0, 0}}),
+              Kind::Mismatch, "pid_list.returned_bytes", written);
+    }
+    for (const DWORD written : {pid_bytes(1)+1, pid_bytes(2)}) {
+        reset(); fake.total = fake.active = fake.assigned = fake.listed = 1;
+        fake.ids[0] = 17; fake.list_bytes = written;
+        stage(detail::inspect_borrowed_accounting(&j, 1, {1, {17, 0}}),
+              Kind::Mismatch, "pid_list.returned_bytes", written);
+    }
+    reset(); fake.total = fake.active = fake.assigned = fake.listed = 1;
+    fake.ids[0] = 17; fake.list_bytes = pid_bytes(1); fake.list_ok = false;
+    fake.error = more_data_error;
+    stage(detail::inspect_borrowed_accounting(&j, 1, {1, {17, 0}}),
+          Kind::ApiFailure, "Query.occupied_pid_list", more_data_error);
+    check(fake.queries == 2);
+
+    // Reject even fully matching history with a third lifetime member.
+    reset(); fake.total = 3;
+    stage(detail::inspect_borrowed_accounting(&j, 3, {2, {17, 23}}),
+          Kind::Mismatch, "accounting.expected_total", 3);
+    check(fake.queries == 0);
+    reset(); fake.total = 3; fake.active = fake.assigned = fake.listed = 0; fake.list_bytes = pid_bytes(0);
+    stage(detail::inspect_borrowed_accounting(&j, 3, {0, {0, 0}}),
+          Kind::Mismatch, "accounting.expected_total", 3);
+    check(fake.queries == 0);
+    stage(detail::inspect_borrowed_accounting(&j, 2, {0, {0, 0}}),
+          Kind::Mismatch, "accounting.total", 3);
+    check(fake.queries == 1);
     reset(); stage(detail::inspect_borrowed_accounting(nullptr, 2, {2, {17, 23}}), Kind::Mismatch, "accounting.job_handle"); check(fake.queries == 0);
     reset(); stage(detail::inspect_borrowed_accounting(&j, 2, {3, {17, 23}}), Kind::Mismatch, "accounting.expected_count", 3);
     reset(); stage(detail::inspect_borrowed_accounting(&j, 2, {1, {17, 23}}), Kind::Mismatch, "accounting.expected_pid_inventory");
