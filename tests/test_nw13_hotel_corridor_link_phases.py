@@ -27,7 +27,6 @@ def model(source, original, slot="a", *, equal=False, recompile=False):
     p = m.original(e.pins)
     r = v.compiles[0].record
     shipped = v.deliveries[0].record
-    reference = m.Reference(p, "independent-reference-link", imports.INVENTORY)
     bounds = b"".join(struct.pack("<6f", *(float(f[:-1]) for f in line.split(",")))
                       for line in re.findall(r"^\{([^}]+)\},?$", r.header_read.decode(), re.M))
     member = "film.obj:payload"
@@ -36,6 +35,9 @@ def model(source, original, slot="a", *, equal=False, recompile=False):
     header = p.build+"/ray/nw13_inline_ray_payload.h"
     c = m.Compile(p, 0, joined.TOOL, ("fixture-compiler", "/c", "film.cpp", "/I"+p.build+"/ray"),
                   r.sources, header, r.header_read, r.offline_dxil, member, bounds+r.offline_dxil)
+    final_recipe = m.digest(b"fixture final linker / selected member / effective flags")
+    reference = m.Reference(p, "independent-reference-link", imports.INVENTORY,
+                            e.reference_origin,c.tool,c.argv,final_recipe)
     compiles = (c, replace(c, sequence=2)) if recompile else (c,)
 
     # Model both returns writing a single path (one mutable buffer). Capture bytes
@@ -45,15 +47,15 @@ def model(source, original, slot="a", *, equal=False, recompile=False):
     if not equal:
         shared_output[-1] ^= 1  # mapped contents/imports under comparison untouched
     pre = m.Link(p, 1, "preliminary", p.build+"/native/nw05-generated/nw05_generated_player.exe",
-                 None, m.stamp(c), ((member, m.digest(c.obj)),), bb, dx, bytes(shared_output))
+                 None, m.stamp(c), ((member, m.digest(c.obj)),), bb, dx, bytes(shared_output),m.digest(b"fixture preliminary recipe"))
     shared_output[:] = shipped.pe[:n]
     final = replace(pre, sequence=3, phase="final", prior_link=m.stamp(pre),
-                    compile_receipt=m.stamp(compiles[-1]), raw=bytes(shared_output))
+                    compile_receipt=m.stamp(compiles[-1]), raw=bytes(shared_output),recipe=final_recipe)
     delivered = m.Delivery(p, m.stamp(final), shipped.pe, shipped.nwp, shipped.manifest)
     trace = m.Trace(compiles, pre, final, delivered)
     archive = retain(p, trace)
     enrolled = m.Authority(e.pins, c.tool, c.argv, m.digest(original.header),
-                           m.stamp(reference), m.stamp(archive))
+                           final_recipe, e.reference_origin, m.stamp(reference), m.stamp(archive))
     return enrolled, trace, reference, archive
 
 
@@ -199,3 +201,105 @@ def test_ordered_pair_needs_both_origins_and_same_attempt(case, source, original
     assert m.observe_pair(a,(replace(e,pins=replace(e.pins,key=old)),t,r,None)) is m.Result.INVALID
     same = replace(e.pins,build_origin_sha256=a[0].pins.build_origin_sha256)
     assert m.observe_pair(a,(replace(e,pins=same),t,r,None)) is m.Result.INVALID
+
+
+def _retained_case(e, t, r, *, pre=None, final=None, compiles=None):
+    """Refresh dependent fixture receipts, not the independent reference under test."""
+    pre = t.preliminary if pre is None else pre
+    final = replace(t.final if final is None else final, prior_link=m.stamp(pre))
+    shipped = nw05_export.embed_package(final.raw, t.delivery.nwp, t.delivery.manifest)
+    delivery = replace(t.delivery, pe=shipped, final_receipt=m.stamp(final))
+    trace = replace(t, preliminary=pre, final=final, delivery=delivery,
+                    compiles=t.compiles if compiles is None else compiles)
+    archive = retain(delivery.scope, trace)
+    return (replace(e, pins=replace(e.pins,pe_sha256=m.digest(shipped)),archive_id=m.stamp(archive)),
+            trace,r,archive)
+
+
+@pytest.mark.parametrize("change", ["toolchain", "compile-argv", "final-recipe"])
+def test_reference_must_match_effective_candidate_not_just_equal_imports(case, change):
+    e,t,r,_ = case
+    c, = t.compiles
+    if change == "toolchain":
+        c = replace(c,tool=m.digest(b"another fixture toolchain"))
+    if change == "compile-argv":
+        c = replace(c,argv=(*c.argv,"/DANOTHER_CONFIG"))
+    recipe = m.digest(b"another fixture link recipe") if change == "final-recipe" else e.final_recipe
+    after = _retained_case(replace(e,tool=c.tool,argv=c.argv,final_recipe=recipe),t,r,
+              compiles=(c,),pre=replace(t.preliminary,compile_receipt=m.stamp(c)),
+              final=replace(t.final,compile_receipt=m.stamp(c),recipe=recipe))
+    assert m.observe(*after) is m.Result.INVALID
+    # Fresh correctly matched independent reference restores only limited model success.
+    rr = replace(r,tool=c.tool,compile_argv=c.argv,final_recipe=recipe)
+    assert m.observe(replace(after[0],reference_id=m.stamp(rr)),after[1],rr,after[3]) is m.Result.ABSTRACT_PHASE_MODEL_ONLY
+
+
+def test_final_link_itself_and_separate_reference_origin(case):
+    e,t,r,a = case
+    assert m.observe(*_retained_case(e,t,r,final=replace(t.final,recipe=m.digest(b"wrong final")))) is m.Result.INVALID
+    wrong = replace(r,origin=m.digest(b"unprescribed reference source"))
+    assert m.observe(replace(e,reference_id=m.stamp(wrong)),t,wrong,a) is m.Result.INVALID
+    self_ref = replace(r,origin=t.final.scope.origin)
+    assert m.observe(replace(e,reference_id=m.stamp(self_ref),reference_origin=self_ref.origin),t,self_ref,a) is m.Result.INVALID
+
+
+def test_preliminary_vs_final_use_stock_ordinary_dll_set_not_full_inventory(case):
+    e,t,r,_ = case
+    pre = t.preliminary
+    # The supported synthetic PE has the same named import in ordinary and delay tables.
+    raw = pre.raw.replace(b"MappedName",b"Other_Name")
+    assert m.imp.decode(raw) != r.inventory
+    assert nw05_export._pe_runtime_dependencies(raw) == nw05_export._pe_runtime_dependencies(t.final.raw)
+    assert m.observe(*_retained_case(e,t,r,pre=replace(pre,raw=raw))) is m.Result.ABSTRACT_PHASE_MODEL_ONLY
+    # Changing the ordinary DLL breaks stock compatibility. The same DLL with different
+    # final symbols instead passes stock's comparison, then fails the independent comparison.
+    dll = pre.raw.replace(b"Static.dll",b"WrongX.dll")
+    assert nw05_export._pe_runtime_dependencies(dll) != nw05_export._pe_runtime_dependencies(t.final.raw)
+    assert m.observe(*_retained_case(e,t,r,pre=replace(pre,raw=dll))) is m.Result.INVALID
+    final = replace(t.final,raw=t.final.raw.replace(b"MappedName",b"Other_Name"))
+    assert m.observe(*_retained_case(e,t,r,final=final)) is m.Result.INVALID
+
+
+@pytest.mark.parametrize("phase", ["preliminary", "final"])
+@pytest.mark.parametrize("case_type", ["whole", "checksum", "version", "cut-footer", "no-footer", "package-prefix"])
+def test_recognizable_delivery_not_raw_even_when_extractor_rejects(case, phase, case_type):
+    e,t,r,_ = case
+    link = getattr(t,phase)
+    delivered = nw05_export.embed_package(link.raw,t.delivery.nwp,t.delivery.manifest)
+    if case_type == "checksum":
+        delivered = delivered[:-1]+bytes([delivered[-1]^1])
+    elif case_type == "version":
+        at = len(delivered)-nw05_export.EMBED_FOOTER_SIZE+len(nw05_export.EMBED_MAGIC)
+        delivered = delivered[:at]+bytes([delivered[at]^1])+delivered[at+1:]
+    elif case_type == "cut-footer":
+        delivered = delivered[:-3]
+    elif case_type == "no-footer":
+        delivered = delivered[:-nw05_export.EMBED_FOOTER_SIZE]
+    elif case_type == "package-prefix":
+        delivered = link.raw+m.nwp_package.MAGIC[:4]
+    if case_type != "whole":
+        with pytest.raises(nw05_export.ExportError):
+            nw05_export.extract_embedded_package(delivered)
+    changed = {"pre" if phase == "preliminary" else "final": replace(link,raw=delivered)}
+    ee,tt,rr,aa = _retained_case(e,t,r,**changed)
+    assert m.observe(ee,tt,rr,aa) is m.Result.INVALID
+    assert m.observe(ee,tt,None,None) is m.Result.INVALID
+
+
+def test_unrecognized_tail_not_certified_but_mapped_magic_not_an_overlay(case):
+    e,t,r,_ = case
+    p = t.preliminary
+    assert m.observe(*_retained_case(e,t,r,pre=replace(p,raw=p.raw+b"opaque"))) is m.Result.UNAVAILABLE
+    local = bytearray(p.raw)
+    local[-16:-8] = nw05_export.EMBED_MAGIC
+    assert m.observe(*_retained_case(e,t,r,pre=replace(p,raw=bytes(local)))) is m.Result.ABSTRACT_PHASE_MODEL_ONLY
+
+
+def test_delay_library_is_final_reference_not_stock_ordinary_dll_set(case):
+    e,t,r,_ = case
+    p, f = t.preliminary,t.final
+    change = lambda raw: raw.replace(b"Delay.dll",b"Other.dll")
+    assert nw05_export._pe_runtime_dependencies(change(p.raw)) == nw05_export._pe_runtime_dependencies(f.raw)
+    assert m.imp.decode(change(f.raw)).delay != r.inventory.delay
+    assert m.observe(*_retained_case(e,t,r,pre=replace(p,raw=change(p.raw)))) is m.Result.ABSTRACT_PHASE_MODEL_ONLY
+    assert m.observe(*_retained_case(e,t,r,final=replace(f,raw=change(f.raw)))) is m.Result.INVALID
