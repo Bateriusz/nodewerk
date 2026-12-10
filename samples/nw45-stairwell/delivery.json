@@ -18,7 +18,9 @@
   "evidence": [
     "evidence/north-wall-cpu-r9.png",
     "evidence/gallery-traverse-cpu-r9.gif",
-    "evidence/north-wall-cpu-r9.json"
+    "evidence/north-wall-cpu-r9.json",
+    "evidence/north-wall-cpu-r10.png",
+    "evidence/north-wall-cpu-r10.json"
   ],
   "score": {
     "source": "passage.song.json",

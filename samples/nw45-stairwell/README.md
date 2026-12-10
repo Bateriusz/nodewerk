@@ -91,11 +91,39 @@ contract. The R7 playback succeeded but the appearance was not accepted;
 this projection repair does not recreate the original procedural bitmap
 layers. See [R8 evidence and remaining material work](SOURCE-MAP.md#r8-material-projection-repair--stock-route-not-fidelity-approval).
 
-## R9 north-wall material candidate
+## R10 north-wall course candidate
 
-The terminal gallery now uses the qualified v2 postlight option for
-`north_terminal_masonry` alone. Its `brick_terminal_north` material clones
-the existing brick color, bump and ordinary material values, then adds
+The saved gallery now uses one intermediate existing-parameter recipe on
+`north_terminal_masonry`. The [R9/R10 image comparison](evidence/north-wall-cpu-r10.png)
+shows the actual room at near, far and grazing views plus a frame from its
+unchanged authored camera. R10 produces readable staggered blocks in these
+views. The joints remain broad and rounded, without source dirt or relief;
+this candidate is still subject to the owner's open visual rejection.
+
+Only `brick_terminal_north` changes. Its prelight endpoints become the
+constant RGB (0.3, 0.1865, 0.1255), bump height becomes zero, and ground and
+wash become unit RGB. Course low is RGB (0.12, 0.12, 0.12), high is unit RGB,
+and the existing axes, phases and half-row stagger remain. These deliberate
+neutralizations remove the earlier unrelated soft spots and broad bump
+while the selected course shape is evaluated. The other seven brick
+receivers retain their original material response. No geometry, lamps,
+ordinary material properties, camera tracks, clocks, bloom/tone, other
+children, master or score changes.
+
+The [exact R10 receipt](evidence/north-wall-cpu-r10.json) records the current
+source hash, ordinary Studio Save/Reopen, source/ray controls and rendering
+method. All four before/after depth arrays are identical. These are CPU
+stills at 160x90, enlarged 2x; shipping remains FHD. Current native stills,
+moving stability, source-aligned comparison and owner acceptance remain
+open. The older R9 motion and export evidence applies only to its recorded
+source, not to the current R10 candidate. See the
+[source shape and remaining work](SOURCE-MAP.md#r10-single-intermediate-course-trial).
+
+## R9 north-wall material checkpoint
+
+R9 introduced the qualified v2 postlight option for
+`north_terminal_masonry` alone. Its `brick_terminal_north` material cloned
+the existing brick color, bump and ordinary material values, then added
 independent staggered course and wash factors after lighting. The seven
 other brick receivers keep their original binding. The complete room still
 has 200 objects and six lights; its geometry, cameras, clocks, bloom and

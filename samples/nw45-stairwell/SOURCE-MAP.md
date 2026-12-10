@@ -224,7 +224,7 @@ objects, six point lights, transforms, camera tracks, action/presentation
 clocks, bloom and tone settings stay as authored in R8. All other children,
 the 13-window master and the original procedural score are unchanged.
 
-The new shading-only postlight recipe is independently editable:
+The R9 shading-only postlight recipe was independently editable:
 
 | Field | Authored controls |
 |---|---|
@@ -239,11 +239,11 @@ per-material binding, not a new per-face material system. The slab's caps,
 its opposite face and other source receivers are not qualified by this
 first inward-face comparison.
 
-The product child is semantically the qualified real-room fixture from
+The R9 product child was semantically the qualified real-room fixture from
 #140, with the explicit default settings written by normal Studio Save.
 It was changed and reopened through `GraphEditorSession`, with the same
 semantic digest across Save/Reopen, and passed ordinary portable film
-admission. The neutral image comparator must preserve this clone and its
+admission. The R9 neutral image comparator preserves this clone and its
 prelight/bump, disabling only postlight. Independently edit course, wash
 and bump controls; compare selected raw color and unchanged hit/depth
 against all seven prior brick peers before spatial bloom. Keep the actual
@@ -277,3 +277,53 @@ their historical scope under the [adopted claim split](https://github.com/Bateri
 The CPU receipt is not native execution, a real-time motion capture or
 physical RTX qualification. It does not replace the required aligned
 product comparison and owner acceptance.
+
+## R10 single intermediate course trial
+
+The R9 images led to one bounded intermediate trial using existing legal
+material parameters. With constant prelight, zero bump and unit wash/ground,
+course low zero produced recognizable blocks with very wide dark joints;
+low 0.24 narrowed the edge at only four percent factor contrast. R10 uses
+low 0.12, high unit RGB, the same isolation settings and the unchanged
+course axes/phases/stagger. The
+[four actual-room comparisons](evidence/north-wall-cpu-r10.png) show useful
+course readability at near, far and grazing views and on the existing
+camera track. This supported saving the candidate on the single north
+receiver; it did not establish source fidelity or approve other scenes.
+
+The selected prelight endpoints are both RGB (0.3, 0.1865, 0.1255), so their
+old periodic spots are neutral. Bump height is zero, deliberately removing
+the mismatched broad pulse relief. Both wash endpoints and ground are
+unit RGB, leaving wash spatially constant. Their original coordinates and
+phases remain stored and independently editable. Compared to the isolated
+low-zero and low-0.24 experiments, only course low changes. Compared to R9,
+all these neutralizations change, as recorded in the
+[current receipt](evidence/north-wall-cpu-r10.json). Ordinary material
+color/emission/roughness/specular and the complete scene remain unchanged.
+All seven other brick peers have identical raw RGB and hit records.
+
+The authentic material still supplies the shape target. In the pinned
+carrier, `17836 / mat.bricks.big02` reaches
+`24853 Flat -> 24857 GlowRectOld -> 24864 TransformMul -> 24876 TransformMul`
+through `24885 / flat.bricks.big01` and the live 25085 color branch.
+GlowRectOld 24857 has center (0.5, 0.5), flat half-size approximately
+(0.225, 0.143), falloff radii (0.025, 0.025), power 0.25 and mode 1.
+Its [shape implementation](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genbitmap.cpp#L944-L1035)
+separates a flat rectangle from its rounded edge. The two
+[TransformMul operations](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genbitmap.cpp#L1806-L1888)
+use linear additive wrapped copies: one sample-coordinate step (0.5, 0),
+then two approximately (-0.3375, -0.334). These source shapes and offsets
+are not reconstructed by the fixed quartic pulse and half-row stagger.
+The source also mixes independent bitmap dirt/noise and derives lighting
+normals through 25084 from a separate height branch. R10 does not recreate
+those operations, source palette, bitmap filtering or mesh UVs.
+
+The current candidate has broad rounded joints and a flat, clean surface.
+Its readability improvement is a local authoring result; the complete
+cinematic retains the owner's visual rejection. No engine operator or new
+dependency was required for this step. Current exact-source Windows
+delivery, native still/motion comparison, filtering adequacy and owner
+acceptance remain open. The R9 motion receipt is historical and cannot
+qualify this new source. If further authoring cannot give an acceptable
+edge/relief, design a bounded flat-extent/edge-radius field against this
+same wall before implementing a shared capability.
