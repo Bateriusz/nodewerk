@@ -123,7 +123,7 @@ def test_observer_python_and_cpp_wire_shape(tmp_path,source_control,monkeypatch)
     split = replace(program,clips=(replace(cue,end=1),replace(cue,node="second",start=1)))
     with monkeypatch.context() as draft:
         draft.setattr(native.whole,"_require_observer",lambda *_:None)
-        draft.setattr(native.nwp,"_validate_cue_film",lambda *_:None)
+        draft.setattr(native.nwp,"_validate_cue_film",lambda *_,**__:None)
         multi,*_ = native.whole.compile_whole(doc,split,atlas,dxc=None,cache_dir=None,optimization="O2",
             allow_unpinned_dxc=True,stage=tmp_path,render_extent=native.EXTENT,observer=True)
     wrong_params = tuple(replace(p,phase="frame") if p.type=="film_overlay_v1" else p for p in model.parameters)

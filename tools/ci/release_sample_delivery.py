@@ -134,14 +134,19 @@ def describe(slug,target,film,image,report):
     # Re-lower each ordinary editable scene to its typed data, without DXC
     # or a second executable build. A package for a different scene with the
     # same sound, raster and cue intervals is not this film.
-    next_shader=1
-    for i,clip in enumerate(film.clips):
-        index=16+i
-        data,_,shaders,_=nw20_whole_film.scene_program(clip,i,index,next_shader,EXTENT,
-             partition_stack=False,near_first=False,height_cache=False,pre_height_cache=False,portable_scene=True)
-        next_shader+=len(shaders)
-        actual=[p.value for p in package.parameters if p.name==f"nw.buffer.init.{index}" and p.type=="film_scene_v1"]
-        need(actual==[data],"embedded scene differs from the editable visual graph: "+clip.label)
+    if nw20_whole_film.raster_inputs(film):
+        # The typed raster path has immutable HLSL inputs, not an NFS table.
+        # Check its complete native program before any replay or submission.
+        check_raster_program(None,film,package)
+    else:
+        next_shader=1
+        for i,clip in enumerate(film.clips):
+            index=16+i
+            data,_,shaders,_=nw20_whole_film.scene_program(clip,i,index,next_shader,EXTENT,
+                 partition_stack=False,near_first=False,height_cache=False,pre_height_cache=False,portable_scene=True)
+            next_shader+=len(shaders)
+            actual=[p.value for p in package.parameters if p.name==f"nw.buffer.init.{index}" and p.type=="film_scene_v1"]
+            need(actual==[data],"embedded scene differs from the editable visual graph: "+clip.label)
     cues=[[c.start,c.end,c.local_start] for c in film.clips]
     encoded=[[a.value for a in op.operands] for op in package.frame if op.opcode=="frame.select_cue"]
     need(encoded==cues,"embedded cue order/ticks differ from editable film")
@@ -157,7 +162,86 @@ def describe(slug,target,film,image,report):
         need(key in report and same(value,report[key]),"compiler/embedded/author disagreement: "+key)
     return fields
 def declares_pattern(film):
-    return any(cue.features for cue in authored_cues(film))
+    return bool(nw20_whole_film.raster_inputs(film)) or any(cue.features for cue in authored_cues(film))
+
+
+def check_raster_program(document,film,model,lowered=None):
+    """Bind every typed record and stage to independent ordinary source lowering."""
+    need(bool(nw20_whole_film.raster_inputs(film)),"expected a source-selected raster film")
+    if lowered is None:
+        lowered=nw20_whole_film.lower_program(document,film,nw20_whole_film.overlay_atlas(film,EXTENT),EXTENT)
+    resources,params,init,frame,selected,generated,_=lowered
+    need(list(model.resources)==resources and list(model.parameters)==params
+         and list(model.initialization)==init and list(model.frame)==frame
+         and list(model.root_signatures)==nw20_whole_film.program_roots(selected)
+         and model.audio_song==film.score,
+         "raster film's resource, parameter, root, initialization or selected-clock/draw schedule disagrees with source")
+    need(len(model.shaders)==len(generated),"raster film shader inventory disagrees with source")
+    roots=nw20_whole_film.shader_root_ids(init)
+    for slot,(actual,want) in enumerate(zip(model.shaders,generated,strict=True),1):
+        need(actual==nwp_package.ShaderRecord(slot,want.entry_point,want.target,actual.blob,
+              roots[slot],want.family,*want.thread_group),
+             f"raster film shader slot {slot} has wrong order, entry, stage, family, group or root")
+    return generated
+
+
+def raster_role_sources(film,model):
+    """Bind bank initialization and frame roles to all actual child occurrences."""
+    import nwp_raster
+    import nwp_retained
+    proofs=[]
+    retained=nwp_retained.parse_ownership(model) if nwp_retained.present(model) else None
+    if retained is not None:proofs.append(retained)
+    if nwp_raster.present(model,retained):proofs.append(nwp_raster.parse_ownership(model,retained))
+    all_banks=[bank for proof in proofs for bank in proof.banks]
+    raster=nw20_whole_film.raster_inputs(film)
+    starts=[i for i,op in enumerate(model.frame) if op.opcode=="frame.select_cue"]
+    need(len(starts)==len(film.clips)+(film.credit is not None),"raster replay cue count differs from source")
+    sources={s.shader_id:[] for s in model.shaders}
+    overlay=None
+    for ordinal,(start,end) in enumerate(zip(starts,(*starts[1:],len(model.frame)),strict=True)):
+        clip=film.clips[ordinal] if ordinal<len(film.clips) else None
+        clock=(clip.start,clip.end,clip.local_start) if clip is not None else (film.score_end,film.end,0)
+        need(tuple(a.value for a in model.frame[start].operands)==clock,
+             "raster replay cue differs from the source-selected local clock")
+        body=tuple(model.frame[start+1:end-8])
+        if clip is None:
+            need(body==(nw20_whole_film.ins("frame.set_timeline",("u32",1),("u64",0)),),
+                 "raster coda must contain only the shared timeline and compositor")
+            slots=()
+        elif ordinal in raster:
+            banks=[b for b in all_banks if b.body==body]
+            need(len(banks)==1,"raster source occurrence has no unique initialized bank")
+            slots=banks[0].shaders
+        else:
+            slots={a.value for op in body for a in op.operands if a.type=="shader_ref"}
+        if clip is not None:
+            source=rs.sha(clip.graph.encode("utf-8"))
+            for slot in slots:sources[slot].append([ordinal,source])
+        suffix=model.frame[end-8:end]
+        need(suffix[0].opcode=="frame.global_clock" and suffix[-2].opcode=="frame.dispatch"
+             and suffix[-1].opcode=="frame.present","missing shared compositor/Present suffix")
+        current=suffix[-2].operands[-1].value
+        need(overlay is None or current==overlay,"competing global compositor roles")
+        overlay=current
+    need(overlay in sources and not sources[overlay]
+         and all(value or slot==overlay for slot,value in sources.items()),
+         "source-selected raster shader role is missing, orphaned or overlaps the compositor")
+    return sources
+
+
+def raster_program_rows(document,film,model,lowered=None):
+    shaders=check_raster_program(document,film,model,lowered)
+    origins=raster_role_sources(film,model)
+    ordinals={}
+    result=[]
+    for slot,(actual,shader) in enumerate(zip(model.shaders,shaders,strict=True),1):
+        key=(shader.hlsl_sha256,shader.entry_point,shader.target)
+        ordinal=ordinals.setdefault(key,len(ordinals))
+        result.append(dict(kind="typed-raster-film-v1",slot=slot,entry=shader.entry_point,
+            target=shader.target,family=shader.family,group=list(shader.thread_group),root_id=actual.root_signature_id,
+            source=film.digest,occurrences=origins[slot],ordinal=ordinal,hlsl=shader.hlsl))
+    return result
 
 
 def declared_patterns(film):
@@ -180,6 +264,10 @@ def pattern_program(source, image, *, receiver_control=False):
     model=nwp_package.decode_package(raw,allow_dev=False)
     atlas=nw20_whole_film.overlay_atlas(film,EXTENT)
     resources,params,init,frame,root,shaders,_=nw20_whole_film.lower_program(document,film,atlas,EXTENT)
+    if nw20_whole_film.raster_inputs(film):
+        need(model.capability.toolchain_dxc_version=="1.8.2407.7" and
+             model.capability.toolchain_identity=="dxc:1.8.2407.7","unexpected Windows DXC for raster proof")
+        return raster_program_rows(document,film,model,(resources,params,init,frame,root,shaders,0))
     authored=tuple(authored_cues(film))
     cases=resolve(frame,shaders,authored,known_markers=known_material_markers())
     need(bool(cases)==any(cue.features for cue in authored),"authored patterned role was not emitted")
@@ -279,6 +367,10 @@ def replay_patterns(root,ident,source,player,work,replay,slug,film):
         candidates=json.loads(result.stdout)
     finally:
         rs.git(root,"worktree","remove","--force",str(sdk))
+    if nw20_whole_film.raster_inputs(film):
+        model=nwp_package.decode_package(embedded_package(player.read_bytes()),allow_dev=False)
+        replay_raster_candidates(film,model,candidates,replay,slug)
+        return
     if slug==rs.SOLID_SURFACE_FIXTURE:
         need(len(candidates)>=2,"the two patterned surface fixture consumers are required")
     need(bool(candidates),"source-selected patterned film lacks an independently lowered primary")
@@ -313,6 +405,59 @@ def replay_patterns(root,ident,source,player,work,replay,slug,film):
         fixture_postlight_negatives(model,candidates,replay)
     print("Independently matched patterned material slots",slug,[row["slot"] for row in candidates],
           "sealed package",rs.sha(embedded_package(player.read_bytes())),flush=True)
+
+
+def replay_raster_candidates(film,model,candidates,tooling,slug):
+    from raster_shader_verify import RasterShaderReplay
+    origins=raster_role_sources(film,model)
+    fields={"kind","slot","entry","target","family","group","root_id","source","occurrences","ordinal","hlsl"}
+    need(len(candidates)==len(model.shaders),"missing source-selected raster shader role")
+    need(model.capability.toolchain_dxc_version=="1.8.2407.7"
+         and model.capability.toolchain_identity=="dxc:1.8.2407.7","unexpected sealed raster compiler identity")
+    # Share the already pinned installer and validator, but retain an isolated
+    # closed stage grammar and cache. Legacy SDF replay remains unchanged.
+    if not hasattr(tooling,"raster_replay"):
+        tooling.raster_replay=RasterShaderReplay(tooling)
+    replay=tooling.raster_replay
+    for slot,(row,shader) in enumerate(zip(candidates,model.shaders,strict=True),1):
+        need(isinstance(row,dict) and set(row)==fields and row["kind"]=="typed-raster-film-v1"
+             and type(row["slot"]) is int and row["slot"]==slot==shader.shader_id
+             and (row["entry"],row["target"],row["family"],row["root_id"])==
+                 (shader.entry_point,shader.target,shader.family,shader.root_signature_id)
+             and same(row["group"],[shader.thread_group_x,shader.thread_group_y,shader.thread_group_z])
+             and row["source"]==film.digest and same(row["occurrences"],origins[slot]),
+             "source-selected raster role inventory, child occurrences or typed binding mismatch")
+        receipt=replay.verify(hlsl=row["hlsl"],slot=row["ordinal"],actual_dxil=shader.blob,
+            entry_point=row["entry"],target=row["target"],thread_group=row["group"],family=row["family"])
+        print("Raster film role replay",slug,"slot",slot,row["entry"],json.dumps(receipt,sort_keys=True),flush=True)
+    fixture_raster_shader_negatives(model,candidates,replay)
+    print("Independently matched raster film roles",slug,len(candidates),flush=True)
+
+
+def fixture_raster_shader_negatives(model,candidates,replay):
+    """Valid same-stage donor bytes cannot inherit a source/bank approval."""
+    from dataclasses import replace
+    for entry in ("RasterSeedCS","RasterMipCS","RasterPS",
+                  "RetainedArgsCS","RetainedMipCS","RetainedProducerPS","RetainedLightPS","RetainedShadowVS"):
+        selected=[row for row in candidates if row["entry"]==entry]
+        if len(selected)<2:continue
+        target=selected[0]
+        slot=target["slot"]-1
+        donors=[row for row in selected[1:] if model.shaders[row["slot"]-1].blob!=model.shaders[slot].blob]
+        if not donors:continue
+        shaders=list(model.shaders)
+        shaders[slot]=replace(shaders[slot],blob=model.shaders[donors[0]["slot"]-1].blob)
+        changed=nwp_package.decode_package(nwp_package.encode_package(replace(model,shaders=shaders)),allow_dev=False)
+        need((changed.resources,changed.parameters,changed.root_signatures,changed.initialization,changed.frame,changed.audio_song)==
+             (model.resources,model.parameters,model.root_signatures,model.initialization,model.frame,model.audio_song),
+             "raster donor negative changed the typed program")
+        try:
+            replay.verify(hlsl=target["hlsl"],slot=target["ordinal"],actual_dxil=changed.shaders[slot].blob,
+                entry_point=entry,target=target["target"],thread_group=target["group"],family=target["family"])
+        except ValueError as exc:
+            need("differs from independently compiled program" in str(exc),"wrong raster donor rejection: "+str(exc))
+        else:
+            raise ValueError("different same-role raster shader inherited source approval")
 
 def fixture_pattern_negatives(model,candidates,replay):
     from dataclasses import replace
@@ -584,7 +729,7 @@ def package_one(root,sdk,slug,target,ident,dest,work,dxc):
         for entry in target["inputs"].values():z.write(source/entry["name"],"editable/"+entry["name"])
 def verify_one(root,slug,target,ident,archive,work,config,*,replay=None):
     folder=work/"editable"; folder.mkdir()
-    proof_digest=filehash(archive) if slug in (rs.JOINT_FIXTURE,rs.POSTLIGHT_FIXTURE) else None
+    proof_digest=filehash(archive) if slug in (rs.JOINT_FIXTURE,rs.POSTLIGHT_FIXTURE,rs.BUNT_FIXTURE,"theta") else None
     with zipfile.ZipFile(archive) as z:
         members=z.infolist()
         need(len(members)==len(paths(slug,target)) and {i.filename for i in members}==paths(slug,target)
@@ -635,6 +780,42 @@ def freeze_joint(root,target,ident,archive,work,cfg,*,verified=None,sdk=None):
     need(filehash(archive)==digest,"ordinary joint ZIP changed during verification")
     return result
 
+def freeze_bunt(root,target,ident,archive,work,cfg,*,verified=None,sdk=None,slug=rs.BUNT_FIXTURE):
+    """Freeze the ordinary mixed artifact and compare its exact direct child sources."""
+    import bunt_film_native as bunt
+
+    case=bunt.proof_for(slug)
+    if verified is None:
+        work.mkdir()
+        verified=verify_one(root,slug,target,ident,archive,work,cfg)
+    else:
+        stage_sources(root,target,work/"editable")
+    image,fields,digest=verified
+    source=work/"editable"/(slug+".nwgraph")
+    film=composition(source.parent,slug,target)
+    if slug=="theta":
+        import theta_film_native as theta
+        theta.trust(root,ident["source"])
+        theta_hashes=theta.check_sources(film)
+    else:
+        bunt.check_sources(film,rs.git(root,"show",ident["source"]+":samples/candytron-opening/bunt.nwgraph"),
+                       rs.git(root,"show",ident["source"]+":fixtures/release-samples/joint-material-layers/stock.nwgraph"))
+    if sdk is not None:
+        player=work/(slug+".exe")
+        env={k:v for k,v in os.environ.items() if k not in ("PYTHONPATH","PYTHONHOME")}
+        env["PYTHONDONTWRITEBYTECODE"]="1"
+        probe=subprocess.run([sys.executable,"-B",str(sdk/"tools/ci/release_sample_delivery.py"),
+                 "_pattern-program","--source",str(source),"--image",str(player)],
+                cwd=sdk,env=env,check=True,stdout=subprocess.PIPE,timeout=120)
+        need(same(rs.load(probe.stdout),pattern_program(source,image)),
+             "wrong prelaunch Bunt shipping source role closure")
+        need(filehash(player)==fields["executable_sha256"],"frozen Bunt player changed during source preflight")
+    source_hashes={role:filehash(source.parent/name) for role,name in case.sources.items()}
+    if slug=="theta":need(same(theta_hashes,source_hashes),"direct child sources differ from the selected master")
+    result=bunt.ordinary_identity(digest,image,fields,source_hashes,roles=case.sources)
+    need(filehash(archive)==digest,"ordinary Bunt ZIP changed during verification")
+    return result
+
 def toolchain(root,revision):
     from whole_film_proof import CONFIG,TOOLCHAIN
     # Setup ran on the qualified merge, export will run in the event head.
@@ -677,6 +858,14 @@ def run(command,plan,root,output,dxc=None,*,layered_native=False):
                     joint.produce(root,sdk,ident,cfg,output,work,
                                   lambda p,shipping:freeze_joint(root,targets[slug],ident,archive,p,cfg,sdk=shipping),
                                   dxc=dxc)
+                reader_cache={}
+                for slug in (rs.BUNT_FIXTURE,"theta"):
+                    if slug in targets:
+                        import bunt_film_native as bunt
+                        archive=output/(slug+"-fhd.zip")
+                        bunt.produce(root,sdk,ident,cfg,output,work,
+                                     lambda p,shipping:freeze_bunt(root,targets[slug],ident,archive,p,cfg,sdk=shipping,slug=slug),
+                                     dxc=dxc,slug=slug,reader_cache=reader_cache)
                 if layered_native:
                     import layered_material_native as layered
                     slug=rs.POSTLIGHT_FIXTURE
@@ -695,6 +884,11 @@ def run(command,plan,root,output,dxc=None,*,layered_native=False):
             # must still complete ordinary verification before failing joint.
             proof_name=rs.JOINT_FIXTURE+"-native.zip"
             if (output/proof_name).exists():inventory.add(proof_name)
+        for slug in (rs.BUNT_FIXTURE,"theta"):
+            if slug in targets:
+                import bunt_film_native as bunt
+                proof_name=bunt.proof_for(slug).archive
+                if (output/proof_name).exists():inventory.add(proof_name)
         if layered_native:
             import layered_material_native as layered
             # A typed diagnostic no-go is distinct from ordinary release
@@ -709,6 +903,7 @@ def run(command,plan,root,output,dxc=None,*,layered_native=False):
         else:
             check_shaders=nullcontext(None)
         joint_input=layered_input=None
+        raster_inputs={}
         with check_shaders as replay:
             for slug,target in sorted(targets.items()):
                 with tempfile.TemporaryDirectory(prefix="nw32-verify-") as temp:
@@ -716,6 +911,8 @@ def run(command,plan,root,output,dxc=None,*,layered_native=False):
                     verified=verify_one(root,slug,target,ident,archive,Path(temp),cfg,replay=replay)
                     if slug==rs.JOINT_FIXTURE and command=="verify":
                         joint_input=(archive,verified)
+                    if slug in (rs.BUNT_FIXTURE,"theta") and command=="verify":
+                        raster_inputs[slug]=(archive,verified)
                     if layered_native and slug==rs.POSTLIGHT_FIXTURE and command=="verify":
                         layered_input=verified
             # A malformed or unqualified new proof cannot suppress the
@@ -729,6 +926,14 @@ def run(command,plan,root,output,dxc=None,*,layered_native=False):
                     frozen,raw,anchor=freeze_joint(root,targets[rs.JOINT_FIXTURE],ident,archive,p,cfg,verified=verified)
                     result=joint.verify(root,ident,cfg,output/joint.PROOF_FILE,frozen,raw,anchor,p)
                     print("Joint Windows headless RGBA:",json.dumps(result,sort_keys=True),flush=True)
+            for slug,(archive,verified) in raster_inputs.items():
+                import bunt_film_native as bunt
+                print("All ordinary sample ZIPs verified; checking separate native proof for "+slug,flush=True)
+                with tempfile.TemporaryDirectory(prefix="nw-raster-verify-") as temp:
+                    p=Path(temp)
+                    frozen,raw=freeze_bunt(root,targets[slug],ident,archive,p,cfg,verified=verified,slug=slug)
+                    result=bunt.verify(root,ident,cfg,output/bunt.proof_for(slug).archive,frozen,raw,p/"editable",p,replay,slug)
+                    print(slug+" Windows direct/linked RGBA:",json.dumps(result,sort_keys=True),flush=True)
             if layered_input is not None:
                 slug=rs.POSTLIGHT_FIXTURE
                 print("All ordinary selected sample ZIPs independently verified; checking separate layered proof.",flush=True)
@@ -741,9 +946,15 @@ def run(command,plan,root,output,dxc=None,*,layered_native=False):
             if replay is not None and replay.compile_count:
                 print("Patterned primary verifier:",json.dumps(replay.metrics(),sort_keys=True),flush=True)
     else:
+        if "theta" in targets:
+            import theta_film_native as theta
+            theta.trust(root,ident["source"])
         if rs.JOINT_FIXTURE in targets:
             import joint_material_native as joint
             joint.require_trusted_helper(root,ident["source"])
+        if rs.BUNT_FIXTURE in targets:
+            import bunt_film_native as bunt
+            bunt.require_trusted_helper(root,ident["source"])
         if rs.POSTLIGHT_FIXTURE in targets:
             import layered_material_native as layered
             layered.trust(root,ident["source"])

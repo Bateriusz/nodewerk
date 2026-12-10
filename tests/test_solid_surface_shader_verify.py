@@ -8,6 +8,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/ci"))
 import solid_surface_shader_verify as proof
+import raster_shader_verify as raster_proof
 
 
 def mock_parts():
@@ -98,3 +99,63 @@ def test_plain_path_never_provisions_and_pinned_archive_has_no_unverified_overri
     with pytest.raises(ValueError, match="archive size/digest"):
         proof._install(tmp_path / "empty", tampered)
     assert not (tmp_path / "empty").exists()
+
+
+def raster_dump(platform,digest,entry,target,group):
+    stage=target[:2].encode()
+    header=(("; NumThreads=(%d,%d,%d)"%group).encode() if target=="cs_6_0" else
+            b"; "+({"vs_6_0":b"Vertex","ps_6_0":b"Pixel"}[target])+b" Shader")
+    entry=entry.encode()
+    return (b"; shader hash: "+digest+b"\n"+header+b"\ndefine void @"+entry+b"() {\n  ret void\n}\n"
+        b"!llvm.ident = !{!1}\n!1 = !{!\""+proof.IDENT[platform]+b"\"}\n"
+        b"!dx.shaderModel = !{!2}\n!2 = !{!\""+stage+b"\", i32 6, i32 0}\n"
+        b"!dx.entryPoints = !{!3}\n!3 = !{void ()* @"+entry+b", !\""+entry+b"\", null, !4, null}\n"
+        b"!4 = !{i32 8}\n")
+
+
+def test_raster_replay_preserves_all_ir_except_checked_pair_attribution():
+    for entry in ("RasterSeedCS","RasterDisplaceCS","RasterArgsCS","RasterOutputCS","RasterVS","RasterPS","FilmCompose"):
+        target,group,family=raster_proof.ROLES[entry]
+        role=dict(entry=entry,target=target,group=group,family=family)
+        win=raster_dump("windows",b"1"*32,entry,target,group)
+        linux=raster_dump("linux",b"2"*32,entry,target,group)
+        expected=raster_proof.program(win,"windows",b"1"*32,**role)
+        assert raster_proof.program(linux,"linux",b"2"*32,**role)==expected
+        for before,after in ((b"ret void",b"unreachable"),(b"i32 8",b"i32 4"),
+                             (b"!4 = ",b"!4 =  ")):
+            assert raster_proof.program(linux.replace(before,after),"linux",b"2"*32,**role)!=expected
+        for bad in (win.replace(proof.IDENT["windows"],proof.IDENT["linux"]),
+                    win+b"!5 = !{!1}\n",win.replace(b"i32 6, i32 0",b"i32 6, i32 1"),
+                    win.replace(b"!dx.entryPoints = !{!3}",b"!dx.entryPoints = !{!3, !3}"),
+                    win.replace(b"@"+entry.encode(),b"@UnselectedEntry"),
+                    win.replace(b"1"*32,b"3"*32),win+b"!llvm.ident = !{!1}\n"):
+            with pytest.raises(ValueError):raster_proof.program(bad,"windows",b"1"*32,**role)
+        if target=="cs_6_0":
+            with pytest.raises(ValueError,match="thread group"):
+                raster_proof.program(win.replace(b"NumThreads=",b"OtherThreads="),"windows",b"1"*32,**role)
+        else:
+            with pytest.raises(ValueError,match="graphics stage"):
+                raster_proof.program(win+b"; NumThreads=(1,1,1)\n","windows",b"1"*32,**role)
+
+
+def test_raster_replay_rejects_wrong_stage_program_header_and_role_before_tools(tmp_path):
+    for entry in ("RasterSeedCS","RasterVS","RasterPS"):
+        target,group,family=raster_proof.ROLES[entry]
+        parts=mock_parts()
+        dxil=bytearray(parts[-1][1]);struct.pack_into("<I",dxil,0,raster_proof.PROGRAM[target])
+        parts[-1]=(b"DXIL",bytes(dxil));blob=raw(parts)
+        assert raster_proof.layout(blob,target)[0]==tuple(payload for _,payload in parts[:4])
+        for wrong in set(raster_proof.PROGRAM)-{target}:
+            with pytest.raises(ValueError):raster_proof.layout(blob,wrong)
+        for offset,value in ((0,raster_proof.PROGRAM[target]+1),(12,0x101),(16,20)):
+            changed=bytearray(dxil);struct.pack_into("<I",changed,offset,value)
+            with pytest.raises(ValueError):raster_proof.layout(raw([*parts[:-1],(b"DXIL",changed)]),target)
+        with proof.SolidSurfaceReplay(archive=tmp_path/"never-provisioned") as tooling:
+            replay=raster_proof.RasterShaderReplay(tooling)
+            for role in (dict(entry_point="Unknown",target=target,thread_group=group,family=family),
+                         dict(entry_point=entry,target="cs_6_6",thread_group=group,family=family),
+                         dict(entry_point=entry,target=target,thread_group=(8,8,2),family=family),
+                         dict(entry_point=entry,target=target,thread_group=group,family="compute.nw06.generate")):
+                with pytest.raises(ValueError,match="unsupported entry"):
+                    replay.verify(hlsl="not compiled",slot=0,actual_dxil=blob,**role)
+            assert tooling.temp is None

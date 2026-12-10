@@ -3034,6 +3034,58 @@ jobs:
         python tools/verify_nw04.py --mode Full --fixture "$env:NW04_FIXTURE" --package "$env:NW04_PACKAGE" --summary-json "$env:RUNNER_TEMP\nw04-full.json"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       if: fromJSON(needs.plan.outputs.plan).groups.core
+    - name: Run sixteen bounded Bunt raster captures with the existing PackagePlayer reader
+      shell: pwsh
+      run: |
+        $dxc = (Get-Command dxc -ErrorAction Stop).Source
+        python tools/ci/bunt_raster_native.py --repo . --runtime-build build/clang-cl-dev --fixture "$env:NW04_FIXTURE" --dxc $dxc --bootstrap-provenance "$env:RUNNER_TEMP/nw01-bootstrap-provenance.json" --expected-revision $env:CI_REVISION --output "$env:RUNNER_TEMP/bunt-raster-native"
+        exit $LASTEXITCODE
+      if: fromJSON(needs.plan.outputs.plan).groups.core
+    - name: Upload bounded Bunt raster execution evidence
+      uses: actions/upload-artifact@v4
+      with:
+        name: bunt-raster-native-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: ${{ runner.temp }}/bunt-raster-native/
+        if-no-files-found: warn
+        retention-days: 7
+      if: always() && fromJSON(needs.plan.outputs.plan).groups.core
+    - name: Observe Theta source, reload and raster controls with the existing PackagePlayer reader
+      shell: pwsh
+      timeout-minutes: 12
+      run: |
+        $dxc = (Get-Command dxc -ErrorAction Stop).Source
+        python tools/ci/theta_raster_witness.py --reader-receipt "$env:RUNNER_TEMP/bunt-raster-native/receipt.json" --revision $env:CI_REVISION --dxc $dxc --out "$env:RUNNER_TEMP/theta-raster-native"
+        exit $LASTEXITCODE
+      if: >-
+        !cancelled() && fromJSON(needs.plan.outputs.plan).groups.core && fromJSON(needs.plan.outputs.plan).release_samples.theta
+    - name: Upload Theta raster image and measured attributes
+      uses: actions/upload-artifact@v4
+      with:
+        name: theta-raster-native-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: ${{ runner.temp }}/theta-raster-native/
+        if-no-files-found: warn
+        retention-days: 7
+      if: always() && fromJSON(needs.plan.outputs.plan).groups.core && fromJSON(needs.plan.outputs.plan).release_samples.theta
+    - name: Observe the retained Debris house and fragment receiver
+      shell: pwsh
+      timeout-minutes: 12
+      run: |
+        $dxc = (Get-Command dxc -ErrorAction Stop).Source
+        python tools/ci/debris_retained_native.py --reader "$env:RUNNER_TEMP/bunt-raster-native-reader-build/nodewerk-studio-preview.exe" --reader-receipt "$env:RUNNER_TEMP/bunt-raster-native/receipt.json" --bootstrap-provenance "$env:RUNNER_TEMP/nw01-bootstrap-provenance.json" --expected-revision $env:CI_REVISION --dxc $dxc --output "$env:RUNNER_TEMP/debris-retained-native"
+        exit $LASTEXITCODE
+      if: >-
+        !cancelled() && fromJSON(needs.plan.outputs.plan).groups.core &&
+        fromJSON(needs.plan.outputs.plan).release_samples['debris-village-study']
+    - name: Upload retained Debris native images and source binding
+      uses: actions/upload-artifact@v4
+      with:
+        name: debris-retained-native-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: ${{ runner.temp }}/debris-retained-native/
+        if-no-files-found: warn
+        retention-days: 7
+      if: >-
+        always() && fromJSON(needs.plan.outputs.plan).groups.core &&
+        fromJSON(needs.plan.outputs.plan).release_samples['debris-village-study']
     - name: Prepare pristine exact checkout for Work Graphs
       shell: pwsh
       run: python tools/ci/checked_worktree.py "$env:RUNNER_TEMP/wg-source"
