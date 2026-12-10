@@ -5,23 +5,26 @@ scheduled dispatch, never from the sealed program's own entry name.
 """
 import re
 
-# All three production entries use GROUP_X=GROUP_Y=8 and target cs_6_0.
+# The fixed title pass is admitted only by an explicit fixture replay call.
+# All admitted entries use (8,8,1) and target cs_6_0.
 ENTRIES = frozenset(("CSMain", "FilmPrepare", "FilmRefit"))
+_LAYERED_COMPOSITOR = "FilmCompose"
 
 
-def entry_name(entry_point):
-    if type(entry_point) is not str or entry_point not in ENTRIES:
+def entry_name(entry_point, *, layered_compositor=False):
+    admitted = {_LAYERED_COMPOSITOR} if layered_compositor else ENTRIES
+    if type(entry_point) is not str or entry_point not in admitted:
         raise ValueError("solid surface replay: unsupported Common film entry")
     return entry_point.encode("ascii")
 
 
-def validate_entry(lines, entry_point):
+def validate_entry(lines, entry_point, *, layered_compositor=False):
     """Require the scheduled compute entry, group, and exact DXIL metadata.
 
     This is a structural check only. Container validation and exact canonical
     IR comparison remain the responsibility of SolidSurfaceReplay.
     """
-    entry = entry_name(entry_point)
+    entry = entry_name(entry_point, layered_compositor=layered_compositor)
     metadata = rb'![0-9]+ = !\{void \(\)\* @' + entry + rb', !"' + entry + rb'", null, ![0-9]+, ![0-9]+\}'
     if (lines.count(b"; NumThreads=(8,8,1)") != 1
             or lines.count(b"define void @" + entry + b"() {") != 1

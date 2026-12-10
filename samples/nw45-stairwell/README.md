@@ -1,0 +1,211 @@
+# NW-45 · The stairwell and Endlight chamber
+
+A 62-second, thirteen-window production candidate. It follows selected
+`s.end.stairs01` architecture from the `sc.en01` threshold through
+`sc.es07`, then looks into the connected `wood.01` environment and
+Endlight chamber. It is not a level or a recreation of the interactive game.
+Open `nw45-stairwell.nwgraph` in Nodewerk Studio built from the same revision
+as this sample, with the version 3 rounded rectangle material field. Keep
+its five linked editable scenes and `passage.song.json` beside it.
+There are no imported visual or audio assets.
+
+| Presentation ticks (48 kHz) | Authored camera window | Child |
+|---|---|---|
+| 0–192000 | Approach from the sc.en01 side of 17164 | passage.nwgraph |
+| 192000–432000 | Two rising sc.es01 modules | passage.nwgraph |
+| 432000–576000 | 17160 / sc.es02 landing | passage.nwgraph |
+| 576000–816000 | Turn from sc.es02 toward the half-pipe based timber roof | vault.nwgraph |
+| 816000–1056000 | Cross 17155 into sc.es03; approach 17151 | vault.nwgraph |
+| 1056000–1344000 | Cross 17151 into sc.es04 | high-stair.nwgraph |
+| 1344000–1632000 | Cross 17145 and look back into warm sc.es05 | high-stair.nwgraph |
+| 1632000–1840000 | Turn back and cross 17138 from sc.es05 into sc.es06 | end-gallery.nwgraph |
+| 1840000–2048000 | The last bowed stair flight in sc.es06 | end-gallery.nwgraph |
+| 2048000–2256000 | Cross translated 17133 and reveal the wider sc.es07 roof | end-gallery.nwgraph |
+| 2256000–2484000 | Orient toward source side threshold 14790, lift and enter | wood-side.nwgraph |
+| 2484000–2708000 | Pass the fixed frame of the separate sc.en03i placement | wood-side.nwgraph |
+| 2708000–2976000 | Circle the Endlight chamber's basin and stationary grate | wood-side.nwgraph |
+
+The first seven windows and all three previous child graphs are unchanged
+from the [34-second author checkpoint](https://github.com/Bateriusz/nodewerk/issues/114#issuecomment-7465820588).
+The fourth child starts at the same camera point and direction after rebase
+`(x+32,y−10,z)` from the third child's coordinates. Camera paths, lens,
+cut timing and the final look up are the new cinematic choreography, not
+source motion reproduction. This is a match of written poses across the
+cut, not proof of equal adjacent render frames. New original score events
+for the R4 child start at 1632000. Those and all earlier events are
+unchanged; the final coda score starts at 2256000 and ends at 2976000.
+The last three windows preserve the previous 47-second four-child edit
+unchanged and begin by transforming its last camera point and forward
+vector into the original assembled sibling frame. The first point sits
+below the actual 14790 visibility bounds; the camera rises before the
+new stock opening. This is authored editorial continuity at a cut, not
+proof of uninterrupted physical movement through the original level or
+of the source portal's inherited visibility and other behavior.
+
+The score is compiled from editable procedural note/instrument controls,
+not a reconstruction of the original music or use of source recordings.
+
+See [source coverage and material limits](SOURCE-MAP.md) for what is actually
+mapped and where native/reference evidence is still required.
+
+## Ordinary Windows follow-on
+
+Use a pinned [Windows SDK developer shell](https://github.com/Bateriusz/nodewerk/blob/c496d506a5c781a56355662e2b206c731ba213c0/docs/whole-film-export.md).
+Set both path values:
+```powershell
+.\build.ps1 -SdkRoot C:\src\nodewerk -OutputDirectory C:\out\nw45-test
+```
+The wrapper validates the editable master, exports one FHD Common EXE,
+checks the exact asset and controlled sample-clock transport markers for
+thirteen cues and both endpoints at 2976000, including the SHA-256 of the
+exported `film.nwp` and the NWAS score digest declared in the master. Both
+native observations must identify those same bytes, and the EXE/package
+hashes must remain unchanged during the checks. The wrapper then reports
+the EXE SHA-256. These commands
+prepare native evidence, not proof of visual quality, audible sync or
+authoritative playback timing on RTX. The wrapper was not run on Windows
+for the previous author checkpoint.
+
+## Editable release delivery (v2)
+
+The canonical `samples/nw45-stairwell/` project now opts into the
+[editable sample-local score contract](https://github.com/Bateriusz/nodewerk/blob/fb9e8f07c4e299de45bf0259bc9eddcce632d3fc/docs/ci/editable-release-samples.md)
+introduced by PR #126. Use a Nodewerk SDK containing that qualified
+baseline for delivery. `delivery.json` declares the existing five linked
+children, exact local `passage.song.json` score, and the same NWAS SHA-256
+as the master. The score and connected clip lane both end at 2976000 ticks
+(62 seconds, 48 kHz), without a silent presentation coda.
+
+The existing `windows-release-samples` lane exports one FHD Common EXE
+and a named `nw45-stairwell-fhd.zip` with its exact editable source peers.
+The independent CI verdict verifies the actual native package, source
+identity and shader/score contracts. It does not execute this sample
+helper or introduce per-scene build jobs. This enrollment is a delivery
+migration, not a new creative revision or acceptance claim. Actual
+exact-head hosted native/ZIP qualification, real RTX playback and
+reference still/motion comparison remain separate gates.
+
+R8 corrects the local color/bump projection of three transverse brick
+walls and eighteen timber braces using the existing stock material
+contract. The R7 playback succeeded but the appearance was not accepted;
+this projection repair does not recreate the original procedural bitmap
+layers. See [R8 evidence and remaining material work](SOURCE-MAP.md#r8-material-projection-repair--stock-route-not-fidelity-approval).
+
+## R11 source-shaped north-wall bricks
+
+The saved gallery applies the new rounded rectangle array only to
+`north_terminal_masonry`. The [R10/R11 four-view comparison](evidence/north-wall-cpu-r11.png)
+shows narrower joints and rectangular brick faces in near/grazing views of
+the complete room. At the same 160x90 raster, the far and authored views
+under-resolve thin mortar: horizontal joints disappear and vertical joints
+become dotted. This does not qualify distant filtering or moving stability.
+The surface remains flat and clean: original
+wear, bitmap colors, filtering, relief and full source appearance remain open.
+The owner's rejection of the complete cinematic has not been resolved.
+
+This is the [approved R2 increment](https://github.com/Bateriusz/nodewerk/issues/114#issuecomment-7583517003).
+The selected course now exposes the decoded source's separate flat extent
+and edge width, with two horizontal copies and three ordered rows. Ground
+becomes RGB (0.25, 0.25, 0.25). R10's prelight endpoints, zero bump, course
+endpoints, unit wash and coordinates remain. All 200 objects, six lamps,
+ordinary material properties, seven other brick receivers, original camera
+tracks, clocks, bloom/tone, other children, thirteen master cues and score
+are unchanged.
+
+The [R11 receipt](evidence/north-wall-cpu-r11.json) binds the saved source,
+Studio Save/Reopen, exact scene and peer controls, four unchanged depth arrays,
+actual compiler bounds and Linux diagnostic export. These are CPU stills at
+160x90, enlarged 2x. Shipping remains Full HD. See the
+[source mapping and numeric scope](SOURCE-MAP.md#r11-source-shaped-rounded-rectangle-array).
+
+The hosted Common proof owns three 160×90 first captures. It checks all
+144 frozen RGB samples from sixteen arithmetic swatches, followed by two
+ordinary ray captures of the actual north-wall box at source tick 540000.
+Those observers retain the actual near camera, material, six lights and
+effects and remove the other 199 objects. Each arm checks all 14,400 pixels
+for finite RGB and opaque alpha. The two wall arms each check eight fixed
+source-derived RGB values at absolute error at most 0.005 per channel. The
+first wall capture must reject the after-edit values at all four joint
+positions when substituted as a stale v2 result. The same stock release
+reader and adapter must complete and retire all three sessions. The frozen
+values and the scoped adoption are recorded separately.
+[Reviewed comparator](../../fixtures/nw13/nw45-isolated-wall-roi.json) ·
+[Scoped adoption](https://github.com/Bateriusz/nodewerk/issues/114#issuecomment-7587813516)
+
+The earlier full-room hosted observation passed the swatches and failed the
+before-edit room with device removal. The after-edit room stayed pending.
+The one-shot InfoQueue follow-up reproduced removal after queue submission
+before the fence signal and later exited with an access violation
+(`0xC0000005`). The cause is unresolved. The isolated witness has one box
+and a different occlusion context. Its frozen pixels exercise lighting and
+tone mapping, while its bloom threshold is unreached there. Full-room
+physical comparison, playback, presentation, performance and owner visual
+acceptance remain open. The unchanged product continues through the
+ordinary full-HD export and independent artifact verification lanes.
+[Original observation](https://github.com/Bateriusz/nodewerk/actions/runs/48545624736) ·
+[InfoQueue follow-up](https://github.com/Bateriusz/nodewerk/actions/runs/48550532893)
+
+## R10 north-wall course candidate
+
+R10 used one intermediate existing-parameter recipe on
+`north_terminal_masonry`. The [R9/R10 image comparison](evidence/north-wall-cpu-r10.png)
+shows the actual room at near, far and grazing views plus a frame from its
+unchanged authored camera. R10 produces readable staggered blocks in these
+views. The joints remain broad and rounded, without source dirt or relief;
+this candidate is still subject to the owner's open visual rejection.
+
+Only `brick_terminal_north` changes. Its prelight endpoints become the
+constant RGB (0.3, 0.1865, 0.1255), bump height becomes zero, and ground and
+wash become unit RGB. Course low is RGB (0.12, 0.12, 0.12), high is unit RGB,
+and the existing axes, phases and half-row stagger remain. These deliberate
+neutralizations remove the earlier unrelated soft spots and broad bump
+while the selected course shape is evaluated. The other seven brick
+receivers retain their original material response. No geometry, lamps,
+ordinary material properties, camera tracks, clocks, bloom/tone, other
+children, master or score changes.
+
+The [exact R10 receipt](evidence/north-wall-cpu-r10.json) records that revision's
+source hash, ordinary Studio Save/Reopen, source/ray controls and rendering
+method. All four before/after depth arrays are identical. These are CPU
+stills at 160x90, enlarged 2x; shipping remains FHD. Current native stills,
+moving stability, source-aligned comparison and owner acceptance remain
+open. The older R9 motion and export evidence applies only to its recorded
+source, not to the current R10 candidate. See the
+[source shape and remaining work](SOURCE-MAP.md#r10-single-intermediate-course-trial).
+
+## R9 north-wall material checkpoint
+
+R9 introduced the qualified v2 postlight option for
+`north_terminal_masonry` alone. Its `brick_terminal_north` material cloned
+the existing brick color, bump and ordinary material values, then added
+independent staggered course and wash factors after lighting. The seven
+other brick receivers keep their original binding. The complete room still
+has 200 objects and six lights; its geometry, cameras, clocks, bloom and
+the other four children are unchanged.
+
+This is the first actual product application of [#140](https://github.com/Bateriusz/nodewerk/pull/140),
+following the [accepted north-wall plan](https://github.com/Bateriusz/nodewerk/issues/133#issuecomment-7482413702).
+The source was edited, saved and reopened through the ordinary Studio model.
+Studio writes the existing default Common export settings explicitly.
+Use the ordinary master and export wrapper above; no special runtime is
+required. See the [recipe and remaining visual work](SOURCE-MAP.md#r9-north-wall-product-slice).
+
+The [near/far/grazing comparison](evidence/north-wall-cpu-r9.png) and
+[eight-sample authored-camera traverse](evidence/gallery-traverse-cpu-r9.gif)
+show actual Nodewerk CPU output from the complete room, with the original
+lamps, bloom and tone chain. The left panels retain the clone and existing
+prelight/bump while disabling only postlight; the right panels use R9.
+The stills use diagnostic cameras at 160x90, and the traverse uses the
+unchanged authored camera at 96x54. Nearest-neighbor enlargement and sparse
+motion sampling are explicitly labeled. The shipping graph remains FHD.
+The [receipt](evidence/north-wall-cpu-r9.json) binds these results to the
+published source tree and records the source, ray, depth and export controls.
+
+The field is visibly active, but the result is soft periodic spots rather
+than convincing brick courses, mortar and surface wear. The authored
+traverse also gives the selected wall little screen area. This is a
+failed visual comparison to guide the next correction, not fidelity
+progress inferred from an RGB difference. The prior owner visual rejection
+remains open; do not extend this recipe to other children as accepted
+reconstruction. The CPU images and Linux diagnostic export establish no
+native image parity, real-time playback or physical RTX performance.

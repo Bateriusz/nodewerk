@@ -37,6 +37,64 @@ rather than receiving the default capability identity implicitly.
 excluded from canonical semantic bytes, semantic hashes, seed derivation, and
 exported content.
 
+## NW-06 compiler settings
+
+The raster scene route recognizes six optional settings with explicit unsigned
+32-bit types. Their absence is preserved in canonical settings and source
+emission, so a graph that omits them retains its existing canonical identity.
+
+| Setting | Accepted authored value | NW-06 value when absent |
+| --- | --- | --- |
+| `nw06_ticks_per_second` | `48000` | `48000` |
+| `nw06_output_width` | integer from `2` through `8192` | resolved from the retained graph |
+| `nw06_output_height` | integer from `2` through `8192` | resolved from the retained graph |
+| `nw06_frames_in_flight` | `2` | `2` |
+| `nw06_frame_step_numerator` | integer from `1` through `4294967295` | `1` |
+| `nw06_frame_step_denominator` | integer from `1` through `4294967295` | `1` |
+
+Width and height must be authored together or both omitted. The rational
+numerator and denominator are independent optional fields and remain exactly
+as authored after decimal normalization; `800/2` and `400/1` have different
+semantic identities. No fraction reduction or floating-point conversion takes
+place. The source contract and the effective raster size are checked before
+shader compilation or output publication. See
+[the raster route contract](nw06-procedural-scene.md#source-settings-and-ordinary-export)
+for resolution precedence and the fixed two-frame export contract.
+
+Each occurrence is checked before it can replace an earlier setting. A valid
+duplicate uses the last value; an invalid occurrence followed by a valid one
+still rejects the document at the invalid line. The native decoded token must
+contain ASCII digits only, without signs, decimal points, or Unicode digits.
+Leading zeroes are normalized before optimizer and materialized IR identity:
+`0800` and `800` describe the same value. Native double-quote concatenation and
+two-digit `\xHH` escapes are decoded first, so `8"00"` and
+`"\x38\x30\x30"` also denote `800`. Unterminated quotes and non-ASCII token
+separators are rejected. The same six bounds apply to programmatic documents;
+this is an explicit field list, not acceptance of arbitrary `nw06_*` keys.
+Physical source lines end only at LF, matching the native reader. CRLF remains
+valid, and CR, vertical tab and form feed can separate tokens within a physical
+line. Unicode line separators cannot terminate a value or comment or introduce
+another setting. Public validation reads the original UTF-8 bytes without
+universal-newline conversion, and diagnostic line numbers count physical LFs.
+
+Studio binds canonical evaluation to the current document model. It retains
+the original source bytes when that model is unchanged and emits its current
+semantic source after a programmatic edit. Saving reparses the actual saved
+bytes, so source diagnostic lines refer to the current file. The source writer
+preserves omitted residency on unchanged Noise2D and torus recipe declarations;
+an explicit residency or residency edit is emitted as authored. This retains
+the established Python IR defaults and existing package identities.
+
+Canonical source identity and optimized export identity are separate domains.
+When the native source helper rejects a graph, Studio reports
+`semantic_digest_provenance: nw02-rejected`, a noncanonical authoring
+fingerprint, and the source-linked rejection diagnostics. An unavailable helper
+uses the distinct `python-fallback` state; malformed helper output is an error.
+Neither state is presented as canonical proof. In particular, the existing
+NW-07 settings still produce native source diagnostics while the specialized
+ordinary IR export route remains available; this correction adds no global
+canonical-source gate to export.
+
 ## Versioning and migrations
 
 - Schema version `1` is current.

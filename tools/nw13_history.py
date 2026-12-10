@@ -270,21 +270,27 @@ def build_stateful_package(document, *, optimized, allow_test_payloads, frames_i
             if scene.film_lanes[0] is not None:
                 generated.append(replace(generated[0],specialization_id="nw13.4.particles."+spec.film_id,
                                          entry_point="FilmParticles"))
-        with tempfile.TemporaryDirectory(prefix="nw13-history-base-") as scratch:
-            path = Path(scratch) / "base.nwp"
-            dxc = nw09_export.resolve_history_dxc(path, dxc_executable, allow_test_payloads=allow_test_payloads)
-            compiled = compiler.compile_package(
-                document.source_name, path, document=document,
-                generated_shaders_override=generated,
-                film_reconstruction=reconstruction,
-                shader_thread_group=group, dispatch_groups=dispatch.groups,
-                image_width=width, image_height=height,
-                semantic_digest_override=optimized.materialized_semantic_digest(),
-                semantic_digest_test_identity=allow_test_payloads,
-                allow_test_payloads=allow_test_payloads, allow_unpinned_dxc=allow_unpinned_dxc,
-                dxc_executable=dxc, optimization=optimization, cache_dir=cache_dir,
-            )
-            package = nwp.decode_package(path.read_bytes())
+        native_uhd = None
+        if compiler._native_uhd_document(document):
+            if allow_test_payloads or allow_unpinned_dxc or reconstruction or frames_in_flight != 2:
+                raise ValueError("native UHD History requires ordinary two-slot release assembly")
+            native_uhd = compiler._compile_native_uhd_model(document,
+                semantic_digest=optimized.materialized_semantic_digest(), generated_shaders_override=generated,
+                dxc_executable=dxc_executable, cache_dir=cache_dir, optimization=optimization)
+            package = native_uhd.model
+        else:
+            with tempfile.TemporaryDirectory(prefix="nw13-history-base-") as scratch:
+                path = Path(scratch) / "base.nwp"
+                dxc = nw09_export.resolve_history_dxc(path, dxc_executable, allow_test_payloads=allow_test_payloads)
+                compiled = compiler.compile_package(
+                    document.source_name, path, document=document, generated_shaders_override=generated,
+                    film_reconstruction=reconstruction, shader_thread_group=group, dispatch_groups=dispatch.groups,
+                    image_width=width, image_height=height,
+                    semantic_digest_override=optimized.materialized_semantic_digest(),
+                    semantic_digest_test_identity=allow_test_payloads,
+                    allow_test_payloads=allow_test_payloads, allow_unpinned_dxc=allow_unpinned_dxc,
+                    dxc_executable=dxc, optimization=optimization, cache_dir=cache_dir)
+                package = nwp.decode_package(path.read_bytes())
     except (ValueError, KeyError, TypeError, OSError, compiler.CompilerError) as exc:
         raise nw09_export.StatefulExportError(str(exc), getattr(exc, "diagnostics", ())) from exc
 
@@ -386,6 +392,8 @@ def build_stateful_package(document, *, optimized, allow_test_payloads, frames_i
     diagnostics = nwp.validate_package_model(stateful)
     if diagnostics:
         raise nw09_export.StatefulExportError("typed scene History package is invalid", diagnostics)
+    if native_uhd is not None:
+        compiled = native_uhd.final_report(stateful)
     return stateful, {
         "format": nw09_export.NW09_EXPORT_FORMAT, "version": nw09_export.NW09_EXPORT_VERSION,
         "stateful": True, "fixed_step": {

@@ -139,8 +139,9 @@ def test_cache_contracts_static_ancestors_but_stops_at_animation(monkeypatch):
     rows, curves, _ = table._object_records(*args,portable=True)
     by_id = dict(zip(objects,table.OBJECT.iter_unpack(rows)))
     assert set(wire.cached(src))=={"peer"}
-    assert len(inverted)==4 and peer.local_matrix(0) not in inverted
-    assert moving.local_matrix(0) not in inverted
+    # Anchor and top have equal source transforms. The static child below
+    # moving uses the analytic local inverse; only top is inverted here.
+    assert inverted==[top.local_matrix(0),shared.local_matrix(0),child.local_matrix(0)]
     for name in objects:
         i=ids[name]*table.OBJECT.size
         if name=="moving":
@@ -653,6 +654,53 @@ def test_historical_direct_uses_unchanged_legacy_cached_policy(monkeypatch):
     direct=whole.scene_program(clip,0,16,1)[0]
     monkeypatch.setattr(wire,"inverse_local",lambda *a: pytest.fail("historical path selected portable inverse"))
     assert whole.scene_program(clip,0,16,1)[0]==direct
+
+
+def test_portable_tripod_rods_follow_animated_parent_with_exact_local_inverse(monkeypatch):
+    graph = whole.compiler.load_graph(ROOT / "samples/theta/tripod_array.nwgraph")
+    film_root = whole.compiler._reachable_shader_roots(graph)[0]
+    film, _, _ = whole.nw13_film.admit_film(graph, film_root, portable_scene=True)
+    objects = film[3].objects
+    ids = {name: i for i, name in enumerate(objects)}
+    geometry = {obj.geometry: 0 for obj in objects.values()}
+    materials = {obj.material: 0 for obj in objects.values()}
+    rods = [f"edge_{group}_{edge}" for group in range(3) for edge in ("01", "02")]
+
+    def rows(y):
+        changed = dict(objects)
+        for name in rods:
+            obj = objects[name]
+            x, orig_y, z = obj.rotation
+            assert x == 19.01280518072315 and orig_y == 0 and abs(z) == 147.93805631718644
+            assert obj.scale == (1, 1, 1) and not obj.tracks
+            changed[name] = replace(obj, rotation=(x, y, z))
+        data, curves, _ = table._object_records(
+            list(changed.values()), ids, materials, geometry, SimpleNamespace(objects=changed), portable=True)
+        for name in rods:
+            parent = ids[objects[name].parent]
+            parent_row = table.OBJECT.unpack_from(data, parent * table.OBJECT.size)
+            first, count = parent_row[14:16]
+            assert count > 1 and parent_row[18] == table.NONE
+            assert struct.pack("<16f", *parent_row[19:]) == IDENTITY_BYTES
+            keys = [table.KEY.unpack_from(curves, (first + i) * table.KEY.size) for i in range(count)]
+            assert keys[0][0] == 0 and keys[-1][0] > 0 and keys[0][1:4] != keys[-1][1:4]
+
+            child_row = table.OBJECT.unpack_from(data, ids[name] * table.OBJECT.size)
+            assert child_row[0] == child_row[18] == parent
+            assert not any(child_row[i] for i in (13, 15, 17))
+            expected = bytes(4) if y == 0 else struct.pack("<f", -math.sin(math.radians(y)))
+            assert struct.pack("<f", child_row[21]) == expected
+        return bytes(data), bytes(curves)
+
+    angle = math.radians(147.93805631718644)
+    host_cos = math.cos
+    def alternate_cos(a):
+        return math.nextafter(host_cos(a), math.inf) if abs(a) == angle else host_cos(a)
+    for y in (0., 1e-14, -1e-14):
+        expected = rows(y)
+        with monkeypatch.context() as alternate:
+            alternate.setattr(math, "cos", alternate_cos)
+            assert rows(y) == expected
 
 
 def test_live_segments_match_jump_and_only_narrow_after_contraction(monkeypatch):

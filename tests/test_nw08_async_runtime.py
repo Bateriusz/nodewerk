@@ -946,6 +946,12 @@ def test_authoring_overlay_dependency_invalidates_init_dispatches(
     # bound resources), not just retained-object counts.
     assert "std::string AuthoringInitDispatchSignature(" in cpp
     assert "authoring_init_dispatch_signatures_" in cpp
+    # The read-only multipart part table is a dependency of the indirect-args
+    # dispatch. A writable binding changes the signature and the dirty set.
+    assert "init_bound_resources.emplace_back(resource_id, usage_state)" in cpp
+    assert "AuthoringAppendU32(&init_binding_signature, static_cast<std::uint32_t>(usage_state))" in cpp
+    assert "const std::uint32_t bound_resource_id = bound.first;" in cpp
+    assert "if (bound.second != D3D12_RESOURCE_STATE_UNORDERED_ACCESS) continue;" in cpp
     assert "authoring_dirty_resource_ids_" in cpp
     assert "authoring_reused_root_signature_ids_" in cpp
     assert "authoring_reused_pipeline_ids_" in cpp
@@ -955,6 +961,8 @@ def test_authoring_overlay_dependency_invalidates_init_dispatches(
     assert "authoring_resources_clean" in skip_block
     assert "authoring_root_reused" in skip_block
     assert "authoring_pipeline_reused" in skip_block
+    assert 'init_root_record->convention == "compute.nw06.raster_init.v2"' in cpp
+    assert "authoring_reload_in_progress_ && !multipart_init" in skip_block
     assert "authoring_signature_unchanged" in skip_block
     assert "continue;" in skip_block
     # The skip happens before the command list is reset or the dispatch is

@@ -1,0 +1,300 @@
+"""Boundaries that keep fast feedback scoped and manual execution source-bound."""
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import shutil
+import subprocess
+import sys
+import textwrap
+from types import SimpleNamespace
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools/ci"))
+import development as dev
+
+
+@pytest.fixture
+def test_root(tmp_path):
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    (tests / "test_small.py").write_text("def test_ok():\n    assert True\n", encoding="utf-8")
+    return tmp_path
+
+
+@pytest.mark.parametrize("value", ["[]", "{}", '[1]', '["--help"]', '["tests"]',
+    '["tests/../test_small.py"]', '["/tests/test_small.py"]', '["tests//test_small.py"]',
+    '["tests/test_missing.py"]', '["tests/test_small.py", "tests/test_small.py"]',
+    '["tests/test_small.py::--collect-only"]', '["tests/test_small.py::"]',
+    '["tests/test_small.py\\n--help"]', '["tests/test_small.py --help"]'])
+def test_selector_rejects_empty_escaping_unknown_or_option_inputs(test_root, value):
+    with pytest.raises(ValueError):
+        dev.selectors(value, test_root)
+
+
+def test_selector_accepts_file_or_specific_parameter_as_data(test_root):
+    choices = ["tests/test_small.py::test_ok[a b;$(no-shell)]"]
+    assert dev.selectors(json.dumps(choices), test_root) == choices
+    assert dev.selectors('["tests/test_small.py"]', test_root) == ["tests/test_small.py"]
+
+
+def test_selector_rejects_symlink_even_within_test_directory(test_root):
+    (test_root / "tests/link.py").symlink_to(test_root / "tests/test_small.py")
+    with pytest.raises(ValueError, match="symlinks"):
+        dev.selectors('["tests/link.py"]', test_root)
+
+
+def _focused_subprocess(root, selected):
+    code = """
+import json, os, sys
+from pathlib import Path
+sys.path.insert(0, os.environ['DEVELOPMENT_MODULE'])
+import development
+root = Path.cwd()
+selected = development.selectors(os.environ['FOCUSED_SELECTION'], root)
+raise SystemExit(development.focused(selected, root / 'out', {'role': 'focused-tests'}, root))
+"""
+    result = subprocess.run([sys.executable, "-c", code], cwd=root,
+        env={**os.environ, "DEVELOPMENT_MODULE": str(ROOT / "tools/ci"),
+             "FOCUSED_SELECTION": json.dumps(selected), "PYTEST_ADDOPTS": "--collect-only"},
+        capture_output=True, text=True)
+    record = json.loads((root / "out/focused-receipt.json").read_text())
+    return result, record
+
+
+def test_focused_executes_selected_nodes_and_ignores_ambient_options(test_root):
+    (test_root / "tests/test_other.py").write_text("raise RuntimeError('must not collect')\n")
+    result, record = _focused_subprocess(test_root, ["tests/test_small.py::test_ok"])
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert record["collected"] == ["tests/test_small.py::test_ok"]
+    assert record["results"] == {"tests/test_small.py::test_ok": {
+        "setup": "passed", "call": "passed", "teardown": "passed"}}
+
+
+@pytest.mark.parametrize("source", [
+    "import pytest\ndef test_ok():\n    pytest.skip('not executed')\n",
+    "import pytest\npytest.skip('whole module', allow_module_level=True)\n",
+    "def test_ok():\n    assert False\n",
+    "# No tests\n",
+])
+def test_focused_cannot_pass_failed_skipped_or_empty_collection(test_root, source):
+    (test_root / "tests/test_small.py").write_text(source)
+    result, record = _focused_subprocess(test_root, ["tests/test_small.py"])
+    assert result.returncode != 0
+    assert record["exit_code"] != 0
+
+
+def test_build_failures_stop_before_later_commands_and_record_nonzero(tmp_path, monkeypatch):
+    manifest = tmp_path / "benchmarks/toolchain-manifest.v1.json"
+    manifest.parent.mkdir()
+    manifest.write_text('{}')
+    monkeypatch.setattr(dev, "os", SimpleNamespace(name="nt"))
+    calls = []
+    def run(command, **kwargs):
+        calls.append(command)
+        return SimpleNamespace(returncode=17 if len(calls) == 2 else 0)
+    monkeypatch.setattr(dev.subprocess, "run", run)
+    output = tmp_path / "build"
+    assert dev.build(output, {"role": "buildability"}, tmp_path) == 17
+    record = json.loads((output / "build-receipt.json").read_text())
+    assert len(calls) == 2 and record["commands"][-1]["exit_code"] == 17
+    assert record["status"] == "failure" and not record["outputs"]
+
+
+def test_successful_command_without_executable_is_not_a_pass(tmp_path, monkeypatch):
+    manifest = tmp_path / "benchmarks/toolchain-manifest.v1.json"
+    manifest.parent.mkdir()
+    manifest.write_text('{}')
+    monkeypatch.setattr(dev, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(dev.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=0))
+    output = tmp_path / "build"
+    with pytest.raises(ValueError, match="missing built executable"):
+        dev.build(output, {"role": "buildability"}, tmp_path)
+    assert json.loads((output / "build-receipt.json").read_text())["status"] == "failure"
+
+
+def test_build_commands_cover_native_tools_and_reuse_local_headers(tmp_path):
+    commands = dict(dev.build_commands(tmp_path / "out", tmp_path))
+    assert commands["build-compiler-player"][-5:] == ["--target", "nodewerkc", "nw_procedural_image_player", "--parallel", "2"]
+    assert "-DCMAKE_BUILD_TYPE=Debug" in commands["configure-studio"]
+    assert f"-DNW_STUDIO_RUNTIME_BUILD_DIR={tmp_path / 'out/runtime'}" in commands["configure-studio"]
+    assert commands["build-studio"][-4:] == ["--target", "nodewerk-studio-preview", "--parallel", "2"]
+    assert not any(part in ("pytest", "--film-capture") for command in commands.values() for part in command)
+
+
+def test_output_manifest_is_bound_to_actual_bytes(tmp_path):
+    for relative in dev.BUILD_OUTPUTS.values():
+        path = tmp_path / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"MZfixture")
+    first = dev.output_hashes(tmp_path)
+    (tmp_path / dev.BUILD_OUTPUTS["compiler"]).write_bytes(b"MZdifferent")
+    assert dev.output_hashes(tmp_path)["compiler"]["sha256"] != first["compiler"]["sha256"]
+    with pytest.raises(ValueError, match="diagnostic-player"):
+        dev.output_hashes(tmp_path, diagnostic=True)
+
+
+def test_fixture_outputs_follow_the_real_cmake_staging_function(tmp_path):
+    """Evaluate the real CMake path policy, without pretending to compile on Windows."""
+    project = (ROOT / "CMakeLists.txt").read_text()
+    outputs = {**dev.BUILD_OUTPUTS, **dev.DIAGNOSTIC_OUTPUTS}
+    helper = ROOT / "cmake/DependencyCheck.cmake"
+    for role, relative in outputs.items():
+        if role in ("compiler", "studio"):
+            continue
+        target = PurePosixPath(relative).stem
+        fixture = re.search(r'nw_attach_dependency_check\(' + re.escape(target) + r' "([^"]+)"\)', project).group(1)
+        build_root = (tmp_path / PurePosixPath(relative).parts[0]).as_posix()
+        script = tmp_path / "paths.cmake"
+        script.write_text(
+            f'include("{helper.as_posix()}")\n'
+            'set(Python3_Interpreter_FOUND FALSE)\n'
+            f'set(CMAKE_BINARY_DIR "{build_root}")\n'
+            'function(set_target_properties target)\n'
+            '  message("ACTUAL_PROPERTIES=${ARGV}")\n'
+            'endfunction()\n'
+            f'nw_attach_dependency_check({target} "{fixture}")\n')
+        result = subprocess.run(["cmake", "-P", str(script)], capture_output=True, text=True)
+        assert result.returncode == 0, result.stderr
+        expected = (tmp_path / relative).parent.as_posix()
+        assert "RUNTIME_OUTPUT_DIRECTORY;" + expected + ";" in result.stderr
+
+
+def test_diagnostic_bundle_contains_only_bound_general_outputs(tmp_path):
+    import hashlib
+    output = tmp_path / "out"
+    for relative in {**dev.BUILD_OUTPUTS, **dev.DIAGNOSTIC_OUTPUTS}.values():
+        path = output / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"MZfixture")
+    (tmp_path / "benchmarks").mkdir()
+    (tmp_path / "benchmarks/toolchain-manifest.v1.json").write_text('{}')
+    (tmp_path / "fixtures/nw03").mkdir(parents=True)
+    (tmp_path / "fixtures/nw03/math_noise.nwgraph").write_text('input')
+    record = {"outputs": dev.output_hashes(output, diagnostic=True), "claim": "diagnostic-build-only"}
+    dev.stage_diagnostics(output, record, tmp_path)
+    bundle = output / "bundle"
+    hashes = json.loads((bundle / "sha256.json").read_text())
+    assert all(hashlib.sha256((bundle / name).read_bytes()).hexdigest() == digest
+               for name, digest in hashes.items())
+    assert {item["download_path"] for item in record["outputs"].values()} <= set(hashes)
+    assert "not production demos, qualified hardware bundles" in (bundle / "README.md").read_text()
+    assert not any(Path(name).is_absolute() for name in hashes)
+
+
+def test_context_binds_the_exact_merge_parents_and_tree(tmp_path, monkeypatch):
+    base, head, merge, tree = (char * 40 for char in "abcd")
+    repository = {"full_name": "Bateriusz/nodewerk"}
+    payload = {"number": 234, "repository": repository,
+               "pull_request": {"base": {"ref": "main", "sha": base, "repo": repository},
+                                "head": {"sha": head, "repo": repository}}}
+    event = tmp_path / "event.json"
+    event.write_text(json.dumps(payload))
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
+    for key, value in {"GITHUB_SHA": merge, "GITHUB_EVENT_NAME": "pull_request",
+                       "GITHUB_REF": "refs/pull/234/merge", "GITHUB_REPOSITORY": "Bateriusz/nodewerk",
+                       "GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "2"}.items():
+        monkeypatch.setenv(key, value)
+    responses = {("rev-parse", "HEAD"): merge, ("rev-parse", "HEAD^{tree}"): tree,
+                 ("status", "--porcelain", "--untracked-files=no"): "",
+                 ("rev-list", "--parents", "-n", "1", merge): f"{merge} {base} {head}",
+                 ("rev-list", "--first-parent", "refs/remotes/origin/main"): base}
+    monkeypatch.setattr(dev, "git", lambda root, *args: responses[args])
+    monkeypatch.setattr(dev.release_samples, "git", lambda root, *args: responses[args].encode())
+    identity = dev.context(tmp_path)
+    assert identity["tree"] == tree and identity["head_sha"] == head
+    actual_base = "e" * 40
+    responses[("rev-list", "--parents", "-n", "1", merge)] = f"{merge} {actual_base} {head}"
+    responses[("rev-list", "--first-parent", "refs/remotes/origin/main")] = actual_base + "\n" + base
+    identity = dev.context(tmp_path)
+    assert identity["base_sha"] == actual_base and identity["advertised_base_sha"] == base
+    responses[("rev-list", "--parents", "-n", "1", merge)] = f"{merge} {head} {base}"
+    with pytest.raises(ValueError, match="parents"):
+        dev.context(tmp_path)
+
+
+def test_manual_context_rejects_another_attempt_or_checkout(tmp_path, monkeypatch):
+    sha = "a" * 40
+    identity = {"source_sha": sha, "source_ref": "refs/heads/topic", "repository": "Bateriusz/nodewerk",
+                "run_id": "123", "run_attempt": "1", "role": "focused-tests"}
+    for key, value in {"GITHUB_SHA": sha, "GITHUB_EVENT_NAME": "workflow_dispatch",
+                       "GITHUB_REF": "refs/heads/topic", "GITHUB_REPOSITORY": "Bateriusz/nodewerk",
+                       "GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "2",
+                       "NW_CI_CONTEXT": json.dumps(identity)}.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(dev, "git", lambda root, *args: "" if args[0] == "status" else sha)
+    with pytest.raises(ValueError, match="manual context"):
+        dev.context(tmp_path)
+    monkeypatch.setenv("GITHUB_SHA", "b" * 40)
+    with pytest.raises(ValueError, match="exact workflow source"):
+        dev.context(tmp_path)
+
+
+def _workflow(name):
+    return (ROOT / ".github/workflows" / name).read_text()
+
+
+def _guard(workflow, pr=None, **changes):
+    assert shutil.which("node"), "Node is required to exercise the actual workflow authorization script"
+    sha = "a" * 40
+    request = {
+        "context": {"eventName": "workflow_dispatch", "sha": sha, "ref": "refs/heads/topic",
+                    "repo": {"owner": "Bateriusz", "repo": "nodewerk"}, "runId": 123},
+        "pr": pr or {"number": 234, "state": "open", "head": {"sha": sha, "ref": "topic",
+            "repo": {"full_name": "Bateriusz/nodewerk"}}, "base": {"ref": "main", "sha": "b" * 40}},
+        "main": {"sha": sha},
+    }
+    request.update(changes.pop("payload", {}))
+    script = textwrap.dedent(re.search(r"        script: \|\n((?:          .*(?:\n|$))+)",
+                                      _workflow(workflow)).group(1))
+    harness = """
+const data = JSON.parse(process.env.PROBE_DATA);
+const context = data.context;
+const github = {rest: {pulls: {get: async () => ({data: data.pr})}, repos: {getCommit: async () => ({data: data.main})}}};
+const core = {setOutput: (key, value) => process.stdout.write(value)};
+try { await (async () => { SCRIPT })(); }
+catch (error) { process.stderr.write(error.message); process.exitCode = 1; }
+""".replace("SCRIPT", script)
+    return subprocess.run(["node", "--input-type=module", "-e", harness], capture_output=True, text=True,
+        env={**os.environ, "PROBE_DATA": json.dumps(request), "EXPECTED_SOURCE": sha,
+             "EXPECTED_PR": "234", "SELECTED_RUNNER": "ubuntu", "GITHUB_RUN_ATTEMPT": "2", **changes})
+
+
+@pytest.mark.parametrize("workflow", ["pr-focused-tests.yml", "diagnostic-artifacts.yml"])
+def test_actual_manual_guard_accepts_only_matching_open_source(workflow):
+    result = _guard(workflow)
+    assert result.returncode == 0, result.stderr
+    identity = json.loads(result.stdout)
+    assert identity["source_ref"] == "refs/heads/topic" and identity["run_attempt"] == "2"
+    assert _guard(workflow, EXPECTED_SOURCE="c" * 40).returncode != 0
+    for field, value in [("state", "closed"), ("head", {"sha": "c" * 40, "ref": "topic",
+            "repo": {"full_name": "Bateriusz/nodewerk"}}), ("base", {"ref": "other", "sha": "b" * 40})]:
+        pr = {"number": 234, "state": "open", "head": {"sha": "a" * 40, "ref": "topic",
+            "repo": {"full_name": "Bateriusz/nodewerk"}}, "base": {"ref": "main", "sha": "b" * 40}}
+        pr[field] = value
+        assert _guard(workflow, pr).returncode != 0
+
+
+def test_focused_guard_rejects_main_and_foreign_branch_context():
+    request = {"context": {"eventName": "workflow_dispatch", "sha": "a" * 40, "ref": "refs/heads/main",
+        "repo": {"owner": "Bateriusz", "repo": "nodewerk"}, "runId": 123}}
+    assert _guard("pr-focused-tests.yml", payload=request).returncode != 0
+    assert _guard("pr-focused-tests.yml", SELECTED_RUNNER="self-hosted").returncode != 0
+    assert _guard("diagnostic-artifacts.yml", EXPECTED_PR="0").returncode != 0
+
+
+def test_workflow_roles_are_separate_and_authorization_precedes_checkout():
+    fast = _workflow("pr-build.yml")
+    assert "'on':\n  pull_request:" in fast and "workflow_dispatch:" not in fast
+    assert "types: [opened, reopened, synchronize]" in fast
+    assert re.findall(r"^  ([a-z0-9-]+):\n    runs-on:", fast, re.M) == ["pr-build"]
+    for name in ("pr-focused-tests.yml", "diagnostic-artifacts.yml"):
+        workflow = _workflow(name)
+        assert "'on':\n  workflow_dispatch:" in workflow and "\n  pull_request:" not in workflow
+        assert workflow.index("id: authorize") < workflow.index("uses: actions/checkout")
+        assert "persist-credentials: false" in workflow
+        assert "contents: read" in workflow and "pull-requests: read" in workflow
+        assert ": write" not in workflow
+        assert "ci-verdict" not in workflow

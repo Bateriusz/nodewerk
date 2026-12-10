@@ -3,9 +3,9 @@
 The runtime reads one packed inverse per static chunk, not its individual
 authored TRS lanes. Preserve the authoritative source controls through
 rotation and composition; narrow only the composed matrix. The broad phase derives its bounds from
-that same packed matrix. This policy is limited to world-static frames that
-cannot supply a cached block to an animated frame. No epsilon snapping: a
-genuinely tiny authored angle is preserved.
+that same packed matrix. The world cache is limited to world-static frames
+outside animated chains. The scene writer also uses inverse_local for an
+untracked child's local block immediately beneath an animated parent.
 """
 from decimal import Context, Decimal, ROUND_HALF_EVEN, localcontext
 from fractions import Fraction

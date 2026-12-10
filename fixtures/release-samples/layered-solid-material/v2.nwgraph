@@ -1,0 +1,21 @@
+nwgraph 1
+profile nw.common.d3d12.fl12_0.sm6_0.v1 sha256:v1:d2c53aeaebb76024b3ec89f59814a00e84aaa5131e190a802ede0a956302e17a
+setting deterministic true
+setting frequency_policy strict
+setting nw05_output_height 1080
+setting nw05_output_width 1920
+setting optimization O2
+node corridor_render nw.render.film@1.0.0 frequency=frame residency=gpu
+  input shader film.out
+node film nw.shader.film@1.0.0 frequency=frame residency=logical
+  param production "{\"effects\":{\"bloom\":{\"intensity\":0,\"radius\":0,\"threshold\":1}},\"geometry_budget\":{},\"rendering\":{\"epsilon\":0.002,\"height\":1080,\"max_distance\":20,\"max_steps\":96,\"miss_radiance\":[0.012,0.011,0.014],\"reflection_bounces\":0,\"samples\":1,\"shadows\":true,\"width\":1920,\"work_profile\":\"production-v1\"},\"solid_surface\":{\"materials\":{\"layered\":{\"bump\":{\"axes\":[[1.25,0,0],[0,1.5,0]],\"height\":-0.12,\"phase\":[0.625,0.5]},\"color\":{\"axes\":[[1,0,0],[0,1,0]],\"high\":[0.85,0.39,0.2],\"low\":[0.25,0.24,0.21],\"phase\":[0.5,0.5]},\"postlight\":{\"course\":{\"axes\":[[-0.88,0,0],[0,-1.32,0]],\"high\":[0.5,0.4,0.3],\"low\":[0.25,0.25,0.25],\"phase\":[0.125,0.375],\"stagger\":true},\"ground\":[0.5,0.5,0.5],\"wash\":{\"axes\":[[-0.21,0,0],[0,-0.12,0]],\"high\":[0.25,0.5,0.5],\"low\":[0.5,0.5,0.5],\"phase\":[0.1875,0.375]}}},\"plaster\":{\"bump\":{\"axes\":[[1.25,0,0],[0,1.5,0]],\"height\":-0.12,\"phase\":[0.625,0.5]},\"color\":{\"axes\":[[1,0,0],[0,1,0]],\"high\":[0.85,0.39,0.2],\"low\":[0.25,0.24,0.21],\"phase\":[0.5,0.5]}}},\"version\":2}}"
+  param scene "{\"bounds\":{\"maximum\":[16,16,16],\"minimum\":[-16,-16,-16]},\"cameras\":[{\"id\":\"eye\",\"shots\":[{\"end_tick\":2400,\"id\":\"surface\",\"position\":[0,0,7],\"projection\":{\"aspect\":1.7777777777777777,\"far\":20,\"fov_degrees\":45,\"near\":0.1},\"start_tick\":0,\"target\":[0,0,0],\"up\":[0,1,0]}]}],\"cues\":[{\"id\":\"left_on\",\"tick\":0},{\"id\":\"right_on\",\"tick\":1200}],\"cuts\":[1200],\"duration_ticks\":2400,\"format\":\"nw13.scene\",\"lights\":[{\"color\":[1.0,1.0,1.0],\"id\":\"left\",\"intensity\":12,\"kind\":\"point\",\"position\":[-0.07,0.17,0.77],\"range\":1.1},{\"color\":[1.0,1.0,1.0],\"id\":\"right\",\"intensity\":12,\"kind\":\"point\",\"position\":[0.07,0.17,0.77],\"range\":1.1}],\"materials\":[{\"base_color\":[0.5,0.5,0.5,1.0],\"id\":\"plaster\",\"roughness\":0.65,\"specular\":0.5},{\"base_color\":[0.25,0.2,0.17,1.0],\"id\":\"trim\"},{\"base_color\":[0.5,0.5,0.5,1.0],\"id\":\"layered\",\"roughness\":0.65,\"specular\":0.5}],\"objects\":[{\"geometry\":\"panel\",\"id\":\"unchanged_shared\",\"material\":\"plaster\",\"transform\":{\"position\":[-2.25,0,0]}},{\"geometry\":\"panel\",\"id\":\"selected\",\"material\":\"layered\",\"transform\":{\"position\":[0.28,-0.14,-0.1],\"rotation\":[12,19,7],\"scale\":[-1.25,0.875,0.75]}},{\"geometry\":\"panel\",\"id\":\"unrelated_stock\",\"material\":\"trim\",\"transform\":{\"position\":[2.25,0,0]}}],\"tick_rate_hz\":48000,\"version\":1}"
+  input geometry panel.out
+node hotel_screen nw.render.present@1.0.0 frequency=frame residency=gpu
+  input image corridor_render.image
+node panel nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 1 1 0.25
+layout corridor_render 1440 300
+layout film 1220 300
+layout hotel_screen 1660 300
+layout panel 1000 0
