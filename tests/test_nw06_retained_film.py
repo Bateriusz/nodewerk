@@ -129,6 +129,7 @@ def mixed_program(tmp_path):
            "bunt":("samples/candytron-opening/bunt.nwgraph",1000,0),
            "red":("samples/debris-village-study/red-house-fragments.nwgraph",1000,40000),
            "after":("fixtures/release-samples/joint-material-layers/stock.nwgraph",1000,1000),
+           "wormhole":("samples/theta/wormhole.nwgraph",1000,146086),
            "return":("samples/debris-village-study/red-house-fragments.nwgraph",1000,30000)}
     template=source.nodes["shot"]
     source.nodes={key:node for key,node in source.nodes.items() if node.operator_id!="nw.film.clip"}
@@ -139,7 +140,7 @@ def mixed_program(tmp_path):
         node.params={"duration":[str(duration)],"local_start":[str(local)],"label":[name],"production":[child]}
         node.inputs={"previous":(previous,"out")};source.nodes[name]=node;previous=name
     source.nodes["sequence"].inputs["clips"]=(previous,"out")
-    song=json.loads((FOLDER/"silent-clock.song.json").read_bytes());song["duration_ticks"]=5000
+    song=json.loads((FOLDER/"silent-clock.song.json").read_bytes());song["duration_ticks"]=sum(duration for _,duration,_ in clips.values())
     score=nw13_audio.compile_to_nwas(song)
     (tmp_path/"silent-clock.song.json").write_text(json.dumps(song))
     source.nodes["score"].params["sha256"]=[sha256(score).hexdigest()]
@@ -150,14 +151,19 @@ def mixed_program(tmp_path):
 def test_diagnostic_stock_bunt_retained_reentry_has_disjoint_banks_and_no_product_successor(tmp_path):
     document,film,lowered,model=mixed_program(tmp_path)
     retained=nwp_retained.parse_ownership(model);raster=nwp_raster.parse_ownership(model,retained)
-    rb,=retained.banks;bb,=raster.banks
-    assert len(retained.body_spans)==2 and len(raster.body_spans)==1
+    rb,=retained.banks
+    bb,=tuple(bank for bank in raster.banks if not bank.parts)
+    tb,=tuple(bank for bank in raster.banks if bank.parts)
+    assert len(retained.body_spans)==2 and len(raster.body_spans)==2
     assert not (rb.resources&bb.resources or rb.roots&bb.roots or rb.shaders&bb.shaders)
+    assert all(not (tb.resources&bank.resources or tb.roots&bank.roots or tb.shaders&bank.shaders) for bank in (bb,rb))
+    assert len(tb.parts)==3 and raster.part_table_ids
     assert all(tuple(model.frame[a:b])==rb.body for a,b in retained.body_spans)
     assert nwp.decode_package(nwp.encode_package(model),allow_dev=True)==model
     rows=delivery.raster_program_rows(document,film,model,lowered)
-    assert all([o[0] for o in row["occurrences"]]==[2,4] for row in rows if row["slot"] in rb.shaders)
+    assert all([o[0] for o in row["occurrences"]]==[2,5] for row in rows if row["slot"] in rb.shaders)
     assert all([o[0] for o in row["occurrences"]]==[1] for row in rows if row["slot"] in bb.shaders)
+    assert all([o[0] for o in row["occurrences"]]==[4] for row in rows if row["slot"] in tb.shaders)
     # A valid alternative local offset still cannot inherit this source replay.
     frame=list(model.frame);at=[i for i,op in enumerate(frame) if op.opcode=="frame.select_cue"][-1]
     operands=list(frame[at].operands);operands[-1]=replace(operands[-1],value=30001)

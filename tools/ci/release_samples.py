@@ -18,6 +18,7 @@ SCREEN_LAYERS_FIXTURE = "screen-layers"
 JOINT_FIXTURE = "joint-material-layers"
 BUNT_FIXTURE = "candytron-bunt-mixed"
 BUNT_NATIVE_HELPER = "tools/ci/bunt_film_native.py"
+THETA_NATIVE_HELPER = "tools/ci/theta_film_native.py"
 BUNT_PROOF_INPUTS = frozenset({"samples/candytron-opening/bunt.nwgraph",
                               "fixtures/release-samples/joint-material-layers/stock.nwgraph"})
 POSTLIGHT_FIXTURE = "layered-solid-material"
@@ -68,7 +69,7 @@ SAMPLE_DELIVERY_INPUTS = (
 )
 SHARED = ("tools/nodewerkc.py","tools/nw20*.py","tools/nw02*.py","tools/nw03*.py","tools/nw05*.py","tools/nw06*.py",
           "tools/nw07*.py","tools/nw08*.py","tools/nw13*.py","tools/film_*.py","tools/audio_*.py",
-          "tools/geometry_dag.py","tools/nwp_package.py","tools/nwp_raster.py","tools/nwp_retained.py","tools/schema_validator.py","schemas/nw13*","schemas/nw06*",
+          "tools/geometry_dag.py","tools/nwp_package.py","tools/nwp_raster*.py","tools/nwp_retained.py","tools/schema_validator.py","schemas/nw13*","schemas/nw06*",
           "CMakeLists.txt","CMakePresets.json","cmake/**","include/**","src/core/**","src/platform/**",
           "src/cube/**","src/whole_film/**","src/graph/**","src/player/**","src/package/**","src/audio/**",
           "src/studio/**","shaders/nw06/**","shaders/nw13/**","shaders/nw20/**","shaders/cube/**","shaders/display_fixture.hlsl",
@@ -275,4 +276,5 @@ def select(catalog,paths,*,comprehensive=False,explicit=False):
     shared=comprehensive or any(any(fnmatchcase(p,pat) for pat in SHARED) for p in paths)
     changed=set(paths)
     return {s:t for s,t in catalog.items() if shared or changed.intersection(t["inputs"])
-            or (s==BUNT_FIXTURE and changed.intersection(BUNT_PROOF_INPUTS))}
+            or (s==BUNT_FIXTURE and changed.intersection(BUNT_PROOF_INPUTS))
+            or (s=="theta" and THETA_NATIVE_HELPER in changed)}

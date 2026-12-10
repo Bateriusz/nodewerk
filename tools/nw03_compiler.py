@@ -906,7 +906,7 @@ KNOWN_OPERATORS.update(_raster_contract.RASTER_OPERATORS)
 KNOWN_OPERATORS.update(_retained_contract.RETAINED_OPERATORS)
 for _op, (_type, _residency, _inputs, _params) in {**_raster_contract.OPERATORS, **_retained_contract.OPERATORS}.items():
     OPERATOR_INPUTS[_op] = set(_inputs)
-    _out = "image" if _op == "nw.render.raster_passes" or _op in _retained_contract.RENDER_OPERATORS else "out"
+    _out = "image" if _op in _raster_contract.RENDER_OPERATORS | _retained_contract.RENDER_OPERATORS else "out"
     OUTPUT_PORTS[_op] = {_out}
     PORT_SPECS[_op] = {
         "inputs": {name: (typ, 1, residency) for name, (typ, residency) in _inputs.items()},

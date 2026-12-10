@@ -1,0 +1,93 @@
+nwgraph 1
+profile nw.common.d3d12.fl12_0.sm6_0.v1 sha256:v1:d2c53aeaebb76024b3ec89f59814a00e84aaa5131e190a802ede0a956302e17a
+setting optimization O2
+setting deterministic true
+setting api d3d12
+setting feature_level 12_0
+setting shader_model 6_0
+setting frequency_policy strict
+setting shader_blob_policy stable
+setting quantization_policy none
+setting quantization_bits 0
+setting quantization_step 0
+setting nw06_ticks_per_second 48000
+setting nw06_output_width 1920
+setting nw06_output_height 1080
+setting nw06_frames_in_flight 2
+setting nw06_frame_step_numerator 800
+setting nw06_frame_step_denominator 1
+
+node height_stripes nw.texture.channels15@1.0.0 frequency=initialization residency=logical
+  param recipe "{\"width\":1024,\"height\":1024,\"branches\":[{\"rectangles\":[[0.02500000037252903,0.5,0.0,0.0,0.02500000037252903,0.5,1.0,0.0],[0.125,0.5,0.0,0.0,0.02500000037252903,0.5,1.0,0.0],[0.22499999403953552,0.5,0.0,0.0,0.02500000037252903,0.5,1.0,0.0],[0.32499998807907104,0.5,0.0,0.0,0.02500000037252903,0.5,1.0,0.0],[0.42500001192092896,0.5,0.0,0.0,0.02500000037252903,0.5,1.0,0.0],[0.5249999761581421,0.5,0.0,0.0,0.02500000037252903,0.5,1.0,0.0],[0.625,0.5,0.0,0.0,0.02500000037252903,0.5,1.0,0.0],[0.7250000238418579,0.5,0.0,0.0,0.02500000037252903,0.5,1.0,0.0],[0.824999988079071,0.5,0.0,0.0,0.02500000037252903,0.5,1.0,0.0],[0.925000011920929,0.5,0.0,0.0,0.02500000037252903,0.5,1.0,0.0]],\"transforms\":[]}],\"blur\":[0.014999999664723873,0.014999999664723873],\"transforms\":[[0.0,1.0,1.0,0.5270000100135803,0.5,0]]}"
+
+node square_wave nw.texture.channels15@1.0.0 frequency=initialization residency=logical
+  param recipe "{\"width\":512,\"height\":512,\"branches\":[{\"rectangles\":[[0.04999997839331627,0.5,0.0,0.0,0.05000000074505806,0.5,1.0,0.0020000007934868336],[0.5499999523162842,0.5,0.0,0.0,0.05000000074505806,0.5,1.0,0.0020000007934868336],[0.25,0.05000000074505806,0.0,0.0,0.25,0.05000000074505806,1.0,0.0020000007934868336],[0.75,0.949999988079071,0.0,0.0,0.25,0.05000000074505806,1.0,0.0020000007934868336]],\"transforms\":[]}],\"blur\":[0,0],\"transforms\":[]}"
+
+node triangle_wave nw.texture.channels15@1.0.0 frequency=initialization residency=logical
+  param recipe "{\"width\":512,\"height\":512,\"branches\":[{\"rectangles\":[[0.6600000262260437,0.5,0.007000000216066837,0.0,0.05000000074505806,0.4000000059604645,1.0,0.5]],\"transforms\":[[0.125,1.0,1.0,0.5,0.5,3],[0.0,1.0,1.0,0.36000001430511475,0.36899998784065247,3]]},{\"rectangles\":[[0.33799996972084045,0.5,0.007000000216066837,0.0,0.05000000074505806,0.4560000002384186,1.0,0.5]],\"transforms\":[[-0.125,1.0,1.0,0.5,0.5,3],[0.0,1.0,1.0,0.671000063419342,0.33800002932548523,3]]}],\"blur\":[0,0],\"transforms\":[[0.0,1.0,1.5019999742507935,0.5,0.5120000243186951,3]]}"
+
+node flash_glow nw.texture.channels15@1.0.0 frequency=initialization residency=logical
+  param recipe "{\"width\":1024,\"height\":1024,\"branches\":[{\"rectangles\":[[0.5,0.5,0.5,0.5,0.0,0.0,1.0,2.252000093460083]],\"transforms\":[]}],\"blur\":[0,0],\"transforms\":[]}"
+
+node neutral_theta nw.texture.channels15@1.0.0 frequency=initialization residency=logical
+  param recipe "{\"width\":512,\"height\":512,\"branches\":[{\"rectangles\":[[0.5,0.15,0.02,0.025,0.36,0.065,1,0.6],[0.26,0.5,0.01,0.02,0.045,0.36,1,0.5],[0.74,0.5,0.01,0.02,0.045,0.36,1,0.5],[0.5,0.8,0.01,0.02,0.22,0.04,1,0.5]],\"transforms\":[]}],\"blur\":[0,0],\"transforms\":[]}"
+
+node neutral_fr nw.texture.channels15@1.0.0 frequency=initialization residency=logical
+  param recipe "{\"width\":512,\"height\":128,\"branches\":[{\"rectangles\":[[0.5,0.65,0.025,0.04,0.39,0.09,1,0.6],[0.22,0.5,0.025,0.04,0.06,0.36,1,0.5]],\"transforms\":[]}],\"blur\":[0,0],\"transforms\":[]}"
+
+node checker nw.texture.channels15@1.0.0 frequency=initialization residency=logical
+  param recipe "{\"width\":512,\"height\":512,\"branches\":[{\"rectangles\":[[0.75,0.75,0.0,0.0,0.25,0.25,1.0,0.0020000007934868336],[0.24899999797344208,0.24899999797344208,0.0,0.0,0.25,0.25,1.0,0.0020000007934868336]],\"transforms\":[]}],\"blur\":[0.053199999034404755,0.053199999034404755],\"transforms\":[]}"
+
+node bent_pair nw.mesh.displaced_pair@1.0.0 frequency=initialization residency=logical
+  input height height_stripes.out
+  param recipe "{\"stations\":255,\"dimensions\":[256.0,1.0,0.009999999776482582],\"uv_scale\":[-1,0.9800000190734863],\"uv_offset\":[0.052000001072883606,0.5],\"displace_y\":2,\"uv_u_after\":0.25,\"band_y_scale\":5.75,\"band_offsets\":[128,140.125],\"bend_center_x\":-103.22200012207031,\"bend_length\":512,\"bend_turns\":2,\"flash_size\":256,\"flash_z\":11.75}"
+
+node mesh_gpu nw.residency.generate_mesh@1.0.0 frequency=initialization residency=gpu
+  input mesh bent_pair.out
+
+node instances nw.scene.repeated_affine@1.0.0 frequency=initialization residency=cpu
+  param recipe "{\"count\":26,\"step_scale\":0.89000004529953,\"step_turns\":-0.02800000086426735,\"step_z\":10.875,\"outer_scale\":1.75,\"outer_z\":-150,\"root_z\":150,\"root_roll\":-0.01999998837709427,\"scale_keys\":[[0.0,0.0],[0.12055336683988571,1.002752423286438],[0.18577075004577637,0.9951993227005005],[0.6837944984436035,0.9893780946731567],[0.8241106867790222,1.1946693658828735],[0.8893280625343323,0.16975781321525574],[1.0,0.0]],\"phase\":[[333914,0],[480000,0.25],[793044,0.5],[960000,1]]}"
+
+node scene_gpu nw.residency.generate_instances@1.0.0 frequency=initialization residency=gpu
+  input scene instances.out
+
+node camera nw.camera.tracked@1.0.0 frequency=frame residency=cpu
+  param recipe "{\"phase\":[[333914,0.5],[1001740,1]],\"position\":[[[0.0,0.0],[0.4451219439506531,-0.16362768411636353],[0.5081300735473633,4.313049793243408],[0.5691056847572327,19.69073486328125],[0.7601625919342041,113.00190734863281],[1.0,126.80365753173828]],[[0.0,-2.367000102996826],[0.442084938287735,-2.399789333343506],[0.5328184962272644,-1.4372658729553223],[0.5919297337532043,4.935519695281982],[0.7602424025535583,79.41801452636719],[1.0,100.28357696533203]],[[0.0,-150.0],[1.0,-150.0]]],\"turns\":[[[0.0,0.0],[0.5089181661605835,0.0],[0.7620967626571655,0.046159304678440094],[1.0,0.04598074033856392]],[[0.0,0.0],[0.5089181661605835,0.0],[0.7580645084381104,-0.0583554171025753],[1.0,-0.0583554282784462]],[[0.0,0.0],[0.5089181661605835,0.0],[1.0,0.0]]],\"zoom\":1.4800000190734863,\"near\":0.125,\"far\":4096}"
+
+node square_wave_gpu nw.residency.generate_texture@1.0.0 frequency=initialization residency=gpu
+  input texture square_wave.out
+
+node triangle_wave_gpu nw.residency.generate_texture@1.0.0 frequency=initialization residency=gpu
+  input texture triangle_wave.out
+
+node flash_glow_gpu nw.residency.generate_texture@1.0.0 frequency=initialization residency=gpu
+  input texture flash_glow.out
+
+node neutral_theta_gpu nw.residency.generate_texture@1.0.0 frequency=initialization residency=gpu
+  input texture neutral_theta.out
+
+node neutral_fr_gpu nw.residency.generate_texture@1.0.0 frequency=initialization residency=gpu
+  input texture neutral_fr.out
+
+node checker_gpu nw.residency.generate_texture@1.0.0 frequency=initialization residency=gpu
+  input texture checker.out
+
+node raster nw.render.multipart@1.0.0 frequency=frame residency=gpu
+  input mesh mesh_gpu.out
+  input scene scene_gpu.out
+  input camera camera.out
+  input image0 square_wave_gpu.out
+  input image1 triangle_wave_gpu.out
+  input image2 flash_glow_gpu.out
+  input image3 neutral_theta_gpu.out
+  input image4 neutral_fr_gpu.out
+  input image5 checker_gpu.out
+  param duration_ticks 500869
+  param content_aspect 16 9
+  param clock "{\"origin\":333914,\"numerator\":23,\"denominator\":480000}"
+  param parts "[{\"rgb\":[111,0,255],\"beat_u\":1,\"blend\":\"add\",\"depth\":\"read\",\"cull\":\"back\"},{\"rgb\":[255,108,0],\"beat_u\":1.5,\"blend\":\"add\",\"depth\":\"read\",\"cull\":\"back\"},{\"rgb\":[121,121,121],\"beat_u\":0,\"blend\":\"add\",\"depth\":\"read\",\"cull\":\"back\"}]"
+  param layers "[{\"blend\":\"add\",\"center_size\":[0.8299999833106995,0.5249999761581421,0.30000001192092896,0.4000000059604645],\"gain\":[[396522,0],[459131,1],[751305,1],[834783,0]]},{\"blend\":\"reverse_subtract\",\"center_size\":[0.8250000476837158,0.34999996423721313,0.2800000011920929,0.10499999672174454],\"gain\":[[333914,0],[417392,1],[709566,1],[793044,0]]}]"
+  param checker_motion "[3,75,0.009999999776482582,0.3100000023841858]"
+
+node screen nw.render.present@1.0.0 frequency=frame residency=gpu
+  input image raster.image

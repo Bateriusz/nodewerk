@@ -328,6 +328,7 @@ def _lower_raster_program(document,film,atlas,render_extent,raster):
     """Relocate typed leaf records, with only the clock/output aliases shared."""
     from nw06_export import raster_backend
     import nwp_retained
+    import nwp_raster_multipart as multipart
 
     width,height=render_extent
     resources=[gpu_buffer(1,"params","DXGI_FORMAT_R32G32B32A32_FLOAT","cbv",compiler.PARAMETER_BUFFER_BYTES),
@@ -386,11 +387,15 @@ def _lower_raster_program(document,film,atlas,render_extent,raster):
                              for s in leaf.shaders)
             parameter_ids={leaf.parameters[0].parameter_id:1}
             for parameter in leaf.parameters[1:]:
-                if parameter.type == nwp_retained.TYPE:
-                    table_id,payload=nwp_retained.relocate(parameter.value,resource_ids,root_ids,shader_ids)
-                    parameter_ids[parameter.parameter_id]=table_id
-                    parameters.append(replace(parameter,parameter_id=table_id,
-                                              name=f"{nwp_retained.PREFIX}{table_id}",value=payload))
+                if parameter.type == multipart.TYPE:
+                    wire = multipart
+                elif parameter.type == nwp_retained.TYPE:
+                    wire = nwp_retained
+                else:
+                    continue
+                table_id,payload=wire.relocate(parameter.value,resource_ids,root_ids,shader_ids)
+                parameter_ids[parameter.parameter_id]=table_id
+                parameters.append(replace(parameter,parameter_id=table_id,name=f"{wire.PREFIX}{table_id}",value=payload))
             maps={"resource_ref":resource_ids,"root_signature_ref":root_ids,"shader_ref":shader_ids,
                   "parameter_ref":parameter_ids}
             def relocate(op):

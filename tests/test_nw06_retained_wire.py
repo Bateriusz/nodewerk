@@ -64,6 +64,14 @@ def mutations(model):
         bad = bytearray(table.value)
         struct.pack_into("<I", bad, 16 + 128 * row + 4 * field, word)
         yield tag, replace(model, parameters=[replace(p, value=bytes(bad)) if p == table else p for p in model.parameters])
+    if any(p.type == "raster_parts_v2" for p in model.parameters):
+        import nwp_raster
+        raster = nwp_raster.parse_ownership(model, proof)
+        multipart, = (b for b in raster.banks if b.parts)
+        foreign = bytearray(table.value)
+        struct.pack_into("<I", foreign, 16 + 4 * abi.ARGUMENT, multipart.parts[0].arguments)
+        yield "foreign-multipart-arguments", replace(model, parameters=[
+            replace(p, value=bytes(foreign)) if p == table else p for p in model.parameters])
     b = bank.rows[-3]
     x, y = proof.body_spans[0]
     light_root = next(i for i in range(x, y) if model.frame[i] == op("frame.set_graphics_root_signature", ("root_signature_ref", b.root)))
@@ -151,7 +159,7 @@ def test_retained_studio_overlay_replays_the_whole_init_chain(tmp_path):
     site = source.index("const bool authoring_retained_dispatch")
     guard = source[site:source.index("++authoring_skipped_init_dispatches_", site)]
     assert "init_root_record->family == package::kRetainedInit" in guard
-    assert "authoring_reload_in_progress_ && !authoring_retained_dispatch" in guard
+    assert "authoring_reload_in_progress_ && !multipart_init && !authoring_retained_dispatch" in guard
     assert "authoring_signature_unchanged && authoring_root_reused" in guard
     assert "authoring_pipeline_reused && authoring_resources_clean" in guard
 

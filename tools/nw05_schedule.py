@@ -590,6 +590,7 @@ def build_logical_schedule(
     # transient alias pool.
     initialization_roots: set[int] = set()
     init_bound: dict[int, int] = {}
+    immutable_reads: set[int] = set()
     retained_root = None
     retained_bound: dict[int, str] = {}
     root_by_id = {root.root_signature_id: root for root in package.root_signatures}
@@ -600,6 +601,7 @@ def build_logical_schedule(
         if opcode in {"init.set_root_signature", "init.set_graphics_root_signature"}:
             # A root-signature switch invalidates prior descriptor bindings.
             init_bound.clear()
+            immutable_reads.clear()
             record = root_by_id.get(instruction.operands[0].value) if instruction.operands else None
             retained_root = record if record and record.family in {"compute.nw06.retained_init", "graphics.nw06.retained_surface"} else None
             retained_bound.clear()
@@ -618,9 +620,16 @@ def build_logical_schedule(
                     if binding:
                         retained_bound[resource_id] = binding.usage
                     continue
-                init_bound[resource_id] = resource_id
+                if opcode == "init.set_descriptor_table" and resources_by_id[resource_id].usage == "srv":
+                    immutable_reads.add(resource_id)
+                else:
+                    init_bound[resource_id] = resource_id
         elif opcode == "init.dispatch":
             initialization_roots.update(init_bound)
+            for resource_id in sorted(immutable_reads):
+                access_by_id[resource_id].append(ResourceAccess(
+                    phase="initialization", index=index, opcode=opcode,
+                    access="read", state="NON_PIXEL_SHADER_RESOURCE"))
             for rid, usage in retained_bound.items():
                 if usage == "uav":
                     initialization_roots.add(rid)
@@ -643,7 +652,7 @@ def build_logical_schedule(
             if resource_id not in resources_by_id:
                 continue
             usage = resources_by_id[resource_id].usage
-            access = "write"
+            access = "read" if opcode == "init.set_descriptor_table" and resource_id in immutable_reads else "write"
             state = _usage_state(usage)
             if opcode in {"init.set_graphics_descriptor_table", "init.set_descriptor_table"} and resource_id in retained_bound:
                 access, state = "read", _usage_state(retained_bound[resource_id])

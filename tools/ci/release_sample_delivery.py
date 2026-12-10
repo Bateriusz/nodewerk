@@ -729,7 +729,7 @@ def package_one(root,sdk,slug,target,ident,dest,work,dxc):
         for entry in target["inputs"].values():z.write(source/entry["name"],"editable/"+entry["name"])
 def verify_one(root,slug,target,ident,archive,work,config,*,replay=None):
     folder=work/"editable"; folder.mkdir()
-    proof_digest=filehash(archive) if slug in (rs.JOINT_FIXTURE,rs.POSTLIGHT_FIXTURE,rs.BUNT_FIXTURE) else None
+    proof_digest=filehash(archive) if slug in (rs.JOINT_FIXTURE,rs.POSTLIGHT_FIXTURE,rs.BUNT_FIXTURE,"theta") else None
     with zipfile.ZipFile(archive) as z:
         members=z.infolist()
         need(len(members)==len(paths(slug,target)) and {i.filename for i in members}==paths(slug,target)
@@ -780,22 +780,28 @@ def freeze_joint(root,target,ident,archive,work,cfg,*,verified=None,sdk=None):
     need(filehash(archive)==digest,"ordinary joint ZIP changed during verification")
     return result
 
-def freeze_bunt(root,target,ident,archive,work,cfg,*,verified=None,sdk=None):
-    """Freeze the ordinary mixed artifact and exact A/B/SDF child sources."""
+def freeze_bunt(root,target,ident,archive,work,cfg,*,verified=None,sdk=None,slug=rs.BUNT_FIXTURE):
+    """Freeze the ordinary mixed artifact and compare its exact direct child sources."""
     import bunt_film_native as bunt
 
+    case=bunt.proof_for(slug)
     if verified is None:
         work.mkdir()
-        verified=verify_one(root,rs.BUNT_FIXTURE,target,ident,archive,work,cfg)
+        verified=verify_one(root,slug,target,ident,archive,work,cfg)
     else:
         stage_sources(root,target,work/"editable")
     image,fields,digest=verified
-    source=work/"editable"/(rs.BUNT_FIXTURE+".nwgraph")
-    film=composition(source.parent,rs.BUNT_FIXTURE,target)
-    bunt.check_sources(film,rs.git(root,"show",ident["source"]+":samples/candytron-opening/bunt.nwgraph"),
+    source=work/"editable"/(slug+".nwgraph")
+    film=composition(source.parent,slug,target)
+    if slug=="theta":
+        import theta_film_native as theta
+        theta.trust(root,ident["source"])
+        theta_hashes=theta.check_sources(film)
+    else:
+        bunt.check_sources(film,rs.git(root,"show",ident["source"]+":samples/candytron-opening/bunt.nwgraph"),
                        rs.git(root,"show",ident["source"]+":fixtures/release-samples/joint-material-layers/stock.nwgraph"))
     if sdk is not None:
-        player=work/(rs.BUNT_FIXTURE+".exe")
+        player=work/(slug+".exe")
         env={k:v for k,v in os.environ.items() if k not in ("PYTHONPATH","PYTHONHOME")}
         env["PYTHONDONTWRITEBYTECODE"]="1"
         probe=subprocess.run([sys.executable,"-B",str(sdk/"tools/ci/release_sample_delivery.py"),
@@ -804,8 +810,9 @@ def freeze_bunt(root,target,ident,archive,work,cfg,*,verified=None,sdk=None):
         need(same(rs.load(probe.stdout),pattern_program(source,image)),
              "wrong prelaunch Bunt shipping source role closure")
         need(filehash(player)==fields["executable_sha256"],"frozen Bunt player changed during source preflight")
-    source_hashes={role:filehash(source.parent/name) for role,name in bunt.SOURCE_FILES.items()}
-    result=bunt.ordinary_identity(digest,image,fields,source_hashes)
+    source_hashes={role:filehash(source.parent/name) for role,name in case.sources.items()}
+    if slug=="theta":need(same(theta_hashes,source_hashes),"direct child sources differ from the selected master")
+    result=bunt.ordinary_identity(digest,image,fields,source_hashes,roles=case.sources)
     need(filehash(archive)==digest,"ordinary Bunt ZIP changed during verification")
     return result
 
@@ -851,13 +858,14 @@ def run(command,plan,root,output,dxc=None,*,layered_native=False):
                     joint.produce(root,sdk,ident,cfg,output,work,
                                   lambda p,shipping:freeze_joint(root,targets[slug],ident,archive,p,cfg,sdk=shipping),
                                   dxc=dxc)
-                if rs.BUNT_FIXTURE in targets:
-                    import bunt_film_native as bunt
-                    slug=rs.BUNT_FIXTURE
-                    archive=output/(slug+"-fhd.zip")
-                    bunt.produce(root,sdk,ident,cfg,output,work,
-                                 lambda p,shipping:freeze_bunt(root,targets[slug],ident,archive,p,cfg,sdk=shipping),
-                                 dxc=dxc)
+                reader_cache={}
+                for slug in (rs.BUNT_FIXTURE,"theta"):
+                    if slug in targets:
+                        import bunt_film_native as bunt
+                        archive=output/(slug+"-fhd.zip")
+                        bunt.produce(root,sdk,ident,cfg,output,work,
+                                     lambda p,shipping:freeze_bunt(root,targets[slug],ident,archive,p,cfg,sdk=shipping,slug=slug),
+                                     dxc=dxc,slug=slug,reader_cache=reader_cache)
                 if layered_native:
                     import layered_material_native as layered
                     slug=rs.POSTLIGHT_FIXTURE
@@ -876,11 +884,11 @@ def run(command,plan,root,output,dxc=None,*,layered_native=False):
             # must still complete ordinary verification before failing joint.
             proof_name=rs.JOINT_FIXTURE+"-native.zip"
             if (output/proof_name).exists():inventory.add(proof_name)
-        if rs.BUNT_FIXTURE in targets:
-            import bunt_film_native as bunt
-            # Missing/failed Bunt evidence is checked only after ordinary peers
-            # and the existing joint witness retain their own dispositions.
-            if (output/bunt.PROOF_FILE).exists():inventory.add(bunt.PROOF_FILE)
+        for slug in (rs.BUNT_FIXTURE,"theta"):
+            if slug in targets:
+                import bunt_film_native as bunt
+                proof_name=bunt.proof_for(slug).archive
+                if (output/proof_name).exists():inventory.add(proof_name)
         if layered_native:
             import layered_material_native as layered
             # A typed diagnostic no-go is distinct from ordinary release
@@ -894,7 +902,8 @@ def run(command,plan,root,output,dxc=None,*,layered_native=False):
             check_shaders=SolidSurfaceReplay()
         else:
             check_shaders=nullcontext(None)
-        joint_input=layered_input=bunt_input=None
+        joint_input=layered_input=None
+        raster_inputs={}
         with check_shaders as replay:
             for slug,target in sorted(targets.items()):
                 with tempfile.TemporaryDirectory(prefix="nw32-verify-") as temp:
@@ -902,8 +911,8 @@ def run(command,plan,root,output,dxc=None,*,layered_native=False):
                     verified=verify_one(root,slug,target,ident,archive,Path(temp),cfg,replay=replay)
                     if slug==rs.JOINT_FIXTURE and command=="verify":
                         joint_input=(archive,verified)
-                    if slug==rs.BUNT_FIXTURE and command=="verify":
-                        bunt_input=(archive,verified)
+                    if slug in (rs.BUNT_FIXTURE,"theta") and command=="verify":
+                        raster_inputs[slug]=(archive,verified)
                     if layered_native and slug==rs.POSTLIGHT_FIXTURE and command=="verify":
                         layered_input=verified
             # A malformed or unqualified new proof cannot suppress the
@@ -917,15 +926,14 @@ def run(command,plan,root,output,dxc=None,*,layered_native=False):
                     frozen,raw,anchor=freeze_joint(root,targets[rs.JOINT_FIXTURE],ident,archive,p,cfg,verified=verified)
                     result=joint.verify(root,ident,cfg,output/joint.PROOF_FILE,frozen,raw,anchor,p)
                     print("Joint Windows headless RGBA:",json.dumps(result,sort_keys=True),flush=True)
-            if bunt_input is not None:
-                slug=rs.BUNT_FIXTURE
-                print("All ordinary selected sample ZIPs independently verified; checking separate Bunt proof.",flush=True)
-                with tempfile.TemporaryDirectory(prefix="nw32-bunt-verify-") as temp:
+            for slug,(archive,verified) in raster_inputs.items():
+                import bunt_film_native as bunt
+                print("All ordinary sample ZIPs verified; checking separate native proof for "+slug,flush=True)
+                with tempfile.TemporaryDirectory(prefix="nw-raster-verify-") as temp:
                     p=Path(temp)
-                    archive,verified=bunt_input
-                    frozen,raw=freeze_bunt(root,targets[slug],ident,archive,p,cfg,verified=verified)
-                    result=bunt.verify(root,ident,cfg,output/bunt.PROOF_FILE,frozen,raw,p/"editable",p,replay)
-                    print("Bunt Windows direct/linked RGBA:",json.dumps(result,sort_keys=True),flush=True)
+                    frozen,raw=freeze_bunt(root,targets[slug],ident,archive,p,cfg,verified=verified,slug=slug)
+                    result=bunt.verify(root,ident,cfg,output/bunt.proof_for(slug).archive,frozen,raw,p/"editable",p,replay,slug)
+                    print(slug+" Windows direct/linked RGBA:",json.dumps(result,sort_keys=True),flush=True)
             if layered_input is not None:
                 slug=rs.POSTLIGHT_FIXTURE
                 print("All ordinary selected sample ZIPs independently verified; checking separate layered proof.",flush=True)
@@ -938,6 +946,9 @@ def run(command,plan,root,output,dxc=None,*,layered_native=False):
             if replay is not None and replay.compile_count:
                 print("Patterned primary verifier:",json.dumps(replay.metrics(),sort_keys=True),flush=True)
     else:
+        if "theta" in targets:
+            import theta_film_native as theta
+            theta.trust(root,ident["source"])
         if rs.JOINT_FIXTURE in targets:
             import joint_material_native as joint
             joint.require_trusted_helper(root,ident["source"])
