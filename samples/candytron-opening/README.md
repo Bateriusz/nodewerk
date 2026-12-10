@@ -10,9 +10,10 @@ normal/index generation, procedural base images and eight mip levels, one
 instance, two ordered RGBA8 material passes and the late output layer. The same
 leaf provides standalone lowering and the ordinary film linker. The saved
 `candytron-opening.nwgraph` master consumes that exact child in one cue, with
-one output, global compositor and marker score. Native execution, independently
-replayed release delivery, readback and visual disposition are still being
-integrated in the same PR. This is not a completed
+one output, global compositor and marker score. Its ordinary release delivery
+replays the source-selected shader roles and includes a separate nineteen-frame
+native direct/linked comparison with five derived opening stills. Actual native
+results and visual disposition must be recorded before completion. This is not a completed
 or visually accepted Candytron remake; development shader compilation does
 not establish native rendering or pinned release-toolchain qualification.
 

@@ -66,7 +66,7 @@ There are sixteen RGBA32F files of 49,152 bytes each: 786,432 raw capture bytes.
 The capture directory, source and diagnostic packages, manifest, compile logs,
 toolchain identity, build configuration and receipt are uploaded in the
 `bunt-raster-native-<revision>` evidence artifact. Build objects remain outside
-that artifact. The separate nineteen-frame FHD direct/mixed release comparison
+that artifact. The separate [nineteen-frame FHD direct/mixed release comparison](bunt-film-native.md)
 retains its own owner, route and receipt.
 
 ## Receipt contract
