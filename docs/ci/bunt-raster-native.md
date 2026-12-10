@@ -83,12 +83,22 @@ launch/render/acknowledgement checks its remaining budget. A stuck frame can
 consume that remainder, and the original watchdog/cleanup remains authoritative
 even when the inner wait has not returned. The observer flushes a bounded begin
 record before waiting; session stderr retains it and any actual returned record.
-Before each render the collector snapshots its tick and stderr byte offset;
-its successful acknowledgement clears that active identity. Expiry examines
-only that command's later stderr bytes through cleanup, so a preceding frame's
-return cannot describe a later blocked frame. Expiry outside an active render
-records that absence. Each session separately retains the actual process return
-code observed after bounded cleanup, including orderly exit or termination.
+Each explicit Bunt session writes a bounded `commands.jsonl` during capture:
+launch role/package, consecutive render ordinals/ticks/stderr offsets, checked
+acknowledgements and existing quit requests. Its cap is 4 KiB, 256 bytes per line
+and `2 * expected_tick_count + 3` records. Raw journal replay is checked against
+the source/control's fixed tick sequence and actual retained stdout events.
+Receipt fields cannot choose an older cursor or invent an acknowledgement.
+
+Expiry examines the independently derived command's original stderr suffix
+through cleanup. A preceding frame cannot describe a later blocked frame.
+The journal establishes collector intent/ack custody; native BEGIN/RETURN lines
+separately establish observed wait entry/return. Missing or partial journal or
+stdout, and truncated/reconstructed/incomplete stderr, cannot authorize a native
+wait claim. Correlation is bounded to 16 KiB of original stderr; larger logs
+remain diagnostic context with an unavailable result. Expiry outside an active
+render records that absence. Each session separately retains the actual process
+return code observed after bounded cleanup, including orderly exit or termination.
 On expiry the receipt records `outer_deadline` with scope `small_native_phase`
 and `wait_result: unavailable` when no matching frame-wait return was observed.
 It does not fabricate a GPU timeout or count late cleanup as successful capture.
@@ -117,7 +127,7 @@ retains its own owner, route and receipt.
 | `frame_budget`, `frames_submitted`, `frames_captured`, `capture_bytes` | Expected and observed workload. Successful runs require 16/16 and 786,432 raw bytes. |
 | `phase_limits_seconds`, `command_timeout_seconds`, `phase_seconds`, `elapsed_seconds` | Explicit operation/full-command bounds and measured elapsed work, including setup and cleanup. |
 | `capture_policy` | Explicit authoring frame wait and the unchanged shared native, command and cleanup limits. Opted-in statistics must report the effective wait. |
-| Optional `outer_deadline` | Actual collector expiry; active render tick/stderr cursor or explicit absence, bounded same-command/stage/target begin and return observations or an unavailable result. Always a stopped outcome. |
+| Optional `outer_deadline` | Actual collector expiry; journal-derived active ordinal/tick/stderr cursor or explicit absence, independently replayed same-command/stage/target observations or an unavailable result. Always a stopped outcome. |
 
 Portable tests reject malformed pixels/events and use a real pipe process to
 prove that a host failure prevents submission of the second render. They are

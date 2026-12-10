@@ -34,6 +34,7 @@ WIDTH,HEIGHT=1920,1080
 FRAME_BYTES=WIDTH*HEIGHT*16
 DIRECT={"a":(30000,40000,60000,100000,140000,174541),"b":(40000,),"sdf":(0,1)}
 MIXED=(30000,40000,100000,140000,174541,174542,174543,175542,206542,60000)
+OBSERVATION_ROLES={**DIRECT,"mixed":MIXED}
 MAPPING=(("a",30000),("a",40000),("a",100000),("a",140000),("a",174541),
          ("sdf",0),("sdf",1),("b",40000),("a",60000),("a",60000))
 STILLS=(30000,40000,60000,100000,140000)
@@ -55,7 +56,8 @@ STILL_FILES={str(t):f"stills/bunt-{t}.png" for t in STILLS}
 FAILURE_FILES={"actual":"failure/actual.rgba32f","direct":"failure/direct.rgba32f"}
 DIAGNOSTIC_FILES={"events":("failure/events.json",16*1024),
                   "stats":("failure/stats.json",64*1024),
-                  "stderr":("failure/stderr.log",16*1024)}
+                   "stderr":("failure/stderr.log",16*1024),
+                   "commands":("failure/commands.jsonl",wait_observation.COMMAND_BYTES)}
 FAILURE_MESSAGE_BYTES=4096
 
 
@@ -186,14 +188,18 @@ def scan_frame(path,*,baseline=None,width=WIDTH,height=HEIGHT):
     return {"bytes":count*16,"sha256":digest.hexdigest(),"finite_opaque_pixels":count,"nonblack_pixels":nonblack}
 
 
-def _capture_session(reader,package,ticks,folder,receipt,on_frame,*,offline_frame_wait_ms=None):
+def _capture_session(reader,package,ticks,folder,receipt,on_frame,*,offline_frame_wait_ms=None,
+                     observation_role=None):
     # Theta also uses this reader helper. The omitted option preserves its
     # existing command line and exact statistics; only Bunt's caller opts in.
     need(offline_frame_wait_ms is None or
          (type(offline_frame_wait_ms) is int and 1<=offline_frame_wait_ms<=360000),"invalid offline frame wait")
+    need((offline_frame_wait_ms is None and observation_role is None) or
+         (offline_frame_wait_ms is not None and observation_role in OBSERVATION_ROLES),"invalid Bunt observation role")
     folder.mkdir()
     package_sha=filehash(package);reader_sha=filehash(reader)
     stats_path=folder/"stats.json"
+    commands_path=folder/"commands.jsonl"
     deadline=time.monotonic()+SESSION_SECONDS
     started=time.monotonic_ns()
     events=[];pending=queue.Queue()
@@ -202,17 +208,18 @@ def _capture_session(reader,package,ticks,folder,receipt,on_frame,*,offline_fram
     # Kept only on failure, before the private directory is removed. Successful
     # proof sessions retain their existing exact schema.
     diagnostic={"package_sha256":package_sha,"return_code":None,"events":events,
-                "stats":stats_path,"stderr":folder/"stderr.log"}
+                "stats":stats_path,"stderr":folder/"stderr.log","commands":commands_path}
     receipt["failure_session"]=diagnostic
     succeeded=False
     outer_expired=False
-    active_render=None
+    journal=None
     def expiry():
         nonlocal outer_expired
         if offline_frame_wait_ms is not None:
             outer_expired=True
             diagnostic["outer_deadline"]=wait_observation.outer_expiry_record(
-                diagnostic["stderr"],"fhd_session",active_render=active_render)
+                diagnostic["stderr"],"fhd_session",commands=commands_path,events=events,
+                roles=OBSERVATION_ROLES,package_sha256=package_sha)
             raise wait_observation.OuterDeadlineExpired()
         raise ValueError("Bunt direct/linked: existing stock session deadline expired")
     def time_left():
@@ -224,6 +231,8 @@ def _capture_session(reader,package,ticks,folder,receipt,on_frame,*,offline_fram
           "--stats-json",str(stats_path),"--capture-dir",str(folder)]
     if offline_frame_wait_ms is not None:argv.extend(("--offline-frame-wait-ms",str(offline_frame_wait_ms)))
     time_left()
+    if offline_frame_wait_ms is not None:
+        journal=wait_observation.CommandJournal(commands_path,observation_role,package_sha,OBSERVATION_ROLES)
     with (folder/"stderr.log").open("w",encoding="utf-8") as errors:
         proc=subprocess.Popen(argv,
              cwd=reader.parent,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=errors,text=True,encoding="utf-8")
@@ -249,15 +258,14 @@ def _capture_session(reader,package,ticks,folder,receipt,on_frame,*,offline_fram
             for count,tick in enumerate(ticks,1):
                 need(receipt["frames_submitted"]<NATIVE_FRAME_COUNT,"nineteen-frame budget exceeded")
                 time_left()
-                if offline_frame_wait_ms is not None:
-                    active_render={"tick":tick,"stderr_start":os.fstat(errors.fileno()).st_size}
+                if journal is not None:journal.submit(tick,os.fstat(errors.fileno()).st_size)
                 send(f"render {tick}");receipt["frames_submitted"]+=1
                 path=folder/f"tick_{tick}.rgba32f"
                 receipt["first_pending"]=(path,None)
                 rendered=event()
                 need(exact(rendered,{"event":"rendered","ok":True,"tick":tick,"capture":True,"stats":True,"exit_code":0}),
                      "required native render/readback failed")
-                active_render=None
+                if journal is not None:journal.acknowledge(tick)
                 stats=readback_stats(stats_path,adapter,package_sha,count,offline_frame_wait_ms=offline_frame_wait_ms)
                 # The callback scans/compares/deletes this frame before another
                 # render command can enter the reader's input stream.
@@ -265,6 +273,7 @@ def _capture_session(reader,package,ticks,folder,receipt,on_frame,*,offline_fram
                 body["captures"].append({"tick":tick,**measured})
                 receipt["frames_captured"]+=1
                 receipt.pop("first_pending",None)
+            if journal is not None:journal.quit("normal")
             send("quit")
             need(exact(event(),{"event":"shutdown","ok":True,"fence_retired":True,"session_renders":len(ticks)}),
                  "reader did not retire the final fence")
@@ -282,13 +291,16 @@ def _capture_session(reader,package,ticks,folder,receipt,on_frame,*,offline_fram
             return body
         finally:
             if proc.poll() is None:
-                try:send("quit");proc.wait(timeout=10)
+                try:
+                    if journal is not None:journal.quit("cleanup")
+                    send("quit");proc.wait(timeout=10)
                 except (OSError,ValueError,subprocess.TimeoutExpired):proc.kill();proc.wait(timeout=10)
             proc.stdin.close();thread.join(timeout=1);proc.stdout.close()
             diagnostic["return_code"]=proc.returncode
             if outer_expired:
                 diagnostic["outer_deadline"]=wait_observation.outer_expiry_record(
-                    diagnostic["stderr"],"fhd_session",active_render=active_render)
+                    diagnostic["stderr"],"fhd_session",commands=commands_path,events=events,
+                    roles=OBSERVATION_ROLES,package_sha256=package_sha)
             body["elapsed_ms"]=(time.monotonic_ns()-started)//1000000
             if succeeded:receipt.pop("failure_session",None)
 
@@ -317,7 +329,8 @@ def collect(reader,packages,work,stills,receipt=None):
             baselines[role,tick]=path;measurements[role,tick]=data
             need(len(baselines)*FRAME_BYTES<=9*FRAME_BYTES,"direct baseline scratch budget exceeded")
             return data
-        _capture_session(reader,packages[role],ticks,work/role,receipt,direct,offline_frame_wait_ms=OFFLINE_FRAME_WAIT_MS)
+        _capture_session(reader,packages[role],ticks,work/role,receipt,direct,
+                         offline_frame_wait_ms=OFFLINE_FRAME_WAIT_MS,observation_role=role)
     need(measurements["a",40000]["sha256"]!=measurements["b",40000]["sha256"],"edited B did not change the rendered result")
     mapping=dict(zip(MIXED,MAPPING,strict=True))
     def linked(tick,path,elapsed_ms,stats):
@@ -329,7 +342,8 @@ def collect(reader,packages,work,stills,receipt=None):
                                        "equal":True,"sha256":measured["sha256"]})
         path.unlink()
         return measured
-    _capture_session(reader,packages["mixed"],MIXED,work/"mixed",receipt,linked,offline_frame_wait_ms=OFFLINE_FRAME_WAIT_MS)
+    _capture_session(reader,packages["mixed"],MIXED,work/"mixed",receipt,linked,
+                     offline_frame_wait_ms=OFFLINE_FRAME_WAIT_MS,observation_role="mixed")
     need(receipt["frames_submitted"]==receipt["frames_captured"]==NATIVE_FRAME_COUNT,"incomplete native frame set")
     receipt["capture_bytes_total"]=NATIVE_FRAME_COUNT*FRAME_BYTES
     receipt["raw_scratch_bound_bytes"]=MAX_RAW_BYTES
@@ -601,8 +615,9 @@ def _failure_diagnostics(private,exc,capture):
     details["session"]={key:session[key] for key in ("package_sha256","return_code")}
     details["outer_deadline"]=session.get("outer_deadline")
     for role,(name,limit) in DIAGNOSTIC_FILES.items():
+        if role=="commands" and role not in session:continue
         if role=="events":
-            raw=(json.dumps(session[role],sort_keys=True,allow_nan=False)+"\n").encode()
+            raw=wait_observation.event_bytes(session[role])
             observed=len(raw);raw=raw[:limit]
         else:
             try:
@@ -764,9 +779,17 @@ def check_failure(body,files,frozen):
              and type(raw) is bytes and row["bytes"]==len(raw) and row["sha256"]==sha(raw),
              "Bunt failure diagnostic bytes differ from receipt")
     outer=diagnostics["outer_deadline"]
+    package_sha=session["package_sha256"] if session is not None else ""
+    direct=body["direct"] if type(body["direct"]) is dict else {}
+    packages={role:direct.get(role,{}).get("package_sha256") for role in DIRECT
+              if type(direct.get(role,{})) is dict}
+    packages["mixed"]=frozen.get("package_sha256") if type(frozen) is dict else None
+    roles={role:ticks for role,ticks in OBSERVATION_ROLES.items() if packages.get(role)==package_sha}
+    custody={role:files.get(DIAGNOSTIC_FILES[role][0],b"") for role in ("stderr","commands","events")}
+    sizes={role+"_size":diagnostics["files"].get(role,{}).get("observed_bytes",0) for role in custody}
     need((outer is None and body["failure"]!="OuterDeadlineExpired") or
          (body["failure"]=="OuterDeadlineExpired" and diagnostics["exception_type"]=="OuterDeadlineExpired" and
-          wait_observation.valid_outer_expiry(outer,files.get(DIAGNOSTIC_FILES["stderr"][0],b"")) and
+          wait_observation.valid_outer_expiry(outer,**custody,**sizes,roles=roles,package_sha256=package_sha) and
           outer["scope"]=="fhd_session"),"invalid outer deadline observation")
     pair=body["first_pair"]
     need(type(pair) is dict and set(pair)<=set(FAILURE_FILES)

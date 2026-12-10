@@ -93,13 +93,28 @@ ordinary peers; it does not convert an unsupported result into a pass.
 
 The existing opt-in fence observer flushes one bounded `NW_NATIVE_FENCE_BEGIN`
 line before the original wait and a separate actual return record afterward.
-Immediately before each render command, the collector records its tick and the
-current stderr byte offset. A matching successful acknowledgement clears that
-active render. Failure custody examines only that command's later bytes through
-bounded cleanup, preserving its last begun frame wait and matching return by
-session/stage/target inside the existing stderr cap, with explicit truncation.
-Earlier frames cannot supply a missing wait record; launch, acknowledged capture
-and shutdown expiry explicitly record no active render.
+Each explicit Bunt session writes a capture-time `commands.jsonl`: launch role
+and package identity, consecutive submit ordinals/ticks/stderr offsets, checked
+acknowledgements and existing quit requests. It is at most 4 KiB, 256 bytes per
+line and `2 * expected_tick_count + 3` records (23 for the largest session).
+The failed envelope retains it as `failure/commands.jsonl`. Default Theta
+sessions do not create or require it.
+
+The verifier derives the active command from this raw journal, checks its role's
+fixed tick sequence, package identity and actual retained stdout acknowledgements,
+and rejects overlapping commands, invalid offsets or invented acknowledgements.
+It then recomputes the observation from the complete original stderr suffix
+after that command's independently derived offset. Receipt cursor/tick fields
+never authorize the scan. Earlier frames cannot supply a missing wait record;
+launch, acknowledged capture and shutdown expiry have no active render.
+
+The journal proves collector submission/acknowledgement custody. Native BEGIN
+and RETURN lines separately establish actual wait entry and return. Internal
+file hashes bind consistency; existing archive/run/source custody authenticates
+the evidence. Missing or partial journal/stdout cannot authorize an active wait.
+Truncated, reconstructed or incomplete stderr always yields unavailable wait
+evidence. Bounded begin/return lines may remain as context in the 16 KiB log,
+but reinjected context cannot satisfy independent verification.
 On outer expiry, `diagnostics.outer_deadline` states the actual scope and whether
 the wait return was observed. With no matching return it says `outer deadline
 expired; wait result unavailable`; it infers no GPU timeout or removal. A
