@@ -188,7 +188,12 @@ def check_raster_program(document,film,model,lowered=None):
 def raster_role_sources(film,model):
     """Bind bank initialization and frame roles to all actual child occurrences."""
     import nwp_raster
-    proof=nwp_raster.parse_ownership(model)
+    import nwp_retained
+    proofs=[]
+    retained=nwp_retained.parse_ownership(model) if nwp_retained.present(model) else None
+    if retained is not None:proofs.append(retained)
+    if nwp_raster.present(model,retained):proofs.append(nwp_raster.parse_ownership(model,retained))
+    all_banks=[bank for proof in proofs for bank in proof.banks]
     raster=nw20_whole_film.raster_inputs(film)
     starts=[i for i,op in enumerate(model.frame) if op.opcode=="frame.select_cue"]
     need(len(starts)==len(film.clips)+(film.credit is not None),"raster replay cue count differs from source")
@@ -205,7 +210,7 @@ def raster_role_sources(film,model):
                  "raster coda must contain only the shared timeline and compositor")
             slots=()
         elif ordinal in raster:
-            banks=[b for b in proof.banks if b.body==body]
+            banks=[b for b in all_banks if b.body==body]
             need(len(banks)==1,"raster source occurrence has no unique initialized bank")
             slots=banks[0].shaders
         else:
@@ -432,7 +437,8 @@ def replay_raster_candidates(film,model,candidates,tooling,slug):
 def fixture_raster_shader_negatives(model,candidates,replay):
     """Valid same-stage donor bytes cannot inherit a source/bank approval."""
     from dataclasses import replace
-    for entry in ("RasterSeedCS","RasterMipCS","RasterPS"):
+    for entry in ("RasterSeedCS","RasterMipCS","RasterPS",
+                  "RetainedArgsCS","RetainedMipCS","RetainedProducerPS","RetainedLightPS","RetainedShadowVS"):
         selected=[row for row in candidates if row["entry"]==entry]
         if len(selected)<2:continue
         target=selected[0]

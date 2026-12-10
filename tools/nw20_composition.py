@@ -7,7 +7,6 @@ belong to nw20_whole_film, after the complete program has been read.
 """
 from __future__ import annotations
 
-import nw06_raster_contract as raster_contract
 import base64
 from dataclasses import dataclass
 from hashlib import sha256
@@ -178,11 +177,11 @@ def _linked_graph(read_peer, name, width, height):
             raise ValueError("expected one Present output")
         present = presents[0]
         render = child.nodes[present.inputs["image"][0]]
-        if render.operator_id in raster_contract.RENDER_OPERATORS:
+        import nw06_export
+        if render.operator_id in nw06_export.RENDER_OPERATORS:
             # This is the same closed, stateless typed leaf admitted by
             # ordinary NW06 export. It has no peer reader or child player.
-            import nw06_raster
-            scene = nw06_raster.read(child)
+            scene = nw06_export.raster_backend(child).read(child)
             require((scene.width, scene.height) == (width, height),
                     "raster clip must use the composition's authored canvas")
             return name, text, scene.duration, {"graph": sha256(data).hexdigest()}

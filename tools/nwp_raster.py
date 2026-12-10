@@ -39,13 +39,19 @@ def advertised(capability):
     return NEW_PIPELINE in capability.required_init_instructions
 
 
-def present(package):
-    return (advertised(package.capability)
-            or any(p.type == "raster_parts_v2" for p in package.parameters)
-            or any(r.pass_family in FAMILIES for r in package.resources)
-            or any(r.family in FAMILIES for r in (*package.root_signatures, *package.shaders))
-            or any(i.opcode == NEW_PIPELINE for i in package.initialization)
-            or any(i.opcode in NEW_FRAME for i in package.frame))
+def present(package, other=None):
+    own = (any(p.type == "raster_parts_v2" for p in package.parameters)
+           or any(r.pass_family in FAMILIES for r in package.resources)
+           or any(r.family in FAMILIES for r in (*package.root_signatures, *package.shaders)))
+    if own:
+        return True
+    if other is None:
+        return (advertised(package.capability)
+                or any(i.opcode == NEW_PIPELINE for i in package.initialization)
+                or any(i.opcode in NEW_FRAME for i in package.frame))
+    spans = {i for a, b in other.body_spans for i in range(a, b)}
+    return (any(i.opcode == NEW_PIPELINE and at not in other.init_indices for at, i in enumerate(package.initialization))
+            or any(i.opcode in NEW_FRAME and at not in spans for at, i in enumerate(package.frame)))
 
 
 def _v1_descriptor_shape(resource):
@@ -124,7 +130,7 @@ class RasterOwnership:
     body_spans: tuple[tuple[int, int], ...]
     # Exact root parameter -> resource role views validated at every use.
     bindings: tuple[tuple[int, int, int], ...]
-    part_table_ids: frozenset[int]
+    part_table_ids: frozenset[int] = frozenset()
 
     def binds(self, root_id, parameter, resource_id):
         return (root_id, parameter, resource_id) in self.bindings
@@ -179,11 +185,11 @@ def _shader(record, family, root_id, entry, target, group):
             (family, root_id, entry, target, *group, 0), "raster shader role, stage or root mismatch")
 
 
-def parse_ownership(package):
+def parse_ownership(package, other=None):
     """Return a proof for every supplied new record, or raise RasterError."""
     import nwp_raster_multipart as multipart
 
-    require(present(package) and advertised(package.capability), "raster closure requires its capability opcode")
+    require(present(package, other) and advertised(package.capability), "raster closure requires its capability opcode")
     require(not package.history and not package.release_checkpoints, "stateless raster closure contains history")
     resources = _unique(package.resources, "resource_id")
     roots = _unique(package.root_signatures, "root_signature_id")
@@ -217,8 +223,13 @@ def parse_ownership(package):
     claimed_init = set()
     created_resources, created_roots, created_shaders = set(), set(), set()
     init = tuple(package.initialization)
+    other_init = other.init_indices if other else frozenset()
+    other_spans = dict(other.body_spans) if other else {}
     i = 0
     while i < len(init):
+        if i in other_init:
+            i += 1
+            continue
         op = init[i]
         if op.opcode == "init.create_resource":
             rid, = _args(op, op.opcode, ("resource_ref",))
@@ -304,6 +315,8 @@ def parse_ownership(package):
         return resources[rid]
 
     for start, stop in candidates:
+        if other_spans.get(start) == stop:
+            continue
         require(stop >= start, "truncated mixed-cue suffix")
         body = seq[start:stop]
         touches = any(op.opcode in NEW_FRAME or any(
@@ -484,12 +497,12 @@ def parse_ownership(package):
     # The exact parser above consumes all new initialization. No legacy command
     # may smuggle an owned resource or root into another epoch.
     for index, op in enumerate(init):
-        if index in claimed_init: continue
+        if index in claimed_init or index in other_init: continue
         require(op.opcode != NEW_PIPELINE and not any(
             a.value in (new_resources if a.type == "resource_ref" else new_roots if a.type == "root_signature_ref" else new_shaders)
             for a in op.operands if a.type in ("resource_ref", "root_signature_ref", "shader_ref")),
             "unclaimed initializer references owned raster records")
-    owned_frame_indices = {i for start, stop in spans for i in range(start, stop)}
+    owned_frame_indices = {i for start, stop in (*spans, *other_spans.items()) for i in range(start, stop)}
     for index, op in enumerate(seq):
         if index in owned_frame_indices: continue
         require(op.opcode not in NEW_FRAME and not any(
@@ -505,3 +518,12 @@ def parse_ownership(package):
                 require(rid in (1, 2), "standalone raster has an undeclared initialization operation")
     return RasterOwnership(tuple(result_banks), frozenset(used_resources), frozenset(used_roots),
         frozenset(used_shaders), frozenset(claimed_init), tuple(spans), tuple(sorted(binding_views)), frozenset(part_tables))
+
+
+def combine_ownership(left, right):
+    if left is None or right is None:
+        return left or right
+    return RasterOwnership(left.banks + right.banks, left.resource_ids | right.resource_ids,
+                           left.root_ids | right.root_ids, left.shader_ids | right.shader_ids,
+                           left.init_indices | right.init_indices, tuple(sorted(left.body_spans + right.body_spans)),
+                           tuple(sorted(left.bindings + right.bindings)), left.part_table_ids | right.part_table_ids)

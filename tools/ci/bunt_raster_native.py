@@ -23,6 +23,7 @@ import subprocess
 import sys
 import threading
 import time
+import native_wait_observation as wait_observation
 
 ROOT = Path(__file__).resolve().parents[2]
 WIDTH, HEIGHT = 64, 48
@@ -30,6 +31,7 @@ FRAME_BYTES = WIDTH * HEIGHT * 16
 TICKS = (0, 23088, 30000, 40000, 60000, 100000, 140000, 150882, 174541)
 BLACK_TICKS = frozenset((0, 23088, 150882, 174541))
 NATIVE_SECONDS = 360
+OFFLINE_FRAME_WAIT_MS = NATIVE_SECONDS * 1000
 COMMAND_SECONDS = 1500
 CLEANUP_SECONDS = 20
 _command_deadline = math.inf
@@ -47,6 +49,11 @@ def digest(path):
     path = Path(path)
     need(path.is_file() and not path.is_symlink(), "missing ordinary file: " + str(path))
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def observation_roles():
+    import bunt_raster_witness as witness
+    return {"source": TICKS, **{name: (witness.TICK,) for name in witness.NAMES}}
 
 
 def save(path, value):
@@ -195,8 +202,14 @@ def check_rendered(event, tick):
 
 
 def capture_session(reader, package, ticks, folder, receipt, deadline, *, source=False, validation=False,
-                    extent=(WIDTH, HEIGHT), frame_budget=16, reload_after_first=None):
+                    extent=(WIDTH, HEIGHT), frame_budget=16, reload_after_first=None,
+                    offline_frame_wait_ms=None, observe_native_failure=False, observation_role=None):
     """Do not enqueue another frame until the current result/capture is valid."""
+    need(offline_frame_wait_ms is None or
+         (type(offline_frame_wait_ms) is int and 1 <= offline_frame_wait_ms <= 360000), "invalid offline frame wait")
+    roles = observation_roles() if offline_frame_wait_ms is not None else {}
+    need((offline_frame_wait_ms is None and observation_role is None) or
+         (offline_frame_wait_ms is not None and observation_role in roles), "invalid Bunt observation role")
     folder.mkdir()
     package_sha, reader_sha = digest(package), digest(reader)
     final_package_sha = package_sha
@@ -206,15 +219,42 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
         final_package_sha = digest(edited_path)
         need(final_package_sha != package_sha, "reload must change the package")
     stats_path = folder / "stats.json"
+    commands_path = folder / "commands.jsonl"
     argv = [str(reader), "--package", str(package), "--session", "--allow-software-adapter",
             "--width", str(extent[0]), "--height", str(extent[1]), "--stats-json", str(stats_path),
             "--capture-dir", str(folder)]
     if validation:
         argv.append("--validation")
+    if observe_native_failure:
+        argv.append("--observe-native-failure")
+    if offline_frame_wait_ms is not None:
+        argv.extend(("--offline-frame-wait-ms", str(offline_frame_wait_ms)))
     events, pending = [], queue.Queue()
     body = {"command": argv, "package_sha256": package_sha, "events": events, "captures": [],
-            "d3d12_debug_layer_requested": validation}
+            "d3d12_debug_layer_requested": validation, "return_code": None}
     receipt["sessions"].append(body)
+    if offline_frame_wait_ms is not None:
+        body["offline_frame_wait_ms"] = offline_frame_wait_ms
+        body["native_wait_observation_requested"] = observe_native_failure
+    outer_expired = False
+    journal = None
+    def expiry():
+        nonlocal outer_expired
+        if offline_frame_wait_ms is not None:
+            outer_expired = True
+            receipt["outer_deadline"] = wait_observation.outer_expiry_record(
+                folder / "stderr.log", "small_native_phase", commands=commands_path, events=events,
+                roles=roles, package_sha256=package_sha)
+            raise wait_observation.OuterDeadlineExpired()
+        raise ValueError("native capture time budget exhausted")
+    def time_left():
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            expiry()
+        return remaining
+    time_left()
+    if offline_frame_wait_ms is not None:
+        journal = wait_observation.CommandJournal(commands_path, observation_role, package_sha, roles)
     with (folder / "stderr.log").open("w", encoding="utf-8") as errors:
         proc = subprocess.Popen(argv, cwd=reader.parent, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=errors, text=True, encoding="utf-8")
@@ -227,12 +267,11 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
         thread = threading.Thread(target=pump, daemon=True)
         thread.start()
         def event():
-            remaining = deadline - time.monotonic()
-            need(remaining > 0, "native capture time budget exhausted")
             try:
-                line = pending.get(timeout=remaining)
-            except queue.Empty as exc:
-                raise ValueError("native capture time budget exhausted") from exc
+                line = pending.get(timeout=time_left())
+            except queue.Empty:
+                expiry()
+            time_left()
             need(line is not None, "reader exited before the required event")
             row = json.loads(line)
             need(type(row) is dict, "invalid reader event")
@@ -256,15 +295,22 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
                          "edited package did not replay the full bank in this reader: " + json.dumps(loaded))
                     body["reload"] = loaded
                 need(receipt["frames_submitted"] < frame_budget, "native frame budget exceeded")
+                time_left()
+                if journal is not None:
+                    journal.submit(tick, os.fstat(errors.fileno()).st_size)
                 send(f"render {tick}")
                 receipt["frames_submitted"] += 1
                 check_rendered(event(), tick)
+                if journal is not None:
+                    journal.acknowledge(tick)
                 capture_path = folder / f"tick_{tick}.rgba32f"
                 if index == 0 and reload_after_first is not None:
                     capture_path = capture_path.rename(folder / "before-edit.rgba32f")
                 measured = scan_capture(capture_path, source_tick=tick if source else None, extent=extent)
                 body["captures"].append({"tick": tick, **measured})
                 receipt["frames_captured"] += 1
+            if journal is not None:
+                journal.quit("normal")
             send("quit")
             need(event() == {"event": "shutdown", "ok": True, "fence_retired": True,
                              "session_renders": len(ticks)}, "reader did not retire the final fence")
@@ -277,6 +323,9 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
                  (stats.get("width"), stats.get("height")) == extent and
                  stats.get("post_initialization_allocation_violation") is False and
                  all(stats.get(k) == adapter[k] for k in ADAPTER_KEYS), "inconsistent reader statistics")
+            if offline_frame_wait_ms is not None:
+                need(type(stats.get("offline_frame_wait_ms")) is int and
+                     stats["offline_frame_wait_ms"] == offline_frame_wait_ms, "wrong effective offline frame wait")
             body["stats_sha256"] = digest(stats_path)
             need(digest(package) == package_sha and digest(reader) == reader_sha, "native input changed during capture")
             if reload_after_first is not None:
@@ -286,15 +335,22 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
             if proc.poll() is None:
                 # Quit can retire pending work, but never requests another frame.
                 try:
+                    if journal is not None:
+                        journal.quit("cleanup")
                     send("quit")
                     proc.wait(timeout=10)
                 except (OSError, ValueError, subprocess.TimeoutExpired):
                     proc.kill()
                     proc.wait(timeout=10)
+            body["return_code"] = proc.returncode
             proc.stdin.close()
             thread.join(timeout=1)
             proc.stdout.close()
             save(folder / "events.json", events)
+            if outer_expired:
+                receipt["outer_deadline"] = wait_observation.outer_expiry_record(
+                    folder / "stderr.log", "small_native_phase", commands=commands_path, events=events,
+                    roles=roles, package_sha256=package_sha)
 
 
 def execute(args, receipt):
@@ -375,14 +431,16 @@ def execute(args, receipt):
     # diagnostic frame. Observe both paths with the existing synchronous
     # D3D12 InfoQueue; this neither repairs nor explains either timeout.
     source_run = capture_session(reader, package, TICKS, output / "source-captures", receipt, deadline,
-                                 source=True, validation=True)
+                                 source=True, validation=True, offline_frame_wait_ms=OFFLINE_FRAME_WAIT_MS,
+                                 observe_native_failure=True, observation_role="source")
     interior = [r["sha256"] for r in source_run["captures"] if r["tick"] not in BLACK_TICKS]
     need(len(set(interior)) == len(interior), "distinct authored source times produced identical interior frames")
     readbacks = {}
     for case in manifest["cases"]:
         folder = output / ("control-" + case["name"])
         capture_session(reader, diagnostics / case["package"], (case["tick"],), folder, receipt, deadline,
-                        validation=True)
+                        validation=True, offline_frame_wait_ms=OFFLINE_FRAME_WAIT_MS, observe_native_failure=True,
+                        observation_role=case["name"])
         readbacks[case["name"]] = folder / f"tick_{case['tick']}.rgba32f"
     need(time.monotonic() <= deadline, "native setup/capture/shutdown exceeded the 360-second phase budget")
     phase(receipt, "independent-witness")
@@ -424,6 +482,9 @@ def main(argv=None):
                    "ordinary_source_compile": 360, "seven_diagnostic_compiles": 360,
                    "all_native_session_setup_capture_shutdown": NATIVE_SECONDS, "failure_cleanup": CLEANUP_SECONDS},
                "frames_submitted": 0, "frames_captured": 0, "sessions": [],
+               "capture_policy": {"mode": "studio-headless-offline", "frame_wait_ms": OFFLINE_FRAME_WAIT_MS,
+                   "native_phase_ms": NATIVE_SECONDS * 1000, "command_ms": COMMAND_SECONDS * 1000,
+                   "failure_cleanup_ms": CLEANUP_SECONDS * 1000},
                "scope": "Nine actual source frames and seven diagnostic frames; excludes FHD release, performance and original-demo equivalence"}
     try:
         execute(args, receipt)

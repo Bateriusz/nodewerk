@@ -39,6 +39,16 @@ This observes validation errors when execution stops; it does not explain or
 repair a fence timeout by itself. The preview's ordinary default and the
 separate FHD release comparison do not enable this flag.
 
+All eight Bunt sessions also explicitly request `--observe-native-failure` and
+`--offline-frame-wait-ms 360000` under the accepted
+[offline-wait amendment R2](https://github.com/Bateriusz/nodewerk/issues/113#issuecomment-7586756430)
+and [readiness decision](https://github.com/Bateriusz/nodewerk/issues/113#issuecomment-7586781715).
+The wait override belongs only to the generated Studio overlay's final
+synchronous frame wait. Ordinary/default and shipping behavior stays at 5000 ms;
+initialization, readback and shutdown waits are unchanged. The explicit option
+is rejected outside a headless capture session and is limited to 1..360000 ms.
+Other shared-helper consumers keep their original arguments and statistics.
+
 Each session receives one `render` command and acknowledges its result before
 the next command is submitted. The preview can continue after a non-device
 error; this driver explicitly stops instead. A successful session must retire
@@ -68,6 +78,31 @@ native bound does not describe total worker or build cost. Actual phase and
 full-command elapsed seconds are retained, including stopped runs. No retry
 or shipping GPU/fence timeout extension is performed.
 
+The single native deadline is never reset for a later frame or session. Each
+launch/render/acknowledgement checks its remaining budget. A stuck frame can
+consume that remainder, and the original watchdog/cleanup remains authoritative
+even when the inner wait has not returned. The observer flushes a bounded begin
+record before waiting; session stderr retains it and any actual returned record.
+Each explicit Bunt session writes a bounded `commands.jsonl` during capture:
+launch role/package, consecutive render ordinals/ticks/stderr offsets, checked
+acknowledgements and existing quit requests. Its cap is 4 KiB, 256 bytes per line
+and `2 * expected_tick_count + 3` records. Raw journal replay is checked against
+the source/control's fixed tick sequence and actual retained stdout events.
+Receipt fields cannot choose an older cursor or invent an acknowledgement.
+
+Expiry examines the independently derived command's original stderr suffix
+through cleanup. A preceding frame cannot describe a later blocked frame.
+The journal establishes collector intent/ack custody; native BEGIN/RETURN lines
+separately establish observed wait entry/return. Missing or partial journal or
+stdout, and truncated/reconstructed/incomplete stderr, cannot authorize a native
+wait claim. Correlation is bounded to 16 KiB of original stderr; larger logs
+remain diagnostic context with an unavailable result. Expiry outside an active
+render records that absence. Each session separately retains the actual process
+return code observed after bounded cleanup, including orderly exit or termination.
+On expiry the receipt records `outer_deadline` with scope `small_native_phase`
+and `wait_result: unavailable` when no matching frame-wait return was observed.
+It does not fabricate a GPU timeout or count late cleanup as successful capture.
+
 There are sixteen RGBA32F files of 49,152 bytes each: 786,432 raw capture bytes.
 The capture directory, source and diagnostic packages, manifest, compile logs,
 toolchain identity, build configuration and receipt are uploaded in the
@@ -87,10 +122,12 @@ retains its own owner, route and receipt.
 | `reader`, `fixture` | Measured executable hashes; the reader also binds its existing observer, generated runtime headers and debug-layer setting. |
 | `source`, `packages`, `diagnostic_manifest_sha256` | Parent/source-variant identity, exact output-setting changes, package hashes/flags/role counts and strict compile flags. Diagnostic packages stay explicitly labeled. |
 | `adapter`, `adapter_meaning` | Observed adapter IDs/LUID/software flag, driver string and Windows build; the same values must appear in all sessions. |
-| `sessions` | Actual argv and debug-layer flag, ready/rendered/shutdown events, package digest, per-tick raw readback hash/bytes/pixel counts and final statistics digest. |
+| `sessions` | Actual argv and debug-layer flag, ready/rendered/shutdown events, package digest, per-tick raw readback hash/bytes/pixel counts, final statistics digest and observed process return code. |
 | `diagnostics` | Independent geometry, image, LDR/depth and sampler verification result for exactly seven complete captures. |
 | `frame_budget`, `frames_submitted`, `frames_captured`, `capture_bytes` | Expected and observed workload. Successful runs require 16/16 and 786,432 raw bytes. |
 | `phase_limits_seconds`, `command_timeout_seconds`, `phase_seconds`, `elapsed_seconds` | Explicit operation/full-command bounds and measured elapsed work, including setup and cleanup. |
+| `capture_policy` | Explicit authoring frame wait and the unchanged shared native, command and cleanup limits. Opted-in statistics must report the effective wait. |
+| Optional `outer_deadline` | Actual collector expiry; journal-derived active ordinal/tick/stderr cursor or explicit absence, independently replayed same-command/stage/target observations or an unavailable result. Always a stopped outcome. |
 
 Portable tests reject malformed pixels/events and use a real pipe process to
 prove that a host failure prevents submission of the second render. They are

@@ -25,8 +25,23 @@ def add_native_observation(header: str, cpp: str) -> tuple[str, str]:
     """Instrument the existing Studio waits in the build-only source copy."""
     header = replace_once(header,
         "    bool headless = false;\n",
-        "    bool headless = false;\n    bool observe_native_failure = false;\n",
+        "    bool headless = false;\n    bool observe_native_failure = false;\n"
+        "    std::uint32_t offline_frame_wait_ms = 5000u;\n",
         "authoring native observation config")
+    cpp = replace_once(cpp,
+        "    frames_in_flight_ =\n        std::clamp(config_.frames_in_flight, 1u, kMaxFramesInFlight);\n",
+        """    frames_in_flight_ =
+        std::clamp(config_.frames_in_flight, 1u, kMaxFramesInFlight);
+    if (config_.offline_frame_wait_ms == 0u || config_.offline_frame_wait_ms > 360000u ||
+        (config_.offline_frame_wait_ms != 5000u &&
+         (!config_.headless || !config_.wait_for_gpu_each_frame))) {
+        return Fail(ExitCode::InvalidArguments, "authoring", "invalid_offline_frame_wait",
+                    "frame_wait_ms", "1..360000; nondefault requires headless synchronous capture",
+                    std::to_string(config_.offline_frame_wait_ms), "initialize",
+                    "invalid explicit authoring frame wait policy");
+    }
+""",
+        "authoring offline frame wait admission")
     cpp = replace_once(cpp,
         r"""namespace nw::shaders {
 #include "display_fixture_dxil.h"
@@ -276,7 +291,7 @@ void D3D12ImmediateMessageCallback(
 #if NW_STUDIO_NATIVE_OBSERVATION
             config_.observe_native_failure
             ? ObserveStudioFenceWait("frame_wait", state->device, state->fence, fence_value,
-                                    state->fence_event, kFenceTimeoutMs, state->device_removal_observed
+                                    state->fence_event, config_.offline_frame_wait_ms, state->device_removal_observed
 #if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
                                     , warp_control ? &warp_trace : nullptr
 #endif
@@ -284,7 +299,7 @@ void D3D12ImmediateMessageCallback(
             :
 #endif
             WaitForFenceValue(
-            state->fence, fence_value, state->fence_event, kFenceTimeoutMs
+            state->fence, fence_value, state->fence_event, config_.offline_frame_wait_ms
 #if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
             , warp_control ? &warp_trace : nullptr
 """,
@@ -426,6 +441,9 @@ struct AuthoringPassTiming {
     bool requiresHistoryReplayForAuthoring() const noexcept;
     ExitCode rewindHistoryForAuthoring();
     AuthoringAdapterIdentity authoringAdapterIdentity() const noexcept;
+    std::uint32_t offlineFrameWaitMs() const noexcept {
+        return config_.offline_frame_wait_ms;
+    }
     const AuthoringReloadResult& authoring_reload_stats() const noexcept {
         return authoring_reload_stats_;
     }
@@ -1118,7 +1136,12 @@ ExitCode PackagePlayer::RunInitializationInstructions() {""",
             // bank on an explicit reload, even when some pipelines were retained.
             const bool multipart_init = init_root_record != nullptr &&
                 init_root_record->convention == "compute.nw06.raster_init.v2";
-            if (authoring_reload_in_progress_ && !multipart_init &&
+            // Retained INIT interleaves graphics writes with compute. Its
+            // packed work and image data are one initialization dependency
+            // chain, so a hot reload always replays that chain in order.
+            const bool authoring_retained_dispatch = init_root_record != nullptr &&
+                init_root_record->family == package::kRetainedInit;
+            if (authoring_reload_in_progress_ && !multipart_init && !authoring_retained_dispatch &&
                 authoring_signature_unchanged && authoring_root_reused &&
                 authoring_pipeline_reused && authoring_resources_clean) {
                 // Dependency-based native invalidation: identical dispatch

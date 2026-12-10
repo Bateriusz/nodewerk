@@ -58,6 +58,7 @@ TOOL_FILES = (
     "nwp_raster.py",
     "nw06_multipart_layout.py",
     "nwp_raster_multipart.py",
+    "nw06_retained_layout.py", "nwp_retained.py",
     "offline_shader_pack.py",
 )
 SUPPORT_FILES = (

@@ -139,6 +139,9 @@ def _buffer_limit(resource, extended):
     return MAX_BUFFER_BYTES
 
 import nwp_raster
+import nwp_retained
+
+_CLOSED_RASTER_FAMILIES = nwp_raster.FAMILIES | nwp_retained.FAMILIES
 
 SWAP_CHAIN_BUFFER_COUNT = 2
 
@@ -153,10 +156,10 @@ KNOWN_SHADER_TARGETS = frozenset({"cs_6_0", "vs_6_0", "ps_6_0"})
 KNOWN_SHADER_TARGET_PREFIXES = frozenset({"cs", "vs", "ps"})
 KNOWN_RESOURCE_KINDS = frozenset({"buffer", "texture2d", "texture3d"})
 KNOWN_RESOURCE_USAGES = frozenset(
-    {"uav", "srv", "cbv", "sampler", "rtv", "dsv", "readback", "uav_srv", "rtv_srv"}
+    {"uav", "srv", "cbv", "sampler", "rtv", "dsv", "readback", "uav_srv", "rtv_srv", "dsv_srv"}
 )
 KNOWN_PARAMETER_TYPES = frozenset(
-    {"float", "float2", "float3", "float4", "uint", "int", "film_scene_v1", "film_overlay_v1", "raster_parts_v2"}
+    {"float", "float2", "float3", "float4", "uint", "int", "film_scene_v1", "film_overlay_v1", "raster_parts_v2", nwp_retained.TYPE}
 )
 KNOWN_PARAMETER_PHASES = frozenset({"initialization", "frame", "timeline"})
 KNOWN_TIMELINE_INTERPOLATIONS = frozenset({"none", "linear", "step"})
@@ -235,6 +238,7 @@ PASS_FAMILY_BINDINGS.update({
         "image1": ("srv", 1, 0), "instance": ("srv", 2, 0),
         "color": ("rtv", 0, 0), "depth": ("dsv", 0, 0)},
     nwp_raster.OUTPUT: {"time": ("cbv", 0, 0), "color": ("srv", 0, 0), "output": ("uav", 0, 0)},
+    **{family: {} for family in nwp_retained.FAMILIES},
 })
 
 # Bounded decode limits.  A reader rejects a package before allocating a buffer
@@ -320,6 +324,7 @@ INSTRUCTION_CONTRACTS: dict[str, tuple[str, tuple[str, ...]]] = {
     "init.create_pipeline": ("initialization", ("shader_ref", "root_signature_ref")),
     "init.upload_resource": ("initialization", ("resource_ref",)),
     "init.upload_history_state": ("initialization", ("resource_ref", "u32")),
+    **{op: ("initialization", operands) for op, operands in nwp_retained.INIT_GRAPHICS.items()},
     "init.set_root_signature": ("initialization", ("root_signature_ref",)),
     "init.set_root_constants": ("initialization", ("u32", "resource_ref", "u32")),
     "init.set_descriptor_table": (
@@ -2121,7 +2126,7 @@ def derive_capability_requirements(
             sampler_count += 1
         elif resource.usage == "uav_srv":
             descriptor_count += 2
-        elif resource.usage == "rtv_srv":
+        elif resource.usage in ("rtv_srv", "dsv_srv"):
             descriptor_count += 1
         elif resource.usage in {"srv", "uav"} or (
             resource.usage == "cbv"
@@ -2379,6 +2384,7 @@ def _validate_resources(
                 "rtv",
                 "rtv_srv",
                 "dsv",
+                "dsv_srv",
             }:
                 error(
                     "package_resource_usage",
@@ -2554,8 +2560,9 @@ def _validate_resources(
             # them.  This is how graph-derived render targets reuse the
             # established compute.math_noise signature without a second pass
             # family.
-            if resource.pass_family in nwp_raster.FAMILIES:
-                permitted = (nwp_raster.descriptor_shape(resource) and
+            if resource.pass_family in _CLOSED_RASTER_FAMILIES:
+                descriptor_shape = nwp_retained.descriptor_shape if resource.pass_family in nwp_retained.FAMILIES else nwp_raster.descriptor_shape
+                permitted = (descriptor_shape(resource) and
                     (defer_raster_bindings or ({resource.resource_id} | seen_binding_ids[binding_key]) <= raster_owned))
             else:
                 permitted = resource.usage in {"uav", "srv"}
@@ -2567,6 +2574,12 @@ def _validate_resources(
                 )
         seen_bindings.add(binding_key)
         seen_binding_ids.setdefault(binding_key, set()).add(resource.resource_id)
+        if resource.pass_family in nwp_retained.FAMILIES:
+            if not nwp_retained.descriptor_shape(resource):
+                error("package_resource_binding_contract", "retained descriptor has no declared role shape")
+            continue
+        if resource.usage == "dsv_srv":
+            error("package_resource_binding_contract", "depth SRV view requires a closed retained shadow role")
         if resource.pass_family in nwp_raster.FAMILIES:
             if not nwp_raster.descriptor_shape(resource):
                 error("package_resource_binding_contract", "new raster descriptor does not have an exact declared role shape")
@@ -2710,7 +2723,7 @@ def _validate_instructions(
     root_signatures: Sequence[RootSignatureRecord],
     parameters: Sequence[ParameterRecord],
     diagnostics: list[dict[str, Any]],
-    *, raster_ownership=None,
+    *, raster_ownership=None, retained_ownership=None,
 ) -> None:
     resource_ids = {item.resource_id for item in resources}
     shader_ids = {item.shader_id for item in shaders}
@@ -2767,16 +2780,20 @@ def _validate_instructions(
                 continue
             if all(o.type == t for o, t in zip(instruction.operands, operand_types)):
                 values = [o.value for o in instruction.operands]
-                if instruction.opcode == "init.create_graphics_pipeline_state":
+                if instruction.opcode in nwp_retained.INIT_GRAPHICS:
+                    if retained_ownership is None or index not in retained_ownership.init_indices:
+                        error("package_retained_schedule", "initialization graphics requires a proved retained bank")
+                elif instruction.opcode == "init.create_graphics_pipeline_state":
                     color, depth = (resource_by_id.get(values[i]) for i in (3, 4))
-                    if (not valid_raster_pipeline_state(values[5]) or color is None or depth is None
+                    retained_state = retained_ownership is not None and index in retained_ownership.init_indices
+                    if (not retained_state and (not valid_raster_pipeline_state(values[5]) or color is None or depth is None
                             or color.kind != "texture2d" or color.usage != "rtv_srv"
                             or color.format != "DXGI_FORMAT_R8G8B8A8_UNORM"
                             or depth.kind != "texture2d" or depth.usage != "dsv"
                             or depth.format != "DXGI_FORMAT_D32_FLOAT"
                             or (color.width, color.height) != (depth.width, depth.height)
                             or color.array_size != 1 or depth.array_size != 1
-                            or color.mip_levels != 1 or depth.mip_levels != 1):
+                            or color.mip_levels != 1 or depth.mip_levels != 1)):
                         error("package_raster_pipeline_state", "new raster state requires a legal state and matching RGBA8/D32 attachments")
                 elif instruction.opcode == "frame.set_indexed_mesh":
                     vertices, indices = (resource_by_id.get(v) for v in values)
@@ -2964,7 +2981,7 @@ def _validate_instructions(
                         else:
                             nw06_family = (active_root.family.startswith(
                                 "compute.nw06."
-                            ) or active_root.family.startswith("graphics.nw06.")) and active_root.family not in nwp_raster.FAMILIES
+                            ) or active_root.family.startswith("graphics.nw06.")) and active_root.family not in _CLOSED_RASTER_FAMILIES
 
                             def usage_matches(expected: str) -> bool:
                                 return expected == resource.usage or (
@@ -2983,7 +3000,7 @@ def _validate_instructions(
                                 and binding.space == resource.binding_space
                                 for binding in active_root.bindings
                             )
-                            if active_root.family in nwp_raster.FAMILIES:
+                            if active_root.family in _CLOSED_RASTER_FAMILIES:
                                 matched = raster_ownership is not None and raster_ownership.binds(
                                     active_root.root_signature_id, root_parameter, resource.resource_id)
                             if not matched and nw06_family:
@@ -3083,7 +3100,7 @@ def _validate_instructions(
                     or color.kind != "texture2d"
                     or color.usage not in {"rtv", "rtv_srv"}
                     or depth is None
-                    or depth.usage != "dsv"
+                    or depth.usage not in ("dsv", "dsv_srv")
                 ):
                     error(
                         "package_render_targets",
@@ -3108,7 +3125,7 @@ def _validate_instructions(
 
 
 def _validate_parameters(
-    parameters: Sequence[ParameterRecord], diagnostics: list[dict[str, Any]], *, cue_film=False, raster_ownership=None
+    parameters: Sequence[ParameterRecord], diagnostics: list[dict[str, Any]], *, cue_film=False, raster_ownership=None, retained_ownership=None
 ) -> None:
     seen: set[int] = set()
     for parameter in parameters:
@@ -3153,6 +3170,10 @@ def _validate_parameters(
             expected_components = len(parameter.value) // 4
             if raster_ownership is None:
                 error("package_raster_parts", "raster part payload requires a closed multipart bank")
+        if parameter.type == nwp_retained.TYPE:
+            expected_components = len(parameter.value) // 4
+            if retained_ownership is None:
+                error("package_retained_schedule", "draw table requires a proved retained initialization and frame schedule")
         if parameter.type == "film_overlay_v1":
             expected_components = len(parameter.value)//4
             if (not cue_film or parameter.name != "nw.buffer.init.8" or parameter.phase != "initialization"
@@ -3347,6 +3368,7 @@ def _validate_root_signatures(
     for record in root_signatures:
         proved_raster = raster_ownership is not None and record.root_signature_id in raster_ownership.root_ids
         proved_multipart = proved_raster and record.convention == f"{record.family}.v2"
+        proved_retained = proved_raster and record.family in nwp_retained.FAMILIES
         def error(code: str, message: str) -> None:
             diagnostics.append(
                 package_diagnostic(code, message, section=SECTION_ROOT_SIGNATURES)
@@ -3514,6 +3536,8 @@ def _validate_root_signatures(
             root_parameters.add(binding.root_parameter)
             if proved_multipart:
                 continue  # The table, producer and frame proof owns the v2 binding shape.
+            if proved_retained:
+                continue  # This closed root has already been checked against its uses.
             expected = contract.get(binding.name)
             if record.family == "compute.math_noise" and binding.name in ("film_current","film_previous"):
                 expected = ("srv", 1 if binding.name=="film_current" else 2, 0)
@@ -3541,7 +3565,7 @@ def _validate_root_signatures(
                 continue
             nw06_family = (record.family.startswith(
                 "compute.nw06."
-            ) or record.family.startswith("graphics.nw06.")) and record.family not in nwp_raster.FAMILIES
+            ) or record.family.startswith("graphics.nw06.")) and record.family not in _CLOSED_RASTER_FAMILIES
             if (record.family, binding.name) not in resource_names and not nw06_family and not proved_raster:
                 error(
                     "package_root_signature_binding",
@@ -3925,7 +3949,7 @@ def _validate_cue_film(package, scene_tables, diagnostics, *, raster_ownership=N
     cue_roots = [r for r in package.root_signatures
                  if raster_ownership is None or r.root_signature_id not in raster_ownership.root_ids]
     raster_spans = dict(raster_ownership.body_spans) if raster_ownership else {}
-    cue_parameters = [p for p in package.parameters if raster_ownership is None or p.type != "raster_parts_v2"]
+    cue_parameters = [p for p in package.parameters if raster_ownership is None or p.type not in ("raster_parts_v2", nwp_retained.TYPE)]
     params = {p.name:p for p in cue_parameters}
     if len({p.name for p in package.parameters}) != len(package.parameters):
         fail(); return
@@ -4139,13 +4163,19 @@ def validate_package_model(package: NwpPackage) -> list[dict[str, Any]]:
     elif package.flags & AUDIO_EXTENSION_FLAG:
         diagnostics.append(package_diagnostic("package_audio_invalid", "audio flag without payload", section=SECTION_AUDIO))
     cue_film = any(op.opcode == "frame.select_cue" for op in package.frame)
-    raster_ownership = None
-    if nwp_raster.present(package):
+    raster_ownership = retained_ownership = None
+    if nwp_retained.present(package):
         try:
-            raster_ownership = nwp_raster.parse_ownership(package)
+            retained_ownership = nwp_retained.parse_ownership(package)
+        except (nwp_raster.RasterError, KeyError, IndexError, TypeError, ValueError) as exc:
+            diagnostics.append(package_diagnostic("package_retained_schedule", str(exc), section=SECTION_FRAME))
+    if nwp_raster.present(package, retained_ownership):
+        try:
+            raster_ownership = nwp_raster.parse_ownership(package, retained_ownership)
         except (nwp_raster.RasterError, KeyError, IndexError, TypeError, ValueError) as exc:
             diagnostics.append(package_diagnostic("package_raster_schedule", str(exc), section=SECTION_FRAME))
-    _validate_parameters(package.parameters, diagnostics, cue_film=cue_film, raster_ownership=raster_ownership)
+    _validate_parameters(package.parameters, diagnostics, cue_film=cue_film, raster_ownership=raster_ownership, retained_ownership=retained_ownership)
+    raster_ownership = nwp_raster.combine_ownership(raster_ownership, retained_ownership)
     scene_tables = [p for p in package.parameters if p.type=="film_scene_v1"]
     before_cue = len(diagnostics)
     extended = bool(cue_film and _validate_cue_film(package, scene_tables, diagnostics, raster_ownership=raster_ownership))
@@ -4190,7 +4220,7 @@ def validate_package_model(package: NwpPackage) -> list[dict[str, Any]]:
         package.root_signatures,
         package.parameters,
         diagnostics,
-        raster_ownership=raster_ownership,
+        raster_ownership=raster_ownership, retained_ownership=retained_ownership,
     )
     _validate_transient_binding_reuse(
         [r for r in package.resources if raster_ownership is None or r.resource_id not in raster_ownership.resource_ids],
