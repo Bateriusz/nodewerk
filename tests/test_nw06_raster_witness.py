@@ -1,8 +1,11 @@
 """Finite diagnostic construction and verifier controls; no native execution."""
 from copy import deepcopy
+from dataclasses import replace
 import json
 from pathlib import Path
+import re
 import struct
+import subprocess
 import sys
 
 import pytest
@@ -16,6 +19,78 @@ import bunt_raster_reference as reference
 import bunt_raster_witness as witness
 
 SOURCE=ROOT/"samples/candytron-opening/bunt.nwgraph"
+
+
+def _assert_derivatives_dominate_pixel_exits(disassembly):
+    """Check real DXIL paths, including early-return branches merged at output."""
+    match=re.search(r"^define void @RasterPS\(\)\s*\{(.*?)^\}",disassembly,re.M|re.S)
+    assert match is not None,"missing compiled pixel entry"
+    blocks={"0":[]};current="0"
+    for line in match.group(1).splitlines():
+        label=re.match(r"\s*; <label>:(\d+)",line) or re.match(r"^([\w.$-]+):",line)
+        if label:
+            current=label.group(1);blocks[current]=[]
+        elif line.strip():blocks[current].append(line.strip())
+    successors={name:set(re.findall(r"\blabel %([\w.$-]+)","\n".join(lines)))
+                for name,lines in blocks.items()}
+    assert all(target in blocks for targets in successors.values() for target in targets)
+    reachable=set();pending=["0"]
+    while pending:
+        name=pending.pop()
+        if name not in reachable:
+            reachable.add(name);pending.extend(successors[name])
+    predecessors={name:{p for p in reachable if name in successors[p]} for name in reachable}
+    dominators={name:({"0"} if name=="0" else set(reachable)) for name in reachable}
+    changed=True
+    while changed:
+        changed=False
+        for name in reachable-{"0"}:
+            before=set.intersection(*(dominators[p] for p in predecessors[name]))|{name}
+            if before!=dominators[name]:dominators[name]=before;changed=True
+    derivatives=[];exits=[]
+    for name in reachable:
+        for index,line in enumerate(blocks[name]):
+            if re.search(r"@dx\.op\.unary\.f32\(i32 (83|84),",line):
+                derivatives.append((name,index))
+            if "@dx.op.discard(" in line or "@dx.op.storeOutput." in line or line=="ret void":
+                exits.append((name,index))
+    assert len(derivatives)==4 and exits,"missing sampler derivatives or observable exits"
+    for block,index in exits:
+        for derivative,position in derivatives:
+            assert derivative in dominators[block] and (derivative!=block or position<index), \
+                "sampler derivative does not dominate a pixel exit/discard"
+
+
+def test_real_sampler_derivatives_dominate_evidence_exits(tmp_path):
+    dxc=compiler.resolve_dxc()
+    if not dxc:
+        assert sys.platform!="win32","the Windows native lane requires its bootstrapped DXC"
+        pytest.skip("real DXC is unavailable for sampler control-flow regression")
+    document=compiler.load_graph(SOURCE)
+    scene=replace(raster.read(document),width=64,height=48)
+    leaf=raster.lower_program(document,(64,48))
+    shader=next(r.generated for r in witness.diagnostic_roles(scene,leaf,6) if r.shader_id==25)
+    source=shader.hlsl
+    start=source.index("    uint column=")
+    end=source.index("    uint lane=EvidenceLane",start)
+    sampling=source[start:end]
+    assert sampling.count("ShippingSampler(input)")==1
+    # Recreate the actual regression: evidence lanes finish before their
+    # neighboring sampler lanes differentiate shader-computed UV temporaries.
+    regressed=source[:start]+source[end:]
+    regressed=regressed.replace("    return sampled;",sampling+"    return sampled;",1)
+    for name,hlsl in (("uniform",source),("divergent",regressed)):
+        path=tmp_path/(name+".dxil")
+        # This is a control-flow regression, not release-tool qualification.
+        # Native CI independently authenticates its pinned Windows toolchain;
+        # the same test can inspect an explicitly supplied development DXC.
+        compiler.compile_generated_shader(replace(shader,hlsl=hlsl),path,
+            dxc_executable=dxc,allow_unpinned_dxc=True)
+        dump=subprocess.run([dxc,"-dumpbin",str(path)],check=True,capture_output=True,text=True).stdout
+        if name=="uniform":_assert_derivatives_dominate_pixel_exits(dump)
+        else:
+            with pytest.raises(AssertionError,match="does not dominate"):
+                _assert_derivatives_dominate_pixel_exits(dump)
 
 
 def test_diagnostic_budget_transports_every_real_vertex_without_extra_resources():

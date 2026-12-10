@@ -515,3 +515,30 @@ def test_changed_valid_multipart_table_cannot_inherit_source_replay():
     changed=nwp.decode_package(nwp.encode_package(replace(model,parameters=parameters)),allow_dev=True)
     with pytest.raises(ValueError,match="disagrees with source"):
         release_sample_delivery.check_raster_program(document,film,changed)
+
+
+def test_archived_theta_tripod_inverse_cannot_inherit_source_replay():
+    import pytest
+    import nw03_compiler as compiler
+    import nw20_composition
+    root = Path(__file__).resolve().parents[1]
+    sys.path.insert(0, str(root / "tools/ci"))
+    import release_sample_delivery as delivery
+
+    doc = compiler.load_graph(root / "samples/theta/theta.nwgraph")
+    film = nw20_composition.read(doc)
+    package = theta_linked_model()
+    delivery.check_raster_program(doc, film, package)
+
+    params = list(package.parameters)
+    index = next(i for i, p in enumerate(params) if p.parameter_id == 23)
+    payload = bytearray(params[index].value)
+    # Archived Windows 519114bf master. These are the six affine [0,2]
+    # residues recorded in parameter 23 beneath the rotating tetrahedra.
+    for slot, offset in enumerate((344, 484, 1324, 1464, 2304, 2444)):
+        assert payload[offset:offset+4] == bytes(4)
+        payload[offset:offset+4] = bytes.fromhex("bc08f223" if slot % 2 else "bc08f2a3")
+    params[index] = replace(params[index], value=bytes(payload))
+    stale = nwp.decode_package(nwp.encode_package(replace(package, parameters=params)), allow_dev=True)
+    with pytest.raises(ValueError, match="disagrees with source"):
+        delivery.check_raster_program(doc, film, stale)

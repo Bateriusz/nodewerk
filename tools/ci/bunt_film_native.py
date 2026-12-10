@@ -200,6 +200,7 @@ def _capture_session(reader,package,ticks,folder,receipt,on_frame,*,frame_limit=
     succeeded=False
     with (folder/"stderr.log").open("w",encoding="utf-8") as errors:
         proc=subprocess.Popen([str(reader),"--package",str(package),"--session","--allow-software-adapter",
+             "--observe-native-failure",
              "--width",str(WIDTH),"--height",str(HEIGHT),"--stats-json",str(stats_path),"--capture-dir",str(folder)],
              cwd=reader.parent,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=errors,text=True,encoding="utf-8")
         def pump():
