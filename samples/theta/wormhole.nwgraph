@@ -82,7 +82,7 @@ node raster nw.render.multipart@1.0.0 frequency=frame residency=gpu
   input image3 neutral_theta_gpu.out
   input image4 neutral_fr_gpu.out
   input image5 checker_gpu.out
-  param duration_ticks 500869
+  param duration_ticks 626086
   param content_aspect 16 9
   param clock "{\"origin\":333914,\"numerator\":23,\"denominator\":480000}"
   param parts "[{\"rgb\":[111,0,255],\"beat_u\":1,\"blend\":\"add\",\"depth\":\"read\",\"cull\":\"back\"},{\"rgb\":[255,108,0],\"beat_u\":1.5,\"blend\":\"add\",\"depth\":\"read\",\"cull\":\"back\"},{\"rgb\":[121,121,121],\"beat_u\":0,\"blend\":\"add\",\"depth\":\"read\",\"cull\":\"back\"}]"

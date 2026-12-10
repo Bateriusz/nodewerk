@@ -14,12 +14,15 @@ ROLE="theta-wormhole-direct-linked-rgba.v1"
 PROOF_FILE="theta-splice-native.zip"
 FRAME_COUNT=10
 SOURCE_FILES={"generation11":"generation11.nwgraph","wormhole":"wormhole.nwgraph"}
-DIRECT={"generation11":(333913,834783),"wormhole":(0,146086,500868)}
-PAIRS=((333913,"generation11",333913),(333914,"wormhole",0),(480000,"wormhole",146086),
-       (834782,"wormhole",500868),(834783,"generation11",834783))
-STILLS={"480000":"stills/theta-480000.png"}
+DIRECT={"generation11":(333913,960000),"wormhole":(0,500869,626085)}
+PAIRS=((333913,"generation11",333913),(333914,"wormhole",0),(834783,"wormhole",500869),
+       (959999,"wormhole",626085),(960000,"generation11",960000))
+STILLS={"834783":"stills/theta-834783.png"}
 EXTENT=(native.WIDTH,native.HEIGHT)
 ENTRY_OVERLAY="flash_opening_release"
+CROSS_OVERLAY="flash_cross_cut"
+OVERLAYS={333914:ENTRY_OVERLAY,959999:CROSS_OVERLAY,960000:CROSS_OVERLAY}
+WHITE_BASELINES={(role,local) for tick,role,local in PAIRS if tick in OVERLAYS}
 HELPER=rs.THETA_NATIVE_HELPER
 
 
@@ -40,7 +43,7 @@ def trust(root,revision):
 
 
 def check_sources(film):
-    """The first raster sample is the sole selected sample with a master overlay."""
+    """Bind direct ticks to source roles; authenticate the three unit-white overlays."""
     import nw20_composition
     need((film.width,film.height)==EXTENT,"wrong master extent")
     for tick,role,local in PAIRS:
@@ -48,17 +51,27 @@ def check_sources(film):
         need(len(active)==1 and active[0].target==SOURCE_FILES[role] and
              tick-active[0].start+active[0].local_start==local,"wrong source cue or local tick")
         titles=[t for t in film.titles if t.start<=tick<t.end]
-        if tick==333914:
-            need(len(titles)==1,"entry must contain exactly the existing white overlay")
+        overlay=OVERLAYS.get(tick)
+        if overlay is not None:
+            need(len(titles)==1,"expected exactly the existing white overlay")
             t=titles[0]
-            need((t.node,t.start,t.end,t.fade_in,t.fade_out,t.asset["id"])==(ENTRY_OVERLAY,333914,417392,0,0,"uniform_screen_white"),
-                 "entry overlay, alpha or timing changed")
+            expected=((333914,417392,0,0) if overlay==ENTRY_OVERLAY else
+                      (876522,1085218,(960000-876522)/(1085218-876522),
+                       (1001740-876522)/(1085218-876522)))
+            need((t.node,t.start,t.end,t.fade_in,t.fade_out,t.asset["id"])==
+                 (overlay,*expected,"uniform_screen_white"),"entry or cross-cut overlay timing changed")
+            # FilmCompose quantizes its smoothstep alpha to one of 256 UNORM
+            # levels. At the final pre-cut tick the fade has not mathematically
+            # ended, but is already decisively inside the unit-alpha bin.
+            u=(tick-t.start)/(t.end-t.start)
+            v=u/t.fade_in if u<t.fade_in else (1-u)/(1-t.fade_out) if u>t.fade_out else 1.
+            need(int(255*v*v*(3-2*v)+.5)==255,"expected fully white title reference")
             rect,mask=nw20_composition.title_output_pixels(t,EXTENT)
-            need(rect==(0,0,*EXTENT) and mask==b"\xff"*(EXTENT[0]*EXTENT[1]),"entry overlay must cover every pixel")
+            need(rect==(0,0,*EXTENT) and mask==b"\xff"*(EXTENT[0]*EXTENT[1]),"title overlay must cover every pixel")
         else:
             need(not titles,"unexpected overlay at comparison tick")
     first=film.clips[:3]
-    need(tuple((c.start,c.end,c.local_start) for c in first)==((0,333914,0),(333914,834783,0),(834783,1001740,834783))
+    need(tuple((c.start,c.end,c.local_start) for c in first)==((0,333914,0),(333914,960000,0),(960000,1001740,960000))
          and first[0].graph==first[2].graph,"cut or repeated neighbor differs")
     return {role:hashlib.sha256(next(c.graph for c in first if c.target==name).encode()).hexdigest()
             for role,name in SOURCE_FILES.items()}
@@ -93,15 +106,16 @@ def collect(observer,packages,work,stills,receipt):
                      "elapsed_ms":elapsed+(time.monotonic_ns()-start)//1000000,"stats":stats,**data}
             if role=="wormhole" and tick==0:
                 need(data["sha256"]==uniform_hash(0),"zero-scale direct entry must be opaque black")
-                # check_sources authenticated the full-coverage white row and its
-                # exact alpha at this integer tick. Apply it only to this baseline.
+            if (role,tick) in WHITE_BASELINES:
+                # The receipt retains the original direct readback stats/hash;
+                # the comparison file represents the independently known overlay.
                 with path.open("wb") as stream:
                     row=_row(1)
                     for _ in range(EXTENT[1]):
                         stream.write(row)
-            if role=="wormhole" and tick==146086:
+            if role=="wormhole" and tick==500869:
                 need(data["nonblack_pixels"]>0,"interior raster frame is empty")
-                receipt["stills"]["480000"]=native.derive_png(path,stills/Path(STILLS["480000"]).name)
+                receipt["stills"]["834783"]=native.derive_png(path,stills/Path(STILLS["834783"]).name)
             baseline[role,tick]=path
             return data
         native._capture_session(observer,packages[role],ticks,work/role,receipt,direct,frame_limit=FRAME_COUNT)
@@ -111,7 +125,7 @@ def collect(observer,packages,work,stills,receipt):
         comparison=baseline[role,local]
         receipt["first_pending"]=(path,comparison)
         data=native.scan_frame(path,baseline=comparison)
-        receipt["comparisons"].append({"tick":tick,"direct":[role,local],"overlay":ENTRY_OVERLAY if tick==333914 else None,
+        receipt["comparisons"].append({"tick":tick,"direct":[role,local],"overlay":OVERLAYS.get(tick),
                                        "bytes_compared":native.FRAME_BYTES,"sha256":data["sha256"]})
         path.unlink()
         return data
@@ -153,20 +167,22 @@ def check_capture(body,hashes,reader_sha):
     for tick,role,local in PAIRS:
         direct=rows[role,local]
         linked=rows["mixed",tick]
-        overlay=tick==333914
+        overlay=OVERLAYS.get(tick)
         if overlay:
-            need(direct["nonblack_pixels"]==0 and direct["sha256"]==uniform_hash(0) and
-                 linked["nonblack_pixels"]==EXTENT[0]*EXTENT[1] and linked["sha256"]==uniform_hash(1),
-                 "entry direct or applied master overlay differs")
+            if tick==333914:
+                need(direct["nonblack_pixels"]==0 and direct["sha256"]==uniform_hash(0),
+                     "entry direct must be opaque black")
+            need(linked["nonblack_pixels"]==EXTENT[0]*EXTENT[1] and linked["sha256"]==uniform_hash(1),
+                 "applied master overlay differs")
         else:
             need(linked["sha256"]==direct["sha256"] and linked["nonblack_pixels"]==direct["nonblack_pixels"],
                  "direct and linked whole-frame readings differ")
-        comparisons.append({"tick":tick,"direct":[role,local],"overlay":ENTRY_OVERLAY if overlay else None,
+        comparisons.append({"tick":tick,"direct":[role,local],"overlay":overlay,
                             "bytes_compared":native.FRAME_BYTES,"sha256":linked["sha256"]})
-    need(native.exact(body["comparisons"],comparisons) and rows["wormhole",146086]["nonblack_pixels"]>0,
+    need(native.exact(body["comparisons"],comparisons) and rows["wormhole",500869]["nonblack_pixels"]>0,
          "wrong ordered comparisons or missing raster interior")
     need(type(body["stills"]) is dict and set(body["stills"])==set(STILLS),"missing raster interior still")
-    still=body["stills"]["480000"]
+    still=body["stills"]["834783"]
     need(type(still) is dict and set(still)=={"bytes","sha256","conversion"} and
          reader._integer(still["bytes"],1,EXTENT[0]*EXTENT[1]*3+100000) and reader._sha(still["sha256"]) and
          still["conversion"]=="RGBA32F RGB clamped to [0,1], rounded to RGB8; lossless PNG","invalid interior still")
