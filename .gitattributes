@@ -12,6 +12,8 @@ productions/nw15/*.json text eol=lf
 fixtures/film-scale/*.json text eol=lf
 # Native comparisons check working recipe bytes against published Git blobs.
 tools/nw15/*.py text eol=lf
+docs/nw15/visual-reauthoring.md text eol=lf
+tools/film_fragments.py text eol=lf
 
 # Ray diagnostics and CI evidence code are compared against generated source.
 tools/film_pixel_probe.py text eol=lf
@@ -222,6 +224,13 @@ benchmarks/toolchain-manifest.v1.json text eol=lf
 
 # The joint headless verifier authenticates these checked-out bytes against Git.
 tools/ci/joint_material_native.py text eol=lf
+tools/ci/layered_material_native.py text eol=lf
 tools/ci/release_sample_delivery.py text eol=lf
 tools/ci/release_samples.py text eol=lf
 tools/nw08_authoring_runtime_overlay.py text eol=lf
+# Bunt direct/linked replay authenticates the loaded helper closure byte-for-byte.
+tools/ci/bunt_film_native.py text eol=lf
+tools/ci/raster_shader_verify.py text eol=lf
+# Shared verifier authorities are also authenticated as raw source bytes.
+tools/ci/film_shader_roles.py text eol=lf
+tools/ci/solid_surface_shader_verify.py text eol=lf

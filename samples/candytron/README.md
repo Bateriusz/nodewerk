@@ -1,4 +1,4 @@
-# Candytron: editable environment work in progress
+# Candytron: editable raster opening and environment studies
 
 NW-44 ([issue #113](https://github.com/Bateriusz/nodewerk/issues/113)) takes the
 [original Farbrausch Candytron graph and source](https://github.com/farbrausch/fr_public/tree/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree)
@@ -43,7 +43,7 @@ source. The offline asset/transport checks do not prove physical playback.
 `delivery.json` opts into the shared
 [version 2 sample-local score contract](../../docs/ci/editable-release-samples.md)
 introduced by [PR #126](https://github.com/Bateriusz/nodewerk/pull/126).
-It declares the exact fourteen linked scene peers, this README, the build
+It declares the exact fourteen linked scene peers, this README, the source ledger, the build
 helper and the local marker score. The declared NWAS digest matches the
 master score node; the score and connected visual endpoint are both
 4,712,621 ticks. When editing the score, regenerate its compiled NWAS
@@ -51,80 +51,58 @@ digest and keep both declarations and the connected endpoint in sync.
 The standard existing lane independently verifies source, score, package
 and ZIP; no sample helper is executed by CI. Enrollment is not qualified
 delivery, final music approval, visual acceptance or release promotion.
-The migration leaves all prior graph and score blobs unchanged.
+The Bunt integration changes only the first child and its descriptive label; the other scene and score blobs remain unchanged.
 
-## Opening cue: the color pass, beats 0–8
+## Opening cue: procedural Bunt raster, beats 0–8
 
-In `bunt.nwgraph`, the editable `film.production.screen_layers` multiplies
-the already-tonemapped room by the source pass's RGB factor. In the
-[pinned GenThree graph](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L1504-L1520),
-this is **after** the viewport: the white `Flat`/texture and vertex diffuse
-drive a destination-times-source blend, not a second light or an alpha fade.
-The independent room-scale animation remains on label 8; the diffuse color
-uses label 9 and [Spline 13](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L3551-L3557).
-The normalized Q16 rectangle is `[18,18,65536,65536]`; at 1920×1080 its
-pixel-center coverage is columns 1–1919 and all rows. Column 0 is untouched.
+The first child, `bunt.nwgraph`, is byte-identical to the editable leaf in
+[`samples/candytron-opening`](../candytron-opening/README.md). It replaces the
+earlier hollow-room approximation with the source-derived procedural raster
+graph from [PR #171](https://github.com/Bateriusz/nodewerk/pull/171). The existing
+master consumes it over `[0,174542)` at local start zero. Its later nineteen
+clip inputs, cuts, marker score and final endpoint are unchanged.
 
-**How the editable step keys were derived.** For each displayed 48 kHz
-local tick `t` from 0 through 174541, map to source sample
-`floor(147*t/160)`. The original [132 BPM transport](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/mainplayer.cpp#L81-L82)
-truncates to 20045 samples per beat at 44.1 kHz. Compute Q16 beat as
-`floor(sample*65536/20045)` and the [eight-beat spline input](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L4210-L4215)
-as that value divided by eight, rounded down. Evaluate the original five
-signed Q16 knots at times 0, 0x3521, 0x7de2, 0xce45, 0x10000 using the
-[nonuniform cubic and its endpoint tangents](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/genmisc.cpp#L454-L511).
-Model the [intro's downward, single-precision x87 arithmetic](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/_startintro.cpp#L285-L294)
-at each operation. Per channel, floor the result times 65536, add the
-[original reset color](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L4465),
-then [shift right 8 and clamp to 0–255](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/genbitmap.cpp#L40-L49).
+The fifteen typed nodes retain the original two subdivision steps and their
+source ordering, signed box scale, nested SRT transforms, camera and point
+light. GPU initialization generates the mesh, six-GlowRect image, procedural
+`030` glyph image and eight mip levels. Frame execution performs the two
+ordered material passes, including camera-normal and camera-position UV
+inputs, followed by the inherited late RGB multiplier. The standard film
+linker relocates the child resources and keeps the ordinary global compositor
+and one final Present. No playback of a recorded reference is involved.
 
-Keep the first sample of each distinct RGB8 run as a step key in the
-child's production parameter; set each signed channel offset to
-`256*code-65280` over the authored base of 65280. The 1,930 keys describe
-one uniform multiplier, not pixels, camera motion, clip ordering or a
-recorded signal. All 174,542 RGB triplets, packed R/G/B, hash to
+The first cue uses the source 4:3 view centered in Full HD at
+`(240,0,1440,1080)`, with black side bars. This is a declared framing adaptation.
+The saved `030` glyph uses original polygon contours written for this
+reconstruction and fixed 4×4 coverage; it does not import Arial or claim exact
+font parity. The following environment children retain their existing framing.
+
+The late multiplier still follows the independently traced source color pass,
+including 1,930 step keys. Its 48 kHz tick maps to source sample
+`floor(147*t/160)`, then to the truncated 20,045-sample beat at 44.1 kHz. The
+five authored signed Q16 color knots use the original nonuniform cubic and
+endpoint tangents before conversion to RGB8. The 174,542 RGB triplets hash to
 `73d25f504aac4e4cbb36b425d1ff62549c14b50d047512f48d5741da0ddbba78`.
-The first nonblack sample is 23089; white is [36225,47453), and the last
-nonblack sample is 150881. At tick 87271 the factor is (0,19,218)/255.
-Linear interpolation between the five original knots does **not** implement
-this cubic. This is a fixed-tick model of the authored diffuse factor, not
-an authenticated capture of original GPU color, gamma, filtering, or pacing.
+The saved keys are editable; changing an original cubic control requires
+regenerating these keys. See the [source ledger](SOURCE-MAP.md) for source and
+consumer references.
 
-The five original controls (signed Q16 words below, RGB only) remain the
-source of the conversion. The native screen-layer contract has no cubic
-input: the saved track exposes its rectangle, base color and the individual
-step times and RGB offsets to Studio, **not five live cubic controls**.
-To change an original knot or its timing, regenerate the step runs by the
-rule above. Geometry, camera, scale animation, the other cues and audio
-remain separate; no sequence of rendered frames is embedded.
+The shared opening's separate A/SDF/B/A fixture compares direct and linked
+output and includes a changed mesh/image variant and a repeated first scene.
+Its success must be observed on the actual candidate. A compiled shader,
+valid package or successful artifact upload alone is not native image proof.
+The full twenty-cue film additionally needs its own Windows delivery and
+physical playback assessment. No original-image parity or audiovisual
+acceptance is claimed for this draft.
 
-| Time (Q16) | R | G | B |
-|---|---|---|---|
-| 0x0000 | -258305 | -262145 | -262145 |
-| 0x3521 | 0 | 0 | 0 |
-| 0x7de2 | -107009 | -60160 | -8704 |
-| 0xce45 | -112385 | -15360 | -48384 |
-| 0x10000 | -258561 | -262401 | -261121 |
-
-**Opening checks and scope.** Full local FHD CLI exports of stock and modified
-20-cue films differ in only the first primary DXIL blob and the two
-source-dependent capability fingerprints. All 60 other DXIL blobs,
-including first-cue Prepare/Refit, are identical, as are resources,
-roots, init/frame programs, score, title atlas, and the 19 later cue
-inputs. Studio save/reopen, change of a single factor key, restore and
-re-export recovered the identical graph and package bytes. CPU checks
-at the left edge and elsewhere distinguish late multiplication from
-changes to depth, camera and the uncovered column. The Linux DXC archive
-was checksum-pinned; its different version banner requires development
-export mode. These are not shipping Windows or physical RTX results.
-
-Derived from **fr-030: Candytron** by Farbrausch. The pinned project data
-([CSL](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl),
-[PAC](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.pac))
-carry the upstream [CC BY 3.0 notice](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/LICENSE);
-this is a conversion to an editable Nodewerk track. The
-[separately licensed BSD code](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/LICENSE.txt)
-was consulted for semantics; no upstream code or media is bundled.
+Derived from **fr-030: Candytron** by Farbrausch, pinned to
+`farbrausch/fr_public@8c8f82c2ae01133370e649bbc05916e7aceecadd`.
+The [project data](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/LICENSE)
+carry CC BY 3.0; source-derived parameters have been translated to an editable
+Nodewerk graph. The separate [GenThree code](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/LICENSE.txt)
+uses BSD terms, with the topology adaptation's notice retained in
+`tools/nw06_raster_mesh.py`. No original font, bitmap, release executable or
+soundtrack is embedded.
 
 ## `start004` return colors: three independent local phases
 
@@ -226,8 +204,9 @@ physical timing or `#146` projection capability is implied.
 
 ## Known gaps
 
-- Only bounded environment geometry, camera/light roles and timing are
-  authored. The six opening environment children now use the centered
+- Apart from the first raster cue, the existing children contain bounded
+  environment geometry, camera/light roles and timing. The five following
+  opening environment children use the centered
   unit-extents rule from
   [GenThree Cube](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/genmesh.cpp#L4320-L4329):
   tessellation counts are not dimensions. The cage correction changes no
@@ -247,13 +226,15 @@ physical timing or `#146` projection capability is implied.
   geometry and finite point proxies are not the original geometry or
   directional lighting. Projected material sampling, actor and pose,
   the remaining Layer2D passes, original post effects and original music are not
-  delivered. Even the opening room does not yet reproduce the original
-  camera-normal texture, its six filtered GlowRect operations, or the
-  second camera-position/glyph material. The latter's authored projection
-  (5.00274658 cycles per unit here) exceeds the existing UV error proof.
-  No frequency reduction, ray clipping or replacement texture was used.
-- No original media, geometry file, texture, fonts, code, or recording is
-  included. The marker score is authored for this test, not a reconstruction
+  delivered for the later scenes. The first raster cue now represents its
+  camera-normal GlowRect material and second camera-position/glyph pass;
+  its fresh glyph contours, numerical compatibility and rendered appearance
+  remain explicit comparison boundaries.
+  No frequency reduction or ray clipping was used to replace the first cue’s
+  actual raster sampling.
+- No original media, geometry file, texture, font file or recording is
+  included. The separately licensed topology adaptation is identified above.
+  The marker score is authored for this test, not a reconstruction
   of the original song. The graph's authored end and the intro executable's
   source quit predicate are different boundaries.
 - The draft is technically enrolled under the new contract, but exact-head

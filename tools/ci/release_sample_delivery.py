@@ -134,14 +134,19 @@ def describe(slug,target,film,image,report):
     # Re-lower each ordinary editable scene to its typed data, without DXC
     # or a second executable build. A package for a different scene with the
     # same sound, raster and cue intervals is not this film.
-    next_shader=1
-    for i,clip in enumerate(film.clips):
-        index=16+i
-        data,_,shaders,_=nw20_whole_film.scene_program(clip,i,index,next_shader,EXTENT,
-             partition_stack=False,near_first=False,height_cache=False,pre_height_cache=False,portable_scene=True)
-        next_shader+=len(shaders)
-        actual=[p.value for p in package.parameters if p.name==f"nw.buffer.init.{index}" and p.type=="film_scene_v1"]
-        need(actual==[data],"embedded scene differs from the editable visual graph: "+clip.label)
+    if nw20_whole_film.raster_inputs(film):
+        # The typed raster path has immutable HLSL inputs, not an NFS table.
+        # Check its complete native program before any replay or submission.
+        check_raster_program(None,film,package)
+    else:
+        next_shader=1
+        for i,clip in enumerate(film.clips):
+            index=16+i
+            data,_,shaders,_=nw20_whole_film.scene_program(clip,i,index,next_shader,EXTENT,
+                 partition_stack=False,near_first=False,height_cache=False,pre_height_cache=False,portable_scene=True)
+            next_shader+=len(shaders)
+            actual=[p.value for p in package.parameters if p.name==f"nw.buffer.init.{index}" and p.type=="film_scene_v1"]
+            need(actual==[data],"embedded scene differs from the editable visual graph: "+clip.label)
     cues=[[c.start,c.end,c.local_start] for c in film.clips]
     encoded=[[a.value for a in op.operands] for op in package.frame if op.opcode=="frame.select_cue"]
     need(encoded==cues,"embedded cue order/ticks differ from editable film")
@@ -157,7 +162,81 @@ def describe(slug,target,film,image,report):
         need(key in report and same(value,report[key]),"compiler/embedded/author disagreement: "+key)
     return fields
 def declares_pattern(film):
-    return any(cue.features for cue in authored_cues(film))
+    return bool(nw20_whole_film.raster_inputs(film)) or any(cue.features for cue in authored_cues(film))
+
+
+def check_raster_program(document,film,model,lowered=None):
+    """Bind every typed record and stage to independent ordinary source lowering."""
+    need(bool(nw20_whole_film.raster_inputs(film)),"expected a source-selected raster film")
+    if lowered is None:
+        lowered=nw20_whole_film.lower_program(document,film,nw20_whole_film.overlay_atlas(film,EXTENT),EXTENT)
+    resources,params,init,frame,selected,generated,_=lowered
+    need(list(model.resources)==resources and list(model.parameters)==params
+         and list(model.initialization)==init and list(model.frame)==frame
+         and list(model.root_signatures)==nw20_whole_film.program_roots(selected)
+         and model.audio_song==film.score,
+         "raster film's resource, parameter, root, initialization or selected-clock/draw schedule disagrees with source")
+    need(len(model.shaders)==len(generated),"raster film shader inventory disagrees with source")
+    roots=nw20_whole_film.shader_root_ids(init)
+    for slot,(actual,want) in enumerate(zip(model.shaders,generated,strict=True),1):
+        need(actual==nwp_package.ShaderRecord(slot,want.entry_point,want.target,actual.blob,
+              roots[slot],want.family,*want.thread_group),
+             f"raster film shader slot {slot} has wrong order, entry, stage, family, group or root")
+    return generated
+
+
+def raster_role_sources(film,model):
+    """Bind bank initialization and frame roles to all actual child occurrences."""
+    import nwp_raster
+    proof=nwp_raster.parse_ownership(model)
+    raster=nw20_whole_film.raster_inputs(film)
+    starts=[i for i,op in enumerate(model.frame) if op.opcode=="frame.select_cue"]
+    need(len(starts)==len(film.clips)+(film.credit is not None),"raster replay cue count differs from source")
+    sources={s.shader_id:[] for s in model.shaders}
+    overlay=None
+    for ordinal,(start,end) in enumerate(zip(starts,(*starts[1:],len(model.frame)),strict=True)):
+        clip=film.clips[ordinal] if ordinal<len(film.clips) else None
+        clock=(clip.start,clip.end,clip.local_start) if clip is not None else (film.score_end,film.end,0)
+        need(tuple(a.value for a in model.frame[start].operands)==clock,
+             "raster replay cue differs from the source-selected local clock")
+        body=tuple(model.frame[start+1:end-8])
+        if clip is None:
+            need(body==(nw20_whole_film.ins("frame.set_timeline",("u32",1),("u64",0)),),
+                 "raster coda must contain only the shared timeline and compositor")
+            slots=()
+        elif ordinal in raster:
+            banks=[b for b in proof.banks if b.body==body]
+            need(len(banks)==1,"raster source occurrence has no unique initialized bank")
+            slots=banks[0].shaders
+        else:
+            slots={a.value for op in body for a in op.operands if a.type=="shader_ref"}
+        if clip is not None:
+            source=rs.sha(clip.graph.encode("utf-8"))
+            for slot in slots:sources[slot].append([ordinal,source])
+        suffix=model.frame[end-8:end]
+        need(suffix[0].opcode=="frame.global_clock" and suffix[-2].opcode=="frame.dispatch"
+             and suffix[-1].opcode=="frame.present","missing shared compositor/Present suffix")
+        current=suffix[-2].operands[-1].value
+        need(overlay is None or current==overlay,"competing global compositor roles")
+        overlay=current
+    need(overlay in sources and not sources[overlay]
+         and all(value or slot==overlay for slot,value in sources.items()),
+         "source-selected raster shader role is missing, orphaned or overlaps the compositor")
+    return sources
+
+
+def raster_program_rows(document,film,model,lowered=None):
+    shaders=check_raster_program(document,film,model,lowered)
+    origins=raster_role_sources(film,model)
+    ordinals={}
+    result=[]
+    for slot,(actual,shader) in enumerate(zip(model.shaders,shaders,strict=True),1):
+        key=(shader.hlsl_sha256,shader.entry_point,shader.target)
+        ordinal=ordinals.setdefault(key,len(ordinals))
+        result.append(dict(kind="typed-raster-film-v1",slot=slot,entry=shader.entry_point,
+            target=shader.target,family=shader.family,group=list(shader.thread_group),root_id=actual.root_signature_id,
+            source=film.digest,occurrences=origins[slot],ordinal=ordinal,hlsl=shader.hlsl))
+    return result
 
 
 def declared_patterns(film):
@@ -172,7 +251,7 @@ def demanded_primary_slots(film,frame,shaders):
     return [(r.slot,shaders[r.slot-1]) for r in demands if r.entry=="CSMain"]
 
 
-def pattern_program(source, image):
+def pattern_program(source, image, *, receiver_control=False):
     """Run only with the separately authenticated exact shipping compiler."""
     document=nw03_compiler.load_graph(source)
     film=nw20_composition.read(document)
@@ -180,17 +259,27 @@ def pattern_program(source, image):
     model=nwp_package.decode_package(raw,allow_dev=False)
     atlas=nw20_whole_film.overlay_atlas(film,EXTENT)
     resources,params,init,frame,root,shaders,_=nw20_whole_film.lower_program(document,film,atlas,EXTENT)
+    if nw20_whole_film.raster_inputs(film):
+        need(model.capability.toolchain_dxc_version=="1.8.2407.7" and
+             model.capability.toolchain_identity=="dxc:1.8.2407.7","unexpected Windows DXC for raster proof")
+        return raster_program_rows(document,film,model,(resources,params,init,frame,root,shaders,0))
     authored=tuple(authored_cues(film))
     cases=resolve(frame,shaders,authored,known_markers=known_material_markers())
     need(bool(cases)==any(cue.features for cue in authored),"authored patterned role was not emitted")
     if not cases:
+        need(not receiver_control,"layered material fixture did not demand any independent role")
         return []
     need(model.capability.toolchain_dxc_version=="1.8.2407.7" and
          model.capability.toolchain_identity=="dxc:1.8.2407.7","unexpected Windows DXC for patterned proof")
-    need(list(model.resources)==resources and list(model.parameters)==params and
-         list(model.frame)==frame and list(model.initialization)==init and
-         list(model.root_signatures)==[root] and model.audio_song==film.score,
-         "patterned film's embedded scene, root, resource, timing or dispatch disagrees with source")
+    def require_context(candidate):
+        need(list(candidate.resources)==resources and list(candidate.parameters)==params and
+             list(candidate.frame)==frame and list(candidate.initialization)==init and
+             list(candidate.root_signatures)==[root] and candidate.audio_song==film.score,
+             "patterned film's embedded scene, root, resource, timing or dispatch disagrees with source")
+
+    require_context(model)
+    if receiver_control:
+        _postlight_receiver_negative(model,require_context)
     need(len(model.shaders)==len(shaders),"patterned film shader inventory disagrees with source")
     # Index by the canonical dispatch references and require every native
     # entry and binding descriptor to match. Do not select by an archive name.
@@ -207,6 +296,54 @@ def pattern_program(source, image):
             for d in cases for sh in (shaders[d.slot-1],)]
 
 
+def _postlight_receiver_negative(model,require_context):
+    from dataclasses import replace
+    import struct
+
+    from film_scene_table import HEADER, OBJECT
+
+    tables=[i for i,p in enumerate(model.parameters) if p.type=="film_scene_v1"]
+    need(len(tables)==5,"wrong layered material fixture scene count")
+    rows=list(model.parameters)
+    index=tables[1]
+    data=bytearray(rows[index].value)
+    offset=HEADER.unpack_from(data)[7]  # 32-bit NFS1 object table offset
+    receiver=lambda i:offset+i*OBJECT.size+2*4
+    a,b=(struct.unpack_from("<I",data,receiver(i))[0] for i in (0,1))
+    need((a,b)==(0,2),"wrong layered material fixture receiver slots")
+    struct.pack_into("<I",data,receiver(0),b)
+    struct.pack_into("<I",data,receiver(1),a)
+    rows[index]=replace(rows[index],value=bytes(data))
+    mutant=nwp_package.decode_package(nwp_package.encode_package(replace(model,parameters=rows)),allow_dev=False)
+    need(mutant.parameters!=model.parameters and mutant.shaders==model.shaders,
+         "invalid receiver-only substitution")
+    try:
+        require_context(mutant)
+    except ValueError as exc:
+        need("embedded scene, root, resource, timing or dispatch disagrees with source" in str(exc),
+             f"wrong layered material receiver negative failure: {exc}")
+    else:
+        raise ValueError("layered material replay unexpectedly accepted a receiver-slot swap")
+    print("Independent layered material receiver-slot swap rejected",file=sys.stderr,flush=True)
+
+
+def check_pattern_inventory(authored,candidates):
+    """Require authenticated source demand for each scheduled role."""
+    expected={(i,entry) for i,cue in enumerate(authored) for f in cue.features for entry in f.entries}
+    metadata=all("entry" in row for row in candidates)
+    if metadata:
+        seen={(row["cue"],row["entry"]) for row in candidates}
+        need(len(seen)==len(candidates) and seen==expected,"incorrect source-selected cue/role replay inventory")
+    else:
+        # Only the historical static v1 primary-only lowering may supply
+        # the old list shape. Never downgrade a multi-role v2 cue.
+        need(all("entry" not in row for row in candidates) and
+             all(f.name=="solid_surface" and f.version==1 and f.entries==("CSMain",)
+                 for cue in authored for f in cue.features),
+             "source-selected replay metadata is missing")
+    return metadata
+
+
 def replay_patterns(root,ident,source,player,work,replay,slug,film):
     sdk=work/"shipping"
     # Checked commit IDs are hashes fixed by identity(), not an archive ref.
@@ -217,27 +354,23 @@ def replay_patterns(root,ident,source,player,work,replay,slug,film):
         # from this independently staged lowering process.
         env={key:os.environ[key] for key in ("PATH","TMPDIR","LANG","LC_ALL") if key in os.environ}
         env["PYTHONDONTWRITEBYTECODE"]="1"
-        result=subprocess.run([sys.executable,"-B",str(sdk/"tools/ci/release_sample_delivery.py"),
-                 "_pattern-program","--source",str(source),"--image",str(player)],
-                cwd=sdk,env=env,check=True,stdout=subprocess.PIPE,timeout=120)
+        probe=[sys.executable,"-B",str(sdk/"tools/ci/release_sample_delivery.py"),
+               "_pattern-program","--source",str(source),"--image",str(player)]
+        if slug==rs.POSTLIGHT_FIXTURE:
+            probe.append("--receiver-control")
+        result=subprocess.run(probe,cwd=sdk,env=env,check=True,stdout=subprocess.PIPE,timeout=120)
         candidates=json.loads(result.stdout)
     finally:
         rs.git(root,"worktree","remove","--force",str(sdk))
+    if nw20_whole_film.raster_inputs(film):
+        model=nwp_package.decode_package(embedded_package(player.read_bytes()),allow_dev=False)
+        replay_raster_candidates(film,model,candidates,replay,slug)
+        return
     if slug==rs.SOLID_SURFACE_FIXTURE:
         need(len(candidates)>=2,"the two patterned surface fixture consumers are required")
     need(bool(candidates),"source-selected patterned film lacks an independently lowered primary")
     authored=tuple(authored_cues(film))
-    expected={(i,entry) for i,cue in enumerate(authored) for f in cue.features for entry in f.entries}
-    metadata=all("entry" in row for row in candidates)
-    if metadata:
-        seen={(row["cue"],row["entry"]) for row in candidates}
-        need(len(seen)==len(candidates) and seen==expected,"incorrect source-selected cue/role replay inventory")
-    else:
-        # Only the historical static primary-only lowering may supply the
-        # old list shape. Never downgrade a projected cue to primary-only.
-        need(all("entry" not in row for row in candidates) and
-             all(f.name=="solid_surface" for cue in authored for f in cue.features),
-             "source-selected replay metadata is missing")
+    metadata=check_pattern_inventory(authored,candidates)
     model=nwp_package.decode_package(embedded_package(player.read_bytes()),allow_dev=False)
     seen_slots=set()
     for row in candidates:
@@ -263,8 +396,62 @@ def replay_patterns(root,ident,source,player,work,replay,slug,film):
         fixture_screen_layer_negatives(model,candidates,replay,source)
     if slug==rs.JOINT_FIXTURE:
         fixture_joint_negatives(root,ident["source"],model,candidates,replay,film)
+    if slug==rs.POSTLIGHT_FIXTURE:
+        fixture_postlight_negatives(model,candidates,replay)
     print("Independently matched patterned material slots",slug,[row["slot"] for row in candidates],
           "sealed package",rs.sha(embedded_package(player.read_bytes())),flush=True)
+
+
+def replay_raster_candidates(film,model,candidates,tooling,slug):
+    from raster_shader_verify import RasterShaderReplay
+    origins=raster_role_sources(film,model)
+    fields={"kind","slot","entry","target","family","group","root_id","source","occurrences","ordinal","hlsl"}
+    need(len(candidates)==len(model.shaders),"missing source-selected raster shader role")
+    need(model.capability.toolchain_dxc_version=="1.8.2407.7"
+         and model.capability.toolchain_identity=="dxc:1.8.2407.7","unexpected sealed raster compiler identity")
+    # Share the already pinned installer and validator, but retain an isolated
+    # closed stage grammar and cache. Legacy SDF replay remains unchanged.
+    if not hasattr(tooling,"raster_replay"):
+        tooling.raster_replay=RasterShaderReplay(tooling)
+    replay=tooling.raster_replay
+    for slot,(row,shader) in enumerate(zip(candidates,model.shaders,strict=True),1):
+        need(isinstance(row,dict) and set(row)==fields and row["kind"]=="typed-raster-film-v1"
+             and type(row["slot"]) is int and row["slot"]==slot==shader.shader_id
+             and (row["entry"],row["target"],row["family"],row["root_id"])==
+                 (shader.entry_point,shader.target,shader.family,shader.root_signature_id)
+             and same(row["group"],[shader.thread_group_x,shader.thread_group_y,shader.thread_group_z])
+             and row["source"]==film.digest and same(row["occurrences"],origins[slot]),
+             "source-selected raster role inventory, child occurrences or typed binding mismatch")
+        receipt=replay.verify(hlsl=row["hlsl"],slot=row["ordinal"],actual_dxil=shader.blob,
+            entry_point=row["entry"],target=row["target"],thread_group=row["group"],family=row["family"])
+        print("Raster film role replay",slug,"slot",slot,row["entry"],json.dumps(receipt,sort_keys=True),flush=True)
+    fixture_raster_shader_negatives(model,candidates,replay)
+    print("Independently matched raster film roles",slug,len(candidates),flush=True)
+
+
+def fixture_raster_shader_negatives(model,candidates,replay):
+    """Valid same-stage donor bytes cannot inherit a source/bank approval."""
+    from dataclasses import replace
+    for entry in ("RasterSeedCS","RasterMipCS","RasterPS"):
+        selected=[row for row in candidates if row["entry"]==entry]
+        if len(selected)<2:continue
+        target=selected[0]
+        slot=target["slot"]-1
+        donors=[row for row in selected[1:] if model.shaders[row["slot"]-1].blob!=model.shaders[slot].blob]
+        if not donors:continue
+        shaders=list(model.shaders)
+        shaders[slot]=replace(shaders[slot],blob=model.shaders[donors[0]["slot"]-1].blob)
+        changed=nwp_package.decode_package(nwp_package.encode_package(replace(model,shaders=shaders)),allow_dev=False)
+        need((changed.resources,changed.parameters,changed.root_signatures,changed.initialization,changed.frame,changed.audio_song)==
+             (model.resources,model.parameters,model.root_signatures,model.initialization,model.frame,model.audio_song),
+             "raster donor negative changed the typed program")
+        try:
+            replay.verify(hlsl=target["hlsl"],slot=target["ordinal"],actual_dxil=changed.shaders[slot].blob,
+                entry_point=entry,target=target["target"],thread_group=target["group"],family=target["family"])
+        except ValueError as exc:
+            need("differs from independently compiled program" in str(exc),"wrong raster donor rejection: "+str(exc))
+        else:
+            raise ValueError("different same-role raster shader inherited source approval")
 
 def fixture_pattern_negatives(model,candidates,replay):
     from dataclasses import replace
@@ -296,6 +483,43 @@ def fixture_pattern_negatives(model,candidates,replay):
         else:
             raise ValueError(f"patterned shader replay unexpectedly accepted {label} control")
     print("Independent same-scene patterned controls rejected: color, bump, stale-stock, wrong-entry",flush=True)
+
+def fixture_postlight_negatives(model,candidates,replay):
+    from dataclasses import replace
+
+    slots={(row["cue"],row["entry"]):row for row in candidates}
+    primaries=[shader for shader in model.shaders if shader.entry_point=="CSMain"]
+    tables=[p.value for p in model.parameters if p.type=="film_scene_v1"]
+    need(len(primaries)==len(tables)==5 and len(slots)==11 and all(data==tables[0] for data in tables),
+         "wrong layered material fixture role and shared scene inventory")
+    active=slots[1,"CSMain"]
+    stale=slots[2,"CSMain"]
+    repeated=slots[4,"CSMain"]
+    need(active["features"]==repeated["features"]!=stale["features"] and
+         primaries[1].blob==primaries[4].blob!=primaries[2].blob,
+         "layered material fixture did not establish exact repeat and same-scene stale control")
+    substitutions=(
+        ("stock",primaries[0],"sealed primary differs"),
+        ("stale-wash",primaries[2],"sealed primary differs"),
+        ("wrong-entry",model.shaders[slots[1,"FilmPrepare"]["slot"]-1],"not the scheduled Common primary entry"),
+    )
+    index=active["slot"]-1
+    for label,wrong,reason in substitutions:
+        records=list(model.shaders)
+        records[index]=replace(records[index],blob=wrong.blob)
+        mutant=nwp_package.decode_package(nwp_package.encode_package(replace(model,shaders=records)),allow_dev=False)
+        need((mutant.parameters,mutant.frame,mutant.initialization,mutant.audio_song,mutant.root_signatures,mutant.resources)
+             ==(model.parameters,model.frame,model.initialization,model.audio_song,model.root_signatures,model.resources),
+             "invalid layered material shader substitution")
+        try:
+            replay.verify(hlsl=active["hlsl"],slot=active["ordinal"],actual_dxil=mutant.shaders[index].blob,
+                          entry_point=active["entry"])
+        except ValueError as exc:
+            need(reason in str(exc),f"wrong layered material negative failure ({label}): {exc}")
+        else:
+            raise ValueError(f"layered material replay unexpectedly accepted {label} control")
+    print("Independent layered material controls rejected:",", ".join(t[0] for t in substitutions),flush=True)
+
 
 def fixture_projected_negatives(model,candidates,replay):
     from dataclasses import replace
@@ -499,7 +723,7 @@ def package_one(root,sdk,slug,target,ident,dest,work,dxc):
         for entry in target["inputs"].values():z.write(source/entry["name"],"editable/"+entry["name"])
 def verify_one(root,slug,target,ident,archive,work,config,*,replay=None):
     folder=work/"editable"; folder.mkdir()
-    joint_digest=filehash(archive) if slug==rs.JOINT_FIXTURE else None
+    proof_digest=filehash(archive) if slug in (rs.JOINT_FIXTURE,rs.POSTLIGHT_FIXTURE,rs.BUNT_FIXTURE) else None
     with zipfile.ZipFile(archive) as z:
         members=z.infolist()
         need(len(members)==len(paths(slug,target)) and {i.filename for i in members}==paths(slug,target)
@@ -516,12 +740,12 @@ def verify_one(root,slug,target,ident,archive,work,config,*,replay=None):
         fields=describe(slug,target,film,image,rs.load(z.read("composition.json")))
         need(same(rs.load(z.read("receipt.json")),receipt(slug,target,ident,fields,config,windows_imports(player))),
              "release archive identity/embedded evidence mismatch")
-        replay_fixtures={rs.SOLID_SURFACE_FIXTURE,rs.SCREEN_LAYERS_FIXTURE,rs.PROJECTED_FIXTURE,rs.JOINT_FIXTURE}
+        replay_fixtures={rs.SOLID_SURFACE_FIXTURE,rs.SCREEN_LAYERS_FIXTURE,rs.PROJECTED_FIXTURE,rs.JOINT_FIXTURE,rs.POSTLIGHT_FIXTURE}
         if replay is not None and (slug in replay_fixtures or declares_pattern(film)):
             replay_patterns(root,ident,folder/(slug+".nwgraph"),player,work,replay,slug,film)
-    if joint_digest is not None:
-        need(filehash(archive)==joint_digest,"ordinary joint ZIP changed during independent readback")
-        return image,fields,joint_digest
+    if proof_digest is not None:
+        need(filehash(archive)==proof_digest,"ordinary evidence ZIP changed during independent readback")
+        return image,fields,proof_digest
 
 def freeze_joint(root,target,ident,archive,work,cfg,*,verified=None,sdk=None):
     """Bind the literal ordinary archive before starting the capture reader."""
@@ -550,6 +774,35 @@ def freeze_joint(root,target,ident,archive,work,cfg,*,verified=None,sdk=None):
     need(filehash(archive)==digest,"ordinary joint ZIP changed during verification")
     return result
 
+def freeze_bunt(root,target,ident,archive,work,cfg,*,verified=None,sdk=None):
+    """Freeze the ordinary mixed artifact and exact A/B/SDF child sources."""
+    import bunt_film_native as bunt
+
+    if verified is None:
+        work.mkdir()
+        verified=verify_one(root,rs.BUNT_FIXTURE,target,ident,archive,work,cfg)
+    else:
+        stage_sources(root,target,work/"editable")
+    image,fields,digest=verified
+    source=work/"editable"/(rs.BUNT_FIXTURE+".nwgraph")
+    film=composition(source.parent,rs.BUNT_FIXTURE,target)
+    bunt.check_sources(film,rs.git(root,"show",ident["source"]+":samples/candytron-opening/bunt.nwgraph"),
+                       rs.git(root,"show",ident["source"]+":fixtures/release-samples/joint-material-layers/stock.nwgraph"))
+    if sdk is not None:
+        player=work/(rs.BUNT_FIXTURE+".exe")
+        env={k:v for k,v in os.environ.items() if k not in ("PYTHONPATH","PYTHONHOME")}
+        env["PYTHONDONTWRITEBYTECODE"]="1"
+        probe=subprocess.run([sys.executable,"-B",str(sdk/"tools/ci/release_sample_delivery.py"),
+                 "_pattern-program","--source",str(source),"--image",str(player)],
+                cwd=sdk,env=env,check=True,stdout=subprocess.PIPE,timeout=120)
+        need(same(rs.load(probe.stdout),pattern_program(source,image)),
+             "wrong prelaunch Bunt shipping source role closure")
+        need(filehash(player)==fields["executable_sha256"],"frozen Bunt player changed during source preflight")
+    source_hashes={role:filehash(source.parent/name) for role,name in bunt.SOURCE_FILES.items()}
+    result=bunt.ordinary_identity(digest,image,fields,source_hashes)
+    need(filehash(archive)==digest,"ordinary Bunt ZIP changed during verification")
+    return result
+
 def toolchain(root,revision):
     from whole_film_proof import CONFIG,TOOLCHAIN
     # Setup ran on the qualified merge, export will run in the event head.
@@ -564,9 +817,14 @@ def toolchain(root,revision):
     need(set(setup)==set(rs.PINNED_SETUP_INPUTS),"pinned setup input missing")
     return {"cache_values":CONFIG,"toolchain_manifest_sha256":rs.sha(rs.git(root,"show",revision+":"+TOOLCHAIN.as_posix())),
             "setup_inputs":setup,"windows_powershell":"5.1"}
-def run(command,plan,root,output,dxc=None):
+def run(command,plan,root,output,dxc=None,*,layered_native=False):
+    need(type(layered_native) is bool,"layered native request must be boolean")
+    need(not layered_native or command in ("build","verify"),
+         "layered native qualification requires build or verify")
     need(not output.is_symlink(),"linked release output")
     ident=identity(plan,root); targets=plan["release_samples"]; rev=ident["source"]
+    need(not layered_native or rs.POSTLIGHT_FIXTURE in targets,
+         "layered native qualification requires the selected layered-solid-material fixture")
     cfg=toolchain(root,rev)
     need(cfg==toolchain(root,ident["qualified_merge"]),"PR head toolchain differs from tested checkout")
     if command=="build":
@@ -587,6 +845,21 @@ def run(command,plan,root,output,dxc=None):
                     joint.produce(root,sdk,ident,cfg,output,work,
                                   lambda p,shipping:freeze_joint(root,targets[slug],ident,archive,p,cfg,sdk=shipping),
                                   dxc=dxc)
+                if rs.BUNT_FIXTURE in targets:
+                    import bunt_film_native as bunt
+                    slug=rs.BUNT_FIXTURE
+                    archive=output/(slug+"-fhd.zip")
+                    bunt.produce(root,sdk,ident,cfg,output,work,
+                                 lambda p,shipping:freeze_bunt(root,targets[slug],ident,archive,p,cfg,sdk=shipping),
+                                 dxc=dxc)
+                if layered_native:
+                    import layered_material_native as layered
+                    slug=rs.POSTLIGHT_FIXTURE
+                    archive=output/(slug+"-fhd.zip")
+                    def freeze_layered(p):
+                        p.mkdir()
+                        return verify_one(root,slug,targets[slug],ident,archive,p,cfg)
+                    layered.produce(root,sdk,ident,cfg,output,work,archive,freeze_layered,dxc=dxc)
             finally:
                 if sdk!=root:rs.git(root,"worktree","remove","--force",str(sdk))
     if command in ("build","verify"):
@@ -597,6 +870,16 @@ def run(command,plan,root,output,dxc=None):
             # must still complete ordinary verification before failing joint.
             proof_name=rs.JOINT_FIXTURE+"-native.zip"
             if (output/proof_name).exists():inventory.add(proof_name)
+        if rs.BUNT_FIXTURE in targets:
+            import bunt_film_native as bunt
+            # Missing/failed Bunt evidence is checked only after ordinary peers
+            # and the existing joint witness retain their own dispositions.
+            if (output/bunt.PROOF_FILE).exists():inventory.add(bunt.PROOF_FILE)
+        if layered_native:
+            import layered_material_native as layered
+            # A typed diagnostic no-go is distinct from ordinary release
+            # verification; even a missing envelope is checked after peers.
+            if (output/layered.PROOF_FILE).exists():inventory.add(layered.PROOF_FILE)
         need(output.is_dir() and {p.name for p in output.iterdir()}==inventory and
              all(p.is_file() and not p.is_symlink() for p in output.iterdir()),"wrong selected sample artifact inventory")
         from contextlib import nullcontext
@@ -605,7 +888,7 @@ def run(command,plan,root,output,dxc=None):
             check_shaders=SolidSurfaceReplay()
         else:
             check_shaders=nullcontext(None)
-        joint_input=None
+        joint_input=layered_input=bunt_input=None
         with check_shaders as replay:
             for slug,target in sorted(targets.items()):
                 with tempfile.TemporaryDirectory(prefix="nw32-verify-") as temp:
@@ -613,24 +896,56 @@ def run(command,plan,root,output,dxc=None):
                     verified=verify_one(root,slug,target,ident,archive,Path(temp),cfg,replay=replay)
                     if slug==rs.JOINT_FIXTURE and command=="verify":
                         joint_input=(archive,verified)
+                    if slug==rs.BUNT_FIXTURE and command=="verify":
+                        bunt_input=(archive,verified)
+                    if layered_native and slug==rs.POSTLIGHT_FIXTURE and command=="verify":
+                        layered_input=verified
+            # A malformed or unqualified new proof cannot suppress the
+            # existing mandatory joint verdict after ordinary ZIP verification.
+            if joint_input is not None:
+                import joint_material_native as joint
+                print("All ordinary selected sample ZIPs independently verified; checking separate joint proof.",flush=True)
+                with tempfile.TemporaryDirectory(prefix="nw32-joint-verify-") as temp:
+                    p=Path(temp)
+                    archive,verified=joint_input
+                    frozen,raw,anchor=freeze_joint(root,targets[rs.JOINT_FIXTURE],ident,archive,p,cfg,verified=verified)
+                    result=joint.verify(root,ident,cfg,output/joint.PROOF_FILE,frozen,raw,anchor,p)
+                    print("Joint Windows headless RGBA:",json.dumps(result,sort_keys=True),flush=True)
+            if bunt_input is not None:
+                slug=rs.BUNT_FIXTURE
+                print("All ordinary selected sample ZIPs independently verified; checking separate Bunt proof.",flush=True)
+                with tempfile.TemporaryDirectory(prefix="nw32-bunt-verify-") as temp:
+                    p=Path(temp)
+                    archive,verified=bunt_input
+                    frozen,raw=freeze_bunt(root,targets[slug],ident,archive,p,cfg,verified=verified)
+                    result=bunt.verify(root,ident,cfg,output/bunt.PROOF_FILE,frozen,raw,p/"editable",p,replay)
+                    print("Bunt Windows direct/linked RGBA:",json.dumps(result,sort_keys=True),flush=True)
+            if layered_input is not None:
+                slug=rs.POSTLIGHT_FIXTURE
+                print("All ordinary selected sample ZIPs independently verified; checking separate layered proof.",flush=True)
+                with tempfile.TemporaryDirectory(prefix="nw32-layered-verify-") as temp:
+                    p=Path(temp)
+                    stage_sources(root,targets[slug],p/"editable")
+                    result=layered.verify(root,ident,cfg,output/layered.PROOF_FILE,layered_input,
+                                          p/"editable"/(slug+".nwgraph"),p,replay)
+                    print("Layered Windows Common readback:",json.dumps(result,sort_keys=True),flush=True)
             if replay is not None and replay.compile_count:
                 print("Patterned primary verifier:",json.dumps(replay.metrics(),sort_keys=True),flush=True)
-        if joint_input is not None:
-            import joint_material_native as joint
-            print("All ordinary selected sample ZIPs independently verified; checking separate joint proof.",flush=True)
-            with tempfile.TemporaryDirectory(prefix="nw32-joint-verify-") as temp:
-                p=Path(temp)
-                archive,verified=joint_input
-                frozen,raw,anchor=freeze_joint(root,targets[rs.JOINT_FIXTURE],ident,archive,p,cfg,verified=verified)
-                result=joint.verify(root,ident,cfg,output/joint.PROOF_FILE,frozen,raw,anchor,p)
-                print("Joint Windows headless RGBA:",json.dumps(result,sort_keys=True),flush=True)
     else:
         if rs.JOINT_FIXTURE in targets:
             import joint_material_native as joint
             joint.require_trusted_helper(root,ident["source"])
+        if rs.BUNT_FIXTURE in targets:
+            import bunt_film_native as bunt
+            bunt.require_trusted_helper(root,ident["source"])
+        if rs.POSTLIGHT_FIXTURE in targets:
+            import layered_material_native as layered
+            layered.trust(root,ident["source"])
         for slug,target in sorted(targets.items()):
             with tempfile.TemporaryDirectory(prefix="nw32-preflight-") as temp:
                 p=Path(temp)/"editable";stage_sources(root,target,p);preflight_sources(p,slug,target)
+    if rs.POSTLIGHT_FIXTURE in targets and not layered_native:
+        print("Layered native qualification not requested; no native claim.",flush=True)
     label="editable graph/score closure only; no native execution" if command=="preflight" else HOST
     print("Release sample "+command+": "+", ".join(sorted(targets))+"; "+label)
 def main():
@@ -638,11 +953,15 @@ def main():
         probe=argparse.ArgumentParser(description="Internal independent exact shipping-source lowering")
         probe.add_argument("--source",type=Path,required=True)
         probe.add_argument("--image",type=Path,required=True)
+        probe.add_argument("--receiver-control",action="store_true")
         args=probe.parse_args(sys.argv[2:])
-        print(json.dumps(pattern_program(args.source,args.image.read_bytes()),separators=(",",":")))
+        print(json.dumps(pattern_program(args.source,args.image.read_bytes(),receiver_control=args.receiver_control),
+                         separators=(",",":")))
         return
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument("command",choices=["preflight","build","verify"])
     parser.add_argument("--out",type=Path,required=True);parser.add_argument("--dxc",type=Path)
+    parser.add_argument("--layered-native",action="store_true",
+                        help="explicitly request the selected layered-material native qualification (build/verify only)")
     args=parser.parse_args();plan=rs.load(os.environ["PLAN"]);check(plan)
-    run(args.command,plan,ROOT,args.out.resolve(),args.dxc)
+    run(args.command,plan,ROOT,args.out.resolve(),args.dxc,layered_native=args.layered_native)
 if __name__=="__main__":main()

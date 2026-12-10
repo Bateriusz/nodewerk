@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """NW-07 continuous size/visual/startup/memory/frame-time regression policy.
 
-Absolute gate violations always fail.  Relative performance or memory
+Applicable absolute gate violations always fail; ordinary size measurement is
+not compact-class qualification. Relative performance or memory
 regressions above ten percent are flagged only when baseline and current
 measurement identify the same matched environment.  Size changes of any
 magnitude are tracked, but there is no percentage-only size failure rule.
@@ -126,6 +127,7 @@ def evaluate_regression(
     *,
     matched_environment: bool | None = None,
     relative_alert_percent: float = contract.MATCHED_ENVIRONMENT_RELATIVE_ALERT_PERCENT,
+    require_compact_class: bool = True,
 ) -> dict[str, Any]:
     if relative_alert_percent < 0.0:
         raise ValueError("relative alert percentage must be non-negative")
@@ -145,8 +147,11 @@ def evaluate_regression(
         if value is None:
             pending.append(name)
             continue
-        tracked[name] = {"value": value, "operator": operator, "threshold": threshold}
-        if _violates(value, operator, threshold):
+        mandatory = name != "complete_distribution_bytes" or require_compact_class
+        tracked[name] = {"value": value, "operator": operator, "threshold": threshold,
+                         "mandatory_gate": mandatory}
+        invalid_size = name == "complete_distribution_bytes" and (value <= 0 or not value.is_integer())
+        if invalid_size or (mandatory and _violates(value, operator, threshold)):
             absolute_failures.append(
                 {
                     "metric": name,
@@ -171,6 +176,11 @@ def evaluate_regression(
             else None
         ),
         "percentage_only_failure": False,
+        "ceiling": contract.COMPLETE_DISTRIBUTION_CEILING_BYTES,
+        "ceiling_mandatory_gate": require_compact_class,
+        "within_ceiling": (None if size_current is None else
+                           0 < size_current <= contract.COMPLETE_DISTRIBUTION_CEILING_BYTES
+                           and size_current.is_integer()),
         "stretch_ceiling": contract.STRETCH_DISTRIBUTION_CEILING_BYTES,
         "within_stretch": (
             size_current is not None
@@ -239,6 +249,7 @@ def evaluate_regression(
         "matched_environment_fields": list(MATCHED_ENVIRONMENT_FIELDS),
         "policy": {
             "absolute_gate_violation": "fail",
+            "compact_class_required": require_compact_class,
             "matched_environment_relative_alert_percent": relative_alert_percent,
             "size_percentage_only_failure": False,
         },
@@ -248,8 +259,10 @@ def evaluate_regression(
 def evaluate_series(
     baseline: Mapping[str, Any],
     current: Mapping[str, Any],
+    *,
+    require_compact_class: bool = True,
 ) -> dict[str, Any]:
-    result = evaluate_regression(baseline, current)
+    result = evaluate_regression(baseline, current, require_compact_class=require_compact_class)
     series = {
         "absolute": result["status"] == "failed",
         "relative_flags": len(result["relative_alerts"]),
@@ -495,6 +508,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         default="auto",
     )
     parser.add_argument("--summary-json")
+    parser.add_argument("--allow-over-256-kib", action="store_true",
+                        help="Measure the size target without claiming compact-class qualification")
     args = parser.parse_args(argv)
     if args.metrics:
         if (
@@ -538,7 +553,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.matched_environment == "auto"
         else args.matched_environment == "true"
     )
-    result = evaluate_regression(baseline, current, matched_environment=matched)
+    result = evaluate_regression(baseline, current, matched_environment=matched,
+                                 require_compact_class=not args.allow_over_256_kib)
     payload = {
         "format": "nw07-regression-result",
         "version": 1,

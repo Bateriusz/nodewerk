@@ -18,7 +18,8 @@
   ],
   "titles": [],
   "docs": [
-    "README.md"
+    "README.md",
+    "SOURCE-MAP.md"
   ],
   "tools": [
     "build.ps1"

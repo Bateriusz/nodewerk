@@ -252,7 +252,15 @@ def test_workflow_opt_in_targets_only_film_and_leaves_existing_proofs_and_lanes(
 
     action = (ROOT / ".github/actions/windows-build/action.yml").read_text(encoding="utf-8")
     assert action.count("if: env.NW18_FILM_SETUP_REQUEST != '' && env.NW18_FILM_SETUP_REQUEST != 'default'") == 2
-    assert "env.NW18_FILM_SETUP_REQUEST == 'default') && steps.restore.outputs.cache-hit" in action
+    save = action.split("- name: Save verified portable downloads", 1)[1].split("\n  - name:", 1)[0]
+    # The cache condition is a folded YAML scalar. Check its actual logical
+    # prefix independently of physical line wrapping (the routing test also
+    # evaluates the complete predicate with positive/negative contexts).
+    condition = " ".join(save.split("    if: >-\n", 1)[1].split("\n    with:", 1)[0].split())
+    assert condition.startswith(
+        "(env.NW18_FILM_SETUP_REQUEST == '' || env.NW18_FILM_SETUP_REQUEST == 'default') && "
+        "steps.restore.outputs.cache-hit != 'true' && "
+    )
     assert action.count("'-SkipLlvm'") == 3
     for phase in ("authorize", "capture"):
         assert f"film_toolchain.py {phase}" in action

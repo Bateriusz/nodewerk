@@ -10,7 +10,7 @@ node clock nw.film.clock@1.0.0 frequency=initialization residency=logical
 node clip_start nw.film.clip_begin@1.0.0 frequency=initialization residency=logical
 
 node clip_01 nw.film.clip@1.0.0 frequency=initialization residency=logical
-  param label "01 bunt - environment witness"
+  param label "01 bunt - source-derived raster opening"
   param production "bunt.nwgraph"
   param duration 174542
   param local_start 0

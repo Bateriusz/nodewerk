@@ -83,8 +83,17 @@ def test_absolute_gate_exactly_at_threshold_is_allowed_for_ceiling_but_not_frame
     assert regression.evaluate_regression(baseline, size)["status"] in {"passed", "flagged"}
     over = _record(complete_distribution_bytes=262145)
     assert regression.evaluate_regression(baseline, over)["status"] == "failed"
+    ordinary = regression.evaluate_regression(baseline, over, require_compact_class=False)
+    assert ordinary["status"] in {"passed", "flagged"}
+    assert ordinary["size"]["within_ceiling"] is False
+    assert ordinary["size"]["ceiling_mandatory_gate"] is False
+    for invalid in (0, -1, 1.5):
+        assert regression.evaluate_regression(
+            baseline, _record(complete_distribution_bytes=invalid), require_compact_class=False,
+        )["status"] == "failed"
     frame = _record(p99_gpu_frame_time_ms=16.67)
     assert regression.evaluate_regression(baseline, frame)["status"] == "failed"
+    assert regression.evaluate_regression(baseline, frame, require_compact_class=False)["status"] == "failed"
 
 
 def test_size_changes_are_tracked_without_percentage_only_failure() -> None:
@@ -177,6 +186,8 @@ def test_regression_cli_exit_codes(tmp_path: Path) -> None:
         )
         == 1
     )
+    assert regression.main(["--baseline", str(baseline_path), "--current",
+                            str(current_path), "--allow-over-256-kib"]) == 0
 
 
 def test_nightly_metrics_merge_produces_current_series(tmp_path: Path) -> None:

@@ -36,13 +36,15 @@ def test_windows_harness_keeps_runtime_pins_in_existing_toolchain_manifest() -> 
     assert "{msvc_toolset_major_minor}" in components
     assert "{windows_sdk_build}" in components
     sources_text = read("tools/nw01/toolchain-sources.json")
-    assert "14.40.33807" not in sources_text
+    assert sources["visual_studio"]["msvc_toolset_package"] == "14.44.35207"
     assert "Windows11SDK.26100" not in sources_text
     assert str(manifest["pinned_dependencies"]["windows_sdk_version"]) not in sources_text
-    for key in ("cmake", "ninja", "llvm", "dxc"):
+    for key in ("cmake", "ninja", "dxc"):
         assert len(sources[key]["sha256"]) == 64
-    assert sources["visual_studio"]["bootstrapper_authenticode_subject_contains"]
-    assert "bootstrapper_sha256" in sources["visual_studio"]
+    for key in ("clang_cl_sha256", "lld_link_sha256"):
+        assert len(sources["llvm"][key]) == 64
+    assert "bootstrapper_url" not in sources["visual_studio"]
+    assert "url_template" not in sources["llvm"]
 
     identities = json.loads(read("tools/nw01/tool-version-identities.json"))
     assert identities["dxc"]["1.8.2407"]["reported_versions"]
@@ -65,7 +67,9 @@ def test_visual_studio_component_templates_expand_to_manifest_pins() -> None:
         for entry in manifest["evaluated_toolchains"]
         if entry["toolchain_id"] == "msvc-ltcg"
     )
-    toolset = ".".join(str(msvc["linker_version"]).split(".")[:3])
+    toolset = sources["visual_studio"]["msvc_toolset_package"]
+    assert msvc["compiler_version"] == "19.44.35230"
+    assert msvc["linker_version"] == "14.44.35230.0"
     major_minor = ".".join(toolset.split(".")[:2])
     sdk_build = str(manifest["pinned_dependencies"]["windows_sdk_version"]).split(".")[2]
     components = [
@@ -75,9 +79,9 @@ def test_visual_studio_component_templates_expand_to_manifest_pins() -> None:
         .replace("{windows_sdk_build}", sdk_build)
         for component in sources["visual_studio"]["components"]
     ]
-    assert f"Microsoft.VisualStudio.Component.VC.{major_minor}.17.10.x86.x64" in components
+    assert f"Microsoft.VisualStudio.Component.VC.{major_minor}.17.14.x86.x64" in components
     assert f"Microsoft.VisualStudio.Component.Windows11SDK.{sdk_build}" in components
-    assert toolset == "14.40.33821"
+    assert toolset == "14.44.35207"
 
 
 def test_bootstrap_is_exact_version_fail_closed_and_has_bounded_delivery_fallback() -> None:
@@ -97,7 +101,7 @@ def test_bootstrap_is_exact_version_fail_closed_and_has_bounded_delivery_fallbac
     assert "runner-provided fallback" in module
     assert "checksum" in bootstrap.lower() or "sha256" in bootstrap.lower()
     assert "Invoke-NwDownloadWithFallback" in bootstrap
-    assert "Assert-NwAuthenticodeSignature" in bootstrap
+    assert "Assert-NwAuthenticodeSignature" not in bootstrap
     assert "Assert-NwExactToolVersion" in bootstrap
     assert "Invoke-NwDownloadWithFallback" in module
     assert "tool-version-identities.json" in module
@@ -106,8 +110,8 @@ def test_bootstrap_is_exact_version_fail_closed_and_has_bounded_delivery_fallbac
     assert "responseended" in module
     assert "UnknownError" not in module
     assert "Assert-NwMsvcSelectedExecutables" in module
-    assert "is outside required MSVC family" in module
-    assert 'VcVarsVersion = $contract.MsvcToolsetMajorMinor' in module
+    assert "does not match exact MSVC package" in module
+    assert 'VcVarsVersion = $contract.MsvcToolsetVersion' in module
 
 
 def test_ci_consumes_shared_harness_and_exercises_idempotence() -> None:
@@ -374,6 +378,22 @@ def commit_all(repo: Path, message: str = "baseline") -> str:
     return git_run(repo, "rev-parse", "HEAD").stdout.strip()
 
 
+def seed_historical_verified_fixture(target: Path, *, extra_paths: tuple[str, ...] = ()) -> None:
+    # Private positive control from the immutable, internally consistent
+    # pre-cutover revision; never treat it as current toolchain qualification.
+    revision = "ca5a195b440340d4f51a3aa3f96e9880b7eb834f"
+    paths = subprocess.check_output(
+        ["git", "ls-tree", "-r", "--name-only", revision, "--",
+         "benchmarks/ledgers", "benchmarks/hardware", "benchmarks/clean-system",
+         "benchmarks/toolchain-manifest.v1.json", "benchmarks/reproducibility", *extra_paths], cwd=ROOT, text=True,
+    ).splitlines()
+    for path in paths:
+        if path.endswith(".json"):
+            (target / path).write_bytes(subprocess.check_output(
+                ["git", "show", revision + ":" + path], cwd=ROOT,
+            ))
+
+
 def build_archive_package(
     package: Path,
     *,
@@ -444,6 +464,44 @@ def build_archive_package(
             json.dumps(ledger) + "\n", encoding="utf-8"
         )
     return manifest
+
+
+def bind_current_archive_fixture(repo: Path, package: Path, summary: Path) -> str:
+    """Supply private current source pins and A/B evidence for archive positive tests."""
+    from test_dependency_closure_and_accounting import commit_synthetic_source, seed_synthetic_repro_reports
+    from evidence_checks import release_identity
+    evidence = package / "evidence"
+    manifest = json.loads(read("benchmarks/toolchain-manifest.v1.json"))
+    (evidence / "toolchain-manifest.v1.json").write_text(json.dumps(manifest), encoding="utf-8")
+    artifact = json.loads((evidence / "artifact-manifest.json").read_text(encoding="utf-8"))
+    by_name = {row["name"]: row for row in artifact["files"]}
+    for path in (evidence / "ledgers").glob("*.json"):
+        ledger = json.loads(path.read_text(encoding="utf-8"))
+        pin = release_identity(manifest, ledger["toolchain_id"])
+        ledger.update(compiler_version=pin["compiler_version"], linker_version=pin["linker_version"])
+        for c in ledger["distributed_components"]:
+            c["size_bytes"] = by_name[c["name"]]["bytes"]
+        path.write_text(json.dumps(ledger), encoding="utf-8")
+        alternate = json.loads(json.dumps(ledger))
+        alternate["toolchain_id"] = "clang-cl-lld"
+        pin = release_identity(manifest, "clang-cl-lld")
+        alternate.update(compiler_version=pin["compiler_version"], linker_version=pin["linker_version"])
+        for c in alternate["distributed_components"]:
+            c["sha256"] = "a" * 64
+        target = path.with_name(path.name.replace("msvc-ltcg", "clang-cl"))
+        target.write_text(json.dumps(alternate), encoding="utf-8")
+    (repo / "benchmarks").mkdir(exist_ok=True)
+    shutil.copyfile(evidence / "toolchain-manifest.v1.json", repo / "benchmarks/toolchain-manifest.v1.json")
+    head = commit_synthetic_source(repo)
+    artifact["source_commit"] = head
+    (evidence / "artifact-manifest.json").write_text(json.dumps(artifact), encoding="utf-8")
+    seed_synthetic_repro_reports(evidence, head, source_repo=repo)
+    shutil.copytree(evidence / "ledgers", repo / "benchmarks/ledgers", dirs_exist_ok=True)
+    shutil.copytree(evidence / "reproducibility", repo / "benchmarks/reproducibility", dirs_exist_ok=True)
+    doc = {"source_commit": head, "full_baseline_passed": True, "checks": size_ledger_summary_checks(repo)}
+    for path in (summary, evidence / "build-checks.json"):
+        path.write_text(json.dumps(doc), encoding="utf-8")
+    return head
 
 
 def build_archive_zip(zip_path: Path, package: Path, *, replace: dict[str, bytes] | None = None) -> None:
@@ -690,7 +748,7 @@ def test_msvc_selection_validates_active_paths_ownership_and_exact_versions(tmp_
     # Exercise the real activated toolchain rather than trying to override
     # Get-Command from global scope (module command resolution has its own
     # session state). The verified host intentionally has VCToolsVersion
-    # 14.40.33807 while cl/link report ...33821 file versions.
+    # 14.44.35207 while cl/link report ...35230 file versions.
     exact_script = textwrap.dedent(
         f"""
         Import-Module {ps_quote(module)} -Force
@@ -705,6 +763,50 @@ def test_msvc_selection_validates_active_paths_ownership_and_exact_versions(tmp_
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "msvc-exact" in proc.stdout
 
+    # A correct SDK variable and exact executables do not authorize a shadow
+    # header/library earlier in the actual compiler/linker search path.
+    foreign = tmp_path / "foreign"
+    foreign.mkdir()
+    (foreign / "windows.h").write_text("foreign header", encoding="utf-8")
+    (foreign / "kernel32.lib").write_bytes(b"foreign library")
+    for variable in ("INCLUDE", "LIB"):
+        shadow_script = textwrap.dedent(
+            f"""
+            Import-Module {ps_quote(module)} -Force
+            $entered = Enter-NwBuildEnvironment
+            $install = (Get-Item $env:VCINSTALLDIR).Parent.FullName
+            Set-Item Env:{variable} ({ps_quote(foreign)} + ';' + (Get-Item Env:{variable}).Value)
+            $rejected = $false
+            try {{
+                Assert-NwSelectedBuildInputs -WindowsSdkVersion $entered.Contract.WindowsSdkVersion -VisualStudioInstall $install
+            }} catch {{
+                if ($_.Exception.Message -notlike '*Foreign or missing first-match*') {{ throw }}
+                $rejected = $true
+            }}
+            if (-not $rejected) {{ throw 'foreign build input was accepted' }}
+            Write-Output 'shadow-rejected'
+            # Re-entry may repair the active environment with vcvars or fail
+            # closed. It must not reuse the shadowed first-match inputs.
+            $reentered = $null
+            try {{
+                $reentered = Enter-NwBuildEnvironment -SkipLlvm
+            }} catch {{
+                if ($_.Exception.Message -notlike 'Unable to select exact pinned Visual Studio environment*') {{ throw }}
+                Write-Output 'shadow-reentry-rejected'
+            }}
+            if ($null -ne $reentered) {{
+                $install = (Get-Item $env:VCINSTALLDIR).Parent.FullName
+                Assert-NwSelectedBuildInputs -WindowsSdkVersion $reentered.Contract.WindowsSdkVersion -VisualStudioInstall $install
+                Write-Output 'shadow-reentry-repaired'
+            }}
+            """
+        )
+        proc = run_pwsh_command(shadow_script)
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert "shadow-rejected" in proc.stdout
+        assert "shadow-reentry-rejected" in proc.stdout or "shadow-reentry-repaired" in proc.stdout
+        assert "[NW-VCVARS] reusing" not in proc.stdout.split("shadow-rejected", 1)[1]
+
     # Exact file-version validation must reject a nearby compiler version even
     # though the selected executable is owned by the correct VCToolsInstallDir.
     wrong_version_script = textwrap.dedent(
@@ -714,7 +816,7 @@ def test_msvc_selection_validates_active_paths_ownership_and_exact_versions(tmp_
         $threw = $false
         try {{
             Assert-NwMsvcSelectedExecutables `
-                -MsvcCompilerVersion '19.40.33822' `
+                -MsvcCompilerVersion '19.44.35231' `
                 -MsvcLinkerVersion $entered.Contract.MsvcLinkerVersion
         }} catch {{
             $threw = $true
@@ -725,11 +827,11 @@ def test_msvc_selection_validates_active_paths_ownership_and_exact_versions(tmp_
     )
     proc = run_pwsh_command(wrong_version_script)
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "expected exact 19.40.33822" in (proc.stdout + proc.stderr)
+    assert "expected exact 19.44.35231" in (proc.stdout + proc.stderr)
 
     # Ownership is independently fail-closed: changing VCToolsInstallDir to an
     # unrelated directory must make the same active cl/link unacceptable.
-    fake_tools = tmp_path / "VC" / "Tools" / "MSVC" / "14.40.99999"
+    fake_tools = tmp_path / "VC" / "Tools" / "MSVC" / "14.44.99999"
     fake_tools.mkdir(parents=True)
     wrong_owner_script = textwrap.dedent(
         f"""
@@ -797,19 +899,18 @@ def test_visual_studio_selection_derives_versions_and_components_from_manifest(t
     proc = run_pwsh_command(command)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     selection = json.loads(proc.stdout.strip().splitlines()[-1])
-    # vcvars selects the MSVC package family. Exactness is enforced by the
-    # active cl.exe/link.exe file versions, not by the package-directory patch.
-    assert selection["VcVars"] == "14.40"
+    # Package identity is distinct from the compiler/linker file versions.
+    assert selection["VcVars"] == "14.44.35207"
     assert selection["Fallback"] == ""
     assert selection["Sdk"] == "10.0.26100.0"
     components = "\n".join(selection["Components"])
-    assert "Microsoft.VisualStudio.Component.VC.14.40.17.10.x86.x64" in components
+    assert "Microsoft.VisualStudio.Component.VC.14.44.17.14.x86.x64" in components
     assert "Microsoft.VisualStudio.Component.Windows11SDK.26100" in components
 
     # A divergent literal component must be rejected rather than overriding the
     # authoritative manifest.
     sources = json.loads(sources_path.read_text(encoding="utf-8"))
-    sources["visual_studio"]["components"][1] = "Microsoft.VisualStudio.Component.VC.14.39.17.10.x86.x64"
+    sources["visual_studio"]["components"][0] = "Microsoft.VisualStudio.Component.VC.14.43.17.13.x86.x64"
     sources_path.write_text(json.dumps(sources, indent=2) + "\n", encoding="utf-8")
     proc = run_pwsh_command(command)
     assert proc.returncode != 0
@@ -947,6 +1048,78 @@ def test_enter_build_environment_selects_owned_exact_cl_and_link(tmp_path: Path)
         f"""
         Import-Module {ps_quote(module)} -Force
         $entered = Enter-NwBuildEnvironment
+        # The two ordinary NW-10 diagnostic exports enter the same shell in
+        # MSVC-only mode. Exercise that real repeated activation, even across a
+        # forced module reload, without growing PATH or invoking vcvars again.
+        $null = Enter-NwBuildEnvironment -SkipLlvm
+        $firstPath = $env:Path
+        Import-Module {ps_quote(module)} -Force
+        $null = Enter-NwBuildEnvironment -SkipLlvm
+        if ($env:Path -cne $firstPath) {{ throw 're-entering exact MSVC environment changed PATH' }}
+        # Direct CMake configure/regeneration must reject drift even after
+        # PowerShell successfully activated the exact environment.
+        $assets = New-Item -ItemType Directory -Force {ps_quote(tmp_path / "assets")}
+        New-Item -ItemType File -Force (Join-Path $assets.FullName "cube_assets.rc") | Out-Null
+        New-Item -ItemType File -Force (Join-Path $assets.FullName "the_cube.nwp") | Out-Null
+        $build = {ps_quote(tmp_path / "configure")}
+        $root = {ps_quote(ROOT)}
+        $configureArgs = @("--preset", "msvc-release-ltcg", "-S", $root, "-B", $build,
+                  "-DNW_ENFORCE_PINNED_TOOLCHAIN=ON", "-DNW_BUILD_AUDIO=ON",
+                  "-DNW_CUBE_ASSETS=$($assets.FullName)")
+        & cmake @configureArgs
+        if ($LASTEXITCODE -ne 0) {{ throw 'exact CMake configure failed' }}
+        # Cube RC consumers are nested inside NW_BUILD_AUDIO. Prove the
+        # resource is in the actual Ninja graph before testing RC drift.
+        if ((Get-Content -Raw (Join-Path $build "build.ninja")) -notmatch 'cube_assets[.]rc') {{
+            throw 'CMake did not generate the Cube resource target'
+        }}
+        & cmake @configureArgs
+        if ($LASTEXITCODE -ne 0) {{ throw 'exact CMake reconfigure failed' }}
+        $shadow = New-Item -ItemType Directory -Force {ps_quote(tmp_path / "shadow")}
+        foreach ($input in @(@{{Variable="INCLUDE";Name="windows.h"}}, @{{Variable="LIB";Name="kernel32.lib"}})) {{
+            New-Item -ItemType File -Force (Join-Path $shadow.FullName $input.Name) | Out-Null
+            $old = [Environment]::GetEnvironmentVariable($input.Variable, "Process")
+            try {{
+                [Environment]::SetEnvironmentVariable($input.Variable, "$($shadow.FullName);$old", "Process")
+                $diagnostic = & cmake @configureArgs 2>&1 | Out-String
+                if ($LASTEXITCODE -eq 0 -or $diagnostic -notmatch "Foreign first-match") {{
+                    throw "CMake accepted shadowed $($input.Variable): $diagnostic"
+                }}
+            }} finally {{
+                [Environment]::SetEnvironmentVariable($input.Variable, $old, "Process")
+            }}
+        }}
+        $rc = (Get-Command rc.exe -ErrorAction Stop).Source
+        $foreignRc = Join-Path $shadow.FullName "rc.exe"
+        Copy-Item -LiteralPath $rc -Destination $foreignRc
+        # Model a consistently stale RC selection in an existing build tree.
+        # Passing an untyped backslash path via -D can instead cause CMake to
+        # invalidate the entire cache and fail before the ownership check.
+        $foreignRcCMake = $foreignRc.Replace('\\', '/')
+        $cachePath = Join-Path $build "CMakeCache.txt"
+        $metadataPaths = @(Get-ChildItem -Path (Join-Path $build "CMakeFiles/*/CMakeRCCompiler.cmake") -File)
+        if ($metadataPaths.Count -ne 1) {{ throw 'Missing unique configured RC metadata' }}
+        $metadataPath = $metadataPaths[0].FullName
+        $cacheText = [IO.File]::ReadAllText($cachePath)
+        $metadataText = [IO.File]::ReadAllText($metadataPath)
+        $badCache = $cacheText -replace '(?m)^CMAKE_RC_COMPILER:[^=\\r\\n]+=[^\\r\\n]*', "CMAKE_RC_COMPILER:FILEPATH=$foreignRcCMake"
+        $badMetadata = $metadataText -replace '(?m)^set\\(CMAKE_RC_COMPILER "[^"\\r\\n]+"\\)', ('set(CMAKE_RC_COMPILER "' + $foreignRcCMake + '")')
+        if ($badCache -ceq $cacheText -or $badMetadata -ceq $metadataText) {{
+            throw 'Could not seed the foreign cached RC negative control'
+        }}
+        try {{
+            [IO.File]::WriteAllText($cachePath, $badCache)
+            [IO.File]::WriteAllText($metadataPath, $badMetadata)
+            $diagnostic = & cmake @configureArgs 2>&1 | Out-String
+            if ($LASTEXITCODE -eq 0 -or $diagnostic -notmatch "Foreign configured resource compiler") {{
+                throw "CMake did not reject foreign cached RC at the ownership check: $diagnostic"
+            }}
+        }} finally {{
+            [IO.File]::WriteAllText($cachePath, $cacheText)
+            [IO.File]::WriteAllText($metadataPath, $metadataText)
+        }}
+        & cmake @configureArgs
+        if ($LASTEXITCODE -ne 0) {{ throw 'restored exact CMake configure failed' }}
         $cl = (Get-Command cl.exe -ErrorAction Stop).Source
         $link = (Get-Command link.exe -ErrorAction Stop).Source
         [ordered]@{{
@@ -957,7 +1130,7 @@ def test_enter_build_environment_selects_owned_exact_cl_and_link(tmp_path: Path)
             Link = [string]$link
             ClExact = Test-NwExactVersion -Tool cl -Executable $cl -Expected $entered.Contract.MsvcCompilerVersion
             LinkExact = Test-NwExactVersion -Tool link -Executable $link -Expected $entered.Contract.MsvcLinkerVersion
-            ExpectedToolsetFamily = $entered.Contract.MsvcToolsetMajorMinor
+            ExpectedToolsetPackage = $entered.Contract.MsvcToolsetVersion
             ExpectedSdk = $entered.Contract.WindowsSdkVersion
         }} | ConvertTo-Json -Compress
         """
@@ -965,14 +1138,14 @@ def test_enter_build_environment_selects_owned_exact_cl_and_link(tmp_path: Path)
     proc = run_pwsh_command(command)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     data = json.loads(proc.stdout.strip().splitlines()[-1])
+    assert proc.stdout.count("[NW-VCVARS] reusing verified active MSVC/SDK environment") >= 2, proc.stdout
     expected_tools = os.path.normcase(os.path.normpath(data["VCToolsInstallDir"].rstrip("\\/")))
     for key in ("Cl", "Link"):
         actual = os.path.normcase(os.path.normpath(data[key]))
         assert actual == expected_tools or actual.startswith(expected_tools + os.sep)
     assert data["ClExact"] is True
     assert data["LinkExact"] is True
-    toolset_parts = data["Toolset"].rstrip("\\/").split(".")
-    assert ".".join(toolset_parts[:2]) == data["ExpectedToolsetFamily"]
+    assert data["Toolset"].rstrip("\\/") == data["ExpectedToolsetPackage"]
     # Visual Studio's package directory patch is not required to equal the
     # cl/link file-version patch. The exact binary checks above are authoritative.
     assert data["Sdk"].rstrip("\\/") == data["ExpectedSdk"]
@@ -997,6 +1170,32 @@ def test_bootstrap_reuses_already_correct_installations(tmp_path: Path) -> None:
         assert name in tools
         assert tools[name]["source"] == "preinstalled-exact", tools[name]
         assert tools[name]["executable"]
+
+    # Both phases use one resolver. Verify the observed preinstalled pair,
+    # including the lld-link chosen after all PATH entries are exported.
+    command = textwrap.dedent(
+        f"""
+        Import-Module {ps_quote(module)} -Force
+        $entered = Enter-NwBuildEnvironment
+        $pair = Get-NwExactLlvmPair
+        if ($null -eq $pair) {{ throw 'missing pinned LLVM pair' }}
+        [ordered]@{{
+            clang = (Get-Command clang-cl.exe).Source
+            lld = (Get-Command lld-link.exe).Source
+            expectedClang = $pair.ClangExecutable
+            expectedLld = $pair.LldExecutable
+        }} | ConvertTo-Json -Compress
+        """
+    )
+    proc = run_pwsh_command(command)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    selection = json.loads(proc.stdout.strip().splitlines()[-1])
+    clang = Path(selection["clang"]).resolve()
+    lld = Path(selection["lld"]).resolve()
+    assert clang.parent == lld.parent
+    assert clang == Path(selection["expectedClang"]).resolve()
+    assert lld == Path(selection["expectedLld"]).resolve()
+    assert clang == Path(tools["LLVM clang-cl/lld-link"]["executable"]).resolve()
 
 
 @requires_windows_harness
@@ -1119,8 +1318,36 @@ def test_run_full_preserves_all_verifier_exit_codes_and_exports_fresh_summary(tm
 
 @requires_windows_harness
 def test_prepare_evidence_commit_guardrails_and_optional_new_commit(tmp_path: Path) -> None:
+    # Actual current pending evidence must never be staged as verified.
+    pending_repo = init_git_repo(tmp_path / "pending evidence repo")
+    shutil.copytree(ROOT / "benchmarks", pending_repo / "benchmarks")
+    commit_all(pending_repo)
+    pending_evidence = pending_repo / "benchmarks/hardware/rtx-4060-baseline.json"
+    pending = json.loads(pending_evidence.read_text(encoding="utf-8"))
+    pending["verification_status"] = "unverified"
+    pending["benchmark_passed"] = False
+    pending["benchmark_id"] = "nw01-hardware-rtx-4060-desktop-baseline-pending-test"
+    pending_evidence.write_text(json.dumps(pending, indent=2) + "\n", encoding="utf-8")
+    script = ROOT / "tools/nw01/prepare-evidence-commit.ps1"
+    proc = run_pwsh_script(script, "-RepoRoot", pending_repo)
+    assert proc.returncode != 0
+    assert "not verified" in (proc.stdout + proc.stderr)
+    assert git_run(pending_repo, "diff", "--cached", "--name-only").stdout.strip() == ""
+
+    git_run(pending_repo, "checkout", "--", "benchmarks/hardware/rtx-4060-baseline.json")
+    seed_historical_verified_fixture(pending_repo)
+    proc = run_pwsh_script(script, "-RepoRoot", pending_repo)
+    assert proc.returncode != 0
+    assert "committed source-owned toolchain pins" in (proc.stdout + proc.stderr)
+    assert git_run(pending_repo, "diff", "--cached", "--name-only").stdout.strip() == ""
+
+    # Retain all former verified/stale, staging and commit controls on their
+    # original coherent private fixture, including the old evidence index.
     repo = init_git_repo(tmp_path / "repo with spaces")
     shutil.copytree(ROOT / "benchmarks", repo / "benchmarks")
+    seed_historical_verified_fixture(
+        repo, extra_paths=("benchmarks/reproducibility", "benchmarks/evidence-status.json"),
+    )
     shutil.copytree(ROOT / "shaders", repo / "shaders")
     shutil.copytree(ROOT / "fixtures/compute_shader", repo / "fixtures/compute_shader")
     evidence = repo / "benchmarks/hardware/rtx-4060-baseline.json"
@@ -1188,7 +1415,7 @@ def test_prepare_evidence_commit_guardrails_and_optional_new_commit(tmp_path: Pa
     reproducibility.write_text(json.dumps(repro_data, indent=2) + "\n", encoding="utf-8")
     proc = run_pwsh_script(script, "-RepoRoot", repo)
     assert proc.returncode != 0
-    assert "stale" in (proc.stdout + proc.stderr)
+    assert "stale reproducibility a/b bytes" in (proc.stdout + proc.stderr).lower()
     assert git_run(repo, "diff", "--cached", "--name-only").stdout.strip() == ""
     git_run(repo, "checkout", "--", relative_reproducibility)
 
@@ -1361,9 +1588,21 @@ def test_clean_system_package_records_checkout_provenance_and_rejects_stale_inpu
         ledger["distributed_components"][0]["sha256"] = digest
         ledger["distributed_components"][0]["size_bytes"] = len(payload)
         ledger["total_distributed_bytes"] = len(payload)
+        ledger["verification_status"] = "verified"
+        ledger.pop("unverified_reason", None)
         ledger_path.write_text(json.dumps(ledger, indent=2) + "\n", encoding="utf-8")
         ledger_hashes[fixture_id] = digest
+    manifest_path = repo / "benchmarks/toolchain-manifest.v1.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    selected = next(row for row in manifest["evaluated_toolchains"] if row["toolchain_id"] == "msvc-ltcg")
+    selected.update(verification_status="verified", fixture_execution_verified=True,
+                    pdb_debugging_verified=True, deterministic_repro_verified=True,
+                    deployment_closure_identical=True)
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    from test_dependency_closure_and_accounting import copy_synthetic_provisioning_sources, seed_synthetic_repro_reports
+    copy_synthetic_provisioning_sources(repo)
     head = commit_all(repo)
+    seed_synthetic_repro_reports(repo / "benchmarks", head, complete_alternatives=True)
 
     summary = tmp_path / "full-summary.json"
     summary.write_text(
@@ -1573,26 +1812,12 @@ def test_archive_selects_ledger_by_fixture_and_toolchain_from_mixed_package(
 
     package = tmp_path / "mixed package"
     build_archive_package(package, source_commit=head, toolchain="msvc-ltcg")
-    ledger_dir = package / "evidence/ledgers"
-    # Real CleanSystem packages copy every toolchain's ledgers. Add clang-cl
-    # ledgers that sort before the msvc-ltcg files and carry different hashes.
-    # Selecting on fixture_id alone would pick these and mark valid current
-    # msvc-ltcg evidence as non-certifying.
-    for stem in ("empty-player", "clear-present", "compute-fixture"):
-        source = ledger_dir / f"{stem}-msvc-ltcg-release.json"
-        clang_ledger = json.loads(source.read_text(encoding="utf-8"))
-        clang_ledger["toolchain_id"] = "clang-cl-lld"
-        for component in clang_ledger.get("distributed_components", []):
-            component["sha256"] = "a" * 64
-        (ledger_dir / f"{stem}-clang-cl-release.json").write_text(
-            json.dumps(clang_ledger) + "\n", encoding="utf-8"
-        )
-
     summary = tmp_path / "summary.json"
     summary.write_text(
         json.dumps({"source_commit": head, "full_baseline_passed": True}),
         encoding="utf-8",
     )
+    head = bind_current_archive_fixture(repo, package, summary)
     archive_root = tmp_path / "archive"
     proc = run_pwsh_script(
         ROOT / "tools/nw01/archive-artifacts.ps1",
@@ -1748,6 +1973,7 @@ def test_archive_accepts_relative_package_path(tmp_path: Path) -> None:
     )
     package = tmp_path / "package"
     build_archive_package(package, source_commit=head)
+    head = bind_current_archive_fixture(repo, package, summary)
     try:
         relative_package = os.path.relpath(package, ROOT)
     except ValueError:
@@ -1819,8 +2045,9 @@ def test_archive_classifies_current_incomplete_full_as_non_certifying(tmp_path: 
     assert proc.returncode == 0, proc.stdout + proc.stderr
     directory = next(path for path in complete_root.iterdir() if path.is_dir())
     manifest = json.loads((directory / "archive-manifest.json").read_text(encoding="utf-8-sig"))
-    assert manifest["evidence_class"] == "current-certifying"
-    assert manifest["certifying"] is True
+    assert manifest["evidence_class"] == "current-non-certifying"
+    assert manifest["certifying"] is False
+    assert any("source-owned evidence" in problem for problem in manifest["certification_problems"])
 
 
 @requires_windows_harness
@@ -2017,8 +2244,17 @@ def test_archive_validates_clean_system_zip_provenance(tmp_path: Path) -> None:
 def test_evidence_summary_distinguishes_current_and_historical_full_results(tmp_path: Path) -> None:
     repo = init_git_repo(tmp_path / "summary repo")
     shutil.copytree(ROOT / "benchmarks", repo / "benchmarks")
-    head = commit_all(repo)
     script = ROOT / "tools/nw01/evidence-summary.ps1"
+    pending_path = tmp_path / "pending.json"
+    commit_all(repo)
+    proc = run_pwsh_script(script, "-RepoRoot", repo, "-JsonPath", pending_path)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    pending = json.loads(pending_path.read_text(encoding="utf-8-sig"))
+    assert pending["rtx_40_representative_hardware"] == "PENDING"
+    assert pending["rtx_50_representative_hardware"] == "PENDING"
+    assert pending["clean_system"] == "PENDING"
+    seed_historical_verified_fixture(repo)
+    head = commit_all(repo)
 
     # Without a supplied Full result the baseline is explicitly not evaluated,
     # while current file-level evidence is still validated against the ledgers.
@@ -2150,6 +2386,7 @@ def test_evidence_summary_distinguishes_current_and_historical_full_results(tmp_
     # recorded different binaries must still not certify it.
     refreshed_repo = init_git_repo(tmp_path / "refreshed summary repo")
     shutil.copytree(ROOT / "benchmarks", refreshed_repo / "benchmarks")
+    seed_historical_verified_fixture(refreshed_repo)
     refreshed_head = commit_all(refreshed_repo)
     original_hashes = recorded_size_ledger_hashes(refreshed_repo)
 
@@ -2197,6 +2434,20 @@ def test_evidence_summary_distinguishes_current_and_historical_full_results(tmp_
         evidence_path.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
 
     refreshed_output = tmp_path / "refreshed-status.json"
+    from test_dependency_closure_and_accounting import seed_synthetic_repro_reports
+    old_summary_bytes = old_summary.read_bytes()
+    earlier_repro = repo / "benchmarks/reproducibility/msvc-ltcg-release-reproducibility.json"
+    earlier_repro_bytes = earlier_repro.read_bytes()
+    seed_synthetic_repro_reports(refreshed_repo / "benchmarks", refreshed_head)
+    assert earlier_repro.read_bytes() == earlier_repro_bytes
+    assert set(refreshed_hashes) == set(original_hashes)
+    assert all(refreshed_hashes[fixture] != original_hashes[fixture] for fixture in original_hashes)
+    refreshed_repro = json.loads(
+        (refreshed_repo / "benchmarks/reproducibility/msvc-ltcg-release-reproducibility.json").read_text(encoding="utf-8")
+    )
+    assert refreshed_repro["source_commit"] == refreshed_head
+    assert {row["fixture_id"]: row["sha256_a"] for row in refreshed_repro["artifacts"]} == refreshed_hashes
+    assert {row["fixture_id"]: row["sha256_b"] for row in refreshed_repro["artifacts"]} == refreshed_hashes
     proc = run_pwsh_script(
         script,
         "-RepoRoot",
@@ -2214,7 +2465,15 @@ def test_evidence_summary_distinguishes_current_and_historical_full_results(tmp_
     assert data["clean_system"] == "VERIFIED"
     # ...but the old summary recorded different binaries, so Full is not current.
     assert data["full_baseline"] == "INCOMPLETE"
-    assert "full_summary_ledgers" in data["full_baseline_reason"]
+    assert data["full_summary_matches_checkout"] is True
+    assert data["concrete_checks"] == "PASS"
+    assert old_summary.read_bytes() == old_summary_bytes
+    assert (
+        "full_summary_ledgers=Full summary empty_player size-ledger hash "
+        + original_hashes["empty_player"]
+        + " does not match current ledger "
+        + refreshed_hashes["empty_player"]
+    ) in data["full_baseline_reason"]
 
 
 @requires_windows_harness
