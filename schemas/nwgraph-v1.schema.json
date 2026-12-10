@@ -79,8 +79,56 @@
         "quantization_step": {
           "type": "number",
           "minimum": 0
+        },
+        "nw06_ticks_per_second": {
+          "type": "integer",
+          "const": 48000
+        },
+        "nw07_output_width": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8192
+        },
+        "nw07_output_height": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8192
+        },
+        "nw06_output_width": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 8192
+        },
+        "nw06_output_height": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 8192
+        },
+        "nw06_frames_in_flight": {
+          "type": "integer",
+          "const": 2
+        },
+        "nw06_frame_step_numerator": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "nw06_frame_step_denominator": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
         }
       },
+      "allOf": [
+        {
+          "if": {"required": ["nw06_output_width"]},
+          "then": {"required": ["nw06_output_height"]}
+        },
+        {
+          "if": {"required": ["nw06_output_height"]},
+          "then": {"required": ["nw06_output_width"]}
+        }
+      ],
       "additionalProperties": false
     },
     "nodes": {

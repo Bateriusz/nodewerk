@@ -19,6 +19,7 @@ import tempfile
 
 import nw11_contract as contract
 import build_attestation
+import nw07_export
 
 ROOT = Path(__file__).resolve().parents[1]
 STEM = "nw_common_d3d12_fl12_0_sm6_0_v1"
@@ -27,7 +28,7 @@ IDENTITY_FIELDS = ("profile_id", "requirements_digest", "artifact_key",
                    "executable_sha256", "executable_bytes", "package_sha256",
                    "package_bytes", "manifest_sha256", "manifest_bytes",
                    "dependency_closure", "capability", "init_opcodes",
-                   "frame_opcodes")
+                   "frame_opcodes", "link_manifest_sha256")
 
 
 def run(args: list[str], cwd: Path) -> None:
@@ -45,7 +46,7 @@ def sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def identity(report: dict, artifact: Path) -> dict:
+def identity(report: dict, artifact: Path, *, allow_complete_distribution_over_proof_tier: bool = False) -> dict:
     if (report.get("success") is not True
             or report.get("release_grade") is not True
             or report.get("test_payload") is not False
@@ -53,6 +54,12 @@ def identity(report: dict, artifact: Path) -> dict:
             or report.get("pe_dependency_closure", {}).get("matches_manifest") is not True):
         raise ValueError("not a verified release-grade NW-07 export")
     result = {key: report["artifact"][key] for key in IDENTITY_FIELDS}
+    result["complete_distribution_bytes"] = nw07_export.verify_distribution_report(
+        report, artifact,
+        allow_complete_distribution_over_proof_tier=allow_complete_distribution_over_proof_tier,
+    )
+    result["within_ceiling"] = report["distribution"]["within_ceiling"]
+    result["ceiling_mandatory_gate"] = report["distribution"]["ceiling_mandatory_gate"]
     result["pe_imports"] = sorted(report["pe_dependency_closure"]["imports"])
     if report["build_inputs"].get("source_inputs_recorded") is True:
         result["build_inputs_digest"] = report["build_inputs"]["digest"]
@@ -75,7 +82,8 @@ def differences(before: dict, after: dict) -> list[str]:
                   if before.get(key) != after.get(key))
 
 
-def build_one(revision: str, worktree: Path, destination: Path, dxc: str) -> dict:
+def build_one(revision: str, worktree: Path, destination: Path, dxc: str, *,
+              allow_complete_distribution_over_proof_tier: bool = False) -> dict:
     destination.mkdir(parents=True)
     run(["git", "worktree", "add", "--detach", str(worktree), revision], ROOT)
     try:
@@ -90,21 +98,53 @@ def build_one(revision: str, worktree: Path, destination: Path, dxc: str) -> dic
         template = worktree / "build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe"
         artifact = worktree / "build/nw11-common-proof/export"
         report_path = worktree / "build/nw11-common-proof/export-report.json"
-        run([sys.executable, "tools/nw07_export.py", "--output", str(artifact),
-             "--player-template", str(template), "--dxc", dxc,
-             "--report", str(report_path)], worktree)
+        command = [sys.executable, "tools/nw07_export.py", "--output", str(artifact),
+                   "--player-template", str(template), "--dxc", dxc,
+                   "--report", str(report_path)]
+        if allow_complete_distribution_over_proof_tier:
+            command.append("--allow-over-256-kib")
+        run(command, worktree)
         report = json.loads(report_path.read_text(encoding="utf-8"))
         provenance = report.get("build_inputs", {}).get("source_revision", {})
         if provenance.get("commit") != revision or provenance.get("tracked_files_clean") is not True:
             raise ValueError("canonical export is not bound to the clean selected revision")
-        result = identity(report, artifact)
+        result = identity(report, artifact, allow_complete_distribution_over_proof_tier=allow_complete_distribution_over_proof_tier)
 
         shutil.copy2(report_path, destination / "export-report.json")
         for name in FILES:
             shutil.copy2(artifact / name, destination / name)
+        # Compact specializes a distinct decoder-ON PE from this exact exported source.
+        generated = artifact / f"{STEM}.player.cpp"
+        shutil.copy2(generated, destination / generated.name)
+        result["generated_cpp_sha256"] = sha(generated)
         return result
     finally:
         run(["git", "worktree", "remove", "--force", str(worktree)], ROOT)
+
+
+def verified_arm(proof: Path, revision: str, *,
+                 allow_complete_distribution_over_proof_tier: bool = False) -> tuple[Path, dict]:
+    """Recompute both arm identities from bytes rather than trusting the producer's PASS."""
+    record = json.loads((proof / "common-regression.json").read_text(encoding="utf-8"))
+    if (record.get("format") != "canonical-export-reproducibility.v2" or record.get("status") != "verified"
+            or record.get("differences") != [] or record.get("candidate_commit") != revision
+            or record.get("base_commit") != revision):
+        raise ValueError("foreign or incomplete canonical proof")
+    identities = []
+    for name in ("base", "candidate"):
+        path = proof / name
+        report = json.loads((path / "export-report.json").read_text(encoding="utf-8"))
+        src = report["build_inputs"]["source_revision"]
+        if src.get("commit") != revision or src.get("tracked_files_clean") is not True:
+            raise ValueError("stale or dirty canonical arm")
+        observed = identity(report, path, allow_complete_distribution_over_proof_tier=allow_complete_distribution_over_proof_tier)
+        observed["generated_cpp_sha256"] = sha(path / f"{STEM}.player.cpp")
+        if observed != record[name]:
+            raise ValueError(f"{name} canonical build evidence differs from payload")
+        identities.append(observed)
+    if identities[0] != identities[1]:
+        raise ValueError("independent canonical arms differ")
+    return proof / "candidate", identities[1]
 
 
 def main() -> int:
@@ -112,6 +152,7 @@ def main() -> int:
     parser.add_argument("--candidate", required=True)
     parser.add_argument("--dxc", required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--allow-over-256-kib", action="store_true")
     args = parser.parse_args()
     if os.name != "nt":
         parser.error("native pinned Windows export is required")
@@ -125,11 +166,13 @@ def main() -> int:
         with tempfile.TemporaryDirectory(prefix="nw11-common-", dir=os.environ.get("RUNNER_TEMP")) as temp:
             # Re-use exactly the same checkout path, but never a build directory.
             worktree = Path(temp) / "source"
-            result["base"] = build_one(before, worktree, args.out / "base", args.dxc)
-            result["candidate"] = build_one(after, worktree, args.out / "candidate", args.dxc)
+            result["base"] = build_one(before, worktree, args.out / "base", args.dxc,
+                                       allow_complete_distribution_over_proof_tier=args.allow_over_256_kib)
+            result["candidate"] = build_one(after, worktree, args.out / "candidate", args.dxc,
+                                            allow_complete_distribution_over_proof_tier=args.allow_over_256_kib)
         result["differences"] = differences(result["base"], result["candidate"])
         result["status"] = "verified" if not result["differences"] else "failed"
-    except (OSError, subprocess.CalledProcessError, KeyError, ValueError) as exc:
+    except (OSError, subprocess.CalledProcessError, KeyError, ValueError, RuntimeError) as exc:
         result["error"] = str(exc)
     (args.out / "common-regression.json").write_text(
         json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")

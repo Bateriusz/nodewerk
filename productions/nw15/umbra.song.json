@@ -1,0 +1,888 @@
+{
+  "format": "nw13.instrument-sequence",
+  "version": 2,
+  "tick_rate_hz": 48000,
+  "duration_ticks": 3648000,
+  "instruments": [
+    {
+      "id": "pulse-core",
+      "waveform": "triangle",
+      "gain": 0.185,
+      "pan": -0.11,
+      "seed": 0,
+      "envelope": {
+        "attack_ticks": 9600,
+        "decay_ticks": 57600,
+        "sustain": 0.54,
+        "release_ticks": 43680
+      },
+      "filter": {
+        "type": "one_pole_lowpass",
+        "cutoff_hz": 470
+      }
+    },
+    {
+      "id": "bowed-alloy",
+      "waveform": "saw",
+      "gain": 0.12,
+      "pan": 0.32,
+      "seed": 0,
+      "envelope": {
+        "attack_ticks": 27360,
+        "decay_ticks": 50400,
+        "sustain": 0.4,
+        "release_ticks": 51360
+      },
+      "filter": {
+        "type": "one_pole_lowpass",
+        "cutoff_hz": 1350
+      }
+    },
+    {
+      "id": "radiant-key",
+      "waveform": "sine",
+      "gain": 0.265,
+      "pan": -0.33,
+      "seed": 0,
+      "envelope": {
+        "attack_ticks": 1248,
+        "decay_ticks": 27840,
+        "sustain": 0.36,
+        "release_ticks": 30720
+      },
+      "filter": {
+        "type": "one_pole_lowpass",
+        "cutoff_hz": 3300
+      }
+    },
+    {
+      "id": "vacuum-taiko",
+      "waveform": "triangle",
+      "gain": 0.44,
+      "pan": 0.02,
+      "seed": 0,
+      "envelope": {
+        "attack_ticks": 288,
+        "decay_ticks": 7680,
+        "sustain": 0.02,
+        "release_ticks": 5760
+      },
+      "filter": {
+        "type": "one_pole_lowpass",
+        "cutoff_hz": 160
+      }
+    },
+    {
+      "id": "field-ether",
+      "waveform": "noise",
+      "gain": 0.16,
+      "pan": 0.28,
+      "seed": 112,
+      "envelope": {
+        "attack_ticks": 38400,
+        "decay_ticks": 69600,
+        "sustain": 0.27,
+        "release_ticks": 72480
+      },
+      "filter": {
+        "type": "one_pole_lowpass",
+        "cutoff_hz": 250
+      }
+    },
+    {
+      "id": "lead-thruster",
+      "waveform": "saw",
+      "gain": 0.32,
+      "pan": -0.52,
+      "seed": 0,
+      "envelope": {
+        "attack_ticks": 8160,
+        "decay_ticks": 25920,
+        "sustain": 0.46,
+        "release_ticks": 15840
+      },
+      "filter": {
+        "type": "one_pole_lowpass",
+        "cutoff_hz": 330
+      }
+    },
+    {
+      "id": "pursuit-turbine",
+      "waveform": "square",
+      "gain": 0.2,
+      "pan": 0.54,
+      "seed": 0,
+      "envelope": {
+        "attack_ticks": 15360,
+        "decay_ticks": 18720,
+        "sustain": 0.55,
+        "release_ticks": 20160
+      },
+      "filter": {
+        "type": "one_pole_lowpass",
+        "cutoff_hz": 570
+      }
+    },
+    {
+      "id": "white-lance",
+      "waveform": "saw",
+      "gain": 0.31,
+      "pan": 0.51,
+      "seed": 0,
+      "envelope": {
+        "attack_ticks": 288,
+        "decay_ticks": 5760,
+        "sustain": 0.075,
+        "release_ticks": 9120
+      },
+      "filter": {
+        "type": "one_pole_lowpass",
+        "cutoff_hz": 3500
+      }
+    },
+    {
+      "id": "amber-lance",
+      "waveform": "triangle",
+      "gain": 0.44,
+      "pan": -0.47,
+      "seed": 0,
+      "envelope": {
+        "attack_ticks": 576,
+        "decay_ticks": 7680,
+        "sustain": 0.12,
+        "release_ticks": 5760
+      },
+      "filter": {
+        "type": "one_pole_lowpass",
+        "cutoff_hz": 4200
+      }
+    },
+    {
+      "id": "nickel-spall",
+      "waveform": "noise",
+      "gain": 0.57,
+      "pan": 0.17,
+      "seed": 607,
+      "envelope": {
+        "attack_ticks": 192,
+        "decay_ticks": 11040,
+        "sustain": 0.077,
+        "release_ticks": 13440
+      },
+      "filter": {
+        "type": "one_pole_lowpass",
+        "cutoff_hz": 1960
+      }
+    },
+    {
+      "id": "basalt-contact",
+      "waveform": "noise",
+      "gain": 0.63,
+      "pan": -0.41,
+      "seed": 809,
+      "envelope": {
+        "attack_ticks": 384,
+        "decay_ticks": 14880,
+        "sustain": 0.19,
+        "release_ticks": 13440
+      },
+      "filter": {
+        "type": "one_pole_lowpass",
+        "cutoff_hz": 390
+      }
+    },
+    {
+      "id": "fracture-thump",
+      "waveform": "sine",
+      "gain": 0.57,
+      "pan": -0.07,
+      "seed": 0,
+      "envelope": {
+        "attack_ticks": 192,
+        "decay_ticks": 35040,
+        "sustain": 0.07,
+        "release_ticks": 22560
+      },
+      "filter": {
+        "type": "one_pole_lowpass",
+        "cutoff_hz": 180
+      }
+    },
+    {
+      "id": "fragment-rain",
+      "waveform": "noise",
+      "gain": 0.55,
+      "pan": 0.45,
+      "seed": 947,
+      "envelope": {
+        "attack_ticks": 5280,
+        "decay_ticks": 39840,
+        "sustain": 0.18,
+        "release_ticks": 35520
+      },
+      "filter": {
+        "type": "one_pole_lowpass",
+        "cutoff_hz": 1330
+      }
+    },
+    {
+      "id": "relay-halo",
+      "waveform": "triangle",
+      "gain": 0.34,
+      "pan": 0,
+      "seed": 0,
+      "envelope": {
+        "attack_ticks": 8160,
+        "decay_ticks": 46080,
+        "sustain": 0.19,
+        "release_ticks": 69600
+      },
+      "filter": {
+        "type": "one_pole_lowpass",
+        "cutoff_hz": 1700
+      }
+    }
+  ],
+  "tracks": [
+    {
+      "id": "music.foundation",
+      "bus": "music",
+      "notes": [
+        {
+          "id": "bass.00",
+          "tick": 0,
+          "duration": 576000,
+          "frequency_millihz": 61735,
+          "instrument": "pulse-core",
+          "velocity": 0.78
+        },
+        {
+          "id": "bass.01",
+          "tick": 576000,
+          "duration": 384000,
+          "frequency_millihz": 55000,
+          "instrument": "pulse-core",
+          "velocity": 0.78
+        },
+        {
+          "id": "bass.02",
+          "tick": 960000,
+          "duration": 384000,
+          "frequency_millihz": 73416,
+          "instrument": "pulse-core",
+          "velocity": 0.78
+        },
+        {
+          "id": "bass.03",
+          "tick": 1344000,
+          "duration": 480000,
+          "frequency_millihz": 82407,
+          "instrument": "pulse-core",
+          "velocity": 0.78
+        },
+        {
+          "id": "bass.04",
+          "tick": 1824000,
+          "duration": 480000,
+          "frequency_millihz": 65406,
+          "instrument": "pulse-core",
+          "velocity": 0.78
+        },
+        {
+          "id": "bass.05",
+          "tick": 2304000,
+          "duration": 480000,
+          "frequency_millihz": 73416,
+          "instrument": "pulse-core",
+          "velocity": 0.78
+        },
+        {
+          "id": "bass.06",
+          "tick": 2784000,
+          "duration": 384000,
+          "frequency_millihz": 46249,
+          "instrument": "pulse-core",
+          "velocity": 0.78
+        },
+        {
+          "id": "bass.07",
+          "tick": 3168000,
+          "duration": 475200,
+          "frequency_millihz": 61735,
+          "instrument": "pulse-core",
+          "velocity": 0.78
+        }
+      ]
+    },
+    {
+      "id": "music.harmonics",
+      "bus": "music",
+      "notes": [
+        {
+          "id": "harmony.00",
+          "tick": 67200,
+          "duration": 480000,
+          "frequency_millihz": 184997,
+          "instrument": "bowed-alloy",
+          "velocity": 0.78
+        },
+        {
+          "id": "harmony.01",
+          "tick": 585600,
+          "duration": 360000,
+          "frequency_millihz": 207652,
+          "instrument": "bowed-alloy",
+          "velocity": 0.78
+        },
+        {
+          "id": "harmony.02",
+          "tick": 967200,
+          "duration": 360000,
+          "frequency_millihz": 220000,
+          "instrument": "bowed-alloy",
+          "velocity": 0.78
+        },
+        {
+          "id": "harmony.03",
+          "tick": 1360800,
+          "duration": 432000,
+          "frequency_millihz": 246942,
+          "instrument": "bowed-alloy",
+          "velocity": 0.78
+        },
+        {
+          "id": "harmony.04",
+          "tick": 1843200,
+          "duration": 432000,
+          "frequency_millihz": 195998,
+          "instrument": "bowed-alloy",
+          "velocity": 0.78
+        },
+        {
+          "id": "harmony.05",
+          "tick": 2316000,
+          "duration": 432000,
+          "frequency_millihz": 293665,
+          "instrument": "bowed-alloy",
+          "velocity": 0.78
+        },
+        {
+          "id": "harmony.06",
+          "tick": 2803200,
+          "duration": 336000,
+          "frequency_millihz": 220000,
+          "instrument": "bowed-alloy",
+          "velocity": 0.78
+        },
+        {
+          "id": "harmony.07",
+          "tick": 3182400,
+          "duration": 456000,
+          "frequency_millihz": 246942,
+          "instrument": "bowed-alloy",
+          "velocity": 0.78
+        }
+      ]
+    },
+    {
+      "id": "music.signal",
+      "bus": "music",
+      "notes": [
+        {
+          "id": "motif.00",
+          "tick": 67200,
+          "duration": 91200,
+          "frequency_millihz": 493883,
+          "instrument": "radiant-key",
+          "velocity": 0.78
+        },
+        {
+          "id": "motif.01",
+          "tick": 175200,
+          "duration": 81600,
+          "frequency_millihz": 369994,
+          "instrument": "radiant-key",
+          "velocity": 0.78
+        },
+        {
+          "id": "motif.02",
+          "tick": 321600,
+          "duration": 120000,
+          "frequency_millihz": 440000,
+          "instrument": "radiant-key",
+          "velocity": 0.78
+        },
+        {
+          "id": "motif.03",
+          "tick": 662400,
+          "duration": 134400,
+          "frequency_millihz": 659255,
+          "instrument": "radiant-key",
+          "velocity": 0.78
+        },
+        {
+          "id": "motif.04",
+          "tick": 816000,
+          "duration": 84000,
+          "frequency_millihz": 554365,
+          "instrument": "radiant-key",
+          "velocity": 0.78
+        },
+        {
+          "id": "motif.05",
+          "tick": 1022400,
+          "duration": 69600,
+          "frequency_millihz": 440000,
+          "instrument": "radiant-key",
+          "velocity": 0.78
+        },
+        {
+          "id": "motif.06",
+          "tick": 1104000,
+          "duration": 67200,
+          "frequency_millihz": 587330,
+          "instrument": "radiant-key",
+          "velocity": 0.78
+        },
+        {
+          "id": "motif.07",
+          "tick": 1248000,
+          "duration": 86400,
+          "frequency_millihz": 739989,
+          "instrument": "radiant-key",
+          "velocity": 0.78
+        },
+        {
+          "id": "motif.08",
+          "tick": 1440000,
+          "duration": 67200,
+          "frequency_millihz": 659255,
+          "instrument": "radiant-key",
+          "velocity": 0.78
+        },
+        {
+          "id": "motif.09",
+          "tick": 1596000,
+          "duration": 100800,
+          "frequency_millihz": 783991,
+          "instrument": "radiant-key",
+          "velocity": 0.78
+        },
+        {
+          "id": "motif.10",
+          "tick": 1920000,
+          "duration": 86400,
+          "frequency_millihz": 659255,
+          "instrument": "radiant-key",
+          "velocity": 0.78
+        },
+        {
+          "id": "motif.11",
+          "tick": 2040000,
+          "duration": 134400,
+          "frequency_millihz": 880000,
+          "instrument": "radiant-key",
+          "velocity": 0.78
+        },
+        {
+          "id": "motif.12",
+          "tick": 2352000,
+          "duration": 100800,
+          "frequency_millihz": 587330,
+          "instrument": "radiant-key",
+          "velocity": 0.78
+        },
+        {
+          "id": "motif.13",
+          "tick": 2659200,
+          "duration": 124800,
+          "frequency_millihz": 739989,
+          "instrument": "radiant-key",
+          "velocity": 0.78
+        },
+        {
+          "id": "motif.14",
+          "tick": 2976000,
+          "duration": 124800,
+          "frequency_millihz": 554365,
+          "instrument": "radiant-key",
+          "velocity": 0.78
+        },
+        {
+          "id": "motif.15",
+          "tick": 3312000,
+          "duration": 321600,
+          "frequency_millihz": 493883,
+          "instrument": "radiant-key",
+          "velocity": 0.78
+        }
+      ]
+    },
+    {
+      "id": "music.drums",
+      "bus": "music",
+      "notes": [
+        {
+          "id": "drum.00",
+          "tick": 542400,
+          "duration": 17280,
+          "frequency_millihz": 77782,
+          "instrument": "vacuum-taiko",
+          "velocity": 0.92
+        },
+        {
+          "id": "drum.01",
+          "tick": 806400,
+          "duration": 17280,
+          "frequency_millihz": 77782,
+          "instrument": "vacuum-taiko",
+          "velocity": 0.76
+        },
+        {
+          "id": "drum.02",
+          "tick": 960000,
+          "duration": 17280,
+          "frequency_millihz": 77782,
+          "instrument": "vacuum-taiko",
+          "velocity": 0.76
+        },
+        {
+          "id": "drum.03",
+          "tick": 1080000,
+          "duration": 17280,
+          "frequency_millihz": 77782,
+          "instrument": "vacuum-taiko",
+          "velocity": 0.92
+        },
+        {
+          "id": "drum.04",
+          "tick": 1200000,
+          "duration": 17280,
+          "frequency_millihz": 77782,
+          "instrument": "vacuum-taiko",
+          "velocity": 0.76
+        },
+        {
+          "id": "drum.05",
+          "tick": 1320000,
+          "duration": 17280,
+          "frequency_millihz": 77782,
+          "instrument": "vacuum-taiko",
+          "velocity": 0.76
+        },
+        {
+          "id": "drum.06",
+          "tick": 1500000,
+          "duration": 17280,
+          "frequency_millihz": 77782,
+          "instrument": "vacuum-taiko",
+          "velocity": 0.92
+        },
+        {
+          "id": "drum.07",
+          "tick": 1680000,
+          "duration": 17280,
+          "frequency_millihz": 77782,
+          "instrument": "vacuum-taiko",
+          "velocity": 0.76
+        },
+        {
+          "id": "drum.08",
+          "tick": 2064000,
+          "duration": 17280,
+          "frequency_millihz": 77782,
+          "instrument": "vacuum-taiko",
+          "velocity": 0.76
+        },
+        {
+          "id": "drum.09",
+          "tick": 2335200,
+          "duration": 17280,
+          "frequency_millihz": 77782,
+          "instrument": "vacuum-taiko",
+          "velocity": 0.92
+        },
+        {
+          "id": "drum.10",
+          "tick": 2467200,
+          "duration": 17280,
+          "frequency_millihz": 77782,
+          "instrument": "vacuum-taiko",
+          "velocity": 0.76
+        }
+      ]
+    },
+    {
+      "id": "effect.ambience",
+      "bus": "effect",
+      "notes": [
+        {
+          "id": "ore-field",
+          "tick": 14400,
+          "duration": 624000,
+          "frequency_millihz": 82407,
+          "instrument": "field-ether",
+          "velocity": 0.8
+        },
+        {
+          "id": "debris-bed",
+          "tick": 1968000,
+          "duration": 580800,
+          "frequency_millihz": 92499,
+          "instrument": "field-ether",
+          "velocity": 0.73
+        }
+      ]
+    },
+    {
+      "id": "effect.actions",
+      "bus": "effect",
+      "notes": [
+        {
+          "id": "gannet-intro-thrust",
+          "tick": 132000,
+          "duration": 196800,
+          "frequency_millihz": 65406,
+          "instrument": "lead-thruster",
+          "velocity": 0.82
+        },
+        {
+          "id": "kite-lock-thrust",
+          "tick": 628800,
+          "duration": 225600,
+          "frequency_millihz": 110000,
+          "instrument": "pursuit-turbine",
+          "velocity": 0.8
+        },
+        {
+          "id": "gannet-bank-swell",
+          "tick": 1022880,
+          "duration": 109440,
+          "frequency_millihz": 92499,
+          "instrument": "lead-thruster",
+          "velocity": 0.77
+        },
+        {
+          "id": "first-laser",
+          "tick": 1204800,
+          "duration": 22080,
+          "frequency_millihz": 698456,
+          "instrument": "white-lance",
+          "velocity": 0.85
+        },
+        {
+          "id": "shelf-laser",
+          "tick": 1497600,
+          "duration": 21120,
+          "frequency_millihz": 987767,
+          "instrument": "white-lance",
+          "velocity": 0.95
+        },
+        {
+          "id": "shelf-contact",
+          "tick": 1506240,
+          "duration": 28800,
+          "frequency_millihz": 130813,
+          "instrument": "nickel-spall",
+          "velocity": 0.85
+        },
+        {
+          "id": "return-laser",
+          "tick": 1644000,
+          "duration": 17760,
+          "frequency_millihz": 880000,
+          "instrument": "amber-lance",
+          "velocity": 0.89
+        },
+        {
+          "id": "basalt-contact",
+          "tick": 1656480,
+          "duration": 31680,
+          "frequency_millihz": 92499,
+          "instrument": "basalt-contact",
+          "velocity": 0.97
+        },
+        {
+          "id": "kite-surge",
+          "tick": 1912800,
+          "duration": 126720,
+          "frequency_millihz": 130813,
+          "instrument": "pursuit-turbine",
+          "velocity": 0.84
+        },
+        {
+          "id": "fracture-laser",
+          "tick": 2106720,
+          "duration": 21600,
+          "frequency_millihz": 1244508,
+          "instrument": "white-lance",
+          "velocity": 0.92
+        },
+        {
+          "id": "major-fracture",
+          "tick": 2131200,
+          "duration": 68160,
+          "frequency_millihz": 43654,
+          "instrument": "fracture-thump",
+          "velocity": 0.95
+        },
+        {
+          "id": "expanding-fragments",
+          "tick": 2137920,
+          "duration": 131040,
+          "frequency_millihz": 233082,
+          "instrument": "fragment-rain",
+          "velocity": 0.9
+        },
+        {
+          "id": "evasive-acceleration",
+          "tick": 2191680,
+          "duration": 166560,
+          "frequency_millihz": 97999,
+          "instrument": "lead-thruster",
+          "velocity": 0.92
+        },
+        {
+          "id": "debris-spark",
+          "tick": 2414400,
+          "duration": 24960,
+          "frequency_millihz": 783991,
+          "instrument": "amber-lance",
+          "velocity": 0.77
+        },
+        {
+          "id": "shard-contact",
+          "tick": 2426400,
+          "duration": 23520,
+          "frequency_millihz": 155563,
+          "instrument": "nickel-spall",
+          "velocity": 0.69
+        },
+        {
+          "id": "relay-resolve",
+          "tick": 3144000,
+          "duration": 224640,
+          "frequency_millihz": 493883,
+          "instrument": "relay-halo",
+          "velocity": 0.76
+        },
+        {
+          "id": "end-halo",
+          "tick": 3312000,
+          "duration": 232800,
+          "frequency_millihz": 739989,
+          "instrument": "relay-halo",
+          "velocity": 0.83
+        }
+      ]
+    }
+  ],
+  "automation": [
+    {
+      "bus": "music",
+      "keys": [
+        {
+          "tick": 0,
+          "value": 0.593
+        },
+        {
+          "tick": 192000,
+          "value": 0.871
+        },
+        {
+          "tick": 576000,
+          "value": 0.992
+        },
+        {
+          "tick": 960000,
+          "value": 1.053
+        },
+        {
+          "tick": 1200000,
+          "value": 1.162
+        },
+        {
+          "tick": 1440000,
+          "value": 0.895
+        },
+        {
+          "tick": 1584000,
+          "value": 0.992
+        },
+        {
+          "tick": 1824000,
+          "value": 1.101
+        },
+        {
+          "tick": 2064000,
+          "value": 0.847
+        },
+        {
+          "tick": 2124000,
+          "value": 0.678
+        },
+        {
+          "tick": 2160000,
+          "value": 1.162
+        },
+        {
+          "tick": 2400000,
+          "value": 0.944
+        },
+        {
+          "tick": 2640000,
+          "value": 1.162
+        },
+        {
+          "tick": 2976000,
+          "value": 0.883
+        },
+        {
+          "tick": 3168000,
+          "value": 1.016
+        },
+        {
+          "tick": 3552000,
+          "value": 0.823
+        },
+        {
+          "tick": 3648000,
+          "value": 0.0
+        }
+      ]
+    },
+    {
+      "bus": "effect",
+      "keys": [
+        {
+          "tick": 0,
+          "value": 0.787
+        },
+        {
+          "tick": 576000,
+          "value": 0.902
+        },
+        {
+          "tick": 1632000,
+          "value": 0.835
+        },
+        {
+          "tick": 2304000,
+          "value": 0.96
+        },
+        {
+          "tick": 2928000,
+          "value": 0.845
+        },
+        {
+          "tick": 3648000,
+          "value": 0.0
+        }
+      ]
+    }
+  ],
+  "budget": {
+    "max_voices": 12,
+    "max_memory_bytes": 65536
+  }
+}

@@ -1,0 +1,2492 @@
+{
+  "format": "nw13.scene",
+  "version": 1,
+  "tick_rate_hz": 48000,
+  "duration_ticks": 658288,
+  "bounds": {
+    "minimum": [
+      -513,
+      -513,
+      -513
+    ],
+    "maximum": [
+      513,
+      513,
+      513
+    ]
+  },
+  "materials": [
+    {
+      "id": "sliced",
+      "base_color": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "roughness": 1,
+      "metallic": 0,
+      "specular": 0
+    },
+    {
+      "id": "black",
+      "base_color": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "roughness": 1,
+      "metallic": 0,
+      "specular": 0
+    }
+  ],
+  "lights": [],
+  "objects": [
+    {
+      "id": "splitter",
+      "geometry": "splitter-bound",
+      "material": "sliced",
+      "transform": {
+        "position": [
+          0.3500000238418579,
+          0,
+          0
+        ],
+        "rotation": [
+          61.200000643730164,
+          0,
+          0
+        ],
+        "scale": [
+          9.34000015258789,
+          9.34000015258789,
+          9.34000015258789
+        ]
+      },
+      "tracks": [
+        {
+          "channel": "transform.rotation",
+          "value_type": "vec3",
+          "keys": [
+            {
+              "tick": 0,
+              "value": [
+                61.200000643730164,
+                0,
+                0
+              ],
+              "interpolation": "linear"
+            },
+            {
+              "tick": 658288,
+              "value": [
+                61.200000643730164,
+                0,
+                0
+              ],
+              "interpolation": "linear"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "sky",
+      "geometry": "sky-bound",
+      "material": "black",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    }
+  ],
+  "cameras": [
+    {
+      "id": "pilot",
+      "shots": [
+        {
+          "id": "c_post_ab",
+          "start_tick": 0,
+          "end_tick": 658288,
+          "position": [
+            0,
+            0,
+            -5.360000133514404
+          ],
+          "target": [
+            1.1399999856948853,
+            -1.2400000095367432,
+            0
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ],
+          "projection": {
+            "fov_degrees": 67.38013505195957,
+            "near": 0.125,
+            "far": 1024,
+            "aspect": 1.7777777777777777
+          },
+          "position_track": {
+            "channel": "transform.position",
+            "value_type": "vec3",
+            "keys": [
+              {
+                "tick": 0,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 5143,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 10286,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 15429,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 20572,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 25714,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 30857,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 36000,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 41143,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 46286,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 51429,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 56572,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 61715,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 66857,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 72000,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 77143,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 82286,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 87429,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 92572,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 97715,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 102858,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 108000,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 113143,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 118286,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 123429,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 128572,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 133715,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 138858,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 144001,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 149143,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 154286,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 159429,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 164572,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 169715,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 174858,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 180001,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 185144,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 190286,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 195429,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 200572,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 205715,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 210858,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 216001,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 221144,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 226287,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 231429,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 236572,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 241715,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 246858,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 252001,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 257144,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 262287,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 267430,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 272572,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 277715,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 282858,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 288001,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 293144,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 298287,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 303430,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 308573,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 313715,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 318858,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 324001,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 329144,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 334287,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 339430,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 344573,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 349716,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 354858,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 360001,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 365144,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 370287,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 375430,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 380573,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 385716,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 390859,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 396001,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 401144,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 406287,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 411430,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 416573,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 421716,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 426859,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 432002,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 437144,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 442287,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 447430,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 452573,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 457716,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 462859,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 468002,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 473145,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 478287,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 483430,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 488573,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 493716,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 498859,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 504002,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 509145,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 514288,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 519430,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 524573,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 529716,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 534859,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 540002,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 545145,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 550288,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 555431,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 560573,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 565716,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 570859,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 576002,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 581145,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 586288,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 591431,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 596574,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 601716,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 606859,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 612002,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 617145,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 622288,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 627431,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 632574,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 637717,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 642859,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 648002,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 653145,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 658288,
+                "value": [
+                  0,
+                  0,
+                  -5.360000133514404
+                ],
+                "interpolation": "linear"
+              }
+            ]
+          },
+          "target_track": {
+            "channel": "transform.position",
+            "value_type": "vec3",
+            "keys": [
+              {
+                "tick": 0,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 5143,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 10286,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 15429,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 20572,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 25714,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 30857,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 36000,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 41143,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 46286,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 51429,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 56572,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 61715,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 66857,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 72000,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 77143,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 82286,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 87429,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 92572,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 97715,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 102858,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 108000,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 113143,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 118286,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 123429,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 128572,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 133715,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 138858,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 144001,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 149143,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 154286,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 159429,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 164572,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 169715,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 174858,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 180001,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 185144,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 190286,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 195429,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 200572,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 205715,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 210858,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 216001,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 221144,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 226287,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 231429,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 236572,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 241715,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 246858,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 252001,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 257144,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 262287,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 267430,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 272572,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 277715,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 282858,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 288001,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 293144,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 298287,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 303430,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 308573,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 313715,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 318858,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 324001,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 329144,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 334287,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 339430,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 344573,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 349716,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 354858,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 360001,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 365144,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 370287,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 375430,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 380573,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 385716,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 390859,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 396001,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 401144,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 406287,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 411430,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 416573,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 421716,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 426859,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 432002,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 437144,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 442287,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 447430,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 452573,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 457716,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 462859,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 468002,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 473145,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 478287,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 483430,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 488573,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 493716,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 498859,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 504002,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 509145,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 514288,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 519430,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 524573,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 529716,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 534859,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 540002,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 545145,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 550288,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 555431,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 560573,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 565716,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 570859,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 576002,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 581145,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 586288,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 591431,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 596574,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 601716,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 606859,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 612002,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 617145,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 622288,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 627431,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 632574,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 637717,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 642859,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 648002,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 653145,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 658288,
+                "value": [
+                  1.1399999856948853,
+                  -1.2400000095367432,
+                  0
+                ],
+                "interpolation": "linear"
+              }
+            ]
+          },
+          "transition": "cut",
+          "transition_ticks": 0
+        }
+      ]
+    }
+  ],
+  "cuts": [],
+  "cues": [],
+  "provenance": {
+    "reference": "Farbrausch fr-062: the cube, p13/s045 (c_post_ab), CC BY-SA 3.0",
+    "source_revision": "8c8f82c2ae01133370e649bbc05916e7aceecadd"
+  }
+}

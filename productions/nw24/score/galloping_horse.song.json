@@ -1,0 +1,51 @@
+{
+  "format": "nw20.procedural-trajectory-score",
+  "version": 1,
+  "duration_ticks": 11717632,
+  "tick_rate_hz": 48000,
+  "bank_sha256": "956cc821f6de63bb8188ea5526f432f09ae8cbc0a0657e9685d16949ae7b2bbf",
+  "bands": [
+    [
+      65,
+      200
+    ],
+    [
+      200,
+      520
+    ],
+    [
+      520,
+      1350
+    ],
+    [
+      1350,
+      3300
+    ],
+    [
+      3300,
+      6200
+    ],
+    [
+      6200,
+      10500
+    ],
+    [
+      10500,
+      20500
+    ]
+  ],
+  "blocks": [
+    "sopho-b-control-00.json",
+    "sopho-b-control-01.json",
+    "sopho-b-control-02.json",
+    "sopho-b-control-03.json",
+    "sopho-b-control-04.json",
+    "sopho-b-control-05.json",
+    "sopho-b-control-06.json",
+    "sopho-b-control-07.json",
+    "sopho-b-control-08.json",
+    "sopho-b-control-09.json",
+    "sopho-b-control-10.json"
+  ],
+  "attribution": "Galloping Horse: procedural reconstruction from the supplied reference."
+}

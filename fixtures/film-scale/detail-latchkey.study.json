@@ -1,0 +1,78 @@
+{
+  "format": "nw13.production",
+  "version": 1,
+  "id": "detail.latchkey",
+  "title": "Latchkey: front-facing character comparison",
+  "implementation_base": "b2ab899ccff1d08ac3d682a5a3883012d1ce3c55",
+  "graph": "fixtures/film-scale/detail-latchkey.nwgraph",
+  "scene": "fixtures/film-scale/detail-latchkey.scene.json",
+  "geometry": "fixtures/film-scale/detail-latchkey.geometry.json",
+  "song": "fixtures/film-scale/detail-latchkey.score.json",
+  "rendering": {
+    "width": 1920,
+    "height": 1080,
+    "work_profile": "production-v1",
+    "samples": 2,
+    "max_steps": 96,
+    "max_distance": 5,
+    "epsilon": 0.0009,
+    "shadows": true,
+    "reflection_bounces": 1,
+    "miss_radiance": [
+      0.028,
+      0.036,
+      0.046
+    ],
+    "tolerances": {
+      "max_abs_channel_error": 0.02,
+      "rmse": 0.01
+    },
+    "regions": [
+      {
+        "name": "center",
+        "rect": [
+          0.2,
+          0.2,
+          0.8,
+          0.8
+        ],
+        "minimum_luma": 0.008,
+        "maximum_luma": 1.5
+      }
+    ]
+  },
+  "effects": {
+    "bloom": {
+      "threshold": 0.75,
+      "intensity": 0.12,
+      "radius": 1
+    },
+    "tonemap": {
+      "exposure": 1.12,
+      "gamma": 2.2,
+      "operator": "reinhard"
+    }
+  },
+  "fixed_ticks": [
+    24000,
+    72000,
+    120000,
+    168000,
+    216000,
+    264000,
+    312000,
+    360000
+  ],
+  "transport_script": {},
+  "optional_requests": [
+    "dxr_inline_ray_query"
+  ],
+  "presentation": {
+    "mode": "native-client"
+  },
+  "provenance": {
+    "clean_room": "Original editable procedural assets, score, sound design and shot composition.",
+    "farbrausch_code_copied": false,
+    "farbrausch_assets_copied": false
+  }
+}

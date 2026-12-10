@@ -1,0 +1,73 @@
+{
+  "format": "nw13.geometry",
+  "schema_version": 1,
+  "root": {
+    "id": "grid-y-bound-grid-z-bound-grid-x-bound-sky-shell-bound",
+    "operator": "nw.geom.union",
+    "version": "1.0.0",
+    "children": [
+      {
+        "id": "grid-y-bound-grid-z-bound",
+        "operator": "nw.geom.union",
+        "version": "1.0.0",
+        "children": [
+          {
+            "id": "grid-y-bound",
+            "operator": "nw.geom.box",
+            "version": "1.0.0",
+            "parameters": {
+              "half_extents": [
+                16,
+                28,
+                16
+              ]
+            }
+          },
+          {
+            "id": "grid-z-bound",
+            "operator": "nw.geom.box",
+            "version": "1.0.0",
+            "parameters": {
+              "half_extents": [
+                16,
+                16,
+                28
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "grid-x-bound-sky-shell-bound",
+        "operator": "nw.geom.union",
+        "version": "1.0.0",
+        "children": [
+          {
+            "id": "grid-x-bound",
+            "operator": "nw.geom.box",
+            "version": "1.0.0",
+            "parameters": {
+              "half_extents": [
+                28,
+                16,
+                16
+              ]
+            }
+          },
+          {
+            "id": "sky-shell-bound",
+            "operator": "nw.geom.box",
+            "version": "1.0.0",
+            "parameters": {
+              "half_extents": [
+                512,
+                512,
+                512
+              ]
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -72,6 +72,17 @@ experiments. Their existence does not establish general SDF authoring,
 heterogeneous scene composition or material-aware reflection. The capability
 map records the specific implementation sources and limits.
 
+## NW-16 authoring-only coverage note
+
+The approved [NW-16 slice](../../docs/nw08-studio-authoring-editor.md#retime-existing-film-keys-nw-16)
+uses the existing `rigid_transforms` and `timeline_curves` families: typed
+position/rotation tracks and action ticks were already engine semantics in the
+NW-15 productions. Studio now applies one atomic offset to selected existing
+keys. This does not implement, replace or promote a Werkkzeug animation
+command/operator, and it does not change the pinned catalog's equivalence or
+reachability assessment. Skeletal/IK, retiming presentation/camera/cues and
+other production gaps remain distinct work.
+
 ## Regeneration and checks
 
 Use Python 3.10 or newer and the repository's existing reference submodule.
@@ -133,3 +144,11 @@ of every eligible SDK are not prerequisites for a useful NW-13 production.
 The independent-implementation and licensing guidance in
 [Reference Sources](../README.md) continues to apply. No upstream source files
 are duplicated by this catalog change.
+
+## NW-13 production review
+
+The [production coverage map](semantic-coverage.v1.json) connects exact
+declaration keys to [implementation candidates](implementation-candidates.v1.json).
+Each link identifies the production use and the pinned declaration. The
+candidate records describe controls, animation and temporal requirements,
+realization, backend, implementation state and disposition.

@@ -137,8 +137,8 @@ DerivedRequirements DeriveRequirements(const Package& pkg) {
             // view; the native requirement derivation must agree with the
             // exporter's derive_capability_requirements().
             derived.descriptor_count += 2u;
-        } else if (resource.usage == "rtv_srv") {
-            // The RTV is a non-shader-visible descriptor; only the SRV view
+        } else if (resource.usage == "rtv_srv" || resource.usage == "dsv_srv") {
+            // The RTV or DSV is non-shader-visible; only the SRV view
             // counts toward the per-frame CBV/SRV/UAV descriptor budget.
             ++derived.descriptor_count;
         } else if (resource.usage == "srv" || resource.usage == "uav" ||
@@ -253,7 +253,7 @@ bool FormatSatisfiesUsage(const QueriedFormatCapability& format,
     if (usage == "rtv") {
         return dimension_supported && format.render_target;
     }
-    if (usage == "dsv") {
+    if (usage == "dsv" || usage == "dsv_srv") {
         return dimension_supported && format.depth_stencil;
     }
     return dimension_supported;
@@ -445,6 +445,16 @@ PackageCapabilityEvaluation ValidateEmittedRequirementsAgainstPackage(
                   capability.limit_swap_chain_buffer_count,
                   derived.swap_chain_buffer_count);
 
+    // The usual static cap is unchanged. For the larger whole-film
+    // exception, require the independent package proof, not an opcode/tag
+    // or the size of the adapter. The device limit is compared separately.
+    bool buffer_requirement_admitted = capability.limit_max_buffer_bytes <= package::kMaxBufferBytes;
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    if (!buffer_requirement_admitted) {
+        std::vector<package::Diagnostic> diagnostics;
+        buffer_requirement_admitted = package::ValidatePackage(pkg, diagnostics, true);
+    }
+#endif
     if (capability.max_cbv_srv_uav_descriptors_per_frame >
             package::kMaxCbvSrvUavDescriptorsPerFrame ||
         capability.max_sampler_descriptors_per_frame >
@@ -455,7 +465,7 @@ PackageCapabilityEvaluation ValidateEmittedRequirementsAgainstPackage(
             package::kMaxTexture2dDimension ||
         capability.limit_max_compute_threads_per_group >
             package::kMaxComputeThreadsPerGroup ||
-        capability.limit_max_buffer_bytes > package::kMaxBufferBytes ||
+        !buffer_requirement_admitted ||
         capability.limit_swap_chain_buffer_count >
             package::kSwapChainBufferCount) {
         AddFailure(&result, "package_capability_contradictory",

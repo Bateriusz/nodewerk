@@ -10,7 +10,7 @@ from pathlib import Path
 
 import nw05_export
 import nw11_contract as contract
-from canonical_export_reproducibility import FILES, identity
+from canonical_export_reproducibility import FILES, verified_arm
 import nw11_production_binding as binding
 
 VARIANTS = {
@@ -27,20 +27,13 @@ def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def embed(proof_dir: Path, executable_dir: Path, commit: str) -> None:
+def embed(proof_dir: Path, executable_dir: Path, commit: str, *, variants=tuple(VARIANTS),
+          allow_complete_distribution_over_proof_tier: bool = False) -> None:
     proof = json.loads((proof_dir / "common-regression.json").read_text(encoding="utf-8"))
     binding.verify_proof(proof, commit)
     if proof.get("format") != "canonical-export-reproducibility.v2":
         raise ValueError("current production requires a same-revision reproducibility proof")
-    for arm in ("base", "candidate"):
-        folder = proof_dir / arm
-        report = json.loads((folder / "export-report.json").read_text(encoding="utf-8"))
-        provenance = report.get("build_inputs", {}).get("source_revision", {})
-        if provenance.get("commit") != commit or provenance.get("tracked_files_clean") is not True:
-            raise ValueError("export provenance does not match the clean candidate revision")
-        if identity(report, folder) != proof[arm]:
-            raise ValueError("actual production export does not match regression proof")
-    candidate = proof_dir / "candidate"
+    candidate, _ = verified_arm(proof_dir, commit, allow_complete_distribution_over_proof_tier=allow_complete_distribution_over_proof_tier)
     shutil.copyfile(candidate / FILES[0], executable_dir / "nw11-canonical-release.exe")
     package = (candidate / FILES[1]).read_bytes()
     graph = json.loads((candidate / "export-report.json").read_bytes())["graph"]
@@ -51,7 +44,8 @@ def embed(proof_dir: Path, executable_dir: Path, commit: str) -> None:
     package_hash, manifest_hash = binding.verify_proof(proof, commit)
     payloads = binding.read_payloads(executable_dir / "compiled-specializations")
     bindings = []
-    for name, specialization in VARIANTS.items():
+    for name in variants:
+        specialization = VARIANTS[name]
         path = executable_dir / (name + ".exe")
         template = path.read_bytes()
         specialized, displaced = binding.specialize_package(package, specialization)
@@ -88,8 +82,13 @@ def main() -> int:
     parser.add_argument("--proof", type=Path, required=True)
     parser.add_argument("--executables", type=Path, required=True)
     parser.add_argument("--commit", required=True)
+    parser.add_argument("--allow-over-256-kib", action="store_true")
+    parser.add_argument("--variant", action="append", choices=VARIANTS,
+                        help="Bind only these named variants; defaults to all canonical variants.")
     args = parser.parse_args()
-    embed(args.proof, args.executables, args.commit)
+    embed(args.proof, args.executables, args.commit,
+          variants=tuple(dict.fromkeys(args.variant or VARIANTS)),
+          allow_complete_distribution_over_proof_tier=args.allow_over_256_kib)
     return 0
 
 

@@ -21,10 +21,417 @@ def replace_once(text: str, old: str, new: str, label: str) -> str:
     return text.replace(old, new)
 
 
+def add_native_observation(header: str, cpp: str) -> tuple[str, str]:
+    """Instrument the existing Studio waits in the build-only source copy."""
+    header = replace_once(header,
+        "    bool headless = false;\n",
+        "    bool headless = false;\n    bool observe_native_failure = false;\n"
+        "    std::uint32_t offline_frame_wait_ms = 5000u;\n",
+        "authoring native observation config")
+    cpp = replace_once(cpp,
+        "    frames_in_flight_ =\n        std::clamp(config_.frames_in_flight, 1u, kMaxFramesInFlight);\n",
+        """    frames_in_flight_ =
+        std::clamp(config_.frames_in_flight, 1u, kMaxFramesInFlight);
+    if (config_.offline_frame_wait_ms == 0u || config_.offline_frame_wait_ms > 360000u ||
+        (config_.offline_frame_wait_ms != 5000u &&
+         (!config_.headless || !config_.wait_for_gpu_each_frame))) {
+        return Fail(ExitCode::InvalidArguments, "authoring", "invalid_offline_frame_wait",
+                    "frame_wait_ms", "1..360000; nondefault requires headless synchronous capture",
+                    std::to_string(config_.offline_frame_wait_ms), "initialize",
+                    "invalid explicit authoring frame wait policy");
+    }
+""",
+        "authoring offline frame wait admission")
+    cpp = replace_once(cpp,
+        r"""namespace nw::shaders {
+#include "display_fixture_dxil.h"
+} // namespace nw::shaders
+#endif
+
+// NW-11 launches one player per process. Keep measurement state in this
+""",
+        r"""namespace nw::shaders {
+#include "display_fixture_dxil.h"
+} // namespace nw::shaders
+#endif
+
+#if defined(_WIN32) && defined(NW08_AUTHORING_RUNTIME) && NW08_AUTHORING_RUNTIME
+#define NW_STUDIO_NATIVE_OBSERVATION 1
+#else
+#define NW_STUDIO_NATIVE_OBSERVATION 0
+#endif
+
+// NW-11 launches one player per process. Keep measurement state in this
+""",
+        "authoring observation build guard")
+    cpp = replace_once(cpp,
+        r"""
+    ID3D12Fence* fence = nullptr;
+    HANDLE fence_event = nullptr;
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+    std::uint64_t nw23_timed_out_frame_fence = 0u;
+#endif
+""",
+        r"""
+    ID3D12Fence* fence = nullptr;
+    HANDLE fence_event = nullptr;
+#if NW_STUDIO_NATIVE_OBSERVATION
+    bool device_removal_observed = false;
+#endif
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+    std::uint64_t nw23_timed_out_frame_fence = 0u;
+#endif
+""",
+        "authoring device removal report state")
+    cpp = replace_once(cpp,
+        r"""
+#if defined(_WIN32)
+namespace {
+
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+struct Nw23WarpFenceTrace {
+""",
+        r"""
+#if defined(_WIN32)
+namespace {
+
+#if NW_STUDIO_NATIVE_OBSERVATION
+struct StudioFenceTrace {
+    std::uint64_t before = 0;
+    HRESULT event_result = S_OK;
+    DWORD wait_result = 0;
+    DWORD wait_error = 0;
+    bool read_before = false;
+    bool registered_event = false;
+    bool waited = false;
+};
+
+#endif
+
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+struct Nw23WarpFenceTrace {
+""",
+        "authoring fence observation state")
+    cpp = replace_once(cpp,
+        r"""#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+                           , Nw23WarpFenceTrace* trace = nullptr
+#endif
+                           ) noexcept {
+    if (fence == nullptr || fence_event == nullptr) {
+        return ExitCode::GpuSubmissionFailed;
+    }
+    const std::uint64_t completed = fence->GetCompletedValue();
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+    if (trace) {
+        trace->read_before = true;
+""",
+        r"""#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+                           , Nw23WarpFenceTrace* trace = nullptr
+#endif
+#if NW_STUDIO_NATIVE_OBSERVATION
+                           , StudioFenceTrace* studio_trace = nullptr
+#endif
+                           ) noexcept {
+    if (fence == nullptr || fence_event == nullptr) {
+        return ExitCode::GpuSubmissionFailed;
+    }
+    const std::uint64_t completed = fence->GetCompletedValue();
+#if NW_STUDIO_NATIVE_OBSERVATION
+    if (studio_trace != nullptr) {
+        studio_trace->read_before = true;
+        studio_trace->before = completed;
+    }
+#endif
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+    if (trace) {
+        trace->read_before = true;
+""",
+        "authoring pre-wait completion sample")
+    cpp = replace_once(cpp,
+        r"""    if (completed >= value) {
+        return ExitCode::Success;
+    }
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+    const HRESULT eventHr = fence->SetEventOnCompletion(value, fence_event);
+    if (trace) {
+        trace->event_called = true;
+        trace->event_hr = eventHr;
+        if (FAILED(eventHr)) trace->outcome = "event_failed";
+    }
+    if (FAILED(eventHr)) {
+#else
+    if (FAILED(fence->SetEventOnCompletion(value, fence_event))) {
+""",
+        r"""    if (completed >= value) {
+        return ExitCode::Success;
+    }
+#if NW_STUDIO_NATIVE_OBSERVATION || (defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR)
+    const HRESULT eventHr = fence->SetEventOnCompletion(value, fence_event);
+#if NW_STUDIO_NATIVE_OBSERVATION
+    if (studio_trace != nullptr) {
+        studio_trace->registered_event = true;
+        studio_trace->event_result = eventHr;
+    }
+#endif
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+    if (trace) {
+        trace->event_called = true;
+        trace->event_hr = eventHr;
+        if (FAILED(eventHr)) trace->outcome = "event_failed";
+    }
+#endif
+    if (FAILED(eventHr)) {
+#else
+    if (FAILED(fence->SetEventOnCompletion(value, fence_event))) {
+""",
+        "authoring fence registration result")
+    cpp = replace_once(cpp,
+        r"""#else
+    const DWORD wait_result = WaitForSingleObject(fence_event, timeout_ms);
+#endif
+    if (wait_result == WAIT_TIMEOUT) {
+        return ExitCode::ExecutionFenceTimeout;
+    }
+""",
+        r"""#else
+    const DWORD wait_result = WaitForSingleObject(fence_event, timeout_ms);
+#endif
+#if NW_STUDIO_NATIVE_OBSERVATION
+    if (studio_trace != nullptr) {
+        if (wait_result == WAIT_FAILED) {
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+            studio_trace->wait_error = trace != nullptr ? trace->win32 : GetLastError();
+#else
+            studio_trace->wait_error = GetLastError();
+#endif
+        }
+        studio_trace->waited = true;
+        studio_trace->wait_result = wait_result;
+    }
+#endif
+    if (wait_result == WAIT_TIMEOUT) {
+        return ExitCode::ExecutionFenceTimeout;
+    }
+""",
+        "authoring fence wait result")
+    cpp = replace_once(cpp,
+        r"""    }
+    return ExitCode::Success;
+}
+
+#if NW_PACKAGE_PLAYER_D3D12_VALIDATION
+void D3D12ImmediateMessageCallback(
+""",
+        r"""    }
+    return ExitCode::Success;
+}
+
+#if NW_STUDIO_NATIVE_OBSERVATION
+#include "studio/nw_studio_native_observation.h"
+#endif
+
+#if NW_PACKAGE_PLAYER_D3D12_VALIDATION
+void D3D12ImmediateMessageCallback(
+""",
+        "authoring observation helpers")
+    cpp = replace_once(cpp,
+        r"""    }
+#endif
+
+    if (FAILED(CreateDXGIFactory2(0u, IID_PPV_ARGS(&platform_->factory))) ||
+        platform_->factory == nullptr) {
+        return Fail(ExitCode::DxgiFactoryCreationFailed, "device",
+""",
+        r"""    }
+#endif
+
+#if NW_STUDIO_NATIVE_OBSERVATION
+    if (config_.observe_native_failure) EnableStudioRemovalDiagnostics();
+#endif
+    if (FAILED(CreateDXGIFactory2(0u, IID_PPV_ARGS(&platform_->factory))) ||
+        platform_->factory == nullptr) {
+        return Fail(ExitCode::DxgiFactoryCreationFailed, "device",
+""",
+        "authoring DRED before device creation")
+    cpp = replace_once(cpp,
+        r"""        if (SUCCEEDED(device->QueryInterface(
+                IID_PPV_ARGS(&platform_->info_queue1))) &&
+            platform_->info_queue1 != nullptr) {
+            const HRESULT callback_hr =
+                platform_->info_queue1->RegisterMessageCallback(
+                    D3D12ImmediateMessageCallback,
+                    D3D12_MESSAGE_CALLBACK_FLAG_NONE, nullptr,
+                    &platform_->info_queue_callback_cookie);
+            if (FAILED(callback_hr)) {
+                platform_->info_queue_callback_cookie = 0u;
+                platform_->info_queue1->Release();
+                platform_->info_queue1 = nullptr;
+            }
+        }
+    }
+#endif
+
+    QueriedAdapterCapabilities queried{};""",
+        r"""#if NW_STUDIO_NATIVE_OBSERVATION
+        bool native_validation_callback = false;
+#endif
+        if (SUCCEEDED(device->QueryInterface(
+                IID_PPV_ARGS(&platform_->info_queue1))) &&
+            platform_->info_queue1 != nullptr) {
+            const HRESULT callback_hr =
+                platform_->info_queue1->RegisterMessageCallback(
+                    D3D12ImmediateMessageCallback,
+                    D3D12_MESSAGE_CALLBACK_FLAG_NONE, nullptr,
+                    &platform_->info_queue_callback_cookie);
+#if NW_STUDIO_NATIVE_OBSERVATION
+            native_validation_callback = SUCCEEDED(callback_hr);
+#endif
+            if (FAILED(callback_hr)) {
+                platform_->info_queue_callback_cookie = 0u;
+                platform_->info_queue1->Release();
+                platform_->info_queue1 = nullptr;
+            }
+        }
+#if NW_STUDIO_NATIVE_OBSERVATION
+        if (config_.observe_native_failure) {
+            std::fprintf(stderr, "NW_NATIVE_VALIDATION=enabled:1 callback:%u\n",
+                         native_validation_callback ? 1u : 0u);
+            std::fflush(stderr);
+        }
+#endif
+    }
+#endif
+
+    QueriedAdapterCapabilities queried{};""",
+        "authoring validation callback observation")
+    cpp = replace_once(cpp,
+        r"""    };
+
+    if (CheckDeviceRemoved("renderAtTick")) {
+        // The deterministic test seam can report removal while the real device
+        // is still operational; retire submitted work in that case so cleanup
+        // never releases in-flight resources. A genuinely removed device
+""",
+        r"""    };
+
+    if (CheckDeviceRemoved("renderAtTick")) {
+#if NW_STUDIO_NATIVE_OBSERVATION
+        if (config_.observe_native_failure) {
+            const HRESULT reason = state->device != nullptr ? state->device->GetDeviceRemovedReason() : S_OK;
+            ObserveStudioRemoval(state->device, "after_queue_submit", reason, state->device_removal_observed);
+        }
+#endif
+        // The deterministic test seam can report removal while the real device
+        // is still operational; retire submitted work in that case so cleanup
+        // never releases in-flight resources. A genuinely removed device
+""",
+        "authoring removal after submit")
+    cpp = replace_once(cpp,
+        r"""                                  !whole_dxr_requested_;
+        Nw23WarpFenceTrace warp_trace{};
+#endif
+        const ExitCode wait = WaitForFenceValue(
+            state->fence, fence_value, state->fence_event, kFenceTimeoutMs
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+            , warp_control ? &warp_trace : nullptr
+""",
+        r"""                                  !whole_dxr_requested_;
+        Nw23WarpFenceTrace warp_trace{};
+#endif
+        const ExitCode wait =
+#if NW_STUDIO_NATIVE_OBSERVATION
+            config_.observe_native_failure
+            ? ObserveStudioFenceWait("frame_wait", state->device, state->fence, fence_value,
+                                    state->fence_event, config_.offline_frame_wait_ms, state->device_removal_observed
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+                                    , warp_control ? &warp_trace : nullptr
+#endif
+                                    )
+            :
+#endif
+            WaitForFenceValue(
+            state->fence, fence_value, state->fence_event, config_.offline_frame_wait_ms
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+            , warp_control ? &warp_trace : nullptr
+""",
+        "authoring original frame fence observation")
+    cpp = replace_once(cpp,
+        r"""        return ExitCode::Success;
+    }
+    if (CheckDeviceRemoved("renderAtTick")) {
+        return ExitCode::DeviceRemoved;
+    }
+    const std::uint64_t allocation_calls_before_frame = stats_.allocation_calls;
+""",
+        r"""        return ExitCode::Success;
+    }
+    if (CheckDeviceRemoved("renderAtTick")) {
+#if NW_STUDIO_NATIVE_OBSERVATION
+        if (config_.observe_native_failure && platform_ != nullptr) {
+            const HRESULT reason = platform_->device != nullptr ? platform_->device->GetDeviceRemovedReason() : S_OK;
+            ObserveStudioRemoval(platform_->device, "pre_render", reason, platform_->device_removal_observed);
+        }
+#endif
+        return ExitCode::DeviceRemoved;
+    }
+    const std::uint64_t allocation_calls_before_frame = stats_.allocation_calls;
+""",
+        "authoring removal at render entry")
+    cpp = replace_once(cpp,
+        r"""    for (auto& frame : state->frames) {
+        if (frame.fence_value == 0u) continue;
+        const ExitCode wait = WaitForFenceValue(
+            state->fence, frame.fence_value, state->fence_event,
+            kFenceTimeoutMs);
+        if (wait != ExitCode::Success) {
+            return Fail(wait, "gpu_execution", "fence_wait_failed", "fence",
+                        "completed", "timeout_or_failure",
+                        stage == nullptr ? "fence_wait" : stage,""",
+        r"""    for (auto& frame : state->frames) {
+        if (frame.fence_value == 0u) continue;
+        const ExitCode wait =
+#if NW_STUDIO_NATIVE_OBSERVATION
+            config_.observe_native_failure && stage != nullptr && std::strcmp(stage, "shutdown") == 0
+            ? ObserveStudioFenceWait("shutdown_wait", state->device, state->fence, frame.fence_value,
+                                    state->fence_event, kFenceTimeoutMs, state->device_removal_observed)
+            :
+#endif
+            WaitForFenceValue(state->fence, frame.fence_value, state->fence_event, kFenceTimeoutMs);
+        if (wait != ExitCode::Success) {
+            return Fail(wait, "gpu_execution", "fence_wait_failed", "fence",
+                        "completed", "timeout_or_failure",
+                        stage == nullptr ? "fence_wait" : stage,""",
+        "authoring initialized shutdown fence observation")
+    cpp = replace_once(cpp,
+        r"""    if (state->fence != nullptr && state->fence_event != nullptr) {
+        for (auto& frame : state->frames) {
+            if (frame.fence_value != 0u) {
+                (void)WaitForFenceValue(state->fence, frame.fence_value,
+                                        state->fence_event, kFenceTimeoutMs);
+                frame.fence_value = 0u;
+""",
+        r"""    if (state->fence != nullptr && state->fence_event != nullptr) {
+        for (auto& frame : state->frames) {
+            if (frame.fence_value != 0u) {
+#if NW_STUDIO_NATIVE_OBSERVATION
+                if (config_.observe_native_failure) {
+                    (void)ObserveStudioFenceWait("release_platform_wait", state->device, state->fence, frame.fence_value,
+                                                state->fence_event, kFenceTimeoutMs, state->device_removal_observed);
+                } else
+#endif
+                (void)WaitForFenceValue(state->fence, frame.fence_value,
+                                        state->fence_event, kFenceTimeoutMs);
+                frame.fence_value = 0u;
+""",
+        "authoring original shutdown fence observation")
+    return header, cpp
+
+
 def generate(repo_root: Path, output_dir: Path) -> None:
     source_dir = repo_root / "src" / "player"
     header = (source_dir / "package_player.h").read_text(encoding="utf-8")
     cpp = (source_dir / "package_player.cpp").read_text(encoding="utf-8")
+    header, cpp = add_native_observation(header, cpp)
 
     header = replace_once(
         header,
@@ -80,11 +487,14 @@ struct AuthoringPassTiming {
         r"""    ExitCode shutdown();
 #if NW08_AUTHORING_RUNTIME
     AuthoringReloadResult reloadForAuthoringFromFile(const char* package_path);
-    // Reset temporal resources and the simulation counter together, then let
-    // the normal render path replay every tick from zero.  Authoring seeks
-    // never silently drop or skip simulation ticks.
+    // Recursive states must replay; sampled states own an absolute bounded
+    // predecessor and do not need a device or initialization reset on seek.
+    bool requiresHistoryReplayForAuthoring() const noexcept;
     ExitCode rewindHistoryForAuthoring();
     AuthoringAdapterIdentity authoringAdapterIdentity() const noexcept;
+    std::uint32_t offlineFrameWaitMs() const noexcept {
+        return config_.offline_frame_wait_ms;
+    }
     const AuthoringReloadResult& authoring_reload_stats() const noexcept {
         return authoring_reload_stats_;
     }
@@ -141,8 +551,12 @@ bool PackagePlayer::IsAuthoringRetainedResource(
                      resource_id) != authoring_retained_resource_ids_.end();
 }
 
+bool PackagePlayer::requiresHistoryReplayForAuthoring() const noexcept {
+    return !package_.history.empty() && !UsesSampledSceneHistory(package_);
+}
+
 ExitCode PackagePlayer::rewindHistoryForAuthoring() {
-    if (package_.history.empty()) {
+    if (!requiresHistoryReplayForAuthoring()) {
         return ExitCode::Success;
     }
     if (!initialized_ || platform_ == nullptr) {
@@ -225,6 +639,18 @@ AuthoringReloadResult PackagePlayer::reloadForAuthoringFromFile(
     const PackageLoadResult loaded = LoadPackageFromFile(package_path);
     if (loaded.exit_code != ExitCode::Success) {
         return finish(loaded.exit_code, false);
+    }
+
+    // The vendor remembers resources and the previous submitted frame. A
+    // package edit cannot reuse pointers into the old package or SDK history.
+    const auto uses_reconstruction = [](const package::Package& package) {
+        return std::any_of(package.parameters.begin(), package.parameters.end(),
+            [](const auto& parameter) {
+                return parameter.name.rfind("nw17.reconstruction.", 0) == 0;
+            });
+    };
+    if (uses_reconstruction(package_) || uses_reconstruction(loaded.package)) {
+        return finish(ExitCode::Success, true);
     }
 
     auto resource_equal = [](const package::ResourceDescriptor& a,
@@ -543,7 +969,6 @@ std::string AuthoringInitDispatchSignature(
     std::uint32_t groups_x, std::uint32_t groups_y, std::uint32_t groups_z,
     std::uint32_t shader_id, std::uint32_t root_signature_id,
     const std::uint32_t* constants, std::uint32_t constant_count,
-    const std::vector<std::uint32_t>& bound_resources,
     const std::string& binding_signature) {
     std::string signature;
     AuthoringAppendU32(&signature, groups_x);
@@ -555,14 +980,8 @@ std::string AuthoringInitDispatchSignature(
     for (std::uint32_t index = 0u; index < constant_count; ++index) {
         AuthoringAppendU32(&signature, constants[index]);
     }
-    AuthoringAppendU32(&signature,
-                       static_cast<std::uint32_t>(bound_resources.size()));
-    for (const std::uint32_t resource_id : bound_resources) {
-        AuthoringAppendU32(&signature, resource_id);
-    }
-    // Descriptor-table root slots/heap names/resource ids and root-constant
-    // binding identity are part of the dispatch's actual bound state even
-    // when the resource-id list alone is unchanged.
+    // The ordered binding signature includes each root slot, heap name,
+    // resource id and read/write usage, plus root-constant bindings.
     AuthoringAppendU32(
         &signature, static_cast<std::uint32_t>(binding_signature.size()));
     signature.append(binding_signature);
@@ -690,11 +1109,11 @@ ExitCode PackagePlayer::RunInitializationInstructions() {""",
     )
     cpp = replace_once(
         cpp,
-        r"""            init_tables.emplace_back(instruction.operands[0].u32, handle);
-            init_bound_resources.push_back(resource_id);
+        r"""            init_tables.emplace_back(parameter, handle);
+            init_bound_resources.emplace_back(resource_id, usage_state);
 #endif""",
-        r"""            init_tables.emplace_back(instruction.operands[0].u32, handle);
-            init_bound_resources.push_back(resource_id);
+        r"""            init_tables.emplace_back(parameter, handle);
+            init_bound_resources.emplace_back(resource_id, usage_state);
 #if NW08_AUTHORING_RUNTIME
             AuthoringAppendU32(&init_binding_signature,
                                instruction.operands[0].u32);
@@ -704,6 +1123,7 @@ ExitCode PackagePlayer::RunInitializationInstructions() {""",
                     instruction.operands[1].string_value.size()));
             init_binding_signature.append(instruction.operands[1].string_value);
             AuthoringAppendU32(&init_binding_signature, resource_id);
+            AuthoringAppendU32(&init_binding_signature, static_cast<std::uint32_t>(usage_state));
 #endif
 #endif""",
         "authoring init table-signature binding",
@@ -734,11 +1154,10 @@ ExitCode PackagePlayer::RunInitializationInstructions() {""",
                     instruction.operands[1].u32,
                     instruction.operands[2].u32, dispatch_shader_id,
                     init_root_signature_id, init_constants.data(),
-                    init_constant_count, init_bound_resources,
-                    init_binding_signature);
+                    init_constant_count, init_binding_signature);
             bool authoring_resources_clean = true;
-            for (const std::uint32_t bound_resource_id :
-                 init_bound_resources) {
+            for (const auto& bound : init_bound_resources) {
+                const std::uint32_t bound_resource_id = bound.first;
                 if (std::find(authoring_dirty_resource_ids_.begin(),
                               authoring_dirty_resource_ids_.end(),
                               bound_resource_id) !=
@@ -762,7 +1181,18 @@ ExitCode PackagePlayer::RunInitializationInstructions() {""",
                     authoring_init_dispatch_signatures_.size() &&
                 authoring_init_dispatch_signatures_[authoring_dispatch_index] ==
                     dispatch_signature;
-            if (authoring_reload_in_progress_ &&
+            // Multipart image stages reuse the same scratch UAVs for successive
+            // recipes. A retained resource contains its final contents, not the
+            // intermediate contents at this dispatch. Replay the entire v2 INIT
+            // bank on an explicit reload, even when some pipelines were retained.
+            const bool multipart_init = init_root_record != nullptr &&
+                init_root_record->convention == "compute.nw06.raster_init.v2";
+            // Retained INIT interleaves graphics writes with compute. Its
+            // packed work and image data are one initialization dependency
+            // chain, so a hot reload always replays that chain in order.
+            const bool authoring_retained_dispatch = init_root_record != nullptr &&
+                init_root_record->family == package::kRetainedInit;
+            if (authoring_reload_in_progress_ && !multipart_init && !authoring_retained_dispatch &&
                 authoring_signature_unchanged && authoring_root_reused &&
                 authoring_pipeline_reused && authoring_resources_clean) {
                 // Dependency-based native invalidation: identical dispatch
@@ -800,13 +1230,11 @@ ExitCode PackagePlayer::RunInitializationInstructions() {""",
                 authoring_init_dispatch_signatures_.push_back(
                     dispatch_signature);
             }
-            // The package instruction stream does not distinguish SRV/UAV
-            // roles.  Conservatively treat every bound resource as rewritten so
-            // any dispatch that consumes a resource touched by this pass is
-            // invalidated too.  Independent passes keep their signatures and
-            // resource ids clean and are skipped.
-            for (const std::uint32_t bound_resource_id :
-                 init_bound_resources) {
+            // All bound resources participate in the dispatch dependency
+            // check. Only UAVs may have been rewritten by this dispatch.
+            for (const auto& bound : init_bound_resources) {
+                if (bound.second != D3D12_RESOURCE_STATE_UNORDERED_ACCESS) continue;
+                const std::uint32_t bound_resource_id = bound.first;
                 if (std::find(authoring_dirty_resource_ids_.begin(),
                               authoring_dirty_resource_ids_.end(),
                               bound_resource_id) ==
@@ -873,12 +1301,12 @@ ExitCode PackagePlayer::RunInitializationInstructions() {""",
     cpp = replace_once(
         cpp,
         r"""    // NW08 overlay insertion point: per-frame pass timing begins here.
-    for (const auto& op : frame_ops_) {""",
+    for (const auto& op : operations) {""",
         r"""#if NW08_AUTHORING_RUNTIME
     authoring_pass_timings_.clear();
 #endif
     // NW08 overlay insertion point: per-frame pass timing begins here.
-    for (const auto& op : frame_ops_) {
+    for (const auto& op : operations) {
 #if NW08_AUTHORING_RUNTIME
         const auto authoring_pass_begin = std::chrono::steady_clock::now();
 #endif""",

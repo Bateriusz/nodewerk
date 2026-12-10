@@ -1,6 +1,243 @@
 *.hlsl text eol=lf
 *.nwgraph text eol=lf
 *.txt text eol=lf
+# Film provenance and image sidecars bind exact fixture bytes on every OS.
+fixtures/nw13/*.json text eol=lf
+fixtures/nw14/*.json text eol=lf
+fixtures/nw13/evidence/*.json text eol=lf
+fixtures/nw13/**/*.ppm -text
+# New original film sources are compared to the exact tracked byte streams.
+productions/nw15/*.json text eol=lf
+# Capacity-study source bytes must also match the tracked Git blobs on Windows.
+fixtures/film-scale/*.json text eol=lf
+# Native comparisons check working recipe bytes against published Git blobs.
+tools/nw15/*.py text eol=lf
+docs/nw15/visual-reauthoring.md text eol=lf
+tools/film_fragments.py text eol=lf
+
+# Ray diagnostics and CI evidence code are compared against generated source.
+tools/film_pixel_probe.py text eol=lf
+tools/nw13_artifact_measure.py text eol=lf
+tests/test_film_scene_scalability.py text eol=lf
+.github/workflows/ci.yml text eol=lf
+.gitattributes text eol=lf
+docs/scalability/host-observations.md text eol=lf
+tests/test_nw14_native.py text eol=lf
+tools/nw13_film.py text eol=lf
+tools/nw13_render.py text eol=lf
+tools/film_readback.py text eol=lf
+docs/scalability/film.md text eol=lf
+
+# NW-15A review corrections: preserve exact source blobs on every host.
+tools/nwp_package.py text eol=lf
+src/package/nwp_format.cpp text eol=lf
+tools/nw13_geometry.py text eol=lf
+tools/film_resources.py text eol=lf
+tests/test_geometry_dag_scale.py text eol=lf
+src/audio/procedural_audio.h text eol=lf
+src/audio/procedural_audio.cpp text eol=lf
+src/studio/nw_studio_preview_host.cpp text eol=lf
+tools/nw08_preview.py text eol=lf
+tests/nw13_audio_contract.cpp text eol=lf
+tests/test_nw08_preview.py text eol=lf
+tests/test_nw13_audio.py text eol=lf
+tools/nw08_studio.py text eol=lf
+tools/nw08_gui.py text eol=lf
+docs/scalability/limit-register-v1.md text eol=lf
+docs/scalability/audio.md text eol=lf
+docs/architecture/0012-production-scale.md text eol=lf
+docs/scalability/measurement-protocol.md text eol=lf
+# The NFS1 portable reader is also delivered verbatim in isolated handoffs.
+tools/film_numeric.py text eol=lf
+tools/film_wire_numeric.py text eol=lf
+tools/film_scene_table.py text eol=lf
+tools/nw13_physical_film.py text eol=lf
+src/package/film_scene_wire.h text eol=lf
+tests/test_nw13_film_numeric.py text eol=lf
+tests/nw13_film_numeric.cpp text eol=lf
+tests/test_nw12_audio.py text eol=lf
+tools/film_affine_wire.py text eol=lf
+src/package/film_transform_wire.h text eol=lf
+tests/test_nw13_camera_blend_semantics.py text eol=lf
+src/player/package_player.cpp text eol=lf
+tools/nw05_export.py text eol=lf
+tools/nw07_export.py text eol=lf
+tests/nw13_frozen_profile.cpp text eol=lf
+tests/test_nw13_frozen_profile.py text eol=lf
+
+# Preserve exact Studio retime source and receipts on Windows.
+tools/nw08_film_retime.py text eol=lf
+tools/nw08_windows_integration.py text eol=lf
+tests/test_nw08_film_retime.py text eol=lf
+docs/nw08-studio-authoring-editor.md text eol=lf
+references/operator_catalog/README.md text eol=lf
+
+# These NW-17 text inputs are compiled, hashed, or included in build evidence.
+shaders/nw13/nw17_film_guides.hlsl text eol=lf
+shaders/nw13/nw17_film_jitter.hlsl text eol=lf
+shaders/nw17/reconstruction_io.hlsl text eol=lf
+tools/nw17_reconstruction.py text eol=lf
+
+# NW-20 reference identity and regenerable authoring inputs must retain LF.
+references/operator_catalog/werkkzeug4.json text eol=lf
+tools/nw20/*.mjs text eol=lf
+docs/nw20/*.json text eol=lf
+tests/test_nw13_nw20_camera.py text eol=lf
+
+# NW-20 native authored sources and analytic surface lowering.
+productions/nw20/*.json text eol=lf
+tools/film_surfaces.py text eol=lf
+tests/test_nw13_analytic_surfaces.py text eol=lf
+
+# NW-20 surface post source and native wire regression
+tools/film_surface_screen.py text eol=lf
+shaders/nw13/film_surface_screen.hlsl text eol=lf
+tests/test_nw13_film_numeric.py text eol=lf
+tools/film_heightfield.py text eol=lf
+shaders/nw13/film_heightfield.hlsl text eol=lf
+
+# Seeded partition and independent source witness checkout bytes.
+tools/film_partition.py text eol=lf
+tests/test_nw13_film_partition.py text eol=lf
+docs/nw20/splitter-semantics.md text eol=lf
+
+# Ordered analytic post passes and their package transport kernels.
+shaders/nw13/film_surface_dof.hlsl text eol=lf
+shaders/nw13/film_surface_dof_depth.hlsl text eol=lf
+tools/film_depth_of_field.py text eol=lf
+tests/test_nw13_film_depth_of_field.py text eol=lf
+tests/test_nw13_film_right_reference.py text eol=lf
+tools/film_slice_controls.py text eol=lf
+shaders/nw13/film_surface_layers.hlsl text eol=lf
+tools/film_surface_layers.py text eol=lf
+
+# Unified Cube score and checked offline assembly sources retain LF.
+tools/nw20_film_assembly.py text eol=lf
+tests/test_nw13_nw20_film_assembly.py text eol=lf
+docs/nw20/score.md text eol=lf
+docs/nw20/README.md text eol=lf
+src/cube/*.cpp text eol=lf
+src/cube/*.h text eol=lf
+tools/nw20_player_assets.py text eol=lf
+docs/nw20/playback.md text eol=lf
+docs/nw20/native-resolution-profiles.md text eol=lf
+tests/test_nw20_player_assets.py text eol=lf
+
+# Packed film scalar-map wire tests are byte-sensitive on Windows.
+tests/test_nw13_scalar_map_srv.py text eol=lf
+src/package/film_scalar_map_wire.h text eol=lf
+
+# Packed film partition tests and validator are byte-sensitive.
+src/package/film_partition_wire.h text eol=lf
+tests/test_nw13_partition_srv.py text eol=lf
+
+# One authoritative editable Cube graph, shader, and whole-film transport.
+productions/nw20/the_cube.nwgraph text eol=lf
+tools/nw20_composition.py text eol=lf
+tools/nw20_whole_film.py text eol=lf
+shaders/nw13/film_composition.hlsl text eol=lf
+tests/test_nw20_composition.py text eol=lf
+tests/test_nw20_whole_film.py text eol=lf
+tests/nw21_compositor_software.py text eol=lf
+docs/nw20/assignment-03.md text eol=lf
+
+# Paired outro glyph source and reproducible offline frame evidence.
+productions/nw20/outro-glyphs.json text eol=lf
+tools/nw20/reconstruct_outro_glyphs.py text eol=lf
+tools/nw20/outro_evidence.py text eol=lf
+docs/nw20/assignment-05.md text eol=lf
+
+# Owner-selected NW-20 soundtrack source and procedural frame controls.
+productions/nw20/the_cube_b.song.json text eol=lf
+productions/nw20/sopho-b-control-*.json text eol=lf
+
+# Physical probes are shared verbatim by Windows CI, Linux and the owner.
+src/cube/main.cpp text eol=lf
+tools/ci/product_plan.py text eol=lf
+tools/nw21_primary_diagnostic.py text eol=lf
+tools/ci/nw21_probe_delivery.py text eol=lf
+tools/run-nw21-probes.ps1 text eol=lf
+tests/nw21_probe_process_smoke.ps1 text eol=lf
+tests/nw21_partition_software.py text eol=lf
+tests/test_nw21_primary_diagnostic.py text eol=lf
+docs/nw20/nw21-physical-probes.md text eol=lf
+tools/nw21_ssao_probe.py text eol=lf
+tests/test_nw21_ssao_probe.py text eol=lf
+tests/nw21_ssao_software.py text eol=lf
+docs/nw20/ssao-probe.md text eol=lf
+tools/nw21_partition.py text eol=lf
+tools/ci/nw21_shipping_identity.py text eol=lf
+tools/ci/nw21_uhd_production_identity.py text eol=lf
+tests/test_nw20_uhd_production_identity.py text eol=lf
+docs/nw20/nw21-c-break-profile.md text eol=lf
+tools/nw21_break_cache.py text eol=lf
+tests/nw21_break_software.py text eol=lf
+
+src/player/package_player.h text eol=lf
+docs/nw20/nw21-pre-height-profile.md text eol=lf
+docs/nw20/nw21-ordinary-playback.md text eol=lf
+tools/nw21_pre_height_probe.py text eol=lf
+tests/nw21_pre_height_software.py text eol=lf
+docs/nw20/nw21-post-split-profile.md text eol=lf
+tools/nw21_post_split_probe.py text eol=lf
+tests/nw21_post_split_software.py text eol=lf
+docs/nw20/nw21-post-primary-taps.md text eol=lf
+tools/nw21_post_primary_taps.py text eol=lf
+tests/nw21_post_primary_taps_software.py text eol=lf
+docs/nw20/nw21-post-ab-packet.md text eol=lf
+tools/nw21_post_ab_row.py text eol=lf
+tests/nw21_post_ab_row_software.py text eol=lf
+tests/test_nw21_post_ab_row.py text eol=lf
+docs/nw20/nw21-post-ab-row.md text eol=lf
+tools/nw21_six_cue_probe.py text eol=lf
+tests/test_nw21_six_cue_probe.py text eol=lf
+tests/nw21_six_cue_software.py text eol=lf
+docs/nw20/nw21-six-cue-uhd.md text eol=lf
+
+# NW-21 whole-film diagnostic batch: stable source and collector bytes.
+docs/nw20/nw21-whole-uhd-batch.md text eol=lf
+src/cube/whole_uhd_batch.inl text eol=lf
+tests/test_nw20_whole_uhd_batch.py text eol=lf
+tools/nw21_whole_uhd_batch.py text eol=lf
+tools/run-nw21-whole-uhd.ps1 text eol=lf
+
+# Byte-stable native UHD production promotion.
+tools/nw21_whole_uhd_promotion.py text eol=lf
+tests/test_nw20_whole_uhd_promotion.py text eol=lf
+
+# NW-23 optional exact Windows Common/DXR comparison.
+tools/nw23_*.py text eol=lf
+tools/run-nw23-dxr.ps1 text eol=lf
+src/player/whole_film_dxr*.h text eol=lf
+src/cube/nw23_* text eol=lf
+docs/nw20/nw23-dxr-comparison.md text eol=lf
+tests/nw23_* text eol=lf
+tests/test_nw23_*.py text eol=lf
+
+# NW-24 verifies the stock fitter/compiler source identities on every platform.
+tools/audio_trajectory.py text eol=lf
+tools/nw20/sopho_trajectory.py text eol=lf
+
+# Neutral whole-film CI compares exact input and toolchain bytes across hosts.
+fixtures/whole_film/*.json text eol=lf
+benchmarks/toolchain-manifest.v1.json text eol=lf
+
+# The joint headless verifier authenticates these checked-out bytes against Git.
+tools/ci/joint_material_native.py text eol=lf
+tools/ci/layered_material_native.py text eol=lf
+tools/ci/release_sample_delivery.py text eol=lf
+tools/ci/release_samples.py text eol=lf
+tools/nw08_authoring_runtime_overlay.py text eol=lf
+# Independent production verification compares this actual CMake input with Git.
+cmake/toolchains/msvc-x64.cmake text eol=lf
+# Bunt direct/linked replay authenticates the loaded helper closure byte-for-byte.
+tools/ci/bunt_film_native.py text eol=lf
+tools/ci/native_wait_observation.py text eol=lf
+tools/ci/raster_shader_verify.py text eol=lf
+# Shared verifier authorities are also authenticated as raw source bytes.
+tools/ci/film_shader_roles.py text eol=lf
+tools/ci/solid_surface_shader_verify.py text eol=lf
+tools/ci/theta_film_native.py text eol=lf
 
 # Generated planning inventories; review extractors and curated mappings separately.
 references/operator_catalog/werkkzeug3.json linguist-generated=true

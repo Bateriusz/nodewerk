@@ -62,7 +62,7 @@ def test_correctness_runner_can_create_transfer_bundle() -> None:
     assert '[ValidateSet("unpacked", "packed")]' in text
     assert '"--mode", $PackagingMode' in text
     assert "-PackagingMode packed" in (
-        REPO_ROOT / ".github" / "workflows" / "nw10-compact.yml"
+        REPO_ROOT / ".github" / "workflows" / "ci.yml"
     ).read_text(encoding="utf-8")
 
 

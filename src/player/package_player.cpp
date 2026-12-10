@@ -1,5 +1,17 @@
 #include "package_player.h"
 
+#if defined(_WIN32) && defined(NW_ENABLE_DLSS) && NW_ENABLE_DLSS
+#define NW_PLAYER_DLSS 1
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include "dlss_render.h"
+#else
+#define NW_PLAYER_DLSS 0
+#endif
 #include "diagnostics.h"
 #include "package_loader.h"
 #include "platform/win32_window.h"
@@ -13,6 +25,7 @@
 #include <iterator>
 #include <limits>
 #include <set>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -106,7 +119,16 @@
 #endif
 #include <windows.h>
 #include <d3d12.h>
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+#include "whole_film_dxr_native.h"
+#endif
 #include <dxgi1_6.h>
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+#include "gpu_stage_profile.h"
+#endif
+#if defined(NW13_INLINE_RAY)
+#include "nw13/inline_ray.h"
+#endif
 #if defined(NW11_PRODUCTION_EXPERIMENT) && NW11_PRODUCTION_EXPERIMENT
 #include "nw11_production_extension.h"
 #endif
@@ -129,6 +151,15 @@ std::uint64_t first_present_filetime = 0u;
 #endif
 namespace nw::player {
 namespace {
+#if defined(_WIN32) && !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+std::string PipelineFailureDetails(HRESULT hr, ID3D12Device* device) {
+    char report[80]{};
+    std::snprintf(report, sizeof(report), "HRESULT=0x%08lX device_removed=0x%08lX",
+                  static_cast<unsigned long>(hr),
+                  static_cast<unsigned long>(device->GetDeviceRemovedReason()));
+    return report;
+}
+#endif
 
 constexpr std::uint32_t kMaxFramesInFlight = 3u;
 #if defined(_WIN32)
@@ -171,7 +202,7 @@ bool ResourceNeedsCbvSrvUavDescriptor(
     const package::ResourceDescriptor& resource) {
 #if NW06_COMPILE_ANY_RUNTIME
     if (resource.usage == "srv" || resource.usage == "uav" ||
-        resource.usage == "uav_srv" || resource.usage == "rtv_srv") {
+        resource.usage == "uav_srv" || resource.usage == "rtv_srv" || resource.usage == "dsv_srv") {
         return true;
     }
     if (resource.usage != "cbv") return false;
@@ -359,7 +390,7 @@ std::size_t CountCbvSrvUavDescriptors(const package::Package& pkg) {
 #if NW06_COMPILE_ANY_RUNTIME
         if (resource.usage == "uav_srv") {
             count += 2u;
-        } else if (resource.usage == "rtv_srv") {
+        } else if (resource.usage == "rtv_srv" || resource.usage == "dsv_srv") {
             ++count;
         } else
 #endif
@@ -434,13 +465,57 @@ bool BarrierStateCodeCompatibleWithUsage(std::uint32_t code,
         return incompatible(
             "RENDER_TARGET requires an RTV-capable package resource");
     }
-    if ((code == 5u || code == 6u) && usage != "dsv") {
+    if ((code == 5u || code == 6u) && usage != "dsv" && usage != "dsv_srv") {
         return incompatible(
             "DEPTH_WRITE/DEPTH_READ require a DSV-capable package resource");
     }
     return true;
 }
 #endif  // !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+bool UsesSampledSceneHistory(const package::Package& pkg) noexcept {
+    return pkg.history.size() == 1u &&
+           pkg.history.front().state_type == package::kSampledSceneHistoryType;
+}
+
+std::uint64_t SceneHistoryRenderTick(const package::Package& pkg, std::uint64_t tick) noexcept {
+    std::uint32_t limit = 0u;
+    for (const auto& parameter : pkg.parameters) {
+        if (parameter.name == "nw13.film.duration_ticks" && parameter.type == "uint" &&
+            parameter.value.size() == sizeof(limit)) {
+            std::memcpy(&limit, parameter.value.data(), sizeof(limit));
+            break;
+        }
+    }
+    return (std::min)(tick, static_cast<std::uint64_t>(limit));
+}
+
+std::uint64_t SceneHistoryTargetStep(const package::Package& pkg, std::uint64_t tick) noexcept {
+    return SceneHistoryRenderTick(pkg, tick) / package::kTimelineTicksPerSimulationTick;
+}
+
+// The validated sampled schedule writes the raw current sample to its
+// producer after copying the predecessor. Both are persistent History
+// resources. Never cache a transient/aliased or unprepared legacy sample.
+bool CanReuseSampledHistory(const package::Package& pkg, const ResourcePlan& plan) {
+    if (!UsesSampledSceneHistory(pkg) ||
+        std::none_of(pkg.resources.begin(), pkg.resources.end(),
+            [](const auto& r) { return r.name == "film_prepared"; }))
+        return false;
+    const auto& history = pkg.history.front();
+    for (const auto id : {history.current_resource_id, history.previous_resource_id}) {
+        const auto* placement = plan.Find(id);
+        if (!placement || placement->aliased ||
+            std::count_if(plan.placements.begin(), plan.placements.end(),
+                [id](const auto& p) { return p.descriptor.resource_id == id; }) != 1 ||
+            std::any_of(plan.alias_barriers.begin(), plan.alias_barriers.end(),
+                [id](const auto& b) { return b.resource_id == id || b.before_resource_id == id; }))
+            return false;
+    }
+    return true;
+}
+#endif
 
 bool TryParameterTickLayout(const package::ParameterRecord& parameter,
                             std::uint8_t* tick_kind,
@@ -495,7 +570,8 @@ void WriteTimelineTick(std::uint32_t* words,
             const float value = static_cast<float>(tick);
             std::memcpy(component_destination, &value, sizeof(value));
         } else if (tick_kind == 1u) {
-            const std::uint32_t value = static_cast<std::uint32_t>(tick);
+            const std::uint32_t value = static_cast<std::uint32_t>(
+                (std::min)(tick, static_cast<std::uint64_t>(UINT32_MAX)));
             std::memcpy(component_destination, &value, sizeof(value));
         } else if (tick_kind == 2u) {
             const std::int32_t value = static_cast<std::int32_t>(tick);
@@ -613,6 +689,51 @@ const package::RootBinding* FindRootBinding(
     return nullptr;
 }
 
+#if NW_PACKAGE_AUDIO && !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+struct CubePostWitnessCue {
+    std::size_t index;
+    std::uint32_t begin, end, tick, primary_instruction, primary_shader, last_dispatch;
+};
+constexpr CubePostWitnessCue kCubePostWitnessCues[]{
+    {9u, 6'418'300u, 7'076'587u, 6'888'904u, 561u, 148u, 622u},
+    {10u, 7'076'587u, 7'734'875u, 7'273'384u, 636u, 169u, 676u},
+};
+
+constexpr bool CubePostTapProducer(PostSplitWitness mode) noexcept {
+    return mode == PostSplitWitness::WarpTapProducer || mode == PostSplitWitness::HardwareTapProducer;
+}
+
+constexpr bool CubePostWarpTap(PostSplitWitness mode) noexcept {
+    return mode == PostSplitWitness::WarpTapPrimary || mode == PostSplitWitness::WarpTapProducer;
+}
+
+constexpr bool CubePostTap(PostSplitWitness mode) noexcept {
+    return CubePostWarpTap(mode) || mode == PostSplitWitness::HardwareTapPrimary ||
+        mode == PostSplitWitness::HardwareTapProducer;
+}
+
+const CubePostWitnessCue* FindCubePostWitnessCue(PostSplitWitness mode,
+                                                 std::uint32_t instruction) noexcept {
+    // The six-cue probe uses only the unbroken fused primary at these two
+    // additional cuts. No split or stage-ladder mode gains access.
+    constexpr static CubePostWitnessCue pre_strip[]{
+        {5u, 2'633'149u, 3'291'436u, 2'808'896u, 282u, 71u, 343u},
+        {6u, 3'291'436u, 3'949'723u, 3'410'332u, 357u, 92u, 418u},
+    };
+    if (mode == PostSplitWitness::WarpPrimaryStrip) {
+        for (const auto& cue : pre_strip)
+            if (instruction == cue.primary_instruction) return &cue;
+    }
+    for (const auto& cue : kCubePostWitnessCues) {
+        if (instruction == cue.primary_instruction ||
+            (mode == PostSplitWitness::HardwareStagePrefix &&
+             instruction > cue.primary_instruction && instruction <= cue.last_dispatch))
+            return &cue;
+    }
+    return nullptr;
+}
+#endif
+
 #if defined(_WIN32)
 // Metadata-only classification for evidence.  This value is never consulted
 // by capability eligibility or package selection.
@@ -640,8 +761,27 @@ std::string ClassifyAdapterGenerationMetadata(
 struct PlatformState {
     nw::platform::Win32Window window;
     bool swapchain_valid = false;
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    // Operation ranges exclude wire markers. Diagnostics and profiling still
+    // use each operation's original wire index. No storage in frozen builds.
+    struct CueRange {
+        std::uint32_t begin, end, local;
+        std::size_t first, past;
+        std::uint32_t global_clock_op = UINT32_MAX;
+    };
+    std::vector<CueRange> cues;
+#endif
+#if NW_PLAYER_DLSS
+    DlssRender reconstruction;
+#endif
 
 #if defined(_WIN32)
+#if defined(NW13_INLINE_RAY)
+    film::Acceleration film_ray;
+#endif
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+    whole_dxr::Native whole_ray;
+#endif
     struct ResourceSlot {
         std::uint32_t resource_id = 0u;
         ID3D12Resource* resource = nullptr;
@@ -678,6 +818,9 @@ struct PlatformState {
     struct PipelineSlot {
         std::uint32_t shader_id = 0u;
         ID3D12PipelineState* pipeline_state = nullptr;
+        bool explicit_indexed_mesh = false;
+        std::uint32_t color_resource = 0u;
+        std::uint32_t depth_resource = 0u;
     };
 
     struct FrameSlot {
@@ -748,16 +891,26 @@ struct PlatformState {
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
     ID3D12CommandSignature* indirect_signature = nullptr;
     std::uint32_t graphics_pipeline_shader = 0u;
+    std::uint32_t indexed_vertices = 0u;
+    std::uint32_t indexed_indices = 0u;
+    std::uint32_t bound_color = 0u;
+    std::uint32_t bound_depth = 0u;
 #endif
     std::vector<FrameSlot> frames;
 
     ID3D12Fence* fence = nullptr;
     HANDLE fence_event = nullptr;
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+    std::uint64_t nw23_timed_out_frame_fence = 0u;
+#endif
 
 #if NW_PACKAGE_PLAYER_D3D12_VALIDATION
     ID3D12InfoQueue* info_queue = nullptr;
     ID3D12InfoQueue1* info_queue1 = nullptr;
     DWORD info_queue_callback_cookie = 0u;
+#endif
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    GpuStageProfile stage_profile;
 #endif
     ID3D12QueryHeap* timestamp_heap = nullptr;
     ID3D12Resource* timestamp_readback = nullptr;
@@ -772,24 +925,185 @@ struct PlatformState {
 #if defined(_WIN32)
 namespace {
 
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+struct Nw23WarpFenceTrace {
+    const char* outcome = "invalid";
+    std::uint64_t before = 0u, elapsed_us = 0u;
+    DWORD wait = 0u, win32 = 0u;
+    HRESULT event_hr = S_OK;
+    bool read_before = false, event_called = false, wait_called = false, timed = false;
+};
+
+const char* Nw23NumericDriver(const std::string& version) noexcept {
+    // DXGI supplies a dotted four-word version. Never echo a description,
+    // free-form driver string or other runtime path from a diagnostic.
+    unsigned words = 1u, digits = 0u, value = 0u;
+    for (const char ch : version) {
+        if (ch == '.' && digits && ++words <= 4u) {
+            digits = value = 0u;
+        } else if (ch >= '0' && ch <= '9' && ++digits <= 5u) {
+            value = value * 10u + static_cast<unsigned>(ch - '0');
+            if (value > 65535u) return "na";
+        } else {
+            return "na";
+        }
+    }
+    return words == 4u && digits ? version.c_str() : "na";
+}
+
+void ReportNw23WarpFence(ID3D12Fence* fence, ID3D12Device* device, std::uint64_t requested,
+                         DWORD timeout_ms, const Nw23WarpFenceTrace& trace,
+                         const QueriedAdapterCapabilities& caps) noexcept {
+    char before[21] = "na", after[21] = "na", elapsed[21] = "na";
+    char wait[11] = "na", win32[11] = "na", eventHr[11] = "na", removed[11] = "na";
+    if (trace.read_before)
+        std::snprintf(before, sizeof(before), "%llu", static_cast<unsigned long long>(trace.before));
+    if (fence)
+        std::snprintf(after, sizeof(after), "%llu", static_cast<unsigned long long>(fence->GetCompletedValue()));
+    if (trace.timed)
+        std::snprintf(elapsed, sizeof(elapsed), "%llu", static_cast<unsigned long long>(trace.elapsed_us));
+    if (trace.event_called)
+        std::snprintf(eventHr, sizeof(eventHr), "0x%08X", static_cast<unsigned>(trace.event_hr));
+    if (trace.wait_called) {
+        std::snprintf(wait, sizeof(wait), "0x%08X", static_cast<unsigned>(trace.wait));
+        if (trace.wait == WAIT_FAILED)
+            std::snprintf(win32, sizeof(win32), "0x%08X", static_cast<unsigned>(trace.win32));
+    }
+    if (device)
+        std::snprintf(removed, sizeof(removed), "0x%08X", static_cast<unsigned>(device->GetDeviceRemovedReason()));
+    std::fprintf(stderr,
+                 "NW23_WARP_FENCE=phase:frame outcome:%s requested:%llu before:%s after:%s deadline_ms:%lu "
+                 "wait:%s elapsed_us:%s event_hr:%s win32:%s removed:%s vendor:%08X device:%08X build:%u driver:%s\n",
+                 trace.outcome, static_cast<unsigned long long>(requested), before, after,
+                 static_cast<unsigned long>(timeout_ms), wait, elapsed, eventHr, win32, removed,
+                 static_cast<unsigned>(caps.vendor_id), static_cast<unsigned>(caps.device_id),
+                 static_cast<unsigned>(caps.windows_build_number), Nw23NumericDriver(caps.driver_version));
+    std::fflush(stderr);
+}
+DWORD Nw23WaitFenceEvent(HANDLE fence_event, DWORD timeout_ms, Nw23WarpFenceTrace* trace) noexcept {
+    LARGE_INTEGER start{}, stop{}, frequency{};
+    const bool timed = trace && ::QueryPerformanceFrequency(&frequency) && frequency.QuadPart > 0 &&
+                       ::QueryPerformanceCounter(&start);
+    const DWORD wait_result = WaitForSingleObject(fence_event, timeout_ms);
+    if (trace) {
+        if (wait_result == WAIT_FAILED) trace->win32 = ::GetLastError();
+        trace->wait_called = true;
+        trace->wait = wait_result;
+        trace->outcome = wait_result == WAIT_TIMEOUT ? "timeout" :
+                         wait_result == WAIT_FAILED ? "wait_failed" :
+                         wait_result == WAIT_OBJECT_0 ? "signaled" : "unexpected";
+        if (timed && ::QueryPerformanceCounter(&stop) && start.QuadPart >= 0 &&
+            stop.QuadPart >= start.QuadPart) {
+            const double us = 1'000'000.0 * static_cast<double>(stop.QuadPart - start.QuadPart) /
+                              static_cast<double>(frequency.QuadPart);
+            if (us < 9'007'199'254'740'992.0) { // integer-exact binary64 range
+                trace->timed = true;
+                trace->elapsed_us = static_cast<std::uint64_t>(us);
+            }
+        }
+    }
+    return wait_result;
+}
+
+constexpr DWORD kNw23WarpObservationMs = 30000u;
+struct Nw23WarpObservation {
+    const char* outcome = "device_removed";
+    std::uint64_t before{}, after{};
+    HRESULT removed = S_OK;
+    Nw23WarpFenceTrace trace{};
+    bool completed = false;
+};
+
+Nw23WarpObservation ObserveNw23RegisteredFence(ID3D12Fence& fence, ID3D12Device& device,
+                                              HANDLE event, std::uint64_t target) noexcept {
+    Nw23WarpObservation seen;
+    seen.before = seen.after = fence.GetCompletedValue();
+    seen.removed = device.GetDeviceRemovedReason();
+    if (seen.before == UINT64_MAX || FAILED(seen.removed)) return seen;
+    // Keep the original successful SetEventOnCompletion registration. The
+    // first wait timed out, so the existing auto-reset event was not consumed.
+    // Re-registering it would risk a second notification during readback.
+    const DWORD wait = Nw23WaitFenceEvent(event, kNw23WarpObservationMs, &seen.trace);
+    seen.after = fence.GetCompletedValue();
+    seen.removed = device.GetDeviceRemovedReason();
+    if (seen.after == UINT64_MAX || FAILED(seen.removed)) return seen;
+    if (wait == WAIT_OBJECT_0 && seen.after >= target) {
+        seen.outcome = "completed";
+        seen.completed = true;
+    } else if (wait == WAIT_OBJECT_0) {
+        seen.outcome = "early_event";
+    } else if (wait == WAIT_TIMEOUT) {
+        seen.outcome = seen.after >= target ? "complete_without_event" : "not_completed";
+    } else {
+        seen.outcome = "wait_failed";
+    }
+    return seen;
+}
+
+void ReportNw23WarpObservation(std::uint64_t target, const Nw23WarpObservation& seen) noexcept {
+    char wait[11]="na", win32[11]="na", elapsed[21]="na";
+    if (seen.trace.wait_called) {
+        std::snprintf(wait, sizeof(wait), "0x%08X", static_cast<unsigned>(seen.trace.wait));
+        if (seen.trace.wait == WAIT_FAILED)
+            std::snprintf(win32, sizeof(win32), "0x%08X", static_cast<unsigned>(seen.trace.win32));
+    }
+    if (seen.trace.timed)
+        std::snprintf(elapsed, sizeof(elapsed), "%llu", static_cast<unsigned long long>(seen.trace.elapsed_us));
+    std::fprintf(stderr,
+                 "NW23_WARP_OBSERVATION=outcome:%s requested:%llu before:%llu after:%llu "
+                 "deadline_ms:%lu wait:%s elapsed_us:%s win32:%s removed:0x%08X\n",
+                 seen.outcome, static_cast<unsigned long long>(target),
+                 static_cast<unsigned long long>(seen.before), static_cast<unsigned long long>(seen.after),
+                 static_cast<unsigned long>(kNw23WarpObservationMs), wait, elapsed, win32,
+                 static_cast<unsigned>(seen.removed));
+    std::fflush(stderr);
+}
+
+#endif
+
 ExitCode WaitForFenceValue(ID3D12Fence* fence,
                            std::uint64_t value,
                            HANDLE fence_event,
-                           DWORD timeout_ms) noexcept {
+                           DWORD timeout_ms
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+                           , Nw23WarpFenceTrace* trace = nullptr
+#endif
+                           ) noexcept {
     if (fence == nullptr || fence_event == nullptr) {
         return ExitCode::GpuSubmissionFailed;
     }
     const std::uint64_t completed = fence->GetCompletedValue();
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+    if (trace) {
+        trace->read_before = true;
+        trace->before = completed;
+        if (completed == UINT64_MAX) trace->outcome = "removed_before";
+    }
+#endif
     if (completed == UINT64_MAX) {
         return ExitCode::DeviceRemoved;
     }
     if (completed >= value) {
         return ExitCode::Success;
     }
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+    const HRESULT eventHr = fence->SetEventOnCompletion(value, fence_event);
+    if (trace) {
+        trace->event_called = true;
+        trace->event_hr = eventHr;
+        if (FAILED(eventHr)) trace->outcome = "event_failed";
+    }
+    if (FAILED(eventHr)) {
+#else
     if (FAILED(fence->SetEventOnCompletion(value, fence_event))) {
+#endif
         return ExitCode::GpuSubmissionFailed;
     }
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+    const DWORD wait_result = Nw23WaitFenceEvent(fence_event, timeout_ms, trace);
+#else
     const DWORD wait_result = WaitForSingleObject(fence_event, timeout_ms);
+#endif
     if (wait_result == WAIT_TIMEOUT) {
         return ExitCode::ExecutionFenceTimeout;
     }
@@ -930,7 +1244,8 @@ D3D12_RESOURCE_DESC MakeResourceDesc(
         desc.Flags = static_cast<D3D12_RESOURCE_FLAGS>(
             desc.Flags | D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
     }
-    if (resource.usage == "dsv") {
+    if (resource.usage == "dsv_srv") desc.Format = DXGI_FORMAT_R32_TYPELESS;
+    if (resource.usage == "dsv" || resource.usage == "dsv_srv") {
         desc.Flags = static_cast<D3D12_RESOURCE_FLAGS>(
             desc.Flags | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL);
     }
@@ -1210,6 +1525,8 @@ ExitCode PackagePlayer::Fail(ExitCode code,
     last_exit_ = code;
     return code;
 #else
+    // Never trust a cached sample after any failed operation.
+    sampled_history_cache_ = {};
     PlayerDiagnostic diagnostic{};
     (void)category;
     diagnostic.category = ExitCodeCategory(code);
@@ -1370,7 +1687,112 @@ ExitCode PackagePlayer::CheckMemoryBudget(const char* stage) {
         "accounted peak memory exceeds the generated artifact budget");
 }
 
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+ExitCode PackagePlayer::VerifyWholeFilmDxrRoot(const package::Package& selectedPackage) {
+#if defined(_WIN32)
+    const auto root=std::find_if(selectedPackage.root_signatures.begin(),selectedPackage.root_signatures.end(),
+        [](const auto& candidate){return candidate.root_signature_id==whole_dxr::kWholeCommonRootId;});
+    whole_dxr::ComPtr<ID3DBlob> serialized;
+    const auto call=root!=selectedPackage.root_signatures.end()?whole_dxr::SerializeRoot(*root,serialized):
+        whole_dxr::StartupCheck("root","layout",whole_dxr::kWholeCommonRootId);
+    if(!call){
+        constexpr auto code=ExitCode::RootSignatureCreationFailed;
+        whole_dxr::ReportStartupCall(call,static_cast<int>(code),nullptr);
+        return code;
+    }
+    std::printf("NW23_ROOT_SERIALIZER=verified parameters:%zu cost:%u hardware:not_run\n",
+                whole_dxr::kWholeDxrBindings.size(),whole_dxr::WholeDxrRootCost(whole_dxr::kWholeDxrBindings.size()));
+    return ExitCode::Success;
+#else
+    (void)selectedPackage;
+    return ExitCode::OptionalFeatureUnsupported;
+#endif
+}
+
+bool PackagePlayer::ObserveNw23TimedOutWarpFrame() {
+#if defined(_WIN32)
+    auto* const state = platform_.get();
+    if (state && initialized_ && last_exit_ == ExitCode::ExecutionFenceTimeout && frames_rendered_ == 0u &&
+        config_.disable_whole_film_dxr_for_testing && config_.headless && config_.allow_software_adapter &&
+        config_.diagnostic_software_adapter_only && !whole_dxr_requested_) {
+        const auto target = std::exchange(state->nw23_timed_out_frame_fence, 0u);
+        if (target && !state->frames.empty() && state->frames.front().fence_value == target &&
+            state->fence && state->device && state->fence_event) {
+            const auto seen = ObserveNw23RegisteredFence(*state->fence, *state->device, state->fence_event, target);
+            ReportNw23WarpObservation(target, seen);
+            if (seen.completed) state->frames.front().fence_value = 0u;
+            return seen.completed;
+        }
+    }
+    std::fputs("NW23_WARP_OBSERVATION=skipped reason:no_failed_frame_fence\n", stderr);
+    std::fflush(stderr);
+#endif
+    return false;
+}
+
+bool PackagePlayer::SetWholeFilmDxr(const WholeFilmDxrPlan& plan) noexcept {
+    if(initialized_ || initialization_count_ || whole_dxr_requested_) return false;
+    whole_dxr_requested_=true;
+    whole_dxr_valid_=whole_dxr::ValidPlan(plan);
+    if(whole_dxr_valid_) whole_dxr_plan_=plan;
+    return whole_dxr_valid_;
+}
+
+bool PackagePlayer::BindWholeFilmDxrOps() {
+    const auto& cues=platform_->cues;
+    if(cues.size()!=whole_dxr_plan_.cues.size()) return false;
+    std::size_t matched=0;
+    for(std::size_t c=0;c<cues.size();++c) {
+        const auto& range=cues[c];
+        bool primary=false, depth=false;
+        if(range.first>range.past || range.past>frame_ops_.size()) return false;
+        for(std::size_t j=range.first;j<range.past;++j) {
+            auto& op=frame_ops_[j];
+            if(op.type!=FrameOp::Type::Dispatch) continue;
+            const auto shader=std::find_if(package_.shaders.begin(),package_.shaders.end(),
+                [&](const auto& entry){return entry.shader_id==op.shader_id;});
+            if(shader==package_.shaders.end()) return false;
+            const auto* variant=whole_dxr::Find(whole_dxr_plan_,op.shader_id);
+            const bool is_primary=shader->entry_point=="CSMain", is_depth=shader->entry_point=="FilmSurfaceDofDepth";
+            if(!is_primary && !is_depth){ if(variant) return false; continue; }
+            if(!variant || variant->cue_index!=c || shader->target!="cs_6_0" || shader->root_signature_id!=1u ||
+               shader->thread_group_x!=8u || shader->thread_group_y!=8u || shader->thread_group_z!=1u ||
+               (is_primary ? primary : depth)) return false;
+            (is_primary ? primary : depth)=true;
+            op.dxr_cue=static_cast<std::uint32_t>(c);++matched;
+        }
+        if(!primary) return false;
+    }
+    return matched==whole_dxr_plan_.shaders.size();
+}
+
+#endif
 bool PackagePlayer::BuildFrameInstructionPlan() {
+#if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+    const auto raster_arguments = package::RasterArgumentBindings(package_);
+    if (!raster_arguments) return false;
+    std::uint32_t graphics_shader = 0u;
+    auto bind_raster_part = [&](FrameOp& draw) {
+        const auto part = std::find_if(raster_arguments->begin(), raster_arguments->end(),
+            [&](const auto& entry) { return entry.vertex_shader == graphics_shader; });
+        if (part == raster_arguments->end()) return true; // legacy indirect draw
+        if (draw.resource_a != part->argument_resource || draw.max_draw_count != 1u) return false;
+        draw.resource_a = part->argument_resource;
+        draw.shader_id = part->vertex_shader;
+        return true;
+    };
+    const auto retained_draws = package::ReadRetainedDrawBindings(package_);
+    if (!retained_draws) return false;
+    auto bind_retained_draw = [&](FrameOp& op) {
+        const auto row = std::find_if(retained_draws->begin(), retained_draws->end(),
+            [&](const auto& draw) { return draw.shader == graphics_shader; });
+        if (row == retained_draws->end()) return true;
+        if (row->phase != 1u || row->arguments != op.resource_a || op.max_draw_count != 1u) return false;
+        op.shader_id = row->shader;
+        op.resource_a = row->arguments;
+        return true;
+    };
+#endif
 #if NW05_FROZEN_EMBEDDED_SPECIALIZATION
     // The generated NW-07 release has already verified the exact embedded
     // package SHA-256 and the exporter ran the full semantic validator over
@@ -1380,6 +1802,9 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
     frame_ops_.reserve(package_.frame.size());
     timeline_duration_ticks_ = 0u;
     for (const auto& parameter : package_.parameters) {
+#if NW09_FORCE_STATEFUL_PACKAGE_MODEL
+        if (parameter.type == "film_scene_v1") continue;
+#endif
         if (parameter.name == "nw06.timeline.duration_ticks" &&
             parameter.value.size() == sizeof(std::uint32_t)) {
             std::memcpy(&timeline_duration_ticks_, parameter.value.data(),
@@ -1438,6 +1863,12 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
                 });
 #endif
             for (const auto& parameter : package_.parameters) {
+#if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+                if (parameter.type == package::kRasterPartsType || parameter.type == package::kRetainedDrawsType) continue;
+#endif
+#if NW09_FORCE_STATEFUL_PACKAGE_MODEL
+                if (parameter.type == "film_scene_v1") continue;
+#endif
 #if NW06_COMPILE_FRAME_PARAMETER_BINDINGS
                 if (use_prefixed_parameters &&
                     parameter.name.rfind(parameter_prefix, 0u) != 0u) {
@@ -1462,6 +1893,7 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
                     op.time_byte_offset < 0) {
                     op.time_byte_offset =
                         static_cast<std::int32_t>(byte_offset);
+                    op.time_tick_kind = tick_kind;
                 }
                 if (parameter.name == "nw09.simulation_tick" &&
                     parameter_bytes >= 4u &&
@@ -1548,6 +1980,19 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
         } else if (instruction.opcode == "frame.set_graphics_pipeline") {
             op.type = FrameOp::Type::SetGraphicsPipeline;
             op.shader_id = operands[0].u32;
+#if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+            graphics_shader = op.shader_id;
+#endif
+        } else if (instruction.opcode == "frame.set_indexed_mesh") {
+            op.type = FrameOp::Type::SetIndexedMesh;
+            op.resource_a = operands[0].u32;
+            op.resource_b = operands[1].u32;
+        } else if (instruction.opcode == "frame.set_viewport_scissor") {
+            op.type = FrameOp::Type::SetViewportScissor;
+            op.viewport_x = operands[0].u32;
+            op.viewport_y = operands[1].u32;
+            op.viewport_width = operands[2].u32;
+            op.viewport_height = operands[3].u32;
         } else if (instruction.opcode == "frame.set_render_targets") {
             op.type = FrameOp::Type::SetRenderTargets;
             op.color_resource = operands[0].u32;
@@ -1556,6 +2001,9 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
             op.type = FrameOp::Type::ExecuteIndirect;
             op.resource_a = operands[0].u32;
             op.max_draw_count = operands[1].u32;
+#if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+            if (!bind_raster_part(op) || !bind_retained_draw(op)) return false;
+#endif
         } else if (instruction.opcode == "frame.copy_buffer") {
             op.type = FrameOp::Type::CopyBuffer;
             op.resource_a = operands[0].u32;
@@ -1592,12 +2040,22 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
     }
     return true;
 #else
+    auto& cues = platform_->cues;
+    cues.clear();
+    auto invalid_cue = [&](const char* reason) {
+        Fail(ExitCode::PackageValidationFailed, "package_validation",
+             "invalid_frame_cue_schedule", "frame.select_cue", "complete independent cue ranges",
+             reason, "frame_plan", "invalid composition frame schedule");
+        return false;
+    };
+    bool cue_present = false;
     frame_ops_.clear();
     last_frame_order_.clear();
     frame_ops_.reserve(package_.frame.size());
     last_frame_order_.reserve(package_.frame.size());
     timeline_duration_ticks_ = 0u;
     for (const auto& parameter : package_.parameters) {
+                if (parameter.type == "film_scene_v1") continue;
         if (parameter.name == "nw06.timeline.duration_ticks" &&
             parameter.type == "uint" && parameter.component_count == 1u &&
             parameter.value.size() == sizeof(std::uint32_t)) {
@@ -1627,6 +2085,7 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
     history_loop_ticks_ = 0u;
     for (const auto& parameter : package_.parameters) {
+                if (parameter.type == "film_scene_v1") continue;
         if ((parameter.name == "nw09.loop_ticks" ||
              parameter.name == "nw09_loop_ticks") &&
             parameter.type == "uint" &&
@@ -1640,6 +2099,39 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
     }
 #endif
     for (const auto& instruction : package_.frame) {
+        const auto wire_index = static_cast<std::uint32_t>(&instruction - package_.frame.data());
+        if (instruction.opcode == "frame.select_cue") {
+            const auto& args = instruction.operands;
+            if (args.size() != 3u || !std::all_of(args.begin(), args.end(),
+                    [](const auto& arg){ return arg.type == package::OperandType::U32; }))
+                return invalid_cue("expected three uint32 bounds");
+            const auto begin = args[0].u32, end = args[1].u32, local = args[2].u32;
+            if ((cues.empty() ? (wire_index != 0u || begin != 0u)
+                              : (!cue_present || begin != cues.back().end)) ||
+                !pending_timeline_parameters.empty() || !package_.history.empty() ||
+                begin >= end || end - begin - 1u > UINT32_MAX - local)
+                return invalid_cue("invalid boundary, previous block, History or local clock range");
+            if (!cues.empty()) cues.back().past = frame_ops_.size();
+            cues.push_back({begin, end, local, frame_ops_.size(), frame_ops_.size()});
+            has_active_root_signature = false;
+            active_descriptor_resource = 0u;
+            active_descriptor_valid.fill(false);
+            active_descriptor_is_srv.fill(false);
+            cue_present = false;
+            last_frame_order_.push_back(instruction.opcode);
+            continue;
+        }
+        if (!cues.empty() && cue_present) return invalid_cue("commands after cue presentation");
+        if (instruction.opcode == "frame.global_clock") {
+            if (cues.empty() || !instruction.operands.empty() || cues.back().global_clock_op != UINT32_MAX ||
+                package_.frame.size() - wire_index <= 2u ||
+                package_.frame[wire_index + 1u].opcode != "frame.set_root_signature" ||
+                package_.frame[wire_index + 2u].opcode != "frame.set_root_constants")
+                return invalid_cue("global clock must precede the compositor root and constants once");
+            cues.back().global_clock_op = wire_index + 1u;
+            last_frame_order_.push_back(instruction.opcode);
+            continue;
+        }
         bool known = true;
         FrameOp::Type type = FrameOp::Type::Present;
         if (instruction.opcode == "frame.set_root_signature") {
@@ -1656,6 +2148,10 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
             type = FrameOp::Type::SetGraphicsDescriptorTable;
         } else if (NW06_IF_RASTER(instruction.opcode == "frame.set_graphics_pipeline")) {
             type = FrameOp::Type::SetGraphicsPipeline;
+        } else if (NW06_IF_RASTER(instruction.opcode == "frame.set_indexed_mesh")) {
+            type = FrameOp::Type::SetIndexedMesh;
+        } else if (NW06_IF_RASTER(instruction.opcode == "frame.set_viewport_scissor")) {
+            type = FrameOp::Type::SetViewportScissor;
         } else if (NW06_IF_RASTER(instruction.opcode == "frame.set_render_targets")) {
             type = FrameOp::Type::SetRenderTargets;
         } else if (NW06_IF_RASTER(instruction.opcode == "frame.execute_indirect")) {
@@ -1824,6 +2320,10 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
                 });
 #endif
             for (const auto& parameter : package_.parameters) {
+#if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+                if (parameter.type == package::kRasterPartsType || parameter.type == package::kRetainedDrawsType) continue;
+#endif
+                if (parameter.type == "film_scene_v1" || parameter.type == "film_overlay_v1") continue;
 #if NW06_COMPILE_FRAME_PARAMETER_BINDINGS
                 if (use_prefixed_parameters &&
                     parameter.name.rfind(parameter_prefix, 0u) != 0u) {
@@ -1855,6 +2355,7 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
                     op.time_byte_offset < 0) {
                     op.time_byte_offset =
                         static_cast<std::int32_t>(byte_offset);
+                    op.time_tick_kind = tick_kind;
                 }
                 if (parameter.name == "nw09.simulation_tick" &&
                     parameter_bytes >= 4u &&
@@ -1964,8 +2465,8 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
                       (binding->usage == "uav" ||
                        binding->usage == "srv")) ||
                      (resource->usage == "rtv_srv" &&
-                      (binding->usage == "rtv" ||
-                       binding->usage == "srv")));
+                      (binding->usage == "rtv" || binding->usage == "srv")) ||
+                     (resource->usage == "dsv_srv" && binding->usage == "srv"));
                 allow_nw06_combined_binding = nw06_family && combined_compatible;
 #endif
                 if (!allow_nw06_combined_binding) {
@@ -2223,6 +2724,7 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
                 return false;
             }
             op.shader_id = instruction.operands[0].u32;
+            graphics_shader = op.shader_id;
             const package::ShaderRecord* shader = nullptr;
             for (const auto& candidate : package_.shaders) {
                 if (candidate.shader_id == op.shader_id) {
@@ -2239,6 +2741,37 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
                      "frame.set_graphics_pipeline requires a vertex shader");
                 return false;
             }
+#endif
+        } else if (NW06_IF_RASTER(type == FrameOp::Type::SetIndexedMesh)) {
+#if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+            if (instruction.operands.size() != 2u ||
+                instruction.operands[0].type != package::OperandType::ResourceRef ||
+                instruction.operands[1].type != package::OperandType::ResourceRef) return false;
+            op.resource_a = instruction.operands[0].u32;
+            op.resource_b = instruction.operands[1].u32;
+            const auto* vertices = FindPackageResource(package_, op.resource_a);
+            const auto* indices = FindPackageResource(package_, op.resource_b);
+            if (vertices == nullptr || indices == nullptr || vertices == indices ||
+                vertices->kind != "buffer" || indices->kind != "buffer" ||
+                vertices->format != "DXGI_FORMAT_R32G32B32A32_FLOAT" ||
+                indices->format != "DXGI_FORMAT_R32_UINT" ||
+                vertices->size_bytes < 96u || vertices->size_bytes % 32u != 0u ||
+                indices->size_bytes < 12u || indices->size_bytes % 12u != 0u) {
+                Fail(ExitCode::PackageValidationFailed, "package_validation", "package_indexed_mesh",
+                     "mesh", "32-byte vertices and uint32 triangles", "invalid", "frame_plan",
+                     "explicit indexed mesh violates its checked ABI");
+                return false;
+            }
+#endif
+        } else if (NW06_IF_RASTER(type == FrameOp::Type::SetViewportScissor)) {
+#if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+            if (instruction.operands.size() != 4u || !std::all_of(
+                    instruction.operands.begin(), instruction.operands.end(),
+                    [](const auto& operand) { return operand.type == package::OperandType::U32; })) return false;
+            op.viewport_x = instruction.operands[0].u32;
+            op.viewport_y = instruction.operands[1].u32;
+            op.viewport_width = instruction.operands[2].u32;
+            op.viewport_height = instruction.operands[3].u32;
 #endif
         } else if (NW06_IF_RASTER(type == FrameOp::Type::SetRenderTargets)) {
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
@@ -2261,7 +2794,7 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
                 FindPackageResource(package_, op.depth_resource);
             if (color == nullptr || depth == nullptr ||
                 (color->usage != "rtv" && color->usage != "rtv_srv") ||
-                depth->usage != "dsv") {
+                (depth->usage != "dsv" && depth->usage != "dsv_srv")) {
                 Fail(ExitCode::PackageValidationFailed, "package_validation",
                      "package_render_targets", "render_targets",
                      "RTV texture and DSV texture", "invalid", "frame_plan",
@@ -2283,6 +2816,7 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
             }
             op.resource_a = instruction.operands[0].u32;
             op.max_draw_count = instruction.operands[1].u32;
+            if (!bind_raster_part(op) || !bind_retained_draw(op)) return false;
             const package::ResourceDescriptor* args =
                 FindPackageResource(package_, op.resource_a);
             if (args == nullptr || args->kind != "buffer" ||
@@ -2389,6 +2923,7 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
             op.tick_value = instruction.operands[1].u64;
             bool parameter_known = false;
             for (const auto& parameter : package_.parameters) {
+                if (parameter.type == "film_scene_v1") continue;
                 if (parameter.parameter_id == op.parameter_id) {
                     parameter_known = true;
                     break;
@@ -2466,10 +3001,21 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
             }
             present_resource_id_ = op.resource_a;
         }
-        op.instruction_index =
-            static_cast<std::uint32_t>(frame_ops_.size());
+        if (!cues.empty() && type == FrameOp::Type::Present) cue_present = true;
+        op.instruction_index = wire_index;
         frame_ops_.push_back(std::move(op));
         last_frame_order_.push_back(instruction.opcode);
+    }
+    if (!cues.empty()) {
+        if (!cue_present) return invalid_cue("last cue did not present");
+        cues.back().past = frame_ops_.size();
+        const auto duration = std::find_if(package_.parameters.begin(), package_.parameters.end(),
+            [](const auto& p){return p.name == "nw13.film.duration_ticks";});
+        std::uint32_t end = 0u;
+        if (duration != package_.parameters.end() && duration->type == "uint" &&
+            duration->value.size() == sizeof(end))
+            std::memcpy(&end, duration->value.data(), sizeof(end));
+        if (end != cues.back().end) return invalid_cue("last cue does not cover the declared duration");
     }
     if (!pending_timeline_parameters.empty()) {
         const std::uint32_t parameter_id =
@@ -2499,6 +3045,7 @@ ExitCode PackagePlayer::OpenDeviceAndWindow() {
     height_ = config_.height;
     if (config_.create_window && !config_.headless) {
         nw::platform::WindowConfig window_config{};
+        window_config.borrowed_handle = config_.presentation_window;
         window_config.title = config_.window_title;
         window_config.width = config_.width;
         window_config.height = config_.height;
@@ -2598,6 +3145,13 @@ ExitCode PackagePlayer::OpenDeviceAndWindow() {
             candidate->Release();
             continue;
         }
+#if NW_PACKAGE_AUDIO
+        if (config_.headless && config_.diagnostic_software_adapter_only &&
+            (adapter_desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) == 0u) {
+            candidate->Release();
+            continue;
+        }
+#endif
         ID3D12Device* created = nullptr;
         const HRESULT create_hr = D3D12CreateDevice(
             candidate, D3D_FEATURE_LEVEL_12_0, IID_PPV_ARGS(&created));
@@ -2639,6 +3193,13 @@ ExitCode PackagePlayer::OpenDeviceAndWindow() {
                     "no hardware adapter supports D3D_FEATURE_LEVEL_12_0");
     }
     platform_->device = device;
+#if defined(NW13_INLINE_RAY)
+    if (!film::Supported(device)) {
+        return Fail(ExitCode::OptionalFeatureUnsupported, "device", "nw13_inline_ray_capability",
+                    "shader_model_and_raytracing", "SM 6.5 and DXR 1.1", "unsupported_or_unavailable",
+                    "capability_validation", "NW-13 inline ray film requires SM 6.5 and DXR 1.1");
+    }
+#endif
 #if defined(NW11_PRODUCTION_EXPERIMENT) && NW11_PRODUCTION_EXPERIMENT
     const int nw11_capability = ::nw11::production::Capability(device);
     if (nw11_capability != 0) {
@@ -2945,6 +3506,22 @@ ExitCode PackagePlayer::CreateSwapChainAndFrames() {
                     "ID3D12CommandQueue creation failed");
     }
 
+#if NW_PLAYER_DLSS
+    auto& dlss = state->reconstruction;
+    if (dlss.active()) {
+        if (!dlss.open(state->device,{present_source_width_,present_source_height_}) ||
+            ((config_.headless || !config_.create_window) &&
+             !dlss.vendor.prepareHeadless(state->factory,state->queue))) {
+            return Fail(ExitCode::OptionalFeatureUnsupported,"reconstruction",dlss.stage,
+                "Streamline/DLSS",dlss.vendor.stage(),std::to_string(dlss.vendor.result()),"initialize",
+                "DLSS variant is unavailable; choose the independent Common artifact");
+        }
+        // The package still dispatches the authored input grid; after open()
+        // the display/readback ABI describes the real SDK output instead.
+        present_source_width_=dlss.target().width;
+        present_source_height_=dlss.target().height;
+    }
+#endif
     if (!config_.headless && config_.create_window &&
         state->window.NativeHandle() != nullptr) {
         DXGI_SWAP_CHAIN_DESC1 swap_desc{};
@@ -2960,6 +3537,17 @@ ExitCode PackagePlayer::CreateSwapChainAndFrames() {
         swap_desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
         swap_desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
         swap_desc.Flags = 0u;
+#if NW_PLAYER_DLSS
+        if (dlss.active()) {
+            if (!dlss.vendor.createSwapchain(state->factory,state->queue,
+                    static_cast<HWND>(state->window.NativeHandle()),swap_desc,&state->swapchain)) {
+                return Fail(ExitCode::SwapChainCreationFailed,"reconstruction","vendor_swapchain_create",
+                    "Streamline",dlss.vendor.stage(),std::to_string(dlss.vendor.result()),"initialize",
+                    "The optional variant requires a manually registered swapchain");
+            }
+        } else
+#endif
+        {
         IDXGISwapChain1* swapchain1 = nullptr;
         const HRESULT swap_hr = state->factory->CreateSwapChainForHwnd(
             state->queue, static_cast<HWND>(state->window.NativeHandle()),
@@ -2980,6 +3568,7 @@ ExitCode PackagePlayer::CreateSwapChainAndFrames() {
                         "IDXGISwapChain1::QueryInterface(IDXGISwapChain3) failed");
         }
         swapchain1->Release();
+        }
         state->swapchain_valid = true;
         state->factory->MakeWindowAssociation(
             static_cast<HWND>(state->window.NativeHandle()),
@@ -3083,7 +3672,7 @@ ExitCode PackagePlayer::CreateSwapChainAndFrames() {
     for (const auto& resource : package_.resources) {
         if (resource.usage == "rtv" || resource.usage == "rtv_srv") {
             ++package_rtv_count;
-        } else if (resource.usage == "dsv") {
+        } else if (resource.usage == "dsv" || resource.usage == "dsv_srv") {
             ++package_dsv_count;
         }
     }
@@ -3165,6 +3754,11 @@ ExitCode PackagePlayer::CreateSwapChainAndFrames() {
                 slot.has_srv_descriptor = true;
                 slot.rtv_descriptor_index = package_rtv_index++;
                 slot.has_rtv_descriptor = true;
+            } else if (descriptor.usage == "dsv_srv") {
+                slot.srv_descriptor_index = slot.descriptor_index;
+                slot.has_srv_descriptor = true;
+                slot.dsv_descriptor_index = package_dsv_index++;
+                slot.has_dsv_descriptor = true;
             }
         } else if (descriptor.usage == "rtv") {
             slot.rtv_descriptor_index = package_rtv_index++;
@@ -3189,11 +3783,22 @@ ExitCode PackagePlayer::CreateSwapChainAndFrames() {
         const std::vector<std::uint8_t> display_root_blob =
             package::MakeRootSignatureBlob("nw04.display.fullscreen",
                                            display_bindings);
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+        const HRESULT displayRootHr=display_root_blob.empty()?E_INVALIDARG:state->device->CreateRootSignature(
+            0u,display_root_blob.data(),display_root_blob.size(),IID_PPV_ARGS(&state->display_root_signature));
+        if(FAILED(displayRootHr) || state->display_root_signature==nullptr) {
+            if(whole_dxr_requested_) {
+                const auto call=display_root_blob.empty()?whole_dxr::StartupCheck("display_root","layout"):
+                    whole_dxr::StartupApi("display_root","create",displayRootHr);
+                whole_dxr::ReportStartupCall(call,static_cast<int>(ExitCode::RootSignatureCreationFailed),state->device);
+            }
+#else
         if (display_root_blob.empty() ||
             FAILED(state->device->CreateRootSignature(
                 0u, display_root_blob.data(), display_root_blob.size(),
                 IID_PPV_ARGS(&state->display_root_signature))) ||
             state->display_root_signature == nullptr) {
+#endif
             return Fail(ExitCode::RootSignatureCreationFailed, "pipeline",
                         "display_root_signature_failed", "root_signature",
                         "fullscreen display", "creation failed", "swapchain",
@@ -3205,12 +3810,17 @@ ExitCode PackagePlayer::CreateSwapChainAndFrames() {
         display_pso.CS.pShaderBytecode = nw::shaders::kDisplayFixtureDxil;
         display_pso.CS.BytecodeLength =
             sizeof(nw::shaders::kDisplayFixtureDxil);
-        if (FAILED(state->device->CreateComputePipelineState(
-                &display_pso, IID_PPV_ARGS(&state->display_pipeline))) ||
-            state->display_pipeline == nullptr) {
+        const HRESULT display_hr = state->device->CreateComputePipelineState(
+                &display_pso, IID_PPV_ARGS(&state->display_pipeline));
+        if (FAILED(display_hr) || state->display_pipeline == nullptr) {
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+            if(whole_dxr_requested_)
+                whole_dxr::ReportStartupCall(whole_dxr::StartupApi("display_pso","create_compute_pipeline",display_hr),
+                    static_cast<int>(ExitCode::PipelineStateCreationFailed),state->device);
+#endif
             return Fail(ExitCode::PipelineStateCreationFailed, "pipeline",
                         "display_pipeline_failed", "pipeline",
-                        "fullscreen display", "creation failed", "swapchain",
+                        "fullscreen display", PipelineFailureDetails(display_hr, state->device), "swapchain",
                         "could not create the fullscreen display pipeline");
         }
     }
@@ -3284,6 +3894,49 @@ ExitCode PackagePlayer::CreateSwapChainAndFrames() {
         }
     }
 
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    if (config_.profile_gpu_stages) {
+        // Sampled History executes at most one predecessor step. Recursive
+        // catch-up has an unbounded number of dispatches per submitted frame
+        // and is deliberately not admitted by this fixed-tick diagnostic.
+        if (!package_.history.empty() && !UsesSampledSceneHistory(package_))
+            return Fail(ExitCode::InvalidArguments, "profiling",
+                        "recursive_history_profile_unsupported", "history",
+                        "sampled or none", "recursive", "frame_ring",
+                        "GPU stage profiling requires a sampled or stateless film");
+        std::uint64_t spans = 1u;
+#if NW_PACKAGE_AUDIO
+        if (config_.diagnostic_post_split_instruction != UINT32_MAX)
+            spans += 2u; // UAV handoff and shading, beyond the primary query.
+#endif
+        for (const auto& op : frame_ops_) {
+            switch (op.type) {
+                case FrameOp::Type::SimulationStep: spans += 2u; break;
+                case FrameOp::Type::Dispatch:
+                case FrameOp::Type::CopyBuffer: ++spans; break;
+                case FrameOp::Type::Present:
+                    spans += 2u;
+#if NW_PLAYER_DLSS
+                    if(state->reconstruction.active())spans+=4u;
+#endif
+                    break;
+                case FrameOp::Type::Draw:
+                case FrameOp::Type::ExecuteIndirect:
+                    return Fail(ExitCode::InvalidArguments, "profiling",
+                                "graphics_stage_profile_unsupported", "frame_op",
+                                "compute film", op.opcode, "frame_ring",
+                                "GPU stage profiling supports compute film schedules");
+                default: break;
+            }
+        }
+        if (!state->stage_profile.Initialize(state->device, state->queue, spans))
+            return Fail(ExitCode::ResourceAllocationFailed, "profiling",
+                        "gpu_stage_queries_unavailable", "timestamp",
+                        "query heap and readback", "unavailable", "frame_ring",
+                        "could not initialize GPU stage timestamp queries");
+        NoteEngineAllocation(state->stage_profile.allocation_bytes(), 0u, false, false, false);
+    }
+#endif
 #if NW_PLAYER_DIAGNOSTICS
     D3D12_QUERY_HEAP_DESC query_heap_desc{};
     query_heap_desc.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
@@ -3442,6 +4095,14 @@ ExitCode PackagePlayer::WaitForAllFrames(const char* stage) {
         }
         frame.fence_value = 0u;
     }
+#if NW_PLAYER_DLSS
+    for(UINT i=0;i<state->frames.size();++i){
+        if(!state->reconstruction.checkRetired(i))
+            return Fail(ExitCode::ComputeVerificationFailed,"reconstruction",state->reconstruction.stage,
+                "DLSS output","completely evaluated","invalid or incomplete",stage,
+                "The GPU receipt did not confirm a complete reconstructed output");
+    }
+#endif
 #else
     (void)stage;
 #endif
@@ -3517,14 +4178,32 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
     };
 #if NW06_COMPILE_GPU_INITIALIZATION
     ID3D12RootSignature* init_root_signature = nullptr;
+    const package::RootSignatureRecord* init_root_record = nullptr;
+    bool init_raster = false;
     std::array<std::uint32_t, package::kMaxRootSignatureDwordCost>
         init_constants{};
     std::uint32_t init_constant_count = 0u;
     std::vector<std::pair<std::uint32_t, D3D12_GPU_DESCRIPTOR_HANDLE>>
         init_tables;
-    std::vector<std::uint32_t> init_bound_resources;
+    std::vector<std::pair<std::uint32_t, D3D12_RESOURCE_STATES>> init_bound_resources;
+#endif
+#if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+#include "package_player_retained_init.inl"
 #endif
     for (const auto& instruction : package_.initialization) {
+#if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+        if (package::IsRetainedInitGraphics(instruction.opcode)) {
+            if (!record_retained_draw(instruction)) {
+                if (last_exit_ != ExitCode::Success) return last_exit_;
+                return Fail(ExitCode::CommandListRecordingFailed, "command_list", "retained_init_draw_failed",
+                            "record", "owned graphics command", instruction.opcode, "init.execute",
+                            "could not record the declared retained producer draw");
+            }
+            continue;
+        }
+        const ExitCode draw_status = submit_retained_draws();
+        if (draw_status != ExitCode::Success) return draw_status;
+#endif
         if (instruction.opcode == "init.create_resource") {
             if (!require_operands(instruction, 1u)) {
                 return last_exit_;
@@ -3657,7 +4336,11 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                             // D3D12 requires a raw UAV: R32_TYPELESS with the
                             // RAW flag and a zero structure stride.  A typed or
                             // UNKNOWN-format structured view is invalid.
-                            view.Format = DXGI_FORMAT_R32_TYPELESS;
+                            const bool raster_uint = (placement->descriptor.pass_family == "compute.nw06.raster_init" ||
+                                placement->descriptor.pass_family == package::kRetainedInit ||
+                                placement->descriptor.pass_family == package::kRetainedOutput) &&
+                                placement->descriptor.format == "DXGI_FORMAT_R32_UINT";
+                            view.Format = raster_uint ? DXGI_FORMAT_R32_UINT : DXGI_FORMAT_R32_TYPELESS;
                             view.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
                             view.Buffer.FirstElement = 0u;
                             view.Buffer.NumElements = static_cast<UINT>(
@@ -3665,10 +4348,9 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                                 sizeof(std::uint32_t));
                             view.Buffer.StructureByteStride = 0u;
                             view.Buffer.CounterOffsetInBytes = 0u;
-                            view.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
+                            view.Buffer.Flags = raster_uint ? D3D12_BUFFER_UAV_FLAG_NONE : D3D12_BUFFER_UAV_FLAG_RAW;
                         } else if (placement->descriptor.kind == "texture2d") {
-                            view.Format =
-                                MapFormat(placement->descriptor.format);
+                            view.Format = MapFormat(placement->descriptor.format);
                             if (placement->descriptor.array_size > 1u) {
                                 view.ViewDimension =
                                     D3D12_UAV_DIMENSION_TEXTURE2DARRAY;
@@ -3698,6 +4380,7 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                     } else if (placement->descriptor.usage == "srv"
 #if NW06_COMPILE_COMBINED_BINDINGS
                                || placement->descriptor.usage == "rtv_srv"
+                               || placement->descriptor.usage == "dsv_srv"
 #endif
                     ) {
                         D3D12_SHADER_RESOURCE_VIEW_DESC view{};
@@ -3714,8 +4397,8 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                                     1u, BytesPerElement(
                                             placement->descriptor.format)));
                         } else if (placement->descriptor.kind == "texture2d") {
-                            view.Format =
-                                MapFormat(placement->descriptor.format);
+                            view.Format = placement->descriptor.usage == "dsv_srv"
+                                ? DXGI_FORMAT_R32_FLOAT : MapFormat(placement->descriptor.format);
                             if (placement->descriptor.array_size > 1u) {
                                 view.ViewDimension =
                                     D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
@@ -3755,7 +4438,7 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                         static_cast<UINT64>(slot->descriptor_index) *
                         state->cbv_srv_uav_increment;
 #if NW06_COMPILE_COMBINED_BINDINGS
-                    if (placement->descriptor.usage == "rtv_srv" &&
+                    if ((placement->descriptor.usage == "rtv_srv" || placement->descriptor.usage == "dsv_srv") &&
                         slot->has_srv_descriptor) {
                         slot->srv_cpu_handle = handle;
                         slot->srv_gpu_handle = slot->gpu_handle;
@@ -3828,8 +4511,11 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                 handle.ptr +=
                     static_cast<SIZE_T>(slot->dsv_descriptor_index) *
                     state->package_dsv_increment;
-                state->device->CreateDepthStencilView(slot->resource, nullptr,
-                                                      handle);
+                D3D12_DEPTH_STENCIL_VIEW_DESC view{};
+                view.Format = DXGI_FORMAT_D32_FLOAT;
+                view.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
+                state->device->CreateDepthStencilView(slot->resource,
+                    placement->descriptor.usage == "dsv_srv" ? &view : nullptr, handle);
                 slot->dsv_cpu_handle = handle;
                 slot->cpu_handle = handle;
             }
@@ -3871,7 +4557,32 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
             }
             PlatformState::RootSlot root_slot{};
             root_slot.root_signature_id = root_id;
-#if defined(NW11_PRODUCTION_EXPERIMENT) && NW11_PRODUCTION_EXPERIMENT && (NW11_VARIANT_MESH || NW11_VARIANT_RAY)
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+            const bool optionalRoot=whole_dxr_requested_ && root_id==whole_dxr::kWholeCommonRootId;
+            if(optionalRoot){
+                const auto call=whole_dxr::ExtendRoot(state->device,*record,&root_slot.root_signature);
+                if(!call){
+                    constexpr auto code=ExitCode::RootSignatureCreationFailed;
+                    whole_dxr::ReportStartupCall(call,static_cast<int>(code),state->device);
+                    return Fail(code,"pipeline","nw23_root_signature_failed","root_signature",std::to_string(root_id),
+                                call.api?PipelineFailureDetails(call.hr,state->device):call.operation,
+                                "init.create_root_signature","Whole-film DXR root layout, serialization or creation failed");
+                }
+            }
+            const HRESULT root_hr=optionalRoot?S_OK:
+                (record->blob.empty()?E_INVALIDARG:state->device->CreateRootSignature(
+                    0u,record->blob.data(),record->blob.size(),IID_PPV_ARGS(&root_slot.root_signature)));
+            if(FAILED(root_hr) || !root_slot.root_signature) {
+                if(whole_dxr_requested_)
+                    whole_dxr::ReportStartupCall(whole_dxr::StartupApi("root","create",root_hr,root_id),
+                        static_cast<int>(ExitCode::RootSignatureCreationFailed),state->device);
+#elif defined(NW13_INLINE_RAY)
+            const HRESULT root_hr = root_id == film::kSampleRootId
+                ? (record->family == "compute.math_noise" ? film::Root(state->device, &root_slot.root_signature) : E_INVALIDARG)
+                : (record->blob.empty() ? E_INVALIDARG : state->device->CreateRootSignature(
+                       0u, record->blob.data(), record->blob.size(), IID_PPV_ARGS(&root_slot.root_signature)));
+            if (FAILED(root_hr) || root_slot.root_signature == nullptr) {
+#elif defined(NW11_PRODUCTION_EXPERIMENT) && NW11_PRODUCTION_EXPERIMENT && (NW11_VARIANT_MESH || NW11_VARIANT_RAY)
             const HRESULT root_hr = record->family == "graphics.nw06.instanced"
                 ? ::nw11::production::GraphicsRoot(state->device, &root_slot.root_signature)
                 : (record->blob.empty() ? E_INVALIDARG : state->device->CreateRootSignature(
@@ -3949,21 +4660,80 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
             pso_desc.pRootSignature = root;
             pso_desc.CS.pShaderBytecode = shader->blob.data();
             pso_desc.CS.BytecodeLength = shader->blob.size();
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+            const auto* ray_variant=whole_dxr_requested_ ? whole_dxr::Find(whole_dxr_plan_,shader_id) : nullptr;
+            if(ray_variant) pso_desc.CS={ray_variant->dxil.data(),ray_variant->dxil.size()};
+#endif
+#if defined(NW13_INLINE_RAY)
+            if (shader_id == film::kSampleShaderId) pso_desc.CS = film::kShader;
+#endif
             PlatformState::PipelineSlot pipeline{};
             pipeline.shader_id = shader_id;
-            if (FAILED(state->device->CreateComputePipelineState(
-                    &pso_desc, IID_PPV_ARGS(&pipeline.pipeline_state))) ||
-                pipeline.pipeline_state == nullptr) {
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+            if (config_.profile_gpu_stages && config_.headless) {
+                std::fprintf(stderr,"NW_GPU_STAGE_TRACE=pso_begin,%u\n",shader_id);
+                std::fflush(stderr);
+            }
+#endif
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION && !defined(NW13_INLINE_RAY)
+            // Logical stage IDs stay independent even when multiple cues use
+            // the same Common executable. One COM reference belongs to each
+            // registered ID, including across selective Studio reload/release.
+            if (!state->cues.empty()) {
+                for (const auto& other : state->pipelines) {
+                    const auto previous = std::find_if(package_.shaders.begin(), package_.shaders.end(),
+                        [&](const auto& sh) { return sh.shader_id == other.shader_id; });
+                    if (other.pipeline_state && previous != package_.shaders.end() &&
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+                        // Equal Common payloads are not necessarily equal ray variants.
+                        !ray_variant && (!whole_dxr_requested_ || !whole_dxr::Find(whole_dxr_plan_,other.shader_id)) &&
+#endif
+                        previous->root_signature_id == root_id && previous->target == shader->target &&
+                        previous->blob == shader->blob) {
+                        pipeline.pipeline_state = other.pipeline_state;
+                        pipeline.pipeline_state->AddRef();
+                        break;
+                    }
+                }
+            }
+#endif
+            const HRESULT compute_hr =
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION && !defined(NW13_INLINE_RAY)
+                pipeline.pipeline_state ? S_OK :
+#endif
+                state->device->CreateComputePipelineState(
+                    &pso_desc, IID_PPV_ARGS(&pipeline.pipeline_state));
+            if (FAILED(compute_hr) || pipeline.pipeline_state == nullptr) {
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+                if(whole_dxr_requested_)
+                    whole_dxr::ReportStartupCall(whole_dxr::StartupApi("pso","create_compute_pipeline",compute_hr,shader_id),
+                        static_cast<int>(ExitCode::PipelineStateCreationFailed),state->device);
+#endif
                 return Fail(ExitCode::PipelineStateCreationFailed, "pipeline",
                             "compute_pso_failed", "pipeline",
-                            std::to_string(shader_id), "creation failed",
+                            std::to_string(shader_id), PipelineFailureDetails(compute_hr, state->device),
                             "init.create_pipeline",
-                            "CreateComputePipelineState failed for offline DXIL");
+                            "CreateComputePipelineState failed for offline DXIL entry " +
+                                shader->entry_point + " (" +
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+                                (ray_variant ? "cs_6_5" : shader->target) +
+#else
+                                shader->target +
+#endif
+                                ")");
             }
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+            if (config_.profile_gpu_stages && config_.headless) {
+                std::fprintf(stderr,"NW_GPU_STAGE_TRACE=pso_end,%u\n",shader_id);
+                std::fflush(stderr);
+            }
+#endif
             state->pipelines.push_back(pipeline);
-        } else if (NW06_IF_RASTER(instruction.opcode == "init.create_graphics_pipeline")) {
+        } else if (NW06_IF_RASTER(instruction.opcode == "init.create_graphics_pipeline" ||
+                                 instruction.opcode == "init.create_graphics_pipeline_state")) {
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
-            if (!require_operands(instruction, 3u)) {
+            const bool explicit_state = instruction.opcode == "init.create_graphics_pipeline_state";
+            if (!require_operands(instruction, explicit_state ? 6u : 3u)) {
                 return last_exit_;
             }
             if (instruction.operands[0].type !=
@@ -3978,6 +4748,30 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                             "shader_ref,shader_ref,root_signature_ref",
                             "invalid", "init.execute",
                             "init.create_graphics_pipeline operand types are invalid");
+            }
+            const package::ResourceDescriptor* color_descriptor = nullptr;
+            const package::ResourceDescriptor* depth_descriptor = nullptr;
+            std::uint32_t raster_state = 0x0cu;
+            if (explicit_state) {
+                if (instruction.operands[3].type != package::OperandType::ResourceRef ||
+                    instruction.operands[4].type != package::OperandType::ResourceRef ||
+                    instruction.operands[5].type != package::OperandType::U32) return ExitCode::PackageValidationFailed;
+                raster_state = instruction.operands[5].u32;
+                color_descriptor = FindPackageResource(package_, instruction.operands[3].u32);
+                depth_descriptor = FindPackageResource(package_, instruction.operands[4].u32);
+                const bool retained = color_descriptor != nullptr && color_descriptor->pass_family == package::kRetainedSurface;
+                const bool valid_state = retained ? package::ValidRetainedState(raster_state) : package::ValidRasterPipelineState(raster_state);
+                if (!valid_state || color_descriptor == nullptr || depth_descriptor == nullptr ||
+                    color_descriptor->kind != "texture2d" || (color_descriptor->usage != "rtv_srv" &&
+                        !(retained && color_descriptor->usage == "rtv")) ||
+                    color_descriptor->format != "DXGI_FORMAT_R8G8B8A8_UNORM" || depth_descriptor->kind != "texture2d" ||
+                    (depth_descriptor->usage != "dsv" && !(retained && depth_descriptor->usage == "dsv_srv")) ||
+                    depth_descriptor->format != "DXGI_FORMAT_D32_FLOAT" ||
+                    color_descriptor->width != depth_descriptor->width || color_descriptor->height != depth_descriptor->height) {
+                    return Fail(ExitCode::PackageValidationFailed, "package_validation", "package_raster_pipeline_state",
+                                "pipeline", "legal LDR state and RGBA8/D32 pair", "invalid", "init.execute",
+                                "explicit raster pipeline has unsupported state or attachments");
+                }
             }
             const std::uint32_t vertex_id = instruction.operands[0].u32;
             const std::uint32_t pixel_id = instruction.operands[1].u32;
@@ -4031,25 +4825,59 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
             desc.InputLayout.NumElements =
                 static_cast<UINT>(std::size(input_layout));
             desc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
-            desc.RasterizerState.CullMode = D3D12_CULL_MODE_BACK;
+            desc.RasterizerState.CullMode = (raster_state & 0x30u) == 0x10u ? D3D12_CULL_MODE_FRONT :
+                (raster_state & 0x30u) == 0x20u ? D3D12_CULL_MODE_NONE : D3D12_CULL_MODE_BACK;
             desc.RasterizerState.FrontCounterClockwise = FALSE;
             desc.RasterizerState.DepthClipEnable = TRUE;
-            desc.DepthStencilState.DepthEnable = TRUE;
-            desc.DepthStencilState.DepthWriteMask =
-                D3D12_DEPTH_WRITE_MASK_ALL;
+            desc.DepthStencilState.DepthEnable = (raster_state & 4u) != 0u;
+            desc.DepthStencilState.DepthWriteMask = (raster_state & 8u) != 0u ?
+                D3D12_DEPTH_WRITE_MASK_ALL : D3D12_DEPTH_WRITE_MASK_ZERO;
             desc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS_EQUAL;
             desc.DepthStencilState.StencilEnable = FALSE;
-            desc.BlendState.RenderTarget[0].RenderTargetWriteMask =
-                D3D12_COLOR_WRITE_ENABLE_ALL;
+            auto& blend = desc.BlendState.RenderTarget[0];
+            blend.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+            if (package::ValidRetainedState(raster_state)) {
+                using State = package::RetainedState;
+                const auto kind = static_cast<State>(raster_state);
+                const bool equal = kind == State::Light || kind == State::Postlight;
+                const bool darken = kind == State::Darken;
+                desc.RasterizerState.CullMode = D3D12_CULL_MODE_BACK;
+                desc.DepthStencilState.DepthEnable = TRUE;
+                desc.DepthStencilState.DepthWriteMask = equal || darken ? D3D12_DEPTH_WRITE_MASK_ZERO : D3D12_DEPTH_WRITE_MASK_ALL;
+                desc.DepthStencilState.DepthFunc = equal ? D3D12_COMPARISON_FUNC_EQUAL : D3D12_COMPARISON_FUNC_LESS_EQUAL;
+                if (kind == State::Shadow) blend.RenderTargetWriteMask = 0u;
+                if (equal || darken) {
+                    blend.BlendEnable = TRUE;
+                    blend.SrcBlend = darken ? D3D12_BLEND_ZERO : (kind == State::Postlight ? D3D12_BLEND_DEST_COLOR : D3D12_BLEND_ONE);
+                    blend.DestBlend = darken || kind == State::Postlight ? D3D12_BLEND_SRC_COLOR : D3D12_BLEND_ONE;
+                    blend.BlendOp = D3D12_BLEND_OP_ADD;
+                    blend.SrcBlendAlpha = D3D12_BLEND_ZERO;
+                    blend.DestBlendAlpha = D3D12_BLEND_ONE;
+                    blend.BlendOpAlpha = D3D12_BLEND_OP_ADD;
+                }
+            } else if (explicit_state && (raster_state & 3u) == 1u) {
+                blend.BlendEnable = TRUE;
+                blend.SrcBlend = D3D12_BLEND_ONE;
+                blend.DestBlend = D3D12_BLEND_ONE;
+                blend.BlendOp = D3D12_BLEND_OP_ADD;
+                blend.SrcBlendAlpha = D3D12_BLEND_ONE;
+                blend.DestBlendAlpha = D3D12_BLEND_ONE;
+                blend.BlendOpAlpha = D3D12_BLEND_OP_ADD;
+            }
             desc.SampleMask = UINT_MAX;
             desc.PrimitiveTopologyType =
                 D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
             desc.NumRenderTargets = 1u;
-            desc.RTVFormats[0] = DXGI_FORMAT_R32G32B32A32_FLOAT;
+            desc.RTVFormats[0] = explicit_state ? MapFormat(color_descriptor->format) : DXGI_FORMAT_R32G32B32A32_FLOAT;
             desc.DSVFormat = DXGI_FORMAT_D32_FLOAT;
             desc.SampleDesc.Count = 1u;
             PlatformState::PipelineSlot pipeline{};
             pipeline.shader_id = vertex_id;
+            pipeline.explicit_indexed_mesh = explicit_state;
+            if (explicit_state) {
+                pipeline.color_resource = color_descriptor->resource_id;
+                pipeline.depth_resource = depth_descriptor->resource_id;
+            }
 #if defined(NW11_PRODUCTION_EXPERIMENT) && NW11_PRODUCTION_EXPERIMENT
 #if NW11_VARIANT_RAY
             desc.PS = ::nw11::production::Code(::kNw11SceneRayQueryDxil);
@@ -4117,6 +4945,10 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
             }
             init_tables.clear();
             init_bound_resources.clear();
+            init_root_record = FindRootSignatureRecord(package_, instruction.operands[0].u32);
+            init_raster = init_root_record != nullptr && (init_root_record->family == "compute.nw06.raster_init" ||
+                          init_root_record->family == package::kRetainedInit);
+            if (init_raster) init_constant_count = 0u;
             if (init_root_signature == nullptr) {
                 return Fail(ExitCode::RootSignatureCreationFailed, "pipeline",
                             "root_signature_missing", "root_signature",
@@ -4158,6 +4990,15 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
             const std::size_t byte_limit =
                 static_cast<std::size_t>(init_constant_count) * 4u;
             for (const auto& parameter : package_.parameters) {
+#if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+                if (parameter.type == package::kRasterPartsType || parameter.type == package::kRetainedDrawsType) continue;
+#endif
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+                if (parameter.type == "film_overlay_v1") continue;
+#endif
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION || NW09_FORCE_STATEFUL_PACKAGE_MODEL
+                if (parameter.type == "film_scene_v1") continue;
+#endif
                 if (prefixed && parameter.name.rfind(prefix, 0u) != 0u) {
                     continue;
                 }
@@ -4189,12 +5030,18 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
             }
             D3D12_GPU_DESCRIPTOR_HANDLE handle{};
             const std::uint32_t resource_id = instruction.operands[2].u32;
+            const auto parameter = instruction.operands[0].u32;
+            const auto* binding = init_raster ? FindRootBinding(*init_root_record, parameter) : nullptr;
+            const bool read_srv = binding != nullptr && binding->usage == "srv";
             for (const auto& candidate : state->resources) {
                 if (candidate.resource_id != resource_id ||
                     !candidate.has_descriptor) {
                     continue;
                 }
                 handle = candidate.gpu_handle;
+#if NW06_COMPILE_COMBINED_BINDINGS
+                if (read_srv && candidate.has_srv_descriptor) handle = candidate.srv_gpu_handle;
+#endif
                 break;
             }
             if (handle.ptr == 0u) {
@@ -4205,8 +5052,10 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                             "init.set_descriptor_table",
                             "initialization descriptor target has no descriptor");
             }
-            init_tables.emplace_back(instruction.operands[0].u32, handle);
-            init_bound_resources.push_back(resource_id);
+            const auto usage_state = read_srv
+                ? D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE : D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+            init_tables.emplace_back(parameter, handle);
+            init_bound_resources.emplace_back(resource_id, usage_state);
 #endif
         } else if (NW06_IF_GPU_INITIALIZATION(instruction.opcode == "init.dispatch")) {
 #if NW06_COMPILE_GPU_INITIALIZATION
@@ -4266,27 +5115,21 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
             ID3D12GraphicsCommandList* list = frame.command_list;
             ID3D12DescriptorHeap* heaps[1] = {state->cbv_srv_uav_heap};
             list->SetDescriptorHeaps(1u, heaps);
-            for (const std::uint32_t resource_id :
-                 init_bound_resources) {
+            for (const auto& [resource_id, usage_state] : init_bound_resources) {
                 for (auto& slot : state->resources) {
                     if (slot.resource_id != resource_id ||
                         slot.resource == nullptr) {
                         continue;
                     }
-                    if (slot.state !=
-                        D3D12_RESOURCE_STATE_UNORDERED_ACCESS) {
+                    if (slot.state != usage_state) {
                         D3D12_RESOURCE_BARRIER barrier{};
-                        barrier.Type =
-                            D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+                        barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
                         barrier.Transition.pResource = slot.resource;
                         barrier.Transition.StateBefore = slot.state;
-                        barrier.Transition.StateAfter =
-                            D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-                        barrier.Transition.Subresource =
-                            D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+                        barrier.Transition.StateAfter = usage_state;
+                        barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
                         list->ResourceBarrier(1u, &barrier);
-                        slot.state =
-                            D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+                        slot.state = usage_state;
                     }
                 }
             }
@@ -4302,6 +5145,18 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
             list->Dispatch(instruction.operands[0].u32,
                            instruction.operands[1].u32,
                            instruction.operands[2].u32);
+            if (init_raster) {
+                for (const auto& [resource_id, usage_state] : init_bound_resources) {
+                    if (usage_state != D3D12_RESOURCE_STATE_UNORDERED_ACCESS) continue;
+                    for (const auto& slot : state->resources) {
+                        if (slot.resource_id != resource_id || slot.resource == nullptr) continue;
+                        D3D12_RESOURCE_BARRIER barrier{};
+                        barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+                        barrier.UAV.pResource = slot.resource;
+                        list->ResourceBarrier(1u, &barrier);
+                    }
+                }
+            }
             if (FAILED(list->Close())) {
                 return Fail(ExitCode::CommandListRecordingFailed,
                             "command_list", "command_list_close_failed",
@@ -4534,6 +5389,32 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                     D3D12_TEXTURE_DATA_PITCH_ALIGNMENT));
             }
 #endif
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION || NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+            const package::ParameterRecord* immutable_payload = nullptr;
+            const auto& upload_target = placement->descriptor;
+            const bool raster_table = upload_target.pass_family == "compute.nw06.raster_init" &&
+                upload_target.binding_slot == 8u && upload_target.usage == "srv";
+            const bool retained_table = upload_target.pass_family == package::kRetainedInit && upload_target.usage == "srv";
+            if (raster_table || retained_table
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+                || (!state->cues.empty() && upload_target.usage == "srv")
+#endif
+            ) {
+                const auto name = "nw.buffer.init." + std::to_string(resource_id);
+                const auto found = std::find_if(package_.parameters.begin(), package_.parameters.end(),
+                    [&](const auto& p) {
+                        if (p.name != name) return false;
+                        if (raster_table) return p.type == package::kRasterPartsType;
+                        if (retained_table) return p.type == package::kRetainedDrawsType;
+                        return p.type == "film_scene_v1" || p.type == "film_overlay_v1";
+                    });
+                if (found == package_.parameters.end() || found->value.size() != upload_bytes)
+                    return Fail(ExitCode::PackageValidationFailed, "package_validation",
+                                "invalid_immutable_payload", "resource", name, "missing or wrong size",
+                                "init.upload_resource", "immutable initialization payload does not match the SRV");
+                immutable_payload = &*found;
+            }
+#endif
             if (state->frames.empty() || state->frames[0].upload == nullptr ||
                 state->frames[0].upload_size <
                     upload_bytes) {
@@ -4575,6 +5456,11 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                             "per-frame upload ring Map failed");
             }
             std::memset(mapped, 0, static_cast<std::size_t>(upload_bytes));
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION || NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+            if (immutable_payload != nullptr) {
+                std::memcpy(mapped, immutable_payload->value.data(), immutable_payload->value.size());
+            } else
+#endif
 #if NW05_COMPILE_PROCEDURAL_TEXTURE_UPLOAD
             if (placement->descriptor.kind == "texture2d") {
                 std::uint32_t seed = 0u;
@@ -4659,16 +5545,31 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
             } else
 #endif
             {
-                std::size_t offset = 0u;
-                for (const auto& parameter : package_.parameters) {
-                    if (offset + parameter.value.size() >
-                        upload_bytes) {
-                        break;
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION || NW09_FORCE_STATEFUL_PACKAGE_MODEL
+                const auto table = std::find_if(package_.parameters.begin(),package_.parameters.end(),
+                    [](const package::ParameterRecord& p){ return p.type=="film_scene_v1"; });
+                if (resource_id==6u && table!=package_.parameters.end()) {
+                    std::memcpy(mapped,table->value.data(),table->value.size());
+                } else
+#endif
+                {
+                    std::size_t offset = 0u;
+                    for (const auto& parameter : package_.parameters) {
+#if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+                        if (parameter.type == package::kRasterPartsType || parameter.type == package::kRetainedDrawsType) continue;
+#endif
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+                        if (parameter.type == "film_overlay_v1") continue;
+#endif
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION || NW09_FORCE_STATEFUL_PACKAGE_MODEL
+                        if (parameter.type == "film_scene_v1") continue;
+#endif
+                        if (offset + parameter.value.size() > upload_bytes) break;
+                        std::memcpy(
+                            static_cast<std::uint8_t*>(mapped) + offset,
+                            parameter.value.data(), parameter.value.size());
+                        offset += parameter.value.size();
                     }
-                    std::memcpy(
-                        static_cast<std::uint8_t*>(mapped) + offset,
-                        parameter.value.data(), parameter.value.size());
-                    offset += parameter.value.size();
                 }
             }
             D3D12_RANGE write_range{0u,
@@ -4748,6 +5649,10 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
             frame.fence_value = fence_value;
         }
     }
+#if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+    const ExitCode draw_status = submit_retained_draws();
+    if (draw_status != ExitCode::Success) return draw_status;
+#endif
     // Initialization is complete only when the ordered upload/copy submissions
     // have retired.  This also releases upload-ring ownership to the frame
     // ring before the first render tick.
@@ -4755,6 +5660,94 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
         const ExitCode wait = WaitForAllFrames("initialization_complete");
         if (wait != ExitCode::Success) return wait;
     }
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+    if(whole_dxr_requested_) {
+        auto& frame=state->frames.front();
+        whole_dxr::ComPtr<ID3D12GraphicsCommandList4> list4;
+        const HRESULT list_hr=frame.command_list->QueryInterface(IID_PPV_ARGS(&list4));
+        if(FAILED(list_hr)){
+            const auto code=list_hr==E_NOINTERFACE?ExitCode::OptionalFeatureUnsupported:ExitCode::CommandListRecordingFailed;
+            whole_dxr::ReportStartupCall(whole_dxr::StartupApi("as_submit","query_list4",list_hr),static_cast<int>(code),state->device);
+            return Fail(code,"capability","nw23_command_list4_unavailable","DXR","ID3D12GraphicsCommandList4",
+                        PipelineFailureDetails(list_hr,state->device),"init.nw23","Inline ray command interface unavailable");
+        }
+        const HRESULT allocatorHr=frame.allocator->Reset();
+        const HRESULT resetHr=FAILED(allocatorHr)?allocatorHr:frame.command_list->Reset(frame.allocator,nullptr);
+        if(FAILED(resetHr)){
+            constexpr auto code=ExitCode::CommandListRecordingFailed;
+            whole_dxr::ReportStartupCall(whole_dxr::StartupApi("as_submit",FAILED(allocatorHr)?"reset_allocator":"reset_list",resetHr),
+                                        static_cast<int>(code),state->device);
+            return Fail(code,"command_list","nw23_as_reset_failed","DXR",
+                        "reset",PipelineFailureDetails(resetHr,state->device),"init.nw23","Acceleration build command list could not reset");
+        }
+        auto& native=state->whole_ray;
+        if(!native.Record(state->device,list4.Get(),state->queue,whole_dxr_plan_)){
+            constexpr auto code=ExitCode::ResourceAllocationFailed;
+            whole_dxr::ReportStartupCall(native.failure,static_cast<int>(code),state->device);
+            return Fail(code,"resource","nw23_as_setup_failed","DXR",
+                        "static acceleration structures and timestamp query",native.failure.operation,"init.nw23","Acceleration setup failed");
+        }
+        NoteEngineAllocation(native.peak,0,false,false,false);
+        const auto budget=CheckMemoryBudget("nw23_as_peak");
+        if(budget!=ExitCode::Success) return budget;
+        const HRESULT closeHr=frame.command_list->Close();
+        if(FAILED(closeHr)){
+            constexpr auto code=ExitCode::CommandListRecordingFailed;
+            whole_dxr::ReportStartupCall(whole_dxr::StartupApi("as_submit","close_list",closeHr),static_cast<int>(code),state->device);
+            return Fail(code,"command_list","nw23_as_close_failed","DXR",
+                        "closed",PipelineFailureDetails(closeHr,state->device),"init.nw23","Acceleration build recording could not close");
+        }
+        ID3D12CommandList* commands[]={frame.command_list};
+        state->queue->ExecuteCommandLists(1,commands);
+        frame.fence_value=next_fence_value_++;
+        const HRESULT signalHr=state->queue->Signal(state->fence,frame.fence_value);
+        if(FAILED(signalHr)){
+            constexpr auto code=ExitCode::GpuSubmissionFailed;
+            whole_dxr::ReportStartupCall(whole_dxr::StartupApi("as_submit","signal",signalHr),static_cast<int>(code),state->device);
+            return Fail(code,"gpu_execution","nw23_as_signal_failed","DXR",
+                        "signaled",PipelineFailureDetails(signalHr,state->device),"init.nw23","Acceleration submission did not signal");
+        }
+        const auto wait=WaitForAllFrames("nw23_as_build");
+        if(wait!=ExitCode::Success){
+            whole_dxr::ReportStartupCall(whole_dxr::StartupCheck("as_submit","retire"),static_cast<int>(wait),state->device);
+            return wait;
+        }
+        if(!native.Finish()){
+            constexpr auto code=ExitCode::ComputeVerificationFailed;
+            whole_dxr::ReportStartupCall(native.failure,static_cast<int>(code),state->device);
+            return Fail(code,"gpu_execution","nw23_as_timing_failed","DXR",
+                        "valid GPU timestamps",native.failure.operation,"init.nw23","Acceleration build timestamp readback failed");
+        }
+        RemoveEngineResourceAllocation(native.peak-native.retained);
+        whole_dxr_ready_=true;
+    }
+#endif
+#if defined(NW13_INLINE_RAY)
+    {
+        auto& frame = state->frames.front();
+        if (FAILED(frame.allocator->Reset()) ||
+            FAILED(frame.command_list->Reset(frame.allocator, nullptr)) ||
+            !state->film_ray.Record(state->device, frame.command_list) ||
+            FAILED(frame.command_list->Close())) {
+            return Fail(ExitCode::ResourceAllocationFailed, "resource", "nw13_acceleration_setup",
+                        "inline_ray", "recorded within budget", "failed", "initialization_complete",
+                        "NW-13 swept acceleration structure setup failed");
+        }
+        ID3D12CommandList* commands[] = {frame.command_list};
+        state->queue->ExecuteCommandLists(1, commands);
+        frame.fence_value = next_fence_value_++;
+        if (FAILED(state->queue->Signal(state->fence, frame.fence_value))) {
+            return Fail(ExitCode::GpuSubmissionFailed, "gpu_execution", "nw13_acceleration_signal",
+                        "inline_ray", "submitted", "failed", "initialization_complete",
+                        "NW-13 acceleration structure submission failed");
+        }
+        const auto wait = WaitForAllFrames("nw13_acceleration_build");
+        if (wait != ExitCode::Success) return wait;
+        NoteEngineAllocation(state->film_ray.bytes, state->film_ray.upload, false, false, false);
+        std::printf("NW13_AS_COMMITTED_BYTES=%llu\n",
+                    static_cast<unsigned long long>(state->film_ray.bytes + state->film_ray.upload));
+    }
+#endif
 #if defined(NW11_PRODUCTION_EXPERIMENT) && NW11_PRODUCTION_EXPERIMENT && NW11_VARIANT_RAY
     // Reuse the production queue and retirement path for the one-time
     // graph-generated instance readback. All optional allocations use the
@@ -4832,11 +5825,12 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                         "deterministic pipeline creation failure seam");
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
         } else if (instruction.opcode == "init.upload_history_state") {
-            if (!require_operands(instruction, 2u) ||
-                instruction.operands[0].type !=
-                    package::OperandType::ResourceRef ||
+            if (instruction.operands.size() != 2u ||
+                instruction.operands[0].type != package::OperandType::ResourceRef ||
                 instruction.operands[1].type != package::OperandType::U32) {
-                return last_exit_;
+                return Fail(ExitCode::PackageValidationFailed, "package_validation",
+                            "history_upload_operands", "operands", "resource_ref,u32",
+                            "invalid", "init.upload_history_state", "invalid History upload operands");
             }
             const package::HistoryRecord* history = nullptr;
             for (const auto& candidate : package_.history) {
@@ -4875,6 +5869,7 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
     // preview's tick makes the next render execute zero steps and present the
     // new package's initial state.
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    sampled_history_cache_ = {};
     history_simulation_tick_ = 0u;
     history_pending_ticks_ = 0u;
     history_steps_executed_ = 0u;
@@ -4891,11 +5886,57 @@ std::uint64_t PackagePlayer::EffectiveTimelineTick(
     return tick % timeline_duration_ticks_;
 }
 
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+bool PackagePlayer::SelectFrameRange(std::uint64_t tick, FrameSelection& out) {
+    out.count = frame_ops_.size();
+    out.tick = EffectiveTimelineTick(tick);
+    if (platform_ != nullptr && !platform_->cues.empty()) {
+        const auto& cues = platform_->cues;
+        const auto active = std::partition_point(cues.begin(), cues.end(),
+            [tick](const auto& cue) { return cue.end <= tick; });
+        if (active == cues.end() || tick < active->begin) {
+            Fail(ExitCode::InvalidArguments, "timeline", "tick_outside_cue_schedule",
+                 "tick", "[0," + std::to_string(cues.back().end) + ")", std::to_string(tick),
+                 "renderAtTick", "there is no scene or credit at this absolute tick");
+            return false;
+        }
+        out.first = active->first;
+        out.count = active->past - active->first;
+        out.tick = active->local + (tick - active->begin);
+        out.global_clock_op = active->global_clock_op;
+        out.composed = true;
+    }
+    return true;
+}
+#endif
+
 ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
+#if defined(_WIN32) && defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+    std::array<std::uint32_t,2> ray_ids{}; std::uint32_t ray_count=0;
+#endif
     // Frame planning was completed during initialization.  This loop performs
     // no graph traversal, reflection, readback, or engine-owned heap allocation.
 #if defined(_WIN32)
-    const std::uint64_t frame_tick = EffectiveTimelineTick(tick);
+#if NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    const auto frame_tick = EffectiveTimelineTick(tick);
+    const auto& operations = frame_ops_;
+    constexpr bool composed = false;
+#else
+    FrameSelection selected;
+    if (!SelectFrameRange(tick, selected)) return last_exit_;
+    auto frame_tick = selected.tick;
+    const auto operations = std::span<const FrameOp>(frame_ops_).subspan(selected.first, selected.count);
+    const bool composed = selected.composed;
+#endif
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    // Previous successful submission owns both tags. Clear the published
+    // state while recording; only a successfully retired/submitted frame
+    // publishes new tags. GPU commands use the same ordered direct queue.
+    const auto cached_samples = sampled_history_cache_;
+    sampled_history_cache_ = {};
+    std::uint64_t sample_tick = SampledHistoryCache::invalid;
+    std::uint64_t predecessor_tick_to_publish = SampledHistoryCache::invalid;
+#endif
     PlatformState* state = platform_.get();
     if (state == nullptr || state->queue == nullptr) {
         return Fail(ExitCode::CommandListRecordingFailed, "command_list",
@@ -4903,6 +5944,9 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
                     "unavailable", "renderAtTick",
                     "frame execution requires an initialized direct queue");
     }
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+    state->nw23_timed_out_frame_fence = 0u;
+#endif
     const std::size_t slot_index =
         static_cast<std::size_t>(frames_rendered_ % frames_in_flight_);
     auto& frame = state->frames[slot_index];
@@ -4918,8 +5962,14 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
         }
         frame.fence_value = 0u;
     }
+#if NW_PLAYER_DLSS
+    if(!state->reconstruction.checkRetired(static_cast<UINT>(slot_index)))
+        return Fail(ExitCode::ComputeVerificationFailed,"reconstruction",state->reconstruction.stage,
+            "DLSS output","completely evaluated","invalid or incomplete","renderAtTick",
+            "The previous GPU slot reported an incomplete reconstructed image; reopen or select Common");
+#endif
 #if NW_PLAYER_DIAGNOSTICS
-    instrumentation_.BeginFrame(frame_tick);
+    instrumentation_.BeginFrame(composed ? tick : frame_tick);
 #endif
     if (FAILED(frame.allocator->Reset()) ||
         FAILED(frame.command_list->Reset(frame.allocator, nullptr))) {
@@ -4940,8 +5990,14 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
     if (heap_count > 0u) {
         list->SetDescriptorHeaps(heap_count, heaps);
     }
-    for (auto& slot : state->resources) {
-        slot.uav_accessed_in_frame = false;
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    // The following frame may jump to any cue but still writes the very same
+    // output and scratch. Preserve last access across lists on the same queue:
+    // first use emits a UAV barrier even when there is no state transition.
+    if (!selected.composed)
+#endif
+    {
+        for (auto& slot : state->resources) slot.uav_accessed_in_frame = false;
     }
 
 #if NW_PLAYER_DIAGNOSTICS
@@ -4959,21 +6015,35 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
         list->EndQuery(state->timestamp_heap, D3D12_QUERY_TYPE_TIMESTAMP, 0u);
     }
 #endif
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    auto& stage_profile = state->stage_profile;
+    stage_profile.Start(list, frames_rendered_, composed ? tick : frame_tick);
+#endif
     bool present_requested = false;
+#if NW_PLAYER_DLSS
+    bool dlss_evaluated = false;
+#endif
     // frame.set_timeline updates this bounded state in emitted instruction
     // order.  The supplied render tick advances the selected parameter without
     // allocating, reflecting, or re-planning anything.
-    bool timeline_override = timeline_override_active_;
+    bool timeline_override = !composed && timeline_override_active_;
     std::uint32_t timeline_parameter = timeline_parameter_id_;
     std::uint64_t timeline_value = timeline_tick_;
     // Latest package binding state.  frame.present temporarily switches to the
     // player display root signature/pipeline and must restore this state for a
     // following package dispatch.
     ID3D12RootSignature* package_root_signature = nullptr;
+#if defined(NW13_INLINE_RAY)
+    std::uint32_t package_root_id = 0u;
+    auto bind_sample_tlas = [&]() {
+        film::BindSampleRootTlas(list, package_root_id, state->film_ray.top->GetGPUVirtualAddress());
+    };
+#endif
     bool package_has_constants = false;
     std::uint32_t package_constant_root = 0u;
     std::uint32_t package_constant_count = 0u;
     std::int32_t package_time_byte_offset = -1;
+    std::uint8_t package_time_tick_kind = 0u;
     std::int32_t package_simulation_tick_byte_offset = -1;
     std::array<std::uint32_t, package::kMaxRootSignatureDwordCost>
         package_constant_values{};
@@ -4987,9 +6057,18 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
     bool history_schedule_done = false;
     auto record_history_schedule = [&]() -> ExitCode {
         if (package_.history.empty()) return ExitCode::Success;
-        const std::uint64_t target_sim =
-            tick / package::kTimelineTicksPerSimulationTick;
-        if (target_sim < history_simulation_tick_) {
+        const bool sampled = UsesSampledSceneHistory(package_);
+        const std::uint64_t render_sample_tick = sampled
+            ? SceneHistoryRenderTick(package_, frame_tick) : 0u;
+        const std::uint64_t target_sim = sampled
+            ? render_sample_tick / package::kTimelineTicksPerSimulationTick
+            : tick / package::kTimelineTicksPerSimulationTick;
+        if (sampled && sampled_history_reuse_enabled_) {
+            sample_tick = render_sample_tick;
+            predecessor_tick_to_publish = (target_sim ? target_sim - 1u : 0u) *
+                package::kTimelineTicksPerSimulationTick;
+        }
+        if (!sampled && target_sim < history_simulation_tick_) {
             return Fail(ExitCode::InvalidArguments, "history",
                         "history_backward_seek_requires_reinitialization",
                         "simulation_tick",
@@ -4998,17 +6077,9 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
                         "device playback cannot rewind History state without "
                         "an explicit reinitialization/checkpoint restore");
         }
-        const std::uint64_t required = target_sim - history_simulation_tick_;
-        const std::uint64_t processed =
-            history_work_cap_ == 0u
-                ? required
-                : std::min<std::uint64_t>(required, history_work_cap_);
-        std::vector<const FrameOp*> steps;
-        for (const auto& candidate : frame_ops_) {
-            if (candidate.type == FrameOp::Type::SimulationStep) {
-                steps.push_back(&candidate);
-            }
-        }
+        const std::uint64_t required = sampled ? 1u : target_sim - history_simulation_tick_;
+        const std::uint64_t processed = sampled || history_work_cap_ == 0u
+                ? required : (std::min<std::uint64_t>)(required, history_work_cap_);
         auto find_slot = [&](std::uint32_t resource_id)
             -> PlatformState::ResourceSlot* {
             for (auto& slot : state->resources) {
@@ -5118,11 +6189,16 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
             return ExitCode::Success;
         };
         for (std::uint64_t iteration = 0u; iteration < processed; ++iteration) {
-            const std::uint64_t next_tick =
-                history_simulation_tick_ + iteration + 1u;
-            const bool loop_boundary =
+            // Sampled History doesn't replay from the prior physical frame:
+            // it reconstructs exactly one absolute predecessor into owned
+            // state. Tick zero seeds the buffer even when feedback is gated.
+            const std::uint64_t next_tick = sampled ? (target_sim ? target_sim - 1u : 0u)
+                : history_simulation_tick_ + iteration + 1u;
+            const bool loop_boundary = !sampled &&
                 loop_sim_ticks > 0u && next_tick % loop_sim_ticks == 0u;
-            for (const FrameOp* step : steps) {
+            for (const auto& operation : frame_ops_) {
+                if (operation.type != FrameOp::Type::SimulationStep) continue;
+                const auto* step = &operation;
                 const package::HistoryRecord* history = nullptr;
                 for (const auto& candidate : package_.history) {
                     if (candidate.state_id == step->history_state_id) {
@@ -5158,97 +6234,130 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
                     ++history_loop_resets_;
                     continue;
                 }
-                if (!transition(current,
-                                D3D12_RESOURCE_STATE_UNORDERED_ACCESS) ||
-                    !transition(previous,
-                                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)) {
-                    return Fail(ExitCode::ResourceAllocationFailed, "resource",
-                                "history_transition_failed", "resources",
-                                "available", "missing", "renderAtTick",
-                                "History state transition failed");
+                const auto predecessor_tick = next_tick * package::kTimelineTicksPerSimulationTick;
+                using Reuse = SampledHistoryCache::Reuse;
+                const Reuse reuse = sampled && sampled_history_reuse_enabled_
+                    ? cached_samples.Select(predecessor_tick) : Reuse::Rebuild;
+                if (reuse == Reuse::Previous) {
+                    if (!transition(previous, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE))
+                        return Fail(ExitCode::ResourceAllocationFailed, "resource",
+                            "history_reuse_transition_failed", "previous", "available",
+                            "missing", "renderAtTick", "cached predecessor unavailable");
+                    const auto query = stage_profile.Begin(list, "history_reuse_previous",
+                        step->instruction_index, 0u, predecessor_tick);
+                    stage_profile.End(list, query);
+                    continue;
                 }
-                if (package_root_signature != nullptr) {
-                    list->SetComputeRootSignature(package_root_signature);
-                }
+                if (reuse == Reuse::Rebuild) {
+                    if (!transition(current,
+                                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS) ||
+                        !transition(previous,
+                                    D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)) {
+                        return Fail(ExitCode::ResourceAllocationFailed, "resource",
+                                    "history_transition_failed", "resources",
+                                    "available", "missing", "renderAtTick",
+                                    "History state transition failed");
+                    }
+                    if (package_root_signature != nullptr) {
+                        list->SetComputeRootSignature(package_root_signature);
+                        if (sampled) {
+                            // Preserve immutable scene and globally prepared UAV
+                            // bindings when restoring the sample root. The current
+                            // output is then explicitly rebound below.
+                            for (std::size_t root_parameter=0;root_parameter<package_tables.size();++root_parameter)
+                                if (package_table_valid[root_parameter])
+                                    list->SetComputeRootDescriptorTable(static_cast<UINT>(root_parameter),package_tables[root_parameter]);
+                        }
+                    }
 #if NW06_COMPILE_COMBINED_BINDINGS
-                const D3D12_GPU_DESCRIPTOR_HANDLE previous_handle =
-                    previous->has_srv_descriptor
-                        ? previous->srv_gpu_handle
-                        : previous->gpu_handle;
+                    const D3D12_GPU_DESCRIPTOR_HANDLE previous_handle =
+                        previous->has_srv_descriptor
+                            ? previous->srv_gpu_handle
+                            : previous->gpu_handle;
 #else
-                const D3D12_GPU_DESCRIPTOR_HANDLE previous_handle =
-                    previous->gpu_handle;
+                    const D3D12_GPU_DESCRIPTOR_HANDLE previous_handle =
+                        previous->gpu_handle;
 #endif
-                list->SetComputeRootDescriptorTable(2u, previous_handle);
-                list->SetComputeRootDescriptorTable(1u, current->gpu_handle);
-                if (package_has_constants &&
-                    package_constant_count > 0u) {
-                    std::array<std::uint32_t,
-                               package::kMaxRootSignatureDwordCost>
-                        tick_values = package_constant_values;
-                    const std::uint64_t simulation_tick =
-                        history_simulation_tick_ + iteration + 1u;
-                    bool updated = false;
-                    if (package_time_byte_offset >= 0 &&
-                        static_cast<std::uint32_t>(
-                            package_time_byte_offset) + 4u <=
-                            package_constant_count * 4u) {
-                        const float tick_seconds = static_cast<float>(
-                            simulation_tick *
-                            package::kTimelineTicksPerSimulationTick);
-                        std::memcpy(
-                            reinterpret_cast<std::uint8_t*>(
-                                tick_values.data()) +
-                                package_time_byte_offset,
-                            &tick_seconds, sizeof(tick_seconds));
-                        updated = true;
+                    if (!sampled) list->SetComputeRootDescriptorTable(2u, previous_handle);
+#if defined(NW13_INLINE_RAY)
+                    if (sampled) bind_sample_tlas();
+#endif
+                    list->SetComputeRootDescriptorTable(1u, current->gpu_handle);
+                    if (package_has_constants &&
+                        package_constant_count > 0u) {
+                        std::array<std::uint32_t,
+                                   package::kMaxRootSignatureDwordCost>
+                            tick_values = package_constant_values;
+                        const std::uint64_t simulation_tick = next_tick;
+                        bool updated = false;
+                        if (package_time_byte_offset >= 0 &&
+                            static_cast<std::uint32_t>(
+                                package_time_byte_offset) + 4u <=
+                                package_constant_count * 4u) {
+                            WriteTimelineTick(
+                                tick_values.data(),
+                                static_cast<std::uint32_t>(package_time_byte_offset),
+                                4u, package_time_tick_kind,
+                                simulation_tick * package::kTimelineTicksPerSimulationTick);
+                            updated = true;
+                        }
+                        if (package_simulation_tick_byte_offset >= 0 &&
+                            static_cast<std::uint32_t>(
+                                package_simulation_tick_byte_offset) + 4u <=
+                                package_constant_count * 4u) {
+                            // Publish the exact integer tick as raw 32-bit bits.
+                            // Consumers must read it with asuint instead of
+                            // dividing a float32 timeline value (which loses
+                            // low bits above 2^24).
+                            const std::uint32_t simulation_tick_bits =
+                                static_cast<std::uint32_t>(simulation_tick);
+                            std::memcpy(
+                                reinterpret_cast<std::uint8_t*>(
+                                    tick_values.data()) +
+                                    package_simulation_tick_byte_offset,
+                                &simulation_tick_bits,
+                                sizeof(simulation_tick_bits));
+                            updated = true;
+                        }
+                        if (updated) {
+                            list->SetComputeRoot32BitConstants(
+                                package_constant_root, package_constant_count,
+                                tick_values.data(), 0u);
+                        }
                     }
-                    if (package_simulation_tick_byte_offset >= 0 &&
-                        static_cast<std::uint32_t>(
-                            package_simulation_tick_byte_offset) + 4u <=
-                            package_constant_count * 4u) {
-                        // Publish the exact integer tick as raw 32-bit bits.
-                        // Consumers must read it with asuint instead of
-                        // dividing a float32 timeline value (which loses
-                        // low bits above 2^24).
-                        const std::uint32_t simulation_tick_bits =
-                            static_cast<std::uint32_t>(simulation_tick);
-                        std::memcpy(
-                            reinterpret_cast<std::uint8_t*>(
-                                tick_values.data()) +
-                                package_simulation_tick_byte_offset,
-                            &simulation_tick_bits,
-                            sizeof(simulation_tick_bits));
-                        updated = true;
+                    ID3D12PipelineState* pipeline = nullptr;
+                    for (const auto& candidate : state->pipelines) {
+                        if (candidate.shader_id == step->shader_id) {
+                            pipeline = candidate.pipeline_state;
+                            break;
+                        }
                     }
-                    if (updated) {
-                        list->SetComputeRoot32BitConstants(
-                            package_constant_root, package_constant_count,
-                            tick_values.data(), 0u);
+                    if (pipeline == nullptr) {
+                        return Fail(ExitCode::PipelineStateCreationFailed,
+                                    "pipeline", "history_pipeline_missing",
+                                    "shader_id", std::to_string(step->shader_id),
+                                    "missing", "renderAtTick",
+                                    "History simulation pipeline was not created");
                     }
+                    list->SetPipelineState(pipeline);
+                    const auto sample_query = stage_profile.Begin(list, "history_sample",
+                        step->instruction_index, step->shader_id, predecessor_tick);
+                    list->Dispatch(step->group_x, step->group_y, step->group_z);
+                    stage_profile.End(list, sample_query);
+                    ++history_steps_executed_;
+                    D3D12_RESOURCE_BARRIER uav{};
+                    uav.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+                    uav.UAV.pResource = current->resource;
+                    list->ResourceBarrier(1u, &uav);
+                    ++stats_.uav_barrier_count;
+                } else {
+                    // The preceding frame left its raw current sample in
+                    // this persistent producer, before feedback. The copy
+                    // below promotes it without another raster dispatch.
+                    const auto query = stage_profile.Begin(list, "history_reuse_current",
+                        step->instruction_index, 0u, predecessor_tick);
+                    stage_profile.End(list, query);
                 }
-                ID3D12PipelineState* pipeline = nullptr;
-                for (const auto& candidate : state->pipelines) {
-                    if (candidate.shader_id == step->shader_id) {
-                        pipeline = candidate.pipeline_state;
-                        break;
-                    }
-                }
-                if (pipeline == nullptr) {
-                    return Fail(ExitCode::PipelineStateCreationFailed,
-                                "pipeline", "history_pipeline_missing",
-                                "shader_id", std::to_string(step->shader_id),
-                                "missing", "renderAtTick",
-                                "History simulation pipeline was not created");
-                }
-                list->SetPipelineState(pipeline);
-                list->Dispatch(step->group_x, step->group_y, step->group_z);
-                ++history_steps_executed_;
-                D3D12_RESOURCE_BARRIER uav{};
-                uav.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
-                uav.UAV.pResource = current->resource;
-                list->ResourceBarrier(1u, &uav);
-                ++stats_.uav_barrier_count;
                 if (!transition(current, D3D12_RESOURCE_STATE_COPY_SOURCE) ||
                     !transition(previous, D3D12_RESOURCE_STATE_COPY_DEST)) {
                     return Fail(ExitCode::ResourceAllocationFailed, "resource",
@@ -5256,9 +6365,13 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
                                 "available", "missing", "renderAtTick",
                                 "History ping-pong copy transition failed");
                 }
-                list->CopyBufferRegion(
-                    previous->resource, 0u, current->resource, 0u,
-                    static_cast<UINT>(history->initial_state.size()));
+                const auto history_bytes = sampled
+                    ? static_cast<std::uint64_t>(history->values_per_element) * history->element_count * sizeof(float)
+                    : history->initial_state.size();
+                const auto history_copy_query = stage_profile.Begin(list, "history_copy",
+                    step->instruction_index, 0u, predecessor_tick);
+                list->CopyBufferRegion(previous->resource, 0u, current->resource, 0u, history_bytes);
+                stage_profile.End(list, history_copy_query);
                 if (!transition(previous,
                                 D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE) ||
                     !transition(current,
@@ -5270,13 +6383,19 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
                 }
             }
         }
-        history_simulation_tick_ += processed;
+        history_simulation_tick_ = sampled ? target_sim : history_simulation_tick_ + processed;
         history_pending_ticks_ = target_sim - history_simulation_tick_;
         return ExitCode::Success;
     };
 #endif
     // NW08 overlay insertion point: per-frame pass timing begins here.
-    for (const auto& op : frame_ops_) {
+    for (const auto& op : operations) {
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+        if (op.instruction_index == selected.global_clock_op) {
+            frame_tick = tick;
+            timeline_override = false;
+        }
+#endif
         if (state->package_heap != nullptr) {
             for (std::size_t alias_index = 0u;
                  alias_index < plan_.alias_barriers.size(); ++alias_index) {
@@ -5360,6 +6479,10 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
                 list->SetComputeRootSignature(root);
 #endif
                 package_root_signature = root;
+#if defined(NW13_INLINE_RAY)
+                package_root_id = op.root_parameter;
+                bind_sample_tlas();
+#endif
                 break;
             }
             case FrameOp::Type::SetRootConstants:
@@ -5390,17 +6513,25 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
                             timeline_applied = true;
                             package_time_byte_offset =
                                 op.parameter_offsets[entry];
+                            package_time_tick_kind = op.parameter_tick_kinds[entry];
                             break;
                         }
                     }
                     if (!timeline_applied && op.time_byte_offset >= 0 &&
                         static_cast<std::uint32_t>(op.time_byte_offset) + 4u <=
                             op.constant_count * 4u) {
-                        const float time_value = static_cast<float>(frame_tick);
-                        std::memcpy(
-                            reinterpret_cast<std::uint8_t*>(values.data()) +
-                                op.time_byte_offset,
-                            &time_value, sizeof(time_value));
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+                        if (selected.composed) {
+                            WriteTimelineTick(values.data(), static_cast<std::uint32_t>(op.time_byte_offset),
+                                              4u, op.time_tick_kind, frame_tick);
+                            package_time_tick_kind = op.time_tick_kind;
+                        } else
+#endif
+                        {
+                            const float time_value = static_cast<float>(frame_tick);
+                            std::memcpy(reinterpret_cast<std::uint8_t*>(values.data()) +
+                                            op.time_byte_offset, &time_value, sizeof(time_value));
+                        }
                         package_time_byte_offset = op.time_byte_offset;
                     }
                     if (op.simulation_tick_byte_offset >= 0 &&
@@ -5539,9 +6670,11 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
             case FrameOp::Type::SetGraphicsPipeline: {
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
                 ID3D12PipelineState* pipeline = nullptr;
+                bool explicit_mesh = false;
                 for (const auto& candidate : state->pipelines) {
                     if (candidate.shader_id == op.shader_id) {
                         pipeline = candidate.pipeline_state;
+                        explicit_mesh = candidate.explicit_indexed_mesh;
                         break;
                     }
                 }
@@ -5556,7 +6689,7 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
 #if !(defined(NW11_PRODUCTION_EXPERIMENT) && NW11_PRODUCTION_EXPERIMENT && NW11_VARIANT_MESH)
                 list->IASetPrimitiveTopology(
                     D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-                for (auto& slot : state->resources) {
+                if (!explicit_mesh) for (auto& slot : state->resources) {
                     const package::ResourceDescriptor* descriptor =
                         FindPackageResource(package_, slot.resource_id);
                     if (descriptor == nullptr || slot.resource == nullptr) {
@@ -5584,6 +6717,66 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
                 state->graphics_pipeline_shader = op.shader_id;
                 break;
 #endif
+            }
+            case FrameOp::Type::SetIndexedMesh: {
+                PlatformState::ResourceSlot* vertices = nullptr;
+                PlatformState::ResourceSlot* indices = nullptr;
+                for (auto& slot : state->resources) {
+                    if (slot.resource_id == op.resource_a) vertices = &slot;
+                    if (slot.resource_id == op.resource_b) indices = &slot;
+                }
+                const auto* vertex_desc = FindPackageResource(package_, op.resource_a);
+                const auto* index_desc = FindPackageResource(package_, op.resource_b);
+                if (vertices == nullptr || indices == nullptr || vertices->resource == nullptr ||
+                    indices->resource == nullptr || vertex_desc == nullptr || index_desc == nullptr) {
+                    return Fail(ExitCode::ResourceAllocationFailed, "resource", "indexed_mesh_missing",
+                                "mesh", "created", "missing", "renderAtTick", "explicit indexed mesh is unavailable");
+                }
+                auto transition = [&](PlatformState::ResourceSlot* slot, D3D12_RESOURCE_STATES after) {
+                    if (slot->state == after) return;
+                    D3D12_RESOURCE_BARRIER barrier{};
+                    barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+                    barrier.Transition.pResource = slot->resource;
+                    barrier.Transition.StateBefore = slot->state;
+                    barrier.Transition.StateAfter = after;
+                    barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+                    list->ResourceBarrier(1u, &barrier);
+                    slot->state = after;
+                };
+                transition(vertices, D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
+                transition(indices, D3D12_RESOURCE_STATE_INDEX_BUFFER);
+                D3D12_VERTEX_BUFFER_VIEW vb{};
+                vb.BufferLocation = vertices->resource->GetGPUVirtualAddress();
+                vb.SizeInBytes = static_cast<UINT>(vertex_desc->size_bytes);
+                vb.StrideInBytes = 32u;
+                D3D12_INDEX_BUFFER_VIEW ib{};
+                ib.BufferLocation = indices->resource->GetGPUVirtualAddress();
+                ib.SizeInBytes = static_cast<UINT>(index_desc->size_bytes);
+                ib.Format = DXGI_FORMAT_R32_UINT;
+                list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                list->IASetVertexBuffers(0u, 1u, &vb);
+                list->IASetIndexBuffer(&ib);
+                state->indexed_vertices = op.resource_a;
+                state->indexed_indices = op.resource_b;
+                break;
+            }
+            case FrameOp::Type::SetViewportScissor: {
+                const auto* color = FindPackageResource(package_, state->bound_color);
+                if (color == nullptr || op.viewport_width == 0u || op.viewport_height == 0u ||
+                    op.viewport_x > color->width || op.viewport_y > color->height ||
+                    op.viewport_width > color->width - op.viewport_x ||
+                    op.viewport_height > color->height - op.viewport_y) {
+                    return Fail(ExitCode::PackageValidationFailed, "package_validation", "package_viewport_scissor",
+                                "viewport", "inside bound attachment", "invalid", "renderAtTick",
+                                "viewport/scissor exceeds the bound color attachment");
+                }
+                const D3D12_VIEWPORT viewport{static_cast<float>(op.viewport_x), static_cast<float>(op.viewport_y),
+                    static_cast<float>(op.viewport_width), static_cast<float>(op.viewport_height), 0.0f, 1.0f};
+                const D3D12_RECT scissor{static_cast<LONG>(op.viewport_x), static_cast<LONG>(op.viewport_y),
+                    static_cast<LONG>(op.viewport_x + op.viewport_width), static_cast<LONG>(op.viewport_y + op.viewport_height)};
+                list->RSSetViewports(1u, &viewport);
+                list->RSSetScissorRects(1u, &scissor);
+                break;
             }
             case FrameOp::Type::SetRenderTargets: {
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
@@ -5628,6 +6821,10 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
                 D3D12_CPU_DESCRIPTOR_HANDLE rtv = color->cpu_handle;
                 D3D12_CPU_DESCRIPTOR_HANDLE dsv = depth->cpu_handle;
                 list->OMSetRenderTargets(1u, &rtv, FALSE, &dsv);
+                state->bound_color = op.color_resource;
+                state->bound_depth = op.depth_resource;
+                state->indexed_vertices = 0u;
+                state->indexed_indices = 0u;
                 // D3D12 does not initialize render targets.  Clear both
                 // targets when the render pass is bound so captures are
                 // deterministic and the LESS_EQUAL depth test starts from a
@@ -5666,6 +6863,20 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
                                 "renderAtTick",
                                 "frame.execute_indirect requires an active "
                                 "graphics pipeline");
+                }
+                if (op.shader_id && op.shader_id != state->graphics_pipeline_shader) {
+                    return Fail(ExitCode::PackageValidationFailed, "package_validation", "indirect_draw_pipeline",
+                                "draw", "declared draw pipeline", "foreign", "renderAtTick",
+                                "typed indirect arguments require their declared graphics pipeline");
+                }
+                for (const auto& pipeline : state->pipelines) {
+                    if (pipeline.shader_id != state->graphics_pipeline_shader || !pipeline.explicit_indexed_mesh) continue;
+                    if (state->indexed_vertices == 0u || state->indexed_indices == 0u ||
+                        pipeline.color_resource != state->bound_color || pipeline.depth_resource != state->bound_depth) {
+                        return Fail(ExitCode::PackageValidationFailed, "package_validation", "raster_draw_binding",
+                                    "draw", "explicit mesh and matching attachments", "missing or foreign", "renderAtTick",
+                                    "new-state draw requires its explicit mesh and declared attachments");
+                    }
                 }
                 if (state->indirect_signature == nullptr) {
                     return Fail(ExitCode::PipelineStateCreationFailed,
@@ -5749,6 +6960,32 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
             }
 #endif
             case FrameOp::Type::Dispatch: {
+#if NW_PACKAGE_AUDIO
+                if (config_.headless && op.instruction_index>config_.diagnostic_dispatch_cutoff)
+                    break;
+#endif
+#if NW_PACKAGE_AUDIO && !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+                const bool post_split_enabled =
+                    config_.diagnostic_post_split_instruction != UINT32_MAX;
+                if (post_split_enabled && op.shader_id == 1u)
+                    return Fail(ExitCode::InvalidArguments, "profiling",
+                                "post_split_spare_shader_in_frame", "shader_id",
+                                "inactive diagnostic slot 1", "active", "renderAtTick",
+                                "the diagnostic shade slot must not execute in another cue");
+                const bool post_split = post_split_enabled &&
+                    op.instruction_index == config_.diagnostic_post_split_instruction;
+                auto dispatch_groups_y = op.group_y;
+                if (op.instruction_index == config_.diagnostic_dispatch_cutoff) {
+                    const auto mode = config_.diagnostic_post_split_witness;
+                    if (mode == PostSplitWitness::WarpPrimaryStrip)
+                        dispatch_groups_y = PlayerConfig::post_primary_witness_group_rows;
+                    else if (CubePostWarpTap(mode))
+                        dispatch_groups_y = PlayerConfig::post_primary_tap_group_rows;
+                }
+                D3D12_RESOURCE_BARRIER split_handoff[2]{};
+#else
+                const auto dispatch_groups_y = op.group_y;
+#endif
                 ID3D12PipelineState* pipeline = nullptr;
                 for (const auto& candidate : state->pipelines) {
                     if (candidate.shader_id == op.shader_id) {
@@ -5847,10 +7084,70 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
                     }
                     if (working == D3D12_RESOURCE_STATE_UNORDERED_ACCESS) {
                         candidate->uav_accessed_in_frame = true;
+#if NW_PACKAGE_AUDIO && !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+                        if (post_split && (resource_id == 2u || resource_id == 7u)) {
+                            auto& barrier = split_handoff[resource_id == 2u ? 0u : 1u];
+                            barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+                            barrier.UAV.pResource = candidate->resource;
+                        }
+#endif
                     }
                 }
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+                if(op.dxr_cue!=UINT32_MAX) {
+                    const auto tlas=state->whole_ray.Address(op.dxr_cue,false);
+                    const auto parents=state->whole_ray.Address(op.dxr_cue,true);
+                    if(!whole_dxr_ready_ || !tlas || !parents || ray_count>=ray_ids.size())
+                        return Fail(ExitCode::CommandListRecordingFailed,"command_list","nw23_as_not_bound","DXR",
+                                    "active cue acceleration structure","unavailable","frame.dispatch","Invalid ray dispatch binding");
+                    list->SetComputeRootShaderResourceView(whole_dxr::kTlasRootParameter,tlas);
+                    list->SetComputeRootShaderResourceView(whole_dxr::kParentsRootParameter,parents);
+                    ray_ids[ray_count++]=op.shader_id;
+                }
+#endif
                 list->SetPipelineState(pipeline);
-                list->Dispatch(op.group_x, op.group_y, op.group_z);
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+                if (config_.profile_gpu_stages && config_.headless) {
+                    std::fprintf(stderr,"NW_GPU_STAGE_TRACE=dispatch,%u,%u,%u,%u\n",
+                        op.shader_id,op.group_x,op.group_y,op.group_z);
+                    std::fflush(stderr);
+                }
+#if NW_PACKAGE_AUDIO
+                const char* dispatch_stage = post_split ? "post_trace" : "dispatch";
+#else
+                const char* dispatch_stage = "dispatch";
+#endif
+                const auto dispatch_query = stage_profile.Begin(list, dispatch_stage,
+                    op.instruction_index, op.shader_id, composed ? tick : frame_tick);
+#endif
+                list->Dispatch(op.group_x, dispatch_groups_y, op.group_z);
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+                stage_profile.End(list, dispatch_query);
+#if NW_PACKAGE_AUDIO
+                if (post_split) {
+                    const auto shade = std::find_if(state->pipelines.begin(), state->pipelines.end(),
+                        [](const auto& slot) { return slot.shader_id == 1u; });
+                    if (shade == state->pipelines.end() || !shade->pipeline_state ||
+                        !split_handoff[0].UAV.pResource || !split_handoff[1].UAV.pResource)
+                        return Fail(ExitCode::CommandListRecordingFailed, "profiling",
+                                    "post_split_not_bound", "pipeline_and_uavs",
+                                    "shade shader and both bound UAVs", "missing", "renderAtTick",
+                                    "cannot record the split primary without its exact resources");
+                    const auto handoff_query = stage_profile.Begin(list, "post_handoff",
+                        op.instruction_index, 0u, tick);
+                    list->ResourceBarrier(2u, split_handoff);
+                    stats_.uav_barrier_count += 2u;
+                    stage_profile.End(list, handoff_query);
+                    if (!CubePostTapProducer(config_.diagnostic_post_split_witness)) {
+                        list->SetPipelineState(shade->pipeline_state);
+                        const auto shade_query = stage_profile.Begin(list, "post_shade",
+                            op.instruction_index, shade->shader_id, tick);
+                        list->Dispatch(op.group_x, dispatch_groups_y, op.group_z);
+                        stage_profile.End(list, shade_query);
+                    }
+                }
+#endif
+#endif
                 break;
             }
             case FrameOp::Type::CopyBuffer: {
@@ -5903,8 +7200,15 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
                 if (barrier_count > 0u) {
                     list->ResourceBarrier(barrier_count, barriers);
                 }
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+                const auto copy_query = stage_profile.Begin(list, "copy_buffer",
+                    op.instruction_index, 0u, composed ? tick : frame_tick);
+#endif
                 list->CopyBufferRegion(destination->resource, 0u,
                                        source->resource, 0u, op.byte_count);
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+                stage_profile.End(list, copy_query);
+#endif
                 break;
             }
             case FrameOp::Type::SetTimeline:
@@ -5935,19 +7239,12 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
                 TraceD3D12ValidationStage(config_.enable_validation,
                                           "frame.present.begin");
 #endif
-                if (state->swapchain == nullptr || !state->swapchain_valid) {
-                    break;
-                }
-                if (state->display_pipeline == nullptr ||
-                    state->display_root_signature == nullptr ||
-                    state->display_texture == nullptr) {
-                    return Fail(ExitCode::PipelineStateCreationFailed,
-                                "pipeline", "display_resources_unavailable",
-                                "fullscreen display", "initialized",
-                                "unavailable", "renderAtTick",
-                                "frame.present requires the fullscreen display "
-                                "pipeline and target texture");
-                }
+                const bool display = state->swapchain && state->swapchain_valid;
+                if (!display
+#if NW_PLAYER_DLSS
+                    && !state->reconstruction.active()
+#endif
+                ) break;
                 if (op.resource_a != present_resource_id_) {
                     return Fail(ExitCode::PackageValidationFailed,
                                 "package_validation",
@@ -5989,6 +7286,58 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
                     source_slot->state =
                         D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
                 }
+#if NW_PLAYER_DLSS
+                if (state->reconstruction.active()) {
+                    // NFS1 is immutable and the prepared BVH is persistent.
+                    // Qualify their states even if a preceding authored pass
+                    // changed a binding; don't guess from the last dispatch.
+                    struct SavedBinding {
+                        PlatformState::ResourceSlot* slot{};
+                        D3D12_RESOURCE_STATES before{};
+                    };
+                    SavedBinding saved[2]{};
+                    UINT bindingCount = 0;
+                    const auto transition = [&](PlatformState::ResourceSlot& slot,
+                                                D3D12_RESOURCE_STATES after) {
+                        if (slot.state == after) return;
+                        D3D12_RESOURCE_BARRIER barrier{};
+                        barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+                        barrier.Transition = {slot.resource, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                                              slot.state, after};
+                        list->ResourceBarrier(1, &barrier);
+                        slot.state = after;
+                    };
+                    for (auto& slot : state->resources) {
+                        if (slot.resource_id != 6u && slot.resource_id != 7u) continue;
+                        saved[bindingCount++] = {&slot, slot.state};
+                        transition(slot, slot.resource_id == 6u ? D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE :
+                                                                 D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                    }
+                    if (!state->reconstruction.record(list,frame_tick,stage_profile,op.instruction_index,static_cast<UINT>(slot_index))) {
+                        // This list has not been submitted. Retrying this session
+                        // could reuse speculative D3D state from the abandoned list.
+                        (void)list->Close();
+                        return Fail(ExitCode::OptionalFeatureUnsupported,"reconstruction",state->reconstruction.stage,
+                            "DLSS evaluation",state->reconstruction.vendor.stage(),
+                            std::to_string(state->reconstruction.vendor.result()),"renderAtTick",
+                            "No reconstructed frame was produced; use the independent Common artifact");
+                    }
+                    for (UINT i = 0; i < bindingCount; ++i)
+                        transition(*saved[i].slot, saved[i].before);
+                    dlss_evaluated = true;
+                }
+#endif
+                if (display) {
+                if (state->display_pipeline == nullptr ||
+                    state->display_root_signature == nullptr ||
+                    state->display_texture == nullptr) {
+                    return Fail(ExitCode::PipelineStateCreationFailed,
+                                "pipeline", "display_resources_unavailable",
+                                "fullscreen display", "initialized",
+                                "unavailable", "renderAtTick",
+                                "frame.present requires the fullscreen display "
+                                "pipeline and target texture");
+                }
                 if (state->display_texture_state !=
                     D3D12_RESOURCE_STATE_UNORDERED_ACCESS) {
                     D3D12_RESOURCE_BARRIER to_uav{};
@@ -6013,7 +7362,8 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
                     uav_barrier.UAV.pResource = source_slot->resource;
                     list->ResourceBarrier(1u, &uav_barrier);
                     ++stats_.uav_barrier_count;
-                    source_slot->uav_accessed_in_frame = false;
+                    // The following display dispatch is itself a UAV reader.
+                    source_slot->uav_accessed_in_frame = composed;
                 }
 #if NW_PACKAGE_PLAYER_D3D12_VALIDATION
                 TraceD3D12ValidationStage(config_.enable_validation,
@@ -6021,21 +7371,36 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
 #endif
                 list->SetComputeRootSignature(state->display_root_signature);
                 const std::array<std::uint32_t, 4> display_constants = {
-                    present_source_width_, present_source_height_, width_,
+                    present_source_width(), present_source_height(), width_,
                     height_};
                 list->SetComputeRoot32BitConstants(
                     0u, static_cast<UINT>(display_constants.size()),
                     display_constants.data(), 0u);
                 list->SetComputeRootDescriptorTable(
-                    1u, source_slot->gpu_handle);
+                    1u,
+#if NW_PLAYER_DLSS
+                    state->reconstruction.active() ? state->reconstruction.packedHandle() :
+#endif
+                    source_slot->gpu_handle);
                 list->SetComputeRootDescriptorTable(
-                    2u, state->display_uav_gpu);
+                    2u,
+#if NW_PLAYER_DLSS
+                    state->reconstruction.active() ? state->reconstruction.displayHandle() :
+#endif
+                    state->display_uav_gpu);
                 list->SetPipelineState(state->display_pipeline);
 #if NW_PACKAGE_PLAYER_D3D12_VALIDATION
                 TraceD3D12ValidationStage(config_.enable_validation,
                                           "frame.display.dispatch.before");
 #endif
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+                const auto display_query = stage_profile.Begin(list, "display_dispatch",
+                    op.instruction_index, 0u, composed ? tick : frame_tick);
+#endif
                 list->Dispatch((width_ + 7u) / 8u, (height_ + 7u) / 8u, 1u);
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+                stage_profile.End(list, display_query);
+#endif
 #if NW_PACKAGE_PLAYER_D3D12_VALIDATION
                 TraceD3D12ValidationStage(config_.enable_validation,
                                           "frame.display.dispatch.after");
@@ -6085,14 +7450,28 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
                 TraceD3D12ValidationStage(config_.enable_validation,
                                           "frame.display.copy.before");
 #endif
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+                const auto display_copy_query = stage_profile.Begin(list, "display_copy",
+                    op.instruction_index, 0u, composed ? tick : frame_tick);
+#endif
                 list->CopyResource(state->backbuffers[backbuffer_index],
                                    state->display_texture);
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+                stage_profile.End(list, display_copy_query);
+#endif
 #if NW_PACKAGE_PLAYER_D3D12_VALIDATION
                 TraceD3D12ValidationStage(config_.enable_validation,
                                           "frame.display.copy.after");
 #endif
+                }
+#if NW_PLAYER_DLSS
+                if (dlss_evaluated)list->SetDescriptorHeaps(heap_count,heaps);
+#endif
                 if (package_root_signature != nullptr) {
                     list->SetComputeRootSignature(package_root_signature);
+#if defined(NW13_INLINE_RAY)
+                    bind_sample_tlas();
+#endif
                     if (package_has_constants &&
                         package_constant_count > 0u) {
                         list->SetComputeRoot32BitConstants(
@@ -6141,6 +7520,13 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
             state->backbuffer_states[index] = D3D12_RESOURCE_STATE_PRESENT;
         }
     }
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    if (!stage_profile.Resolve(list))
+        return Fail(ExitCode::CommandListRecordingFailed, "profiling",
+                    "gpu_stage_query_recording_failed", "queries",
+                    "complete spans", "invalid", "renderAtTick",
+                    "GPU stage query recording exceeded or contradicted the frame plan");
+#endif
 #if NW_PLAYER_DIAGNOSTICS
     if (timestamping) {
         list->EndQuery(state->timestamp_heap, D3D12_QUERY_TYPE_TIMESTAMP, 1u);
@@ -6174,7 +7560,19 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
     TraceD3D12ValidationStage(config_.enable_validation,
                               "frame.queue.execute.before");
 #endif
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    if (config_.profile_gpu_stages && config_.headless) {
+        std::fprintf(stderr,"NW_GPU_STAGE_TRACE=submit_begin\n");
+        std::fflush(stderr);
+    }
+#endif
     state->queue->ExecuteCommandLists(1u, lists);
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    if (config_.profile_gpu_stages && config_.headless) {
+        std::fprintf(stderr,"NW_GPU_STAGE_TRACE=submit_end\n");
+        std::fflush(stderr);
+    }
+#endif
 #if NW_PACKAGE_PLAYER_D3D12_VALIDATION
     TraceD3D12ValidationStage(config_.enable_validation,
                               "frame.queue.execute.after");
@@ -6224,10 +7622,17 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
         TraceD3D12ValidationStage(config_.enable_validation,
                                   "frame.swapchain.present.before");
 #endif
+        LARGE_INTEGER present_before{}, present_after{};
+        if (config_.record_present_qpc) ::QueryPerformanceCounter(&present_before);
         const HRESULT present_hr =
             config_.simulate_presentation_failure
                 ? static_cast<HRESULT>(E_FAIL)
                 : state->swapchain->Present(config_.present_sync_interval, 0u);
+        if (config_.record_present_qpc) {
+            ::QueryPerformanceCounter(&present_after);
+            stats_.present_qpc_before = static_cast<std::uint64_t>(present_before.QuadPart);
+            stats_.present_qpc_after = static_cast<std::uint64_t>(present_after.QuadPart);
+        }
 #if NW_PACKAGE_PLAYER_D3D12_VALIDATION
         TraceD3D12ValidationStage(config_.enable_validation,
                                   "frame.swapchain.present.after");
@@ -6279,19 +7684,69 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
     // presentation's use of the back buffer. A pre-Present signal can complete
     // while DXGI still owns the resource, making resize/shutdown final-release
     // it while presentation is in flight (D3D12 debug-layer message ID 921).
+#if NW_PLAYER_DLSS
+    if (dlss_evaluated && !state->swapchain && !state->reconstruction.vendor.presentHeadless()) {
+        const auto retirementCode=retire_submitted_work();
+        if(retirementCode!=ExitCode::Success)return retirementCode;
+        return Fail(ExitCode::PresentationFailed,"reconstruction","vendor_headless_frame_retire",
+            "Streamline",state->reconstruction.vendor.stage(),std::to_string(state->reconstruction.vendor.result()),
+            "renderAtTick","Headless SDK frame housekeeping failed; no qualified output");
+    }
+#endif
     const ExitCode retirement = retire_submitted_work();
     if (retirement != ExitCode::Success) return retirement;
+#if NW_PLAYER_DLSS
+    if(dlss_evaluated)state->reconstruction.commit();
+#endif
     const std::uint64_t fence_value = frame.fence_value;
 
-    if (config_.wait_for_gpu_each_frame) {
+    if (config_.wait_for_gpu_each_frame || config_.profile_gpu_stages) {
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+        if (config_.profile_gpu_stages && config_.headless) {
+            std::fprintf(stderr,"NW_GPU_STAGE_TRACE=retire_begin\n");
+            std::fflush(stderr);
+        }
+#endif
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+        // Only the explicit hosted WARP Common fallback control observes this
+        // fence. A timed-out frame still fails, even if it later retires.
+        const bool warp_control = config_.disable_whole_film_dxr_for_testing && config_.headless &&
+                                  config_.allow_software_adapter && config_.diagnostic_software_adapter_only &&
+                                  !whole_dxr_requested_;
+        Nw23WarpFenceTrace warp_trace{};
+#endif
         const ExitCode wait = WaitForFenceValue(
-            state->fence, fence_value, state->fence_event, kFenceTimeoutMs);
+            state->fence, fence_value, state->fence_event, kFenceTimeoutMs
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+            , warp_control ? &warp_trace : nullptr
+#endif
+        );
         if (wait != ExitCode::Success) {
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+            if (warp_control) {
+                if (wait == ExitCode::ExecutionFenceTimeout && warp_trace.wait_called &&
+                    warp_trace.wait == WAIT_TIMEOUT && warp_trace.event_called &&
+                    SUCCEEDED(warp_trace.event_hr) && slot_index == 0u && frames_rendered_ == 0u)
+                    state->nw23_timed_out_frame_fence = fence_value;
+                ReportNw23WarpFence(state->fence, state->device, fence_value, kFenceTimeoutMs, warp_trace, capabilities_);
+            }
+#endif
             return Fail(wait, "gpu_execution", "fence_wait_failed", "fence",
                         "completed", "timeout_or_failure", "renderAtTick",
                         "frame fence wait failed");
         }
         frame.fence_value = 0u;
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+        if (config_.profile_gpu_stages && config_.headless) {
+            std::fprintf(stderr,"NW_GPU_STAGE_TRACE=retire_end\n");
+            std::fflush(stderr);
+        }
+        if (!stage_profile.Report())
+            return Fail(ExitCode::ComputeVerificationFailed, "profiling",
+                        "gpu_stage_readback_invalid", "timestamp",
+                        "ordered completed spans", "unavailable_or_invalid", "renderAtTick",
+                        "GPU timestamp readback failed or returned invalid intervals");
+#endif
 #if NW_PLAYER_DIAGNOSTICS
         if (timestamping) {
             void* timestamps = nullptr;
@@ -6315,6 +7770,13 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
     if (CheckD3D12Validation("renderAtTick_present")) {
         return last_exit_;
     }
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+    whole_dxr_dispatched_=ray_ids;whole_dxr_count_=ray_count;
+#endif
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    if (history_schedule_done && sample_tick != SampledHistoryCache::invalid)
+        sampled_history_cache_.Commit(predecessor_tick_to_publish, sample_tick);
+#endif
 #else
     // Host simulation executes the same ordered frame contract without a GPU.
 #if NW_PLAYER_DIAGNOSTICS
@@ -6341,13 +7803,28 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
 
 ExitCode PackagePlayer::readbackPresentedOutput(
     std::vector<std::uint8_t>* bytes) {
+    return ReadbackOutputBuffer(present_resource_id_, 0u, 0u, bytes);
+}
+
+#if NW_PACKAGE_AUDIO
+ExitCode PackagePlayer::readbackDiagnosticBuffer(std::uint32_t id, std::uint64_t offset,
+                                               std::uint64_t length, std::vector<std::uint8_t>* bytes) {
+    if (!config_.headless || config_.diagnostic_dispatch_cutoff == UINT32_MAX ||
+        length == 0u || offset % 4u != 0u || length % 4u != 0u)
+        return ExitCode::InvalidArguments;
+    return ReadbackOutputBuffer(id, offset, length, bytes);
+}
+#endif
+
+ExitCode PackagePlayer::ReadbackOutputBuffer(std::uint32_t id, std::uint64_t offset,
+                                           std::uint64_t length, std::vector<std::uint8_t>* bytes) {
     if (bytes == nullptr) {
         return Fail(ExitCode::InvalidArguments, "readback",
                     "readback_buffer_missing", "destination", "available",
                     "null", "readback", "readback destination is null");
     }
     bytes->clear();
-    if (!initialized_ || present_resource_id_ == 0u) {
+    if (!initialized_ || id == 0u) {
         return Fail(ExitCode::InvalidArguments, "readback",
                     "readback_before_initialize", "initialized", "true",
                     "false", "readback",
@@ -6366,23 +7843,27 @@ ExitCode PackagePlayer::readbackPresentedOutput(
     if (drained != ExitCode::Success) return drained;
     PlatformState::ResourceSlot* source = nullptr;
     for (auto& candidate : state->resources) {
-        if (candidate.resource_id == present_resource_id_) {
+        if (candidate.resource_id == id) {
             source = &candidate;
             break;
         }
     }
-    const ResourcePlacement* placement = plan_.Find(present_resource_id_);
+    const ResourcePlacement* placement = plan_.Find(id);
     if (source == nullptr || source->resource == nullptr ||
         placement == nullptr || placement->descriptor.kind != "buffer" ||
         placement->descriptor.size_bytes == 0u) {
         return Fail(ExitCode::ResourceAllocationFailed, "readback",
                     "readback_source_missing", "present_resource",
-                    std::to_string(present_resource_id_), "unavailable",
+                    std::to_string(id), "unavailable",
                     "readback",
                     "presented output is not a readable buffer resource");
     }
     std::uint64_t readback_bytes = placement->descriptor.size_bytes;
-    if (present_source_width_ != 0u && present_source_height_ != 0u) {
+    if (length != 0u) {
+        if (offset > readback_bytes || length > readback_bytes - offset)
+            return ExitCode::InvalidArguments;
+        readback_bytes = length;
+    } else if (present_source_width_ != 0u && present_source_height_ != 0u) {
         const std::uint64_t image_bytes =
             static_cast<std::uint64_t>(present_source_width_) *
             present_source_height_ * 16u;
@@ -6393,6 +7874,18 @@ ExitCode PackagePlayer::readbackPresentedOutput(
             readback_bytes = image_bytes;
         }
     }
+    ID3D12Resource* image=source->resource;
+    auto image_state=source->state;
+#if NW_PLAYER_DLSS
+    if (length == 0u && state->reconstruction.active()){
+        if(!state->reconstruction.ready())
+            return Fail(ExitCode::InvalidArguments,"readback","reconstructed_image_not_ready",
+                "DLSS evaluation","successfully submitted","none","readback","No current vendor output to read back");
+        image=state->reconstruction.packedImage();
+        image_state=D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+        readback_bytes=static_cast<UINT64>(present_source_width())*present_source_height()*16u;
+    }
+#endif
     D3D12_HEAP_PROPERTIES heap{};
     heap.Type = D3D12_HEAP_TYPE_READBACK;
     D3D12_RESOURCE_DESC desc{};
@@ -6463,7 +7956,7 @@ ExitCode PackagePlayer::readbackPresentedOutput(
     NoteEngineAllocation(readback_allocation.SizeInBytes, 0u, false, false,
                          true);
     auto& frame = state->frames[0];
-    const D3D12_RESOURCE_STATES previous_state = source->state;
+    const D3D12_RESOURCE_STATES previous_state = image_state;
     auto release_now = [&]() {
         if (readback != nullptr) readback->Release();
         RemoveEngineResourceAllocation(readback_allocation.SizeInBytes);
@@ -6492,13 +7985,13 @@ ExitCode PackagePlayer::readbackPresentedOutput(
     }
     D3D12_RESOURCE_BARRIER to_copy{};
     to_copy.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-    to_copy.Transition.pResource = source->resource;
+    to_copy.Transition.pResource = image;
     to_copy.Transition.StateBefore = previous_state;
     to_copy.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
     to_copy.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
     frame.command_list->ResourceBarrier(1u, &to_copy);
     frame.command_list->CopyBufferRegion(
-        readback, 0u, source->resource, 0u, readback_bytes);
+        readback, 0u, image, offset, readback_bytes);
     D3D12_RESOURCE_BARRIER restore = to_copy;
     restore.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
     restore.Transition.StateAfter = previous_state;
@@ -6542,6 +8035,8 @@ ExitCode PackagePlayer::readbackPresentedOutput(
     release_now();
     return ExitCode::Success;
 #else
+    static_cast<void>(offset);
+    static_cast<void>(length);
     return Fail(ExitCode::InvalidArguments, "readback",
                 "readback_requires_native_device", "device", "D3D12",
                 "unavailable", "readback",
@@ -6821,6 +8316,56 @@ ExitCode PackagePlayer::initialize(const package::Package& pkg) {
                     "audio packages require an audio transport or offline capture");
     }
 #endif
+// Only the full player exposes stage profiling. Keep explicit diagnostics
+    // on unsupported host/fixture routes; the historical generated proof
+    // does not expose the switch or need its diagnostic branch.
+#if !defined(_WIN32) || NW09_FORCE_STATEFUL_PACKAGE_MODEL
+    if (config_.profile_gpu_stages)
+        return Fail(ExitCode::InvalidArguments, "profiling",
+                    "gpu_stage_profile_requires_native_full_player", "device",
+                    "native D3D12 full player", "unavailable", "initialize",
+                    "GPU stage profiling cannot run in the portable or frozen player");
+#endif
+#if NW_PACKAGE_AUDIO
+    const auto post_witness = config_.diagnostic_post_split_witness;
+    const auto split_instruction = config_.diagnostic_post_split_instruction;
+#if !defined(_WIN32) || NW05_FROZEN_EMBEDDED_SPECIALIZATION || NW09_FORCE_STATEFUL_PACKAGE_MODEL
+    if (split_instruction != UINT32_MAX || post_witness != PostSplitWitness::None)
+        return Fail(ExitCode::InvalidArguments, "profiling",
+                    "post_split_requires_native_full_player", "device",
+                    "native D3D12 full player", "unavailable", "initialize",
+                    "the Cube split diagnostic cannot run in the portable or frozen player");
+#endif
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    const auto cutoff = config_.diagnostic_dispatch_cutoff;
+    const bool headless_post_witness = post_witness != PostSplitWitness::None;
+    const auto* post_cue = FindCubePostWitnessCue(post_witness,
+        headless_post_witness ? cutoff : split_instruction);
+    if (headless_post_witness) {
+        const bool warp = post_witness == PostSplitWitness::WarpPrimaryStrip ||
+            CubePostWarpTap(post_witness);
+        const bool hardware = post_witness == PostSplitWitness::HardwareStagePrefix ||
+            post_witness == PostSplitWitness::HardwareTapPrimary ||
+            post_witness == PostSplitWitness::HardwareTapProducer;
+        if ((!warp && !hardware) || !post_cue ||
+            (split_instruction != UINT32_MAX &&
+             split_instruction != post_cue->primary_instruction) ||
+            (post_cue->index < 9u && split_instruction != UINT32_MAX) ||
+            (CubePostTapProducer(post_witness) && split_instruction == UINT32_MAX) ||
+            !config_.headless || config_.presentation_window || config_.create_window ||
+            config_.allow_software_adapter != warp ||
+            config_.diagnostic_software_adapter_only != warp ||
+            config_.profile_gpu_stages || !config_.wait_for_gpu_each_frame ||
+            width_ != 3840u || height_ != 2160u) {
+            return Fail(ExitCode::InvalidArguments, "profiling",
+                        "post_witness_config_invalid", "diagnostic_post_split_witness",
+                        "exact synchronous headless UHD dispatch prefix and adapter policy",
+                        std::to_string(cutoff), "initialize",
+                        "invalid Cube diagnostic witness configuration");
+        }
+    }
+#endif
+#endif
     if ((package_.flags & 1u) == 0u) {
         return Fail(ExitCode::PackageValidationFailed, "package_validation",
                     "package_release_flag_required", "release_flag", "1",
@@ -6878,11 +8423,46 @@ ExitCode PackagePlayer::initialize(const package::Package& pkg) {
     }
 #endif
 
+#if !NW_PLAYER_DLSS && !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    if (std::any_of(package_.parameters.begin(),package_.parameters.end(),
+        [](const auto& p){return p.name.rfind("nw17.reconstruction.",0)==0;}))
+        return Fail(ExitCode::OptionalFeatureUnsupported,"reconstruction","dlss_backend_not_linked",
+            "backend","optional DLSS build","Common","initialize",
+            "Use the optional DLSS player for this package, or open the independent Common package");
+#endif
     ExitCode code = OpenDeviceAndWindow();
     if (code != ExitCode::Success) {
         ReleasePlatform();
         return code;
     }
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+    if(whole_dxr_requested_){
+        bool supported=false;
+        const bool mask=config_.disable_whole_film_dxr_for_testing;
+#if defined(_WIN32)
+        const auto cap=whole_dxr::QueryCapability(platform_->device);
+        if(FAILED(cap.error)){
+            whole_dxr::ReportStartupCall(whole_dxr::StartupApi("capability",cap.operation,cap.error),
+                                        static_cast<int>(ExitCode::D3D12DeviceCreationFailed),platform_->device);
+            code=Fail(ExitCode::D3D12DeviceCreationFailed,"capability","nw23_capability_query_failed","DXR",
+                      "feature query completed",PipelineFailureDetails(cap.error,platform_->device),"initialize","DXR support query failed");
+            ReleasePlatform();return code;
+        }
+        supported=cap.supported();
+        std::printf("NW23_DXR_CAPABILITY=sm65:%d tier11:%d device5:%d actual:%d forced_mask:%d\n",
+                    cap.sm65,cap.tier11,cap.device5,supported,mask);
+#endif
+        if(!whole_dxr_valid_ || (mask && !(config_.headless && config_.allow_software_adapter && config_.diagnostic_software_adapter_only))) {
+            code=Fail(ExitCode::InvalidArguments,"capability","nw23_bad_plan_or_test_mode","DXR",
+                      "validated sidecar; headless WARP only for forced absence","invalid","initialize","Invalid optional request");
+        } else if(!supported || mask) {
+            code=Fail(ExitCode::OptionalFeatureUnsupported,"capability","nw23_dxr_unsupported","DXR",
+                      "shader model 6.5 and inline RayQuery tier 1.1",mask?"explicit WARP-only capability mask":"unsupported",
+                      "initialize","Requested DXR path is not active; reopen Common without a DXR plan");
+        }
+        if(code!=ExitCode::Success){ReleasePlatform();return code;}
+    }
+#endif
     const PackageCapabilityEvaluation capability_result =
         EvaluatePackageCapabilities(package_, capabilities_);
     if (!capability_result.ok()) {
@@ -6919,7 +8499,13 @@ ExitCode PackagePlayer::initialize(const package::Package& pkg) {
     // alias group: use ordinary committed resources and the non-aliased plan.
     // The placed heap path is only entered when the adapter-query proof
     // actually found a fence-safe transient reuse.
-    if (config_.force_non_aliased_plan) {
+    // Linear alias barriers cannot prove random-access activation between
+    // cue branches. Keep their immutable inputs and shared scratch committed.
+    if (config_.force_non_aliased_plan
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+        || (!package_.frame.empty() && package_.frame.front().opcode == "frame.select_cue")
+#endif
+    ) {
         plan_result =
             BuildNonAliasedResourcePlan(package_, query, query_user_data);
         using_aliased_plan_ = false;
@@ -7003,7 +8589,95 @@ ExitCode PackagePlayer::initialize(const package::Package& pkg) {
         ReleasePlatform();
         return code;
     }
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+    if(whole_dxr_requested_ && !BindWholeFilmDxrOps()){
+        code=Fail(ExitCode::PackageValidationFailed,"package_validation","nw23_ray_schedule_mismatch","DXR",
+                  "exact ray shader/entry/cue bindings","mismatch","initialize","Optional variant is not the package schedule");
+        ReleasePlatform();return code;
+    }
+#endif
+#if NW_PACKAGE_AUDIO && !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    if (split_instruction != UINT32_MAX || headless_post_witness) {
+        const auto find_op = [this](std::uint32_t instruction) {
+            return std::find_if(frame_ops_.begin(), frame_ops_.end(),
+                [instruction](const auto& item) { return item.instruction_index == instruction; });
+        };
+        const auto op = post_cue ? find_op(post_cue->primary_instruction) : frame_ops_.end();
+        const auto cutoff_op = headless_post_witness ? find_op(cutoff) : op;
+        const auto shader_matches = [this](std::uint32_t id) {
+            return std::any_of(package_.shaders.begin(), package_.shaders.end(),
+                [id](const auto& shader) {
+                    return shader.shader_id == id && shader.root_signature_id == 1u &&
+                        shader.entry_point == "CSMain" && shader.target == "cs_6_0" &&
+                        shader.thread_group_x == 8u && shader.thread_group_y == 8u &&
+                        shader.thread_group_z == 1u;
+                });
+        };
+        const auto bound_uav = [this, op](std::uint32_t id) {
+            if (op == frame_ops_.end()) return false;
+            const auto* resource = FindPackageResource(package_, id);
+            if (!resource || resource->kind != "buffer" || resource->usage != "uav")
+                return false;
+            for (std::uint32_t i = 0; i < op->descriptor_resource_count; ++i)
+                if (op->descriptor_resources[i] == id && !op->descriptor_resource_is_srv[i])
+                    return true;
+            return false;
+        };
+        const auto cued = [this](auto candidate, const PlatformState::CueRange& range) {
+            const auto index = static_cast<std::size_t>(candidate - frame_ops_.begin());
+            return index >= range.first && index < range.past;
+        };
+        constexpr std::uint64_t tap_image_bytes=16ull*3840u*2160u;
+        constexpr std::uint64_t tap_scratch_end=368u+tap_image_bytes+2u*3u*384u;
+        const auto* tap_image=CubePostTap(post_witness)?FindPackageResource(package_,2u):nullptr;
+        const auto* tap_scratch=CubePostTap(post_witness)?FindPackageResource(package_,7u):nullptr;
+        const bool tap_bounds=!CubePostTap(post_witness) ||
+            (tap_image && tap_scratch && tap_image->size_bytes>=tap_image_bytes &&
+             tap_scratch->size_bytes>=tap_scratch_end);
+        const bool windowed_split = !config_.headless && config_.presentation_window;
+        if (!post_cue || (!headless_post_witness && !windowed_split) ||
+            !tap_bounds ||
+            !config_.wait_for_gpu_each_frame ||
+            present_source_width_ != 3840u || present_source_height_ != 2160u ||
+            width_ != 3840u || height_ != 2160u || present_resource_id_ != 2u ||
+            !present_source_geometry_explicit_ || !package_.history.empty() ||
+            platform_->cues.size() != 15u || op == frame_ops_.end() ||
+            cutoff_op == frame_ops_.end() || cutoff_op->type != FrameOp::Type::Dispatch ||
+            op->type != FrameOp::Type::Dispatch || op->shader_id != post_cue->primary_shader ||
+            op->group_x != 480u || op->group_y != 270u || op->group_z != 1u ||
+            !shader_matches(post_cue->primary_shader) || !shader_matches(1u) ||
+            !bound_uav(2u) || !bound_uav(7u) ||
+            platform_->cues[post_cue->index].begin != post_cue->begin ||
+            platform_->cues[post_cue->index].end != post_cue->end ||
+            platform_->cues[post_cue->index].local != 0u ||
+            !cued(op, platform_->cues[post_cue->index]) ||
+            !cued(cutoff_op, platform_->cues[post_cue->index])) {
+            code = Fail(ExitCode::InvalidArguments, "profiling",
+                        "post_split_schedule_invalid", "diagnostic_post_split_instruction",
+                        "exact UHD Cube primary, cutoff dispatch and bound UAVs",
+                        std::to_string(headless_post_witness ? cutoff : split_instruction),
+                        "initialize", "invalid Cube diagnostic split schedule");
+            ReleasePlatform();
+            return code;
+        }
+    }
+#endif
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    sampled_history_cache_ = {};
+    sampled_history_reuse_enabled_ =
+        (!config_.profile_gpu_stages || config_.profile_history_reuse) &&
+        CanReuseSampledHistory(package_, plan_);
+#endif
 
+#if NW_PLAYER_DLSS
+    if (!platform_->reconstruction.inspect(package_)) {
+        code=Fail(ExitCode::PackageValidationFailed,"reconstruction","invalid_dlss_contract",
+                  "nw17.reconstruction","complete typed settings","invalid","initialize",
+                  "Reconstruction package has an incomplete or invalid contract");
+        ReleasePlatform();
+        return code;
+    }
+#endif
     code = CreateSwapChainAndFrames();
     if (code != ExitCode::Success) {
         ReleasePlatform();
@@ -7014,6 +8688,38 @@ ExitCode PackagePlayer::initialize(const package::Package& pkg) {
         ReleasePlatform();
         return code;
     }
+#if NW_PLAYER_DLSS
+    if (platform_->reconstruction.active()) {
+        auto& state=*platform_;
+        const auto shader=std::find_if(package_.shaders.begin(),package_.shaders.end(),
+            [](const auto& sh){return sh.entry_point=="FilmGuides";});
+        auto resource=[&](UINT id) -> ID3D12Resource* {
+            for(const auto& r:state.resources)if(r.resource_id==id)return r.resource;
+            return nullptr;
+        };
+        ID3D12RootSignature* root=nullptr;
+        if(shader!=package_.shaders.end()){
+            for(const auto& r:state.root_signatures)if(r.root_signature_id==shader->root_signature_id)root=r.root_signature;
+        }
+        std::uint64_t remaining=UINT64_MAX;
+        if(config_.memory_budget_bytes){
+            const auto backbuffers=state.swapchain ? QuerySwapChainAllocationBytes(&state,width_,height_) : 0u;
+            const auto owned=stats_.engine_resource_bytes+stats_.engine_upload_bytes+
+                (stats_.engine_descriptor_count+DlssRender::descriptors)*64u;
+            remaining=(backbuffers==UINT64_MAX || backbuffers>config_.memory_budget_bytes ||
+                owned>config_.memory_budget_bytes-backbuffers)?0u:config_.memory_budget_bytes-owned-backbuffers;
+        }
+        if(!state.reconstruction.allocate(state.device,root,shader==package_.shaders.end()?nullptr:&*shader,
+                resource(present_resource_id_),resource(6u),resource(7u),remaining)){
+            code=Fail(ExitCode::ResourceAllocationFailed,"reconstruction",state.reconstruction.stage,
+                "DLSS preparation","complete","failed","initialize","Could not realize the authored Guide pass and SDK resources");
+            ReleasePlatform();return code;
+        }
+        state.reconstruction.updateDisplay(state.device,state.display_texture);
+        NoteEngineAllocation(state.reconstruction.allocationBytes(),0,false,true,false);
+        stats_.engine_descriptor_count+=DlssRender::descriptors;
+    }
+#endif
     if (CheckD3D12Validation("initialize")) {
         const ExitCode validation_code = last_exit_;
         ReleasePlatform();
@@ -7024,6 +8730,9 @@ ExitCode PackagePlayer::initialize(const package::Package& pkg) {
         ReleasePlatform();
         return budget_code;
     }
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+    whole_dxr_plan_={}; // All DXIL and AABB CPU inputs consumed; PSOs/AS are player-owned.
+#endif
     initialized_ = true;
     initialization_count_ = 1u;
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
@@ -7108,25 +8817,106 @@ ExitCode PackagePlayer::initializeFromFile(const char* package_path) {
 void* PackagePlayer::playback_window_handle() const noexcept {
     return platform_ ? platform_->window.NativeHandle() : nullptr;
 }
+
+bool PackagePlayer::queryNativePresentation(NativePresentationSnapshot& out) const noexcept {
+    out = {};
+#if defined(_WIN32)
+    const auto* state = platform_.get();
+    if (!initialized_ || !state || !state->display_texture || !state->adapter ||
+        !state->swapchain || !state->swapchain_valid ||
+        state->backbuffers.size() != package::kSwapChainBufferCount) return false;
+    const auto source = std::find_if(state->resources.begin(), state->resources.end(),
+        [this](const auto& slot) { return slot.resource_id == present_resource_id_; });
+    if (source == state->resources.end() || !source->resource) return false;
+    const auto buffer = source->resource->GetDesc(), display = state->display_texture->GetDesc();
+    if (buffer.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER ||
+        display.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D ||
+        display.Format != DXGI_FORMAT_R8G8B8A8_UNORM) return false;
+    out.output_buffer_bytes = buffer.Width;
+    out.display_width = display.Width;
+    out.display_height = display.Height;
+    for (auto* backbuffer : state->backbuffers) {
+        if (!backbuffer) return false;
+        // These are the resources returned by IDXGISwapChain::GetBuffer,
+        // not the DXGI_SWAP_CHAIN_DESC1 supplied at creation.
+        const auto desc = backbuffer->GetDesc();
+        if (desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D ||
+            desc.Format != DXGI_FORMAT_R8G8B8A8_UNORM ||
+            (out.buffer_count && (desc.Width != out.backbuffer_width ||
+                                  desc.Height != out.backbuffer_height))) return false;
+        out.backbuffer_width = desc.Width;
+        out.backbuffer_height = desc.Height;
+        ++out.buffer_count;
+    }
+    if (FAILED(state->swapchain->GetSourceSize(&out.source_width, &out.source_height))) return false;
+    DXGI_ADAPTER_DESC1 desc{};
+    if (FAILED(state->adapter->GetDesc1(&desc))) return false;
+    out.software_adapter = (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0;
+    IDXGIAdapter3* adapter3 = nullptr;
+    if (SUCCEEDED(state->adapter->QueryInterface(IID_PPV_ARGS(&adapter3))) && adapter3) {
+        DXGI_QUERY_VIDEO_MEMORY_INFO info{};
+        if (SUCCEEDED(adapter3->QueryVideoMemoryInfo(0u, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info))) {
+            out.local_usage = info.CurrentUsage;
+            out.local_budget = info.Budget;
+            out.local_memory_queried = true;
+        }
+        adapter3->Release();
+    }
+    return true;
+#else
+    return false; // Host simulation is not an observation of a presentation path.
+#endif
+}
+
 #endif
 
+void PackagePlayer::resetReconstructionHistory() noexcept {
+#if NW_PLAYER_DLSS
+    if (platform_)platform_->reconstruction.invalidate();
+#endif
+}
+
 ExitCode PackagePlayer::renderAtTick(std::uint64_t tick) {
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+    whole_dxr_count_=0;
+#endif
     if (!initialized_) {
         return Fail(ExitCode::InvalidArguments, "lifecycle",
                     "render_before_initialize", "initialized", "true", "false",
                     "renderAtTick",
                     "renderAtTick requires initialize(package) first");
     }
+#if NW_PACKAGE_AUDIO && !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    if (config_.diagnostic_post_split_witness != PostSplitWitness::None) {
+        const auto* cue = FindCubePostWitnessCue(config_.diagnostic_post_split_witness,
+                                                config_.diagnostic_dispatch_cutoff);
+        if (!cue || tick != cue->tick)
+            return Fail(ExitCode::InvalidArguments, "profiling",
+                        "post_witness_tick_invalid", "tick",
+                        cue ? std::to_string(cue->tick) : "registered Cube witness tick",
+                        std::to_string(tick), "renderAtTick",
+                        "headless Cube diagnostic can only sample its registered tick");
+    }
+#endif
+#if NW_PLAYER_DLSS
+    if(platform_ && platform_->reconstruction.terminal())
+        return Fail(ExitCode::OptionalFeatureUnsupported,"reconstruction","vendor_player_failed",
+            "backend","fresh session","failed optional frame","renderAtTick",
+            "Reopen the package or use Common; the failed GPU recording is not replayable");
+#endif
     if (window_closed_) {
+        resetReconstructionHistory();
         return ExitCode::Success;
     }
     if (config_.create_window && !config_.headless) {
         if (!platform_->window.PumpMessages()) {
             window_closed_ = true;
+            resetReconstructionHistory();
             return ExitCode::Success;
         }
         if (platform_->window.IsMinimized()) {
             minimized_ = true;
+            resetReconstructionHistory();
             suspended_ = true;
             return ExitCode::Success;
         }
@@ -7136,6 +8926,7 @@ ExitCode PackagePlayer::renderAtTick(std::uint64_t tick) {
         // only a later non-zero resize or a real restore may do so.
         if (width_ == 0u || height_ == 0u) {
             minimized_ = true;
+            resetReconstructionHistory();
             suspended_ = true;
             return ExitCode::Success;
         }
@@ -7156,6 +8947,7 @@ ExitCode PackagePlayer::renderAtTick(std::uint64_t tick) {
         }
     }
     if (minimized_ || suspended_ || width_ == 0u || height_ == 0u) {
+        resetReconstructionHistory();
         suspended_ = true;
         return ExitCode::Success;
     }
@@ -7170,6 +8962,10 @@ ExitCode PackagePlayer::renderAtTick(std::uint64_t tick) {
         stats_.post_initialization_allocation_violation = true;
     }
     if (code != ExitCode::Success) {
+#if NW_PLAYER_DLSS
+        if(platform_->reconstruction.active())platform_->reconstruction.abandon();
+#endif
+        resetReconstructionHistory();
         if (last_exit_ != code) {
             (void)Fail(code, ExitCodeCategory(code),
                        "frame_execution_failure_without_diagnostic", "stage",
@@ -7180,6 +8976,9 @@ ExitCode PackagePlayer::renderAtTick(std::uint64_t tick) {
         return code;
     }
     if (CheckD3D12Validation("renderAtTick")) {
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+        whole_dxr_count_=0;
+#endif
         return last_exit_;
     }
 #if NW_PLAYER_DIAGNOSTICS
@@ -7209,6 +9008,10 @@ ExitCode PackagePlayer::renderAtTick(std::uint64_t tick) {
 }
 
 ExitCode PackagePlayer::resize(std::uint32_t width, std::uint32_t height) {
+    resetReconstructionHistory();
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    sampled_history_cache_ = {};
+#endif
     if (!initialized_) {
         return Fail(ExitCode::InvalidArguments, "lifecycle",
                     "resize_before_initialize", "initialized", "true", "false",
@@ -7311,6 +9114,9 @@ ExitCode PackagePlayer::resize(std::uint32_t width, std::uint32_t height) {
             resize_in_progress_ = false;
             return recreate;
         }
+#if NW_PLAYER_DLSS
+        if(state->reconstruction.active())state->reconstruction.updateDisplay(state->device,state->display_texture);
+#endif
         if (CheckD3D12Validation("resize")) {
             resize_in_progress_ = false;
             return last_exit_;
@@ -7365,6 +9171,13 @@ ExitCode PackagePlayer::shutdown() {
 }
 
 void PackagePlayer::ReleasePlatform() noexcept {
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+    whole_dxr_ready_=false;whole_dxr_count_=0;
+#endif
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    sampled_history_cache_ = {};
+    sampled_history_reuse_enabled_ = false;
+#endif
     if (platform_ == nullptr) {
         return;
     }
@@ -7379,6 +9192,9 @@ void PackagePlayer::ReleasePlatform() noexcept {
             }
         }
     }
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+    state->whole_ray={};
+#endif
     for (auto& deferred : state->deferred_readbacks) {
         if (deferred.first != nullptr) deferred.first->Release();
         RemoveEngineResourceAllocation(deferred.second);
@@ -7434,6 +9250,10 @@ void PackagePlayer::ReleasePlatform() noexcept {
         state->display_root_signature->Release();
         state->display_root_signature = nullptr;
     }
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    RemoveEngineResourceAllocation(state->stage_profile.allocation_bytes());
+    state->stage_profile.Reset();
+#endif
     if (state->timestamp_readback != nullptr) {
         state->timestamp_readback->Release();
     }
@@ -7452,6 +9272,9 @@ void PackagePlayer::ReleasePlatform() noexcept {
     }
     if (state->sampler_heap != nullptr) state->sampler_heap->Release();
     if (state->swapchain != nullptr) state->swapchain->Release();
+#if NW_PLAYER_DLSS
+    state->reconstruction.close();
+#endif
 #if NW_PACKAGE_PLAYER_D3D12_VALIDATION
     if (state->info_queue1 != nullptr) {
         if (state->info_queue_callback_cookie != 0u) {
@@ -7467,6 +9290,9 @@ void PackagePlayer::ReleasePlatform() noexcept {
     if (state->fence_event != nullptr) CloseHandle(state->fence_event);
     if (state->fence != nullptr) state->fence->Release();
     if (state->queue != nullptr) state->queue->Release();
+#if defined(NW13_INLINE_RAY)
+    state->film_ray = {};
+#endif
     if (state->device != nullptr) state->device->Release();
     if (state->adapter != nullptr) state->adapter->Release();
     if (state->factory != nullptr) state->factory->Release();
@@ -7578,6 +9404,9 @@ bool PackagePlayer::SetWindowMinimizedForTesting(bool minimized) noexcept {
 }
 
 bool PackagePlayer::BuildFramePlanForTesting(const package::Package& pkg) {
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    if (!platform_) platform_ = std::make_unique<PlatformState>();
+#endif
     diagnostics_.clear();
     last_exit_ = ExitCode::Success;
     package_ = pkg;
@@ -7586,13 +9415,31 @@ bool PackagePlayer::BuildFramePlanForTesting(const package::Package& pkg) {
     timeline_parameter_id_ = 0u;
     timeline_tick_ = 0u;
     timeline_override_active_ = false;
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+    return BuildFrameInstructionPlan() && (!whole_dxr_requested_ || (whole_dxr_valid_ && BindWholeFilmDxrOps()));
+#else
     return BuildFrameInstructionPlan();
+#endif
 }
 
 bool PackagePlayer::ApplyFramePlanForTesting(std::uint64_t tick) {
-    const std::uint64_t frame_tick = EffectiveTimelineTick(tick);
+#if NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    const auto frame_tick = EffectiveTimelineTick(tick);
+    const auto& operations = frame_ops_;
+    constexpr bool composed = false;
+#else
+    FrameSelection selected;
+    if (!SelectFrameRange(tick, selected)) return false;
+    auto frame_tick = selected.tick;
+    const auto operations = std::span<const FrameOp>(frame_ops_).subspan(selected.first, selected.count);
+    const bool composed = selected.composed;
+#endif
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
-    if (!package_.history.empty()) {
+    if (UsesSampledSceneHistory(package_)) {
+        history_simulation_tick_ = SceneHistoryTargetStep(package_, frame_tick);
+        history_pending_ticks_ = 0u;
+        ++history_steps_executed_;
+    } else if (!package_.history.empty()) {
         const std::uint64_t target_sim =
             tick / package::kTimelineTicksPerSimulationTick;
         if (target_sim < history_simulation_tick_) {
@@ -7636,12 +9483,18 @@ bool PackagePlayer::ApplyFramePlanForTesting(std::uint64_t tick) {
         history_pending_ticks_ = target_sim - history_simulation_tick_;
     }
 #endif
-    bool timeline_override = timeline_override_active_;
+    bool timeline_override = !composed && timeline_override_active_;
     std::uint32_t timeline_parameter = timeline_parameter_id_;
     std::uint64_t timeline_value = timeline_tick_;
     last_root_constants_.fill(0u);
     last_root_constant_count_ = 0u;
-    for (const auto& op : frame_ops_) {
+    for (const auto& op : operations) {
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+        if (op.instruction_index == selected.global_clock_op) {
+            frame_tick = tick;
+            timeline_override = false;
+        }
+#endif
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
         if (op.type == FrameOp::Type::SimulationStep) {
             continue;
@@ -7685,11 +9538,9 @@ bool PackagePlayer::ApplyFramePlanForTesting(std::uint64_t tick) {
             if (!timeline_applied && op.time_byte_offset >= 0 &&
                 static_cast<std::uint32_t>(op.time_byte_offset) + 4u <=
                     op.constant_count * 4u) {
-                const float time_value = static_cast<float>(frame_tick);
-                std::memcpy(
-                    reinterpret_cast<std::uint8_t*>(values.data()) +
-                        op.time_byte_offset,
-                    &time_value, sizeof(time_value));
+                WriteTimelineTick(
+                    values.data(), static_cast<std::uint32_t>(op.time_byte_offset),
+                    4u, op.time_tick_kind, frame_tick);
             }
             last_root_constants_ = values;
             last_root_constant_count_ = op.constant_count;

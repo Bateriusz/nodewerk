@@ -406,7 +406,9 @@ def test_operator_registry_declarations_are_complete(cli_binary: Path) -> None:
                 "texture_recipe",
                 "buffer_recipe",
                 "mesh_recipe",
+                "geometry_recipe",
                 "render_image",
+                "view_depth",
             }:
                 assert port["resource"] is not None, (operator["id"], port)
                 assert port["resource"]["bounded"] is True
@@ -439,11 +441,19 @@ def test_operator_registry_declarations_are_complete(cli_binary: Path) -> None:
         "texture_recipe",
         "buffer_recipe",
         "mesh_recipe",
+        "geometry_recipe",
         "material",
         "scene_table",
         "camera",
         "light",
         "render_image",
+        "view_depth",
+        "film_clock",
+        "film_clips",
+        "film_titles",
+        "film_score",
+        "film_coda",
+        "film_composition",
     }
     assert saw_readback is True
     assert saw_conversion is True

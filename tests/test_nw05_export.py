@@ -368,11 +368,20 @@ def test_package_player_dispatch_transitions_only_bound_descriptors() -> None:
     assert "descriptor_index < op.descriptor_resource_count" in source
     assert "after->state = D3D12_RESOURCE_STATE_COMMON" not in source
     assert "dispatch_bound_resource_missing" in source
-    dispatch_start = source.index("case FrameOp::Type::Dispatch:")
-    dispatch_end = source.index(
+    # The timestamp profiler also switches on FrameOp while sizing its
+    # query heap. Inspect the actual execution loop, not that planning switch.
+    execution_start = source.index("ExitCode PackagePlayer::ExecuteFrameInstructions(")
+    execution_end = source.index(
+        "ExitCode PackagePlayer::readbackPresentedOutput(", execution_start
+    )
+    execution = source[execution_start:execution_end]
+    assert execution.count("case FrameOp::Type::Dispatch:") == 1
+    assert execution.count("case FrameOp::Type::CopyBuffer:") == 1
+    dispatch_start = execution.index("case FrameOp::Type::Dispatch:")
+    dispatch_end = execution.index(
         "case FrameOp::Type::CopyBuffer:", dispatch_start
     )
-    dispatch = source[dispatch_start:dispatch_end]
+    dispatch = execution[dispatch_start:dispatch_end]
     sampler_branch = dispatch.index('descriptor->usage == "sampler"')
     missing_resource = dispatch.index("candidate->resource == nullptr")
     assert sampler_branch < missing_resource
@@ -787,12 +796,39 @@ def test_byte_budget_failure_preserves_prior_artifact_and_writes_diagnostic(
     dxc = _make_dxc(tmp_path / "toolchain")
     first = _export(tmp_path, dxc=dxc)
     before = _hashes(tmp_path / "out")
-    with pytest.raises(nw05_export.ExportError):
+    with pytest.raises(nw05_export.ExportError) as denied:
         _export(
             tmp_path,
             dxc=dxc,
             settings=_settings(tmp_path, byte_ceiling=1),
         )
+    rejected = denied.value.rejected_size
+    assert rejected is not None and rejected["distribution"]["within_byte_ceiling"] is False
+    dist, pe = rejected["distribution"], rejected["executable"]
+    assert dist["byte_ceiling"] == 1
+    assert pe["linked_pe_bytes"] == (tmp_path / "template.exe").stat().st_size
+    assert pe["embedded_package_bytes"] == dist["package_bytes"]
+    assert pe["embedded_manifest_bytes"] == dist["manifest_bytes"]
+    assert pe["byte_count"] == sum(pe[key] for key in (
+        "linked_pe_bytes", "embedded_package_bytes", "embedded_manifest_bytes", "footer_bytes"))
+    assert dist["total_distributed_bytes"] == sum(dist[key] for key in (
+        "package_bytes", "manifest_bytes", "executable_bytes", "artifact_file_bytes"))
+    accounting = rejected["distribution_accounting"]
+    assert accounting["phase"] == "stateless-pre-finalization"
+    assert "size-report.json" in accounting["not_counted_at_this_phase"]
+    assert accounting["counted_more_than_once"] == []
+    assert accounting["counted_auxiliary_paths"] == dist["artifact_files"]
+    finalized_total = first.artifacts[nwp.COMMON_PROFILE_ID].size_report["distribution"]["total_distributed_bytes"]
+    # The gate can also fail only when later reports are included. Do not
+    # label its inputs like the early rejection above.
+    partial_limit = (dist["total_distributed_bytes"] + finalized_total) // 2
+    assert dist["total_distributed_bytes"] < partial_limit < finalized_total
+    with pytest.raises(nw05_export.ExportError) as late:
+        _export(tmp_path, dxc=dxc, settings=_settings(tmp_path, byte_ceiling=partial_limit))
+    late_size = late.value.rejected_size
+    assert late_size["distribution_accounting"]["phase"] == "stateless-finalized"
+    assert late_size["distribution_accounting"]["not_counted_at_this_phase"] == []
+    assert "size-report.json" in late_size["distribution_accounting"]["counted_auxiliary_paths"]
     assert _hashes(tmp_path / "out") == before
     report = json.loads((tmp_path / "out-report.json").read_text(encoding="utf-8"))
     assert report["success"] is False
@@ -1613,9 +1649,12 @@ _CMAKE_OUTPUT_SCRIPT = (
 def _specialized_template_tree(tmp_path: Path) -> tuple[Path, Path]:
     build_root = tmp_path / "build"
     build_root.mkdir()
-    (build_root / "CMakeCache.txt").write_text(
-        "NW_ENFORCE_PINNED_TOOLCHAIN:BOOL=ON\n", encoding="utf-8"
-    )
+    entries = ["NW_ENFORCE_PINNED_TOOLCHAIN:BOOL=ON"]
+    for key in nw05_export._SPECIALIZED_TOOL_KEYS:
+        tool = tmp_path / key
+        tool.write_bytes(key.encode("ascii"))
+        entries.append(f"{key}:FILEPATH={tool}")
+    (build_root / "CMakeCache.txt").write_text("\n".join(entries) + "\n", encoding="utf-8")
     staging = build_root / "staging" / "procedural_image_player"
     staging.mkdir(parents=True)
     template = staging / "nw_procedural_image_player.exe"
@@ -1628,6 +1667,52 @@ def _specialized_template_tree(tmp_path: Path) -> tuple[Path, Path]:
 
 class _WindowsName:
     name = "nt"
+
+
+@pytest.mark.parametrize("reader", [None, "ON", "OFF"], ids=["legacy-absent", "enabled", "disabled"])
+def test_specialized_player_inherits_native_reader_configuration(tmp_path, monkeypatch, reader):
+    build_root, template = _specialized_template_tree(tmp_path)
+    cache = build_root / "CMakeCache.txt"
+    if reader is not None:
+        cache.write_text(cache.read_text(encoding="utf-8") +
+                         f"NW13_NATIVE_UHD_READER:BOOL={reader}\n", encoding="utf-8")
+    configuration = nw05_export._template_build_configuration(template)
+    effective_reader = "ON" if reader is None else reader
+    assert configuration["NW13_NATIVE_UHD_READER"] == effective_reader
+    calls = []
+    def runner(command, **_):
+        calls.append(command)
+        if reader is None and len(calls) == 1:
+            # A real configure materializes the formerly implicit CMake
+            # default. The inherited and configured effective values agree.
+            cache.write_text(cache.read_text(encoding="utf-8") +
+                             "NW13_NATIVE_UHD_READER:BOOL=ON\n", encoding="utf-8")
+        return subprocess.CompletedProcess(command, 0, "", "")
+    monkeypatch.setattr(nw05_export, "os", _WindowsName())
+    monkeypatch.setattr(nw05_export.subprocess, "run", runner)
+    assert nw05_export._build_specialized_player(template, "// source\n", {}, nwp.COMMON_PROFILE_ID) == b"fixture-exe"
+    passed = [arg for arg in calls[0] if arg.startswith("-DNW13_NATIVE_UHD_READER=")]
+    assert passed == ["-DNW13_NATIVE_UHD_READER=" + effective_reader]
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("reader", ["ON", "OFF"])
+def test_specialized_player_rejects_native_reader_drift_before_link(tmp_path, monkeypatch, reader):
+    build_root, template = _specialized_template_tree(tmp_path)
+    cache = build_root / "CMakeCache.txt"
+    original = cache.read_text(encoding="utf-8")
+    cache.write_text(original + f"NW13_NATIVE_UHD_READER:BOOL={reader}\n", encoding="utf-8")
+    calls = []
+    def runner(command, **_):
+        calls.append(command)
+        changed = "OFF" if reader == "ON" else "ON"
+        cache.write_text(original + f"NW13_NATIVE_UHD_READER:BOOL={changed}\n", encoding="utf-8")
+        return subprocess.CompletedProcess(command, 0, "", "")
+    monkeypatch.setattr(nw05_export, "os", _WindowsName())
+    monkeypatch.setattr(nw05_export.subprocess, "run", runner)
+    with pytest.raises(nw05_export.ExportError, match="effective toolchain/profile"):
+        nw05_export._build_specialized_player(template, "// source\n", {}, nwp.COMMON_PROFILE_ID)
+    assert len(calls) == 1
 
 
 def _cmake_output_runner(
@@ -1679,6 +1764,7 @@ def test_specialized_player_build_reports_readable_non_utf8_failure(
 ) -> None:
     _build_root, template = _specialized_template_tree(tmp_path)
     calls: list[subprocess.CompletedProcess[str]] = []
+    real_run = subprocess.run
     monkeypatch.setattr(
         nw05_export.subprocess,
         "run",
@@ -1695,4 +1781,28 @@ def test_specialized_player_build_reports_readable_non_utf8_failure(
     message = str(failure.value)
     assert "specialized player configure/build failed" in message
     assert "warning \ufffd tail" in message
+
+    # A successful configure that silently changes a compiler is also a
+    # failure, and no link command may run.
+    cache = _build_root / "CMakeCache.txt"
+    original = cache.read_text(encoding="utf-8")
+    foreign = tmp_path / "foreign-cl.exe"
+    foreign.write_bytes(b"foreign")
+    monkeypatch.setattr(nw05_export.subprocess, "run", real_run)
+    runner = _cmake_output_runner(calls)
+    calls.clear()
+
+    def changed_compiler(command, **kwargs):
+        result = runner(command, **kwargs)
+        if len(calls) == 1:
+            cache.write_text(
+                original.replace(str(tmp_path / "CMAKE_CXX_COMPILER"), str(foreign)),
+                encoding="utf-8",
+            )
+        return result
+
+    monkeypatch.setattr(nw05_export.subprocess, "run", changed_compiler)
+    with pytest.raises(nw05_export.ExportError, match="effective toolchain/profile"):
+        nw05_export._build_specialized_player(template, "// generated\n", {}, nwp.COMMON_PROFILE_ID)
+    assert len(calls) == 1
 

@@ -1,0 +1,486 @@
+"""Static product groups, exact source selection and final Actions verdict. No scheduler."""
+from __future__ import annotations
+import argparse
+from fnmatch import fnmatchcase
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+import changed_scope as impact
+import production_targets
+import release_samples
+
+SHA = re.compile(r"[0-9a-f]{40}")
+PROFILES = ("none", "production", "film-small", "film-inspection", "film-native", "compact", "gpu", "work-graphs", "audio", "examples")
+GROUPS = ("portable", "cpu", "release", "canonical", "studio", "geometry", "compact", "gpu", "work_graphs", "core", "film", "inspection", "native", "reconstruction")
+JOBS = {"portable-contracts": ("portable",), "cpu-reference": ("cpu",),
+        "windows-production": ("release",), "windows-authoring": ("studio","geometry","compact","reconstruction"),
+        "windows-film": ("film",), "windows-native-proofs": ("core","gpu","work_graphs"),
+        "generated-runtime": ("core",), "gpu-runtime": ("gpu",), "generated-ready": ("core",), "gpu-ready": ("gpu",)}
+DIFF_FALLBACK = "PR diff/parents unavailable; comprehensive safety fallback"
+NW23_PLAN_ROLE = "nw23.native-comparison.v1"
+WHOLE_FILM_JOB = "windows-whole-film-proof"
+WHOLE_FILM_ROLE = "whole-film-signal.v1"
+FILM_DXR_ROLE = "whole-film-rings-inline-dxr.v1"
+WHOLE_FILM_GRAPH = "fixtures/whole_film/signal.nwgraph"
+NW45_ROUNDED_RECT_SOURCE = "samples/nw45-stairwell/end-gallery.nwgraph"
+NW45_OBSERVER_INPUTS = (NW45_ROUNDED_RECT_SOURCE, "tools/ci/nw45_rounded_rect_native.py",
+                        "tests/test_ci_nw45_rounded_rect_native.py", "fixtures/nw13/nw45-isolated-wall-roi.json",
+                        release_samples.JOINT_NATIVE_HELPER,
+                        "tools/nw11_toolchain_identity.py", ".github/workflows/ci.yml", *release_samples.SHARED)
+SECTION_LOFT_ROLE = "whole-film-closed-sections.v1"
+SECTION_LOFT_INPUTS = ("fixtures/section_loft/**","tools/section_loft*.py","tests/test_nw29_section_loft*.py",
+                       WHOLE_FILM_GRAPH,"fixtures/whole_film/signal.song.json","fixtures/whole_film/sopho-b-control-00.json",
+                       "tools/nw03_compiler.py","tools/nw05_*.py","tools/nw08_*.py","tools/nw13_*.py",
+                       "tools/geometry_dag.py","tools/film_*.py","tools/scene_table*.py","tools/nwp_package.py",
+                       "tools/nodewerkc.py","tools/nw20_whole_film.py","tools/nw20_composition.py","tools/nw23_dxr.py",
+                       "tools/audio_*.py","tools/nw02_*.py","tools/nw20_film_assembly.py","tools/ci/cube_delivery.py",
+                       "src/core/**","src/platform/**","shaders/display_fixture.hlsl","tools/ci/payload.py","tools/ci/product_plan.py","src/graph/**","src/studio/**",
+                       "src/player/**","src/package/**","src/cube/**","src/audio/**","shaders/nw13/**",
+                       "shaders/cube/**","shaders/nw20/**","CMakeLists.txt","CMakePresets.json","cmake/**",
+                       "benchmarks/toolchain-manifest.v1.json",".github/workflows/ci.yml",".github/actions/windows-build/**")
+WHOLE_FILM_ONLY = ("fixtures/whole_film/**","fixtures/section_loft/**","tools/section_loft*.py", "tools/whole_film*.py", "src/whole_film/**", "tests/test_nw29_*.py")
+WHOLE_FILM_PLAYER_INPUTS = SECTION_LOFT_INPUTS + ("src/cube/**", "tools/nw20_whole_film.py", "tools/nw20_composition.py",
+                            "tools/film_executable.py", "tools/film_pe.py", "tools/nw23_*.py",
+                            "tools/ci/film_dxr_proof.py",
+                            "shaders/cube/**", "shaders/nw20/**",
+                            "src/package/**", "src/player/**", "src/audio/**")
+EVENTS = {"pull_request","push","schedule","workflow_dispatch"}
+RECONSTRUCTION_INPUTS = (
+    "CMakeLists.txt", "CMakePresets.json", "cmake/**", "shaders/nw13/**", "shaders/nw17/**",
+    "src/player/**", "src/package/**", "src/studio/**", "src/audio/**", "src/platform/**",
+    "shaders/display_fixture.hlsl", "tools/audio_*.py", "tools/nw03_compiler.py", "tools/nw05_export.py",
+    "tools/nodewerkc.py", "tools/nwp_package.py", "tools/nw08_authoring_runtime_overlay.py",
+    "tools/nw08_preview.py", "tools/nw08_studio.py", "tools/nw08_gui.py", "tools/nw13_*.py", "tools/nw17_*.py", "tools/film_*.py",
+    "productions/nw15/**", "tests/nw17_*", "tests/test_nw17_*.py",
+)
+NW20_REFERENCE_INPUTS = (
+    "tools/nw20/**", "docs/nw20/*.json", "tests/test_nw13_nw20_camera.py", "productions/nw20/**",
+    "tools/nw13_scene.py", "tools/schema_validator.py", "schemas/nw13-scene.v1.json",
+    "references/operator_catalog/werkkzeug4.json", "references/farbrausch/fr_public",
+    ".gitmodules", ".gitattributes",
+)
+
+# Cube-only tools are allowed to narrow a PR without affecting the existing
+# native production lanes. Shared code retains their usual scope in addition
+# to exercising the complete film. The pinned source review is independent.
+NW20_CUBE_ONLY=(
+    "tools/ci/nw21_probe_delivery.py", "tools/ci/nw21_shipping_identity.py", "tools/run-nw21-probes.ps1", "tests/nw21_partition_software.py", "tests/nw21_break_software.py", "tests/nw21_pre_height_software.py", "tests/nw21_probe_process_smoke.ps1",
+    "src/cube/**", "tools/nw21*.py", "tests/test_nw21*.py", "tests/nw21*.cpp", "tests/nw21_post_split_software.py",
+    "tests/nw21_post_primary_taps_software.py", "tests/nw21_post_ab_row_software.py", "tests/nw21_six_cue_software.py",
+    "tools/nw20_composition.py", "tools/nw20_whole_film.py",
+    "tools/nw23_*.py", "tools/run-nw23-dxr.ps1", "tests/test_nw23_*.py", "tests/nw23_*",
+    "docs/nw20/nw23-dxr-comparison.md",
+    "tools/nw20_player_assets.py", "tools/nw20_film_assembly.py",
+    "shaders/nw20/**", "shaders/cube/**", "tests/test_nw20_*.py", "tests/nw20_whole_playback.cpp", "tests/nw20_whole_player.cpp",
+)
+NW20_CUBE_SHARED=(
+    "CMakeLists.txt", "CMakePresets.json", "cmake/**", "src/graph/**", "src/package/**",
+    "src/player/**", "src/platform/**", "src/core/**", "src/audio/**", "src/studio/**",
+    "shaders/nw13/**", "shaders/display_fixture.hlsl", "tools/nw02_*", "tools/nw03_*",
+    "tools/nw05_*", "tools/nw07_*", "tools/nw08_*", "tools/nw13_*", "tools/film_*",
+    "tools/nwp_package.py", "tools/nodewerkc.py", "tools/nodewerk-studio", "tools/geometry_dag.py",
+    "tools/audio_*.py", "tools/schema_validator.py", "schemas/nw13*", "benchmarks/toolchain-manifest.v1.json",
+)
+
+def _matches(path,patterns):
+    return any(fnmatchcase(path,pattern) for pattern in patterns)
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args], text=True).strip()
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+def nw23_policy(event,raw):
+    """Recognize the owner's NW-23 PR before authenticating its checkout."""
+    pr=raw.get("pull_request") or {}
+    branch=pr.get("head") or {}
+    repo=(raw.get("repository") or {}).get("full_name")
+    return (event=="pull_request" and repo=="Bateriusz/nodewerk" and raw.get("number")==74
+            and pr.get("number")==74 and branch.get("ref")=="nw23/whole-film-inline-dxr"
+            and (branch.get("repo") or {}).get("full_name")==repo
+            and (pr.get("base") or {}).get("ref")=="main")
+
+
+def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, nw23_head=None):
+    if (event not in EVENTS or not isinstance(paths,(list,tuple)) or not all(type(p) is str for p in paths)
+            or not isinstance(revision,str) or not isinstance(tree,str) or not SHA.fullmatch(revision)
+            or not SHA.fullmatch(tree) or profile not in PROFILES or base is not None and (not isinstance(base,str) or not SHA.fullmatch(base))):
+        raise ValueError("invalid checkout identity or profile")
+    # Neutral authored content does not broaden or replace historical products.
+    # Shared/runtime edits keep the old matrix and independently add the proof.
+    neutral_paths={p for p in paths if p!=production_targets.WHOLE_FILM_FIXTURE_DOC
+                   and _matches(p,WHOLE_FILM_ONLY)}
+    # Explicit, complete sample sources have a distinct Windows owner. Never
+    # neutralize an unknown input or a legacy runtime/score consumer.
+    fixture_neutral=set(neutral_paths)
+    release_catalog=release_samples.catalog(production_targets.ROOT)
+    release_owned=release_samples.owned(release_catalog)
+    removed=release_samples.removed_inputs(release_catalog,paths,production_targets.ROOT,base)
+    neutral_paths |= (set(paths)&release_owned)|set(removed)
+    historical_paths=[p for p in paths if p not in neutral_paths]
+    targets,native_inputs,cube=production_targets.resolve(historical_paths)
+    target_inputs=set().union(*(set(t["inputs"]) for t in targets))
+    cube_inputs=set(cube["inputs"]) if cube else set()
+    cube_only_paths={p for p in historical_paths if cube and (p in cube_inputs or _matches(p,NW20_CUBE_ONLY))}
+    owned=target_inputs|cube_inputs|cube_only_paths
+    result = impact.classify(event, paths, impact.DEFAULT_MAP,production_inputs=owned,neutral_paths=neutral_paths)
+    outside=[p for p in historical_paths if p not in owned]
+    only_authored_or_docs=not outside or impact.classify(event,outside,impact.DEFAULT_MAP).docs_only
+    fallback=bool(bad_diff or result.full_regression or result.fail_safe)
+    ordinary_hits=set(paths)&target_inputs
+    cube_narrow=(event=="pull_request" and not fallback and bool(cube_only_paths)
+                 and not ordinary_hits and only_authored_or_docs)
+    cube_player=cube is not None and (
+        fallback or bool(cube_only_paths) or any(_matches(p,NW20_CUBE_SHARED) for p in paths)
+    )
+    # Adding an authored edit must never hide an independently affected program:
+    # shared engine/config + one graph is at least as broad as engine/config alone.
+    if cube_narrow:
+        targets=[]
+    elif ordinary_hits and (fallback or not only_authored_or_docs):
+        targets,_=production_targets.select([])
+    scopes = set(result.scopes)
+    nw20_reference = bool(bad_diff or result.full_regression or result.fail_safe) or any(
+        fnmatchcase(path, pattern) for path in paths for pattern in NW20_REFERENCE_INPUTS
+    )
+    docs = result.docs_only and not bad_diff and not nw20_reference
+    if bad_diff or not docs and not scopes and not neutral_paths: scopes = set(impact.SCOPES)
+    groups = {"portable": not docs, "cpu": "nw13" in scopes,
+              "canonical": bool(scopes & {"nw07","nw08a","nw10","nw11"}),
+              "studio": "nw08" in scopes, "geometry": "nw08a" in scopes,
+              "compact":"nw10" in scopes, "core":"nw01" in scopes,
+              "gpu":"nw11" in scopes, "film":"nw13" in scopes, "inspection":"nw13" in scopes,
+              "native":"nw13" in scopes, "work_graphs":"nw13" in scopes and
+              (result.full_regression or bool(scopes & {"core","nw01","nw11"}) or any("work_graph" in p or "work-graph" in p for p in paths))}
+    groups["reconstruction"] = not docs and (
+        bool(bad_diff or result.full_regression or result.fail_safe)
+        or any(fnmatchcase(path, pattern) for path in paths for pattern in RECONSTRUCTION_INPUTS)
+    )
+    # A content-only iteration on the native production changes neither the historical small
+    # graph nor the 320x180 inspection graph. Its own export, independent builds and
+    # the full portable suite remain mandatory. A shared song/scene is *not* isolated.
+    if event == "pull_request" and set(paths)&native_inputs and only_authored_or_docs and (set(paths)&target_inputs)<=native_inputs and not bad_diff and not result.fail_safe and not result.full_regression:
+        groups["native"]=True
+        groups.update(cpu=False, film=False, inspection=False, work_graphs=False)
+    # An explicitly registered target outside the old fixture layout still needs its native export.
+    if ordinary_hits:groups["native"]=True
+    if cube_narrow:
+        groups.update(native=False,cpu=False,film=False,inspection=False,work_graphs=False)
+    if profile != "none":
+        if event not in ("workflow_dispatch", "pull_request"):
+            raise ValueError("delivery requires explicit dispatch")
+        # Delivery shares producers, not the full historical package matrix.
+        if event == "workflow_dispatch":
+            groups = {k: False for k in groups}
+            cube_player=cube is not None and profile in ("production","film-native")
+        groups["portable"] = True
+        for k in {"production":["native"], "film-small":["film","cpu"], "film-inspection":["inspection"],
+                "film-native":["native"], "gpu":["gpu","canonical"], "work-graphs":["work_graphs"],
+                "compact":["compact","canonical"], "audio":["core"], "examples":["core"]}[profile]:
+            groups[k] = True
+    whole_film = (event!="workflow_dispatch" or profile=="none") and (
+        bool(fixture_neutral) or fallback or any(
+            _matches(p,NW20_CUBE_SHARED + WHOLE_FILM_PLAYER_INPUTS) for p in historical_paths
+        )
+    )
+    # The legacy matrix may conservatively cover a previously reference-only
+    # soundtrack. That does not make *other* films consumers of those exact
+    # controls. Unknown/missing diffs still select all enrolled samples.
+    sample_inputs={p for item in release_catalog.values() for p in item["inputs"]}
+    other_sample_paths=[p for p in paths if p not in sample_inputs]
+    isolated_sample=bool(set(paths)&sample_inputs) and (not other_sample_paths or
+        impact.classify(event,other_sample_paths,impact.DEFAULT_MAP).docs_only)
+    all_samples=fallback and not (event=="pull_request" and isolated_sample and not bad_diff and not result.error)
+    film_samples=release_samples.select(release_catalog,paths,comprehensive=all_samples,
+                                       explicit=(event=="workflow_dispatch" and profile!="none"))
+    if not (event=="workflow_dispatch" and profile!="none"):
+        film_samples.update((slug,release_catalog[slug]) for slug in removed.values())
+    if film_samples:
+        groups["portable"]=True
+        docs=False
+    if whole_film:
+        groups["portable"] = True
+        docs = False
+    # The whole-film CLI/native linker does not need the NW-07 executable
+    # template. If the ordinary release producers are also selected, they
+    # still prepare that template exactly once in this same Windows job.
+    release_template=any(groups[k] for k in ("canonical","studio","geometry","compact","film","inspection","native","reconstruction"))
+    groups["release"] = release_template or cube_player
+    jobs = {j:any(groups[k] for k in keys) for j,keys in JOBS.items()}
+    nw45_rounded_rect = (not (event=="workflow_dispatch" and profile!="none") and
+        NW45_ROUNDED_RECT_SOURCE in release_catalog.get("nw45-stairwell", {}).get("inputs", {}) and
+        (all_samples or any(_matches(path,NW45_OBSERVER_INPUTS) for path in paths)))
+    jobs["windows-native-proofs"] |= nw45_rounded_rect
+    if nw23_head is not None and (event!="pull_request" or not SHA.fullmatch(nw23_head)):
+        raise ValueError("invalid NW-23 comparison head")
+    comparison={"role":NW23_PLAN_ROLE,"head":nw23_head} if (
+        nw23_head and cube_player and cube.get("profiles")==list(production_targets.CUBE_EXTENTS)
+    ) else None
+    jobs.update({"gpu-bundles":profile=="gpu","verify-delivered-gpu":profile=="gpu",
+                 "windows-nw23-proof":comparison is not None, WHOLE_FILM_JOB:whole_film,release_samples.JOB:bool(film_samples)})
+    record = {"version":1,"revision":revision,"tree":tree,"base":base,"event":event,"delivery":profile,
+              "targets":targets,"groups":groups,"jobs":jobs,"paths":list(paths),"reasons":result.reasons,"docs_only":docs,
+              "nw20_reference":nw20_reference,"cube_player":cube_player,
+              "cube_target":cube if cube_player else None,"release_template":release_template,
+              "section_loft_proof":whole_film and (fallback or any(_matches(p,SECTION_LOFT_INPUTS + NW20_CUBE_SHARED) for p in paths)),
+              "nw45_rounded_rect_proof":nw45_rounded_rect,
+              "nw23_comparison":comparison,"release_samples":film_samples,
+              "routing_error":bad_diff or ("impact map unavailable; comprehensive safety fallback" if result.error else None)}
+    record["id"]=digest(record)
+    return record
+
+def validate_dispatch_budgets(inputs):
+    # Historical delivery does not require the direct-dispatch trial module.
+    from native_build_limits import DEFAULT_JOBS, validate_dimensions
+
+    def choice(name, default):
+        value = inputs.get(name)
+        if value is None or value == "":
+            return default
+        if type(value) is not str or not re.fullmatch(r"[0-9]", value):
+            raise ValueError(f"{name} must be a single decimal choice")
+        return int(value)
+
+    for workers_key, jobs_key, workers_default in (
+        ("native_production_workers", "native_build_jobs", 2),
+        ("film_build_workers", "film_build_jobs", 1),
+    ):
+        try:
+            validate_dimensions(choice(workers_key, workers_default), choice(jobs_key, DEFAULT_JOBS))
+        except ValueError as error:
+            raise ValueError(f"{workers_key} / {jobs_key}: {error}") from None
+
+
+def runner_event():
+    if os.environ.get("GITHUB_ACTIONS")=="true":
+        return json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+    return None
+
+def facts():
+    """Trusted runner trigger, not a caller-provided plan or a job output."""
+    if os.environ.get("GITHUB_ACTIONS")=="true":
+        event=os.environ["GITHUB_EVENT_NAME"];expected=os.environ["GITHUB_SHA"]
+        raw=runner_event()
+        base=head=None;profile="none"
+        if event=="pull_request":
+            pr=raw["pull_request"];base=pr["base"]["sha"];head=pr["head"]["sha"]
+            if raw.get("action")=="ready_for_review":
+                # Selection is data on the explicit qualification event. Label
+                # changes themselves never start the integration workflow.
+                labels=[item.get("name","") if isinstance(item,dict) else item
+                        for item in pr.get("labels",[])]
+                deliveries=[label for label in labels if isinstance(label,str) and label.startswith("deliver:")]
+                if len(deliveries)>1 or any(label.removeprefix("deliver:") not in PROFILES[1:] for label in deliveries):
+                    raise ValueError("select at most one known delivery label before requesting integration")
+                if deliveries:profile=deliveries[0]
+            elif raw.get("action")=="labeled":
+                # Retain deterministic reconstruction of historical run plans.
+                profile=raw.get("label",{}).get("name","none")
+        elif event=="workflow_dispatch":
+            inputs=raw.get("inputs") or {}
+            expected=inputs.get("source") or expected
+            profile=inputs.get("profile") or "none"
+            if not inputs.get("source") and profile == "none":
+                # Direct CI only: reject before the plan emits any job outputs.
+                # The exact source/coverage plan and explicit deliveries stay unchanged.
+                validate_dispatch_budgets(inputs)
+    else:
+        # Reproducible local entry point: explicitly supply the original event.
+        event=os.environ["EVENT"];expected=os.environ["EXPECTED_SHA"];base=os.environ.get("BASE_SHA") or None
+        head=os.environ.get("PR_HEAD_SHA") or None;profile=os.environ.get("PROFILE") or "none"
+    if event not in EVENTS or not SHA.fullmatch(expected):raise ValueError("unsupported trigger or expected source")
+    if event=="pull_request":
+        profile=profile.removeprefix("deliver:") if profile.startswith("deliver:") else "none"
+        if profile not in PROFILES:profile="none"
+    return event,expected,base,head,profile
+
+def observed(context, *, conservative=False):
+    event,expected,base,head,profile=context
+    rev=git("rev-parse","HEAD");tree=git("rev-parse","HEAD^{tree}")
+    if rev!=expected:raise ValueError("checkout does not match the independently requested source")
+    paths=[];err=None;observed_nw23=None
+    if event=="pull_request":
+        raw=runner_event()
+        if raw is not None:
+            if nw23_policy(event,raw):
+                # The mandatory comparison may not disappear when we cannot
+                # authenticate the merge (including in a shallow checkout).
+                pr=raw["pull_request"]
+                try:
+                    parents=git("rev-list","--parents","-n","1",rev).split()
+                except (OSError,subprocess.CalledProcessError):
+                    parents=[]
+                if (not all(isinstance(sha,str) and SHA.fullmatch(sha) for sha in (base,head))
+                        or (base,head)!=(pr["base"].get("sha"),pr["head"].get("sha"))
+                        or parents!=[rev,base,head]):
+                    raise ValueError("NW-23 comparison requires an authenticated exact two-parent PR merge")
+                observed_nw23=head
+        # Ancestry and enrolled-root continuity are independent of diff
+        # availability. A failure here must not turn into a successful plan.
+        base=release_samples.authenticated_pr_base(production_targets.ROOT,rev,base,head,event=raw)
+        release_samples.require_local_continuity(production_targets.ROOT,base,rev)
+        try:
+            if conservative:
+                raise ValueError("conservative diff")
+            paths=impact.git_changed_paths(base,rev)
+        except (ValueError,RuntimeError,OSError,subprocess.CalledProcessError):
+            # Only a diff failure after authentication/continuity keeps the required proof.
+            err=DIFF_FALLBACK
+    return make(event,paths,rev,tree,base if base and SHA.fullmatch(base) else None,profile,
+                bad_diff=err,nw23_head=observed_nw23)
+
+def check(plan):
+    context=facts();expected=observed(context)
+    # A production-time transient Git failure may be gone on the consumer.
+    # The only admissible alternative is the canonical comprehensive envelope,
+    # never a claimed fallback with fewer paths, roles, jobs or checks.
+    if (context[0]=="pull_request" and isinstance(plan,dict) and plan.get("routing_error")==DIFF_FALLBACK
+            and expected["routing_error"]!=DIFF_FALLBACK):
+        expected=observed(context,conservative=True)
+    # Compare the full JSON type & content, including paths, base, reasons, method,
+    # delivery, target set, every boolean, source/tree and the derived plan ID.
+    if digest(plan)!=digest(expected):raise ValueError("plan disagrees with independent event, checkout or required coverage")
+
+def require_job(plan,needs,name):
+    required=plan["jobs"].get(name)
+    if required is not True:
+        raise ValueError(f"{name}: job is not required by the independently validated plan")
+    state=needs.get(name,{}).get("result","missing")
+    if state!="success":
+        raise ValueError(f"{name}: required=True, actual={state}")
+    outputs=needs[name].get("outputs",{})
+    if outputs.get("receipt")!=digest([plan["id"],name,plan["revision"],plan["tree"]]):
+        raise ValueError(f"{name}: missing or stale completion receipt")
+    payloads=[]
+    if name=="windows-production":
+        if plan["groups"]["native"]:
+            payloads.append(("product",None))
+        if plan["cube_player"]:
+            profiles=plan["cube_target"].get("profiles")
+            if profiles:
+                payloads.extend((f"cube{profile}",None) for profile in profiles)
+            else:
+                payloads.append(("cube",None))
+        if plan["jobs"]["windows-nw23-proof"]:
+            payloads.append(("nw23_input","nw23_input_id"))
+    elif name=="windows-nw23-proof":
+        payloads.append(("comparison","comparison_id"))
+    elif name==WHOLE_FILM_JOB:
+        payloads.extend((("signal","signal_id"), ("rings","rings_id")))
+        if plan.get("section_loft_proof") is True:payloads.append(("loft","loft_id"))
+    elif name==release_samples.JOB:
+        payloads.append(("samples","samples_id"))
+    elif name=="windows-native-proofs" and plan.get("nw45_rounded_rect_proof") is True:
+        payloads.append(("isolated_wall","isolated_wall_id"))
+    for binding,identifier in payloads:
+        sha=outputs.get(binding)
+        exact_id=outputs.get(identifier) if identifier else None
+        if not isinstance(sha,str) or not re.fullmatch(r"[a-f0-9]{64}",sha) or (identifier and
+                (not isinstance(exact_id,str) or not re.fullmatch(r"[1-9][0-9]{0,19}",exact_id))):
+            raise ValueError(f"{name}: missing or malformed {binding} payload receipt")
+
+
+def report_failed_operations(needs):
+    # This optional explanation never downgrades the causal result and never
+    # asks for an artifact. Links are synthesized from trusted runner context.
+    if os.environ.get("GITHUB_ACTIONS")!="true" or not os.environ.get("GH_TOKEN"):
+        return
+    failed={name for name,value in needs.items() if isinstance(value,dict) and
+            value.get("result") in {"failure","cancelled"}}
+    if not failed:
+        return
+    import time
+    from wait_oracle import Api
+    try:
+        repo=os.environ["GITHUB_REPOSITORY"]
+        run=int(os.environ["GITHUB_RUN_ID"])
+        attempt=int(os.environ["GITHUB_RUN_ATTEMPT"])
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+",repo) or min(run,attempt)<1:
+            return
+        jobs=Api(repo,os.environ["GH_TOKEN"],time.monotonic()+10).jobs(run,attempt)
+        for job in jobs:
+            name=job.get("name","").split(" / ")[-1]
+            jid=job.get("id")
+            if (name not in failed or job.get("run_id")!=run or job.get("run_attempt")!=attempt
+                    or type(jid) is not int or jid<1):
+                continue
+            url=f"https://github.com/{repo}/actions/runs/{run}/job/{jid}"
+            bad=next((step for step in job.get("steps",[]) if step.get("conclusion")=="failure"),None)
+            if bad is None:
+                print(f"{name}: exact job {url}",file=sys.stderr)
+            else:
+                number=bad.get("number")
+                stage=bad.get("name","")
+                # Do not log arbitrary step contents or a name outside the
+                # normal workflow label alphabet.
+                safe=stage if re.fullmatch(r"[ A-Za-z0-9.,_:/+'()-]{1,140}",stage) else "see exact job/step"
+                anchor=f"#step:{number}:1" if type(number) is int and number>0 else ""
+                print(f"{name}: original operation: {safe}; {url}{anchor}",file=sys.stderr)
+    except Exception:
+        print("Original Actions step metadata unavailable; required job status remains authoritative.",file=sys.stderr)
+
+
+def verdict(plan, needs):
+    plan_result=needs.get("plan",{}).get("result","missing")
+    if plan_result!="success":
+        raise ValueError(f"plan: required=True, actual={plan_result}")
+    states=[]
+    for name, required in plan["jobs"].items():
+        state=needs.get(name,{}).get("result","missing")
+        if state!=("success" if required else "skipped"):
+            states.append(f"{name}: required={required}, actual={state}")
+    unknown=sorted(set(needs)-{"plan",*plan["jobs"]})
+    if unknown:
+        states.append("unexpected jobs: "+", ".join(unknown))
+    if states:
+        # Report failed owners first, not downstream artifact absence or
+        # receipt errors on otherwise successful independent producers.
+        raise ValueError("; ".join(states))
+    for name, required in plan["jobs"].items():
+        if required and name not in ("gpu-bundles","verify-delivered-gpu"):
+            require_job(plan,needs,name)
+
+
+def main():
+    p=argparse.ArgumentParser(); p.add_argument("command",choices=["plan","check","receipt","verdict","require-job"]); p.add_argument("--job")
+    args=p.parse_args()
+    if args.command=="plan":
+        plan=observed(facts())
+        rev,tree=plan["revision"],plan["tree"]
+        with open(os.environ["GITHUB_OUTPUT"],"a") as f:
+            print("plan="+json.dumps(plan,separators=(",",":"),ensure_ascii=True),file=f)
+        with open(os.environ["GITHUB_STEP_SUMMARY"],"a",encoding="utf-8") as f:
+            print(f"Tested `{rev}` / tree `{tree}`; delivery `{plan['delivery']}`",file=f)
+            for name,value in plan["groups"].items(): print(f"- {name}: {value}",file=f)
+            for slug,target in sorted(plan["release_samples"].items()):
+                print(f'- Editable FHD film: `{slug}`; {len(target["inputs"])} exact inputs; '
+                      f'score `{target["score_sha256"]}` / {target["end"]} frames. Hosted offline checks only.',file=f)
+            if plan["jobs"][WHOLE_FILM_JOB]:
+                print(f'- Whole-film proof: native exports of `{WHOLE_FILM_GRAPH}` ({WHOLE_FILM_ROLE}) and Rings ({FILM_DXR_ROLE}); hosted software only',file=f)
+            if plan["nw45_rounded_rect_proof"]:
+                print('- NW-45 Common observation: sixteen rounded-rectangle swatches and both isolated north-wall ray views at 160×90.',file=f)
+            if plan["cube_player"]:
+                print(f'- Cube: one whole-film target `{plan["cube_target"]["id"]}`; zero standalone Cube roles',file=f)
+                if 'profiles' in plan['cube_target']:
+                    print('- Native render profiles: '+', '.join(plan['cube_target']['profiles']),file=f)
+        return
+    plan=json.loads(os.environ["PLAN"]); check(plan)
+    if args.command=="receipt":
+        if not plan["jobs"].get(args.job): raise ValueError("unexpected receipt")
+        with open(os.environ["GITHUB_OUTPUT"],"a") as f: print("receipt="+digest([plan["id"],args.job,plan["revision"],plan["tree"]]),file=f)
+    if args.command=="require-job": require_job(plan,json.loads(os.environ["NEEDS"]),args.job)
+    if args.command=="verdict":
+        needs=json.loads(os.environ["NEEDS"])
+        try:
+            verdict(plan,needs)
+        except ValueError:
+            report_failed_operations(needs)
+            raise
+if __name__=="__main__": main()

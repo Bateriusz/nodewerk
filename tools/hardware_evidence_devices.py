@@ -18,6 +18,7 @@ PHYSICAL_DEVICE_TIERS: dict[str, dict[str, Any]] = {
         "vendor_id": 0x10DE,
         "device_id": 0x2803,
         "device_key": "pci:10de:2803",
+        "verified_baseline_source_commit": "ca5a195b440340d4f51a3aa3f96e9880b7eb834f",
         "verified_baseline": "benchmarks/hardware/rtx-4060-baseline.json",
     },
     "desktop_blackwell_representative": {
@@ -26,6 +27,7 @@ PHYSICAL_DEVICE_TIERS: dict[str, dict[str, Any]] = {
         "vendor_id": 0x10DE,
         "device_id": 0x2C05,
         "device_key": "pci:10de:2c05",
+        "verified_baseline_source_commit": "ca5a195b440340d4f51a3aa3f96e9880b7eb834f",
         "verified_baseline": "benchmarks/hardware/rtx-50-series-baseline.json",
     },
 }

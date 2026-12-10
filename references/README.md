@@ -22,7 +22,6 @@ The [operator catalog](operator_catalog/README.md) preserves source-linked
 Werkkzeug3/Werkkzeug4 declarations and distinguishes them from nodewerk's
 current capabilities and planned implementations. See its
 [overview](operator_catalog/overview.md) for counts and state, and the
-[operator roadmap](../docs/operator-roadmap.md) for the accepted NW-13 method.
+[operator roadmap](../docs/operator-roadmap.md) for the NW-13 planning approach.
 Historical entries remain visible when a modern implementation replaces them;
 the inventory does not require a literal port of every operator.
-

@@ -7,6 +7,7 @@ param(
     [switch]$Compare,
     [switch]$Bundle,
     [switch]$PrepareTransferBundle,
+    [string]$DiagnosticOnlyOutput = "",
     [ValidateSet("ada", "blackwell")]
     [string]$TargetTier,
     [ValidateSet("unpacked", "packed")]
@@ -567,6 +568,17 @@ try {
         Copy-Item $diagExeSource $diagExeTarget -Force
         $diagExeSha = (Get-FileHash -Algorithm SHA256 $diagExeTarget).Hash.ToLowerInvariant()
         Assert-NwSameValue "diagnostic executable sha256" $diag.diagnostic_executable_sha256 $diagExeSha
+
+        if ($DiagnosticOnlyOutput) {
+            # The byte-verified diagnostic is independent of the physical tier.
+            # Hosted regression does not build manifests, ZIPs or device launchers.
+            if ($ReusePreparedTransfer) { throw "Cannot request a fresh diagnostic with a retained transfer." }
+            $lean = Resolve-NwRepoPath $DiagnosticOnlyOutput
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $lean) | Out-Null
+            Copy-Item -LiteralPath $diagExeTarget -Destination $lean -ErrorAction Stop
+            Assert-NwSameValue "retained diagnostic SHA-256" $diagExeSha ((Get-FileHash -Algorithm SHA256 $lean).Hash.ToLowerInvariant())
+            exit 0
+        }
 
         $transfer = [ordered]@{
             format = "nw10-correctness-diagnostic-transfer"

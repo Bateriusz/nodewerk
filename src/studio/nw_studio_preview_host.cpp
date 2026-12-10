@@ -56,6 +56,10 @@ struct Options {
     bool headless = true;
     bool session = false;
     bool allow_software_adapter = false;
+    bool validation = false;
+    bool profile_gpu_stages = false;
+    bool observe_native_failure = false;
+    std::uint32_t offline_frame_wait_ms = 0u; // Omitted: original policy and statistics.
     std::string capture_dir;
     std::string stats_path;
     std::uint64_t memory_budget_bytes = 0u;
@@ -67,7 +71,8 @@ void Usage() {
         "usage: nodewerk-studio-preview --package <nwp> [--tick N] "
         "[--width N] [--height N] [--capture-dir DIR] "
         "[--memory-budget N] [--stats-json PATH] [--session] "
-        "[--allow-software-adapter] [--visible]\n");
+        "[--allow-software-adapter] [--validation] [--visible] [--profile-gpu-stages] [--observe-native-failure] "
+        "[--offline-frame-wait-ms 1..360000]\n");
 }
 
 bool ParseU64(const char* text, std::uint64_t* value) {
@@ -79,7 +84,9 @@ bool ParseU64(const char* text, std::uint64_t* value) {
         if (*cursor < '0' || *cursor > '9') {
             return false;
         }
-        result = result * 10u + static_cast<std::uint64_t>(*cursor - '0');
+        const auto digit = static_cast<std::uint64_t>(*cursor - '0');
+        if (result > (UINT64_MAX - digit) / 10u) return false;
+        result = result * 10u + digit;
     }
     *value = result;
     return true;
@@ -120,11 +127,25 @@ bool ParseArgs(int argc, char** argv, Options* options) {
             options->session = true;
         } else if (arg == "--allow-software-adapter") {
             options->allow_software_adapter = true;
+        } else if (arg == "--validation") {
+            options->validation = true;
+        } else if (arg == "--profile-gpu-stages") {
+            options->profile_gpu_stages = true;
+        } else if (arg == "--observe-native-failure") {
+            options->observe_native_failure = true;
+        } else if (arg == "--offline-frame-wait-ms" && next(&value)) {
+            std::uint64_t parsed = 0u;
+            if (options->offline_frame_wait_ms != 0u || !ParseU64(value, &parsed) ||
+                parsed == 0u || parsed > 360000u) return false;
+            options->offline_frame_wait_ms = static_cast<std::uint32_t>(parsed);
         } else {
             return false;
         }
     }
-    return !options->package_path.empty();
+    return !options->package_path.empty() &&
+           (options->headless || (!options->profile_gpu_stages && !options->observe_native_failure)) &&
+           (options->offline_frame_wait_ms == 0u ||
+            (options->headless && options->session && !options->capture_dir.empty()));
 }
 
 void AppendJsonEscaped(std::string* out, const std::string& value) {
@@ -210,7 +231,7 @@ TimingSnapshot CaptureTimings(const nw::player::PackagePlayer& player) {
     return timing;
 }
 
-bool WriteStats(const std::string& path, const nw::player::PackagePlayer& player,
+bool WriteStats(const Options& options, const nw::player::PackagePlayer& player,
                 const nw::player::PlayerAllocationStats& peak_stats,
                 bool using_aliased_plan, std::uint32_t width,
                 std::uint32_t height, bool fence_retired,
@@ -222,7 +243,7 @@ bool WriteStats(const std::string& path, const nw::player::PackagePlayer& player
                     nullptr,
                 const nw::player::AuthoringReloadResult* reload_override =
                     nullptr) {
-    if (path.empty()) {
+    if (options.stats_path.empty()) {
         return true;
     }
     const nw::player::PlayerAllocationStats& stats = player.allocation_stats();
@@ -237,9 +258,14 @@ bool WriteStats(const std::string& path, const nw::player::PackagePlayer& player
                                    : player.authoring_reload_stats();
     std::string driver_version;
     AppendJsonEscaped(&driver_version, adapter.driver_version);
-    std::FILE* file = std::fopen(path.c_str(), "wb");
+    std::FILE* file = std::fopen(options.stats_path.c_str(), "wb");
     if (file == nullptr) {
         return false;
+    }
+    char offline_wait[80]{};
+    if (options.offline_frame_wait_ms != 0u) {
+        std::snprintf(offline_wait, sizeof(offline_wait), ",\"offline_frame_wait_ms\":%u",
+                      player.offlineFrameWaitMs());
     }
     const int written = std::fprintf(
         file,
@@ -267,7 +293,7 @@ bool WriteStats(const std::string& path, const nw::player::PackagePlayer& player
         "\"authoring_recreated_pipelines\":%u,"
         "\"authoring_executed_init_dispatches\":%u,"
         "\"authoring_skipped_init_dispatches\":%u,"
-        "\"package_sha256\":\"%s\"}\n",
+        "\"package_sha256\":\"%s\"%s}\n",
         static_cast<unsigned long long>(stats.engine_resource_bytes),
         static_cast<unsigned long long>(peak_stats.engine_resource_bytes),
         static_cast<unsigned long long>(stats.engine_cumulative_resource_bytes),
@@ -307,7 +333,7 @@ bool WriteStats(const std::string& path, const nw::player::PackagePlayer& player
         reload.recreated_pipelines,
         reload.executed_init_dispatches,
         reload.skipped_init_dispatches,
-        player.package_sha256().c_str());
+        player.package_sha256().c_str(), offline_wait);
     std::fclose(file);
     return written > 0;
 }
@@ -356,6 +382,7 @@ bool CaptureFrame(nw::player::PackagePlayer* player,
     }
     std::vector<std::uint8_t> bytes;
     if (player->readbackPresentedOutput(&bytes) != nw::player::ExitCode::Success) {
+        (void)player->Report(true);
         return false;
     }
     const std::string path = capture_dir + "/tick_" +
@@ -415,6 +442,7 @@ int RunSession(const Options& options, nw::player::PackagePlayer* player) {
         if (command == "audio-stop") {
             audio.stop();
             audio_playing = false;
+            player->resetReconstructionHistory();
             std::printf("{\"event\":\"audio-stop\",\"ok\":true}\n");
             std::fflush(stdout);
             continue;
@@ -437,22 +465,72 @@ int RunSession(const Options& options, nw::player::PackagePlayer* player) {
             // Stop first, reconstruct silently, then start the new clock epoch.
             audio.stop();
             audio_playing = false;
+            player->resetReconstructionHistory();
             std::uint64_t target = 0u;
             nw::audio::Song song{};
             const auto& payload = player->package().audio_song;
-            bool ok = ParseU64(command.c_str() + 12u, &target) && payload &&
-                nw::audio::DecodeSong(payload->data(), payload->size(), song) &&
-                target < song.duration_ticks;
-            if (ok && !player->package().history.empty() &&
+            const auto args = command.substr(12u);
+            const auto separator = args.find(' ');
+            const bool authorized = separator != std::string::npos;
+            nw::audio::AudioResources resources{};
+            std::size_t required = 0;
+            const char* error = "invalid audio tick or missing score";
+            bool ok = ParseU64(args.substr(0, separator).c_str(), &target) && payload.has_value();
+            if (ok && authorized) {
+                // Studio supplies the verified peak for the exact exported
+                // package, not an unrestricted budget or a stale hot-reload value.
+                const auto auth = args.substr(separator + 1u);
+                const auto split = auth.find(' ');
+                std::uint64_t budget = 0;
+                error = "invalid or stale package-bound audio voice authorization";
+                ok = split != std::string::npos &&
+                     auth.substr(0, split) == player->package_sha256() &&
+                     ParseU64(auth.substr(split + 1u).c_str(), &budget) &&
+                     budget > 0u && budget <= payload->size() / 28u;
+                if (ok) resources.max_active_voices = static_cast<std::size_t>(budget);
+            }
+            if (ok) {
+                error = "invalid NWAS payload or target tick";
+                ok = nw::audio::DecodeSong(payload->data(), payload->size(), song, resources) &&
+                     target < song.duration_ticks && (!authorized || song.version == 3u);
+            }
+            if (ok) {
+                error = "could not determine required active voices";
+                ok = nw::audio::RequiredActiveVoices(song, required);
+            }
+            if (ok && required > resources.max_active_voices) {
+                error = "audio voice budget exhausted";
+                ok = false;
+            }
+            if (ok && authorized && required != resources.max_active_voices) {
+                error = "authorized peak differs from the decoded score";
+                ok = false;
+            }
+            if (ok && player->requiresHistoryReplayForAuthoring() &&
                 target / nw::package::kTimelineTicksPerSimulationTick < player->history_simulation_tick()) {
+                error = "audio preview history rewind failed";
                 ok = player->rewindHistoryForAuthoring() == nw::player::ExitCode::Success;
             }
-            if (ok) ok = player->renderAtTick(target) == nw::player::ExitCode::Success;
-            if (ok) ok = audio.start(song, target);
+            if (ok) {
+                error = "audio preview render failed";
+                ok = player->renderAtTick(target) == nw::player::ExitCode::Success;
+            }
+            if (ok) {
+                error = "WASAPI endpoint start failed";
+                ok = audio.start(song, target);
+            }
             audio_playing = ok;
             audio_duration = ok ? song.duration_ticks : 0u;
-            std::printf("{\"event\":\"audio-start\",\"ok\":%s,\"tick\":%llu}\n",
-                        ok ? "true" : "false", static_cast<unsigned long long>(target));
+            if (ok) {
+                std::printf("{\"event\":\"audio-start\",\"ok\":true,\"tick\":%llu}\n",
+                            static_cast<unsigned long long>(target));
+            } else {
+                std::printf("{\"event\":\"audio-start\",\"ok\":false,\"tick\":%llu,"
+                            "\"message\":\"%s\",\"required_voices\":%llu,\"available_voices\":%llu}\n",
+                            static_cast<unsigned long long>(target), error,
+                            static_cast<unsigned long long>(required),
+                            static_cast<unsigned long long>(resources.max_active_voices));
+            }
             std::fflush(stdout);
             continue;
         }
@@ -516,6 +594,7 @@ int RunSession(const Options& options, nw::player::PackagePlayer* player) {
         if (command == "rewind") {
             audio.stop();
             audio_playing = false;
+            player->resetReconstructionHistory();
             // Explicit replay request from the authoring session: reset the
             // History ping-pong resources and the simulation counter together
             // before the following render replays from tick zero.
@@ -535,8 +614,9 @@ int RunSession(const Options& options, nw::player::PackagePlayer* player) {
             continue;
         }
         std::uint64_t tick = 0u;
-        if (command.rfind("render ", 0u) == 0u) {
-            const char* tick_text = command.c_str() + 7;
+        const bool manual_seek = command.rfind("seek ", 0u) == 0u;
+        if (manual_seek || command.rfind("render ", 0u) == 0u) {
+            const char* tick_text = command.c_str() + (manual_seek ? 5 : 7);
             if (!ParseU64(tick_text, &tick)) {
                 std::printf("{\"event\":\"error\",\"message\":\"bad tick\"}\n");
                 std::fflush(stdout);
@@ -547,13 +627,10 @@ int RunSession(const Options& options, nw::player::PackagePlayer* player) {
             std::fflush(stdout);
             continue;
         }
-        // Timeline scrubbing may move backwards.  The device player rejects a
-        // backward History target because it cannot rewind in place; the
-        // persistent authoring host resets the ping-pong resources and the
-        // simulation counter together, then submits the same render request,
-        // which replays every required tick from zero in order.  This is the
-        // existing authoring runtime path (never a second graph/timeline).
-        if (!player->package().history.empty()) {
+        if (manual_seek) player->resetReconstructionHistory();
+        // Recursive History replays on backwards scrub. The sampled film
+        // reconstructs its single absolute predecessor without a replay.
+        if (player->requiresHistoryReplayForAuthoring()) {
             const std::uint64_t target_sim =
                 tick / nw::package::kTimelineTicksPerSimulationTick;
             if (target_sim < player->history_simulation_tick()) {
@@ -562,9 +639,10 @@ int RunSession(const Options& options, nw::player::PackagePlayer* player) {
                 const nw::player::ExitCode rewound =
                     player->rewindHistoryForAuthoring();
                 if (rewound != nw::player::ExitCode::Success) {
+                    (void)player->Report(true);
                     const int exit_code = static_cast<int>(rewound);
                     const TimingSnapshot timing = CaptureTimings(*player);
-                    (void)WriteStats(options.stats_path, *player,
+                    (void)WriteStats(options, *player,
                                      player->allocation_stats(),
                                      player->using_aliased_plan(),
                                      player->width(), player->height(), false,
@@ -585,9 +663,10 @@ int RunSession(const Options& options, nw::player::PackagePlayer* player) {
         const nw::player::ExitCode rendered = player->renderAtTick(tick);
         ++session_renders;
         if (rendered != nw::player::ExitCode::Success) {
+            (void)player->Report(true);
             const int exit_code = static_cast<int>(rendered);
             const TimingSnapshot timing = CaptureTimings(*player);
-            (void)WriteStats(options.stats_path, *player,
+            (void)WriteStats(options, *player,
                              player->allocation_stats(),
                              player->using_aliased_plan(), player->width(),
                              player->height(), false, session_renders, timing);
@@ -605,7 +684,7 @@ int RunSession(const Options& options, nw::player::PackagePlayer* player) {
         const bool captured = CaptureFrame(player, options.capture_dir, tick);
         const TimingSnapshot timing = CaptureTimings(*player);
         const bool stats_ok =
-            WriteStats(options.stats_path, *player, player->allocation_stats(),
+            WriteStats(options, *player, player->allocation_stats(),
                        player->using_aliased_plan(), player->width(),
                        player->height(), true, session_renders, timing);
         std::printf(
@@ -631,6 +710,8 @@ int main(int argc, char** argv) {
         Usage();
         return 2;
     }
+    const bool report_capture_fence_timeout =
+        options.headless && !options.session && !options.capture_dir.empty();
     nw::player::PlayerConfig config;
     config.allow_audio_package = true; // explicit authoring/capture consumer
     config.width = options.width;
@@ -638,8 +719,13 @@ int main(int argc, char** argv) {
     config.headless = options.headless;
     config.visible_window = !options.headless;
     config.create_window = !options.headless;
-    config.enable_validation = false;
+    config.enable_validation = options.validation;
     config.allow_software_adapter = options.allow_software_adapter;
+    config.profile_gpu_stages = options.profile_gpu_stages;
+    config.observe_native_failure = options.observe_native_failure;
+    if (options.offline_frame_wait_ms != 0u)
+        config.offline_frame_wait_ms = options.offline_frame_wait_ms;
+    config.profile_history_reuse = options.profile_gpu_stages;
     config.memory_budget_bytes = options.memory_budget_bytes;
     config.force_non_aliased_plan = true;
     // The authoring host waits for submitted GPU work before it reports a
@@ -650,6 +736,13 @@ int main(int argc, char** argv) {
     const nw::player::ExitCode initialized =
         player.initializeFromFile(options.package_path.c_str());
     if (initialized != nw::player::ExitCode::Success) {
+        if (report_capture_fence_timeout && initialized == nw::player::ExitCode::ExecutionFenceTimeout) {
+            std::fputs("NW_STUDIO_CAPTURE_FENCE_TIMEOUT=initialize\n", stderr);
+        }
+        for (const auto& diagnostic : player.diagnostics()) {
+            std::fprintf(stderr, "%s: %s (%s)\n", diagnostic.code.c_str(),
+                         diagnostic.required_value.c_str(), diagnostic.message.c_str());
+        }
         if (options.session) {
             std::printf("{\"event\":\"init-failed\",\"exit_code\":%d}\n",
                         static_cast<int>(initialized));
@@ -662,8 +755,11 @@ int main(int argc, char** argv) {
     }
     const nw::player::ExitCode rendered = player.renderAtTick(options.tick);
     if (rendered != nw::player::ExitCode::Success) {
+        if (report_capture_fence_timeout && rendered == nw::player::ExitCode::ExecutionFenceTimeout) {
+            std::fputs("NW_STUDIO_CAPTURE_FENCE_TIMEOUT=render\n", stderr);
+        }
         const TimingSnapshot timing = CaptureTimings(player);
-        (void)WriteStats(options.stats_path, player, player.allocation_stats(),
+        (void)WriteStats(options, player, player.allocation_stats(),
                          player.using_aliased_plan(), player.width(),
                          player.height(), false, 1u, timing);
         player.shutdown();
@@ -687,7 +783,7 @@ int main(int argc, char** argv) {
         player.authoring_reload_stats();
     const nw::player::ExitCode shutdown = player.shutdown();
     const bool fence_retired = shutdown == nw::player::ExitCode::Success;
-    if (!WriteStats(options.stats_path, player, peak_stats, using_aliased_plan,
+    if (!WriteStats(options, player, peak_stats, using_aliased_plan,
                     width, height, fence_retired, 1u, timing, &adapter,
                     &identity, &reload)) {
         return 1;

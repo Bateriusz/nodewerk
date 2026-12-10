@@ -1,0 +1,21 @@
+nwgraph 1
+profile nw.common.d3d12.fl12_0.sm6_0.v1 sha256:v1:d2c53aeaebb76024b3ec89f59814a00e84aaa5131e190a802ede0a956302e17a
+setting deterministic true
+setting frequency_policy strict
+setting nw05_output_height 1080
+setting nw05_output_width 1920
+setting optimization O2
+node corridor_render nw.render.film@1.0.0 frequency=frame residency=gpu
+  input shader film.out
+node film nw.shader.film@1.0.0 frequency=frame residency=logical
+  param production "{\"flashes\":[{\"cue\":\"left_on\",\"duration_ticks\":1200,\"light\":\"left\"},{\"cue\":\"right_on\",\"duration_ticks\":1200,\"light\":\"right\"}],\"geometry_budget\":{},\"rendering\":{\"epsilon\":0.002,\"height\":1080,\"max_distance\":20,\"max_steps\":96,\"miss_radiance\":[0.012,0.011,0.014],\"reflection_bounces\":0,\"samples\":1,\"shadows\":true,\"width\":1920,\"work_profile\":\"production-v1\"},\"effects\":{\"bloom\":{\"threshold\":0.2,\"intensity\":0.3,\"radius\":1},\"tonemap\":{\"operator\":\"reinhard\",\"exposure\":1,\"gamma\":1}},\"screen_layers\":{\"version\":1,\"layers\":[{\"blend\":\"add\",\"rect_q16\":[16384,0,65536,65536],\"base_rgb_q16\":[8192,0,16384],\"offset_track\":{\"interpolation\":\"step\",\"keys\":[{\"tick\":0,\"value_q16\":[0,8192,-8192]},{\"tick\":1500,\"value_q16\":[8192,16384,0]}]}},{\"blend\":\"multiply\",\"rect_q16\":[0,0,32768,65536],\"base_rgb_q16\":[49152,65536,32768],\"offset_track\":{\"interpolation\":\"linear\",\"keys\":[{\"tick\":0,\"value_q16\":[-16384,0,0]},{\"tick\":1200,\"value_q16\":[16384,-32768,16384]},{\"tick\":3000,\"value_q16\":[0,0,0]}]}}]}}"
+  param scene "{\"bounds\":{\"maximum\":[16,16,16],\"minimum\":[-16,-16,-16]},\"cameras\":[{\"id\":\"eye\",\"shots\":[{\"end_tick\":3000,\"id\":\"surface\",\"position\":[0,0,3],\"projection\":{\"aspect\":1.7777777777777777,\"far\":20,\"fov_degrees\":45,\"near\":0.1},\"start_tick\":0,\"target\":[0,0,0],\"up\":[0,1,0]}]}],\"cues\":[{\"id\":\"left_on\",\"tick\":0},{\"id\":\"right_on\",\"tick\":1200}],\"cuts\":[1200],\"duration_ticks\":3000,\"format\":\"nw13.scene\",\"lights\":[{\"color\":[1,1,1],\"id\":\"left\",\"intensity\":12,\"kind\":\"point\",\"position\":[-3,0,2.25],\"range\":18},{\"color\":[1,1,1],\"id\":\"right\",\"intensity\":12,\"kind\":\"point\",\"position\":[3,0,2.25],\"range\":18}],\"materials\":[{\"base_color\":[0.5,0.5,0.5,1],\"id\":\"plaster\",\"roughness\":0.65,\"specular\":0.5},{\"base_color\":[0.25,0.2,0.17,1],\"id\":\"trim\"}],\"objects\":[{\"geometry\":\"panel\",\"id\":\"tile\",\"material\":\"plaster\",\"parent\":\"stand\",\"transform\":{\"position\":[0,0,1.5],\"scale\":[1.1,0.9,0.8]}},{\"geometry\":\"panel\",\"id\":\"stand\",\"material\":\"trim\",\"transform\":{\"position\":[0,0,-1.5],\"scale\":[-1.2,1.25,1]}}],\"tick_rate_hz\":48000,\"version\":1}"
+  input geometry panel.out
+node hotel_screen nw.render.present@1.0.0 frequency=frame residency=gpu
+  input image corridor_render.image
+node panel nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 1 1 0.25
+layout corridor_render 1440 300
+layout film 1220 300
+layout hotel_screen 1660 300
+layout panel 1000 0

@@ -13,6 +13,7 @@ second graph model, package format, or release player.
 from __future__ import annotations
 
 import argparse
+import copy
 import hashlib
 import json
 import os
@@ -28,6 +29,7 @@ if str(TOOLS_DIR) not in sys.path:
 
 import nw05_export  # noqa: E402
 import nwp_package  # noqa: E402
+from nw17_reconstruction import MODE_NAMES as RECONSTRUCTION_MODES  # noqa: E402
 from nw08_cache import (  # noqa: E402
     AdapterDeviceIdentity,
     DeviceGeneration,
@@ -42,6 +44,12 @@ from nw08_editor import (  # noqa: E402
     GraphEditorSession,
     NW07_PROOF_GRAPH,
     estimate_size_attribution,
+)
+from nw08_film_retime import (  # noqa: E402
+    FilmKeyCatalog,
+    FilmKeyRef,
+    key_catalog,
+    retimed_scene,
 )
 from nw08_preview import (  # noqa: E402
     PreviewBackend,
@@ -207,6 +215,89 @@ class StudioApplication:
             self.session.set_parameter(node_id, name, value)
         )
 
+    def film_key_catalog(self, node_id: str) -> FilmKeyCatalog:
+        return key_catalog(self.session, node_id)
+
+    def retime_film_keys(self, catalog: FilmKeyCatalog, keys: Sequence[FilmKeyRef],
+                         offset_ticks: int) -> EditResult:
+        token = retimed_scene(self.session, catalog, keys, offset_ticks)
+        if offset_ticks == 0:
+            digest = self.session.semantic_digest
+            return EditResult(valid=True, message="no change", semantic_digest=digest,
+                              previous_semantic_digest=digest,
+                              snapshot_generation=self.session.snapshot_generation)
+        return self.set_parameter(catalog.node_id, "scene", [token])
+
+    def film_budgets(self, node_id: str) -> dict[str, dict[str, int]]:
+        node = self.session.node(node_id)
+        if node.operator_id != "nw.shader.film":
+            raise EditorError("select a production film node")
+        settings = json.loads(node.params["production"][0])
+        if settings["rendering"].get("work_profile") != "production-v1":
+            raise EditorError("resource budget editing requires production-v1")
+        return {"geometry": dict(settings.get("geometry_budget", {})),
+                "rendering": dict(settings["rendering"].get("resource_budget", {}))}
+
+    def set_film_budgets(self, node_id: str, geometry: Mapping[str, int],
+                         rendering: Mapping[str, int]) -> EditResult:
+        """Preflight the ordinary production compiler before committing an edit."""
+        import nw13_film
+        self.film_budgets(node_id)
+        if not isinstance(geometry, Mapping) or not isinstance(rendering, Mapping):
+            raise EditorError("budgets must be JSON objects")
+        candidate = copy.deepcopy(self.session.document)
+        root = candidate.nodes[node_id]
+        raw = root.params["production"][0]
+        settings = json.loads(raw)
+        # Check original projected decimals before rewriting the JSON
+        # for an unrelated budget edit; the rewritten token is too late.
+        try:
+            settings = nw13_film.film_projected_surface.authored_production(raw, settings)
+        except ValueError as exc:
+            raise EditorError(str(exc)) from exc
+        settings["geometry_budget"] = dict(geometry)
+        settings["rendering"]["resource_budget"] = dict(rendering)
+        token = json.dumps(settings, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        root.params["production"] = [token]
+        try:
+            nw13_film.admit_film(candidate, root)
+        except (ValueError, TypeError, OverflowError) as exc:
+            raise EditorError(str(exc)) from exc
+        return self.set_parameter(node_id, "production", [token])
+
+    def audio_score_budget(self) -> dict[str, int]:
+        return dict(self._selected_score().get("budget", {}))
+
+    def _selected_score(self) -> dict[str, Any]:
+        from nw13_audio import FORMAT, VERSION
+        path = self.export_settings.get("audio_song_path")
+        if not path:
+            raise EditorError("select a procedural song in Export Settings")
+        try:
+            score = json.loads(Path(path).read_text(encoding="utf-8"))
+            if not isinstance(score, dict) or score.get("format") != FORMAT or score.get("version") != VERSION:
+                raise EditorError("score budget editing requires a versioned instrument sequence")
+            return score
+        except (OSError, ValueError) as exc:
+            raise EditorError(str(exc)) from exc
+
+    def save_audio_score_budget_as(self, path: str | os.PathLike[str],
+                                   budget: Mapping[str, int]) -> None:
+        """Validate the authored score and select a new, non-overwriting copy."""
+        import nw13_film
+        score = self._selected_score()
+        if (not isinstance(budget, Mapping) or set(budget) - {"max_memory_bytes", "max_voices"}
+                or any(type(v) is not int or v <= 0 for v in budget.values())):
+            raise EditorError("score budget requires positive integer max_memory_bytes/max_voices")
+        score["budget"] = dict(budget)
+        try:
+            nw13_film.compile_film_song(score, self.session.document)
+            with Path(path).open("x", encoding="utf-8", newline="\n") as out:
+                out.write(json.dumps(score, indent=2, allow_nan=False) + "\n")
+        except (OSError, ValueError) as exc:
+            raise EditorError(str(exc)) from exc
+        self.configure_export(settings={**self.export_settings, "audio_song_path": str(path)})
+
     def connect(
         self, target_node: str, target_port: str, source_node: str, source_port: str
     ) -> EditResult:
@@ -249,8 +340,11 @@ class StudioApplication:
             self.session.move_curve_key(node_id, old_tick, new_tick, value)
         )
 
-    def scrub(self, tick: int) -> EditResult:
-        return self.session.set_timeline_tick(tick)
+    def scrub(self, tick: int, *, continuous: bool = False) -> EditResult:
+        result = self.session.set_timeline_tick(tick)
+        if result.valid and not continuous and isinstance(self.pipeline.backend, WindowsRuntimePreviewBackend):
+            self.pipeline.backend.request_reconstruction_seek(self.session.timeline_tick)
+        return result
 
     def audio_command(self, command: str) -> dict[str, Any]:
         backend = self.pipeline.backend
@@ -341,17 +435,22 @@ class StudioApplication:
             merged = supplied
         else:
             merged = dict(self.export_settings)
+        # A generic preview/player template may be configured at Studio startup.
+        # The whole-film target links its own player; it must not inherit that
+        # implicit single-scene template (explicit incompatible settings still fail).
+        from nw20_composition import is_composition
+        inherit_template = bool(self.player_template) and not is_composition(self.session.document)
         if (
             isinstance(merged, Mapping)
             and not merged.get("player_template")
-            and self.player_template
+            and inherit_template
         ):
             merged = dict(merged)
             merged["player_template"] = self.player_template
         elif (
             isinstance(merged, nw05_export.ExportSettings)
             and not merged.player_template
-            and self.player_template
+            and inherit_template
         ):
             merged = replace(merged, player_template=self.player_template)
         if "dxc_executable" not in kwargs and self.dxc_executable:
@@ -370,6 +469,8 @@ class StudioApplication:
         **kwargs: Any,
     ) -> dict[str, Any]:
         result = self.export(output_directory, **kwargs)
+        if result.report.get("format") == "nwgraph.film-composition-export":
+            return {**result.report, "output_directory": result.output_directory}
         common = result.artifacts[nwp_package.COMMON_PROFILE_ID]
         return {
             "format": "nw08-studio-export",
@@ -381,6 +482,7 @@ class StudioApplication:
             "semantic_digest_fallback_reason": (
                 self.session.semantic_digest_status.reason
             ),
+            "semantic_digest_diagnostics": list(self.session.semantic_digest_status.diagnostics),
             "profile_id": self.session.document.profile_id,
             "requirements_digest": self.session.document.requirements_digest,
             "package_bytes": len(common.package_bytes),
@@ -555,6 +657,9 @@ def command_export(args: argparse.Namespace) -> int:
         }
         if getattr(args, "audio_song", None):
             settings["audio_song_path"] = args.audio_song
+        if getattr(args, "reconstruction", "native") != "native":
+            settings["reconstruction_mode"] = args.reconstruction
+            settings["streamline_include_dir"] = args.streamline_include_dir or ""
         if args.capture_controls:
             settings["frozen_embedded_specialization"] = False
         report = application.export_report(
@@ -613,6 +718,8 @@ def command_gui(args: argparse.Namespace) -> int:
         optimization=args.optimization,
         allow_test_payloads=args.allow_test_payloads,
         audio_song=getattr(args, "audio_song", None),
+        reconstruction=getattr(args, "reconstruction", "native"),
+        streamline_include_dir=getattr(args, "streamline_include_dir", None),
     )
 
 
@@ -651,6 +758,8 @@ def build_parser() -> argparse.ArgumentParser:
     gui.add_argument("--dxc")
     gui.add_argument("--player-template")
     gui.add_argument("--audio-song", help="optional procedural song JSON for playback/export")
+    gui.add_argument("--reconstruction", choices=RECONSTRUCTION_MODES, default="native")
+    gui.add_argument("--streamline-include-dir", help="local pinned Streamline public headers")
     gui.add_argument("--cache-dir")
     gui.add_argument("--optimization", default="O2", choices=["O0", "O1", "O2", "O3"])
     gui.add_argument("--allow-test-payloads", action="store_true")
@@ -698,8 +807,10 @@ def build_parser() -> argparse.ArgumentParser:
     export.add_argument("--allow-test-payloads", action="store_true")
     export.add_argument("--player-template")
     export.add_argument("--audio-song", help="optional procedural song JSON for export")
+    export.add_argument("--reconstruction", choices=RECONSTRUCTION_MODES, default="native")
+    export.add_argument("--streamline-include-dir", help="local pinned Streamline public headers")
     export.add_argument("--byte-ceiling", type=int, default=nw05_export.DEFAULT_BYTE_CEILING)
-    export.add_argument("--memory-budget", type=int, default=nw05_export.DEFAULT_MEMORY_BUDGET)
+    export.add_argument("--memory-budget", type=int, default=None)
     export.add_argument("--target-profile", default=nwp_package.COMMON_PROFILE_ID)
     export.add_argument(
         "--requirements-digest",

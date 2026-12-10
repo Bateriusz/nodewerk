@@ -3,15 +3,20 @@
   "description": "Repository-owned dependency-aware CI routing map. Unknown paths fail safe to all scopes.",
   "docs_patterns": [
     "README.md",
-    "docs/**",
-    "**/*.md",
-    ".github/ISSUE_TEMPLATE/**"
+    "fixtures/whole_film/README.md",
+    "AGENTS.md",
+    "docs/**/*.md",
+    "docs/*.md",
+    ".github/ISSUE_TEMPLATE/*.md"
   ],
   "ci_infrastructure_patterns": [
     ".github/workflows/**",
     "tools/ci/**",
     "ci/**",
-    "tests/test_ci_*.py"
+    "tests/test_ci_*.py",
+    "tests/test_solid_surface_shader_verify.py",
+    ".github/actions/**",
+    "pytest.ini"
   ],
   "scopes": {
     "core": {
@@ -19,9 +24,7 @@
         "CMakeLists.txt",
         "CMakePresets.json",
         "cmake/**",
-        "src/**",
         "include/**",
-        "shaders/**",
         "tools/nodewerkc.py",
         "tools/dependency_check.py",
         "tools/schema_validator.py",
@@ -43,7 +46,6 @@
         "tests/test_nw06_*",
         "tests/test_nw09_*",
         "tests/test_nw09a_*",
-        "fixtures/**",
         "schemas/nw0[2-6]*",
         "schemas/nw09*",
         "schemas/nw12*",
@@ -55,7 +57,16 @@
         "tools/presentation_metrics.py",
         "tools/audio_*.py",
         "tests/test_nw12_*.py",
-        "tests/audio_contract.cpp"
+        "tests/audio_contract.cpp",
+        "src/player/**",
+        "src/graph/**",
+        "src/common/**",
+        "shaders/fixture*",
+        "fixtures/graphs/**",
+        "src/audio/**",
+        "fixtures/audio/**",
+        "src/package/**",
+        "tools/nwp_package.py"
       ],
       "propagates_to": [
         "nw01",
@@ -63,7 +74,8 @@
         "nw08",
         "nw08a",
         "nw10",
-        "nw11"
+        "nw11",
+        "nw13"
       ]
     },
     "nw01": {
@@ -80,7 +92,8 @@
         "nw08",
         "nw08a",
         "nw10",
-        "nw11"
+        "nw11",
+        "nw13"
       ]
     },
     "nw07": {
@@ -88,21 +101,25 @@
         "tools/nw07_*.py",
         "tests/test_nw07_*",
         "benchmarks/nw07/**",
-        "schemas/nw07*"
+        "schemas/nw07*",
+        "tools/canonical_export_reproducibility.py"
       ],
       "propagates_to": [
         "nw08",
         "nw08a",
         "nw10",
-        "nw11"
+        "nw11",
+        "nw13"
       ]
     },
     "nw08": {
       "patterns": [
+        "fixtures/nw08/linked-film/**",
         "tools/nw08_*.py",
         "tests/test_nw08_*",
         "benchmarks/nw08/**",
-        "schemas/nw08*"
+        "schemas/nw08*",
+        "src/studio/**"
       ],
       "propagates_to": [
         "nw08a"
@@ -140,6 +157,47 @@
         "src/nw11/**",
         "tools/gpu_experiment_*.py",
         "tools/canonical_export_reproducibility.py"
+      ],
+      "propagates_to": []
+    },
+    "nw13": {
+      "patterns": [
+        "tools/nw13_*.py",
+        "tools/nw13_run_work_graphs.ps1",
+        "tools/nw11_pack_python_runtime.py",
+        "tools/nw11_pe_dependencies.py",
+        "tools/nw11_contract.py",
+        "tools/nw13/**",
+        "shaders/nw13/**",
+        "src/nw13/**",
+        "tests/nw13_*",
+        "tools/operator_catalog.py",
+        "tools/reference_operator_catalog.py",
+        "tools/werkkzeug[34]_catalog.py",
+        "tests/test_werkkzeug[34]_catalog.py",
+        "tests/test_nw13_*",
+        "benchmarks/nw13/**",
+        "schemas/nw13*",
+        "references/operator_catalog/**",
+        "fixtures/nw13/**",
+        "fixtures/nw14/**",
+        "tests/test_nw14_*",
+        "src/nw11/capability*",
+        "tools/nw11_capability.py",
+        "src/nw11/CMakeLists.txt",
+        "src/nw11/*probe*",
+        "tools/nw15/**",
+        "productions/nw15/**",
+        "tests/test_nw15_*.py",
+        "tools/film_*.py",
+        "tools/geometry_dag.py",
+        "tools/section_loft*.py",
+        "tests/test_film_scene_scalability.py",
+        "tests/test_geometry_dag_scale.py",
+        "fixtures/film-scale/**",
+        "productions/nw20/**",
+        "tools/nw20/**",
+        "docs/nw20/*.json"
       ],
       "propagates_to": []
     }

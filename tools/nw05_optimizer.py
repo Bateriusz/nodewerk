@@ -25,12 +25,14 @@ import hashlib
 import json
 import math
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
 import nw03_compiler as nw03
 import nw03_oracle as oracle
 import nwp_package as nwp
+import nw06_raster_contract as raster_contract
+import nw06_retained_contract as retained_contract
 
 
 IR_FORMAT = "nw05-optimized-ir"
@@ -128,6 +130,7 @@ SEMANTIC_OUTPUT_OPERATORS = frozenset(
     {
         "nw.render.present",
         "nw.render.fullscreen",
+        "nw.render.film",
         "nw.render.gbuffer",
         "nw.render.composite",
         "nw.readback.scalar",
@@ -880,7 +883,7 @@ def semantic_outputs(document: nw03.GraphDocument) -> list[GraphOutput]:
             continue
         if consumers.get(node.node_id):
             continue
-        if node.operator_id == "nw.render.fullscreen":
+        if node.operator_id in {"nw.render.fullscreen", "nw.render.film"}:
             render_nodes.append(node)
         elif node.operator_id == "nw.render.gbuffer":
             render_nodes.extend(
@@ -1398,7 +1401,11 @@ def _build_ir_nodes(
     aliases: dict[str, str] = {}
     for node_id in order:
         node = document.nodes[node_id]
-        params = _normalised_params(node.params)
+        params = (
+            {name: tuple(value) for name, value in node.params.items()}
+            if node.operator_id in {"nw.shader.film","nw.geom.section_loft"} | raster_contract.RASTER_OPERATORS | retained_contract.RETAINED_OPERATORS
+            else _normalised_params(node.params)
+        )
         inputs: list[IRInput] = []
         for port, (source_node, source_port) in sorted(node.inputs.items()):
             resolved_source = cse_aliases.get(source_node, source_node)
@@ -1558,7 +1565,11 @@ def _partition_nodes(
             source = node_by_id.get(item.source_node)
             if source is None:
                 continue
-            if FREQUENCY_RANK.get(source.frequency, 99) > FREQUENCY_RANK.get(node.frequency, 99):
+            sampled_frame = (node.operator_id == "nw.feedback.scene_image"
+                             and source.operator_id == "nw.render.film_frame"
+                             and node.frequency == "history" and source.frequency == "frame")
+            if (FREQUENCY_RANK.get(source.frequency, 99) > FREQUENCY_RANK.get(node.frequency, 99)
+                    and not sampled_frame):
                 diagnostics.append(
                     nw03._diagnostic(
                         "frequency_transition",
@@ -1769,7 +1780,7 @@ def lower_typed_graph(
     fusion_measurements: Mapping[str, Any] | None = None,
 ) -> OptimizedGraph:
     """Lower a validated NW-02 document into the deterministic NW-05 IR."""
-    active = dict(settings if settings is not None else document.settings)
+    active = nw03.normalise_nw06_settings(settings if settings is not None else document.settings)
     if quantized is not None:
         document = quantized.document
         decisions = quantized.decisions
@@ -1799,6 +1810,14 @@ def lower_typed_graph(
             ],
         )
     reachable, needed_ports = reachable_node_ports(document, outputs)
+    if any(document.nodes[node_id].operator_id.startswith("nw.geom.") for node_id in reachable) or "nw13_loop_ticks" in active:
+        from nw13_pipeline import PipelineError, admission_check
+        try:
+            admission_check(replace(document, nodes={
+                node_id: document.nodes[node_id] for node_id in reachable
+            }))
+        except PipelineError as error:
+            raise OptimizationError(str(error), error.diagnostics) from error
     unsupported = sorted(
         node_id
         for node_id in reachable
@@ -1924,7 +1943,7 @@ def optimize_graph(
     fusion_measurements: Mapping[str, Any] | None = None,
 ) -> OptimizedGraph:
     """Convenience entry point: quantize (if configured) then lower the graph."""
-    active = dict(settings if settings is not None else document.settings)
+    active = nw03.normalise_nw06_settings(settings if settings is not None else document.settings)
     quantized = quantize_document(
         document,
         active,
@@ -2123,7 +2142,7 @@ def quantize_document(
     tolerance_override: float | None = None,
 ) -> QuantizedGraph:
     """Quantize selected parameter fields while retaining full-precision values."""
-    active = dict(settings if settings is not None else document.settings)
+    active = nw03.normalise_nw06_settings(settings if settings is not None else document.settings)
     policy = parse_quantization_policy(
         active, tolerance_override=tolerance_override
     )
@@ -2365,6 +2384,9 @@ def build_link_manifest(
                 "player.nw06.tonemap",
             ]
         )
+    if set(used_operators) & (raster_contract.RENDER_OPERATORS | retained_contract.RENDER_OPERATORS):
+        runtime_implementations.extend(("player.nw06.gpu-initialization",
+                                        "player.nw06.indexed-instanced-indirect"))
     runtime_implementations = sorted(set(runtime_implementations))
 
     runtime_requirements = {

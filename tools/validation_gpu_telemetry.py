@@ -17,8 +17,8 @@ MEASURED_APPLICATIONS = ("common_baseline.exe", "optional_variant.exe", "fallbac
                          "canonical_release.exe", "canonical_reference.exe")
 
 
-def _power_profiles(system: Path, executables: Path) -> dict[str, dict]:
-    """Read the effective PREFERRED_PSTATE setting from the installed NVIDIA driver."""
+def read_driver_dword_profiles(system: Path, executables: Path, applications, setting_id: int) -> dict[str, dict]:
+    """Read an effective DWORD setting using the actual application/global/base/default profiles."""
     # NVDRS_SETTING_V1 and NVDRS_APPLICATION_V4 from NVIDIA's public NVAPI ABI.
     u32, handle = ctypes.c_uint32, ctypes.c_void_p
     unicode_string = ctypes.c_uint16 * 2048
@@ -63,7 +63,6 @@ def _power_profiles(system: Path, executables: Path) -> dict[str, dict]:
                                ctypes.POINTER(Application))
     get_setting = bind(0x73BF8338, handle, handle, u32, ctypes.POINTER(Setting))
     value_list = bind(0x2EC39F90, u32, ctypes.POINTER(u32), ctypes.POINTER(SettingValues))
-    power_mode_id = 0x1057EB71
     session = handle()
     checked(bind(0x0150E828)())
     checked(create(ctypes.byref(session)))
@@ -73,7 +72,7 @@ def _power_profiles(system: Path, executables: Path) -> dict[str, dict]:
         global_profile, base_profile = handle(), handle()
         checked(global_profile_query(session, ctypes.byref(global_profile)))
         checked(base_profile_query(session, ctypes.byref(base_profile)))
-        for name in MEASURED_APPLICATIONS:
+        for name in applications:
             application, profile = Application(), handle()
             application.version = ctypes.sizeof(application) | (4 << 16)
             found = application_profile(session, (executables / name).as_posix(),
@@ -84,7 +83,7 @@ def _power_profiles(system: Path, executables: Path) -> dict[str, dict]:
             for candidate in (profile, global_profile, base_profile):
                 if candidate:
                     setting.version = ctypes.sizeof(setting) | (1 << 16)
-                    status = get_setting(session, candidate, power_mode_id, ctypes.byref(setting))
+                    status = get_setting(session, candidate, setting_id, ctypes.byref(setting))
                     if status != -160:  # NVAPI_SETTING_NOT_FOUND
                         checked(status)
                         break
@@ -92,17 +91,22 @@ def _power_profiles(system: Path, executables: Path) -> dict[str, dict]:
                 values = SettingValues()
                 values.version = ctypes.sizeof(values) | (1 << 16)
                 count = u32(len(values.values))
-                checked(value_list(power_mode_id, ctypes.byref(count), ctypes.byref(values)))
+                checked(value_list(setting_id, ctypes.byref(count), ctypes.byref(values)))
                 if values.value_type != 0:
-                    raise ValueError("NVIDIA default power management setting is not a DWORD")
+                    raise ValueError("NVIDIA default driver setting is not a DWORD")
                 modes[name] = {"value": values.default[0], "location": 3}
                 continue
-            if setting.setting_id != power_mode_id or setting.value_type != 0:
-                raise ValueError("NVIDIA power management setting is not a DWORD")
+            if setting.setting_id != setting_id or setting.value_type != 0:
+                raise ValueError("NVIDIA driver setting is not a DWORD")
             modes[name] = {"value": setting.current[0], "location": setting.location}
     finally:
         destroy(session)
     return modes
+
+
+def _power_profiles(system: Path, executables: Path, applications=MEASURED_APPLICATIONS) -> dict[str, dict]:
+    """Read the effective PREFERRED_PSTATE setting from the installed NVIDIA driver."""
+    return read_driver_dword_profiles(system, executables, applications, 0x1057EB71)
 
 
 def _system() -> Path:
@@ -115,7 +119,7 @@ def _run(exe: Path, *args: str, timeout: int = 10) -> str:
     ).stdout
 
 
-def observe_operating(executables: Path) -> dict[str, Any]:
+def observe_operating(executables: Path, *, applications=MEASURED_APPLICATIONS) -> dict[str, Any]:
     """Read matching controls and instantaneous clock/thermal telemetry."""
     system = _system()
     try:
@@ -127,16 +131,18 @@ def observe_operating(executables: Path) -> dict[str, Any]:
             "power_plan": _run(system / "powercfg.exe", "/getactivescheme"),
             "pcie_power": _run(system / "powercfg.exe", "/query", "SCHEME_CURRENT", "SUB_PCIEXPRESS", "ASPM"),
             "nvidia_smi_xml": _run(nv_smi, "-q", "-x"),
-            "nvidia_power_profiles": _power_profiles(system, executables),
+            "nvidia_power_profiles": (_power_profiles(system, executables) if applications == MEASURED_APPLICATIONS
+                                      else _power_profiles(system, executables, applications)),
         }
     except (OSError, AttributeError, ValueError, StopIteration, subprocess.SubprocessError) as exc:
         return {"unavailable": str(exc)}
 
 
-def observe(executables: Path) -> dict[str, Any]:
+def observe(executables: Path, *, applications=MEASURED_APPLICATIONS) -> dict[str, Any]:
     """Collect OS and NVIDIA driver telemetry using installed runtime tools."""
     system = _system()
-    result = observe_operating(executables)
+    result = (observe_operating(executables) if applications == MEASURED_APPLICATIONS
+              else observe_operating(executables, applications=applications))
     try:
         query = """
 $ErrorActionPreference = 'Stop'
@@ -203,7 +209,7 @@ def _gpu_ceiling_power_limit(gpu: ET.Element) -> float:
     raise ValueError("GPU ceiling power limit is unavailable")
 
 
-def _qualify_impl(raw: Mapping[str, Any], adapter: Mapping[str, Any]) -> dict[str, Any]:
+def _qualify_impl(raw: Mapping[str, Any], adapter: Mapping[str, Any], applications=MEASURED_APPLICATIONS) -> dict[str, Any]:
     """Return stable bound provenance or raise with the exact failed predicate."""
     if "unavailable" in raw:
         raise ValueError(f"host observation unavailable: {raw.get('unavailable')}")
@@ -309,9 +315,9 @@ def _qualify_impl(raw: Mapping[str, Any], adapter: Mapping[str, Any]) -> dict[st
         }
 
     modes = raw["nvidia_power_profiles"]
-    if set(modes) != set(MEASURED_APPLICATIONS):
-        missing = sorted(set(MEASURED_APPLICATIONS) - set(modes))
-        extra = sorted(set(modes) - set(MEASURED_APPLICATIONS))
+    if set(modes) != set(applications):
+        missing = sorted(set(applications) - set(modes))
+        extra = sorted(set(modes) - set(applications))
         raise ValueError(f"NVIDIA power-profile coverage mismatch; missing={missing}, extra={extra}")
     for name, mode in modes.items():
         if type(mode["value"]) is not int or mode["value"] not in range(6):
@@ -360,11 +366,11 @@ def _qualify_impl(raw: Mapping[str, Any], adapter: Mapping[str, Any]) -> dict[st
 
 
 def qualify_with_diagnostics(
-    raw: Mapping[str, Any], adapter: Mapping[str, Any]
+    raw: Mapping[str, Any], adapter: Mapping[str, Any], *, applications=MEASURED_APPLICATIONS,
 ) -> tuple[dict[str, Any] | None, list[str]]:
     """Return provenance plus an exact fail-closed rejection reason."""
     try:
-        return _qualify_impl(raw, adapter), []
+        return _qualify_impl(raw, adapter, applications), []
     except (AttributeError, ValueError, TypeError, KeyError, ET.ParseError) as exc:
         return None, [f"{type(exc).__name__}: {exc}"]
 
