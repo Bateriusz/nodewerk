@@ -113,3 +113,37 @@ g++ -std=c++17 -Wall -Wextra -Werror -pedantic -Iapi_double -I. returned_pair.cp
 This uses an inert job factory and SDK doubles with the actual pair and
 membership source; it does not call the Windows kernel, create a process,
 qualify a disposable stop authority or establish actual cleanup on Windows.
+
+## Fixed worker event owner (N3-B.1; no attribute installation or launch)
+
+The standalone `nw160_fixed_events` static library prepares **only** the
+ready and unblock events for one fixed worker. Both are fresh, unnamed,
+manual-reset and initially nonsignaled. Only the worker ready handle and the
+monitor unblock handle have event-modify access; the opposite handle of each
+pair requests synchronization alone. Only the worker handles are inheritable.
+The source checks flags, matches each duplicate to its original, rejects
+crossed roles, and observes both events with zero-time waits. These readbacks
+do not measure the granted access mask; the exact create/duplicate requests
+are covered by the source controls.
+
+The owner cannot be copied or moved, has no external handle input or getter,
+and cannot signal, launch or resume. Its private two-slot worker array is
+stable for a future creation-time allowlist; it is **not** an installed
+HANDLE_LIST or JOB_LIST. Use only in the dedicated single-threaded monitor
+without concurrent process creation or outside handle access. Future creation
+must retain backing and job/endpoint ownership through attribute-list
+destruction, dispose of monitor-local worker copies before grant, and establish
+actual containment independently. Do not execute an occupied fixture.
+
+Preparation is one-shot. On refusal, known handles are closed once, preserving
+the operation failure separately. Repeated close returns the original per-slot
+receipt; an ambiguous outcome is never retried. A failed duplicate output is
+not consumed. Closing known handles by itself does not prove complete cleanup
+of an interrupted OS operation, or anything about a future worker.
+
+Linux source control from this directory (inert doubles, no Windows evidence):
+
+```sh
+g++ -std=c++17 -Wall -Wextra -Werror -pedantic -Iapi_double -I. fixed_events.cpp api_double/check_fixed_events.cpp -o /tmp/nw160-fixed-events
+/tmp/nw160-fixed-events
+```

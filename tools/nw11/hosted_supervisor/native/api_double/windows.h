@@ -45,3 +45,11 @@ DWORD GetProcessIdOfThread(HANDLE);
 BOOL CloseHandle(HANDLE);
 HANDLE GetCurrentProcess();
 HANDLE GetCurrentThread();
+
+constexpr BOOL TRUE = 1;
+constexpr DWORD SYNCHRONIZE = 0x00100000u;
+constexpr DWORD EVENT_MODIFY_STATE = 0x0002u;
+constexpr DWORD CREATE_EVENT_MANUAL_RESET = 0x0001u;
+struct SECURITY_ATTRIBUTES { DWORD nLength; void* lpSecurityDescriptor; BOOL bInheritHandle; };
+HANDLE CreateEventExW(SECURITY_ATTRIBUTES*, const wchar_t*, DWORD, DWORD);
+BOOL DuplicateHandle(HANDLE, HANDLE, HANDLE, HANDLE*, DWORD, BOOL, DWORD);
