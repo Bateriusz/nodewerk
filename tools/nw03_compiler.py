@@ -3686,7 +3686,7 @@ def _compiler_fingerprint(
                 "generated": [shader.specialization_key for shader in generated],
                 "dxc_identity": dxc_identity,
                 "optimization": optimization,
-                "bindings": nwp_package.PASS_FAMILY_BINDINGS,
+                "bindings": nwp_package.COMPILER_V1_PASS_FAMILY_BINDINGS,
             }
         )
     )
@@ -4211,7 +4211,7 @@ def compile_package(
     bindings_identity = sha256_hex(
         nwp_package.canonical_json_bytes(
             {
-                "pass_family_bindings": nwp_package.PASS_FAMILY_BINDINGS,
+                "pass_family_bindings": nwp_package.COMPILER_V1_PASS_FAMILY_BINDINGS,
                 "convention": ROOT_SIGNATURE_CONVENTION,
             }
         )

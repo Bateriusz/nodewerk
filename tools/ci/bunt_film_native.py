@@ -49,6 +49,10 @@ FAILURES=reader_contract.FAILURES|{"FrameMismatch"}
 DIRECT_EXES={role:f"direct/{role}.exe" for role in DIRECT}
 STILL_FILES={str(t):f"stills/bunt-{t}.png" for t in STILLS}
 FAILURE_FILES={"actual":"failure/actual.rgba32f","direct":"failure/direct.rgba32f"}
+DIAGNOSTIC_FILES={"events":("failure/events.json",16*1024),
+                  "stats":("failure/stats.json",64*1024),
+                  "stderr":("failure/stderr.log",16*1024)}
+FAILURE_MESSAGE_BYTES=4096
 
 
 def need(condition,message):
@@ -186,6 +190,12 @@ def _capture_session(reader,package,ticks,folder,receipt,on_frame):
     events=[];pending=queue.Queue()
     body={"events":events,"captures":[],"package_sha256":package_sha}
     receipt["sessions"].append(body)
+    # Kept only on failure, before the private directory is removed. Successful
+    # proof sessions retain their existing exact schema.
+    diagnostic={"package_sha256":package_sha,"return_code":None,"events":events,
+                "stats":stats_path,"stderr":folder/"stderr.log"}
+    receipt["failure_session"]=diagnostic
+    succeeded=False
     with (folder/"stderr.log").open("w",encoding="utf-8") as errors:
         proc=subprocess.Popen([str(reader),"--package",str(package),"--session","--allow-software-adapter",
              "--width",str(WIDTH),"--height",str(HEIGHT),"--stats-json",str(stats_path),"--capture-dir",str(folder)],
@@ -239,13 +249,16 @@ def _capture_session(reader,package,ticks,folder,receipt,on_frame):
             need(filehash(package)==package_sha and filehash(reader)==reader_sha,"reader or package changed during session")
             body["elapsed_ms"]=(time.monotonic_ns()-started)//1000000
             need(body["elapsed_ms"]<=SESSION_SECONDS*1000+30000,"stock session including cleanup exceeded its bound")
+            succeeded=True
             return body
         finally:
             if proc.poll() is None:
                 try:send("quit");proc.wait(timeout=10)
                 except (OSError,ValueError,subprocess.TimeoutExpired):proc.kill();proc.wait(timeout=10)
             proc.stdin.close();thread.join(timeout=1);proc.stdout.close()
+            diagnostic["return_code"]=proc.returncode
             body["elapsed_ms"]=(time.monotonic_ns()-started)//1000000
+            if succeeded:receipt.pop("failure_session",None)
 
 
 def collect(reader,packages,work,stills,receipt=None):
@@ -508,7 +521,7 @@ def _archive(path,body,files):
 
 
 def _first_failure(private,capture):
-    """Keep only the first bounded pair; never publish host paths or stderr."""
+    """Keep only the first bounded raw pair; diagnostics are separate members."""
     files={};records={}
     pending=capture.get("first_pending",(None,None))
     for role,path in zip(FAILURE_FILES,pending,strict=True):
@@ -524,6 +537,44 @@ def _first_failure(private,capture):
         files[FAILURE_FILES[role]]=target
         records[role]={"bytes":target.stat().st_size,"sha256":filehash(target),"observed_bytes":observed}
     return files,records
+
+
+def _failure_diagnostics(private,exc,capture):
+    """Preserve the actual failed session, without promoting it to proof.
+
+    Native events, statistics and stderr are bounded independently of the
+    existing receipt and raw-frame limits. A truncated file is explicitly
+    identified by observed_bytes > bytes; it is never interpreted as a full
+    observation. Private paths are not included in the exception message.
+    """
+    message=str(exc)
+    # CalledProcessError formats its argv with repr(), including doubled
+    # Windows backslashes; plain path replacement alone misses that form.
+    for prefix in sorted({str(private),str(private).replace("\\","/"),repr(str(private))[1:-1]},key=len,reverse=True):
+        message=message.replace(prefix,"<native-work>")
+    message=message.encode("utf-8",errors="replace")
+    details={"exception_type":type(exc).__name__,
+             "message":message[:FAILURE_MESSAGE_BYTES].decode("utf-8",errors="ignore"),
+             "message_truncated":len(message)>FAILURE_MESSAGE_BYTES,"session":None,"files":{}}
+    session=capture.get("failure_session")
+    files={}
+    if session is None:return files,details
+    details["session"]={key:session[key] for key in ("package_sha256","return_code")}
+    for role,(name,limit) in DIAGNOSTIC_FILES.items():
+        if role=="events":
+            raw=(json.dumps(session[role],sort_keys=True,allow_nan=False)+"\n").encode()
+            observed=len(raw);raw=raw[:limit]
+        else:
+            try:
+                path=session[role]
+                if not path.is_file() or path.is_symlink():continue
+                observed=path.stat().st_size
+                with path.open("rb") as stream:raw=stream.read(limit)
+            except OSError:continue
+        if not raw:continue
+        files[name]=raw
+        details["files"][role]={"bytes":len(raw),"sha256":sha(raw),"observed_bytes":observed}
+    return files,details
 
 
 def produce(root,sdk,ident,cfg,dest,work,freeze,*,dxc):
@@ -595,14 +646,17 @@ def produce(root,sdk,ident,cfg,dest,work,freeze,*,dxc):
             reason=exc.check if isinstance(exc,reader_contract.ReaderBuildCheck) else type(exc).__name__
             reason=reason if reason in FAILURES else "ValueError"
             failure_files,pair=_first_failure(private,capture)
+            diagnostic_files,diagnostics=_failure_diagnostics(private,exc,capture)
+            failure_files.update(diagnostic_files)
             progress={"frames_submitted":capture.get("frames_submitted",0),"frames_captured":capture.get("frames_captured",0),
                       "adapter":capture.get("adapter"),"session_ms":[row.get("elapsed_ms",0) for row in capture.get("sessions",[])]}
             body={**base_receipt(ident),"outcome":"failed","ordinary":frozen,"reader":reader_record,"direct":direct,
                   "stage":stage,"failure":reason,"progress":progress,"first_pair":pair,
+                  "diagnostics":diagnostics,
                   "first_mismatch":exc.offset if isinstance(exc,FrameMismatch) else None}
             (private/PROOF_FILE).unlink(missing_ok=True)
             _archive(private/PROOF_FILE,body,failure_files)
-            print("Bunt native collection failed:",stage,reason,flush=True)
+            print("Bunt native collection failed:",stage,reason,diagnostics["message"],flush=True)
         need(not archive.exists() and not archive.is_symlink(),"Bunt proof destination already exists")
         with tempfile.TemporaryDirectory(prefix="bunt-publish-",dir=dest.parent) as staged:
             path=Path(staged)/PROOF_FILE
@@ -614,7 +668,8 @@ def read_proof(path):
     need(path.is_file() and not path.is_symlink(),"missing selected Bunt native proof envelope")
     limits={"receipt.json":RECEIPT_LIMIT,reader_contract.READER:EXE_LIMIT,
             **{name:PACKAGE_LIMIT for name in reader_contract.DERIVED},**{name:EXE_LIMIT for name in DIRECT_EXES.values()},
-            **{name:WIDTH*HEIGHT*3+100000 for name in STILL_FILES.values()},**{name:FRAME_BYTES for name in FAILURE_FILES.values()}}
+            **{name:WIDTH*HEIGHT*3+100000 for name in STILL_FILES.values()},**{name:FRAME_BYTES for name in FAILURE_FILES.values()},
+            **{name:limit for name,limit in DIAGNOSTIC_FILES.values()}}
     with zipfile.ZipFile(path) as archive:
         members=archive.infolist()
         need(len(members)==len({i.filename for i in members}) and "receipt.json" in {i.filename for i in members}
@@ -632,7 +687,7 @@ def read_proof(path):
 
 
 def check_failure(body,files,frozen):
-    fields=set(base_receipt(body["identity"]))|{"outcome","ordinary","reader","direct","stage","failure","progress","first_pair","first_mismatch"}
+    fields=set(base_receipt(body["identity"]))|{"outcome","ordinary","reader","direct","stage","failure","progress","first_pair","first_mismatch","diagnostics"}
     need(set(body)==fields and body["stage"] in STAGES and body["failure"] in FAILURES
          and (body["ordinary"] is None if body["stage"]=="freeze ordinary ZIP" else exact(body["ordinary"],frozen)),
          "malformed Bunt failure identity")
@@ -644,9 +699,31 @@ def check_failure(body,files,frozen):
          and all(reader_contract._integer(v,0,2**32-1) for v in progress["session_ms"]),"malformed failed-frame budget")
     if progress["adapter"] is not None:
         adapter_identity({**progress["adapter"],"event":"ready","adapter_identity_queried":True,"package_sha256":"0"*64},"0"*64)
+    diagnostics=body["diagnostics"]
+    need(type(diagnostics) is dict and set(diagnostics)=={"exception_type","message","message_truncated","session","files"}
+         and type(diagnostics["exception_type"]) is str and 0<len(diagnostics["exception_type"])<=128
+         and type(diagnostics["message"]) is str and len(diagnostics["message"].encode())<=FAILURE_MESSAGE_BYTES
+         and type(diagnostics["message_truncated"]) is bool and type(diagnostics["files"]) is dict
+         and set(diagnostics["files"])<=set(DIAGNOSTIC_FILES),"malformed Bunt failure diagnostics")
+    session=diagnostics["session"]
+    need((session is None and not diagnostics["files"]) or
+         (type(session) is dict and set(session)=={"package_sha256","return_code"}
+          and type(session["package_sha256"]) is str and len(session["package_sha256"])==64
+          and all(c in "0123456789abcdef" for c in session["package_sha256"])
+          and (session["return_code"] is None or reader_contract._integer(session["return_code"],-2**31,2**32-1))),
+         "malformed Bunt failed-session identity")
+    for role,row in diagnostics["files"].items():
+        name,limit=DIAGNOSTIC_FILES[role]
+        raw=files.get(name)
+        need(type(row) is dict and set(row)=={"bytes","sha256","observed_bytes"}
+             and reader_contract._integer(row["bytes"],1,limit)
+             and type(row["observed_bytes"]) is int and row["observed_bytes"]>=row["bytes"]
+             and type(raw) is bytes and row["bytes"]==len(raw) and row["sha256"]==sha(raw),
+             "Bunt failure diagnostic bytes differ from receipt")
     pair=body["first_pair"]
     need(type(pair) is dict and set(pair)<=set(FAILURE_FILES)
-         and set(files)=={FAILURE_FILES[k] for k in pair},"unbounded first failing pair")
+         and set(files)=={FAILURE_FILES[k] for k in pair}|{DIAGNOSTIC_FILES[k][0] for k in diagnostics["files"]},
+         "unbounded first failing pair or diagnostics")
     for role,row in pair.items():
         need(type(row) is dict and set(row)=={"bytes","sha256","observed_bytes"}
              and reader_contract._integer(row["bytes"],1,FRAME_BYTES)
@@ -669,7 +746,8 @@ def verify(root,ident,cfg,archive,frozen,raw,sources,work,replay):
          "Bunt source/tree/plan/job/run identity differs")
     if body.get("outcome")=="failed":
         check_failure(body,files,frozen)
-        raise ValueError(f"selected Bunt native collection failed: {body['stage']} ({body['failure']})")
+        raise ValueError(f"selected Bunt native collection failed: {body['stage']} ({body['failure']}): "
+                         +body["diagnostics"]["message"])
     need(set(body)==set(expected)|{"outcome","ordinary","reader","direct","capture","observations"}
          and body["outcome"]=="passed" and exact(body["ordinary"],frozen) and sha(raw)==frozen["package_sha256"],
          "Bunt proof does not bind the exact checked ordinary artifact")

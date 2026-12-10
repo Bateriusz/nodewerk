@@ -34,7 +34,7 @@ def primitive_model():
     return init, frame, resources, shaders, roots
 
 
-def test_frozen_reader_strips_raster_parser_and_rejects_it_when_feature_absent(tmp_path):
+def test_reader_strips_raster_parser_only_when_generated_feature_absent(tmp_path):
     import os
     import shutil
     import subprocess
@@ -43,7 +43,7 @@ def test_frozen_reader_strips_raster_parser_and_rejects_it_when_feature_absent(t
     if os.name=="nt" or not cxx:
         pytest.skip("portable feature closure; the real specialized PE has its existing Windows test")
     root=Path(__file__).resolve().parents[1]
-    driver=tmp_path/"frozen.cpp"
+    driver=tmp_path/"reader.cpp"
     driver.write_text('''#include "package/nwp_format.h"
 #include <fstream>
 #include <iterator>
@@ -53,19 +53,24 @@ int main(int argc,char** argv){
     std::ifstream input(argv[1],std::ios::binary);
     std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(input)),{});
     nw::package::Package package;std::vector<nw::package::Diagnostic> diagnostics;
-    if(!nw::package::DecodePackage(bytes.data(),bytes.size(),package,diagnostics))return 3;
+    if(!nw::package::DecodePackage(bytes.data(),bytes.size(),package,diagnostics)){
+        for(const auto& d:diagnostics)if(d.code=="package_raster_schedule")return 1;
+        return 3;
+    }
+#if NW05_FROZEN_EMBEDDED_SPECIALIZATION
     // Frozen decode intentionally omits CAP string lists; reintroduce the one
     // source-advertised feature to exercise semantic admission in both builds.
     package.capability.required_init_instructions.push_back("init.create_graphics_pipeline_state");
+#endif
     diagnostics.clear();nw::package::ValidatePackage(package,diagnostics,true);
     for(const auto& d:diagnostics)if(d.code=="package_raster_schedule")return 1;
     return 0;
 }
 ''',encoding="utf-8")
     source=tmp_path/"raster.nwp";source.write_bytes(nwp.encode_package(raster_source_model()))
-    for enabled in (0,1):
-        binary=tmp_path/f"reader-{enabled}"
-        result=subprocess.run([cxx,"-std=c++20","-O1","-DNW05_FROZEN_EMBEDDED_SPECIALIZATION=1",
+    for frozen,enabled in ((0,0),(0,1),(1,0),(1,1)):
+        binary=tmp_path/f"reader-{frozen}-{enabled}"
+        result=subprocess.run([cxx,"-std=c++20","-O1",f"-DNW05_FROZEN_EMBEDDED_SPECIALIZATION={frozen}",
             f"-DNW06_COMPILE_INDEXED_INSTANCED_INDIRECT={enabled}","-I",str(root/"src"),
             str(driver),str(root/"src/package/nwp_format.cpp"),"-o",str(binary)],
             capture_output=True,text=True,timeout=120)

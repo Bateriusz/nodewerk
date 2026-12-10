@@ -361,6 +361,7 @@ bool CaptureFrame(nw::player::PackagePlayer* player,
     }
     std::vector<std::uint8_t> bytes;
     if (player->readbackPresentedOutput(&bytes) != nw::player::ExitCode::Success) {
+        (void)player->Report(true);
         return false;
     }
     const std::string path = capture_dir + "/tick_" +
@@ -617,6 +618,7 @@ int RunSession(const Options& options, nw::player::PackagePlayer* player) {
                 const nw::player::ExitCode rewound =
                     player->rewindHistoryForAuthoring();
                 if (rewound != nw::player::ExitCode::Success) {
+                    (void)player->Report(true);
                     const int exit_code = static_cast<int>(rewound);
                     const TimingSnapshot timing = CaptureTimings(*player);
                     (void)WriteStats(options.stats_path, *player,
@@ -640,6 +642,7 @@ int RunSession(const Options& options, nw::player::PackagePlayer* player) {
         const nw::player::ExitCode rendered = player->renderAtTick(tick);
         ++session_renders;
         if (rendered != nw::player::ExitCode::Success) {
+            (void)player->Report(true);
             const int exit_code = static_cast<int>(rendered);
             const TimingSnapshot timing = CaptureTimings(*player);
             (void)WriteStats(options.stats_path, *player,
