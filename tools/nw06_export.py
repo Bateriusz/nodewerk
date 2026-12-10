@@ -26,6 +26,7 @@ import nwp_package as nwp
 import nw05_optimizer as optimizer
 import nw05_schedule as schedule
 import nw06_timeline as timeline
+import nw06_raster_contract as raster_contract
 
 try:  # Script-style imports from tools/.
     import nw06_procedural as procedural
@@ -55,7 +56,7 @@ NW06_OPERATORS = frozenset(
         "nw.residency.generate_texture",
         "nw.residency.generate_mesh",
         "nw.residency.generate_instances",
-    }
+    } | raster_contract.RASTER_OPERATORS
 )
 
 # Operator aliases accepted for authoring convenience.  They lower to exactly
@@ -270,6 +271,33 @@ def _compile_fixed_shaders(
                 "unfused": True,
             }
         )
+    return rows
+
+
+def _compile_raster_shaders(document, extent, *, dxc_executable, optimization,
+                            allow_unpinned_dxc, allow_test_payloads, working_directory):
+    import nw06_raster as raster
+    leaf=raster.lower_program(document,extent)
+    binary=None if allow_test_payloads else nw03.resolve_dxc(dxc_executable)
+    if not allow_test_payloads and not binary:
+        raise nw03.CompilerError("procedural raster export requires offline DXC")
+    rows=[];compiled_roles={}
+    for role in leaf.shaders:
+        generated=role.generated
+        key=(generated.hlsl_sha256,generated.entry_point,generated.target)
+        if allow_test_payloads:
+            blob=_test_dxil_container({"cs_6_0":5,"vs_6_0":1,"ps_6_0":0}[generated.target]);version="test"
+        else:
+            if key not in compiled_roles:
+                compiled_roles[key]=nw03.compile_generated_shader(generated,working_directory/f"raster-{role.shader_id}.dxil",
+                    dxc_executable=binary,optimization=optimization,allow_unpinned_dxc=allow_unpinned_dxc,allow_test_payloads=False)
+            compiled=compiled_roles[key];blob=compiled["blob"];version=compiled["measured_dxc_version"]
+        rows.append(dict(shader_id=role.shader_id,specialization_id=generated.specialization_id,
+            entry_point=generated.entry_point,target=generated.target,family=generated.family,
+            thread_group=list(generated.thread_group),root_signature_id=role.root_signature_id,blob=blob,
+            blob_size=len(blob),blob_sha256=hashlib.sha256(blob).hexdigest(),hlsl_sha256=generated.hlsl_sha256,
+            measured_dxc_version=version,execution_root=generated.execution_root,execution_order=generated.execution_order,
+            output_region=0,region_count=1,unfused=True))
     return rows
 
 
@@ -492,6 +520,14 @@ def _camera_curve_encoding(node: nw03.GraphNode) -> CameraCurveEncoding:
     )
 
 
+def _admit_raster_settings(document: nw03.GraphDocument, width: int, height: int) -> dict[str, str]:
+    settings = nw03.normalise_nw06_settings(document.settings)
+    for axis, value in (("width", width), ("height", height)):
+        if type(value) is not int or not 2 <= value <= 8192:
+            raise nw03.CompilerError(f"NW-06 effective raster {axis} must be an integer in 2..8192")
+    return settings
+
+
 def build_package(
     optimized: optimizer.OptimizedGraph,
     *,
@@ -501,6 +537,12 @@ def build_package(
     height: int,
     allow_test_payloads: bool,
 ) -> nwp.NwpPackage:
+    if any(n.operator_id == "nw.render.raster_passes" for n in document.nodes.values()):
+        import nw06_raster as raster
+        return raster.build_package(document,shader_rows,(width,height),semantic_digest=optimized.ir_sha256(),
+                                    allow_test_payloads=allow_test_payloads)
+    source_settings = _admit_raster_settings(document, width, height)
+    optimized = replace(optimized, settings=nw03.normalise_nw06_settings(optimized.settings))
     nodes = document.nodes
     for node in nodes.values():
         if node.operator_id in {
@@ -511,33 +553,8 @@ def build_package(
             raise nw03.CompilerError(
                 f"static generator '{node.node_id}' must remain initialization-only"
             )
-    declared_tick_rate = document.settings.get("nw06_ticks_per_second")
-    if declared_tick_rate is not None:
-        try:
-            tick_rate = int(float(declared_tick_rate))
-        except ValueError as exc:
-            raise nw03.CompilerError(
-                "nw06_ticks_per_second must be an integer"
-            ) from exc
-        if tick_rate != 48_000:
-            raise nw03.CompilerError(
-                "NW-06 fixes the timeline at 48,000 ticks per second"
-            )
-    try:
-        frame_step_numerator = int(
-            document.settings.get("nw06_frame_step_numerator", "1")
-        )
-        frame_step_denominator = int(
-            document.settings.get("nw06_frame_step_denominator", "1")
-        )
-    except ValueError as exc:
-        raise nw03.CompilerError(
-            "NW-06 rational frame step settings must be integers"
-        ) from exc
-    if frame_step_numerator <= 0 or frame_step_denominator <= 0:
-        raise nw03.CompilerError(
-            "NW-06 rational frame step must be positive"
-        )
+    frame_step_numerator = int(source_settings.get("nw06_frame_step_numerator", "1"))
+    frame_step_denominator = int(source_settings.get("nw06_frame_step_denominator", "1"))
     def unique_node(label: str, operators: set[str]) -> nw03.GraphNode:
         matches = [
             nodes[node_id]
@@ -1188,9 +1205,14 @@ def compile_profile_package(
     width: int = 256,
     height: int = 256,
 ) -> tuple[bytes, nwp.NwpPackage, dict[str, Any]]:
+    raster_path=any(n.operator_id == "nw.render.raster_passes" for n in document.nodes.values())
+    # Validate direct callers before creating outputs or invoking DXC.
+    _admit_raster_settings(document, width, height)
+    optimized = replace(optimized, settings=nw03.normalise_nw06_settings(optimized.settings))
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="nw06-shaders-", dir=str(destination.parent)) as temp:
-        rows = _compile_fixed_shaders(
+        compile_shaders = (lambda **kw: _compile_raster_shaders(document,(width,height),**kw)) if raster_path else _compile_fixed_shaders
+        rows = compile_shaders(
             dxc_executable=dxc_executable,
             optimization=optimization,
             allow_unpinned_dxc=allow_unpinned_dxc,
@@ -1214,7 +1236,7 @@ def compile_profile_package(
         (parameter.parameter_id for parameter in package.parameters), default=0
     ) + 1
     quantized_parameters: list[nwp.ParameterRecord] = []
-    for decision in optimized.quantization:
+    for decision in (() if raster_path else optimized.quantization):
         if not 1 <= len(decision.quantized) <= 4:
             continue
         type_name = {
@@ -1321,7 +1343,7 @@ def compile_profile_package(
             "semantic_digest": optimized.ir_sha256(),
         },
         "fixture": {
-            "name": "nw06_procedural_scene",
+            "name": "nw06_raster_passes" if raster_path else "nw06_procedural_scene",
             "specializations": len(rows),
             "shaders": report_rows,
             "unique_shader_blob_count": len({row["blob"] for row in rows}),
@@ -1330,7 +1352,7 @@ def compile_profile_package(
         "package": {
             "size_bytes": len(package_bytes),
             "sha256": hashlib.sha256(package_bytes).hexdigest(),
-            "release": not allow_test_payloads,
+            "release": bool(package.flags & 1) if raster_path else not allow_test_payloads,
         },
         "image_oracle_sha256": "",
         "image_oracle_status": "unavailable",
@@ -1365,12 +1387,13 @@ def compile_profile_package(
             "per_pass_time": {
                 "status": "unavailable",
                 "reason": "captured only by the PackagePlayer diagnostic profile",
-                "passes": {
+                "passes": ({"procedural_geometry_and_images":"unavailable",
+                            "ordered_ldr_material_passes":"unavailable","late_output":"unavailable"} if raster_path else {
                     "initialization_generation": "unavailable",
                     "indexed_instanced_raster": "unavailable",
                     "half_resolution_bloom": "unavailable",
                     "tonemap": "unavailable",
-                },
+                }),
             },
             "shader_bytes": {
                 "status": "measured",

@@ -1,0 +1,414 @@
+"""Run the approved sixteen 64x48 Bunt captures on the existing Windows worker.
+
+This command uses the existing Studio PackagePlayer presented-output reader:
+the NW-04 fixture has hashes but no raw file capture. It builds no new native
+API, queues one render at a time, and never retries a failed or missing frame.
+The seven explicitly diagnostic packages are separate from the nine unchanged
+source frames. This is native raster semantics evidence, not FHD release or
+original-demo visual-equivalence evidence.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import queue
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import threading
+import time
+
+ROOT = Path(__file__).resolve().parents[2]
+WIDTH, HEIGHT = 64, 48
+FRAME_BYTES = WIDTH * HEIGHT * 16
+TICKS = (0, 23088, 30000, 40000, 60000, 100000, 140000, 150882, 174541)
+BLACK_TICKS = frozenset((0, 23088, 150882, 174541))
+NATIVE_SECONDS = 360
+COMMAND_SECONDS = 1500
+CLEANUP_SECONDS = 20
+_command_deadline = math.inf
+ADAPTER_KEYS = ("adapter_vendor_id", "adapter_device_id", "adapter_subsystem_id",
+                "adapter_luid_low", "adapter_luid_high", "adapter_is_software",
+                "driver_version", "windows_build_number")
+
+
+def need(condition, reason):
+    if not condition:
+        raise ValueError(reason)
+
+
+def digest(path):
+    path = Path(path)
+    need(path.is_file() and not path.is_symlink(), "missing ordinary file: " + str(path))
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def save(path, value):
+    Path(path).write_text(json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def phase(receipt, name):
+    now = time.monotonic()
+    previous = receipt.pop("_phase_started", now)
+    receipt.setdefault("phase_seconds", {})[receipt["phase"]] = round(now - previous, 6)
+    receipt["phase"], receipt["_phase_started"] = name, now
+
+
+def remaining(limit):
+    seconds = min(limit, _command_deadline - time.monotonic())
+    need(seconds > 0, "full native command work budget exhausted; cleanup reserve retained")
+    return seconds
+
+
+def command(args, *, cwd, log, timeout=360):
+    """Keep the actual command and both output streams, including failures."""
+    with Path(log).open("w", encoding="utf-8") as out:
+        out.write(json.dumps([str(a) for a in args]) + "\n")
+        out.flush()
+        result = subprocess.run([str(a) for a in args], cwd=cwd, stdout=out,
+                                stderr=subprocess.STDOUT, timeout=remaining(timeout), check=False)
+    need(result.returncode == 0, f"command failed ({result.returncode}); see {Path(log).name}")
+
+
+def git(repo, *args):
+    result = subprocess.run(["git", "-C", str(repo), *args], capture_output=True,
+                            text=True, timeout=remaining(20), check=True)
+    return result.stdout.strip()
+
+
+def toolchain(repo, bootstrap_path, dxc, revision):
+    """Bind real executable paths/hashes to the existing bootstrap receipt."""
+    data = json.loads(bootstrap_path.read_text(encoding="utf-8-sig"))
+    need(data.get("schema_version") == "1" and data.get("source_commit") == revision,
+         "bootstrap provenance is not for the exact checked-out revision")
+    names = {"CMake": "cmake.exe", "Ninja": "ninja.exe", "DXC": "dxc.exe",
+             "LLVM clang-cl/lld-link": "clang-cl.exe"}
+    files = {}
+    for label, name in names.items():
+        measured = shutil.which(name)
+        declared = data.get("tools", {}).get(label, {}).get("executable")
+        need(measured and declared and Path(measured).resolve() == Path(declared).resolve(),
+             "active tool differs from bootstrap: " + name)
+        path = Path(measured).resolve()
+        files[name] = {"path": str(path), "sha256": digest(path)}
+    need(dxc.resolve() == Path(files["dxc.exe"]["path"]), "DXC argument differs from bootstrapped DXC")
+    linker = Path(data["tools"]["LLVM clang-cl/lld-link"]["linker_executable"]).resolve()
+    need(shutil.which("lld-link.exe") and linker == Path(shutil.which("lld-link.exe")).resolve(),
+         "active linker differs from bootstrap")
+    files["lld-link.exe"] = {"path": str(linker), "sha256": digest(linker)}
+    for name in ("dxcompiler.dll", "dxil.dll"):
+        path = dxc.parent / name
+        files[name] = {"path": str(path), "sha256": digest(path)}
+    version = subprocess.run([str(dxc), "--version"], capture_output=True, text=True,
+                             timeout=remaining(20), check=True)
+    banner = (version.stdout + "\n" + version.stderr).strip()
+    versions = re.findall(r"(?<!\d)\d+\.\d+\.\d+\.\d+(?!\d)", banner)
+    identities = json.loads((repo / "tools/nw01/tool-version-identities.json").read_bytes())
+    accepted = identities["dxc"]["1.8.2407"]["reported_versions"]
+    need(bool(versions) and all(v in accepted for v in versions), "unqualified actual DXC banner: " + banner)
+    sdk = data["visual_studio"]["windows_sdk_version"]
+    need(os.environ.get("WindowsSDKVersion", "").rstrip("\\/") == sdk,
+         "active Windows SDK differs from bootstrap")
+    return {"bootstrap_sha256": digest(bootstrap_path), "files": files,
+            "dxc_banner": banner, "windows_sdk_version": sdk,
+            "identity_rules_sha256": digest(repo / "tools/nw01/tool-version-identities.json")}
+
+
+def build_reader(repo, runtime, output, identity):
+    """Reuse root-generated shaders; build the stock authoring overlay only."""
+    for name in ("compute_fixture_dxil.h", "display_fixture_dxil.h"):
+        need((runtime / "shaders/generated" / name).is_file(), "existing runtime header missing: " + name)
+    build = output.parent / (output.name + "-reader-build")
+    need(not build.exists(), "reader build directory must be fresh")
+    command(["cmake", "-S", repo / "src/studio", "-B", build, "-G", "Ninja",
+             "-DCMAKE_BUILD_TYPE=Debug", "-DNW_BUILD_PROFILE=dev",
+             "-DCMAKE_TOOLCHAIN_FILE=" + str(repo / "cmake/toolchains/clang-cl-x64.cmake"),
+             "-DNW_STUDIO_ROOT=" + str(repo), "-DNW_STUDIO_RUNTIME_BUILD_DIR=" + str(runtime)],
+            cwd=repo, log=output / "reader-configure.log", timeout=180)
+    command(["cmake", "--build", build, "--target", "nodewerk-studio-preview", "--parallel", "2"],
+            cwd=repo, log=output / "reader-build.log", timeout=180)
+    compiler_files = list((build / "CMakeFiles").glob("*/CMakeCXXCompiler.cmake"))
+    need(len(compiler_files) == 1, "ambiguous configured compiler metadata")
+    compiler_text = compiler_files[0].read_text(encoding="utf-8")
+    compilers = re.findall(r'^set\(CMAKE_CXX_COMPILER "([^";]+)"\)$', compiler_text, re.M)
+    need(len(compilers) == 1 and Path(compilers[0]).resolve() ==
+         Path(identity["files"]["clang-cl.exe"]["path"]).resolve(),
+         "preview was not configured with the measured compiler")
+    linkers = re.findall(r'^set\(CMAKE_(?:CXX_COMPILER_)?LINKER "([^";]+)"\)$', compiler_text, re.M)
+    cache = build / "CMakeCache.txt"
+    cache_text = cache.read_text(encoding="utf-8")
+    ninja = re.findall(r"^CMAKE_MAKE_PROGRAM:FILEPATH=(.+)$", cache_text, re.M)
+    need(len(ninja) == 1 and Path(ninja[0]).resolve() ==
+         Path(identity["files"]["ninja.exe"]["path"]).resolve(), "preview used a different Ninja")
+    linkers.extend(re.findall(r"^CMAKE_LINKER:FILEPATH=(.+)$", cache_text, re.M))
+    need(linkers and all(Path(linker).resolve() == Path(identity["files"]["lld-link.exe"]["path"]).resolve()
+                         for linker in linkers), "preview used a different or unidentified linker")
+    shutil.copyfile(cache, output / "reader-CMakeCache.txt")
+    shutil.copyfile(compiler_files[0], output / "reader-CMakeCXXCompiler.cmake")
+    reader = build / "nodewerk-studio-preview.exe"
+    digest(reader)
+    return reader
+
+
+def scan_capture(path, *, source_tick=None):
+    raw = Path(path).read_bytes()
+    need(len(raw) == FRAME_BYTES, "incomplete 64x48 RGBA32F capture")
+    nonblack = 0
+    maximum = 0.0
+    for rgba in struct.iter_unpack("<4f", raw):
+        need(all(math.isfinite(v) and 0 <= v <= 1 for v in rgba) and rgba[3] == 1,
+             "nonfinite, out-of-range or nonopaque presented pixel")
+        nonblack += any(v != 0 for v in rgba[:3])
+        maximum = max(maximum, *rgba[:3])
+    if source_tick is not None:
+        need(source_tick in TICKS, "unapproved source capture tick")
+        need(nonblack == 0 if source_tick in BLACK_TICKS else nonblack > 0,
+             "source black/interior control differs at tick " + str(source_tick))
+    return {"file": str(path), "sha256": hashlib.sha256(raw).hexdigest(),
+            "bytes": len(raw), "pixels": WIDTH * HEIGHT, "nonblack_pixels": nonblack,
+            "maximum_rgb": maximum}
+
+
+def check_ready(event, package_sha):
+    need(event.get("event") == "ready" and event.get("package_sha256") == package_sha and
+         event.get("adapter_identity_queried") is True, "reader did not admit the exact package/adapter")
+    need(all(k in event for k in ADAPTER_KEYS) and type(event["adapter_is_software"]) is bool and
+         type(event["windows_build_number"]) is int and event["windows_build_number"] > 0,
+         "missing observed Windows adapter identity")
+    return {k: event[k] for k in ADAPTER_KEYS}
+
+
+def check_rendered(event, tick):
+    need(event == {"event": "rendered", "ok": True, "tick": tick,
+                   "capture": True, "stats": True, "exit_code": 0},
+         "native frame stopped: " + json.dumps(event, sort_keys=True))
+
+
+def capture_session(reader, package, ticks, folder, receipt, deadline, *, source=False):
+    """Do not enqueue another frame until the current result/capture is valid."""
+    folder.mkdir()
+    package_sha, reader_sha = digest(package), digest(reader)
+    stats_path = folder / "stats.json"
+    argv = [str(reader), "--package", str(package), "--session", "--allow-software-adapter",
+            "--width", str(WIDTH), "--height", str(HEIGHT), "--stats-json", str(stats_path),
+            "--capture-dir", str(folder)]
+    events, pending = [], queue.Queue()
+    body = {"command": argv, "package_sha256": package_sha, "events": events, "captures": []}
+    receipt["sessions"].append(body)
+    with (folder / "stderr.log").open("w", encoding="utf-8") as errors:
+        proc = subprocess.Popen(argv, cwd=reader.parent, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=errors, text=True, encoding="utf-8")
+        def pump():
+            try:
+                for line in proc.stdout:
+                    pending.put(line)
+            finally:
+                pending.put(None)
+        thread = threading.Thread(target=pump, daemon=True)
+        thread.start()
+        def event():
+            remaining = deadline - time.monotonic()
+            need(remaining > 0, "native sixteen-frame time budget exhausted")
+            try:
+                line = pending.get(timeout=remaining)
+            except queue.Empty as exc:
+                raise ValueError("native sixteen-frame time budget exhausted") from exc
+            need(line is not None, "reader exited before the required event")
+            row = json.loads(line)
+            need(type(row) is dict, "invalid reader event")
+            events.append(row)
+            return row
+        def send(text):
+            proc.stdin.write(text + "\n")
+            proc.stdin.flush()
+        try:
+            adapter = check_ready(event(), package_sha)
+            previous = receipt.setdefault("adapter", adapter)
+            need(previous == adapter, "adapter changed between diagnostic/source sessions")
+            for tick in ticks:
+                need(receipt["frames_submitted"] < 16, "native frame budget exceeded")
+                send(f"render {tick}")
+                receipt["frames_submitted"] += 1
+                check_rendered(event(), tick)
+                measured = scan_capture(folder / f"tick_{tick}.rgba32f", source_tick=tick if source else None)
+                body["captures"].append({"tick": tick, **measured})
+                receipt["frames_captured"] += 1
+            send("quit")
+            need(event() == {"event": "shutdown", "ok": True, "fence_retired": True,
+                             "session_renders": len(ticks)}, "reader did not retire the final fence")
+            need(proc.wait(timeout=10) == 0, "reader shutdown failed")
+            thread.join(timeout=1)
+            need(pending.get(timeout=1) is None and pending.empty(), "unexpected extra reader event")
+            stats = json.loads(stats_path.read_bytes())
+            need(stats.get("package_sha256") == package_sha and stats.get("fence_retired") is True and
+                 stats.get("session_renders") == len(ticks) and stats.get("frames_rendered") == len(ticks) and
+                 (stats.get("width"), stats.get("height")) == (WIDTH, HEIGHT) and
+                 stats.get("post_initialization_allocation_violation") is False and
+                 all(stats.get(k) == adapter[k] for k in ADAPTER_KEYS), "inconsistent reader statistics")
+            body["stats_sha256"] = digest(stats_path)
+            need(digest(package) == package_sha and digest(reader) == reader_sha, "native input changed during capture")
+            return body
+        finally:
+            if proc.poll() is None:
+                # Quit can retire pending work, but never requests another frame.
+                try:
+                    send("quit")
+                    proc.wait(timeout=10)
+                except (OSError, ValueError, subprocess.TimeoutExpired):
+                    proc.kill()
+                    proc.wait(timeout=10)
+            proc.stdin.close()
+            thread.join(timeout=1)
+            proc.stdout.close()
+            save(folder / "events.json", events)
+
+
+def execute(args, receipt):
+    repo, output = args.repo.resolve(), args.output.resolve()
+    need(sys.platform == "win32", "actual Windows D3D12 execution is required; no portable substitute")
+    need(repo == ROOT.resolve(), "runner must execute its checked-out source tree")
+    revision = git(repo, "rev-parse", "HEAD")
+    need(re.fullmatch(r"[0-9a-f]{40}", args.expected_revision) and revision == args.expected_revision,
+         "expected revision differs from the checked-out source")
+    receipt.update(revision=revision, tree=git(repo, "rev-parse", "HEAD^{tree}"))
+    source_roots = ("CMakeLists.txt", "CMakePresets.json", "src/player", "src/package", "src/studio",
+                    "src/graph", "fixtures/nw04_package_player", "tools", "schemas", "cmake", "shaders",
+                    "samples/candytron-opening/bunt.nwgraph")
+    need(not git(repo, "diff", "--name-only", "HEAD", "--", *source_roots), "tracked native/source inputs changed")
+    source_files = git(repo, "ls-files", "--", *source_roots).splitlines()
+    closure = {p: digest(repo / p) for p in source_files}
+    save(output / "source-files.json", closure)
+    receipt["source_files_sha256"] = digest(output / "source-files.json")
+    phase(receipt, "toolchain")
+    identity = toolchain(repo, args.bootstrap_provenance.resolve(), args.dxc.resolve(), revision)
+    save(output / "toolchain.json", identity)
+    shutil.copyfile(args.bootstrap_provenance, output / "bootstrap-provenance.json")
+    receipt["toolchain_sha256"] = digest(output / "toolchain.json")
+    receipt["fixture"] = {"path": str(args.fixture.resolve()), "sha256": digest(args.fixture)}
+    phase(receipt, "reader-build")
+    reader = build_reader(repo, args.runtime_build.resolve(), output, identity)
+    receipt["reader"] = {"path": str(reader), "sha256": digest(reader),
+                         "observer": "PackagePlayer.readbackPresentedOutput", "width": WIDTH, "height": HEIGHT,
+                         "d3d12_debug_layer_requested": False,
+                         "runtime_headers": {name: digest(args.runtime_build.resolve() / "shaders/generated" / name)
+                             for name in ("compute_fixture_dxil.h", "display_fixture_dxil.h")}}
+    phase(receipt, "offline-packages")
+    source = repo / "samples/candytron-opening/bunt.nwgraph"
+    original = source.read_bytes()
+    small = original
+    for old, new in ((b"setting nw06_output_width 1920", b"setting nw06_output_width 64"),
+                     (b"setting nw06_output_height 1080", b"setting nw06_output_height 48")):
+        need(small.count(old) == 1, "source extent marker changed")
+        small = small.replace(old, new, 1)
+    source_copy = output / "bunt-64x48.nwgraph"
+    source_copy.write_bytes(small)
+    receipt["source"] = {"parent_sha256": digest(source), "file": source_copy.name,
+                         "sha256": digest(source_copy), "changes": {"nw06_output_width": 64, "nw06_output_height": 48}}
+    package = output / "bunt-64x48.nwp"
+    command([sys.executable, repo / "tools/nodewerkc.py", "compile-package", source_copy, package,
+             "--dxc", args.dxc.resolve(), "--report", output / "source-compile.json"],
+            cwd=repo, log=output / "source-compile.log")
+    diagnostics = output / "diagnostics"
+    command([sys.executable, repo / "tools/ci/bunt_raster_witness.py", "--source", source_copy,
+             "--output", diagnostics, "--dxc", args.dxc.resolve()],
+            cwd=repo, log=output / "diagnostic-build.log")
+    sys.path[:0] = [str(repo / "tools/ci"), str(repo / "tools")]
+    import bunt_raster_witness as witness
+    import nwp_package
+    manifest_path = diagnostics / "manifest.json"
+    manifest = json.loads(manifest_path.read_bytes())
+    need(manifest.get("diagnostic_only") is True and [c["name"] for c in manifest["cases"]] == list(witness.NAMES)
+         and len(manifest["cases"]) == 7 and (manifest["width"], manifest["height"]) == (WIDTH, HEIGHT),
+         "diagnostic manifest is not the approved seven controls")
+    package_files = [package]
+    for case in manifest["cases"]:
+        path = diagnostics / case["package"]
+        need(path.parent == diagnostics and digest(path) == case["sha256"] and case["tick"] == 40000,
+             "changed diagnostic package identity/tick")
+        package_files.append(path)
+    receipt["packages"] = []
+    for path in package_files:
+        model = nwp_package.decode_package(path.read_bytes())
+        receipt["packages"].append({"file": str(path.relative_to(output)), "sha256": digest(path),
+            "flags": model.flags, "shader_records": len(model.shaders),
+            "capability_dxc_version": model.capability.toolchain_dxc_version,
+            "allow_test_payloads": False, "allow_unpinned_dxc": False, "allow_dev": False})
+    receipt["diagnostic_manifest_sha256"] = digest(manifest_path)
+    phase(receipt, "native-capture")
+    deadline = time.monotonic() + remaining(NATIVE_SECONDS)
+    source_run = capture_session(reader, package, TICKS, output / "source-captures", receipt, deadline, source=True)
+    interior = [r["sha256"] for r in source_run["captures"] if r["tick"] not in BLACK_TICKS]
+    need(len(set(interior)) == len(interior), "distinct authored source times produced identical interior frames")
+    readbacks = {}
+    for case in manifest["cases"]:
+        folder = output / ("control-" + case["name"])
+        capture_session(reader, diagnostics / case["package"], (case["tick"],), folder, receipt, deadline)
+        readbacks[case["name"]] = folder / f"tick_{case['tick']}.rgba32f"
+    need(time.monotonic() <= deadline, "native setup/capture/shutdown exceeded the 360-second phase budget")
+    phase(receipt, "independent-witness")
+    remaining(COMMAND_SECONDS)
+    receipt["diagnostics"] = witness.verify(manifest_path, readbacks)
+    need(digest(manifest_path) == receipt["diagnostic_manifest_sha256"], "diagnostic manifest changed")
+    need(receipt["frames_submitted"] == receipt["frames_captured"] == 16, "incomplete native frame budget")
+    receipt["capture_bytes"] = FRAME_BYTES * 16
+    receipt["adapter_meaning"] = ("Windows D3D12 software raster semantics; no hardware/performance claim"
+        if receipt["adapter"]["adapter_is_software"] else "Observed Windows D3D12 hardware adapter; no performance claim")
+    receipt["status"] = "passed"
+    phase(receipt, "complete")
+
+
+def main(argv=None):
+    global _command_deadline
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--repo", type=Path, default=ROOT)
+    parser.add_argument("--runtime-build", type=Path, required=True)
+    parser.add_argument("--fixture", type=Path, required=True)
+    parser.add_argument("--dxc", type=Path, required=True)
+    parser.add_argument("--bootstrap-provenance", type=Path, required=True)
+    parser.add_argument("--expected-revision", required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args(argv)
+    need(not args.output.exists(), "output directory must be fresh; evidence is never overwritten")
+    args.output.mkdir(parents=True)
+    started = time.monotonic()
+    # 180+180 reader configuration/build, 360+360 offline compile phases,
+    # and 360 total native session seconds leave sixty seconds for bounded
+    # metadata/oracle work and failure cleanup. Each external operation also
+    # consumes this shared deadline; no phase gets a fresh whole-command cap.
+    _command_deadline = started + COMMAND_SECONDS - CLEANUP_SECONDS
+    receipt = {"format": "nodewerk.bunt-raster-native", "version": 1, "status": "stopped",
+               "phase": "eligibility", "width": WIDTH, "height": HEIGHT, "source_ticks": list(TICKS),
+               "frame_budget": 16, "native_timeout_seconds": NATIVE_SECONDS, "_phase_started": started,
+               "command_timeout_seconds": COMMAND_SECONDS,
+               "phase_limits_seconds": {"reader_configure": 180, "reader_build": 180,
+                   "ordinary_source_compile": 360, "seven_diagnostic_compiles": 360,
+                   "all_native_session_setup_capture_shutdown": NATIVE_SECONDS, "failure_cleanup": CLEANUP_SECONDS},
+               "frames_submitted": 0, "frames_captured": 0, "sessions": [],
+               "scope": "Nine actual source frames and seven diagnostic frames; excludes FHD release, performance and original-demo equivalence"}
+    try:
+        execute(args, receipt)
+    except Exception as exc:
+        receipt["reason"] = str(exc)
+        print("Bunt native stopped: " + str(exc), file=sys.stderr)
+    finally:
+        phase(receipt, receipt["phase"])
+        receipt.pop("_phase_started", None)
+        receipt["elapsed_seconds"] = round(time.monotonic() - started, 6)
+        if receipt["elapsed_seconds"] > COMMAND_SECONDS:
+            receipt["status"] = "stopped"
+            receipt.setdefault("reason", "full native command deadline exceeded including cleanup")
+        save(args.output / "receipt.json", receipt)
+    print(json.dumps({"status": receipt["status"], "phase": receipt["phase"],
+                      "frames_submitted": receipt["frames_submitted"], "frames_captured": receipt["frames_captured"],
+                      "receipt": str(args.output / "receipt.json")}))
+    return 0 if receipt["status"] == "passed" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

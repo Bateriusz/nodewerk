@@ -502,6 +502,11 @@ try {
 
     Assert-NwNoHistoryOperationInProgress -GitRoot $root
 
+$bindingPython = Get-Command python -ErrorAction SilentlyContinue
+if (-not $bindingPython) { $bindingPython = Get-Command python3 -ErrorAction SilentlyContinue }
+if (-not $bindingPython) { throw "Python is required for source-owned evidence validation." }
+& $bindingPython.Source (Join-Path $PSScriptRoot "../evidence_checks.py") --repo-root $root
+if ($LASTEXITCODE -ne 0) { throw "Source-owned evidence binding failed; refusing to stage." }
     $toolchainManifest = Read-NwJsonDocument (Join-Path $root "benchmarks/toolchain-manifest.v1.json")
     $selectedToolchain = [string](Get-NwPropertyValue (Get-NwPropertyValue $toolchainManifest "selected_toolchain") "toolchain_id" "")
     if ([string]::IsNullOrWhiteSpace($selectedToolchain)) { throw "Unable to resolve the selected toolchain for evidence validation." }

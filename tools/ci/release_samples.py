@@ -15,7 +15,15 @@ MEDIA_FIXTURE = "chromatic-media"
 SOLID_SURFACE_FIXTURE = "solid-surface"
 PROJECTED_FIXTURE = "projected-material"
 SCREEN_LAYERS_FIXTURE = "screen-layers"
-FIXTURES = {FIXTURE, MEDIA_FIXTURE, SOLID_SURFACE_FIXTURE, PROJECTED_FIXTURE, SCREEN_LAYERS_FIXTURE}
+JOINT_FIXTURE = "joint-material-layers"
+BUNT_FIXTURE = "candytron-bunt-mixed"
+BUNT_NATIVE_HELPER = "tools/ci/bunt_film_native.py"
+BUNT_PROOF_INPUTS = frozenset({"samples/candytron-opening/bunt.nwgraph",
+                              "fixtures/release-samples/joint-material-layers/stock.nwgraph"})
+POSTLIGHT_FIXTURE = "layered-solid-material"
+JOINT_NATIVE_HELPER = "tools/ci/joint_material_native.py"
+POSTLIGHT_NATIVE_HELPER = "tools/ci/layered_material_native.py"
+FIXTURES = {FIXTURE, MEDIA_FIXTURE, SOLID_SURFACE_FIXTURE, PROJECTED_FIXTURE, SCREEN_LAYERS_FIXTURE, JOINT_FIXTURE, POSTLIGHT_FIXTURE}
 JOB = "windows-release-samples"
 ROLE = "editable-release-samples.v1"
 SCORES = {
@@ -29,7 +37,14 @@ SCORES = {
                "bf44bd3a2c13f93e7068c71c48b1ac47c88cd4cc27169f689421a7c12b834c9e",12000)
        for slug in sorted(FIXTURES)}}
 # Explicit opt-in; these are authored local scores, not accepted central audio.
-LOCAL_SCORES = frozenset({"theta", "nw45-stairwell", "debris-village-study", "candytron"})
+LOCAL_SCORES = frozenset({"theta", "nw45-stairwell", "debris-village-study", "candytron",
+                          "candytron-opening", BUNT_FIXTURE})
+# The raster integration witness uses its own authored marker endpoint.
+FIXTURES.add(BUNT_FIXTURE)
+# Draft #121 source increment: this editable child is source admitted while
+# its ordinary retained renderer export is being completed in the same PR.
+# Remove this exact staging entry when the terminal master splice is enrolled.
+SOURCE_ONLY_INPUTS = frozenset({"samples/debris-village-study/red-house-fragments.nwgraph"})
 LOCAL_SCORE_FIELDS = {"format", "version", "tick_rate_hz", "duration_ticks", "instruments",
                       "patterns", "tracks", "automation", "budget"}
 FIELDS = {"children": {".nwgraph"}, "titles": {".json"}, "docs": {".md"},
@@ -50,14 +65,15 @@ SAMPLE_DELIVERY_INPUTS = (
     "tools/ci/release_samples.py", "tools/ci/release_sample_delivery.py",
     "tools/ci/production_targets.py", "tools/ci/product_plan.py", "tools/ci/payload.py",
     "tools/ci/solid_surface_shader_verify.py", "tools/ci/solid_surface_dxil_validator.cc",
-    "tools/ci/film_shader_roles.py", "tools/ci/film_role_demand.py",
+    "tools/ci/raster_shader_verify.py", BUNT_NATIVE_HELPER,
+    "tools/ci/film_shader_roles.py", "tools/ci/film_role_demand.py", POSTLIGHT_NATIVE_HELPER,
 )
-SHARED = ("tools/nodewerkc.py","tools/nw20*.py","tools/nw02*.py","tools/nw03*.py","tools/nw05*.py",
+SHARED = ("tools/nodewerkc.py","tools/nw20*.py","tools/nw02*.py","tools/nw03*.py","tools/nw05*.py","tools/nw06*.py",
           "tools/nw07*.py","tools/nw08*.py","tools/nw13*.py","tools/film_*.py","tools/audio_*.py",
-          "tools/geometry_dag.py","tools/nwp_package.py","tools/schema_validator.py","schemas/nw13*",
+          "tools/geometry_dag.py","tools/nwp_package.py","tools/nwp_raster.py","tools/schema_validator.py","schemas/nw13*","schemas/nw06*",
           "CMakeLists.txt","CMakePresets.json","cmake/**","include/**","src/core/**","src/platform/**",
           "src/cube/**","src/whole_film/**","src/graph/**","src/player/**","src/package/**","src/audio/**",
-          "src/studio/**","shaders/nw13/**","shaders/nw20/**","shaders/cube/**","shaders/display_fixture.hlsl",
+          "src/studio/**","shaders/nw06/**","shaders/nw13/**","shaders/nw20/**","shaders/cube/**","shaders/display_fixture.hlsl",
           ".gitattributes", *PINNED_SETUP_INPUTS, *SAMPLE_DELIVERY_INPUTS)
 def need(value,message):
     if not value:
@@ -141,7 +157,7 @@ def catalog(root,revision="HEAD"):
 
 @lru_cache(maxsize=12)
 def _catalog(root,tree):
-    patterns=["samples","fixtures/release-samples",*[s.rsplit("/",1)[0] for s,_,_ in SCORES.values()]]
+    patterns=["samples","fixtures/release-samples",JOINT_NATIVE_HELPER,*[s.rsplit("/",1)[0] for s,_,_ in SCORES.values()]]
     index={}
     for row in git(root,"ls-tree","-rz",tree,"--",*patterns).split(b"\0"):
         if row:
@@ -155,12 +171,15 @@ def _catalog(root,tree):
     known=tuple(folder(s) for s in (*SCORES,*sorted(LOCAL_SCORES)))
     for path in index:
         if path.startswith(("samples/","fixtures/release-samples/")):
-            need(path.startswith(known),"unrecognized release sample root: "+path)
+            need(path in SOURCE_ONLY_INPUTS or path.startswith(known),"unrecognized release sample root: "+path)
+            if path in SOURCE_ONLY_INPUTS:blob(path)
     for slug in (*SCORES,*sorted(LOCAL_SCORES)):
         prefix=folder(slug)
         local_score=slug in LOCAL_SCORES
-        local={p for p in index if p.startswith(prefix)}
+        local={p for p in index if p.startswith(prefix) and p not in SOURCE_ONLY_INPUTS}
         if not local:continue
+        if slug==JOINT_FIXTURE:
+            blob(JOINT_NATIVE_HELPER)
         mf=prefix+"delivery.json"
         doc=load(git(root,"cat-file","blob",blob(mf)))
         fields={"version",*FIELDS}
@@ -239,7 +258,8 @@ def removed_inputs(catalog_now,paths,root,base):
     admission against the current tree.
     """
     current=owned(catalog_now)
-    old_paths={p for p in paths if p.startswith(("samples/","fixtures/release-samples/")) and p not in current}
+    old_paths={p for p in paths if p.startswith(("samples/","fixtures/release-samples/"))
+               and p not in current and p not in SOURCE_ONLY_INPUTS}
     if not old_paths:return {}
     if not base:raise ValueError("unregistered or removed release sample input")
     try:
@@ -255,4 +275,6 @@ def select(catalog,paths,*,comprehensive=False,explicit=False):
     from fnmatch import fnmatchcase
     if explicit:return {}
     shared=comprehensive or any(any(fnmatchcase(p,pat) for pat in SHARED) for p in paths)
-    return {s:t for s,t in catalog.items() if shared or set(paths).intersection(t["inputs"])}
+    changed=set(paths)
+    return {s:t for s,t in catalog.items() if shared or changed.intersection(t["inputs"])
+            or (s==BUNT_FIXTURE and changed.intersection(BUNT_PROOF_INPUTS))}

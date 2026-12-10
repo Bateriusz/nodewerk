@@ -202,10 +202,9 @@ def graph_geometry(document, root) -> tuple[dict, dict]:
 
 
 def parse_production(raw):
-    settings=film_projected_surface.strict_production(raw,extra_keys=(film_screen_layers.KEY,))
-    if isinstance(settings,dict) and film_projected_surface.KEY in settings and film_screen_layers.KEY in settings:
-        raise ValueError("projected_surface and screen_layers require separate ordinary film clips")
-    return settings
+    # Resolve both declarations from the same raw source before either opt-in
+    # can materialize it. Each feature still admits the actual ordinary clip.
+    return film_projected_surface.strict_production(raw,extra_keys=(film_screen_layers.KEY,))
 
 
 def section_scene_inputs(document,root):
@@ -332,13 +331,22 @@ def admit_film(document, root, *, portable_scene=False, **dispatch_options):
         patterned=(tuple(obj.id for obj in scene.objects.values()
                           if obj.material in scene.film_solid_surfaces)
                    if scene.film_solid_surfaces else ())
+        layered=any(f.postlight for f in (scene.film_solid_surfaces or {}).values())
+        # Material phase/bump proofs use the actual Common scene-table rows.
+        # The v2 radiance envelope counts ordinary light contributions under
+        # its explicit legacy operand premise; it does not exclude stock
+        # receivers geometrically or substitute their canonical transforms.
         packed=scene_table.validate_authored_transforms(scene,cpu_check,portable=portable_scene,
                                                          material_instances=patterned)
         if patterned:
             import film_solid_precision
-            film_solid_precision.certify(scene,rendering,packed,scene.film_portable_transforms,
+            film_solid_precision.certify(scene,rendering,{key:packed[key] for key in patterned},
+                scene.film_portable_transforms,
                 native_limit=film_solid_surface.fp32(float(_literal(ray_length))),
                 native_epsilon=film_solid_surface.fp32(float(_literal(epsilon))))
+        if layered:
+            import film_solid_postlight_proof
+            film_solid_postlight_proof.certify(scene,settings,dispatch,packed)
     elif workload["work_units"] > workload["work_limit"]:
         raise ValueError(f"film per-frame work {workload['work_units']} exceeds the {dispatch.profile} "
                          f"evaluation budget {workload['work_limit']} for {dispatch.width}x{dispatch.height}")
@@ -920,7 +928,7 @@ def emit_reconstruction(document, root, *, entry_point, **dispatch):
         raise ValueError("analytic surface reconstruction guides not implemented")
     if film_projected_surface_hlsl.MARKER in source:
         raise ValueError("projected_surface fields require Common, not DLSS/DLAA reconstruction")
-    if film_solid_surface.MARKER in source:
+    if film_solid_surface.MARKER in source or film_solid_surface.POSTLIGHT_MARKER in source:
         raise ValueError("solid-surface fields require Common, not DLSS/DLAA reconstruction")
     if "#define MEDIA_COUNT " in source:
         raise ValueError("film media is only qualified for Common, not DLSS/DLAA reconstruction")

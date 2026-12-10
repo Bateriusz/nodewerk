@@ -1,5 +1,13 @@
 # NW-07 256 KiB Architectural Proof — Feasibility Report
 
+**Current integration policy (NW-51):** ordinary CI measures the actual
+complete distribution and warns above 262144 bytes. The historical proof
+threshold and explicit compact-class qualification remain strict; an ordinary
+release-grade export or A/B pass is not certification of that size class.
+See [ADR 0009](architecture/0009-validation-and-evidence-lifecycle.md) and the
+[owner decision](https://github.com/Bateriusz/nodewerk/issues/166#issuecomment-7544275475).
+The original milestone observations below remain historical.
+
 - **Status:** Implemented from immutable base
   `b7e2d11062d4f7bb123ae97c21839631ffc09b93`
 - **Task:** NW-07

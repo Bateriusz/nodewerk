@@ -24,7 +24,7 @@
         0
       ],
       "projection": {
-        "fov_degrees": 45,
+        "fov_degrees": 36,
         "near": 0.05,
         "far": 105,
         "aspect": 1.7777777777777777
@@ -74,7 +74,7 @@
         0
       ],
       "projection": {
-        "fov_degrees": 61,
+        "fov_degrees": 57,
         "near": 0.05,
         "far": 105,
         "aspect": 1.7777777777777777
@@ -98,6 +98,48 @@
               -1.9,
               1.5,
               -3.88
+            ],
+            "interpolation": "smoothstep"
+          }
+        ]
+      },
+      "target_track": {
+        "channel": "transform.position",
+        "value_type": "vec3",
+        "keys": [
+          {
+            "tick": 432000,
+            "value": [
+              -0.27,
+              0.91,
+              -2.8
+            ],
+            "interpolation": "smoothstep"
+          },
+          {
+            "tick": 604800,
+            "value": [
+              -0.28,
+              0.97,
+              -2.74
+            ],
+            "interpolation": "smoothstep"
+          },
+          {
+            "tick": 657600,
+            "value": [
+              -0.58,
+              1.12,
+              -2.57
+            ],
+            "interpolation": "smoothstep"
+          },
+          {
+            "tick": 816000,
+            "value": [
+              -0.5,
+              1.09,
+              -2.16
             ],
             "interpolation": "smoothstep"
           }

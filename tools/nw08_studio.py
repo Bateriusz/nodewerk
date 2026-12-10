@@ -482,6 +482,7 @@ class StudioApplication:
             "semantic_digest_fallback_reason": (
                 self.session.semantic_digest_status.reason
             ),
+            "semantic_digest_diagnostics": list(self.session.semantic_digest_status.diagnostics),
             "profile_id": self.session.document.profile_id,
             "requirements_digest": self.session.document.requirements_digest,
             "package_bytes": len(common.package_bytes),

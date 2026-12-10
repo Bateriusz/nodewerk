@@ -322,6 +322,7 @@ target_compile_features(nw_package_player PUBLIC cxx_std_20)
 nw_apply_player_profile(nw_package_player)
 target_compile_definitions(nw_package_player PRIVATE
     NW10_COMPACT_PACKAGE=$<BOOL:${NW10_COMPACT_PACKAGE}>
+    NW06_COMPILE_INDEXED_INSTANCED_INDIRECT=$<BOOL:${NW06_COMPILE_INDEXED_INSTANCED_INDIRECT}>
 )
 if(NW05_FROZEN_EMBEDDED_SPECIALIZATION)
     target_compile_definitions(nw_package_player PRIVATE
@@ -619,6 +620,7 @@ if(NW_BUILD_AUDIO OR NW_GENERATED_PLAYER_AUDIO)
         endif()
         if(NW_FILM_ASSETS)
             enable_language(RC)
+            nw_verify_resource_compiler()
             add_executable(nw_film_player src/cube/main.cpp "${NW_FILM_ASSETS}/film_assets.rc")
             set_property(SOURCE "${NW_FILM_ASSETS}/film_assets.rc" APPEND PROPERTY
                 OBJECT_DEPENDS "${NW_FILM_ASSETS}/film.nwp")
@@ -639,6 +641,7 @@ if(NW_BUILD_AUDIO OR NW_GENERATED_PLAYER_AUDIO)
         set(NW_CUBE_ASSETS_2160P "" CACHE PATH "Exported 4K UHD Cube resource directory")
         if(NW_CUBE_ASSETS OR NW_CUBE_ASSETS_1440P OR NW_CUBE_ASSETS_2160P OR NW23_CUBE_DXR_ASSETS)
             enable_language(RC)
+            nw_verify_resource_compiler()
             function(nw_add_cube_profile target assets)
                 if(NOT assets)
                     return()

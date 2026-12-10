@@ -654,10 +654,21 @@ def build_logical_schedule(
     # root parameter -> resource id -> binding usage
     bound_by_root: dict[int, dict[int, str]] = {}
     bound: dict[int, str] = {}
+    explicit_pipelines = {int(op.operands[0].value) for op in package.initialization
+                          if op.opcode == "init.create_graphics_pipeline_state" and len(op.operands) == 6}
+    explicit_pipeline = False
+    indexed_mesh: tuple[int, ...] = ()
+    attachments: tuple[int, ...] = ()
     for index, instruction in enumerate(package.frame):
         frame_order.append(instruction.opcode)
         opcode = instruction.opcode
-        if opcode in {
+        if opcode == "frame.select_cue":
+            bound_by_root.clear()
+            bound.clear()
+            active_root_signature_id = None
+            indexed_mesh = attachments = ()
+            explicit_pipeline = False
+        elif opcode in {
             "frame.set_root_signature",
             "frame.set_graphics_root_signature",
         }:
@@ -757,8 +768,12 @@ def build_logical_schedule(
             # Pipeline selection binds the raster shaders.  It consumes no
             # resource directly; the vertex/index/instance/material accesses
             # are attributed to the following frame.execute_indirect.
-            pass
+            explicit_pipeline = bool(instruction.operands and int(instruction.operands[0].value) in explicit_pipelines)
+        elif opcode == "frame.set_indexed_mesh":
+            indexed_mesh = tuple(_resource_refs(instruction))
         elif opcode == "frame.set_render_targets":
+            attachments = tuple(_resource_refs(instruction))
+            indexed_mesh = ()
             # Operand 0 is the colour RTV and operand 1 is the depth DSV.
             for operand_index, resource_id in enumerate(
                 _resource_refs(instruction)
@@ -803,7 +818,20 @@ def build_logical_schedule(
                         state="ALL_SHADER_RESOURCE",
                     )
                 )
-            for resource in package.resources:
+            if explicit_pipeline:
+                for at, resource_id in enumerate(indexed_mesh):
+                    if resource_id not in resources_by_id:
+                        continue
+                    access_by_id[resource_id].append(ResourceAccess(
+                        phase="frame", index=index, opcode=opcode, access="read",
+                        state="VERTEX_AND_CONSTANT_BUFFER" if at == 0 else "INDEX_BUFFER"))
+                for at, resource_id in enumerate(attachments):
+                    if resource_id not in resources_by_id:
+                        continue
+                    access_by_id[resource_id].append(ResourceAccess(
+                        phase="frame", index=index, opcode=opcode, access="write",
+                        state="RENDER_TARGET" if at == 0 else "DEPTH_WRITE"))
+            for resource in (() if explicit_pipeline else package.resources):
                 if resource.name == "vertices":
                     access_by_id[resource.resource_id].append(
                         ResourceAccess(

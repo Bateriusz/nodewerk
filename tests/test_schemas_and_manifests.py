@@ -75,55 +75,24 @@ def test_capability_manifest_baseline_and_cpp_enforcement_agreement() -> None:
 
 
 def test_hardware_benchmark_coverage_matches_recorded_physical_evidence() -> None:
-    rtx4060_path = REPO_ROOT / "benchmarks" / "hardware" / "rtx-4060-baseline.json"
-    rtx4060 = json.loads(rtx4060_path.read_text(encoding="utf-8"))
-    assert rtx4060["hardware_tier"] == "rtx_4060_desktop"
-    assert rtx4060["verification_status"] == "verified"
-    assert rtx4060["benchmark_passed"] is True
-    assert rtx4060["environment_metadata"]["gpu_model"] == "NVIDIA GeForce RTX 4060 Ti"
-    assert rtx4060["environment_metadata"]["os_build"] == "10.0.26300.9818"
-    assert rtx4060["environment_metadata"]["nvidia_driver_version"] == "610.88"
-    for fx in rtx4060["fixture_results"]:
-        assert fx["execution_status"] == "passed"
-        assert fx["total_distributed_bytes"] is not None
-        assert fx["startup_time_ms"] is not None
-        assert fx["cpu_time_ms"] is not None
-        assert fx["gpu_time_ms"] is not None
-        assert fx["committed_memory_bytes"] is not None
-
-    rtx50_path = REPO_ROOT / "benchmarks" / "hardware" / "rtx-50-series-baseline.json"
-    rtx50 = json.loads(rtx50_path.read_text(encoding="utf-8"))
-    assert rtx50["hardware_tier"] == "rtx_50_series_desktop"
-    assert rtx50["verification_status"] == "verified"
-    assert rtx50["benchmark_passed"] is True
-    assert rtx50["environment_metadata"]["gpu_model"] == "NVIDIA GeForce RTX 5070 Ti"
-    assert rtx50["environment_metadata"]["cpu_model"] == (
-        "13th Gen Intel(R) Core(TM) i7-1360P"
-    )
-    assert "unverified_reason" not in rtx50
-    assert rtx50["artifact_provenance"]["toolchain_id"] == "msvc-ltcg"
-    assert rtx50["artifact_provenance"]["source"] == "recorded_ledger_artifact_hash"
-    for fx in rtx50["fixture_results"]:
-        assert fx["execution_status"] == "passed"
-        assert fx["exit_code"] == 0
-        assert fx["total_distributed_bytes"] is not None
-        assert fx["startup_time_ms"] is not None
-        assert fx["cpu_time_ms"] is not None
-        assert fx["gpu_time_ms"] is not None
-        assert fx["committed_memory_bytes"] is not None
-
-    clean = json.loads(
-        (
-            REPO_ROOT / "benchmarks" / "clean-system" / "clean-system-validation.json"
-        ).read_text(encoding="utf-8")
-    )
-    assert clean["verification_status"] == "verified"
-    assert clean["clean_system_passed"] is True
-    assert all(value is True for value in clean["sdk_absence_checks"].values())
-    assert clean["deployed_dependency_inventory"]["inbox_dlls_resolved"]
-    assert clean["system_environment"]["os_build"] == "10.0.26200.9711"
-    assert clean["system_environment"]["gpu_model"] == "NVIDIA GeForce RTX 5070 Ti"
-    assert clean["system_environment"]["nvidia_driver_version"] == "610.88"
+    # Current NW-51 qualification cannot inherit the prior compiler's results.
+    for name, tier in (("rtx-4060-baseline.json", "rtx_4060_desktop"),
+                       ("rtx-50-series-baseline.json", "rtx_50_series_desktop")):
+        data = json.loads((REPO_ROOT / "benchmarks" / "hardware" / name).read_text(encoding="utf-8"))
+        assert data["hardware_tier"] == tier
+        assert data["verification_status"] == "unverified"
+        assert data["benchmark_passed"] is False
+        assert data["artifact_provenance"]["source"] == "unavailable"
+        assert all(value is None for value in data["artifact_provenance"]["artifact_sha256"].values())
+        for fx in data["fixture_results"]:
+            assert fx["execution_status"] == "unverified"
+            assert fx["sha256"] is None
+            assert fx["total_distributed_bytes"] is None
+    clean = json.loads((REPO_ROOT / "benchmarks/clean-system/clean-system-validation.json").read_text(encoding="utf-8"))
+    assert clean["verification_status"] == "unverified"
+    assert clean["clean_system_passed"] is False
+    assert all(value is None for value in clean["sdk_absence_checks"].values())
+    assert clean["deployed_dependency_inventory"]["total_distributed_bytes"] is None
 
 
 def test_schema_rejects_unverified_benchmark_claiming_pass_or_zero_metrics() -> None:
@@ -189,11 +158,13 @@ def test_verified_benchmark_requires_recorded_cpu_metadata_without_family_whitel
         pci_express_link_state_power_management="Off",
     )
     hw["environment_metadata"]["resolution"].update(
-        width=1280, height=720, refresh_hz=60
+        width=1280, height=720, refresh_hz=60, presentation_mode="windowed_swapchain"
     )
     hw["environment_metadata"]["cache_conditions"].update(
         driver_shader_cache_state="warm_primed",
         os_file_cache_state="warm",
+        warmup_frames=10,
+        measured_frames=60,
     )
     hw["artifact_provenance"] = {
         "toolchain_id": "clang-cl-lld",
@@ -201,6 +172,18 @@ def test_verified_benchmark_requires_recorded_cpu_metadata_without_family_whitel
         "source": "recorded_ledger_artifact_hash",
     }
     validate_semantic_invariants(hw, "benchmark-result.schema.json", hw_path)
+
+    # This semantic test constructs a private measured environment; prove the
+    # pending placeholder's null values cannot be promoted just by marking it verified.
+    for section, key, message in (
+        ("resolution", "presentation_mode", "measured presentation_mode"),
+        ("cache_conditions", "warmup_frames", "measured cache frame counts"),
+        ("cache_conditions", "measured_frames", "measured cache frame counts"),
+    ):
+        missing = copy.deepcopy(hw)
+        missing["environment_metadata"][section][key] = None
+        with pytest.raises(SchemaValidationError, match=message):
+            validate_semantic_invariants(missing, "benchmark-result.schema.json", hw_path)
 
     for generic in (
         "x86_64",

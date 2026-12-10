@@ -530,6 +530,14 @@ void EncodeCompilerSettings(CanonicalWriter& writer,
     values["shader_blob_policy"] = settings.shader_blob_policy;
     if (settings.output_width) values["nw05_output_width"] = std::to_string(*settings.output_width);
     if (settings.output_height) values["nw05_output_height"] = std::to_string(*settings.output_height);
+    if (settings.nw06_ticks_per_second) values["nw06_ticks_per_second"] = std::to_string(*settings.nw06_ticks_per_second);
+    if (settings.nw06_output_width) values["nw06_output_width"] = std::to_string(*settings.nw06_output_width);
+    if (settings.nw06_output_height) values["nw06_output_height"] = std::to_string(*settings.nw06_output_height);
+    if (settings.nw06_frames_in_flight) values["nw06_frames_in_flight"] = std::to_string(*settings.nw06_frames_in_flight);
+    if (settings.nw06_frame_step_numerator) values["nw06_frame_step_numerator"] = std::to_string(*settings.nw06_frame_step_numerator);
+    if (settings.nw06_frame_step_denominator) values["nw06_frame_step_denominator"] = std::to_string(*settings.nw06_frame_step_denominator);
+    if (settings.nw07_output_width) values["nw07_output_width"] = std::to_string(*settings.nw07_output_width);
+    if (settings.nw07_output_height) values["nw07_output_height"] = std::to_string(*settings.nw07_output_height);
     writer.MapHeader(static_cast<std::uint32_t>(values.size()));
     for (const auto& [key, value] : values) {
         writer.String(key);
@@ -538,6 +546,17 @@ void EncodeCompilerSettings(CanonicalWriter& writer,
     // Quantization is written separately from the full-precision authoring
     // parameters, exactly as the authoring schema requires.
     EncodeQuantization(writer, settings.quantization);
+}
+
+void EmitRasterSettings(std::ostream& out, const CompilerSettings& settings) {
+    if (settings.nw06_ticks_per_second) out << "setting nw06_ticks_per_second " << *settings.nw06_ticks_per_second << "\n";
+    if (settings.nw06_output_width) out << "setting nw06_output_width " << *settings.nw06_output_width << "\n";
+    if (settings.nw06_output_height) out << "setting nw06_output_height " << *settings.nw06_output_height << "\n";
+    if (settings.nw06_frames_in_flight) out << "setting nw06_frames_in_flight " << *settings.nw06_frames_in_flight << "\n";
+    if (settings.nw06_frame_step_numerator) out << "setting nw06_frame_step_numerator " << *settings.nw06_frame_step_numerator << "\n";
+    if (settings.nw06_frame_step_denominator) out << "setting nw06_frame_step_denominator " << *settings.nw06_frame_step_denominator << "\n";
+    if (settings.nw07_output_width) out << "setting nw07_output_width " << *settings.nw07_output_width << "\n";
+    if (settings.nw07_output_height) out << "setting nw07_output_height " << *settings.nw07_output_height << "\n";
 }
 
 void EncodeResourceDescriptor(CanonicalWriter& writer,
@@ -1202,6 +1221,20 @@ ParamSpec VectorParam(std::string id, ParamType type) {
     return spec;
 }
 
+// New closed raster contracts have authored required controls, with no silent
+// fallback values. Optional controls also carry no manufactured source value.
+ParamSpec RequiredParam(ParamSpec spec) {
+    spec.required = true;
+    spec.default_value.reset();
+    return spec;
+}
+
+ParamSpec OptionalAuthoredParam(ParamSpec spec) {
+    spec.required = false;
+    spec.default_value.reset();
+    return spec;
+}
+
 OperatorSchema BaseOperator(std::string id, OperatorKind kind,
                             std::string summary,
                             std::vector<Frequency> frequencies,
@@ -1666,6 +1699,184 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
             FloatParam("major_radius", 0.7, true, 0.000001, 1000000.0),
             FloatParam("minor_radius", 0.3, true, 0.000001, 1000000.0)};
         schema.resource_descriptor = MeshDescriptor();
+        registry.Register(std::move(schema));
+    }
+
+    // ---- NW-06 closed stateless raster source operators --------------------
+    {
+        OperatorSchema schema = BaseOperator(
+            "nw.mesh.box", OperatorKind::CpuControl,
+            "Welded tessellated closed quad box recipe", InitializationFrequency(),
+            Frequency::Initialization, "nw.lower.cpu.recipe");
+        schema.outputs = {ResourcePort("out", LogicalType::MeshRecipe,
+                                       Residency::Logical, MeshDescriptor())};
+        schema.params = {
+            RequiredParam(VectorParam("tessellation", ParamType::Vec3)),
+            RequiredParam(VectorParam("scale", ParamType::Vec3)),
+            RequiredParam(VectorParam("translation", ParamType::Vec3))};
+        schema.resource_descriptor = MeshDescriptor();
+        registry.Register(std::move(schema));
+    }
+    {
+        OperatorSchema schema = BaseOperator(
+            "nw.mesh.subdivide", OperatorKind::CpuControl,
+            "Bounded closed quad subdivision with smooth sine normals",
+            InitializationFrequency(), Frequency::Initialization,
+            "nw.lower.cpu.recipe");
+        schema.inputs = {ResourcePort("mesh", LogicalType::MeshRecipe,
+                                      Residency::Logical, MeshDescriptor())};
+        schema.outputs = {ResourcePort("out", LogicalType::MeshRecipe,
+                                       Residency::Logical, MeshDescriptor())};
+        schema.params = {
+            RequiredParam(IntParam("iterations", 0, true, 0.0, 2.0)),
+            RequiredParam(FloatParam("alpha", 0.0, true, 0.0, 1.0)),
+            RequiredParam(EnumParam("normals", "", {"smooth_sine"}))};
+        schema.resource_descriptor = MeshDescriptor();
+        registry.Register(std::move(schema));
+    }
+    {
+        OperatorSchema schema = BaseOperator(
+            "nw.texture.layered", OperatorKind::CpuControl,
+            "Bounded typed packed image layer recipe", InitializationFrequency(),
+            Frequency::Initialization, "nw.lower.cpu.recipe");
+        schema.outputs = {ResourcePort("out", LogicalType::TextureRecipe,
+                                       Residency::Logical, TextureDescriptor())};
+        schema.params = {RequiredParam(StringParam("recipe", ""))};
+        schema.resource_descriptor = TextureDescriptor();
+        registry.Register(std::move(schema));
+    }
+    {
+        OperatorSchema schema = BaseOperator(
+            "nw.scene.affine", OperatorKind::CpuControl,
+            "Ordered bounded affine scene recipe", InitializationFrequency(),
+            Frequency::Initialization, "nw.lower.cpu.recipe");
+        schema.outputs = {Port("out", LogicalType::SceneTable, Residency::Cpu)};
+        schema.params = {RequiredParam(StringParam("transforms", ""))};
+        registry.Register(std::move(schema));
+    }
+    {
+        OperatorSchema schema = BaseOperator(
+            "nw.camera.fixed", OperatorKind::CpuControl,
+            "Explicit fixed camera for the closed raster route",
+            RuntimeFrequencies(), Frequency::Frame, "nw.lower.cpu.camera");
+        schema.outputs = {Port("out", LogicalType::Camera, Residency::Cpu)};
+        schema.params = {
+            RequiredParam(VectorParam("position", ParamType::Vec3)),
+            RequiredParam(VectorParam("euler_radians", ParamType::Vec3)),
+            RequiredParam(VectorParam("projection_scale", ParamType::Vec2)),
+            RequiredParam(FloatParam("near", 0.0, true, 0.0625, 1.0)),
+            RequiredParam(FloatParam("far", 0.0, true, 2.0, 1024.0))};
+        registry.Register(std::move(schema));
+    }
+    {
+        OperatorSchema schema = BaseOperator(
+            "nw.light.point", OperatorKind::CpuControl,
+            "Bounded point light with constant attenuation",
+            RuntimeFrequencies(), Frequency::Frame, "nw.lower.cpu.light");
+        schema.outputs = {Port("out", LogicalType::Light, Residency::Cpu)};
+        schema.params = {
+            RequiredParam(VectorParam("position", ParamType::Vec3)),
+            RequiredParam(VectorParam("diffuse", ParamType::Vec3)),
+            RequiredParam(VectorParam("ambient", ParamType::Vec3)),
+            RequiredParam(FloatParam("range", 0.0, true, 0.0625, 256.0)),
+            RequiredParam(FloatParam("amplitude", 0.0, true, 0.0, 4.0)),
+            RequiredParam(VectorParam("attenuation", ParamType::Vec3))};
+        registry.Register(std::move(schema));
+    }
+    {
+        OperatorSchema schema = BaseOperator(
+            "nw.material.raster_pass", OperatorKind::CpuControl,
+            "One typed pass in a bounded raster material chain",
+            RuntimeFrequencies(), Frequency::Frame, "nw.lower.cpu.material");
+        schema.inputs = {
+            ResourcePort("texture", LogicalType::TextureRecipe, Residency::Gpu,
+                         TextureDescriptor()),
+            Port("previous", LogicalType::Material, Residency::Cpu)};
+        schema.outputs = {Port("out", LogicalType::Material, Residency::Cpu)};
+        schema.params = {
+            RequiredParam(EnumParam("coordinates", "", {"camera_normal", "camera_position"})),
+            RequiredParam(VectorParam("uv_scale", ParamType::Vec3)),
+            RequiredParam(VectorParam("uv_rotation", ParamType::Vec3)),
+            RequiredParam(VectorParam("uv_translation", ParamType::Vec3)),
+            RequiredParam(VectorParam("diffuse", ParamType::Vec3)),
+            RequiredParam(VectorParam("ambient", ParamType::Vec3)),
+            RequiredParam(VectorParam("emissive", ParamType::Vec3)),
+            RequiredParam(EnumParam("blend", "", {"replace", "add"})),
+            RequiredParam(EnumParam("depth", "", {"off", "read", "read_write"})),
+            RequiredParam(EnumParam("cull", "", {"back", "front", "none"}))};
+        registry.Register(std::move(schema));
+    }
+    {
+        OperatorSchema schema = BaseOperator(
+            "nw.render.raster_passes", OperatorKind::GpuPass,
+            "Closed indexed LDR raster passes with explicit generated inputs",
+            RuntimeFrequencies(), Frequency::Frame, "nw.lower.hlsl.render");
+        schema.inputs = {
+            ResourcePort("mesh", LogicalType::MeshRecipe, Residency::Gpu, MeshDescriptor()),
+            Port("scene", LogicalType::SceneTable, Residency::Gpu),
+            Port("material", LogicalType::Material, Residency::Cpu),
+            Port("camera", LogicalType::Camera, Residency::Cpu),
+            Port("light", LogicalType::Light, Residency::Cpu)};
+        schema.outputs = {ResourcePort("image", LogicalType::RenderImage,
+                                       Residency::Gpu, RenderImageDescriptor())};
+        schema.params = {
+            RequiredParam(IntParam("duration_ticks", 0, true, 1.0, 4294967295.0)),
+            RequiredParam(VectorParam("content_aspect", ParamType::Vec2)),
+            OptionalAuthoredParam(StringParam("screen_layers", ""))};
+        schema.produces_resource = true;
+        schema.resource_descriptor = RenderImageDescriptor();
+        registry.Register(std::move(schema));
+    }
+
+    // ---- Retained RGB scene / rigid fragment source -----------------------
+    for (const char* id : {"nw.mesh.assembly", "nw.mesh.fragments"}) {
+        OperatorSchema schema = BaseOperator(
+            id, OperatorKind::CpuControl,
+            "Bounded typed primitive/placement or source-ordered fragment recipe",
+            InitializationFrequency(), Frequency::Initialization,
+            "nw.lower.cpu.recipe");
+        schema.outputs = {ResourcePort("out", LogicalType::MeshRecipe,
+                                       Residency::Logical, MeshDescriptor())};
+        schema.params = {RequiredParam(StringParam("recipe", ""))};
+        schema.resource_descriptor = MeshDescriptor();
+        registry.Register(std::move(schema));
+    }
+    {
+        OperatorSchema schema = BaseOperator(
+            "nw.texture.render_once", OperatorKind::CpuControl,
+            "Fixed initialization raster scene retained as RGB with Wz3 mips",
+            InitializationFrequency(), Frequency::Initialization,
+            "nw.lower.cpu.recipe");
+        schema.inputs = {ResourcePort("mesh", LogicalType::MeshRecipe,
+                                      Residency::Logical, MeshDescriptor())};
+        schema.outputs = {ResourcePort("out", LogicalType::TextureRecipe,
+                                       Residency::Logical, TextureDescriptor())};
+        schema.params = {RequiredParam(StringParam("materials", "")),
+                         RequiredParam(StringParam("camera", "")),
+                         RequiredParam(EnumParam("mips", "", {"wz3_rgba15_full"}))};
+        schema.resource_descriptor = TextureDescriptor();
+        registry.Register(std::move(schema));
+    }
+    {
+        OperatorSchema schema = BaseOperator(
+            "nw.render.retained_passes", OperatorKind::GpuPass,
+            "Owned retained RGB producer and rigid fragment light/shadow passes",
+            RuntimeFrequencies(), Frequency::Frame, "nw.lower.hlsl.render");
+        schema.inputs = {
+            ResourcePort("texture", LogicalType::TextureRecipe, Residency::Logical, TextureDescriptor()),
+            ResourcePort("mesh", LogicalType::MeshRecipe, Residency::Logical, MeshDescriptor())};
+        schema.outputs = {ResourcePort("image", LogicalType::RenderImage,
+                                       Residency::Gpu, RenderImageDescriptor())};
+        schema.params = {
+            RequiredParam(IntParam("duration_ticks", 0, true, 1.0, 4294967294.0)),
+            RequiredParam(VectorParam("content_aspect", ParamType::Vec2)),
+            RequiredParam(StringParam("camera", "")),
+            RequiredParam(StringParam("lights", "")),
+            RequiredParam(StringParam("grade", "")),
+            RequiredParam(EnumParam("output_view", "", {"receiver", "retained_level0"})),
+            RequiredParam(IntParam("observed_image", 0, true, 0.0, 0.0))};
+        schema.produces_resource = true;
+        schema.resource_descriptor = RenderImageDescriptor();
         registry.Register(std::move(schema));
     }
 
@@ -2746,6 +2957,24 @@ bool ValidateCompilerSettings(const CompilerSettings& settings,
         error("unsupported shader_blob_policy '" +
               settings.shader_blob_policy + "'");
     }
+    auto nw06_range = [&](const char* name, const std::optional<std::uint32_t>& value,
+                          std::uint32_t minimum, std::uint32_t maximum) {
+        if (value && (*value < minimum || *value > maximum)) {
+            error(std::string(name) + " must be an unsigned integer in " +
+                  std::to_string(minimum) + ".." + std::to_string(maximum));
+        }
+    };
+    nw06_range("nw06_ticks_per_second", settings.nw06_ticks_per_second, 48000u, 48000u);
+    nw06_range("nw06_output_width", settings.nw06_output_width, 2u, 8192u);
+    nw06_range("nw06_output_height", settings.nw06_output_height, 2u, 8192u);
+    nw06_range("nw06_frames_in_flight", settings.nw06_frames_in_flight, 2u, 2u);
+    nw06_range("nw06_frame_step_numerator", settings.nw06_frame_step_numerator, 1u, 0xffffffffu);
+    nw06_range("nw06_frame_step_denominator", settings.nw06_frame_step_denominator, 1u, 0xffffffffu);
+    nw06_range("nw07_output_width", settings.nw07_output_width, 1u, 8192u);
+    nw06_range("nw07_output_height", settings.nw07_output_height, 1u, 8192u);
+    if (settings.nw06_output_width.has_value() != settings.nw06_output_height.has_value()) {
+        error("nw06_output_width and nw06_output_height must be authored together");
+    }
     static const std::set<std::string> kQuantizationPolicies = {
         "none", "unorm8", "uint8", "float16"};
     if (kQuantizationPolicies.count(settings.quantization.policy) == 0u) {
@@ -3528,12 +3757,38 @@ bool ApplySetting(const std::string& key, const std::string& value,
         settings.frequency_policy = value;
     } else if (key == "shader_blob_policy") {
         settings.shader_blob_policy = value;
-    } else if (key == "nw05_output_width" || key == "nw05_output_height") {
+    } else if (key == "nw05_output_width" || key == "nw05_output_height" ||
+               key == "nw07_output_width" || key == "nw07_output_height") {
         std::uint32_t axis = 0;
         if (!FromCharsU32(value, axis) || !axis || axis > 8192u) {
             return invalid(key + " must be a raster axis in 1..8192");
         }
-        (key == "nw05_output_width" ? settings.output_width : settings.output_height) = axis;
+        if (key == "nw05_output_width") settings.output_width = axis;
+        else if (key == "nw05_output_height") settings.output_height = axis;
+        else if (key == "nw07_output_width") settings.nw07_output_width = axis;
+        else settings.nw07_output_height = axis;
+    } else if (key == "nw06_ticks_per_second" || key == "nw06_output_width" ||
+               key == "nw06_output_height" || key == "nw06_frames_in_flight" ||
+               key == "nw06_frame_step_numerator" || key == "nw06_frame_step_denominator") {
+        std::uint32_t number = 0;
+        std::uint32_t minimum = 1u;
+        std::uint32_t maximum = 0xffffffffu;
+        if (key == "nw06_ticks_per_second") minimum = maximum = 48000u;
+        if (key == "nw06_frames_in_flight") minimum = maximum = 2u;
+        if (key == "nw06_output_width" || key == "nw06_output_height") {
+            minimum = 2u;
+            maximum = 8192u;
+        }
+        if (!FromCharsU32(value, number) || number < minimum || number > maximum) {
+            return invalid(key + " must be an unsigned ASCII-decimal integer in " +
+                           std::to_string(minimum) + ".." + std::to_string(maximum));
+        }
+        if (key == "nw06_ticks_per_second") settings.nw06_ticks_per_second = number;
+        else if (key == "nw06_output_width") settings.nw06_output_width = number;
+        else if (key == "nw06_output_height") settings.nw06_output_height = number;
+        else if (key == "nw06_frames_in_flight") settings.nw06_frames_in_flight = number;
+        else if (key == "nw06_frame_step_numerator") settings.nw06_frame_step_numerator = number;
+        else settings.nw06_frame_step_denominator = number;
     } else if (key == "quantization_policy") {
         settings.quantization.policy = value;
     } else if (key == "quantization_bits") {
@@ -4370,6 +4625,20 @@ void ValidateParams(const NodeDefinition& node, const OperatorSchema& schema,
                     source));
             }
         }
+        if ((schema.id == "nw.mesh.box" && spec.id == "tessellation") ||
+            ((schema.id == "nw.render.raster_passes" || schema.id == "nw.render.retained_passes") && spec.id == "content_aspect")) {
+            const double upper = schema.id == "nw.mesh.box" ? 16.0 : 4294967295.0;
+            for (std::uint32_t i = 0; i < value.component_count; ++i) {
+                const double component = value.components[i];
+                if (component < 1.0 || component > upper || std::floor(component) != component) {
+                    diagnostics.push_back(MakeDiagnostic(
+                        DiagnosticCode::InvalidParameterValue,
+                        "parameter '" + spec.id + "' requires bounded positive integer components",
+                        source));
+                    break;
+                }
+            }
+        }
         CheckFiniteAndRange(spec, value, source, diagnostics);
     }
     for (const auto& [name, value] : node.params) {
@@ -4694,6 +4963,7 @@ std::string BuildCanonicalText(
         << document.profile.requirements_digest << "\n";
     if (document.settings.output_width) out << "setting nw05_output_width " << *document.settings.output_width << "\n";
     if (document.settings.output_height) out << "setting nw05_output_height " << *document.settings.output_height << "\n";
+    EmitRasterSettings(out, document.settings);
     out << "setting optimization " << document.settings.optimization << "\n";
     out << "setting deterministic "
         << (document.settings.deterministic ? "true" : "false") << "\n";
@@ -5161,6 +5431,7 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
             // Legacy authored films can opt in to a distinct coda. The score endpoint
             // alone is sufficient for a normal full-length film.
             if (schema->id == "nw.film.compose" && port.id == "coda") continue;
+            if (schema->id == "nw.material.raster_pass" && port.id == "previous") continue;
             if (seen_input_ports.count(port.id) != 0u) {
                 continue;
             }
@@ -5403,6 +5674,7 @@ std::string EmitDocumentText(const GraphDocument& document) {
         << document.profile.requirements_digest << "\n";
     if (document.settings.output_width) out << "setting nw05_output_width " << *document.settings.output_width << "\n";
     if (document.settings.output_height) out << "setting nw05_output_height " << *document.settings.output_height << "\n";
+    EmitRasterSettings(out, document.settings);
     out << "setting optimization " << document.settings.optimization << "\n";
     out << "setting deterministic "
         << (document.settings.deterministic ? "true" : "false") << "\n";
@@ -6385,6 +6657,40 @@ bool EvaluateNode(const GraphSnapshot& snapshot, const NodeDefinition& node,
         outputs["out"] = std::move(mesh);
         return true;
     }
+    if (op == "nw.mesh.assembly" || op == "nw.mesh.fragments" || op == "nw.texture.render_once") {
+        const LogicalType type = op == "nw.texture.render_once"
+            ? LogicalType::TextureRecipe : LogicalType::MeshRecipe;
+        outputs["out"] = MakeText(type, op + ":" + snapshot.StructuralHash(node.id), Residency::Logical);
+        return true;
+    }
+    if (op == "nw.mesh.box" || op == "nw.mesh.subdivide") {
+        EvaluationValue mesh = MakeText(LogicalType::MeshRecipe,
+            "mesh-recipe:" + snapshot.StructuralHash(node.id), Residency::Logical);
+        double faces = 0.0;
+        if (op == "nw.mesh.box") {
+            const auto& t = param("tessellation")->components;
+            faces = 2.0 * (t[0] * t[1] + t[0] * t[2] + t[1] * t[2]);
+        } else {
+            faces = input("mesh")->numbers[1] / 6.0;
+            for (std::int64_t i = 0; i < param("iterations")->integer; ++i) faces *= 4.0;
+        }
+        mesh.component_count = 2u;
+        mesh.numbers[0] = faces + 2.0;
+        mesh.numbers[1] = faces * 6.0;
+        outputs["out"] = std::move(mesh);
+        return true;
+    }
+    if (op == "nw.texture.layered" || op == "nw.scene.affine" ||
+        op == "nw.camera.fixed" || op == "nw.light.point" ||
+        op == "nw.material.raster_pass") {
+        const LogicalType type = op == "nw.texture.layered" ? LogicalType::TextureRecipe
+            : op == "nw.scene.affine" ? LogicalType::SceneTable
+            : op == "nw.camera.fixed" ? LogicalType::Camera
+            : op == "nw.light.point" ? LogicalType::Light : LogicalType::Material;
+        outputs["out"] = MakeText(type, op + ":" + snapshot.StructuralHash(node.id),
+            op == "nw.texture.layered" ? Residency::Logical : Residency::Cpu);
+        return true;
+    }
     if (op == "nw.scene.instances") {
         EvaluationValue scene = MakeText(LogicalType::SceneTable,
                                          "scene:instances");
@@ -6547,7 +6853,7 @@ bool EvaluateNode(const GraphSnapshot& snapshot, const NodeDefinition& node,
         outputs["out"] = ImageOracle(snapshot, node, "out", evaluated);
         return true;
     }
-    if (op == "nw.render.instanced") {
+    if (op == "nw.render.instanced" || op == "nw.render.raster_passes" || op == "nw.render.retained_passes") {
         outputs["image"] = ImageOracle(snapshot, node, "image", evaluated);
         return true;
     }
