@@ -83,6 +83,12 @@ launch/render/acknowledgement checks its remaining budget. A stuck frame can
 consume that remainder, and the original watchdog/cleanup remains authoritative
 even when the inner wait has not returned. The observer flushes a bounded begin
 record before waiting; session stderr retains it and any actual returned record.
+Before each render the collector snapshots its tick and stderr byte offset;
+its successful acknowledgement clears that active identity. Expiry examines
+only that command's later stderr bytes through cleanup, so a preceding frame's
+return cannot describe a later blocked frame. Expiry outside an active render
+records that absence. Each session separately retains the actual process return
+code observed after bounded cleanup, including orderly exit or termination.
 On expiry the receipt records `outer_deadline` with scope `small_native_phase`
 and `wait_result: unavailable` when no matching frame-wait return was observed.
 It does not fabricate a GPU timeout or count late cleanup as successful capture.
@@ -106,12 +112,12 @@ retains its own owner, route and receipt.
 | `reader`, `fixture` | Measured executable hashes; the reader also binds its existing observer, generated runtime headers and debug-layer setting. |
 | `source`, `packages`, `diagnostic_manifest_sha256` | Parent/source-variant identity, exact output-setting changes, package hashes/flags/role counts and strict compile flags. Diagnostic packages stay explicitly labeled. |
 | `adapter`, `adapter_meaning` | Observed adapter IDs/LUID/software flag, driver string and Windows build; the same values must appear in all sessions. |
-| `sessions` | Actual argv and debug-layer flag, ready/rendered/shutdown events, package digest, per-tick raw readback hash/bytes/pixel counts and final statistics digest. |
+| `sessions` | Actual argv and debug-layer flag, ready/rendered/shutdown events, package digest, per-tick raw readback hash/bytes/pixel counts, final statistics digest and observed process return code. |
 | `diagnostics` | Independent geometry, image, LDR/depth and sampler verification result for exactly seven complete captures. |
 | `frame_budget`, `frames_submitted`, `frames_captured`, `capture_bytes` | Expected and observed workload. Successful runs require 16/16 and 786,432 raw bytes. |
 | `phase_limits_seconds`, `command_timeout_seconds`, `phase_seconds`, `elapsed_seconds` | Explicit operation/full-command bounds and measured elapsed work, including setup and cleanup. |
 | `capture_policy` | Explicit authoring frame wait and the unchanged shared native, command and cleanup limits. Opted-in statistics must report the effective wait. |
-| Optional `outer_deadline` | Actual collector expiry; bounded same-session/stage/target begin and return observations or an explicitly unavailable result. Always a stopped outcome. |
+| Optional `outer_deadline` | Actual collector expiry; active render tick/stderr cursor or explicit absence, bounded same-command/stage/target begin and return observations or an unavailable result. Always a stopped outcome. |
 
 Portable tests reject malformed pixels/events and use a real pipe process to
 prove that a host failure prevents submission of the second render. They are

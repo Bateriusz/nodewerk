@@ -215,17 +215,19 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
         argv.extend(("--offline-frame-wait-ms", str(offline_frame_wait_ms)))
     events, pending = [], queue.Queue()
     body = {"command": argv, "package_sha256": package_sha, "events": events, "captures": [],
-            "d3d12_debug_layer_requested": validation}
+            "d3d12_debug_layer_requested": validation, "return_code": None}
     receipt["sessions"].append(body)
     if offline_frame_wait_ms is not None:
         body["offline_frame_wait_ms"] = offline_frame_wait_ms
         body["native_wait_observation_requested"] = observe_native_failure
     outer_expired = False
+    active_render = None
     def expiry():
         nonlocal outer_expired
         if offline_frame_wait_ms is not None:
             outer_expired = True
-            receipt["outer_deadline"] = wait_observation.outer_expiry_record(folder / "stderr.log", "small_native_phase")
+            receipt["outer_deadline"] = wait_observation.outer_expiry_record(
+                folder / "stderr.log", "small_native_phase", active_render=active_render)
             raise wait_observation.OuterDeadlineExpired()
         raise ValueError("native sixteen-frame time budget exhausted")
     def time_left():
@@ -266,9 +268,12 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
             for tick in ticks:
                 need(receipt["frames_submitted"] < 16, "native frame budget exceeded")
                 time_left()
+                if offline_frame_wait_ms is not None:
+                    active_render = {"tick": tick, "stderr_start": os.fstat(errors.fileno()).st_size}
                 send(f"render {tick}")
                 receipt["frames_submitted"] += 1
                 check_rendered(event(), tick)
+                active_render = None
                 measured = scan_capture(folder / f"tick_{tick}.rgba32f", source_tick=tick if source else None)
                 body["captures"].append({"tick": tick, **measured})
                 receipt["frames_captured"] += 1
@@ -299,12 +304,14 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
                 except (OSError, ValueError, subprocess.TimeoutExpired):
                     proc.kill()
                     proc.wait(timeout=10)
+            body["return_code"] = proc.returncode
             proc.stdin.close()
             thread.join(timeout=1)
             proc.stdout.close()
             save(folder / "events.json", events)
             if outer_expired:
-                receipt["outer_deadline"] = wait_observation.outer_expiry_record(folder / "stderr.log", "small_native_phase")
+                receipt["outer_deadline"] = wait_observation.outer_expiry_record(
+                    folder / "stderr.log", "small_native_phase", active_render=active_render)
 
 
 def execute(args, receipt):

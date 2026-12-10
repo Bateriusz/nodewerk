@@ -206,11 +206,13 @@ def _capture_session(reader,package,ticks,folder,receipt,on_frame,*,offline_fram
     receipt["failure_session"]=diagnostic
     succeeded=False
     outer_expired=False
+    active_render=None
     def expiry():
         nonlocal outer_expired
         if offline_frame_wait_ms is not None:
             outer_expired=True
-            diagnostic["outer_deadline"]=wait_observation.outer_expiry_record(diagnostic["stderr"],"fhd_session")
+            diagnostic["outer_deadline"]=wait_observation.outer_expiry_record(
+                diagnostic["stderr"],"fhd_session",active_render=active_render)
             raise wait_observation.OuterDeadlineExpired()
         raise ValueError("Bunt direct/linked: existing stock session deadline expired")
     def time_left():
@@ -247,12 +249,15 @@ def _capture_session(reader,package,ticks,folder,receipt,on_frame,*,offline_fram
             for count,tick in enumerate(ticks,1):
                 need(receipt["frames_submitted"]<NATIVE_FRAME_COUNT,"nineteen-frame budget exceeded")
                 time_left()
+                if offline_frame_wait_ms is not None:
+                    active_render={"tick":tick,"stderr_start":os.fstat(errors.fileno()).st_size}
                 send(f"render {tick}");receipt["frames_submitted"]+=1
                 path=folder/f"tick_{tick}.rgba32f"
                 receipt["first_pending"]=(path,None)
                 rendered=event()
                 need(exact(rendered,{"event":"rendered","ok":True,"tick":tick,"capture":True,"stats":True,"exit_code":0}),
                      "required native render/readback failed")
+                active_render=None
                 stats=readback_stats(stats_path,adapter,package_sha,count,offline_frame_wait_ms=offline_frame_wait_ms)
                 # The callback scans/compares/deletes this frame before another
                 # render command can enter the reader's input stream.
@@ -282,7 +287,8 @@ def _capture_session(reader,package,ticks,folder,receipt,on_frame,*,offline_fram
             proc.stdin.close();thread.join(timeout=1);proc.stdout.close()
             diagnostic["return_code"]=proc.returncode
             if outer_expired:
-                diagnostic["outer_deadline"]=wait_observation.outer_expiry_record(diagnostic["stderr"],"fhd_session")
+                diagnostic["outer_deadline"]=wait_observation.outer_expiry_record(
+                    diagnostic["stderr"],"fhd_session",active_render=active_render)
             body["elapsed_ms"]=(time.monotonic_ns()-started)//1000000
             if succeeded:receipt.pop("failure_session",None)
 

@@ -93,8 +93,13 @@ ordinary peers; it does not convert an unsupported result into a pass.
 
 The existing opt-in fence observer flushes one bounded `NW_NATIVE_FENCE_BEGIN`
 line before the original wait and a separate actual return record afterward.
-Failure custody preserves the last begun frame wait and any matching return by
+Immediately before each render command, the collector records its tick and the
+current stderr byte offset. A matching successful acknowledgement clears that
+active render. Failure custody examines only that command's later bytes through
+bounded cleanup, preserving its last begun frame wait and matching return by
 session/stage/target inside the existing stderr cap, with explicit truncation.
+Earlier frames cannot supply a missing wait record; launch, acknowledged capture
+and shutdown expiry explicitly record no active render.
 On outer expiry, `diagnostics.outer_deadline` states the actual scope and whether
 the wait return was observed. With no matching return it says `outer deadline
 expired; wait result unavailable`; it infers no GPU timeout or removal. A

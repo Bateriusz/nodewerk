@@ -29,9 +29,10 @@ def wait_lines(stage="frame_wait",target=24):
 def test_offline_wait_failure_custody_matches_stage_and_preserves_bounded_begin(tmp_path):
     observer=native.wait_observation
     begin,returned=wait_lines()
+    active={"tick":40000,"stderr_start":0}
     path=tmp_path/"stderr.log"
     path.write_text(begin+"\n"+wait_lines("shutdown_wait")[1]+"\n")
-    record=observer.outer_expiry_record(path,"fhd_session")
+    record=observer.outer_expiry_record(path,"fhd_session",active_render=active)
     assert record["begin"]==begin and record["returned"] is None
     assert record["wait_result"]=="unavailable" and "result unavailable" in record["message"]
     assert observer.valid_outer_expiry(record,path.read_bytes())
@@ -40,18 +41,27 @@ def test_offline_wait_failure_custody_matches_stage_and_preserves_bounded_begin(
     bad=deepcopy(record);bad["scope"]=[]
     assert not observer.valid_outer_expiry(bad)
     path.write_text(begin+"\n"+returned+"\n"+wait_lines(target=25)[0]+"\n"+"x"*20000+"\n")
-    record=observer.outer_expiry_record(path,"fhd_session")
+    record=observer.outer_expiry_record(path,"fhd_session",active_render=active)
     assert record["begin"]==wait_lines(target=25)[0] and record["returned"] is None
     assert record["diagnostics_incomplete"]
     bounded,observed=observer.bounded_stderr(path,16*1024,record)
     assert len(bounded)==16*1024<observed and record["begin"].encode() in bounded.splitlines()
     assert observer.valid_outer_expiry(record,bounded)
     path.write_text(begin+"\n"+returned+"\n")
-    record=observer.outer_expiry_record(path,"fhd_session")
+    record=observer.outer_expiry_record(path,"fhd_session",active_render=active)
     assert record["wait_result"]=="observed" and record["returned"]==returned
     assert observer.valid_outer_expiry(record,path.read_bytes())
+    bad=deepcopy(record);bad["active_render"]=None
+    assert not observer.valid_outer_expiry(bad,path.read_bytes())
+    bad=deepcopy(record);bad["active_render"]["stderr_start"]=-1
+    assert not observer.valid_outer_expiry(bad,path.read_bytes())
+    for pending in (None,{"tick":60000,"stderr_start":path.stat().st_size}):
+        empty=observer.outer_expiry_record(path,"fhd_session",active_render=pending)
+        assert empty["active_render"]==pending and empty["wait_result"]=="unavailable"
+        assert empty["begin"] is None and empty["returned"] is None
+        assert observer.valid_outer_expiry(empty,path.read_bytes())
     path.write_text(begin+"\n"+returned+"\n"+begin.replace("qpc_known:1","qpc_known:0")+"\n")
-    record=observer.outer_expiry_record(path,"small_native_phase")
+    record=observer.outer_expiry_record(path,"small_native_phase",active_render=active)
     assert record["begin"] is None and record["returned"] is None and record["diagnostics_incomplete"]
     assert observer.valid_outer_expiry(record,path.read_bytes())
 
@@ -96,8 +106,10 @@ for line in sys.stdin:
     monkeypatch.setattr(module.time,"monotonic",lambda:clock[0])
     monkeypatch.setattr(module.queue,"Queue",RemainingBudgetQueue)
     real_popen=subprocess.Popen
+    processes=[]
     def launch(argv,**kwargs):
         process=real_popen([sys.executable,*argv],**kwargs)
+        processes.append(process)
         wait=process.wait
         process.wait=lambda timeout=None:wait(timeout=min(timeout,.2) if timeout is not None else None)
         return process
@@ -120,7 +132,12 @@ for line in sys.stdin:
     assert observation["begin"]==begin and observation["returned"]==(returned if mode=="late" else None)
     assert observation["wait_result"]==("observed" if mode=="late" else "unavailable")
     assert observation["status"]=="outer_deadline_expired"
+    assert observation["active_render"]=={"tick":40000 if owner=="small" else 30000,"stderr_start":0}
     assert native.wait_observation.valid_outer_expiry(observation,(folder/"stderr.log").read_bytes())
+    observed_code=(receipt["sessions"][-1]["return_code"] if owner=="small" else
+                   receipt["failure_session"]["return_code"])
+    assert observed_code==processes[0].returncode
+    assert observed_code==0 if mode=="late" else type(observed_code) is int and observed_code!=0
     if owner=="fhd":
         files,details=native._failure_diagnostics(tmp_path,failure.value,receipt)
         ident={"source":"1"*40}
@@ -144,6 +161,81 @@ for line in sys.stdin:
         with pytest.raises(native.wait_observation.OuterDeadlineExpired):
             small.capture_session(script,package,(40000,),tmp_path/"later",receipt,360,
                 offline_frame_wait_ms=360000,observe_native_failure=True)
+        assert receipt["outer_deadline"]["active_render"] is None
+
+
+@pytest.mark.parametrize("owner",["small","fhd"])
+@pytest.mark.parametrize("stall",["second_render","shutdown"])
+def test_offline_expiry_does_not_borrow_previous_frame_wait(tmp_path,monkeypatch,owner,stall):
+    """Real pipes: a completed first frame cannot describe the current blockage."""
+    import bunt_raster_native as small
+    module=small if owner=="small" else native
+    begin,returned=wait_lines()
+    script=tmp_path/"two_frame_reader.py"
+    script.write_text('''import hashlib,json,struct,sys
+from pathlib import Path
+get=lambda flag:sys.argv[sys.argv.index(flag)+1]
+package_sha=hashlib.sha256(Path(get("--package")).read_bytes()).hexdigest()
+folder=Path(get("--capture-dir"));stats=Path(get("--stats-json"))
+width,height=int(get("--width")),int(get("--height"))
+adapter=dict(adapter_identity_queried=True,adapter_vendor_id=1,adapter_device_id=1,adapter_subsystem_id=0,
+ adapter_luid_low=1,adapter_luid_high=0,adapter_is_software=True,driver_version="protocol-only",windows_build_number=1)
+def emit(**row):print(json.dumps(row),flush=True)
+emit(event="ready",package_sha256=package_sha,**adapter)
+quits=0
+for command in sys.stdin:
+ command=command.strip()
+ print("CONTROL "+command,file=sys.stderr,flush=True)
+ if command=="render 30000":
+  print(BEGIN_LINE,file=sys.stderr,flush=True);print(RETURN_LINE,file=sys.stderr,flush=True)
+  stats.write_text(json.dumps(dict(**adapter,fence_retired=True,width=width,height=height,session_renders=1,
+   package_sha256=package_sha,offline_frame_wait_ms=360000,post_initialization_allocation_violation=False)))
+  if width==64:(folder/"tick_30000.rgba32f").write_bytes(struct.pack("<4f",.5,.5,.5,1.)*width*height)
+  emit(event="rendered",ok=True,tick=30000,capture=True,stats=True,exit_code=0)
+ elif command=="quit":
+  quits+=1
+  if STALL!="shutdown" or quits==2:break
+'''.replace("BEGIN_LINE",repr(begin)).replace("RETURN_LINE",repr(returned)).replace('STALL!=',repr(stall)+'!='))
+    package=tmp_path/"unit.txt";package.write_text("Protocol-only input; no native image")
+    clock=[0.0]
+    real_queue=module.queue.Queue
+    class RemainingBudgetQueue(real_queue):
+        def get(self,*args,**kwargs):
+            value=super().get(*args,**kwargs)
+            if isinstance(value,str) and json.loads(value).get("event")=="ready":clock[0]=359.85
+            return value
+    monkeypatch.setattr(module.time,"monotonic",lambda:clock[0])
+    monkeypatch.setattr(module.queue,"Queue",RemainingBudgetQueue)
+    real_popen=subprocess.Popen
+    processes=[]
+    def launch(argv,**kwargs):
+        process=real_popen([sys.executable,*argv],**kwargs);processes.append(process);return process
+    monkeypatch.setattr(module.subprocess,"Popen",launch)
+    receipt={"sessions":[],"frames_submitted":0,"frames_captured":0}
+    folder=tmp_path/"session"
+    ticks=(30000,40000,60000) if stall=="second_render" else (30000,)
+    with pytest.raises(native.wait_observation.OuterDeadlineExpired):
+        if owner=="small":
+            small.capture_session(script,package,ticks,folder,receipt,360,
+                validation=True,offline_frame_wait_ms=360000,observe_native_failure=True)
+        else:
+            native._capture_session(script,package,ticks,folder,receipt,lambda *args:{"unit_only":True},
+                offline_frame_wait_ms=360000)
+    assert receipt["frames_submitted"]==(2 if stall=="second_render" else 1)
+    assert receipt["frames_captured"]==1
+    raw=(folder/"stderr.log").read_bytes();lines=raw.decode().splitlines()
+    assert begin in lines and returned in lines and "CONTROL render 60000" not in lines
+    observation=(receipt["outer_deadline"] if owner=="small" else receipt["failure_session"]["outer_deadline"])
+    assert observation["wait_result"]=="unavailable" and observation["begin"] is None and observation["returned"] is None
+    if stall=="second_render":
+        cursor=observation["active_render"]
+        assert cursor["tick"]==40000 and cursor["stderr_start"]>raw.index(returned.encode())
+        assert b"CONTROL render 40000" in raw[cursor["stderr_start"]:]
+    else:assert observation["active_render"] is None
+    assert native.wait_observation.valid_outer_expiry(observation,raw)
+    observed_code=(receipt["sessions"][-1]["return_code"] if owner=="small" else
+                   receipt["failure_session"]["return_code"])
+    assert observed_code==processes[0].returncode==0
 
 
 def test_shared_capture_default_preserves_argv_and_statistics(tmp_path,monkeypatch):

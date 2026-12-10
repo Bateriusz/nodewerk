@@ -55,55 +55,81 @@ def parse_record(line, *, begin):
     return result
 
 
-def outer_expiry_record(path, scope):
-    """Read the failed session after bounded cleanup; never infer a native return."""
+def valid_active_render(render):
+    return (type(render) is dict and set(render) == {"tick", "stderr_start"} and
+            all(type(render[key]) is int and 0 <= render[key] <= 2**64 - 1
+                for key in ("tick", "stderr_start")))
+
+
+def outer_expiry_record(path, scope, *, active_render=None):
+    """Read only the unacknowledged render's bytes, including bounded cleanup."""
     if scope not in SCOPES:
         raise ValueError("unknown offline deadline scope")
+    if active_render is not None and not valid_active_render(active_render):
+        raise ValueError("invalid active render cursor")
     first = returned = None
-    parsed_first = None
     incomplete = False
     try:
         path = Path(path)
-        if path.is_symlink():
+        if active_render is None:
+            pass  # Launch, acknowledged capture and shutdown have no pending frame wait.
+        elif path.is_symlink():
             raise OSError("nonordinary diagnostic file")
-        with path.open("rb") as stream:
-            while raw := stream.readline(MAX_LINE + 1):
-                if len(raw) > MAX_LINE or not raw.endswith(b"\n"):
-                    incomplete = True
-                    if raw.startswith(BEGIN.encode("ascii")):
-                        first = parsed_first = returned = None
-                    while raw and not raw.endswith(b"\n"):
-                        raw = stream.readline(MAX_LINE + 1)
-                    continue
-                line = raw.rstrip(b"\r\n").decode("ascii", errors="replace")
-                if line.startswith(BEGIN):
-                    parsed = parse_record(line, begin=True)
-                    if parsed is None:
-                        incomplete = True
-                        first = parsed_first = returned = None
-                    elif parsed["stage"] == "frame_wait":
-                        first, parsed_first, returned = line, parsed, None
-                elif line.startswith(RETURN):
-                    parsed = parse_record(line, begin=False)
-                    if parsed is None:
-                        incomplete = True
-                    elif (parsed_first is not None and parsed["stage"] == "frame_wait" and
-                          (parsed["target"], parsed["timeout_ms"]) ==
-                          (parsed_first["target"], parsed_first["timeout_ms"])):
-                        returned = line
+        else:
+            with path.open("rb") as stream:
+                end = stream.seek(0, 2)
+                if active_render["stderr_start"] > end:
+                    raise OSError("diagnostic file shrank after render submission")
+                stream.seek(active_render["stderr_start"])
+                first, returned, incomplete = _render_wait_records(stream)
     except OSError:
         incomplete = True
     result = "observed" if returned is not None else "unavailable"
     return {"status": "outer_deadline_expired", "scope": scope, "wait_result": result,
             "message": "outer deadline expired; wait " + ("return observed" if returned else "result unavailable"),
+            "active_render": None if active_render is None else dict(active_render),
             "begin": first, "returned": returned, "diagnostics_incomplete": incomplete}
 
 
+def _render_wait_records(stream):
+    first = returned = parsed_first = None
+    incomplete = False
+    while raw := stream.readline(MAX_LINE + 1):
+        if len(raw) > MAX_LINE or not raw.endswith(b"\n"):
+            incomplete = True
+            if raw.startswith(BEGIN.encode("ascii")):
+                first = parsed_first = returned = None
+            while raw and not raw.endswith(b"\n"):
+                raw = stream.readline(MAX_LINE + 1)
+            continue
+        line = raw.rstrip(b"\r\n").decode("ascii", errors="replace")
+        if line.startswith(BEGIN):
+            parsed = parse_record(line, begin=True)
+            if parsed is None:
+                incomplete = True
+                first = parsed_first = returned = None
+            elif parsed["stage"] == "frame_wait":
+                first, parsed_first, returned = line, parsed, None
+        elif line.startswith(RETURN):
+            parsed = parse_record(line, begin=False)
+            if parsed is None:
+                incomplete = True
+            elif (parsed_first is not None and parsed["stage"] == "frame_wait" and
+                  (parsed["target"], parsed["timeout_ms"]) ==
+                  (parsed_first["target"], parsed_first["timeout_ms"])):
+                returned = line
+    return first, returned, incomplete
+
+
 def valid_outer_expiry(record, stderr=None):
-    fields = {"status", "scope", "wait_result", "message", "begin", "returned", "diagnostics_incomplete"}
+    fields = {"status", "scope", "wait_result", "message", "active_render", "begin", "returned", "diagnostics_incomplete"}
     if (type(record) is not dict or set(record) != fields or record["status"] != "outer_deadline_expired" or
             type(record["scope"]) is not str or record["scope"] not in SCOPES or
             type(record["diagnostics_incomplete"]) is not bool):
+        return False
+    active = record["active_render"]
+    if (active is not None and not valid_active_render(active)) or (active is None and
+            (record["begin"] is not None or record["returned"] is not None)):
         return False
     begin = parse_record(record["begin"], begin=True) if record["begin"] is not None else None
     returned = parse_record(record["returned"], begin=False) if record["returned"] is not None else None
