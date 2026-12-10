@@ -4,12 +4,143 @@ from hashlib import sha256
 from pathlib import Path
 import sys
 
+import pytest
+
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"tools"))
 
 import nw03_compiler as compiler
 import nw20_composition as composition
 import nw20_whole_film as whole
+
+
+def _bunt_program(mixed=True):
+    path=(ROOT/"fixtures/release-samples/candytron-bunt-mixed/candytron-bunt-mixed.nwgraph" if mixed else
+          ROOT/"samples/candytron-opening/candytron-opening.nwgraph")
+    document=compiler.load_graph(path)
+    film=composition.read(document)
+    program=whole.lower_program(document,film,whole.overlay_atlas(film),(1920,1080))
+    return document,film,program
+
+
+def _bunt_structural_package(mixed=True):
+    """Ordinary authored lowering with explicit non-release container fixtures."""
+    from dataclasses import replace
+    import nwp_package as nwp
+    from test_nw03_package_contract import make_dxil_container
+    _,film,(resources,params,init,frame,selected,generated,_)=_bunt_program(mixed)
+    roots=whole.program_roots(selected)
+    root_ids=whole.shader_root_ids(init)
+    shaders=[nwp.ShaderRecord(i,s.entry_point,s.target,
+              make_dxil_container(shader_type={"cs_6_0":5,"vs_6_0":1,"ps_6_0":0}[s.target]),
+              root_ids[i],s.family,*s.thread_group) for i,s in enumerate(generated,1)]
+    capability=nwp.CapabilityRecord(**nwp.derive_capability_requirements(resources,init,frame,shaders,roots),
+        compiler_fingerprint="sha256:v1:"+sha256(b"bunt structural fixture").hexdigest(),
+        emitted_shader_targets=tuple(sorted({s.target for s in shaders})),
+        required_init_instructions=tuple(sorted({op.opcode for op in init})),
+        required_frame_instructions=tuple(sorted({op.opcode for op in frame})))
+    capability=replace(capability,profile_fingerprint=capability.computed_profile_fingerprint())
+    return nwp.NwpPackage(capability=capability,resources=resources,parameters=params,
+        initialization=init,frame=frame,shaders=shaders,root_signatures=roots,
+        audio_song=film.score,flags=nwp.AUDIO_EXTENSION_FLAG)
+
+
+def test_actual_bunt_linked_sources_and_immutable_reentry():
+    import nw06_raster as raster
+    import nwp_package as nwp
+    import nwp_raster
+    folder=ROOT/"fixtures/release-samples/candytron-bunt-mixed"
+    actual=(ROOT/"samples/candytron-opening/bunt.nwgraph").read_bytes()
+    assert (folder/"bunt.nwgraph").read_bytes()==actual
+    assert (folder/"stock.nwgraph").read_bytes()==(ROOT/"fixtures/release-samples/joint-material-layers/stock.nwgraph").read_bytes()
+    expected=actual.replace(b"param scale -0.9961090087890625 ",b"param scale -0.875 ",1).replace(
+        b"0.69439697265625,0.3581695556640625",b"0.625,0.3581695556640625",1)
+    assert (folder/"bunt-edited.nwgraph").read_bytes()==expected
+    _,film,(_,params,init,frame,roots,generated,maximum)=_bunt_program()
+    assert [(c.start,c.end,c.local_start) for c in film.clips]==[
+        (0,174542,0),(174542,175542,0),(175542,176542,40000),(176542,216542,30000)]
+    assert film.end==film.score_end==216542 and film.titles==() and film.credit is None
+    package=_bunt_structural_package()
+    proof=nwp_raster.parse_ownership(package)
+    assert len(proof.banks)==2 and len(proof.body_spans)==3 and maximum>0
+    a,b=proof.banks
+    assert not (a.resources&b.resources or a.roots&b.roots or a.shaders&b.shaders)
+    bodies=[tuple(frame[start:stop]) for start,stop in proof.body_spans]
+    assert bodies[0]==bodies[2]==a.body and bodies[1]==b.body
+    assert all(len(body)==19 for body in bodies)
+    assert all(sum(op.opcode=="init.create_resource" and op.operands[0].value==rid for op in init)==1
+               for rid in proof.resource_ids)
+    assert [p for p in params if p.name=="time"]==[whole.param(1,"time","uint",bytes(4),"frame")]
+    assert not any(p.name.startswith("nw06.") for p in params)
+    starts=[i for i,op in enumerate(frame) if op.opcode=="frame.select_cue"]
+    suffixes=[frame[end-8:end] for end in (*starts[1:],len(frame))]
+    assert suffixes==[suffixes[0]]*4
+    assert suffixes[0][:3]==[whole.ins("frame.global_clock"),whole.root(),whole.constants()]
+    assert all(sum(op.opcode=="frame.present" for op in frame[start:end])==1
+               for start,end in zip(starts,(*starts[1:],len(frame)),strict=True))
+    root_ids=whole.shader_root_ids(init)
+    assert {root_ids[i] for i in a.shaders}==a.roots
+    a_seed=next(i for i in a.shaders if generated[i-1].entry_point=="RasterSeedCS")
+    b_seed=next(i for i in b.shaders if generated[i-1].entry_point=="RasterSeedCS")
+    assert generated[a_seed-1].hlsl_sha256!=generated[b_seed-1].hlsl_sha256
+    a_scene=raster.read(compiler.load_graph(folder/"bunt.nwgraph"))
+    assert a_scene.source_time(60000)==(55125,22528)
+    assert nwp.decode_package(nwp.encode_package(package),allow_dev=True)==package
+
+
+def test_actual_bunt_one_cue_has_no_unused_prepared_or_child_present():
+    import nwp_package as nwp
+    import nwp_raster
+    _,film,_=_bunt_program(False)
+    assert [(c.start,c.end,c.local_start) for c in film.clips]==[(0,174542,0)]
+    package=_bunt_structural_package(False)
+    proof=nwp_raster.parse_ownership(package)
+    assert len(proof.banks)==1 and len(proof.body_spans)==1
+    assert 7 not in {r.resource_id for r in package.resources}
+    assert not any(p.type=="film_scene_v1" for p in package.parameters)
+    assert sum(op.opcode=="frame.present" for op in package.frame)==1
+    assert package.root_signatures[0].bindings==whole.BINDINGS
+    assert nwp.decode_package(nwp.encode_package(package),allow_dev=True)==package
+
+
+def test_actual_bunt_mixed_rejects_foreign_bank_clock_and_global_suffix():
+    from dataclasses import replace
+    import nwp_package as nwp
+    package=_bunt_structural_package()
+    import nwp_raster
+    a,b=nwp_raster.parse_ownership(package).banks
+    changes=(("frame.set_indexed_mesh",0,b.vertex),
+             ("frame.set_graphics_descriptor_table",2,b.images[0]),
+             ("frame.set_render_targets",0,b.color),
+             ("frame.set_graphics_root_signature",0,b.graphics_root),
+             ("frame.set_timeline",0,0))
+    for opcode,operand,value in changes:
+        frame=list(package.frame)
+        at=next(i for i,op in enumerate(frame) if op.opcode==opcode)
+        args=list(frame[at].operands);args[operand]=replace(args[operand],value=value)
+        frame[at]=replace(frame[at],operands=tuple(args))
+        with pytest.raises(nwp.PackageValidationError):nwp.encode_package(replace(package,frame=frame))
+    frame=list(package.frame)
+    at=next(i for i,op in enumerate(frame) if op.opcode=="frame.global_clock")
+    del frame[at]
+    with pytest.raises(nwp.PackageValidationError):nwp.encode_package(replace(package,frame=frame))
+    frame=list(package.frame)
+    at=next(i for i,op in enumerate(frame) if op.opcode=="frame.global_clock")+2
+    frame[at]=whole.ins("frame.set_root_constants",("u32",0),("resource_ref",1),("u32",1))
+    with pytest.raises(nwp.PackageValidationError):nwp.encode_package(replace(package,frame=frame))
+    changed=replace(package,parameters=[*package.parameters,whole.param(1000,"nw06.params.1.time","uint",bytes(4),"frame")])
+    with pytest.raises(nwp.PackageValidationError):nwp.encode_package(changed)
+
+
+def test_linked_raster_rejects_other_output_profiles_before_dxc(monkeypatch,tmp_path):
+    document,film,_=_bunt_program()
+    def forbidden(*args,**kwargs):
+        pytest.fail("unsupported mixed extent reached the offline compiler")
+    monkeypatch.setattr(compiler,"resolve_dxc",forbidden)
+    for extent in ((2560,1440),(3840,2160)):
+        with pytest.raises(ValueError,match="linked raster films require the 1920x1080"):
+            whole.compile_whole(document,film,whole.overlay_atlas(film,extent),dxc=None,
+                cache_dir=tmp_path,optimization="O2",allow_unpinned_dxc=True,stage=tmp_path,render_extent=extent)
 
 
 def test_actual_cube_single_film_program_and_overlay_assets(monkeypatch):

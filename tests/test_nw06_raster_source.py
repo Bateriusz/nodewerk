@@ -12,6 +12,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import nw03_compiler as compiler
 import nw06_raster as raster
 import nw06_raster_mesh as mesh
+import nw08_editor as editor
 
 SOURCE = ROOT / "samples/candytron-opening/bunt.nwgraph"
 
@@ -88,6 +89,7 @@ def test_nested_track_glyph_and_unknown_fields_reject(document):
 
 
 def test_source_roundtrip_and_edit_controls(document):
+    assert all(document.nodes[name].residency=="logical" for name in ("box","smooth","glow","digits"))
     text=compiler.emit_semantic_graph_text(document)
     reopened,diagnostics=compiler.parse_graph_text(text)
     assert not diagnostics
@@ -106,3 +108,34 @@ def test_dead_side_closure_rejects(document):
     changed=deepcopy(document);node=deepcopy(changed.nodes["glow"]);node.node_id="unused"
     changed.nodes[node.node_id]=node
     with pytest.raises(ValueError,match="dead side"): raster.read(changed)
+
+
+def test_real_studio_edit_save_reopen_restores_native_source_identity(tmp_path,monkeypatch):
+    monkeypatch.delenv("NODEWERK_NW03_TEST_DIGEST",raising=False)
+    executable=compiler._ensure_nw02_digest_binary()
+    if executable is None:
+        if compiler._nw02_digest_compiler() is None:pytest.skip("real canonical source test requires C++20")
+        pytest.fail("the real NW02 source helper did not build")
+    with compiler._verified_nw02_executable(executable.resolve(),executable.parent.resolve()):
+        session=editor.GraphEditorSession.open(SOURCE);initial=session.semantic_digest
+        assert session.semantic_digest_canonical
+        edits=[("smooth","iterations",["1"]),
+               ("box","scale",["-.875","-.5102691650390625","-.7701263427734375"])]
+        for node,name in (("glow","recipe"),("digits","recipe"),("render","screen_layers")):
+            raw=json.loads(session.parameter(node,name)[0])
+            if node=="glow":raw["layers"][0]["center"][0]=.625
+            elif node=="digits":raw["layers"][0]["placements"][0]["origin_q16"][0]=2500
+            else:raw["layers"][0]["base_rgb_q16"][0]=65024
+            edits.append((node,name,[json.dumps(raw,separators=(",",":"))]))
+        for i,(node,name,value) in enumerate(edits):
+            original=session.parameter(node,name)
+            result=session.set_parameter(node,name,value)
+            assert result.valid and session.semantic_digest_canonical and session.semantic_digest!=initial
+            saved=session.save(tmp_path/f"edit-{i}.nwgraph")
+            reopened=editor.GraphEditorSession.open(saved)
+            assert reopened.semantic_digest_canonical and reopened.semantic_digest==session.semantic_digest
+            assert raster.read(reopened.document)==raster.read(session.document)
+            assert session.set_parameter(node,name,original).valid
+            assert session.semantic_digest_canonical and session.semantic_digest==initial
+        rejected=session.set_parameter("box","scale",["1e-40","-.5","-.7"])
+        assert not rejected.valid and session.semantic_digest==initial

@@ -75,3 +75,252 @@ def test_raster_mesh_rejects_bad_stride_and_partial_triangle():
         changed = list(resources)
         changed[index] = value
         assert "package_indexed_mesh" in primitive_diagnostics(init, frame, changed, shaders, roots)
+
+
+def raster_source_model():
+    """Use the real saved Bunt source/lowering; payloads are structural fixtures.
+
+    This is deliberately not a rendering test. Actual development-DXC and
+    qualified Windows captures are separate evidence and cannot be substituted
+    by these small non-release container fixtures.
+    """
+    import nw03_compiler as compiler
+    import nw06_raster as raster
+    from test_nw03_package_contract import make_dxil_container
+    source = Path(raster.__file__).resolve().parents[1] / "samples/candytron-opening/bunt.nwgraph"
+    document = compiler.load_graph(source)
+    leaf = raster.lower_program(document)
+    shaders = [nwp.ShaderRecord(role.shader_id, role.generated.entry_point, role.generated.target,
+        make_dxil_container(shader_type={"cs_6_0":5,"vs_6_0":1,"ps_6_0":0}[role.generated.target]),
+        role.root_signature_id, role.generated.family, *role.generated.thread_group) for role in leaf.shaders]
+    import hashlib
+    capability=nwp.CapabilityRecord(compiler_fingerprint="sha256:v1:"+hashlib.sha256(
+        source.read_bytes()+b"structural-test-fixture").hexdigest())
+    result = nwp.NwpPackage(capability=capability,resources=list(leaf.resources), parameters=list(leaf.parameters),
+        root_signatures=list(leaf.roots), initialization=list(leaf.initialization),
+        frame=[*leaf.frame_body, op("frame.present", ("resource_ref",2))], shaders=shaders, flags=0)
+    return with_capability(result)
+
+
+def with_capability(model):
+    derived = nwp.derive_capability_requirements(model.resources, model.initialization, model.frame,
+                                                 model.shaders, model.root_signatures)
+    capability = replace(model.capability, **derived,
+        emitted_shader_targets=tuple(sorted({s.target for s in model.shaders})),
+        required_init_instructions=tuple(sorted({i.opcode for i in model.initialization})),
+        required_frame_instructions=tuple(sorted({i.opcode for i in model.frame})))
+    capability = replace(capability, profile_fingerprint=capability.computed_profile_fingerprint())
+    return replace(model, capability=capability)
+
+
+def malformed_raster_models(model):
+    """Mutations preserve correct unrelated IDs, blobs and operand shapes."""
+    import nwp_raster as raster
+    frame = list(model.frame)
+    index = next(i for i, row in enumerate(frame) if row.opcode == "frame.set_graphics_root_constants")
+    frame[index] = replace(frame[index], opcode="frame.set_root_constants")
+    yield "wrong-stage-time", replace(model, frame=frame)
+    frame = list(model.frame)
+    del frame[index]
+    yield "stale-graphics-time", replace(model, frame=frame)
+    root = next(r for r in model.root_signatures if r.family == raster.SURFACE)
+    changed = replace(root, dword_cost=root.dword_cost+1,
+        blob=nwp.make_root_signature_blob(root.family,root.bindings,{"time":2},flags=1))
+    yield "two-word-time", replace(model, root_signatures=[changed if r == root else r for r in model.root_signatures])
+    init = list(model.initialization)
+    index = next(i for i, row in enumerate(init) if row.opcode == "init.set_root_signature")
+    init.insert(index+1, op("init.set_root_constants", ("u32",0), ("resource_ref",1), ("u32",1)))
+    yield "stale-init-constants", replace(model, initialization=init)
+    init = list(model.initialization)
+    del init[index+1]
+    yield "missing-init-table", replace(model, initialization=init)
+    init = list(model.initialization)
+    del init[index:index+3]
+    yield "missing-seed-init", replace(model, initialization=init)
+    extra = replace(next(r for r in model.resources if r.name == "position0"), resource_id=1000)
+    yield "orphan-storage", replace(model, resources=[*model.resources,extra], initialization=[
+        op("init.create_resource",("resource_ref",1000)),*model.initialization])
+    yield "prefixed-clock-bank", replace(model, parameters=[*model.parameters,
+        nwp.ParameterRecord(1000,"nw06.params.1.time","uint","frame",1,bytes(4))])
+    yield "shader-record-root", replace(model, shaders=[
+        replace(s,root_signature_id=root.root_signature_id) if s.entry_point=="RasterSeedCS" else s for s in model.shaders])
+    positions = next(r for r in model.resources if r.name == "position1")
+    yield "subdivision-size", replace(model, resources=[
+        replace(r,size_bytes=r.size_bytes+12) if r == positions else r for r in model.resources])
+
+
+def encode_invalid(model, monkeypatch):
+    # Re-encode malformed input so public decoders see valid checksums/sections.
+    # The bypass exists only inside this negative test's encoder scope.
+    with monkeypatch.context() as unsafe:
+        unsafe.setattr(nwp,"validate_package_model",lambda *_a,**_k: [])
+        return nwp.encode_package(with_capability(model))
+
+
+def test_actual_raster_source_has_closed_ownership_and_public_roundtrip():
+    import nwp_raster as raster
+    model = raster_source_model()
+    proof = raster.parse_ownership(model)
+    assert len(proof.banks) == 1
+    assert len(proof.resource_ids) == 11 and len(proof.root_ids) == 9 and len(proof.shader_ids) == 28
+    assert proof.body_spans == ((0,19),)
+    assert not nwp.validate_package_model(model)
+    encoded = nwp.encode_package(model)
+    assert nwp.encode_package(nwp.decode_package(encoded)) == encoded
+
+
+def test_public_raster_decoders_reject_closed_schedule_mutations(monkeypatch):
+    import pytest
+    import nwp_raster as raster
+    model = raster_source_model()
+    for name, changed in malformed_raster_models(model):
+        with pytest.raises(raster.RasterError):
+            raster.parse_ownership(changed)
+        codes = {d["code"] for d in nwp.validate_package_model(with_capability(changed))}
+        assert "package_raster_schedule" in codes, name
+        valid, diagnostics = nwp.validate_package_bytes(encode_invalid(changed,monkeypatch))
+        assert not valid and any(d["code"] == "package_raster_schedule" for d in diagnostics), (name,diagnostics)
+    # A capability advert alone must never create contextual admission.
+    changed = replace(model, resources=model.resources[:2], root_signatures=[], shaders=[], initialization=[], frame=[])
+    with pytest.raises(raster.RasterError,match="CAP-only"):
+        raster.parse_ownership(changed)
+    assert any(d["code"] == "package_raster_schedule" for d in nwp.validate_package_model(changed))
+
+
+def two_raster_banks(model):
+    """Ownership/planner fixture only; the ordinary film tests supply CFA1/audio.
+
+    Every bank is real source-lowered data. Eight empty suffix slots deliberately
+    isolate the raster proof from the independently tested old film predicate.
+    """
+    def relocate(instruction):
+        return replace(instruction, operands=tuple(replace(a,value=a.value+100)
+            if a.type in ("shader_ref","root_signature_ref") or (a.type=="resource_ref" and a.value not in (1,2))
+            else a for a in instruction.operands))
+    first_init = model.initialization
+    second_init = [relocate(row) for row in first_init if not (row.opcode=="init.create_resource" and row.operands[0].value in (1,2))]
+    first = model.frame[:-1]
+    second = [relocate(row) for row in first]
+    suffix = [op("frame.global_clock")]*8
+    return with_capability(replace(model,
+        resources=[*model.resources,*(replace(r,resource_id=r.resource_id+100) for r in model.resources if r.resource_id not in (1,2))],
+        root_signatures=[*model.root_signatures,*(replace(r,root_signature_id=r.root_signature_id+100) for r in model.root_signatures)],
+        shaders=[*model.shaders,*(replace(s,shader_id=s.shader_id+100,root_signature_id=s.root_signature_id+100) for s in model.shaders)],
+        initialization=[*first_init,*second_init],
+        frame=[op("frame.select_cue",("u32",0),("u32",10),("u32",0)),*first,*suffix,
+               op("frame.select_cue",("u32",10),("u32",20),("u32",40000)),*second,*suffix]))
+
+
+def test_two_raster_banks_prove_local_ia_and_attachment_lifetimes():
+    import pytest
+    import nwp_raster as raster
+    import nw05_schedule as schedule
+    model = two_raster_banks(raster_source_model())
+    proof = raster.parse_ownership(model)
+    assert len(proof.banks)==2 and len(proof.resource_ids)==22
+    logical = schedule.build_logical_schedule(model,frames_in_flight=2)
+    resources = {r.resource_id:r for r in logical.resources}
+    for bank, span in zip(proof.banks,proof.body_spans):
+        for rid in (bank.vertex,bank.index,bank.arguments,*bank.images,bank.instance):
+            assert resources[rid].lifetime.persistent and not resources[rid].alias_eligible
+        draws = [i for i in range(*span) if model.frame[i].opcode=="frame.execute_indirect"]
+        for rid in (bank.vertex,bank.index,bank.color,bank.depth):
+            actual = [a.index for a in resources[rid].access if a.phase=="frame" and a.opcode=="frame.execute_indirect"]
+            assert actual == draws
+        assert resources[bank.depth].lifetime.last_instruction == draws[-1]
+    # Equal names and allocation sizes do not make B's IA/image/attachments A's.
+    for opcode, operand, foreign in (("frame.set_indexed_mesh",0,113),
+                                      ("frame.set_graphics_descriptor_table",2,117),
+                                      ("frame.set_render_targets",0,120)):
+        frame=list(model.frame)
+        at=next(i for i,row in enumerate(frame) if row.opcode==opcode)
+        args=list(frame[at].operands);args[operand]=replace(args[operand],value=foreign)
+        frame[at]=replace(frame[at],operands=tuple(args))
+        with pytest.raises(raster.RasterError): raster.parse_ownership(replace(model,frame=frame))
+    # Early RES permits only the new exact duplicate shapes under the advert.
+    diagnostics=[]
+    nwp._validate_resources(model.resources,diagnostics,defer_raster_bindings=True)
+    assert not diagnostics
+    diagnostics=[]
+    nwp._validate_resources(model.resources,diagnostics)
+    assert any(d["code"]=="package_resource_binding_collision" for d in diagnostics)
+
+
+def test_cpp_raster_reader_and_two_bank_planner_reject_reencoded_mutations(tmp_path,monkeypatch):
+    import os
+    import shutil
+    import subprocess
+    import pytest
+    import nwp_raster as raster
+    cxx=shutil.which("c++") or shutil.which("clang++")
+    if os.name=="nt" or not cxx:
+        pytest.skip("portable reader parity; Windows native raster uses its own qualified target")
+    root=Path(__file__).resolve().parents[1]
+    binary=tmp_path/"raster-reader"
+    build=subprocess.run([cxx,"-std=c++20","-O1","-I",str(root/"src"),
+        str(root/"tests/nw06_raster_package_contract.cpp"),str(root/"src/package/nwp_format.cpp"),
+        str(root/"src/player/resource_plan.cpp"),"-o",str(binary)],capture_output=True,text=True,timeout=120)
+    assert build.returncode==0,build.stderr
+    model=raster_source_model()
+    source=tmp_path/"raster.nwp";output=tmp_path/"roundtrip.nwp"
+    source.write_bytes(nwp.encode_package(model))
+    run=subprocess.run([str(binary),str(source),str(output),"roundtrip"],capture_output=True,text=True,timeout=20)
+    assert run.returncode==0,run.stderr
+    assert output.read_bytes()==source.read_bytes()
+    for name,changed in malformed_raster_models(model):
+        source.write_bytes(encode_invalid(changed,monkeypatch))
+        run=subprocess.run([str(binary),str(source),str(output),"roundtrip"],capture_output=True,text=True,timeout=20)
+        assert run.returncode==3 and "package_raster_schedule" in run.stderr,(name,run.stderr)
+    banks=two_raster_banks(model)
+    proof=raster.parse_ownership(banks)
+    source.write_bytes(encode_invalid(banks,monkeypatch))
+    run=subprocess.run([str(binary),str(source),str(output),"ownership-only"],capture_output=True,text=True,timeout=20)
+    assert run.returncode==0,run.stderr
+    plan={row[0]:row[1:] for row in (list(map(int,line.split())) for line in run.stdout.splitlines())}
+    for bank,span in zip(proof.banks,proof.body_spans):
+        last=max(i for i in range(*span) if banks.frame[i].opcode=="frame.execute_indirect")
+        for rid in (bank.vertex,bank.index,bank.arguments):
+            assert plan[rid][1:]==[last,0],(rid,plan[rid])
+        assert plan[bank.depth][1]==last
+    frame=list(banks.frame)
+    at=next(i for i,row in enumerate(frame) if row.opcode=="frame.set_indexed_mesh")
+    frame[at]=op("frame.set_indexed_mesh",("resource_ref",113),("resource_ref",14))
+    source.write_bytes(encode_invalid(replace(banks,frame=frame),monkeypatch))
+    run=subprocess.run([str(binary),str(source),str(output),"ownership-only"],capture_output=True,text=True,timeout=20)
+    assert run.returncode==3 and "package_raster_schedule" in run.stderr
+
+    # Full ordinary CFA1/audio packages (one-cue and mixed) must pass both
+    # public readers, without the planner unit's intentionally absent suffix.
+    from test_nw20_whole_film import _bunt_structural_package
+    for mixed in (False,True):
+        linked=_bunt_structural_package(mixed)
+        source.write_bytes(nwp.encode_package(linked))
+        assert nwp.encode_package(nwp.decode_package(source.read_bytes()))==source.read_bytes()
+        run=subprocess.run([str(binary),str(source),str(output),"roundtrip"],capture_output=True,text=True,timeout=20)
+        assert run.returncode==0,run.stderr
+        assert output.read_bytes()==source.read_bytes()
+
+    # Keeping the old compositor root does not authorize an arbitrary missing
+    # resource binding. Only its untouched, unused film_prepared/u1/root3 is
+    # dormant after the full all-raster whole-cue proof has succeeded.
+    opening=_bunt_structural_package(False)
+    original=opening.root_signatures[0]
+    changes=[]
+    for field,value in (("name","other_prepared"),("root_parameter",2),("slot",2)):
+        bindings=tuple(replace(b,**{field:value}) if b.name=="film_prepared" else b for b in original.bindings)
+        changed=replace(original,bindings=bindings,
+                        blob=nwp.make_root_signature_blob(original.family,bindings,{"params":4}))
+        changes.append((field,replace(opening,root_signatures=[changed,*opening.root_signatures[1:]])))
+    prepared=next(r for r in _bunt_structural_package(True).resources if r.resource_id==7)
+    changes.append(("unused-resource7",replace(opening,resources=[*opening.resources,prepared],
+        initialization=[op("init.create_resource",("resource_ref",7)),*opening.initialization])))
+    frame=list(opening.frame)
+    frame.insert(len(frame)-3,op("frame.set_descriptor_table",("u32",3),("string","cbv_srv_uav"),("resource_ref",2)))
+    changes.append(("active-root3",replace(opening,frame=frame)))
+    for name,changed in changes:
+        encoded=encode_invalid(changed,monkeypatch)
+        valid,diagnostics=nwp.validate_package_bytes(encoded)
+        assert not valid and diagnostics,(name,diagnostics)
+        source.write_bytes(encoded)
+        run=subprocess.run([str(binary),str(source),str(output),"roundtrip"],capture_output=True,text=True,timeout=20)
+        assert run.returncode==3 and "package_" in run.stderr,(name,run.stderr)

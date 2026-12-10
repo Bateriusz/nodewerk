@@ -347,3 +347,54 @@ re-author.
 ## Optional audio extension (1.2)
 
 Minor 2 and header flag 0x4 require exactly one `AUDI` directory record containing the canonical NWAS v1 synthesis/song payload. `HIST` and `CKPT` may coexist with audio when the stateful flag 0x2 is also set. Without audio, 1.0 and 1.1 retain their existing layout. The section encodes mono PCM16 procedural synthesis with an authoritative 48 kHz tick timeline; it declares a CPU/audio playback capability, not a GPU feature. The whole NWP checksum covers the section, and the export manifest binds its SHA-256 without duplicating song bytes. The reader rejects unsupported versions, incorrect counts, bounds and flag/section mismatches. Silent generated player builds disable the audio reader and synthesis/output linkage. Audio currently requires the full package reader, not the historical frozen specialization.
+
+### Closed stateless raster ownership
+
+The literal families `compute.nw06.raster_init`,
+`graphics.nw06.raster_surface` and `compute.nw06.raster_output` use their
+corresponding `.v1` conventions. They are admitted only after the complete
+ordinary instruction stream proves `RasterOwnership` in both readers.
+The shared clock and output retain resource IDs 1 and 2 and the existing
+`compute.math_noise` descriptors (64-byte constant buffer and RGBA32F-sized
+R32_UINT output buffer). The first parameter is exactly the four-byte frame
+`uint` named `time`. Raster recipes introduce no scalar parameter bank.
+
+Each bank owns its position levels, final 32-byte vertices, uint32 indices,
+80-byte instance, 20-byte indirect arguments, one or two packed image/mip
+buffers, and one matching RGBA8/D32 attachment pair. The fixed initialization
+slots are position0..2 at 0..2, vertices at 3, indices at 4, instance at 5,
+arguments at 6, and images at 7..8. Initialization roots contain only dense
+one-resource UAV tables. Every dispatch begins a fresh binding epoch and
+initializes exactly the declared seed/subdivision/final mesh/instance/image
+role in dependency order. The readers check vertex/index size recurrences,
+bounded tessellated seed counts and complete packed mip allocation/group
+sequences. Native raster initialization uses typed R32_UINT views for these
+buffers except the existing raw final-vertex ABI, and orders dependent writes
+with UAV barriers before completing each dispatch.
+
+The graphics root contains exactly one DWORD at b0, image SRVs at t0 and
+optionally t1, and the instance SRV at t2. The output root contains exactly one
+DWORD at b0, this bank's color at t0 and the shared output at u0. Stage-specific
+constant instructions and every table must be rebound in the exact local
+body; a compute constant instruction cannot stand in for a graphics binding.
+One target bind/clear is followed by the viewport, explicit indexed mesh, one
+or two ordinary indirect draws and the output dispatch. No other operation
+may clear the pair between those draws.
+
+Resources, root records and shader records belong to one reached bank; only
+the declared aliases may be shared. Re-entry uses the same bank and body.
+Missing initialization, stale tables, foreign bank inputs, overlapping
+ownership and orphan records are fatal. Early RES decoding may defer only
+same-slot collisions for exact new descriptor shapes when CAP advertises
+`init.create_graphics_pipeline_state`; the completed model must still obtain
+the ownership proof. That proof, never a family-name prefix or record flag,
+permits repeated bank-local slots and excludes precisely those records from
+the legacy transient-binding scan.
+
+Mixed cue films retain the existing SDF bodies and global compositor/Present
+suffix. Their resource/root/shader sets are the exact union of shared records,
+validated old SDF records and the reached raster banks. The initial mixed
+raster route is 1920×1080; a smaller standalone package does not become a
+reduced linked-film contract. A raster-only cue film has no unused SDF prepared
+workspace. Legacy all-SDF and old NW-06 rules are unchanged when no new raster
+record or instruction is supplied.

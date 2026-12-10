@@ -138,6 +138,8 @@ def _buffer_limit(resource, extended):
             return _MAX_CUE_PREPARED
     return MAX_BUFFER_BYTES
 
+import nwp_raster
+
 SWAP_CHAIN_BUFFER_COUNT = 2
 
 REQUIRED_DXGI_FORMATS = (
@@ -218,6 +220,17 @@ PASS_FAMILY_BINDINGS: dict[str, dict[str, tuple[str, int, int]]] = {
         "output": ("uav", 0, 0),
     },
 }
+
+# These literal families are contextually admitted only after the closed
+# schedule proves every raster record and bank. The old NW-06 contracts stay
+# unchanged, including their required parameter roots.
+PASS_FAMILY_BINDINGS.update({
+    nwp_raster.INIT: {name: ("uav", slot, 0) for slot, (name, _, _) in enumerate(nwp_raster.STORAGE)},
+    nwp_raster.SURFACE: {"time": ("cbv", 0, 0), "image0": ("srv", 0, 0),
+        "image1": ("srv", 1, 0), "instance": ("srv", 2, 0),
+        "color": ("rtv", 0, 0), "depth": ("dsv", 0, 0)},
+    nwp_raster.OUTPUT: {"time": ("cbv", 0, 0), "color": ("srv", 0, 0), "output": ("uav", 0, 0)},
+})
 
 # Bounded decode limits.  A reader rejects a package before allocating a buffer
 # larger than these values.
@@ -2284,10 +2297,12 @@ def _validate_capability(
 
 
 def _validate_resources(
-    resources: Sequence[ResourceDescriptor], diagnostics: list[dict[str, Any]], *, extended_cue_buffers=False
+    resources: Sequence[ResourceDescriptor], diagnostics: list[dict[str, Any]], *, extended_cue_buffers=False,
+    raster_owned=frozenset(), defer_raster_bindings=False
 ) -> None:
     seen_ids: set[int] = set()
     seen_bindings: set[tuple[str, str, int, int]] = set()
+    seen_binding_ids: dict[tuple[str, str, int, int], set[int]] = {}
     for resource in resources:
         def error(code: str, message: str) -> None:
             diagnostics.append(
@@ -2534,13 +2549,21 @@ def _validate_resources(
             # them.  This is how graph-derived render targets reuse the
             # established compute.math_noise signature without a second pass
             # family.
-            if resource.usage not in {"uav", "srv"}:
+            if resource.pass_family in nwp_raster.FAMILIES:
+                permitted = (nwp_raster.descriptor_shape(resource) and
+                    (defer_raster_bindings or ({resource.resource_id} | seen_binding_ids[binding_key]) <= raster_owned))
+            else:
+                permitted = resource.usage in {"uav", "srv"}
+            if not permitted:
                 error(
                     "package_resource_binding_collision",
                     f"duplicate binding {resource.pass_family}/{resource.usage}/"
                     f"{resource.binding_space}:{resource.binding_slot}",
                 )
         seen_bindings.add(binding_key)
+        seen_binding_ids.setdefault(binding_key, set()).add(resource.resource_id)
+        if resource.pass_family in nwp_raster.FAMILIES and not nwp_raster.descriptor_shape(resource):
+            error("package_resource_binding_contract", "new raster descriptor does not have an exact declared role shape")
 
         family_contract = PASS_FAMILY_BINDINGS.get(resource.pass_family)
         if family_contract is None:
@@ -2680,6 +2703,7 @@ def _validate_instructions(
     root_signatures: Sequence[RootSignatureRecord],
     parameters: Sequence[ParameterRecord],
     diagnostics: list[dict[str, Any]],
+    *, raster_ownership=None,
 ) -> None:
     resource_ids = {item.resource_id for item in resources}
     shader_ids = {item.shader_id for item in shaders}
@@ -2931,9 +2955,9 @@ def _validate_instructions(
                                 "frame.set_root_signature",
                             )
                         else:
-                            nw06_family = active_root.family.startswith(
+                            nw06_family = (active_root.family.startswith(
                                 "compute.nw06."
-                            ) or active_root.family.startswith("graphics.nw06.")
+                            ) or active_root.family.startswith("graphics.nw06.")) and active_root.family not in nwp_raster.FAMILIES
 
                             def usage_matches(expected: str) -> bool:
                                 return expected == resource.usage or (
@@ -2952,6 +2976,9 @@ def _validate_instructions(
                                 and binding.space == resource.binding_space
                                 for binding in active_root.bindings
                             )
+                            if active_root.family in nwp_raster.FAMILIES:
+                                matched = raster_ownership is not None and raster_ownership.binds(
+                                    active_root.root_signature_id, root_parameter, resource.resource_id)
                             if not matched and nw06_family:
                                 matched = any(
                                     binding.root_parameter == root_parameter
@@ -3302,10 +3329,12 @@ def _validate_root_signatures(
     root_signatures: Sequence[RootSignatureRecord],
     resources: Sequence[ResourceDescriptor],
     diagnostics: list[dict[str, Any]],
+    *, raster_ownership=None, dormant_film_prepared=False,
 ) -> None:
     seen_ids: set[int] = set()
     resource_names = {(item.pass_family, item.name) for item in resources}
     for record in root_signatures:
+        proved_raster = raster_ownership is not None and record.root_signature_id in raster_ownership.root_ids
         def error(code: str, message: str) -> None:
             diagnostics.append(
                 package_diagnostic(code, message, section=SECTION_ROOT_SIGNATURES)
@@ -3489,10 +3518,17 @@ def _validate_root_signatures(
                     f"root signature binding '{binding.name}' is not declared by the "
                     f"{record.family} pass-family contract",
                 )
-            nw06_family = record.family.startswith(
+            if (dormant_film_prepared and record.root_signature_id == 1
+                    and record.family == "compute.math_noise" and
+                    (binding.name, binding.usage, binding.slot, binding.space, binding.root_parameter) ==
+                    ("film_prepared", "uav", 1, 0, 3)):
+                # The unchanged compositor signature retains its unused SDF
+                # slot. Closed raster-only CFA1 bodies never bind or use it.
+                continue
+            nw06_family = (record.family.startswith(
                 "compute.nw06."
-            ) or record.family.startswith("graphics.nw06.")
-            if (record.family, binding.name) not in resource_names and not nw06_family:
+            ) or record.family.startswith("graphics.nw06.")) and record.family not in nwp_raster.FAMILIES
+            if (record.family, binding.name) not in resource_names and not nw06_family and not proved_raster:
                 error(
                     "package_root_signature_binding",
                     f"root signature binding '{binding.name}' has no matching resource descriptor",
@@ -3528,7 +3564,7 @@ def _validate_root_signatures(
                 matching.usage,
                 matching.binding_slot,
                 matching.binding_space,
-            ) and not nw06_family:
+            ) and not nw06_family and not proved_raster:
                 error(
                     "package_root_signature_binding",
                     f"root signature binding '{binding.name}' does not match its "
@@ -3538,7 +3574,7 @@ def _validate_root_signatures(
             bindings_by_name = {
                 binding.name: binding for binding in record.bindings
             }
-            required = [("params", 0)]
+            required = [] if proved_raster else [("params", 0)]
             if not (
                 record.family.startswith("compute.nw06.")
                 or record.family.startswith("graphics.nw06.")
@@ -3846,7 +3882,7 @@ def _film_overlay_clock(blob):
     return (score_end, end, width, height) if cursor == len(blob) else None
 
 
-def _validate_cue_film(package, scene_tables, diagnostics):
+def _validate_cue_film(package, scene_tables, diagnostics, *, raster_ownership=None):
     from film_scene_table import SHOT, prepared_layout_from_blob, refit_groups_from_blob, particle_groups_from_blob
     from film_surface_screen import entry_groups, known_sequence, scratch_bytes
 
@@ -3868,8 +3904,13 @@ def _validate_cue_film(package, scene_tables, diagnostics):
     def ref(op, kind, value):
         return instruction(op, (kind, value))
 
-    resources = {r.resource_id:r for r in package.resources}
-    shaders = {s.shader_id:s for s in package.shaders}
+    resources = {r.resource_id:r for r in package.resources
+                 if raster_ownership is None or r.resource_id not in raster_ownership.resource_ids}
+    shaders = {s.shader_id:s for s in package.shaders
+               if raster_ownership is None or s.shader_id not in raster_ownership.shader_ids}
+    cue_roots = [r for r in package.root_signatures
+                 if raster_ownership is None or r.root_signature_id not in raster_ownership.root_ids]
+    raster_spans = dict(raster_ownership.body_spans) if raster_ownership else {}
     params = {p.name:p for p in package.parameters}
 
     def dimension(name, value):
@@ -3894,9 +3935,10 @@ def _validate_cue_film(package, scene_tables, diagnostics):
     width, height = clock[2:]
     extended = width > 1920
     if ((extended and (clock[1] != clock[0] or not _advertises_cue_buffers(package.capability))) or len(starts) < 1 + (clock[1] > clock[0])
-            or starts[0] != 0 or not scene_tables or package.history or package.release_checkpoints
+            or starts[0] != 0 or (not scene_tables and raster_ownership is None) or package.history or package.release_checkpoints
+            or (raster_ownership is not None and (width, height) != (1920, 1080))
             or package.capability.profile_id != COMMON_PROFILE_ID
-            or len(package.root_signatures) != 1 or package.root_signatures[0].root_signature_id != 1
+            or len(cue_roots) != 1 or cue_roots[0].root_signature_id != 1
             or len(params) != len(package.parameters) or len(params) != 5 + len(scene_tables)
             or time is None or (time.parameter_id,time.type,time.phase,time.component_count,time.value) != (1,"uint","frame",1,bytes(4))
             or not dimension("nw05.present.width",width) or not dimension("nw05.present.height",height)
@@ -3905,7 +3947,7 @@ def _validate_cue_film(package, scene_tables, diagnostics):
             or struct.unpack_from("<Q",package.audio_song,8)[0] != clock[0]
             or not resource(1,"params","cbv",0,"DXGI_FORMAT_R32G32B32A32_FLOAT",64)
             or not resource(2,"output","uav",0,"DXGI_FORMAT_R32_UINT",16*width*height)
-            or not resource(7,"film_prepared","uav",1,"DXGI_FORMAT_R32_UINT")
+            or (bool(scene_tables) and not resource(7,"film_prepared","uav",1,"DXGI_FORMAT_R32_UINT"))
             or not resource(8,"input","srv",0,"DXGI_FORMAT_R32_UINT",len(atlas.value))):
         fail(); return
 
@@ -3918,7 +3960,7 @@ def _validate_cue_film(package, scene_tables, diagnostics):
                 or rid in scene_by_resource or not resource(rid,"input","srv",0,"DXGI_FORMAT_R32_UINT",len(p.value))):
             fail(); return
         scene_by_resource[rid] = p.value
-    if set(resources) != {1,2,7,8,*scene_by_resource}:
+    if set(resources) != {1,2,8,*scene_by_resource,*((7,) if scene_tables else ())}:
         fail(); return
 
     # All other GPU resources are one 64-byte CB plus distinct immutable
@@ -3931,7 +3973,9 @@ def _validate_cue_film(package, scene_tables, diagnostics):
     root = ref("frame.set_root_signature", "root_signature_ref", 1)
     end_op = ref("frame.present", "resource_ref", 2)
     root_ready = False
-    for op in package.initialization:
+    for init_index, op in enumerate(package.initialization):
+        if raster_ownership is not None and init_index in raster_ownership.init_indices:
+            continue
         a = op.operands
         if op == ref("init.create_root_signature", "root_signature_ref", 1) and not root_ready:
             root_ready = True
@@ -3996,6 +4040,10 @@ def _validate_cue_film(package, scene_tables, diagnostics):
             continue
         if end > clock[0] or len(body) < 12:
             fail(); return
+        if start + 1 in raster_spans:
+            if raster_spans[start + 1] != stop - 8:
+                fail(); return
+            continue
         binding = body[4]
         rid = binding.operands[-1].value if len(binding.operands) == 3 else None
         blob = scene_by_resource.get(rid)
@@ -4054,7 +4102,8 @@ def _validate_cue_film(package, scene_tables, diagnostics):
             except ValueError:
                 fail(); return
         scratch = max(scratch,needed)
-    if cursor != clock[1] or used_scenes != set(scene_by_resource) or resources[7].size_bytes != scratch:
+    if (cursor != clock[1] or used_scenes != set(scene_by_resource)
+            or (bool(scene_tables) and resources[7].size_bytes != scratch)):
         fail(); return
     return extended
 
@@ -4073,9 +4122,18 @@ def validate_package_model(package: NwpPackage) -> list[dict[str, Any]]:
     elif package.flags & AUDIO_EXTENSION_FLAG:
         diagnostics.append(package_diagnostic("package_audio_invalid", "audio flag without payload", section=SECTION_AUDIO))
     cue_film = any(op.opcode == "frame.select_cue" for op in package.frame)
+    raster_ownership = None
+    if nwp_raster.present(package):
+        try:
+            raster_ownership = nwp_raster.parse_ownership(package)
+        except (nwp_raster.RasterError, KeyError, IndexError, TypeError, ValueError) as exc:
+            diagnostics.append(package_diagnostic("package_raster_schedule", str(exc), section=SECTION_FRAME))
     _validate_parameters(package.parameters, diagnostics, cue_film=cue_film)
     scene_tables = [p for p in package.parameters if p.type=="film_scene_v1"]
-    extended = bool(cue_film and _validate_cue_film(package, scene_tables, diagnostics))
+    before_cue = len(diagnostics)
+    extended = bool(cue_film and _validate_cue_film(package, scene_tables, diagnostics, raster_ownership=raster_ownership))
+    dormant_film_prepared = (cue_film and raster_ownership is not None and not scene_tables
+        and len(diagnostics) == before_cue and not any(r.resource_id == 7 for r in package.resources))
     _validate_capability(
         package.capability,
         diagnostics,
@@ -4087,7 +4145,8 @@ def validate_package_model(package: NwpPackage) -> list[dict[str, Any]]:
         shaders=package.shaders,
         root_signatures=package.root_signatures,
     )
-    _validate_resources(package.resources, diagnostics, extended_cue_buffers=extended)
+    _validate_resources(package.resources, diagnostics, extended_cue_buffers=extended,
+                        raster_owned=raster_ownership.resource_ids if raster_ownership else frozenset())
     if not cue_film:
         if any(op.opcode == "frame.global_clock" for op in package.frame):
             diagnostics.append(package_diagnostic("package_film_cue_schedule", "global clock requires a cue film", section=SECTION_FRAME))
@@ -4096,7 +4155,8 @@ def validate_package_model(package: NwpPackage) -> list[dict[str, Any]]:
                 r.size_bytes==len(scene_tables[0].value) for r in package.resources)):
             diagnostics.append(package_diagnostic("package_film_scene_table","film_scene_v1 requires resource 6 as a DXGI_FORMAT_R32_UINT SRV buffer matching its immutable payload",section=SECTION_PARAMETERS))
         _validate_prepared_scene(package,scene_tables,diagnostics)
-    _validate_root_signatures(package.root_signatures, package.resources, diagnostics)
+    _validate_root_signatures(package.root_signatures, package.resources, diagnostics,
+                              raster_ownership=raster_ownership, dormant_film_prepared=dormant_film_prepared)
     _validate_shaders(package.shaders, package.root_signatures, diagnostics)
     _check_decoded_blob_budget(
         (
@@ -4113,9 +4173,11 @@ def validate_package_model(package: NwpPackage) -> list[dict[str, Any]]:
         package.root_signatures,
         package.parameters,
         diagnostics,
+        raster_ownership=raster_ownership,
     )
     _validate_transient_binding_reuse(
-        package.resources, package.frame, diagnostics
+        [r for r in package.resources if raster_ownership is None or r.resource_id not in raster_ownership.resource_ids],
+        package.frame, diagnostics
     )
     _validate_cross_references(
         package.capability,
@@ -5314,7 +5376,8 @@ def decode_package(
         raise PackageValidationError(diagnostics)
     assert resources is not None
     resource_diagnostics: list[dict[str, Any]] = []
-    _validate_resources(resources, resource_diagnostics, extended_cue_buffers=_advertises_cue_buffers(capability))
+    _validate_resources(resources, resource_diagnostics, extended_cue_buffers=_advertises_cue_buffers(capability),
+                        defer_raster_bindings=nwp_raster.advertised(capability))
     if resource_diagnostics:
         raise PackageValidationError(resource_diagnostics)
     initialization = _decode_instructions(

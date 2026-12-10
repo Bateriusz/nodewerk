@@ -16,8 +16,11 @@ SOLID_SURFACE_FIXTURE = "solid-surface"
 PROJECTED_FIXTURE = "projected-material"
 SCREEN_LAYERS_FIXTURE = "screen-layers"
 JOINT_FIXTURE = "joint-material-layers"
+BUNT_FIXTURE = "candytron-bunt-mixed"
+POSTLIGHT_FIXTURE = "layered-solid-material"
 JOINT_NATIVE_HELPER = "tools/ci/joint_material_native.py"
-FIXTURES = {FIXTURE, MEDIA_FIXTURE, SOLID_SURFACE_FIXTURE, PROJECTED_FIXTURE, SCREEN_LAYERS_FIXTURE, JOINT_FIXTURE}
+POSTLIGHT_NATIVE_HELPER = "tools/ci/layered_material_native.py"
+FIXTURES = {FIXTURE, MEDIA_FIXTURE, SOLID_SURFACE_FIXTURE, PROJECTED_FIXTURE, SCREEN_LAYERS_FIXTURE, JOINT_FIXTURE, POSTLIGHT_FIXTURE}
 JOB = "windows-release-samples"
 ROLE = "editable-release-samples.v1"
 SCORES = {
@@ -31,12 +34,11 @@ SCORES = {
                "bf44bd3a2c13f93e7068c71c48b1ac47c88cd4cc27169f689421a7c12b834c9e",12000)
        for slug in sorted(FIXTURES)}}
 # Explicit opt-in; these are authored local scores, not accepted central audio.
-LOCAL_SCORES = frozenset({"theta", "nw45-stairwell", "debris-village-study", "candytron"})
-# The approved Bunt vertical starts as an editable source proof. These exact
-# files are reference inputs, not an enrolled or native-qualified release.
-# Its future master/score must use the ordinary complete enrollment below.
-SOURCE_ONLY_INPUTS = frozenset({"samples/candytron-opening/bunt.nwgraph",
-                                "samples/candytron-opening/README.md"})
+LOCAL_SCORES = frozenset({"theta", "nw45-stairwell", "debris-village-study", "candytron",
+                          "candytron-opening", BUNT_FIXTURE})
+# The raster integration witness uses its own authored marker endpoint.
+FIXTURES.add(BUNT_FIXTURE)
+SOURCE_ONLY_INPUTS = frozenset()
 LOCAL_SCORE_FIELDS = {"format", "version", "tick_rate_hz", "duration_ticks", "instruments",
                       "patterns", "tracks", "automation", "budget"}
 FIELDS = {"children": {".nwgraph"}, "titles": {".json"}, "docs": {".md"},
@@ -57,14 +59,15 @@ SAMPLE_DELIVERY_INPUTS = (
     "tools/ci/release_samples.py", "tools/ci/release_sample_delivery.py",
     "tools/ci/production_targets.py", "tools/ci/product_plan.py", "tools/ci/payload.py",
     "tools/ci/solid_surface_shader_verify.py", "tools/ci/solid_surface_dxil_validator.cc",
-    "tools/ci/film_shader_roles.py", "tools/ci/film_role_demand.py",
+    "tools/ci/raster_shader_verify.py",
+    "tools/ci/film_shader_roles.py", "tools/ci/film_role_demand.py", POSTLIGHT_NATIVE_HELPER,
 )
-SHARED = ("tools/nodewerkc.py","tools/nw20*.py","tools/nw02*.py","tools/nw03*.py","tools/nw05*.py",
+SHARED = ("tools/nodewerkc.py","tools/nw20*.py","tools/nw02*.py","tools/nw03*.py","tools/nw05*.py","tools/nw06*.py",
           "tools/nw07*.py","tools/nw08*.py","tools/nw13*.py","tools/film_*.py","tools/audio_*.py",
-          "tools/geometry_dag.py","tools/nwp_package.py","tools/schema_validator.py","schemas/nw13*",
+          "tools/geometry_dag.py","tools/nwp_package.py","tools/nwp_raster.py","tools/schema_validator.py","schemas/nw13*","schemas/nw06*",
           "CMakeLists.txt","CMakePresets.json","cmake/**","include/**","src/core/**","src/platform/**",
           "src/cube/**","src/whole_film/**","src/graph/**","src/player/**","src/package/**","src/audio/**",
-          "src/studio/**","shaders/nw13/**","shaders/nw20/**","shaders/cube/**","shaders/display_fixture.hlsl",
+          "src/studio/**","shaders/nw06/**","shaders/nw13/**","shaders/nw20/**","shaders/cube/**","shaders/display_fixture.hlsl",
           ".gitattributes", *PINNED_SETUP_INPUTS, *SAMPLE_DELIVERY_INPUTS)
 def need(value,message):
     if not value:

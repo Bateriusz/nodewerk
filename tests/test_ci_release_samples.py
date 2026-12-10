@@ -39,7 +39,7 @@ def test_exact_fixture_preflight_and_missing_optional_projects(tmp_path):
     root=repo(tmp_path); c=rs.catalog(root);assert set(c)=={FIX}
     for path in rs.SOURCE_ONLY_INPUTS:
         target=root/path;target.parent.mkdir(parents=True,exist_ok=True);target.write_text("source proof")
-    commit(root)
+    if rs.SOURCE_ONLY_INPUTS:commit(root)
     assert rs.catalog(root)==c
     assert rs.removed_inputs(c,list(rs.SOURCE_ONLY_INPUTS),root,None)=={}
     assert not rs.owned(c).intersection(rs.SOURCE_ONLY_INPUTS)
@@ -52,6 +52,54 @@ def test_exact_fixture_preflight_and_missing_optional_projects(tmp_path):
     shutil.copyfile(folder/"orb.nwgraph",folder/"spare.nwgraph")
     with pytest.raises(ValueError,match="declared roles"):delivery.preflight_sources(folder,FIX,c[FIX])
     with pytest.raises(ValueError,match="dependency closure"):delivery.composition(folder,FIX,c[FIX])
+
+
+def test_bunt_ordinary_enrollment_has_exact_source_closure_and_marker_endpoints(tmp_path):
+    targets=rs.catalog(ROOT)
+    for slug,end in (("candytron-opening",174542),(rs.BUNT_FIXTURE,216542)):
+        target=targets[slug]
+        assert target["end"]==end
+        folder=tmp_path/slug
+        delivery.stage_sources(ROOT,target,folder)
+        delivery.preflight_sources(folder,slug,target)
+        film=delivery.composition(folder,slug,target)
+        assert film.end==film.score_end==end and not film.titles and film.credit is None
+        assert delivery.declares_pattern(film)
+        assert set(rs.select(targets,[target["graph"]]))=={slug}
+
+
+def test_bunt_source_replay_owns_initialization_stages_and_every_return():
+    from dataclasses import replace
+    import nwp_package as nwp
+    from test_nw20_whole_film import _bunt_program,_bunt_structural_package
+    document,film,lowered=_bunt_program()
+    model=_bunt_structural_package()
+    rows=delivery.raster_program_rows(document,film,model,lowered)
+    assert len(rows)==len(model.shaders)==60
+    assert {row["target"] for row in rows}=={"cs_6_0","vs_6_0","ps_6_0"}
+    seed=[row for row in rows if row["entry"]=="RasterSeedCS"]
+    assert [occ[0] for occ in seed[0]["occurrences"]]==[0,3]
+    assert [occ[0] for occ in seed[1]["occurrences"]]==[2]
+    assert seed[0]["hlsl"]!=seed[1]["hlsl"]
+    assert rows[-1]["entry"]=="FilmCompose" and rows[-1]["occurrences"]==[]
+    # These are permitted wire states, but do not implement this saved source.
+    init=list(model.initialization)
+    at=next(i for i,op in enumerate(init) if op.opcode=="init.create_graphics_pipeline_state")
+    args=list(init[at].operands);args[-1]=replace(args[-1],value=13)
+    init[at]=replace(init[at],operands=tuple(args))
+    changed=replace(model,initialization=init)
+    nwp.decode_package(nwp.encode_package(changed),allow_dev=True)
+    with pytest.raises(ValueError,match="schedule disagrees with source"):
+        delivery.raster_program_rows(document,film,changed)
+    # Re-entry at another valid local tick cannot inherit the original source receipt.
+    frame=list(model.frame)
+    at=[i for i,op in enumerate(frame) if op.opcode=="frame.select_cue"][-1]
+    args=list(frame[at].operands);args[-1]=replace(args[-1],value=30001)
+    frame[at]=replace(frame[at],operands=tuple(args))
+    changed=replace(model,frame=frame)
+    nwp.decode_package(nwp.encode_package(changed),allow_dev=True)
+    with pytest.raises(ValueError,match="schedule disagrees with source"):
+        delivery.raster_program_rows(document,film,changed)
 @pytest.mark.parametrize("kind",["unknown","missing","partial","unlisted","duplicate","traversal","foreign","raw","reserved","duplicate-key"])
 def test_declared_roles_fail_closed(tmp_path,kind):
     root=repo(tmp_path);folder=root/FOLDER;mf=folder/"delivery.json"

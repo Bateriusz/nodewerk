@@ -5,11 +5,16 @@ procedural raster operators. Its two-step source-ordered quad subdivision,
 six GlowRects, nested SRT transforms, camera, point light, ordered materials,
 source clock and 1,930 late-color steps remain editable graph inputs.
 
-The current first implementation increment provides source admission and the
-geometry reference. Native generators, ordinary standalone and linked export,
-readback and visual disposition are still being implemented in the same PR.
-It is not a completed or visually accepted Candytron remake. The exporter
-currently rejects this new executable path explicitly.
+The source lowers to a closed ordinary raster program: GPU mesh subdivision,
+normal/index generation, procedural base images and eight mip levels, one
+instance, two ordered RGBA8 material passes and the late output layer. The same
+leaf provides standalone lowering and the ordinary film linker. The saved
+`candytron-opening.nwgraph` master consumes that exact child in one cue, with
+one output, global compositor and marker score. Native execution, independently
+replayed release delivery, readback and visual disposition are still being
+integrated in the same PR. This is not a completed
+or visually accepted Candytron remake; development shader compilation does
+not establish native rendering or pinned release-toolchain qualification.
 
 ## Source and changes
 
@@ -27,8 +32,9 @@ width `0x3de8` and signed height `-0x403d`. This graph substitutes freshly
 authored polygon contours, with explicit placements and fixed 4×4 coverage.
 The contours are original to this reconstruction, use no font file, and are
 a disclosed visual approximation. No original bitmap, font, release
-executable or soundtrack is embedded. A future ordinary master uses a neutral
-marker score, which does not establish original music or audio synchronization.
+executable or soundtrack is embedded. The ordinary master uses the existing
+neutral 6000-tick sine marker recipe with final duration 174542. This is a
+test score and does not establish original music or audio synchronization.
 
 The source CSL color literal compiler expands each channel by eight bits;
 its material float conversion therefore divides channel codes by 256. The
@@ -42,3 +48,20 @@ The original 4:3 image is centered in 1920×1080 with viewport
 not an unrecorded widescreen camera change. Physical moving playback,
 hardware performance and later Candytron scenes remain separate unfinished
 claims.
+
+## Ordinary editing and export
+
+Open `candytron-opening.nwgraph` in Studio for the whole opening or `bunt.nwgraph`
+for the editable raster leaf. Both use the same source controls; the whole
+film keeps the shared audio clock and performs its one final Present.
+
+From a qualified Windows Nodewerk SDK/toolchain, run
+`./build.ps1 -Sdk <sdk-root> -Output <output.exe>`. The script invokes ordinary
+`nodewerkc export`; it introduces no separate player or embedded child package.
+The enrolled release archive includes the master, child, marker score and
+these build instructions. Mixed raster delivery currently requires Full HD.
+
+`fixtures/release-samples/candytron-bunt-mixed` contains the separate ordinary
+A/SDF/B/A diagnostic. Its A graph is byte-identical to this child. B changes
+only two declared mesh/image controls, and the unchanged SDF neighbor preserves
+the established compute path. This diagnostic is not another Candytron scene.

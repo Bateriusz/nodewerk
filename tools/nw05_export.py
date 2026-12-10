@@ -1045,6 +1045,7 @@ def generate_player_source(
     )
     nw06_runtime = not temporal_fixed_step and (
         "player.nw06.absolute-tick-camera" in runtime_implementations
+        or "nw.render.raster_passes" in retained.get("code", ())
     )
     timeline = manifest.get("timeline", {})
     ticks_per_second = int(timeline.get("ticks_per_second", 48_000))

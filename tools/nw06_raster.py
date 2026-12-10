@@ -4,7 +4,8 @@ The source is an ordinary editable graph.  Derived CPU geometry is used only
 for finite admission and reference checks; GPU initialization owns rendering
 vertices and images.  No original bitmap, font, mesh payload or player fork.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+import hashlib
 import json
 import math
 import re
@@ -66,6 +67,8 @@ def node_values(node):
     spec = contract.OPERATORS[node.operator_id][3]
     optional = contract.OPTIONAL_PARAMETERS.get(node.operator_id, ())
     object_exact(node.params, tuple(k for k in spec if k not in optional), node.node_id, optional)
+    if node.residency != contract.OPERATORS[node.operator_id][1]:
+        fail(node.node_id,"residency differs from the typed operator output")
     if node.operator_id in contract.INITIALIZATION_ONLY and node.frequency != "initialization":
         fail(node.node_id, "recipe must be initialization-only")
     if node.frequency not in ("initialization", "frame"): fail(node.node_id, "unsupported frequency")
@@ -357,3 +360,171 @@ def read(document):
     if min(scene.viewport[2:])<1: fail("viewport","aspect produces an empty viewport")
     _admit_geometry(scene)
     return scene
+
+
+@dataclass(frozen=True)
+class RasterShader:
+    """One typed source-selected shader role, before compilation or relocation."""
+    shader_id: int
+    root_signature_id: int
+    generated: object
+
+
+@dataclass(frozen=True)
+class RasterLeafProgram:
+    """Closed local program. Only clock/output may alias a containing film."""
+    resources: tuple
+    parameters: tuple
+    roots: tuple
+    shaders: tuple
+    initialization: tuple
+    frame_body: tuple
+    duration: int
+    clock_id: int = 1
+    output_id: int = 2
+
+
+def mip_layout(texture):
+    """Packed levels, including the final 1x1 texel; no implicit image data."""
+    w,h=texture["width"],texture["height"]
+    result=[];offset=0
+    while True:
+        result.append((offset,w,h));offset+=w*h
+        if (w,h)==(1,1):return tuple(result)
+        w,h=max(1,w//2),max(1,h//2)
+
+
+def lower_program(document, extent=None):
+    """Lower an editable graph into a relocatable stateless raster leaf.
+
+    Generation produces shader code and topology/outline metadata, never a
+    serialized position, normal, texture pixel or CPU-uploaded recipe bank.
+    """
+    import nw03_compiler as compiler
+    import nw06_raster_shaders as shaders
+    import nwp_package as nwp
+    from nw06_export import _root_signature
+    scene=read(document)
+    if extent is not None:
+        w,h=vector(extent,2,2,8192,"output extent",True)
+        scene=replace(scene,width=w,height=h)
+        if min(scene.viewport[2:])<1:fail("viewport","aspect produces an empty viewport")
+    w,h=scene.width,scene.height
+    def ins(op,*args):return nwp.Instruction(op,tuple(nwp.InstructionOperand(k,v) for k,v in args))
+    def buffer(id_,name,size,slot,usage="uav_srv",family=contract.INIT_FAMILY,fmt="DXGI_FORMAT_R32_UINT"):
+        return nwp.ResourceDescriptor(id_,name,"buffer",fmt,usage,family,slot,0,size_bytes=size)
+    resources=[buffer(1,"params",compiler.PARAMETER_BUFFER_BYTES,0,"cbv",compiler.PASS_FAMILY,"DXGI_FORMAT_R32G32B32A32_FLOAT"),
+               buffer(2,"output",16*w*h,0,"uav",compiler.PASS_FAMILY)]
+    resources.extend(buffer(10+i,f"position{i}",12*len(level.positions),i) for i,level in enumerate(scene.levels))
+    index_count=len(scene.levels[-1].faces)*6
+    resources.extend((buffer(13,"vertices",32*len(scene.levels[-1].positions),3,"uav",fmt="DXGI_FORMAT_R32G32B32A32_FLOAT"),
+                      buffer(14,"indices",4*index_count,4,"uav"),buffer(15,"instance",80,5),buffer(16,"args",20,6,"uav")))
+    for i,texture in enumerate(scene.textures):
+        offset,mw,mh=mip_layout(texture)[-1]
+        resources.append(buffer(17+i,f"image{i}",4*(offset+mw*mh),7+i))
+    resources.extend((nwp.ResourceDescriptor(20,"color","texture2d","DXGI_FORMAT_R8G8B8A8_UNORM","rtv_srv",contract.SURFACE_FAMILY,0,0,width=w,height=h,size_bytes=4*w*h),
+                      nwp.ResourceDescriptor(21,"depth","texture2d","DXGI_FORMAT_D32_FLOAT","dsv",contract.SURFACE_FAMILY,0,0,width=w,height=h,size_bytes=4*w*h)))
+    settings=compiler.normalise_nw06_settings(document.settings)
+    metadata=(("time",0,"frame"),("nw05.present.width",w,"initialization"),("nw05.present.height",h,"initialization"),
+              ("nw06.timeline.ticks_per_second",48000,"frame"),("nw06.timeline.duration_ticks",scene.duration,"frame"),
+              ("nw06.timeline.frame_step_numerator",int(settings["nw06_frame_step_numerator"]),"frame"),
+              ("nw06.timeline.frame_step_denominator",int(settings["nw06_frame_step_denominator"]),"frame"),
+              ("nw06.timeline.stateless_scene",1,"frame"))
+    parameters=tuple(nwp.ParameterRecord(i+1,name,"uint",phase,1,struct.pack("<I",value)) for i,(name,value,phase) in enumerate(metadata))
+    roots=[];roles=[];dispatches=[];pipelines=[]
+    def root(family,bindings,graphics=False):
+        id_=len(roots)+1
+        roots.append(_root_signature(id_,family,tuple((name,usage,slot,0,i) for i,(name,usage,slot) in enumerate(bindings)),
+                                     constant_dwords={"time":1},flags=1 if graphics else 0))
+        return id_
+    def role(root_id,entry,target,family,source,group=(64,1,1)):
+        id_=len(roles)+1
+        generated=compiler.GeneratedShader(specialization_id=f"{scene.node_id}.raster.{id_}",entry_point=entry,target=target,
+            family=family,hlsl=source,source_map=(),root_expression=scene.node_id,root_node_ids=scene.source_nodes,
+            thread_group=group,execution_root=scene.node_id,execution_order=id_-1,unfused=True)
+        roles.append(RasterShader(id_,root_id,generated));return id_
+    def generation(bindings,entry,source,count,root_id=None):
+        if root_id is None:root_id=root(contract.INIT_FAMILY,[(name,"uav",slot) for name,slot,_ in bindings])
+        shader_id=role(root_id,entry,"cs_6_0",contract.INIT_FAMILY,source)
+        dispatches.append(ins("init.set_root_signature",("root_signature_ref",root_id)))
+        dispatches.extend(ins("init.set_descriptor_table",("u32",i),("string","cbv_srv_uav"),("resource_ref",resource)) for i,(_,_,resource) in enumerate(bindings))
+        dispatches.append(ins("init.dispatch",("u32",(count+63)//64),("u32",1),("u32",1),("shader_ref",shader_id)))
+        return root_id
+    generation([("position0",0,10)],"RasterSeedCS",shaders.seed(scene),len(scene.grid))
+    for i in range(1,len(scene.levels)):
+        generation([(f"position{i-1}",i-1,9+i),(f"position{i}",i,10+i)],"RasterSubdivideCS",shaders.subdivide(scene,i),len(scene.levels[i].positions))
+    generation([(f"position{scene.iterations}",scene.iterations,10+scene.iterations),("vertices",3,13),("indices",4,14)],
+               "RasterMeshCS",shaders.final_mesh(scene),max(len(scene.levels[-1].positions),index_count))
+    generation([("instance",5,15),("args",6,16)],"RasterInstanceCS",shaders.instance(scene),20)
+    for i,texture in enumerate(scene.textures):
+        bindings=[(f"image{i}",7+i,17+i)]
+        image_root=generation(bindings,"RasterImageCS",shaders.image(scene,i),texture["width"]*texture["height"])
+        for level,(_,mw,mh) in enumerate(mip_layout(texture)[1:],1):
+            generation(bindings,"RasterMipCS",shaders.mip(scene,i,level),mw*mh,image_root)
+    graphics_root=root(contract.SURFACE_FAMILY,[("time","cbv",0),*((f"image{i}","srv",i) for i in range(len(scene.textures))),("instance","srv",2)],True)
+    vertex=shaders.vertex(scene)
+    for i,pas in enumerate(scene.passes):
+        vs=role(graphics_root,"RasterVS","vs_6_0",contract.SURFACE_FAMILY,vertex,(1,1,1))
+        ps=role(graphics_root,"RasterPS","ps_6_0",contract.SURFACE_FAMILY,shaders.pixel(scene,i),(1,1,1))
+        state={"replace":0,"add":1}[pas["blend"]]|{"off":0,"read":4,"read_write":12}[pas["depth"]]|{"back":0,"front":16,"none":32}[pas["cull"]]
+        pipelines.append(ins("init.create_graphics_pipeline_state",("shader_ref",vs),("shader_ref",ps),("root_signature_ref",graphics_root),("resource_ref",20),("resource_ref",21),("u32",state)))
+    output_root=root(contract.OUTPUT_FAMILY,[("time","cbv",0),("color","srv",0),("output","uav",0)])
+    output_shader=role(output_root,"RasterOutputCS","cs_6_0",contract.OUTPUT_FAMILY,shaders.output(scene),(8,8,1))
+    init=[ins("init.create_resource",("resource_ref",r.resource_id)) for r in resources]
+    init.extend(ins("init.create_root_signature",("root_signature_ref",r.root_signature_id)) for r in roots)
+    init.extend(ins("init.create_pipeline",("shader_ref",r.shader_id),("root_signature_ref",r.root_signature_id)) for r in roles if r.generated.target=="cs_6_0")
+    init.extend(pipelines);init.extend(dispatches)
+    frame=[ins("frame.set_timeline",("u32",1),("u64",0)),
+           ins("frame.set_render_targets",("resource_ref",20),("resource_ref",21)),
+           ins("frame.set_viewport_scissor",*(("u32",v) for v in scene.viewport)),
+           ins("frame.set_indexed_mesh",("resource_ref",13),("resource_ref",14)),
+           ins("frame.set_graphics_root_signature",("root_signature_ref",graphics_root)),
+           ins("frame.set_graphics_root_constants",("u32",0),("resource_ref",1),("u32",1))]
+    frame.extend(ins("frame.set_graphics_descriptor_table",("u32",i+1),("string","cbv_srv_uav"),("resource_ref",17+i)) for i in range(len(scene.textures)))
+    frame.append(ins("frame.set_graphics_descriptor_table",("u32",len(scene.textures)+1),("string","cbv_srv_uav"),("resource_ref",15)))
+    for pipeline in pipelines:
+        frame.extend((ins("frame.set_graphics_pipeline",("shader_ref",pipeline.operands[0].value)),
+                      ins("frame.execute_indirect",("resource_ref",16),("u32",1))))
+    frame.extend((ins("frame.set_root_signature",("root_signature_ref",output_root)),
+                  ins("frame.set_root_constants",("u32",0),("resource_ref",1),("u32",1)),
+                  ins("frame.set_descriptor_table",("u32",1),("string","cbv_srv_uav"),("resource_ref",20)),
+                  ins("frame.set_descriptor_table",("u32",2),("string","cbv_srv_uav"),("resource_ref",2)),
+                  ins("frame.barrier",("u32",4),("resource_ref",2)),
+                  ins("frame.dispatch",("u32",(w+7)//8),("u32",(h+7)//8),("u32",1),("shader_ref",output_shader))))
+    return RasterLeafProgram(tuple(resources),parameters,tuple(roots),tuple(roles),tuple(init),tuple(frame),scene.duration)
+
+
+def build_package(document,shader_rows,extent,*,semantic_digest,allow_test_payloads):
+    """Assemble the same ordinary package used by the existing NW06 exporter."""
+    import nw03_compiler as compiler
+    import nwp_package as nwp
+    import nw05_schedule as schedule
+    leaf=lower_program(document,extent)
+    expected={role.shader_id:role for role in leaf.shaders}
+    if len(shader_rows)!=len(expected) or {r["shader_id"] for r in shader_rows}!=set(expected):
+        fail("shaders","source-selected shader inventory differs")
+    records=[]
+    for row in shader_rows:
+        role=expected[row["shader_id"]];generated=role.generated
+        if any(row[key]!=getattr(generated,key) for key in ("entry_point","target","family")) or row["hlsl_sha256"]!=generated.hlsl_sha256:
+            fail("shaders","compiled role does not match the saved graph")
+        records.append(nwp.ShaderRecord(role.shader_id,generated.entry_point,generated.target,bytes(row["blob"]),role.root_signature_id,
+                                       generated.family,*generated.thread_group,flags=0))
+    frame=[*leaf.frame_body,nwp.Instruction("frame.present",(nwp.InstructionOperand("resource_ref",leaf.output_id),))]
+    derived=nwp.derive_capability_requirements(leaf.resources,leaf.initialization,frame,records,leaf.roots)
+    versions={row.get("measured_dxc_version","test") for row in shader_rows}
+    if len(versions)!=1:fail("toolchain","inconsistent compiler identities")
+    version=versions.pop()
+    release=not allow_test_payloads and compiler.PINNED_DXC_VERSION in version
+    cap=nwp.CapabilityRecord(**derived,emitted_shader_targets=tuple(sorted({s.target for s in records})),
+        required_init_instructions=tuple(sorted({op.opcode for op in leaf.initialization})),
+        required_frame_instructions=tuple(sorted({op.opcode for op in frame})),
+        toolchain_dxc_version=version,toolchain_identity="dxc:"+version,
+        compiler_fingerprint="sha256:v1:"+hashlib.sha256(nwp.canonical_json_bytes({"graph":semantic_digest,
+            "roles":[{"id":role.shader_id,"root":role.root_signature_id,"target":role.generated.target,
+                      "family":role.generated.family,"hlsl":role.generated.hlsl_sha256} for role in leaf.shaders]})).hexdigest())
+    cap=replace(cap,profile_fingerprint=cap.computed_profile_fingerprint())
+    model=nwp.NwpPackage(capability=cap,resources=list(leaf.resources),parameters=list(leaf.parameters),
+        initialization=list(leaf.initialization),frame=frame,shaders=records,root_signatures=list(leaf.roots),flags=1 if release else 0)
+    schedule.build_logical_schedule(model,frames_in_flight=2)
+    return model
