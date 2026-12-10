@@ -67,6 +67,17 @@ Status ReturnedPair::inspect_live(const PrivateJob& job, const MemberIdentity& e
     return live(held_.hProcess, "pair.process_final_wait");
 }
 
+Status ReturnedPair::inspect_sole_live_worker(const PrivateJob& inner_job,
+                                             const MemberIdentity& expected) const noexcept {
+    const Status before = inspect_live(inner_job, expected);
+    if (!before.ok()) return before;
+    // The expected PID was matched to the retained process and its creation
+    // time above. One lifetime admission, still active, and no other PID.
+    const Status inventory = inner_job.inspect_accounting(1, {1, {expected.pid, 0}});
+    if (!inventory.ok()) return inventory;
+    return inspect_live(inner_job, expected);
+}
+
 PairClose ReturnedPair::close() noexcept {
     fresh_ = false;
     // Invalidate both slots first. A failed CloseHandle is unverified, never

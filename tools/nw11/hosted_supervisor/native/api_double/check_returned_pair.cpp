@@ -21,7 +21,13 @@ struct Controls {
     DWORD flagsT=0, flagsP=0, thread=tid, threadProcess=pid, process=pid;
     FILETIME creation{4,5};
     bool member=true;
-    DWORD waitT[2]{WAIT_TIMEOUT,WAIT_TIMEOUT}, waitP[3]{WAIT_TIMEOUT,WAIT_TIMEOUT,WAIT_TIMEOUT};
+    DWORD waitT[4]{WAIT_TIMEOUT,WAIT_TIMEOUT,WAIT_TIMEOUT,WAIT_TIMEOUT};
+    DWORD waitP[6]{WAIT_TIMEOUT,WAIT_TIMEOUT,WAIT_TIMEOUT,WAIT_TIMEOUT,WAIT_TIMEOUT,WAIT_TIMEOUT};
+    bool expect_inventory=false, lose_membership_after=false;
+    unsigned accounting_reads=0, list_reads=0;
+    DWORD total=1, active=1, assigned=1, listed=1;
+    ULONG_PTR listed_pid=pid;
+    DWORD list_bytes=2*sizeof(DWORD)+sizeof(ULONG_PTR);
     unsigned ti=0, pi=0;
     bool closeT=true, closeP=true; DWORD last=0;
     std::vector<HANDLE> closed;
@@ -67,11 +73,28 @@ BOOL IsProcessInJob(HANDLE p,HANDLE j,BOOL* m) {
 DWORD WaitForSingleObject(HANDLE h,DWORD ms) {
     if(ms!=0) std::abort();
     s.last=87;
-    if(h==th && s.ti<2) return s.waitT[s.ti++];
-    if(h==ph && s.pi<3) return s.waitP[s.pi++];
+    if(h==th && s.ti<4) return s.waitT[s.ti++];
+    if(h==ph && s.pi<6) return s.waitP[s.pi++];
     std::abort();
 }
-BOOL QueryInformationJobObject(HANDLE,JOBOBJECTINFOCLASS,void*,DWORD,DWORD*) { std::abort(); }
+BOOL QueryInformationJobObject(HANDLE j,JOBOBJECTINFOCLASS kind,void* out,DWORD capacity,DWORD* written) {
+    // Reject a foreign job, early enumeration or second enumeration. These
+    // calls must sit between two point observations, not before or after both.
+    need(s.expect_inventory && j==jh && out && written && s.ti==2 && s.pi==3);
+    if(kind==JobObjectBasicAccountingInformation) {
+        need(++s.accounting_reads==1 && !s.list_reads);
+        JOBOBJECT_BASIC_ACCOUNTING_INFORMATION row{};
+        need(capacity==sizeof(row));row.TotalProcesses=s.total;row.ActiveProcesses=s.active;
+        std::memcpy(out,&row,sizeof(row));*written=sizeof(row);
+        return !fail("accounting");
+    }
+    need(kind==JobObjectBasicProcessIdList && s.accounting_reads==1 && ++s.list_reads==1);
+    struct List { DWORD assigned, listed; ULONG_PTR ids[2]; };
+    const List row{s.assigned,s.listed,{s.listed_pid,pid+1}};
+    need(capacity==sizeof(row));std::memcpy(out,&row,sizeof(row));*written=s.list_bytes;
+    if(s.lose_membership_after) s.member=false;
+    return !fail("inventory");
+}
 BOOL CloseHandle(HANDLE h) {
     s.closed.push_back(h);
     if(h==th) {s.last=101;return s.closeT;}
@@ -129,6 +152,34 @@ int main() {
     s.waitT[1]=WAIT_OBJECT_0;inspect(Kind::Mismatch,"pair.thread_final_wait");
     s.waitP[2]=WAIT_FAILED;inspect(Kind::ApiFailure,"pair.process_final_wait",87);
     s.waitP[2]=WAIT_OBJECT_0;inspect(Kind::Mismatch,"pair.process_final_wait");
+
+    // Fixed one-worker observation, using the actual membership AND accounting
+    // sources. A read of either alone is not a successful combined check.
+    auto sole=[&](Kind kind,const char* stage,DWORD value,unsigned accounting,unsigned lists,
+                  unsigned tw,unsigned pw,MemberIdentity identity=expected) {
+        s.expect_inventory=true;
+        ReturnedPair a;auto p=original();need(a.take_created(p).ok() && empty(p));
+        check(a.inspect_sole_live_worker(j.job,identity),kind,stage,value);
+        need(s.accounting_reads==accounting && s.list_reads==lists && s.ti==tw && s.pi==pw);
+        need(s.closed.empty());const auto c=a.close();
+        need(c.thread.state==CloseState::Closed && c.process.state==CloseState::Closed);
+        need(s.closed==std::vector<HANDLE>{th,ph});reset();
+    };
+    sole(Kind::Ok,"ok",0,1,1,4,6);
+    sole(Kind::Mismatch,"pair.expected_process",0,0,0,0,0,{pid+1,{4,5}});
+    s.creation.dwHighDateTime++;sole(Kind::Mismatch,"member.creation_time",0,0,0,1,1);
+    s.waitT[1]=WAIT_OBJECT_0;sole(Kind::Mismatch,"pair.thread_final_wait",0,0,0,2,2);
+    s.total=2;sole(Kind::Mismatch,"accounting.total",2,1,0,2,3);
+    s.active=0;sole(Kind::Mismatch,"accounting.active",0,1,0,2,3);
+    s.assigned=2;sole(Kind::Mismatch,"pid_list.assigned",2,1,1,2,3);
+    s.listed=2;sole(Kind::Mismatch,"pid_list.listed",2,1,1,2,3);
+    s.listed_pid=pid+1;sole(Kind::Mismatch,"pid_list.identity",0,1,1,2,3);
+    ++s.list_bytes;sole(Kind::Mismatch,"pid_list.returned_bytes",s.list_bytes,1,1,2,3);
+    s.fail="accounting";sole(Kind::ApiFailure,"Query.occupied_accounting",87,1,0,2,3);
+    s.fail="inventory";sole(Kind::ApiFailure,"Query.occupied_pid_list",87,1,1,2,3);
+    s.lose_membership_after=true;sole(Kind::Mismatch,"member.wrong_job",0,1,1,3,4);
+    s.waitT[2]=WAIT_OBJECT_0;sole(Kind::Mismatch,"pair.thread_initial_wait",0,1,1,3,3);
+    s.waitP[5]=WAIT_FAILED;sole(Kind::ApiFailure,"pair.process_final_wait",87,1,1,4,6);
 
     for(unsigned mask=0;mask<4;++mask) {
         {
