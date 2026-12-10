@@ -14,10 +14,11 @@ import re
 import struct
 from dataclasses import dataclass
 
-# Current-only stock fixed-view source inventory after retained/multipart raster
-# integration. Each entry is phase, Git blob, SHA-256 of Git LF bytes. Replay
+# Current-only stock fixed-view source inventory after the native-UHD
+# reader/export split. Each entry is phase, Git blob, SHA-256 of Git LF bytes. Replay
 # historical receipts only with their matching immutable checker and sources:
-# 89a55242 (25 entries), 431ca44a (20) and 56122628 (15). None is a fallback.
+# 7199a59c (previous 28), 89a55242 (25), 431ca44a (20), 56122628 (15).
+# No historical cohort is a fallback.
 # This is not a full build manifest; registering an operator or hashing its
 # source does not prove execution.
 MODEL_AUTHORITIES = {
@@ -25,14 +26,14 @@ MODEL_AUTHORITIES = {
         "stock lowering, fixed shader selection and camera constants", "84c2b06ea15e82ed258e99436d3806a8aac166bf",
         "809981b74dc1b67e778614f13a2ccc7dd194d007bcaca932f22cdc0f9b35f20d"),
     "tools/nw03_compiler.py": (
-        "parsed graph, typed operators and settings", "55ec957b043be3d7c5fb24c17347c309c6abae16",
-        "3563282af4dd21d8a890c9c57560bb988ddec334a88db8e5a610fd66dc319514"),
+        "parsed graph, typed operators and settings", "4a7b2e6c4fac284549e026466a2f23a39f7eda10",
+        "292afa09777ad4e1b7acd403d8d2e233b7e62cd028deb3514a5ad8ed165b4bc7"),
     "tools/nw05_optimizer.py": (
         "optimized graph and materialization", "806974be4dcfbee0712afe518bd4baa2955ed771",
         "724c1e8af8af06a5d5d9c505e880bd12dfd0718177947fcc971053986c5a6bf8"),
     "tools/nw05_export.py": (
-        "effective dimensions and backend selection", "ad40132b0230b47eecf8c1a8c99e9e91aef337b0",
-        "a473e5396f371824cdcd11541061dd02ea1ae2aba3413c790b00af49a8f4b3f0"),
+        "effective dimensions and backend selection", "80cb86af6c6479d71bb6b69ad83b67fe3b4b5c12",
+        "53032c988596f14a8322908b04d613634ba836724f77d0a217b62c19acae43b2"),
     "tools/nw11_contract.py": (
         "stock graph/config identity for header", "7f4c1f88413881462d9628b59c213325484bd36e",
         "716bd2f439a90cf72d2d3697573548baa4d2a34285087bd985a76f0901eeb9a8"),
@@ -52,11 +53,11 @@ MODEL_AUTHORITIES = {
         "parsed and optimized typed-operator registration", "d3ea403e4b12a1c2b72f5a75107e2ed2926af9e9",
         "e6b21ed5e0b0981bf9a2a6c9929a956fb822dbbf3173bc3b1118080a6b327747"),
     "tools/nwp_package.py": (
-        "package writer/reader and shared validation guards", "1fbf7cea07fb5ee965178bfc847b2f121c081a37",
-        "feeeb39a5e3b0c1f3a16f2e609952028be1a4e675683a4ca4b45ce5e86d6792c"),
+        "package writer/reader and shared validation guards", "49892390ce4ef926b0720c16d080255055b5b6e8",
+        "09e24312ad69de0dfa63828023bf678b8c42f6886179ede3b562665b6ff152df"),
     "tools/nwp_raster.py": (
-        "shared package family/advertisement guards", "b54ce8929c8af08f2376aa8c9006d35f6a705c97",
-        "2a4970e7ce61152a523e75c9dbb94703efc3d7ffd0f01c606fdef5a9d7b9d3d4"),
+        "shared package family/advertisement guards", "5c023bf6f80f1035e99ccfa71f4ff2c31840b4c8",
+        "ca5aa1f4631c6d3808560e593979eb78d83e337b9e2672856a60908c9beb04f5"),
     "tools/nw06_retained_contract.py": (
         "typed retained operator registry; stock selects none", "235d329a02d98004ab54a3783594c24d714ff96b",
         "1384ea7c95f44a8bb0091afd32e6e6b9b641183a5308d1191fd4c30f2eea31cc"),
@@ -64,8 +65,8 @@ MODEL_AUTHORITIES = {
         "family and role constants shared by registry and codec", "4233c4faad137604d73f077621aebcc4b8e7ef6b",
         "6c984f5ab42fc71e094aab25246646c5f0091c0cb93e031faae5b9c60ac28f35"),
     "tools/nwp_retained.py": (
-        "shared retained-package advertisement and initialization guards", "b287a860aa5c3ad1fcd7cb82f2722286fa4d9d7f",
-        "cfb42786b79fa8f859fced64255f6a76848357d98f1224d01f16bb56dfd0e0f9"),
+        "shared retained-package advertisement and initialization guards", "9b4c37e090bbba9fb3cb3ac7e24e27bb722c3f9f",
+        "de87607dcec81a2ad087f7346292f78cb3bb4d10e58d41011c18cf50ed91ef72"),
     "tools/nw05_schedule.py": (
         "logical schedule validation and retained report", "629a0e37f5ef1396f388779c157afd71dcfbc7bd",
         "877111ee9652da5b60c0b62e337c38194817d49de016cff0f34657c322e1d558"),
@@ -288,6 +289,88 @@ _STOCK_CAMERA = ((0, 0.0), (320000, 2.094395160675049),
                  (640000, 4.188790321350098), (960000, 6.2831854820251465))
 
 
+# Independently enrolled from production_loop.nwgraph and the fixed NW06
+# lowering (blob 84c2b06e); cross-checked against the offline NWP identified
+# below. Do not derive expected rows by inspecting the package being tested.
+_OUTPUT_BYTES = 1920 * 1080 * 16
+_STOCK_UINT_ROWS = (
+    (46, "nw06.params.14.tick", "frame", 0),
+    (54, "nw06.params.16.width", "frame", 1920),
+    (55, "nw06.params.16.height", "frame", 1080),
+    (56, "nw06.params.16.half_width", "frame", 960),
+    (57, "nw06.params.16.half_height", "frame", 540),
+    (64, "nw06.timeline.ticks_per_second", "frame", 48000),
+    (65, "nw06.timeline.duration_ticks", "frame", 960000),
+    (66, "nw06.timeline.frame_step_numerator", "frame", 800),
+    (67, "nw06.timeline.frame_step_denominator", "frame", 1),
+    (68, "nw06.timeline.stateless_scene", "frame", 1),
+    (69, "nw05.present.width", "initialization", 1920),
+    (70, "nw05.present.height", "initialization", 1080),
+)
+
+
+def _stock_frame_route(package):
+    # Fixed instruction positions are intentional: the evidence concerns only
+    # these particular binds, targets, timing and dispatches in the stock tape.
+    # This is neither a general interpreter nor an assertion about every row.
+    def table(slot, resource):
+        return (("u32", slot), ("string", "cbv_srv_uav"), ("resource_ref", resource))
+
+    def dispatch(x, y, shader):
+        return (("u32", x), ("u32", y), ("u32", 1), ("shader_ref", shader))
+
+    expected = (
+        (0, "frame.set_timeline", (("u32", 46), ("u64", 0))),
+        (10, "frame.set_graphics_root_signature", (("root_signature_ref", 6),)),
+        (11, "frame.set_graphics_root_constants", (("u32", 0), ("resource_ref", 14), ("u32", 8))),
+        (18, "frame.set_render_targets", (("resource_ref", 17), ("resource_ref", 15))),
+        (22, "frame.set_root_signature", (("root_signature_ref", 7),)),
+        (23, "frame.set_root_constants", (("u32", 0), ("resource_ref", 16), ("u32", 10))),
+        (24, "frame.set_descriptor_table", table(1, 17)),
+        (25, "frame.set_descriptor_table", table(3, 18)),
+        (26, "frame.dispatch", dispatch(120, 68, 8)),
+        (28, "frame.set_descriptor_table", table(2, 18)),
+        (29, "frame.set_descriptor_table", table(3, 19)),
+        (30, "frame.dispatch", dispatch(240, 135, 9)),
+    )
+    selected = {opcode for _, opcode, _ in expected}
+    actual = tuple((index, i.opcode, tuple((o.type, o.value) for o in i.operands))
+                   for index, i in enumerate(package.frame) if i.opcode in selected)
+    _require(actual == expected, "wrong stock timeline/dispatch bindings")
+    shaders = [(s.shader_id, s.entry_point, s.target, s.family, s.root_signature_id,
+                s.thread_group_x, s.thread_group_y, s.thread_group_z)
+               for s in package.shaders if s.shader_id in (8, 9)]
+    _require(shaders == [(8, "BloomCS", "cs_6_0", "compute.nw06.post", 7, 8, 8, 1),
+                         (9, "TonemapCS", "cs_6_0", "compute.nw06.post", 7, 8, 8, 1)],
+             "wrong stock dispatch pass")
+
+
+def _stock_fhd_operands(package):
+    from nwp_package import ParameterRecord, ResourceDescriptor
+
+    # The ordinary decoder permits many sizes; 64 MiB is its ordinary
+    # ceiling, NOT the value of the stock capability or allocation.
+    _require(package.capability.limit_max_buffer_bytes == _OUTPUT_BYTES,
+             "wrong stock FHD buffer capability")
+    output = [r for r in package.resources if r.resource_id == 19]
+    _require(output == [ResourceDescriptor(
+        19, "output", "buffer", "DXGI_FORMAT_R32_UINT", "uav", "compute.nw06.post",
+        binding_slot=0, binding_space=0, width=0, height=0, depth=0, array_size=1,
+        mip_levels=1, size_bytes=_OUTPUT_BYTES, flags=0)],
+             "wrong stock FHD output descriptor")
+    _require([(r.resource_id, r.name, r.kind, r.usage, r.width, r.height)
+              for r in package.resources if r.resource_id == 18] ==
+             [(18, "bloom", "texture2d", "uav_srv", 960, 540)],
+             "wrong stock bloom extent")
+    for index, name, phase, value in _STOCK_UINT_ROWS:
+        # Either key selects: a duplicate ID with a foreign name and a
+        # duplicate name with a different ID must both be rejected.
+        matches = [p for p in package.parameters if p.name == name or p.parameter_id == index]
+        _require(matches == [ParameterRecord(index, name, "uint", phase, 1, struct.pack("<I", value))],
+                 "wrong stock fixed parameter: " + name)
+    _stock_frame_route(package)
+
+
 def verify_decoded_stock_view(package):
     """Model/route witnesses only, not a general package validator or PE verifier."""
     import nwp_raster
@@ -332,6 +415,7 @@ def verify_decoded_stock_view(package):
                       (15, "depth", "texture2d", "dsv", 1920, 1080),
                       (17, "input", "texture2d", "rtv_srv", 1920, 1080)],
              "not the stock FHD instanced package shape")
+    _stock_fhd_operands(package)
     for index, (tick, angle) in enumerate(_STOCK_CAMERA):
         for label, param_id, typ, fmt, value in (
                 ("tick", 26 + index, "uint", "<I", tick),

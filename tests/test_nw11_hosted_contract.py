@@ -247,6 +247,7 @@ class TestStockRoute(unittest.TestCase):
     def setUpClass(cls):
         import nw03_compiler
         import nw05_optimizer
+        import film_resources
         import nwp_package
         import nwp_raster
         import nwp_retained
@@ -259,7 +260,9 @@ class TestStockRoute(unittest.TestCase):
         with ExitStack() as stack:
             stack.enter_context(mock.patch.dict(sys.modules, dict.fromkeys(dormant)))
             for module, name in ((nwp_raster, "parse_ownership"), (nwp_retained, "parse_ownership"),
-                                 (nw03_compiler, "_lower_film_shader"), (nwp_package, "_validate_cue_film"),
+                                 (nw03_compiler, "_lower_film_shader"), (nw03_compiler, "_native_uhd_document"),
+                                 (nw03_compiler, "_compile_native_uhd_model"),
+                                 (film_resources, "native_uhd_projection"), (nwp_package, "_validate_cue_film"),
                                  (nwp_package, "_film_overlay_clock")):
                 stack.enter_context(mock.patch.object(module, name, side_effect=AssertionError(name)))
             td = stack.enter_context(tempfile.TemporaryDirectory())
@@ -267,7 +270,26 @@ class TestStockRoute(unittest.TestCase):
             cls.optimized = nw05_optimizer.optimize_graph(cls.parsed)
             cls.materialized = cls.optimized.materialize_document(
                 generation_modes={}, apply_accepted_fusions=False)
+            # Shared allocation/advertisement guards DO execute. Observe their
+            # real results, rather than forcing False and concealing a route.
+            seen = {}
+            def observe(name):
+                original = getattr(nwp_package, name)
+                seen[name] = []
+                def wrapped(*args, **kwargs):
+                    result = original(*args, **kwargs)
+                    seen[name].append(result)
+                    return result
+                stack.enter_context(mock.patch.object(nwp_package, name, wrapped))
+            for name in ("_advertises_native_uhd_buffers", "_native_uhd_program", "_buffer_limit"):
+                observe(name)
             cls.package, cls.report = cls.export(cls.optimized, Path(td))
+            cls.guard_results = {name: set(values) for name, values in seen.items()}
+
+    def test_ordinary_export_evaluates_but_does_not_select_native_uhd(self):
+        self.assertEqual(self.guard_results, {"_advertises_native_uhd_buffers": {False},
+                                              "_native_uhd_program": {False},
+                                              "_buffer_limit": {64 * 1024 * 1024}})
 
     def test_graph_discriminators_in_all_three_stages(self):
         for label in ("parsed", "optimized", "materialized"):
@@ -416,6 +438,136 @@ class TestStockRoute(unittest.TestCase):
                     wire.decode_package(raw)
                 self.assertEqual({d["code"] for d in caught.exception.diagnostics},
                                  {"package_capability_instruction_mismatch"})
+
+    def test_valid_nonstock_fixed_parameters_fail_only_the_stock_witness(self):
+        import nwp_package as w
+
+        # All are legal ordinary packages. The unchanged FHD output, ordered
+        # draw/Present and camera keys cannot serve as proxies for these rows.
+        for index, value in ((46, 1), (54, 1912), (55, 1072), (56, 959), (57, 539),
+                             (64, 47999), (65, 960800), (66, 801), (67, 2), (68, 0),
+                             (69, 1912), (70, 1072)):
+            with self.subTest(index=index):
+                changed = replace(self.package, parameters=tuple(
+                    replace(p, value=struct.pack("<I", value)) if p.parameter_id == index else p
+                    for p in self.package.parameters))
+                model = w.decode_package(w.encode_package(changed))
+                with self.assertRaisesRegex(ValueError, "wrong stock fixed parameter"):
+                    verify_decoded_stock_view(model)
+
+    def test_decoded_parameter_id_name_type_and_phase_must_be_unique(self):
+        p = self.package
+        expected = next(row for row in p.parameters if row.name == "nw06.timeline.duration_ticks")
+        for changed in (replace(expected, parameter_id=999), replace(expected, name="different"),
+                        replace(expected, type="float"), replace(expected, phase="initialization"),
+                        replace(expected, component_count=2), replace(expected, timeline_step=1)):
+            with self.subTest(changed=changed):
+                rows = tuple(changed if row == expected else row for row in p.parameters)
+                with self.assertRaisesRegex(ValueError, "fixed parameter"):
+                    verify_decoded_stock_view(replace(p, parameters=rows))
+        for duplicate in (replace(expected, name="other"), replace(expected, parameter_id=999)):
+            with self.subTest(duplicate=duplicate), self.assertRaisesRegex(ValueError, "fixed parameter"):
+                verify_decoded_stock_view(replace(p, parameters=(*p.parameters, duplicate)))
+
+    def test_valid_nonstock_timeline_and_dispatch_fail_the_stock_route(self):
+        import nwp_package as w
+
+        for position, operand, new in ((0, 0, 47), (0, 1, 800),
+                                       (26, 0, 121), (26, 1, 67), (26, 2, 2),
+                                       (30, 0, 239), (30, 1, 134), (30, 2, 2),
+                                       (24, 2, 18), (29, 2, 18)):
+            with self.subTest(position=position, operand=operand):
+                rows = list(self.package.frame)
+                ops = list(rows[position].operands)
+                ops[operand] = replace(ops[operand], value=new)
+                rows[position] = replace(rows[position], operands=tuple(ops))
+                model = w.decode_package(w.encode_package(replace(self.package, frame=tuple(rows))))
+                with self.assertRaisesRegex(ValueError, "timeline/dispatch bindings"):
+                    verify_decoded_stock_view(model)
+
+        # Swapping both shader references keeps both live; changing just one
+        # would fail generic reachability before our independent pass check.
+        rows = list(self.package.frame)
+        left, right = rows[26], rows[30]
+        rows[26] = replace(left, operands=left.operands[:-1] + right.operands[-1:])
+        rows[30] = replace(right, operands=right.operands[:-1] + left.operands[-1:])
+        model = w.decode_package(w.encode_package(replace(self.package, frame=tuple(rows))))
+        with self.assertRaisesRegex(ValueError, "timeline/dispatch bindings"):
+            verify_decoded_stock_view(model)
+
+    def test_post_shader_identity_and_parameter_target_links(self):
+        p = self.package
+        for field, value in (("entry_point", "OtherCS"), ("root_signature_id", 6),
+                             ("thread_group_y", 4), ("family", "compute.other")):
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "dispatch pass"):
+                verify_decoded_stock_view(replace(p, shaders=tuple(
+                    replace(s, **{field: value}) if s.shader_id == 8 else s for s in p.shaders)))
+        for position, operand, new in ((10, 0, 7), (11, 1, 16), (18, 0, 18),
+                                       (23, 1, 14), (28, 2, 17), (29, 0, 2)):
+            with self.subTest(position=position), self.assertRaisesRegex(ValueError, "dispatch bindings"):
+                rows = list(p.frame)
+                ops = list(rows[position].operands)
+                ops[operand] = replace(ops[operand], value=new)
+                rows[position] = replace(rows[position], operands=tuple(ops))
+                verify_decoded_stock_view(replace(p, frame=tuple(rows)))
+
+    def test_valid_render_dimensions_do_not_imply_stock_extent(self):
+        import nwp_package as w
+
+        for rid, field, n, expected in ((15, "height", 1079, "instanced package shape"),
+                                        (17, "width", 1919, "instanced package shape"),
+                                        (18, "width", 959, "bloom extent")):
+            with self.subTest(resource=rid):
+                resources = tuple(replace(r, **{field: n}, size_bytes=r.size_bytes // getattr(r, field) * n)
+                                  if r.resource_id == rid else r
+                                  for r in self.package.resources)
+                model = w.decode_package(w.encode_package(replace(self.package, resources=resources)))
+                with self.assertRaisesRegex(ValueError, expected):
+                    verify_decoded_stock_view(model)
+
+    def test_general_ordinary_output_allocation_is_not_the_fixed_view(self):
+        import nwp_package as w
+
+        p = self.package
+        for size in (33177600 - 4, 33177600 + 4, 64 * 1024 * 1024):
+            with self.subTest(size=size):
+                cap = replace(p.capability, limit_max_buffer_bytes=size)
+                cap = replace(cap, profile_fingerprint=cap.computed_profile_fingerprint())
+                resources = tuple(replace(r, size_bytes=size) if r.resource_id == 19 else r
+                                  for r in p.resources)
+                model = w.decode_package(w.encode_package(replace(p, resources=resources, capability=cap)))
+                with self.assertRaisesRegex(ValueError, "buffer capability"):
+                    verify_decoded_stock_view(model)
+        # A same-size non-stock descriptor is independently rejected even when
+        # the capability check succeeded. This is a decoded-only control.
+        for delta in (dict(name="other"), dict(binding_slot=1), dict(flags=1), dict(format="DXGI_FORMAT_R32_FLOAT")):
+            with self.subTest(delta=delta), self.assertRaisesRegex(ValueError, "output descriptor"):
+                verify_decoded_stock_view(replace(p, resources=tuple(
+                    replace(r, **delta) if r.resource_id == 19 else r for r in p.resources)))
+
+    def test_wire_uhd_advertisement_and_resource_bounds_are_distinct(self):
+        import nwp_package as w
+
+        p = self.package
+        uhd = 3840 * 2160 * 16
+        for cap_size, output_size, expected in (
+                (uhd, 33177600, {"package_native_uhd_program", "package_capability_contradictory"}),
+                (64 * 1024 * 1024 + 1, 33177600, {"package_capability_contradictory"}),
+                (33177600, uhd, {"package_resource_dimensions"}),
+                (uhd, uhd, {"package_resource_dimensions"})):
+            with self.subTest(cap_size=cap_size, output_size=output_size):
+                cap = replace(p.capability, limit_max_buffer_bytes=cap_size)
+                cap = replace(cap, profile_fingerprint=cap.computed_profile_fingerprint())
+                resources = tuple(replace(r, size_bytes=output_size) if r.resource_id == 19 else r
+                                  for r in p.resources)
+                # Emit fresh checksums/fingerprint, then use an unmodified
+                # decoder. Refusal must not be a checksum or archive-SHA error.
+                with mock.patch.object(w, "_encode_capability", return_value=w._encode_capability(cap)), \
+                        mock.patch.object(w, "_encode_resources", return_value=w._encode_resources(resources)):
+                    raw = w.encode_package(p)
+                with self.assertRaises(w.PackageValidationError) as caught:
+                    w.decode_package(raw)
+                self.assertEqual({d["code"] for d in caught.exception.diagnostics}, expected)
 
     def test_retimed_valid_camera_fails_even_with_identical_angles(self):
         import nw03_compiler
