@@ -49,6 +49,13 @@ This is the editing-loop result, not a claim that full integration acquired
 the same coverage in 2m45s. Machine-readable evidence is in
 [iteration-and-delivery.v1.json](../../benchmarks/ci/iteration-and-delivery.v1.json).
 
+A second hosted observation on the complete native-UHD implementation,
+[48553518127, attempt 1](https://github.com/Bateriusz/nodewerk/actions/runs/48553518127),
+passed in **2m52s**, with 3s queue, 66s cached setup and 77s build/entry work.
+It tested merge `41c46cdfb27f6390ec69418baa0452ed3161ed51` at the same worker
+policy. Both observations show the intended short editing loop; neither
+substitutes for the explicit integration suite or postmerge production.
+
 Alternatives considered:
 
 * Keep broad CI on each push and tune caches/workers: leaves the observed
@@ -154,9 +161,13 @@ verification of the complete current-attempt immutable artifact set.
 
 Production has no PR or manual trigger. A main push associated with a merged
 PR starts `Production Demos`; direct main pushes without a merged PR do not
-request shipping. Its `demo-...-FHD-QHD-UHD-<source>` downloads appear separately
+request shipping. Its `demo-...-FHD-QHD-UHD-<source>-attempt-<attempt>` downloads appear separately
 for successfully verified demos. The intermediate `production-input-...`
 archives are not the published production result.
+
+A complete production rerun uses a new attempt identity, including in its final
+download names. Earlier independently verified peer artifacts remain immutable;
+do not overwrite them or combine them with a different attempt's receipt.
 
 GitHub exposes newly added manual workflow entry points after the workflow is
 present on the default branch. Before initial adoption, retain the automatic
@@ -230,7 +241,9 @@ requires them. A copied build cannot stand in for the second build.
 
 Publish one downloadable package per demo only after all three extents pass
 and a current-main freshness check still matches the planned revision. Reject
-a superseded source before publication, and cancel obsolete main runs.
+a superseded source before Windows setup and again before publication. Group
+duplicate production attempts by source and demo after planning; an old rerun
+or delayed matrix shard must never cancel a newer main revision's build.
 Include relative launch instructions, hashes, source identity and build-only
 claim boundaries. A failure in one demo does not suppress independently
 verified peers, but the overall production run remains failed. This does not
@@ -253,9 +266,13 @@ claim visual fidelity, audible synchronization or hardware performance.
 * Cache only verified portable tool payloads under the existing identity.
   Exact preinstalled MSVC/LLVM reuse remains. Do not cache opaque installed
   Microsoft toolchains, foreign object trees or previous-head proof results.
-* Cancel superseded PR Build runs within that PR and superseded production
-  runs within main. Explicit integration, diagnostics and hardware campaigns
-  have separate concurrency groups and retain their selected exact identity.
+* Cancel superseded PR Build runs within that PR. Production cancels duplicate
+  attempts only for the same source/demo after the current-main planning gate.
+  Delayed stale shards exit before Windows setup; already running older work
+  may finish but cannot publish as current production. Avoid a global main
+  cancellation group, because rerunning an obsolete push could cancel newer
+  valid work before its freshness check. Explicit integration, diagnostics and
+  hardware campaigns retain separate concurrency groups and exact identities.
 
 ## Verification and rollout
 

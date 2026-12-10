@@ -71,6 +71,51 @@
       "full_test_suite": false,
       "physical_execution": false,
       "url": "https://github.com/Bateriusz/nodewerk/actions/runs/48545741032"
+    },
+    {
+      "run": 48553518127,
+      "attempt": 1,
+      "job": 149176498200,
+      "pr": 172,
+      "head": "2ef7a1ef72ab2636ac8d4efe333313b321571b85",
+      "base": "7577edffcc455b11826f9ccaf5b4a344cf113f13",
+      "tested_merge": "41c46cdfb27f6390ec69418baa0452ed3161ed51",
+      "tree": "91b5f461fd63bd875ad04bd9e64a3ce2730a3142",
+      "conclusion": "success",
+      "created_at": "2026-12-10T13:11:29Z",
+      "job_started_at": "2026-12-10T13:11:32Z",
+      "completed_at": "2026-12-10T13:14:21Z",
+      "wall_seconds": 172,
+      "runner_seconds": 169,
+      "queue_seconds": 3,
+      "checkout_seconds": 13,
+      "source_identity_seconds": 5,
+      "windows_setup_seconds": 66,
+      "build_and_entry_checks_seconds": 77,
+      "windows_runners": 1,
+      "outer_build_workers": 1,
+      "ninja_jobs": 2,
+      "runner_label": "windows-2025",
+      "runner_image": "windows-2025-vs2026",
+      "runner_image_version": "20261207.335.1",
+      "portable_cache": {
+        "CMake": "CACHE_HIT",
+        "Ninja": "CACHE_HIT",
+        "DXC": "CACHE_HIT"
+      },
+      "preinstalled_exact": {
+        "MSVC": "19.44.35230",
+        "Windows SDK": "10.0.26100.0",
+        "LLVM": "20.1.8"
+      },
+      "targets": [
+        "nodewerkc",
+        "nw_procedural_image_player",
+        "nodewerk-studio-preview"
+      ],
+      "full_test_suite": false,
+      "physical_execution": false,
+      "url": "https://github.com/Bateriusz/nodewerk/actions/runs/48553518127"
     }
   ]
 }

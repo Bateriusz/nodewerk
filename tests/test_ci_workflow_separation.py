@@ -145,6 +145,21 @@ def test_native_uhd_qualification_reuses_integration_and_is_required_before_verd
     assert "native_uhd_smoke" not in workflow("pr-build.yml")
 
 
+def test_complete_production_retry_preserves_prior_immutable_peer_downloads():
+    publish = workflow("production-demo.yml").split(
+        "    - name: Publish one independently verified three-resolution demo\n", 1)[1]
+    template = re.search(r"^        name: (.+)$", publish, re.MULTILINE).group(1)
+    values = {"inputs.artifact_key": "demo-a", "inputs.source": "a" * 40}
+    def name(attempt):
+        context = {**values, "github.run_attempt": str(attempt)}
+        return re.sub(r"\$\{\{ ([a-z_.]+) \}\}", lambda match: context[match.group(1)], template)
+    first, repaired = name(1), name(2)
+    assert first != repaired, "a full rerun must not collide with a successful peer from attempt 1"
+    assert "FHD-QHD-UHD" in first and "a" * 40 in first
+    assert "overwrite:" not in publish.split("    - name: Record download identity", 1)[0]
+    assert "os.environ['GITHUB_RUN_ATTEMPT']" in publish
+
+
 def test_production_requires_a_merged_pr_for_the_current_main():
     context = main_context()
     merged = {"merged_at": "2026-12-10T12:00:00Z", "merge_commit_sha": "a" * 40,
@@ -164,7 +179,7 @@ def test_production_input_is_bound_to_exact_producer_and_current_attempt():
     plan = {"source": "a" * 40, "run": "123", "attempt": "2"}
     artifact = {"id": 88, "expired": False, "name": "production-input-demo-123-2", "digest": "sha256:" + "d" * 64,
                 "workflow_run": {"id": 123, "head_sha": "a" * 40}}
-    kwargs = {"context": context, "plan": plan, "artifact": artifact,
+    kwargs = {"index": 1, "context": context, "plan": plan, "artifact": artifact,
               "ARTIFACT_ID": "88", "ARTIFACT_KEY": "demo", "ARCHIVE_DIGEST": "d" * 64}
     assert run_guard("production-demo.yml", **kwargs).returncode == 0
     for key, value in (("attempt", "1"), ("run", "456"), ("source", "b" * 40)):
@@ -175,8 +190,8 @@ def test_production_input_is_bound_to_exact_producer_and_current_attempt():
 
 def test_production_freshness_is_rechecked_immediately_before_final_upload():
     context = main_context()
-    assert run_guard("production-demo.yml", index=1, context=context, PRODUCTION_SOURCE="a" * 40).returncode == 0
-    assert run_guard("production-demo.yml", index=1, context=context, PRODUCTION_SOURCE="a" * 40,
+    assert run_guard("production-demo.yml", index=2, context=context, PRODUCTION_SOURCE="a" * 40).returncode == 0
+    assert run_guard("production-demo.yml", index=2, context=context, PRODUCTION_SOURCE="a" * 40,
                      main={"sha": "b" * 40}).returncode != 0
     text = workflow("production-demo.yml")
     assert text.index("production_distribution.py verify") < text.index("Reject a superseded main") < text.index("id: delivered")
@@ -184,3 +199,20 @@ def test_production_freshness_is_rechecked_immediately_before_final_upload():
     assert "receipt_digest: ${{ steps.receipt.outputs.digest }}" in text
     assert "max-parallel: 4" in workflow("production.yml")
     assert "fail-fast: false" in workflow("production.yml")
+
+
+def test_stale_reruns_and_delayed_shards_cannot_cancel_newer_main_work():
+    production = workflow("production.yml")
+    assert "concurrency:" not in production.split("jobs:\n", 1)[0]
+    shard = production.split("  distribute:\n", 1)[1]
+    assert "needs: plan" in shard and "if: needs.plan.outputs.eligible == 'true'" in shard
+    group = re.search(r"^      group: (.+)$", shard, re.MULTILINE).group(1)
+    def key(sha):
+        return group.replace("${{ github.sha }}", sha).replace("${{ matrix.artifact_key }}", "demo-a")
+    assert key("a" * 40) != key("b" * 40), "an admitted old shard must not cancel newer source work"
+    context = main_context()
+    assert run_guard("production-demo.yml", context=context, PRODUCTION_SOURCE="a" * 40).returncode == 0
+    assert run_guard("production-demo.yml", context=context, PRODUCTION_SOURCE="a" * 40,
+                     main={"sha": "b" * 40}).returncode != 0
+    build = workflow("production-demo.yml").split("  verify-and-publish:\n", 1)[0]
+    assert build.index("Reject stale production") < build.index("uses: actions/checkout") < build.index("uses: ./.github/actions/windows-build")

@@ -29,6 +29,17 @@ jobs:
       archive_digest: ${{ steps.upload.outputs.artifact-digest }}
       receipt_digest: ${{ steps.receipt.outputs.digest }}
     steps:
+    - name: Reject stale production before checkout and Windows setup
+      uses: actions/github-script@v7
+      env:
+        PRODUCTION_SOURCE: ${{ inputs.source }}
+      with:
+        script: |
+          const {data: main} = await github.rest.repos.getCommit({...context.repo, ref: 'main'});
+          if (context.eventName !== 'push' || context.ref !== 'refs/heads/main' ||
+              context.sha !== process.env.PRODUCTION_SOURCE || main.sha !== process.env.PRODUCTION_SOURCE) {
+            throw new Error('Main moved; delayed production must not provision Windows tools or build');
+          }
     - uses: actions/checkout@v4
       with:
         ref: ${{ inputs.source }}
@@ -176,7 +187,7 @@ jobs:
       id: delivered
       uses: actions/upload-artifact@v4
       with:
-        name: demo-${{ inputs.artifact_key }}-FHD-QHD-UHD-${{ inputs.source }}
+        name: demo-${{ inputs.artifact_key }}-FHD-QHD-UHD-${{ inputs.source }}-attempt-${{ github.run_attempt }}
         path: build/production-distribution/
         if-no-files-found: error
         retention-days: 14
@@ -187,11 +198,13 @@ jobs:
         ARTIFACT_URL: ${{ steps.delivered.outputs.artifact-url }}
         ARCHIVE_DIGEST: ${{ steps.delivered.outputs.artifact-digest }}
         PRODUCTION_TARGET: ${{ inputs.target }}
+        PRODUCTION_SOURCE: ${{ inputs.source }}
       run: |
         python - <<'PY'
         import os
         with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as output:
             print(f"[{os.environ['PRODUCTION_TARGET']}: FHD, QHD, UHD]({os.environ['ARTIFACT_URL']})", file=output)
+            print(f"Source `{os.environ['PRODUCTION_SOURCE']}`, run `{os.environ['GITHUB_RUN_ID']}`, attempt `{os.environ['GITHUB_RUN_ATTEMPT']}`.", file=output)
             print(f"Archive SHA-256: `{os.environ['ARCHIVE_DIGEST']}`", file=output)
             print('Verified offline distribution; visual, audio-device and RTX performance claims require their own physical evidence.', file=output)
         PY
