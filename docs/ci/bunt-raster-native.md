@@ -30,8 +30,14 @@ write raw presented-output files. The witness therefore builds the existing
 and the root runtime's generated compute/display shader headers. It uses
 `--session` and `PackagePlayer.readbackPresentedOutput`; no native capture
 API, output-resolution adjustment inside the player or additional frame is
-introduced. This stock preview does not request the D3D12 debug layer; that
-fact is recorded separately from the job's existing NW-04 validation tests.
+introduced. The witness passes the preview's opt-in `--validation` flag to
+all eight sessions, covering the nine actual source frames and seven
+diagnostic frames. It retains the existing synchronous D3D12 InfoQueue
+messages in each session's `stderr.log`, including stopped sessions. The
+receipt records both the overall scope and each session's actual flag.
+This observes validation errors when execution stops; it does not explain or
+repair a fence timeout by itself. The preview's ordinary default and the
+separate FHD release comparison do not enable this flag.
 
 Each session receives one `render` command and acknowledges its result before
 the next command is submitted. The preview can continue after a non-device
@@ -81,7 +87,7 @@ retains its own owner, route and receipt.
 | `reader`, `fixture` | Measured executable hashes; the reader also binds its existing observer, generated runtime headers and debug-layer setting. |
 | `source`, `packages`, `diagnostic_manifest_sha256` | Parent/source-variant identity, exact output-setting changes, package hashes/flags/role counts and strict compile flags. Diagnostic packages stay explicitly labeled. |
 | `adapter`, `adapter_meaning` | Observed adapter IDs/LUID/software flag, driver string and Windows build; the same values must appear in all sessions. |
-| `sessions` | Actual argv, ready/rendered/shutdown events, package digest, per-tick raw readback hash/bytes/pixel counts and final statistics digest. |
+| `sessions` | Actual argv and debug-layer flag, ready/rendered/shutdown events, package digest, per-tick raw readback hash/bytes/pixel counts and final statistics digest. |
 | `diagnostics` | Independent geometry, image, LDR/depth and sampler verification result for exactly seven complete captures. |
 | `frame_budget`, `frames_submitted`, `frames_captured`, `capture_bytes` | Expected and observed workload. Successful runs require 16/16 and 786,432 raw bytes. |
 | `phase_limits_seconds`, `command_timeout_seconds`, `phase_seconds`, `elapsed_seconds` | Explicit operation/full-command bounds and measured elapsed work, including setup and cleanup. |

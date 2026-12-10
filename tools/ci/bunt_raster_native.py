@@ -303,7 +303,7 @@ def execute(args, receipt):
     receipt["reader"] = {"path": str(reader), "sha256": digest(reader),
                          "observer": "PackagePlayer.readbackPresentedOutput", "width": WIDTH, "height": HEIGHT,
                          "d3d12_debug_layer_requested": True,
-                         "d3d12_debug_layer_scope": "seven diagnostic sessions only",
+                         "d3d12_debug_layer_scope": "all sixteen small source and diagnostic captures",
                          "runtime_headers": {name: digest(args.runtime_build.resolve() / "shaders/generated" / name)
                              for name in ("compute_fixture_dxil.h", "display_fixture_dxil.h")}}
     phase(receipt, "offline-packages")
@@ -350,16 +350,16 @@ def execute(args, receipt):
     receipt["diagnostic_manifest_sha256"] = digest(manifest_path)
     phase(receipt, "native-capture")
     deadline = time.monotonic() + remaining(NATIVE_SECONDS)
-    source_run = capture_session(reader, package, TICKS, output / "source-captures", receipt, deadline, source=True)
+    # Separate hosted attempts stopped at the first source frame and the first
+    # diagnostic frame. Observe both paths with the existing synchronous
+    # D3D12 InfoQueue; this neither repairs nor explains either timeout.
+    source_run = capture_session(reader, package, TICKS, output / "source-captures", receipt, deadline,
+                                 source=True, validation=True)
     interior = [r["sha256"] for r in source_run["captures"] if r["tick"] not in BLACK_TICKS]
     need(len(set(interior)) == len(interior), "distinct authored source times produced identical interior frames")
     readbacks = {}
     for case in manifest["cases"]:
         folder = output / ("control-" + case["name"])
-        # Source frames passed on the first observed host, but its first tiny
-        # diagnostic timed out. Use the existing synchronous D3D12 InfoQueue
-        # reporting to retain validation messages if it recurs; no extra frame,
-        # shader mutation, shipping-timeout change or retry is introduced.
         capture_session(reader, diagnostics / case["package"], (case["tick"],), folder, receipt, deadline,
                         validation=True)
         readbacks[case["name"]] = folder / f"tick_{case['tick']}.rgba32f"

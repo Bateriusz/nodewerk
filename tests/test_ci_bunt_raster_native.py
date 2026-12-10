@@ -106,9 +106,11 @@ for line in sys.stdin:
     real_popen = subprocess.Popen
     monkeypatch.setattr(native.subprocess, "Popen",
                         lambda argv, **kwargs: real_popen([sys.executable, *argv], **kwargs))
-    for source, validation, ticks in ((True, False, native.TICKS), (False, True, (40000,))):
+    for label, source, validation, ticks in (("source", True, True, native.TICKS),
+                                             ("diagnostic", False, True, (40000,)),
+                                             ("default-off", True, False, native.TICKS)):
         receipt = {"sessions": [], "frames_submitted": 0, "frames_captured": 0}
-        folder = tmp_path / ("source" if source else "diagnostic")
+        folder = tmp_path / label
         with pytest.raises(ValueError, match="native frame stopped"):
             native.capture_session(reader, package, ticks, folder, receipt, time.monotonic() + 10,
                                    source=source, validation=validation)
