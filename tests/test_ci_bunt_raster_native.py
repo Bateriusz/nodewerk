@@ -5,11 +5,181 @@ import struct
 import subprocess
 import sys
 import time
+import shutil
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/ci"))
 import bunt_raster_native as native
+
+
+def _function(text, marker):
+    start = text.index(marker)
+    opening = text.index("{", start)
+    depth = 1
+    index = opening + 1
+    while depth:
+        depth += (text[index] == "{") - (text[index] == "}")
+        index += 1
+    return text[start:index]
+
+
+def test_actual_authoring_offline_wait_cli_admission_and_fence_control_flow(tmp_path):
+    """Compile the emitted call site, original wait and observer with fake OS calls.
+
+    This checks the actual CLI/config/return path, not native GPU behavior.
+    """
+    root = Path(__file__).resolve().parents[1]
+    sys.path.insert(0, str(root / "tools"))
+    import nw08_authoring_runtime_overlay as overlay
+    original = {name: (root / "src/player" / name).read_bytes() for name in ("package_player.h", "package_player.cpp")}
+    generated = tmp_path / "overlay"
+    overlay.generate(root, generated)
+    assert all((root / "src/player" / name).read_bytes() == raw for name, raw in original.items())
+    assert all(b"offline_frame_wait_ms" not in raw for raw in original.values())
+    text = (generated / "package_player.cpp").read_text()
+    host = (root / "src/studio/nw_studio_preview_host.cpp").read_text()
+    cli = host[host.index("struct Options {"):host.index("void AppendJsonEscaped(")]
+    admission = _function(text, "if (config_.offline_frame_wait_ms == 0u")
+    trace = _function(text, "struct StudioFenceTrace") + ";\n"
+    # Conditional alternatives contain two opening braces for one compiled
+    # branch; use the actual following declaration boundary, not raw braces.
+    wait = text[text.index("ExitCode WaitForFenceValue("):text.index(
+        '\n#if NW_STUDIO_NATIVE_OBSERVATION\n#include "studio/nw_studio_native_observation.h"')]
+    observer = _function((root / "src/studio/nw_studio_native_observation.h").read_text(), "ExitCode ObserveStudioFenceWait(")
+    start = text.rfind("        const ExitCode wait =", 0, text.index('ObserveStudioFenceWait("frame_wait"'))
+    call = text[start:text.index("        if (wait != ExitCode::Success)", start)]
+    # Only the two alternatives of the final synchronous frame wait use the override.
+    assert text.count("state->fence_event, config_.offline_frame_wait_ms") == 2
+    assert 'constexpr DWORD kFenceTimeoutMs = 5000u;' in original["package_player.cpp"].decode()
+    program = tmp_path / "offline_wait.cpp"
+    program.write_text(r'''#include <cassert>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#define NW08_AUTHORING_RUNTIME 1
+#define NW_STUDIO_NATIVE_OBSERVATION 1
+#include "package_player.h"
+using nw::player::ExitCode;
+using nw::player::PlayerConfig;
+using HANDLE=void*;
+using DWORD=std::uint32_t;
+using HRESULT=std::int32_t;
+using BOOL=int;
+constexpr HRESULT S_OK=0;
+constexpr DWORD WAIT_FAILED=0xffffffffu,WAIT_TIMEOUT=0x102u,WAIT_OBJECT_0=0u;
+constexpr bool FAILED(HRESULT hr){return hr<0;}
+struct LARGE_INTEGER {long long QuadPart=0;};
+static unsigned waits=0,removals=0;
+static DWORD completion_ms=6000,forced_wait=WAIT_OBJECT_0;
+static bool block=false,clock_valid=true;
+static DWORD last_timeout=0;
+static int QueryPerformanceFrequency(LARGE_INTEGER* out){out->QuadPart=1000;return clock_valid;}
+static int QueryPerformanceCounter(LARGE_INTEGER* out){static long long qpc=0;out->QuadPart=++qpc;return clock_valid;}
+static DWORD GetLastError(){return 6;}
+static DWORD WaitForSingleObject(HANDLE h,DWORD ms){
+    assert(h);++waits;last_timeout=ms;
+    if(block){std::puts("WAIT_ENTERED");std::fflush(stdout);(void)std::getchar();}
+    return forced_wait!=WAIT_OBJECT_0?forced_wait:(ms>=completion_ms?WAIT_OBJECT_0:WAIT_TIMEOUT);
+}
+struct ID3D12Fence {
+    std::uint64_t before=23,after=24;
+    unsigned reads=0,events=0;
+    HRESULT event_result=S_OK;
+    std::uint64_t GetCompletedValue(){return reads++?after:before;}
+    HRESULT SetEventOnCompletion(std::uint64_t target,HANDLE h){assert(target==24 && h);++events;return event_result;}
+};
+struct ID3D12Device {HRESULT reason=S_OK; HRESULT GetDeviceRemovedReason(){return reason;}};
+static void ObserveStudioRemoval(ID3D12Device*,const char*,HRESULT,bool& reported){++removals;reported=true;}
+''' + trace + wait + "\n" + observer + r'''
+struct State {ID3D12Fence* fence;ID3D12Device* device;HANDLE fence_event;bool device_removal_observed=false;};
+static ExitCode submit(const PlayerConfig& config_,State* state,std::uint64_t fence_value){
+''' + call + r'''
+    return wait;
+}
+template<class... Args> ExitCode Fail(ExitCode code,Args&&...){return code;}
+static ExitCode admit(const PlayerConfig& config_){
+''' + admission + r'''
+    return ExitCode::Success;
+}
+''' + cli + r'''
+int main(int argc,char** argv){
+    if(argc>1 && std::strcmp(argv[1],"parse")==0){
+        Options options;
+        if(!ParseArgs(argc-1,argv+1,&options))return 2;
+        std::printf("%u\n",options.offline_frame_wait_ms);return 0;
+    }
+    PlayerConfig config;
+    assert(config.offline_frame_wait_ms==5000 && admit(config)==ExitCode::Success);
+    int event=1; ID3D12Fence fence;ID3D12Device device;State state{&fence,&device,&event};
+    auto run=[&](ExitCode expected){
+        fence.reads=0;fence.events=0;const auto before=waits;
+        assert(submit(config,&state,24)==expected);
+        assert(waits-before==(fence.before==UINT64_MAX || FAILED(fence.event_result)?0u:1u));
+    };
+    if(argc>1){
+        assert(std::strcmp(argv[1],"block")==0);block=true;
+        config.headless=true;config.wait_for_gpu_each_frame=true;
+        config.offline_frame_wait_ms=360000;config.observe_native_failure=true;
+        run(ExitCode::Success);return 0;
+    }
+    run(ExitCode::ExecutionFenceTimeout);assert(last_timeout==5000);
+    config.offline_frame_wait_ms=360000;
+    assert(admit(config)==ExitCode::InvalidArguments);
+    config.headless=true;assert(admit(config)==ExitCode::InvalidArguments);
+    config.wait_for_gpu_each_frame=true;assert(admit(config)==ExitCode::Success);
+    run(ExitCode::Success);assert(last_timeout==360000);
+    config.observe_native_failure=true;run(ExitCode::Success);
+    forced_wait=WAIT_TIMEOUT;run(ExitCode::ExecutionFenceTimeout);
+    forced_wait=WAIT_FAILED;run(ExitCode::GpuSubmissionFailed);
+    forced_wait=WAIT_OBJECT_0;fence.event_result=static_cast<HRESULT>(0x80070057u);run(ExitCode::GpuSubmissionFailed);
+    fence.event_result=S_OK;fence.before=UINT64_MAX;run(ExitCode::DeviceRemoved);
+    fence.before=23;fence.after=UINT64_MAX;device.reason=static_cast<HRESULT>(0x887A0005u);
+    run(ExitCode::Success);assert(removals>=2); // Original call return stays unchanged.
+    fence.after=24;device.reason=S_OK;clock_valid=false;run(ExitCode::Success);
+    for(auto invalid:{0u,360001u,UINT32_MAX}){config.offline_frame_wait_ms=invalid;assert(admit(config)==ExitCode::InvalidArguments);}
+    return 0;
+}
+''')
+    cxx = shutil.which("c++") or shutil.which("clang++")
+    assert cxx, "compiled offline wait control-flow test requires the configured C++ compiler"
+    binary = tmp_path / ("offline_wait.exe" if sys.platform == "win32" else "offline_wait")
+    built = subprocess.run([cxx, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-I", str(generated),
+                            "-I", str(root / "src"), "-I", str(root / "src/player"), str(program), "-o", str(binary)],
+                           capture_output=True, text=True, timeout=60)
+    assert built.returncode == 0, built.stdout + built.stderr
+    run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=10, check=True)
+    assert "NW_NATIVE_FENCE_BEGIN=" in run.stderr and "exit:50" in run.stderr and "exit:51" in run.stderr
+    base = [str(binary), "parse", "--package", "unit.nwp"]
+    assert subprocess.run(base, capture_output=True, text=True, check=True).stdout == "0\n"
+    capture = ["--session", "--capture-dir", "unit"]
+    for value in ("1", "5000", "360000"):
+        assert subprocess.run([*base, *capture, "--offline-frame-wait-ms", value], capture_output=True,
+                              text=True, check=True).stdout == value + "\n"
+    for suffix in (["--offline-frame-wait-ms", "6000"],
+                   [*capture, "--visible", "--offline-frame-wait-ms", "6000"],
+                   ["--session", "--offline-frame-wait-ms", "6000"],
+                   *[[*capture, "--offline-frame-wait-ms", value] for value in
+                     ("0", "-1", "+1", "1x", "360001", "4294967295", "18446744073709551616", "")],
+                   [*capture, "--offline-frame-wait-ms", "6000", "--offline-frame-wait-ms", "6000"]):
+        assert subprocess.run([*base, *suffix], capture_output=True, timeout=5).returncode == 2
+    # A real pipe observes the actual flushed pre-wait record while the exact
+    # compiled observer is still inside its mocked OS wait (no return yet).
+    log = tmp_path / "blocking.log"
+    with log.open("wb") as errors:
+        process = subprocess.Popen([str(binary), "block"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors)
+        try:
+            assert process.stdout.readline().rstrip(b"\r\n") == b"WAIT_ENTERED"
+            evidence = log.read_bytes()
+            assert b"NW_NATIVE_FENCE_BEGIN=" in evidence and b"NW_NATIVE_FENCE=" not in evidence
+            assert len(evidence) <= native.wait_observation.MAX_LINE
+            process.communicate(b"\n", timeout=5)
+            assert process.returncode == 0
+        finally:
+            if process.poll() is None:process.kill();process.wait(timeout=5)
+    assert b"NW_NATIVE_FENCE=" in log.read_bytes()
 
 
 def test_native_toolchain_accepts_observed_pinned_dll_banner_only(tmp_path, monkeypatch):
@@ -106,9 +276,11 @@ for line in sys.stdin:
     real_popen = subprocess.Popen
     monkeypatch.setattr(native.subprocess, "Popen",
                         lambda argv, **kwargs: real_popen([sys.executable, *argv], **kwargs))
-    for source, validation, ticks in ((True, False, native.TICKS), (False, True, (40000,))):
+    for label, source, validation, ticks in (("source", True, True, native.TICKS),
+                                             ("diagnostic", False, True, (40000,)),
+                                             ("default-off", True, False, native.TICKS)):
         receipt = {"sessions": [], "frames_submitted": 0, "frames_captured": 0}
-        folder = tmp_path / ("source" if source else "diagnostic")
+        folder = tmp_path / label
         with pytest.raises(ValueError, match="native frame stopped"):
             native.capture_session(reader, package, ticks, folder, receipt, time.monotonic() + 10,
                                    source=source, validation=validation)
