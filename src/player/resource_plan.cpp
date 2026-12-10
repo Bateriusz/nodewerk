@@ -357,6 +357,13 @@ std::map<std::uint32_t, DerivedResourceUse> DeriveResourceUses(
         bound_by_root;
     std::uint32_t active_root_signature_id = 0u;
     std::uint64_t frame_index = 0u;
+    std::set<std::uint32_t> explicit_pipelines;
+    for (const auto& instruction : pkg.initialization)
+        if (instruction.opcode == "init.create_graphics_pipeline_state" && instruction.operands.size() == 6u)
+            explicit_pipelines.insert(instruction.operands[0].u32);
+    bool explicit_pipeline = false;
+    std::vector<std::uint32_t> indexed_mesh;
+    std::vector<std::uint32_t> attachments;
     auto mark = [&](std::uint32_t resource_id, bool read, bool write) {
         auto it = uses.find(resource_id);
         if (it == uses.end()) return;
@@ -380,7 +387,18 @@ std::map<std::uint32_t, DerivedResourceUse> DeriveResourceUses(
             }
             return values;
         };
-        if (instruction.opcode == "frame.set_root_signature" ||
+        if (instruction.opcode == "frame.select_cue") {
+            active_root_signature_id = 0u;
+            bound_by_root.clear();
+            indexed_mesh.clear();
+            attachments.clear();
+            explicit_pipeline = false;
+        } else if (instruction.opcode == "frame.set_graphics_pipeline") {
+            explicit_pipeline = !instruction.operands.empty() &&
+                explicit_pipelines.count(instruction.operands[0].u32) != 0u;
+        } else if (instruction.opcode == "frame.set_indexed_mesh") {
+            indexed_mesh = refs();
+        } else if (instruction.opcode == "frame.set_root_signature" ||
             instruction.opcode == "frame.set_graphics_root_signature") {
             const std::uint32_t root_id =
                 instruction.operands.empty() ? 0u
@@ -426,6 +444,8 @@ std::map<std::uint32_t, DerivedResourceUse> DeriveResourceUses(
             }
         } else if (instruction.opcode == "frame.set_render_targets") {
             std::vector<std::uint32_t> ids = refs();
+            attachments = ids;
+            indexed_mesh.clear();
             if (!ids.empty()) mark(ids[0], false, true);
             if (ids.size() > 1u) mark(ids[1], false, true);
         } else if (instruction.opcode == "frame.execute_indirect") {
@@ -437,9 +457,13 @@ std::map<std::uint32_t, DerivedResourceUse> DeriveResourceUses(
                     mark(resource_binding.first, true, false);
                 }
             }
+            if (explicit_pipeline) {
+                for (const auto id : indexed_mesh) mark(id, true, false);
+                for (const auto id : attachments) mark(id, true, true);
+            }
             for (const auto& resource : pkg.resources) {
-                if (resource.name == "vertices" ||
-                    resource.name == "indices") {
+                if (!explicit_pipeline && (resource.name == "vertices" ||
+                    resource.name == "indices")) {
                     mark(resource.resource_id, true, false);
                 }
             }

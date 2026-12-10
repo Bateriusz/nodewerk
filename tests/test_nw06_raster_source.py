@@ -1,0 +1,108 @@
+"""Source-derived opening controls; no native/GPU execution is implied."""
+from copy import deepcopy
+import hashlib
+import json
+from pathlib import Path
+import sys
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+import nw03_compiler as compiler
+import nw06_raster as raster
+import nw06_raster_mesh as mesh
+
+SOURCE = ROOT / "samples/candytron-opening/bunt.nwgraph"
+
+
+@pytest.fixture(scope="module")
+def document():
+    return compiler.load_graph(SOURCE)
+
+
+def triangle_digest(level, rotate=False):
+    rows=[]
+    for face in level.faces:
+        if rotate: face=face[1:]+face[:1]
+        for indices in ((0,1,2),(0,2,3)):
+            t=[tuple(round(v,10) for v in level.positions[face[i]]) for i in indices]
+            rows.append(min(tuple(t[i:]+t[:i]) for i in range(3)))
+    return hashlib.sha256(json.dumps(sorted(rows),separators=(",",":")).encode()).hexdigest()
+
+
+def test_source_ordered_geometry_and_quad_diagonal(document):
+    scene=raster.read(document)
+    assert [(len(x.positions),len(x.faces)) for x in scene.levels]==[(18,16),(66,64),(258,256)]
+    # Independent pinned-source face mutation control: full oriented triangle
+    # coordinates, rounded to 1e-10 only for ordinary reference sum order.
+    expected="aa8d152a1b7f192a3f1c3455c452b2ce278c85a0df5cae2c92b9ce0474eccf0c"
+    assert triangle_digest(scene.levels[-1])==expected
+    assert triangle_digest(scene.levels[-1],rotate=True)!=expected
+    normals,edge2,normal2=scene.levels[-1].normals()
+    assert edge2==pytest.approx(.0023638997852347757,abs=1e-14)
+    assert normal2**.5==pytest.approx(2.1336698438123167,abs=1e-12)
+    assert all(mesh.dot(n,n)==pytest.approx(1,abs=1e-13) for n in normals)
+
+
+def test_source_clock_framing_and_late_layer(document):
+    scene=raster.read(document)
+    assert scene.viewport==(240,0,1440,1080)
+    assert scene.camera["projection_scale"]==(2.2578125,3.0096638202667236)
+    assert scene.source_time(40000)==(36750,15019)
+    assert scene.source_time(60000)==(55125,22528)
+    assert scene.source_time(174542)==scene.source_time(0xffffffff)==(160360,65536)
+    assert len(scene.layers[0].ticks)==1930
+    assert [scene.layers[0].codes(t) for t in (30000,40000,60000,100000,140000)]==[
+        (171,160,150),(255,255,255),(128,207,255),(0,68,211),(0,200,72)]
+    assert len(scene.textures[0]["layers"])==6
+    assert len(scene.textures[1]["layers"][0]["edges"])==3
+
+
+@pytest.mark.parametrize("node,key,value,reason",[
+    ("box","scale",["1e-40","-.5","-.7"],"normal binary32"),
+    ("glow_material","uv_translation",["1e37","0","0"],"packed value"),
+    ("smooth","iterations",["3"],"integer"),
+    ("point","attenuation",["1","1","0"],"constant"),
+])
+def test_unsupported_numeric_inputs_reject_before_lowering(document,node,key,value,reason):
+    changed=deepcopy(document);changed.nodes[node].params[key]=value
+    with pytest.raises(ValueError,match=reason): raster.read(changed)
+    assert any(x["code"]=="invalid_raster_source" for x in compiler.validate_graph_document(changed))
+
+
+def test_nested_track_glyph_and_unknown_fields_reject(document):
+    changed=deepcopy(document)
+    raw=json.loads(changed.nodes["scene"].params["transforms"][0])
+    raw["stages"][1]["x_scale_track"]["offset_end"]=-7
+    changed.nodes["scene"].params["transforms"]=[json.dumps(raw)]
+    with pytest.raises(ValueError,match="singular"): raster.read(changed)
+    changed=deepcopy(document)
+    raw=json.loads(changed.nodes["digits"].params["recipe"][0])
+    raw["layers"][0]["placements"][0]["origin_q16"][0]=True
+    changed.nodes["digits"].params["recipe"]=[json.dumps(raw)]
+    with pytest.raises(ValueError,match="integer"): raster.read(changed)
+    raw["layers"][0]["unowned_payload"]="bitmap"
+    changed.nodes["digits"].params["recipe"]=[json.dumps(raw)]
+    with pytest.raises(ValueError,match="expected fields"): raster.read(changed)
+
+
+def test_source_roundtrip_and_edit_controls(document):
+    text=compiler.emit_semantic_graph_text(document)
+    reopened,diagnostics=compiler.parse_graph_text(text)
+    assert not diagnostics
+    assert raster.read(reopened)==raster.read(document)
+    changed=deepcopy(reopened);changed.nodes["smooth"].params["iterations"]=["1"]
+    assert len(raster.read(changed).levels[-1].positions)==66
+    changed=deepcopy(reopened)
+    raw=json.loads(changed.nodes["glow"].params["recipe"][0]);raw["layers"][0]["center"][0]=.625
+    changed.nodes["glow"].params["recipe"]=[json.dumps(raw)]
+    assert raster.read(changed).textures!=raster.read(document).textures
+    changed.nodes["box"].params["scale"][0]="-.875"
+    assert raster.read(changed).levels[-1].positions!=raster.read(document).levels[-1].positions
+
+
+def test_dead_side_closure_rejects(document):
+    changed=deepcopy(document);node=deepcopy(changed.nodes["glow"]);node.node_id="unused"
+    changed.nodes[node.node_id]=node
+    with pytest.raises(ValueError,match="dead side"): raster.read(changed)

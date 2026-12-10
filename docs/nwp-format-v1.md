@@ -221,6 +221,27 @@ required `b0`/`u0` bindings, unknown pass families, and undeclared formats are
 rejected. Later pass families must document their own fixed convention in this
 file and in `PASS_FAMILY_BINDINGS` sources before emission.
 
+### Explicit LDR raster state
+
+The additive `init.create_graphics_pipeline_state` instruction takes a vertex
+shader, pixel shader, root signature, color resource, depth resource and uint32
+state. Its attachment pair is matching single-mip, single-slice RGBA8 UNORM and
+D32 textures. Bits 0–1 select replace (0) or ONE+ONE add (1); bits 2 and 3
+enable depth read and write, with write requiring read. Bits 4–5 select back
+(0), front (1) or no culling (2). All other states reject. Winding remains
+clockwise and the depth comparison is less/equal. The older graphics-pipeline
+instruction keeps its existing formats, state and buffer selection.
+
+New-state pipelines require `frame.set_indexed_mesh` with explicit vertex and
+index resource references. The checked ABI is 32-byte position/normal/UV
+vertices and uint32 triangle indices. They never select buffers by global
+resource name. `frame.set_viewport_scissor(x,y,width,height)` takes four uint32
+values and requires a positive rectangle inside the currently bound targets.
+Binding render targets clears once and starts a fresh explicit-mesh epoch.
+Multiple material draws reuse those attachments; they must not bind or clear
+them between passes. These are literal opcode extensions: old players reject
+unsupported instructions through the capability contract before execution.
+
 ## Shader and root-signature payloads
 
 `SHDR` stores raw complete DXIL containers, not source or intermediate

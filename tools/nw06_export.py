@@ -509,6 +509,8 @@ def build_package(
     height: int,
     allow_test_payloads: bool,
 ) -> nwp.NwpPackage:
+    if any(n.operator_id == "nw.render.raster_passes" for n in document.nodes.values()):
+        raise nw03.CompilerError("procedural raster-pass execution is not available in this export path")
     source_settings = _admit_raster_settings(document, width, height)
     optimized = replace(optimized, settings=nw03.normalise_nw06_settings(optimized.settings))
     nodes = document.nodes
@@ -1173,6 +1175,8 @@ def compile_profile_package(
     width: int = 256,
     height: int = 256,
 ) -> tuple[bytes, nwp.NwpPackage, dict[str, Any]]:
+    if any(n.operator_id == "nw.render.raster_passes" for n in document.nodes.values()):
+        raise nw03.CompilerError("procedural raster-pass execution is not available in this export path")
     # Validate direct callers before creating outputs or invoking DXC.
     _admit_raster_settings(document, width, height)
     optimized = replace(optimized, settings=nw03.normalise_nw06_settings(optimized.settings))

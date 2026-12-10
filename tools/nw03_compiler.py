@@ -900,6 +900,17 @@ PARAM_RULES: dict[str, dict[str, dict[str, Any]]] = {
     },
 }
 
+import nw06_raster_contract as _raster_contract
+KNOWN_OPERATORS.update(_raster_contract.RASTER_OPERATORS)
+for _op, (_type, _residency, _inputs, _params) in _raster_contract.OPERATORS.items():
+    OPERATOR_INPUTS[_op] = set(_inputs)
+    _out = "image" if _op == "nw.render.raster_passes" else "out"
+    OUTPUT_PORTS[_op] = {_out}
+    PORT_SPECS[_op] = {
+        "inputs": {name: (typ, 1, residency) for name, (typ, residency) in _inputs.items()},
+        "outputs": {_out: (_type, 1, _residency)},
+    }
+
 SHADER_SEED_BEHAVIORS = {
     "nw.control.seed": {"explicit", "derived-from-graph", "node-id", "derived"},
     "nw.proc.hash_noise": {"explicit", "derived", "derived-from-upstream"},
@@ -1972,6 +1983,14 @@ def _validate_film_composition_params(node: GraphNode) -> list[dict[str, Any]]:
 
 
 def _validate_node_parameters(node: GraphNode) -> list[dict[str, Any]]:
+    if node.operator_id in _raster_contract.RASTER_OPERATORS:
+        import nw06_raster
+        try:
+            nw06_raster.node_values(node)
+            return []
+        except (ValueError, TypeError, OverflowError) as exc:
+            return [_diagnostic("invalid_raster_source", str(exc), node_id=node.node_id,
+                                operator_id=node.operator_id)]
     if node.operator_id in FILM_COMPOSITION_OPERATORS:
         return _validate_film_composition_params(node)
     diagnostics: list[dict[str, Any]] = []
@@ -2470,6 +2489,7 @@ def validate_graph_document(document: GraphDocument) -> list[dict[str, Any]]:
         diagnostics.extend(_validate_node_parameters(node))
         input_specs = PORT_SPECS.get(node.operator_id, {}).get("inputs", {})
         required_inputs = set(input_specs)
+        required_inputs.difference_update(_raster_contract.OPTIONAL_INPUTS.get(node.operator_id, ()))
         if node.operator_id == FILM_COMPOSITION_ROOT:
             required_inputs.discard("coda")  # score-end is an ordinary film ending
         for missing in sorted(required_inputs - set(node.inputs)):
@@ -2640,6 +2660,12 @@ def validate_graph_document(document: GraphDocument) -> list[dict[str, Any]]:
                 except (ValueError,TypeError,KeyError,IndexError,AttributeError,OverflowError) as exc:
                     diagnostics.append(_diagnostic("invalid_geometry_precision",str(exc),node_id=n.node_id,
                                                    operator_id=n.operator_id,port_id="geometry"))
+    if not diagnostics and any(n.operator_id in _raster_contract.RASTER_OPERATORS for n in document.nodes.values()):
+        import nw06_raster
+        try:
+            nw06_raster.read(document)
+        except (ValueError, TypeError, KeyError, IndexError, OverflowError) as exc:
+            diagnostics.append(_diagnostic("invalid_raster_source", str(exc)))
     return diagnostics
 
 

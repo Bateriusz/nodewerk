@@ -37,6 +37,12 @@ def modify(p,func):
     doc=json.loads(p.read_bytes());func(doc);p.write_text(json.dumps(doc))
 def test_exact_fixture_preflight_and_missing_optional_projects(tmp_path):
     root=repo(tmp_path); c=rs.catalog(root);assert set(c)=={FIX}
+    for path in rs.SOURCE_ONLY_INPUTS:
+        target=root/path;target.parent.mkdir(parents=True,exist_ok=True);target.write_text("source proof")
+    commit(root)
+    assert rs.catalog(root)==c
+    assert rs.removed_inputs(c,list(rs.SOURCE_ONLY_INPUTS),root,None)=={}
+    assert not rs.owned(c).intersection(rs.SOURCE_ONLY_INPUTS)
     folder=tmp_path/"edit"; delivery.stage_sources(root,c[FIX],folder)
     delivery.preflight_sources(folder,FIX,c[FIX])
     film=delivery.composition(folder,FIX,c[FIX]);assert film.score_end==12000 and len(film.clips)==1

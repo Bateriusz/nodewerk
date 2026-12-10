@@ -1721,6 +1721,10 @@ std::vector<OperandContract> InstructionContracts() {
         {"init.create_graphics_pipeline", "initialization",
          {OperandType::ShaderRef, OperandType::ShaderRef,
           OperandType::RootSignatureRef}},
+        {"init.create_graphics_pipeline_state", "initialization",
+         {OperandType::ShaderRef, OperandType::ShaderRef,
+          OperandType::RootSignatureRef, OperandType::ResourceRef,
+          OperandType::ResourceRef, OperandType::U32}},
         {"init.upload_resource", "initialization", {OperandType::ResourceRef}},
         {"init.upload_history_state", "initialization",
          {OperandType::ResourceRef, OperandType::U32}},
@@ -1750,6 +1754,10 @@ std::vector<OperandContract> InstructionContracts() {
          {OperandType::ResourceRef, OperandType::ResourceRef}},
         {"frame.execute_indirect", "frame",
          {OperandType::ResourceRef, OperandType::U32}},
+        {"frame.set_indexed_mesh", "frame",
+         {OperandType::ResourceRef, OperandType::ResourceRef}},
+        {"frame.set_viewport_scissor", "frame",
+         {OperandType::U32, OperandType::U32, OperandType::U32, OperandType::U32}},
         {"frame.barrier", "frame",
          {OperandType::U32, OperandType::ResourceRef}},
         {"frame.dispatch", "frame",
@@ -1801,6 +1809,7 @@ bool ValidateInstructions(
     }
     bool has_active_root_signature = false;
     std::uint32_t active_root_signature_id = 0u;
+    const ResourceDescriptor* active_color = nullptr;
     for (std::size_t index = 0; index < instructions.size(); ++index) {
         const auto& instruction = instructions[index];
         const OperandContract* contract = nullptr;
@@ -1824,6 +1833,7 @@ bool ValidateInstructions(
         if (instruction.opcode == "frame.select_cue") {
             has_active_root_signature = false;
             active_root_signature_id = 0u;
+            active_color = nullptr;
         }
 #endif
         if (phase != contract->phase) {
@@ -1835,6 +1845,58 @@ bool ValidateInstructions(
             error("package_instruction_operand_count",
                   "instruction '" + instruction.opcode + "' has the wrong operand count");
             continue;
+        }
+        if (instruction.opcode == "frame.set_render_targets") {
+            active_color = nullptr;
+            for (const auto& resource : resources)
+                if (resource.resource_id == instruction.operands[0].u32) active_color = &resource;
+        }
+        if (instruction.opcode == "frame.set_viewport_scissor") {
+            const auto x = instruction.operands[0].u32, y = instruction.operands[1].u32;
+            const auto width = instruction.operands[2].u32, height = instruction.operands[3].u32;
+            if (active_color == nullptr || width == 0u || height == 0u ||
+                x > active_color->width || y > active_color->height ||
+                width > active_color->width - x || height > active_color->height - y) {
+                error("package_viewport_scissor", "viewport/scissor must be positive and inside this block's bound color target");
+            }
+        }
+        if (instruction.opcode == "init.create_graphics_pipeline_state" &&
+            instruction.operands[3].type == OperandType::ResourceRef &&
+            instruction.operands[4].type == OperandType::ResourceRef &&
+            instruction.operands[5].type == OperandType::U32) {
+            const ResourceDescriptor* color = nullptr;
+            const ResourceDescriptor* depth = nullptr;
+            for (const auto& resource : resources) {
+                if (resource.resource_id == instruction.operands[3].u32) color = &resource;
+                if (resource.resource_id == instruction.operands[4].u32) depth = &resource;
+            }
+            if (!ValidRasterPipelineState(instruction.operands[5].u32) ||
+                color == nullptr || depth == nullptr || color->kind != "texture2d" ||
+                color->usage != "rtv_srv" || color->format != "DXGI_FORMAT_R8G8B8A8_UNORM" ||
+                depth->kind != "texture2d" || depth->usage != "dsv" ||
+                depth->format != "DXGI_FORMAT_D32_FLOAT" || color->width != depth->width ||
+                color->height != depth->height || color->array_size != 1u || depth->array_size != 1u ||
+                color->mip_levels != 1u || depth->mip_levels != 1u) {
+                error("package_raster_pipeline_state", "new raster state requires a legal state and matching RGBA8/D32 attachments");
+            }
+        }
+        if (instruction.opcode == "frame.set_indexed_mesh" &&
+            instruction.operands[0].type == OperandType::ResourceRef &&
+            instruction.operands[1].type == OperandType::ResourceRef) {
+            const ResourceDescriptor* vertices = nullptr;
+            const ResourceDescriptor* indices = nullptr;
+            for (const auto& resource : resources) {
+                if (resource.resource_id == instruction.operands[0].u32) vertices = &resource;
+                if (resource.resource_id == instruction.operands[1].u32) indices = &resource;
+            }
+            if (vertices == nullptr || indices == nullptr || vertices == indices ||
+                vertices->kind != "buffer" || indices->kind != "buffer" ||
+                vertices->format != "DXGI_FORMAT_R32G32B32A32_FLOAT" ||
+                indices->format != "DXGI_FORMAT_R32_UINT" ||
+                vertices->size_bytes < 96u || vertices->size_bytes % 32u != 0u ||
+                indices->size_bytes < 12u || indices->size_bytes % 12u != 0u) {
+                error("package_indexed_mesh", "indexed mesh requires distinct 32-byte vertices and complete uint32 triangle indices");
+            }
         }
         if (instruction.opcode == "init.create_pipeline" &&
             instruction.operands[0].type == OperandType::ShaderRef &&
@@ -1849,7 +1911,8 @@ bool ValidateInstructions(
                       "pipeline root signature does not match the shader record");
             }
         }
-        if (instruction.opcode == "init.create_graphics_pipeline" &&
+        if ((instruction.opcode == "init.create_graphics_pipeline" ||
+             instruction.opcode == "init.create_graphics_pipeline_state") &&
             instruction.operands[0].type == OperandType::ShaderRef &&
             instruction.operands[1].type == OperandType::ShaderRef &&
             instruction.operands[2].type == OperandType::RootSignatureRef) {
@@ -2886,7 +2949,8 @@ bool ValidateCrossReferences(const CapabilityRecord& capability,
             instruction.operands[0].type == OperandType::ShaderRef) {
             pipeline_shaders.insert(instruction.operands[0].u32);
         }
-        if (instruction.opcode == "init.create_graphics_pipeline") {
+        if (instruction.opcode == "init.create_graphics_pipeline" ||
+            instruction.opcode == "init.create_graphics_pipeline_state") {
             for (std::size_t index = 0u;
                  index < 2u && index < instruction.operands.size(); ++index) {
                 if (instruction.operands[index].type ==
@@ -3818,8 +3882,9 @@ bool ValidatePackage(const Package& package,
             pipeline_roots[instruction.operands[0].u32] =
                 instruction.operands[1].u32;
         }
-        if (instruction.opcode == "init.create_graphics_pipeline" &&
-            instruction.operands.size() == 3u &&
+        if ((instruction.opcode == "init.create_graphics_pipeline" ||
+             instruction.opcode == "init.create_graphics_pipeline_state") &&
+            (instruction.operands.size() == 3u || instruction.operands.size() == 6u) &&
             instruction.operands[2].type == OperandType::RootSignatureRef) {
             pipeline_roots[instruction.operands[0].u32] =
                 instruction.operands[2].u32;

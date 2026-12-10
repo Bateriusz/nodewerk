@@ -32,6 +32,11 @@ SCORES = {
        for slug in sorted(FIXTURES)}}
 # Explicit opt-in; these are authored local scores, not accepted central audio.
 LOCAL_SCORES = frozenset({"theta", "nw45-stairwell", "debris-village-study", "candytron"})
+# The approved Bunt vertical starts as an editable source proof. These exact
+# files are reference inputs, not an enrolled or native-qualified release.
+# Its future master/score must use the ordinary complete enrollment below.
+SOURCE_ONLY_INPUTS = frozenset({"samples/candytron-opening/bunt.nwgraph",
+                                "samples/candytron-opening/README.md"})
 LOCAL_SCORE_FIELDS = {"format", "version", "tick_rate_hz", "duration_ticks", "instruments",
                       "patterns", "tracks", "automation", "budget"}
 FIELDS = {"children": {".nwgraph"}, "titles": {".json"}, "docs": {".md"},
@@ -157,7 +162,8 @@ def _catalog(root,tree):
     known=tuple(folder(s) for s in (*SCORES,*sorted(LOCAL_SCORES)))
     for path in index:
         if path.startswith(("samples/","fixtures/release-samples/")):
-            need(path.startswith(known),"unrecognized release sample root: "+path)
+            need(path in SOURCE_ONLY_INPUTS or path.startswith(known),"unrecognized release sample root: "+path)
+            if path in SOURCE_ONLY_INPUTS:blob(path)
     for slug in (*SCORES,*sorted(LOCAL_SCORES)):
         prefix=folder(slug)
         local_score=slug in LOCAL_SCORES
@@ -243,7 +249,8 @@ def removed_inputs(catalog_now,paths,root,base):
     admission against the current tree.
     """
     current=owned(catalog_now)
-    old_paths={p for p in paths if p.startswith(("samples/","fixtures/release-samples/")) and p not in current}
+    old_paths={p for p in paths if p.startswith(("samples/","fixtures/release-samples/"))
+               and p not in current and p not in SOURCE_ONLY_INPUTS}
     if not old_paths:return {}
     if not base:raise ValueError("unregistered or removed release sample input")
     try:

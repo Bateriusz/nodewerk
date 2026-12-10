@@ -313,6 +313,10 @@ INSTRUCTION_CONTRACTS: dict[str, tuple[str, tuple[str, ...]]] = {
         "initialization",
         ("shader_ref", "shader_ref", "root_signature_ref"),
     ),
+    "init.create_graphics_pipeline_state": (
+        "initialization",
+        ("shader_ref", "shader_ref", "root_signature_ref", "resource_ref", "resource_ref", "u32"),
+    ),
     "frame.set_root_signature": ("frame", ("root_signature_ref",)),
     "frame.set_root_constants": ("frame", ("u32", "resource_ref", "u32")),
     "frame.set_descriptor_table": ("frame", ("u32", "string", "resource_ref")),
@@ -340,7 +344,16 @@ INSTRUCTION_CONTRACTS: dict[str, tuple[str, tuple[str, ...]]] = {
     ),
     "frame.set_render_targets": ("frame", ("resource_ref", "resource_ref")),
     "frame.execute_indirect": ("frame", ("resource_ref", "u32")),
+    "frame.set_indexed_mesh": ("frame", ("resource_ref", "resource_ref")),
+    "frame.set_viewport_scissor": ("frame", ("u32", "u32", "u32", "u32")),
 }
+
+
+def valid_raster_pipeline_state(state: int) -> bool:
+    """Closed v1 LDR state: replace/add, depth read/write, and cull mode."""
+    return (type(state) is int and 0 <= state <= 0x3f
+            and state & 3 in (0, 1) and (state >> 4) & 3 != 3
+            and (not state & 8 or bool(state & 4)))
 
 
 class PackageValidationError(ValueError):
@@ -2679,6 +2692,8 @@ def _validate_instructions(
     actual_frame: set[str] = set()
     active_root_signature_id: int | None = None
     pipeline_roots: dict[int, int] = {}
+    resource_by_id = {r.resource_id: r for r in resources}
+    active_targets: tuple[int, int] | None = None
 
     for phase_name, section, instructions, actual in (
         ("initialization", SECTION_INITIALIZATION, initialization, actual_init),
@@ -2719,6 +2734,38 @@ def _validate_instructions(
                     f"operands, expected {len(operand_types)}",
                 )
                 continue
+            if all(o.type == t for o, t in zip(instruction.operands, operand_types)):
+                values = [o.value for o in instruction.operands]
+                if instruction.opcode == "init.create_graphics_pipeline_state":
+                    color, depth = (resource_by_id.get(values[i]) for i in (3, 4))
+                    if (not valid_raster_pipeline_state(values[5]) or color is None or depth is None
+                            or color.kind != "texture2d" or color.usage != "rtv_srv"
+                            or color.format != "DXGI_FORMAT_R8G8B8A8_UNORM"
+                            or depth.kind != "texture2d" or depth.usage != "dsv"
+                            or depth.format != "DXGI_FORMAT_D32_FLOAT"
+                            or (color.width, color.height) != (depth.width, depth.height)
+                            or color.array_size != 1 or depth.array_size != 1
+                            or color.mip_levels != 1 or depth.mip_levels != 1):
+                        error("package_raster_pipeline_state", "new raster state requires a legal state and matching RGBA8/D32 attachments")
+                elif instruction.opcode == "frame.set_indexed_mesh":
+                    vertices, indices = (resource_by_id.get(v) for v in values)
+                    if (vertices is None or indices is None or vertices.resource_id == indices.resource_id
+                            or vertices.kind != "buffer" or indices.kind != "buffer"
+                            or vertices.format != "DXGI_FORMAT_R32G32B32A32_FLOAT"
+                            or indices.format != "DXGI_FORMAT_R32_UINT"
+                            or vertices.size_bytes < 96 or vertices.size_bytes % 32
+                            or indices.size_bytes < 12 or indices.size_bytes % 12):
+                        error("package_indexed_mesh", "indexed mesh requires distinct 32-byte vertices and complete uint32 triangle indices")
+                elif instruction.opcode == "frame.set_render_targets":
+                    active_targets = tuple(values)
+                elif instruction.opcode == "frame.select_cue":
+                    active_targets = None
+                elif instruction.opcode == "frame.set_viewport_scissor":
+                    color = resource_by_id.get(active_targets[0]) if active_targets else None
+                    x, y, width, height = values
+                    if (color is None or not width or not height or x > color.width or y > color.height
+                            or width > color.width - x or height > color.height - y):
+                        error("package_viewport_scissor", "viewport/scissor must be positive and inside this block's bound color target")
             if instruction.opcode == "init.create_pipeline":
                 shader_operand, root_operand = instruction.operands
                 if (
@@ -2738,8 +2785,8 @@ def _validate_instructions(
                             f"signature {root_operand.value}, but the shader record "
                             f"requires {shader.root_signature_id}",
                         )
-            if instruction.opcode == "init.create_graphics_pipeline":
-                vertex_operand, pixel_operand, root_operand = instruction.operands
+            if instruction.opcode in {"init.create_graphics_pipeline", "init.create_graphics_pipeline_state"}:
+                vertex_operand, pixel_operand, root_operand = instruction.operands[:3]
                 if (
                     vertex_operand.type == "shader_ref"
                     and pixel_operand.type == "shader_ref"
@@ -3669,7 +3716,7 @@ def _validate_cross_references(
     }
     for instruction in initialization:
         if (
-            instruction.opcode == "init.create_graphics_pipeline"
+            instruction.opcode in {"init.create_graphics_pipeline", "init.create_graphics_pipeline_state"}
             and len(instruction.operands) >= 2
         ):
             pipeline_shaders.update(
