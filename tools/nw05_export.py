@@ -2024,10 +2024,12 @@ def _graph_render_dimensions(
        NW-07 default (1920x1080); axes are never mixed with the material
        texture size.  This is what lets a 256x256 procedural material render
        into the certified 1920x1080 production surface.
-    2. Otherwise the first reachable NW-06 ``nw.texture.procedural`` or
+    2. For the actual NW-06 raster path, an authored complete NW-06 output
+       pair sets the raster independently of the material texture.
+    3. Otherwise the first reachable NW-06 ``nw.texture.procedural`` or
        ``nw.texture.noise2d`` texture supplies both dimensions.  This preserves
        the NW-06 proof's 256x256 output semantics.
-    3. Otherwise explicit NW-05 output settings apply, defaulting to 256x256.
+    4. Otherwise explicit NW-05 output settings apply, defaulting to 256x256.
 
     Keys are matched exactly.  A misspelled or newly introduced dimension key
     deliberately does not opt into presentation-sized output, so an accidental
@@ -2063,6 +2065,12 @@ def _graph_render_dimensions(
             setting_dimension(NW07_OUTPUT_WIDTH_SETTING, NW07_DEFAULT_OUTPUT_WIDTH),
             setting_dimension(NW07_OUTPUT_HEIGHT_SETTING, NW07_DEFAULT_OUTPUT_HEIGHT),
         )
+
+    if nw06_export.uses_nw06(optimized):
+        nw06_settings = nw03.normalise_nw06_settings(document.settings)
+        if "nw06_output_width" in nw06_settings:
+            return (int(nw06_settings["nw06_output_width"]),
+                    int(nw06_settings["nw06_output_height"]))
 
     reachable = set(optimized.reachable_node_ids) | set(
         optimized.constants_folded
@@ -4205,6 +4213,10 @@ def export_graph(
                 ).encode("utf-8"),
             )
         raise failure from exc
+
+    if nw06_export.uses_nw06(optimized) and settings.frames_in_flight != 2:
+        raise ExportError("NW-06 raster export requires exactly two frames in flight",
+                          dependency_path=["settings", "frames_in_flight"])
 
     output_directory.parent.mkdir(parents=True, exist_ok=True)
     staging = Path(

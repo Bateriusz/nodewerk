@@ -103,6 +103,10 @@ class CompilerError(RuntimeError):
         self.diagnostics = list(diagnostics or [])
 
 
+class CanonicalSourceRejected(CompilerError):
+    """The available NW-02 helper rejected source in its canonical schema."""
+
+
 # ---------------------------------------------------------------------------
 # Small .nwgraph v1 reader / semantic validator (compiler-side only)
 # ---------------------------------------------------------------------------
@@ -996,7 +1000,12 @@ class GraphDocument:
         return [self.nodes[node_id] for node_id in self.nodes]
 
     def semantic_identity(self) -> SemanticIdentity:
-        native = _native_nw02_digest(self)
+        try:
+            native = _native_nw02_digest(self)
+        except CanonicalSourceRejected:
+            if _PARALLEL_DIGEST_HELPER.get() is not None or os.environ.get("NODEWERK_NW03_TEST_DIGEST") != "1":
+                raise
+            native = None  # Retain the existing explicit, test-only identity.
         if native is not None:
             return SemanticIdentity(native, "nw02")
         if _PARALLEL_DIGEST_HELPER.get() is None and os.environ.get("NODEWERK_NW03_TEST_DIGEST") == "1":
@@ -1048,6 +1057,94 @@ def _diagnostic(
     return result
 
 
+NW06_SETTING_BOUNDS = {
+    "nw06_ticks_per_second": (48_000, 48_000),
+    "nw06_output_width": (2, 8192),
+    "nw06_output_height": (2, 8192),
+    "nw06_frames_in_flight": (2, 2),
+    "nw06_frame_step_numerator": (1, 0xFFFFFFFF),
+    "nw06_frame_step_denominator": (1, 0xFFFFFFFF),
+}
+
+
+def _normalise_nw06_setting(name: str, raw: Any, *, line: int = 0) -> str:
+    minimum, maximum = NW06_SETTING_BOUNDS[name]
+    token = str(raw)
+    # Match the native unsigned ASCII-decimal grammar, including leading zeros.
+    # Bound before int() so arbitrarily many leading zeros need no big integer.
+    digits = token.lstrip("0") or "0"
+    if (re.fullmatch(r"[0-9]+", token) is None or len(digits) > 10
+            or not minimum <= int(digits) <= maximum):
+        message = f"{name} must be an unsigned ASCII-decimal integer in {minimum}..{maximum}"
+        raise CompilerError(message, [_diagnostic("invalid_compiler_setting", message, line=line)])
+    return str(int(digits))
+
+
+def normalise_nw06_settings(settings: dict[str, str]) -> dict[str, str]:
+    """Validate the six authored values; preserve all other keys and absence."""
+    result = dict(settings)
+    for name in NW06_SETTING_BOUNDS:
+        if name in result:
+            result[name] = _normalise_nw06_setting(name, result[name])
+    if ("nw06_output_width" in result) != ("nw06_output_height" in result):
+        message = "nw06_output_width and nw06_output_height must be authored together"
+        raise CompilerError(message, [_diagnostic("invalid_compiler_setting", message)])
+    return result
+
+
+def _nw06_setting_tokens(line: str, legacy: list[str]) -> tuple[list[str], str]:
+    """Use native quote/escape tokenization only for the six NW06 directives."""
+    tokens: list[str] = []
+    token = ""
+    quoted = started = False
+    legacy_known = len(legacy) >= 2 and legacy[0] == "setting" and legacy[1] in NW06_SETTING_BOUNDS
+    index = 0
+    while index < len(line):
+        character = line[index]
+        if quoted:
+            if character == "\\" and index + 1 < len(line):
+                index += 1
+                escaped = line[index]
+                if escaped == "x" and re.fullmatch(r"[0-9a-fA-F]{2}", line[index + 1:index + 3]):
+                    token += chr(int(line[index + 1:index + 3], 16))
+                    index += 2
+                else:
+                    token += {"n": "\n", "r": "\r", "t": "\t"}.get(escaped, escaped)
+            elif character == '"':
+                quoted = False
+            else:
+                token += character
+        elif character == "#":
+            break
+        elif character == '"':
+            quoted = started = True
+        elif character in " \t\n\r\v\f":
+            if started or token:
+                tokens.append(token)
+                token, started = "", False
+                if not legacy_known and (tokens[0] != "setting" or
+                        len(tokens) == 2 and tokens[1] not in NW06_SETTING_BOUNDS):
+                    return legacy, ""
+        else:
+            token += character
+            started = True
+        index += 1
+    candidate = tokens + ([token] if started or token else [])
+    def known(row: list[str]) -> bool:
+        return len(row) >= 2 and row[0] == "setting" and row[1] in NW06_SETTING_BOUNDS
+
+    unterminated_key = (quoted and len(candidate) == 2 and candidate[0] == "setting"
+                        and any(candidate[1].startswith(name + separator)
+                                for name in NW06_SETTING_BOUNDS for separator in " \t\r\n\v\f"))
+    if not (known(candidate) or known(legacy) or unterminated_key):
+        return legacy, ""
+    if quoted:
+        return candidate, "unterminated quoted string"
+    if known(legacy) and not known(candidate):
+        return candidate, "NW06 setting directive requires native ASCII token separators"
+    return candidate, ""
+
+
 def _tokenize_line(line: str) -> list[str]:
     tokens: list[str] = []
     current: list[str] = []
@@ -1096,17 +1193,24 @@ def parse_graph_text(
     source_name: str = "<memory>",
 ) -> tuple[GraphDocument | None, list[dict[str, Any]]]:
     diagnostics: list[dict[str, Any]] = []
-    lines = text.splitlines()
     schema_version = 1
     seen_header = False
     profile_id = ""
     requirements_digest = ""
     settings: dict[str, str] = {}
+    setting_lines: dict[str, int] = {}
     nodes: dict[str, GraphNode] = {}
     layout: dict[str, tuple[float, float]] = {}
     current: GraphNode | None = None
-    for line_number, raw_line in enumerate(lines, start=1):
+    # Match the native reader's physical LF lines. CR/VT/FF are inline token
+    # whitespace, and Unicode separators cannot end a directive or comment.
+    # Keep the existing token grammar for directives outside the six settings.
+    for line_number, raw_line in enumerate(text.split("\n"), start=1):
         tokens = _tokenize_line(raw_line)
+        tokens, setting_lex_error = _nw06_setting_tokens(raw_line, tokens)
+        if setting_lex_error:
+            diagnostics.append(_diagnostic("parse_error", setting_lex_error, line=line_number))
+            continue
         if not tokens:
             continue
         keyword = tokens[0]
@@ -1154,7 +1258,17 @@ def parse_graph_text(
                     )
                 )
                 continue
-            settings[tokens[1]] = " ".join(tokens[2:])
+            name, value = tokens[1], " ".join(tokens[2:])
+            if name in NW06_SETTING_BOUNDS:
+                try:
+                    value = _normalise_nw06_setting(name, value, line=line_number)
+                except CompilerError as exc:
+                    diagnostics.extend(exc.diagnostics)
+                    continue
+            # Every occurrence is checked above; valid duplicates retain the
+            # native last-value behavior without hiding an earlier bad token.
+            settings[name] = value
+            setting_lines[name] = line_number
             current = None
             continue
         if keyword == "node":
@@ -1357,6 +1471,12 @@ def parse_graph_text(
                 "graph is missing a complete profile identity",
             )
         )
+    if ("nw06_output_width" in settings) != ("nw06_output_height" in settings):
+        diagnostics.append(_diagnostic(
+            "invalid_compiler_setting",
+            "nw06_output_width and nw06_output_height must be authored together",
+            line=setting_lines.get("nw06_output_width", setting_lines.get("nw06_output_height", 0)),
+        ))
     if any(item["severity"] == "error" for item in diagnostics):
         return None, diagnostics
     _apply_clamp01_normalisation(nodes)
@@ -1387,8 +1507,70 @@ def _normalise_settings(settings: dict[str, str]) -> dict[str, str]:
         "quantization_bits": "0",
         "quantization_step": "0",
     }
-    result.update(settings)
+    result.update(normalise_nw06_settings(settings))
     return result
+
+
+def _quote_graph_token(value: str) -> str:
+    if not value:
+        return '""'
+    if any(character.isspace() or character in {'#', '"', "\\"} for character in value):
+        escaped = (value.replace("\\", "\\\\").replace('"', '\\"')
+                   .replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t"))
+        return f'"{escaped}"'
+    return value
+
+
+def emit_semantic_graph_text(document: GraphDocument) -> str:
+    """The existing editor's source writer, shared with canonical model binding."""
+    settings = normalise_nw06_settings(document.settings)
+    implicit_recipes: dict[str, str] = {}
+    for line in document.source_text.split("\n"):
+        tokens = _tokenize_line(line)
+        if (len(tokens) >= 3 and tokens[0] == "node"
+                and tokens[2].split("@", 1)[0] in {"nw.texture.noise2d", "nw.mesh.torus"}
+                and not any(token.startswith("residency=") for token in tokens[3:])):
+            implicit_recipes[tokens[1]] = tokens[2]
+    lines = [f"nwgraph {document.schema_version}",
+             f"profile {document.profile_id} {document.requirements_digest}"]
+    lines.extend(f"setting {key} {settings[key]}" for key in sorted(settings))
+    for node_id in sorted(document.nodes):
+        node = document.nodes[node_id]
+        # Preserve these two source omissions: the canonical registry infers
+        # logical recipes, while historical Python IR retains its CPU default.
+        # An explicit or changed residency is always emitted truthfully.
+        residency = "" if (implicit_recipes.get(node_id) == node.operator_key and node.residency == "cpu") else f" residency={node.residency}"
+        lines.append(f"node {node.node_id} {node.operator_id}@{node.version} "
+                     f"frequency={node.frequency}{residency}")
+        for name in sorted(node.params):
+            if name != "__seed__":
+                joined = " ".join(_quote_graph_token(str(token)) for token in node.params[name])
+                lines.append(f"  param {name} {joined}".rstrip())
+        if node.params.get("__seed__"):
+            lines.append("  seed " + " ".join(str(token) for token in node.params["__seed__"]))
+        if node.history is not None:
+            lines.append("  history "
+                         f"state-type {_quote_graph_token(node.history.state_type)} "
+                         f"initial {_quote_graph_token(node.history.initial_value)} "
+                         f"reset {_quote_graph_token(node.history.reset_policy)} "
+                         f"step-rate {node.history.step_rate_hz}")
+        for port in sorted(node.inputs):
+            source_node, source_port = node.inputs[port]
+            lines.append(f"  input {port} {source_node}.{source_port}")
+    return "\n".join(lines) + "\n"
+
+
+def _canonical_source_text(document: GraphDocument) -> str:
+    """Retain parsed raw bytes, but never hash stale text for a changed model."""
+    settings = normalise_nw06_settings(document.settings)
+    parsed, diagnostics = parse_graph_text(document.source_text, source_name=document.source_name)
+    if (parsed is not None and not any(row.get("severity") == "error" for row in diagnostics)
+            and parsed.schema_version == document.schema_version
+            and parsed.profile_id == document.profile_id
+            and parsed.requirements_digest == document.requirements_digest
+            and parsed.settings == settings and parsed.nodes == document.nodes):
+        return document.source_text
+    return emit_semantic_graph_text(document)
 
 
 def _is_wellformed_profile_id(value: str) -> bool:
@@ -1657,7 +1839,8 @@ def verified_parallel_digest_helper(build, *, temporary_root=None):
 
 
 def _native_nw02_digest(document: GraphDocument) -> str | None:
-    key = hashlib.sha256(document.source_text.encode("utf-8")).hexdigest()
+    source_text = _canonical_source_text(document)
+    key = hashlib.sha256(source_text.encode("utf-8")).hexdigest()
     scoped = _PARALLEL_DIGEST_HELPER.get()
     cache = scoped[1] if scoped is not None else _NW02_DIGEST_CACHE
     executable = scoped[0] if scoped is not None else _ensure_nw02_digest_binary()
@@ -1674,7 +1857,7 @@ def _native_nw02_digest(document: GraphDocument) -> str | None:
         )
         temporary = Path(raw_path)
         with os.fdopen(fd, "wb") as stream:
-            stream.write(document.source_text.encode("utf-8"))
+            stream.write(source_text.encode("utf-8"))
         process = subprocess.run(
             [str(executable), "digest", str(temporary)],
             capture_output=True,
@@ -1684,17 +1867,32 @@ def _native_nw02_digest(document: GraphDocument) -> str | None:
             timeout=30,
         )
         if process.returncode != 0:
-            return None
-        for line in reversed(process.stdout.splitlines()):
-            value = line.strip()
-            valid = (value.startswith("sha256:v1:") and len(value) == 74) if scoped is None else (
-                re.fullmatch(r"sha256:v1:[0-9a-f]{64}", value) is not None
-            )
-            if valid:
-                cache[key] = value
-                return value
-        return None
-    except Exception:
+            try:
+                response = json.loads(process.stdout)
+            except ValueError:
+                response = None
+            rows = response.get("diagnostics") if isinstance(response, dict) else None
+            if (isinstance(response, dict) and response.get("valid") is False
+                    and isinstance(rows, list) and rows
+                    and all(isinstance(row, dict) and isinstance(row.get("code"), str)
+                            and isinstance(row.get("message"), str)
+                            and row.get("severity") in {"error", "warning"} for row in rows)
+                    and any(row["severity"] == "error" for row in rows)):
+                diagnostics = []
+                for row in rows:
+                    linked = dict(row)
+                    linked["category"] = "canonical_source_validation"
+                    linked["source"] = {key: row.get(key, "" if key.endswith("_id") else 0)
+                                        for key in ("node_id", "operator_id", "port_id", "line", "column")}
+                    diagnostics.append(linked)
+                raise CanonicalSourceRejected("NW-02 canonical source validation rejected the graph", diagnostics)
+            raise CompilerError("NW-02 canonical helper returned a malformed rejection response")
+        value = process.stdout.strip()
+        if re.fullmatch(r"sha256:v1:[0-9a-f]{64}", value) is None:
+            raise CompilerError("NW-02 canonical helper returned a malformed digest response")
+        cache[key] = value
+        return value
+    except (OSError, subprocess.TimeoutExpired):
         return None
     finally:
         if temporary is not None:
@@ -2103,6 +2301,10 @@ def history_declarations(
 
 def validate_graph_document(document: GraphDocument) -> list[dict[str, Any]]:
     diagnostics: list[dict[str, Any]] = []
+    try:
+        normalise_nw06_settings(document.settings)
+    except CompilerError as exc:
+        diagnostics.extend(exc.diagnostics)
     if document.schema_version != 1:
         diagnostics.append(
             _diagnostic(
@@ -2647,7 +2849,10 @@ def _lower_film_shader(document, root, entry_point, target, thread_group, dispat
         )
         if target != SHADER_TARGET and nw13_film.film_projected_surface_hlsl.MARKER in hlsl:
             raise ValueError("projected_surface fields require the Common cs_6_0 film target")
-        if target != SHADER_TARGET and nw13_film.film_solid_surface.MARKER in hlsl:
+        if target != SHADER_TARGET and (
+            nw13_film.film_solid_surface.MARKER in hlsl
+            or nw13_film.film_solid_surface.POSTLIGHT_MARKER in hlsl
+        ):
             raise ValueError("solid-surface fields require the Common cs_6_0 film target")
         if target != SHADER_TARGET and nw13_film.film_screen_layers_hlsl.MARKER in hlsl:
             raise ValueError("screen_layers requires the Common cs_6_0 film target")

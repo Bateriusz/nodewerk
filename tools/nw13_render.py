@@ -349,6 +349,7 @@ class Renderer:
             inverse = self.scene.film_portable_transforms[hit.object_id]
             p = film_solid_surface.material_point(inverse,hit.position)
             base, shading_normal = film_solid_surface.response(field,inverse,p,normal,base)
+        postlight = field.postlight if field is not None else None
         projected=self.scene.film_projected_surfaces
         if projected and projection is None:
             raise RenderError("projected_surface requires the resolved camera basis")
@@ -365,6 +366,9 @@ class Renderer:
             to_light = _sub(at, hit.position)
             distance = _length(to_light)
             if not self.epsilon <= distance < light.range:
+                continue
+            if postlight and (not film_solid_surface.normal_ok(normal) or
+                              not film_solid_surface.normal_ok(shading_normal)):
                 continue
             direction = _normalize(to_light)
             ndotl = max(0.0, _dot(normal, direction))
@@ -386,6 +390,9 @@ class Renderer:
                 color[channel] += specular * specular_strength * light.color[channel] * attenuation * shadow
         for channel in range(3):
             color[channel] += material.emission[channel]
+        if postlight is not None:
+            from film_solid_postlight import factor
+            return [x*y for x,y in zip(color,factor(postlight,p),strict=True)]
         return color
 
     def shade(self, hit: Hit, view_direction: Sequence[float], bounce: int = 0, *, projection=None) -> tuple[float,float,float]:
