@@ -75,6 +75,16 @@ def mutations(model):
     yield "late-pose-writer", replace(model, frame=[*model.frame[:first_draw + 1], *model.frame[x+1:x+6], *model.frame[first_draw + 1:]])
     retained_barrier = op("frame.barrier", ("u32", 4), ("resource_ref", rows[-1].retained))
     yield "late-image-write-binding", replace(model, frame=[*model.frame[:y-1], retained_barrier, *model.frame[y-1:]])
+    image_read = op("frame.barrier", ("u32", 8), ("resource_ref", rows[-1].retained))
+    image_site = model.frame.index(image_read, x, y)
+    yield "missing-image-pixel-transition", replace(model, frame=[*model.frame[:image_site], *model.frame[image_site+1:]])
+    for name, state, resource in (("nonpixel-image-transition", 7, rows[-1].retained),
+                                  ("foreign-image-transition", 8, rows[-1].pose)):
+        changed = op("frame.barrier", ("u32", state), ("resource_ref", resource))
+        yield name, replace(model, frame=[*model.frame[:image_site], changed, *model.frame[image_site+1:]])
+    post_draw = model.frame.index(op("frame.execute_indirect", ("resource_ref", rows[-1].arguments), ("u32", 1)), image_site, y)
+    yield "late-image-pixel-transition", replace(model, frame=[*model.frame[:image_site],
+        *model.frame[image_site+1:post_draw+1], image_read, *model.frame[post_draw+1:]])
     upload = op("init.upload_resource", ("resource_ref", bank.table))
     init = [i for i in model.initialization if i != upload]
     yield "late-table-upload", replace(model, initialization=[*init, upload])

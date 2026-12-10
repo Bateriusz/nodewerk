@@ -447,12 +447,15 @@ float4 RetainedPostPS(RetainedVarying i):SV_Target0{float2 x=ddx(i.uv)*512.0,y=d
 def output(scene):
     w,h=scene.width,scene.height
     if scene.output_view=="retained_level0":
-        code="uint p=Image[id.x+512u*id.y];float4 color=float4(uint4(p,p>>8u,p>>16u,p>>24u)&255u)/255.0;"
+        code="uint packed=Image[id.x+512u*id.y];float4 color=float4(uint4(packed,packed>>8u,packed>>16u,packed>>24u)&255u)/255.0;"
     else:
         grade=scene.grade
         code=f"float3 c=Color.Load(int3(id.xy,0)).rgb;float g=saturate((c.x+c.y+c.z)/3.0);float3 graded={f(grade['gain'])}*saturate(c*(g*{v(grade['c0'])}+(1.0-g)*{v(grade['c1'])}));float3 stored=floor(saturate(graded)*255.0+.5)/255.0;float4 color=float4(stored,1);"
-    return HEADER+TIME+"Texture2D<float4> Color:register(t0);\nBuffer<uint> Image:register(t1);\nRWBuffer<uint> Output:register(u0);\n[numthreads(8,8,1)]\n"+f"""void RetainedOutputCS(uint3 id:SV_DispatchThreadID){{
+    # PresentedOutput is the shared compute.nw03 raw UAV used by ordinary
+    # scenes and linked films. Private retained images are typed R32_UINT;
+    # that does not change the presented output's byte-address view.
+    return HEADER+TIME+"Texture2D<float4> Color:register(t0);\nBuffer<uint> Image:register(t1);\nRWByteAddressBuffer Output:register(u0);\n[numthreads(8,8,1)]\n"+f"""void RetainedOutputCS(uint3 id:SV_DispatchThreadID){{
     if(id.x>={w}u||id.y>={h}u)return;{code}
-    uint p=4u*(id.x+{w}u*id.y);Output[p]=asuint(color.x);Output[p+1u]=asuint(color.y);Output[p+2u]=asuint(color.z);Output[p+3u]=asuint(color.w);
+    Output.Store4(16u*(id.x+{w}u*id.y),asuint(color));
 }}
 """

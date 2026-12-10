@@ -430,7 +430,10 @@ def lower_program(document, extent=None):
     frame.extend(ins("frame.barrier",("u32",8),("resource_ref",resource)) for resource in abi.SHADOW_DEPTHS)
     camera_rows=[r for r in rows if r[abi.PHASE] and r[abi.ROLE]>=abi.AMBIENT_ROLE]
     frame.extend(targets(camera_rows[0],"frame",scene.viewport))
-    for row in camera_rows:frame.extend(graphics_root(row,"frame"));frame.extend(draw(row,"frame"))
+    for row in camera_rows:
+        if row[abi.ROLE]==abi.POST_ROLE:
+            frame.append(ins("frame.barrier",("u32",8),("resource_ref",row[abi.IMAGE])))
+        frame.extend(graphics_root(row,"frame"));frame.extend(draw(row,"frame"))
     frame.extend(dispatch(next(s for s in computes if s.role=="output")))
     return RasterLeafProgram(tuple(resources),tuple(parameters),roots,tuple(roles),tuple(init),tuple(frame),scene.duration)
 

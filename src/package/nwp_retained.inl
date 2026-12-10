@@ -311,7 +311,7 @@ bool RetainedFrameProgram(const std::vector<Instruction>& frame, RetainedProgram
     const auto& post = rows.back();
     auto post_root = post.root, image = post.retained, color = post.color;
     const auto c = p.resources.at(color);
-    if (!cursor.Root("frame", kRetainedSurface, true, post_root,
+    if (!cursor.Barrier(8u, image) || !cursor.Root("frame", kRetainedSurface, true, post_root,
         {{"time", "cbv", 0u, clock}, {"poses", "srv", 0u, poses}, {"image", "srv", 1u, image}}) ||
         !cursor.Draw("frame", post) ||
         !cursor.Root("frame", kRetainedOutput, false, output_root, {{"time", "cbv", 0u, clock},

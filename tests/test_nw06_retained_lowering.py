@@ -2,7 +2,9 @@
 from copy import deepcopy
 import json
 from pathlib import Path
+import shutil
 import struct
+import subprocess
 import sys
 
 import pytest
@@ -58,7 +60,32 @@ def test_observation_pair_keeps_real_init_and_frame_consumer(document):
     assert (a.resources,a.parameters,a.roots,a.initialization,a.frame_body)==(b.resources,b.parameters,b.roots,b.initialization,b.frame_body)
     changed=[x.generated.entry_point for x,y in zip(a.shaders,b.shaders,strict=True) if x.generated.hlsl!=y.generated.hlsl]
     assert changed==["RetainedOutputCS"]
-    assert "uint p=Image[id.x+512u*id.y]" in next(r.generated.hlsl for r in b.shaders if r.generated.entry_point=="RetainedOutputCS")
+    assert "uint packed=Image[id.x+512u*id.y]" in next(r.generated.hlsl for r in b.shaders if r.generated.entry_point=="RetainedOutputCS")
+
+
+@pytest.mark.parametrize("view",["receiver","retained_level0"])
+def test_real_dxc_presented_output_uses_the_shared_raw_uav(document,tmp_path,view):
+    dxc=shutil.which("dxc") or shutil.which("dxc.exe")
+    if not dxc:
+        pytest.skip("real DXC is required to inspect the emitted resource binding")
+    selected=deepcopy(document)
+    for key in ("nw06_output_width","nw06_output_height","nw07_output_width","nw07_output_height"):
+        selected.settings[key]="512"
+    node(selected,"nw.render.retained_passes").params["output_view"]=[view]
+    leaf=retained.lower_program(selected)
+    output=next(r for r in leaf.resources if r.resource_id==2)
+    assert output.pass_family==compiler.PASS_FAMILY and output.usage=="uav" and output.size_bytes==512*512*16
+    role=next(r.generated for r in leaf.shaders if r.generated.entry_point=="RetainedOutputCS")
+    source=tmp_path/(view+".hlsl");blob=tmp_path/(view+".dxil")
+    source.write_text(role.hlsl,encoding="utf-8")
+    subprocess.run([dxc,"-T",role.target,"-E",role.entry_point,"-Ges","-WX","-O2","-Fo",str(blob),str(source)],
+                   check=True,capture_output=True,text=True,timeout=60)
+    dumped=subprocess.run([dxc,"-dumpbin",str(blob)],check=True,capture_output=True,text=True,timeout=60).stdout
+    # Validate actual compiled metadata rather than just the HLSL spelling.
+    # A typed uint UAV would disagree with the stock shared RAW descriptor.
+    binding=next(line.split() for line in dumped.splitlines() if line.startswith("; Output") and "UAV" in line)
+    assert binding[1:5]==["Output","UAV","byte","r/w"]
+    assert "u0" in binding
 
 
 def test_material_and_motion_edits_have_separate_shader_ownership(document):

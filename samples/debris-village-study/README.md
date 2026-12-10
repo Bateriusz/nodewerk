@@ -57,6 +57,8 @@ Use the actual preview-host build path. The command compiles matched 512²
 receiver/retained-view packages, captures one tick-zero frame per package,
 and checks controlled reader shutdown. It retains raw RGBA32F, recovered PNGs,
 package/source identities, adapter data, events and any first failure. The
+stock reader requests the D3D12 debug layer for these two source views and
+retains its InfoQueue messages in each session's stderr. The
 `--persistence` option instead requests ticks 0, 352548, 0 in each session,
 preserving each occurrence; retained image hashes must stay equal and receiver
 tick zero must repeat. Each requested frame/capture has a 60-second deadline

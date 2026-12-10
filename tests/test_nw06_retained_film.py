@@ -81,7 +81,7 @@ def test_actual_master_retained_roles_are_relocated_and_owned_by_terminal_source
     document,film,lowered,model=actual
     proof=nwp_retained.parse_ownership(model);bank,=proof.banks
     assert (len(bank.rows),len(bank.resources),len(bank.roots),len(bank.shaders))==(35,62,14,120)
-    assert len(proof.body_spans)==1 and len(bank.body)==161
+    assert len(proof.body_spans)==1 and len(bank.body)==162
     assert not nwp_raster.present(model,proof)
     assert 1 not in bank.resources and 2 not in bank.resources
     assert bank.table!=abi.TABLE

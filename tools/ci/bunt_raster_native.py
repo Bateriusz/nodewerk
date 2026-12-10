@@ -194,7 +194,7 @@ def check_rendered(event, tick):
          "native frame stopped: " + json.dumps(event, sort_keys=True))
 
 
-def capture_session(reader, package, ticks, folder, receipt, deadline, *, source=False):
+def capture_session(reader, package, ticks, folder, receipt, deadline, *, source=False, validation=False):
     """Do not enqueue another frame until the current result/capture is valid."""
     folder.mkdir()
     package_sha, reader_sha = digest(package), digest(reader)
@@ -202,8 +202,11 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
     argv = [str(reader), "--package", str(package), "--session", "--allow-software-adapter",
             "--width", str(WIDTH), "--height", str(HEIGHT), "--stats-json", str(stats_path),
             "--capture-dir", str(folder)]
+    if validation:
+        argv.append("--validation")
     events, pending = [], queue.Queue()
-    body = {"command": argv, "package_sha256": package_sha, "events": events, "captures": []}
+    body = {"command": argv, "package_sha256": package_sha, "events": events, "captures": [],
+            "d3d12_debug_layer_requested": validation}
     receipt["sessions"].append(body)
     with (folder / "stderr.log").open("w", encoding="utf-8") as errors:
         proc = subprocess.Popen(argv, cwd=reader.parent, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -299,7 +302,8 @@ def execute(args, receipt):
     reader = build_reader(repo, args.runtime_build.resolve(), output, identity)
     receipt["reader"] = {"path": str(reader), "sha256": digest(reader),
                          "observer": "PackagePlayer.readbackPresentedOutput", "width": WIDTH, "height": HEIGHT,
-                         "d3d12_debug_layer_requested": False,
+                         "d3d12_debug_layer_requested": True,
+                         "d3d12_debug_layer_scope": "seven diagnostic sessions only",
                          "runtime_headers": {name: digest(args.runtime_build.resolve() / "shaders/generated" / name)
                              for name in ("compute_fixture_dxil.h", "display_fixture_dxil.h")}}
     phase(receipt, "offline-packages")
@@ -352,7 +356,12 @@ def execute(args, receipt):
     readbacks = {}
     for case in manifest["cases"]:
         folder = output / ("control-" + case["name"])
-        capture_session(reader, diagnostics / case["package"], (case["tick"],), folder, receipt, deadline)
+        # Source frames passed on the first observed host, but its first tiny
+        # diagnostic timed out. Use the existing synchronous D3D12 InfoQueue
+        # reporting to retain validation messages if it recurs; no extra frame,
+        # shader mutation, shipping-timeout change or retry is introduced.
+        capture_session(reader, diagnostics / case["package"], (case["tick"],), folder, receipt, deadline,
+                        validation=True)
         readbacks[case["name"]] = folder / f"tick_{case['tick']}.rgba32f"
     need(time.monotonic() <= deadline, "native setup/capture/shutdown exceeded the 360-second phase budget")
     phase(receipt, "independent-witness")

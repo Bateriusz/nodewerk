@@ -387,6 +387,8 @@ def _validate_bank(package, table, draw_rows, resources, roots, shaders, created
         cursor.barrier(8, row[abi.TARGET_DEPTH])
     cursor.targets("frame", rows[-4])
     for row in rows[-4:]:
+        if row[abi.ROLE]==abi.POST_ROLE:
+            cursor.barrier(8, row[abi.IMAGE])
         cursor.set_root("frame", row[abi.ROOT], graphics=True)
         cursor.draw("frame", row)
     cursor.dispatch(output, barrier=(4, abi.PRESENTED))

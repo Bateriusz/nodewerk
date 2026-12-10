@@ -139,9 +139,10 @@ def paired_sources(source):
 def capture(reader,package,ticks,folder,receipt):
     folder.mkdir();stats=folder/"stats.json";events=[];pending=queue.Queue()
     package_hash=sha(package.read_bytes());reader_hash=sha(reader.read_bytes())
-    argv=[str(reader),"--package",str(package),"--session","--allow-software-adapter","--width",str(SIZE),
+    argv=[str(reader),"--package",str(package),"--session","--validation","--allow-software-adapter","--width",str(SIZE),
           "--height",str(SIZE),"--stats-json",str(stats),"--capture-dir",str(folder)]
-    record={"command":argv,"package_sha256":package_hash,"reader_sha256":reader_hash,"events":events,"captures":[]}
+    record={"command":argv,"package_sha256":package_hash,"reader_sha256":reader_hash,"events":events,"captures":[],
+            "d3d12_debug_layer_requested":True}
     receipt.setdefault("sessions",[]).append(record)
     with (folder/"stderr.log").open("w",encoding="utf-8") as errors:
         proc=subprocess.Popen(argv,cwd=reader.parent,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=errors,text=True,encoding="utf-8")
