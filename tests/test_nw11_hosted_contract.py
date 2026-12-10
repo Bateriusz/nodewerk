@@ -557,7 +557,7 @@ class TestStockRoute(unittest.TestCase):
         # Keep the same declared operations, dispatches and Present. Either a
         # different legal state or a different existing resource breaks the
         # respective handoff. Test an early duplicate affecting a live target.
-        for index, state, resource in ((9, 14, 17), (9, 3, 18),
+        for index, state, resource in ((8, 4, 7), (8, 13, 14), (9, 14, 17), (9, 3, 18),
                                        (20, 4, 17), (20, 14, 18),
                                        (21, 14, 18), (21, 4, 19),
                                        (27, 4, 18), (27, 14, 17),
@@ -580,6 +580,51 @@ class TestStockRoute(unittest.TestCase):
         model = w.decode_package(w.encode_package(replace(self.package, frame=tuple(rows))))
         with self.assertRaisesRegex(ValueError, "dispatch bindings"):
             verify_decoded_stock_view(model)
+
+    def test_decoder_valid_moved_indirect_draw_is_not_the_stock_color_producer(self):
+        import nwp_package as w
+
+        # Preserve *all* rows, the original PSO→draw→Present subsequence,
+        # exact target bind at 18, and both post passes. Only their positions
+        # change: the draw now occurs before its scene-color/depth binding.
+        p = self.package
+        rows = list(p.frame)
+        rows[7], rows[17] = rows[17], rows[7]
+        rows[8], rows[19] = rows[19], rows[8]
+        model = w.decode_package(w.encode_package(replace(p, frame=tuple(rows))))
+        self.assertEqual(model.frame[18], p.frame[18])
+        self.assertEqual(model.frame[20:], p.frame[20:])
+        self.assertEqual([model.frame[n] for n in (7, 8, 32)], [p.frame[n] for n in (17, 19, 32)])
+        with self.assertRaisesRegex(ValueError, "instanced producer"):
+            verify_decoded_stock_view(model)
+
+    def test_decoder_valid_graphics_pso_and_draw_arguments(self):
+        import nwp_package as w
+
+        p = self.package
+        # Rebind the existing VS and both references coherently. Substituting
+        # a PS for a VS would test a generic decoder failure, not this witness.
+        def rebind_vs(rows):
+            return tuple(replace(i, operands=tuple(
+                replace(o, value=106) if o.type == "shader_ref" and o.value == 6 else o
+                for o in i.operands)) for i in rows)
+        other = replace(p, shaders=tuple(replace(s, shader_id=106) if s.shader_id == 6 else s
+                                         for s in p.shaders),
+                        initialization=rebind_vs(p.initialization), frame=rebind_vs(p.frame))
+        models = [("other valid VS", other)]
+        for label, operand, new in (("other buffer", 0, 14), ("other count", 1, 2)):
+            rows = list(p.frame)
+            ops = list(rows[19].operands)
+            ops[operand] = replace(ops[operand], value=new)
+            rows[19] = replace(rows[19], operands=tuple(ops))
+            models.append((label, replace(p, frame=tuple(rows))))
+        for label, other in models:
+            with self.subTest(label=label):
+                model = w.decode_package(w.encode_package(other))
+                self.assertEqual(model.frame[18], p.frame[18])
+                self.assertEqual(model.frame[20:], p.frame[20:])
+                with self.assertRaisesRegex(ValueError, "instanced producer"):
+                    verify_decoded_stock_view(model)
 
     def test_valid_render_dimensions_do_not_imply_stock_extent(self):
         import nwp_package as w

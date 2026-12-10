@@ -344,21 +344,22 @@ def _stock_selected_roots(package):
              "wrong stock root pipeline linkage")
 
 
-def _stock_output_barriers(frame):
-    # Only the selected color→bloom→output chain. An extra barrier against
-    # one of these resources also changes this witness, even if the five
+def _stock_pass_barriers(frame):
+    # Only the selected indirect draw and color→bloom→output chain. An extra barrier against
+    # one of these resources also changes this witness, even when the
     # expected barriers are present. Other resource lifetimes are not proved.
-    expected = ((9, 3, 17), (20, 14, 17), (21, 4, 18), (27, 14, 18), (31, 4, 19))
+    expected = ((8, 13, 7), (9, 3, 17), (20, 14, 17), (21, 4, 18), (27, 14, 18), (31, 4, 19))
     actual = [(i, tuple((o.type, o.value) for o in row.operands))
               for i, row in enumerate(frame) if row.opcode == "frame.barrier"
-              and any(o.type == "resource_ref" and o.value in (17, 18, 19) for o in row.operands)]
+              and any(o.type == "resource_ref" and o.value in (7, 17, 18, 19) for o in row.operands)]
     _require(actual == [(i, (("u32", state), ("resource_ref", rid))) for i, state, rid in expected],
              "wrong stock pass boundary state/target")
 
 
 def _stock_frame_route(package):
     # Fixed instruction positions are intentional: the evidence concerns only
-    # these particular binds, targets, timing and dispatches in the stock tape.
+    # this scene-color producer through Present, plus its stock clock. Together
+    # with _stock_pass_barriers this covers the contiguous rows 8–32.
     # This is neither a general interpreter nor an assertion about every row.
     def table(slot, resource):
         return (("u32", slot), ("string", "cbv_srv_uav"), ("resource_ref", resource))
@@ -375,7 +376,9 @@ def _stock_frame_route(package):
         (14, "frame.set_graphics_descriptor_table", table(3, 9)),
         (15, "frame.set_graphics_descriptor_table", table(4, 11)),
         (16, "frame.set_graphics_descriptor_table", table(5, 13)),
+        (17, "frame.set_graphics_pipeline", (("shader_ref", 6),)),
         (18, "frame.set_render_targets", (("resource_ref", 17), ("resource_ref", 15))),
+        (19, "frame.execute_indirect", (("resource_ref", 7), ("u32", 1))),
         (22, "frame.set_root_signature", (("root_signature_ref", 7),)),
         (23, "frame.set_root_constants", (("u32", 0), ("resource_ref", 16), ("u32", 10))),
         (24, "frame.set_descriptor_table", table(1, 17)),
@@ -384,15 +387,18 @@ def _stock_frame_route(package):
         (28, "frame.set_descriptor_table", table(2, 18)),
         (29, "frame.set_descriptor_table", table(3, 19)),
         (30, "frame.dispatch", dispatch(240, 135, 9)),
+        (32, "frame.present", (("resource_ref", 19),)),
     )
     selected = {opcode for _, opcode, _ in expected}
     actual = tuple((index, i.opcode, tuple((o.type, o.value) for o in i.operands))
                    for index, i in enumerate(package.frame) if i.opcode in selected)
-    _require(actual == expected, "wrong stock timeline/dispatch bindings")
+    _require(actual == expected, "wrong stock timeline/dispatch bindings (instanced producer through Present)")
     shaders = [(s.shader_id, s.entry_point, s.target, s.family, s.root_signature_id,
                 s.thread_group_x, s.thread_group_y, s.thread_group_z)
-               for s in package.shaders if s.shader_id in (8, 9)]
-    _require(shaders == [(8, "BloomCS", "cs_6_0", "compute.nw06.post", 7, 8, 8, 1),
+               for s in package.shaders if s.shader_id in (6, 7, 8, 9)]
+    _require(shaders == [(6, "SceneVS", "vs_6_0", "graphics.nw06.instanced", 6, 1, 1, 1),
+                         (7, "ScenePS", "ps_6_0", "graphics.nw06.instanced", 6, 1, 1, 1),
+                         (8, "BloomCS", "cs_6_0", "compute.nw06.post", 7, 8, 8, 1),
                          (9, "TonemapCS", "cs_6_0", "compute.nw06.post", 7, 8, 8, 1)],
              "wrong stock dispatch pass")
 
@@ -420,9 +426,9 @@ def _stock_fhd_operands(package):
         matches = [p for p in package.parameters if p.name == name or p.parameter_id == index]
         _require(matches == [ParameterRecord(index, name, "uint", phase, 1, struct.pack("<I", value))],
                  "wrong stock fixed parameter: " + name)
-    _stock_selected_roots(package)
     _stock_frame_route(package)
-    _stock_output_barriers(package.frame)
+    _stock_selected_roots(package)
+    _stock_pass_barriers(package.frame)
 
 
 def verify_decoded_stock_view(package):
@@ -455,14 +461,6 @@ def verify_decoded_stock_view(package):
     _require("frame.select_cue" not in cap.required_frame_instructions
              and not any(i.opcode == "frame.select_cue" for i in package.frame),
              "not the stock Common package: cue route")
-    roles = ("frame.set_graphics_pipeline", "frame.execute_indirect", "frame.present")
-    sequence = [(ins.opcode, tuple((op.type, op.value) for op in ins.operands))
-                for ins in package.frame if ins.opcode in roles]
-    _require(sequence == [
-        (roles[0], (("shader_ref", 6),)),
-        (roles[1], (("resource_ref", 7), ("u32", 1))),
-        (roles[2], (("resource_ref", 19),))] and package.frame[-1].opcode == roles[2],
-        "stock instanced draw or Present changed")
     _require((len(package.shaders), len(package.initialization), len(package.frame)) == (9, 57, 33)
              and [(r.resource_id, r.name, r.kind, r.usage, r.width, r.height)
                   for r in package.resources if r.resource_id in (15, 17)] == [
