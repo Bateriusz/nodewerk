@@ -155,16 +155,11 @@ def test_two_light_preparation_compiles_only_two_neutral_packages_and_reuses_one
     assert not (out / "bwsquare-two-point-source.nwp").exists()
 
 
-@pytest.mark.parametrize("failure,cleanup_start", [
-    ("both-waits", 100.), ("both-waits", 355.), ("both-waits", 361.),
-    ("quit", 100.), ("kill", 100.), ("stdin-close", 100.), ("stdout-close", 100.),
-    ("otherwise-successful-close", 0.),
-])
-def test_actual_shared_cleanup_keeps_first_observation_and_one_absolute_budget(
-        tmp_path, monkeypatch, failure, cleanup_start):
+def _check_shared_cleanup(tmp_path, monkeypatch, failure, cleanup_start, *, log_write_failure=False):
     """Real caller/comparator/receipt with deterministic process I/O; no GPU."""
+    tmp_path.mkdir()
     host = native.host
-    clock, waits, joins, commands, closes = [0.], [], [], [], []
+    clock, waits, joins, commands, closes, annotations = [0.], [], [], [], [], []
     semantic_failure = failure != "otherwise-successful-close"
     stuck = failure in ("both-waits", "quit", "kill")
     original, edited, executable = (tmp_path / n for n in ("a.nwp", "b.nwp", "reader.exe"))
@@ -265,12 +260,36 @@ def test_actual_shared_cleanup_keeps_first_observation_and_one_absolute_budget(
     monkeypatch.setattr(host.threading, "Thread", Pump)
     monkeypatch.setattr(native, "check_two_light", checked)
     monkeypatch.setattr(native, "run", enter)
+    real_write = host.os.write
+    def write(fd, raw):
+        if raw.startswith(b"\nNW_HOST_CLEANUP_FAILURE "):
+            annotations.append((clock[0], raw))
+            assert len(raw) <= 128 and b"unit " not in raw
+            clock[0] += .125  # Annotation time consumes the same reserve.
+            if log_write_failure:
+                raise OSError("unit annotation write failure")
+        return real_write(fd, raw)
+    monkeypatch.setattr(host.os, "write", write)
     output = tmp_path / "out"
     assert native.main(["--reader-receipt", str(tmp_path / "prior.json"), "--revision", "a" * 40,
                         "--dxc", str(executable), "--out", str(output)]) == 1
     receipt = json.loads((output / "receipt.json").read_bytes())
     folder = output / ("two-light-source" if semantic_failure else "one")
-    assert json.loads((folder / "events.json").read_bytes()) == rows
+    event_bytes = (folder / "events.json").read_bytes()
+    assert json.loads(event_bytes) == rows
+    stderr = (folder / "stderr.log").read_bytes()
+    assert len(annotations) <= 1
+    if failure in ("stdin-close", "stdout-close", "otherwise-successful-close"):
+        operation = "stdin_close" if failure == "stdin-close" else "stdout_close"
+        expected = f"\nNW_HOST_CLEANUP_FAILURE operation={operation} exception=OSError\n".encode()
+        assert annotations == [(cleanup_start + (.25 if semantic_failure else 0), expected)]
+        assert stderr == (b"" if log_write_failure else expected)
+    elif annotations:
+        operation = "quit_send" if failure == "quit" else "quit_wait"
+        kind = "BrokenPipeError" if failure == "quit" else "TimeoutExpired"
+        assert stderr == f"\nNW_HOST_CLEANUP_FAILURE operation={operation} exception={kind}\n".encode()
+    else:
+        assert cleanup_start >= 355 and stderr == b""
     capture = folder / ("before-edit.rgba32f" if semantic_failure else "tick_6000.rgba32f")
     assert capture.read_bytes() == raw
     assert receipt["frames_submitted"] == receipt["frames_captured"] == 14
@@ -284,6 +303,7 @@ def test_actual_shared_cleanup_keeps_first_observation_and_one_absolute_budget(
         assert receipt["first_failure"]["phase"] == "two-light source and full-bank shadow-policy reload"
         end = min(cleanup_start + 20, 360.)
         assert all(timeout <= max(0., end - start) for start, timeout in [*waits, *joins])
+        assert all(start < end for start, _ in annotations)
         assert clock[0] <= max(cleanup_start, end)
         if stuck:
             assert reader.killed == 1 and closes == []
@@ -295,3 +315,21 @@ def test_actual_shared_cleanup_keeps_first_observation_and_one_absolute_budget(
         assert not observed
         assert receipt["first_failure"]["reason"] == "unit stdout close failure"
         assert closes == ["stdin", "stdout"] and reader.killed == 0
+    return receipt["first_failure"], event_bytes
+
+
+@pytest.mark.parametrize("failure,cleanup_start", [
+    ("both-waits", 100.), ("both-waits", 355.), ("both-waits", 361.),
+    ("quit", 100.), ("kill", 100.), ("stdin-close", 100.), ("stdout-close", 100.),
+    ("otherwise-successful-close", 0.),
+])
+def test_actual_shared_cleanup_keeps_first_observation_and_one_absolute_budget(
+        tmp_path, monkeypatch, failure, cleanup_start):
+    with monkeypatch.context() as patch:
+        primary = _check_shared_cleanup(tmp_path / "observed", patch, failure, cleanup_start)
+    if failure == "stdin-close":
+        # The same close failure must preserve identical primary/event bytes
+        # even when the raw annotation itself cannot be written.
+        with monkeypatch.context() as patch:
+            assert _check_shared_cleanup(tmp_path / "write-failure", patch, failure, cleanup_start,
+                                         log_write_failure=True) == primary

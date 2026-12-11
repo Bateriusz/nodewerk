@@ -347,26 +347,47 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
             def cleanup_left():
                 return max(0., cleanup_deadline - time.monotonic())
             cleanup_error = None
+            def cleanup_failed(operation, exc):
+                nonlocal cleanup_error
+                if cleanup_error is not None:
+                    return
+                cleanup_error = exc
+                if cleanup_left() > 0:
+                    name = re.sub(r"[^A-Za-z0-9_]", "_", type(exc).__name__)[:48]
+                    record = f"\nNW_HOST_CLEANUP_FAILURE operation={operation} exception={name}\n".encode("ascii")
+                    try:
+                        # One bounded raw write: no buffered flush can fail
+                        # again on context exit and replace the first error.
+                        os.write(errors.fileno(), record)
+                    except Exception:
+                        pass
             try:
                 save(folder / "events.json", events)
             except Exception as exc:
-                cleanup_error = exc
+                cleanup_failed("events_save", exc)
             # Quit can retire pending work, but never requests another frame.
+            operation = "quit_poll"
             try:
                 if proc.poll() is None:
                     if journal is not None:
+                        operation = "quit_journal"
                         journal.quit("cleanup")
                     if cleanup_left() > 0:
+                        operation = "quit_send"
                         send("quit")
+                        operation = "quit_wait"
                         proc.wait(timeout=min(10, cleanup_left()))
             except Exception as exc:
-                cleanup_error = cleanup_error or exc
+                cleanup_failed(operation, exc)
+            operation = "kill_poll"
             try:
                 if proc.poll() is None:
+                    operation = "kill"
                     proc.kill()
+                    operation = "kill_wait"
                     proc.wait(timeout=min(10, cleanup_left()))
             except Exception as exc:
-                cleanup_error = cleanup_error or exc
+                cleanup_failed(operation, exc)
             body["return_code"] = proc.returncode
             # Do not flush a live reader's pipe after failed termination. A
             # live pump can hold stdout's buffered lock; leave that daemon's
@@ -375,20 +396,23 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
                 try:
                     proc.stdin.close()
                 except Exception as exc:
-                    cleanup_error = cleanup_error or exc
+                    cleanup_failed("stdin_close", exc)
+            operation = "pump_join"
             try:
                 thread.join(timeout=min(1, cleanup_left()))
+                operation = "pump_status"
                 if not thread.is_alive():
+                    operation = "stdout_close"
                     proc.stdout.close()
             except Exception as exc:
-                cleanup_error = cleanup_error or exc
+                cleanup_failed(operation, exc)
             if outer_expired:
                 try:
                     receipt["outer_deadline"] = wait_observation.outer_expiry_record(
                         folder / "stderr.log", "small_native_phase", commands=commands_path, events=events,
                         roles=roles, package_sha256=package_sha)
                 except Exception as exc:
-                    cleanup_error = cleanup_error or exc
+                    cleanup_failed("outer_observation", exc)
             if succeeded and cleanup_error is not None:
                 raise cleanup_error
 
