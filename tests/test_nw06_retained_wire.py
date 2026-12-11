@@ -1,6 +1,7 @@
 """Closed Debris wire, reader feature and schedule checks without GPU execution."""
 from dataclasses import replace
 from pathlib import Path
+import json
 import shutil
 import struct
 import subprocess
@@ -41,57 +42,114 @@ def standalone(auxiliary=False, document=None):
         root_signatures=leaf.roots, flags=0))
 
 
+def single_receiver_graph():
+    document = clothing_graph()
+    render = document.nodes["render"]
+    for port in ("mesh_aux", "texture_aux"):
+        del render.inputs[port]
+    for name in ("house_aux", "retained_aux", "fragments_aux"):
+        del document.nodes[name]
+    bindings = json.loads(render.params["receiver_materials"][0])
+    bindings["rows"] = [row for row in bindings["rows"] if row["mesh_input"] == "mesh"]
+    render.params["receiver_materials"] = [json.dumps(bindings)]
+    return document
+
+
 def rdl2_mutations(model):
     """The same byte cases are available to both independent wire readers."""
     table=next(p for p in model.parameters if p.type==abi.V2_TABLE_TYPE)
     _,rows=nwp_retained.decode(table.value)
+    ambient=[i for i,row in enumerate(rows) if row.role==abi.AMBIENT_ROLE]
+    lights=[i for i,row in enumerate(rows) if row.role==abi.LIGHT_ROLE]
+    posts=[i for i,row in enumerate(rows) if row.role==abi.POST_ROLE]
+    selected=ambient[-1];post=posts[-1]
+    other_material=rows[ambient[0]].material if len(ambient)>1 else (rows[selected].material+1)%65536
     def altered(payload):
         return replace(model,parameters=[replace(p,value=bytes(payload)) if p==table else p for p in model.parameters])
     for tag,row,field,value in (
         ("producer-receiver-sentinel",0,27,0),
-        ("nonzero-reserved",21,28,1),
-        ("wrong-receiver",15,27,0),
-        ("shifted-index-range",15,8,0),
-        ("shifted-vertex-range",15,10,0),
-        ("receiver-range-overflow",15,11,0xfffffff0),
-        ("wrong-ambient-material",15,21,rows[14].material),
-        ("wrong-post-material",21,21,rows[20].material),
-        ("wrong-image-ordinal",21,4,0),
-        ("wrong-post-image",21,22,rows[20].retained),
-        ("wrong-post-root",21,17,rows[20].root),
-        ("wrong-light-span",17,10,0),
-        ("shared-arguments",15,5,rows[14].arguments),
-        ("shared-pixel-shader",15,16,rows[14].ps),
+        ("nonzero-reserved",post,28,1),
+        ("wrong-receiver",selected,27,1-rows[selected].reserved[0]),
+        ("shifted-index-range",selected,8,0 if rows[selected].first_index else 36),
+        ("shifted-vertex-range",selected,10,0 if rows[selected].first_vertex else 24),
+        ("receiver-range-overflow",selected,11,0xfffffff0),
+        ("wrong-ambient-material",selected,21,other_material),
+        ("wrong-post-material",post,21,other_material),
+        ("wrong-image-ordinal",post,4,1-rows[post].image),
+        ("wrong-post-image",post,22,rows[posts[0]].retained if len(posts)>1 else abi.PRESENTED),
+        ("wrong-post-root",post,17,rows[posts[0]].root if len(posts)>1 else rows[selected].root),
+        ("wrong-light-span",lights[-1],10,0 if rows[lights[-1]].first_vertex else 24),
+        ("shared-arguments",selected,5,rows[0].arguments),
+        ("shared-pixel-shader",selected,16,rows[0].ps),
+        ("foreign-clock",selected,25,abi.PRESENTED),
+        ("stale-table-relocation",post,26,abi.PRESENTED),
     ):
         bad=bytearray(table.value);struct.pack_into("<I",bad,16+128*row+4*field,value)
         yield tag,altered(bad)
+    bad=bytearray(table.value);struct.pack_into("<I",bad,0,abi.DRAW_MAGIC)
+    yield "v1-magic-v2-version",altered(bad)
     yield "v1-type-v2-payload",replace(model,parameters=[replace(p,type=abi.TABLE_TYPE) if p==table else p for p in model.parameters])
-    bank=next(b for b in nwp_retained.parse_ownership(model).banks if b.version==2)
+    proof=nwp_retained.parse_ownership(model)
+    bank=next(b for b in proof.banks if b.version==2)
     resource=next(r for r in model.resources if r.resource_id in bank.resources and r.pass_family==abi.V2_INIT)
     yield "v1-resource-in-v2-bank",replace(model,resources=[replace(r,pass_family=abi.INIT) if r==resource else r for r in model.resources])
-    post=rows[-1]
+    for family in abi.V2_FAMILIES:
+        root=next(r for r in model.root_signatures if r.root_signature_id in bank.roots and r.family==family)
+        yield "v1-root-in-"+family,replace(model,root_signatures=[replace(r,family=family.removesuffix(".v2"))
+                                                               if r==root else r for r in model.root_signatures])
+        shader=next(s for s in model.shaders if s.shader_id in bank.shaders and s.family==family)
+        yield "v1-shader-in-"+family,replace(model,shaders=[replace(s,family=family.removesuffix(".v2"))
+                                                        if s==shader else s for s in model.shaders])
     frame=list(model.frame)
-    site=frame.index(op("frame.set_graphics_root_signature",("root_signature_ref",post.root)))
-    frame[site+3]=op("frame.set_graphics_descriptor_table",("u32",2),("string","cbv_srv_uav"),("resource_ref",rows[-2].retained))
+    site=frame.index(op("frame.set_graphics_root_signature",("root_signature_ref",rows[post].root)))
+    wrong_image=rows[posts[0]].retained if len(posts)>1 else abi.PRESENTED
+    frame[site+3]=op("frame.set_graphics_descriptor_table",("u32",2),("string","cbv_srv_uav"),("resource_ref",wrong_image))
     yield "foreign-image-descriptor",replace(model,frame=frame)
+    if len(ambient)==2:
+        # Both individual producers/receivers fit the v2 maxima; the paired
+        # bank must still reject totals above the single aggregate allowance.
+        bad=bytearray(table.value)
+        for i in range(2):
+            for field in (abi.INDEX_COUNT,abi.VERTEX_COUNT):
+                struct.pack_into("<I",bad,16+128*i+4*field,3*(abi.MAX_V2_PRODUCER_TRIANGLES//2+1))
+        yield "aggregate-producer-overflow",altered(bad)
+        bad=bytearray(table.value);count=abi.MAX_V2_FRAGMENTS//2+1
+        for i,row in enumerate(ambient):
+            for field,value in ((abi.FIRST_INDEX,36*count*i),(abi.INDEX_COUNT,36*count),
+                                (abi.FIRST_VERTEX,24*count*i),(abi.VERTEX_COUNT,24*count)):
+                struct.pack_into("<I",bad,16+128*row+4*field,value)
+        yield "aggregate-receiver-overflow",altered(bad)
+    old=next((b for b in proof.banks if b.version==1),None)
+    if old is not None:
+        for tag,field,value in (("foreign-v1-arguments",abi.ARGUMENT,old.rows[-1].arguments),
+                                ("foreign-v1-image",abi.IMAGE,old.rows[-1].retained),
+                                ("foreign-v1-root",abi.ROOT,old.rows[-1].root),
+                                ("foreign-v1-pixel-shader",abi.PS,old.rows[-1].ps)):
+            bad=bytearray(table.value);struct.pack_into("<I",bad,16+128*post+4*field,value)
+            yield tag,altered(bad)
+        yield "v2-type-v1-payload",replace(model,parameters=[replace(p,type=abi.V2_TABLE_TYPE)
+            if p.type==abi.TABLE_TYPE else p for p in model.parameters])
 
 
 def test_rdl2_python_ownership_closes_dual_banks_and_linked_return(monkeypatch):
     cases={name:standalone(document=clothing_graph(name)) for name in
            ("dual-image0","dual-image1","dual-receiver-fhd","wrong-clothing-clock-fhd")}
+    cases["single-receiver"]=standalone(document=single_receiver_graph())
     document,film,lowered,mixed=structural_program(clothing_graph("mixed-return-fhd"))
     cases["mixed-return-fhd"]=mixed
     for name,model in cases.items():
         proof=nwp_retained.parse_ownership(model)
         bank=next(b for b in proof.banks if b.version==2)
-        assert (len(bank.rows),len(bank.resources),len(bank.roots),len(bank.shaders))==(22,55,19,92)
-        assert [row.reserved[0] for row in bank.rows[14:]]==[0,1]*4
+        single=name=="single-receiver"
+        assert (len(bank.rows),len(bank.resources),len(bank.roots),len(bank.shaders))==((17,44,14,66) if single else (22,55,19,92))
+        camera=[row for row in bank.rows if row.role>=abi.AMBIENT_ROLE]
+        assert [row.reserved[0] for row in camera]==([0]*4 if single else [0,1]*4)
         data=wire.encode_package(model)
         assert wire.encode_package(wire.decode_package(data,allow_dev=True))==data
         planned=schedule.build_logical_schedule(model,frames_in_flight=2)
         table=next(r for r in planned.resources if r.resource_id==bank.table)
         assert table.lifetime.persistent and not table.alias_eligible
-        assert sum(a.opcode=="init.dispatch" and a.access=="read" for a in table.access)==22
+        assert sum(a.opcode=="init.dispatch" and a.access=="read" for a in table.access)==len(bank.rows)
         assert not any(a.phase=="frame" for a in table.access)
         for tag,malformed in rdl2_mutations(model):
             data=encode_invalid(malformed,monkeypatch)
@@ -237,6 +295,13 @@ def test_retained_wire_ownership_requires_complete_init_frame_and_owned_views(tm
     with pytest.raises(ValueError, match="schedule disagrees with source"):
         check_raster_program(document, film, changed, lowered)
 
+    # Reuse this test's single public-reader build for both wire versions,
+    # every R3 extent/view, and the same-bank v2/v1/v2 return.
+    v2_cases = {name: standalone(document=clothing_graph(name)) for name in
+                ("dual-image0", "dual-image1", "dual-receiver-fhd", "wrong-clothing-clock-fhd")}
+    v2_cases["single-v2"] = standalone(document=single_receiver_graph())
+    v2_cases["mixed-v2-v1-return"] = structural_program(clothing_graph("mixed-return-fhd"))[-1]
+    cases.update(v2_cases)
     cxx = shutil.which("c++") or shutil.which("clang++")
     if not cxx or sys.platform == "win32":
         pytest.skip("portable C++20 reader; native Windows runs its separate player")
@@ -260,6 +325,15 @@ def test_retained_wire_ownership_requires_complete_init_frame_and_owned_views(tm
             run = subprocess.run([str(reader), str(nwp), str(result), "roundtrip"], capture_output=True, text=True, timeout=20)
             assert run.returncode == 3 and "package_retained_schedule" in run.stderr, (name, run.stderr)
 
+    for source in ("single-v2", "dual-receiver-fhd", "mixed-v2-v1-return"):
+        for name, malformed in rdl2_mutations(v2_cases[source]):
+            data = encode_invalid(malformed, monkeypatch)
+            valid, diagnostics = wire.validate_package_bytes(data)
+            assert not valid and "package_retained_schedule" in {d["code"] for d in diagnostics}, (source, name, diagnostics)
+            nwp.write_bytes(data)
+            run = subprocess.run([str(reader), str(nwp), str(result), "roundtrip"], capture_output=True, text=True, timeout=20)
+            assert run.returncode == 3 and "package_retained_schedule" in run.stderr, (source, name, run.stderr)
+
     for name, model in cases.items():
         if not name.startswith("mixed-reentry"):
             continue
@@ -277,7 +351,7 @@ def test_retained_studio_overlay_replays_the_whole_init_chain(tmp_path):
     source = (tmp_path / "package_player.cpp").read_text()
     site = source.index("const bool authoring_retained_dispatch")
     guard = source[site:source.index("++authoring_skipped_init_dispatches_", site)]
-    assert "init_root_record->family == package::kRetainedInit" in guard
+    assert "package::IsRetainedInitFamily(init_root_record->family)" in guard
     assert "authoring_reload_in_progress_ && !multipart_init && !authoring_retained_dispatch" in guard
     assert "authoring_signature_unchanged && authoring_root_reused" in guard
     assert "authoring_pipeline_reused && authoring_resources_clean" in guard
@@ -329,14 +403,16 @@ def test_frozen_reader_retains_bounded_draw_metadata_only_with_indexed_feature(t
     if not cxx or sys.platform == "win32":
         pytest.skip("portable C++20 frozen feature check")
     nwp = tmp_path / "retained.nwp"
-    nwp.write_bytes(wire.encode_package(standalone()))
+    cases = (standalone(), standalone(document=single_receiver_graph()),
+             standalone(document=clothing_graph()))
     src = tmp_path / "frozen.cpp"
     src.write_text(r'''
 #include "package/nwp_format.h"
+#include <cstdlib>
 #include <fstream>
 #include <iterator>
 int main(int argc, char** argv) {
-    if (argc != 2) return 2;
+    if (argc != 3) return 2;
     std::ifstream input(argv[1], std::ios::binary);
     std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(input)), {});
     nw::package::Package model;
@@ -345,7 +421,8 @@ int main(int argc, char** argv) {
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
     if (!parsed) return 3;
     const auto rows = nw::package::ReadRetainedDrawBindings(model);
-    if (!rows || rows->size() != 35u || rows->front().phase != 0u || rows->back().phase != 1u) return 4;
+    if (!rows || rows->size() != std::strtoul(argv[2], nullptr, 10) ||
+        rows->front().phase != 0u || rows->back().phase != 1u) return 4;
     // Exact-SHA frozen decode omits CAP opcode lists. Restore the declared
     // flags here to independently exercise compiled ownership admission.
     model.capability.required_init_instructions.push_back("init.create_graphics_pipeline_state");
@@ -364,4 +441,7 @@ int main(int argc, char** argv) {
                         f"-DNW06_COMPILE_INDEXED_INSTANCED_INDIRECT={enabled}", "-I", str(ROOT / "src"),
                         str(src), str(ROOT / "src/package/nwp_format.cpp"), "-o", str(reader)], check=True, timeout=120)
         assert (b"RetainedArgsCS" in reader.read_bytes()) == bool(enabled)
-        subprocess.run([str(reader), str(nwp)], check=True, timeout=20)
+        for model in cases:
+            nwp.write_bytes(wire.encode_package(model))
+            bank, = nwp_retained.parse_ownership(model).banks
+            subprocess.run([str(reader), str(nwp), str(len(bank.rows))], check=True, timeout=20)

@@ -265,3 +265,58 @@ def test_v2_lowering_owns_correction_before_mips_and_repeated_material_ranges():
            if a.generated.hlsl!=b.generated.hlsl]
     assert edits==["RetainedPackCS"]
     assert changed.initialization==identity.initialization and changed.frame_body==identity.frame_body
+
+
+def test_v2_ordinary_export_rejects_stale_curve_material_motion_and_geometry_roles(tmp_path):
+    # Explicit DEV DXIL containers exercise the ordinary source/role handoff.
+    # Native compilation and independent replay of real DXIL remain separate.
+    graph=clothing_graph()
+    optimized=optimizer.optimize_graph(graph)
+    document=optimized.materialize_document(apply_accepted_fusions=False)
+    rows=export._compile_raster_shaders(document,(1920,1080),dxc_executable=None,optimization="O2",
+        allow_unpinned_dxc=False,allow_test_payloads=True,working_directory=tmp_path)
+    model=retained.build_package(document,rows,(1920,1080),semantic_digest=optimized.ir_sha256(),allow_test_payloads=True)
+    assert len(model.shaders)==92 and {row["family"] for row in rows}==abi.V2_FAMILIES
+    assert not model.flags
+
+    # The independent replay grammar admits exactly the retained stage/family
+    # combinations; a suffix does not promote an unrelated shader family.
+    sys.path.insert(0,str(ROOT/"tools/ci"))
+    from raster_shader_verify import role_contract
+    for row in rows:
+        assert role_contract(row["entry_point"],row["target"],row["thread_group"],row["family"])==row["entry_point"].encode("ascii")
+    for family in ("compute.nw06.raster_init.v2","compute.math_noise.v2","compute.nw06.retained_init.v3"):
+        with pytest.raises(ValueError,match="unsupported entry"):
+            role_contract("RetainedPackCS","cs_6_0",(64,1,1),family)
+
+    originals=retained.lower_program(document)
+    controls=[]
+    identity=deepcopy(document)
+    identity.nodes["retained_aux"].params["rgb_curve"]=[json.dumps(dict(mode="identity",version=1))]
+    controls.append(identity)
+    for parameter,editor in (
+        ("receiver_materials",lambda raw:raw["rows"][1].update(ambient=raw["rows"][0]["ambient"])),
+    ):
+        changed=deepcopy(document)
+        raw=json.loads(changed.nodes["render"].params[parameter][0]);editor(raw)
+        changed.nodes["render"].params[parameter]=[json.dumps(raw)]
+        controls.append(changed)
+    for field,value in (("time_scale",3.125),("time_offset",.5)):
+        changed=deepcopy(document)
+        raw=json.loads(changed.nodes["fragments_aux"].params["recipe"][0])
+        raw["motion"][field]=value
+        changed.nodes["fragments_aux"].params["recipe"]=[json.dumps(raw)]
+        controls.append(changed)
+    moved=deepcopy(document)
+    raw=json.loads(moved.nodes["fragments_aux"].params["recipe"][0])
+    branch=raw["branches"][0]
+    branch["steps"].append(dict(op="position_srt",mask=0,srt=branch["post_transform"]))
+    branch["post_transform"]=[1,1,1,0,0,0,0,0,0]
+    moved.nodes["fragments_aux"].params["recipe"]=[json.dumps(raw)]
+    controls.append(moved)
+    for changed in controls:
+        lowered=retained.lower_program(changed)
+        assert (lowered.parameters,lowered.initialization,lowered.frame_body)==(
+            originals.parameters,originals.initialization,originals.frame_body)
+        with pytest.raises(ValueError,match="compiled role does not match the saved graph"):
+            retained.build_package(changed,rows,(1920,1080),semantic_digest=optimized.ir_sha256(),allow_test_payloads=True)
