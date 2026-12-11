@@ -322,12 +322,13 @@ def test_public_retained_and_multipart_films_three_profiles_reopen_source(tmp_pa
         assert {shader.target for shader in model.shaders} == {"cs_6_0", "vs_6_0", "ps_6_0"}
         if slug == "debris-village-study":
             bank, = retained.banks
+            assert bank.version == 2
             assert (bank.width, bank.height) == extent
             cameras = [r for r in model.resources if r.resource_id in bank.resources
-                       and r.pass_family == retained_abi.SURFACE and r.binding_slot in (2, 3)]
+                       and r.pass_family == retained_abi.V2_SURFACE and r.binding_slot in (2, 3)]
             assert {r.binding_slot for r in cameras} == {2, 3}
             assert all((r.width, r.height, r.size_bytes) == (*extent, 4 * extent[0] * extent[1]) for r in cameras)
-            assert film.clips[-1].target == "red-house-fragments.nwgraph"
+            assert film.clips[-1].target == "retained-facades.nwgraph"
             assert len(retained.body_spans) == 1 and raster is None
         else:
             assert retained is None

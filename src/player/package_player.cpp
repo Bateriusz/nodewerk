@@ -1864,7 +1864,7 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
 #endif
             for (const auto& parameter : package_.parameters) {
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
-                if (parameter.type == package::kRasterPartsType || parameter.type == package::kRetainedDrawsType) continue;
+                if (parameter.type == package::kRasterPartsType || package::IsRetainedDrawsType(parameter.type)) continue;
 #endif
 #if NW09_FORCE_STATEFUL_PACKAGE_MODEL
                 if (parameter.type == "film_scene_v1") continue;
@@ -2321,7 +2321,7 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
 #endif
             for (const auto& parameter : package_.parameters) {
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
-                if (parameter.type == package::kRasterPartsType || parameter.type == package::kRetainedDrawsType) continue;
+                if (parameter.type == package::kRasterPartsType || package::IsRetainedDrawsType(parameter.type)) continue;
 #endif
                 if (parameter.type == "film_scene_v1" || parameter.type == "film_overlay_v1") continue;
 #if NW06_COMPILE_FRAME_PARAMETER_BINDINGS
@@ -4337,8 +4337,8 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                             // RAW flag and a zero structure stride.  A typed or
                             // UNKNOWN-format structured view is invalid.
                             const bool raster_uint = (placement->descriptor.pass_family == "compute.nw06.raster_init" ||
-                                placement->descriptor.pass_family == package::kRetainedInit ||
-                                placement->descriptor.pass_family == package::kRetainedOutput) &&
+                                package::IsRetainedInitFamily(placement->descriptor.pass_family) ||
+                                package::IsRetainedOutputFamily(placement->descriptor.pass_family)) &&
                                 placement->descriptor.format == "DXGI_FORMAT_R32_UINT";
                             view.Format = raster_uint ? DXGI_FORMAT_R32_UINT : DXGI_FORMAT_R32_TYPELESS;
                             view.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
@@ -4759,7 +4759,7 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                 raster_state = instruction.operands[5].u32;
                 color_descriptor = FindPackageResource(package_, instruction.operands[3].u32);
                 depth_descriptor = FindPackageResource(package_, instruction.operands[4].u32);
-                const bool retained = color_descriptor != nullptr && color_descriptor->pass_family == package::kRetainedSurface;
+                const bool retained = color_descriptor != nullptr && package::IsRetainedSurfaceFamily(color_descriptor->pass_family);
                 const bool valid_state = retained ? package::ValidRetainedState(raster_state) : package::ValidRasterPipelineState(raster_state);
                 if (!valid_state || color_descriptor == nullptr || depth_descriptor == nullptr ||
                     color_descriptor->kind != "texture2d" || (color_descriptor->usage != "rtv_srv" &&
@@ -4947,7 +4947,7 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
             init_bound_resources.clear();
             init_root_record = FindRootSignatureRecord(package_, instruction.operands[0].u32);
             init_raster = init_root_record != nullptr && (init_root_record->family == "compute.nw06.raster_init" ||
-                          init_root_record->family == package::kRetainedInit);
+                          package::IsRetainedInitFamily(init_root_record->family));
             if (init_raster) init_constant_count = 0u;
             if (init_root_signature == nullptr) {
                 return Fail(ExitCode::RootSignatureCreationFailed, "pipeline",
@@ -4991,7 +4991,7 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                 static_cast<std::size_t>(init_constant_count) * 4u;
             for (const auto& parameter : package_.parameters) {
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
-                if (parameter.type == package::kRasterPartsType || parameter.type == package::kRetainedDrawsType) continue;
+                if (parameter.type == package::kRasterPartsType || package::IsRetainedDrawsType(parameter.type)) continue;
 #endif
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
                 if (parameter.type == "film_overlay_v1") continue;
@@ -5394,7 +5394,7 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
             const auto& upload_target = placement->descriptor;
             const bool raster_table = upload_target.pass_family == "compute.nw06.raster_init" &&
                 upload_target.binding_slot == 8u && upload_target.usage == "srv";
-            const bool retained_table = upload_target.pass_family == package::kRetainedInit && upload_target.usage == "srv";
+            const bool retained_table = package::IsRetainedInitFamily(upload_target.pass_family) && upload_target.usage == "srv";
             if (raster_table || retained_table
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
                 || (!state->cues.empty() && upload_target.usage == "srv")
@@ -5405,7 +5405,8 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                     [&](const auto& p) {
                         if (p.name != name) return false;
                         if (raster_table) return p.type == package::kRasterPartsType;
-                        if (retained_table) return p.type == package::kRetainedDrawsType;
+                        if (retained_table) return p.type == (upload_target.pass_family == package::kRetainedInitV2
+                            ? package::kRetainedDrawsTypeV2 : package::kRetainedDrawsType);
                         return p.type == "film_scene_v1" || p.type == "film_overlay_v1";
                     });
                 if (found == package_.parameters.end() || found->value.size() != upload_bytes)
@@ -5556,7 +5557,7 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                     std::size_t offset = 0u;
                     for (const auto& parameter : package_.parameters) {
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
-                        if (parameter.type == package::kRasterPartsType || parameter.type == package::kRetainedDrawsType) continue;
+                        if (parameter.type == package::kRasterPartsType || package::IsRetainedDrawsType(parameter.type)) continue;
 #endif
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
                         if (parameter.type == "film_overlay_v1") continue;
