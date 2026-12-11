@@ -49,6 +49,11 @@ SOURCE_DIRECTORY = "samples/candytron"
 ADMITTED_REFERENCE = ROOT / "fixtures/nw06/raster-lighting/source-room-linked.nwgraph"
 ADMITTED_BYTES = 228651
 ADMITTED_SHA256 = "c60926656921fc80d2e819bbb79e34fc5c106e07cff4b736eb1c30d315d045f1"
+SPATIAL_REFERENCE = ROOT / "fixtures/nw06/raster-spatial/source-filter.nwgraph"
+SPATIAL_BYTES = 229132
+SPATIAL_SHA256 = "c2f42ac2d87b3310d156be065af23f122b3bba30c62d837f4244d61b2074fa9d"
+LIVE_BYTES = 229136
+LIVE_SHA256 = "168adfbb4a36140a6b7a5280df357a7a38ed7e74a41a1398f0b50d644b8f7617"
 
 
 def document():
@@ -96,14 +101,19 @@ def source_bytes():
         path = SAMPLE / name
         assert path.is_file() and not path.is_symlink() and path.resolve().parent == SAMPLE
         with path.open("rb") as stream:
-            raw = stream.read((ADMITTED_BYTES if name == STOCK else expected["bytes"]) + 1)
+            raw = stream.read((LIVE_BYTES if name == STOCK else expected["bytes"]) + 1)
         if name == STOCK:
-            assert len(raw) == ADMITTED_BYTES and sha256(raw).hexdigest() == ADMITTED_SHA256, (
+            assert len(raw) == LIVE_BYTES and sha256(raw).hexdigest() == LIVE_SHA256, (
                 "live start004 differs from the admitted raster source")
-            fixture = ADMITTED_REFERENCE
-            assert fixture.is_file() and not fixture.is_symlink() and fixture.resolve().parent == ADMITTED_REFERENCE.parent.resolve()
-            with fixture.open("rb") as stream:
-                assert stream.read(ADMITTED_BYTES + 1) == raw, "live start004 differs from the reviewed fixture"
+            for fixture, size, digest in ((ADMITTED_REFERENCE, ADMITTED_BYTES, ADMITTED_SHA256),
+                                           (SPATIAL_REFERENCE, SPATIAL_BYTES, SPATIAL_SHA256)):
+                assert fixture.is_file() and not fixture.is_symlink() and fixture.resolve().parent == fixture.parent.resolve()
+                with fixture.open("rb") as stream:
+                    reference = stream.read(size + 1)
+                assert len(reference) == size and sha256(reference).hexdigest() == digest
+            assert reference.replace(b"setting nw06_output_height 48\n", b"setting nw06_output_height 1080\n").replace(
+                b"setting nw06_output_width 64\n", b"setting nw06_output_width 1920\n") == raw, (
+                    "live start004 differs from the reviewed fixture")
         else:
             assert raw == pinned[name], f"checkout peer differs from independently pinned Git source: {name}"
     # Historical Spline 11 remains owned by the original SDF blob, not live STOCK.
@@ -176,9 +186,8 @@ def test_source_recipes_and_late_layer_are_exact():
     for tick in (174541, 357946, 372946):
         assert scene.layers[0].codes(tick) == (235, 240, 250)
 
-    # The production promotion uses the exact reviewed mixed source and only
-    # the explicit source-point correction plus its v2 directional consumer.
-    live = compiler.load_graph(SAMPLE / STOCK)
+    # Retain the exact old point-only -> mixed-v2 lighting proof independently.
+    mixed = compiler.load_graph(ADMITTED_REFERENCE)
     expected = deepcopy(doc)
     expected.nodes["point"].params["position"] = ["3.407501220703125", "4.40447998046875", "-0.3730371594429016"]
     expected.nodes["render"].version = "2.0.0"
@@ -190,6 +199,18 @@ def test_source_recipes_and_late_layer_are_exact():
             "color": ["0.4765625", "0.7265625", "0.5390625"],
             "direction": ["-0.41798311114990094", "-0.8343355584419623", "-0.359408256322512"],
         })
+    for field in ("schema_version", "profile_id", "requirements_digest", "settings", "layout", "nodes"):
+        assert getattr(mixed, field) == getattr(expected, field)
+    # The next source adoption adds only the reusable v3 recipe and version.
+    live = compiler.load_graph(SAMPLE / STOCK)
+    recipe_path = ROOT / "fixtures/nw06/raster-spatial/source-recipe.json"
+    recipe_bytes = recipe_path.read_bytes()
+    assert (len(recipe_bytes), sha256(recipe_bytes).hexdigest()) == (
+        1456, "a1a1eff29b1c186b7a785d4525462187cb816d7f174d0ad65a35846cac92ba53")
+    recipe = json.loads(recipe_bytes)
+    assert json.loads(live.nodes["render"].params["rgb_filter"][0]) == recipe
+    expected.nodes["render"].version = "3.0.0"
+    expected.nodes["render"].params["rgb_filter"] = list(live.nodes["render"].params["rgb_filter"])
     for field in ("schema_version", "profile_id", "requirements_digest", "settings", "layout", "nodes"):
         assert getattr(live, field) == getattr(expected, field)
 
@@ -364,11 +385,15 @@ def test_linked_companion_uses_real_compiler_route_and_preserves_stock_peers(tmp
 
     old_real_path = companion(tmp_path / "historical-real", STOCK, historical, original[MASTER])
     new_alias_path = companion(tmp_path / "mixed-alias", NAME, admitted, old_alias_path.read_bytes())
+    new_real_path = companion(tmp_path / "mixed-real", STOCK, admitted, original[MASTER])
     live_path = SAMPLE / MASTER
     assert live_path.read_bytes() == original[MASTER]
+    current = (SAMPLE / STOCK).read_bytes()
+    current_alias_path = companion(tmp_path / "spatial-alias", NAME, current, old_alias_path.read_bytes())
     programs, films = [], []
     for alias_path, real_path, child in ((old_alias_path, old_real_path, historical),
-                                         (new_alias_path, live_path, admitted)):
+                                         (new_alias_path, new_real_path, admitted),
+                                         (current_alias_path, live_path, current)):
         doc = compiler.load_graph(alias_path)
         untouched = compiler.load_graph(real_path)
         assert {k for k in doc.nodes if doc.nodes[k] != untouched.nodes[k]} == TARGETS
@@ -393,12 +418,12 @@ def test_linked_companion_uses_real_compiler_route_and_preserves_stock_peers(tmp
         extent = (1920, 1080)
         program = whole.lower_program(doc, film, whole.overlay_atlas(film, extent), extent)
         # Compare each alias with its source-matched real-name program. The old
-        # fixture remains historical after the live child adopts v2 lighting.
+        # fixtures remain historical after the live child adopts the v3 filter.
         assert whole.lower_program(untouched, baseline, whole.overlay_atlas(baseline, extent), extent) == program
         programs.append(program)
         films.append(film)
 
-    old_program, new_program = programs
+    old_program, new_program, current_program = programs
     assert [a == b for a, b in zip(old_program, new_program, strict=True)] == [True, True, True, True, True, False, True]
     assert len(old_program[5]) == len(new_program[5]) == 105
     hlsl_hashes = {52: "fdd9daafb029a37e1a0c3ff5531658857264f9483820e8e64174a5f303c2edb6",
@@ -417,6 +442,19 @@ def test_linked_companion_uses_real_compiler_route_and_preserves_stock_peers(tmp
     assert films[0].score == films[1].score
     assert tuple(c for c in films[0].clips if c.node not in TARGETS) == tuple(c for c in films[1].clips if c.node not in TARGETS)
     assert [(c.start, c.end, c.local_start) for c in films[0].clips] == [(c.start, c.end, c.local_start) for c in films[1].clips]
+    resources, params, init, frame, selected, shaders, _ = current_program
+    assert (len(shaders), len(resources), len(whole.program_roots(selected)), len(init), len(frame)) == (111, 44, 20, 337, 541)
+    assert [(r.width, r.height, r.size_bytes) for r in resources
+            if r.pass_family == "compute.nw06.raster_spatial"] == [(128, 64, 32768)] * 2
+    old_keys = {(s.hlsl_sha256, s.entry_point, s.target) for s in new_program[5]}
+    unchanged = [i for i, s in enumerate(shaders, 1) if (s.hlsl_sha256, s.entry_point, s.target) in old_keys]
+    assert len(unchanged) == 104
+    assert [i for i in range(1, len(shaders) + 1) if i not in unchanged] == list(range(56, 63))
+    assert [s.entry_point for s in shaders[55:62]] == [
+        "RasterSpatialSeedCS", *("RasterSpatialTapCS",) * 5, "RasterOutputCS"]
+    assert films[2].score == films[1].score
+    assert tuple(c for c in films[2].clips if c.node not in TARGETS) == tuple(c for c in films[1].clips if c.node not in TARGETS)
+    assert [(c.start, c.end, c.local_start) for c in films[2].clips] == [(c.start, c.end, c.local_start) for c in films[1].clips]
 
     for film, program in zip(films, programs, strict=True):
         resources, params, init, frame, roots, shaders, _ = program
@@ -463,6 +501,8 @@ def test_jointly_resealed_equal_length_peer_fails_independent_git_authority(tmp_
     original = source_bytes()
     published = json.loads((FIXTURE / "source-authority.json").read_bytes())
     admitted = ADMITTED_REFERENCE.read_bytes()
+    current = (SAMPLE / STOCK).read_bytes()
+    spatial = SPATIAL_REFERENCE.read_bytes()
     historical = (FIXTURE / NAME).read_bytes()
     sample = tmp_path / "mutable-sample"
     fixture = tmp_path / "mutable-fixture"
@@ -475,15 +515,18 @@ def test_jointly_resealed_equal_length_peer_fails_independent_git_authority(tmp_
     # This is still a valid document, with a harmless-looking layout change.
     assert compiler.parse_graph_text(changed.decode("utf-8"))[0] is not None
     for peer, data in original.items():
-        (sample / peer).write_bytes(admitted if peer == STOCK else changed if peer == name else data)
+        (sample / peer).write_bytes(current if peer == STOCK else changed if peer == name else data)
     (fixture / NAME).write_bytes(historical)
     reference = tmp_path / "admitted-reference.nwgraph"
     reference.write_bytes(admitted)
+    spatial_reference = tmp_path / "spatial-reference.nwgraph"
+    spatial_reference.write_bytes(spatial)
     manifest_path = fixture / "source-authority.json"
     manifest_path.write_text(json.dumps(published), encoding="utf-8")
     monkeypatch.setattr(sys.modules[__name__], "SAMPLE", sample)
     monkeypatch.setattr(sys.modules[__name__], "FIXTURE", fixture)
     monkeypatch.setattr(sys.modules[__name__], "ADMITTED_REFERENCE", reference)
+    monkeypatch.setattr(sys.modules[__name__], "SPATIAL_REFERENCE", spatial_reference)
     with pytest.raises(AssertionError, match="checkout peer differs.*start003"):
         source_bytes()
     published["inputs"][name].update({

@@ -15,7 +15,7 @@ import sys
 import pytest
 
 from test_nw06_raster_lighting import native
-from test_nw06_raster_spatial_package import linked_model, native_reader, roundtrip
+from test_nw06_raster_spatial_package import linked_model, native_reader, reject, roundtrip
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tools/ci")]
@@ -32,6 +32,7 @@ import nwp_raster as ownership
 import raster_shader_verify as replay
 import release_sample_delivery as delivery
 import bunt_raster_spatial as spatial_witness
+import start004_projection_native as projection_witness
 
 FIXTURES = ROOT / "fixtures/nw06/raster-spatial"
 
@@ -198,6 +199,56 @@ def test_real_studio_recipe_edit_reopen_compile_and_restore(real_dxc, tmp_path, 
                 session.export(tmp_path / "pe", settings=export.ExportSettings(byte_ceiling=None),
                                dxc_executable=real_dxc, allow_unpinned_dxc=True)
 
+        # Keep the neutral sequence above and separately exercise the current
+        # editable production child at its authored FHD extent.
+        current = projection_witness.current_sources(projection_witness.authenticated_sources())
+        live = ROOT / "samples/candytron/start004.nwgraph"
+        assert live.read_bytes() == current[projection_witness.STOCK]
+        session = editor.GraphEditorSession.open(live)
+        assert session.semantic_digest_canonical
+        original_digest = session.semantic_digest
+        original_document = deepcopy(session.document)
+        original = session.parameter("render", "rgb_filter")
+        changed = json.loads(original[0]); changed["output_gain_code"] = 128
+        assert changed != json.loads(original[0])
+        values = (original, [json.dumps(changed, separators=(",", ":"))], original)
+        snapshots = []
+        for index, value in enumerate(values):
+            assert session.set_parameter("render", "rgb_filter", value).valid
+            source = session.save(tmp_path / f"start004-edit-{index}.nwgraph")
+            reopened = editor.GraphEditorSession.open(source)
+            assert reopened.semantic_digest_canonical
+            assert reopened.semantic_digest == session.semantic_digest
+            unchanged = deepcopy(reopened.document)
+            unchanged.nodes["render"].params["rgb_filter"] = list(original)
+            for field in ("schema_version", "profile_id", "requirements_digest", "settings", "nodes", "layout"):
+                assert getattr(unchanged, field) == getattr(original_document, field)
+            model, report = compile_source(source, tmp_path / f"start004-edit-{index}.nwp", real_dxc)
+            assert report["source_graph"]["canonical_semantic_digest"] == session.semantic_digest
+            leaf = raster.lower_program(reopened.document)
+            proof = ownership.parse_ownership(model)
+            assert len(model.shaders) == 34 and len(proof.banks) == 1
+            assert (proof.banks[0].width, proof.banks[0].height) == (1920, 1080)
+            assert [(r.width, r.height) for r in model.resources if r.pass_family == ownership.SPATIAL] == [(128, 64)] * 2
+            snapshots.append((source.read_bytes(), session.semantic_digest, wire.encode_package(model), leaf))
+        assert snapshots[0] == snapshots[2] and snapshots[0][:3] != snapshots[1][:3]
+        assert snapshots[0][1] == original_digest
+        before, edited = [wire.decode_package(snapshot[2], allow_dev=True) for snapshot in snapshots[:2]]
+        for field in ("resources", "parameters", "root_signatures", "initialization", "frame"):
+            assert getattr(before, field) == getattr(edited, field)
+        assert [(a.shader_id, a.entry_point) for a, b in zip(before.shaders, edited.shaders, strict=True)
+                if a != b] == [(33, "RasterSpatialTapCS")]
+        assert [(a.shader_id, a.generated.entry_point) for a, b in
+                zip(snapshots[0][3].shaders, snapshots[1][3].shaders, strict=True)
+                if a.generated != b.generated] == [(33, "RasterSpatialTapCS")]
+        restored_text = session.source_text
+        assert not session.set_parameter("render", "rgb_filter", ['{"version":true}']).valid
+        assert session.semantic_digest == original_digest and session.source_text == restored_text
+        saved = session.save(tmp_path / "start004-last-valid.nwgraph")
+        reopened = editor.GraphEditorSession.open(saved)
+        assert reopened.semantic_digest_canonical and reopened.semantic_digest == original_digest
+        assert saved.read_bytes() == snapshots[0][0]
+
 
 def signature(dxc, role, blob, directory, label):
     path = directory / (label + ".dxil")
@@ -316,6 +367,138 @@ def test_real_windows_spatial_studio_export_and_native_reader(tmp_path, monkeypa
                              capture_output=True, text=True, timeout=30)
     assert checked.stdout == checker_output(model) and not checked.stderr
 
+    originals = projection_witness.authenticated_sources()
+    current = projection_witness.current_sources(originals)
+    live = ROOT / "samples/candytron/start004.nwgraph"
+    assert live.read_bytes() == current[projection_witness.STOCK]
+    baseline = editor.GraphEditorSession.open(live)
+    assert baseline.semantic_digest_canonical
+    original_document = baseline.document
+
+    def reopen_projection(name, extent):
+        projected = deepcopy(original_document)
+        projected.settings.update(nw06_output_width=str(extent[0]), nw06_output_height=str(extent[1]))
+        path = tmp_path / (name + ".nwgraph")
+        path.write_text(editor.emit_graph_text(projected), encoding="utf-8", newline="\n")
+        session = editor.GraphEditorSession.open(path)
+        reopened = editor.GraphEditorSession.open(session.save(path))
+        assert reopened.semantic_digest_canonical and reopened.semantic_digest == session.semantic_digest
+        assert (raster.read(reopened.document).width, raster.read(reopened.document).height) == extent
+        unchanged = deepcopy(reopened.document)
+        for key in ("nw06_output_width", "nw06_output_height"):
+            unchanged.settings[key] = original_document.settings[key]
+        for field in ("schema_version", "profile_id", "requirements_digest", "settings", "nodes", "layout"):
+            assert getattr(unchanged, field) == getattr(original_document, field)
+        return reopened
+
+    # These are genuine ordinary direct PE exports. The fixed source recipe
+    # stays 128x64 while only the two allowed output settings are projected.
+    for label, extent in (("FHD", (1920, 1080)), ("QHD", (2560, 1440))):
+        reopened = reopen_projection("start004-" + label, extent)
+        result = reopened.export(tmp_path / ("windows-start004-" + label),
+            settings=export.ExportSettings(byte_ceiling=None, player_template=str(template)), dxc_executable=str(dxc))
+        artifact = result.artifacts[wire.COMMON_PROFILE_ID]
+        model = wire.decode_package(artifact.package_bytes, allow_dev=False)
+        projection_witness.direct_model(reopened.document, model)
+        proof = ownership.parse_ownership(model)
+        assert model.flags == 1 and len(proof.banks) == 1 and len(model.shaders) == 34
+        assert (proof.banks[0].width, proof.banks[0].height) == extent
+        assert [(r.width, r.height) for r in model.resources if r.pass_family == ownership.SPATIAL] == [(128, 64)] * 2
+        assert [r.size_bytes for r in model.resources if r.name == "output"] == [16 * extent[0] * extent[1]]
+        assert artifact.executable_bytes is not None
+        embedded, manifest = export.extract_embedded_package(artifact.executable_bytes)
+        assert embedded == artifact.package_bytes and json.loads(manifest) == artifact.manifest
+        output = Path(result.output_directory)
+        assert (output / artifact.executable_name).read_bytes() == artifact.executable_bytes
+        packages = list(output.glob("*.nwp"))
+        assert len(packages) == 1 and packages[0].read_bytes() == artifact.package_bytes
+        checked = subprocess.run([str(checker), str(packages[0])], cwd=ROOT, check=True,
+                                 capture_output=True, text=True, timeout=30)
+        assert checked.stdout == checker_output(model) and not checked.stderr
+
+    # The direct UHD negative reaches all 34 real shader compiles before the
+    # ordinary buffer admission fails. Observe calls without replacing their
+    # compiler result or weakening release validation.
+    reopened = reopen_projection("start004-UHD", (3840, 2160))
+    real_compile = compiler.compile_generated_shader
+    compiled = []
+
+    def observe_compile(shader, *args, **kwargs):
+        assert not kwargs.get("allow_test_payloads", False) and not kwargs.get("allow_unpinned_dxc", False)
+        result = real_compile(shader, *args, **kwargs)
+        compiled.append((shader.hlsl_sha256, shader.entry_point, shader.target))
+        return result
+
+    failed_output = tmp_path / "windows-start004-UHD"
+    with monkeypatch.context() as observed:
+        observed.setattr(compiler, "compile_generated_shader", observe_compile)
+        with pytest.raises(editor.EditorError, match=r"buffer resource 'output' size 132710400 is outside 1\.\.67108864"):
+            reopened.export(failed_output,
+                settings=export.ExportSettings(byte_ceiling=None, player_template=str(template)), dxc_executable=str(dxc))
+    expected = [(role.generated.hlsl_sha256, role.generated.entry_point, role.generated.target)
+                for role in raster.lower_program(reopened.document).shaders]
+    assert len(compiled) == 34 and compiled == list(dict.fromkeys(expected))
+    assert not list(failed_output.rglob("*.nwp")) and not list(failed_output.rglob("*.exe"))
+    assert facts == release_inputs.configuration(build)
+
+    # The complete current master has the existing CFA1 UHD allowance. Use
+    # the production catalog/source kit and the real CLI film linker, which
+    # owns a separate pinned audio-ON build and actual --verify-assets run.
+    from film_pe import embedded_package
+    target = shipping.selected({"targets": shipping.catalog(ROOT, source)}, "sample.candytron")
+    shipping.verify_checkout_sources(ROOT, [target])
+    root = shipping.owned_scratch_root(tmp_path)
+    out, work = root / "candytron-delivery", root / "candytron-work"
+    out.mkdir()
+    work.mkdir()
+    shipping.stage_sources(ROOT, target, out)
+    shipping.verify_sources(ROOT, target, out)
+    graph = shipping.film_source(target, out)
+    assert graph.name == projection_witness.MASTER
+    assert graph.read_bytes() == current[projection_witness.MASTER]
+    for name, raw in current.items():
+        assert (graph.parent / name).read_bytes() == raw
+    document, film = shipping.read_film(target, out)
+    dependencies = []
+    composition.read(document, observe_source=dependencies.append)
+    assert len(dependencies) == 15 and {dep.name for dep in dependencies} == set(current) - {projection_witness.MASTER}
+    for dep in dependencies:
+        assert (dep.size, dep.sha256) == (len(current[dep.name]), sha256(current[dep.name]).hexdigest())
+    profile, = [profile for profile in shipping.PROFILES if profile["name"] == "UHD"]
+    player = work / "UHD/nodewerk-player.exe"
+    player.parent.mkdir()
+    film_build = work / "shared-film-build"
+    assert film_build.resolve() != build.resolve() and not film_build.exists()
+    subprocess.run([sys.executable, str(ROOT / "tools/nodewerkc.py"), "export", str(graph), str(player),
+                    "--render-profile", "2160p", "--dxc", str(dxc), "--film-build-dir", str(film_build)],
+                   cwd=ROOT, check=True)
+    exported = player.with_suffix(".export")
+    for produced, name in ((player, "nodewerk-player.exe"), (exported / "film.nwp", "film.nwp"),
+                           (exported / "composition.json", "composition.json")):
+        assert produced.is_file() and not produced.is_symlink()
+        shipping.write_new(out, "UHD/" + name, produced.read_bytes())
+    film_facts = release_inputs.configuration(film_build)
+    shipping.verify_build_facts(film_facts, {"source": source}, ROOT, native=False)
+    assert film_facts["effective"]["NW_BUILD_AUDIO"] == "ON"
+    assert facts["effective"]["NW_BUILD_AUDIO"] == "OFF" and facts == release_inputs.configuration(build)
+    report = json.loads((out / "UHD/composition.json").read_bytes())
+    assert report["native_assets_verified"] is True
+    raw = (out / "UHD/film.nwp").read_bytes()
+    assert embedded_package(player.read_bytes()) == raw
+    model = wire.decode_package(raw, allow_dev=False)
+    row = {"role": shipping.FILM_ROLE, "extent": profile["extent"], "shared_build": "shared-film-build",
+           "inbox_imports": shipping.pe_imports(player)}
+    shipping.verify_film(target, out, profile, row)
+    current_candytron_program(document, current, model, (3840, 2160), report)
+    verified = subprocess.run([str(out / "UHD/nodewerk-player.exe"), "--verify-assets"], cwd=work, check=True,
+                              capture_output=True, text=True, timeout=30)
+    assert not verified.stderr
+    assert f"NW_FILM_PACKAGE_SHA256={sha256(raw).hexdigest()} NW_FILM_SCORE_SHA256={sha256(film.score).hexdigest()}" in verified.stdout.splitlines()
+    assert "NW_FILM_ASSETS=verified cues:20 titles:0 score_end:4712621 presentation_end:4712621" in verified.stdout.splitlines()
+    checked = subprocess.run([str(checker), str(out / "UHD/film.nwp")], cwd=ROOT, check=True,
+                             capture_output=True, text=True, timeout=30)
+    assert checked.stdout == checker_output(model) and not checked.stderr
+
 
 def mixed_source(directory):
     # Reuse the existing ordinary film constructor, then replace only B's
@@ -325,6 +508,82 @@ def mixed_source(directory):
     child.settings.update(nw06_output_width="1920", nw06_output_height="1080")
     (directory / "b.nwgraph").write_text(compiler.emit_semantic_graph_text(child), encoding="utf-8")
     return compiler.load_graph(directory / "master.nwgraph")
+
+
+def current_candytron_program(document, current, model, extent, report):
+    """Check the actual sixteen-input master through existing source/ownership readers."""
+    assert Path(document.source_name).name == projection_witness.MASTER
+    assert document.source_text.encode("utf-8") == current[projection_witness.MASTER]
+    dependencies = []
+    film = composition.read(document, observe_source=dependencies.append)
+    assert len(current) == 16 and len(dependencies) == 15
+    assert {dep.name for dep in dependencies} == set(current) - {projection_witness.MASTER}
+    for dep in dependencies:
+        raw = current[dep.name]
+        assert (dep.size, dep.sha256) == (len(raw), sha256(raw).hexdigest())
+    assert (film.width, film.height) == (1920, 1080)
+    assert len(film.clips) == 20 and film.end == film.score_end == 4712621
+    assert film.titles == () and film.credit is None
+    assert sha256(film.score).hexdigest() == "63f1da31492c6f4bae415df090bfdd55fb3c0c82fc4f6eccdc3d4d1ee0c5e023"
+    selected = [(i, clip) for i, clip in enumerate(film.clips) if clip.node in projection_witness.TARGETS]
+    assert [i for i, _ in selected] == [1, 7, 10]
+    assert [(clip.start, clip.end, clip.local_start) for _, clip in selected] == [row[:3] for row in projection_witness.CUTS]
+    assert all(clip.graph.encode("utf-8") == current[projection_witness.STOCK] for _, clip in selected)
+
+    atlas = whole.overlay_atlas(film, extent)
+    lowered = whole.lower_program(document, film, atlas, extent)
+    rows = delivery.raster_program_rows(document, film, model, lowered)
+    identity = document.semantic_identity()
+    assert not identity.is_test
+    fingerprint = dict(graph=identity.digest, dxil=model.capability.toolchain_dxc_version,
+        optimization="O2", scenes=[clip.sources for clip in film.clips],
+        shaders=[(role.hlsl_sha256, role.entry_point, role.target) for role in lowered[5]],
+        overlay_sha256=sha256(atlas).hexdigest(), score_sha256=sha256(film.score).hexdigest())
+    assert model.capability.compiler_fingerprint == "sha256:v1:" + sha256(wire.canonical_json_bytes(fingerprint)).hexdigest()
+    assert (len(model.shaders), len(model.resources), len(model.root_signatures),
+            len(model.initialization), len(model.frame)) == (111, 44, 20, 337, 541)
+    assert model.audio_song == film.score
+    assert bool(model.flags & 1) is (sys.platform == "win32")
+    assert model.flags & wire.AUDIO_EXTENSION_FLAG
+    assert [(r.name, r.size_bytes) for r in model.resources if r.resource_id == whole.OUTPUT] == [
+        ("output", 16 * extent[0] * extent[1])]
+    for shader in model.shaders:
+        checked = compiler.validate_dxil_container(shader.blob, allow_test_container=False,
+                                                   reject_debug_reflection=True)
+        assert checked["shader_model"] == shader.target and checked["feature_flags"] == 0
+
+    proof = ownership.parse_ownership(model)
+    scratch = [r for r in model.resources if r.pass_family == ownership.SPATIAL]
+    assert len(scratch) == 2 and [(r.width, r.height) for r in scratch] == [(128, 64)] * 2
+    scratch_ids = {r.resource_id for r in scratch}
+    owners = [bank for bank in proof.banks if scratch_ids <= bank.resources]
+    assert len(owners) == 1 and len(proof.banks) == 2
+    bank, = owners
+    assert all((part.width, part.height) == extent for part in proof.banks)
+    assert all(scratch_ids.isdisjoint(other.resources) and bank.resources.isdisjoint(other.resources)
+               for other in proof.banks if other != bank)
+    selected_rows = [row for row in rows if row["slot"] in bank.shaders
+                     and row["family"] in {ownership.SPATIAL, ownership.OUTPUT}]
+    assert [row["slot"] for row in selected_rows] == list(range(56, 63))
+    assert [row["entry"] for row in selected_rows] == ["RasterSpatialSeedCS", *(["RasterSpatialTapCS"] * 5), "RasterOutputCS"]
+    occurrences = [[i, sha256(current[projection_witness.STOCK]).hexdigest()] for i, _ in selected]
+    assert all(row["occurrences"] == occurrences for row in selected_rows)
+    cues = [(i, tuple(arg.value for arg in op.operands)) for i, op in enumerate(model.frame)
+            if op.opcode == "frame.select_cue"]
+    assert [values for _, values in cues] == [(clip.start, clip.end, clip.local_start) for clip in film.clips]
+    for ordinal, ((start, _), end) in enumerate(zip(cues, [i for i, _ in cues[1:]] + [len(model.frame)], strict=True)):
+        body = tuple(model.frame[start + 1:end - 8])
+        if ordinal in (1, 7, 10):
+            assert body == bank.body
+        else:
+            assert scratch_ids.isdisjoint(arg.value for op in body for arg in op.operands if arg.type == "resource_ref")
+    assert sum(tuple(model.frame[begin:end]) == bank.body for begin, end in proof.body_spans) == 3
+    assert report["source"] == projection_witness.MASTER and report["semantic_digest"] == film.digest
+    assert report["render_extent"] == list(extent) and report["render_output_bytes"] == 16 * extent[0] * extent[1]
+    assert report["package_sha256"] == sha256(wire.encode_package(model)).hexdigest()
+    assert report["score_sha256"] == sha256(film.score).hexdigest()
+    assert report["clip_count"] == 20 and report["score_end"] == report["presentation_end"] == 4712621
+    return film, lowered
 
 
 @pytest.mark.parametrize("profile,extent", [("1080p", (1920, 1080)), ("1440p", (2560, 1440)), ("2160p", (3840, 2160))])
@@ -364,3 +623,76 @@ def test_real_dxc_mixed_v3_v2_v3_reentry_projects_and_binds_source(
     frame[selected] = replace(frame[selected], operands=tuple(operands))
     with pytest.raises(ValueError, match="schedule disagrees with source"):
         delivery.check_raster_program(document, film, replace(model, frame=frame), lowered)
+
+    # The synthetic mixed-source case above remains independent. Export the
+    # unchanged current master and every actual peer at this ordinary profile.
+    originals = projection_witness.authenticated_sources()
+    current = projection_witness.current_sources(originals)
+    source = projection_witness.stage_current(tmp_path / "candytron-source", originals)
+    document = compiler.load_graph(source)
+    output = tmp_path / "candytron-export"
+    result = whole.export(document, output, dxc=real_dxc,
+                          allow_unpinned_dxc=sys.platform != "win32", render_profile=profile)
+    raw = (output / result["package_file"]).read_bytes()
+    model = wire.decode_package(raw, allow_dev=sys.platform != "win32")
+    assert result["render_profile"] == profile
+    film, lowered = current_candytron_program(document, current, model, extent, result)
+    native_directory = tmp_path / "candytron-native"
+    native_directory.mkdir()
+    roundtrip(native_reader, native_directory, model)
+    if profile == "1080p":
+        rows = delivery.raster_program_rows(document, film, model, lowered)
+        assert projection_witness.spatial_roles(model, rows) == tuple(range(56, 63))
+        for target, donor in ((57, 58), (54, 52)):
+            expected_blob = model.shaders[target - 1].blob
+            projection_witness.require_role_bytes(expected_blob, model.shaders[target - 1].blob)
+            rejected = projection_witness.reject_compiled_donor(model, target, donor,
+                lambda changed, target=target, expected=expected_blob:
+                    projection_witness.require_role_bytes(expected, changed.shaders[target - 1].blob),
+                allow_dev=sys.platform != "win32")
+            assert rejected["structural_admission"] and rejected["source_replay_rejected"]
+        for mutation in ("wrong-occurrence", "foreign-child", "omitted-occurrence", "wrong-source-ordinal"):
+            changed_rows = deepcopy(rows)
+            target = changed_rows[56]
+            if mutation == "wrong-occurrence":
+                target["occurrences"][0][0] = 0
+            elif mutation == "foreign-child":
+                target["occurrences"][0][1] = "0" * 64
+            elif mutation == "omitted-occurrence":
+                target["occurrences"].pop()
+            else:
+                target["ordinal"] += 1
+            with pytest.raises(ValueError, match="current (spatial bank source occurrences|linked spatial source ordinals) differ"):
+                projection_witness.spatial_roles(model, changed_rows)
+
+        # Retain actual compiled shader bytes while independently exercising
+        # both ordinary package readers on wrong roots and missing/reordered
+        # first-occurrence filter stages. No test DXIL or extra export is used.
+        first_tap = next(i for i, row in enumerate(model.frame)
+                         if row.opcode == "frame.dispatch" and row.operands[-1].value == 57)
+        second_tap = next(i for i, row in enumerate(model.frame)
+                          if row.opcode == "frame.dispatch" and row.operands[-1].value == 58)
+        begin, middle, end = first_tap - 4, second_tap - 4, second_tap + 1
+        assert middle - begin == end - middle == 5
+        frame = list(model.frame)
+        records = list(model.shaders)
+        records[56] = replace(records[56], root_signature_id=records[61].root_signature_id)
+        mutations = (
+            ("wrong-filter-root", replace(model, shaders=records)),
+            ("omitted-filter-stage", replace(model, frame=frame[:begin] + frame[middle:])),
+            ("reordered-filter-stages", replace(model,
+                frame=frame[:begin] + frame[middle:end] + frame[begin:middle] + frame[end:])),
+        )
+        for name, changed in mutations:
+            with pytest.raises(ValueError, match="(schedule disagrees with source|wrong order, entry, stage, family, group or root)"):
+                delivery.raster_program_rows(document, film, changed, lowered)
+            reject(native_reader, native_directory, changed, monkeypatch, name,
+                   codes=("package_raster_schedule", "package_shader_root_signature"))
+    frame = list(model.frame)
+    selected = [i for i, row in enumerate(frame) if row.opcode == "frame.select_cue"][1]
+    operands = list(frame[selected].operands)
+    operands[2] = replace(operands[2], value=1)
+    frame[selected] = replace(frame[selected], operands=tuple(operands))
+    changed = wire.decode_package(wire.encode_package(replace(model, frame=frame)), allow_dev=sys.platform != "win32")
+    with pytest.raises(ValueError, match="schedule disagrees with source"):
+        delivery.check_raster_program(document, film, changed, lowered)
