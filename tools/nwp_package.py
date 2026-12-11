@@ -181,7 +181,7 @@ KNOWN_RESOURCE_USAGES = frozenset(
     {"uav", "srv", "cbv", "sampler", "rtv", "dsv", "readback", "uav_srv", "rtv_srv", "dsv_srv"}
 )
 KNOWN_PARAMETER_TYPES = frozenset(
-    {"float", "float2", "float3", "float4", "uint", "int", "film_scene_v1", "film_overlay_v1", "raster_parts_v2", nwp_retained.TYPE}
+    {"float", "float2", "float3", "float4", "uint", "int", "film_scene_v1", "film_overlay_v1", "raster_parts_v2", *nwp_retained.TYPES}
 )
 KNOWN_PARAMETER_PHASES = frozenset({"initialization", "frame", "timeline"})
 KNOWN_TIMELINE_INTERPOLATIONS = frozenset({"none", "linear", "step"})
@@ -3194,7 +3194,7 @@ def _validate_parameters(
             expected_components = len(parameter.value) // 4
             if raster_ownership is None:
                 error("package_raster_parts", "raster part payload requires a closed multipart bank")
-        if parameter.type == nwp_retained.TYPE:
+        if parameter.type in nwp_retained.TYPES:
             expected_components = len(parameter.value) // 4
             if retained_ownership is None:
                 error("package_retained_schedule", "draw table requires a proved retained initialization and frame schedule")
@@ -3992,7 +3992,7 @@ def _validate_cue_film(package, scene_tables, diagnostics, *, raster_ownership=N
     cue_roots = [r for r in package.root_signatures
                  if raster_ownership is None or r.root_signature_id not in raster_ownership.root_ids]
     raster_spans = dict(raster_ownership.body_spans) if raster_ownership else {}
-    cue_parameters = [p for p in package.parameters if raster_ownership is None or p.type not in ("raster_parts_v2", nwp_retained.TYPE)]
+    cue_parameters = [p for p in package.parameters if raster_ownership is None or p.type not in {"raster_parts_v2",*nwp_retained.TYPES}]
     params = {p.name:p for p in cue_parameters}
     if len({p.name for p in package.parameters}) != len(package.parameters):
         fail(); return

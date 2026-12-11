@@ -405,11 +405,157 @@ linked-film contract. A raster-only cue film has no unused SDF prepared
 workspace. Legacy all-SDF and old NW-06 rules are unchanged when no new raster
 record or instruction is supplied.
 
-Retained RDL1 camera color and depth attachments obey the same exact master
+Retained RDL1 and RDL2 camera color and depth attachments obey the same exact master
 extent rule. Their producer-image and shadow attachments retain their separate
 512×512 roles; equal byte area does not substitute for matching camera width
 and height. The retained ownership proof exposes its checked camera extent to
 the cue validator without changing the RDL1 wire layout.
+
+### Retained RGB and fragment ownership (RDL1 and RDL2)
+
+Retained images and rigid fragments use a separate closed program from the
+unlit raster and multipart paths above. The ordinary editable operators are
+specified in [retained image operators](nw06-retained-images.md). RDL2 keeps
+the NWP container, Common profile, instruction vocabulary and 32-word draw
+record width. It has an explicit new table type and exact families:
+
+| Contract | RDL1 | RDL2 |
+| --- | --- | --- |
+| Parameter type | `retained_draws_v1` | `retained_draws_v2` |
+| Header magic | `0x314c4452` (`RDL1`) | `0x324c4452` (`RDL2`) |
+| Header version | 1 | 2 |
+| Initialization family | `compute.nw06.retained_init` | `compute.nw06.retained_init.v2` |
+| Graphics family | `graphics.nw06.retained_surface` | `graphics.nw06.retained_surface.v2` |
+| Frame compute family | `compute.nw06.retained_output` | `compute.nw06.retained_output.v2` |
+| Images / receivers | 1–2 images, one receiver | 1–2 paired images and receivers |
+| Producer triangle maximum | 4,096 per image | 16,384 across the bank |
+| Receiver fragment maximum | 1,024 | 1,536 across the bank |
+
+The table, each owned descriptor, each root and each shader record must agree
+on the table's exact version. A mixed v1/v2 film owns separate banks; it cannot
+mix families inside one bank. Existing RDL1 bytes, reserved words, root layout,
+draw schedule and capacity rules remain unchanged. Root records retain the
+existing serialization convention `<exact-family>.v1`; that final convention
+suffix versions the root binding representation, not the retained table.
+
+The four little-endian uint32 header words are magic, version, draw count and
+the owning table resource ID. The table is exactly `16 + 128 * draw_count`
+bytes, with 17–80 rows. Its initialization parameter is named
+`nw.buffer.init.<table-resource-id>`, has exactly one component per uint32 and
+has no timeline range or interpolation. There is one upload before its first
+argument-generation dispatch. Every row references this same table.
+
+All row words are uint32. Ranges refer to the full expanded mesh buffers;
+index values are already global, so the generated indirect command uses base
+vertex zero. First vertex and vertex count remain independently checked
+ownership metadata.
+
+| Word(s) | Meaning |
+| --- | --- |
+| 0–3 | Draw ID, phase (`0` INIT / `1` FRAME), role, order within that role |
+| 4 | Producer/image ordinal; combined shadows use `0xffffffff` |
+| 5–7 | Argument, vertex-buffer and index-buffer resource IDs |
+| 8–11 | First index, index count, first vertex, vertex count |
+| 12–14 | Pose resource ID, first instance (`0`), instance count (`1`) |
+| 15–17 | Unique vertex shader ID, unique pixel shader ID, root ID |
+| 18–20 | Color target ID, depth target ID, retained state |
+| 21–24 | Source material ID, retained image resource ID, light ordinal, face ordinal |
+| 25–26 | Shared clock ID (`1` in FRAME, `0` in INIT), owning table ID |
+| 27 | RDL2 receiver ordinal; `0xffffffff` for producers and combined shadows |
+| 28–31 | Zero |
+
+RDL1 requires words 27–31 to be zero and keeps its original camera row
+conventions. RDL2 camera rows use the receiver's image ordinal in word 4 and
+the same receiver ordinal in word 27. An absent resource reference is zero;
+an absent shadow face is `0xffffffff`. Producer material IDs and receiver
+material IDs are scalar source metadata in `0..65535`, never resource IDs or
+runtime shader selectors. The receiver material IDs are distinct within one
+RDL2 bank. A material may own more than one producer source-pass range in
+RDL2, with a consistent retained state for that material. Source-pass identity
+is retained by separate ordered ranges and source replay, not an extra wire
+field. Darkening producer ranges must be terminal within their image.
+
+Relocation maps every nonzero resource reference at words
+`5,6,7,12,18,19,22,25,26`, shader references at `15,16` and the root at `17`,
+as well as the header's table ID. Counts, offsets, source materials, image and
+receiver ordinals, light/face ordinals and reserved words are not relocated.
+Only the existing clock and presented-output aliases may be shared between
+linked banks. Each remaining resource, root and shader record belongs to one
+reachable bank; the VS and PS records are unique per draw even when their
+stored shader bytes deduplicate.
+
+The fixed root bindings use register space zero and dense root parameters in
+the order below. All FRAME roots start with one clock DWORD at `b0`; graphics
+roots retain the input-assembler flag. Resource IDs are learned through the
+complete owned schedule rather than inferred from these role names.
+
+| Root role | Ordered bindings after the FRAME clock, if present |
+| --- | --- |
+| Arguments | table `t0`, own argument buffer `u0` |
+| Producer geometry | own vertices `u0`, own indices `u1` |
+| Producer graphics | attenuation `t0` |
+| Pack | own producer color `t0`, own RGBA15 work `u0`, own packed image `u1` |
+| Mip | own RGBA15 work `u0`, own packed image `u1` |
+| Receiver initialization | combined vertices `u0`, combined indices `u1`, attributes `u2` |
+| Attenuation initialization | attenuation `u0` |
+| Pose | attributes `t0`, poses `u0` |
+| Shadow / ambient | poses `t0` |
+| Each light | poses `t0`, attenuation `t1`, its six shadow depths `t2..t7` |
+| Each post draw | poses `t0`, that receiver's retained image `t1` |
+| Output | camera color `t0`, selected owned image `t1`, shared presented output `u0` |
+
+RDL2 has four producer roots per image, ten shared roots and one additional
+post root when there are two receivers: 14 or 19 roots in total. Separate
+shadow and ambient roots remain distinct despite their identical binding
+shape. The second post root binds image 1; the output root may observe either
+declared image. An observation changes no producer or receiver ownership.
+
+Each image owns a 512×512 RGBA8/D32 producer pair and ten packed RGBA8 mip
+levels with ten RGBA15 working levels (349,525 texels each). Generated
+receiver vertices, indices, 32-byte attributes and 64-byte poses form one
+concatenated bank. A fragment owns 24 32-byte vertices and 36 uint32 indices.
+Receiver ranges must be positive, disjoint, contiguous and cover exactly that
+bank. Readers check aggregate triangle/fragment capacities before deriving
+the exact allocation and dispatch extents. Every draw owns a separate
+20-byte indirect argument resource; argument-buffer size alone proves no
+range or material ownership.
+
+Initialization generates all arguments and attenuation, then each producer's
+geometry, ordered graphics ranges, corrected pack and nine dependent mip
+reductions, then the combined receiver geometry/attributes. The existing
+dispatch completion barriers order dependent work. Each producer target is
+bound/cleared once before its ranges. No frame writes to an image or its mip
+work allocation are admitted.
+
+The FRAME body selects its cue-local clock once and evaluates one pose pass.
+Twelve shadows draw the combined receiver index interval, six faces per light,
+each with one target clear and the existing depth write-to-SRV transition.
+One camera target bind/clear then precedes the ambient, first-light,
+second-light and image-multiply phases, each iterating receiver order. With
+two receivers these are two ambient, four light and two post draws. Each post
+draw transitions and binds its own image. The output dispatch performs the
+existing grade/presented-output conversion; Present remains the outer leaf or
+film's responsibility.
+
+Retained state values are `0x100` opaque, `0x101` cutout, `0x102` darken,
+`0x103` shadow, `0x104` ambient, `0x105` light and `0x106` post. They use back
+culling and clockwise front faces. Opaque/cutout/shadow/ambient use
+LESS_EQUAL with depth writes; shadows disable color writes. Darken uses
+LESS_EQUAL without depth writes and ZERO/SRC_COLOR RGB blending. Light uses
+EQUAL without depth writes and ONE/ONE blending. Post uses EQUAL without
+depth writes and DEST_COLOR/SRC_COLOR blending, producing the existing double
+multiply. Darken/light/post preserve destination alpha. The ordinary explicit
+raster bitfield remains a separate state grammar.
+
+Both readers reconstruct every typed row and its full initialization/frame
+schedule. They reject shifted ranges even when totals agree, mismatched
+receiver/material/image/root/arguments, reused VS/PS IDs, wrong version
+families, nonzero reserved words, stale relocation, foreign body access and
+incompatible re-entry. Repeated linked occurrences of the same source reuse
+one bank and exactly the same local body. The compiler's source replay also
+binds canonical curve, geometry, material and motion inputs to each generated
+shader; structural package ownership does not establish shader source or
+native pixel parity by itself.
 
 ## Whole-film CFA1 title mask storage
 

@@ -1,0 +1,51 @@
+nwgraph 1
+profile nw.common.d3d12.fl12_0.sm6_0.v1 sha256:v1:d2c53aeaebb76024b3ec89f59814a00e84aaa5131e190a802ede0a956302e17a
+setting api d3d12
+setting deterministic true
+setting feature_level 12_0
+setting frequency_policy strict
+setting optimization O2
+setting quantization_bits 0
+setting quantization_policy none
+setting quantization_step 0
+setting shader_blob_policy stable
+setting shader_model 6_0
+setting nw06_output_width 512
+setting nw06_output_height 512
+setting nw06_frame_step_numerator 1600
+setting nw06_frame_step_denominator 1
+node house nw.mesh.assembly@2.0.0 frequency=initialization residency=logical
+  param recipe "{\"placements\":[{\"material\":15706,\"prototype\":26312,\"source_pass\":8,\"steps\":[{\"mask\":0,\"op\":\"position_srt\",\"srt\":[1.0,1.0,1.0,0.0,0.0,0.0,0.0,0.0,-6.125]},{\"mask\":0,\"op\":\"position_srt\",\"srt\":[1.0,1.0,1.0,0.0,0.0,0.0,-10.25,0.0,0.0]},{\"mask\":0,\"op\":\"position_srt\",\"srt\":[1,1,1,0,0,0,5.125,0,0]}]}],\"prototypes\":[{\"flags\":5,\"id\":26312,\"kind\":\"box\",\"srt\":[9.5,6.0,0.25,0.0,0.0,0.0,0.0,0.0,0.0],\"tessellation\":[1,1,1]}],\"transform\":[1,1,1,0,0,0,0,-5.125,0],\"version\":2}"
+node fragments nw.mesh.fragments@2.0.0 frequency=initialization residency=logical
+  param recipe "{\"branches\":[{\"displacement\":{\"amplitude\":[0.30000001192092896,0.30000001192092896,0.0],\"center\":[0.0,0.0,-6.0],\"domain\":[1.0,1.0,0.625],\"size\":[19.875,14.25,11.5]},\"id\":10352,\"post_transform\":[1.0,1.0,1.0,0.0,0.0,0.0,0.0,0.0,0.0],\"primitive\":{\"flags\":2,\"id\":10286,\"kind\":\"grid\",\"srt\":[1.0,1.0,1.0,0.0,0.0,0.0,0.0,0.0,0.0],\"tessellation\":[24,16,1]},\"steps\":[{\"mask\":0,\"op\":\"position_srt\",\"srt\":[20.25,1.0,16.0,0.25,0.0,0.0,0.0,0.0,-6.25]},{\"bit\":128,\"center\":[-34.109325,0.0,0.0],\"op\":\"select_box\",\"size\":[59.781349999999996,128.0,128.0]},{\"mask\":128,\"op\":\"drop_faces\"},{\"bit\":128,\"center\":[30.312450000000002,0.0,0.0],\"op\":\"select_box\",\"size\":[67.3751,128.0,128.0]},{\"mask\":128,\"op\":\"drop_faces\"},{\"bit\":128,\"center\":[0.0,-32.99995,0.0],\"op\":\"select_box\",\"size\":[128.0,62.0001,128.0]},{\"mask\":128,\"op\":\"drop_faces\"},{\"bit\":128,\"center\":[0.0,31.49995,0.0],\"op\":\"select_box\",\"size\":[128.0,65.0001,128.0]},{\"mask\":128,\"op\":\"drop_faces\"}],\"uv_source\":\"position\",\"uv_srt\":[-0.04699999839067459,0.0560000017285347,0.07500000298023224,0.0,0.0,0.5,0.5020000338554382,-0.44999998807907104,0.0]}],\"extrude\":0.25,\"flatness\":0.04999999701976776,\"motion\":{\"center\":[-3.5,5,-7.25],\"delay_constant\":0.625,\"delay_distance\":0.25,\"delay_power\":0.375,\"delay_random\":0.125,\"gravity\":[0,-24,0],\"rng_axes\":\"zyx\",\"rotation_rate\":[3,3,3],\"seed\":1,\"source_time_scale\":0.699999988079071,\"time_offset\":0.5,\"time_scale\":3.125,\"translation\":[8,8,-30]},\"version\":2}"
+node retained nw.texture.render_once@2.0.0 frequency=initialization residency=logical
+  param materials "{\"rows\":[{\"color0\":[0.6,0.592156862745098,0.5568627450980392],\"color1\":[0.6,0.592156862745098,0.5568627450980392],\"id\":15706,\"kind\":\"flat\",\"modulation\":0,\"period\":[0.125,0.0625],\"state\":\"opaque\"}],\"version\":1}"
+  param camera "{\"ambient\":[1,1,1],\"default_light\":{\"gain\":1,\"position\":[0,0,-128],\"range\":32,\"rgb\":[0.47058823529411764,0.47058823529411764,0.47058823529411764]},\"far\":4096,\"near\":0.125,\"position\":[0,0,-128],\"projection_scale\":[11.125,13.75],\"rotation_turns\":[0,0,0]}"
+  param mips wz3_rgba15_full
+  param rgb_curve "{\"mode\":\"identity\",\"version\":1}"
+  input mesh house.out
+node house_aux nw.mesh.assembly@2.0.0 frequency=initialization residency=logical
+  param recipe "{\"placements\":[{\"material\":15704,\"prototype\":16040,\"source_pass\":8,\"steps\":[{\"mask\":0,\"op\":\"position_srt\",\"srt\":[1.0,1.0,1.0,0.0,0.0,0.0,0.0,0.0,-12.125]}]}],\"prototypes\":[{\"flags\":5,\"id\":16040,\"kind\":\"box\",\"srt\":[48.0,20.0,0.25,0.0,0.0,0.0,0.0,0.0,0.0],\"tessellation\":[4,4,1]}],\"transform\":[1,1,1,0,0,0,0,-20.125,0],\"version\":2}"
+node fragments_aux nw.mesh.fragments@2.0.0 frequency=initialization residency=logical
+  param recipe "{\"branches\":[{\"displacement\":{\"amplitude\":[0.2800000011920929,0.2800000011920929,0.0],\"center\":[0,0,0],\"domain\":[1.0,1.0,1.0],\"size\":[23,23,23]},\"id\":10089,\"post_transform\":[1.0,1.0,1.0,0.0,0.5,0.0,0.0,0.0,-6.0],\"primitive\":{\"flags\":2,\"id\":10032,\"kind\":\"grid\",\"srt\":[1.0,1.0,1.0,0.0,0.0,0.0,0.0,0.0,0.0],\"tessellation\":[24,24,1]},\"steps\":[{\"mask\":0,\"op\":\"position_srt\",\"srt\":[24.0,24.0,24.0,0.75,0.0,0.0,0.0,0.0,0.0]},{\"bit\":128,\"center\":[-37.49995,0.0,0.0],\"op\":\"select_box\",\"size\":[53.0001,128.0,128.0]},{\"mask\":128,\"op\":\"drop_faces\"},{\"bit\":128,\"center\":[26.99995,0.0,0.0],\"op\":\"select_box\",\"size\":[74.0001,128.0,128.0]},{\"mask\":128,\"op\":\"drop_faces\"},{\"bit\":128,\"center\":[0.0,-34.99995,0.0],\"op\":\"select_box\",\"size\":[128.0,58.0001,128.0]},{\"mask\":128,\"op\":\"drop_faces\"},{\"bit\":128,\"center\":[0.0,29.49995,0.0],\"op\":\"select_box\",\"size\":[128.0,69.0001,128.0]},{\"mask\":128,\"op\":\"drop_faces\"}],\"uv_source\":\"position\",\"uv_srt\":[-0.041999999433755875,-0.04149999842047691,0.06000002101063728,0.0,0.0,0.0,0.5,-0.5,0.0]}],\"extrude\":0.25,\"flatness\":0.04999999701976776,\"motion\":{\"center\":[12,5,-4],\"delay_constant\":0.625,\"delay_distance\":0.25,\"delay_power\":0.375,\"delay_random\":0.125,\"gravity\":[0,-24,0],\"rng_axes\":\"zyx\",\"rotation_rate\":[3,3,3],\"seed\":1,\"source_time_scale\":0.699999988079071,\"time_offset\":-0.375,\"time_scale\":4,\"translation\":[-28,24,15]},\"version\":2}"
+node retained_aux nw.texture.render_once@2.0.0 frequency=initialization residency=logical
+  param materials "{\"rows\":[{\"color0\":[0.7686274509803922,0.7529411764705882,0.6862745098039216],\"color1\":[0.7686274509803922,0.7529411764705882,0.6862745098039216],\"id\":15704,\"kind\":\"flat\",\"modulation\":0,\"period\":[0.125,0.0625],\"state\":\"opaque\"}],\"version\":1}"
+  param camera "{\"ambient\":[1,1,1],\"default_light\":{\"gain\":1,\"position\":[0,0,-512],\"range\":32,\"rgb\":[0.47058823529411764,0.47058823529411764,0.47058823529411764]},\"far\":4096,\"near\":128,\"position\":[0,0,-512],\"projection_scale\":[21,24.75],\"rotation_turns\":[0,0,0]}"
+  param mips wz3_rgba15_full
+  param rgb_curve "{\"brightness\":1.5,\"contrast\":1.25,\"mode\":\"wz3_hscb_rgb\",\"version\":1}"
+  input mesh house_aux.out
+node render nw.render.retained_passes@2.0.0 frequency=frame residency=gpu
+  param duration_ticks 705097
+  param content_aspect 1 1
+  param camera "{\"far\":4096,\"interpolation\":\"hermite_time\",\"keys\":[{\"position\":[-6.0,-4.0,-128.0],\"rotation_turns\":[0,0,0],\"time\":0,\"zoom\":5.760000228881836},{\"position\":[-6.0,-4.0,-128.0],\"rotation_turns\":[0,0,0],\"time\":1,\"zoom\":5.760000228881836}],\"near\":0.125,\"time_scale\":0.699999988079071}"
+  param lights "{\"rows\":[{\"gain\":0,\"id\":10189,\"kind\":\"directional\",\"position\":[-160,160,144],\"range\":4096,\"rgb\":[0.7529411764705882,0.8784313725490196,1.0],\"rotation_turns\":[0,0.25,0.5]},{\"gain\":0,\"id\":10192,\"kind\":\"point\",\"position\":[-11,8,-37.5],\"range\":27.75,\"rgb\":[0.7529411764705882,0.8784313725490196,1.0],\"rotation_turns\":[0,0.25,0.5]}],\"shadow_bias\":2e-05,\"shadow_near\":0.125,\"shadow_size\":512}"
+  param grade "{\"c0\":[1,1,1],\"c1\":[1,1,1],\"gain\":1}"
+  param output_view retained_level0
+  param observed_image 1
+  param receiver_materials "{\"rows\":[{\"ambient\":[0.09411764705882353,0.1568627450980392,0.18823529411764706],\"id\":10264,\"mesh_input\":\"mesh\",\"texture_input\":\"texture\"},{\"ambient\":[0.2196078431372549,0.2823529411764706,0.3137254901960784],\"id\":9985,\"mesh_input\":\"mesh_aux\",\"texture_input\":\"texture_aux\"}],\"version\":1}"
+  input texture retained.out
+  input mesh fragments.out
+  input texture_aux retained_aux.out
+  input mesh_aux fragments_aux.out
+node present nw.render.present@1.0.0 frequency=frame residency=gpu
+  input image render.image

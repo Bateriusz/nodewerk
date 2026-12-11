@@ -3170,6 +3170,34 @@ jobs:
         if-no-files-found: warn
         retention-days: 7
       if: always() && fromJSON(needs.plan.outputs.plan).groups.core
+    - name: Observe start004 projection and neutral controls with the existing PackagePlayer reader
+      id: start004_projection_observation
+      if: >-
+        ${{ !cancelled() && steps.planned_native_source.outcome == 'success' &&
+            steps.pinned_native_setup.outcome == 'success' && fromJSON(needs.plan.outputs.plan).groups.core &&
+            (fromJSON(needs.plan.outputs.plan).release_samples.candytron ||
+             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/whole_film/candytron-start004-raster/start004-projection.nwgraph') ||
+             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/whole_film/candytron-start004-raster/source-authority.json') ||
+             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/whole_film/projection-translation/neutral.nwgraph') ||
+             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/whole_film/projection-translation/neutral-film.nwgraph') ||
+             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/whole_film/projection-translation/neutral-clock.song.json')) }}
+      shell: pwsh
+      run: |
+        "selected=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+        $dxc = (Get-Command dxc -ErrorAction Stop).Source
+        "attempted=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+        python tools/ci/start004_projection_native.py --reader-receipt "$env:RUNNER_TEMP/bunt-raster-native/receipt.json" --revision $env:CI_REVISION --dxc $dxc --out "$env:RUNNER_TEMP/start004-projection-native"
+        exit $LASTEXITCODE
+    - name: Retain start004 projection observations and their first failure
+      if: >-
+        ${{ always() && steps.start004_projection_observation.outputs.selected == 'true' &&
+            steps.start004_projection_observation.outputs.attempted == 'true' }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: start004-projection-native-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/start004-projection-native/
+        if-no-files-found: error
+        retention-days: 7
     - name: Observe Theta source, reload and raster controls with the existing PackagePlayer reader
       shell: pwsh
       timeout-minutes: 12
@@ -3187,6 +3215,36 @@ jobs:
         if-no-files-found: warn
         retention-days: 7
       if: always() && fromJSON(needs.plan.outputs.plan).groups.core && fromJSON(needs.plan.outputs.plan).release_samples.theta
+    - name: Observe channels15 colors, reload and BWSquare level zero
+      id: channels15_native
+      if: >-
+        ${{ !cancelled() && fromJSON(needs.plan.outputs.plan).groups.core &&
+            (fromJSON(needs.plan.outputs.plan).release_samples.theta ||
+             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/neutral-colors.nwgraph') ||
+             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/neutral-colors-edited.nwgraph') ||
+             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/bwsquare-producer-source.nwgraph') ||
+             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/legacy-route-control.nwgraph') ||
+             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/source-spec.json')) &&
+            steps.planned_native_source.outcome == 'success' && steps.pinned_native_setup.outcome == 'success' }}
+      shell: pwsh
+      timeout-minutes: 7
+      run: |
+        "selected=true" >> $env:GITHUB_OUTPUT
+        "attempted=true" >> $env:GITHUB_OUTPUT
+        $dxc = (Get-Command dxc -ErrorAction Stop).Source
+        python tools/ci/channels15_native.py --reader-receipt "$env:RUNNER_TEMP/bunt-raster-native/receipt.json" --revision $env:CI_REVISION --dxc $dxc --out "$env:RUNNER_TEMP/channels15-native"
+        exit $LASTEXITCODE
+    - name: Upload channels15 color and level-zero evidence
+      id: channels15_native_evidence
+      if: >-
+        ${{ always() && steps.channels15_native.outputs.selected == 'true' &&
+            steps.channels15_native.outputs.attempted == 'true' }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: channels15-native-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/channels15-native/
+        if-no-files-found: error
+        retention-days: 7
     - name: Observe the retained Debris house and fragment receiver
       shell: pwsh
       timeout-minutes: 12
@@ -3207,6 +3265,30 @@ jobs:
       if: >-
         always() && fromJSON(needs.plan.outputs.plan).groups.core &&
         fromJSON(needs.plan.outputs.plan).release_samples['debris-village-study']
+    - name: Observe two retained Debris images and their independent fragment clocks
+      id: debris_clothing_observation
+      if: >-
+        ${{ !cancelled() && steps.planned_native_source.outcome == 'success' &&
+            steps.pinned_native_setup.outcome == 'success' && fromJSON(needs.plan.outputs.plan).groups.core &&
+            fromJSON(needs.plan.outputs.plan).release_samples['debris-village-study'] }}
+      shell: pwsh
+      timeout-minutes: 12
+      run: |
+        "selected=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+        $dxc = (Get-Command dxc -ErrorAction Stop).Source
+        "attempted=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+        python tools/ci/debris_clothing_native.py --reader-receipt "$env:RUNNER_TEMP/bunt-raster-native/receipt.json" --revision $env:CI_REVISION --dxc $dxc --out "$env:RUNNER_TEMP/debris-clothing-native"
+        exit $LASTEXITCODE
+    - name: Retain the two-image Debris observations and their first failure
+      if: >-
+        ${{ always() && steps.debris_clothing_observation.outputs.selected == 'true' &&
+            steps.debris_clothing_observation.outputs.attempted == 'true' }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: debris-clothing-native-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/debris-clothing-native/
+        if-no-files-found: error
+        retention-days: 7
     - name: Prepare pristine exact checkout for Work Graphs
       shell: pwsh
       run: python tools/ci/checked_worktree.py "$env:RUNNER_TEMP/wg-source"
@@ -3423,6 +3505,9 @@ jobs:
     - gpu-ready
     if: always() && !cancelled() && needs.plan.result == 'success' && needs.gpu-ready.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['gpu-runtime']
     runs-on: windows-2025
+    permissions:
+      contents: read
+      actions: read
     env:
       PLAN: ${{ needs.plan.outputs.plan }}
       CI_REVISION: ${{ fromJSON(needs.plan.outputs.plan).revision }}
@@ -3439,6 +3524,25 @@ jobs:
         python-version: '3.12'
     - name: Verify planned revision and tree
       run: python tools/ci/product_plan.py check
+    - name: Authorize only the selected PR179 one-shot hosted observation
+      id: nw179_authorize
+      if: >-
+        github.event_name == 'pull_request' && github.event.action == 'ready_for_review'
+        && github.repository == 'Bateriusz/nodewerk' && github.event.number == 179
+        && github.event.pull_request.state == 'open'
+        && github.event.pull_request.base.repo.full_name == 'Bateriusz/nodewerk'
+        && github.event.pull_request.base.ref == 'main'
+        && github.event.pull_request.head.repo.full_name == 'Bateriusz/nodewerk'
+        && github.event.pull_request.head.ref == 'dot/nw52-stock-warp-observation'
+        && inputs.source == '' && inputs.delivery == ''
+        && fromJSON(needs.plan.outputs.plan).event == 'pull_request'
+        && fromJSON(needs.plan.outputs.plan).delivery == 'none'
+      env:
+        GH_TOKEN: ${{ github.token }}
+        TRIAL_READY: ${{ toJSON(needs.gpu-ready) }}
+        TRIAL_SOURCE: ${{ inputs.source }}
+        TRIAL_DELIVERY: ${{ inputs.delivery }}
+      run: python tools/ci/nw179_warp_trial.py authorize
     - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       with:
         path: build/nw11-artifacts
@@ -3476,7 +3580,23 @@ jobs:
         python tools/nw11_embed_production.py --proof build/nw11-common-proof @sizeArgs --executables build/nw11-artifacts/independent --commit "${{ fromJSON(needs.plan.outputs.plan).revision }}"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     - name: Exercise headless common and fallback D3D12 commands on WARP
+      if: steps.nw179_authorize.outcome == 'skipped'
       run: python tools/nw11_warp_smoke.py --executables build/nw11-artifacts --output build/nw11-warp
+    - name: Exercise only the four authenticated PR179 hosted WARP arms
+      id: nw179_trial
+      if: steps.nw179_authorize.outcome == 'success'
+      env:
+        TRIAL_AUTHORIZED: ${{ steps.nw179_authorize.outputs.selected }}
+        TRIAL_SOURCE: ${{ inputs.source }}
+        TRIAL_DELIVERY: ${{ inputs.delivery }}
+        TRIAL_READY_JOB: ${{ steps.nw179_authorize.outputs.ready_job }}
+        TRIAL_GPU_ID: ${{ needs.gpu-ready.outputs.gpu_id }}
+        TRIAL_GPU_DIGEST: ${{ needs.gpu-ready.outputs.gpu_digest }}
+        TRIAL_GPU_ARCHIVE_SHA: ${{ steps.nw179_authorize.outputs.gpu_archive_sha }}
+        TRIAL_CANONICAL_ID: ${{ needs.gpu-ready.outputs.canonical_id }}
+        TRIAL_CANONICAL_DIGEST: ${{ needs.gpu-ready.outputs.canonical_digest }}
+        TRIAL_CANONICAL_ARCHIVE_SHA: ${{ steps.nw179_authorize.outputs.canonical_archive_sha }}
+      run: python tools/ci/nw179_warp_trial.py exercise
     - name: Exercise headless advanced paths on WARP and check absent features
       shell: pwsh
       run: |
@@ -3497,6 +3617,26 @@ jobs:
         name: nw11-production-executables-${{ fromJSON(needs.plan.outputs.plan).revision }}
         path: build/nw11-artifacts/**
         if-no-files-found: error
+    # Preserve the normal optional and PE delivery steps ahead of diagnostics.
+    # An attempted failed trial can publish its bounded files, not a receipt.
+    - name: Retain bounded PR179 hosted diagnostics separately
+      id: nw179_diagnostics
+      if: >-
+        !cancelled() && steps.nw179_authorize.outputs.selected == 'true'
+        && steps.nw179_trial.outputs.attempted == 'true' && steps.nw179_trial.outputs.retained == 'true'
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw179-common-warp-${{ github.run_id }}-${{ github.run_attempt }}-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: |
+          build/nw179-trial-evidence/nw11-production-binding.json
+          build/nw179-trial-evidence/provenance.txt
+          build/nw179-trial-evidence/observation.log
+          build/nw179-trial-evidence/nw11_common_baseline-warp-smoke.json
+          build/nw179-trial-evidence/nw11_common_analytic-warp-smoke.json
+          build/nw179-trial-evidence/nw11_fallback_common-warp-smoke.json
+          build/nw179-trial-evidence/nw11_fallback_analytic-warp-smoke.json
+        if-no-files-found: error
+        retention-days: 7
     - name: Record exact-source completion
       run: python tools/ci/product_plan.py receipt --job gpu-runtime
       id: receipt

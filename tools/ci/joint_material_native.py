@@ -519,7 +519,10 @@ def _exact(value):
     return json.dumps(value,sort_keys=True,separators=(",",":"),allow_nan=False)
 
 
-def _events(events,stats,ticks,digest):
+def _events(events,stats,ticks,digest,*,extent=None):
+    extent=(WIDTH,HEIGHT) if extent is None else extent
+    need(type(extent) in (tuple,list) and len(extent)==2 and
+         all(_integer(axis,2,8192) for axis in extent),"invalid stock capture extent")
     need(type(events) is list and len(events)==len(ticks)+2 and all(type(e) is dict for e in events),
          "wrong stock render event count")
     ready,*renders,retired=events
@@ -534,7 +537,7 @@ def _events(events,stats,ticks,digest):
          "invalid observed stock adapter identity")
     need(type(stats) is dict and _exact(stats)==_exact({
          **adapter,"adapter_identity_queried":True,"fence_retired":True,"package_sha256":digest,
-         "session_renders":len(ticks),"width":WIDTH,"height":HEIGHT}),
+         "session_renders":len(ticks),"width":extent[0],"height":extent[1]}),
          "stock final stats do not bind adapter, package, extent, renders and retired wait")
     need(_exact(renders)==_exact([{"event":"rendered","ok":True,"tick":t,"capture":True,"stats":True,"exit_code":0}
                                  for t in ticks]),"wrong or unsuccessful stock render/readback acknowledgement")

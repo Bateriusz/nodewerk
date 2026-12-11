@@ -14,7 +14,7 @@ import nw03_compiler as compiler
 import nw06_retained as retained
 import nw06_retained_layout as layout
 
-SOURCE = ROOT / "samples/debris-village-study/red-house-fragments.nwgraph"
+SOURCE = ROOT / "fixtures/nw06/retained-clothing/full-red-v1.nwgraph"
 
 
 @pytest.fixture(scope="module")
@@ -98,3 +98,154 @@ def test_source_observer_has_exact_view_and_size_scope(document):
     render.params["output_view"]=["receiver"];render.params["observed_image"]=["1"]
     with pytest.raises(ValueError,match="actual declared image"):
         retained.read(changed)
+
+
+CLOTHING_FIXTURE = ROOT / "fixtures/nw06/retained-clothing"
+
+
+def test_dual_source_keeps_closed_mesh_image_pairs_and_source_planes():
+    graph = compiler.load_graph(CLOTHING_FIXTURE / "dual-receiver-fhd.nwgraph")
+    scene = retained.read(graph)
+    assert scene.viewport == (420, 0, 1080, 1080)
+    assert [len(producer.triangles) for producer in scene.producers] == [12, 96]
+    assert [producer.ranges[0]["source_pass"] for producer in scene.producers] == [8, 8]
+    assert scene.producers[1].camera["near"] == 128
+    assert [receiver.material for receiver in scene.receivers] == [10264, 9985]
+    assert [receiver.recipe["motion"]["time_offset"] for receiver in scene.receivers] == [.5, -.375]
+    assert [[face.source_face for _, face in receiver.faces] for receiver in scene.receivers] == [[292], [233]]
+    for input_changes, message in (
+        ({"mesh_aux": None}, "owned pair"),
+        ({"mesh_aux": ("fragments", "out")}, "duplicate retained source"),
+        ({"texture_aux": ("retained", "out")}, "duplicate retained source"),
+    ):
+        changed = deepcopy(graph)
+        for port, binding in input_changes.items():
+            if binding is None:
+                del changed.nodes["render"].inputs[port]
+            else:
+                changed.nodes["render"].inputs[port] = binding
+        with pytest.raises(ValueError, match=message):
+            retained.read(changed)
+    changed = deepcopy(graph)
+    bindings = json.loads(changed.nodes["render"].params["receiver_materials"][0])
+    bindings["rows"][1]["texture_input"] = "texture"
+    changed.nodes["render"].params["receiver_materials"] = [json.dumps(bindings)]
+    with pytest.raises(ValueError, match="foreign receiver material"):
+        retained.read(changed)
+
+
+def test_selected_clothing_curve_matches_frozen_integer_oracle():
+    from hashlib import sha256
+
+    graph = compiler.load_graph(CLOTHING_FIXTURE / "dual-image1.nwgraph")
+    scene = retained.read(graph)
+    assert scene.producers[0].curve is None
+    corrected = retained.curve_lut(*scene.producers[1].curve)
+    assert sha256(struct.pack("<256I", *corrected)).hexdigest() == (
+        "722ee29674bd889886c43d0d12501e81ac80bdf53206e5e9f94a7251dd8f6e25"
+    )
+    assert corrected[128] == 16742
+    assert ((sum(corrected[i] for i in [0, 0, 0, 255]) + 2) >> 2) >> 7 == 64
+    assert corrected[64] >> 7 == 44
+
+
+def test_rdl2_source_to_wire_preserves_disjoint_draw_and_root_ownership():
+    graph = compiler.load_graph(CLOTHING_FIXTURE / "dual-receiver-fhd.nwgraph")
+    plan = retained.read(graph).draw_plan
+    data = plan.table_bytes()
+    assert struct.unpack_from("<4s3I", data) == (b"RDL2", 2, 22, 10)
+    rows = list(struct.iter_unpack("<32I", data[16:]))
+    assert len(data) == 2832 and all(r[28:] == (0, 0, 0, 0) for r in rows)
+    # Wire expectations are literals, not obtained by calling the writer's
+    # helpers again. Positive IDs from separate resource/root/shader namespaces.
+    assert [(r[4], r[8:12], r[17:20], r[21], r[27]) for r in rows[:2]] == [
+        (0, (0, 36, 0, 36), (11, 102, 103), 15706, 0xffffffff),
+        (1, (0, 288, 0, 288), (19, 118, 119), 15704, 0xffffffff),
+    ]
+    assert [r[19] for r in rows[2:14]] == list(range(40, 52))
+    assert all(r[2] == 1 and r[8:12] == (0, 72, 0, 48) and r[27] == 0xffffffff
+               for r in rows[2:14])
+    assert [r[2] for r in rows[14:]] == [2, 2, 3, 3, 3, 3, 4, 4]
+    assert [r[23] for r in rows[14:]] == [0, 0, 1, 1, 2, 2, 0, 0]
+    assert [(r[27], r[4], r[8:12], r[21]) for r in rows[14:]] == [
+        (0, 0, (0, 36, 0, 24), 10264), (1, 1, (36, 36, 24, 24), 9985)] * 4
+    assert [r[22] for r in rows[14:]] == [0]*6 + [104, 120]
+    assert len({r[5] for r in rows}) == 22
+    assert len({shader for r in rows for shader in r[15:17]}) == 44
+    assert all(root.family.endswith(".v2") for root in plan.roots)
+    roots = {root.id: root for root in plan.roots}
+    assert [roots[r[17]].bindings[-1] for r in rows[-2:]] == [
+        ("image", "srv", 1, 104), ("image", "srv", 1, 120)]
+    assert len(roots) == len(plan.roots)
+    # The versioned table keeps its independent type and cannot be relabeled
+    # as a legacy table by changing only the magic or version word.
+    import nwp_retained
+    assert nwp_retained.decode(data)[0]==10
+    damaged=bytearray(data);struct.pack_into("<I",damaged,0,layout.DRAW_MAGIC)
+    with pytest.raises(ValueError, match="header or size"):
+        nwp_retained.decode(damaged)
+    leaf=retained.lower_program(graph)
+    assert {root.family for root in leaf.roots}==layout.V2_FAMILIES
+    assert next(p.value for p in leaf.parameters if p.type==layout.V2_TABLE_TYPE)==data
+
+
+def test_rdl2_view_and_source_pass_edits_replay_their_own_bindings():
+    def source(name):
+        return compiler.load_graph(CLOTHING_FIXTURE / (name + ".nwgraph"))
+
+    a = retained.read(source("dual-image0")).draw_plan
+    b = retained.read(source("dual-image1")).draw_plan
+    assert a.table_bytes() == b.table_bytes()
+    changed = [(x, y) for x, y in zip(a.roots, b.roots, strict=True) if x != y]
+    assert len(changed) == 1
+    x, y = changed[0]
+    assert (x.id, y.id) == (59, 59)
+    assert x.bindings[2] == ("image", "srv", 1, 104)
+    assert y.bindings[2] == ("image", "srv", 1, 120)
+
+    graph = source("dual-receiver-fhd")
+    geom = graph.nodes["house_aux"]
+    recipe = json.loads(geom.params["recipe"][0])
+    extra = deepcopy(recipe["placements"][0])
+    extra["source_pass"] = 0
+    recipe["placements"].append(extra)
+    geom.params["recipe"] = [json.dumps(recipe)]
+    scene = retained.read(graph)
+    assert [s["source_pass"] for s in scene.producers[1].ranges] == [0, 8]
+    # One palette row, two separate source pass ranges; no merge or duplication.
+    assert [(r[3], r[8:12], r[21]) for r in scene.draw_plan.rows[1:3]] == [
+        (0, (0, 288, 0, 288), 15704), (1, (288, 288, 288, 288), 15704)]
+
+    render = graph.nodes["render"]
+    for port in ("texture_aux", "mesh_aux"):
+        del render.inputs[port]
+    for node in ("house_aux", "retained_aux", "fragments_aux"):
+        del graph.nodes[node]
+    materials = json.loads(render.params["receiver_materials"][0])
+    materials["rows"] = [r for r in materials["rows"] if r["mesh_input"] == "mesh"]
+    render.params["receiver_materials"] = [json.dumps(materials)]
+    solo = retained.read(graph).draw_plan
+    assert len(solo.rows) == 17 and {r[27] for r in solo.rows[-4:]} == {0}
+    assert not any(root.id == 60 for root in solo.roots)
+
+
+def test_frozen_real_v1_table_bytes_are_unchanged(scene):
+    from hashlib import sha256
+    assert scene.draw_plan is None
+    wire = layout.draw_blob(layout.draw_rows(((scene.ranges, scene.palette),), len(scene.faces)))
+    assert sha256(wire).hexdigest() == "6a1bf80ff01d5f489109252ff3602376b8101563b93b9d12fdc9836f78e0e0e9"
+
+
+def test_rdl2_aggregate_limit_counts_source_passes_not_palette_rows():
+    graph = compiler.load_graph(CLOTHING_FIXTURE / "dual-receiver-fhd.nwgraph")
+    house = graph.nodes["house"]
+    raw = json.loads(house.params["recipe"][0])
+    placement = raw["placements"][0]
+    raw["placements"].extend(dict(placement, source_pass=i) for i in range(100, 158))
+    house.params["recipe"] = [json.dumps(raw)]
+    plan = retained.read(graph).draw_plan
+    assert len(plan.rows) == 80
+    raw["placements"].append(dict(placement, source_pass=158))
+    house.params["recipe"] = [json.dumps(raw)]
+    assert any("aggregate draw limit" in d["message"]
+               for d in compiler.validate_graph_document(graph))

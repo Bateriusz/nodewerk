@@ -181,27 +181,47 @@ def apply_steps(face, steps):
     return Face(tuple(p), tuple(uv), tuple(vm), fm, face.source_face, active)
 
 
-def assembly_faces(recipe):
-    prototypes = {p["id"]: p for p in recipe["prototypes"]}
+def assembly_faces(recipe, *, triangle_limit=None):
+    prototypes = {p["id"]: primitive_faces(p) for p in recipe["prototypes"]}
     result = []
+    triangles = 0
     for instance, placement in enumerate(recipe["placements"]):
-        for face in primitive_faces(prototypes[placement["prototype"]]):
+        for face in prototypes[placement["prototype"]]:
             cooked = apply_steps(face, placement["steps"])
-            if cooked.active: result.append((placement["material"], instance, cooked))
+            if cooked.active:
+                triangles += len(cooked.positions) - 2
+                if triangle_limit is not None and triangles > triangle_limit:
+                    raise ValueError("retained assembly: aggregate triangle count outside finite bank")
+                result.append((placement["material"], instance, cooked))
     return tuple(result)
 
 
-def assembly_ranges(recipe, material_order):
+def assembly_ranges(recipe, material_order, active_faces=None):
+    if active_faces is None:
+        active_faces = assembly_faces(recipe)
+    v2 = recipe.get("version") == 2
     grouped = defaultdict(list)
-    for material, instance, face in assembly_faces(recipe):
+    for material, instance, face in active_faces:
+        key = (material, recipe["placements"][instance]["source_pass"]) if v2 else material
         for j in range(2, len(face.positions)):
-            grouped[material].append((instance, face.source_face, (0, j-1, j)))
-    if set(grouped) != set(material_order): raise ValueError("retained producer material/range coverage differs")
+            grouped[key].append((instance, face.source_face, (0, j-1, j)))
+    if v2:
+        if set(material_order) != {material for material, _ in grouped}:
+            raise ValueError("retained producer material coverage differs")
+        default_order = tuple(key for material in material_order for key in sorted(grouped) if key[0] == material)
+        order = recipe.get("range_order", default_order)
+    else:
+        order = material_order
+    if set(grouped) != set(order) or len(grouped) != len(order):
+        raise ValueError("retained producer material/range coverage differs")
     first, ranges, triangles = 0, [], []
-    for material in material_order:
-        rows = grouped[material]; count = 3*len(rows)
-        ranges.append(dict(material=material, first_index=first, index_count=count,
-                           first_vertex=first, vertex_count=count))
+    for key in order:
+        rows = grouped[key]; count = 3*len(rows)
+        span = dict(material=key[0] if v2 else key, first_index=first, index_count=count,
+                    first_vertex=first, vertex_count=count)
+        if v2:
+            span["source_pass"] = key[1]
+        ranges.append(span)
         triangles.extend(rows); first += count
     return tuple(ranges), tuple(triangles)
 
@@ -265,7 +285,10 @@ def receiver_faces(recipe):
                 points.append(p)
             uv = tuple(srt(p if branch["uv_source"] == "position" else u, branch["uv_srt"])
                        for p, u in zip(points, f.uv, strict=True))
-            points = tuple(add(p, branch["translation"]) for p in points)
+            if "post_transform" in branch:
+                points = tuple(srt(p, branch["post_transform"]) for p in points)
+            else:
+                points = tuple(add(p, branch["translation"]) for p in points)
             result.append((branch["id"], Face(points, uv, f.masks, f.mask, f.source_face)))
     return tuple(result)
 

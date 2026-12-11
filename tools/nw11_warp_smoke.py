@@ -32,17 +32,62 @@ def _unique_object(pairs):
     return result
 
 
-def _warp_luid(directory: Path) -> str:
+def _failure_trace(trace, message):
+    if trace is not None:
+        try:
+            trace(message)
+        except (OSError, ValueError):
+            # The retained diagnostics cannot replace the original failing operation.
+            print("NW179 hosted WARP: failed to retain terminal diagnostics", file=sys.stderr)
+
+
+def _stderr_excerpt(stderr):
+    if not stderr:
+        return '""'
+    if isinstance(stderr, bytes):
+        stderr = stderr[:1024].decode("utf-8", errors="replace")
+    return json.dumps(stderr[:1024], ensure_ascii=True)
+
+
+def _selected_excerpt(stderr):
+    """Retain the selected-marker lines even when they follow the stderr prefix."""
+    marker = "NODEWERK_SELECTED_ADAPTER_LUID="
+    if isinstance(stderr, bytes):
+        # TimeoutExpired supplies bytes even with the text-mode Popen path.
+        lines = (line[:80].decode("utf-8", errors="replace")
+                 for line in stderr.splitlines() if line.startswith(marker.encode("ascii")))
+    else:
+        lines = (line[:80] for line in (stderr or "").splitlines() if line.startswith(marker))
+    selected = []
+    for line in lines:
+        selected.append(line)
+        if len(selected) == 3:
+            break
+    return json.dumps(selected, ensure_ascii=True)
+
+
+def _warp_luid(directory: Path, trace=None) -> str:
     # Input directory is the existing verified gpu-ready payload, after embedding.
     probe = directory / "nw11_capability_probe.exe"
+    if trace is not None:
+        trace("operation=dxgi-warp-query outcome=begin")
     try:
         result = subprocess.run([str(probe.resolve()), "--hosted-warp-luid"],
                                 capture_output=True, timeout=10)
     except subprocess.TimeoutExpired as exc:
+        _failure_trace(trace, "operation=dxgi-warp-query outcome=timeout stderr=" + _stderr_excerpt(exc.stderr))
         raise ValueError("DXGI WARP query timed out") from exc
+    except OSError:
+        _failure_trace(trace, "operation=dxgi-warp-query outcome=launch-error")
+        raise
     if result.returncode or not re.fullmatch(rb"[0-9A-F]{8}:[0-9A-F]{8}\r?\n", result.stdout):
+        _failure_trace(trace, f"operation=dxgi-warp-query outcome=invalid exit={result.returncode} stderr="
+                       + _stderr_excerpt(getattr(result, "stderr", None)))
         raise ValueError(f"DXGI WARP adapter query failed (exit {result.returncode})")
-    return result.stdout.strip().decode("ascii")
+    luid = result.stdout.strip().decode("ascii")
+    if trace is not None:
+        trace("operation=dxgi-warp-query outcome=observed luid=" + luid)
+    return luid
 
 
 def _bindings(directory: Path, commit: str) -> dict:
@@ -113,11 +158,14 @@ def _check_observation(name: str, data: dict, stderr: str, luid: str, commit: st
     # These intervals are not a draw or pixel oracle.
 
 
-def run(directory: Path, output: Path, *, observe_commit: str | None = None) -> None:
+def run(directory: Path, output: Path, *, observe_commit: str | None = None, trace=None, retain=None) -> None:
     strict = observe_commit is not None
+    if (trace is not None or retain is not None) and not strict:
+        raise ValueError("trial evidence callbacks require an authenticated strict observation")
     if strict:
         bindings = _bindings(directory, observe_commit)
-        luid = _warp_luid(directory)
+        luid = _warp_luid(directory, trace)
+        launched = set()
     output.mkdir(parents=True, exist_ok=True)
     for name in COMMON:
         executable = directory / (name + ".exe")
@@ -130,19 +178,40 @@ def run(directory: Path, output: Path, *, observe_commit: str | None = None) -> 
                    "--run-seconds", str(_RUN_SECONDS)]
         if strict:
             launch = uuid.uuid4().hex
+            if launch in launched:
+                raise ValueError(f"{name}: duplicate stock launch identity")
+            launched.add(launch)
             command.extend(["--adapter-luid", luid, "--launch-id", launch, "--commit", observe_commit,
                             "--role", name])
+            if trace is not None:
+                trace(f"role={name} launch={launch} outcome=begin")
         try:
             result = subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=60)
         except subprocess.TimeoutExpired as exc:
+            if trace is not None:
+                _failure_trace(trace, f"role={name} launch={launch} outcome=timeout selected_markers="
+                               + _selected_excerpt(exc.stderr) + " stderr=" + _stderr_excerpt(exc.stderr))
             raise ValueError(f"{name}: hosted WARP command-path timed out after 60s") from exc
-        for stream in (result.stdout, result.stderr):
-            if stream:
-                print(stream, end="", flush=True)
+        except OSError:
+            if trace is not None:
+                _failure_trace(trace, f"role={name} launch={launch} outcome=launch-error")
+            raise
+        if trace is None:
+            for stream in (result.stdout, result.stderr):
+                if stream:
+                    print(stream, end="", flush=True)
+        else:
+            message = (f"role={name} launch={launch} outcome=exit exit={result.returncode} "
+                       + "selected_markers=" + _selected_excerpt(result.stderr) + " stderr="
+                       + _stderr_excerpt(result.stderr))
+            if result.returncode:
+                _failure_trace(trace, message)
+            else:
+                trace(message)
         if result.returncode != 0:
             raise ValueError(f"{name}: hosted WARP command-path exited {result.returncode}")
         try:
-            raw_report = report.read_text(encoding="utf-8")
+            raw_report = report.read_text(encoding="utf-8") if retain is None else retain(report)
             data = json.loads(raw_report, object_pairs_hook=_unique_object) if strict else json.loads(raw_report)
             samples = data["measurement"]["gpu_time_samples"]
         except _DuplicateJsonKey as exc:
@@ -151,6 +220,8 @@ def run(directory: Path, output: Path, *, observe_commit: str | None = None) -> 
             raise ValueError(f"{name}: no fresh, readable GPU timing report at {report}") from exc
         if strict:
             _check_observation(name, data, result.stderr, luid, observe_commit, launch, bindings[name])
+            if trace is not None:
+                trace(f"role={name} launch={launch} outcome=validated-report")
         if not isinstance(samples, list) or not samples:
             raise ValueError(f"{name}: hosted WARP command-path produced no GPU timestamp samples")
         print(f"{name}: hosted WARP command-path recorded {len(samples)} GPU timestamps", flush=True)

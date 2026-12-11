@@ -35,24 +35,41 @@ def transform(value):
     return angle, sx, sy, tx, ty, value[5]
 
 
-def image_recipe(value):
+def image_recipe(value, version="1.0.0"):
+    if version not in contract.OPERATOR_VERSIONS["nw.texture.channels15"]:
+        fail("image", "unsupported channels15 operator version")
+    colored = version == "2.0.0"
     object_exact(value, ("width","height","branches","blur","transforms"), "image")
     w, h = (integer(value[k], 2, 1024, k) for k in ("width","height"))
     if (w & (w-1)) or (h & (h-1)):
         fail("image", "power-of-two dimensions required")
-    branches = []
+    branches, bases = [], []
     for branch in rows(value["branches"], 1, 2, "image branches"):
-        object_exact(branch, ("rectangles","transforms"), "image branch")
+        fields = ("base_rgba8","rectangles","transforms") if colored else ("rectangles","transforms")
+        object_exact(branch, fields, "image branch")
+        if colored:
+            bases.append(vector(branch["base_rgba8"], 4, 0, 255, "base_rgba8", True))
         rects = []
         for r in rows(branch["rectangles"], 1, 16, "rectangles"):
-            rows(r, 8, 8, "rectangle")
-            rects.append((*vector(r[:2], 2, -2, 2, "center"), *vector(r[2:6], 4, 0, 2, "radii"),
-                          f32(r[6], 0, 1, "alpha"), f32(r[7], 0, 4, "power")))
+            if colored:
+                object_exact(r, ("center","radius","half_size","alpha","power","rgba8"), "rectangle")
+                rects.append((*vector(r["center"], 2, -2, 2, "center"),
+                              *vector(r["radius"], 2, 0, 2, "radius"),
+                              *vector(r["half_size"], 2, 0, 2, "half_size"),
+                              f32(r["alpha"], 0, 1, "alpha"), f32(r["power"], 0, 4, "power"),
+                              vector(r["rgba8"], 4, 0, 255, "rgba8", True)))
+            else:
+                rows(r, 8, 8, "rectangle")
+                rects.append((*vector(r[:2], 2, -2, 2, "center"), *vector(r[2:6], 4, 0, 2, "radii"),
+                              f32(r[6], 0, 1, "alpha"), f32(r[7], 0, 4, "power")))
         branches.append((tuple(rects), tuple(map(transform, rows(branch["transforms"], 0, 4, "transforms")))))
     if len(branches) > 1 and (w*h*len(branches) > 1024**2 or (len(branches[0][1])-len(branches[1][1])) % 2):
         fail("image branches", "parallel scratch regions must fit and reach the same merge bank")
-    return dict(width=w, height=h, branches=tuple(branches), blur=vector(value["blur"], 2, 0, .0625, "blur"),
-                transforms=tuple(map(transform, rows(value["transforms"], 0, 4, "transforms"))))
+    recipe = dict(width=w, height=h, branches=tuple(branches), blur=vector(value["blur"], 2, 0, .0625, "blur"),
+                  transforms=tuple(map(transform, rows(value["transforms"], 0, 4, "transforms"))))
+    if colored:
+        recipe.update(version=version, base_rgba8=tuple(bases))
+    return recipe
 
 
 @dataclass(frozen=True)
@@ -99,6 +116,9 @@ def read(document):
     def decode(node, key="recipe"):
         return strict_json(node_values(node)[key], node.node_id + "." + key)
 
+    def image(node):
+        return image_recipe(decode(node), node.version)
+
     def residency(parent, port, suffix, op):
         bridge = upstream(parent, port, "nw.residency.generate_"+suffix)
         if bridge.params or bridge.frequency != "initialization":
@@ -122,8 +142,8 @@ def read(document):
             "uv_scale":vector(geom["uv_scale"], 2, -16, 16, "uv scale"),
             "uv_offset":vector(geom["uv_offset"], 2, -32, 32, "uv offset"),
             "band_offsets":vector(geom["band_offsets"], 2, -2048, 2048, "band offsets")}
-    height_image = image_recipe(decode(upstream(mesh,"height","nw.texture.channels15")))
-    textures = tuple(image_recipe(decode(residency(render, f"image{i}", "texture", "nw.texture.channels15"))) for i in range(6))
+    height_image = image(upstream(mesh,"height","nw.texture.channels15"))
+    textures = tuple(image(residency(render, f"image{i}", "texture", "nw.texture.channels15")) for i in range(6))
     scene = decode(residency(render,"scene","instances","nw.scene.repeated_affine"))
     bounds = {"step_scale":(.125,1), "step_turns":(-1,1),"step_z":(-128,128),"outer_scale":(.125,16),
               "outer_z":(-2048,2048),"root_z":(-2048,2048),"root_roll":(-1,1)}
