@@ -1435,7 +1435,9 @@ def test_shared_headless_warp_runner_requires_native_exit_and_fresh_timestamps(t
         assert argv[1:4] == ["--allow-software", "--headless", "--benchmark-json"]
         report = Path(argv[4])
         assert not report.exists() and options["timeout"] == 60
-        report.write_text('{"measurement":{"gpu_time_samples":[314]}}', encoding="utf-8")
+        # The legacy helper retains JSON's prior last-value behavior.
+        report.write_text('{"measurement":{"gpu_time_samples":[],"gpu_time_samples":[314]}}',
+                          encoding="utf-8")
         return SimpleNamespace(stdout="", stderr="", returncode=0)
 
     monkeypatch.setattr(warp.subprocess, "run", launched)
@@ -1458,6 +1460,10 @@ def test_shared_headless_warp_runner_requires_native_exit_and_fresh_timestamps(t
     "duplicate-selected", "stale-launch", "foreign-commit", "wrong-role", "wrong-pe", "wrong-package",
     "binding-stale", "binding-duplicate", "binding-specialization", "pe-before-launch",
     "missing-report", "unsupported-with-samples", "nonfinite", "unpaired", "short-run", "timeout",
+    "binding-duplicate-root-key", "binding-duplicate-nested-key",
+    "report-duplicate-root-key", "report-duplicate-nested-key",
+    "cpu-scalar", "gpu-scalar", "cpu-total", "gpu-total",
+    "rounded-boundary", "late-final-frame", "independent-streams",
 ])
 def test_nw52_stock_observation_keeps_four_fresh_distinct_bound_arms(tmp_path, monkeypatch, fault):
     import hashlib
@@ -1484,7 +1490,13 @@ def test_nw52_stock_observation_keeps_four_fresh_distinct_bound_arms(tmp_path, m
         rows[0]["specialization"] = "mesh"
     if fault == "pe-before-launch":
         (tmp_path / rows[0]["file"]).write_bytes(b"foreign PE")
-    (tmp_path / "nw11-production-binding.json").write_text(json.dumps(bindings))
+    wire_binding = json.dumps(bindings)
+    if fault == "binding-duplicate-root-key":
+        wire_binding = wire_binding.replace('"commit":', '"commit": "foreign", "commit":', 1)
+    if fault == "binding-duplicate-nested-key":
+        wire_binding = wire_binding.replace('"package_sha256":',
+                                            '"package_sha256": "foreign", "package_sha256":', 1)
+    (tmp_path / "nw11-production-binding.json").write_text(wire_binding)
     launches = {}
 
     def invoke(cmd, **kw):
@@ -1525,8 +1537,27 @@ def test_nw52_stock_observation_keeps_four_fresh_distinct_bound_arms(tmp_path, m
             record["measurement"]["cpu_submit_samples"] = [1, 2]
         if fault == "short-run":
             record["timing"]["measurement_end_qpc_ms"] = 100.25
+        cpu, gpu = "cpu_submit_samples", "gpu_time_samples"
+        timing_vectors = {
+            "cpu-scalar": ([1000000], [1]),
+            "gpu-scalar": ([0], [1000000]),
+            "cpu-total": ([900, 300], [1, 1]),
+            "gpu-total": ([0, 0], [900, 300]),
+            "rounded-boundary": ([0, 0], [1000.75, 100]),
+            "late-final-frame": ([0, 0], [50, 1050]),
+            "independent-streams": ([450, 120], [430, 115]),
+        }
+        if fault in timing_vectors:
+            record["measurement"][cpu], record["measurement"][gpu] = timing_vectors[fault]
         if fault != "missing-report":
-            report.write_text(json.dumps(record))
+            wire_report = json.dumps(record)
+            if fault == "report-duplicate-root-key":
+                wire_report = wire_report.replace('"tested_commit":',
+                                                  '"tested_commit": "foreign", "tested_commit":', 1)
+            if fault == "report-duplicate-nested-key":
+                wire_report = wire_report.replace('"gpu_time_samples":',
+                                                  '"gpu_time_samples": [], "gpu_time_samples":', 1)
+            report.write_text(wire_report)
         marker = "NODEWERK_SELECTED_ADAPTER_LUID=" + luid + "\n"
         stderr = {"wrong-selected": marker.replace(luid, "00000000:00000000"),
                   "missing-selected": "", "duplicate-selected": marker * 2}.get(fault, marker)
@@ -1534,12 +1565,24 @@ def test_nw52_stock_observation_keeps_four_fresh_distinct_bound_arms(tmp_path, m
                                stderr=stderr, stdout=marker)  # stdout does not authenticate selection
 
     monkeypatch.setattr(warp.subprocess, "run", invoke)
-    if fault:
-        with pytest.raises(ValueError):
-            warp.run(tmp_path, tmp_path / "out", observe_commit=source)
-    else:
+    if fault in {None, "rounded-boundary", "late-final-frame", "independent-streams"}:
         warp.run(tmp_path, tmp_path / "out", observe_commit=source)
         assert tuple(launches) == warp.COMMON and len(set(launches.values())) == 4
+    else:
+        expected = {
+            "binding-duplicate-root-key": "duplicate JSON member 'commit'",
+            "binding-duplicate-nested-key": "duplicate JSON member 'package_sha256'",
+            "report-duplicate-root-key": "duplicate JSON member 'tested_commit'",
+            "report-duplicate-nested-key": "duplicate JSON member 'gpu_time_samples'",
+            "cpu-scalar": "CPU observations exceed measured window",
+            "gpu-scalar": "GPU observations exceed measured window",
+            "cpu-total": "CPU observations exceed measured window",
+            "gpu-total": "GPU observations exceed measured window",
+        }
+        with pytest.raises(ValueError, match=expected.get(fault)):
+            warp.run(tmp_path, tmp_path / "out", observe_commit=source)
+        if fault in expected:
+            assert tuple(launches) == (() if fault.startswith("binding-") else warp.COMMON[:1])
 
 
 def test_nw11_toolchain_payload_and_dependency_records(

@@ -13,6 +13,23 @@ import subprocess
 import sys
 
 COMMON = ("nw11_common_baseline", "nw11_common_analytic", "nw11_fallback_common", "nw11_fallback_analytic")
+_RUN_SECONDS = 1
+# Conservative allowance for independent QPC/GPU timestamp conversion and
+# float32 reporting, not time beyond the reported measurement end.
+_TIMING_PRECISION_MS = 1.0
+
+
+class _DuplicateJsonKey(ValueError):
+    pass
+
+
+def _unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise _DuplicateJsonKey(f"duplicate JSON member {key!r}")
+        result[key] = value
+    return result
 
 
 def _warp_luid(directory: Path) -> str:
@@ -29,7 +46,8 @@ def _warp_luid(directory: Path) -> str:
 
 
 def _bindings(directory: Path, commit: str) -> dict:
-    data = json.loads((directory / "nw11-production-binding.json").read_bytes())
+    data = json.loads((directory / "nw11-production-binding.json").read_bytes(),
+                      object_pairs_hook=_unique_object)
     if not re.fullmatch("[0-9a-f]{40}", commit) or not isinstance(data, dict) or data.get("commit") != commit:
         raise ValueError("missing or stale post-embed source identity")
     rows = data.get("artifacts")
@@ -67,21 +85,32 @@ def _check_observation(name: str, data: dict, stderr: str, luid: str, commit: st
     gpu, cpu = measured.get("gpu_time_samples"), measured.get("cpu_submit_samples")
 
     def numbers(values, *, positive):
-        return isinstance(values, list) and bool(values) and all(
-            type(x) in (float, int) and math.isfinite(x) and (x > 0 if positive else x >= 0)
-            for x in values)
+        try:
+            return isinstance(values, list) and bool(values) and all(
+                type(x) in (float, int) and math.isfinite(x) and (x > 0 if positive else x >= 0)
+                for x in values)
+        except OverflowError:
+            return False
     timing = data.get("timing")
     if not isinstance(timing, dict):
         raise ValueError(f"{name}: missing stock measurement interval")
     clock = [timing.get(k) for k in ("warmup_start_qpc_ms", "measurement_start_qpc_ms",
                                      "measurement_end_qpc_ms")]
     if (not numbers(clock, positive=True) or not clock[0] <= clock[1] < clock[2]
-            or not 1000 <= clock[2] - clock[1] <= 60000):
+            or not _RUN_SECONDS * 1000 <= clock[2] - clock[1] <= 60000):
         raise ValueError(f"{name}: inconsistent one-second stock measurement interval")
     if not numbers(gpu, positive=True) or not numbers(cpu, positive=False) or len(gpu) != len(cpu):
         raise ValueError(f"{name}: missing, invalid or unpaired frame observations")
-    # The stock synchronous software path waits for the frame fence before
-    # mapping its two timestamp queries. This is not a draw or pixel oracle.
+    # The harness starts each frame before the requested duration, waits for
+    # retirement, and only then records the sample. Its end QPC is read after
+    # the loop, so the final frame can cross the nominal deadline, but that
+    # overrun is already included in the observed window. CPU submission and
+    # GPU execution can overlap: independently bound each serial stream.
+    elapsed_limit = clock[2] - clock[1] + _TIMING_PRECISION_MS
+    for label, samples in (("CPU", cpu), ("GPU", gpu)):
+        if any(sample > elapsed_limit for sample in samples) or math.fsum(samples) > elapsed_limit:
+            raise ValueError(f"{name}: {label} observations exceed measured window")
+    # These intervals are not a draw or pixel oracle.
 
 
 def run(directory: Path, output: Path, *, observe_commit: str | None = None) -> None:
@@ -97,7 +126,8 @@ def run(directory: Path, output: Path, *, observe_commit: str | None = None) -> 
         report = output / f"{name}-warp-smoke.json"
         report.unlink(missing_ok=True)
         command = [str(executable.resolve()), "--allow-software", "--headless", "--benchmark-json",
-                   str(report.resolve()), "--warmup-seconds", "0", "--runs", "1", "--run-seconds", "1"]
+                   str(report.resolve()), "--warmup-seconds", "0", "--runs", "1",
+                   "--run-seconds", str(_RUN_SECONDS)]
         if strict:
             launch = uuid.uuid4().hex
             command.extend(["--adapter-luid", luid, "--launch-id", launch, "--commit", observe_commit,
@@ -112,8 +142,11 @@ def run(directory: Path, output: Path, *, observe_commit: str | None = None) -> 
         if result.returncode != 0:
             raise ValueError(f"{name}: hosted WARP command-path exited {result.returncode}")
         try:
-            data = json.loads(report.read_text(encoding="utf-8"))
+            raw_report = report.read_text(encoding="utf-8")
+            data = json.loads(raw_report, object_pairs_hook=_unique_object) if strict else json.loads(raw_report)
             samples = data["measurement"]["gpu_time_samples"]
+        except _DuplicateJsonKey as exc:
+            raise ValueError(f"{name}: {exc} in GPU timing report at {report}") from exc
         except (OSError, ValueError, KeyError, TypeError) as exc:
             raise ValueError(f"{name}: no fresh, readable GPU timing report at {report}") from exc
         if strict:
