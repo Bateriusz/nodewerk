@@ -121,8 +121,13 @@ def adapter_identity(ready,package_sha):
 
 
 def readback_stats(path,adapter,package_sha,count,*,offline_frame_wait_ms=None,extent=None):
+    return readback_stats_bytes(path.read_bytes(),adapter,package_sha,count,
+                                offline_frame_wait_ms=offline_frame_wait_ms,extent=extent)
+
+
+def readback_stats_bytes(raw,adapter,package_sha,count,*,offline_frame_wait_ms=None,extent=None):
     extent=(WIDTH,HEIGHT) if extent is None else extent
-    data=rs.load(path.read_bytes())
+    data=rs.load(raw)
     expected={**adapter,"adapter_identity_queried":True,"fence_retired":True,"package_sha256":package_sha,
               "session_renders":count,"width":extent[0],"height":extent[1]}
     if offline_frame_wait_ms is not None:expected["offline_frame_wait_ms"]=offline_frame_wait_ms

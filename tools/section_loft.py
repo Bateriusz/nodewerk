@@ -31,6 +31,14 @@ def mix(a, b, t):
     return tuple(x+(y-x)*t for x,y in zip(a,b))
 
 
+def minmod_tangents(slopes, components):
+    """Zero endpoint tangents and shared metric interior tangents."""
+    zero = (0.,) * components
+    return (zero, *(tuple(math.copysign(min(abs(u), abs(v)), u) if u*v > 0 else 0.
+                         for u, v in zip(a, b, strict=True))
+                    for a, b in zip(slopes, slopes[1:])), zero)
+
+
 def ellipse_distance(x,z,rx,rz):
     """Signed Euclidean distance to one ellipse; the closest point lies in the same quadrant.
 
@@ -186,10 +194,7 @@ def parse(raw):
         raise ValueError("loft slopes exceed the portable finite field bound")
     # One shared tangent per station. A metric-aware minmod tangent preserves
     # monotonicity even when the axial station distances differ.
-    derivatives=[(0.,)*4]
-    for a,b in zip(slopes,slopes[1:]):
-        derivatives.append(tuple(math.copysign(min(abs(u),abs(v)),u) if u*v>0 else 0. for u,v in zip(a,b)))
-    derivatives.append((0.,)*4)
+    derivatives=minmod_tangents(slopes,4)
     segments=[];vertical=0.
     for i,secant in enumerate(slopes):
         dy=ys[i+1]-ys[i]
