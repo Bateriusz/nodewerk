@@ -1,0 +1,129 @@
+"""Exercise real xdist reports; synthetic controls never qualify hosted work."""
+import copy
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+pytest.importorskip("xdist")
+from tools.ci import portable_xdist as xdist
+
+SOURCE = """import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+import pytest
+
+@pytest.fixture
+def skip_setup():
+    pytest.skip("on setup")
+
+@pytest.fixture
+def isolated(tmp_path):
+    probe = tmp_path / "owned.txt"
+    probe.write_text(os.environ["PYTEST_XDIST_WORKER"], encoding="utf-8")
+    return probe
+
+def test_sibling_a(isolated):
+    _rendezvous(isolated, "a", "b")
+def test_sibling_b(isolated):
+    _rendezvous(isolated, "b", "a")
+def _rendezvous(isolated, mine, other):
+    root = Path.cwd()
+    (root / mine).write_text(str(isolated), encoding="utf-8")
+    deadline = time.monotonic() + 5
+    while not (root / other).exists():
+        if time.monotonic() > deadline:
+            pytest.fail("two independent worker executions did not overlap")
+        time.sleep(0.01)
+    assert (root / other).read_text(encoding="utf-8") != str(isolated)
+
+def test_setup(skip_setup): pass
+def test_call(): pytest.skip("on call")
+
+def test_subtests(subtests):
+    for i in range(2):
+        with subtests.test(i=i):
+            assert i >= 0
+    if os.getenv("SUBSKIP"):
+        with subtests.test(s=True):
+            pytest.skip("unapproved subtest skip")
+
+def test_crash():
+    if os.getenv("CRASH"):
+        os._exit(17)
+
+def test_omitted():
+    raise AssertionError("foreign selected node")
+"""
+NODES = ["test_cases.py::test_" + k for k in (
+    "sibling_a", "sibling_b", "setup", "call", "subtests", "crash", "omitted")]
+EXPECTED = [NODES[i] for i in (0, 2, 1, 3, 4, 5)]
+SKIPS = dict(zip(NODES[2:4], ["on setup", "on call"]))
+
+COMMAND = '''
+import json
+from pathlib import Path
+from tools.ci.portable_xdist import run
+run(root=Path.cwd(), selectors=["test_cases.py"], owned_nodes=json.loads(all_nodes),
+    selected=json.loads(selected), output=Path("evidence"), workers=2,
+    allowed_skips=json.loads(skips))
+'''
+
+
+def run_actual(tmp_path, mode=None, *, nested_test=False):
+    (tmp_path / "test_cases.py").write_text(SOURCE, encoding="utf-8")
+    env = {**os.environ, "PYTHONPATH": str(ROOT), "PYTEST_ADDOPTS": "--collect-only"}
+    # The controlled runner probe has an isolated checkout and fixed two workers,
+    # not the hosted CLI. Exercise inherited denial separately below.
+    for k in ("PYTEST_XDIST_WORKER", "NODEWERK_XDIST_NESTED"):
+        env.pop(k, None)
+    if mode:
+        env[mode] = "1"
+    if nested_test:
+        env["NODEWERK_XDIST_NESTED"] = "1"
+    definitions = {"all_nodes": NODES, "selected": EXPECTED, "skips": SKIPS}
+    code = "\n".join(f"{key}={json.dumps(json.dumps(value))}" for key, value in definitions.items())
+    result = subprocess.run([sys.executable, "-B", "-c", code + "\n" + COMMAND],
+                            env=env, cwd=tmp_path, capture_output=True, text=True, timeout=20)
+    path = tmp_path / "evidence/audit.json"
+    return result, json.loads(path.read_text()) if path.is_file() else None
+
+
+def test_real_workers_audit_order_phases_and_private_paths(tmp_path):
+    result, audit = run_actual(tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert set(audit["workers"]) == {"gw0", "gw1"}
+    assert audit["tests"][NODES[0]]["reports"][0]["worker"] != audit["tests"][NODES[1]]["reports"][0]["worker"]
+    assert [r["when"] for r in audit["tests"][NODES[2]]["reports"]] == ["setup", "teardown"]
+    assert [r["when"] for r in audit["tests"][NODES[3]]["reports"]] == ["setup", "call", "teardown"]
+    assert sum(r["subtest"] for r in audit["tests"][NODES[4]]["reports"]) == 2
+    assert (tmp_path / "evidence/junit.xml").is_file()
+    assert NODES[-1] not in audit["tests"]
+    duplicate = copy.deepcopy(audit)
+    duplicate["tests"][NODES[0]]["reports"].append(duplicate["tests"][NODES[0]]["reports"][-1])
+    with pytest.raises(ValueError, match="parent phase"):
+        xdist.validate_record(duplicate, EXPECTED, SKIPS, 2)
+    foreign = copy.deepcopy(audit)
+    foreign["tests"][NODES[0]]["reports"][0]["index"] = 1
+    with pytest.raises(ValueError, match="foreign collection index"):
+        xdist.validate_record(foreign, EXPECTED, SKIPS, 2)
+
+
+@pytest.mark.parametrize("mode,reason", [("SUBSKIP", "unexpected skip"), ("CRASH", "nonpassing")])
+def test_real_worker_crash_or_skipped_subtest_is_not_green(tmp_path, mode, reason):
+    result, audit = run_actual(tmp_path, mode)
+    assert result.returncode != 0 and reason in result.stderr, result.stdout + result.stderr
+    assert set(audit["workers"]) == {"gw0", "gw1"}
+
+
+def test_nested_hosted_launcher_fails_before_output(tmp_path):
+    result, audit = run_actual(tmp_path, nested_test=True)
+    assert result.returncode != 0 and audit is None
+    assert "cannot start runner-sized pytest" in result.stderr
