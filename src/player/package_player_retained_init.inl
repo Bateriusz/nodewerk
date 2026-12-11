@@ -5,17 +5,17 @@
     std::uint32_t retained_root = 0u, retained_shader = 0u;
     auto submit_retained_draws = [&]() -> ExitCode {
         if (retained_list == nullptr) return ExitCode::Success;
-        if (FAILED(retained_list->Close()))
+        if (FAILED(NW191_CALL("CloseRetainedCommandList",retained_list->Close())))
             return Fail(ExitCode::CommandListRecordingFailed, "command_list", "retained_init_close_failed",
                         "record", "closed", "failed", "init.execute_indirect", "retained initialization list could not close");
         ID3D12CommandList* commands[]{retained_list};
-        state->queue->ExecuteCommandLists(1u, commands);
+        NW191_CALL("ExecuteRetainedCommandLists",state->queue->ExecuteCommandLists(1u, commands));
         retained_list = nullptr;
         const auto fence = next_fence_value_++;
-        if (FAILED(state->queue->Signal(state->fence, fence)))
+        if (FAILED(NW191_CALL("SignalRetained",state->queue->Signal(state->fence, fence))))
             return Fail(ExitCode::GpuSubmissionFailed, "gpu_execution", "retained_init_signal_failed",
                         "submit", "signaled", "failed", "init.execute_indirect", "retained initialization submission did not signal");
-        return WaitForFenceValue(state->fence, fence, state->fence_event, kFenceTimeoutMs);
+        return NW191_RETIRE(WaitForFenceValue(state->fence, fence, state->fence_event, kFenceTimeoutMs));
     };
     auto record_retained_draw = [&](const package::Instruction& instruction) -> bool {
         const auto& op = instruction.opcode;
@@ -41,15 +41,15 @@
             if (!require_operands(instruction, 2u) || state->frames.empty() || retained_list) return false;
             auto& frame = state->frames[0];
             if (frame.fence_value != 0u) {
-                const auto wait = WaitForFenceValue(state->fence, frame.fence_value, state->fence_event, kFenceTimeoutMs);
+                const auto wait = NW191_RETIRE(WaitForFenceValue(state->fence, frame.fence_value, state->fence_event, kFenceTimeoutMs));
                 if (wait != ExitCode::Success) return false;
                 frame.fence_value = 0u;
             }
             auto* color = resource(value(0));
             auto* depth = resource(value(1));
             if (!color || !depth || !color->has_rtv_descriptor || !depth->has_dsv_descriptor ||
-                !frame.allocator || !frame.command_list || FAILED(frame.allocator->Reset()) ||
-                FAILED(frame.command_list->Reset(frame.allocator, nullptr))) return false;
+                !frame.allocator || !frame.command_list || FAILED(NW191_CALL("ResetRetainedAllocator",frame.allocator->Reset())) ||
+                FAILED(NW191_CALL("ResetRetainedCommandList",frame.command_list->Reset(frame.allocator, nullptr)))) return false;
             retained_list = frame.command_list;
             ID3D12DescriptorHeap* heaps[]{state->cbv_srv_uav_heap};
             retained_list->SetDescriptorHeaps(1u, heaps);

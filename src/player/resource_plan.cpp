@@ -39,6 +39,12 @@
 #if defined(_WIN32)
 #include <d3d12.h>
 #include <dxgi.h>
+#if defined(NW191_DIAGNOSTIC_BATCH)
+#include "../../fixtures/nw191/trace.h"
+#define NW191_RESOURCE_CALL(name,device,...) ::nw191::call(name,::nw191::active_adapter,device,[&](){return (__VA_ARGS__);})
+#else
+#define NW191_RESOURCE_CALL(name,device,...) (__VA_ARGS__)
+#endif
 #endif
 
 namespace nw::player {
@@ -1161,7 +1167,7 @@ void* CreateAliasedResourceHeap(void* device,
     desc.Alignment = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
     desc.Flags = D3D12_HEAP_FLAG_NONE;
     ID3D12Heap* heap = nullptr;
-    const HRESULT hr = d3d_device->CreateHeap(&desc, IID_PPV_ARGS(&heap));
+    const HRESULT hr = NW191_RESOURCE_CALL("CreateHeap",d3d_device,d3d_device->CreateHeap(&desc, IID_PPV_ARGS(&heap)));
     if (FAILED(hr) || heap == nullptr) {
         if (detail != nullptr) {
             *detail = "ID3D12Device::CreateHeap failed for the alias plan";
@@ -1207,9 +1213,12 @@ bool CreateAliasedPlacedResource(void* heap,
         return false;
     }
     ID3D12Resource* created = nullptr;
-    const HRESULT create_hr = device->CreatePlacedResource(
+#if defined(NW191_DIAGNOSTIC_BATCH)
+    ::nw191::resource_creation(placement.descriptor.resource_id,desc,placement.allocation_size_bytes,placement.allocation_alignment);
+#endif
+    const HRESULT create_hr = NW191_RESOURCE_CALL("CreatePlacedResource",device,device->CreatePlacedResource(
         static_cast<ID3D12Heap*>(heap), placement.heap_offset_bytes, &desc,
-        initial, nullptr, IID_PPV_ARGS(&created));
+        initial, nullptr, IID_PPV_ARGS(&created)));
     device->Release();
     if (FAILED(create_hr) || created == nullptr) {
         if (detail != nullptr) {

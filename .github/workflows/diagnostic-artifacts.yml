@@ -10,6 +10,13 @@ name: Diagnostic Artifacts
         description: Open same-repository PR number; use 0 only for current main
         type: string
         default: '0'
+      profile:
+        description: Explicit diagnostic profile
+        type: choice
+        options:
+        - general
+        - retained-pso-batch-v1
+        default: general
 permissions:
   contents: read
   pull-requests: read
@@ -18,6 +25,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   diagnostic-build:
+    if: inputs.profile != 'retained-pso-batch-v1'
     runs-on: windows-2025
     timeout-minutes: 20
     steps:
@@ -27,10 +35,13 @@ jobs:
       env:
         EXPECTED_SOURCE: ${{ inputs.source }}
         EXPECTED_PR: ${{ inputs.pr }}
+        EXPECTED_PROFILE: ${{ inputs.profile }}
       with:
         script: |
           const source = process.env.EXPECTED_SOURCE;
           const number = process.env.EXPECTED_PR;
+          const profile = process.env.EXPECTED_PROFILE || 'general';
+          if (profile !== 'general') throw new Error('Unsupported diagnostic profile');
           const repository = `${context.repo.owner}/${context.repo.repo}`;
           if (context.eventName !== 'workflow_dispatch' || !/^[0-9a-f]{40}$/.test(source) ||
               source !== context.sha || !context.ref.startsWith('refs/heads/') || !/^(0|[1-9][0-9]*)$/.test(number)) {
@@ -49,7 +60,7 @@ jobs:
               throw new Error('Closed, foreign, stale or mismatched PR source');
             }
           }
-          core.setOutput('identity', JSON.stringify({role: 'diagnostic', repository,
+          core.setOutput('identity', JSON.stringify({role: 'diagnostic', profile, repository,
             source_sha: source, source_ref: context.ref, pr_number: pr?.number ?? 0,
             head_sha: source, base_sha: pr?.base.sha ?? source,
             run_id: String(context.runId), run_attempt: process.env.GITHUB_RUN_ATTEMPT}));
@@ -87,3 +98,153 @@ jobs:
         path: build/diagnostics/build-receipt.json
         if-no-files-found: warn
         retention-days: 7
+  retained-pso-batch:
+    if: inputs.profile == 'retained-pso-batch-v1'
+    runs-on: windows-2025
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    steps:
+    - name: Authenticate exact selected branch before candidate code or cache access
+      id: authorize
+      uses: actions/github-script@v7
+      env:
+        EXPECTED_SOURCE: ${{ inputs.source }}
+        EXPECTED_PR: ${{ inputs.pr }}
+        EXPECTED_PROFILE: ${{ inputs.profile }}
+      with:
+        script: |
+          const source = process.env.EXPECTED_SOURCE;
+          const number = process.env.EXPECTED_PR;
+          const profile = process.env.EXPECTED_PROFILE;
+          if (profile !== 'retained-pso-batch-v1' || number === '0') throw new Error('Unsupported diagnostic profile');
+          const repository = `${context.repo.owner}/${context.repo.repo}`;
+          if (context.eventName !== 'workflow_dispatch' || !/^[0-9a-f]{40}$/.test(source) ||
+              source !== context.sha || !context.ref.startsWith('refs/heads/') || !/^(0|[1-9][0-9]*)$/.test(number)) {
+            throw new Error('Select the source branch and its full SHA; provide its PR number or 0 for main');
+          }
+          let pr;
+          if (number === '0') {
+            const {data: main} = await github.rest.repos.getCommit({...context.repo, ref: 'main'});
+            if (context.ref !== 'refs/heads/main' || main.sha !== source) {
+              throw new Error('Main moved or a candidate branch was dispatched without its PR');
+            }
+          } else {
+            ({data: pr} = await github.rest.pulls.get({...context.repo, pull_number: Number(number)}));
+            if (pr.state !== 'open' || pr.head.repo?.full_name !== repository || pr.base.ref !== 'main' ||
+                pr.head.sha !== source || context.ref !== `refs/heads/${pr.head.ref}`) {
+              throw new Error('Closed, foreign, stale or mismatched PR source');
+            }
+          }
+          core.setOutput('identity', JSON.stringify({role: 'diagnostic', profile, repository,
+            source_sha: source, source_ref: context.ref, pr_number: pr?.number ?? 0,
+            head_sha: source, base_sha: pr?.base.sha ?? source,
+            run_id: String(context.runId), run_attempt: process.env.GITHUB_RUN_ATTEMPT}));
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ github.sha }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Verify source and closed diagnostic contract
+      timeout-minutes: 3
+      env:
+        NW_CI_CONTEXT: ${{ steps.authorize.outputs.identity }}
+      run: |
+        python tools/ci/development.py check
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        python -m pip install pytest
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        python -m pytest -q tests/test_ci_retained_pso_batch.py tests/test_ci_retained_pso_inputs.py tests/test_ci_retained_pso_variants.py tests/test_ci_retained_pso_delivery.py tests/test_hardware_evidence_host.py
+        exit $LASTEXITCODE
+    - name: Acquire pinned original artifacts and portable Python
+      timeout-minutes: 5
+      env:
+        NW_CI_CONTEXT: ${{ steps.authorize.outputs.identity }}
+        NW_DIAGNOSTIC_READ_TOKEN: ${{ github.token }}
+      run: |
+        New-Item -ItemType Directory -Force build/nw191 | Out-Null
+        python tools/ci/retained_pso_delivery.py acquire --archives build/nw191/archives --python-zip build/nw191/python.zip
+        exit $LASTEXITCODE
+    - uses: ./.github/actions/windows-build
+    - name: Measure pinned DXC on neutral and red producer before native build
+      timeout-minutes: 3
+      env:
+        NW_CI_CONTEXT: ${{ steps.authorize.outputs.identity }}
+      run: |
+        python tools/ci/retained_pso_build.py measure --archives build/nw191/archives --bundle build/nw191/bundle --work build/nw191/measure --native build/nw191/native --python-zip build/nw191/python.zip
+        exit $LASTEXITCODE
+    - name: One shared Common Release build with opt-in diagnostics
+      timeout-minutes: 10
+      run: |
+        cmake --preset nw07-release -B build/nw191/native -DNW191_DIAGNOSTIC_BATCH=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        cmake --build build/nw191/native --target nw191_pso_probe nw191_context nw191_dxil_validate --parallel 2
+        exit $LASTEXITCODE
+    - name: Enforce measured DXC budget and execute early neutral WARP witness
+      timeout-minutes: 2
+      env:
+        NW_CI_CONTEXT: ${{ steps.authorize.outputs.identity }}
+      run: |
+        python tools/ci/retained_pso_build.py gate --archives build/nw191/archives --bundle build/nw191/bundle --work build/nw191/measure --native build/nw191/native --python-zip build/nw191/python.zip
+        exit $LASTEXITCODE
+    - name: Prepare all historical, matched and scaling inputs in one bundle
+      timeout-minutes: 9
+      env:
+        NW_CI_CONTEXT: ${{ steps.authorize.outputs.identity }}
+      run: |
+        python tools/ci/retained_pso_build.py build --archives build/nw191/archives --bundle build/nw191/bundle --work build/nw191/work --native build/nw191/native --python-zip build/nw191/python.zip --measurement build/nw191/measure
+        exit $LASTEXITCODE
+    - name: Independently replay exact source roles, native readers and DXIL
+      id: verify_closure
+      timeout-minutes: 9
+      env:
+        NW_CI_CONTEXT: ${{ steps.authorize.outputs.identity }}
+      run: |
+        python tools/ci/retained_pso_build.py verify --archives build/nw191/archives --bundle build/nw191/bundle --work build/nw191/verify --native build/nw191/native --python-zip build/nw191/python.zip --measurement build/nw191/measure
+        exit $LASTEXITCODE
+    - name: Actual PowerShell 5.1 and bounded explicit WARP controls
+      timeout-minutes: 8
+      shell: pwsh
+      run: |
+        $smoke = Join-Path $env:RUNNER_TEMP ('NW191 Polish ' + [char]0x0142 + ' fixture')
+        Copy-Item build/nw191/bundle $smoke -Recurse
+        $script = Join-Path $smoke 'Run-Diagnostics.ps1'
+        $preflight = (Resolve-Path build/nw191/measure).Path
+        Push-Location $env:RUNNER_TEMP
+        try {
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script -Smoke -Preflight $preflight
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        } finally { Pop-Location }
+        Remove-Item $smoke -Recurse -Force
+    - name: Check independently pinned closure before publication
+      timeout-minutes: 1
+      env:
+        NW_CI_CONTEXT: ${{ steps.authorize.outputs.identity }}
+        NW_CLOSURE_SHA256: ${{ steps.verify_closure.outputs.closure_sha256 }}
+      run: |
+        python tools/ci/retained_pso_delivery.py prepublish --bundle build/nw191/bundle --closure build/nw191/verify/verified-closure.json --closure-sha256 $env:NW_CLOSURE_SHA256
+        exit $LASTEXITCODE
+    - name: Publish one complete diagnostic artifact
+      id: publish
+      uses: actions/upload-artifact@v4
+      with:
+        name: retained-pso-diagnostics-${{ github.sha }}-attempt-${{ github.run_attempt }}
+        path: build/nw191/bundle
+        if-no-files-found: error
+        retention-days: 14
+    - name: Independently read back immutable uploaded ZIP
+      timeout-minutes: 6
+      env:
+        NW_CI_CONTEXT: ${{ steps.authorize.outputs.identity }}
+        NW_DIAGNOSTIC_READ_TOKEN: ${{ github.token }}
+        NW_ARTIFACT_ID: ${{ steps.publish.outputs.artifact-id }}
+        NW_ARTIFACT_DIGEST: ${{ steps.publish.outputs.artifact-digest }}
+        NW_CLOSURE_SHA256: ${{ steps.verify_closure.outputs.closure_sha256 }}
+      run: |
+        python tools/ci/retained_pso_delivery.py readback --bundle build/nw191/bundle --download build/nw191/published.zip --artifact $env:NW_ARTIFACT_ID --digest $env:NW_ARTIFACT_DIGEST --closure build/nw191/verify/verified-closure.json --closure-sha256 $env:NW_CLOSURE_SHA256
+        exit $LASTEXITCODE

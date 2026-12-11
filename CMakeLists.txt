@@ -527,6 +527,30 @@ endif()
 nw_apply_player_profile(nw_package_player_fixture)
 nw_attach_dependency_check(nw_package_player_fixture "package_player")
 
+# Explicit nonshipping NW-191 configuration. Default production/player targets
+# retain the original preprocessing and dependency closure.
+option(NW191_DIAGNOSTIC_BATCH "Build the retained PSO physical diagnostic sibling" OFF)
+if(NW191_DIAGNOSTIC_BATCH)
+    if(NOT WIN32 OR NOT NW_BUILD_PROFILE STREQUAL "release" OR NW05_FROZEN_EMBEDDED_SPECIALIZATION OR NW10_COMPACT_PACKAGE OR NW_ENABLE_DLSS)
+        message(FATAL_ERROR "NW-191 requires ordinary Windows Common Release")
+    endif()
+    target_compile_definitions(nw_player_bootstrap PRIVATE NW191_DIAGNOSTIC_BATCH=1)
+    target_link_libraries(nw_player_bootstrap PUBLIC psapi bcrypt version)
+    add_executable(nw191_pso_probe fixtures/nw191/pso_probe.cpp)
+    nw_apply_player_profile(nw191_pso_probe)
+    target_link_libraries(nw191_pso_probe PRIVATE d3d12 dxgi psapi bcrypt version)
+    add_executable(nw191_context fixtures/nw191/context.cpp)
+    nw_apply_player_profile(nw191_context)
+    target_compile_definitions(nw191_context PRIVATE NW191_DIAGNOSTIC_BATCH=1)
+    target_link_libraries(nw191_context PRIVATE nw_player_bootstrap nw_package_player_diagnostic gdi32 psapi bcrypt)
+    find_program(NW191_DXC_EXE NAMES dxc.exe REQUIRED)
+    get_filename_component(NW191_DXC_BIN "${NW191_DXC_EXE}" DIRECTORY)
+    get_filename_component(NW191_DXC_ROOT "${NW191_DXC_BIN}/../.." ABSOLUTE)
+    add_executable(nw191_dxil_validate fixtures/nw191/dxil_validate.cpp)
+    nw_apply_player_profile(nw191_dxil_validate)
+    target_include_directories(nw191_dxil_validate PRIVATE "${NW191_DXC_ROOT}/inc")
+endif()
+
 # NW-05: content-free specialized-player template.  `nodewerkc export` appends
 # the graph-derived .nwp package and generated link manifest to this executable
 # (or an equivalent player build) using the deterministic embedded footer.  It
