@@ -13,6 +13,16 @@ They are not enrolled production samples. See the
 | `neutral-reversed.nwgraph` | Opposite emitted direction removes blue on the front face; point and ambient remain |
 | `source-room-point.nwgraph` | Source-selected start004 room with the explicitly corrected world point position |
 | `source-room-mixed.nwgraph` | Same room/point/materials/clock plus the source-derived directional light |
+| `source-room-linked.nwgraph` | Mixed room with only the two output dimensions restored to Full HD for ordinary film admission |
+| `bunt-prefix.nwgraph` | Exact unchanged opening source, retaining the room's authored master-clock origin |
+| `source-room-film.nwgraph` | Ordinary linked Bunt/room film; room local tick 87270 remains master tick 261812 |
+
+The linked parent uses the adjacent silent `room-clock.song.json`, an authored
+timing fixture derived from the projection controls. Its unchanged Bunt prefix
+occupies `[0,174542)` and the room `[174542,523625)`, retaining the room's actual
+projection-clock origin. It adds no production soundtrack or shipping catalog
+entry. The six native controls stay at 64x48; linked export uses the ordinary
+Full HD film output. The room's Full HD sibling changes only its two dimensions.
 
 The neutral graphs use a `(4,4,1)` box, zero subdivision iterations, identity
 scene transform and one constant-white procedural material. The camera is

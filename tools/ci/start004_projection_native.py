@@ -392,12 +392,12 @@ def linked_model(doc, child, originals, actual, *, current=False):
     return generated, ids, {i: "shader-" + str(unique.index(keys[i - 1])) for i in ids}
 
 
-def compile_windows_source(shader, stem, folder, dxc, *, measurement=None):
+def compile_windows_source(shader, stem, folder, dxc, *, measurement=None, run=None):
     folder.mkdir()
     source, expected = folder / (stem + ".hlsl"), folder / (stem + ".dxil")
     source.write_text(shader.hlsl, encoding="utf-8")
     started = time.monotonic_ns()
-    host.command([dxc, "-T", shader.target, "-E", shader.entry_point, "-HV", "2021", "-O2",
+    (run or host.command)([dxc, "-T", shader.target, "-E", shader.entry_point, "-HV", "2021", "-O2",
                   "-Qstrip_reflect", "-Qstrip_debug", "-Fo", expected.name, source.name],
                  cwd=folder, log=folder / "compile.log")
     if measurement is not None:
@@ -409,24 +409,24 @@ def require_role_bytes(expected, actual):
     need(expected == actual, "Windows source-selected material role bytes differ")
 
 
-def dumped_role(shader, blob, folder, dxc):
+def dumped_role(shader, blob, folder, dxc, *, run=None):
     from raster_shader_verify import layout, program
 
     actual = folder / "actual.dxil"
     actual.write_bytes(blob)
     _, digest = layout(blob, shader.target)
-    host.command([dxc, "-dumpbin", actual], cwd=folder, log=folder / "dump.txt")
+    (run or host.command)([dxc, "-dumpbin", actual], cwd=folder, log=folder / "dump.txt")
     dump = (folder / "dump.txt").read_bytes().replace(b"\r\n", b"\n").split(b"\n", 1)[1]
     return program(dump, "windows", digest, entry=shader.entry_point, target=shader.target,
                    group=shader.thread_group, family=shader.family)
 
 
-def windows_role(shader, blob, stem, folder, dxc):
+def windows_role(shader, blob, stem, folder, dxc, *, run=None):
     """Same pinned Windows compiler, fresh source replay; no Linux tool setup."""
-    expected = compile_windows_source(shader, stem, folder, dxc)
+    expected = compile_windows_source(shader, stem, folder, dxc, run=run)
     (folder / "actual.dxil").write_bytes(blob)
     require_role_bytes(expected, blob)
-    ir = dumped_role(shader, blob, folder, dxc)
+    ir = dumped_role(shader, blob, folder, dxc, run=run)
     return dict(hlsl_sha256=shader.hlsl_sha256, windows_dxil_sha256=sha(blob), checked_ir_sha256=sha(ir),
                 entry=shader.entry_point, target=shader.target)
 

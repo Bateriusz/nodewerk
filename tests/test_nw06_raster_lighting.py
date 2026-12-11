@@ -1,9 +1,11 @@
 """Versioned raster lighting source controls; native pixels have their own owner."""
 from copy import deepcopy
+from dataclasses import replace
 import hashlib
 import json
 import math
 from pathlib import Path
+import shutil
 import sys
 
 import pytest
@@ -176,3 +178,76 @@ def test_native_canonical_source_preserves_v2_controls_and_editor_restore(tmp_pa
     assert session.set_parameter("directional", "direction", ["0", "0", "1"]).valid
     assert session.set_parameter("directional", "ambient", ["0", ".125", "0"]).valid
     assert session.semantic_digest == baseline
+
+
+def test_source_room_studio_direct_linked_exports_and_existing_source_verifier(tmp_path, monkeypatch):
+    import nw05_export as export
+    import nw06_export as raster_export
+    import nw20_composition as composition
+    import nwp_package as nwp
+    sys.path.insert(0, str(ROOT / "tools/ci"))
+    import release_sample_delivery as delivery
+
+    monkeypatch.delenv("NODEWERK_NW03_TEST_DIGEST", raising=False)
+    digest = compiler._ensure_nw02_digest_binary()
+    if digest is None:
+        pytest.skip("editable linked source needs the real C++20 NW02 helper")
+    source = tmp_path / "source"
+    source.mkdir()
+    for name in ("bunt-prefix.nwgraph", "source-room-linked.nwgraph", "source-room-film.nwgraph", "room-clock.song.json"):
+        shutil.copyfile(FIXTURES / name, source / name)
+    child_path, parent_path = source / "source-room-linked.nwgraph", source / "source-room-film.nwgraph"
+    original_parent = parent_path.read_bytes()
+    template = tmp_path / "template.exe"
+    template.write_bytes(b"MZ" + bytes(256))
+    # These are explicit nonrelease structural containers. Native DXIL and the
+    # same-stage point donor negative are exercised by the existing Bunt owner.
+    monkeypatch.setattr(compiler, "resolve_dxc", lambda _: Path(__file__))
+    monkeypatch.setattr(compiler, "query_dxc_version", lambda _: "portable lighting fixture")
+    monkeypatch.setattr(compiler, "compile_generated_shader", lambda shader, *args, **kwargs: {
+        "blob": raster_export._test_dxil_container({"cs_6_0": 5, "vs_6_0": 1, "ps_6_0": 0}[shader.target])})
+    with compiler._verified_nw02_executable(digest.resolve(), digest.parent.resolve()):
+        session = editor.GraphEditorSession.open(child_path)
+        original = deepcopy(session.document.nodes["directional"].params)
+        reversed_direction = {**original, "direction": [str(-float(v)) for v in original["direction"]]}
+        ambient = {**original, "ambient": [".25", ".25", ".25"]}
+        observations = []
+        for label, params in (("baseline", original), ("direction", reversed_direction),
+                              ("ambient", ambient), ("restored", original)):
+            for name in ("direction", "ambient"):
+                assert session.set_parameter("directional", name, params[name]).valid
+            session.save(child_path)
+            reopened = editor.GraphEditorSession.open(child_path)
+            assert reopened.semantic_digest_canonical
+            direct = reopened.export(tmp_path / (label + "-direct"),
+                settings=export.ExportSettings(byte_ceiling=None, player_template=str(template)),
+                allow_test_payloads=True).artifacts[nwp.COMMON_PROFILE_ID]
+            assert direct.package.flags == 0
+            assert nwp.decode_package(direct.package_bytes, allow_dev=True) == direct.package
+            parent = editor.GraphEditorSession.open(parent_path)
+            film = composition.read(parent.document)
+            result = parent.export(tmp_path / (label + "-linked"),
+                settings=export.ExportSettings(byte_ceiling=None), allow_unpinned_dxc=True,
+                cache_dir=tmp_path / (label + "-cache"))
+            linked_bytes = (Path(result.output_directory) / "film.nwp").read_bytes()
+            linked = nwp.decode_package(linked_bytes, allow_dev=True)
+            assert linked.flags == nwp.AUDIO_EXTENSION_FLAG
+            assert [(clip.start, clip.end, clip.local_start) for clip in film.clips] == [
+                (0, 174542, 0), (174542, 523625, 0)]
+            assert film.clips[1].graph.encode() == child_path.read_bytes()
+            rows = delivery.raster_program_rows(parent.document, film, linked)
+            generated = tuple(role.generated for role in raster.lower_program(reopened.document, (1920, 1080)).shaders)
+            assert [row["hlsl"] for row in rows if row["entry"] == "RasterVS" and
+                    any(ordinal == 1 for ordinal, _ in row["occurrences"])] == [
+                shader.hlsl for shader in generated if shader.entry_point == "RasterVS"]
+            assert linked.audio_song == film.score
+            # The existing source verifier rejects a valid package's wrong
+            # program identity before any shader replay is allowed.
+            with pytest.raises(ValueError, match="selected-clock/draw schedule disagrees"):
+                delivery.check_raster_program(parent.document, film, replace(linked, frame=linked.frame[1:]))
+            observations.append((reopened.semantic_digest, direct.package_bytes, linked_bytes, generated))
+        assert observations[0] == observations[3]
+        assert all(len({row[column] for row in observations[:3]}) == 3 for column in range(3))
+        for changed in observations[1:3]:
+            assert {a.entry_point for a, b in zip(observations[0][3], changed[3], strict=True) if a != b} == {"RasterVS"}
+    assert parent_path.read_bytes() == original_parent
