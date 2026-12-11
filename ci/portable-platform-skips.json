@@ -96,5 +96,22 @@
   "tests/test_nw06_retained_sampled_source_native.py::test_real_studio_sampled_edit_save_reopen_restores_native_source_identity": "real sampled source tests require a C++20 compiler",
   "tests/test_nw06_retained_sampled_source_native.py::test_real_helper_preserves_old_canonical_field_and_source_goldens": "real sampled source tests require a C++20 compiler",
   "tests/test_nw06_retained_sampled.py::test_real_dxc_sampled_clamp_is_bounded_and_guarded": "real DXC is required to inspect finite sampled clamp arithmetic",
-  "tests/test_nw06_sampled_film.py::test_real_dxc_ordinary_sampled_export": "real offline DXC is required for this export observation"
+  "tests/test_nw06_sampled_film.py::test_real_dxc_ordinary_sampled_export": "real offline DXC is required for this export observation",
+  "tests/test_nw06_raster_lighting.py::test_raw_directional_params_match_native_studio_and_ordinary_export[nbsp-components]": "real canonical lighting tests require a C++20 compiler",
+  "tests/test_nw06_raster_lighting.py::test_raw_directional_params_match_native_studio_and_ordinary_export[em-space-components]": "real canonical lighting tests require a C++20 compiler",
+  "tests/test_nw06_raster_lighting.py::test_raw_directional_params_match_native_studio_and_ordinary_export[nbsp-directive]": "real canonical lighting tests require a C++20 compiler",
+  "tests/test_nw06_raster_lighting.py::test_raw_directional_params_match_native_studio_and_ordinary_export[unterminated-quote]": "real canonical lighting tests require a C++20 compiler",
+  "tests/test_nw06_raster_lighting.py::test_raw_directional_params_match_native_studio_and_ordinary_export[hex-escape-vector]": "real canonical lighting tests require a C++20 compiler",
+  "tests/test_nw06_raster_lighting.py::test_raw_directional_params_match_native_studio_and_ordinary_export[hex-escape-scalar]": "real canonical lighting tests require a C++20 compiler",
+  "tests/test_nw06_raster_lighting.py::test_raw_directional_params_match_native_studio_and_ordinary_export[adjacent-empty-vector]": "real canonical lighting tests require a C++20 compiler",
+  "tests/test_nw06_raster_lighting.py::test_raw_directional_params_match_native_studio_and_ordinary_export[adjacent-empty-scalar]": "real canonical lighting tests require a C++20 compiler",
+  "tests/test_nw06_raster_lighting.py::test_raw_directional_params_match_native_studio_and_ordinary_export[adjacent-hex-scalar]": "real canonical lighting tests require a C++20 compiler",
+  "tests/test_nw06_raster_lighting.py::test_raw_directional_params_match_native_studio_and_ordinary_export[adjacent-directive]": "real canonical lighting tests require a C++20 compiler",
+  "tests/test_nw06_raster_lighting.py::test_raw_directional_params_match_native_studio_and_ordinary_export[adjacent-parameter]": "real canonical lighting tests require a C++20 compiler",
+  "tests/test_nw06_raster_lighting.py::test_raw_directional_params_match_native_studio_and_ordinary_export[raw-hex-vector-commas]": "real canonical lighting tests require a C++20 compiler",
+  "tests/test_nw06_raster_lighting.py::test_raw_directional_params_match_native_studio_and_ordinary_export[literal-vertical-tab]": "real canonical lighting tests require a C++20 compiler",
+  "tests/test_nw06_raster_lighting.py::test_raw_directional_params_match_native_studio_and_ordinary_export[literal-form-feed]": "real canonical lighting tests require a C++20 compiler",
+  "tests/test_nw06_raster_lighting.py::test_raw_directional_params_match_native_studio_and_ordinary_export[escaped-vertical-tab]": "real canonical lighting tests require a C++20 compiler",
+  "tests/test_nw06_raster_lighting.py::test_raw_directional_params_match_native_studio_and_ordinary_export[escaped-form-feed]": "real canonical lighting tests require a C++20 compiler",
+  "tests/test_nw06_raster_lighting.py::test_directional_empty_inputs_reject_raw_source_and_programmatic_lowering": "real canonical lighting tests require a C++20 compiler"
 }

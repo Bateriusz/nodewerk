@@ -3155,7 +3155,7 @@ jobs:
         python tools/verify_nw04.py --mode Full --fixture "$env:NW04_FIXTURE" --package "$env:NW04_PACKAGE" --summary-json "$env:RUNNER_TEMP\nw04-full.json"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       if: fromJSON(needs.plan.outputs.plan).groups.core
-    - name: Run sixteen bounded Bunt raster captures with the existing PackagePlayer reader
+    - name: Run 22 bounded Bunt raster captures with the existing PackagePlayer reader
       shell: pwsh
       run: |
         $dxc = (Get-Command dxc -ErrorAction Stop).Source

@@ -508,9 +508,11 @@ new-version entry preserves historical v1/v2 and amended v3 shader bytes.
 The reviewed source closure is Material15704 through Store→GlowRect→Flat in
 the pinned Debris carrier. The operator catalog records those four exact
 Werkkzeug3 registrations as a partial many-to-many adaptation. It reuses the
-separately qualified RDL3 source15 generator, mip logic and finite sampler
-support. The source's bypassed Blur is excluded; serialized material IDs do
-not establish the original allocation-dependent tie ordering.
+RDL3 source15 generator, mip logic and finite sampler support. That dependency
+was independently reviewed and verified by hosted native execution; it remains
+included in this joint qualification. The source's bypassed Blur is excluded;
+serialized material IDs do not establish the original allocation-dependent tie
+ordering.
 
 Neutral, source and edited fixtures preserve the small existing red peer and
 receiver clocks. They exercise coplanar/occluded depth, MUL2, no depth write,

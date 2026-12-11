@@ -88,6 +88,8 @@ def node_values(node):
         fail(node.node_id, "unsupported operator version")
     descriptor = contract.operator_spec(node)
     spec = descriptor[3]
+    if node.operator_id == "nw.light.directional" and node.version == "2.0.0" and node.inputs:
+        fail(node.node_id, "directional v2 does not accept input ports")
     optional = contract.OPTIONAL_PARAMETERS.get(node.operator_id, ())
     object_exact(node.params, tuple(k for k in spec if k not in optional), node.node_id, optional)
     if node.residency != descriptor[1]:

@@ -211,6 +211,101 @@ def test_v2_numeric_tokens_agree_in_native_python_and_studio(native_helper, tmp_
             assert not output.exists()
 
 
+@pytest.mark.parametrize("original,replacement,valid", [
+    pytest.param("param direction 0 0 1", "param direction 0 0\u00a01", False, id="nbsp-components"),
+    pytest.param("param direction 0 0 1", "param direction 0 0\u20031", False, id="em-space-components"),
+    pytest.param("param direction 0 0 1", "param\u00a0direction 0 0 1", False, id="nbsp-directive"),
+    pytest.param("param direction 0 0 1", 'param direction 0 0 "1', False, id="unterminated-quote"),
+    pytest.param("param direction 0 0 1", r'param direction 0 0 "\x31"', True, id="hex-escape-vector"),
+    pytest.param("param amplitude 1", r'param amplitude "\x31"', True, id="hex-escape-scalar"),
+    pytest.param("param direction 0 0 1", 'param direction 0 0 1""', True, id="adjacent-empty-vector"),
+    pytest.param("param amplitude 1", 'param amplitude 1""', True, id="adjacent-empty-scalar"),
+    pytest.param("param amplitude 1", 'param amplitude "0x1"p+0', True, id="adjacent-hex-scalar"),
+    pytest.param("param direction 0 0 1", 'pa"ram" direction 0 0 1', True, id="adjacent-directive"),
+    pytest.param("param direction 0 0 1", 'param di"rection" 0 0 1', True, id="adjacent-parameter"),
+    pytest.param("param direction 0 0 1", 'param direction 0,0,0x1p0', True, id="raw-hex-vector-commas"),
+    pytest.param("param direction 0 0 1", 'param direction 0 0 "\v1"', True, id="literal-vertical-tab"),
+    pytest.param("param direction 0 0 1", 'param direction 0 0 "\f1"', True, id="literal-form-feed"),
+    pytest.param("param direction 0 0 1", r'param direction 0 0 "\x0b1"', True, id="escaped-vertical-tab"),
+    pytest.param("param direction 0 0 1", r'param direction 0 0 "\x0c1"', True, id="escaped-form-feed"),
+])
+def test_raw_directional_params_match_native_studio_and_ordinary_export(
+        native_helper, tmp_path, monkeypatch, original, replacement, valid):
+    import nw06_export as raster_export
+    import nwp_package as nwp
+
+    monkeypatch.delenv("NODEWERK_NW03_TEST_DIGEST", raising=False)
+    baseline = FIXTURES / "neutral-directional.nwgraph"
+    raw = baseline.read_text(encoding="utf-8")
+    assert raw.count(original) == 1
+    path = tmp_path / "raw.nwgraph"
+    path.write_text(raw.replace(original, replacement), encoding="utf-8")
+    # Keep the authored lexical bytes: emit_semantic_graph_text would hide
+    # Unicode separators and adjacent quoted fragments before native parsing.
+    document, diagnostics = compiler.parse_graph_text(path.read_text(encoding="utf-8"))
+    assert (document is not None and not diagnostics) is valid
+    for command in ("validate", "digest"):
+        checked = native(native_helper, command, path)
+        assert checked.returncode == (0 if valid else 1), checked.stdout + checked.stderr
+        if valid and command == "digest":
+            expected_digest = native(native_helper, "digest", baseline).stdout.strip()
+            assert checked.stdout.strip() == expected_digest
+    output = tmp_path / "raw.nwp"
+    with compiler._verified_nw02_executable(native_helper.resolve(), native_helper.parent.resolve()):
+        if not valid:
+            assert diagnostics
+            with pytest.raises(compiler.CompilerError):
+                editor.GraphEditorSession.open(path)
+            monkeypatch.setattr(compiler, "resolve_dxc", lambda _: pytest.fail("invalid source reached DXC setup"))
+            with pytest.raises(compiler.CompilerError) as rejected:
+                compiler.compile_package(path, output, dxc_executable="unused-invalid-source")
+            assert not isinstance(rejected.value, compiler.CanonicalSourceRejected)
+            assert not output.exists()
+            return
+        session = editor.GraphEditorSession.open(path)
+        assert session.semantic_digest_canonical and session.semantic_digest == expected_digest
+        saved = session.save(tmp_path / "saved.nwgraph")
+        reopened = editor.GraphEditorSession.open(saved)
+        assert reopened.semantic_digest_canonical and reopened.semantic_digest == expected_digest
+        assert native(native_helper, "digest", saved).stdout.strip() == expected_digest
+        assert raster.lower_program(reopened.document) == raster.lower_program(load("neutral-directional"))
+        # Exercise the ordinary caller and its real native raw-source identity;
+        # only DXIL bytes are explicit nonrelease structural test containers.
+        monkeypatch.setattr(compiler, "resolve_dxc", lambda _: Path(__file__))
+        monkeypatch.setattr(compiler, "query_dxc_version", lambda _: "portable raw lighting fixture")
+        monkeypatch.setattr(compiler, "compile_generated_shader", lambda shader, *args, **kwargs: {
+            "blob": raster_export._test_dxil_container({"cs_6_0": 5, "vs_6_0": 1, "ps_6_0": 0}[shader.target])})
+        compiler.compile_package(path, output, allow_unpinned_dxc=True, allow_test_payloads=True)
+        model = nwp.decode_package(output.read_bytes(), allow_dev=True)
+        assert model.flags == 0 and len(model.shaders) == 11
+
+
+def test_directional_empty_inputs_reject_raw_source_and_programmatic_lowering(native_helper, tmp_path, monkeypatch):
+    monkeypatch.delenv("NODEWERK_NW03_TEST_DIGEST", raising=False)
+    raw = (FIXTURES / "neutral-directional.nwgraph").read_text(encoding="utf-8")
+    path = tmp_path / "foreign-input.nwgraph"
+    path.write_text(raw.replace("param direction 0 0 1", "param direction 0 0 1\n  input foreign camera.out"),
+                    encoding="utf-8")
+    parsed, diagnostics = compiler.parse_graph_text(path.read_text(encoding="utf-8"))
+    assert parsed is not None and any(row["code"] == "unknown_input_port" for row in diagnostics)
+    for command in ("validate", "digest"):
+        checked = native(native_helper, command, path)
+        assert checked.returncode == 1 and "unknown_input_port" in checked.stdout
+    with pytest.raises(compiler.CompilerError):
+        editor.GraphEditorSession.open(path)
+    monkeypatch.setattr(compiler, "resolve_dxc", lambda _: pytest.fail("foreign input reached DXC setup"))
+    output = tmp_path / "foreign-input.nwp"
+    with pytest.raises(compiler.CompilerError) as rejected:
+        compiler.compile_package(path, output, dxc_executable="unused-invalid-source")
+    assert not isinstance(rejected.value, compiler.CanonicalSourceRejected)
+    assert not output.exists()
+    document = load("neutral-directional")
+    document.nodes["directional"].inputs["foreign"] = ("camera", "out")
+    assert any(row["code"] == "unknown_input_port" for row in compiler.validate_graph_document(document))
+    with pytest.raises(ValueError, match="directional v2 does not accept input ports"):
+        raster.lower_program(document)
+
+
 @pytest.mark.parametrize("direction,expected_bits", [
     ((1, 1, 6), (0x3e261d5f, 0x3e261d5f, 0x3f792c0f)),
     ((-1, 1, 6), (0xbe261d5f, 0x3e261d5f, 0x3f792c0f)),
