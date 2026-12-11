@@ -478,14 +478,18 @@ def test_static_cylinder_boundary_mask_uses_the_same_fixed_binary32_basis(monkey
         retained.read(document)
 
 
-def test_static_version_is_registered_only_for_the_renderer():
+def test_retained_new_versions_have_explicit_operator_allowlists():
     from schema_validator import SchemaValidationError, validate_instance
     contracts = json.loads((ROOT / "schemas/nw06-operator-contracts.v1.json").read_text())
     schema = json.loads((ROOT / "schemas/nw06-operator-contracts.schema.json").read_text())
     validate_instance(contracts,schema)
     version3 = [row for row in contracts["operators"] if row["operator_version"] == "3.0.0"]
-    assert len(version3) == 1 and version3[0]["operator_id"] == "nw.render.retained_passes"
-    changed=deepcopy(contracts)
-    next(row for row in changed["operators"] if row["operator_id"] == "nw.mesh.assembly")["operator_version"]="3.0.0"
-    with pytest.raises(SchemaValidationError):
-        validate_instance(changed,schema)
+    assert {row["operator_id"] for row in version3} == {"nw.render.retained_passes", "nw.texture.render_once"}
+    version4 = [row for row in contracts["operators"] if row["operator_version"] == "4.0.0"]
+    assert len(version4) == 1 and version4[0]["operator_id"] == "nw.render.retained_passes"
+    for operator, version in (("nw.mesh.assembly", "3.0.0"), ("nw.texture.render_once", "4.0.0"),
+                              ("nw.texture.channels15", "4.0.0")):
+        changed=deepcopy(contracts)
+        next(row for row in changed["operators"] if row["operator_id"] == operator)["operator_version"]=version
+        with pytest.raises(SchemaValidationError):
+            validate_instance(changed,schema)

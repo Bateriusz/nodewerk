@@ -606,7 +606,8 @@ def build_logical_schedule(
             retained_root = record if record and record.family in {
                 "compute.nw06.retained_init", "graphics.nw06.retained_surface",
                 "compute.nw06.retained_init.v2", "graphics.nw06.retained_surface.v2",
-                "compute.nw06.retained_init.v3", "graphics.nw06.retained_surface.v3"} else None
+                "compute.nw06.retained_init.v3", "graphics.nw06.retained_surface.v3",
+                "compute.nw06.retained_init.v4", "graphics.nw06.retained_surface.v4"} else None
             retained_bound.clear()
         elif opcode in {
             "init.set_descriptor_table",
@@ -638,6 +639,13 @@ def build_logical_schedule(
                     initialization_roots.add(rid)
                 access_by_id[rid].append(ResourceAccess("initialization", index, opcode,
                     "write" if usage == "uav" else "read", _usage_state(usage)))
+        elif opcode == "init.execute_indirect" and retained_root:
+            # RDL4 sampled materials consume their owned map at the INIT draw.
+            # A later root change must end this binding's lifetime; the map is
+            # never inferred as a FRAME input from its general uav_srv usage.
+            for rid, usage in retained_bound.items():
+                access_by_id[rid].append(ResourceAccess("initialization", index, opcode,
+                    "read", "PIXEL_SHADER_RESOURCE" if usage == "srv" else _usage_state(usage)))
         elif opcode == "init.set_render_targets":
             initialization_roots.update(_resource_refs(instruction))
         elif opcode in {
@@ -659,6 +667,8 @@ def build_logical_schedule(
             state = _usage_state(usage)
             if opcode in {"init.set_graphics_descriptor_table", "init.set_descriptor_table"} and resource_id in retained_bound:
                 access, state = "read", _usage_state(retained_bound[resource_id])
+                if opcode == "init.set_graphics_descriptor_table" and retained_bound[resource_id] == "srv":
+                    state = "PIXEL_SHADER_RESOURCE"
             elif opcode == "init.execute_indirect":
                 access, state = "read", "INDIRECT_ARGUMENT"
             elif opcode == "init.set_indexed_mesh":

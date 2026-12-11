@@ -65,6 +65,17 @@ def role_contract(entry, target, group, family):
         expected = (*expected[:2], family)
     if entry in image_entries:
         expected = ("cs_6_0", (64,1,1), retained.V3_INIT)
+    # RDL4 has the ordinary retained INIT/FRAME stages plus its one sampled
+    # producer PS and the closed source15 image stages. RDL3's StaticCS is not
+    # an RDL4 role: producer geometry has its explicit RetainedProducerCS.
+    if family in retained.V4_FAMILIES:
+        original = ROLES.get(entry)
+        if original is not None and original[2] in retained.FAMILIES:
+            expected = (*original[:2],original[2]+".v4")
+        elif entry == "RetainedSampledProducerPS":
+            expected = ("ps_6_0",(1,1,1),retained.V4_SURFACE)
+        elif entry in image_entries-{ "RetainedStaticCS" }:
+            expected = ("cs_6_0",(64,1,1),retained.V4_INIT)
     need(expected==(target,tuple(group),family),
          "unsupported entry, target, thread group or family")
     return entry.encode("ascii")

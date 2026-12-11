@@ -2414,9 +2414,12 @@ def validate_graph_document(document: GraphDocument) -> list[dict[str, Any]]:
             continue
         retained_v2 = (node.version == _retained_contract.V2 and
                        node.operator_id in _retained_contract.RETAINED_OPERATORS)
+        retained_new = (node.version == _retained_contract.V3 and
+                        node.operator_id in _retained_contract.V3_OPERATORS or
+                        node.version == _retained_contract.V4 and
+                        node.operator_id in _retained_contract.V4_OPERATORS)
         if (node.version not in _raster_contract.OPERATOR_VERSIONS.get(node.operator_id, ("1.0.0",))
-                and not retained_v2 and not (node.version == _retained_contract.V3 and
-                    node.operator_id in _retained_contract.V3_OPERATORS)):
+                and not retained_v2 and not retained_new):
             diagnostics.append(
                 _diagnostic(
                     "unknown_operator_version",
@@ -2504,13 +2507,14 @@ def validate_graph_document(document: GraphDocument) -> list[dict[str, Any]]:
                     )
         diagnostics.extend(_validate_node_parameters(node))
         input_specs = PORT_SPECS.get(node.operator_id, {}).get("inputs", {})
-        if retained_v2 or node.version == _retained_contract.V3 and node.operator_id in _retained_contract.V3_OPERATORS:
+        if retained_v2 or retained_new:
             declared = _retained_contract.operator_specs(node.version)[node.operator_id][2]
             input_specs = {name: (typ, 1, residency) for name, (typ, residency) in declared.items()}
         required_inputs = set(input_specs)
         required_inputs.difference_update(_raster_contract.OPTIONAL_INPUTS.get(node.operator_id, ()))
         retained_optional = ({} if node.version == _retained_contract.V3 else
-                             _retained_contract.V2_OPTIONAL_INPUTS if retained_v2 else _retained_contract.OPTIONAL_INPUTS)
+                             _retained_contract.V2_OPTIONAL_INPUTS if retained_v2 or node.version == _retained_contract.V4
+                             else _retained_contract.OPTIONAL_INPUTS)
         required_inputs.difference_update(retained_optional.get(node.operator_id, ()))
         if node.operator_id == FILM_COMPOSITION_ROOT:
             required_inputs.discard("coda")  # score-end is an ordinary film ending

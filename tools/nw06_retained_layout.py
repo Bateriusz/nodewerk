@@ -15,11 +15,14 @@ V2_INIT, V2_SURFACE, V2_OUTPUT = (name + ".v2" for name in (INIT, SURFACE, OUTPU
 V2_FAMILIES = frozenset((V2_INIT, V2_SURFACE, V2_OUTPUT))
 V3_INIT, V3_SURFACE, V3_OUTPUT = (name + ".v3" for name in (INIT, SURFACE, OUTPUT))
 V3_FAMILIES = frozenset((V3_INIT, V3_SURFACE, V3_OUTPUT))
-ALL_FAMILIES = FAMILIES | V2_FAMILIES | V3_FAMILIES
+V4_INIT, V4_SURFACE, V4_OUTPUT = (name + ".v4" for name in (INIT, SURFACE, OUTPUT))
+V4_FAMILIES = frozenset((V4_INIT, V4_SURFACE, V4_OUTPUT))
+ALL_FAMILIES = FAMILIES | V2_FAMILIES | V3_FAMILIES | V4_FAMILIES
 TABLE_TYPE = "retained_draws_v1"
 V2_TABLE_TYPE = "retained_draws_v2"
 V3_TABLE_TYPE = "retained_draws_v3"
-TABLE_TYPES = frozenset((TABLE_TYPE, V2_TABLE_TYPE, V3_TABLE_TYPE))
+V4_TABLE_TYPE = "retained_draws_v4"
+TABLE_TYPES = frozenset((TABLE_TYPE, V2_TABLE_TYPE, V3_TABLE_TYPE, V4_TABLE_TYPE))
 DRAW_MAGIC = 0x314C4452
 DRAW_VERSION = 1
 DRAW_WORDS = 32
@@ -404,4 +407,104 @@ def static_computes(rows, vertices, image_stages, extent):
     w,h = extent
     result.append(ComputeRole(603, OUTPUT_ROOT, "RetainedOutputCS", "frame", (8,8,1), ((w+7)//8,(h+7)//8,1),
                               (CLOCK,COLOR,PRESENTED), "output"))
+    return tuple(result)
+
+
+# RDL4 retains the RDL2 receiver schedule and gives each sampled INIT bank
+# its own procedural image, compute root and sampled graphics root.
+V4_DRAW_MAGIC = 0x344c4452
+V4_HEADER_WORDS = 16
+V4_MAX_TABLE_BYTES = 64 + MAX_DRAWS * DRAW_WORDS * 4
+SAMPLED_MULTIPLY2 = 0x107
+V4_STATES = STATES | frozenset((SAMPLED_MULTIPLY2,))
+V4_BUFFER_ROLES = BUFFER_ROLES + (
+    ("sampled_image", "uav_srv", UINT),
+    ("sampled_work_a", "uav", UINT),
+    ("sampled_work_b", "uav", UINT),
+)
+
+
+def sampled_resources(index):
+    """packed source15 image, source15 work A, source15 work B."""
+    if not 0 <= index < MAX_IMAGES:
+        raise ValueError("sampled producer index outside 0..1")
+    return tuple(range(200 + 16 * index, 203 + 16 * index))
+
+
+def sampled_roots(index):
+    """source15 compute root, sampled graphics root."""
+    if not 0 <= index < MAX_IMAGES:
+        raise ValueError("sampled producer index outside 0..1")
+    return 70 + 2 * index, 71 + 2 * index
+
+
+@dataclass(frozen=True)
+class DrawPlanV4:
+    rows: tuple
+    roots: tuple
+    # One row per producer: None, or (width, height, branches, material).
+    maps: tuple
+
+    def table_bytes(self):
+        mask = sum(1 << i for i, image in enumerate(self.maps) if image is not None)
+        if not 1 <= len(self.maps) <= 2 or not mask or not 1 <= len(self.rows) <= MAX_DRAWS:
+            raise ValueError("RDL4 requires a bounded mapped producer bank")
+        header = [V4_DRAW_MAGIC, 4, len(self.rows), TABLE, len(self.maps), mask]
+        for i in range(2):
+            header.extend(self.maps[i] if i < len(self.maps) and self.maps[i] is not None else (0, 0, 0, 0))
+        header.extend((0, 0))
+        return struct.pack("<16I", *header) + b"".join(struct.pack("<32I", *row) for row in self.rows)
+
+
+def draw_plan_v4(producers, receivers, observed_image):
+    """Versioned sampled INIT rows with the unchanged RDL2 FRAME partition."""
+    from dataclasses import replace
+    from types import SimpleNamespace
+    ordinary = [SimpleNamespace(ranges=p.ranges, palette=tuple(
+        {**m, "state": "opaque"} if m["state"] == "multiply2" else m for m in p.palette)) for p in producers]
+    base = draw_plan_v2(ordinary, receivers, observed_image)
+    maps = tuple(None if p.image is None else
+                 (p.image["width"], p.image["height"], len(p.image["branches"]), p.sampled_material)
+                 for p in producers)
+    if not any(row is not None for row in maps):
+        raise ValueError("RDL4 requires at least one sampled producer")
+    omitted = {producer_roots(i)[1] for i, p in enumerate(producers)
+               if p.image is not None and all(m["state"] == "multiply2" for m in p.palette)}
+    roots = [replace(root, family=root.family[:-3] + ".v4") for root in base.roots if root.id not in omitted]
+    for i, image in enumerate(maps):
+        if image is None:
+            continue
+        packed, work_a, work_b = sampled_resources(i)
+        compute, graphics = sampled_roots(i)
+        roots.extend((
+            RootRole(compute, V4_INIT, (("sampled_work_a", "uav", 6, work_a),
+                ("sampled_work_b", "uav", 7, work_b), ("sampled_image", "uav", 8, packed))),
+            RootRole(graphics, V4_SURFACE, (("sampled_image", "srv", 1, packed),), True),
+        ))
+    rows = []
+    for old in base.rows:
+        row = list(old)
+        if row[PHASE] == 0:
+            bank = row[IMAGE_INDEX]
+            producer = producers[bank]
+            row[SOURCE_PASS] = producer.ranges[row[ORDER]]["source_pass"]
+            if producer.image is not None and row[MATERIAL] == producer.sampled_material:
+                row[STATE], row[ROOT], row[IMAGE] = SAMPLED_MULTIPLY2, sampled_roots(bank)[1], sampled_resources(bank)[0]
+        rows.append(tuple(row))
+    return DrawPlanV4(tuple(rows), tuple(roots), maps)
+
+
+def compute_roles_v4(producer_vertex_counts, fragment_count, rows, extent, observed_image=0, image_stages=()):
+    """Image-stage metadata is (entry, threads) per stage, grouped by bank."""
+    if len(image_stages) != len(producer_vertex_counts):
+        raise ValueError("RDL4 image stage banks must match producer count")
+    result = list(compute_roles(producer_vertex_counts, fragment_count, rows, extent, observed_image))
+    for bank, stages in enumerate(image_stages):
+        packed, work_a, work_b = sampled_resources(bank)
+        if len(stages) > 29:
+            raise ValueError("RDL4 source image exceeds the closed stage limit")
+        for ordinal, (entry, threads) in enumerate(stages):
+            result.append(ComputeRole(700 + 128 * bank + ordinal, sampled_roots(bank)[0], entry,
+                "init", (64, 1, 1), ((threads + 63) // 64, 1, 1), (work_a, work_b, packed),
+                "sampled_image", bank, ordinal))
     return tuple(result)

@@ -706,3 +706,21 @@ float4 RetainedPostPS(RetainedVarying i):SV_Target0{{
     return SampleStaticImage(i.uv,dx,dy);
 }}
 """
+
+
+def sampled_producer(scene):
+    """The new INIT consumer shares the reviewed staged geometry arithmetic."""
+    return static_producer(scene).replace("RetainedStaticCS", "RetainedProducerCS")
+
+
+def sampled_producer_pixel(width, height):
+    """RDL4's finite clamp adaptation; repaired RDL3 wrap bytes stay frozen."""
+    source = static_post_pixel(width, height)
+    source = source.replace("precise float2 p=frac(uv)*float2(size)-.5;",
+                            "precise float2 p=saturate(uv)*float2(size)-.5;")
+    source = source.replace("uint2 mask=size-1u;", "int2 hi=int2(size)-1;")
+    for axis in ("x", "y"):
+        for offset in ("", "+1"):
+            source = source.replace(f"(uint(lo.{axis}{offset})&mask.{axis})",
+                                    f"uint(clamp(lo.{axis}{offset},0,hi.{axis}))")
+    return source.replace("RetainedPostPS", "RetainedSampledProducerPS")

@@ -336,7 +336,7 @@ def receiver_materials(raw, count):
     return tuple(result[port] for port in ports)
 
 
-def read(document):
+def read(document, *, _sampled=False):
     nodes=document.nodes; presents=[n for n in nodes.values() if n.operator_id=="nw.render.present"]
     if len(presents)!=1: fail("closure","one Present required")
     reached={presents[0].node_id}
@@ -347,35 +347,55 @@ def read(document):
     if render_node.version == contract.V3:
         import nw06_static_retained
         return nw06_static_retained.read(document)
-    version = {"1.0.0": 1, contract.V2: 2}.get(render_node.version)
+    if render_node.version == contract.V4 and not _sampled:
+        import nw06_sampled_retained
+        return nw06_sampled_retained.read(document)
+    versions = {"1.0.0": 1, contract.V2: 2}
+    if _sampled:
+        versions = {contract.V4: 4}
+    version = versions.get(render_node.version)
     if version is None:
         fail("closure", "unsupported retained source version")
+
+    paired = version in (2, 4)
+    recipe_version = 2 if paired else 1
+    if version == 4:
+        import nw06_sampled_retained as sampled
 
     def source(n,port,expected):
         pair=n.inputs.get(port)
         if pair is None or pair[0] not in nodes: fail(n.node_id,"missing producer "+port)
         result=nodes[pair[0]]
-        if (result.operator_id!=expected or result.version!=render_node.version or
+        allowed_versions = (render_node.version,)
+        if version == 4:
+            allowed_versions = ({"nw.render.retained_passes": (contract.V4,),
+                                 "nw.texture.render_once": (contract.V2, contract.V3)}.get(expected, (contract.V2,)))
+        if (result.operator_id!=expected or result.version not in allowed_versions or
                 pair[1]!=("image" if expected in contract.RENDER_OPERATORS else "out")):
             fail(n.node_id,"unexpected producer on "+port)
-        if version == 2 and result.node_id in reached:
+        if paired and result.node_id in reached:
             fail(n.node_id, "duplicate retained source ownership on "+port)
-        if version == 2:
-            valid_inputs=contract.operator_specs(result.version)[expected][2]
+        if paired:
+            valid_inputs = (contract.operator_specs(result.version)[expected][2]
+                            if expected in contract.RETAINED_OPERATORS else {})
             if set(result.inputs) - valid_inputs.keys():
                 fail(result.node_id, "undeclared retained input")
         reached.add(result.node_id); return result
 
     render=source(presents[0],"image","nw.render.retained_passes")
     has_aux = "texture_aux" in render.inputs
-    if version == 2 and has_aux != ("mesh_aux" in render.inputs):
+    if paired and has_aux != ("mesh_aux" in render.inputs):
         fail(render.node_id, "auxiliary mesh and texture must form an owned pair")
     texture_ports = ("texture", "texture_aux") if has_aux else ("texture",)
-    mesh_ports = ("mesh", "mesh_aux") if has_aux and version == 2 else ("mesh",)
+    mesh_ports = ("mesh", "mesh_aux") if has_aux and paired else ("mesh",)
     image_nodes = [source(render, port, "nw.texture.render_once") for port in texture_ports]
     if len({n.node_id for n in image_nodes})!=len(image_nodes):fail("images","retained producers must have distinct source identities")
     houses=[source(image,"mesh","nw.mesh.assembly") for image in image_nodes]
     fragment_nodes = [source(render, port, "nw.mesh.fragments") for port in mesh_ports]
+    map_nodes = [source(image, "material_texture", "nw.texture.channels15")
+                 if version == 4 and image.version == contract.V3 else None for image in image_nodes]
+    if version == 4 and not any(node is not None for node in map_nodes):
+        fail("images", "renderer4 requires at least one sampled producer")
     if reached!=set(nodes): fail("closure","dead side source or undeclared dependency")
     rv=node_values(render)
     if rv["output_view"] not in ("receiver","retained_level0") or not 0<=rv["observed_image"]<len(image_nodes):
@@ -383,40 +403,49 @@ def read(document):
     producers=[]
     placement_remaining = contract.MAX_V2_PLACEMENTS
     triangle_remaining = contract.MAX_V2_PRODUCER_TRIANGLES
-    for image,house in zip(image_nodes,houses,strict=True):
+    for image,house,map_node in zip(image_nodes,houses,map_nodes,strict=True):
         iv,hv=node_values(image),node_values(house)
         if iv["mips"]!="wz3_rgba15_full": fail("mips","expected complete Wz3 RGBA15 chain")
-        a=assembly(strict_json(hv["recipe"],house.node_id), version=version)
-        p=palette(strict_json(iv["materials"],image.node_id))
-        if version == 2:
+        a=assembly(strict_json(hv["recipe"],house.node_id), version=recipe_version)
+        p=(sampled.palette(strict_json(iv["materials"],image.node_id)) if map_node is not None
+           else palette(strict_json(iv["materials"],image.node_id)))
+        if paired:
             placement_remaining -= len(a["placements"])
             if placement_remaining < 0: fail("assembly", "aggregate placement count exceeds 2048")
-        active_faces=mesh.assembly_faces(a, triangle_limit=triangle_remaining if version == 2 else contract.MAX_PRODUCER_TRIANGLES)
+        active_faces=mesh.assembly_faces(a, triangle_limit=triangle_remaining if paired else contract.MAX_PRODUCER_TRIANGLES)
         ranges,triangles=mesh.assembly_ranges(a,tuple(row["id"] for row in p),active_faces)
-        if version == 2:
+        if paired:
             triangle_remaining -= len(triangles)
             material_states={row["id"]:row["state"] for row in p}
             draw_states=[material_states[span["material"]] for span in ranges]
             if "darken" in draw_states and any(state != "darken" for state in draw_states[draw_states.index("darken"):]):
                 fail("assembly", "darkening ranges must be terminal")
+            if version == 4:
+                sampled.check_range_order(draw_states)
+                from nw06_static_retained import _checked_geometry
+                _checked_geometry(a, active_faces)
         for _,_,face in active_faces:
             for point in face.positions:
                 if max(map(abs,mesh.srt(point,a["transform"])))>128: fail("assembly","position exceeds 128")
             if any(max(map(abs,u))>4096 for u in face.uv): fail("assembly","UV exceeds finite bound")
-        curve = rgb_curve(strict_json(iv["rgb_curve"], image.node_id)) if version == 2 else None
-        producers.append(RetainedProducer(a,p,fixed_camera(strict_json(iv["camera"],image.node_id), version=version),ranges,triangles,curve))
-    scene_lights=lights(strict_json(rv["lights"],render.node_id), version=version)
-    bindings = receiver_materials(strict_json(rv["receiver_materials"], render.node_id), len(fragment_nodes)) if version == 2 else ((0, scene_lights["ambient"]),)
+        curve = rgb_curve(strict_json(iv["rgb_curve"], image.node_id)) if paired else None
+        producer_camera = fixed_camera(strict_json(iv["camera"],image.node_id), version=recipe_version)
+        if version == 4:
+            producers.append(sampled.make_producer(a,p,producer_camera,ranges,triangles,curve,map_node))
+        else:
+            producers.append(RetainedProducer(a,p,producer_camera,ranges,triangles,curve))
+    scene_lights=lights(strict_json(rv["lights"],render.node_id), version=recipe_version)
+    bindings = receiver_materials(strict_json(rv["receiver_materials"], render.node_id), len(fragment_nodes)) if paired else ((0, scene_lights["ambient"]),)
     receivers = []
-    fragment_remaining = contract.MAX_V2_FRAGMENTS if version == 2 else contract.MAX_FRAGMENTS
+    fragment_remaining = contract.MAX_V2_FRAGMENTS if paired else contract.MAX_FRAGMENTS
     for receiver, (material, ambient) in zip(fragment_nodes, bindings, strict=True):
-        f=fragments(strict_json(node_values(receiver)["recipe"],receiver.node_id), version=version)
+        f=fragments(strict_json(node_values(receiver)["recipe"],receiver.node_id), version=recipe_version)
         faces=mesh.receiver_faces(f)
         if not 1<=len(faces)<=fragment_remaining: fail("fragments", "active quad count outside finite bank")
         fragment_remaining -= len(faces)
         if any(len(face.positions)!=4 or max(abs(x) for p in face.positions for x in p)>128 for _,face in faces):
             fail("fragments","invalid quad or position bound")
-        if version == 2 and any(max(abs(x) for point in face.uv for x in point)>4096 for _,face in faces):
+        if paired and any(max(abs(x) for point in face.uv for x in point)>4096 for _,face in faces):
             fail("fragments", "UV exceeds finite bound")
         receivers.append(RetainedReceiver(f, faces, material, ambient))
     grade=strict_json(rv["grade"],render.node_id)
@@ -432,24 +461,37 @@ def read(document):
                          first.assembly,first.palette,first.camera,receivers[0].recipe,camera(strict_json(rv["camera"],render.node_id)),
                          scene_lights,grade,rv["output_view"],first.ranges,first.triangles,
                          tuple(row for receiver in receivers for row in receiver.faces),
-                         tuple(producers),rv["observed_image"],version,tuple(receivers) if version == 2 else (),
-                         abi.draw_plan_v2(producers, receivers, rv["observed_image"]) if version == 2 else None)
+                         tuple(producers),rv["observed_image"],version,tuple(receivers) if paired else (),
+                         (abi.draw_plan_v4(producers, receivers, rv["observed_image"]) if version == 4 else
+                          abi.draw_plan_v2(producers, receivers, rv["observed_image"])) if paired else None)
 
 
 def lower_program(document, extent=None):
     """Ordinary relocatable INIT producer and stateless FRAME receiver leaf."""
+    scene=read(document)
+    if scene.version == 3:
+        import nw06_static_retained
+        return nw06_static_retained.lower_program(document, scene, extent)
+    if scene.version == 4:
+        import nw06_sampled_retained
+        return nw06_sampled_retained.lower_program(document, scene, extent)
+    return _lower_assembled(document, scene, extent)
+
+
+def _lower_assembled(document, scene, extent=None):
+    """Shared receiver schedule; sampled INIT is selected only by explicit v4."""
     import nw03_compiler as compiler
     import nw06_retained_layout as abi
     import nw06_retained_shaders as shaders
     import nwp_package as nwp
     from nw06_export import _root_signature
     from nw06_raster import RasterLeafProgram, RasterShader
-    scene=read(document)
-    if scene.version == 3:
-        import nw06_static_retained
-        return nw06_static_retained.lower_program(document, scene, extent)
+    import nw06_multipart_images as images
     v2=scene.version==2
-    init_family,surface_family,output_family=(abi.V2_INIT,abi.V2_SURFACE,abi.V2_OUTPUT) if v2 else (abi.INIT,abi.SURFACE,abi.OUTPUT)
+    v4=scene.version==4
+    paired=v2 or v4
+    init_family,surface_family,output_family=((abi.V4_INIT,abi.V4_SURFACE,abi.V4_OUTPUT) if v4 else
+        (abi.V2_INIT,abi.V2_SURFACE,abi.V2_OUTPUT) if v2 else (abi.INIT,abi.SURFACE,abi.OUTPUT))
     if extent is not None:
         width,height=vector(extent,2,2,8192,"output extent",True)
         scene=replace(scene,width=width,height=height)
@@ -457,17 +499,24 @@ def lower_program(document, extent=None):
             fail("observation","retained view requires 512 square")
     w,h=scene.width,scene.height
     if min(scene.viewport[2:])<1:fail("viewport","aspect produces an empty viewport")
-    rows=scene.draw_plan.rows if v2 else abi.draw_rows(tuple((p.ranges,p.palette) for p in scene.producers),len(scene.faces))
-    table=scene.draw_plan.table_bytes() if v2 else abi.draw_blob(rows)
-    rootspec=scene.draw_plan.roots if v2 else abi.root_roles(len(scene.producers),scene.observed_image)
-    computes=abi.compute_roles(tuple(3*len(p.triangles) for p in scene.producers),len(scene.faces),rows,(w,h),scene.observed_image)
+    rows=scene.draw_plan.rows if paired else abi.draw_rows(tuple((p.ranges,p.palette) for p in scene.producers),len(scene.faces))
+    table=scene.draw_plan.table_bytes() if paired else abi.draw_blob(rows)
+    rootspec=scene.draw_plan.roots if paired else abi.root_roles(len(scene.producers),scene.observed_image)
+    image_stages = tuple(tuple(images.source15_stages(p.image)) if p.image is not None else ()
+                         for p in scene.producers) if v4 else ()
+    compute_args = (tuple(3*len(p.triangles) for p in scene.producers),len(scene.faces),rows,(w,h),scene.observed_image)
+    computes = (abi.compute_roles_v4(*compute_args, image_stages=tuple(tuple((s.entry,s.threads) for s in bank)
+                                                                     for bank in image_stages)) if v4 else
+                abi.compute_roles(*compute_args))
+    # V4's FRAME consumer deliberately uses the existing RDL2 shader semantics.
+    shader_scene = replace(scene,version=2) if v4 else scene
     def producer_scene(index):
         producer=scene.producers[index]
-        return replace(scene,assembly=producer.assembly,palette=producer.palette,producer_camera=producer.camera,
+        return replace(shader_scene,assembly=producer.assembly,palette=producer.palette,producer_camera=producer.camera,
                        ranges=producer.ranges,triangles=producer.triangles)
     def ins(op,*args):return nwp.Instruction(op,tuple(nwp.InstructionOperand(k,v) for k,v in args))
     def buffer(ident,slot,size):
-        name,usage,fmt=abi.BUFFER_ROLES[slot]
+        name,usage,fmt=(abi.V4_BUFFER_ROLES if v4 else abi.BUFFER_ROLES)[slot]
         return nwp.ResourceDescriptor(ident,name,"buffer",fmt,usage,init_family,slot,0,size_bytes=size)
     def target(ident,slot,width,height):
         name,usage,fmt=abi.TARGET_ROLES[slot]
@@ -486,6 +535,15 @@ def lower_program(document, extent=None):
         resources.extend((buffer(vb,6,3*len(producer.triangles)*32),buffer(ib,7,3*len(producer.triangles)*4),
                           target(color,0,512,512),target(depth,1,512,512),
                           buffer(image,8,abi.IMAGE_TEXELS*4),buffer(work,9,abi.IMAGE_TEXELS*8)))
+    if v4:
+        for bank, producer in enumerate(scene.producers):
+            if producer.image is None:
+                continue
+            iw, ih, branches = producer.image["width"], producer.image["height"], len(producer.image["branches"])
+            packed, work_a, work_b = abi.sampled_resources(bank)
+            texels = sum(x*y for _,x,y in abi.static_mip_layout(iw,ih))
+            resources.extend((buffer(packed,11,texels*4),buffer(work_a,12,iw*ih*branches*8),
+                              buffer(work_b,13,iw*ih*branches*8)))
     resources.extend(buffer(row[abi.ARGUMENT],10,20) for row in rows)
     settings=compiler.normalise_nw06_settings(document.settings)
     metadata=(("time",0,"frame"),("nw05.present.width",w,"initialization"),("nw05.present.height",h,"initialization"),
@@ -494,7 +552,7 @@ def lower_program(document, extent=None):
               ("nw06.timeline.frame_step_denominator",int(settings["nw06_frame_step_denominator"]),"frame"),
               ("nw06.timeline.stateless_scene",1,"frame"))
     parameters=[nwp.ParameterRecord(i+1,name,"uint",phase,1,struct.pack("<I",value)) for i,(name,value,phase) in enumerate(metadata)]
-    parameters.append(nwp.ParameterRecord(abi.TABLE,f"nw.buffer.init.{abi.TABLE}",abi.V2_TABLE_TYPE if v2 else abi.TABLE_TYPE,"initialization",len(table)//4,table))
+    parameters.append(nwp.ParameterRecord(abi.TABLE,f"nw.buffer.init.{abi.TABLE}",abi.V4_TABLE_TYPE if v4 else abi.V2_TABLE_TYPE if v2 else abi.TABLE_TYPE,"initialization",len(table)//4,table))
     roots=tuple(_root_signature(r.id,r.family,tuple((name,usage,slot,0,i) for i,(name,usage,slot,_) in enumerate(r.bindings)),
                                 constant_dwords={"time":1},flags=1 if r.graphics else 0) for r in rootspec)
     roles=[]
@@ -505,26 +563,33 @@ def lower_program(document, extent=None):
         roles.append(RasterShader(ident,root,generated))
     for spec in computes:
         curve=scene.producers[spec.index].curve if spec.role=="pack" else None
-        source={"arguments":lambda:shaders.arguments(rows[spec.index]),"attenuation":shaders.attenuation,
-                "producer":lambda:shaders.producer(producer_scene(spec.index),spec.index),"pack":lambda:shaders.pack(curve_lut(*curve) if curve else None),"mip":lambda:shaders.mip(spec.level),
-                "receiver":lambda:shaders.receiver(scene),"pose":lambda:shaders.pose(scene),"output":lambda:shaders.output(scene)}[spec.role]()
+        source={"arguments":lambda:shaders.arguments(rows[spec.index]).replace("uint row=4u+", "uint row=16u+") if v4 else shaders.arguments(rows[spec.index]),
+                "attenuation":shaders.attenuation,
+                "producer":lambda:shaders.sampled_producer(producer_scene(spec.index)) if v4 else shaders.producer(producer_scene(spec.index),spec.index),
+                "sampled_image":lambda:image_stages[spec.index][spec.level].source,
+                "pack":lambda:shaders.pack(curve_lut(*curve) if curve else None),"mip":lambda:shaders.mip(spec.level),
+                "receiver":lambda:shaders.receiver(shader_scene),"pose":lambda:shaders.pose(shader_scene),"output":lambda:shaders.output(shader_scene)}[spec.role]()
         role(spec.id,spec.root,spec.entry,"cs_6_0",init_family if spec.phase=="init" else output_family,source,spec.group)
-    camera_vertex=shaders.camera_vertex(scene)
+    camera_vertex=shaders.camera_vertex(shader_scene)
     for row in rows:
         kind=row[abi.ROLE]
         if kind==abi.PRODUCER_ROLE:
             selected=producer_scene(row[abi.IMAGE_INDEX])
-            palette_index=next(i for i,m in enumerate(selected.palette) if m["id"]==row[abi.MATERIAL]) if v2 else row[abi.ORDER]
-            vs,ps=shaders.producer_vertex(selected),shaders.producer_pixel(selected,palette_index)
-            ve,pe="RetainedProducerVS","RetainedProducerPS"
+            palette_index=next(i for i,m in enumerate(selected.palette) if m["id"]==row[abi.MATERIAL]) if paired else row[abi.ORDER]
+            vs,ve=shaders.producer_vertex(selected),"RetainedProducerVS"
+            if v4 and row[abi.STATE] == abi.SAMPLED_MULTIPLY2:
+                image=scene.producers[row[abi.IMAGE_INDEX]].image
+                ps,pe=shaders.sampled_producer_pixel(image["width"],image["height"]),"RetainedSampledProducerPS"
+            else:
+                ps,pe=shaders.producer_pixel(selected,palette_index),"RetainedProducerPS"
         elif kind==abi.SHADOW_ROLE:
-            vs,ps=shaders.shadow_vertex(scene,row[abi.LIGHT_INDEX]-1,row[abi.FACE]),shaders.shadow_pixel()
+            vs,ps=shaders.shadow_vertex(shader_scene,row[abi.LIGHT_INDEX]-1,row[abi.FACE]),shaders.shadow_pixel()
             ve,pe="RetainedShadowVS","RetainedShadowPS"
         else:
             vs=camera_vertex;ve="RetainedCameraVS"
-            receiver=row[abi.RECEIVER_INDEX] if v2 else 0
-            if kind==abi.AMBIENT_ROLE:ps,pe=shaders.ambient_pixel(scene,receiver),"RetainedAmbientPS"
-            elif kind==abi.LIGHT_ROLE:ps,pe=shaders.light_pixel(scene,row[abi.LIGHT_INDEX]-1,receiver),"RetainedLightPS"
+            receiver=row[abi.RECEIVER_INDEX] if paired else 0
+            if kind==abi.AMBIENT_ROLE:ps,pe=shaders.ambient_pixel(shader_scene,receiver),"RetainedAmbientPS"
+            elif kind==abi.LIGHT_ROLE:ps,pe=shaders.light_pixel(shader_scene,row[abi.LIGHT_INDEX]-1,receiver),"RetainedLightPS"
             else:ps,pe=shaders.post_pixel(),"RetainedPostPS"
         role(row[abi.VS],row[abi.ROOT],ve,"vs_6_0",surface_family,vs)
         role(row[abi.PS],row[abi.ROOT],pe,"ps_6_0",surface_family,ps)
@@ -559,11 +624,19 @@ def lower_program(document, extent=None):
     for spec in computes:
         if spec.role in ("arguments","attenuation"):init.extend(dispatch(spec))
     for index in range(len(scene.producers)):
+        if v4:
+            for spec in computes:
+                if spec.role == "sampled_image" and spec.index == index:
+                    init.extend(dispatch(spec))
         init.extend(dispatch(next(s for s in computes if s.role=="producer" and s.index==index)))
         producer_rows=[r for r in rows if r[abi.PHASE]==0 and r[abi.IMAGE_INDEX]==index]
         init.extend(targets(producer_rows[0],"init",(0,0,512,512)))
-        init.extend(graphics_root(producer_rows[0],"init"))
-        for row in producer_rows:init.extend(draw(row,"init"))
+        if not v4:
+            init.extend(graphics_root(producer_rows[0],"init"))
+        for row in producer_rows:
+            if v4:
+                init.extend(graphics_root(row,"init"))
+            init.extend(draw(row,"init"))
         for spec in computes:
             if spec.role in ("pack","mip") and spec.index==index:init.extend(dispatch(spec))
     for spec in computes:
