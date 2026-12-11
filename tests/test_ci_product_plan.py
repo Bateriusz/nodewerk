@@ -26,6 +26,137 @@ def states(p):
     needs[pp.release_samples.JOB]["outputs"].update(samples="4"*64,samples_id="104")
     return needs
 
+START004_INPUTS = (
+    "fixtures/whole_film/candytron-start004-raster/start004-projection.nwgraph",
+    "fixtures/whole_film/candytron-start004-raster/source-authority.json",
+    "fixtures/whole_film/projection-translation/neutral.nwgraph",
+    "fixtures/whole_film/projection-translation/neutral-film.nwgraph",
+    "fixtures/whole_film/projection-translation/neutral-clock.song.json",
+)
+
+def _start004_steps():
+    ci = (ROOT/".github/workflows/ci.yml").read_text(encoding="utf-8")
+    job = ci.split("\n  windows-native-proofs:\n", 1)[1].split("\n  generated-runtime:\n", 1)[0]
+    steps = job.split("\n    - ")[1:]
+    observe, = [step for step in steps if "id: start004_projection_observation\n" in step]
+    upload, = [step for step in steps if "name: Retain start004 projection observations" in step]
+    return job, steps, observe, upload
+
+def _start004_condition(step, p, *, source="success", setup="success", cancelled=False,
+                        selected="", attempted=""):
+    # Evaluate the actual workflow predicate with Actions' boolean operators
+    # and only the plan/status values used by this bounded caller.
+    expression = re.search(r"(?m)^      if: >-\n((?:        .*\n)+)", step)[1].strip()
+    expression = expression.removeprefix("${{").removesuffix("}}")
+    for field, local in (("groups.core", "core"), ("release_samples.candytron", "candytron"), ("paths", "paths")):
+        expression = expression.replace("fromJSON(needs.plan.outputs.plan)." + field, local)
+    for field, local in (("planned_native_source.outcome", "source"), ("pinned_native_setup.outcome", "setup"),
+                         ("start004_projection_observation.outputs.selected", "selected"),
+                         ("start004_projection_observation.outputs.attempted", "attempted")):
+        expression = expression.replace("steps." + field, local)
+    expression = expression.replace("&&", " and ").replace("||", " or ").replace("!", " not ")
+    return bool(eval(" ".join(expression.split()), {"__builtins__": {}}, {
+        "core": p["groups"]["core"], "candytron": "candytron" in p["release_samples"], "paths": p["paths"],
+        "source": source, "setup": setup, "selected": selected, "attempted": attempted,
+        "cancelled": lambda: cancelled, "always": lambda: True,
+        "contains": lambda paths, value: any(path.casefold() == value.casefold() for path in paths),
+    }))
+
+def test_start004_runtime_fixtures_keep_whole_film_and_add_native_owner():
+    assert pp.START004_PROJECTION_INPUTS == frozenset(START004_INPUTS)
+    registered = json.loads((ROOT/"ci/production-targets.v1.json").read_bytes())["whole_film_fixture_inputs"]
+    observe = _start004_steps()[2]
+    referenced = re.findall(r"contains\(fromJSON\(needs.plan.outputs.plan\).paths, '([^']+)'\)", observe)
+    assert set(referenced) == set(START004_INPUTS) and len(referenced) == len(START004_INPUTS)
+    for path in START004_INPUTS:
+        p = plan([path])
+        assert path in registered
+        assert p["groups"]["core"] and p["jobs"]["windows-native-proofs"]
+        assert p["jobs"][pp.WHOLE_FILM_JOB] and p["jobs"]["portable-contracts"]
+        assert p["jobs"]["generated-runtime"] and p["release_samples"] == {}
+        assert _start004_condition(observe, p), path
+
+def test_start004_routing_rejects_near_misses_and_unrelated_inputs():
+    observe = _start004_steps()[2]
+    for path in ("fixtures/whole_film/candytron-start004-raster/README.md",
+                 "fixtures/whole_film/projection-translation/README.md",
+                 START004_INPUTS[0] + ".backup", START004_INPUTS[2].replace("neutral.", "neutral-copy."),
+                 "samples/theta/theta.nwgraph", "tests/test_nw06_projection_consumer.py"):
+        p = plan([path])
+        assert not _start004_condition(observe, p), path
+    # Core-only source tests keep their existing native obligations without
+    # acquiring this sample witness; Candytron content alone keeps its owner.
+    assert plan(["tests/test_nw06_projection_consumer.py"])["jobs"]["windows-native-proofs"]
+    candytron = plan(["samples/candytron/candytron.nwgraph"])
+    assert "candytron" in candytron["release_samples"] and not candytron["groups"]["core"]
+    assert not _start004_condition(observe, candytron)
+
+def test_start004_routing_preserves_shared_mixed_and_dispatch_responsibilities():
+    observe = _start004_steps()[2]
+    for path in ("src/player/package_player.cpp", "tools/nw06_raster_projection.py",
+                 "tools/ci/start004_projection_native.py"):
+        shared = plan([path])
+        mixed = plan([path, START004_INPUTS[0]])
+        assert _start004_condition(observe, shared) and _start004_condition(observe, mixed)
+        assert all(mixed["jobs"][name] for name, needed in shared["jobs"].items() if needed)
+        assert set(shared["release_samples"]) <= set(mixed["release_samples"])
+    for event in ("push", "schedule", "workflow_dispatch"):
+        assert _start004_condition(observe, plan([], event=event))
+    for profile in pp.PROFILES[1:]:
+        explicit = plan([], event="workflow_dispatch", profile=profile)
+        with_fixture = plan(list(START004_INPUTS), event="workflow_dispatch", profile=profile)
+        assert explicit["groups"] == with_fixture["groups"] and explicit["jobs"] == with_fixture["jobs"]
+        assert not _start004_condition(observe, explicit)
+
+def test_start004_workflow_gates_order_and_preserves_normal_failure():
+    job, steps, observe, upload = _start004_steps()
+    index = steps.index(observe)
+    for prerequisite in ("id: planned_native_source", "id: pinned_native_setup", "python tools/ci/bunt_raster_native.py"):
+        assert any(prerequisite in step for step in steps[:index])
+    assert any("python tools/ci/theta_raster_witness.py" in step for step in steps[index+1:])
+    assert steps[index+1] == upload
+    complete, = [step for step in steps if "receipt --job windows-native-proofs" in step]
+    assert "if:" not in complete and "continue-on-error" not in observe + upload + complete
+    assert "start004" not in job.split("    steps:\n", 1)[0]
+    run = observe.split("      run: |\n", 1)[1].strip().splitlines()
+    assert '"selected=true"' in run[0]
+    invocation, = [i for i, line in enumerate(run) if "python tools/ci/start004_projection_native.py " in line]
+    assert '"attempted=true"' in run[invocation-1]
+    assert run[-1].strip() == "exit $LASTEXITCODE"
+    for argument in ('--reader-receipt "$env:RUNNER_TEMP/bunt-raster-native/receipt.json"',
+                     '--revision $env:CI_REVISION', '--dxc $dxc', '--out "$env:RUNNER_TEMP/start004-projection-native"'):
+        assert argument in run[invocation]
+    assert "(Get-Command dxc -ErrorAction Stop).Source" in observe
+    p = plan([START004_INPUTS[0]])
+    assert _start004_condition(observe, p)  # Independent of a later Bunt draw failure.
+    for outcome in ("failure", "cancelled", "skipped", ""):
+        assert not _start004_condition(observe, p, source=outcome)
+        assert not _start004_condition(observe, p, setup=outcome)
+    assert not _start004_condition(observe, p, cancelled=True)
+
+def test_start004_evidence_requires_selection_and_attempt_without_masking_failed_job():
+    _, _, _, upload = _start004_steps()
+    assert "if-no-files-found: error" in upload and "always()" in upload
+    assert "start004-projection-native-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_attempt }}" in upload
+    assert "path: ${{ runner.temp }}/start004-projection-native/" in upload
+    p = plan([START004_INPUTS[0]])
+    for cancelled in (False, True):
+        for selected in ("", "false", "true"):
+            for attempted in ("", "false", "true"):
+                assert _start004_condition(upload, p, selected=selected, attempted=attempted,
+                                          cancelled=cancelled) == (selected == attempted == "true")
+    pp.verdict(p, states(p))
+    # Caller or required upload failure is the existing job's normal failure;
+    # even a valid completion receipt cannot make that failed result pass.
+    for outcome in ("failure", "cancelled", "skipped", "missing"):
+        needs = states(p)
+        if outcome == "missing":
+            del needs["windows-native-proofs"]
+        else:
+            needs["windows-native-proofs"]["result"] = outcome
+        with pytest.raises(ValueError, match="windows-native-proofs: required=True, actual=" + outcome):
+            pp.verdict(p, needs)
+
 def test_nw45_proof_routes_source_only_and_requires_its_artifact():
     job = "windows-native-proofs"
     source = plan([pp.NW45_ROUNDED_RECT_SOURCE])

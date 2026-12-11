@@ -27,6 +27,13 @@ WHOLE_FILM_JOB = "windows-whole-film-proof"
 WHOLE_FILM_ROLE = "whole-film-signal.v1"
 FILM_DXR_ROLE = "whole-film-rings-inline-dxr.v1"
 WHOLE_FILM_GRAPH = "fixtures/whole_film/signal.nwgraph"
+START004_PROJECTION_INPUTS = frozenset({
+    "fixtures/whole_film/candytron-start004-raster/start004-projection.nwgraph",
+    "fixtures/whole_film/candytron-start004-raster/source-authority.json",
+    "fixtures/whole_film/projection-translation/neutral.nwgraph",
+    "fixtures/whole_film/projection-translation/neutral-film.nwgraph",
+    "fixtures/whole_film/projection-translation/neutral-clock.song.json",
+})
 NW45_ROUNDED_RECT_SOURCE = "samples/nw45-stairwell/end-gallery.nwgraph"
 NW45_OBSERVER_INPUTS = (NW45_ROUNDED_RECT_SOURCE, "tools/ci/nw45_rounded_rect_native.py",
                         "tests/test_ci_nw45_rounded_rect_native.py", "fixtures/nw13/nw45-isolated-wall-roi.json",
@@ -173,6 +180,10 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
     if ordinary_hits:groups["native"]=True
     if cube_narrow:
         groups.update(native=False,cpu=False,film=False,inspection=False,work_graphs=False)
+    # These runtime fixtures keep their whole-film owner and also need the
+    # existing core lifecycle and Bunt reader. Explicit dispatch profiles below
+    # still select only their historical responsibilities.
+    groups["core"] |= bool(set(paths) & START004_PROJECTION_INPUTS)
     if profile != "none":
         if event not in ("workflow_dispatch", "pull_request"):
             raise ValueError("delivery requires explicit dispatch")

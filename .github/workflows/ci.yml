@@ -3170,6 +3170,34 @@ jobs:
         if-no-files-found: warn
         retention-days: 7
       if: always() && fromJSON(needs.plan.outputs.plan).groups.core
+    - name: Observe start004 projection and neutral controls with the existing PackagePlayer reader
+      id: start004_projection_observation
+      if: >-
+        ${{ !cancelled() && steps.planned_native_source.outcome == 'success' &&
+            steps.pinned_native_setup.outcome == 'success' && fromJSON(needs.plan.outputs.plan).groups.core &&
+            (fromJSON(needs.plan.outputs.plan).release_samples.candytron ||
+             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/whole_film/candytron-start004-raster/start004-projection.nwgraph') ||
+             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/whole_film/candytron-start004-raster/source-authority.json') ||
+             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/whole_film/projection-translation/neutral.nwgraph') ||
+             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/whole_film/projection-translation/neutral-film.nwgraph') ||
+             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/whole_film/projection-translation/neutral-clock.song.json')) }}
+      shell: pwsh
+      run: |
+        "selected=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+        $dxc = (Get-Command dxc -ErrorAction Stop).Source
+        "attempted=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+        python tools/ci/start004_projection_native.py --reader-receipt "$env:RUNNER_TEMP/bunt-raster-native/receipt.json" --revision $env:CI_REVISION --dxc $dxc --out "$env:RUNNER_TEMP/start004-projection-native"
+        exit $LASTEXITCODE
+    - name: Retain start004 projection observations and their first failure
+      if: >-
+        ${{ always() && steps.start004_projection_observation.outputs.selected == 'true' &&
+            steps.start004_projection_observation.outputs.attempted == 'true' }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: start004-projection-native-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/start004-projection-native/
+        if-no-files-found: error
+        retention-days: 7
     - name: Observe Theta source, reload and raster controls with the existing PackagePlayer reader
       shell: pwsh
       timeout-minutes: 12
