@@ -25,9 +25,79 @@ def source_control():
     before = subprocess.check_output(["git", "cat-file", "blob", native.BEFORE_BLOB], cwd=ROOT)
     assert native.digest(before) == native.BEFORE_SHA
     after = (ROOT/native.SOURCE).read_bytes()
-    control, old_course = native.swatch_source(before, after)
+    control, old_course = native.swatch_source(before, native.material_comparison_after(after))
     rows = native.intervals(control,old_course)
     return before,after,control,rows
+
+
+def test_live_gallery_target_preserves_frozen_material_witnesses(source_control, monkeypatch):
+    before, after, control, _ = source_control
+    historical = subprocess.check_output(
+        ["git", "show", f"f34a48da10bf7c118a6ff5a118e65a49961279cf:{native.SOURCE}"], cwd=ROOT)
+    assert native.digest(after) == "35f903f6c1739a428852acdab7a516a511fe54ef4a9f6deeb4a5171dff167b41"
+    assert native.material_comparison_after(after) == historical
+    doc, root, _, _ = native.parsed(after)
+    native.film.admit_film(doc, root, portable_scene=True)
+    assert control == native.swatch_source(before, historical)[0]
+    assert native.digest(control) == "3ffeec12cbf504879d66ecafa5508f72e991951bbc49a295e972e59370b85688"
+    assert native.room_observer(after) == native.room_observer(historical)
+    assert native.digest(native.room_observer(after)) == native.ISOLATED_NEAR["after"]
+    roi = native.frozen_wall_roi((ROOT/native.ISOLATED_ROI_PATH).read_bytes())
+    isolated = native.isolated_wall_source(after, "after", roi)
+    assert native.digest(isolated) == "8671026a795efbd18895f43812afbd9d0004da88cfbbca0411b3b09fc8913f7a"
+    with pytest.raises(ValueError, match="live after source drift"):
+        native.material_comparison_after(historical)
+    with pytest.raises(ValueError, match="original source drift"):
+        native.isolated_wall_source(historical, "after", roi)
+    with pytest.raises(ValueError, match="outside the selected material"):
+        native.swatch_source(before, after)
+
+    def rejected_raw(raw, error):
+        assert raw != after
+        with monkeypatch.context() as pin:
+            pin.setattr(native, "LIVE_AFTER_SHA", native.digest(raw))
+            with pytest.raises(ValueError, match=error):
+                native.material_comparison_after(raw)
+
+    target = br'{\"interpolation\":\"smoothstep\",\"tick\":540000,\"value\":[-26.1,5.4,-7.76]}'
+    assert after.count(target) == 1 and after.endswith(b"\n")
+    for raw in (
+        after.replace(br'\"far\":39', br'\"far\": 39', 1),
+        after.replace(b"\n", b"\r\n"),
+        after[:-1],
+        after.replace(br'\"far\":39', br'\"far\":40,\"far\":39', 1),
+        after.replace(br'\"id\":\"the_terminal_gallery\"',
+                      br'\"id\":\"shadowed\",\"id\":\"the_terminal_gallery\"', 1),
+    ):
+        rejected_raw(raw, "differs beyond the reviewed target key")
+    for raw_target in (
+        target.replace(br'\"tick\":540000', br'\"tick\": 540000'),
+        target.replace(br'\"value\":', br'\"value\":[-1,4,0],\"value\":'),
+    ):
+        rejected_raw(after.replace(target, raw_target), "unique raw target record")
+
+    def rejected(edit, error):
+        _, _, scene, production = native.parsed(after)
+        terminal = scene["cameras"][0]["shots"][-1]
+        edit(scene, production, terminal)
+        raw = native.rewrite(after, {"  param scene": native.encode(native.encode(scene)),
+                                     "  param production": native.encode(native.encode(production))})
+        rejected_raw(raw, error)
+
+    rejected(lambda s,p,t: s["cameras"][0]["shots"].append(t.copy()), "one terminal gallery shot")
+    rejected(lambda s,p,t: t["target_track"]["keys"].append(t["target_track"]["keys"][2].copy()),
+             "the reviewed target key")
+    rejected(lambda s,p,t: t["target_track"]["keys"][2].update(tick=540001), "the reviewed target key")
+    rejected(lambda s,p,t: t["target_track"]["keys"][2].update(value=[-26,5.4,-7.76]),
+             "the reviewed target key")
+    for edit in (
+        lambda s,p,t: t["target_track"]["keys"][0].update(value=[-1,4,0]),
+        lambda s,p,t: t["position_track"]["keys"][2].update(value=[-22,4.32,2.52]),
+        lambda s,p,t: s["lights"][0].update(intensity=50),
+        lambda s,p,t: s["objects"][0].update(geometry="box_north_terminal_masonry"),
+        lambda s,p,t: p["solid_surface"]["materials"][native.RECEIVER]["bump"].update(height=.01),
+    ):
+        rejected(edit, "differs beyond the reviewed target key")
 
 
 def _ideal_frame(rows):
