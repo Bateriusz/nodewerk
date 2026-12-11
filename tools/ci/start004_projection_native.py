@@ -406,20 +406,111 @@ def require_role_bytes(expected, actual):
     need(expected == actual, "Windows source-selected material role bytes differ")
 
 
-def windows_role(shader, blob, stem, folder, dxc):
-    """Same pinned Windows compiler, fresh source replay; no Linux tool setup."""
+def dumped_role(shader, blob, folder, dxc):
     from raster_shader_verify import layout, program
-    expected = compile_windows_source(shader, stem, folder, dxc)
+
     actual = folder / "actual.dxil"
     actual.write_bytes(blob)
-    require_role_bytes(expected, blob)
     _, digest = layout(blob, shader.target)
     host.command([dxc, "-dumpbin", actual], cwd=folder, log=folder / "dump.txt")
     dump = (folder / "dump.txt").read_bytes().replace(b"\r\n", b"\n").split(b"\n", 1)[1]
-    ir = program(dump, "windows", digest, entry=shader.entry_point, target=shader.target,
-                 group=shader.thread_group, family=shader.family)
+    return program(dump, "windows", digest, entry=shader.entry_point, target=shader.target,
+                   group=shader.thread_group, family=shader.family)
+
+
+def windows_role(shader, blob, stem, folder, dxc):
+    """Same pinned Windows compiler, fresh source replay; no Linux tool setup."""
+    expected = compile_windows_source(shader, stem, folder, dxc)
+    (folder / "actual.dxil").write_bytes(blob)
+    require_role_bytes(expected, blob)
+    ir = dumped_role(shader, blob, folder, dxc)
     return dict(hlsl_sha256=shader.hlsl_sha256, windows_dxil_sha256=sha(blob), checked_ir_sha256=sha(ir),
                 entry=shader.entry_point, target=shader.target)
+
+
+def output_ir(ir, layer=None):
+    """Check the closed role, resource surface and compiler-selected lookup shape."""
+    text = ir.decode("ascii")
+    bindings, sep, body = text.partition("; Resource Bindings:\n")
+    resource_table, end, _ = body.partition('\ntarget datalayout = ')
+    rows = [tuple(row.split()[-2:]) for row in resource_table.splitlines()
+            if re.fullmatch(r";\s*[A-Za-z_][A-Za-z_0-9]*\s+.+\s+\d+", row)
+            and "HLSL Bind" not in row]
+    need(bool(bindings and sep and end) and rows == [("cb0", "1"), ("t0", "1"), ("u0", "1")],
+         "output shader resource bindings differ")
+    entry = re.findall(r"^define void @RasterOutputCS\(\) \{\n(.*?)^\}$", text, re.M | re.S)
+    need(len(entry) == 1, "output shader entry extent differs")
+    instructions = entry[0]
+    stores = [row for row in instructions.splitlines() if re.search(r"\bcall void @dx\.op\.bufferStore", row)]
+    loads = [row for row in instructions.splitlines() if re.search(r"\bcall .+ @dx\.op\.textureLoad", row)]
+    need(len(stores) == len(loads) == 1 and ", i32 1065353216, i8 15)" in stores[0],
+         "output shader no longer has one load and one opaque four-channel store")
+    metrics = dict(static_branches=len(re.findall(r"^\s*br\b", instructions, re.M)),
+                   static_ir_instructions=len(re.findall(r"^  [^\n;]+", instructions, re.M)))
+    if layer is None:
+        need("@nwSLTicks0" not in text and "@nwSLPacked0" not in text,
+             "tree reference unexpectedly has a lookup table")
+        return metrics
+    count = len(layer.ticks)
+    need(layer.interpolation == "step" and 2049 <= count <= 4096,
+         "unexpected actual-color output track")
+    packed = []
+    for tick in layer.ticks:
+        r, g, b = layer.codes(tick)
+        packed.append(r | (g << 8) | (b << 16))
+    globals_found = re.findall(r"^@[^\n]*", text, re.M)
+    need(len(globals_found) == 2 and not re.search(
+         r"\b(?:alloca|addrspacecast|atomicrmw|cmpxchg)\b|\bstore\s+[^;]", instructions),
+         "output shader has unexpected global, private or shared writable storage")
+    for name, expected in (("nwSLTicks0", layer.ticks), ("nwSLPacked0", packed)):
+        pair = re.findall(rf"^@{name} = internal (?:unnamed_addr )?constant \[{count} x i32\] "
+                          r"\[([^\n]*)\](?:, align 4)?$", text, re.M)
+        values = tuple(f"i32 {v}" for v in expected)
+        need(len(pair) == 1 and tuple(pair[0].split(", ")) == values,
+             "output shader constants differ from authored " + name)
+        uses = re.findall(rf"^  (%\d+) = getelementptr inbounds \[{count} x i32\], "
+                          rf"\[{count} x i32\]\* @{name}, i32 0, i32 %\d+$", instructions, re.M)
+        need(len(uses) == 1 and len(re.findall(r"^  %\d+ = load i32, i32\* " + re.escape(uses[0])
+                                             + r"(?:,|$)", instructions, re.M)) == 1,
+             "output shader lacks an indexed read of " + name)
+    loops = re.findall(r"^\s*br\b[^\n]*!llvm\.loop (!\d+)$", instructions, re.M)
+    need(len(loops) == 1 and '!"llvm.loop.unroll.disable"' in text
+         and re.search(r"^  %\d+ = icmp ult i32 %\d+, 12$", instructions, re.M),
+         "output shader lacks the rolled twelve-probe guard")
+    return dict(metrics, table_keys=count, table_bytes=8 * count, max_probes=12)
+
+
+def windows_output_role(shader, record, shader_id, scene, folder, dxc):
+    """Bind the ordinary-package output to exact fresh pinned-source replay."""
+    from film_screen_layers_hlsl import shader_source
+
+    need(record.shader_id == shader_id and record.entry_point == shader.entry_point == "RasterOutputCS"
+         and record.target == shader.target == "cs_6_0" and shader.thread_group == (8, 8, 1),
+         "actual-color output role identity differs")
+    replay = compile_windows_source(shader, "compact", folder, dxc)
+    (folder / "actual.dxil").write_bytes(record.blob)
+    need(replay == record.blob, "ordinary actual-color output differs from pinned source replay")
+    current = dumped_role(shader, record.blob, folder, dxc)
+    layer, = scene.layers
+    compact = output_ir(current, layer)
+    w, h = scene.viewport[-2:]
+    selected = shader_source(scene.layers, w, h, raster_step_tables=True)
+    legacy = shader_source(scene.layers, w, h)
+    need(selected != legacy and shader.hlsl.count(selected) == 1,
+         "actual-color source does not use one indexed output layer")
+    before = replace(shader, hlsl=shader.hlsl.replace(selected, legacy, 1))
+    before_dir = folder / "tree-reference"
+    before_blob = compile_windows_source(before, "tree", before_dir, dxc)
+    before_ir = dumped_role(before, before_blob, before_dir, dxc)
+    tree = output_ir(before_ir)
+
+    def measured(metrics, source, blob, ir):
+        return dict(metrics, hlsl_sha256=source.hlsl_sha256, windows_dxil_sha256=sha(blob),
+                    checked_ir_sha256=sha(ir), dxil_bytes=len(blob))
+
+    return dict(shader_id=shader_id, entry_point=shader.entry_point, target=shader.target,
+                compact=measured(compact, shader, record.blob, current),
+                tree_reference=measured(tree, before, before_blob, before_ir))
 
 
 def source_role_negatives(doc, originals, expected_hlsl):
@@ -632,6 +723,16 @@ def run(args, receipt):
              and replace(changed[0][1], hlsl=changed[0][0].hlsl) == changed[0][0],
              "actual-color linking changed a source role other than RasterOutputCS")
         only_changed_role(models["actual-color-linked"], models["linked"], "RasterOutputCS", compiled=True)
+        receipt["phase"] = "Windows generated output role inspection"
+        receipt["windows_output_roles"] = {}
+        scene = raster.read(actual)
+        for role, source, shader_id in (
+                ("actual-color", tuple(r.generated for r in leaves["actual-color"].shaders), 28),
+                ("actual-color-linked", current_linked, 56)):
+            receipt["windows_output_roles"][role] = windows_output_role(
+                source[shader_id - 1], models[role].shaders[shader_id - 1], shader_id, scene,
+                args.out / (role + "-output-role-" + str(shader_id)), args.dxc)
+        receipt["phase"] = "Windows generated material role inspection"
         negatives, mutations = source_role_negatives(actual, originals, generated[direct_ids[0] - 1].hlsl)
         receipt["negative_controls"] = negatives
         receipt["windows_roles"] = []

@@ -284,7 +284,7 @@ float4 RasterPS(RasterVarying input):SV_Target{{
 
 def output(scene):
     x,y,w,h=scene.viewport
-    late=film_screen_layers_hlsl.shader_source(scene.layers,w,h)
+    late=film_screen_layers_hlsl.shader_source(scene.layers,w,h,raster_step_tables=True)
     apply=f"if(pixel.x>={x}u&&pixel.x<{x+w}u&&pixel.y>={y}u&&pixel.y<{y+h}u)color=nwSLApply(color,pixel-uint2({x}u,{y}u),min(Tick,{scene.duration}u));" if scene.layers else ""
     return _HEADER+"""cbuffer RasterTime:register(b0){uint Tick;};
 Texture2D<float4> Color:register(t0);

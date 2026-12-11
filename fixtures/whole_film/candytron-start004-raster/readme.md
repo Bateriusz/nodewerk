@@ -33,3 +33,14 @@ Run `python -m pytest -q tests/test_nw06_start004_projection.py`. The checks
 cover editable admission and round-trip, generated shader roles and clock
 wiring, arithmetic and independent reference controls. They do not produce
 DXIL or observe rendered, pre-wrap UV, Windows, GPU, or physical results.
+
+For the actual-color raster output, the authored 4,073-key step track is
+lowered to bounded indexed tick and packed RGB constant tables. This is a
+raster-only code-generation choice for 2,049–4,096 step keys; it preserves
+the exact lookup, output binding, graph bytes and short/other renderer paths.
+The existing Windows owner checks the real direct and linked output role
+bytes against fresh pinned source replay and records their compact and legacy
+tree DXIL shapes. The 23-frame sequence, including both late actual-color
+frames, its work deadline, and the stock frame fence are unchanged. Static
+DXIL shape or local compilation is not evidence that the earlier Windows
+fence timeout is resolved.

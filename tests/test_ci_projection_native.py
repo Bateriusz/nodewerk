@@ -417,3 +417,117 @@ def test_finite_caller_rejects_incomplete_actual_color_observation_counts(tmp_pa
     assert receipt["frames_captured"] == captured
     if mutation == "missing-actual-frame":
         assert not (tmp_path / "actual-color-linked").exists()
+
+
+def _packed_lookup(hlsl, tick):
+    import re
+
+    def values(name):
+        match = re.search(r"^static const uint " + name + r"\[(\d+)\]=\{([\d,u]+)\};$", hlsl, re.M)
+        assert match
+        data = tuple(int(v.rstrip("u")) for v in match[2].split(","))
+        assert len(data) == int(match[1])
+        return data
+
+    return _table_lookup(values("nwSLTicks0"), values("nwSLPacked0"), tick)
+
+
+def _table_lookup(ticks, packed, tick):
+    lo, hi = 0, len(ticks)
+    for probes in range(13):
+        if hi - lo == 1:
+            rgb = packed[lo]
+            return tuple((rgb >> channel) & 255 for channel in (0, 8, 16)), probes
+        mid = (lo + hi) // 2
+        if tick < ticks[mid]:
+            hi = mid
+        else:
+            lo = mid
+    raise AssertionError("bounded table did not select a key")
+
+
+def test_raster_step_table_selection_and_unsigned_boundaries():
+    from film_screen_layers import Layer
+    from film_screen_layers_hlsl import shader_source
+
+    # Synthetic keys at both bounds include a nonzero first key, a large gap,
+    # high-bit timestamps, saturation in opposite directions and mixed RGB.
+    for count, compact in ((2048, False), (2049, True), (4096, True), (4097, False)):
+        ticks = tuple(0x80000000 + i * 307 for i in range(count))
+        offsets = tuple((-2**31, i * 256, 2**31 - 1) if i % 2 else (1, -257, 513) for i in range(count))
+        layer = Layer("multiply", (0, 0, 65536, 65536), (12345, 256, 512), "step", ticks, offsets)
+        common = shader_source((layer,), 1920, 1080)
+        raster = shader_source((layer,), 1920, 1080, raster_step_tables=True)
+        assert (raster != common) is compact
+        assert "nwSLTicks0" not in common
+        if compact:
+            assert "[loop]" in raster and "probe<12u && hi-lo>1u" in raster
+            assert "register(" not in raster and "groupshared" not in raster
+            checks = (0, ticks[0] - 1, ticks[0], ticks[0] + 1, ticks[count // 2] - 1,
+                      ticks[count // 2], ticks[count // 2] + 1, ticks[-1] - 1, ticks[-1], 0xffffffff)
+            for tick in checks:
+                got, probes = _packed_lookup(raster, tick)
+                assert got == layer.codes(tick) and probes <= 12
+            for other in (replace(layer, blend="add"), replace(layer, interpolation="linear"),
+                          replace(layer, ticks=(0,), offsets=((0, 0, 0),))):
+                assert shader_source((other,), 1920, 1080, raster_step_tables=True) == shader_source((other,), 1920, 1080)
+
+
+def test_actual_raster_step_table_preserves_every_source_tick():
+    import re
+
+    from nw06_raster_shaders import output
+
+    scene = projection.raster.read(projection.compiler.load_graph(projection.FIXTURE / projection.NAME))
+    layer, = scene.layers
+    text = output(scene)
+    data = {}
+    for name in ("nwSLTicks0", "nwSLPacked0"):
+        match = re.search(r"^static const uint " + name + r"\[4073\]=\{([\d,u]+)\};$", text, re.M)
+        assert match
+        data[name] = tuple(int(v[:-1]) for v in match[1].split(","))
+    ticks, packed = data["nwSLTicks0"], data["nwSLPacked0"]
+    assert ticks == layer.ticks and len(packed) == len(ticks) == 4073
+    for tick in range(scene.duration + 1):
+        lookup, probes = _table_lookup(ticks, packed, tick)
+        assert lookup == layer.codes(tick) and probes <= 12
+    assert _table_lookup(ticks, packed, 87270)[0] == (248, 248, 249)
+    assert "min(Tick,379082u)" in text and "Output.Store4((pixel.x+1920u*pixel.y)*16u" in text
+
+
+def test_output_dxil_schema_rejects_noncanonical_shape():
+    # Parser controls only: the integration caller supplies actual pinned DXIL.
+    from film_screen_layers import Layer
+
+    layer = Layer("multiply", (0, 0, 65536, 65536), (0, 0, 0), "step",
+                  tuple(range(2049)), ((256, 512, 768),) * 2049)
+    ticks = ", ".join(f"i32 {i}" for i in layer.ticks)
+    codes = ", ".join(["i32 197121"] * 2049)
+    ir = f"""; DXIL fixture
+; Resource Bindings:
+; RasterTime cbuffer NA NA CB0 cb0 1
+; Color texture f32 2d T0 t0 1
+; Output UAV byte r/w U0 u0 1
+target datalayout = ""
+@nwSLTicks0 = internal unnamed_addr constant [2049 x i32] [{ticks}]
+@nwSLPacked0 = internal unnamed_addr constant [2049 x i32] [{codes}]
+define void @RasterOutputCS() {{
+  %2 = call %dx.types.ResRet.f32 @dx.op.textureLoad.f32()
+  %3 = getelementptr inbounds [2049 x i32], [2049 x i32]* @nwSLTicks0, i32 0, i32 %1
+  %4 = load i32, i32* %3, align 4
+  %5 = getelementptr inbounds [2049 x i32], [2049 x i32]* @nwSLPacked0, i32 0, i32 %1
+  %6 = load i32, i32* %5, align 4
+  %7 = icmp ult i32 %1, 12
+  br i1 %7, label %0, label %1, !llvm.loop !19
+  call void @dx.op.bufferStore.i32(i32 %1, i32 1065353216, i8 15)
+  ret void
+}}
+!20 = !{{!"llvm.loop.unroll.disable"}}
+"""
+    assert projection.output_ir(ir.encode(), layer)["table_bytes"] == 2 * 4 * len(layer.ticks)
+    for before, after in (("T0 t0 1", "T0 t1 1"), ("i32 197121", "i32 197120"),
+                          (" = load i32, i32* %3", " = alloca i32, i32* %3"),
+                          ("load i32, i32* %5", "load i32, i32* %3"),
+                          ("%1, 12", "%1, 13"), ("1065353216", "0")):
+        with pytest.raises(ValueError, match="output shader"):
+            projection.output_ir(ir.replace(before, after, 1).encode(), layer)
