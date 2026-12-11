@@ -1995,7 +1995,7 @@ def _validate_node_parameters(node: GraphNode) -> list[dict[str, Any]]:
         except (ValueError, TypeError, OverflowError) as exc:
             return [_diagnostic("invalid_retained_source", str(exc), node_id=node.node_id,
                                 operator_id=node.operator_id)]
-    if node.operator_id in _raster_contract.RASTER_OPERATORS:
+    if _raster_contract.is_raster_value(node):
         import nw06_raster
         try:
             nw06_raster.node_values(node)
@@ -2507,11 +2507,14 @@ def validate_graph_document(document: GraphDocument) -> list[dict[str, Any]]:
                     )
         diagnostics.extend(_validate_node_parameters(node))
         input_specs = PORT_SPECS.get(node.operator_id, {}).get("inputs", {})
+        if (node.operator_id, node.version) in _raster_contract.VERSIONED_OPERATORS:
+            declared = _raster_contract.operator_spec(node)[2]
+            input_specs = {name: (typ, 1, residency) for name, (typ, residency) in declared.items()}
         if retained_v2 or retained_new:
             declared = _retained_contract.operator_specs(node.version)[node.operator_id][2]
             input_specs = {name: (typ, 1, residency) for name, (typ, residency) in declared.items()}
         required_inputs = set(input_specs)
-        required_inputs.difference_update(_raster_contract.OPTIONAL_INPUTS.get(node.operator_id, ()))
+        required_inputs.difference_update(_raster_contract.optional_inputs(node))
         retained_optional = ({} if node.version == _retained_contract.V3 else
                              _retained_contract.V2_OPTIONAL_INPUTS if retained_v2 or node.version == _retained_contract.V4
                              else _retained_contract.OPTIONAL_INPUTS)
@@ -2686,7 +2689,7 @@ def validate_graph_document(document: GraphDocument) -> list[dict[str, Any]]:
                 except (ValueError,TypeError,KeyError,IndexError,AttributeError,OverflowError) as exc:
                     diagnostics.append(_diagnostic("invalid_geometry_precision",str(exc),node_id=n.node_id,
                                                    operator_id=n.operator_id,port_id="geometry"))
-    if (not diagnostics and any(n.operator_id in _raster_contract.RASTER_OPERATORS for n in document.nodes.values())
+    if (not diagnostics and any(_raster_contract.is_raster_value(n) for n in document.nodes.values())
             and not any(n.operator_id in _retained_contract.RENDER_OPERATORS for n in document.nodes.values())):
         import nw06_raster
         try:

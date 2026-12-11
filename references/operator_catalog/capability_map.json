@@ -14,7 +14,8 @@
     "Candidate backends are planning options, not approved integrations. Technologies may support several families and one family may require several operators/passes.",
     "Reference query terms and prospective names are retrieval hints only. Their appearances in individual source variants and graph uses must be linked to inventory records before claiming coverage.",
     "This review makes no physical execution, image-equivalence, performance or complete-demo reproducibility claim.",
-    "The dated materials-family NW42 update covers the authenticated Material15704 sampled INIT closure only; the global 2026-11-27 baseline and other families retain their existing scope."
+    "The dated materials-family NW42 update covers the authenticated Material15704 sampled INIT closure only; the global 2026-11-27 baseline and other families retain their existing scope.",
+    "A family-specific dated review below overrides only that family; the global pinned revision remains the historical baseline for all other families."
   ],
   "policy": {
     "authoring_semantics": "Backend-neutral authored functions; SDK/API/vendor names belong to capability-qualified lowering selection rather than artist-facing semantic node identities.",
@@ -85,6 +86,23 @@
         ],
         "design_url": "https://github.com/Bateriusz/nodewerk/issues/189",
         "implementation_url": "https://github.com/Bateriusz/nodewerk/pull/190"
+      },
+      {
+        "production": "Candytron start004",
+        "reference_engine": "GenThree",
+        "source_revision": "8c8f82c2ae01133370e649bbc05916e7aceecadd",
+        "source_url": "https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L2837-L2890",
+        "reference_subgraph": "Scene_Light mode 2 and mode 0 under the common start004 transform; room materials have no specular",
+        "nodewerk_subgraph": [
+          "nw.light.directional@2.0.0",
+          "nw.light.point@1.0.0",
+          "nw.render.raster_passes@2.0.0"
+        ],
+        "coverage": "partial",
+        "decision": "preserve capability",
+        "review": "https://github.com/Bateriusz/nodewerk/issues/131#issuecomment-7612230472",
+        "implementation": "https://github.com/Bateriusz/nodewerk/pull/188",
+        "limitations": "Static ambient/diffuse light semantics for the selected room; explicit point correction and glyph/actor/effect limits remain. No whole-demo equivalence."
       }
     ],
     "replacement_relations_note": "Explicit relations cover only their declared source closures and adaptations. Other family-level candidates and similar outputs remain unmapped; global reachable-demo extraction is still pending."
@@ -465,6 +483,19 @@
       "repository_contract": "docs/nw06-retained-images.md#sampled-materials-in-retained-init-producers-v4",
       "implementation_pull_request": "https://github.com/Bateriusz/nodewerk/pull/190",
       "blob_sha": "5ec39d9b2f296e35946dc5d48b71e125397ed0f6"
+    },
+    {
+      "id": "nw44_raster_lighting",
+      "kind": "pinned_repository_file",
+      "repository": "Bateriusz/nodewerk",
+      "revision": "87456752de2db6292984f2749c89ffc1f43091ea",
+      "path": "docs/nw06-raster-lighting.md",
+      "url": "https://github.com/Bateriusz/nodewerk/blob/87456752de2db6292984f2749c89ffc1f43091ea/docs/nw06-raster-lighting.md",
+      "locators": [
+        "Authoring",
+        "Small editable examples",
+        "Execution and evidence"
+      ]
     }
   ],
   "families": [
@@ -1244,19 +1275,23 @@
       "id": "lights",
       "title": "Light sources and direct illumination",
       "existing_operator_ids": [
-        "nw.light.directional"
+        "nw.light.directional",
+        "nw.light.point"
       ],
-      "current_state": "restricted_fixture",
+      "current_state": "implemented",
       "coverage": {
         "current_capability": "partial",
-        "reference_mapping": "unreviewed"
+        "reference_mapping": "partial"
       },
       "current_scope": [
-        "One directional-light record supplies direction/color to the concrete raster scene shader."
+        "The historical directional v1 record keeps its original instanced raster behavior.",
+        "nw.light.directional@2.0.0 supplies static world-emission direction, diffuse color, ambient and amplitude to nw.render.raster_passes@2.0.0. The ordinary raster consumer accepts one point, one directional, or their sum; no new runtime ABI is used.",
+        "Six editable neutral/source inputs and a linked room film exercise the actual GenThree Candytron start004 directional-plus-point use. The capability is independent of fixture names."
       ],
       "limitations": [
-        "The fixed exporter selects a single light.",
-        "No dedicated point/spot light operator or heterogeneous light collection was found in the reviewed registry; the shader's ambient constant is not scene-derived indirect illumination."
+        "This is partial light-family coverage: at most one point and one directional, with no arbitrary light collection, spot light, direction track, specular, shadow or optional DXR semantics on this route.",
+        "The source point-placement correction is explicit in both new room controls. Historical production graphs and held analytic PR141/camera PR139 remain separate.",
+        "Implementation/source/portable evidence is distinct from the required current-head Windows native receipt. This mapping makes no full-Candytron fidelity, physical presentation, music, actor or performance claim."
       ],
       "proposed_semantics": [
         "Bounded light collections, point/spot lights and authored intensity, color, falloff and range.",
@@ -1275,7 +1310,8 @@
         "compiler_registry",
         "nw06_export",
         "nw06_scene_pixel",
-        "nw13_issue_snapshot"
+        "nw13_issue_snapshot",
+        "nw44_raster_lighting"
       ],
       "reference_query": {
         "terms": [
@@ -1287,7 +1323,9 @@
         ],
         "prospective_example_names": [],
         "status": "Search hints only; not operator equivalence or reachable-demo usage."
-      }
+      },
+      "reviewed_on": "2026-12-11",
+      "reviewed_nodewerk_revision": "87456752de2db6292984f2749c89ffc1f43091ea"
     },
     {
       "id": "primary_rendering",

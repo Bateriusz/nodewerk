@@ -49,7 +49,7 @@ Reference equivalence remains `unreviewed` until concrete operators/subgraphs ar
 | Time, curves, cues and action-time mapping | `implemented` | `partial` | 1 |
 | Camera pose, paths and shots | `restricted_fixture` | `partial` | 1 |
 | Material description and effective surface shading | `implemented` | `partial` | 1 |
-| Light sources and direct illumination | `restricted_fixture` | `partial` | 1 |
+| Light sources and direct illumination | `implemented` | `partial` | 1 |
 | Primary visibility and shared rendering realization | `restricted_fixture` | `partial` | 1 |
 | Scene-dependent shadow visibility | `planned` | `none` | 3 |
 | Scene reflection and environment response | `experimental` | `partial` | 3 |

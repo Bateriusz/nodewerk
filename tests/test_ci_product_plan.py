@@ -137,6 +137,25 @@ def test_start004_runtime_fixtures_keep_whole_film_and_add_native_owner():
         assert p["jobs"]["generated-runtime"] and p["release_samples"] == {}
         assert _start004_condition(observe, p), path
 
+
+def test_raster_lighting_fixtures_keep_existing_core_owner_without_shipping_enrollment():
+    folder = "fixtures/nw06/raster-lighting/"
+    paths = [folder + name for name in (
+        "bunt-prefix.nwgraph", "neutral-directional.nwgraph", "neutral-mixed.nwgraph",
+        "neutral-reversed.nwgraph", "neutral-stock-point.nwgraph", "room-clock.song.json",
+        "source-room-film.nwgraph", "source-room-linked.nwgraph", "source-room-mixed.nwgraph",
+        "source-room-point.nwgraph")]
+    registry = json.loads((ROOT / "ci/production-targets.v1.json").read_bytes())
+    assert set(paths) <= set(registry["reference_sources"])
+    for path in paths:
+        selected = plan([path])
+        assert selected["groups"]["core"] and selected["jobs"]["windows-native-proofs"]
+        assert selected["jobs"]["portable-contracts"] and selected["release_samples"] == {}
+        assert selected["routing_error"] is None
+        assert not any("unclassified" in reason for reason in selected["reasons"].values())
+    with pytest.raises(ValueError, match="unregistered authored input"):
+        plan([folder + "unreviewed.nwgraph"])
+
 def test_start004_routing_rejects_near_misses_and_unrelated_inputs():
     observe = _start004_steps()[2]
     for path in ("fixtures/whole_film/candytron-start004-raster/readme.md",

@@ -32,6 +32,17 @@ def test_operator_schema_admits_v2_only_for_channels15():
     other["operator_version"] = "2.0.0"
     with pytest.raises(SchemaValidationError, match="1.0.0"):
         validate_instance(changed, schema)
+    # The combined raster-lighting contract admits its two explicit v2 types,
+    # while retained v3/v4 remain the only owners of those newer versions.
+    for operator in ("nw.light.directional", "nw.render.raster_passes"):
+        declared = [row for row in contracts["operators"] if row["operator_id"] == operator]
+        assert sum(row["operator_version"] == "2.0.0" for row in declared) == 1
+        for version in ("3.0.0", "4.0.0"):
+            changed = deepcopy(contracts)
+            other = next(row for row in changed["operators"] if row["operator_id"] == operator)
+            other["operator_version"] = version
+            with pytest.raises(SchemaValidationError):
+                validate_instance(changed, schema)
     document = compiler.load_graph(FIXTURES / "neutral-colors.nwgraph")
     document.nodes["raster"].version = "2.0.0"
     assert any(d["code"] == "unknown_operator_version" for d in compiler.validate_graph_document(document))

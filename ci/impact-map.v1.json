@@ -65,6 +65,7 @@
         "fixtures/graphs/**",
         "fixtures/nw06/retained-sampled/*.nwgraph",
         "fixtures/nw06/retained-sampled/sampled-controls.json",
+        "fixtures/nw06/raster-lighting/**",
         "src/audio/**",
         "fixtures/audio/**",
         "src/package/**",

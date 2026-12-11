@@ -1649,6 +1649,23 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
     }
     {
         OperatorSchema schema = BaseOperator(
+            "nw.light.directional", OperatorKind::CpuControl,
+            "Static world-emission directional light for raster materials",
+            RuntimeFrequencies(), Frequency::Frame, "nw.lower.cpu.light");
+        schema.version = SemanticVersion{2, 0, 0};
+        schema.outputs = {Port("out", LogicalType::Light, Residency::Cpu)};
+        ParamSpec direction = RequiredParam(VectorParam("direction", ParamType::Vec3));
+        direction.normalization = NormalizationRule::FiniteOnly;
+        schema.params = {direction,
+            RequiredParam(VectorParam("color", ParamType::Vec3)),
+            RequiredParam(VectorParam("ambient", ParamType::Vec3)),
+            // The v2 bounds apply after binary32 admission, like its colors.
+            // Keep the original authored double in the canonical value.
+            RequiredParam(FloatParam("amplitude", 0.0))};
+        registry.Register(std::move(schema));
+    }
+    {
+        OperatorSchema schema = BaseOperator(
             "nw.material.describe", OperatorKind::CpuControl,
             "Material description authoring value", AllFrequencies(),
             Frequency::Frame, "nw.lower.cpu.material");
@@ -1807,7 +1824,7 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
             OptionalAuthoredParam(StringParam("projection_translation_track", ""))};
         registry.Register(std::move(schema));
     }
-    {
+    for (const SemanticVersion version : {SemanticVersion{1, 0, 0}, SemanticVersion{2, 0, 0}}) {
         OperatorSchema schema = BaseOperator(
             "nw.render.raster_passes", OperatorKind::GpuPass,
             "Closed indexed LDR raster passes with explicit generated inputs",
@@ -1818,6 +1835,10 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
             Port("material", LogicalType::Material, Residency::Cpu),
             Port("camera", LogicalType::Camera, Residency::Cpu),
             Port("light", LogicalType::Light, Residency::Cpu)};
+        schema.version = version;
+        if (version.major == 2u) {
+            schema.inputs.push_back(Port("light_aux", LogicalType::Light, Residency::Cpu));
+        }
         schema.outputs = {ResourcePort("image", LogicalType::RenderImage,
                                        Residency::Gpu, RenderImageDescriptor())};
         schema.params = {
@@ -4667,6 +4688,39 @@ void ValidateParams(const NodeDefinition& node, const OperatorSchema& schema,
                 source));
             continue;
         }
+        if (schema.id == "nw.light.directional" &&
+            schema.version == SemanticVersion{2, 0, 0}) {
+            const double finite_limit = static_cast<double>(std::numeric_limits<float>::max());
+            // Values just above FLT_MAX still round to it. Reject the first
+            // overflow midpoint, then bound the cast to its finite domain.
+            const double overflow_midpoint = std::ldexp(1.0, 128) - std::ldexp(1.0, 103);
+            const std::uint32_t count = value.type == ParamType::Float ? 1u : value.component_count;
+            bool nonzero = false;
+            bool valid = true;
+            for (std::uint32_t i = 0; i < count; ++i) {
+                const double authored = value.type == ParamType::Float ? value.number : value.components[i];
+                if (std::abs(authored) >= overflow_midpoint) {
+                    valid = false;
+                    break;
+                }
+                const float packed = static_cast<float>(std::clamp(authored, -finite_limit, finite_limit));
+                if (!std::isfinite(packed) ||
+                    (packed != 0.0f && std::abs(packed) < std::numeric_limits<float>::min()) ||
+                    (spec.id != "direction" && (packed < 0.0f || packed > (spec.id == "amplitude" ? 4.0f : 1.0f)))) {
+                    valid = false;
+                    break;
+                }
+                nonzero = nonzero || packed != 0.0f;
+            }
+            if (!valid || (spec.id == "direction" && !nonzero)) {
+                diagnostics.push_back(MakeDiagnostic(
+                    DiagnosticCode::InvalidParameterValue,
+                    "directional v2 parameter '" + spec.id +
+                        "' requires bounded zero/normal binary32 values and a nonzero packed direction",
+                    source));
+                continue;
+            }
+        }
         if (spec.type == ParamType::Enum && !IsEnumValue(spec, value.text)) {
             diagnostics.push_back(MakeDiagnostic(
                 DiagnosticCode::InvalidParameterValue,
@@ -5343,6 +5397,7 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
         ValidateResourceBounds(node, *schema, diagnostics);
 
         std::set<std::string> seen_input_ports;
+        std::set<std::string> raster_light_classes;
         for (const auto& input : node.inputs) {
             DiagnosticSource source;
             source.node_id = node.id;
@@ -5469,6 +5524,41 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
                 diagnostics.push_back(std::move(diagnostic));
                 continue;
             }
+            // Light is the shared value category, but the two directional
+            // versions have distinct consumers. Do not silently drop v2
+            // ambient/amplitude through the old instanced renderer, or treat
+            // its generic v1 value as a raster directional source.
+            if (input_port->type == LogicalType::Light) {
+                const bool point_v1 = source_node.operator_id == "nw.light.point" &&
+                    source_node.operator_version == SemanticVersion{1, 0, 0};
+                const bool directional_v2 = source_node.operator_id == "nw.light.directional" &&
+                    source_node.operator_version == SemanticVersion{2, 0, 0};
+                const bool raster_v2 = node.operator_id == "nw.render.raster_passes" &&
+                    node.operator_version == SemanticVersion{2, 0, 0};
+                const bool raster_port = node.operator_id == "nw.render.raster_passes" &&
+                    (input.port == "light" || input.port == "light_aux");
+                std::string light_error;
+                if (raster_port) {
+                    if (!(point_v1 || (raster_v2 && directional_v2))) {
+                        light_error = raster_v2
+                            ? "raster v2 light ports require point@1.0.0 or directional@2.0.0"
+                            : "raster v1 light port requires point@1.0.0";
+                    } else if (!raster_light_classes.insert(source_node.operator_id).second) {
+                        light_error = "raster v2 light ports require complementary point and directional classes";
+                    }
+                } else if (directional_v2) {
+                    light_error = "directional@2.0.0 requires a raster_passes@2.0.0 light port";
+                }
+                if (!light_error.empty()) {
+                    Diagnostic diagnostic = MakeDiagnostic(
+                        DiagnosticCode::PortTypeMismatch, light_error, source);
+                    diagnostic.dependency_path = {
+                        input.source_node + "." + input.source_port + " -> " +
+                        node.id + "." + input.port};
+                    diagnostics.push_back(std::move(diagnostic));
+                    continue;
+                }
+            }
             if ((input_port->type == LogicalType::Vector ||
                  input_port->type == LogicalType::Matrix) &&
                 input_port->dimension != output_port->dimension) {
@@ -5551,6 +5641,8 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
             // alone is sufficient for a normal full-length film.
             if (schema->id == "nw.film.compose" && port.id == "coda") continue;
             if (schema->id == "nw.material.raster_pass" && port.id == "previous") continue;
+            if (schema->id == "nw.render.raster_passes" && schema->version.major == 2u &&
+                port.id == "light_aux") continue;
             if (schema->id == "nw.render.retained_passes" &&
                 (port.id == "texture_aux" || port.id == "mesh_aux")) continue;
             if (seen_input_ports.count(port.id) != 0u) {
@@ -6758,6 +6850,15 @@ bool EvaluateNode(const GraphSnapshot& snapshot, const NodeDefinition& node,
         for (std::uint32_t i = 0; i < 3u; ++i) {
             light.numbers[i] = direction->components[i];
             light.numbers[3u + i] = color->components[i];
+        }
+        if (node.operator_version == SemanticVersion{2, 0, 0}) {
+            light.text = "light:directional.raster.v2";
+            light.component_count = 10u;
+            const ParamValue* ambient = param("ambient");
+            for (std::uint32_t i = 0; i < 3u; ++i) {
+                light.numbers[6u + i] = ambient->components[i];
+            }
+            light.numbers[9u] = param("amplitude")->number;
         }
         outputs["out"] = std::move(light);
         return true;
