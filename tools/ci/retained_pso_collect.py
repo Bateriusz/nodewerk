@@ -321,19 +321,21 @@ def context_receipt(id_,trace,exit_code,scratch,diagnostics):
     if not actual or len(actual)>len(expected) or actual!=expected[:len(actual)]:return False
     init=[t for t in trace if t["event"]=="context_init"]
     if len(init)!=1:return False
+    creation_ops={"CreateRootSignature","CreateComputePipelineState"}
+    if any(t["event"]=="call" and t.get("operation") in creation_ops and "ordinal" not in t for t in trace):return False
     # Match the logical compute registration, creation result or reuse, and
     # corresponding stable object ID for each successfully reached compute.
     for p in actual:
         ordinal=p["ordinal"]
         if p["operation"]=="root":
-            calls=[t for t in trace if t["event"]=="call" and t["ordinal"]==ordinal and t["operation"]=="CreateRootSignature"]
+            calls=[t for t in trace if t["event"]=="call" and t["operation"]=="CreateRootSignature" and t["ordinal"]==ordinal]
             if len(calls)!=2 or [t["phase"] for t in calls]!=["begin","end"]:return False
             if calls[-1]["hr"]>=0x80000000:
                 return p==actual[-1] and init[0]["exit"]==exit_code and exit_code!=0
             continue
         reused=[t for t in trace if t["event"]=="reuse" and t["ordinal"]==ordinal and t["id"]==p["id"] and t["root"]==p["root"]]
         if len(reused)!=1:return False
-        calls=[t for t in trace if t["event"]=="call" and t["ordinal"]==ordinal and t["operation"]=="CreateComputePipelineState"]
+        calls=[t for t in trace if t["event"]=="call" and t["operation"]=="CreateComputePipelineState" and t["ordinal"]==ordinal]
         if reused[0]["reused"]:
             if calls:return False
         elif len(calls)!=2 or [t["phase"] for t in calls]!=["begin","end"]:return False

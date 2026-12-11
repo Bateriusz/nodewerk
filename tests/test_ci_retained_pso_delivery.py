@@ -180,6 +180,10 @@ def test_retained_pso_context_requires_actual_config_failure_or_present(tmp_path
                   {"event":"context_frame","exit":0,"presented":1,"native":1,"width":1920,"height":1080,"software":0},
                   {"event":"completed"}])
     assert collect.context_receipt("C01",trace,0,tmp_path,{})
+    for operation in ("CreateRootSignature","CreateComputePipelineState"):
+        missing_ordinal=deepcopy(trace)
+        next(t for t in missing_ordinal if t.get("operation")==operation and t.get("phase")=="begin").pop("ordinal")
+        assert not collect.context_receipt("C01",missing_ordinal,0,tmp_path,{})
     assert not collect.context_receipt("C01",trace[1:],0,tmp_path,{})
     failure=[cfg]+make_trace(tmp_path,ops,failed=True)[:-1]
     # The failure path correlates the typed stderr PSO HRESULT and observed call.
