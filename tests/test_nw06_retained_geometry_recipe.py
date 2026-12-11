@@ -6,8 +6,10 @@ import json
 from pathlib import Path
 import struct
 import shutil
+import subprocess
 import sys
 from types import SimpleNamespace
+import zipfile
 
 import pytest
 
@@ -116,6 +118,56 @@ def test_ordinary_recipe_package_uses_only_the_explicit_source_renderer():
             ]
     _, problems = compiler.parse_graph_text(recipe_source(NEUTRAL).replace("nw.mesh.assembly@2.0.0", "nw.mesh.assembly@8.0.0", 1))
     assert any(p["code"] == "unknown_operator_version" for p in problems)
+
+
+@pytest.mark.parametrize("owner", ["nw11", "nw13"])
+def test_extracted_reader_accepts_legacy_and_recipe_packages(tmp_path, owner):
+    import nwp_package as nwp
+    from nw11_build_bundle import TOOL_FILES
+    from nw13_physical_film import HELPERS
+    from test_nw06_retained_wire import standalone
+
+    marked, diagnostics = compiler.parse_graph_text(recipe_source(NEUTRAL))
+    assert not diagnostics
+    models = {
+        "literal.nwp": standalone(document=compiler.load_graph(NEUTRAL)),
+        "recipe.nwp": standalone(document=marked),
+    }
+    helpers = TOOL_FILES if owner == "nw11" else HELPERS
+    archive_path = tmp_path / "reader.zip"
+    with zipfile.ZipFile(archive_path, "w") as archive:
+        for name in helpers:
+            archive.write(ROOT / "tools" / name, "tools/" + name)
+        for name, model in models.items():
+            archive.writestr(name, nwp.encode_package(model))
+    extracted = tmp_path / "extracted"
+    with zipfile.ZipFile(archive_path) as archive:
+        archive.extractall(extracted)
+
+    script = """import importlib.util, pathlib, sys
+root = pathlib.Path.cwd()
+sys.path.insert(0, str(root / 'tools'))
+for name in ('nw03_compiler', 'nw06_raster', 'nw06_retained_mesh', 'nw06_retained_geometry_recipe'):
+    assert importlib.util.find_spec(name) is None
+import nwp_package, nwp_retained, nw06_retained_geometry_wire, nwp_retained_geometry_recipe
+for module in (nwp_package, nwp_retained, nw06_retained_geometry_wire, nwp_retained_geometry_recipe):
+    assert pathlib.Path(module.__file__).resolve().is_relative_to(root)
+for name, recipe_ids in (('literal.nwp', []), ('recipe.nwp', [150, 151, 152])):
+    raw = (root / name).read_bytes()
+    model = nwp_package.decode_package(raw, allow_dev=True)
+    assert nwp_package.encode_package(model) == raw
+    bank, = nwp_retained.parse_ownership(model).banks
+    assert bank.version == 2
+    assert [p.parameter_id for p in model.parameters if p.type == nwp_retained.RECIPE_TYPE] == recipe_ids
+    assert set(recipe_ids) <= bank.resources
+"""
+    command = [sys.executable, "-I", "-B", "-S", "-c", script]
+    result = subprocess.run(command, cwd=extracted, capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+    (extracted / "tools/nw06_retained_geometry_wire.py").unlink()
+    incomplete = subprocess.run(command, cwd=extracted, capture_output=True, text=True, timeout=30)
+    assert incomplete.returncode != 0 and "No module named 'nw06_retained_geometry_wire'" in incomplete.stderr
 
 
 def _section_offset(parameter, ordinal):

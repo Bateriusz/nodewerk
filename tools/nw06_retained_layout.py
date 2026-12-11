@@ -7,6 +7,8 @@ linked films relocate those references. This module has no graph dependencies.
 from dataclasses import dataclass, replace
 import struct
 
+from nw06_retained_geometry_wire import PRODUCER_IDS, RECEIVER_ID, RESOURCE_NAME
+
 INIT = "compute.nw06.retained_init"
 SURFACE = "graphics.nw06.retained_surface"
 OUTPUT = "compute.nw06.retained_output"
@@ -324,13 +326,11 @@ def compute_roles(producer_vertex_counts, fragment_count, rows, extent, observed
 
 def geometry_recipe_resources(computes):
     """The extra dense t0 slot is private to each RDL2 geometry dispatch."""
-    from nw06_retained_geometry_recipe import PRODUCER_IDS, RECEIVER_ID
     return {role.id: PRODUCER_IDS[role.index] if role.role == "producer" else RECEIVER_ID
             for role in computes if role.role in ("producer", "receiver")}
 
 
 def with_geometry_recipes(roots, computes):
-    from nw06_retained_geometry_recipe import RESOURCE_NAME
     extra = geometry_recipe_resources(computes)
     root_resources = {role.root: extra[role.id] for role in computes if role.id in extra}
     roots = tuple(replace(root, bindings=(*root.bindings, (RESOURCE_NAME, "srv", 0, root_resources[root.id])))

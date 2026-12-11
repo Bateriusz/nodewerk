@@ -4,9 +4,8 @@ from collections import defaultdict
 from dataclasses import dataclass
 import struct
 
-import nw06_retained_geometry_recipe as wire
+import nw06_retained_geometry_wire as wire
 import nw06_retained_layout as abi
-import nw06_retained_mesh as mesh
 from nwp_raster import require
 
 
@@ -276,7 +275,7 @@ def validate_receiver(recipe, counts):
         first = past
     require(branch == total_branches, "geometry recipe unowned receiver branch")
     _normals(tables, fragments)
-    expected_gradients = [struct.unpack("<3I", struct.pack("<3f", *row)) for row in mesh.GRADIENTS]
+    expected_gradients = [struct.unpack("<3I", struct.pack("<3f", *row)) for row in wire.GRADIENTS]
     require(len(tables["Permutation"]) == 512 and len(tables["Gradients"]) == 16
-            and list(tables["Permutation"]) == [(p,) for p in mesh.permutation()]
+            and list(tables["Permutation"]) == [(p,) for p in wire.permutation()]
             and list(tables["Gradients"]) == expected_gradients, "geometry recipe receiver noise constants")

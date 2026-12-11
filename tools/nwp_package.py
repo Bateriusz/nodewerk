@@ -1687,8 +1687,7 @@ def _encode_parameters(parameters: Sequence[ParameterRecord]) -> bytes:
 
 def check_geometry_recipe_parameter_budget(parameters):
     """Reject an opted-in recipe over the existing PARM bound before DXC."""
-    from nw06_retained_geometry_recipe import TYPE
-    if not any(parameter.type == TYPE for parameter in parameters):
+    if not any(parameter.type == nwp_retained.RECIPE_TYPE for parameter in parameters):
         return
     size = len(_encode_parameters(parameters))
     if size > MAX_SECTION_BYTES:

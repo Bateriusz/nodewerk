@@ -6,38 +6,12 @@ import struct
 
 import nw06_retained_mesh as mesh
 from nw06_raster import rotation
-
-TYPE = "retained_geometry_recipe_v1"
-FINGERPRINT_KEY = "retained_geometry_recipes_v1"
-RESOURCE_NAME = "geometry_recipe"
-SLOT = 14
-PRODUCER_IDS = (150, 151)
-RECEIVER_ID = 152
-MAGIC = 0x31524752
-VERSION = 1
-PRODUCER = 1
-RECEIVER = 2
-MAX_BYTES = 8 * 1024 * 1024
-HEADER = struct.Struct("<8I")
-DIRECTORY_ENTRY = struct.Struct("<2I")
-
-COMMON = (
-    ("Scale", "float3", 3), ("Rotation", "float3x3", 9), ("Translation", "float3", 3),
-    ("Extra", "float3", 3), ("Primitive", "uint4", 4), ("Tessellation", "uint3", 3),
-    ("FaceIndex", "uint3", 3), ("Corner", "uint4", 4), ("Step", "uint4", 4),
-    ("Placement", "uint3", 3),
+from nw06_retained_geometry_wire import (
+    DIRECTORY_ENTRY, HEADER, MAGIC, MAX_BYTES, PRODUCER,
+    PRODUCER_IDS, RECEIVER, RECEIVER_ID, RESOURCE_NAME, SECTIONS, SLOT, TYPE, VERSION,
 )
-SECTIONS = {
-    PRODUCER: COMMON + (
-        ("TriangleFace", "uint2", 2), ("TriangleCorners", "uint3", 3), ("Assembly", None, 15),
-    ),
-    RECEIVER: COMMON + (
-        ("FragmentFace", "uint2", 2), ("NormalStart", "uint", 1), ("NormalFace", "uint", 1),
-        ("ReceiverFirst", "uint", 1), ("Shape", "float2", 2), ("MotionCenter", "float3", 3),
-        ("Delay", "float4", 4), ("RotationRate", "float3", 3), ("Branch", None, 46),
-        ("Permutation", "uint", 1), ("Gradients", "float3", 3),
-    ),
-}
+
+FINGERPRINT_KEY = "retained_geometry_recipes_v1"
 
 
 def topology(primitive):
