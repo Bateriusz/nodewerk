@@ -352,6 +352,10 @@ def test_linked_companion_uses_real_compiler_route_and_preserves_stock_peers(tmp
 
     extent = (1920, 1080)
     program = whole.lower_program(doc, film, whole.overlay_atlas(film, extent), extent)
+    # The promoted real-name product and the exact actual-color companion
+    # reach the same ordinary program; source fingerprints still name their
+    # independently checked closures.
+    assert whole.lower_program(untouched, baseline, whole.overlay_atlas(baseline, extent), extent) == program
     resources, params, init, frame, roots, shaders, _ = program
     assert (params[0].parameter_id, params[0].name, params[0].type, params[0].value) == (1, "time", "uint", bytes(4))
     assert resources[0].resource_id == 1

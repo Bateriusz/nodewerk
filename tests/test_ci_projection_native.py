@@ -3,6 +3,7 @@
 import json
 from copy import deepcopy
 from dataclasses import replace
+from hashlib import sha256
 from pathlib import Path
 import struct
 import subprocess
@@ -171,6 +172,94 @@ def test_authenticated_full_companion_retains_peers_and_exact_three_local_origin
         projection.binding(projection.whole.program_roots(roots), init, wrong, generated, linked=True)
 
 
+def test_current_companion_stages_real_names_and_preserves_historical_authority(tmp_path):
+    originals = projection.authenticated_sources()
+    before = dict(originals)
+    current = projection.current_sources(originals)
+    expected_names = projection.PEERS | {projection.MASTER, projection.STOCK}
+    assert set(current) == expected_names
+    assert sha256(originals[projection.STOCK]).hexdigest() == "48864d448e0d44cf677b56dce2016ace6df8e614b4d45198616d20e39eda60e4"
+    assert sha256(current[projection.STOCK]).hexdigest() == "ef79d55112a9ae93afbbf845928a406512a1b670245cc945c85277363fd29576"
+    assert current[projection.STOCK] == (projection.FIXTURE / projection.NAME).read_bytes()
+    for name in expected_names - {projection.STOCK}:
+        assert current[name] == originals[name]
+    path = projection.stage_current(tmp_path / "current", originals)
+    staged = {p.name: p.read_bytes() for p in path.parent.iterdir()}
+    assert staged == current and len(staged) == 16 and sum(map(len, staged.values())) == 825490
+    assert path.name == projection.MASTER and path.read_bytes() == originals[projection.MASTER]
+    assert projection.NAME not in staged
+    assert path.read_bytes().count(b'param production "start004.nwgraph"') == 3
+    sources = []
+    film = projection.composition.read(projection.compiler.load_graph(path), observe_source=sources.append)
+    assert {source.name for source in sources} == projection.PEERS | {projection.STOCK}
+    assert len(film.clips) == 20 and film.end == film.score_end == 4712621
+    assert [(c.start, c.end, c.local_start) for c in film.clips if c.node in projection.TARGETS] == [r[:3] for r in projection.CUTS]
+    assert originals == before
+
+
+@pytest.mark.parametrize("mutation,reason", [
+    ("master-alias", "current linked master differs from historical source"),
+    ("child", "current staged source differs: start004"),
+    ("peer", "current staged source differs: start003"),
+    ("extra", "current staged source inventory differs"),
+    ("missing", "current staged source inventory differs"),
+])
+def test_current_linked_source_guard_rejects_stage_tampering_before_model_use(tmp_path, mutation, reason):
+    originals = projection.authenticated_sources()
+    child = projection.compiler.load_graph(projection.FIXTURE / projection.NAME)
+    path = projection.stage_current(tmp_path / "current", originals)
+    if mutation == "master-alias":
+        path.write_bytes(path.read_bytes().replace(projection.STOCK.encode(), projection.NAME.encode()))
+    elif mutation in {"child", "peer"}:
+        changed = path.parent / (projection.STOCK if mutation == "child" else "start003.nwgraph")
+        raw = changed.read_bytes()
+        replacement = raw.replace(b"node ", b"node\t", 1)
+        assert replacement != raw and len(replacement) == len(raw)
+        changed.write_bytes(replacement)
+    elif mutation == "extra":
+        (path.parent / "extra.nwgraph").write_text("unapproved extra source")
+    else:
+        (path.parent / "neutral-clock.song.json").unlink()
+    doc = projection.compiler.load_graph(path)
+    # No package or shader bytes are fabricated: the source guard must fail first.
+    with pytest.raises(ValueError, match=reason):
+        projection.linked_model(doc, child, originals, None, current=True)
+
+
+@pytest.mark.parametrize("mutation,reason", [
+    ("live", "live child differs from the admitted source"),
+    ("live-and-fixture", "live child differs from the admitted source"),
+    ("fixture", "live child differs from reviewed fixture"),
+    ("master", "checkout peer differs from historical source: candytron"),
+    ("peer", "checkout peer differs from historical source: start003"),
+])
+def test_current_sources_reject_unapproved_live_fixture_master_and_peer_edits(tmp_path, monkeypatch, mutation, reason):
+    originals = projection.authenticated_sources()
+    current = projection.current_sources(originals)
+    sample = tmp_path / "samples/candytron"
+    fixture = tmp_path / "fixture"
+    sample.mkdir(parents=True)
+    fixture.mkdir()
+    for name, raw in current.items():
+        (sample / name).write_bytes(raw)
+    (fixture / projection.NAME).write_bytes(current[projection.STOCK])
+    monkeypatch.setattr(projection, "ROOT", tmp_path)
+    monkeypatch.setattr(projection, "FIXTURE", fixture)
+    assert projection.current_sources(originals) == current
+    name = projection.MASTER if mutation == "master" else "start003.nwgraph" if mutation == "peer" else projection.STOCK
+    raw = current[name]
+    changed = raw.replace(b"node ", b"node\t", 1)
+    assert changed != raw and len(changed) == len(raw)
+    assert projection.compiler.parse_graph_text(changed.decode())[0] is not None
+    if mutation != "fixture":
+        (sample / name).write_bytes(changed)
+    if mutation in {"fixture", "live-and-fixture"}:
+        (fixture / projection.NAME).write_bytes(changed)
+    with pytest.raises(ValueError, match=reason):
+        projection.current_sources(originals)
+    assert sha256(originals[projection.STOCK]).hexdigest() == "48864d448e0d44cf677b56dce2016ace6df8e614b4d45198616d20e39eda60e4"
+
+
 def test_neutral_reduction_and_edit_change_only_authored_extent_and_endpoint(tmp_path):
     original = projection.compiler.load_graph(projection.NEUTRAL / "neutral.nwgraph")
     baseline, edited = projection.neutral_documents()
@@ -202,13 +291,18 @@ def finite_capture_fixture(tmp_path, monkeypatch, mutation=None):
     deadline = 123456.0
     def session(reader, package, ticks, folder, report, callback, **options):
         role = options["observation_role"]
-        assert options == dict(frame_limit=21, extent=(64, 48), deadline=deadline, offline_frame_wait_ms=5000,
+        assert options == dict(frame_limit=23, extent=(64, 48), deadline=deadline, offline_frame_wait_ms=5000,
                                observation_role=role, observation_roles=projection.ROLES)
         assert ticks == projection.ROLES[role] and package == packages[role]
         folder.mkdir()
+        if mutation == "missing-actual-frame" and role == "actual-color":
+            return
+        if mutation == "extra-actual-frame" and role == "actual-color":
+            ticks = (*ticks, ticks[0])
         for ordinal, tick in enumerate(ticks):
             calls.append((role, ordinal, tick))
             report["frames_submitted"] += 1
+            alpha = 1
             if role == "direct":
                 index = ordinal - 1 if mutation == "frozen-" + str(ordinal // 2) and ordinal % 2 else ordinal
                 rgb = ((index + 1) / 16, 0., 0.)
@@ -222,31 +316,55 @@ def finite_capture_fixture(tmp_path, monkeypatch, mutation=None):
                 rgb = ((ordinal + 1) / 16 if ordinal < 6 else 1 / 16, 0., 0.)
                 if (mutation == "linked" and ordinal == 0) or (mutation == "repeat" and ordinal == 6):
                     rgb = (.5, 0., 0.)
-            else:
+            elif role.startswith("neutral"):
                 rgb = (0., 0., 96 / 255) if role == "neutral" else (192 / 255, 0., 0.)
                 if mutation == "neutral" and role == "neutral-edited":
                     rgb = (0., 0., 96 / 255)
+            else:
+                assert role in {"actual-color", "actual-color-linked"}
+                rgb = (248 / (255 * 16), 0., 0.)
+                prefix = "actual" if role == "actual-color" else "actual-linked"
+                if mutation == prefix + "-black":
+                    rgb = (0., 0., 0.)
+                elif mutation == prefix + "-transparent":
+                    alpha = 0
+                elif mutation == prefix + "-nonfinite":
+                    rgb = (float("nan"), 0., 0.)
+                elif mutation == "actual-white" and role == "actual-color":
+                    rgb = (1 / 16, 0., 0.)
+                elif mutation == "actual-linked-mismatch" and role == "actual-color-linked":
+                    rgb = (.5, 0., 0.)
             path = folder / ("tick_" + str(tick) + ".rgba32f")
-            path.write_bytes(struct.pack("<4f", *rgb, 1) * (64 * 48))
+            path.write_bytes(struct.pack("<4f", *rgb, alpha) * (64 * 48))
             report["first_pending"] = (path, None)
-            data = callback(tick, path, ordinal, {"unit_protocol": True})
+            wrong_tick = ((mutation == "actual-tick" and role == "actual-color") or
+                          (mutation == "actual-linked-tick" and role == "actual-color-linked"))
+            data = callback(tick + int(wrong_tick), path, ordinal, {"unit_protocol": True})
             report["frames_captured"] += 1
             report.setdefault("unit_captures", []).append(data)
             report.pop("first_pending", None)
+        if mutation == "reported-count" and role == "actual-color-linked":
+            report["frames_captured"] -= 1
     monkeypatch.setattr(projection.capture, "_capture_session", session)
     return packages, receipt, calls, deadline
 
 
-def test_finite_caller_uses_21_serial_frames_exact_pairs_and_retained_backward_repeat(tmp_path, monkeypatch):
+def test_finite_caller_uses_23_serial_frames_exact_pairs_and_retained_backward_repeat(tmp_path, monkeypatch):
     packages, receipt, calls, deadline = finite_capture_fixture(tmp_path, monkeypatch)
     projection.collect(tmp_path / "unit-reader", packages, tmp_path, receipt, deadline)
-    assert receipt["frames_submitted"] == receipt["frames_captured"] == 21
-    assert [row[0] for row in calls] == ["direct"] * 6 + ["disabled"] * 6 + ["linked"] * 7 + ["neutral", "neutral-edited"]
+    assert receipt["frames_submitted"] == receipt["frames_captured"] == 23
+    assert [row[0] for row in calls] == ["direct"] * 6 + ["disabled"] * 6 + ["linked"] * 7 + [
+        "neutral", "neutral-edited", "actual-color", "actual-color-linked"]
+    assert calls[-2:] == [("actual-color", 0, 87270), ("actual-color-linked", 0, 261812)]
     assert [(r["mutation"], r["occurrence"]) for r in receipt["negative_controls"]] == [("frozen-Tick", i) for i in range(3)]
-    assert len(receipt["comparisons"]) == 21
+    assert len(receipt["comparisons"]) == 23
     retained = tmp_path / "linked/first-linked.rgba32f"
     repeated = tmp_path / ("linked/tick_" + str(projection.LINKED[0]) + ".rgba32f")
     assert retained.is_file() and repeated.is_file() and retained.read_bytes() == repeated.read_bytes()
+    actual = tmp_path / "actual-color/tick_87270.rgba32f"
+    linked = tmp_path / "actual-color-linked/tick_261812.rgba32f"
+    assert actual.read_bytes() == linked.read_bytes()
+    assert actual.read_bytes() != (tmp_path / "direct/tick_87270.rgba32f").read_bytes()
     assert receipt["eligibility"]["checked_before_next_render"] is True
 
 
@@ -255,6 +373,12 @@ def test_finite_caller_uses_21_serial_frames_exact_pairs_and_retained_backward_r
     ("frozen-2", 6, "missing material motion"), ("disabled-pair", 8, "bytes differ"),
     ("disabled-equal", 7, "missing material motion"), ("linked", 13, "bytes differ"),
     ("repeat", 19, "bytes differ"), ("neutral", 21, "authored endpoint color"),
+    ("actual-black", 22, "frame is black"), ("actual-linked-black", 23, "frame is black"),
+    ("actual-transparent", 22, "nonfinite or transparent"), ("actual-linked-transparent", 23, "nonfinite or transparent"),
+    ("actual-nonfinite", 22, "nonfinite or transparent"), ("actual-linked-nonfinite", 23, "nonfinite or transparent"),
+    ("actual-linked-mismatch", 23, "bytes differ"), ("actual-white", 22, "missing material motion"),
+    ("actual-tick", 22, "tick|ordinal"), ("actual-linked-tick", 23, "tick|ordinal"),
+    ("extra-actual-frame", 23, "tick|ordinal"),
 ])
 def test_finite_caller_stops_at_first_failed_predicate_without_next_submission(tmp_path, monkeypatch, mutation, submitted, reason):
     packages, receipt, calls, deadline = finite_capture_fixture(tmp_path, monkeypatch, mutation)
@@ -266,3 +390,30 @@ def test_finite_caller_stops_at_first_failed_predicate_without_next_submission(t
     if mutation == "repeat":
         retained = tmp_path / "linked/first-linked.rgba32f"
         assert retained.is_file() and retained.read_bytes() != receipt["first_pending"][0].read_bytes()
+
+
+@pytest.mark.parametrize("mutation", ["missing-direct", "missing-linked", "extra-role", "renamed-role", "frame-limit"])
+def test_finite_caller_rejects_changed_actual_color_inventory_before_submission(tmp_path, monkeypatch, mutation):
+    packages, receipt, calls, deadline = finite_capture_fixture(tmp_path, monkeypatch)
+    if mutation.startswith("missing"):
+        del packages["actual-color" if mutation == "missing-direct" else "actual-color-linked"]
+    elif mutation == "extra-role":
+        packages["extra"] = packages["actual-color"]
+    elif mutation == "renamed-role":
+        packages["actual-colour"] = packages.pop("actual-color")
+    else:
+        monkeypatch.setattr(projection, "FRAME_LIMIT", 22)
+    with pytest.raises(ValueError, match="finite native session inventory"):
+        projection.collect(tmp_path / "unit-reader", packages, tmp_path, receipt, deadline)
+    assert calls == [] and receipt["frames_submitted"] == receipt["frames_captured"] == 0
+
+
+@pytest.mark.parametrize("mutation,submitted,captured", [("missing-actual-frame", 21, 21), ("reported-count", 23, 22)])
+def test_finite_caller_rejects_incomplete_actual_color_observation_counts(tmp_path, monkeypatch, mutation, submitted, captured):
+    packages, receipt, calls, deadline = finite_capture_fixture(tmp_path, monkeypatch, mutation)
+    with pytest.raises(ValueError, match="incomplete|count"):
+        projection.collect(tmp_path / "unit-reader", packages, tmp_path, receipt, deadline)
+    assert len(calls) == receipt["frames_submitted"] == submitted
+    assert receipt["frames_captured"] == captured
+    if mutation == "missing-actual-frame":
+        assert not (tmp_path / "actual-color-linked").exists()
