@@ -584,17 +584,26 @@ def gate(args):
         [["D","geometry",str(len(mask)),"-","work/"+id_+".bin"]])+"\n").encode("ascii"))
     row={"argv":[exe,"WARP",spec,"hold"],"kind":"probe","expected":{"kind":"geometry","bytes":raw,"mask":m},"neutral":True}
     dump(work/"neutral-row.json",row)
+    # Do not start a child whose bounded execution/cleanup can overrun
+    # this step. Account for validation, generation and all elapsed setup.
+    elapsed=time.monotonic()-gate_start
+    cap=min(60,int(batch.CI_EARLY_GATE_SECONDS-batch.CI_EARLY_OTHER_SECONDS-elapsed))
+    if cap<10:
+        stopped=dict(preliminary,reasons=preliminary["reasons"]+["early_gate_budget_exhausted_before_neutral"])
+        dump(work/"decision.json",{"identity":identity,"samples":samples,"neutral":None,
+                                   "gate_elapsed_seconds":elapsed,"decision":stopped})
+        raise ValueError("early gate remaining budget cannot admit bounded neutral witness")
     start=time.monotonic()
     try:
-        result=collector.execute(id_,row,scratch,private,60,None,{},True)
+        result=collector.execute(id_,row,scratch,private,cap,None,{},True)
     except (ValueError,OSError,RuntimeError,KeyError) as exc:
         result=collector.partial(id_,private,"execution_or_evidence_error")
     seconds=time.monotonic()-start
-    neutral={"seconds":seconds,"passed":collector.hosted_witness_ok(row,result),
+    neutral={"seconds":seconds,"gate_elapsed_seconds":time.monotonic()-gate_start,
+             "passed":collector.hosted_witness_ok(row,result),
              "status":result["status"],"receipt_complete":result.get("receipt_complete",False),
              "readback":result.get("readback"),"process":result.get("process"),
              "first_failed_call":result.get("first_failed_call"),"outstanding_call":result.get("outstanding_call")}
-    neutral["early_elapsed_seconds"]=time.monotonic()-gate_start
     decision=batch.measured_gate(samples,neutral)
     record={"identity":identity,"samples":samples,"neutral":neutral,"decision":decision}
     dump(work/"decision.json",record)

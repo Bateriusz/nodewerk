@@ -60,6 +60,9 @@ def test_retained_pso_batch_workflow_keeps_explicit_branch_and_read_only_roles()
     assert "retained_pso_delivery.py readback" in batch
     assert batch.index("retained_pso_build.py measure")<batch.index("retained_pso_build.py gate")<batch.index("retained_pso_build.py build")<batch.index("retained_pso_build.py verify")
     assert "-Smoke -Preflight $preflight" in batch and "--measurement build/nw191/measure" in batch
+    early=batch.split("retained_pso_build.py gate",1)[0].rsplit("    - name:",1)[1]
+    smoke=batch.split("powershell.exe -NoProfile",1)[0].rsplit("    - name:",1)[1]
+    assert "timeout-minutes: 2" in early and "timeout-minutes: 8" in smoke
 
 # Exact role, native evidence and post-verifier custody regressions from the
 # independent implementation reviews. No additional GPU experiment is needed.
@@ -179,7 +182,9 @@ def test_retained_pso_context_requires_actual_config_failure_or_present(tmp_path
         if target:r["target"]=target
         return r
     rows=[
-        instr(0,"init.create_resource",[("resource_ref",100)],resource={"id":100,"sampler":False,"width":65536,"height":1,"format":0,"flags":4,"minimum_bytes":65536,"default_heap":True}),
+        instr(0,"init.create_resource",[("resource_ref",100)],resource={"id":100,"sampler":False,
+              "committed":dict(dimension=1,width=8192,height=1,depth_or_array=1,mips=1,format=0,flags=4,layout=1),
+              "placed":dict(dimension=1,width=8192,height=1,depth_or_array=1,mips=1,format=0,flags=4,layout=1)}),
         instr(1,"init.create_root_signature",[("root_signature_ref",2)],[p(1,"root",2,2,root_blob)]),
         instr(2,"init.create_graphics_pipeline_state",[("shader_ref",10),("shader_ref",11),("root_signature_ref",2),
                ("resource_ref",100),("resource_ref",101),("u32",4)],[p(2,"vertex",10,2,dxil),p(2,"pixel",11,2,dxil)]),
@@ -188,9 +193,10 @@ def test_retained_pso_context_requires_actual_config_failure_or_present(tmp_path
         instr(5,"init.set_render_targets",[("resource_ref",100),("resource_ref",101)]),
         instr(6,"init.execute_indirect",[("resource_ref",102),("u32",1)]),
         instr(7,"init.dispatch",[("u32",64),("u32",1),("u32",1),("shader_ref",85)],flush=True)]
-    setup={"present":True,"views":True,"sampler":False,"rtv":False,"dsv":False,"upload":False,"allow_alias":False}
-    original={"profiles":{"P1/FHD":{"context_plan":{"instructions":rows,"tail_retained_flush":False,"setup":setup}}}}
-    cfg={"event":"context_config","package_sha256":"a"*64,"frames_in_flight":2,"force_non_aliased_plan":0}
+    setup_plan={"present":True,"cue":True,"sampler":True,"package_rtv":True,"package_dsv":True,"upload":True,"resource_ids":[100]}
+    original={"profiles":{"P1/FHD":{"context_plan":{"instructions":rows,"tail_retained_flush":False,"setup":setup_plan}}}}
+    cfg={"event":"context_config","package_sha256":"a"*64,"frames_in_flight":2,
+         "create_window":1,"headless":0,"force_non_aliased_plan":0}
     (tmp_path/"original-inputs.json").write_text(json.dumps(original))
     (tmp_path/"context-route.json").write_text(json.dumps({"runtime":{"P1":cfg}}))
     def marker(r,phase):
@@ -210,13 +216,24 @@ def test_retained_pso_context_requires_actual_config_failure_or_present(tmp_path
             if t["event"]=="call":t["seq"]=i+1
         return trace
     r0,r1,r2,r3,r4,r5,r6,r7=rows
-    prefix=[cfg]
-    for op in ["CreateCommandQueue","CreateSwapChainForHwnd","QuerySwapChain3","CreateSwapchainRTVHeap","CreateShaderViewHeap"]+["GetSwapchainBuffer","CreateSwapchainRTV"]*2+["CreateDisplayTexture","CreateDisplayUAV","CreateRootSignature","CreateComputePipelineState","CreateFence"]+["CreateCommandAllocator","CreateCommandList","CloseInitialCommandList"]*2:
-        prefix+=call(0xffffffff,op)
-    common=prefix+scope(r0,[dict(event="resource",ordinal=0,id=100,width=65536,height=1,format=0,flags=4,allocation_bytes=65536),*call(0,"CreateCommittedResource")])
+    sentinel=0xffffffff
+    session=session_fixture()
+    setup_names=["CreateCommandQueue","CreateSwapChainForHwnd","QuerySwapChain3",
+                 "CreateDescriptorHeap.swapchain_rtv","CreateDescriptorHeap.cbv_srv_uav",
+                 "GetSwapChainBuffer","CreateRenderTargetView","GetSwapChainBuffer","CreateRenderTargetView",
+                 "CreateCommittedResource.display","CreateUnorderedAccessView",
+                 "CreateDescriptorHeap.sampler","CreateDescriptorHeap.package_rtv","CreateDescriptorHeap.package_dsv",
+                 "CreateRootSignature","CreateComputePipelineState","CreateFence","CreateFenceEvent"]
+    setup_names+=["CreateCommandAllocator","CreateCommandList","CloseSetupCommandList","CreateCommittedResource.frame_upload"]*2
+    query=dict(event="allocation_query",ordinal=sentinel,id=100,allocation_bytes=65536,alignment=65536)
+    prefix=[cfg,session["runtime"],session["adapter"],dict(query),dict(query),boundary(sentinel,"context_setup","begin")]
+    for op in setup_names:prefix+=call(sentinel,op)
+    # Optional query allocation may fail without invalidating the required route.
+    prefix+=call(sentinel,"CreateQueryHeap",0x8007000e)+[boundary(sentinel,"context_setup","end")]
+    actual_resource=dict(event="resource",ordinal=0,id=100,allocation_bytes=65536,alignment=65536,**r0["resource"]["committed"])
+    common=prefix+scope(r0,[actual_resource,*call(0,"CreateCommittedResource")])
     common+=scope(r1,r1["payloads"]+call(1,"CreateRootSignature"))
     graphics=r2["payloads"]+call(2,"CreateGraphicsPipelineState")+[dict(event="object",ordinal=2,operation="graphics",id=10,object_id=1,reused=0)]
-    before_graphics=common[:]
     common+=scope(r2,graphics+call(2,"CreateCommandSignature"))
     def compute(r,id_,reused,oid,hr=0):
         i=r["ordinal"];out=r["payloads"]+[dict(event="reuse",ordinal=i,id=id_,root=2,reused=reused)]
@@ -226,7 +243,9 @@ def test_retained_pso_context_requires_actual_config_failure_or_present(tmp_path
     trace=common+compute(r3,85,0,2)+compute(r4,86,1,2)
     trace+=scope(r5,call(5,"ResetRetainedAllocator")+call(5,"ResetRetainedCommandList"))+scope(r6,[])
     trace+=scope(r7,call(7,"CloseRetainedCommandList")+call(7,"ExecuteRetainedCommandLists")+call(7,"SignalRetained")+fence(7)+
-                 call(7,"ExecuteCommandLists")+call(7,"Signal")+fence(7))
+                 call(7,"ExecuteCommandLists")+call(7,"Signal")+
+                 [dict(event="dispatch_signal",ordinal=7,value=3)]+call(7,"DispatchFenceRetirement")+
+                 [dict(event="dispatch_fence",ordinal=7,value=3,exit=0)])
     trace+=[boundary(8,"init_tail","begin"),*fence(8),boundary(8,"init_tail","end"),{"event":"context_init","exit":0},
             boundary(0xffffffff,"frame_tick0","begin"),*call(0xffffffff,"ExecuteCommandLists"),*call(0xffffffff,"Present"),
             *call(0xffffffff,"Signal"),*fence(0xffffffff),boundary(0xffffffff,"frame_tick0","end"),
@@ -241,27 +260,93 @@ def test_retained_pso_context_requires_actual_config_failure_or_present(tmp_path
         changed=deepcopy(trace)
         next(t for t in changed if t["event"]==event and t["ordinal"]==ordinal)[field]=value
         assert not collect.context_receipt("C01",changed,0,tmp_path,{})
-    for operation in ("CreateCommittedResource","CreateGraphicsPipelineState","CreateCommandSignature","CreateCommandQueue","CreateShaderViewHeap","GetSwapchainBuffer","CreateFence","CreateCommandList","SignalRetained","Present","Signal"):
+    for operation in ("CreateCommittedResource","CreateGraphicsPipelineState","CreateCommandSignature",
+                      "SignalRetained","Present","Signal","DispatchFenceRetirement",*dict.fromkeys(setup_names)):
         changed=[t for t in deepcopy(trace) if not(t["event"]=="call" and t["operation"]==operation)]
         assert not collect.context_receipt("C01",changed,0,tmp_path,{})
-    for field,value in (("width",65535),("height",2),("format",28),("flags",0),("allocation_bytes",1)):
+    # A complete, successful prefix and an exact own-dispatch wait are
+    # required even if subsequent INIT and the frame/tail are present.
+    assert not collect.context_receipt("C01",[cfg]+trace[len(prefix):],0,tmp_path,{})
+    for operation in ("CreateCommandQueue","CreateDescriptorHeap.cbv_srv_uav","CreateCommandSignature","DispatchFenceRetirement"):
+        changed=deepcopy(trace)
+        next(t for t in changed if t.get("operation")==operation and t.get("phase")=="begin")["ordinal"]=999
+        assert not collect.context_receipt("C01",changed,0,tmp_path,{})
+    changed=deepcopy(trace)
+    next(t for t in changed if t["event"]=="dispatch_fence")["value"]=4
+    assert not collect.context_receipt("C01",changed,0,tmp_path,{})
+    changed=[t for t in trace if t["event"]!="dispatch_signal"]
+    assert not collect.context_receipt("C01",changed,0,tmp_path,{})
+    changed=deepcopy(trace)
+    i=next(i for i,t in enumerate(changed) if t["event"]=="call" and t["operation"]=="CreateCommandQueue")
+    j=next(i for i,t in enumerate(changed) if t["event"]=="call" and t["operation"]=="CreateSwapChainForHwnd")
+    changed[i:i+2],changed[j:j+2]=changed[j:j+2],changed[i:i+2]
+    assert not collect.context_receipt("C01",sequences(changed),0,tmp_path,{})
+    changed=deepcopy(trace)
+    i=next(i for i,t in enumerate(changed) if t["event"]=="call" and t["operation"]=="CreateCommandSignature")
+    signature=changed[i:i+2];del changed[i:i+2]
+    j=next(i for i,t in enumerate(changed) if t["event"]=="instruction" and t["ordinal"]==3 and t["phase"]=="begin")
+    changed[j+1:j+1]=[dict(t,ordinal=3) for t in signature]
+    assert not collect.context_receipt("C01",sequences(changed),0,tmp_path,{})
+    # A signature beginning before the graphics object exists is not
+    # equivalent to a signature completing after it.
+    changed=deepcopy(trace)
+    i=next(i for i,t in enumerate(changed) if t.get("operation")=="CreateCommandSignature" and t.get("phase")=="begin")
+    begin=changed.pop(i)
+    j=next(i for i,t in enumerate(changed) if t.get("event")=="object" and t["ordinal"]==2)
+    changed.insert(j,begin)
+    assert not collect.context_receipt("C01",sequences(changed),0,tmp_path,{})
+    changed=deepcopy(trace)
+    i=next(i for i,t in enumerate(changed) if t.get("operation")=="DispatchFenceRetirement" and t.get("phase")=="begin")
+    wait=changed[i:i+3];del changed[i:i+3]
+    j=next(i for i,t in enumerate(changed) if t["event"]=="dispatch_signal")
+    changed[j:j]=wait
+    assert not collect.context_receipt("C01",sequences(changed),0,tmp_path,{})
+    # Independently decoded descriptor fields and the selected allocation
+    # query, not arbitrary nonzero byte counts, bind the actual creation.
+    for field,value in (("width",8193),("height",2),("dimension",3),("depth_or_array",2),
+                        ("mips",2),("format",28),("flags",0),("layout",0),
+                        ("allocation_bytes",131072),("alignment",32768)):
         changed=deepcopy(trace)
         next(t for t in changed if t["event"]=="resource")[field]=value
         assert not collect.context_receipt("C01",changed,0,tmp_path,{})
     changed=deepcopy(trace)
-    signature=[t for t in changed if t.get("operation")=="CreateCommandSignature"]
-    changed=[t for t in changed if t not in signature]
-    i=next(i for i,t in enumerate(changed) if t.get("event")=="object" and t["ordinal"]==2)
-    changed[i:i]=signature
-    assert not collect.context_receipt("C01",sequences(changed),0,tmp_path,{})
-    # One retained retirement cannot stand in for the following synchronous dispatch.
+    next(t for t in changed if t.get("operation")=="CreateCommittedResource" and t["phase"]=="begin")["operation"]="CreatePlacedResource"
+    next(t for t in changed if t.get("operation")=="CreateCommittedResource" and t["phase"]=="end")["operation"]="CreatePlacedResource"
+    assert not collect.context_receipt("C01",changed,0,tmp_path,{})
+    changed=[t for t in trace if t["event"]!="allocation_query"]
+    assert not collect.context_receipt("C01",changed,0,tmp_path,{})
     changed=deepcopy(trace)
-    i=max(i for i,t in enumerate(changed) if t.get("event")=="fence" and t["ordinal"]==7)
-    del changed[i-2:i+1]
-    assert not collect.context_receipt("C01",sequences(changed),0,tmp_path,{})
-    typed=sequences(deepcopy(before_graphics)+scope(r2,deepcopy(graphics)+call(2,"CreateCommandSignature",0x80004005))+[{"event":"context_init","exit":42}])
-    assert collect.context_receipt("C01",typed,42,tmp_path,{})
-    assert not collect.context_receipt("C01",[t for t in typed if t.get("operation")!="CreateCommandSignature"],42,tmp_path,{})
+    [t for t in changed if t["event"]=="allocation_query"][-1]["allocation_bytes"]=131072
+    assert not collect.context_receipt("C01",changed,0,tmp_path,{})
+    # Even agreeing forged query/creation extents must accommodate the
+    # independently decoded resource storage.
+    changed=deepcopy(trace)
+    for event in changed:
+        if event["event"] in ("resource","allocation_query"):
+            event["allocation_bytes"]=4096;event["alignment"]=4096
+    assert not collect.context_receipt("C01",changed,0,tmp_path,{})
+    # The optional diagnostic query is neither required nor allowed to
+    # substitute for a missing mandatory heap/allocation.
+    no_query=[t for t in trace if t.get("operation")!="CreateQueryHeap"]
+    assert collect.context_receipt("C01",no_query,0,tmp_path,{})
+    # Failure at the reached first indirect signature must not require
+    # any subsequent instructions; it is a typed, scoped creation failure.
+    sig_failure=sequences(deepcopy(prefix)+scope(r0,[dict(actual_resource),*call(0,"CreateCommittedResource")])+
+                         scope(r1,r1["payloads"]+call(1,"CreateRootSignature"))+
+                         scope(r2,graphics+call(2,"CreateCommandSignature",0x8007000e))+
+                         [{"event":"context_init","exit":42}])
+    assert collect.context_receipt("C01",sig_failure,42,tmp_path,{})
+    assert not collect.context_receipt("C01",sig_failure,33,tmp_path,{})
+    assert not collect.context_receipt("C01",[t for t in sig_failure if t["event"]!="object"],42,tmp_path,{})
+    # The own dispatch failure is complete only with the same submitted
+    # value and its typed wait outcome; the unexecuted tail is not required.
+    stop=next(i for i,t in enumerate(trace) if t["event"]=="instruction" and t["ordinal"]==7 and t["phase"]=="end")
+    dispatch_failure=deepcopy(trace[:stop+1])+[{"event":"context_init","exit":50}]
+    next(t for t in dispatch_failure if t["event"]=="dispatch_fence")["exit"]=50
+    next(t for t in dispatch_failure if t.get("operation")=="DispatchFenceRetirement" and t.get("phase")=="end")["hr"]=0x80004005
+    assert collect.context_receipt("C01",dispatch_failure,50,tmp_path,{})
+    next(t for t in dispatch_failure if t["event"]=="dispatch_fence")["value"]=999
+    assert not collect.context_receipt("C01",dispatch_failure,50,tmp_path,{})
     changed=[t for t in trace if not(t["event"]=="instruction" and t["ordinal"]==6)]
     assert not collect.context_receipt("C01",changed,0,tmp_path,{})
     changed=deepcopy(original)
@@ -276,7 +361,7 @@ def test_retained_pso_context_requires_actual_config_failure_or_present(tmp_path
     assert not collect.context_receipt("C01",failed,42,tmp_path,{"failure":{**observed["failure"],"shader":86}})
     assert not collect.context_receipt("C01",failed,41,tmp_path,observed)
     unrelated=deepcopy(failed)
-    next(t for t in unrelated if t["event"]=="call" and t["operation"]=="CreateComputePipelineState" and t["phase"]=="end")["ordinal"]=2
+    next(t for t in unrelated if t["event"]=="call" and t["operation"]=="CreateComputePipelineState" and t["phase"]=="end" and t["ordinal"]==3)["ordinal"]=2
     assert not collect.context_receipt("C01",unrelated,42,tmp_path,observed)
     disconnected=deepcopy(trace)
     frame_end=next(i for i,t in enumerate(disconnected) if t.get("operation")=="Present" and t.get("phase")=="end")

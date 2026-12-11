@@ -44,7 +44,8 @@ NATIVE_EVENTS={
     "init_operand":"ordinal operation sha256",
     "context_boundary":"ordinal operation phase",
     "reuse":"ordinal id root reused",
-    "resource":"ordinal id width height format flags allocation_bytes",
+    "resource":"ordinal id dimension width height depth_or_array mips format flags layout allocation_bytes alignment",
+    "allocation_query":"ordinal id allocation_bytes alignment",
     "release":"id operation",
     "context_init":"exit",
     "context_config":"package_sha256 width height create_window visible_window borrowed_window borderless_window present_sync_interval frames_in_flight wait_for_gpu_each_frame allow_audio_package allow_software_adapter enable_validation headless profile_gpu_stages force_non_aliased_plan",
@@ -55,6 +56,8 @@ NATIVE_EVENTS={
     "unsupported":"reason",
     "dispatch_input":"ordinal operation count bytes sha256",
     "dispatch_retired":"",
+    "dispatch_signal":"ordinal value",
+    "dispatch_fence":"ordinal value exit",
     "completed":"",
 }
 
@@ -410,12 +413,90 @@ def fence_receipt(window,ordinal,exit_code=0):
             fences[-1][1]["exit"]==exit_code)
 
 
+def context_setup_receipt(prefix,plan,config):
+    """Match the stock Common setup, not an arbitrary pre-INIT call list.
+
+    The native boundary follows adapter creation and precedes INIT.
+    Cue packages must use the committed route. For non-cue packages the
+    adapter's allocation proof can select the aliased route (one frame slot).
+    Timestamp profiling allocation is optional/nonfatal, never a substitute
+    for a mandatory display or upload allocation.
+    """
+    marker={"event":"context_boundary","ordinal":0xffffffff,"operation":"context_setup","phase":"begin"}
+    if len(prefix)<4 or [t["event"] for t in prefix[:2]]!=["runtime","adapter"]:return None
+    if native_session(prefix[:2]) is None:return None
+    begin=[i for i,t in enumerate(prefix) if t==marker]
+    if len(begin)!=1 or prefix[-1]!={**marker,"phase":"end"}:return None
+    begin=begin[0];queries=prefix[2:begin]
+    if any(t["event"]!="allocation_query" or t["ordinal"]!=0xffffffff for t in queries):return None
+    if not plan["present"] or config["frames_in_flight"]!=2 or config["create_window"]!=1 or config["headless"]!=0:return None
+    window=prefix[begin+1:-1]
+    if any(t["event"] not in ("call","budget","budget_unavailable","info_queue","dred") for t in window):return None
+    ends=context_calls(window,0xffffffff)
+    names=[t["operation"] for t in ends]
+    aliased=names[:2]==["CreateHeap","CreateAliasedResourceHeap"]
+    if aliased and (plan["cue"] or config["force_non_aliased_plan"]):return None
+    # Native first asks for the alias plan, then asks again for the selected
+    # non-aliased plan when falling back. Bind the last, selected pass.
+    ids=plan["resource_ids"]
+    if not ids or len(set(ids))!=len(ids) or [t["id"] for t in queries]!=ids*(1 if aliased else 2):return None
+    allocations={t["id"]:(t["allocation_bytes"],t["alignment"]) for t in queries[-len(ids):]}
+    if any(not 0<size<2**64-1 or alignment<=0 or alignment&(alignment-1) or size%alignment
+           for size,alignment in allocations.values()):return None
+    wanted=["CreateHeap","CreateAliasedResourceHeap"] if aliased else []
+    wanted+=["CreateCommandQueue","CreateSwapChainForHwnd","QuerySwapChain3",
+             "CreateDescriptorHeap.swapchain_rtv","CreateDescriptorHeap.cbv_srv_uav",
+             "GetSwapChainBuffer","CreateRenderTargetView","GetSwapChainBuffer","CreateRenderTargetView",
+             "CreateCommittedResource.display","CreateUnorderedAccessView"]
+    if plan["sampler"]:wanted.append("CreateDescriptorHeap.sampler")
+    if plan["package_rtv"]:wanted.append("CreateDescriptorHeap.package_rtv")
+    if plan["package_dsv"]:wanted.append("CreateDescriptorHeap.package_dsv")
+    wanted+=["CreateRootSignature","CreateComputePipelineState","CreateFence","CreateFenceEvent"]
+    for _ in range(1 if aliased else config["frames_in_flight"]):
+        wanted+=["CreateCommandAllocator","CreateCommandList","CloseSetupCommandList"]
+        if plan["upload"]:wanted.append("CreateCommittedResource.frame_upload")
+    if names[:len(wanted)]!=wanted or any(t["hr"]>=0x80000000 for t in ends[:len(wanted)]):return None
+    optional=ends[len(wanted):]
+    if optional:
+        if [t["operation"] for t in optional] not in (["CreateQueryHeap"],["CreateQueryHeap","CreateCommittedResource.timestamp"]):return None
+        if len(optional)==2 and optional[0]["hr"]>=0x80000000:return None
+    # Except the actual nested placed-heap helper, setup calls are
+    # sequential pairs; matching only completion order would allow a
+    # fabricated nested/reordered setup.
+    expected_pairs=[("CreateAliasedResourceHeap","begin"),("CreateHeap","begin"),
+                    ("CreateHeap","end"),("CreateAliasedResourceHeap","end")] if aliased else []
+    expected_pairs += [(name,phase) for name in names[2 if aliased else 0:] for phase in ("begin","end")]
+    calls=[t for t in window if t["event"]=="call"]
+    if [(t["operation"],t["phase"]) for t in calls]!=expected_pairs or any(t["id"] or t["root"] for t in calls):return None
+    return {"aliased":aliased,"indirect_signature":False,"allocations":allocations}
+
+
+def dispatch_fence_receipt(window,ordinal,exit_code=0):
+    """Require the same dispatch's own signal value and synchronous wait."""
+    def indices(event,operation=None,phase=None):
+        return [(i,t) for i,t in enumerate(window) if t["event"]==event and
+                (operation is None or t.get("operation")==operation) and
+                (phase is None or t.get("phase")==phase)]
+    matches=[indices("call","ExecuteCommandLists","begin"),indices("call","ExecuteCommandLists","end"),
+             indices("call","Signal","begin"),indices("call","Signal","end"),
+             indices("dispatch_signal"),indices("call","DispatchFenceRetirement","begin"),
+             indices("call","DispatchFenceRetirement","end"),indices("dispatch_fence")]
+    if any(len(x)!=1 for x in matches):return False
+    positions,rows=zip(*(x[0] for x in matches),strict=True)
+    if list(positions)!=sorted(set(positions)) or any(t["ordinal"]!=ordinal for t in rows):return False
+    _,submit,_,signal,value,_,wait,retired=rows
+    return (submit["hr"]<0x80000000 and signal["hr"]<0x80000000 and
+            value["value"]==retired["value"] and value["value"]>0 and
+            retired["exit"]==exit_code and ((wait["hr"]>=0x80000000)==(exit_code!=0)))
+
+
 RETAINED_CHAIN=[{"CloseRetainedCommandList"},{"ExecuteRetainedCommandLists"},{"SignalRetained"},{"FenceRetirement"}]
 FRAME_CHAIN=[{"ExecuteCommandLists"},{"Present"},{"Signal"},{"FenceRetirement"}]
 CALL_EXITS={"CreateRootSignature":{41},"CreateComputePipelineState":{42},"CreateGraphicsPipelineState":{42},
             "CreateCommandSignature":{42},"CreateCommittedResource":{33},"CreatePlacedResource":{33},
             "CloseRetainedCommandList":{34},"ResetRetainedAllocator":{34},"ResetRetainedCommandList":{34},
-            "SignalRetained":{52},"Signal":{52},"Present":{35,51},"FenceRetirement":{50,51}}
+            "SignalRetained":{52},"Signal":{52},"Present":{35,51},"FenceRetirement":{50,51,52},
+            "DispatchFenceRetirement":{50,51,52}}
 
 
 def scoped_failure(window,ends,exit_code,allowed,*,groups=(),diagnostics=None,payload=None):
@@ -434,55 +515,21 @@ def scoped_failure(window,ends,exit_code,allowed,*,groups=(),diagnostics=None,pa
     elif op!="FenceRetirement":return False
     if op=="FenceRetirement":
         return fence_receipt(window,f["ordinal"],exit_code)
+    if op=="DispatchFenceRetirement":
+        return dispatch_fence_receipt(window,f["ordinal"],exit_code)
     if op=="CreateComputePipelineState":
         x=(diagnostics or {}).get("failure",{})
         return bool(payload and x.get("shader")==payload["id"] and x.get("hr")==f["hr"] and x.get("removed")==f["removed"])
     return True
 
 
-def context_setup_receipt(window,plan,config):
-    """Pair the indispensable pre-INIT Common calls in exact route order.
-
-    Query heap and its dependent timestamp readback are nonfatal; no other
-    failed setup call is compatible with reaching INIT. Alias realization is
-    adapter-dependent, but forbidden on the cue-select/non-aliased route.
-    """
-    ends=context_calls(window,0xffffffff)
-    names=[t["operation"] for t in ends]
-    alias="CreateAliasedResourceHeap" in names
-    if alias and (not plan["allow_alias"] or config.get("force_non_aliased_plan",0)):
-        return None
-    expected=(["CreateAliasedResourceHeap"] if alias else [])+[
-        "CreateCommandQueue","CreateSwapChainForHwnd","QuerySwapChain3","CreateSwapchainRTVHeap"]
-    if plan["views"]:expected+=["CreateShaderViewHeap"]
-    expected+=["GetSwapchainBuffer","CreateSwapchainRTV"]*2
-    if plan["present"]:expected+=["CreateDisplayTexture","CreateDisplayUAV"]
-    if plan["sampler"]:expected+=["CreateSamplerHeap"]
-    if plan["rtv"]:expected+=["CreatePackageRTVHeap"]
-    if plan["dsv"]:expected+=["CreatePackageDSVHeap"]
-    if plan["present"]:expected+=["CreateRootSignature","CreateComputePipelineState"]
-    expected+=["CreateFence"]
-    count=1 if alias else config["frames_in_flight"]
-    for _ in range(count):
-        expected+=["CreateCommandAllocator","CreateCommandList","CloseInitialCommandList"]
-        if plan["upload"]:expected+=["CreateFrameUpload"]
-    if names[:len(expected)]!=expected or any(t["hr"]>=0x80000000 for t in ends[:len(expected)]):
-        return None
-    optional=ends[len(expected):]
-    if optional:
-        if [t["operation"] for t in optional] not in (["CreateQueryHeap"],["CreateQueryHeap","CreateTimestampReadback"]):
-            return None
-        if len(optional)==2 and optional[0]["hr"]>=0x80000000:return None
-    return {"alias":alias,"signature":False}
-
-
-def context_instruction(row,window,live,objects,exit_code,diagnostics,state):
+def context_instruction(row,window,live,objects,setup,exit_code,diagnostics):
     ordinal=row["ordinal"];name=row["operation"]
     ends=context_calls(window,ordinal)
     payloads=[t for t in window if t["event"]=="payload"]
     expected=row["payloads"]
     if payloads!=expected[:len(payloads)]:return False
-    if any(t["event"] in ("instruction","context_boundary","context_init","context_frame","completed","release") for t in window):return False
+    if any(t["event"] in ("instruction","context_boundary","context_init","context_frame","completed","release","allocation_query") for t in window):return False
     creations=[t for t in window if t["event"]=="object"]
     reuse=[t for t in window if t["event"]=="reuse"]
     res=[t for t in window if t["event"]=="resource"]
@@ -499,6 +546,8 @@ def context_instruction(row,window,live,objects,exit_code,diagnostics,state):
     if not set(observed_creations)<=want_creations or len(observed_creations)!=len(set(observed_creations)):
         return False
     if any(t["operation"]=="release" for t in creations):return False
+    if name!="init.dispatch" and any(t["event"] in ("dispatch_signal","dispatch_fence") or
+            t.get("operation")=="DispatchFenceRetirement" for t in window):return False
     groups=[];allowed=set()
     if row["retained_flush"]:
         groups+=RETAINED_CHAIN
@@ -535,40 +584,58 @@ def context_instruction(row,window,live,objects,exit_code,diagnostics,state):
         live[key]=o["object_id"];objects.add(o["object_id"])
     elif name in ("init.create_graphics_pipeline","init.create_graphics_pipeline_state"):
         groups.append({"CreateGraphicsPipelineState"});allowed.add("CreateGraphicsPipelineState")
-        signature=[t for t in ends if t["operation"]=="CreateCommandSignature"]
-        graphics=[t for t in ends if t["operation"]=="CreateGraphicsPipelineState"]
-        if not state["signature"]:
+        if not setup["indirect_signature"]:
             groups.append({"CreateCommandSignature"});allowed.add("CreateCommandSignature")
-        elif signature:return False
-        graphics_ok=len(graphics)==1 and graphics[0]["hr"]<0x80000000
-        if graphics_ok:
+        elif "CreateCommandSignature" in observed_creations:return False
+        if not exit_code:
             if len(creations)!=1 or len(payloads)!=2:return False
             o=creations[0]
             if (o["ordinal"],o["operation"],o["id"],o["reused"])!=(ordinal,"graphics",payloads[0]["id"],0) or not o["object_id"] or o["object_id"] in objects:return False
-            if window.index(graphics[0])>=window.index(o):return False
-            if not state["signature"]:
+            matching=[t for t in ends if t["operation"]=="CreateGraphicsPipelineState"]
+            if len(matching)!=1 or window.index(matching[0])>=window.index(o):return False
+            signature=[t for t in ends if t["operation"]=="CreateCommandSignature"]
+            if not setup["indirect_signature"]:
                 begin=[t for t in window if t["event"]=="call" and t["operation"]=="CreateCommandSignature" and t["phase"]=="begin"]
-                if len(signature)!=1 or len(begin)!=1 or window.index(o)>=window.index(begin[0]):return False
-                if signature[0]["hr"]<0x80000000:state["signature"]=True
+                if len(signature)!=1 or len(begin)!=1 or signature[0]["hr"]>=0x80000000 or window.index(o)>=window.index(begin[0]):return False
+                setup["indirect_signature"]=True
             objects.add(o["object_id"])
-        elif creations or signature or not exit_code:return False
-    elif name=="init.execute_indirect":
-        if not state["signature"]:return False
     elif name=="init.create_resource":
         resource=row["resource"]
         if resource["sampler"]:
             groups.append({"CreateSampler"})
             if res:return False
         else:
-            operation="CreatePlacedResource" if state["alias"] and resource["default_heap"] else "CreateCommittedResource"
-            groups.append({operation});allowed.add(operation)
-            if (len(res)!=1 or res[0]["ordinal"]!=ordinal or
-                    any(res[0][key]!=resource[key] for key in ("id","width","height","format","flags")) or
-                    res[0]["allocation_bytes"]<resource["minimum_bytes"]):return False
+            placed=setup["aliased"] and resource["placed"] is not None
+            expected_desc=resource["placed"] if placed else resource["committed"]
+            groups.append({"CreatePlacedResource"} if placed else {"CreateCommittedResource"});allowed.update(groups[-1])
+            if len(res)!=1 or res[0]["ordinal"]!=ordinal or res[0]["id"]!=resource["id"]:return False
+            observed=res[0]
+            if any(observed[k]!=v for k,v in expected_desc.items()):return False
+            if (observed["allocation_bytes"],observed["alignment"])!=setup["allocations"].get(resource["id"]):return False
+            # Independently decoded base-level storage is a lower bound,
+            # even if a forged query and creation record agree on a size.
+            # Adapter alignment/padding still comes from the actual query.
+            texel_bytes={2:16,6:12,10:8,16:8,24:4,26:4,28:4,34:4,39:4,40:4,
+                         41:4,42:4,45:4,54:2,61:1,87:4}
+            minimum=expected_desc["width"]
+            if expected_desc["dimension"]!=1:
+                minimum*=expected_desc["height"]*expected_desc["depth_or_array"]*texel_bytes.get(expected_desc["format"],1)
+            if observed["allocation_bytes"]<minimum:return False
     elif name in ("init.dispatch","init.upload_resource","init.upload_history_state"):
         groups.extend([{"ExecuteCommandLists"},{"Signal"}]);allowed.add("Signal")
         if name=="init.dispatch":
-            groups.append({"FenceRetirement"});allowed.add("FenceRetirement")
+            groups.append({"DispatchFenceRetirement"});allowed.add("DispatchFenceRetirement")
+            failing=[t for t in ends if t["hr"]>=0x80000000]
+            if not exit_code or (len(failing)==1 and failing[0]["operation"]=="DispatchFenceRetirement"):
+                if not dispatch_fence_receipt(window,ordinal,exit_code):return False
+                if row["retained_flush"]:
+                    if not fence_receipt(window,ordinal):return False
+                    if max(i for i,t in enumerate(window) if t["event"]=="fence")>=next(i for i,t in enumerate(window)
+                            if t["event"]=="call" and t["operation"]=="ExecuteCommandLists" and t["phase"]=="begin"):return False
+            elif any(t["event"] in ("dispatch_signal","dispatch_fence") or t.get("operation")=="DispatchFenceRetirement"
+                     for t in window):return False
+    elif name=="init.execute_indirect":
+        if not setup["indirect_signature"]:return False
     elif name=="init.set_render_targets":
         groups.extend([{"ResetRetainedAllocator"},{"ResetRetainedCommandList"}])
         allowed.update(("ResetRetainedAllocator","ResetRetainedCommandList","FenceRetirement"))
@@ -582,6 +649,15 @@ def context_instruction(row,window,live,objects,exit_code,diagnostics,state):
             if failing[0]["operation"] not in {x for g in RETAINED_CHAIN for x in g}:
                 if payloads!=expected or any(window.index(p)>window.index(failing[0]) for p in payloads):return False
         if res and window.index(res[0])>window.index(failing[0]):return False
+        if failing[0]["operation"]=="CreateCommandSignature":
+            if len(creations)!=1 or len(payloads)!=2:return False
+            o=creations[0]
+            graphics=[t for t in ends if t["operation"]=="CreateGraphicsPipelineState" and t["hr"]<0x80000000]
+            begin=[t for t in window if t["event"]=="call" and t["operation"]=="CreateCommandSignature" and t["phase"]=="begin"]
+            if ((o["ordinal"],o["operation"],o["id"],o["reused"])!=(ordinal,"graphics",payloads[0]["id"],0) or
+                    not o["object_id"] or o["object_id"] in objects or len(graphics)!=1 or len(begin)!=1 or
+                    not window.index(graphics[0])<window.index(o)<window.index(begin[0])):return False
+        elif failing[0]["operation"]=="CreateGraphicsPipelineState" and creations:return False
         return scoped_failure(window,ends,exit_code,allowed,groups=groups)
     if payloads!=expected or any(t["hr"]>=0x80000000 for t in ends):return False
     if name=="init.create_resource":
@@ -590,10 +666,7 @@ def context_instruction(row,window,live,objects,exit_code,diagnostics,state):
             creation=next(t for t in ends if t["operation"]==observed_creations[0])
             if window.index(res[0])>=window.index(creation):return False
     if not ordered_calls(ends,groups):return False
-    if row["retained_flush"] or name=="init.dispatch":
-        if not fence_receipt(window,ordinal):return False
-        count=int(row["retained_flush"])+int(name=="init.dispatch")
-        if sum(t["operation"]=="FenceRetirement" for t in ends)!=count:return False
+    if row["retained_flush"] and not fence_receipt(window,ordinal):return False
     # Creation payloads must precede their API result; creation and reuse
     # receipts are never borrowed from another instruction window.
     for p in payloads:
@@ -621,9 +694,13 @@ def context_receipt(id_,trace,exit_code,scratch,diagnostics):
         body=trace[configs[0]+1:init[0]]
         starts=[i for i,t in enumerate(body) if t["event"]=="instruction" and t["phase"]=="begin"]
         if not starts or len(starts)>len(expected):return False
-        if any(t["event"] in ("instruction","payload","reuse","object","resource","context_boundary") for t in body[:starts[0]]):return False
-        state=context_setup_receipt(body[:starts[0]],plan["setup"],trace[configs[0]])
-        if state is None:return False
+        setup=context_setup_receipt(body[:starts[0]],plan["setup"],trace[configs[0]])
+        if setup is None:return False
+        # ReleasePlatform emits the already-created PSO release records after
+        # an INIT failure and before context_init. They are cleanup, not
+        # additional reached INIT instructions or successful creation evidence.
+        if terminal:
+            while body and body[-1]["event"]=="object" and body[-1]["operation"]=="release":body.pop()
         live={};objects=set();end_of_last=0
         for index,start in enumerate(starts):
             row=expected[index]
@@ -640,7 +717,7 @@ def context_receipt(id_,trace,exit_code,scratch,diagnostics):
             last=index+1==len(starts)
             tail=body[finish+1:] if last else []
             failed_here=terminal if last and not tail else 0
-            if not context_instruction(row,body[start+1:finish],live,objects,failed_here,diagnostics,state):return False
+            if not context_instruction(row,body[start+1:finish],live,objects,setup,failed_here,diagnostics):return False
         tail=body[end_of_last:]
         if terminal and not tail:
             return not any(t["event"] in ("context_frame","context_boundary","completed") for t in trace[init[0]+1:])
@@ -649,6 +726,7 @@ def context_receipt(id_,trace,exit_code,scratch,diagnostics):
         begin={"event":"context_boundary","ordinal":n,"operation":"init_tail","phase":"begin"}
         end={**begin,"phase":"end"}
         if tail[0]!=begin:return False
+        if any(t["event"] in ("dispatch_signal","dispatch_fence") or t.get("operation")=="DispatchFenceRetirement" for t in tail):return False
         if terminal:
             ends=context_calls(tail[1:],n)
             allowed={"FenceRetirement","SignalRetained","CloseRetainedCommandList"}
@@ -668,7 +746,8 @@ def context_receipt(id_,trace,exit_code,scratch,diagnostics):
         i=finish[0];window=after[1:i]
         frames=[t for t in after if t["event"]=="context_frame"]
         if len(frames)!=1 or i+1>=len(after) or after[i+1]!=frames[0] or frames[0]["exit"]!=exit_code:return False
-        if any(t["event"] in ("instruction","context_init","context_frame","context_boundary","payload","resource","object","completed") for t in window):return False
+        if any(t["event"] in ("instruction","context_init","context_frame","context_boundary","payload","resource","object","completed","dispatch_signal","dispatch_fence") or
+               t.get("operation")=="DispatchFenceRetirement" for t in window):return False
         ends=context_calls(window,0xffffffff)
         frame=frames[0]
         if exit_code:

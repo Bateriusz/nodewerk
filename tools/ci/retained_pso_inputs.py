@@ -307,44 +307,52 @@ def instruction_digest(op):
     return sha(raw)
 
 
-def context_resource(res):
-    """Expected native descriptor fields from admitted package, not the trace.
-
-    Allocation extent is adapter-dependent; compare a logical lower bound, not
-    a fabricated exact GetResourceAllocationInfo result.
-    """
-    if res.usage=="sampler":
-        return {"id":res.resource_id,"sampler":True}
-    formats={"DXGI_FORMAT_R8G8B8A8_UNORM":28,"DXGI_FORMAT_R32G32B32A32_FLOAT":2,
-             "DXGI_FORMAT_R32_UINT":42,"DXGI_FORMAT_D32_FLOAT":40}
-    flags=4 if res.usage in ("uav","uav_srv") else 1 if res.usage in ("rtv","rtv_srv") else 2 if res.usage in ("dsv","dsv_srv") else 0
-    if res.kind=="buffer":
-        width,height,fmt=res.size_bytes,1,0
-        minimum=width
-    else:
-        width,height=res.width,res.height
-        fmt=39 if res.usage=="dsv_srv" else formats[res.format]
-        minimum=width*height*(16 if fmt==2 else 4)
-    return {"id":res.resource_id,"sampler":False,"width":width,"height":height,
-            "format":fmt,"flags":flags,"minimum_bytes":minimum,
-            "default_heap":res.usage not in ("upload","readback")}
-
-
-def context_setup(model):
-    """Independent expected Common window/descriptor/frame-ring setup."""
-    frame=getattr(model,"frame",())
-    present=any(op.opcode=="frame.present" for op in frame)
+def context_setup_plan(model):
+    """Indispensable setup conditions, derived from admitted package metadata."""
     usages={r.usage for r in model.resources}
-    root_constants={values[1][1] for op in list(model.initialization)+list(frame)
-                    if op.opcode in ("frame.set_root_constants","frame.set_graphics_root_constants","init.set_root_constants")
-                    and len(values:=args(op))==3 and values[1][0]=="resource_ref"}
-    views=present or bool(usages&{"srv","uav","uav_srv","rtv_srv","dsv_srv"}) or any(
-        r.usage=="cbv" and r.resource_id not in root_constants for r in model.resources)
-    return {"present":present,"views":views,"sampler":"sampler" in usages,
-            "rtv":bool(usages&{"rtv","rtv_srv"}),"dsv":bool(usages&{"dsv","dsv_srv"}),
-            "upload":any(op.opcode in ("init.upload_resource","init.upload_history_state") for op in model.initialization)
-                     or any(h.initial_state for h in getattr(model,"history",())),
-            "allow_alias":not frame or frame[0].opcode!="frame.select_cue"}
+    init={op.opcode for op in model.initialization}
+    return {"present":any(op.opcode=="frame.present" for op in model.frame),
+            "cue":bool(model.frame and model.frame[0].opcode=="frame.select_cue"),
+            "sampler":"sampler" in usages,
+            "package_rtv":bool(usages&{"rtv","rtv_srv"}),
+            "package_dsv":bool(usages&{"dsv","dsv_srv"}),
+            "upload":bool(init&{"init.upload_resource","init.upload_history_state"}) or bool(model.history),
+            "resource_ids":[r.resource_id for r in model.resources]}
+
+
+# Numeric D3D12_RESOURCE_DIMENSION, DXGI_FORMAT, resource flags and
+# layout values are fixed by the native Common and placed-resource contracts.
+# The decoded historical package, not the native trace, supplies the inputs.
+CONTEXT_COMMON_FORMATS={"DXGI_FORMAT_R8G8B8A8_UNORM":28,"DXGI_FORMAT_R32G32B32A32_FLOAT":2,
+                        "DXGI_FORMAT_R32_UINT":42,"DXGI_FORMAT_D32_FLOAT":40}
+CONTEXT_PLACED_FORMATS={**CONTEXT_COMMON_FORMATS,"DXGI_FORMAT_B8G8R8A8_UNORM":87,"DXGI_FORMAT_R8_UNORM":61,
+                        "DXGI_FORMAT_R16_FLOAT":54,"DXGI_FORMAT_R16G16_FLOAT":34,"DXGI_FORMAT_R16G16B16A16_FLOAT":10,
+                        "DXGI_FORMAT_R32_FLOAT":41,"DXGI_FORMAT_R32G32_FLOAT":16,"DXGI_FORMAT_R32G32B32_FLOAT":6,
+                        "DXGI_FORMAT_R10G10B10A2_UNORM":24,"DXGI_FORMAT_R11G11B10_FLOAT":26,
+                        "DXGI_FORMAT_D24_UNORM_S8_UINT":45}
+
+
+def context_resource(resource):
+    row={"id":resource.resource_id,"sampler":resource.usage=="sampler"}
+    if row["sampler"]:return row
+    flags=4 if resource.usage in ("uav","uav_srv") else 1 if resource.usage in ("rtv","rtv_srv") else 2 if resource.usage in ("dsv","dsv_srv") else 0
+    if resource.kind=="buffer":
+        desc=dict(dimension=1,width=resource.size_bytes,height=1,depth_or_array=1,mips=1,format=0,flags=flags,layout=1)
+    else:
+        need(resource.kind in ("texture2d","texture3d"),"unknown Common context resource kind")
+        fmt=39 if resource.usage=="dsv_srv" else CONTEXT_COMMON_FORMATS.get(resource.format,0)
+        desc=dict(dimension=3 if resource.kind=="texture2d" else 4,width=resource.width,height=resource.height,
+                  depth_or_array=resource.array_size if resource.kind=="texture2d" else resource.depth,
+                  mips=resource.mip_levels,format=fmt,flags=flags,layout=0)
+    # The actual placed helper has a wider closed DXGI map; distinguish it
+    # rather than treating the committed projection as observed GPU input.
+    placed=None
+    if resource.usage not in ("readback","upload"):
+        placed=dict(desc)
+        if resource.kind!="buffer":
+            placed["format"]=39 if resource.usage=="dsv_srv" else CONTEXT_PLACED_FORMATS.get(resource.format,0)
+    row.update(committed=desc,placed=placed)
+    return row
 
 
 def context_plan(model):
@@ -381,7 +389,7 @@ def context_plan(model):
         elif name=="init.set_render_targets":
             retained_open=True
         rows.append(row)
-    return {"instructions":rows,"tail_retained_flush":retained_open,"setup":context_setup(model)}
+    return {"instructions":rows,"tail_retained_flush":retained_open,"setup":context_setup_plan(model)}
 
 
 def inspect_profile(role, profile, members):

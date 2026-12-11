@@ -163,6 +163,20 @@ inline void boundary(const char* operation,const char* phase) {
     std::printf("NW191 {\"event\":\"context_boundary\",\"ordinal\":%u,\"operation\":\"%s\",\"phase\":\"%s\"}\n",ordinal,operation,phase);
     std::fflush(stdout);
 }
+// Record the actual descriptor passed to the selected native allocation
+// API, not the other route's projected descriptor. Allocation extent is
+// separately bound to the existing adapter allocation query.
+inline void resource_creation(UINT id,const D3D12_RESOURCE_DESC& desc,
+                              std::uint64_t bytes,std::uint64_t alignment) {
+    std::printf("NW191 {\"event\":\"resource\",\"ordinal\":%u,\"id\":%u,\"dimension\":%u,\"width\":%llu,"
+        "\"height\":%u,\"depth_or_array\":%u,\"mips\":%u,\"format\":%u,\"flags\":%u,\"layout\":%u,"
+        "\"allocation_bytes\":%llu,\"alignment\":%llu}\n",
+        ordinal,id,static_cast<UINT>(desc.Dimension),static_cast<unsigned long long>(desc.Width),desc.Height,
+        static_cast<UINT>(desc.DepthOrArraySize),static_cast<UINT>(desc.MipLevels),
+        static_cast<UINT>(desc.Format),static_cast<UINT>(desc.Flags),static_cast<UINT>(desc.Layout),
+        static_cast<unsigned long long>(bytes),static_cast<unsigned long long>(alignment));
+    std::fflush(stdout);
+}
 inline void object(const char* operation,UINT shader,unsigned long long object_id,unsigned int reused) {
     std::printf("NW191 {\"event\":\"object\",\"ordinal\":%u,\"operation\":\"%s\",\"id\":%u,\"object_id\":%llu,\"reused\":%u}\n",
                 ordinal,operation,shader,object_id,reused);std::fflush(stdout);

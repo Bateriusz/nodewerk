@@ -124,15 +124,17 @@ CASES = (
 
 
 # R2 selected CI envelope: two 9-minute generation/replay phases, up
-# to 18 unique variants per phase, 2 minutes for the early validation/N01
-# gate and 8 minutes for the remaining seven hosted controls. Measurements are conservative admission estimates, not
+# to 18 unique variants per phase, 10 minutes for the eight hosted
+# controls. Measurements are conservative admission estimates, not
 # promises about unmeasured variants or hard OS/I/O limits.
 CI_VARIANTS=18
 CI_VARIANT_PHASE_SECONDS=540
 CI_VARIANT_OTHER_SECONDS=120
+# The workflow gives the early validation/N01 gate two minutes and
+# the remaining PS5.1 smoke eight minutes. These are separate hard caps.
 CI_EARLY_GATE_SECONDS=120
-CI_EARLY_FINALIZE_SECONDS=5
-CI_HOSTED_SECONDS=480
+CI_EARLY_OTHER_SECONDS=10
+CI_SMOKE_SECONDS=480
 CI_HOSTED_OTHER_SECONDS=120
 CI_BUNDLE_BYTES=256*1024**2
 CI_BUNDLE_OTHER_BYTES=64*1024**2
@@ -188,28 +190,34 @@ def measured_gate(samples,neutral=None,*,historical_bytes=0):
     reasons=[]
     if phase>CI_VARIANT_PHASE_SECONDS:reasons.append("variant_phase_estimate_exceeds_cap")
     if extent>CI_BUNDLE_BYTES:reasons.append("bundle_estimate_exceeds_cap")
-    hosted=None;early=None
+    early=remaining=overhead=None
+    validation=sum(row["validation_seconds"] for row in samples.values())
     if neutral is not None:
         if type(neutral) is not dict:raise ValueError("invalid neutral WARP measurement")
-        seconds=neutral.get("seconds")
+        seconds=neutral.get("seconds");elapsed=neutral.get("gate_elapsed_seconds")
         if type(seconds) not in (int,float) or not math.isfinite(seconds) or seconds<=0:
             raise ValueError("missing/invalid neutral WARP measurement")
+        if type(elapsed) not in (int,float) or not math.isfinite(elapsed) or elapsed<validation+seconds:
+            raise ValueError("missing/inconsistent early gate elapsed measurement")
         if neutral.get("passed") is not True:reasons.append("neutral_warp_not_verified")
-        elapsed=neutral.get("early_elapsed_seconds")
-        if (type(elapsed) not in (int,float) or not math.isfinite(elapsed) or
-                elapsed<seconds+sum(row["validation_seconds"] for row in samples.values())):
-            raise ValueError("missing/invalid early gate elapsed time")
-        early=elapsed+CI_EARLY_FINALIZE_SECONDS
-        if early>CI_EARLY_GATE_SECONDS:reasons.append("early_gate_exceeds_cap")
-        hosted=7*2*seconds+CI_HOSTED_OTHER_SECONDS
-        if hosted>CI_HOSTED_SECONDS:reasons.append("hosted_phase_estimate_exceeds_cap")
+        # Actual elapsed includes both native validations, source/witness
+        # preparation, execution and receipt collection; leave publication
+        # headroom. The remaining estimate includes only seven hosted arms,
+        # plus the existing PS5.1/process/lifecycle reserve.
+        overhead=elapsed-validation-seconds
+        early=elapsed+CI_EARLY_OTHER_SECONDS
+        remaining=7*2*seconds+CI_HOSTED_OTHER_SECONDS
+        if early>CI_EARLY_GATE_SECONDS:reasons.append("early_gate_estimate_exceeds_cap")
+        if remaining>CI_SMOKE_SECONDS:reasons.append("hosted_remaining_estimate_exceeds_cap")
     else:
         reasons.append("neutral_warp_missing")
     return {"decision":"STOP" if reasons else "PROCEED","reasons":reasons,
             "variant_phase_estimated_seconds":round(phase,3),"variant_phase_cap_seconds":CI_VARIANT_PHASE_SECONDS,
             "bundle_estimated_bytes":extent,"bundle_cap_bytes":CI_BUNDLE_BYTES,
+            "early_validation_seconds":round(validation,3),
+            "early_other_measured_seconds":None if overhead is None else round(overhead,3),
             "early_gate_estimated_seconds":None if early is None else round(early,3),"early_gate_cap_seconds":CI_EARLY_GATE_SECONDS,
-            "hosted_estimated_seconds":None if hosted is None else round(hosted,3),"hosted_cap_seconds":CI_HOSTED_SECONDS}
+            "remaining_hosted_estimated_seconds":None if remaining is None else round(remaining,3),"remaining_hosted_cap_seconds":CI_SMOKE_SECONDS}
 
 
 def plan():
