@@ -164,9 +164,29 @@ def write_output(env, **rows):
             print(f"{key}={value}", file=file)
 
 
+def authorize(event, plan, env, checkout, api_factory):
+    # The YAML expression checks are case-insensitive. Classify the exact
+    # already-verified GitHub event and plan before trusting execution-plane
+    # variables. If they select the strict route, a bad runner identity,
+    # ordered checkout, attempt or producer is a failure, never a fallback.
+    if not selected(event, plan, event_name=plan.get("event"),
+                    repository=(event.get("repository") or {}).get("full_name"),
+                    delivery=env.get("TRIAL_DELIVERY"), source=env.get("TRIAL_SOURCE")):
+        write_output(env, route="legacy")
+        return
+    identity(event, plan, env, checkout())
+    api = api_factory(REPO, env["GH_TOKEN"], time.monotonic() + 60)
+    run = int(env["GITHUB_RUN_ID"])
+    needs = {"gpu-ready": json.loads(env["TRIAL_READY"], object_pairs_hook=smoke._unique_object)}
+    ready, transfers = producer(plan, needs, run, api.jobs(run, 1),
+                                lambda identifier: api.get("/actions/artifacts/" + identifier))
+    write_output(env, route="strict", ready_job=ready,
+                 **{role + "_archive_sha": parts[2] for role, parts in transfers.items()})
+
+
 def exercise(executables, scratch, diagnostic, plan, env, source):
     run, ready = env["GITHUB_RUN_ID"], env.get("TRIAL_READY_JOB")
-    need(env.get("TRIAL_AUTHORIZED") == "true" and number(ready), "missing gpu-ready authorization")
+    need(env.get("TRIAL_ROUTE") == "strict" and number(ready), "missing gpu-ready authorization")
     inputs = []
     for role in ROLES:
         identifier, digest_value, archive = (env.get("TRIAL_" + role.upper() + suffix)
@@ -241,17 +261,11 @@ def main():
     env = os.environ
     event = json.loads(Path(env["GITHUB_EVENT_PATH"]).read_bytes(), object_pairs_hook=smoke._unique_object)
     plan = json.loads(env["PLAN"], object_pairs_hook=smoke._unique_object)
-    source = identity(event, plan, env, checkout_identity())
     check(plan)
     if args.command == "authorize":
-        api = Api(REPO, env["GH_TOKEN"], time.monotonic() + 60)
-        run = int(env["GITHUB_RUN_ID"])
-        needs = {"gpu-ready": json.loads(env["TRIAL_READY"], object_pairs_hook=smoke._unique_object)}
-        ready, transfers = producer(plan, needs, run, api.jobs(run, 1),
-                                    lambda identifier: api.get("/actions/artifacts/" + identifier))
-        write_output(env, selected="true", ready_job=ready,
-                     **{role + "_archive_sha": parts[2] for role, parts in transfers.items()})
+        authorize(event, plan, env, checkout_identity, Api)
     else:
+        source = identity(event, plan, env, checkout_identity())
         exercise(args.executables, args.scratch, args.diagnostic, plan, env, source)
 
 

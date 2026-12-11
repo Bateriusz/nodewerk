@@ -35,7 +35,7 @@ def route():
     return event, plan, env
 
 
-@pytest.mark.parametrize("case", ["exact", "other-pr", "foreign", "branch", "activated-manual", "schedule",
+@pytest.mark.parametrize("case", ["exact", "other-pr", "foreign", "branch", "case-variant-ref", "activated-manual", "schedule",
                                    "non-ready", "closed", "base-ref", "explicit-source", "explicit-delivery",
                                    "label-delivery", "wrong-planned-event"])
 def test_warp_trial_exact_route_keeps_other_routes_legacy(case):
@@ -44,6 +44,7 @@ def test_warp_trial_exact_route_keeps_other_routes_legacy(case):
     if case == "other-pr": event["number"] = pr["number"] = 180
     if case == "foreign": pr["head"]["repo"]["full_name"] = "Example/nodewerk"
     if case == "branch": pr["head"]["ref"] += "-copy"
+    if case == "case-variant-ref": pr["head"]["ref"] = trial.BRANCH.upper()
     if case == "activated-manual": env["GITHUB_EVENT_NAME"] = "workflow_dispatch"
     if case == "schedule": env["GITHUB_EVENT_NAME"] = "schedule"
     if case == "non-ready": event["action"] = "synchronize"
@@ -129,6 +130,53 @@ def test_warp_trial_authenticates_current_gpu_ready_and_immutable_inputs(fault):
             trial.producer(plan, needs, RUN, jobs, artifacts.__getitem__)
 
 
+@pytest.mark.parametrize("case", ["strict", "case-variant-ref", "case-variant-rerun", "label-delivery",
+                                 "wrong-runner-repo", "wrong-ordered-parents", "selected-attempt-two",
+                                 "stale-selected-producer"])
+def test_warp_trial_prefilter_success_distinguishes_legacy_from_rejected_selected_candidate(tmp_path, case):
+    event, plan, env = route()
+    needs, jobs, artifacts = ready_fixture(plan)
+    recorder = tmp_path / "outputs"
+    env.update(GITHUB_OUTPUT=str(recorder), GH_TOKEN="test only")
+    if case.startswith("case-variant"):
+        # GitHub expression comparison is case-insensitive, so the selector
+        # can get here despite a branch name that is not the authorized ref.
+        event["pull_request"]["head"]["ref"] = trial.BRANCH.upper()
+        assert event["pull_request"]["head"]["ref"].lower() == trial.BRANCH
+    if case == "label-delivery":
+        event["pull_request"]["labels"] = [{"name": "deliver:gpu"}]
+        plan["delivery"] = "gpu"
+    if case == "wrong-runner-repo": env["GITHUB_REPOSITORY"] = trial.REPO.upper()
+    if case in ("case-variant-rerun", "selected-attempt-two"): env["GITHUB_RUN_ATTEMPT"] = "2"
+    if case == "stale-selected-producer": needs["gpu-ready"]["outputs"]["receipt"] = "0"*64
+    env["TRIAL_READY"] = json.dumps(needs["gpu-ready"])
+    stages = []
+
+    def checkout():
+        stages.append("checkout")
+        parents = (HEAD, MAIN) if case == "wrong-ordered-parents" else (MAIN, HEAD)
+        return MERGE, TREE, parents
+
+    def fake_api(repo, token, deadline):
+        assert (repo, token) == (trial.REPO, "test only")
+        stages.append("producer")
+        return SimpleNamespace(jobs=lambda run, attempt: jobs,
+                               get=lambda url: artifacts[url.rsplit("/", 1)[1]])
+
+    if case in ("case-variant-ref", "case-variant-rerun", "label-delivery"):
+        trial.authorize(event, plan, env, checkout, fake_api)
+        assert not stages and recorder.read_text() == "route=legacy\n"
+    elif case == "strict":
+        trial.authorize(event, plan, env, checkout, fake_api)
+        assert stages == ["checkout", "producer"]
+        assert recorder.read_text().splitlines()[:2] == ["route=strict", "ready_job=9"]
+    else:
+        with pytest.raises(ValueError):
+            trial.authorize(event, plan, env, checkout, fake_api)
+        assert not recorder.exists()  # neither renderer route has been authorized
+        assert stages == (["checkout", "producer"] if case == "stale-selected-producer" else ["checkout"])
+
+
 def local_executables(root, *, wrong_embedded=False):
     root.mkdir()
     rows = []
@@ -164,7 +212,7 @@ def test_warp_trial_retains_bounded_attempt_evidence_without_masking_first_error
         outputs = needs["gpu-ready"]["outputs"]
         env[f"TRIAL_{key}_ID"], env[f"TRIAL_{key}_DIGEST"] = outputs[role + "_id"], outputs[role + "_digest"]
         env[f"TRIAL_{key}_ARCHIVE_SHA"] = artifacts[outputs[role + "_id"]]["digest"]
-    env.update(TRIAL_READY_JOB="9", TRIAL_AUTHORIZED="true")
+    env.update(TRIAL_READY_JOB="9", TRIAL_ROUTE="strict")
     marker = tmp_path / "outputs"
     env["GITHUB_OUTPUT"] = str(marker)
     operations, launches = [], []
@@ -238,8 +286,10 @@ def test_warp_trial_workflow_keeps_normal_order_and_explicit_safe_upload():
     section = workflow.split("  gpu-runtime:", 1)[1].split("  gpu-bundles:", 1)[0]
     assert section.count("python tools/nw11_warp_smoke.py --executables build/nw11-artifacts --output build/nw11-warp") == 1
     assert "steps.nw179_authorize.outcome == 'skipped'" in section
-    assert "steps.nw179_authorize.outcome == 'success'" in section
-    assert "TRIAL_AUTHORIZED: " in section
+    assert "(steps.nw179_authorize.outcome == 'success' && steps.nw179_authorize.outputs.route == 'legacy')" in section
+    assert "if: steps.nw179_authorize.outcome == 'success' && steps.nw179_authorize.outputs.route == 'strict'" in section
+    assert "outputs.route != 'legacy'" in section and "outputs.route != 'strict'" in section
+    assert "TRIAL_ROUTE: " in section
     assert "inputs.source == '' && inputs.delivery == ''" in section
     assert "fromJSON(needs.plan.outputs.plan).delivery == 'none'" in section
     assert section.index("nw179_warp_trial.py authorize") < section.index("Download authenticated gpu")

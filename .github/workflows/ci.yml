@@ -3543,6 +3543,13 @@ jobs:
         TRIAL_SOURCE: ${{ inputs.source }}
         TRIAL_DELIVERY: ${{ inputs.delivery }}
       run: python tools/ci/nw179_warp_trial.py authorize
+    - name: Reject a successful authorizer without an explicit route
+      if: >-
+        steps.nw179_authorize.outcome == 'success'
+        && steps.nw179_authorize.outputs.route != 'legacy'
+        && steps.nw179_authorize.outputs.route != 'strict'
+      shell: bash
+      run: exit 1
     - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       with:
         path: build/nw11-artifacts
@@ -3580,13 +3587,15 @@ jobs:
         python tools/nw11_embed_production.py --proof build/nw11-common-proof @sizeArgs --executables build/nw11-artifacts/independent --commit "${{ fromJSON(needs.plan.outputs.plan).revision }}"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     - name: Exercise headless common and fallback D3D12 commands on WARP
-      if: steps.nw179_authorize.outcome == 'skipped'
+      if: >-
+        steps.nw179_authorize.outcome == 'skipped'
+        || (steps.nw179_authorize.outcome == 'success' && steps.nw179_authorize.outputs.route == 'legacy')
       run: python tools/nw11_warp_smoke.py --executables build/nw11-artifacts --output build/nw11-warp
     - name: Exercise only the four authenticated PR179 hosted WARP arms
       id: nw179_trial
-      if: steps.nw179_authorize.outcome == 'success'
+      if: steps.nw179_authorize.outcome == 'success' && steps.nw179_authorize.outputs.route == 'strict'
       env:
-        TRIAL_AUTHORIZED: ${{ steps.nw179_authorize.outputs.selected }}
+        TRIAL_ROUTE: ${{ steps.nw179_authorize.outputs.route }}
         TRIAL_SOURCE: ${{ inputs.source }}
         TRIAL_DELIVERY: ${{ inputs.delivery }}
         TRIAL_READY_JOB: ${{ steps.nw179_authorize.outputs.ready_job }}
@@ -3622,7 +3631,8 @@ jobs:
     - name: Retain bounded PR179 hosted diagnostics separately
       id: nw179_diagnostics
       if: >-
-        !cancelled() && steps.nw179_authorize.outputs.selected == 'true'
+        !cancelled() && steps.nw179_authorize.outcome == 'success'
+        && steps.nw179_authorize.outputs.route == 'strict'
         && steps.nw179_trial.outputs.attempted == 'true' && steps.nw179_trial.outputs.retained == 'true'
       uses: actions/upload-artifact@v4
       with:
