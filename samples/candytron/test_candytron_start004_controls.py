@@ -50,7 +50,7 @@ class ClockControls(unittest.TestCase):
             # One valid interior Spline 11 RGB key: entry/last and the three
             # old midpoint observations alone cannot distinguish this edit.
             ("start004.nwgraph", r'5961,\"value_q16\":[-65024,-65024,-65280]',
-             r'5961,\"value_q16\":[-64768,-65024,-65280]', "start004 stock child: canonical source mismatch"),
+             r'5961,\"value_q16\":[-64768,-65024,-65280]', "start004 live child: canonical source mismatch"),
         ]
         for file, old, new, message in cases:
             with self.subTest(file=file, control=new), tempfile.TemporaryDirectory() as tmp:

@@ -38,6 +38,8 @@ NAME = "start004-projection.nwgraph"
 MASTER, STOCK = "candytron.nwgraph", "start004.nwgraph"
 SOURCE_COMMIT = "36c29016f85bb150cdd8e0b1576df3211851ca7e"
 SOURCE_TREE = "bd8472120bdc6277427c98033891ba1f74a2e1eb"
+LIVE_CHILD_BYTES = 228324
+LIVE_CHILD_SHA256 = "ef79d55112a9ae93afbbf845928a406512a1b670245cc945c85277363fd29576"
 PEERS = frozenset((
     "blau_raum_fx0.nwgraph", "blau_raum_fx8.nwgraph", "blau_raum_fx8_2.nwgraph", "blau_raum_fx9.nwgraph",
     "blau_raum_fxs.nwgraph", "bunt.nwgraph", "neutral-clock.song.json", "rotate_josie_fx.nwgraph",
@@ -115,14 +117,32 @@ def authenticated_sources():
     need(len(manifest) <= 4096 and json.loads(manifest) ==
          dict(main=SOURCE_COMMIT, tree=SOURCE_TREE, inputs=authority),
          "staging manifest differs from independently pinned Git source")
-    folder = ROOT / "samples/candytron"
-    for name, raw in originals.items():
+    current_sources(originals)
+    return originals
+
+
+def current_sources(originals):
+    """The one admitted live replacement does not rewrite historical authority."""
+    folder, current = ROOT / "samples/candytron", {}
+    for name, original in originals.items():
         path = folder / name
         need(path.is_file() and not path.is_symlink() and path.resolve().parent == folder.resolve(),
              "checkout peer is not an ordinary confined file")
+        size = LIVE_CHILD_BYTES if name == STOCK else len(original)
         with path.open("rb") as stream:
-            need(stream.read(len(raw) + 1) == raw, "checkout peer differs from historical source: " + name)
-    return originals
+            raw = stream.read(size + 1)
+        if name == STOCK:
+            need(len(raw) == LIVE_CHILD_BYTES and sha(raw) == LIVE_CHILD_SHA256,
+                 "live child differs from the admitted source")
+        else:
+            need(raw == original, "checkout peer differs from historical source: " + name)
+        current[name] = raw
+    fixture = FIXTURE / NAME
+    need(fixture.is_file() and not fixture.is_symlink() and fixture.resolve().parent == FIXTURE.resolve(),
+         "reviewed fixture is not an ordinary confined file")
+    with fixture.open("rb") as stream:
+        need(stream.read(LIVE_CHILD_BYTES + 1) == current[STOCK], "live child differs from reviewed fixture")
+    return current
 
 
 def independent_x(tick):

@@ -21,8 +21,13 @@ layer are unchanged. Reusable arithmetic controls are in
 
 The test stages a disposable same-directory companion film from the exact
 authority manifest and replaces only clip_02, clip_08 and clip_11 production
-references. It never modifies or enrolls a production sample. A separate
-neutral gap control leaves the middle track window unassigned.
+references. It never modifies or enrolls a production sample. The separate
+[issue #184 promotion](https://github.com/Bateriusz/nodewerk/issues/184) places
+these exact actual-color bytes at the existing production path
+`samples/candytron/start004.nwgraph`. The immutable original manifest and SDF
+Spline 11 oracle remain unchanged; both live and fixture bytes must match the
+explicit admitted pin. A separate neutral gap control leaves the middle
+track window unassigned.
 
 Run `python -m pytest -q tests/test_nw06_start004_projection.py`. The checks
 cover editable admission and round-trip, generated shader roles and clock

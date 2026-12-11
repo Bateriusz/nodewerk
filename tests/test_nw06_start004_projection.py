@@ -45,6 +45,8 @@ MAX_CANDIDATE = 1 << 20
 SOURCE_COMMIT = "36c29016f85bb150cdd8e0b1576df3211851ca7e"
 SOURCE_TREE = "bd8472120bdc6277427c98033891ba1f74a2e1eb"
 SOURCE_DIRECTORY = "samples/candytron"
+ADMITTED_BYTES = 228324
+ADMITTED_SHA256 = "ef79d55112a9ae93afbbf845928a406512a1b670245cc945c85277363fd29576"
 
 
 def document():
@@ -92,8 +94,17 @@ def source_bytes():
         path = SAMPLE / name
         assert path.is_file() and not path.is_symlink() and path.resolve().parent == SAMPLE
         with path.open("rb") as stream:
-            raw = stream.read(expected["bytes"] + 1)
-        assert raw == pinned[name], f"checkout peer differs from independently pinned Git source: {name}"
+            raw = stream.read((ADMITTED_BYTES if name == STOCK else expected["bytes"]) + 1)
+        if name == STOCK:
+            assert len(raw) == ADMITTED_BYTES and sha256(raw).hexdigest() == ADMITTED_SHA256, (
+                "live start004 differs from the admitted raster source")
+            fixture = FIXTURE / NAME
+            assert fixture.is_file() and not fixture.is_symlink() and fixture.resolve().parent == FIXTURE
+            with fixture.open("rb") as stream:
+                assert stream.read(ADMITTED_BYTES + 1) == raw, "live start004 differs from the reviewed fixture"
+        else:
+            assert raw == pinned[name], f"checkout peer differs from independently pinned Git source: {name}"
+    # Historical Spline 11 remains owned by the original SDF blob, not live STOCK.
     return pinned
 
 
@@ -144,7 +155,8 @@ def signed_x(phase):
 def test_source_recipes_and_late_layer_are_exact():
     original = source_bytes()
     doc = document()
-    stock = compiler.load_graph(SAMPLE / STOCK)
+    stock, diagnostics = compiler.parse_graph_text(original[STOCK].decode("utf-8"), source_name="historical " + STOCK)
+    assert stock is not None and not diagnostics
     donor = compiler.load_graph(SAMPLE / "bunt.nwgraph")
     assert sha256(original[STOCK]).hexdigest() == "48864d448e0d44cf677b56dce2016ace6df8e614b4d45198616d20e39eda60e4"
     assert sha256(original["bunt.nwgraph"]).hexdigest() == "e34fd960603753e070ab716ea3385ce8857b45365f564dcc513aac4853f44e68"
@@ -382,6 +394,7 @@ def test_linked_companion_uses_real_compiler_route_and_preserves_stock_peers(tmp
 def test_jointly_resealed_equal_length_peer_fails_independent_git_authority(tmp_path, monkeypatch):
     original = source_bytes()
     published = json.loads((FIXTURE / "source-authority.json").read_bytes())
+    admitted = (FIXTURE / NAME).read_bytes()
     sample = tmp_path / "mutable-sample"
     fixture = tmp_path / "mutable-fixture"
     sample.mkdir()
@@ -393,7 +406,8 @@ def test_jointly_resealed_equal_length_peer_fails_independent_git_authority(tmp_
     # This is still a valid document, with a harmless-looking layout change.
     assert compiler.parse_graph_text(changed.decode("utf-8"))[0] is not None
     for peer, data in original.items():
-        (sample / peer).write_bytes(changed if peer == name else data)
+        (sample / peer).write_bytes(admitted if peer == STOCK else changed if peer == name else data)
+    (fixture / NAME).write_bytes(admitted)
     manifest_path = fixture / "source-authority.json"
     manifest_path.write_text(json.dumps(published), encoding="utf-8")
     monkeypatch.setattr(sys.modules[__name__], "SAMPLE", sample)
