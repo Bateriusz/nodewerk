@@ -97,3 +97,58 @@ verification is mocked. No compiler, DXC, hardware readback or hosted job was
 run. YAML ordinals identify pinned source steps, not GitHub runtime producer
 IDs or immutable uploads. Release-sample scheduling and all workflow triggers
 and gates remain untouched.
+
+## Local Windows resource review
+
+`windows_resource_review.py` is a pure calculator for **supplied fixture
+observations**, not a Windows collector, runner admission service, or stock
+receipt producer. Its output always says `enabled: false` and
+`source: unverified-local-fixture`. It does not guess a worker count or change
+an unsupported request to a smaller configuration. It applies only to
+native CPU-build study cases; serial WARP/reader/physical checks are outside
+the compute pool. The existing stock worker, Ninja and toolchain policies
+remain authoritative for their current users.
+
+An eventual pinned CPython 3.12 collector needs to establish all of the
+following before a separate review and bounded real Windows child smoke:
+
+- Separate host logical count from the actual process masks. Use processor
+  group APIs and `GetProcessAffinityMask` only when the current process
+  and active system resolve to one group. Windows Server 2022 and later
+  can span groups by default; a primary group mask is not multi-group
+  proof. See [processor groups](https://learn.microsoft.com/windows/win32/procthread/processor-groups)
+  and [process affinity](https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-getprocessaffinitymask).
+- Query `GetProcessDefaultCpuSets`, `GetProcessDefaultCpuSetMasks` and
+  `GetSystemCpuSetInformation` against the same process and handle. Observe
+  the Win32 return status, required count/length, and platform ABI; a
+  successful empty default is not a failed query. Compare default IDs and
+  group masks when both are present, and use the correct target-process
+  allocation flag to exclude CPU sets reserved elsewhere. A parked CPU is not
+  itself a reservation. See [CPU Sets](https://learn.microsoft.com/windows/win32/procthread/cpu-sets)
+  and [system CPU set information](https://learn.microsoft.com/windows/win32/api/processthreadsapi/nf-processthreadsapi-getsystemcpusetinformation).
+- Use `IsProcessInJob` to distinguish observed non-membership from a failed
+  query. In a job, `QueryInformationJobObject(NULL,` CPU-rate class `)`
+  exposes only the immediate associated job. A relative hard cap or min/max
+  ceiling gives an optimistic system-size upper bound, sufficient to reject
+  a wider request, never proof of the available allocation; a parent may
+  narrow it. Weights/soft rates are not hard capacity. Do not query
+  privileged handles, alter affinity, or change containment to infer capacity.
+  A preregistered unresolved-ancestor fixture profile can screen at most
+  two requested aggregate slots, and unreadable immediate membership/rate
+  remains ineligible. Four-slot cells are not admitted with unknown ancestors.
+  See [Job Object query](https://learn.microsoft.com/windows/win32/api/jobapi2/nf-jobapi2-queryinformationjobobject)
+  and [CPU-rate control](https://learn.microsoft.com/windows/win32/api/winnt/ns-winnt-jobobject_cpu_rate_control_information).
+- Retain enough physical/commit reserve and independently justified memory
+  envelope for the requested per-shard work. `GlobalMemoryStatusEx`
+  available physical and reported process/system commit are distinct; do
+  not relabel either as whole-job commit headroom. Keep applicable known
+  Job memory bounds, and separately establish inherited child-process caps,
+  actual compiler/Ninja/DXC concurrency, memory pressure and cleanup before
+  enabling jobs. See [MEMORYSTATUSEX](https://learn.microsoft.com/windows/win32/api/sysinfoapi/ns-sysinfoapi-memorystatusex).
+
+The fixture checker compares two adjacent observations for the same process,
+rejects changed CPU evidence, takes conservative memory observations, and
+keeps the existing 1×4 stock RAM floor plus the stated configuration's reserve.
+These are screening controls, not runner slots, throughput, a guaranteed
+memory envelope, or hosted proof. No host API, WARP, PE, release-sample,
+Ready, or performance test was run for this slice.
