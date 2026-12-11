@@ -108,7 +108,7 @@ def bind_hosted_inputs(args,receipt):
     need(re.fullmatch(r"[0-9a-f]{40}",args.expected_revision) and args.expected_revision==revision,
          "expected revision differs from the checked-out source")
     roots=("CMakeLists.txt","CMakePresets.json","src","tools","schemas","cmake","shaders",
-           "fixtures/nw04_package_player","samples/debris-village-study")
+           "fixtures/nw04_package_player","fixtures/nw06/retained-clothing","samples/debris-village-study")
     need(not native_inputs.git(ROOT,"diff","--name-only","HEAD","--",*roots),
          "tracked native or authored source changed")
     identity=native_inputs.toolchain(ROOT,args.bootstrap_provenance.resolve(),args.dxc.resolve(),revision)
@@ -235,7 +235,7 @@ def execute(args,receipt):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--source",type=Path,default=ROOT/"samples/debris-village-study/red-house-fragments.nwgraph")
+    parser.add_argument("--source",type=Path,default=ROOT/"fixtures/nw06/retained-clothing/full-red-v1.nwgraph")
     parser.add_argument("--reader",type=Path,required=True)
     parser.add_argument("--dxc",type=Path,required=True)
     parser.add_argument("--output",type=Path,required=True)

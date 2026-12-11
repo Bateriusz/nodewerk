@@ -49,7 +49,13 @@ PROGRAM = {"cs_6_0":0x50060,"vs_6_0":0x10060,"ps_6_0":0x00060}
 
 
 def role_contract(entry, target, group, family):
-    need(type(entry) is str and entry in ROLES and ROLES[entry]==(target,tuple(group),family),
+    expected=ROLES.get(entry) if type(entry) is str else None
+    # Retained v2 has its own closed family while preserving the same finite
+    # shader stages and entry-point grammar. Exact source replay still binds
+    # every generated role; a v2 suffix on any unrelated family is rejected.
+    if expected is not None and expected[2] in retained.FAMILIES and family==expected[2]+".v2":
+        expected=(*expected[:2],family)
+    need(expected==(target,tuple(group),family),
          "unsupported entry, target, thread group or family")
     return entry.encode("ascii")
 

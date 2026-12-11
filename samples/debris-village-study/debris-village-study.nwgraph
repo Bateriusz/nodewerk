@@ -108,7 +108,7 @@ node red_house_fragments nw.film.clip@1.0.0 frequency=initialization residency=l
   param duration 705097
   param label "Render-to-texture: red house fragments (authored slice)"
   param local_start 0
-  param production red-house-fragments.nwgraph
+  param production retained-facades.nwgraph
   input previous breakout_wall.out
 node shot nw.film.clip@1.0.0 frequency=initialization residency=logical
   param duration 235033

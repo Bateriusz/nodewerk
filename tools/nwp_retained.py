@@ -1,6 +1,7 @@
 """Closed ownership for the retained RGB and rigid-fragment wire program."""
 from dataclasses import astuple, dataclass
 import struct
+from types import SimpleNamespace
 
 from nwp_raster import (
     D32, FLOAT4, RGBA8, UINT, NEW_PIPELINE, RasterOwnership, _args, _exact,
@@ -9,8 +10,9 @@ from nwp_raster import (
 
 import nw06_retained_layout as abi
 
-INIT, SURFACE, OUTPUT, FAMILIES = abi.INIT, abi.SURFACE, abi.OUTPUT, abi.FAMILIES
+INIT, SURFACE, OUTPUT, FAMILIES = abi.INIT, abi.SURFACE, abi.OUTPUT, abi.ALL_FAMILIES
 TYPE = abi.TABLE_TYPE
+TYPES = abi.TABLE_TYPES
 PREFIX = "nw.buffer.init."
 HEADER = struct.Struct("<4I")
 ROW = struct.Struct(f"<{abi.DRAW_WORDS}I")
@@ -60,7 +62,7 @@ class Draw:
 def decode(payload):
     require(len(payload) >= HEADER.size, "truncated retained draw table")
     magic, version, count, table = HEADER.unpack_from(payload)
-    require(magic == abi.DRAW_MAGIC and version == abi.DRAW_VERSION and 17 <= count <= abi.MAX_DRAWS and table
+    require((magic,version) in ((abi.DRAW_MAGIC,1),(abi.V2_DRAW_MAGIC,2)) and 17 <= count <= abi.MAX_DRAWS and table
             and len(payload) == HEADER.size + ROW.size * count, "invalid retained draw table header or size")
     rows = []
     for i in range(count):
@@ -69,11 +71,17 @@ def decode(payload):
     return table, tuple(rows)
 
 
+def table_version(payload):
+    decode(payload)
+    return HEADER.unpack_from(payload)[1]
+
+
 def relocate(payload, resource_ids, root_ids, shader_ids):
     """Map every resource, shader and root field, including the owning table."""
     table, rows = decode(payload)
     rid = resource_ids[table]
-    result = bytearray(HEADER.pack(abi.DRAW_MAGIC, abi.DRAW_VERSION, len(rows), rid))
+    magic,version,_,_=HEADER.unpack_from(payload)
+    result = bytearray(HEADER.pack(magic, version, len(rows), rid))
     for row in rows:
         words = list(astuple(row)[:27])
         for field in abi.RESOURCE_WORDS:
@@ -87,7 +95,7 @@ def relocate(payload, resource_ids, root_ids, shader_ids):
 
 
 def present(package):
-    return (any(p.type == TYPE for p in package.parameters)
+    return (any(p.type in TYPES for p in package.parameters)
             or any(r.pass_family in FAMILIES for r in package.resources)
             or any(r.family in FAMILIES for r in (*package.root_signatures, *package.shaders))
             or any(i.opcode in INIT_GRAPHICS for i in package.initialization))
@@ -97,31 +105,34 @@ def descriptor_shape(r):
     if r.binding_space or r.flags or r.array_size != 1 or r.mip_levels != 1:
         return False
     slot = r.binding_slot
-    if r.pass_family == INIT:
+    v2=r.pass_family in abi.V2_FAMILIES
+    maximum_fragments=abi.MAX_V2_FRAGMENTS if v2 else abi.MAX_FRAGMENTS
+    maximum_triangles=abi.MAX_V2_PRODUCER_TRIANGLES if v2 else abi.MAX_PRODUCER_TRIANGLES
+    if r.pass_family in (INIT,abi.V2_INIT):
         if r.kind != "buffer" or r.width or r.height or r.depth or not 0 <= slot < len(abi.BUFFER_ROLES):
             return False
         if (r.name, r.usage, r.format) != abi.BUFFER_ROLES[slot]:
             return False
         size = r.size_bytes
         sizes = {
-            1: (32**3 * 4, 32**3 * 4), 2: (24 * 32, 24 * 32 * abi.MAX_FRAGMENTS),
-            3: (36 * 4, 36 * 4 * abi.MAX_FRAGMENTS), 4: (32, 32 * abi.MAX_FRAGMENTS),
-            5: (64, 64 * abi.MAX_FRAGMENTS), 6: (3 * 32, 3 * 32 * abi.MAX_PRODUCER_TRIANGLES),
-            7: (3 * 4, 3 * 4 * abi.MAX_PRODUCER_TRIANGLES), 8: (4 * abi.IMAGE_TEXELS, 4 * abi.IMAGE_TEXELS),
+            1: (32**3 * 4, 32**3 * 4), 2: (24 * 32, 24 * 32 * maximum_fragments),
+            3: (36 * 4, 36 * 4 * maximum_fragments), 4: (32, 32 * maximum_fragments),
+            5: (64, 64 * maximum_fragments), 6: (3 * 32, 3 * 32 * maximum_triangles),
+            7: (3 * 4, 3 * 4 * maximum_triangles), 8: (4 * abi.IMAGE_TEXELS, 4 * abi.IMAGE_TEXELS),
             9: (8 * abi.IMAGE_TEXELS, 8 * abi.IMAGE_TEXELS), 10: (20, 20),
         }
         if slot == 0:
             return HEADER.size + 17 * ROW.size <= size <= HEADER.size + abi.MAX_DRAWS * ROW.size and (size - HEADER.size) % ROW.size == 0
         unit, maximum = sizes[slot]
         return unit <= size <= maximum and size % unit == 0
-    if r.pass_family != SURFACE or r.kind != "texture2d" or r.depth or not 0 <= slot < len(abi.TARGET_ROLES):
+    if r.pass_family not in (SURFACE,abi.V2_SURFACE) or r.kind != "texture2d" or r.depth or not 0 <= slot < len(abi.TARGET_ROLES):
         return False
     if (r.name, r.usage, r.format) != abi.TARGET_ROLES[slot] or r.size_bytes != 4 * r.width * r.height:
         return False
     return (2 <= r.width <= 8192 and 2 <= r.height <= 8192) if slot in (2, 3) else (r.width, r.height) == (512, 512)
 
 
-def resource_spec(counts, fragments, rows, extent):
+def resource_spec(counts, fragments, rows, extent, version=1):
     """Role slot and exact allocation dimensions indexed by an abstract ID."""
     result = {
         abi.TABLE: (INIT, 0, HEADER.size + len(rows) * ROW.size),
@@ -140,7 +151,7 @@ def resource_spec(counts, fragments, rows, extent):
         slots = ((INIT, 6, count * 32), (INIT, 7, count * 4), (SURFACE, 0, 4 * 512**2),
                  (SURFACE, 1, 4 * 512**2), (INIT, 8, 4 * abi.IMAGE_TEXELS), (INIT, 9, 8 * abi.IMAGE_TEXELS))
         result.update(zip(abi.producer_resources(i), slots, strict=True))
-    return result
+    return {rid:(family+".v2" if version==2 else family,slot,size) for rid,(family,slot,size) in result.items()}
 
 
 def _reference(kind, value):
@@ -150,8 +161,10 @@ def _reference(kind, value):
 class Program:
     """Validate emitted commands while learning an injective per-bank ID map."""
 
-    def __init__(self, resources, roots, shaders):
+    def __init__(self, resources, roots, shaders, version=1):
         self.resources, self.roots, self.shaders = resources, roots, shaders
+        self.version=version
+        self.init_family,self.surface_family,self.output_family=(abi.V2_INIT,abi.V2_SURFACE,abi.V2_OUTPUT) if version==2 else (INIT,SURFACE,OUTPUT)
         self.ids = {"resource_ref": {1: 1, 2: 2}, "shader_ref": {}, "root_signature_ref": {}}
         self.bindings = set()
         self.rootspec = {}
@@ -170,6 +183,8 @@ class Program:
         return Cursor(self, ops, at, end)
 
     def bind_table(self, actual_rows):
+        if self.version==2:
+            return self.bind_table_v2(actual_rows)
         producer_rows = actual_rows[:-16]
         fragment_count, remainder = divmod(actual_rows[-1].vertex_count, 24)
         require(fragment_count and not remainder and fragment_count <= abi.MAX_FRAGMENTS, "retained receiver vertex capacity")
@@ -206,6 +221,53 @@ class Program:
                 self.bind(kind, a, b)
         return rows, counts, fragment_count
 
+    def bind_table_v2(self, actual_rows):
+        """Derive finite partitions first; then bind every typed row field."""
+        start=next((i for i,row in enumerate(actual_rows) if row.phase!=0),len(actual_rows))
+        producer_rows=actual_rows[:start]
+        counts=[];producers=[];pos=0
+        states={ident:name for name,ident in abi.MATERIAL_STATES.items()}
+        for image in range(abi.MAX_IMAGES):
+            if pos==len(producer_rows):break
+            ranges=[];palette={};vertices=0;darken=False
+            while pos<len(producer_rows) and producer_rows[pos].image==image:
+                row=producer_rows[pos]
+                require(row.first_index==row.first_vertex==vertices and row.index_count==row.vertex_count and
+                        row.index_count>0 and row.index_count%3==0,"retained v2 producer ranges do not partition its mesh")
+                require(row.material<=65535 and row.state in states and
+                        (row.material not in palette or palette[row.material]["state"]==states[row.state]),
+                        "retained v2 material role or state differs between source ranges")
+                darken=darken or row.state==abi.DARKEN
+                require(not darken or row.state==abi.DARKEN,"retained v2 darkening ranges are not terminal")
+                palette[row.material]=dict(id=row.material,state=states[row.state])
+                ranges.append(dict(material=row.material,first_index=row.first_index,index_count=row.index_count,
+                                   first_vertex=row.first_vertex,vertex_count=row.vertex_count))
+                vertices+=row.index_count;pos+=1
+            require(ranges and len(palette)<=32 and vertices<=3*abi.MAX_V2_PRODUCER_TRIANGLES,
+                    "retained v2 producer capacity")
+            counts.append(vertices)
+            producers.append(SimpleNamespace(ranges=ranges,palette=tuple(palette.values())))
+        count=len(producers)
+        require(pos==len(producer_rows) and 1<=count<=2 and len(actual_rows)==start+12+4*count and
+                sum(counts)<=3*abi.MAX_V2_PRODUCER_TRIANGLES,"retained v2 aggregate producer/frame capacity")
+        receivers=[];fragments=0;materials=set()
+        for index in range(count):
+            row=actual_rows[start+12+index]
+            size,remainder=divmod(row.vertex_count,24)
+            require(size>0 and not remainder and size<=abi.MAX_V2_FRAGMENTS-fragments and
+                    row.first_vertex==24*fragments and row.first_index==36*fragments and row.index_count==36*size and
+                    row.material<=65535 and row.material not in materials,"retained v2 receiver ranges or material ownership")
+            receivers.append(SimpleNamespace(faces=range(size),material=row.material))
+            materials.add(row.material);fragments+=size
+        rows=abi.draw_plan_v2(producers,receivers,0).rows
+        for expected,actual in zip(rows,actual_rows,strict=True):
+            flat=astuple(actual)[:27]+actual.reserved
+            for index,(requested,supplied) in enumerate(zip(expected,flat,strict=True)):
+                kind=("resource_ref" if index in abi.RESOURCE_WORDS else "shader_ref" if index in abi.SHADER_WORDS
+                      else "root_signature_ref" if index in abi.ROOT_WORDS else "u32")
+                self.bind(kind,requested,supplied)
+        return rows,counts,fragments
+
     def check_root(self, local):
         role = self.rootspec[local]
         actual = self.ids["root_signature_ref"][local]
@@ -218,7 +280,7 @@ class Program:
         ps = ("RetainedProducerPS", "RetainedShadowPS", "RetainedAmbientPS", "RetainedLightPS", "RetainedPostPS")[role]
         root = self.ids["root_signature_ref"][row[abi.ROOT]]
         sid = self.ids["shader_ref"][row[abi.VS if stage == "vs" else abi.PS]]
-        _shader(self.shaders[sid], SURFACE, root, vs if stage == "vs" else ps, f"{stage}_6_0", (1, 1, 1))
+        _shader(self.shaders[sid], self.surface_family, root, vs if stage == "vs" else ps, f"{stage}_6_0", (1, 1, 1))
 
 
 class Cursor:
@@ -251,7 +313,7 @@ class Cursor:
         if barrier is not None:
             self.barrier(*barrier)
         self.take(f"{role.phase}.dispatch", *(("u32", n) for n in role.dispatch), _reference("shader", role.id))
-        family = INIT if role.phase == "init" else OUTPUT
+        family = self.program.init_family if role.phase == "init" else self.program.output_family
         root = self.program.ids["root_signature_ref"][role.root]
         shader = self.program.shaders[self.program.ids["shader_ref"][role.id]]
         _shader(shader, family, root, role.entry, "cs_6_0", role.group)
@@ -288,6 +350,7 @@ class RetainedBank:
     body: tuple
     width: int
     height: int
+    version: int = 1
 
 
 def _creation_records(package):
@@ -332,14 +395,15 @@ def _check_creation(program, package, created, rows, begin):
         require(created["root_signature_ref"][root] < created["shader_ref"][rid], "retained pipeline precedes its root")
 
 
-def _validate_bank(package, table, draw_rows, resources, roots, shaders, created, uploads, bodies):
-    p = Program(resources, roots, shaders)
+def _validate_bank(package, table, draw_rows, resources, roots, shaders, created, uploads, bodies, version=1):
+    p = Program(resources, roots, shaders,version)
     p.bind("resource_ref", abi.TABLE, table)
     rows, counts, fragments = p.bind_table(draw_rows)
     color = resources[p.ids["resource_ref"][abi.COLOR]]
     width, height = extent = (color.width, color.height)
     require(width and height and resources[abi.PRESENTED].size_bytes == 16 * width * height, "retained output extent")
-    p.rootspec = {role.id: role for role in abi.root_roles(len(counts))}
+    root_roles=abi.root_roles_v2 if version==2 else abi.root_roles
+    p.rootspec = {role.id: role for role in root_roles(len(counts))}
     compute = abi.compute_roles(counts, fragments, rows, extent)
     init = package.initialization
     table_ref = ("u32", 0), ("string", "cbv_srv_uav"), _reference("resource", table)
@@ -374,21 +438,23 @@ def _validate_bank(package, table, draw_rows, resources, roots, shaders, created
     image_ids = [p.ids["resource_ref"][abi.producer_resources(i)[4]] for i in range(len(counts))]
     require(observed in image_ids, "retained output names an unowned image")
     observed_index = image_ids.index(observed)
-    p.rootspec = {role.id: role for role in abi.root_roles(len(counts), observed_index)}
+    p.rootspec = {role.id: role for role in root_roles(len(counts), observed_index)}
     output = abi.compute_roles(counts, fragments, rows, extent, observed_index)[-1]
     cursor = p.cursor(body, 0, len(body))
     cursor.take("frame.set_timeline", ("u32", 1), ("u64", 0))
     cursor.dispatch(compute[-2])
     cursor.barrier(4, abi.POSES)
     cursor.barrier(7, abi.POSES)
-    for row in rows[-16:-4]:
+    shadows=[row for row in rows if row[abi.ROLE]==abi.SHADOW_ROLE]
+    camera=[row for row in rows if row[abi.PHASE] and row[abi.ROLE]>=abi.AMBIENT_ROLE]
+    for row in shadows:
         cursor.targets("frame", row, (0, 0, 512, 512))
         cursor.set_root("frame", row[abi.ROOT], graphics=True)
         cursor.draw("frame", row)
-    for row in rows[-16:-4]:
+    for row in shadows:
         cursor.barrier(8, row[abi.TARGET_DEPTH])
-    cursor.targets("frame", rows[-4])
-    for row in rows[-4:]:
+    cursor.targets("frame", camera[0])
+    for row in camera:
         if row[abi.ROLE]==abi.POST_ROLE:
             cursor.barrier(8, row[abi.IMAGE])
         cursor.set_root("frame", row[abi.ROOT], graphics=True)
@@ -396,20 +462,20 @@ def _validate_bank(package, table, draw_rows, resources, roots, shaders, created
     cursor.dispatch(output, barrier=(4, abi.PRESENTED))
     require(cursor.pos == len(body), "unexpected command after retained output")
 
-    specs = resource_spec(counts, fragments, rows, extent)
+    specs = resource_spec(counts, fragments, rows, extent,version)
     require(set(p.ids["resource_ref"]) == {1, 2, *specs}, "incomplete retained storage roles")
     for local, (family, slot, size) in specs.items():
         r = resources[p.ids["resource_ref"][local]]
         require(descriptor_shape(r) and (r.pass_family, r.binding_slot, r.size_bytes) == (family, slot, size),
                 "retained resource role or checked capacity differs")
-        if slot in (2, 3) and family == SURFACE:
+        if slot in (2, 3) and family == p.surface_family:
             require((r.width, r.height) == extent, "retained camera attachment extent differs")
     _check_creation(p, package, created, rows, first)
     used = {kind: frozenset(mapping.values()) for kind, mapping in p.ids.items()}
     used["resource_ref"] -= {1, 2}
     for kind, ids in used.items():
         init_span.update(created[kind][rid] for rid in ids)
-    bank = RetainedBank(table, draw_rows, used["resource_ref"], used["root_signature_ref"], used["shader_ref"], body, *extent)
+    bank = RetainedBank(table, draw_rows, used["resource_ref"], used["root_signature_ref"], used["shader_ref"], body, *extent,version)
     return bank, init_span, p.bindings
 
 
@@ -432,21 +498,25 @@ def parse_ownership(package):
              clock.timeline_start_frame, clock.timeline_end_frame, clock.timeline_step, clock.timeline_interpolation) ==
             (1, "time", "uint", "frame", 1, bytes(4), 0, 0, 0, "none"), "retained bank requires the ordinary shared clock")
     names = [p.name for p in package.parameters]
-    tables = {}
+    tables = {};versions={}
     for param in package.parameters:
-        if param.type != TYPE:
+        if param.type not in TYPES:
             continue
         table, rows = decode(param.value)
+        version=table_version(param.value)
+        require(param.type==(abi.V2_TABLE_TYPE if version==2 else TYPE),"retained draw type/version mismatch")
         require(table not in tables and names.count(param.name) == 1 and param.name == PREFIX + str(table) and
                 (param.phase, param.component_count * 4, param.timeline_start_frame, param.timeline_end_frame,
                  param.timeline_step, param.timeline_interpolation) == ("initialization", len(param.value), 0, 0, 0, "none"),
                 "invalid retained draw table association or phase")
         tables[table] = rows
+        versions[table]=version
     require(tables, "retained schedule has no typed draw authority")
 
     association = {}
     for rid, rows in tables.items():
-        first_argument = rows[-16].arguments
+        first_argument = next((row.arguments for row in rows if row.phase==1 and row.role==abi.SHADOW_ROLE),None)
+        require(first_argument is not None,"retained draw bank has no shadow rows")
         require(first_argument not in association, "two retained banks share an argument resource")
         association[first_argument] = rid
     frame = tuple(package.frame)
@@ -474,7 +544,7 @@ def parse_ownership(package):
     created = _creation_records(package)
     banks, owned_resources, owned_roots, owned_shaders, init_use, binds, spans = [], set(), set(), set(), set(), set(), []
     for table, rows in tables.items():
-        bank, bank_init, bank_views = _validate_bank(package, table, rows, resources, roots, shaders, created, uploads, visited[table])
+        bank, bank_init, bank_views = _validate_bank(package, table, rows, resources, roots, shaders, created, uploads, visited[table],versions[table])
         require(not (owned_resources & bank.resources or owned_roots & bank.roots or
                      owned_shaders & bank.shaders or init_use & bank_init), "retained banks overlap")
         banks.append(bank)

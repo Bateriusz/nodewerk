@@ -462,7 +462,8 @@ def test_cpp_raster_reader_and_two_bank_planner_reject_reencoded_mutations(tmp_p
         run=subprocess.run([str(binary),str(source),str(output),"roundtrip"],capture_output=True,text=True,timeout=20)
         assert run.returncode==3 and "package_" in run.stderr,(name,run.stderr)
 
-    for multipart in (raster_source_model("theta/wormhole.nwgraph"), theta_linked_model()):
+    for multipart in (raster_source_model("theta/wormhole.nwgraph"), theta_linked_model(),
+                      raster_source_model(str(root / "fixtures/graphs/channels15/neutral-colors.nwgraph"))):
         source.write_bytes(nwp.encode_package(multipart))
         run=subprocess.run([str(binary),str(source),str(output),"roundtrip"],capture_output=True,text=True,timeout=20)
         assert run.returncode==0,run.stderr

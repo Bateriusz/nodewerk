@@ -2412,7 +2412,10 @@ def validate_graph_document(document: GraphDocument) -> list[dict[str, Any]]:
                 )
             )
             continue
-        if node.version != "1.0.0":
+        retained_v2 = (node.version == _retained_contract.V2 and
+                       node.operator_id in _retained_contract.RETAINED_OPERATORS)
+        if (node.version not in _raster_contract.OPERATOR_VERSIONS.get(node.operator_id, ("1.0.0",))
+                and not retained_v2):
             diagnostics.append(
                 _diagnostic(
                     "unknown_operator_version",
@@ -2500,9 +2503,13 @@ def validate_graph_document(document: GraphDocument) -> list[dict[str, Any]]:
                     )
         diagnostics.extend(_validate_node_parameters(node))
         input_specs = PORT_SPECS.get(node.operator_id, {}).get("inputs", {})
+        if retained_v2:
+            declared = _retained_contract.V2_OPERATORS[node.operator_id][2]
+            input_specs = {name: (typ, 1, residency) for name, (typ, residency) in declared.items()}
         required_inputs = set(input_specs)
         required_inputs.difference_update(_raster_contract.OPTIONAL_INPUTS.get(node.operator_id, ()))
-        required_inputs.difference_update(_retained_contract.OPTIONAL_INPUTS.get(node.operator_id, ()))
+        retained_optional = _retained_contract.V2_OPTIONAL_INPUTS if retained_v2 else _retained_contract.OPTIONAL_INPUTS
+        required_inputs.difference_update(retained_optional.get(node.operator_id, ()))
         if node.operator_id == FILM_COMPOSITION_ROOT:
             required_inputs.discard("coda")  # score-end is an ordinary film ending
         for missing in sorted(required_inputs - set(node.inputs)):

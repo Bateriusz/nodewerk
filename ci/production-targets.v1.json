@@ -140,7 +140,14 @@
     "fixtures/whole_film/arc.scene.json",
     "fixtures/whole_film/signal.nwgraph",
     "fixtures/whole_film/signal.song.json",
-    "fixtures/whole_film/sopho-b-control-00.json"
+    "fixtures/whole_film/sopho-b-control-00.json",
+    "fixtures/whole_film/candytron-start004-raster/readme.md",
+    "fixtures/whole_film/candytron-start004-raster/source-authority.json",
+    "fixtures/whole_film/candytron-start004-raster/start004-projection.nwgraph",
+    "fixtures/whole_film/projection-translation/readme.md",
+    "fixtures/whole_film/projection-translation/neutral.nwgraph",
+    "fixtures/whole_film/projection-translation/neutral-film.nwgraph",
+    "fixtures/whole_film/projection-translation/neutral-clock.song.json"
   ],
   "reference_sources": [
     "productions/nw24/README.md",
@@ -161,6 +168,10 @@
     "productions/nw24/verify_candidate.cpp",
     "productions/nw24/verify_candidate.py",
     "fixtures/audio/sync_flash.nwgraph",
+    "fixtures/graphs/channels15/bwsquare-producer-source.nwgraph",
+    "fixtures/graphs/channels15/legacy-route-control.nwgraph",
+    "fixtures/graphs/channels15/neutral-colors-edited.nwgraph",
+    "fixtures/graphs/channels15/neutral-colors.nwgraph",
     "fixtures/graphs/invalid_bounded_resource.nwgraph",
     "fixtures/graphs/invalid_clamp01_nonfinite_material.nwgraph",
     "fixtures/graphs/invalid_clamp01_nonfinite_shader.nwgraph",
@@ -208,6 +219,13 @@
     "fixtures/nw05/procedural_image.nwgraph",
     "fixtures/nw06/noise_torus_instances.nwgraph",
     "fixtures/nw06/procedural_scene.nwgraph",
+    "fixtures/nw06/retained-clothing/dual-image0.nwgraph",
+    "fixtures/nw06/retained-clothing/dual-image1.nwgraph",
+    "fixtures/nw06/retained-clothing/dual-receiver-fhd.nwgraph",
+    "fixtures/nw06/retained-clothing/mixed-return-fhd.nwgraph",
+    "fixtures/nw06/retained-clothing/silent-clock.song.json",
+    "fixtures/nw06/retained-clothing/v1-red-receiver-fhd.nwgraph",
+    "fixtures/nw06/retained-clothing/wrong-clothing-clock-fhd.nwgraph",
     "fixtures/nw07-test-demo/orbital_vortex.nwgraph",
     "fixtures/nw07/production_loop.nwgraph",
     "fixtures/nw08/linked-film/lens.nwgraph",
@@ -278,7 +296,8 @@
     "productions/nw26/sopho-b-control-07.json",
     "productions/nw26/sopho-b-control-08.json",
     "productions/nw26/sopho-b-control-09.json",
-    "samples/candytron-opening/bunt.nwgraph"
+    "samples/candytron-opening/bunt.nwgraph",
+    "fixtures/nw06/retained-clothing/full-red-v1.nwgraph"
   ],
   "whole_film": {
     "id": "nw20.the_cube",
