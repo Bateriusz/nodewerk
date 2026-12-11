@@ -172,7 +172,15 @@ def test_original_role_resolution_uses_owned_dispatch_not_shader_name(monkeypatc
     model, owner = _model()
     monkeypatch.syspath_prepend(str(inputs.TOOLS))
     model.resources=[]
+    model.frame=[_op("frame.select_cue"),_op("frame.present",("resource_ref",2))]
+    model.history=[]
     plan=inputs.context_plan(model)
+    assert plan["setup"]=={"present":True,"cue":True,"sampler":False,"package_rtv":False,"package_dsv":False,"upload":False}
+    model.resources=[NS(usage=u) for u in ("sampler","rtv_srv","dsv_srv")]
+    model.initialization.append(_op("init.upload_resource",("resource_ref",54)))
+    assert inputs.context_setup_plan(model)=={"present":True,"cue":True,"sampler":True,"package_rtv":True,"package_dsv":True,"upload":True}
+    model.initialization.pop()
+    model.resources=[]
     assert len(plan["instructions"])==len(model.initialization)
     assert [r["ordinal"] for r in plan["instructions"]]==list(range(len(model.initialization)))
     dispatch=next(op for op in model.initialization if op.opcode=="init.dispatch")

@@ -307,6 +307,18 @@ def instruction_digest(op):
     return sha(raw)
 
 
+def context_setup_plan(model):
+    """Indispensable setup conditions, derived from admitted package metadata."""
+    usages={r.usage for r in model.resources}
+    init={op.opcode for op in model.initialization}
+    return {"present":any(op.opcode=="frame.present" for op in model.frame),
+            "cue":bool(model.frame and model.frame[0].opcode=="frame.select_cue"),
+            "sampler":"sampler" in usages,
+            "package_rtv":bool(usages&{"rtv","rtv_srv"}),
+            "package_dsv":bool(usages&{"dsv","dsv_srv"}),
+            "upload":bool(init&{"init.upload_resource","init.upload_history_state"}) or bool(model.history)}
+
+
 def context_plan(model):
     """Expected full stock INIT prefix from the independently admitted package."""
     import nwp_retained
@@ -341,7 +353,7 @@ def context_plan(model):
         elif name=="init.set_render_targets":
             retained_open=True
         rows.append(row)
-    return {"instructions":rows,"tail_retained_flush":retained_open}
+    return {"instructions":rows,"tail_retained_flush":retained_open,"setup":context_setup_plan(model)}
 
 
 def inspect_profile(role, profile, members):
