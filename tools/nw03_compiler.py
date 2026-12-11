@@ -1105,15 +1105,22 @@ def normalise_nw06_settings(settings: dict[str, str]) -> dict[str, str]:
     return result
 
 
+_NATIVE_PARAMETER_LEXERS = {
+    ("nw.light.directional", "2.0.0"): "directional v2 parameter",
+    ("nw.scene.affine", "2.0.0"): "affine v2 parameter",
+    ("nw.render.retained_passes", "5.0.0"): "retained v5 parameter",
+}
+
+
 def _nw06_setting_tokens(line: str, legacy: list[str], *,
-                        directional_params: bool = False) -> tuple[list[str], str]:
-    """Use native tokens for NW06 settings and explicit directional-v2 params."""
+                        parameter_label: str = "") -> tuple[list[str], str]:
+    """Use native tokens only for NW06 settings and explicit versioned params."""
     tokens: list[str] = []
     token = ""
     quoted = started = False
     def known(row: list[str]) -> bool:
         return (len(row) >= 2 and row[0] == "setting" and row[1] in NW06_SETTING_BOUNDS
-                or directional_params and bool(row) and row[0] == "param")
+                or bool(parameter_label) and bool(row) and row[0] == "param")
 
     legacy_known = known(legacy)
     index = 0
@@ -1141,7 +1148,7 @@ def _nw06_setting_tokens(line: str, legacy: list[str], *,
                 tokens.append(token)
                 token, started = "", False
                 if not legacy_known and ((tokens[0] != "setting" and
-                        not (directional_params and tokens[0] == "param")) or
+                        not (parameter_label and tokens[0] == "param")) or
                         tokens[0] == "setting" and len(tokens) == 2 and tokens[1] not in NW06_SETTING_BOUNDS):
                     return legacy, ""
         else:
@@ -1157,7 +1164,7 @@ def _nw06_setting_tokens(line: str, legacy: list[str], *,
     if quoted:
         return candidate, "unterminated quoted string"
     if known(legacy) and not known(candidate):
-        directive = "directional v2 parameter" if legacy[0] == "param" else "NW06 setting"
+        directive = parameter_label if legacy[0] == "param" else "NW06 setting"
         return candidate, directive + " directive requires native ASCII token separators"
     return candidate, ""
 
@@ -1221,12 +1228,12 @@ def parse_graph_text(
     current: GraphNode | None = None
     # Match the native reader's physical LF lines. CR/VT/FF are inline token
     # whitespace, and Unicode separators cannot end a directive or comment.
-    # Keep legacy grammar outside the six settings and directional-v2 params.
+    # Keep legacy grammar outside the six settings and exact versions above.
     for line_number, raw_line in enumerate(text.split("\n"), start=1):
         tokens = _tokenize_line(raw_line)
         tokens, lexical_error = _nw06_setting_tokens(raw_line, tokens,
-            directional_params=current is not None and
-                (current.operator_id, current.version) == ("nw.light.directional", "2.0.0"))
+            parameter_label=_NATIVE_PARAMETER_LEXERS.get(
+                (current.operator_id, current.version), "") if current is not None else "")
         if lexical_error:
             diagnostics.append(_diagnostic("parse_error", lexical_error, line=line_number))
             continue
@@ -1532,13 +1539,13 @@ def _normalise_settings(settings: dict[str, str]) -> dict[str, str]:
     return result
 
 
-def _quote_graph_token(value: str, *, directional_param: bool = False) -> str:
+def _quote_graph_token(value: str, *, native_param: bool = False) -> str:
     if not value:
         return '""'
     if any(character.isspace() or character in {'#', '"', "\\"} for character in value):
         escaped = (value.replace("\\", "\\\\").replace('"', '\\"')
                    .replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t"))
-        if directional_param:
+        if native_param:
             # Native numeric whitespace stays inside one editor source line.
             escaped = escaped.replace("\v", "\\x0b").replace("\f", "\\x0c")
         return f'"{escaped}"'
@@ -1568,8 +1575,8 @@ def emit_semantic_graph_text(document: GraphDocument) -> str:
                      f"frequency={node.frequency}{residency}")
         for name in sorted(node.params):
             if name != "__seed__":
-                joined = " ".join(_quote_graph_token(str(token), directional_param=
-                    (node.operator_id, node.version) == ("nw.light.directional", "2.0.0"))
+                joined = " ".join(_quote_graph_token(str(token), native_param=
+                    (node.operator_id, node.version) in _NATIVE_PARAMETER_LEXERS)
                     for token in node.params[name])
                 lines.append(f"  param {name} {joined}".rstrip())
         if node.params.get("__seed__"):
@@ -2428,7 +2435,9 @@ def validate_graph_document(document: GraphDocument) -> list[dict[str, Any]]:
         retained_new = (node.version == _retained_contract.V3 and
                         node.operator_id in _retained_contract.V3_OPERATORS or
                         node.version == _retained_contract.V4 and
-                        node.operator_id in _retained_contract.V4_OPERATORS)
+                        node.operator_id in _retained_contract.V4_OPERATORS or
+                        node.version == _retained_contract.V5 and
+                        node.operator_id in _retained_contract.V5_OPERATORS)
         if (node.version not in _raster_contract.OPERATOR_VERSIONS.get(node.operator_id, ("1.0.0",))
                 and not retained_v2 and not retained_new):
             diagnostics.append(
@@ -2526,7 +2535,8 @@ def validate_graph_document(document: GraphDocument) -> list[dict[str, Any]]:
             input_specs = {name: (typ, 1, residency) for name, (typ, residency) in declared.items()}
         required_inputs = set(input_specs)
         required_inputs.difference_update(_raster_contract.optional_inputs(node))
-        retained_optional = ({} if node.version == _retained_contract.V3 else
+        retained_optional = (_retained_contract.V5_OPTIONAL_INPUTS if node.version == _retained_contract.V5 else
+                             {} if node.version == _retained_contract.V3 else
                              _retained_contract.V2_OPTIONAL_INPUTS if retained_v2 or node.version == _retained_contract.V4
                              else _retained_contract.OPTIONAL_INPUTS)
         required_inputs.difference_update(retained_optional.get(node.operator_id, ()))
@@ -2693,6 +2703,12 @@ def validate_graph_document(document: GraphDocument) -> list[dict[str, Any]]:
 
     for node_id in document.nodes:
         visit(node_id, [])
+    # affine@2 is a CPU recipe for the explicit retained@5 closure. Merely
+    # admitting its registry version must not widen old instance consumers.
+    if any(n.operator_id == "nw.scene.affine" and n.version == "2.0.0" for n in document.nodes.values()):
+        if not any(n.operator_id == "nw.render.retained_passes" and n.version == "5.0.0"
+                   for n in document.nodes.values()):
+            diagnostics.append(_diagnostic("invalid_retained_source", "affine v2 requires retained_passes v5"))
     if not diagnostics and any(n.operator_id=="nw.geom.section_loft" for n in document.nodes.values()):
         import nw13_film
         for n in document.nodes.values():

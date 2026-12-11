@@ -114,7 +114,7 @@ def _primitive32(primitive, topology):
     return positions, uvs, masks
 
 
-def _checked_geometry(recipe, active):
+def _checked_geometry(recipe, active, *, radius=False):
     """Check every emitted face through all GPU arithmetic stages.
 
     The old mesh evaluator still owns selected integer topology. Inactive
@@ -122,6 +122,7 @@ def _checked_geometry(recipe, active):
     positions as on the GPU; dropping a face is already resolved by topology.
     """
     from nw06_retained_shaders import _topology
+    maximum_radius = 0.
     prototypes = {p["id"]: p for p in recipe["prototypes"]}
     topology = {key: _topology(p) for key, p in prototypes.items()}
     for _, instance, face in active:
@@ -157,6 +158,8 @@ def _checked_geometry(recipe, active):
                     a, b = _srt32(value, step["a"]), _srt32(value, step["b"])
                     points[j] = tuple(_rounded(a[k]+_rounded(_rounded(b[k]-a[k])*t)) for k in range(3))
         points = [_srt32(p, recipe["transform"]) for p in points]
+        if radius:
+            maximum_radius = max(maximum_radius, *(math.hypot(*point) for point in points))
         if any(abs(x) > 128 for p in points for x in p):
             retained.fail("assembly", "binary32 position exceeds finite bound")
         if any(abs(x) > 4096 for uv in uvs for x in uv):
@@ -168,6 +171,8 @@ def _checked_geometry(recipe, active):
             norm2 = _rounded(_rounded(square[0]+square[1])+square[2])
             if norm2 <= _rounded(1e-20):
                 retained.fail("assembly", "degenerate binary32 static triangle or zero normal")
+
+    return math.nextafter(maximum_radius, math.inf) if radius else None
 
 
 @dataclass(frozen=True)

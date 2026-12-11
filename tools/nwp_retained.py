@@ -62,17 +62,18 @@ class Draw:
 def decode(payload):
     require(len(payload) >= HEADER.size, "truncated retained draw table")
     magic, version, count, table = HEADER.unpack_from(payload)
-    header_size = 64 if version == 4 else 32 if version == 3 else HEADER.size
+    header_size = 64 if version == 4 else 32 if version in (3,5) else HEADER.size
     if version == 4:
         import nwp_retained_v4
         nwp_retained_v4.read_header(payload)
-    elif version == 3:
-        require(magic == abi.V3_DRAW_MAGIC and count == 16 and len(payload) == 2080 and table,
-                "invalid RDL3 draw table header or size")
+    elif version in (3,5):
+        expected_magic = abi.V5_DRAW_MAGIC if version == 5 else abi.V3_DRAW_MAGIC
+        require(magic == expected_magic and count == 16 and len(payload) == 2080 and table,
+                f"invalid RDL{version} draw table header or size")
         width, height, branches, reserved = struct.unpack_from("<4I", payload, HEADER.size)
         require(2 <= width <= 1024 and 2 <= height <= 1024 and not width & (width-1) and
                 not height & (height-1) and branches in (1,2) and width*height*branches <= 1024**2
-                and reserved == 0, "invalid RDL3 image dimensions or work planes")
+                and reserved == 0, f"invalid RDL{version} image dimensions or work planes")
     else:
         require((magic,version) in ((abi.DRAW_MAGIC,1),(abi.V2_DRAW_MAGIC,2)) and 17 <= count <= abi.MAX_DRAWS and table
                 and len(payload) == HEADER.size + ROW.size * count, "invalid retained draw table header or size")
@@ -94,7 +95,7 @@ def relocate(payload, resource_ids, root_ids, shader_ids):
     rid = resource_ids[table]
     magic,version,_,_=HEADER.unpack_from(payload)
     result = bytearray(HEADER.pack(magic, version, len(rows), rid))
-    if version in (3,4):
+    if version in (3,4,5):
         result.extend(payload[16:64 if version == 4 else 32])
     for row in rows:
         words = list(astuple(row)[:27])
@@ -116,6 +117,9 @@ def present(package):
 
 
 def descriptor_shape(r):
+    if r.pass_family in abi.V5_FAMILIES:
+        import nwp_retained_v3
+        return nwp_retained_v3.descriptor_shape(r, version=5)
     if r.pass_family in abi.V4_FAMILIES:
         import nwp_retained_v4
         return nwp_retained_v4.descriptor_shape(r)
@@ -185,6 +189,7 @@ class Program:
         self.resources, self.roots, self.shaders = resources, roots, shaders
         self.version=version
         self.init_family,self.surface_family,self.output_family = (
+            (abi.V5_INIT,abi.V5_SURFACE,abi.V5_OUTPUT) if version == 5 else
             (abi.V4_INIT,abi.V4_SURFACE,abi.V4_OUTPUT) if version == 4 else
             (abi.V3_INIT,abi.V3_SURFACE,abi.V3_OUTPUT) if version == 3 else
             (abi.V2_INIT,abi.V2_SURFACE,abi.V2_OUTPUT) if version == 2 else (INIT,SURFACE,OUTPUT))
@@ -425,10 +430,10 @@ def _validate_bank(package, table, draw_rows, resources, roots, shaders, created
         import nwp_retained_v4
         return nwp_retained_v4.validate_bank(package, table, draw_rows, resources, roots, shaders,
                                              created, uploads, bodies, dimensions)
-    if version == 3:
+    if version in (3,5):
         import nwp_retained_v3
         return nwp_retained_v3.validate_bank(package, table, draw_rows, resources, roots, shaders,
-                                             created, uploads, bodies, dimensions)
+                                             created, uploads, bodies, dimensions, version=version)
     p = Program(resources, roots, shaders,version)
     p.bind("resource_ref", abi.TABLE, table)
     rows, counts, fragments = p.bind_table(draw_rows)
@@ -542,7 +547,8 @@ def parse_ownership(package):
             continue
         table, rows = decode(param.value)
         version=table_version(param.value)
-        require(param.type=={1:TYPE, 2:abi.V2_TABLE_TYPE, 3:abi.V3_TABLE_TYPE, 4:abi.V4_TABLE_TYPE}[version],"retained draw type/version mismatch")
+        require(param.type=={1:TYPE, 2:abi.V2_TABLE_TYPE, 3:abi.V3_TABLE_TYPE, 4:abi.V4_TABLE_TYPE,
+                            5:abi.V5_TABLE_TYPE}[version],"retained draw type/version mismatch")
         require(table not in tables and names.count(param.name) == 1 and param.name == PREFIX + str(table) and
                 (param.phase, param.component_count * 4, param.timeline_start_frame, param.timeline_end_frame,
                  param.timeline_step, param.timeline_interpolation) == ("initialization", len(param.value), 0, 0, 0, "none"),
@@ -553,7 +559,7 @@ def parse_ownership(package):
             import nwp_retained_v4
             dimensions[table] = nwp_retained_v4.read_header(param.value)
         else:
-            dimensions[table] = struct.unpack_from("<3I", param.value, 16) if version == 3 else None
+            dimensions[table] = struct.unpack_from("<3I", param.value, 16) if version in (3,5) else None
     require(tables, "retained schedule has no typed draw authority")
 
     association = {}

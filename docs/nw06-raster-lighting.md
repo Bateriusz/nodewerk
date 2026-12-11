@@ -58,9 +58,18 @@ identity. The fixture name is not a special compiler/runtime selector.
 
 The source room's common parent transform also changes its point position.
 That authored correction is applied to both new room fixtures, separately
-from the new directional operator. The historical/current production room,
-projection authority, master, other children and marker score are untouched.
-These fixtures are not new catalog deliveries or full Candytron acceptance.
+from the new directional operator. The original R1 lighting increment left
+the production room unchanged and delivered nonshipping fixtures.
+
+The separate [2026-12-11 promotion in #194](https://github.com/Bateriusz/nodewerk/issues/194)
+adopts the exact Full HD `source-room-linked.nwgraph` bytes at the existing
+`samples/candytron/start004.nwgraph` path. Its live source guards are separate
+from the retained old point-only projection fixture and legacy shader/digest
+baselines. The historical source authority, master, other children and marker
+score remain unchanged. The existing 22 lighting and 23 projection observations
+and ordinary release checks qualify their respective source-specific claims.
+The fixtures remain nonshipping references; this promotion adds no catalog
+delivery and does not establish full Candytron or physical acceptance.
 
 ## Execution and evidence
 

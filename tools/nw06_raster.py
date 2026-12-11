@@ -395,6 +395,8 @@ def effective_render_extent(document):
 def read(document):
     """Read exactly one presented, fully reached stateless raster closure."""
     nodes=document.nodes
+    if any(n.operator_id == "nw.scene.affine" and n.version != "1.0.0" for n in nodes.values()):
+        fail("affine", "the raster consumer requires affine v1")
     if any(n.operator_id == "nw.render.multipart" for n in nodes.values()):
         import nw06_multipart
         return nw06_multipart.read(document)

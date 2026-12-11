@@ -1531,7 +1531,7 @@ bool RetainedDescriptorShape(const ResourceDescriptor& r) {
     };
     const auto slot = r.binding_slot;
     auto matches = [&](const Role& role) { return std::tie(r.name, r.usage, r.format) == std::tie(role.name, role.usage, role.format); };
-    if (r.pass_family == kRetainedInitV3) {
+    if (r.pass_family == kRetainedInitV3 || r.pass_family == kRetainedInitV5) {
         constexpr Role static_buffers[]{
             {"draw_table", "srv", uint_format}, {"attenuation", "uav_srv", uint_format},
             {"receiver_vertices", "uav", float_format}, {"receiver_indices", "uav", uint_format},
@@ -1550,7 +1550,7 @@ bool RetainedDescriptorShape(const ResourceDescriptor& r) {
         if (slot == 5u || slot == 6u) return size >= 32u && size <= 8u * 1048576u && size % 8u == 0u;
         return size == 20u;
     }
-    if (r.pass_family == kRetainedSurfaceV3) {
+    if (r.pass_family == kRetainedSurfaceV3 || r.pass_family == kRetainedSurfaceV5) {
         constexpr Role static_targets[]{
             {"color", "rtv_srv", rgba}, {"depth", "dsv", d32},
             {"shadow_color", "rtv", rgba}, {"shadow_depth", "dsv_srv", d32},
@@ -4191,7 +4191,7 @@ bool ValidateCueFilm(const Package& package, bool& extended, const RasterOwnersh
     if (raster) for (const auto& r : package.resources)
         if (raster->resources.count(r.resource_id) &&
             (r.pass_family == kRasterSurface ||
-             (r.pass_family == kRetainedSurfaceV3 ? r.binding_slot < 2u :
+             ((r.pass_family == kRetainedSurfaceV3 || r.pass_family == kRetainedSurfaceV5) ? r.binding_slot < 2u :
               (IsRetainedSurfaceFamily(r.pass_family) && (r.binding_slot == 2u || r.binding_slot == 3u)))) &&
             (r.width != width || r.height != height)) return false;
     if ((width > 1920u && (clock->HasCoda() || !AdvertisesCueBuffers(package.capability))) || (clock->HasCoda() && starts.size() < 2u) ||

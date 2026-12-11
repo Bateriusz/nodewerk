@@ -39,8 +39,9 @@ NAME = "start004-projection.nwgraph"
 MASTER, STOCK = "candytron.nwgraph", "start004.nwgraph"
 SOURCE_COMMIT = "36c29016f85bb150cdd8e0b1576df3211851ca7e"
 SOURCE_TREE = "bd8472120bdc6277427c98033891ba1f74a2e1eb"
-LIVE_CHILD_BYTES = 228324
-LIVE_CHILD_SHA256 = "ef79d55112a9ae93afbbf845928a406512a1b670245cc945c85277363fd29576"
+LIVE_REFERENCE = ROOT / "fixtures/nw06/raster-lighting/source-room-linked.nwgraph"
+LIVE_CHILD_BYTES = 228651
+LIVE_CHILD_SHA256 = "c60926656921fc80d2e819bbb79e34fc5c106e07cff4b736eb1c30d315d045f1"
 PEERS = frozenset((
     "blau_raum_fx0.nwgraph", "blau_raum_fx8.nwgraph", "blau_raum_fx8_2.nwgraph", "blau_raum_fx9.nwgraph",
     "blau_raum_fxs.nwgraph", "bunt.nwgraph", "neutral-clock.song.json", "rotate_josie_fx.nwgraph",
@@ -140,8 +141,8 @@ def current_sources(originals):
         else:
             need(raw == original, "checkout peer differs from historical source: " + name)
         current[name] = raw
-    fixture = FIXTURE / NAME
-    need(fixture.is_file() and not fixture.is_symlink() and fixture.resolve().parent == FIXTURE.resolve(),
+    fixture = LIVE_REFERENCE
+    need(fixture.is_file() and not fixture.is_symlink() and fixture.resolve().parent == LIVE_REFERENCE.parent.resolve(),
          "reviewed fixture is not an ordinary confined file")
     with fixture.open("rb") as stream:
         need(stream.read(LIVE_CHILD_BYTES + 1) == current[STOCK], "live child differs from reviewed fixture")
@@ -248,7 +249,7 @@ def stage(folder, originals, white):
 def stage_current(folder, originals):
     """Copy the checked product with its real child name and unchanged master."""
     rows = current_sources(originals)
-    need(len(rows) == 16 and sum(map(len, rows.values())) == 825490,
+    need(len(rows) == 16 and sum(map(len, rows.values())) == 825817,
          "current product staging inventory differs")
     folder.mkdir()
     for name, raw in rows.items():
@@ -733,7 +734,8 @@ def run(args, receipt):
         revision, tree = host.git(ROOT, "rev-parse", "HEAD"), host.git(ROOT, "rev-parse", "HEAD^{tree}")
         need(args.revision == revision, "requested revision differs from checkout")
         need(not host.git(ROOT, "diff", "--name-only", "HEAD", "--", "tools", "src", "samples/candytron",
-                          "fixtures/whole_film/candytron-start004-raster", "fixtures/whole_film/projection-translation"),
+                          "fixtures/whole_film/candytron-start004-raster", "fixtures/whole_film/projection-translation",
+                          "fixtures/nw06/raster-lighting/source-room-linked.nwgraph"),
              "worktree differs from the qualified source")
         reader, info = eligible_reader(args.reader_receipt, revision, tree, args.dxc)
         receipt.update(revision=revision, tree=tree, reader_sha256=host.digest(reader), dxc_sha256=host.digest(args.dxc),

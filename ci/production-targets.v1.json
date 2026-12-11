@@ -314,7 +314,9 @@
     "productions/nw26/sopho-b-control-08.json",
     "productions/nw26/sopho-b-control-09.json",
     "samples/candytron-opening/bunt.nwgraph",
-    "fixtures/nw06/retained-clothing/full-red-v1.nwgraph"
+    "fixtures/nw06/retained-clothing/full-red-v1.nwgraph",
+    "fixtures/graphs/channels15/neutral-motion-lit.nwgraph",
+    "fixtures/graphs/channels15/bwsquare-motion-source.nwgraph"
   ],
   "whole_film": {
     "id": "nw20.the_cube",

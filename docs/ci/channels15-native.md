@@ -8,8 +8,13 @@ player API, retained renderer, workflow, job or verdict format. The existing
 receipt. A caller failure remains a failure of that selected owner.
 
 Stage B [#186](https://github.com/Bateriusz/nodewerk/issues/186) extends this
-same caller with the ordinary static-mesh/source15 consumer. The complete
-invocation has eight captures in six sessions under the same deadline.
+same caller with the ordinary static-mesh/source15 consumer. Stage A+B retains
+eight captures in six sessions. Stage C
+[#193](https://github.com/Bateriusz/nodewerk/issues/193#issuecomment-7615679937)
+adds the finite affine/source15 consumer: the complete invocation requires
+**13 captures in eight sessions**, under the same 360-second deadline and
+20-second cleanup reserve. This document states the required contract; it
+does not record a successful Windows Stage C observation.
 
 ## Source and reader identity
 
@@ -81,11 +86,67 @@ callback runs before another render or reload; hot/cold mismatch stops before
 the source session. A first mismatch retains its bytes and fails the caller;
 it does not authorize changing expectations or increasing the deadline.
 
-Stage B reads 1,228,800 bytes; the combined invocation reads 1,490,944.
+Stage B reads 1,228,800 bytes; Stage A+B reads 1,490,944.
 Source15 mips, authored UV0, the fixed four-tap sampler and existing light/post
 states are exercised through the normal player. The inspection camera/light
 settings do not reconstruct full Generation 2 lighting, animation or film
 fidelity, and these fixtures are not shipping Theta dependencies.
+
+## Stage C: five affine motion captures
+
+The exact two motion sources and independent controls are bound by
+`fixtures/graphs/channels15/motion-lit-spec.json` and the approved #193 R2
+design SHA256
+`9c6fcf18e220b3ca18fb0872ad67f76b3e42a3c9e09b812dc3ccd62534793244`.
+Both are ordinary `nw.scene.affine@2.0.0` /
+`nw.render.retained_passes@5.0.0` graphs. They retain the v3 resource and draw
+plan, initialized geometry and source15 image stages. Only the camera and
+shadow vertex roles evaluate the new motion and shared rational clock.
+
+| Session | Ordinary source and local ticks | Required comparison |
+| --- | --- | --- |
+| S6 | `neutral-motion-lit.nwgraph`, 96×96; 6000 → 21000 → 6000 | Frozen pixels at both unique times; first and third complete RGBA32F buffers equal; B differs; no reload, stable allocations and retired seek. |
+| S7 | `bwsquare-motion-source.nwgraph`, 256×192; 85434 → 114782 | Both source captures satisfy their frozen controls and the ordinary source/package reconstruction. |
+
+Stage C reads 2,015,232 bytes; the full invocation reads **3,506,176 bytes**.
+All eight earlier captures and their predicates remain required. Every pixel
+must be finite, bounded, opaque UNORM8. The 41 selected interior controls
+across the four unique images allow two 8-bit RGB codes; alpha is 255 and the
+base pixel `(2,2)` is black. These independent R2 expectations include the
+correct inherited directional attenuation endpoint, `rotation(turns)[2]`;
+point attenuation and both shadow origins retain authored light positions.
+No tolerance is fitted to a new device observation.
+
+The existing capture helper names files by tick. On the first semantic
+callback, preserve A as `motion-neutral/first-6000.rgba32f` and hash those bytes before
+submitting B. Compare the third capture with that preserved file. Comparing
+the final tick path with itself would not establish a repeated frame. Each
+callback completes every predicate before another render or session; a
+neutral failure prevents the source session and retains the original failure.
+
+The no-INIT-replay claim combines source/package ownership with the existing
+execution path. `PackagePlayer::initialize` rejects a second ordinary
+initialization and calls `RunInitializationInstructions`; `renderAtTick`
+executes the frame instructions. Source reconstruction proves the frame body
+and its one owned INIT bank. S6 has no load/reload command and requires stable
+resource allocations, no post-initialization allocation violation, matched
+package identity, retired fences and exact repeated output. Existing
+`executed_init_dispatches` and `skipped_init_dispatches` describe reload events;
+they are not a global per-render INIT counter. No new counter is introduced.
+
+Portable controls retain 66 clock/source-animation cases, all 18 existing
+static source pixel controls and the independent motion pixel/ray reference.
+They discriminate stale time, omitted model/common motion, wrong common sign,
+clamp instead of repeat, static normals, reversed stages, static shadow
+geometry and the old directional-attenuation endpoint. These are scoped
+numeric/source checks. Existing Stage B hot-edit/cold-byte equality continues
+to own the native full-INIT-reload comparison; Stage C proves time and seek
+behavior without adding a motion hot-edit session.
+
+The six-cube source covers the selected Transform585/589 hierarchy and
+camera590 at beats `[48,64)`, with inspection lights. The complete seven-branch
+scene, full 609-beat Theta fidelity, physical rendering and #191 startup
+investigation keep their separate scope and evidence.
 
 ## Deadline and first failure
 
@@ -126,9 +187,17 @@ target or an exact changed input under `fixtures/graphs/channels15/`:
 `bwsquare-producer-source.nwgraph`, `legacy-route-control.nwgraph`,
 `source-spec.json`, `neutral-static-lit.nwgraph`,
 `neutral-static-lit-edited.nwgraph`, `bwsquare-static-source.nwgraph`, or
-`static-lit-spec.json`. These inputs select the native owner. The rule
+`static-lit-spec.json`, plus `neutral-motion-lit.nwgraph`,
+`bwsquare-motion-source.nwgraph` and `motion-lit-spec.json`. These inputs
+select the native owner. The rule
 preserves the shipping Theta input set and planner schema; unrelated fixtures,
 documentation, and explicit historical profiles do not add these captures.
+The two motion graphs are explicitly registered nonshipping reference sources
+in the planner. Both graph paths and the spec path appear in the caller's
+`PROOF_INPUTS` and the existing workflow step's literal `if`; the spec uses
+the existing core JSON routing. The exact selector test exercises each
+isolated input, shared and mixed edits, unrelated inputs and historical
+profiles.
 
 Planned-source verification and pinned setup must succeed before the step can
 start. `!cancelled()` permits use of an eligible reader after a later Bunt

@@ -179,13 +179,13 @@ def test_current_companion_stages_real_names_and_preserves_historical_authority(
     expected_names = projection.PEERS | {projection.MASTER, projection.STOCK}
     assert set(current) == expected_names
     assert sha256(originals[projection.STOCK]).hexdigest() == "48864d448e0d44cf677b56dce2016ace6df8e614b4d45198616d20e39eda60e4"
-    assert sha256(current[projection.STOCK]).hexdigest() == "ef79d55112a9ae93afbbf845928a406512a1b670245cc945c85277363fd29576"
-    assert current[projection.STOCK] == (projection.FIXTURE / projection.NAME).read_bytes()
+    assert sha256(current[projection.STOCK]).hexdigest() == "c60926656921fc80d2e819bbb79e34fc5c106e07cff4b736eb1c30d315d045f1"
+    assert current[projection.STOCK] == projection.LIVE_REFERENCE.read_bytes()
     for name in expected_names - {projection.STOCK}:
         assert current[name] == originals[name]
     path = projection.stage_current(tmp_path / "current", originals)
     staged = {p.name: p.read_bytes() for p in path.parent.iterdir()}
-    assert staged == current and len(staged) == 16 and sum(map(len, staged.values())) == 825490
+    assert staged == current and len(staged) == 16 and sum(map(len, staged.values())) == 825817
     assert path.name == projection.MASTER and path.read_bytes() == originals[projection.MASTER]
     assert projection.NAME not in staged
     assert path.read_bytes().count(b'param production "start004.nwgraph"') == 3
@@ -206,7 +206,7 @@ def test_current_companion_stages_real_names_and_preserves_historical_authority(
 ])
 def test_current_linked_source_guard_rejects_stage_tampering_before_model_use(tmp_path, mutation, reason):
     originals = projection.authenticated_sources()
-    child = projection.compiler.load_graph(projection.FIXTURE / projection.NAME)
+    child = projection.compiler.load_graph(projection.LIVE_REFERENCE)
     path = projection.stage_current(tmp_path / "current", originals)
     if mutation == "master-alias":
         path.write_bytes(path.read_bytes().replace(projection.STOCK.encode(), projection.NAME.encode()))
@@ -242,9 +242,10 @@ def test_current_sources_reject_unapproved_live_fixture_master_and_peer_edits(tm
     fixture.mkdir()
     for name, raw in current.items():
         (sample / name).write_bytes(raw)
-    (fixture / projection.NAME).write_bytes(current[projection.STOCK])
+    reference = fixture / projection.LIVE_REFERENCE.name
+    reference.write_bytes(current[projection.STOCK])
     monkeypatch.setattr(projection, "ROOT", tmp_path)
-    monkeypatch.setattr(projection, "FIXTURE", fixture)
+    monkeypatch.setattr(projection, "LIVE_REFERENCE", reference)
     assert projection.current_sources(originals) == current
     name = projection.MASTER if mutation == "master" else "start003.nwgraph" if mutation == "peer" else projection.STOCK
     raw = current[name]
@@ -254,7 +255,7 @@ def test_current_sources_reject_unapproved_live_fixture_master_and_peer_edits(tm
     if mutation != "fixture":
         (sample / name).write_bytes(changed)
     if mutation in {"fixture", "live-and-fixture"}:
-        (fixture / projection.NAME).write_bytes(changed)
+        reference.write_bytes(changed)
     with pytest.raises(ValueError, match=reason):
         projection.current_sources(originals)
     assert sha256(originals[projection.STOCK]).hexdigest() == "48864d448e0d44cf677b56dce2016ace6df8e614b4d45198616d20e39eda60e4"
