@@ -36,6 +36,10 @@ int main(int argc,char** argv) {
         for(std::size_t i=0;i<pkg.initialization.size();++i) {
             nw191::ordinal=static_cast<unsigned int>(i);
             const auto& op=pkg.initialization[i];
+            const auto operand_hash=nw191::instruction_hash(op);
+            if(operand_hash.empty())return 2;
+            std::printf("NW191 {\"event\":\"init_operand\",\"ordinal\":%u,\"operation\":\"%s\",\"sha256\":\"%s\"}\n",
+                        nw191::ordinal,op.opcode.c_str(),operand_hash.c_str());
             if(op.opcode=="init.create_root_signature") {
                 if(op.operands.size()!=1)return 2;
                 const auto rid=op.operands[0].u32;
@@ -67,7 +71,9 @@ int main(int argc,char** argv) {
     if(!hwnd)return 2;
     ShowWindow(hwnd,SW_SHOW);
     nw191::ordinal=0xffffffffu;
+    nw191::boundary("frame_tick0","begin");
     const auto frame=player.renderAtTick(0);
+    nw191::boundary("frame_tick0","end");
     if(frame!=ExitCode::Success)player.Report(true);
     NativePresentationSnapshot actual{};
     const bool native=player.queryNativePresentation(actual);

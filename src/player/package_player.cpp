@@ -4218,10 +4218,11 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
             for (const auto& slot:state->pipelines)
                 if(slot.pipeline_state) unique.insert(slot.pipeline_state);
             const auto arg=[&](std::size_t n){return n<instruction.operands.size()?instruction.operands[n].u32:0u;};
+            const auto operand_hash=::nw191::instruction_hash(instruction);
             std::printf("NW191 {\"event\":\"instruction\",\"ordinal\":%u,\"operation\":\"%s\",\"phase\":\"%s\","
-                "\"operand0\":%u,\"operand1\":%u,\"operand2\":%u,\"logical_psos\":%llu,\"unique_psos\":%llu,"
+                "\"operand0\":%u,\"operand1\":%u,\"operand2\":%u,\"sha256\":\"%s\",\"logical_psos\":%llu,\"unique_psos\":%llu,"
                 "\"roots\":%llu,\"engine_bytes\":%llu,\"upload_bytes\":%llu,\"descriptors\":%llu,\"heaps\":%llu}\n",
-                ::nw191::ordinal,instruction.opcode.c_str(),phase,arg(0),arg(1),arg(2),
+                ::nw191::ordinal,instruction.opcode.c_str(),phase,arg(0),arg(1),arg(2),operand_hash.c_str(),
                 static_cast<unsigned long long>(state->pipelines.size()),static_cast<unsigned long long>(unique.size()),
                 static_cast<unsigned long long>(state->root_signatures.size()),
                 static_cast<unsigned long long>(stats_.engine_resource_bytes),static_cast<unsigned long long>(stats_.engine_upload_bytes),
@@ -5729,6 +5730,10 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
             frame.fence_value = fence_value;
         }
     }
+#if defined(NW191_DIAGNOSTIC_BATCH)
+    ::nw191::ordinal=static_cast<unsigned int>(package_.initialization.size());
+    ::nw191::boundary("init_tail","begin");
+#endif
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
     const ExitCode draw_status = submit_retained_draws();
     if (draw_status != ExitCode::Success) return draw_status;
@@ -5737,9 +5742,16 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
     // have retired.  This also releases upload-ring ownership to the frame
     // ring before the first render tick.
     {
+#if defined(NW191_DIAGNOSTIC_BATCH)
+        const ExitCode wait = NW191_RETIRE(WaitForAllFrames("initialization_complete"));
+#else
         const ExitCode wait = WaitForAllFrames("initialization_complete");
+#endif
         if (wait != ExitCode::Success) return wait;
     }
+#if defined(NW191_DIAGNOSTIC_BATCH)
+    ::nw191::boundary("init_tail","end");
+#endif
 #if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
     if(whole_dxr_requested_) {
         auto& frame=state->frames.front();

@@ -162,37 +162,94 @@ def test_retained_pso_session_and_control_eligibility_fail_closed():
     assert r["hardware_interpretation_eligible"] and not r["representation_interpretation_eligible"]
 
 def test_retained_pso_context_requires_actual_config_failure_or_present(tmp_path):
+    from retained_pso_inputs import instruction_digest
+    from types import SimpleNamespace as NS
     row,ops,_=probe_fixture(tmp_path)
-    a,b=ops[0][-1],ops[1][-1]
-    original={"profiles":{"P1/FHD":{"projection":[
-        {"op":"root","ordinal":200,"root":2,"root_sha256":Path(a).stem},
-        {"op":"compute","ordinal":200,"shader":85,"root":2,"root_sha256":Path(a).stem,"dxil_sha256":Path(b).stem}]}}}
+    root_blob,dxil=ops[0][-1],ops[1][-1]
+    def p(ordinal,op,id_,rid,path):
+        data=(tmp_path/path).read_bytes()
+        return dict(event="payload",ordinal=ordinal,operation=op,id=id_,root=rid,bytes=len(data),sha256=roles.digest(data))
+    def instr(i,name,values,payloads=(),resource=None,flush=False,target=None):
+        operands=[NS(type=t,value=v) for t,v in values]
+        r=dict(ordinal=i,operation=name,sha256=instruction_digest(NS(operands=operands)),
+               operands=([v if type(v) is int else 0 for _,v in values]+[0,0,0])[:3],
+               payloads=list(payloads),resource=resource,retained_flush=flush)
+        if target:r["target"]=target
+        return r
+    rows=[
+        instr(0,"init.create_resource",[("resource_ref",100)],resource={"id":100,"sampler":False}),
+        instr(1,"init.create_root_signature",[("root_signature_ref",2)],[p(1,"root",2,2,root_blob)]),
+        instr(2,"init.create_graphics_pipeline_state",[("shader_ref",10),("shader_ref",11),("root_signature_ref",2),
+               ("resource_ref",100),("resource_ref",101),("u32",4)],[p(2,"vertex",10,2,dxil),p(2,"pixel",11,2,dxil)]),
+        instr(3,"init.create_pipeline",[("shader_ref",85),("root_signature_ref",2)],[p(3,"compute",85,2,dxil)],target="cs_6_0"),
+        instr(4,"init.create_pipeline",[("shader_ref",86),("root_signature_ref",2)],[p(4,"compute",86,2,dxil)],target="cs_6_0"),
+        instr(5,"init.set_render_targets",[("resource_ref",100),("resource_ref",101)]),
+        instr(6,"init.execute_indirect",[("resource_ref",102),("u32",1)]),
+        instr(7,"init.dispatch",[("u32",64),("u32",1),("u32",1),("shader_ref",85)],flush=True)]
+    original={"profiles":{"P1/FHD":{"context_plan":{"instructions":rows,"tail_retained_flush":False}}}}
     cfg={"event":"context_config","package_sha256":"a"*64}
     (tmp_path/"original-inputs.json").write_text(json.dumps(original))
     (tmp_path/"context-route.json").write_text(json.dumps({"runtime":{"P1":cfg}}))
-    trace=[cfg]+make_trace(tmp_path,ops)[:-1]
-    pso=trace.pop()
-    trace.extend([{"event":"reuse","ordinal":200,"id":85,"root":2,"reused":0},
-                  {"event":"object","operation":"compute","ordinal":200,"id":85,"object_id":1,"reused":0},
-                  {"event":"context_init","exit":0},
-                  {"event":"call","operation":"Present","phase":"end","hr":0},
-                  {"event":"fence","ordinal":0xffffffff,"exit":0},
-                  {"event":"context_frame","exit":0,"presented":1,"native":1,"width":1920,"height":1080,"software":0},
-                  {"event":"completed"}])
+    def marker(r,phase):
+        return dict(event="instruction",ordinal=r["ordinal"],operation=r["operation"],phase=phase,sha256=r["sha256"],
+                    **dict(zip(("operand0","operand1","operand2"),r["operands"])))
+    def call(i,name,hr=0):
+        return [dict(event="call",operation=name,phase=phase,ordinal=i,id=0,root=0,hr=hr if phase=="end" else 0,removed=0,seq=0)
+                for phase in ("begin","end")]
+    def boundary(i,name,phase):
+        return dict(event="context_boundary",ordinal=i,operation=name,phase=phase)
+    def fence(i):
+        return call(i,"FenceRetirement")+[dict(event="fence",ordinal=i,exit=0)]
+    def scope(r,events):
+        return [marker(r,"begin"),*events,marker(r,"end")]
+    def sequences(trace):
+        for i,t in enumerate(trace):
+            if t["event"]=="call":t["seq"]=i+1
+        return trace
+    r0,r1,r2,r3,r4,r5,r6,r7=rows
+    common=[cfg]+scope(r0,[dict(event="resource",ordinal=0,id=100,allocation_bytes=65536),*call(0,"CreatePlacedResource")])
+    common+=scope(r1,r1["payloads"]+call(1,"CreateRootSignature"))
+    common+=scope(r2,r2["payloads"]+call(2,"CreateGraphicsPipelineState")+[dict(event="object",ordinal=2,operation="graphics",id=10,object_id=1,reused=0)])
+    def compute(r,id_,reused,oid,hr=0):
+        i=r["ordinal"];out=r["payloads"]+[dict(event="reuse",ordinal=i,id=id_,root=2,reused=reused)]
+        if not reused:out+=call(i,"CreateComputePipelineState",hr)
+        if not hr:out.append(dict(event="object",ordinal=i,operation="compute",id=id_,object_id=oid,reused=reused))
+        return scope(r,out)
+    trace=common+compute(r3,85,0,2)+compute(r4,86,1,2)
+    trace+=scope(r5,call(5,"ResetRetainedAllocator")+call(5,"ResetRetainedCommandList"))+scope(r6,[])
+    trace+=scope(r7,call(7,"CloseRetainedCommandList")+call(7,"ExecuteRetainedCommandLists")+call(7,"SignalRetained")+fence(7)+
+                 call(7,"ExecuteCommandLists")+call(7,"Signal"))
+    trace+=[boundary(8,"init_tail","begin"),*fence(8),boundary(8,"init_tail","end"),{"event":"context_init","exit":0},
+            boundary(0xffffffff,"frame_tick0","begin"),*call(0xffffffff,"ExecuteCommandLists"),*call(0xffffffff,"Present"),
+            *call(0xffffffff,"Signal"),*fence(0xffffffff),boundary(0xffffffff,"frame_tick0","end"),
+            {"event":"context_frame","exit":0,"presented":1,"native":1,"width":1920,"height":1080,"software":0},{"event":"completed"}]
+    sequences(trace)
     assert collect.context_receipt("C01",trace,0,tmp_path,{})
-    for operation in ("CreateRootSignature","CreateComputePipelineState"):
-        missing_ordinal=deepcopy(trace)
-        next(t for t in missing_ordinal if t.get("operation")==operation and t.get("phase")=="begin").pop("ordinal")
-        assert not collect.context_receipt("C01",missing_ordinal,0,tmp_path,{})
-    assert not collect.context_receipt("C01",trace[1:],0,tmp_path,{})
-    failure=[cfg]+make_trace(tmp_path,ops,failed=True)[:-1]
-    # The failure path correlates the typed stderr PSO HRESULT and observed call.
-    next(t for t in failure if t.get("operation")=="CreateComputePipelineState" and t.get("phase")=="end")["removed"]=0
-    failure.extend([{"event":"reuse","ordinal":200,"id":85,"root":2,"reused":0},{"event":"context_init","exit":42}])
+    # Missing/reordered instruction, operand, graphics/other compute reuse,
+    # retained submission, and disconnected frame events cannot pass.
+    for event,ordinal,field,value in (("instruction",1,"sha256","f"*64),("instruction",0,"operand0",999),
+                                      ("instruction",7,"ordinal",6),("object",4,"object_id",1),
+                                      ("call",1,"ordinal",2),("call",3,"ordinal",2)):
+        changed=deepcopy(trace)
+        next(t for t in changed if t["event"]==event and t["ordinal"]==ordinal)[field]=value
+        assert not collect.context_receipt("C01",changed,0,tmp_path,{})
+    for operation in ("CreatePlacedResource","CreateGraphicsPipelineState","SignalRetained","Present","Signal"):
+        changed=[t for t in deepcopy(trace) if not(t["event"]=="call" and t["operation"]==operation)]
+        assert not collect.context_receipt("C01",changed,0,tmp_path,{})
+    changed=[t for t in trace if not(t["event"]=="instruction" and t["ordinal"]==6)]
+    assert not collect.context_receipt("C01",changed,0,tmp_path,{})
+    changed=deepcopy(original)
+    changed["profiles"]["P1/FHD"]["context_plan"]["instructions"][4]["target"]="cs_6_1"
+    (tmp_path/"original-inputs.json").write_text(json.dumps(changed))
+    assert not collect.context_receipt("C01",trace,0,tmp_path,{})
+    (tmp_path/"original-inputs.json").write_text(json.dumps(original))
+    failed=sequences(deepcopy(common)+compute(r3,85,0,0,0x8007000e)+[{"event":"context_init","exit":42}])
     observed={"failure":{"shader":85,"hr":0x8007000e,"removed":0}}
-    assert collect.context_receipt("C01",failure,42,tmp_path,observed)
-    assert not collect.context_receipt("C01",failure,42,tmp_path,{})
-    assert not collect.context_receipt("C01",failure,42,tmp_path,{"failure":{**observed["failure"],"shader":86}})
+    assert collect.context_receipt("C01",failed,42,tmp_path,observed)
+    assert not collect.context_receipt("C01",failed,42,tmp_path,{})
+    assert not collect.context_receipt("C01",failed,42,tmp_path,{"failure":{**observed["failure"],"shader":86}})
+    assert not collect.context_receipt("C01",failed,41,tmp_path,observed)
+
 
 def test_retained_pso_actual_loop_deadline_and_interrupted_recovery(tmp_path):
     e={"cases":{c.id:{"kind":"ordinary" if c.id in ("H02","H03") else "probe"} for c in batch.CASES}}

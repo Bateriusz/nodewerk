@@ -345,6 +345,9 @@ def native_verify(out,exe):
         wanted=[(r["ordinal"],r["op"],r.get("shader",r["root"]),r["root"],
                  r["dxil_sha256"] if r["op"]=="compute" else r["root_sha256"]) for r in expected]
         need(observed==wanted and rows[-1]=={"event":"completed"},"independent native reader projection differs")
+        init=[r for r in rows if r["event"]=="init_operand"]
+        need(init==[dict(event="init_operand",ordinal=i,operation=op.opcode,sha256=originals.instruction_digest(op))
+                    for i,op in enumerate(model.initialization)],"native reader INIT operand digest differs")
 
 def context_route(out,receipt,native):
     """Bind actual native compilation/configuration to both pinned Common receipts.

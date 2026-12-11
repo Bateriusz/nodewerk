@@ -290,6 +290,60 @@ def retained_roles(model, ownership, sequence):
     return {"receiver" if k == "receiver" else "G" + str(k + 1): v for k, v in result.items()}
 
 
+def instruction_digest(op):
+    # Match the diagnostic native reader's typed operand encoding. These
+    # historical INIT contracts use only u32, references and string values.
+    types={"u32":1,"string":5,"resource_ref":7,"shader_ref":8,"root_signature_ref":9}
+    raw=bytearray(b"NW191-INIT-v1;")
+    for kind,value in args(op):
+        raw.extend(str(types[kind]).encode("ascii")+b":")
+        if kind=="string":
+            encoded=value.encode("utf-8")
+            raw.extend(str(len(encoded)).encode("ascii")+b":"+encoded)
+        else:
+            need(type(value) is int and 0<=value<2**32,"invalid INIT operand")
+            raw.extend(str(value).encode("ascii"))
+        raw.extend(b";")
+    return sha(raw)
+
+
+def context_plan(model):
+    """Expected full stock INIT prefix from the independently admitted package."""
+    import nwp_retained
+    shaders={s.shader_id:s for s in model.shaders}
+    roots={r.root_signature_id:r for r in model.root_signatures}
+    resources={r.resource_id:r for r in model.resources}
+    rows=[];retained_open=False
+    def payload(ordinal,operation,id_,rid,raw):
+        return dict(event="payload",ordinal=ordinal,operation=operation,id=id_,root=rid,bytes=len(raw),sha256=sha(raw))
+    for ordinal,op in enumerate(model.initialization):
+        name=op.opcode
+        values=[v for _,v in args(op)]
+        flush=retained_open and name not in nwp_retained.INIT_GRAPHICS
+        if flush:retained_open=False
+        row=dict(ordinal=ordinal,operation=name,sha256=instruction_digest(op),
+                 operands=[v if type(v) is int else 0 for v in values[:3]],payloads=[],resource=None,retained_flush=flush)
+        row["operands"]=(row["operands"]+[0,0,0])[:3]
+        if name=="init.create_root_signature":
+            rid=values[0]
+            row["payloads"]=[payload(ordinal,"root",rid,rid,roots[rid].blob)]
+        elif name=="init.create_pipeline":
+            sid,rid=values
+            row["payloads"]=[payload(ordinal,"compute",sid,rid,shaders[sid].blob)]
+            row["target"]=shaders[sid].target
+        elif name in ("init.create_graphics_pipeline","init.create_graphics_pipeline_state"):
+            vs,ps,rid=values[:3]
+            row["payloads"]=[payload(ordinal,"vertex",vs,rid,shaders[vs].blob),
+                             payload(ordinal,"pixel",ps,rid,shaders[ps].blob)]
+        elif name=="init.create_resource":
+            res=resources[values[0]]
+            row["resource"]={"id":res.resource_id,"sampler":res.usage=="sampler"}
+        elif name=="init.set_render_targets":
+            retained_open=True
+        rows.append(row)
+    return {"instructions":rows,"tail_retained_flush":retained_open}
+
+
 def inspect_profile(role, profile, members):
     # Reuse the production decoder and ownership validation, not a local wire parser.
     if str(TOOLS) not in sys.path:
@@ -327,8 +381,10 @@ def inspect_profile(role, profile, members):
                 need((clothing["ordinal"], clothing["shader"], clothing["root"], clothing["dispatch_ordinal"]) == (276, 123, 6, 699)
                      and clothing["dxil_sha256"] == "cf03f4298508bbb60913706216bc99171ea0bf7d04be54e2e28022d24cb95d7f"
                      and clothing["dispatch"] == [441, 1, 1], "original clothing PSO differs")
-    return model, {"package_sha256": sha(package), "pe_sha256": sha(image), "init_count": len(model.initialization),
-                   "roles": roles, "projection": sequence}
+    row={"package_sha256": sha(package), "pe_sha256": sha(image), "init_count": len(model.initialization),
+         "roles": roles, "projection": sequence}
+    if role in ("P0","P1") and profile=="FHD":row["context_plan"]=context_plan(model)
+    return model,row
 
 
 def same_pair(a, b):

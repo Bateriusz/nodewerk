@@ -40,7 +40,9 @@ NATIVE_EVENTS={
     "info_queue":"category severity id",
     "dred":"hr breadcrumbs_hr fault_hr has_breadcrumbs has_fault",
     "pso":"ordinal id root hr reused retained_before",
-    "instruction":"ordinal operation phase operand0 operand1 operand2 logical_psos unique_psos roots engine_bytes upload_bytes descriptors heaps",
+    "instruction":"ordinal operation phase operand0 operand1 operand2 sha256 logical_psos unique_psos roots engine_bytes upload_bytes descriptors heaps",
+    "init_operand":"ordinal operation sha256",
+    "context_boundary":"ordinal operation phase",
     "reuse":"ordinal id root reused",
     "resource":"ordinal id width height format flags allocation_bytes",
     "release":"id operation",
@@ -365,61 +367,210 @@ def compare_readback(row,scratch,id_):
         return dict(result,reason="invalid_expected_witness")
     return dict(result,disposition="MATCH",**metrics)
 
+def context_calls(window,ordinal):
+    """Return fully paired calls in their observed completion order."""
+    pending=[];ends=[];seq=-1
+    for t in window:
+        if t["event"]!="call":continue
+        need(t["ordinal"]==ordinal and t["seq"]>seq,"foreign or reordered context call")
+        seq=t["seq"]
+        key=(t["operation"],t["id"],t["root"])
+        if t["phase"]=="begin":
+            pending.append(key)
+        else:
+            need(t["phase"]=="end" and pending and pending.pop()==key,"unpaired context call")
+            ends.append(t)
+    need(not pending,"outstanding context call")
+    return ends
+
+
+def ordered_calls(ends,groups):
+    # Match the closed required call sequence, allowing other observed calls.
+    pos=0
+    for choices in groups:
+        while pos<len(ends) and ends[pos]["operation"] not in choices:pos+=1
+        if pos==len(ends) or ends[pos]["hr"]>=0x80000000:return False
+        pos+=1
+    return True
+
+
+def fence_receipt(window,ordinal,exit_code=0):
+    fences=[t for t in window if t["event"]=="fence" and t["ordinal"]==ordinal]
+    waits=[t for t in window if t["event"]=="call" and t["operation"]=="FenceRetirement" and t["phase"]=="end"]
+    return bool(fences and waits and len(fences)==len(waits) and
+                all(window.index(w)<window.index(f) and ((w["hr"]>=0x80000000)==(f["exit"]!=0))
+                    for w,f in zip(waits,fences,strict=True)) and fences[-1]["exit"]==exit_code)
+
+
+RETAINED_CHAIN=[{"CloseRetainedCommandList"},{"ExecuteRetainedCommandLists"},{"SignalRetained"},{"FenceRetirement"}]
+FRAME_CHAIN=[{"ExecuteCommandLists"},{"Present"},{"Signal"},{"FenceRetirement"}]
+CALL_EXITS={"CreateRootSignature":{41},"CreateComputePipelineState":{42},"CreateGraphicsPipelineState":{42},
+            "CreateCommandSignature":{42},"CreateCommittedResource":{33},"CreatePlacedResource":{33},
+            "CloseRetainedCommandList":{34},"ResetRetainedAllocator":{34},"ResetRetainedCommandList":{34},
+            "SignalRetained":{52},"Signal":{52},"Present":{35,51},"FenceRetirement":{50,51}}
+
+
+def scoped_failure(window,ends,exit_code,allowed,*,diagnostics=None,payload=None):
+    failures=[t for t in ends if t["hr"]>=0x80000000]
+    if len(failures)!=1:return False
+    f=failures[0];op=f["operation"]
+    if op not in allowed or exit_code not in CALL_EXITS.get(op,set()):return False
+    if op=="FenceRetirement":
+        return fence_receipt(window,f["ordinal"],exit_code)
+    if op=="CreateComputePipelineState":
+        x=(diagnostics or {}).get("failure",{})
+        return bool(payload and x.get("shader")==payload["id"] and x.get("hr")==f["hr"] and x.get("removed")==f["removed"])
+    return True
+
+
+def context_instruction(row,window,live,objects,exit_code,diagnostics):
+    ordinal=row["ordinal"];name=row["operation"]
+    ends=context_calls(window,ordinal)
+    payloads=[t for t in window if t["event"]=="payload"]
+    expected=row["payloads"]
+    if payloads!=expected[:len(payloads)]:return False
+    if any(t["event"] in ("instruction","context_boundary","context_init","context_frame","completed") for t in window):return False
+    creations=[t for t in window if t["event"]=="object"]
+    reuse=[t for t in window if t["event"]=="reuse"]
+    res=[t for t in window if t["event"]=="resource"]
+    groups=[];allowed=set()
+    if row["retained_flush"]:
+        groups+=RETAINED_CHAIN
+        allowed.update(x for g in RETAINED_CHAIN for x in g)
+    if name=="init.create_root_signature":
+        groups.append({"CreateRootSignature"});allowed.add("CreateRootSignature")
+    elif name=="init.create_pipeline":
+        if len(payloads)!=1 or len(reuse)!=1:
+            # The preceding retained-list flush can fail before reaching this
+            # instruction's own creation. Do not invent a compute result.
+            return bool(exit_code and row["retained_flush"] and not payloads and not reuse and not creations and
+                        scoped_failure(window,ends,exit_code,allowed))
+        p=payloads[0];u=reuse[0]
+        if (u["ordinal"],u["id"],u["root"])!=(ordinal,p["id"],p["root"]) or u["reused"] not in (0,1):return False
+        key=(p["root"],row["target"],p["bytes"],p["sha256"])
+        prior=live.get(key)
+        if bool(prior)!=bool(u["reused"]):return False
+        if not prior:
+            groups.append({"CreateComputePipelineState"});allowed.add("CreateComputePipelineState")
+        elif any(t["operation"]=="CreateComputePipelineState" for t in ends):return False
+        if exit_code:
+            return (not creations and scoped_failure(window,ends,exit_code,allowed,diagnostics=diagnostics,payload=p))
+        if len(creations)!=1:return False
+        o=creations[0]
+        if (o["ordinal"],o["operation"],o["id"],o["reused"])!=(ordinal,"compute",p["id"],u["reused"]):return False
+        if not o["object_id"] or (prior is not None and prior!=o["object_id"]) or (prior is None and o["object_id"] in objects):return False
+        if window.index(p)>window.index(u) or window.index(u)>window.index(o):return False
+        live[key]=o["object_id"];objects.add(o["object_id"])
+    elif name in ("init.create_graphics_pipeline","init.create_graphics_pipeline_state"):
+        groups.append({"CreateGraphicsPipelineState"});allowed.update(("CreateGraphicsPipelineState","CreateCommandSignature"))
+        if not exit_code:
+            if len(creations)!=1 or len(payloads)!=2:return False
+            o=creations[0]
+            if (o["ordinal"],o["operation"],o["id"],o["reused"])!=(ordinal,"graphics",payloads[0]["id"],0) or not o["object_id"] or o["object_id"] in objects:return False
+            objects.add(o["object_id"])
+    elif name=="init.create_resource":
+        resource=row["resource"]
+        if resource["sampler"]:
+            groups.append({"CreateSampler"})
+            if res:return False
+        else:
+            groups.append({"CreateCommittedResource","CreatePlacedResource"});allowed.update(groups[-1])
+            if len(res)!=1 or res[0]["ordinal"]!=ordinal or res[0]["id"]!=resource["id"] or not res[0]["allocation_bytes"]:return False
+    elif name in ("init.dispatch","init.upload_resource","init.upload_history_state"):
+        groups.extend([{"ExecuteCommandLists"},{"Signal"}]);allowed.add("Signal")
+    elif name=="init.set_render_targets":
+        groups.extend([{"ResetRetainedAllocator"},{"ResetRetainedCommandList"}])
+        allowed.update(("ResetRetainedAllocator","ResetRetainedCommandList","FenceRetirement"))
+    if name!="init.create_pipeline" and reuse:return False
+    if name not in ("init.create_pipeline","init.create_graphics_pipeline","init.create_graphics_pipeline_state") and creations:return False
+    if name!="init.create_resource" and res:return False
+    if exit_code:
+        if name in ("init.create_root_signature","init.create_graphics_pipeline","init.create_graphics_pipeline_state") and payloads!=expected:return False
+        return scoped_failure(window,ends,exit_code,allowed)
+    if payloads!=expected or any(t["hr"]>=0x80000000 for t in ends):return False
+    if not ordered_calls(ends,groups):return False
+    if row["retained_flush"] and not fence_receipt(window,ordinal):return False
+    # Creation payloads must precede their API result; creation and reuse
+    # receipts are never borrowed from another instruction window.
+    for p in payloads:
+        operation={"root":"CreateRootSignature","compute":"CreateComputePipelineState",
+                   "vertex":"CreateGraphicsPipelineState","pixel":"CreateGraphicsPipelineState"}[p["operation"]]
+        matching=[t for t in ends if t["operation"]==operation]
+        if matching and (len(matching)!=1 or window.index(p)>window.index(matching[0])):return False
+    return True
+
+
 def context_receipt(id_,trace,exit_code,scratch,diagnostics):
-    """Match actual admitted historical package/config and reached INIT prefix."""
-    role="P1" if id_=="C01" else "P0"
-    original=json_object((scratch/"original-inputs.json").read_bytes())["profiles"][role+"/FHD"]
-    route=json_object((scratch/"context-route.json").read_bytes())
-    configs=[t for t in trace if t["event"]=="context_config"]
-    if configs!=[route["runtime"][role]]:return False
-    expected=roles.payloads(scratch,roles.projection(original["projection"]))
-    actual=[t for t in trace if t["event"]=="payload" and t["operation"] in ("root","compute")]
-    if not actual or len(actual)>len(expected) or actual!=expected[:len(actual)]:return False
-    init=[t for t in trace if t["event"]=="context_init"]
-    if len(init)!=1:return False
-    creation_ops={"CreateRootSignature","CreateComputePipelineState"}
-    if any(t["event"]=="call" and t.get("operation") in creation_ops and "ordinal" not in t for t in trace):return False
-    # Match the logical compute registration, creation result or reuse, and
-    # corresponding stable object ID for each successfully reached compute.
-    for p in actual:
-        ordinal=p["ordinal"]
-        if p["operation"]=="root":
-            calls=[t for t in trace if t["event"]=="call" and t["operation"]=="CreateRootSignature" and t["ordinal"]==ordinal]
-            if len(calls)!=2 or [t["phase"] for t in calls]!=["begin","end"]:return False
-            if calls[-1]["hr"]>=0x80000000:
-                return p==actual[-1] and init[0]["exit"]==exit_code and exit_code!=0
-            continue
-        reused=[t for t in trace if t["event"]=="reuse" and t["ordinal"]==ordinal and t["id"]==p["id"] and t["root"]==p["root"]]
-        if len(reused)!=1:return False
-        calls=[t for t in trace if t["event"]=="call" and t["operation"]=="CreateComputePipelineState" and t["ordinal"]==ordinal]
-        if reused[0]["reused"]:
-            if calls:return False
-        elif len(calls)!=2 or [t["phase"] for t in calls]!=["begin","end"]:return False
-        objs=[t for t in trace if t["event"]=="object" and t["ordinal"]==ordinal and t["id"]==p["id"] and t["operation"]=="compute"]
-        failed=bool(calls and calls[-1]["hr"]>=0x80000000)
-        if failed:
-            f=diagnostics.get("failure",{})
-            return p==actual[-1] and not objs and exit_code==init[0]["exit"]==42 and f.get("shader")==p["id"] and f.get("hr")==calls[-1]["hr"] and f.get("removed")==calls[-1]["removed"]
-        if len(objs)!=1 or objs[0]["object_id"]==0 or objs[0]["reused"]!=reused[0]["reused"]:return False
-        prior=[t for t in trace if t["event"]=="object" and t["operation"] in ("compute","graphics") and t["ordinal"]<ordinal and t["object_id"]==objs[0]["object_id"]]
-        if bool(prior)!=bool(reused[0]["reused"]):return False
-    if init[0]["exit"]!=0:
-        # Non-PSO failures remain useful factual observations; accept as a
-        # complete context only with an actual failing API/retirement record.
-        failures=[t for t in trace if t["event"]=="call" and t["phase"]=="end" and t["hr"]>=0x80000000]
-        return bool(failures and exit_code==init[0]["exit"] and failures[0]["ordinal"]!=0xffffffff)
-    frames=[r for r in trace if r["event"]=="context_frame"]
-    if len(actual)!=len(expected) or len(frames)!=1:return False
-    if exit_code!=0:
-        return frames[0]["exit"]==exit_code and any(
-            t["event"]=="fence" and t["ordinal"]==0xffffffff and t["exit"]==exit_code or
-            t["event"]=="call" and t.get("ordinal")==0xffffffff and t["phase"]=="end" and t["hr"]>=0x80000000
-            for t in trace)
-    return (exit_code==0 and sum(t["event"]=="completed" for t in trace)==1
-            and len(frames)==1 and frames[0]["exit"]==0 and frames[0]["presented"]==1 and frames[0]["native"]==1
-            and frames[0]["width"]==1920 and frames[0]["height"]==1080 and frames[0]["software"]==0
-            and any(t["event"]=="call" and t["operation"]=="Present" and t["phase"]=="end" and t["hr"]==0 for t in trace)
-            and any(t["event"]=="fence" and t["ordinal"]==0xffffffff and t["exit"]==0 for t in trace))
+    """Accept only a complete ordered stock INIT prefix and same-frame receipt."""
+    try:
+        role="P1" if id_=="C01" else "P0"
+        original=json_object((scratch/"original-inputs.json").read_bytes())["profiles"][role+"/FHD"]
+        route=json_object((scratch/"context-route.json").read_bytes())
+        plan=original["context_plan"];expected=plan["instructions"]
+        configs=[i for i,t in enumerate(trace) if t["event"]=="context_config"]
+        init=[i for i,t in enumerate(trace) if t["event"]=="context_init"]
+        if len(configs)!=1 or len(init)!=1 or configs[0]>=init[0] or trace[configs[0]]!=route["runtime"][role]:return False
+        terminal=trace[init[0]]["exit"]
+        if terminal and terminal!=exit_code:return False
+        body=trace[configs[0]+1:init[0]]
+        starts=[i for i,t in enumerate(body) if t["event"]=="instruction" and t["phase"]=="begin"]
+        if not starts or len(starts)>len(expected):return False
+        if any(t["event"] in ("instruction","payload","reuse","object","resource","context_boundary") for t in body[:starts[0]]):return False
+        live={};objects=set();end_of_last=0
+        for index,start in enumerate(starts):
+            row=expected[index]
+            stop=starts[index+1] if index+1<len(starts) else len(body)
+            end=[i for i in range(start+1,stop) if body[i]["event"]=="instruction"]
+            if len(end)!=1:return False
+            finish=end[0];end_of_last=finish+1
+            def matches(t,phase):
+                return (t["phase"]==phase and t["ordinal"]==index==row["ordinal"] and
+                        t["operation"]==row["operation"] and t["sha256"]==row["sha256"] and
+                        [t["operand0"],t["operand1"],t["operand2"]]==row["operands"])
+            if not matches(body[start],"begin") or not matches(body[finish],"end"):return False
+            if index+1<len(starts) and finish+1!=stop:return False
+            last=index+1==len(starts)
+            tail=body[finish+1:] if last else []
+            failed_here=terminal if last and not tail else 0
+            if not context_instruction(row,body[start+1:finish],live,objects,failed_here,diagnostics):return False
+        tail=body[end_of_last:]
+        if terminal and not tail:
+            return not any(t["event"] in ("context_frame","context_boundary","completed") for t in trace[init[0]+1:])
+        if len(starts)!=len(expected) or not tail:return False
+        n=len(expected)
+        begin={"event":"context_boundary","ordinal":n,"operation":"init_tail","phase":"begin"}
+        end={**begin,"phase":"end"}
+        if tail[0]!=begin:return False
+        if terminal:
+            ends=context_calls(tail[1:],n)
+            allowed={"FenceRetirement","SignalRetained","CloseRetainedCommandList"}
+            return end not in tail and scoped_failure(tail[1:],ends,terminal,allowed) and not any(
+                t["event"] in ("context_frame","completed") for t in trace[init[0]+1:])
+        if tail[-1]!=end:return False
+        ends=context_calls(tail[1:-1],n)
+        if any(t["hr"]>=0x80000000 for t in ends):return False
+        groups=(RETAINED_CHAIN if plan["tail_retained_flush"] else [])+[{"FenceRetirement"}]
+        if not ordered_calls(ends,groups) or not fence_receipt(tail,n):return False
+        after=trace[init[0]+1:]
+        marker={"event":"context_boundary","ordinal":0xffffffff,"operation":"frame_tick0","phase":"begin"}
+        if not after or after[0]!=marker:return False
+        finish=[i for i,t in enumerate(after) if t=={**marker,"phase":"end"}]
+        if len(finish)!=1:return False
+        i=finish[0];window=after[1:i]
+        frames=[t for t in after[i+1:] if t["event"]=="context_frame"]
+        if len(frames)!=1 or frames[0]["exit"]!=exit_code:return False
+        ends=context_calls(window,0xffffffff)
+        if exit_code:
+            return scoped_failure(window,ends,exit_code,{"Present","Signal","FenceRetirement"}) and not any(t["event"]=="completed" for t in after)
+        frame=frames[0]
+        if (frame["presented"],frame["native"],frame["width"],frame["height"],frame["software"])!=(1,1,1920,1080,0):return False
+        if not ordered_calls(ends,FRAME_CHAIN) or not fence_receipt(window,0xffffffff):return False
+        if any(t["hr"]>=0x80000000 for t in ends):return False
+        if [t["operation"] for t in ends if t["operation"] in ("ExecuteCommandLists","Present","Signal","FenceRetirement")]!=[
+                "ExecuteCommandLists","Present","Signal","FenceRetirement"]:return False
+        return sum(t["event"]=="completed" for t in after)==1 and after[-1]=={"event":"completed"}
+    except (ValueError,KeyError,IndexError,TypeError,OSError):
+        return False
 
 def atomic_json(path,value):
     raw=(json.dumps(value,sort_keys=True,allow_nan=False)+"\n").encode("utf-8")

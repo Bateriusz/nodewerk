@@ -144,6 +144,25 @@ template<class F> inline auto retirement(IDXGIAdapter1* a,ID3D12Device* d,F&& f)
     std::printf("NW191 {\"event\":\"fence\",\"ordinal\":%u,\"exit\":%u}\n",ordinal,static_cast<unsigned int>(status));
     std::fflush(stdout);return status;
 }
+// The admitted historical INIT contract uses u32/ref and string operands.
+// Hash all typed operands, including the fourth/sixth operands and string
+// table kind, without exporting any strings from the package.
+template<class Instruction> inline std::string instruction_hash(const Instruction& instruction) {
+    std::string bytes="NW191-INIT-v1;";
+    for(const auto& operand:instruction.operands) {
+        const auto type=static_cast<unsigned int>(operand.type);
+        bytes+=std::to_string(type)+":";
+        if(type==5u) bytes+=std::to_string(operand.string_value.size())+":"+operand.string_value;
+        else if(type==1u || type==7u || type==8u || type==9u) bytes+=std::to_string(operand.u32);
+        else return {};
+        bytes+=";";
+    }
+    return hash(bytes.data(),bytes.size());
+}
+inline void boundary(const char* operation,const char* phase) {
+    std::printf("NW191 {\"event\":\"context_boundary\",\"ordinal\":%u,\"operation\":\"%s\",\"phase\":\"%s\"}\n",ordinal,operation,phase);
+    std::fflush(stdout);
+}
 inline void object(const char* operation,UINT shader,unsigned long long object_id,unsigned int reused) {
     std::printf("NW191 {\"event\":\"object\",\"ordinal\":%u,\"operation\":\"%s\",\"id\":%u,\"object_id\":%llu,\"reused\":%u}\n",
                 ordinal,operation,shader,object_id,reused);std::fflush(stdout);
