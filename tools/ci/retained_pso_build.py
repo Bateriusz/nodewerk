@@ -23,6 +23,7 @@ import retained_pso_batch as batch
 import retained_pso_inputs as originals
 import retained_pso_variants as variants
 import retained_pso_reference as reference
+import retained_pso_roles as roles
 from development import context
 
 REPO=Path(__file__).resolve().parents[2]
@@ -33,9 +34,7 @@ import nw06_retained_mesh as mesh
 import nwp_package as nwp
 
 MAX_BUNDLE=256*1024**2
-PYTHON_SHA="4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3"
-PYTHON_BYTES=11133606
-PYTHON_URL="https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip"
+PYTHON_SHA,PYTHON_BYTES,PYTHON_URL=batch.PYTHON_SHA,batch.PYTHON_BYTES,batch.PYTHON_URL
 
 def need(ok,msg):
     if not ok: raise ValueError(msg)
@@ -258,6 +257,84 @@ class Builder:
         dump(self.out/"execution.json",{"cases":self.exec,"hosted":self.smoke,"compile_records":self.compile_records})
         dump(self.out/"plan.json",batch.plan())
 
+def independent_roles(out,receipt):
+    """Derive case input identities from admitted sources and compile records,
+    not the builder's case IDs, recipe files, or execution spec assignments."""
+    e=json.loads((out/"execution.json").read_bytes())
+    records={}
+    for r in e["compile_records"]:
+        key=(r["source"],r["entry"],r["optimization"])
+        need(key not in records,"duplicate compiler variant")
+        need(r["source"]==roles.blob((out/r["source"]).read_bytes(),".hlsl") and
+             r["dxil"]==roles.blob((out/r["dxil"]).read_bytes(),".dxil"),"compiled variant content address differs")
+        records[key]=r
+    used=set()
+    def compiled(hlsl,entry="RetainedProducerCS",opt="O2"):
+        key=(roles.blob(hlsl.encode("utf-8"),".hlsl"),entry,opt)
+        r=records[key];used.add(key)
+        need(r["flags"]==["-T","cs_6_0","-E",entry,"-HV","2021","-"+opt,"-Qstrip_reflect","-Qstrip_debug"] and
+             r["validator"]=="native-IDxcValidator-success","variant compile identity differs")
+        return r["dxil"]
+    def geom(name,scene):
+        static,srv,recipe,layout=variants.generate(scene)
+        variants.verify_buffer(recipe,layout,variants.expected_tables(scene))
+        expected,mask=reference.generate(scene)
+        paths={"recipe":roles.blob(recipe,".recipe"),"geometry":roles.blob(expected,".geometry"),"mask":roles.blob(mask,".mask")}
+        for key,data in (("recipe",recipe),("geometry",expected),("mask",mask)):
+            need((out/paths[key]).read_bytes()==data,"independent witness differs: "+name)
+        wanted={"layout":layout,**paths,"vertices":len(mask)}
+        need(json.loads((out/("recipes/"+name+".json")).read_bytes())==wanted,"recipe role differs: "+name)
+        result={"recipe":paths["recipe"],"count":len(mask),"neutral":name=="N" or name in ("S05","S06","S07","S08"),
+                "expected":{"kind":"geometry","bytes":paths["geometry"],"mask":paths["mask"]},
+                "static_O2":compiled(static)}
+        if name in ("N","G1","G2"):result["srv_O2"]=compiled(srv)
+        if name in ("G1","G2"):result["static_O1"]=compiled(static,opt="O1")
+        return result
+    red,clothing=source_scenes()
+    scenes={"G1":red,"G2":clothing,"N":sweep_neutral()}
+    for i,scene in enumerate((subset(red,4),subset(red,2),subset(clothing,4),subset(clothing,2),
+                            sweep_neutral(4),sweep_neutral(16),sweep_neutral(tess=(2,2,1)),sweep_neutral(tess=(8,8,1))),1):
+        scenes[f"S{i:02d}"]=scene
+    geometry={name:geom(name,scene) for name,scene in scenes.items()}
+    roots={}
+    for name,bindings in (("A",[("vertices","uav",0),("indices","uav",1)]),
+                          ("AP",[("vertices","uav",0),("indices","uav",1),("recipe","srv",0)]),
+                          ("T",[("words","uav",0)]),("W",[("words","uav",0),("recipe","srv",0)])):
+        raw=root(bindings);roots[name]=roles.blob(raw,".root")
+        need((out/roots[name]).read_bytes()==raw,"matched root differs")
+    t=compiled("RWBuffer<uint> Words:register(u0);\n[numthreads(64,1,1)]\nvoid TrivialCS(uint3 id:SV_DispatchThreadID){Words[id.x]=id.x^0x12345678u;}\n","TrivialCS")
+    tw=struct.pack("<64I",*(i^0x12345678 for i in range(64)))
+    trivial={"dxil":t,"count":64,"neutral":False,"expected":{"kind":"words","bytes":roles.blob(tw,".words")}}
+    need((out/trivial["expected"]["bytes"]).read_bytes()==tw,"trivial witness differs")
+    n=geometry["N"];data=bytearray((out/n["recipe"]).read_bytes())
+    words={"dxil":compiled(variants.table_read_shader(len(data)//4),"ReadRecipeCS"),"count":len(data)//4,
+           "neutral":False,"expected":{"kind":"words","bytes":n["recipe"]}}
+    layout=json.loads((out/"recipes/N.json").read_bytes())["layout"]
+    ro,tr=layout[1:3]
+    a,b=next((x,y) for x in range(ro["offset"],ro["offset"]+ro["stride"],4)
+             for y in range(tr["offset"],tr["offset"]+tr["stride"],4) if data[x:x+4]!=data[y:y+4])
+    data[a:a+4],data[b:b+4]=data[b:b+4],data[a:a+4]
+    mutated=roles.blob(data,".recipe")
+    need((out/mutated).read_bytes()==data and used==set(records),"variant or mutation inventory differs")
+    result={"geometry":geometry,"roots":roots,"trivial":trivial,"words":words,"mutated":mutated}
+    roles.verify_roles(out,e,receipt,result)
+    dump(out/"variant-roles.json",result)
+
+
+def validate_original_dxil(out,receipt,validator,dxcompiler):
+    """Keep actual validator outcome on original payloads distinct from PSO evidence."""
+    hashes={r["dxil_sha256"] for p in receipt["profiles"].values() for r in p["roles"].values()}
+    result={}
+    for h in sorted(hashes):
+        path=out/"blobs"/(h+".dxil")
+        need(sha(path.read_bytes())==h,"original validator input differs")
+        proc=subprocess.run([str(validator),str(dxcompiler),str(path)],capture_output=True,timeout=60)
+        need(proc.returncode in (0,4),"original validator infrastructure failure")
+        result[h]={"bytes":path.stat().st_size,"validator_exit":proc.returncode,
+                   "status":"VALID" if proc.returncode==0 else "INVALID"}
+    dump(out/"archived-dxil-validation.json",result)
+
+
 def native_verify(out,exe):
     for package in sorted(out.glob("*/*/film.nwp")):
         model=nwp.decode_package(package.read_bytes(),allow_dev=False)
@@ -268,6 +345,61 @@ def native_verify(out,exe):
         wanted=[(r["ordinal"],r["op"],r.get("shader",r["root"]),r["root"],
                  r["dxil_sha256"] if r["op"]=="compute" else r["root_sha256"]) for r in expected]
         need(observed==wanted and rows[-1]=={"event":"completed"},"independent native reader projection differs")
+
+def context_route(out,receipt,native):
+    """Bind actual native compilation/configuration to both pinned Common receipts.
+
+    The diagnostic sibling intentionally differs in window ownership, audio
+    transport and one checked tick/retirement. Never call it the original EXE.
+    """
+    cache={}
+    for line in (native/"CMakeCache.txt").read_text(encoding="utf-8").splitlines():
+        m=re.fullmatch(r"([A-Za-z0-9_]+):[^=]+=(.*)",line)
+        if m:cache[m[1]]=m[2]
+    want={"NW_BUILD_PROFILE":"release","NW05_FROZEN_EMBEDDED_SPECIALIZATION":"OFF",
+          "NW10_COMPACT_PACKAGE":"OFF","NW_ENABLE_DLSS":"OFF"}
+    actual={k:cache.get(k) for k in want}
+    actual["NW_FILM_DXR_COMPARISON"]=cache.get("NW_FILM_DXR_COMPARISON","OFF")
+    need(all(actual[k]==v for k,v in want.items()) and actual["NW_FILM_DXR_COMPARISON"]=="OFF"
+         and cache.get("NW191_DIAGNOSTIC_BATCH")=="ON" and cache.get("CMAKE_BUILD_TYPE")=="MinSizeRel"
+         and not cache.get("NW05_GENERATED_PLAYER_SOURCE"),"incompatible native sibling build")
+    toolchain_keys=("NW_PINNED_TOOLCHAIN_ID","NW_PINNED_CLANG_VERSION","NW_PINNED_MSVC_VERSION",
+                    "NW_PINNED_MSVC_LINKER_VERSION","NW_PINNED_WINDOWS_SDK_VERSION","NW_PINNED_DXC_VERSION",
+                    "NW_PINNED_CMAKE_VERSION","NW_PINNED_NINJA_VERSION")
+    toolchain={k:cache.get(k) for k in toolchain_keys}
+    need(cache.get("NW_ENFORCE_PINNED_TOOLCHAIN")=="ON" and all(toolchain.values()),"pinned native toolchain not proven")
+    effective={}
+    commands=json.loads((native/"compile_commands.json").read_bytes())
+    for name,target in (("package_player.cpp","nw_player_bootstrap"),("resource_plan.cpp","nw_player_bootstrap"),("context.cpp","nw191_context")):
+        matches=[row for row in commands if Path(row["file"]).name==name and target+".dir" in row["command"]]
+        need(len(matches)==1,"missing effective native compile command")
+        cmd=matches[0]["command"]
+        defines=sorted(set(re.findall(r'(?:^|\s)[/-]D([A-Za-z_][A-Za-z_0-9]*(?:=[A-Za-z0-9_]+)?)(?=\s|$)',cmd)))
+        need(any(d in ("NW191_DIAGNOSTIC_BATCH","NW191_DIAGNOSTIC_BATCH=1") for d in defines),"diagnostic compilation not enabled")
+        need(not any(d in ("NW10_COMPACT_PACKAGE=1","NW05_FROZEN_EMBEDDED_SPECIALIZATION=1","NW_PACKAGE_AUDIO=0","NW_ENABLE_DLSS=1","NW23_WHOLE_FILM_DXR=1") for d in defines),"native compile route differs")
+        effective[name]={"defines":defines,"static_crt":bool(re.search(r"(?:^|\s)[/-]MT(?:\s|$)",cmd))}
+        need(effective[name]["static_crt"],"diagnostic compile CRT differs")
+    effective_runtime={}
+    for role in ("P0","P1"):
+        package=out/role/"FHD/film.nwp"
+        raw=run([native/"nw191_context.exe","verify",str(package.resolve())],timeout=60)
+        configs=[json.loads(line[6:]) for line in raw.decode("utf-8").splitlines() if line.startswith("NW191 ") and '"event":"context_config"' in line]
+        need(len(configs)==1,"native sibling effective configuration unavailable")
+        effective_runtime[role]=configs[0]
+        expected_config={"event":"context_config","package_sha256":receipt["profiles"][role+"/FHD"]["package_sha256"],
+            "width":1920,"height":1080,"create_window":1,"visible_window":0,"borrowed_window":0,"borderless_window":1,
+            "present_sync_interval":1,"frames_in_flight":2,"wait_for_gpu_each_frame":1,"allow_audio_package":1,
+            "allow_software_adapter":0,"enable_validation":0,"headless":0,"profile_gpu_stages":0,"force_non_aliased_plan":0}
+        need(configs[0]==expected_config,"native context package/config differs")
+        historical=receipt["archives"][role]["build_facts"]["effective"]
+        need(all(historical.get(k)==v for k,v in actual.items()),"historical Common build incompatible")
+    dump(out/"context-route.json",{"kind":"instrumented-context-distinct-from-original",
+        "effective":actual,"compile":effective,"runtime":effective_runtime,"pinned_toolchain":toolchain,
+        "historical_build_facts":{r:receipt["archives"][r]["build_facts"] for r in ("P0","P1")},
+        "differences":["current source and diagnostic trace","own window hidden during INIT and shown before first tick rather than borrowed monitor-selected HWND",
+                       "single fixed tick and checked synchronous retirement rather than asynchronous playback",
+                       "audio package admitted without ordinary audio transport","no shipping executable identity claim"]})
+
 
 def check_imports(exe):
     # Diagnostic executables must not depend on Debug CRT or DXC/SDK DLLs.
@@ -291,7 +423,8 @@ def runtime(out,archive):
     need((out/"runtime/python.exe").is_file() and (out/"runtime/python312._pth").is_file(),"portable interpreter missing")
     for path in (REPO/"tools/hardware_evidence_host.py",REPO/"tools/hardware_evidence_devices.py",
                  REPO/"tools/ci/retained_pso_batch.py",REPO/"tools/ci/retained_pso_reference.py",
-                 REPO/"tools/ci/retained_pso_collect.py",REPO/"tools/ci/retained_pso_process.py"):
+                 REPO/"tools/ci/retained_pso_collect.py",REPO/"tools/ci/retained_pso_process.py",
+                 REPO/"tools/ci/retained_pso_roles.py"):
         shutil.copyfile(path,out/"runtime"/path.name)
     shutil.copyfile(REPO/"fixtures/nw191/Run-Diagnostics.ps1",out/"Run-Diagnostics.ps1")
     shutil.copyfile(REPO/"fixtures/nw191/README.md",out/"README.md")
@@ -316,6 +449,9 @@ def build(args):
     native_verify(out,args.native/"nw191_context.exe")
     builder=Builder(out,work/"compile",args.native/"nw191_dxil_validate.exe")
     builder.generate(receipt)
+    independent_roles(out,receipt)
+    validate_original_dxil(out,receipt,builder.validator,builder.dxcompiler)
+    context_route(out,receipt,args.native)
     (out/"bin").mkdir();(out/"runtime").mkdir()
     imports={}
     for name in ("nw191_context.exe","nw191_pso_probe.exe"):
@@ -337,6 +473,9 @@ def verify(args):
     native_verify(other,args.native/"nw191_context.exe")
     builder=Builder(other,args.work.resolve()/"independent-compile",args.native/"nw191_dxil_validate.exe")
     builder.generate(receipt)
+    independent_roles(other,receipt)
+    validate_original_dxil(other,receipt,builder.validator,builder.dxcompiler)
+    context_route(other,receipt,args.native)
     for path in sorted(other.rglob("*")):
         if path.is_file():
             rel=path.relative_to(other)
@@ -353,6 +492,17 @@ def verify(args):
     for name in ("nw191_context.exe","nw191_pso_probe.exe"):
         need((out/"bin"/name).read_bytes()==(args.native/name).read_bytes(),"native executable differs")
         need(m["imports"][name]==check_imports(args.native/name),"native import receipt differs")
+    # Keep the independent expected closure outside the publishable staging
+    # directory, and pin the receipt itself in the verifier step output.
+    raw=(out/"manifest.json").read_bytes()
+    receipt={"role":"independently-verified-diagnostic-closure","identity":context(),
+             "manifest":{"sha256":sha(raw),"bytes":len(raw)},"files":m["files"]}
+    path=args.work.resolve()/"verified-closure.json"
+    with path.open("x",encoding="utf-8",newline="\n") as f:
+        json.dump(receipt,f,sort_keys=True,allow_nan=False);f.write("\n")
+    if os.environ.get("GITHUB_OUTPUT"):
+        with Path(os.environ["GITHUB_OUTPUT"]).open("a",encoding="utf-8") as f:
+            f.write("closure_sha256="+sha(path.read_bytes())+"\n")
     print("NW191 independent exact-source/variant/native-reader/runtime verification succeeded",flush=True)
 
 def measure(args):

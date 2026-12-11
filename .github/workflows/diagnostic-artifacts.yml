@@ -181,7 +181,7 @@ jobs:
     - name: One shared Common Release build with opt-in diagnostics
       timeout-minutes: 10
       run: |
-        cmake --preset nw07-release -B build/nw191/native -DNW191_DIAGNOSTIC_BATCH=ON
+        cmake --preset nw07-release -B build/nw191/native -DNW191_DIAGNOSTIC_BATCH=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         cmake --build build/nw191/native --target nw191_pso_probe nw191_context nw191_dxil_validate --parallel 2
         exit $LASTEXITCODE
@@ -193,6 +193,7 @@ jobs:
         python tools/ci/retained_pso_build.py build --archives build/nw191/archives --bundle build/nw191/bundle --work build/nw191/work --native build/nw191/native --python-zip build/nw191/python.zip
         exit $LASTEXITCODE
     - name: Independently replay exact source roles, native readers and DXIL
+      id: verify_closure
       timeout-minutes: 9
       env:
         NW_CI_CONTEXT: ${{ steps.authorize.outputs.identity }}
@@ -212,6 +213,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         } finally { Pop-Location }
         Remove-Item $smoke -Recurse -Force
+    - name: Check independently pinned closure before publication
+      timeout-minutes: 1
+      env:
+        NW_CI_CONTEXT: ${{ steps.authorize.outputs.identity }}
+        NW_CLOSURE_SHA256: ${{ steps.verify_closure.outputs.closure_sha256 }}
+      run: |
+        python tools/ci/retained_pso_delivery.py prepublish --bundle build/nw191/bundle --closure build/nw191/verify/verified-closure.json --closure-sha256 $env:NW_CLOSURE_SHA256
+        exit $LASTEXITCODE
     - name: Publish one complete diagnostic artifact
       id: publish
       uses: actions/upload-artifact@v4
@@ -227,6 +236,7 @@ jobs:
         NW_DIAGNOSTIC_READ_TOKEN: ${{ github.token }}
         NW_ARTIFACT_ID: ${{ steps.publish.outputs.artifact-id }}
         NW_ARTIFACT_DIGEST: ${{ steps.publish.outputs.artifact-digest }}
+        NW_CLOSURE_SHA256: ${{ steps.verify_closure.outputs.closure_sha256 }}
       run: |
-        python tools/ci/retained_pso_delivery.py readback --bundle build/nw191/bundle --download build/nw191/published.zip --artifact $env:NW_ARTIFACT_ID --digest $env:NW_ARTIFACT_DIGEST
+        python tools/ci/retained_pso_delivery.py readback --bundle build/nw191/bundle --download build/nw191/published.zip --artifact $env:NW_ARTIFACT_ID --digest $env:NW_ARTIFACT_DIGEST --closure build/nw191/verify/verified-closure.json --closure-sha256 $env:NW_CLOSURE_SHA256
         exit $LASTEXITCODE

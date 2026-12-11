@@ -13,8 +13,12 @@ import urllib.request
 import zipfile
 
 import retained_pso_batch as batch
-from retained_pso_build import PYTHON_BYTES,PYTHON_SHA,PYTHON_URL,inventory
-from development import context
+from retained_pso_batch import PYTHON_BYTES,PYTHON_SHA,PYTHON_URL
+from retained_pso_collect import inventory
+
+def context():
+    from development import context as actual_context
+    return actual_context()
 
 REPO="Bateriusz/nodewerk"
 API="https://api.github.com/repos/"+REPO
@@ -82,10 +86,10 @@ def acquire(args,token):
     with urllib.request.build_opener(NoRedirect).open(PYTHON_URL,timeout=60) as response:
         stream(response,args.python_zip,PYTHON_BYTES,PYTHON_BYTES,PYTHON_SHA)
 
-def verify_zip(path,bundle,expected):
+def verify_zip(path,bundle,expected,manifest_entry=None):
     """Check actual uploaded bytes against the already independently verified closure."""
-    members={**expected,"manifest.json":{"sha256":hashlib.sha256((bundle/"manifest.json").read_bytes()).hexdigest(),
-                                         "bytes":(bundle/"manifest.json").stat().st_size}}
+    need(manifest_entry is not None,"independent manifest pin required")
+    members={**expected,"manifest.json":manifest_entry}
     seen=set();total=0
     with zipfile.ZipFile(path) as z:
         need(len(z.infolist())<=4096,"uploaded archive inventory exceeds bound")
@@ -108,6 +112,21 @@ def verify_zip(path,bundle,expected):
             need(count==info.file_size and digest.hexdigest()==expected_row["sha256"],"uploaded member bytes differ")
         need(seen==set(members),"uploaded member inventory incomplete")
 
+def verified_closure(bundle,receipt_path,pin,identity):
+    raw=receipt_path.read_bytes()
+    need(re.fullmatch(r"[0-9a-f]{64}",pin or "") and hashlib.sha256(raw).hexdigest()==pin,"independent receipt pin differs")
+    r=json.loads(raw)
+    need(r["role"]=="independently-verified-diagnostic-closure" and r["identity"]==identity,"independent receipt role/run differs")
+    mraw=(bundle/"manifest.json").read_bytes()
+    need(r["manifest"]=={"sha256":hashlib.sha256(mraw).hexdigest(),"bytes":len(mraw)},"verified manifest changed after replay")
+    m=json.loads(mraw)
+    need(m["identity"]==identity and m["files"]==r["files"]==inventory(bundle),"verified payload closure changed")
+    return r
+
+def prepublish(args):
+    verified_closure(args.bundle.resolve(),args.closure,args.closure_sha256,context())
+    print("NW191 independent closure unchanged before publication",flush=True)
+
 def readback(args,token):
     identity=context()
     need(identity.get("profile")==batch.PROFILE and identity.get("pr_number",0)>0,"wrong diagnostic readback route")
@@ -126,13 +145,12 @@ def readback(args,token):
          and pr["head"]["repo"]["full_name"]==REPO and pr["base"]["ref"]=="main"
          and pr["base"]["sha"]==identity["base_sha"],"candidate changed during diagnostic delivery")
     bundle=args.bundle.resolve()
-    manifest=json.loads((bundle/"manifest.json").read_bytes())
-    need(manifest["identity"]==identity and manifest["files"]==inventory(bundle),"staged bundle differs")
+    closure=verified_closure(bundle,args.closure,args.closure_sha256,identity)
     download_artifact(args.artifact,token,args.download,m["size_in_bytes"],digest)
-    verify_zip(args.download,bundle,manifest["files"])
+    verify_zip(args.download,bundle,closure["files"],closure["manifest"])
     result={"role":"verified-diagnostic-artifact-not-qualification","artifact":args.artifact,
             "sha256":digest,"run":identity["run_id"],"attempt":identity["run_attempt"],"source":identity["source_sha"],
-            "manifest_sha256":hashlib.sha256((bundle/"manifest.json").read_bytes()).hexdigest()}
+            "manifest_sha256":closure["manifest"]["sha256"]}
     print(json.dumps(result,sort_keys=True),flush=True)
     with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a",encoding="utf-8") as f:
         f.write("### Verified retained PSO diagnostic artifact\n\n")
@@ -142,14 +160,18 @@ def readback(args,token):
 
 def main():
     parser=argparse.ArgumentParser()
-    parser.add_argument("command",choices=("acquire","readback"))
+    parser.add_argument("command",choices=("acquire","prepublish","readback"))
     parser.add_argument("--archives",type=Path)
     parser.add_argument("--python-zip",type=Path)
     parser.add_argument("--bundle",type=Path)
     parser.add_argument("--download",type=Path)
     parser.add_argument("--artifact",type=int)
     parser.add_argument("--digest")
+    parser.add_argument("--closure",type=Path)
+    parser.add_argument("--closure-sha256")
     args=parser.parse_args()
+    if args.command=="prepublish":
+        prepublish(args);return
     token=os.environ.pop("NW_DIAGNOSTIC_READ_TOKEN","")
     need(bool(token),"read-only artifact token missing")
     (acquire if args.command=="acquire" else readback)(args,token)

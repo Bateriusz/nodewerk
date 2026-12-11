@@ -22,6 +22,7 @@ import zipfile
 
 import retained_pso_batch as batch
 import retained_pso_reference as reference
+import retained_pso_roles as roles
 from retained_pso_process import contained
 import hardware_evidence_host as host
 import hardware_evidence_devices as devices
@@ -44,9 +45,13 @@ NATIVE_EVENTS={
     "resource":"ordinal id width height format flags allocation_bytes",
     "release":"id operation",
     "context_init":"exit",
+    "context_config":"package_sha256 width height create_window visible_window borrowed_window borderless_window present_sync_interval frames_in_flight wait_for_gpu_each_frame allow_audio_package allow_software_adapter enable_validation headless profile_gpu_stages force_non_aliased_plan",
+    "object":"ordinal operation id object_id reused",
+    "fence":"ordinal exit",
     "context_frame":"exit presented native width height software",
     "runtime":"major minor build revision hr",
     "unsupported":"reason",
+    "dispatch_input":"ordinal operation count bytes sha256",
     "dispatch_retired":"",
     "completed":"",
 }
@@ -90,7 +95,7 @@ def verify_bundle(root):
     need(m["files"]==inventory(root),"bundle integrity mismatch")
     batch.validate_plan(json_object((root/"plan.json").read_bytes()))
     e=json_object((root/"execution.json").read_bytes())
-    need(set(e["cases"])=={c.id for c in batch.CASES},"incomplete case inventory")
+    need(set(e["cases"])=={c.id for c in batch.CASES} and set(e["hosted"])==roles.HOSTED and not set(e["cases"])&set(e["hosted"]),"incomplete/disjoint case inventory")
     for id_,row in {**e["cases"],**e["hosted"]}.items():
         need(SAFE_ATOM.fullmatch(id_),"invalid case ID")
         kind=row["kind"]
@@ -133,27 +138,59 @@ def verify_bundle(root):
             expected=row["expected"]
             need(expected["kind"] in ("geometry","words") and path_name(expected["bytes"]) in m["files"],"expected witness outside closure")
             if expected["kind"]=="geometry":need(path_name(expected["mask"]) in m["files"],"conditioning mask outside closure")
+    roles.verify_roles(root,e,json_object((root/"original-inputs.json").read_bytes()),json_object((root/"variant-roles.json").read_bytes()))
     return m,sha(mraw),e
 
-def events(path):
-    if not path.exists():return []
-    raw=path.read_bytes()
-    need(len(raw)<=8*1024**2,"native trace exceeds limit")
+def bounded_read(path,limit):
+    if not path.exists():return b"",True
+    with path.open("rb") as f:raw=f.read(limit+1)
+    return raw[:limit],len(raw)<=limit
+
+def safe_event(r):
+    if type(r) is not dict or r.get("event") not in NATIVE_EVENTS:return False
+    if set(r)!=set(NATIVE_EVENTS[r["event"]].split())|{"event"}:return False
+    for key,value in r.items():
+        if key in ("sha256","package_sha256"):
+            if type(value) is not str or not HASH.fullmatch(value):return False
+        elif key in ("event","operation","phase","reason"):
+            if type(value) is not str or not SAFE_ATOM.fullmatch(value):return False
+        elif type(value) is not int or not 0<=value<2**64:return False
+    return True
+
+def read_events(path,limit=8*1024**2):
+    raw,complete=bounded_read(path,limit)
     result=[]
-    for line in raw.splitlines():
+    for line in raw.splitlines(keepends=True):
         if not line.startswith(b"NW191 "):continue
+        if not line.endswith(b"\n"):
+            complete=False;continue
         try:r=json_object(line[6:])
-        except (ValueError,UnicodeError):continue # partial trailing record is not a completed observation
-        if type(r) is not dict or r.get("event") not in NATIVE_EVENTS:continue
-        allowed=set(NATIVE_EVENTS[r["event"]].split())|{"event"}
-        if set(r)!=allowed:continue
-        valid=True
-        for key,value in r.items():
-            if key=="sha256":valid=valid and type(value) is str and bool(HASH.fullmatch(value))
-            elif key in ("event","operation","phase","reason"):valid=valid and type(value) is str and bool(SAFE_ATOM.fullmatch(value))
-            else:valid=valid and type(value) is int and 0<=value<2**64
-        if valid:result.append(r)
-    return result
+        except (ValueError,UnicodeError):complete=False;continue
+        if not safe_event(r):complete=False;continue
+        result.append(r)
+    return result,complete
+
+def events(path):
+    return read_events(path)[0]
+
+def native_session(trace):
+    adapters=[r for r in trace if r["event"]=="adapter"]
+    runtimes=[r for r in trace if r["event"]=="runtime"]
+    if len(adapters)!=1 or len(runtimes)!=1:return None
+    a,r=adapters[0],runtimes[0]
+    if a["hr"] or a["feature_hr"] or a["feature_level"]<0xc000 or a["shader_model"]<0x60 or not a["nodes"] or r["hr"] or not r["major"]:
+        return None
+    return {"adapter":a,"runtime":r}
+
+def session_matches(observed,expected):
+    if not observed or not expected:return False
+    a,b=observed["adapter"],expected["adapter"]
+    keys=("hr","vendor","device","subsystem","luid_high","luid_low","software","feature_hr","feature_level",
+          "shader_model","nodes","driver_query_hr","driver_high","driver_low")
+    return a["driver_query_hr"]==b["driver_query_hr"]==0 and all(a[k]==b[k] for k in keys) and observed["runtime"]==expected["runtime"]
+
+def target_tier(tier):
+    return tier=="desktop_blackwell_representative"
 
 def wmi_nvidia(adapter):
     """Reuse shared decoding, virtualization policy and canonical PCI registry."""
@@ -209,9 +246,9 @@ def wmi_nvidia(adapter):
                 out["driver_match"]=out["driver_match"] and out["dxgi_driver_match"]
     except Exception:
         out["windows_error"]="telemetry_unavailable"
-    out["eligible"]=bool(out["physical_host"] and out["device_tier"] and out["nvidia_match"] and
+    out["eligible"]=bool(out["physical_host"] and target_tier(out["device_tier"]) and out["nvidia_match"] and
                          out["windows_match"] and out["driver_match"] and adapter["software"]==0
-                         and adapter["feature_hr"]==0 and adapter["feature_level"]>=0xc000 and adapter["shader_model"]>=0x60)
+                         and adapter["hr"]==0 and adapter["driver_query_hr"]==0 and adapter["feature_hr"]==0 and adapter["feature_level"]>=0xc000 and adapter["shader_model"]>=0x60)
     # No raw host identity, serial, PNP path, XML or translated utility output.
     return out
 
@@ -235,10 +272,10 @@ def setup(root,private,m):
 def native_identity(scratch,private,backend):
     out=private/"logs"/"identity.out";err=private/"logs"/"identity.err"
     p=contained([scratch/"bin/nw191_pso_probe.exe",backend,"--identity","hold"],scratch,out,err,cap=30)
-    rows=events(out)
-    a=[r for r in rows if r["event"]=="adapter"]
-    need(p["exit"]==0 and p["cleanup"] and len(a)==1 and a[0]["hr"]==0,"native identity unavailable")
-    return a[0]
+    rows,valid=read_events(out)
+    a=native_session(rows)
+    need(p["exit"]==0 and p["cleanup"] and not p["log_limit"] and valid and a is not None,"native identity unavailable")
+    return a
 
 def original_diagnostics(raw):
     # Extract only exact known typed fields; never publish free text.
@@ -255,115 +292,405 @@ def original_diagnostics(raw):
             if not isinstance(r,dict) or r.get("code")!="compute_pso_failed":continue
             value=str(r.get("required_value",""));o=re.fullmatch(r"HRESULT=0x([0-9A-Fa-f]{8}) device_removed=0x([0-9A-Fa-f]{8})",str(r.get("observed_value","")))
             if value.isascii() and value.isdigit() and o and r.get("stage")=="init.create_pipeline":
+                if "failure" in result:continue
                 result["failure"]={"code":"compute_pso_failed","shader":int(value),"hr":int(o[1],16),
                                    "removed":int(o[2],16),"stage":"init.create_pipeline"}
+    first=re.search(rb"NW20_GRAPHICS_FAILURE=cue:(whole_film) resource:(\d+) phase:(whole_film_initialize) tick:(\d+) exit:(\d+)\(PipelineStateCreationFailed\)",raw)
+    if first:result["startup"]={"cue":"whole_film","resource":int(first[2]),"phase":"whole_film_initialize","tick":int(first[4]),"exit":int(first[5])}
     return result
 
 def compare_readback(row,scratch,id_):
     expected=row.get("expected")
     if not expected:return None
     out=scratch/"work"/(id_+".bin")
+    need(out.stat().st_size<=16*1024**2,"readback exceeds bound")
     data=out.read_bytes();wanted=(scratch/expected["bytes"]).read_bytes()
-    need(len(data)<=16*1024**2,"readback exceeds bound")
     if expected["kind"]=="words":r=reference.check_words(data,wanted)
     else:r=reference.compare(data,wanted,(scratch/expected["mask"]).read_bytes(),neutral=row["neutral"])
     return dict(r,sha256=sha(data),expected_sha256=sha(wanted))
 
-def execute(id_,row,scratch,private,cap,adapter,physical,warp_control):
-    if row["kind"]=="unavailable":return {"id":id_,"status":"NOT_AVAILABLE","reason":row["reason"]}
-    if row["kind"]=="byte_identity":return {"id":id_,"status":"ALIAS_BYTE_EQUAL","proof":row["proof"]}
+def context_receipt(id_,trace,exit_code,scratch,diagnostics):
+    """Match actual admitted historical package/config and reached INIT prefix."""
+    role="P1" if id_=="C01" else "P0"
+    original=json_object((scratch/"original-inputs.json").read_bytes())["profiles"][role+"/FHD"]
+    route=json_object((scratch/"context-route.json").read_bytes())
+    configs=[t for t in trace if t["event"]=="context_config"]
+    if configs!=[route["runtime"][role]]:return False
+    expected=roles.payloads(scratch,roles.projection(original["projection"]))
+    actual=[t for t in trace if t["event"]=="payload" and t["operation"] in ("root","compute")]
+    if not actual or len(actual)>len(expected) or actual!=expected[:len(actual)]:return False
+    init=[t for t in trace if t["event"]=="context_init"]
+    if len(init)!=1:return False
+    # Match the logical compute registration, creation result or reuse, and
+    # corresponding stable object ID for each successfully reached compute.
+    for p in actual:
+        ordinal=p["ordinal"]
+        if p["operation"]=="root":
+            calls=[t for t in trace if t["event"]=="call" and t["ordinal"]==ordinal and t["operation"]=="CreateRootSignature"]
+            if len(calls)!=2 or [t["phase"] for t in calls]!=["begin","end"]:return False
+            if calls[-1]["hr"]>=0x80000000:
+                return p==actual[-1] and init[0]["exit"]==exit_code and exit_code!=0
+            continue
+        reused=[t for t in trace if t["event"]=="reuse" and t["ordinal"]==ordinal and t["id"]==p["id"] and t["root"]==p["root"]]
+        if len(reused)!=1:return False
+        calls=[t for t in trace if t["event"]=="call" and t["ordinal"]==ordinal and t["operation"]=="CreateComputePipelineState"]
+        if reused[0]["reused"]:
+            if calls:return False
+        elif len(calls)!=2 or [t["phase"] for t in calls]!=["begin","end"]:return False
+        objs=[t for t in trace if t["event"]=="object" and t["ordinal"]==ordinal and t["id"]==p["id"] and t["operation"]=="compute"]
+        failed=bool(calls and calls[-1]["hr"]>=0x80000000)
+        if failed:
+            f=diagnostics.get("failure",{})
+            return p==actual[-1] and not objs and exit_code==init[0]["exit"]==42 and f.get("shader")==p["id"] and f.get("hr")==calls[-1]["hr"] and f.get("removed")==calls[-1]["removed"]
+        if len(objs)!=1 or objs[0]["object_id"]==0 or objs[0]["reused"]!=reused[0]["reused"]:return False
+        prior=[t for t in trace if t["event"]=="object" and t["operation"] in ("compute","graphics") and t["ordinal"]<ordinal and t["object_id"]==objs[0]["object_id"]]
+        if bool(prior)!=bool(reused[0]["reused"]):return False
+    if init[0]["exit"]!=0:
+        # Non-PSO failures remain useful factual observations; accept as a
+        # complete context only with an actual failing API/retirement record.
+        failures=[t for t in trace if t["event"]=="call" and t["phase"]=="end" and t["hr"]>=0x80000000]
+        return bool(failures and exit_code==init[0]["exit"] and failures[0]["ordinal"]!=0xffffffff)
+    frames=[r for r in trace if r["event"]=="context_frame"]
+    if len(actual)!=len(expected) or len(frames)!=1:return False
+    if exit_code!=0:
+        return frames[0]["exit"]==exit_code and any(
+            t["event"]=="fence" and t["ordinal"]==0xffffffff and t["exit"]==exit_code or
+            t["event"]=="call" and t.get("ordinal")==0xffffffff and t["phase"]=="end" and t["hr"]>=0x80000000
+            for t in trace)
+    return (exit_code==0 and sum(t["event"]=="completed" for t in trace)==1
+            and len(frames)==1 and frames[0]["exit"]==0 and frames[0]["presented"]==1 and frames[0]["native"]==1
+            and frames[0]["width"]==1920 and frames[0]["height"]==1080 and frames[0]["software"]==0
+            and any(t["event"]=="call" and t["operation"]=="Present" and t["phase"]=="end" and t["hr"]==0 for t in trace)
+            and any(t["event"]=="fence" and t["ordinal"]==0xffffffff and t["exit"]==0 for t in trace))
+
+def atomic_json(path,value):
+    raw=(json.dumps(value,sort_keys=True,allow_nan=False)+"\n").encode("utf-8")
+    tmp=path.with_suffix(path.suffix+".tmp")
+    with tmp.open("wb") as f:
+        f.write(raw);f.flush();os.fsync(f.fileno())
+    tmp.replace(path)
+
+def valid_process(p):
+    keys={"exit","timeout","log_limit","cleanup","elapsed_seconds","total_processes"}
+    return (isinstance(p,dict) and set(p)==keys and all(type(p[k]) is bool for k in ("timeout","log_limit","cleanup"))
+            and (p["exit"] is None or type(p["exit"]) is int and 0<=p["exit"]<2**32)
+            and type(p["total_processes"]) is int and 0<=p["total_processes"]<2**32
+            and type(p["elapsed_seconds"]) in (int,float) and math.isfinite(p["elapsed_seconds"]) and p["elapsed_seconds"]>=0)
+
+def trace_edges(result,trace):
+    outstanding=[]
+    for r in trace:
+        if r["event"]!="call":continue
+        key=(r["ordinal"],r["operation"],r["id"],r["root"])
+        if r["phase"]=="begin":outstanding.append((key,r))
+        elif r["phase"]=="end":
+            for i in range(len(outstanding)-1,-1,-1):
+                if outstanding[i][0]==key:
+                    outstanding.pop(i);break
+            if r["hr"]>=0x80000000 and "first_failed_call" not in result:result["first_failed_call"]=r
+    if outstanding:result["outstanding_call"]=outstanding[-1][1]
+
+def partial(id_,private,reason):
+    """Recover a bounded valid prefix even if the child or parsing was interrupted."""
     out=private/"logs"/(id_+".out");err=private/"logs"/(id_+".err")
-    argv=[scratch/row["argv"][0],*row["argv"][1:]]
-    cwd=argv[0].parent if row["kind"]=="ordinary" else scratch
-    p=contained(argv,cwd,out,err,cap=cap,log_cap=8*1024**2 if row["kind"]=="context" else 2*1024**2)
-    result={"id":id_,"process":p,"status":"FAIL","physical_eligible":False}
+    trace,valid=read_events(out)
+    a,_=bounded_read(out,8*1024**2);b,_=bounded_read(err,2*1024**2)
+    result={"id":id_,"status":"INTERRUPTED" if reason=="interrupted" else "FAIL","reason":reason,
+            "trace":trace,"trace_complete":valid,"physical_eligible":False,"receipt_complete":False,
+            "ordinary":original_diagnostics(a+b)}
+    process=private/"logs"/(id_+".process.json")
+    if process.is_file():
+        try:
+            p=json_object(process.read_bytes())
+            if valid_process(p):result["process"]=p
+        except (ValueError,OSError):pass
+    trace_edges(result,trace)
+    return result
+
+def controls_for(id_,records):
+    """Do not stop later experiments; make their interpretation conditional."""
+    by={r["id"]:r for r in records}
+    def ok(i,key):return by.get(i,{}).get("status")=="PASS" and bool(by[i].get(key)) and bool(by[i].get("receipt_complete"))
+    hw=all(ok(i,"physical_eligible") for i in ("I01","I02"))
+    neutral=all(ok(i,"physical_eligible") for i in ("N01","N02","N03"))
+    return {"hardware_controls_passed":hw,"neutral_controls_passed":neutral,"warp_control_passed":ok("D03","warp_eligible")}
+
+def classify(id_,row,scratch,private,p,session,physical,controls):
+    need(valid_process(p),"invalid process receipt")
+    out=private/"logs"/(id_+".out");err=private/"logs"/(id_+".err")
+    result={"id":id_,"process":p,"status":"FAIL","physical_eligible":False,"receipt_complete":False}
+    raw,a=bounded_read(out,8*1024**2);stderr,b=bounded_read(err,2*1024**2)
     if row["kind"]=="ordinary":
-        o=original_diagnostics(out.read_bytes()+err.read_bytes())
-        result["ordinary"]=o
-        if "adapter" in o and adapter:
-            a=o["adapter"]
-            result["physical_eligible"]=bool(physical.get("eligible") and a["vendor"]==adapter["vendor"]
-                and a["device"]==adapter["device"] and a["driver"]==physical.get("windows_driver")
-                and a["build"]==physical.get("os_build"))
+        o=original_diagnostics(raw+stderr);result["ordinary"]=o
+        result["identity_strength"]="original_exe_partial_identity"
+        if "adapter" in o and session:
+            x=o["adapter"];adapter=session["adapter"]
+            result["ordinary_identity_matches"]=bool(physical.get("eligible") and x["vendor"]==adapter["vendor"]
+                and x["device"]==adapter["device"] and x["driver"]==physical.get("windows_driver") and x["build"]==physical.get("os_build"))
+        shader=85 if id_=="H02" else 112
+        result["receipt_complete"]=bool(a and b and p["cleanup"] and not p["log_limit"] and not p["timeout"] and p["exit"]==42
+            and o.get("failure",{}).get("shader")==shader and o.get("failure",{}).get("hr",0)>=0x80000000
+            and o.get("startup",{}).get("tick")==0 and o.get("startup",{}).get("exit")==42)
         if p["timeout"] and p["cleanup"] and not o.get("failure"):result["status"]="ALIVE_UNVERIFIED"
-        elif not p["cleanup"] or p["log_limit"]:result["status"]="FAIL"
         elif p["timeout"]:result["status"]="TIMEOUT"
         return result
-    trace=events(out);result["trace"]=trace
-    selected=[r for r in trace if r["event"]=="adapter"]
-    route_ok=False
-    if len(selected)==1:
-        a=selected[0]
+    trace,valid=read_events(out);result["trace"]=trace;result["trace_complete"]=valid and a and b
+    trace_edges(result,trace)
+    observed=native_session(trace);route_ok=False
+    if observed:
+        adapter=observed["adapter"]
         if row["kind"]=="probe" and row["argv"][1]=="WARP":
-            route_ok=bool(a["software"] and a["hr"]==0 and a["feature_hr"]==0 and a["shader_model"]>=0x60)
-            result["warp_eligible"]=route_ok and bool(warp_control or id_=="D03" or id_.startswith("host-"))
-        elif adapter:
-            route_ok=all(a[k]==adapter[k] for k in ("vendor","device","subsystem","luid_high","luid_low","software"))
+            route_ok=bool(adapter["software"]) and (session is None or observed["runtime"]==session["runtime"])
+            result["warp_eligible"]=route_ok and bool(controls["warp_control_passed"] or id_=="D03" or id_.startswith("host-"))
+        else:
+            route_ok=session_matches(observed,session)
             result["physical_eligible"]=route_ok and bool(physical.get("eligible"))
     result["route_matches"]=route_ok
-    if p["timeout"]:result["status"]="TIMEOUT";return result
-    if not p["cleanup"] or p["log_limit"]:return result
-    if p["exit"]==3 and any(r["event"]=="unsupported" and r["reason"]=="debug_layer_unavailable" for r in trace):
-        result["status"]="UNSUPPORTED";return result
-    if not route_ok:return result
-    if p["exit"]!=0 or sum(r["event"]=="completed" for r in trace)!=1:return result
-    if row["kind"]=="context":
-        frames=[r for r in trace if r["event"]=="context_frame"]
-        if len(frames)!=1 or not (frames[0]["exit"]==0 and frames[0]["presented"]==1 and frames[0]["native"]==1
-                                 and frames[0]["width"]==1920 and frames[0]["height"]==1080 and frames[0]["software"]==0):return result
+    # Original archived DXIL validation is independent of observed PSO outcome.
+    validation_path=scratch/"archived-dxil-validation.json"
+    if validation_path.is_file():
+        validators=json_object(validation_path.read_bytes())
+        result["archived_dxil_validation"]={t["sha256"]:validators[t["sha256"]] for t in trace if t["event"]=="payload" and t["sha256"] in validators}
+    if row["kind"]=="context":result["ordinary"]=original_diagnostics(raw+stderr)
+    if p["timeout"]:
+        result["status"]="TIMEOUT";return result
+    if not p["cleanup"] or p["log_limit"] or not result["trace_complete"]:return result
+    if p["exit"]==3 and any(r["event"]=="unsupported" and r["reason"]=="debug_layer_unavailable" for r in trace) and id_ in ("D01","D02"):
+        result["status"]="UNSUPPORTED";result["receipt_complete"]=True;return result
+    try:
+        if row["kind"]=="context":
+            complete=context_receipt(id_,trace,p["exit"],scratch,result["ordinary"])
+        else:
+            complete=roles.probe_receipt(scratch,row,trace,p["exit"])
+    except (ValueError,OSError,KeyError,IndexError):
+        complete=False
+    result["receipt_complete"]=complete
+    if not complete or p["exit"]!=0:return result
     if row.get("expected"):
-        if not any(r["event"]=="dispatch_retired" for r in trace):return result
         try:result["readback"]=compare_readback(row,scratch,id_)
         except (ValueError,OSError,OverflowError) as exc:
-            reason=str(exc)
-            result["readback_error"]=reason if re.fullmatch(r"[a-zA-Z0-9 /_-]{1,150}",reason) and not isinstance(exc,OSError) else "readback_check_failed"
+            result["readback_error"]="readback_check_failed"
+            result["receipt_complete"]=not isinstance(exc,OSError)
             return result
+    # Factual outcome is independent of physical interpretation.
     result["status"]="PASS"
     return result
 
-def seal(private,manifest_hash,identity,physical,records,*,interrupted=False,output=None):
-    need(len(records)==len({r["id"] for r in records}),"duplicate terminal record")
+def annotate(id_,r,controls):
+    r["controls"]=controls
+    r["hardware_interpretation_eligible"]=bool(r.get("receipt_complete") and r.get("physical_eligible") and
+        (id_ in ("I01","I02") or controls["hardware_controls_passed"]))
+    r["representation_interpretation_eligible"]=bool(r["hardware_interpretation_eligible"] and controls["neutral_controls_passed"] and id_.startswith("R"))
+    return r
+
+def execute(id_,row,scratch,private,cap,session,physical,warp_control):
+    # The original signature is retained for hosted smoke; actual runs pass
+    # the complete dependency state rather than a single WARP boolean.
+    controls=warp_control if isinstance(warp_control,dict) else {"hardware_controls_passed":False,"neutral_controls_passed":False,"warp_control_passed":bool(warp_control)}
+    if row["kind"]=="unavailable":return annotate(id_,{"id":id_,"status":"NOT_AVAILABLE","reason":row["reason"]},controls)
+    if row["kind"]=="byte_identity":return annotate(id_,{"id":id_,"status":"ALIAS_BYTE_EQUAL","proof":row["proof"],"receipt_complete":True},controls)
+    start=time.monotonic()
+    out=private/"logs"/(id_+".out");err=private/"logs"/(id_+".err")
+    argv=[scratch/row["argv"][0],*row["argv"][1:]]
+    cwd=argv[0].parent if row["kind"]=="ordinary" else scratch
+    # Reserve time for parsing and durable receipt within the case cap.
+    p=contained(argv,cwd,out,err,cap=cap-3,log_cap=8*1024**2 if row["kind"]=="context" else 2*1024**2)
+    atomic_json(private/"logs"/(id_+".process.json"),p)
+    r=classify(id_,row,scratch,private,p,session,physical,controls)
+    if time.monotonic()-start>cap:
+        r.update(status="TIMEOUT",reason="case_collection_deadline",receipt_complete=False)
+    return annotate(id_,r,controls)
+
+def execute_matrix(e,scratch,private,session,physical,deadline,*,clock=time.monotonic,runner=execute):
+    """Closed order, core first, durable first observation and explicit omissions."""
+    records=[];interrupted=False;journal=private/"journal.jsonl"
+    for i,c in enumerate(batch.CASES):
+        row=e["cases"][c.id];controls=controls_for(c.id,records)
+        left=deadline-clock()-batch.FINALIZATION
+        # Reserve all remaining core caps before spending any optional time.
+        core_remaining=sum(x.cap for x in batch.CASES[i+1:batch.CORE_COUNT])
+        if row["kind"] not in ("unavailable","byte_identity") and (left<c.cap or (i>=batch.CORE_COUNT and left<c.cap+core_remaining)):
+            r={"id":c.id,"status":"NOT_RUN","reason":"deadline"}
+        else:
+            print(f"NW191 [{i+1}/{len(batch.CASES)}] {c.id} {c.operation}",flush=True)
+            append(journal,{"type":"start","id":c.id})
+            try:
+                r=runner(c.id,row,scratch,private,c.cap,session,physical,controls)
+            except KeyboardInterrupt:
+                r=annotate(c.id,partial(c.id,private,"interrupted"),controls);interrupted=True
+            except (ValueError,OSError,KeyError,OverflowError,RuntimeError):
+                r=annotate(c.id,partial(c.id,private,"execution_or_evidence_error"),controls)
+        records.append(r);append(journal,{"type":"terminal","result":r})
+        if interrupted:break
+    return records,interrupted
+
+def validate_recovery_header(private,header,identity,digest):
+    need(type(header) is dict and set(header)=={"bundle_manifest_sha256","identity","session","physical_identity","preflight_seconds"}
+         and header["bundle_manifest_sha256"]==digest and header["identity"]==identity,"recovery source differs")
+    session=header["session"]
+    if session is not None:
+        need(type(session) is dict and set(session)=={"adapter","runtime"} and all(safe_event(x) for x in session.values())
+             and native_session(list(session.values()))==session,"invalid recovered native identity")
+        trace,valid=read_events(private/"logs/identity.out")
+        need(valid and native_session(trace)==session,"recovered native identity differs from original trace")
+    physical=header["physical_identity"]
+    bools={"eligible","physical_host","host_available","hypervisor_measured","vbs_explained","identity_complete",
+           "nvidia_match","windows_match","driver_match","dxgi_driver_match"}
+    strings={"reason":{"preflight_incomplete","identity_unavailable","nondefault_adapter_override_present"},
+             "nvidia_error":{"ValueError","OSError","ParseError","UnicodeError","TypeError","RuntimeError","telemetry_unavailable"},
+             "windows_error":{"telemetry_unavailable"}}
+    need(type(physical) is dict and "eligible" in physical,"invalid recovered physical identity")
+    for k,v in physical.items():
+        valid=(k in bools and type(v) is bool or k in strings and v in strings[k] or
+            k=="device_tier" and (v is None or v in devices.PHYSICAL_DEVICE_TIERS) or
+            k=="os_build" and type(v) is int and 0<v<2**32 or
+            k in ("nvidia_driver","windows_driver") and type(v) is str and bool(re.fullmatch(r"\d+(?:\.\d+){1,3}",v)))
+        need(valid,"invalid recovered physical field")
+    if physical["eligible"]:
+        need(session is not None and target_tier(physical.get("device_tier")) and all(physical.get(k) is True for k in (
+            "physical_host","nvidia_match","windows_match","driver_match","dxgi_driver_match")),"recovered physical eligibility differs")
+        need(devices.physical_device_tier(session["adapter"]["vendor"],session["adapter"]["device"])==physical["device_tier"],"recovered physical tier differs")
+    seconds=header["preflight_seconds"]
+    need(type(seconds) in (int,float) and math.isfinite(seconds) and seconds>=0,"invalid recovered preflight time")
+
+
+def recover_records(private,e,session,physical):
+    """Replay the durable journal, reclassifying terminal native receipts from
+    the original bounded logs rather than trusting arbitrary recovered JSON."""
+    journal=private/"journal.jsonl"
+    need(journal.is_file(),"recovery journal missing")
+    raw,valid=bounded_read(journal,128*1024**2)
+    need(valid,"recovery journal exceeds bound")
+    records=[];pending=None
+    for line in raw.splitlines(keepends=True):
+        if not line.endswith(b"\n"):break # only an incomplete trailing record
+        r=json_object(line);need(type(r) is dict,"invalid journal record")
+        need(len(records)<len(batch.CASES),"journal extends beyond matrix")
+        id_=batch.CASES[len(records)].id
+        if r.get("type")=="start":
+            need(r=={"type":"start","id":id_} and pending is None,"invalid duplicate or out-of-order START")
+            pending=id_;continue
+        need(set(r)=={"type","result"} and r["type"]=="terminal","invalid journal record type")
+        result=r["result"];need(result["id"]==id_,"journal terminal order differs")
+        controls=controls_for(id_,records)
+        row=e["cases"][id_]
+        if result["status"]=="NOT_RUN":
+            want={"id":id_,"status":"NOT_RUN","reason":"deadline"};need(pending is None,"started case marked not-run")
+        else:
+            need(pending==id_,"terminal missing START")
+            if row["kind"]=="unavailable":want=annotate(id_,{"id":id_,"status":"NOT_AVAILABLE","reason":row["reason"]},controls)
+            elif row["kind"]=="byte_identity":want=annotate(id_,{"id":id_,"status":"ALIAS_BYTE_EQUAL","proof":row["proof"],"receipt_complete":True},controls)
+            elif result.get("reason") in ("interrupted","execution_or_evidence_error"):
+                want=annotate(id_,partial(id_,private,result["reason"]),controls)
+            else:
+                p=json_object((private/"logs"/(id_+".process.json")).read_bytes())
+                want=classify(id_,row,private/"scratch",private,p,session,physical,controls)
+                if result.get("reason")=="case_collection_deadline":
+                    want.update(status="TIMEOUT",reason="case_collection_deadline",receipt_complete=False)
+                want=annotate(id_,want,controls)
+        need(result==want,"journal terminal differs from independently recovered evidence")
+        records.append(want);pending=None
+    if pending:records.append(annotate(pending,partial(pending,private,"interrupted"),controls_for(pending,records)))
+    return records
+
+def verify_result_zip(path,expected):
+    with zipfile.ZipFile(path) as z:
+        need(len(z.namelist())==len(set(z.namelist())) and set(z.namelist())==set(expected)|{"SHA256.json"},"result ZIP inventory mismatch")
+        need(json_object(z.read("SHA256.json"))==expected,"result ZIP sealed inventory differs")
+        for name,h in expected.items():need(sha(z.read(name))==h,"result ZIP member differs")
+
+def seal(private,manifest_hash,identity,physical,records,*,interrupted=False,output=None,deadline=None,preflight_elapsed=0,clock=time.monotonic):
+    started=clock()
+    finish=min(started+batch.FINALIZATION,deadline) if deadline is not None else started+batch.FINALIZATION
+    need(len(records)==len({r["id"] for r in records}) and all(r["id"] in {c.id for c in batch.CASES} for r in records),"invalid terminal record inventory")
     ordered=[next((r for r in records if r["id"]==c.id),{"id":c.id,"status":"NOT_RUN","reason":"interrupted" if interrupted else "deadline"}) for c in batch.CASES]
-    # Matrix completeness is separate from case outcome and evidence eligibility.
-    complete=all(r["status"]=="ALIAS_BYTE_EQUAL" or
-        (r["status"]=="UNSUPPORTED" and r["id"] in ("D01","D02")) or
-        (r.get("process",{}).get("cleanup",False) and not r["process"].get("timeout",True)
-         and not r["process"].get("log_limit",True)
-         and (r.get("physical_eligible",False) or r.get("warp_eligible",False))
-         and (r["status"]=="PASS" or (r["status"]=="FAIL" and
-              (bool(r.get("ordinary",{}).get("failure")) or bool(r.get("readback_error")) or
-               any(t["event"] in ("pso","call","context_init","context_frame") and
-                   (t.get("hr",0)>=0x80000000 or t.get("exit",0)!=0) for t in r.get("trace",[]))))))
-         for r in ordered[:batch.CORE_COUNT])
-    data={"kind":"physical-diagnostic-results-not-qualification","identity":identity,
-          "bundle_manifest_sha256":manifest_hash,"physical_identity":physical,
-          "interrupted":interrupted,"required_observations_complete":complete,"cases":ordered}
-    raw=(json.dumps(data,indent=2,sort_keys=True,allow_nan=False)+"\n").encode("utf-8")
-    need(len(raw)<=64*1024**2,"result evidence too large")
+    # Complete factual evidence is distinct from eligible interpretation.
+    complete=all(r.get("receipt_complete",False) for r in ordered[:batch.CORE_COUNT])
+    controls=controls_for("",ordered)
+    qualified=complete and controls["hardware_controls_passed"] and controls["neutral_controls_passed"] and all(
+        r.get("status")=="UNSUPPORTED" or r.get("ordinary_identity_matches") or r.get("hardware_interpretation_eligible") or r.get("warp_eligible")
+        for r in ordered[:batch.CORE_COUNT])
     output=output or private.parent/("retained-pso-results-"+private.name.removeprefix("nw191-private-")+".zip")
     tmp=output.with_suffix(".tmp")
-    with zipfile.ZipFile(tmp,"x",compression=zipfile.ZIP_DEFLATED,compresslevel=6) as z:
-        z.writestr("results.json",raw)
-        table=io.StringIO(newline="")
-        writer=csv.writer(table);writer.writerow(("case","status","physical_eligible","warp_eligible","exit","elapsed_seconds"))
-        for r in ordered:
-            p=r.get("process",{})
-            writer.writerow((r["id"],r["status"],r.get("physical_eligible",False),r.get("warp_eligible",False),p.get("exit"),p.get("elapsed_seconds")))
-        z.writestr("results.csv",table.getvalue().encode("utf-8"))
-        # Exact safe readback payloads aid later interpretation; no raw host logs.
-        for r in ordered:
-            p=private/"scratch/work"/(r["id"]+".bin")
-            if p.is_file() and p.stat().st_size<=16*1024**2:
-                z.write(p,"readbacks/"+r["id"]+".bin")
-        hashes={i.filename:sha(z.read(i)) for i in z.infolist()}
+    # Keep a bounded, independently hashed set of actually observed readbacks.
+    retained={};total=0
+    for r in ordered:
+        if "readback" not in r:continue
+        p=private/"scratch/work"/(r["id"]+".bin")
+        if clock()>=finish-30 or not p.is_file() or p.stat().st_size>16*1024**2 or total+p.stat().st_size>32*1024**2:
+            r["readback_retention"]="not_retained_bound_or_missing";complete=False;continue
+        data=p.read_bytes()
+        if sha(data)!=r["readback"]["sha256"]:
+            r["readback_retention"]="digest_mismatch";complete=False;continue
+        retained["readbacks/"+r["id"]+".bin"]=data;total+=len(data)
+    timed_out=clock()>=finish-10
+    data={"kind":"physical-diagnostic-results-not-qualification","identity":identity,
+          "bundle_manifest_sha256":manifest_hash,"physical_identity":physical,
+          "interrupted":interrupted,"required_observations_complete":complete and not timed_out,
+          "interpretation_controls_passed":qualified and complete and not timed_out,"controls":controls,
+          "timing":{"preflight_seconds":round(preflight_elapsed,3),"preflight_overrun":preflight_elapsed>batch.PREFLIGHT,
+                    "finalization_before_zip_seconds":round(clock()-started,3),"finalization_deadline_reached":timed_out},
+          "cases":ordered}
+    raw=(json.dumps(data,sort_keys=True,allow_nan=False)+"\n").encode("utf-8")
+    need(len(raw)<=128*1024**2,"result evidence too large")
+    table=io.StringIO(newline="")
+    writer=csv.writer(table);writer.writerow(("case","status","receipt_complete","physical_eligible","warp_eligible","exit","elapsed_seconds"))
+    for r in ordered:
+        p=r.get("process",{})
+        writer.writerow((r["id"],r["status"],r.get("receipt_complete",False),r.get("physical_eligible",False),r.get("warp_eligible",False),p.get("exit"),p.get("elapsed_seconds")))
+    payloads={"results.json":raw,"results.csv":table.getvalue().encode("utf-8"),**retained}
+    hashes={name:sha(content) for name,content in payloads.items()}
+    with zipfile.ZipFile(tmp,"x",compression=zipfile.ZIP_DEFLATED,compresslevel=1) as z:
+        for name,content in payloads.items():z.writestr(name,content)
         z.writestr("SHA256.json",json.dumps(hashes,sort_keys=True)+"\n")
-    with zipfile.ZipFile(tmp) as z:
-        need(z.testzip() is None and len(z.namelist())==len(set(z.namelist())),"result ZIP corrupted")
-        hashes=json_object(z.read("SHA256.json"))
-        need(set(hashes)==set(z.namelist())-{"SHA256.json"} and all(sha(z.read(k))==v for k,v in hashes.items()),"result ZIP inventory mismatch")
+    verify_result_zip(tmp,hashes)
+    elapsed=clock()-started
+    if clock()>finish:
+        # The complete verified prefix is retained privately; do not present
+        # an over-budget result as a completed batch. Recovery can seal it.
+        atomic_json(private/"finalization.json",{"status":"deadline","seconds":round(elapsed,3)})
+        print("NW191 finalization exceeded deadline; verified temporary result retained for recovery",flush=True)
+        return False
     tmp.replace(output)
+    atomic_json(private/"finalization.json",{"status":"sealed","seconds":round(elapsed,3)})
     print("NW191 result ZIP:",output.name,flush=True)
-    return complete
+    return complete and not timed_out
+
+def lifecycle_smoke(private,e):
+    """Drive the actual loop/recovery/sealing with a deterministic clock,
+    not another GPU experiment. Called by PS5.1 smoke and portable tests."""
+    folder=private/"lifecycle";folder.mkdir()
+    (folder/"logs").mkdir();(folder/"journal.jsonl").touch()
+    need(recover_records(folder,e,None,{})==[],"empty recovery failed")
+    append(folder/"journal.jsonl",{"type":"start","id":"H02"})
+    (folder/"logs/H02.err").write_bytes(
+        b'NW20_GRAPHICS_FAILURE=cue:whole_film resource:100 phase:whole_film_initialize tick:0 exit:42(PipelineStateCreationFailed)\n'
+        b'NW_PLAYER_DIAGNOSTICS=[{"code":"compute_pso_failed","stage":"init.create_pipeline","required_value":"85","observed_value":"HRESULT=0x8007000E device_removed=0x00000000"}]\n')
+    recovered=recover_records(folder,e,None,{})
+    need(len(recovered)==1 and recovered[0]["status"]=="INTERRUPTED" and recovered[0]["ordinary"]["failure"]["shader"]==85,"interrupted first failure lost")
+    result=folder/"partial.zip"
+    seal(folder,"0"*64,{},{"eligible":False},recovered,interrupted=True,output=result)
+    with zipfile.ZipFile(result) as z:
+        hashes=json_object(z.read("SHA256.json"));data=json_object(z.read("results.json"))
+    need(data["interrupted"] and not data["required_observations_complete"] and data["cases"][0]["ordinary"]["failure"]["shader"]==85,"recovered partial seal differs")
+    verify_result_zip(result,hashes)
+    bad=folder/"missing.zip"
+    with zipfile.ZipFile(bad,"x") as z:z.writestr("SHA256.json",json.dumps(hashes))
+    try:verify_result_zip(bad,hashes)
+    except ValueError:pass
+    else:raise ValueError("missing result member accepted")
+    matrix=folder/"matrix";matrix.mkdir();(matrix/"journal.jsonl").touch();(matrix/"logs").mkdir()
+    now=[0.0]
+    def run(id_,row,scratch,private,cap,session,physical,controls):
+        now[0]+=cap
+        return {"id":id_,"status":"FAIL" if id_=="H02" else "PASS"}
+    # Treat all roles as executable for the synthetic deadline arithmetic.
+    fake={"cases":{c.id:{"kind":"probe"} for c in batch.CASES}}
+    records,interrupted=execute_matrix(fake,matrix,matrix,None,{},sum(c.cap for c in batch.CASES[:batch.CORE_COUNT])+batch.FINALIZATION,
+                                       clock=lambda:now[0],runner=run)
+    need(not interrupted and records[0]["status"]=="FAIL" and records[1]["status"]=="PASS" and
+         all(r["status"]=="NOT_RUN" for r in records[batch.CORE_COUNT:]),"deadline/continuation control failed")
+
 
 def smoke(root,private,scratch,e):
     # All actual matched neutral and semantic-negative arms on explicit WARP.
@@ -385,7 +712,8 @@ def smoke(root,private,scratch,e):
     p=contained([Path(sys.executable),"-B","-c","import ctypes;import hardware_evidence_host;import hardware_evidence_devices"],Path(sys.executable).parent,
                 private/"logs"/"pass.out",private/"logs"/"pass.err",cap=10)
     need(p["exit"]==0 and p["cleanup"],"portable runtime closure control failed")
-    print("NW191 hosted WARP and process controls passed",flush=True)
+    lifecycle_smoke(private,e)
+    print("NW191 hosted WARP, process, deadline and recovery controls passed",flush=True)
 
 def main():
     parser=argparse.ArgumentParser()
@@ -394,56 +722,63 @@ def main():
     parser.add_argument("--recover",type=Path)
     args=parser.parse_args()
     root=args.bundle.resolve()
-    start=time.monotonic()
-    m,digest,e=verify_bundle(root)
+    start=time.monotonic();deadline=start+batch.TOTAL
     if args.recover:
+        m,digest,e=verify_bundle(root)
         private=args.recover.resolve()
         header=json_object((private/"header.json").read_bytes())
-        need(header["bundle_manifest_sha256"]==digest,"recovery source differs")
-        records=[]
-        for line in (private/"journal.jsonl").read_bytes().splitlines():
-            try:r=json_object(line)
-            except ValueError:continue
-            if r.get("type")=="terminal":records.append(r["result"])
-        seal(private,digest,m["identity"],header["physical_identity"],records,interrupted=True)
+        validate_recovery_header(private,header,m["identity"],digest)
+        records=recover_records(private,e,header["session"],header["physical_identity"])
+        # A previous interrupted seal may have left a verified private .tmp;
+        # recovery never overwrites the original public archive.
+        output=private.parent/("retained-pso-recovered-"+private.name.removeprefix("nw191-private-")+"-"+str(time.time_ns())+".zip")
+        seal(private,digest,m["identity"],header["physical_identity"],records,interrupted=True,output=output,
+             preflight_elapsed=header["preflight_seconds"])
         return
-    private=Path(tempfile.mkdtemp(prefix="nw191-private-",dir=root.parent))
-    scratch=setup(root,private,m)
     if args.smoke:
+        m,digest,e=verify_bundle(root)
+        private=Path(tempfile.mkdtemp(prefix="nw191-private-",dir=root.parent))
+        scratch=setup(root,private,m)
         smoke(root,private,scratch,e)
         shutil.rmtree(private)
         return
-    adapter=None;physical={"eligible":False,"reason":"preflight_incomplete"};records=[]
+    # Authenticate the manifest before binding recovery identity, then create
+    # durable state BEFORE expensive inventory verification or native launch.
+    raw=(root/"manifest.json").read_bytes();initial=json_object(raw)
+    digest=sha(raw);identity=initial["identity"]
+    private=Path(tempfile.mkdtemp(prefix="nw191-private-",dir=root.parent))
     journal=private/"journal.jsonl"
+    with journal.open("xb") as f:f.flush();os.fsync(f.fileno())
+    header={"bundle_manifest_sha256":digest,"identity":identity,"session":None,
+            "physical_identity":{"eligible":False,"reason":"preflight_incomplete"},"preflight_seconds":0}
+    atomic_json(private/"header.json",header)
+    records=[];interrupted=False;verified=False
     try:
-        adapter=native_identity(scratch,private,"HW")
-        physical=wmi_nvidia(adapter)
-        if os.environ.get("NODEWERK_ADAPTER_LUID"):
-            physical["eligible"]=False;physical["reason"]="nondefault_adapter_override_present"
-    except (ValueError,OSError,KeyError):
-        physical={"eligible":False,"reason":"identity_unavailable"}
-    (private/"header.json").write_text(json.dumps({"bundle_manifest_sha256":digest,"physical_identity":physical}),encoding="utf-8")
-    deadline=start+batch.TOTAL
-    warp_control=False
-    interrupted=False
-    try:
-        for i,c in enumerate(batch.CASES):
-            print(f"NW191 [{i+1}/{len(batch.CASES)}] {c.id} {c.operation}",flush=True)
-            row=e["cases"][c.id]
-            left=deadline-time.monotonic()-batch.FINALIZATION
-            if time.monotonic()-start>batch.PREFLIGHT and i==0:
-                print("NW191 preflight exceeded planned allocation; using reserved time",flush=True)
-            if left<c.cap and row["kind"] not in ("unavailable","byte_identity"):
-                r={"id":c.id,"status":"NOT_RUN","reason":"deadline"}
-            else:
-                append(journal,{"type":"start","id":c.id})
-                try:r=execute(c.id,row,scratch,private,c.cap,adapter,physical,warp_control)
-                except (ValueError,OSError,KeyError,OverflowError):
-                    r={"id":c.id,"status":"FAIL","reason":"execution_or_evidence_error"}
-            if c.id=="D03":warp_control=r["status"]=="PASS" and r.get("warp_eligible",False)
-            records.append(r);append(journal,{"type":"terminal","result":r})
+        m,actual,e=verify_bundle(root);need(actual==digest,"manifest changed during preflight");verified=True
+        scratch=setup(root,private,m)
+        session=None;physical={"eligible":False,"reason":"identity_unavailable"}
+        if time.monotonic()-start<batch.PREFLIGHT-75:
+            try:
+                session=native_identity(scratch,private,"HW")
+                physical=wmi_nvidia(session["adapter"])
+                if os.environ.get("NODEWERK_ADAPTER_LUID"):
+                    physical["eligible"]=False;physical["reason"]="nondefault_adapter_override_present"
+            except (ValueError,OSError,KeyError):
+                physical={"eligible":False,"reason":"identity_unavailable"}
+        header.update(session=session,physical_identity=physical,preflight_seconds=round(time.monotonic()-start,3))
+        atomic_json(private/"header.json",header)
+        records,interrupted=execute_matrix(e,scratch,private,session,physical,deadline)
     except KeyboardInterrupt:
         interrupted=True
+        if verified:records=recover_records(private,e,header["session"],header["physical_identity"])
+    except (ValueError,OSError,KeyError,RuntimeError):
+        interrupted=True
+        if not verified:raise
+        records=recover_records(private,e,header["session"],header["physical_identity"])
     finally:
-        seal(private,digest,m["identity"],physical,records,interrupted=interrupted)
+        if verified:
+            header["preflight_seconds"]=header["preflight_seconds"] or round(time.monotonic()-start,3)
+            atomic_json(private/"header.json",header)
+            seal(private,digest,identity,header["physical_identity"],records,interrupted=interrupted,deadline=deadline,
+                 preflight_elapsed=header["preflight_seconds"])
 if __name__=="__main__":main()

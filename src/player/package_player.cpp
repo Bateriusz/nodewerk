@@ -126,8 +126,10 @@
 #if defined(NW191_DIAGNOSTIC_BATCH)
 #include "../../fixtures/nw191/trace.h"
 #define NW191_CALL(name, ...) ::nw191::call(name, state->adapter, state->device, [&](){ return (__VA_ARGS__); })
+#define NW191_RETIRE(...) ::nw191::retirement(state->adapter,state->device,[&](){return (__VA_ARGS__);})
 #else
 #define NW191_CALL(name, ...) (__VA_ARGS__)
+#define NW191_RETIRE(...) (__VA_ARGS__)
 #endif
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
 #include "gpu_stage_profile.h"
@@ -824,6 +826,9 @@ struct PlatformState {
     struct PipelineSlot {
         std::uint32_t shader_id = 0u;
         ID3D12PipelineState* pipeline_state = nullptr;
+#if defined(NW191_DIAGNOSTIC_BATCH)
+        unsigned long long diagnostic_object_id = 0;
+#endif
         bool explicit_indexed_mesh = false;
         std::uint32_t color_resource = 0u;
         std::uint32_t depth_resource = 0u;
@@ -4737,6 +4742,9 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                         previous->blob == shader->blob) {
                         pipeline.pipeline_state = other.pipeline_state;
                         pipeline.pipeline_state->AddRef();
+#if defined(NW191_DIAGNOSTIC_BATCH)
+                        pipeline.diagnostic_object_id=other.diagnostic_object_id;
+#endif
                         break;
                     }
                 }
@@ -4778,6 +4786,11 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                 std::fprintf(stderr,"NW_GPU_STAGE_TRACE=pso_end,%u\n",shader_id);
                 std::fflush(stderr);
             }
+#endif
+#if defined(NW191_DIAGNOSTIC_BATCH)
+            const bool reused_object=pipeline.diagnostic_object_id!=0;
+            if(!reused_object)pipeline.diagnostic_object_id=++::nw191::next_object;
+            ::nw191::object("compute",shader_id,pipeline.diagnostic_object_id,reused_object?1u:0u);
 #endif
             state->pipelines.push_back(pipeline);
         } else if (NW06_IF_RASTER(instruction.opcode == "init.create_graphics_pipeline" ||
@@ -4958,6 +4971,10 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                             "init.create_graphics_pipeline",
                             "CreateGraphicsPipelineState failed for offline DXIL");
             }
+#if defined(NW191_DIAGNOSTIC_BATCH)
+            pipeline.diagnostic_object_id=++::nw191::next_object;
+            ::nw191::object("graphics",vertex_id,pipeline.diagnostic_object_id,0u);
+#endif
             state->pipelines.push_back(pipeline);
             if (state->indirect_signature == nullptr) {
                 D3D12_INDIRECT_ARGUMENT_DESC argument{};
@@ -7777,12 +7794,17 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
                                   !whole_dxr_requested_;
         Nw23WarpFenceTrace warp_trace{};
 #endif
+#if defined(NW191_DIAGNOSTIC_BATCH)
+        const ExitCode wait = NW191_RETIRE(WaitForFenceValue(
+            state->fence, fence_value, state->fence_event, kFenceTimeoutMs));
+#else
         const ExitCode wait = WaitForFenceValue(
             state->fence, fence_value, state->fence_event, kFenceTimeoutMs
 #if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
             , warp_control ? &warp_trace : nullptr
 #endif
         );
+#endif
         if (wait != ExitCode::Success) {
 #if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
             if (warp_control) {
@@ -9279,8 +9301,7 @@ void PackagePlayer::ReleasePlatform() noexcept {
     }
     for (auto& pipeline : state->pipelines) {
 #if defined(NW191_DIAGNOSTIC_BATCH)
-        std::printf("NW191 {\"event\":\"release\",\"id\":%u,\"operation\":\"pipeline\"}\n",pipeline.shader_id);
-        std::fflush(stdout);
+        ::nw191::object("release",pipeline.shader_id,pipeline.diagnostic_object_id,0u);
 #endif
         if (pipeline.pipeline_state != nullptr) {
             pipeline.pipeline_state->Release();

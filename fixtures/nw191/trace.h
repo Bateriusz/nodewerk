@@ -24,6 +24,9 @@ namespace nw191 {
 using Microsoft::WRL::ComPtr;
 inline unsigned long long seq=0;
 inline unsigned int ordinal=0xffffffffu;
+// Borrowed only for the lifetime of the single diagnostic device/context.
+inline IDXGIAdapter1* active_adapter=nullptr;
+inline unsigned long long next_object=0;
 inline unsigned long long qpc() {
     LARGE_INTEGER n{}; QueryPerformanceCounter(&n);
     return static_cast<unsigned long long>(n.QuadPart);
@@ -66,6 +69,7 @@ inline void runtime_version() {
     std::fflush(stdout);
 }
 inline void adapter(IDXGIAdapter1* a, ID3D12Device* d) {
+    active_adapter=a;
     runtime_version();
     DXGI_ADAPTER_DESC1 desc{};
     const HRESULT ar=a?a->GetDesc1(&desc):E_POINTER;
@@ -132,6 +136,17 @@ template<class F> inline auto call(const char* name, IDXGIAdapter1* a, ID3D12Dev
         const auto hr=f();
         mark(name,"end",a,d,hr,0,0,qpc()-t); return hr;
     }
+}
+template<class F> inline auto retirement(IDXGIAdapter1* a,ID3D12Device* d,F&& f) {
+    mark("FenceRetirement","begin",a,d);const auto t=qpc();
+    const auto status=f();
+    mark("FenceRetirement","end",a,d,static_cast<int>(status)==0?S_OK:E_FAIL,0,0,qpc()-t);
+    std::printf("NW191 {\"event\":\"fence\",\"ordinal\":%u,\"exit\":%u}\n",ordinal,static_cast<unsigned int>(status));
+    std::fflush(stdout);return status;
+}
+inline void object(const char* operation,UINT shader,unsigned long long object_id,unsigned int reused) {
+    std::printf("NW191 {\"event\":\"object\",\"ordinal\":%u,\"operation\":\"%s\",\"id\":%u,\"object_id\":%llu,\"reused\":%u}\n",
+                ordinal,operation,shader,object_id,reused);std::fflush(stdout);
 }
 template<class F> struct OnExit { F f; ~OnExit(){ f(); } };
 template<class F> OnExit(F)->OnExit<F>;

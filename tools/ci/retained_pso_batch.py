@@ -13,6 +13,9 @@ import json
 from pathlib import Path
 
 PROFILE = "retained-pso-batch-v1"
+PYTHON_SHA="4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3"
+PYTHON_BYTES=11133606
+PYTHON_URL="https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip"
 BASELINE = "f34a48da10bf7c118a6ff5a118e65a49961279cf"
 REPOSITORY_ID = 1451966100
 PREFLIGHT = 180

@@ -74,6 +74,10 @@ bool dispatch(Device& d,ID3D12RootSignature* root,ID3D12PipelineState* pso,
     const Bytes data=recipe=="-"?Bytes{}:read(recipe);
     if(recipe!="-" && (data.empty() || data.size()%4)) return false;
     if(kind=="words" && data.size()!=static_cast<std::size_t>(count)*4) return false;
+    const auto recipe_hash=data.empty()?std::string("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"):nw191::hash(data.data(),data.size());
+    std::printf("NW191 {\"event\":\"dispatch_input\",\"ordinal\":%u,\"operation\":\"%s\",\"count\":%u,\"bytes\":%llu,\"sha256\":\"%s\"}\n",
+                nw191::ordinal,kind.c_str(),count,static_cast<unsigned long long>(data.size()),recipe_hash.c_str());
+    std::fflush(stdout);
     const UINT outputs=geom?2u:1u;
     const std::array<UINT64,2> sizes{static_cast<UINT64>(count)*(geom?32u:4u),static_cast<UINT64>(count)*4u};
     std::array<ComPtr<ID3D12Resource>,2> buffers,readbacks;
@@ -147,7 +151,8 @@ bool dispatch(Device& d,ID3D12RootSignature* root,ID3D12PipelineState* pso,
     HANDLE event=CreateEventW(nullptr,FALSE,FALSE,nullptr);
     if(!event)return false;
     const auto close=nw191::OnExit{[&]{CloseHandle(event);}};
-    if(FAILED(fence->SetEventOnCompletion(1,event)))return false;
+    if(FAILED(d.call("SetEventOnCompletion",[&]{return fence->SetEventOnCompletion(1,event);})))return false;
+    nw191::mark("FenceRetirement","begin",d.adapter.Get(),d.device.Get());
     const DWORD wait=WaitForSingleObject(event,30000);
     nw191::mark("FenceRetirement","end",d.adapter.Get(),d.device.Get(),wait==WAIT_OBJECT_0?S_OK:E_FAIL);
     if(wait!=WAIT_OBJECT_0 || fence->GetCompletedValue()!=1 || FAILED(d.device->GetDeviceRemovedReason()))return false;
@@ -191,8 +196,10 @@ int main(int argc,char** argv) {
             if(bytes.empty())return 2;
             nw191::payload("root",id,id,bytes.data(),bytes.size());
             ComPtr<ID3D12RootSignature> root;
-            const HRESULT r=d.call("CreateRootSignature",[&]{return d.device->CreateRootSignature(
-                0,bytes.data(),bytes.size(),IID_PPV_ARGS(root.GetAddressOf()));});
+            nw191::mark("CreateRootSignature","begin",d.adapter.Get(),d.device.Get(),S_OK,id,id);
+            const auto begin=nw191::qpc();
+            const HRESULT r=d.device->CreateRootSignature(0,bytes.data(),bytes.size(),IID_PPV_ARGS(root.GetAddressOf()));
+            nw191::mark("CreateRootSignature","end",d.adapter.Get(),d.device.Get(),r,id,id,nw191::qpc()-begin);
             if(FAILED(r)||!root)return 41;
             roots.emplace(id,std::move(root));
         } else if(op=="P") {
@@ -216,6 +223,7 @@ int main(int argc,char** argv) {
                 static_cast<unsigned long long>(slots.size()));std::fflush(stdout);
             if(FAILED(r)||!last)return 42;
             if(policy!="release")slots.push_back({root,path,last});
+            else last.Reset();
         } else if(op=="D") {
             UINT count=0;std::string kind,recipe,out;
             if(!(row>>kind>>count>>recipe>>out)||(row>>extra)||!last||!roots.count(last_root))return 2;
