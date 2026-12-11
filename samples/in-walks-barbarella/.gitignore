@@ -1,0 +1,6 @@
+# The ordinary composition loader confines source assets to real sibling files.
+# Stage exact immutable authored controls from productions/nw26, never waveforms.
+/nw26.song.json
+/sopho-b-control-*.json
+/build/
+/__pycache__/

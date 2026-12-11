@@ -209,7 +209,7 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
     isolated_sample=bool(set(paths)&sample_inputs) and (not other_sample_paths or
         impact.classify(event,other_sample_paths,impact.DEFAULT_MAP).docs_only)
     all_samples=fallback and not (event=="pull_request" and isolated_sample and not bad_diff and not result.error)
-    film_samples=release_samples.select(release_catalog,paths,comprehensive=all_samples,
+    film_samples=release_samples.select(release_catalog,paths,root=production_targets.ROOT,comprehensive=all_samples,
                                        explicit=(event=="workflow_dispatch" and profile!="none"))
     if not (event=="workflow_dispatch" and profile!="none"):
         film_samples.update((slug,release_catalog[slug]) for slug in removed.values())
