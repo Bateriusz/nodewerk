@@ -164,7 +164,7 @@ def test_source_recipes_and_late_layer_are_exact():
 
 
 @pytest.mark.parametrize("change", [
-    "bad_version", "bool_version", "bad_pass", "bad_stage", "unknown_key", "too_many", "unsorted",
+    "bad_version", "bool_version", "bad_pass", "bad_stage", "unknown_key", "repeated_window", "unsorted",
     "overlap", "shorter", "wrong_origin", "wide_clock", "overflow", "width", "negative", "bool_tick",
     "pass_zero", "normal", "not_add", "duplicate_key", "null",
 ])
@@ -178,7 +178,7 @@ def test_track_admission_fails_closed(change):
             "bad_pass": ("pass", 0), "bad_stage": ("stage", 1), "unknown_key": ("axis", "y"),
         }[change]
         raw[key] = value
-    elif change == "too_many": rows += rows[:1]
+    elif change == "repeated_window": rows += rows[:1]
     elif change == "unsorted": rows.reverse()
     elif change in {"overlap", "shorter", "wrong_origin", "wide_clock", "overflow", "width", "negative", "bool_tick"}:
         row, key, value = {
