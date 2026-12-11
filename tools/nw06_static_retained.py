@@ -201,7 +201,7 @@ class StaticScene:
         return ((self.width-w)//2, (self.height-h)//2, w, h)
 
 
-def read(document):
+def read(document, *, _independent_lights=False):
     from nw06_multipart import image_recipe
     from nw06_raster import node_values as raster_values
     nodes = document.nodes
@@ -268,7 +268,8 @@ def read(document):
     return StaticScene(render.node_id, tuple(sorted(nodes)), width, height,
                        integer(rv["duration_ticks"], 1, 0xfffffffe, "duration"), aspect,
                        recipe, im, retained.camera(strict_json(rv["camera"], render.node_id)),
-                       retained.lights(strict_json(rv["lights"], render.node_id), version=3), grade,
+                       retained.lights(strict_json(rv["lights"], render.node_id), version=3,
+                                       independent_rows=_independent_lights), grade,
                        ranges, triangles, (SimpleNamespace(material=material, ambient=ambient),))
 
 

@@ -352,7 +352,8 @@ def test_workflow_and_caller_select_exact_fixture_shared_and_mixed_plans():
         "neutral-colors.nwgraph", "neutral-colors-edited.nwgraph", "bwsquare-producer-source.nwgraph",
         "legacy-route-control.nwgraph", "source-spec.json", "neutral-static-lit.nwgraph",
         "neutral-static-lit-edited.nwgraph", "bwsquare-static-source.nwgraph", "static-lit-spec.json",
-        "neutral-motion-lit.nwgraph", "bwsquare-motion-source.nwgraph", "motion-lit-spec.json")}
+        "neutral-motion-lit.nwgraph", "bwsquare-motion-source.nwgraph", "motion-lit-spec.json",
+        "neutral-two-point.nwgraph", "neutral-two-point-edited.nwgraph", "bwsquare-two-point-source.nwgraph", "two-light-spec.json")}
     assert native.PROOF_INPUTS == fixtures
     cases = [([path], True, False, True, True) for path in sorted(fixtures)] + [
         (["tools/nw06_multipart.py"], True, True, True, True),

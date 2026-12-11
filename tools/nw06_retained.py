@@ -38,8 +38,8 @@ def node_values(node):
         if typ in ("enum", "string"):
             if len(raw) != 1: fail(key, "expected one quoted value")
             result[key] = raw[0]
-        elif node.version == contract.V5:
-            # V5 follows the existing native Vec2 / Int parameter readers.
+        elif node.version in (contract.V5, contract.V6):
+            # These source versions follow the native Vec2 / Int readers.
             # Quoted whitespace cannot become extra vector components, and
             # a scalar never splits commas. Leave legacy version spelling intact.
             if typ == "int2":
@@ -235,17 +235,23 @@ def camera(raw, at="receiver camera"):
                 far=f32(raw["far"],32,4096,at),time_scale=f32(raw["time_scale"],0,1,at))
 
 
-def lights(raw, at="lights", *, version=1):
+def lights(raw, at="lights", *, version=1, independent_rows=False):
     fields = ("rows", "shadow_size", "shadow_near", "shadow_bias")
     object_exact(raw, fields + (("ambient",) if version == 1 else ()), at)
     if raw["shadow_size"]!=512: fail(at,"shadow faces must be 512 square")
     rows=[]
     for row in _list(raw["rows"],2,2,at):
-        object_exact(row,("id","kind","rotation_turns","position","rgb","gain","range"),at)
+        object_exact(row,("id","kind","rotation_turns","position","rgb","gain","range")+
+                     (("shadow",) if independent_rows else ()),at)
         if row["kind"] not in ("directional","point"): fail(at,"unknown light")
         rows.append(dict(id=integer(row["id"],1,65535,at),kind=row["kind"],rotation_turns=vector(row["rotation_turns"],3,-16,16,at),
                          position=vector(row["position"],3,-4096,4096,at),rgb=_rgb(row["rgb"],at),gain=f32(row["gain"],0,4,at),range=f32(row["range"],1,4096,at)))
-    if tuple(r["kind"] for r in rows)!=("directional","point") or rows[0]["id"]==rows[1]["id"]:
+        if independent_rows:
+            if type(row["shadow"]) is not bool: fail(at,"shadow must be a boolean")
+            rows[-1]["shadow"] = row["shadow"]
+    if independent_rows:
+        if rows[0]["id"]==rows[1]["id"]: fail(at,"expected distinct light IDs")
+    elif tuple(r["kind"] for r in rows)!=("directional","point") or rows[0]["id"]==rows[1]["id"]:
         fail(at,"expected distinct directional then point light")
     result = dict(rows=tuple(rows), shadow_size=512,
                   shadow_near=f32(raw["shadow_near"],.0625,.5,at),
@@ -362,7 +368,7 @@ def read(document, *, _sampled=False):
     render_node=nodes.get(render_port[0]) if render_port else None
     if render_node is None or render_node.operator_id not in contract.RENDER_OPERATORS:
         fail("closure", "Present needs the retained renderer")
-    if render_node.version == contract.V5:
+    if render_node.version in (contract.V5, contract.V6):
         import nw06_retained_motion
         return nw06_retained_motion.read(document)
     if render_node.version == contract.V3:

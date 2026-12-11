@@ -3231,7 +3231,11 @@ jobs:
              contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/static-lit-spec.json') ||
              contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/neutral-motion-lit.nwgraph') ||
              contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/bwsquare-motion-source.nwgraph') ||
-             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/motion-lit-spec.json')) &&
+             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/motion-lit-spec.json') ||
+             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/neutral-two-point.nwgraph') ||
+             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/neutral-two-point-edited.nwgraph') ||
+             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/bwsquare-two-point-source.nwgraph') ||
+             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/two-light-spec.json')) &&
             steps.planned_native_source.outcome == 'success' && steps.pinned_native_setup.outcome == 'success' }}
       shell: pwsh
       timeout-minutes: 7
