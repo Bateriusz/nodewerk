@@ -1,9 +1,11 @@
-"""Four bounded channels15@2 captures through the existing Bunt/Theta reader.
+"""Eight bounded channels15 captures through the existing Bunt/Theta reader.
 
 Three ordinary color captures test initialization, in-place reload and cold
 equality. The fourth replaces only the final output shader to expose selected
 BWSquare packed level-0 texels. No product producer or retained renderer is
 replaced, and the diagnostic package is never a shipping artifact.
+Four further ordinary RDL3 captures check static lit consumers, edit/reload,
+source15 mip sampling and the six-cube BWSquare source assembly.
 """
 from __future__ import annotations
 
@@ -24,6 +26,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 import nw03_compiler as compiler
 import nw06_raster as raster
+import nw06_retained as retained
 import nwp_package as nwp
 import bunt_raster_native as host
 from theta_raster_witness import eligible_reader
@@ -31,16 +34,24 @@ from theta_raster_witness import eligible_reader
 FIXTURES = ROOT / "fixtures/graphs/channels15"
 WIDTH, HEIGHT, TICK = 64, 64, 0
 FRAME_BYTES = WIDTH * HEIGHT * 16
-FRAME_BUDGET = 4
+FRAME_BUDGET = 8
 COMMAND_SECONDS = 360
 CLEANUP_SECONDS = host.CLEANUP_SECONDS
 SOURCES = ("neutral-colors", "neutral-colors-edited", "bwsquare-producer-source")
+STATIC_SOURCES = ("neutral-static-lit", "neutral-static-lit-edited", "bwsquare-static-source")
+STATIC_NEUTRAL_EXTENT = (96, 96)
+STATIC_SOURCE_EXTENT = (256, 192)
+CAPTURE_BYTES = 4 * FRAME_BYTES + 3 * 96 * 96 * 16 + 256 * 192 * 16
 PROOF_INPUTS = frozenset({
     "fixtures/graphs/channels15/neutral-colors.nwgraph",
     "fixtures/graphs/channels15/neutral-colors-edited.nwgraph",
     "fixtures/graphs/channels15/bwsquare-producer-source.nwgraph",
     "fixtures/graphs/channels15/legacy-route-control.nwgraph",
     "fixtures/graphs/channels15/source-spec.json",
+    "fixtures/graphs/channels15/neutral-static-lit.nwgraph",
+    "fixtures/graphs/channels15/neutral-static-lit-edited.nwgraph",
+    "fixtures/graphs/channels15/bwsquare-static-source.nwgraph",
+    "fixtures/graphs/channels15/static-lit-spec.json",
 })
 
 
@@ -106,15 +117,15 @@ def check_probe(raw, spec):
     return observed
 
 
-def check_reload(before, hot, cold):
-    need(len(before) == len(hot) == len(cold) == FRAME_BYTES, "reload comparison has an incomplete frame")
+def check_reload(before, hot, cold, *, frame_bytes=FRAME_BYTES):
+    need(len(before) == len(hot) == len(cold) == frame_bytes, "reload comparison has an incomplete frame")
     need(before != cold, "color edit produced the original presented image")
     need(hot == cold, "in-place edited reload differs from cold edited load")
-    return {"bytes_compared": FRAME_BYTES, "original_sha256": sha(before),
+    return {"bytes_compared": frame_bytes, "original_sha256": sha(before),
             "reloaded_sha256": sha(hot), "cold_sha256": sha(cold)}
 
 
-def check_source_package(document, model, report):
+def check_source_package(document, model, report, *, static=False, extent=(WIDTH, HEIGHT)):
     """Reconstruct the normal source program with its exact compiled role bytes."""
     need(report.get("format") == "nw06-build-report" and report.get("version") == 1,
          "ordinary compiler report is missing")
@@ -129,16 +140,17 @@ def check_source_package(document, model, report):
         need(row["shader_id"] == record.shader_id and row["blob_sha256"] == sha(record.blob),
              "ordinary shader report differs from package bytes")
         compiled.append({**row, "blob": record.blob})
-    rebuilt = raster.build_package(document, compiled, (WIDTH, HEIGHT),
-                                   semantic_digest=source["semantic_digest"], allow_test_payloads=False)
+    owner = retained if static else raster
+    rebuilt = owner.build_package(document, compiled, extent,
+                                  semantic_digest=source["semantic_digest"], allow_test_payloads=False)
     need(model.flags == 1 and nwp.encode_package(rebuilt) == nwp.encode_package(model),
          "ordinary source reconstruction differs from its compiled package")
     need(report["package"]["release"] is True and
          report["package"]["sha256"] == sha(nwp.encode_package(model)), "ordinary package hash differs")
-    return raster.lower_program(document)
+    return owner.lower_program(document, extent)
 
 
-def check_edit(original, edited, before_program, after_program):
+def check_edit(original, edited, before_program, after_program, *, entry="RasterWorkCS"):
     for field in ("resources", "parameters", "root_signatures", "initialization", "frame"):
         need(getattr(original, field) == getattr(edited, field), "color edit changed allocation/table/dispatch program")
     need(len(original.shaders) == len(edited.shaders) == len(before_program.shaders) == len(after_program.shaders),
@@ -150,7 +162,7 @@ def check_edit(original, edited, before_program, after_program):
             source_changes.append((a.shader_id, a.entry_point))
         if a.blob != b.blob:
             byte_changes.append((a.shader_id, a.entry_point))
-    need(len(source_changes) == 1 and source_changes[0][1] == "RasterWorkCS" and byte_changes == source_changes,
+    need(len(source_changes) == 1 and source_changes[0][1] == entry and byte_changes == source_changes,
          "color edit must change exactly its actual work shader")
     dispatches = sum(row.opcode == "init.dispatch" for row in edited.initialization)
     need(dispatches > 1, "missing full multipart initialization bank")
@@ -244,8 +256,128 @@ def observe(reader, original, edited, probe, dispatches, out, receipt, deadline,
     receipt["edited_comparison"] = check_reload(before.read_bytes(), hot.read_bytes(), cold.read_bytes())
     receipt["phase"] = "BWSquare level-0 capture"
     capture(probe, "level0")
-    need(receipt["frames_submitted"] == receipt["frames_captured"] == FRAME_BUDGET and len(receipt["sessions"]) == 3,
+    need(receipt["frames_submitted"] == receipt["frames_captured"] == 4 and len(receipt["sessions"]) == 3,
          "incomplete four-capture, three-session witness")
+
+
+def static_codes(raw, extent):
+    width, height = extent
+    need(len(raw) == width * height * 16, "incomplete static RGBA32F frame")
+    pixels = []
+    for rgba in struct.iter_unpack("<4f", raw):
+        need(all(math.isfinite(value) and 0 <= value <= 1 for value in rgba) and rgba[3] == 1,
+             "nonfinite, out-of-range or nonopaque static output")
+        code = tuple(round(value * 255) for value in rgba)
+        need(all(abs(value - channel / 255) <= 2e-6 for value, channel in zip(rgba, code)),
+             "static output is not the expected UNORM8 representation")
+        pixels.append(code)
+    return pixels
+
+
+def check_static_neutral(raw, spec, *, edited=False):
+    pixels = static_codes(raw, STATIC_NEUTRAL_EXTENT)
+    width = STATIC_NEUTRAL_EXTENT[0]
+    observed = []
+    for index, row in enumerate(spec["neutral_rois"]):
+        expected = tuple(spec["neutral_edited_first_rgba8"] if edited and index == 0 else row["rgba8"])
+        x0, y0, x1, y1 = row["bounds"]
+        actual = {pixels[x + width * y] for y in range(y0, y1) for x in range(x0, x1)}
+        need(actual == {expected}, f"static {'edited' if edited else 'original'} color region {index} differs: {sorted(actual)}")
+        observed.append(list(expected))
+    x, y = spec["neutral_base"]["pixel"]
+    base = pixels[x + width * y]
+    need(base == tuple(spec["neutral_base"]["rgba8"]), "static uncovered base color differs")
+    panel = []
+    if not edited:
+        for row in spec["anisotropic_panel"]:
+            x, y = row["pixel"]
+            actual = pixels[x + width * y]
+            need(all(abs(a - b) <= row["tolerance_codes"] for a, b in zip(actual, row["rgba8"])),
+                 f"static anisotropic control {x},{y} differs: {actual}")
+            panel.append({"pixel": [x, y], "rgba8": list(actual)})
+    return {"interior_rgba8": observed, "base_rgba8": list(base), "anisotropic_panel": panel}
+
+
+def check_static_source(raw, spec):
+    pixels = static_codes(raw, STATIC_SOURCE_EXTENT)
+    need(all(r == g == b for r, g, b, _ in pixels), "static source is not grayscale")
+    need(len(spec["source_pixels"]) == 18, "expected the eighteen frozen source controls")
+    observed = []
+    for row in spec["source_pixels"]:
+        x, y = row["pixel"]
+        actual = pixels[x + STATIC_SOURCE_EXTENT[0] * y]
+        need(all(abs(a - b) <= row["tolerance_codes"] for a, b in zip(actual, row["rgba8"])),
+             f"static source control {x},{y} differs: {actual}")
+        observed.append({"pixel": [x, y], "rgba8": list(actual)})
+    return observed
+
+
+def observe_static(reader, original, edited, source, dispatches, out, receipt, deadline, spec):
+    need(receipt["frames_submitted"] == receipt["frames_captured"] == 4 and len(receipt["sessions"]) == 3,
+         "static captures require the complete Stage A prefix")
+    def semantic_frame(tick, path):
+        need(tick == TICK, "unexpected static capture tick")
+        remaining(deadline)
+        measured = (check_static_source(path.read_bytes(), spec) if path.parent.name == "static-bwsquare" else
+                    check_static_neutral(path.read_bytes(), spec, edited=path.name != "before-edit.rgba32f"))
+        receipt.setdefault("semantic_controls", {})[path.relative_to(out).as_posix()] = measured
+    def capture(package, name, extent, reload=None):
+        remaining(deadline)
+        folder = out / name
+        host.capture_session(reader, package, (TICK, TICK) if reload else (TICK,), folder, receipt, deadline,
+                             extent=extent, frame_budget=FRAME_BUDGET, reload_after_first=reload,
+                             validation=True, observe_native_failure=True, on_frame=semantic_frame)
+        remaining(deadline)
+        return folder / "tick_0.rgba32f"
+    receipt["phase"] = "static ordinary source and in-place color edit"
+    hot = capture(original, "static-source", STATIC_NEUTRAL_EXTENT, (edited, dispatches))
+    before = hot.with_name("before-edit.rgba32f")
+    receipt["phase"] = "static cold edited comparison"
+    cold = capture(edited, "static-cold-edit", STATIC_NEUTRAL_EXTENT)
+    receipt["static_edited_comparison"] = check_reload(before.read_bytes(), hot.read_bytes(), cold.read_bytes(),
+                                                      frame_bytes=96 * 96 * 16)
+    receipt["phase"] = "static BWSquare source assembly"
+    capture(source, "static-bwsquare", STATIC_SOURCE_EXTENT)
+    need(receipt["frames_submitted"] == receipt["frames_captured"] == FRAME_BUDGET and len(receipt["sessions"]) == 6,
+         "incomplete eight-capture, six-session witness")
+
+
+def run_static(args, reader, receipt, deadline):
+    spec_path = FIXTURES / "static-lit-spec.json"
+    spec = json.loads(spec_path.read_bytes())
+    need(tuple(spec["neutral_extent"]) == STATIC_NEUTRAL_EXTENT and
+         tuple(spec["source_extent"]) == STATIC_SOURCE_EXTENT, "static control extents differ")
+    shutil.copyfile(spec_path, args.out / spec_path.name)
+    receipt["static_spec_sha256"] = host.digest(spec_path)
+    receipt["phase"] = "static ordinary compile and source reconstruction"
+    compiled = []
+    for name in STATIC_SOURCES:
+        remaining(deadline)
+        source = args.out / (name + ".nwgraph")
+        tracked = FIXTURES / source.name
+        expected = spec["provenance"]["fixtures"][tracked.relative_to(ROOT).as_posix()]
+        need(host.digest(tracked) == expected, "static fixture differs from frozen R1 bytes")
+        shutil.copyfile(tracked, source)
+        need(host.digest(source) == expected, "static source copy changed")
+        document = compiler.load_graph(source)
+        extent = STATIC_SOURCE_EXTENT if name == "bwsquare-static-source" else STATIC_NEUTRAL_EXTENT
+        package, report = source.with_suffix(".nwp"), args.out / (name + "-compile.json")
+        host.command([sys.executable, ROOT / "tools/nodewerkc.py", "compile-package", source, package,
+                      "--dxc", args.dxc, "--report", report], cwd=ROOT, log=args.out / (name + "-compile.log"),
+                     timeout=remaining(deadline))
+        model = nwp.decode_package(package.read_bytes(), allow_dev=False)
+        build = json.loads(report.read_bytes())
+        program = check_source_package(document, model, build, static=True, extent=extent)
+        receipt["ordinary_sources"].append({"source": source.name, "source_sha256": host.digest(source),
+                                            "package": package.name, "package_sha256": host.digest(package),
+                                            "report_sha256": host.digest(report),
+                                            "canonical_semantic_digest": build["source_graph"]["canonical_semantic_digest"]})
+        compiled.append((package, model, program))
+    (original, initial_model, initial_program), (edited, edited_model, edited_program), (source, _, _) = compiled
+    dispatches = check_edit(initial_model, edited_model, initial_program, edited_program, entry="RetainedImageWorkCS")
+    receipt["static_expected_reload_dispatches"] = dispatches
+    observe_static(reader, original, edited, source, dispatches, args.out, receipt, deadline, spec)
+    need(host.digest(spec_path) == receipt["static_spec_sha256"], "static specification changed")
 
 
 def run(args, receipt, deadline):
@@ -309,9 +441,10 @@ def run(args, receipt, deadline):
     receipt["phase"] = "bounded final-output probe compile"
     probe, receipt["diagnostic_delta"] = build_probe(bw_model, bw_program, spec, args.out, args.dxc, deadline)
     observe(reader, original, edited, probe, dispatches, args.out, receipt, deadline, spec)
+    run_static(args, reader, receipt, deadline)
     need(host.digest(args.dxc) == receipt["dxc_sha256"] and host.digest(spec_path) == receipt["source_spec_sha256"],
          "compiler or independent source specification changed")
-    receipt["capture_bytes"] = FRAME_BUDGET * FRAME_BYTES
+    receipt["capture_bytes"] = CAPTURE_BYTES
     receipt["adapter_meaning"] = ("Windows D3D12 software raster semantics; no physical/performance claim"
                                   if receipt["adapter"]["adapter_is_software"] else
                                   "Observed Windows D3D12 adapter; no performance claim")
@@ -332,8 +465,9 @@ def main(argv=None):
     started = time.monotonic()
     deadline = started + COMMAND_SECONDS - CLEANUP_SECONDS
     old_deadline, host._command_deadline = host._command_deadline, deadline
-    receipt = {"format": "nodewerk.multipart-raster-witness.v1", "scope": "channels15-v2-stage-a",
+    receipt = {"format": "nodewerk.multipart-raster-witness.v1", "scope": "channels15-v2-and-static-retained-v3",
                "extent": [WIDTH, HEIGHT], "tick": TICK, "frame_budget": FRAME_BUDGET,
+               "static_extents": [list(STATIC_NEUTRAL_EXTENT), list(STATIC_SOURCE_EXTENT)],
                "phase": "reader eligibility", "sessions": [], "frames_submitted": 0, "frames_captured": 0,
                "run_id": os.environ.get("GITHUB_RUN_ID"), "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT"),
                "requested_revision": args.revision, "status": "stopped",

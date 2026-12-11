@@ -1649,6 +1649,23 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
     }
     {
         OperatorSchema schema = BaseOperator(
+            "nw.light.directional", OperatorKind::CpuControl,
+            "Static world-emission directional light for raster materials",
+            RuntimeFrequencies(), Frequency::Frame, "nw.lower.cpu.light");
+        schema.version = SemanticVersion{2, 0, 0};
+        schema.outputs = {Port("out", LogicalType::Light, Residency::Cpu)};
+        ParamSpec direction = RequiredParam(VectorParam("direction", ParamType::Vec3));
+        direction.normalization = NormalizationRule::FiniteOnly;
+        schema.params = {direction,
+            RequiredParam(VectorParam("color", ParamType::Vec3)),
+            RequiredParam(VectorParam("ambient", ParamType::Vec3)),
+            // The v2 bounds apply after binary32 admission, like its colors.
+            // Keep the original authored double in the canonical value.
+            RequiredParam(FloatParam("amplitude", 0.0))};
+        registry.Register(std::move(schema));
+    }
+    {
+        OperatorSchema schema = BaseOperator(
             "nw.material.describe", OperatorKind::CpuControl,
             "Material description authoring value", AllFrequencies(),
             Frequency::Frame, "nw.lower.cpu.material");
@@ -1807,7 +1824,7 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
             OptionalAuthoredParam(StringParam("projection_translation_track", ""))};
         registry.Register(std::move(schema));
     }
-    {
+    for (const SemanticVersion version : {SemanticVersion{1, 0, 0}, SemanticVersion{2, 0, 0}}) {
         OperatorSchema schema = BaseOperator(
             "nw.render.raster_passes", OperatorKind::GpuPass,
             "Closed indexed LDR raster passes with explicit generated inputs",
@@ -1818,6 +1835,10 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
             Port("material", LogicalType::Material, Residency::Cpu),
             Port("camera", LogicalType::Camera, Residency::Cpu),
             Port("light", LogicalType::Light, Residency::Cpu)};
+        schema.version = version;
+        if (version.major == 2u) {
+            schema.inputs.push_back(Port("light_aux", LogicalType::Light, Residency::Cpu));
+        }
         schema.outputs = {ResourcePort("image", LogicalType::RenderImage,
                                        Residency::Gpu, RenderImageDescriptor())};
         schema.params = {
@@ -1905,6 +1926,10 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
         registry.Register(schema);
         schema.version = SemanticVersion{2, 0, 0};
         schema.params.push_back(RequiredParam(StringParam("rgb_curve", "")));
+        registry.Register(schema);
+        schema.version = SemanticVersion{3, 0, 0};
+        schema.inputs.push_back(ResourcePort("material_texture", LogicalType::TextureRecipe,
+                                            Residency::Logical, TextureDescriptor()));
         registry.Register(std::move(schema));
     }
     {
@@ -1933,6 +1958,22 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
         schema.inputs.push_back(ResourcePort("mesh_aux", LogicalType::MeshRecipe,
                                             Residency::Logical, MeshDescriptor()));
         schema.params.push_back(RequiredParam(StringParam("receiver_materials", "")));
+        registry.Register(schema);
+        auto sampled_schema = schema;
+        sampled_schema.version = SemanticVersion{4, 0, 0};
+        registry.Register(std::move(sampled_schema));
+        schema.version = SemanticVersion{3, 0, 0};
+        schema.frequency_policy.allowed = {Frequency::Frame};
+        schema.inputs = {
+            ResourcePort("texture", LogicalType::TextureRecipe, Residency::Logical, TextureDescriptor()),
+            ResourcePort("mesh", LogicalType::MeshRecipe, Residency::Logical, MeshDescriptor())};
+        schema.params = {
+            RequiredParam(IntParam("duration_ticks", 0, true, 1.0, 4294967294.0)),
+            RequiredParam(VectorParam("content_aspect", ParamType::Vec2)),
+            RequiredParam(StringParam("camera", "")), RequiredParam(StringParam("lights", "")),
+            RequiredParam(StringParam("grade", "")), RequiredParam(StringParam("receiver_materials", "")),
+            RequiredParam(EnumParam("sampling", "", {"uv0_wrap_aniso4_v1"})),
+            RequiredParam(EnumParam("output_view", "", {"receiver"}))};
         registry.Register(std::move(schema));
     }
 
@@ -4647,6 +4688,39 @@ void ValidateParams(const NodeDefinition& node, const OperatorSchema& schema,
                 source));
             continue;
         }
+        if (schema.id == "nw.light.directional" &&
+            schema.version == SemanticVersion{2, 0, 0}) {
+            const double finite_limit = static_cast<double>(std::numeric_limits<float>::max());
+            // Values just above FLT_MAX still round to it. Reject the first
+            // overflow midpoint, then bound the cast to its finite domain.
+            const double overflow_midpoint = std::ldexp(1.0, 128) - std::ldexp(1.0, 103);
+            const std::uint32_t count = value.type == ParamType::Float ? 1u : value.component_count;
+            bool nonzero = false;
+            bool valid = true;
+            for (std::uint32_t i = 0; i < count; ++i) {
+                const double authored = value.type == ParamType::Float ? value.number : value.components[i];
+                if (std::abs(authored) >= overflow_midpoint) {
+                    valid = false;
+                    break;
+                }
+                const float packed = static_cast<float>(std::clamp(authored, -finite_limit, finite_limit));
+                if (!std::isfinite(packed) ||
+                    (packed != 0.0f && std::abs(packed) < std::numeric_limits<float>::min()) ||
+                    (spec.id != "direction" && (packed < 0.0f || packed > (spec.id == "amplitude" ? 4.0f : 1.0f)))) {
+                    valid = false;
+                    break;
+                }
+                nonzero = nonzero || packed != 0.0f;
+            }
+            if (!valid || (spec.id == "direction" && !nonzero)) {
+                diagnostics.push_back(MakeDiagnostic(
+                    DiagnosticCode::InvalidParameterValue,
+                    "directional v2 parameter '" + spec.id +
+                        "' requires bounded zero/normal binary32 values and a nonzero packed direction",
+                    source));
+                continue;
+            }
+        }
         if (spec.type == ParamType::Enum && !IsEnumValue(spec, value.text)) {
             diagnostics.push_back(MakeDiagnostic(
                 DiagnosticCode::InvalidParameterValue,
@@ -5323,6 +5397,7 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
         ValidateResourceBounds(node, *schema, diagnostics);
 
         std::set<std::string> seen_input_ports;
+        std::set<std::string> raster_light_classes;
         for (const auto& input : node.inputs) {
             DiagnosticSource source;
             source.node_id = node.id;
@@ -5369,6 +5444,49 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
             }
             const NodeDefinition& source_node =
                 document.nodes[source_it->second];
+            // The new sampled producer is owned only by the explicit RDL4
+            // consumer. Logical texture/mesh types do not confer compatibility.
+            bool sampled_pair = true;
+            if (node.operator_id == "nw.texture.render_once" &&
+                node.operator_version == SemanticVersion{3, 0, 0}) {
+                const auto expected = input.port == "mesh" ? "nw.mesh.assembly" : "nw.texture.channels15";
+                sampled_pair = source_node.operator_id == expected &&
+                    source_node.operator_version == SemanticVersion{2, 0, 0} && input.source_port == "out";
+            }
+            if (node.operator_id == "nw.render.retained_passes" &&
+                node.operator_version == SemanticVersion{4, 0, 0}) {
+                const bool texture = input.port == "texture" || input.port == "texture_aux";
+                sampled_pair = source_node.operator_id == (texture ? "nw.texture.render_once" : "nw.mesh.fragments") &&
+                    (source_node.operator_version == SemanticVersion{2, 0, 0} ||
+                     (texture && source_node.operator_version == SemanticVersion{3, 0, 0})) && input.source_port == "out";
+            }
+            if (source_node.operator_id == "nw.texture.render_once" &&
+                source_node.operator_version == SemanticVersion{3, 0, 0}) {
+                sampled_pair = sampled_pair && node.operator_id == "nw.render.retained_passes" &&
+                    node.operator_version == SemanticVersion{4, 0, 0} &&
+                    (input.port == "texture" || input.port == "texture_aux");
+            }
+            if (!sampled_pair) {
+                diagnostics.push_back(MakeDiagnostic(DiagnosticCode::PortTypeMismatch,
+                    "input '" + node.id + "." + input.port + "' violates the sampled retained producer/version contract", source));
+                continue;
+            }
+            // RDL3 has a versioned producer contract in addition to the
+            // logical mesh/image types shared by the older retained paths.
+            if (node.operator_id == "nw.render.retained_passes" &&
+                node.operator_version == SemanticVersion{3, 0, 0}) {
+                const std::string expected_operator = input.port == "mesh"
+                    ? "nw.mesh.assembly" : "nw.texture.channels15";
+                if (source_node.operator_id != expected_operator ||
+                    source_node.operator_version != SemanticVersion{2, 0, 0}) {
+                    diagnostics.push_back(MakeDiagnostic(
+                        DiagnosticCode::PortTypeMismatch,
+                        "input '" + node.id + "." + input.port +
+                            "' requires " + expected_operator + "@2.0.0",
+                        source));
+                    continue;
+                }
+            }
             const OperatorSchema* source_schema = registry.Find(
                 source_node.operator_id, source_node.operator_version);
             if (source_schema == nullptr) {
@@ -5405,6 +5523,41 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
                     node.id + "." + input.port};
                 diagnostics.push_back(std::move(diagnostic));
                 continue;
+            }
+            // Light is the shared value category, but the two directional
+            // versions have distinct consumers. Do not silently drop v2
+            // ambient/amplitude through the old instanced renderer, or treat
+            // its generic v1 value as a raster directional source.
+            if (input_port->type == LogicalType::Light) {
+                const bool point_v1 = source_node.operator_id == "nw.light.point" &&
+                    source_node.operator_version == SemanticVersion{1, 0, 0};
+                const bool directional_v2 = source_node.operator_id == "nw.light.directional" &&
+                    source_node.operator_version == SemanticVersion{2, 0, 0};
+                const bool raster_v2 = node.operator_id == "nw.render.raster_passes" &&
+                    node.operator_version == SemanticVersion{2, 0, 0};
+                const bool raster_port = node.operator_id == "nw.render.raster_passes" &&
+                    (input.port == "light" || input.port == "light_aux");
+                std::string light_error;
+                if (raster_port) {
+                    if (!(point_v1 || (raster_v2 && directional_v2))) {
+                        light_error = raster_v2
+                            ? "raster v2 light ports require point@1.0.0 or directional@2.0.0"
+                            : "raster v1 light port requires point@1.0.0";
+                    } else if (!raster_light_classes.insert(source_node.operator_id).second) {
+                        light_error = "raster v2 light ports require complementary point and directional classes";
+                    }
+                } else if (directional_v2) {
+                    light_error = "directional@2.0.0 requires a raster_passes@2.0.0 light port";
+                }
+                if (!light_error.empty()) {
+                    Diagnostic diagnostic = MakeDiagnostic(
+                        DiagnosticCode::PortTypeMismatch, light_error, source);
+                    diagnostic.dependency_path = {
+                        input.source_node + "." + input.source_port + " -> " +
+                        node.id + "." + input.port};
+                    diagnostics.push_back(std::move(diagnostic));
+                    continue;
+                }
             }
             if ((input_port->type == LogicalType::Vector ||
                  input_port->type == LogicalType::Matrix) &&
@@ -5488,6 +5641,8 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
             // alone is sufficient for a normal full-length film.
             if (schema->id == "nw.film.compose" && port.id == "coda") continue;
             if (schema->id == "nw.material.raster_pass" && port.id == "previous") continue;
+            if (schema->id == "nw.render.raster_passes" && schema->version.major == 2u &&
+                port.id == "light_aux") continue;
             if (schema->id == "nw.render.retained_passes" &&
                 (port.id == "texture_aux" || port.id == "mesh_aux")) continue;
             if (seen_input_ports.count(port.id) != 0u) {
@@ -5502,6 +5657,58 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
                 "node '" + node.id + "' is missing a connection for input "
                 "port '" + port.id + "'",
                 source));
+        }
+    }
+
+    // RDL4 owns a closed ordinary graph: each producer, assembly, fragment and
+    // sampled map has one identity, and the optional receiver pair is complete.
+    // Recipe JSON semantics remain checked by the ordinary procedural compiler.
+    for (const auto& render : document.nodes) {
+        if (render.operator_id != "nw.render.retained_passes" ||
+            render.operator_version != SemanticVersion{4, 0, 0}) continue;
+        DiagnosticSource source;
+        source.node_id = render.id;
+        source.operator_id = render.operator_id;
+        bool valid = true, sampled = false;
+        std::set<std::string> owned{render.id};
+        auto input_node = [&](const NodeDefinition& consumer, std::string_view port) -> const NodeDefinition* {
+            for (const auto& edge : consumer.inputs) if (edge.port == port) {
+                const auto found = node_index.find(edge.source_node);
+                if (found != node_index.end()) return &document.nodes[found->second];
+            }
+            return nullptr;
+        };
+        auto claim = [&](const NodeDefinition* node) {
+            if (!node || !owned.insert(node->id).second) valid = false;
+        };
+        const auto texture_aux = input_node(render, "texture_aux");
+        const auto mesh_aux = input_node(render, "mesh_aux");
+        if (bool(texture_aux) != bool(mesh_aux)) valid = false;
+        for (const auto port : {"texture", "texture_aux"}) {
+            const auto producer = input_node(render, port);
+            if (std::string_view(port) == "texture_aux" && !producer) continue;
+            claim(producer);
+            if (!producer) continue;
+            const auto assembly = input_node(*producer, "mesh");
+            claim(assembly);
+            if (!assembly || assembly->operator_id != "nw.mesh.assembly" ||
+                assembly->operator_version != SemanticVersion{2, 0, 0}) valid = false;
+            if (producer->operator_version == SemanticVersion{3, 0, 0}) {
+                sampled = true;
+                claim(input_node(*producer, "material_texture"));
+            }
+        }
+        claim(input_node(render, "mesh"));
+        if (mesh_aux) claim(mesh_aux);
+        std::size_t presents = 0u;
+        for (const auto& present : document.nodes) {
+            if (present.operator_id != "nw.render.present" || present.operator_version != SemanticVersion{1, 0, 0}) continue;
+            const auto image = input_node(present, "image");
+            if (image && image->id == render.id) { claim(&present); ++presents; }
+        }
+        if (!valid || !sampled || presents != 1u || owned.size() != document.nodes.size()) {
+            diagnostics.push_back(MakeDiagnostic(DiagnosticCode::PortTypeMismatch,
+                "sampled retained renderer requires a closed graph with distinct owned sources, a sampled map and complete receiver pairs", source));
         }
     }
 
@@ -6643,6 +6850,15 @@ bool EvaluateNode(const GraphSnapshot& snapshot, const NodeDefinition& node,
         for (std::uint32_t i = 0; i < 3u; ++i) {
             light.numbers[i] = direction->components[i];
             light.numbers[3u + i] = color->components[i];
+        }
+        if (node.operator_version == SemanticVersion{2, 0, 0}) {
+            light.text = "light:directional.raster.v2";
+            light.component_count = 10u;
+            const ParamValue* ambient = param("ambient");
+            for (std::uint32_t i = 0; i < 3u; ++i) {
+                light.numbers[6u + i] = ambient->components[i];
+            }
+            light.numbers[9u] = param("amplitude")->number;
         }
         outputs["out"] = std::move(light);
         return true;

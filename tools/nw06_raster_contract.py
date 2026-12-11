@@ -48,7 +48,37 @@ INITIALIZATION_ONLY = frozenset({
 RASTER_OPERATORS = frozenset(OPERATORS)
 # The image grammar is selected by the authored operator version. Other
 # operators retain their original v1 contract, including multipart/RPT2.
-OPERATOR_VERSIONS = {"nw.texture.channels15": frozenset({"1.0.0", "2.0.0"})}
+OPERATOR_VERSIONS = {
+    "nw.texture.channels15": frozenset({"1.0.0", "2.0.0"}),
+    "nw.light.directional": frozenset({"1.0.0", "2.0.0"}),
+    "nw.render.raster_passes": frozenset({"1.0.0", "2.0.0"}),
+}
+# Directional v1 is a generic instanced-renderer value. Do not put its ID in
+# RASTER_OPERATORS: doing so would select this closed route for legacy graphs.
+VERSIONED_OPERATORS = {
+    ("nw.light.directional", "2.0.0"): ("light", "cpu", {}, {
+        "direction": "vec3", "color": "vec3", "ambient": "vec3", "amplitude": "float"}),
+    ("nw.render.raster_passes", "2.0.0"): (
+        "image", "gpu", {**OPERATORS["nw.render.raster_passes"][2],
+                          "light_aux": ("light", "cpu")},
+        OPERATORS["nw.render.raster_passes"][3]),
+}
+
+
+def operator_spec(node):
+    return VERSIONED_OPERATORS.get((node.operator_id, node.version)) or OPERATORS[node.operator_id]
+
+
+def is_raster_value(node):
+    return node.operator_id in RASTER_OPERATORS or (node.operator_id, node.version) in VERSIONED_OPERATORS
+
+
+def optional_inputs(node):
+    if node.operator_id == "nw.render.raster_passes" and node.version == "2.0.0":
+        return frozenset({"light_aux"})
+    return OPTIONAL_INPUTS.get(node.operator_id, ())
+
+
 INIT_FAMILY = "compute.nw06.raster_init"
 SURFACE_FAMILY = "graphics.nw06.raster_surface"
 OUTPUT_FAMILY = "compute.nw06.raster_output"

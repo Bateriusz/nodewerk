@@ -372,9 +372,16 @@ def test_r3_checkout_authentication_binds_all_tracked_fixtures_and_rejects_edits
              "tracked-control.txt"}
     for name in names:
         (folder / name).write_text("authentication unit input")
+    sampled_folder = tmp_path / native.sampled.FIXTURES
+    sampled_folder.mkdir(parents=True)
+    sampled_names = {*native.sampled.SOURCES.values(), native.sampled.CONTROL}
+    for name in sampled_names:
+        (sampled_folder / name).write_text("authentication unit input")
     helper = tmp_path / "tools/ci/debris_clothing_native.py"
     helper.parent.mkdir(parents=True)
     helper.write_text("# authentication unit input, not an executable caller\n")
+    sampled_helper = helper.with_name("debris_sampled_init.py")
+    sampled_helper.write_text("# authentication unit input, not an executable helper\n")
     workflow = tmp_path / ".github/workflows/ci.yml"
     workflow.parent.mkdir(parents=True)
     workflow.write_text("# authentication unit input, not an executable workflow\n")
@@ -391,11 +398,13 @@ def test_r3_checkout_authentication_binds_all_tracked_fixtures_and_rejects_edits
     revision = git("rev-parse", "HEAD")
     actual = native.checkout_identity(revision)
     assert actual["revision"] == revision and actual["tree"] == git("rev-parse", "HEAD^{tree}")
-    assert set(actual["fixtures"]) == {native.FIXTURES + "/" + name for name in names}
+    assert set(actual["fixtures"]) == ({native.FIXTURES + "/" + name for name in names} |
+                                      {native.sampled.FIXTURES + "/" + name for name in sampled_names})
     assert set(actual["fixtures"].values()) == {native.sha(b"authentication unit input")}
     with pytest.raises(ValueError, match="revision differs"):
         native.checkout_identity("0" * 40)
-    for changed in (folder / "tracked-control.txt", helper, workflow):
+    for changed in (folder / "tracked-control.txt", helper, sampled_helper,
+                    sampled_folder / native.sampled.CONTROL, workflow):
         with subtests.test(authored_path=str(changed.relative_to(tmp_path))):
             before = changed.read_bytes()
             try:
@@ -554,6 +563,7 @@ def test_r3_caller_passes_only_the_finite_r3_sessions_and_shared_caps(tmp_path, 
 def test_r3_native_error_precedes_evidence_write_failure(tmp_path, monkeypatch):
     monkeypatch.setattr(native.sys, "platform", "win32")
     monkeypatch.setattr(native, "prepare", lambda *a: (None, None, None))
+    monkeypatch.setattr(native.sampled, "prepare", lambda *a: {})
     receipt = {}
     def observe(*args):
         receipt["native"] = {}

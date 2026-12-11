@@ -1105,12 +1105,17 @@ def normalise_nw06_settings(settings: dict[str, str]) -> dict[str, str]:
     return result
 
 
-def _nw06_setting_tokens(line: str, legacy: list[str]) -> tuple[list[str], str]:
-    """Use native quote/escape tokenization only for the six NW06 directives."""
+def _nw06_setting_tokens(line: str, legacy: list[str], *,
+                        directional_params: bool = False) -> tuple[list[str], str]:
+    """Use native tokens for NW06 settings and explicit directional-v2 params."""
     tokens: list[str] = []
     token = ""
     quoted = started = False
-    legacy_known = len(legacy) >= 2 and legacy[0] == "setting" and legacy[1] in NW06_SETTING_BOUNDS
+    def known(row: list[str]) -> bool:
+        return (len(row) >= 2 and row[0] == "setting" and row[1] in NW06_SETTING_BOUNDS
+                or directional_params and bool(row) and row[0] == "param")
+
+    legacy_known = known(legacy)
     index = 0
     while index < len(line):
         character = line[index]
@@ -1135,17 +1140,15 @@ def _nw06_setting_tokens(line: str, legacy: list[str]) -> tuple[list[str], str]:
             if started or token:
                 tokens.append(token)
                 token, started = "", False
-                if not legacy_known and (tokens[0] != "setting" or
-                        len(tokens) == 2 and tokens[1] not in NW06_SETTING_BOUNDS):
+                if not legacy_known and ((tokens[0] != "setting" and
+                        not (directional_params and tokens[0] == "param")) or
+                        tokens[0] == "setting" and len(tokens) == 2 and tokens[1] not in NW06_SETTING_BOUNDS):
                     return legacy, ""
         else:
             token += character
             started = True
         index += 1
     candidate = tokens + ([token] if started or token else [])
-    def known(row: list[str]) -> bool:
-        return len(row) >= 2 and row[0] == "setting" and row[1] in NW06_SETTING_BOUNDS
-
     unterminated_key = (quoted and len(candidate) == 2 and candidate[0] == "setting"
                         and any(candidate[1].startswith(name + separator)
                                 for name in NW06_SETTING_BOUNDS for separator in " \t\r\n\v\f"))
@@ -1154,7 +1157,8 @@ def _nw06_setting_tokens(line: str, legacy: list[str]) -> tuple[list[str], str]:
     if quoted:
         return candidate, "unterminated quoted string"
     if known(legacy) and not known(candidate):
-        return candidate, "NW06 setting directive requires native ASCII token separators"
+        directive = "directional v2 parameter" if legacy[0] == "param" else "NW06 setting"
+        return candidate, directive + " directive requires native ASCII token separators"
     return candidate, ""
 
 
@@ -1217,12 +1221,14 @@ def parse_graph_text(
     current: GraphNode | None = None
     # Match the native reader's physical LF lines. CR/VT/FF are inline token
     # whitespace, and Unicode separators cannot end a directive or comment.
-    # Keep the existing token grammar for directives outside the six settings.
+    # Keep legacy grammar outside the six settings and directional-v2 params.
     for line_number, raw_line in enumerate(text.split("\n"), start=1):
         tokens = _tokenize_line(raw_line)
-        tokens, setting_lex_error = _nw06_setting_tokens(raw_line, tokens)
-        if setting_lex_error:
-            diagnostics.append(_diagnostic("parse_error", setting_lex_error, line=line_number))
+        tokens, lexical_error = _nw06_setting_tokens(raw_line, tokens,
+            directional_params=current is not None and
+                (current.operator_id, current.version) == ("nw.light.directional", "2.0.0"))
+        if lexical_error:
+            diagnostics.append(_diagnostic("parse_error", lexical_error, line=line_number))
             continue
         if not tokens:
             continue
@@ -1526,12 +1532,15 @@ def _normalise_settings(settings: dict[str, str]) -> dict[str, str]:
     return result
 
 
-def _quote_graph_token(value: str) -> str:
+def _quote_graph_token(value: str, *, directional_param: bool = False) -> str:
     if not value:
         return '""'
     if any(character.isspace() or character in {'#', '"', "\\"} for character in value):
         escaped = (value.replace("\\", "\\\\").replace('"', '\\"')
                    .replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t"))
+        if directional_param:
+            # Native numeric whitespace stays inside one editor source line.
+            escaped = escaped.replace("\v", "\\x0b").replace("\f", "\\x0c")
         return f'"{escaped}"'
     return value
 
@@ -1559,7 +1568,9 @@ def emit_semantic_graph_text(document: GraphDocument) -> str:
                      f"frequency={node.frequency}{residency}")
         for name in sorted(node.params):
             if name != "__seed__":
-                joined = " ".join(_quote_graph_token(str(token)) for token in node.params[name])
+                joined = " ".join(_quote_graph_token(str(token), directional_param=
+                    (node.operator_id, node.version) == ("nw.light.directional", "2.0.0"))
+                    for token in node.params[name])
                 lines.append(f"  param {name} {joined}".rstrip())
         if node.params.get("__seed__"):
             lines.append("  seed " + " ".join(str(token) for token in node.params["__seed__"]))
@@ -1995,7 +2006,7 @@ def _validate_node_parameters(node: GraphNode) -> list[dict[str, Any]]:
         except (ValueError, TypeError, OverflowError) as exc:
             return [_diagnostic("invalid_retained_source", str(exc), node_id=node.node_id,
                                 operator_id=node.operator_id)]
-    if node.operator_id in _raster_contract.RASTER_OPERATORS:
+    if _raster_contract.is_raster_value(node):
         import nw06_raster
         try:
             nw06_raster.node_values(node)
@@ -2414,8 +2425,12 @@ def validate_graph_document(document: GraphDocument) -> list[dict[str, Any]]:
             continue
         retained_v2 = (node.version == _retained_contract.V2 and
                        node.operator_id in _retained_contract.RETAINED_OPERATORS)
+        retained_new = (node.version == _retained_contract.V3 and
+                        node.operator_id in _retained_contract.V3_OPERATORS or
+                        node.version == _retained_contract.V4 and
+                        node.operator_id in _retained_contract.V4_OPERATORS)
         if (node.version not in _raster_contract.OPERATOR_VERSIONS.get(node.operator_id, ("1.0.0",))
-                and not retained_v2):
+                and not retained_v2 and not retained_new):
             diagnostics.append(
                 _diagnostic(
                     "unknown_operator_version",
@@ -2503,12 +2518,17 @@ def validate_graph_document(document: GraphDocument) -> list[dict[str, Any]]:
                     )
         diagnostics.extend(_validate_node_parameters(node))
         input_specs = PORT_SPECS.get(node.operator_id, {}).get("inputs", {})
-        if retained_v2:
-            declared = _retained_contract.V2_OPERATORS[node.operator_id][2]
+        if (node.operator_id, node.version) in _raster_contract.VERSIONED_OPERATORS:
+            declared = _raster_contract.operator_spec(node)[2]
+            input_specs = {name: (typ, 1, residency) for name, (typ, residency) in declared.items()}
+        if retained_v2 or retained_new:
+            declared = _retained_contract.operator_specs(node.version)[node.operator_id][2]
             input_specs = {name: (typ, 1, residency) for name, (typ, residency) in declared.items()}
         required_inputs = set(input_specs)
-        required_inputs.difference_update(_raster_contract.OPTIONAL_INPUTS.get(node.operator_id, ()))
-        retained_optional = _retained_contract.V2_OPTIONAL_INPUTS if retained_v2 else _retained_contract.OPTIONAL_INPUTS
+        required_inputs.difference_update(_raster_contract.optional_inputs(node))
+        retained_optional = ({} if node.version == _retained_contract.V3 else
+                             _retained_contract.V2_OPTIONAL_INPUTS if retained_v2 or node.version == _retained_contract.V4
+                             else _retained_contract.OPTIONAL_INPUTS)
         required_inputs.difference_update(retained_optional.get(node.operator_id, ()))
         if node.operator_id == FILM_COMPOSITION_ROOT:
             required_inputs.discard("coda")  # score-end is an ordinary film ending
@@ -2523,7 +2543,8 @@ def validate_graph_document(document: GraphDocument) -> list[dict[str, Any]]:
                 )
             )
         for port, (source_node, source_port) in node.inputs.items():
-            if (input_specs or node.operator_id in FILM_COMPOSITION_OPERATORS) and port not in input_specs:
+            if (input_specs or node.operator_id in FILM_COMPOSITION_OPERATORS or
+                    (node.operator_id, node.version) in _raster_contract.VERSIONED_OPERATORS) and port not in input_specs:
                 diagnostics.append(
                     _diagnostic(
                         "unknown_input_port",
@@ -2680,7 +2701,8 @@ def validate_graph_document(document: GraphDocument) -> list[dict[str, Any]]:
                 except (ValueError,TypeError,KeyError,IndexError,AttributeError,OverflowError) as exc:
                     diagnostics.append(_diagnostic("invalid_geometry_precision",str(exc),node_id=n.node_id,
                                                    operator_id=n.operator_id,port_id="geometry"))
-    if not diagnostics and any(n.operator_id in _raster_contract.RASTER_OPERATORS for n in document.nodes.values()):
+    if (not diagnostics and any(_raster_contract.is_raster_value(n) for n in document.nodes.values())
+            and not any(n.operator_id in _retained_contract.RENDER_OPERATORS for n in document.nodes.values())):
         import nw06_raster
         try:
             nw06_raster.read(document)

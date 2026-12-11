@@ -34,6 +34,67 @@ START004_INPUTS = (
     "fixtures/whole_film/projection-translation/neutral-clock.song.json",
 )
 
+DEBRIS_SAMPLED_INPUTS = (
+    "tools/ci/debris_clothing_native.py", "tools/ci/debris_sampled_init.py",
+    "tests/test_nw06_retained_clothing_native.py", "tests/test_nw06_retained_sampled_native.py",
+    "fixtures/nw06/retained-sampled/proposed-neutral.nwgraph",
+    "fixtures/nw06/retained-sampled/proposed-source.nwgraph",
+    "fixtures/nw06/retained-sampled/proposed-source-edited.nwgraph",
+    "fixtures/nw06/retained-sampled/sampled-controls.json",
+)
+
+def _debris_condition(p, *, source="success", setup="success", cancelled=False):
+    ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    step = next(s for s in ci.split("\n    - ") if "id: debris_clothing_observation\n" in s)
+    expression = re.search(r"(?m)^      if: >-\n((?:        .*\n)+)", step)[1].strip()
+    expression = expression.removeprefix("${{").removesuffix("}}")
+    expression = expression.replace("fromJSON(needs.plan.outputs.plan).groups.core", "core")
+    expression = expression.replace("fromJSON(needs.plan.outputs.plan).release_samples['debris-village-study']", "debris")
+    expression = expression.replace("steps.planned_native_source.outcome", "source")
+    expression = expression.replace("steps.pinned_native_setup.outcome", "setup")
+    expression = expression.replace("&&", " and ").replace("||", " or ").replace("!", " not ")
+    assert "timeout-minutes: 12\n" in step and "--offline-frame-wait-ms" not in step
+    return bool(eval(" ".join(expression.split()), {"__builtins__": {}}, dict(
+        core=p["groups"]["core"], debris="debris-village-study" in p["release_samples"],
+        source=source, setup=setup, cancelled=lambda: cancelled)))
+
+
+@pytest.mark.parametrize("path", DEBRIS_SAMPLED_INPUTS)
+def test_debris_sampled_isolated_inputs_select_existing_native_and_portable_owners(path):
+    assert set(DEBRIS_SAMPLED_INPUTS) == pp.release_samples.DEBRIS_NATIVE_INPUTS
+    p = plan([path])
+    assert p["groups"]["core"] and p["jobs"]["windows-native-proofs"] and p["jobs"]["portable-contracts"]
+    assert _debris_condition(p), path
+    if path.startswith("fixtures/"):
+        registry = json.loads((ROOT / "ci/production-targets.v1.json").read_bytes())
+        assert path in registry["reference_sources"]
+        assert all(path not in target["inputs"] for target in p["targets"])
+        assert all(path not in target["inputs"] for target in p["release_samples"].values())
+
+
+def test_debris_sampled_mixed_shared_changes_preserve_existing_scope():
+    for path in ("src/player/package_player.cpp", "tools/nwp_retained_v4.py", "tools/nw06_sampled_retained.py",
+                 "tools/ci/debris_retained_native.py", "tools/ci/debris_clothing_native.py"):
+        shared = plan([path])
+        mixed = plan([path, DEBRIS_SAMPLED_INPUTS[-1]])
+        assert _debris_condition(shared) and _debris_condition(mixed), path
+        assert all(mixed["jobs"][name] for name, needed in shared["jobs"].items() if needed)
+        assert set(shared["release_samples"]) <= set(mixed["release_samples"])
+
+
+def test_debris_sampled_docs_unrelated_and_failing_prerequisites_do_not_execute():
+    for paths in (["docs/nw06-retained-sampled-init.md"], ["README.md"], ["samples/theta/theta.nwgraph"]):
+        assert not _debris_condition(plan(paths)), paths
+    p = plan([DEBRIS_SAMPLED_INPUTS[-1]])
+    for outcome in ("failure", "cancelled", "skipped"):
+        assert not _debris_condition(p, source=outcome)
+        assert not _debris_condition(p, setup=outcome)
+    assert not _debris_condition(p, cancelled=True)
+    needs = states(p)
+    needs["windows-native-proofs"]["result"] = "failure"
+    with pytest.raises(ValueError, match="windows-native-proofs: required=True, actual=failure"):
+        pp.verdict(p, needs)
+
 def _start004_steps():
     ci = (ROOT/".github/workflows/ci.yml").read_text(encoding="utf-8")
     job = ci.split("\n  windows-native-proofs:\n", 1)[1].split("\n  generated-runtime:\n", 1)[0]
@@ -75,6 +136,25 @@ def test_start004_runtime_fixtures_keep_whole_film_and_add_native_owner():
         assert p["jobs"][pp.WHOLE_FILM_JOB] and p["jobs"]["portable-contracts"]
         assert p["jobs"]["generated-runtime"] and p["release_samples"] == {}
         assert _start004_condition(observe, p), path
+
+
+def test_raster_lighting_fixtures_keep_existing_core_owner_without_shipping_enrollment():
+    folder = "fixtures/nw06/raster-lighting/"
+    paths = [folder + name for name in (
+        "bunt-prefix.nwgraph", "neutral-directional.nwgraph", "neutral-mixed.nwgraph",
+        "neutral-reversed.nwgraph", "neutral-stock-point.nwgraph", "room-clock.song.json",
+        "source-room-film.nwgraph", "source-room-linked.nwgraph", "source-room-mixed.nwgraph",
+        "source-room-point.nwgraph")]
+    registry = json.loads((ROOT / "ci/production-targets.v1.json").read_bytes())
+    assert set(paths) <= set(registry["reference_sources"])
+    for path in paths:
+        selected = plan([path])
+        assert selected["groups"]["core"] and selected["jobs"]["windows-native-proofs"]
+        assert selected["jobs"]["portable-contracts"] and selected["release_samples"] == {}
+        assert selected["routing_error"] is None
+        assert not any("unclassified" in reason for reason in selected["reasons"].values())
+    with pytest.raises(ValueError, match="unregistered authored input"):
+        plan([folder + "unreviewed.nwgraph"])
 
 def test_start004_routing_rejects_near_misses_and_unrelated_inputs():
     observe = _start004_steps()[2]

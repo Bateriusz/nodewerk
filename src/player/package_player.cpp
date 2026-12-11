@@ -123,6 +123,12 @@
 #include "whole_film_dxr_native.h"
 #endif
 #include <dxgi1_6.h>
+#if defined(NW191_DIAGNOSTIC_BATCH)
+#include "../../fixtures/nw191/trace.h"
+#define NW191_CALL(name, ...) ::nw191::call(name, state->adapter, state->device, [&](){ return (__VA_ARGS__); })
+#else
+#define NW191_CALL(name, ...) (__VA_ARGS__)
+#endif
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
 #include "gpu_stage_profile.h"
 #endif
@@ -3193,6 +3199,9 @@ ExitCode PackagePlayer::OpenDeviceAndWindow() {
                     "no hardware adapter supports D3D_FEATURE_LEVEL_12_0");
     }
     platform_->device = device;
+#if defined(NW191_DIAGNOSTIC_BATCH)
+    ::nw191::adapter(platform_->adapter, device);
+#endif
 #if defined(NW13_INLINE_RAY)
     if (!film::Supported(device)) {
         return Fail(ExitCode::OptionalFeatureUnsupported, "device", "nw13_inline_ray_capability",
@@ -3482,9 +3491,15 @@ ExitCode PackagePlayer::CreateSwapChainAndFrames() {
     }
     if (using_aliased_plan_ && plan_.total_engine_bytes > 0u) {
         std::string detail;
+#if defined(NW191_DIAGNOSTIC_BATCH)
+        ::nw191::mark("CreateAliasedResourceHeap","begin",state->adapter,state->device);
+#endif
         state->package_heap = CreateAliasedResourceHeap(
             state->device, plan_.total_engine_bytes,
             static_cast<std::uint32_t>(D3D12_HEAP_TYPE_DEFAULT), &detail);
+#if defined(NW191_DIAGNOSTIC_BATCH)
+        ::nw191::mark("CreateAliasedResourceHeap","end",state->adapter,state->device,state->package_heap?S_OK:E_FAIL);
+#endif
         if (state->package_heap == nullptr) {
             return Fail(ExitCode::ResourceAllocationFailed, "resource",
                         "alias_heap_creation_failed", "alias_heap",
@@ -3498,8 +3513,8 @@ ExitCode PackagePlayer::CreateSwapChainAndFrames() {
     queue_desc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
     queue_desc.Priority = D3D12_COMMAND_QUEUE_PRIORITY_NORMAL;
     queue_desc.Flags = D3D12_COMMAND_QUEUE_FLAG_NONE;
-    if (FAILED(state->device->CreateCommandQueue(
-            &queue_desc, IID_PPV_ARGS(&state->queue))) ||
+    if (FAILED(NW191_CALL("CreateCommandQueue", state->device->CreateCommandQueue(
+            &queue_desc, IID_PPV_ARGS(&state->queue)))) ||
         state->queue == nullptr) {
         return Fail(ExitCode::CommandQueueCreationFailed, "queue",
                     "command_queue_failed", "direct_queue", "1", "0", "queue",
@@ -3578,8 +3593,8 @@ ExitCode PackagePlayer::CreateSwapChainAndFrames() {
         rtv_heap_desc.NumDescriptors = package::kSwapChainBufferCount;
         rtv_heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
         rtv_heap_desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
-        if (FAILED(state->device->CreateDescriptorHeap(
-                &rtv_heap_desc, IID_PPV_ARGS(&state->rtv_heap))) ||
+        if (FAILED(NW191_CALL("CreateDescriptorHeap", state->device->CreateDescriptorHeap(
+                &rtv_heap_desc, IID_PPV_ARGS(&state->rtv_heap)))) ||
             state->rtv_heap == nullptr) {
             return Fail(ExitCode::DescriptorHeapCreationFailed, "descriptor",
                         "rtv_heap_failed", "rtv_descriptors", "2", "0",
@@ -3601,8 +3616,8 @@ ExitCode PackagePlayer::CreateSwapChainAndFrames() {
         heap_desc.NumDescriptors = static_cast<UINT>(cbv_count);
         heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
         heap_desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
-        if (FAILED(state->device->CreateDescriptorHeap(
-                &heap_desc, IID_PPV_ARGS(&state->cbv_srv_uav_heap))) ||
+        if (FAILED(NW191_CALL("CreateDescriptorHeap", state->device->CreateDescriptorHeap(
+                &heap_desc, IID_PPV_ARGS(&state->cbv_srv_uav_heap)))) ||
             state->cbv_srv_uav_heap == nullptr) {
             return Fail(ExitCode::DescriptorHeapCreationFailed, "descriptor",
                         "cbv_srv_uav_heap_failed", "cbv_srv_uav_descriptors",
@@ -3646,8 +3661,8 @@ ExitCode PackagePlayer::CreateSwapChainAndFrames() {
         heap_desc.NumDescriptors = static_cast<UINT>(sampler_count);
         heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER;
         heap_desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
-        if (FAILED(state->device->CreateDescriptorHeap(
-                &heap_desc, IID_PPV_ARGS(&state->sampler_heap))) ||
+        if (FAILED(NW191_CALL("CreateDescriptorHeap", state->device->CreateDescriptorHeap(
+                &heap_desc, IID_PPV_ARGS(&state->sampler_heap)))) ||
             state->sampler_heap == nullptr) {
             return Fail(ExitCode::DescriptorHeapCreationFailed, "descriptor",
                         "sampler_heap_failed", "sampler_descriptors",
@@ -3681,8 +3696,8 @@ ExitCode PackagePlayer::CreateSwapChainAndFrames() {
         heap_desc.NumDescriptors = static_cast<UINT>(package_rtv_count);
         heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
         heap_desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
-        if (FAILED(state->device->CreateDescriptorHeap(
-                &heap_desc, IID_PPV_ARGS(&state->package_rtv_heap))) ||
+        if (FAILED(NW191_CALL("CreateDescriptorHeap", state->device->CreateDescriptorHeap(
+                &heap_desc, IID_PPV_ARGS(&state->package_rtv_heap)))) ||
             state->package_rtv_heap == nullptr) {
             return Fail(ExitCode::DescriptorHeapCreationFailed, "descriptor",
                         "package_rtv_heap_failed", "rtv_descriptors",
@@ -3703,8 +3718,8 @@ ExitCode PackagePlayer::CreateSwapChainAndFrames() {
         heap_desc.NumDescriptors = static_cast<UINT>(package_dsv_count);
         heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_DSV;
         heap_desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
-        if (FAILED(state->device->CreateDescriptorHeap(
-                &heap_desc, IID_PPV_ARGS(&state->package_dsv_heap))) ||
+        if (FAILED(NW191_CALL("CreateDescriptorHeap", state->device->CreateDescriptorHeap(
+                &heap_desc, IID_PPV_ARGS(&state->package_dsv_heap)))) ||
             state->package_dsv_heap == nullptr) {
             return Fail(ExitCode::DescriptorHeapCreationFailed, "descriptor",
                         "package_dsv_heap_failed", "dsv_descriptors",
@@ -3784,8 +3799,8 @@ ExitCode PackagePlayer::CreateSwapChainAndFrames() {
             package::MakeRootSignatureBlob("nw04.display.fullscreen",
                                            display_bindings);
 #if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
-        const HRESULT displayRootHr=display_root_blob.empty()?E_INVALIDARG:state->device->CreateRootSignature(
-            0u,display_root_blob.data(),display_root_blob.size(),IID_PPV_ARGS(&state->display_root_signature));
+        const HRESULT displayRootHr=display_root_blob.empty()?E_INVALIDARG:NW191_CALL("CreateRootSignature", state->device->CreateRootSignature(
+            0u,display_root_blob.data(),display_root_blob.size(),IID_PPV_ARGS(&state->display_root_signature)));
         if(FAILED(displayRootHr) || state->display_root_signature==nullptr) {
             if(whole_dxr_requested_) {
                 const auto call=display_root_blob.empty()?whole_dxr::StartupCheck("display_root","layout"):
@@ -3794,9 +3809,9 @@ ExitCode PackagePlayer::CreateSwapChainAndFrames() {
             }
 #else
         if (display_root_blob.empty() ||
-            FAILED(state->device->CreateRootSignature(
+            FAILED(NW191_CALL("CreateRootSignature", state->device->CreateRootSignature(
                 0u, display_root_blob.data(), display_root_blob.size(),
-                IID_PPV_ARGS(&state->display_root_signature))) ||
+                IID_PPV_ARGS(&state->display_root_signature)))) ||
             state->display_root_signature == nullptr) {
 #endif
             return Fail(ExitCode::RootSignatureCreationFailed, "pipeline",
@@ -3810,8 +3825,8 @@ ExitCode PackagePlayer::CreateSwapChainAndFrames() {
         display_pso.CS.pShaderBytecode = nw::shaders::kDisplayFixtureDxil;
         display_pso.CS.BytecodeLength =
             sizeof(nw::shaders::kDisplayFixtureDxil);
-        const HRESULT display_hr = state->device->CreateComputePipelineState(
-                &display_pso, IID_PPV_ARGS(&state->display_pipeline));
+        const HRESULT display_hr = NW191_CALL("CreateComputePipelineState", state->device->CreateComputePipelineState(
+                &display_pso, IID_PPV_ARGS(&state->display_pipeline)));
         if (FAILED(display_hr) || state->display_pipeline == nullptr) {
 #if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
             if(whole_dxr_requested_)
@@ -3825,8 +3840,8 @@ ExitCode PackagePlayer::CreateSwapChainAndFrames() {
         }
     }
 
-    if (FAILED(state->device->CreateFence(
-            0u, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&state->fence))) ||
+    if (FAILED(NW191_CALL("CreateFence", state->device->CreateFence(
+            0u, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&state->fence)))) ||
         state->fence == nullptr) {
         return Fail(ExitCode::GpuSubmissionFailed, "synchronization",
                     "fence_creation_failed", "fence", "created", "failed",
@@ -3843,18 +3858,18 @@ ExitCode PackagePlayer::CreateSwapChainAndFrames() {
     const std::uint64_t upload_size = MaximumInitialUploadBytes(package_);
     for (std::size_t index = 0u; index < state->frames.size(); ++index) {
         auto& frame = state->frames[index];
-        if (FAILED(state->device->CreateCommandAllocator(
+        if (FAILED(NW191_CALL("CreateCommandAllocator", state->device->CreateCommandAllocator(
                 D3D12_COMMAND_LIST_TYPE_DIRECT,
-                IID_PPV_ARGS(&frame.allocator))) ||
+                IID_PPV_ARGS(&frame.allocator)))) ||
             frame.allocator == nullptr) {
             return Fail(ExitCode::CommandListRecordingFailed, "command_list",
                         "command_allocator_failed", "allocator", "created",
                         "failed", "frame_ring",
                         "CreateCommandAllocator failed");
         }
-        if (FAILED(state->device->CreateCommandList(
+        if (FAILED(NW191_CALL("CreateCommandList", state->device->CreateCommandList(
                 0u, D3D12_COMMAND_LIST_TYPE_DIRECT, frame.allocator, nullptr,
-                IID_PPV_ARGS(&frame.command_list))) ||
+                IID_PPV_ARGS(&frame.command_list)))) ||
             frame.command_list == nullptr) {
             return Fail(ExitCode::CommandListRecordingFailed, "command_list",
                         "command_list_failed", "command_list", "created",
@@ -3879,10 +3894,10 @@ ExitCode PackagePlayer::CreateSwapChainAndFrames() {
             upload_desc.Format = DXGI_FORMAT_UNKNOWN;
             upload_desc.SampleDesc.Count = 1u;
             upload_desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-            if (FAILED(state->device->CreateCommittedResource(
+            if (FAILED(NW191_CALL("CreateCommittedResource", state->device->CreateCommittedResource(
                     &upload_heap, D3D12_HEAP_FLAG_NONE, &upload_desc,
                     D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
-                    IID_PPV_ARGS(&frame.upload))) ||
+                    IID_PPV_ARGS(&frame.upload)))) ||
                 frame.upload == nullptr) {
                 return Fail(ExitCode::ResourceAllocationFailed,
                             "resource", "frame_upload_failed", "upload_bytes",
@@ -3941,8 +3956,8 @@ ExitCode PackagePlayer::CreateSwapChainAndFrames() {
     D3D12_QUERY_HEAP_DESC query_heap_desc{};
     query_heap_desc.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
     query_heap_desc.Count = 2u;
-    if (SUCCEEDED(state->device->CreateQueryHeap(
-            &query_heap_desc, IID_PPV_ARGS(&state->timestamp_heap))) &&
+    if (SUCCEEDED(NW191_CALL("CreateQueryHeap", state->device->CreateQueryHeap(
+            &query_heap_desc, IID_PPV_ARGS(&state->timestamp_heap)))) &&
         state->timestamp_heap != nullptr) {
         D3D12_HEAP_PROPERTIES readback_heap{};
         readback_heap.Type = D3D12_HEAP_TYPE_READBACK;
@@ -3955,10 +3970,10 @@ ExitCode PackagePlayer::CreateSwapChainAndFrames() {
         readback_desc.Format = DXGI_FORMAT_UNKNOWN;
         readback_desc.SampleDesc.Count = 1u;
         readback_desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-        if (FAILED(state->device->CreateCommittedResource(
+        if (FAILED(NW191_CALL("CreateCommittedResource", state->device->CreateCommittedResource(
                 &readback_heap, D3D12_HEAP_FLAG_NONE, &readback_desc,
                 D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
-                IID_PPV_ARGS(&state->timestamp_readback)))) {
+                IID_PPV_ARGS(&state->timestamp_readback))))) {
             state->timestamp_readback = nullptr;
         }
         if (FAILED(state->queue->GetTimestampFrequency(
@@ -3999,7 +4014,7 @@ ExitCode PackagePlayer::RecreateRenderTargets() {
         }
         D3D12_CPU_DESCRIPTOR_HANDLE handle = rtv_start;
         handle.ptr += static_cast<SIZE_T>(index) * state->rtv_increment;
-        state->device->CreateRenderTargetView(buffer, nullptr, handle);
+        NW191_CALL("CreateRenderTargetView", state->device->CreateRenderTargetView(buffer, nullptr, handle));
         state->backbuffers[index] = buffer;
         state->rtv_handles[index] = handle;
     }
@@ -4043,10 +4058,10 @@ ExitCode PackagePlayer::RecreateRenderTargets() {
                         "GetResourceAllocationInfo rejected the display "
                         "texture");
         }
-        if (FAILED(state->device->CreateCommittedResource(
+        if (FAILED(NW191_CALL("CreateCommittedResource", state->device->CreateCommittedResource(
                 &heap, D3D12_HEAP_FLAG_NONE, &desc,
                 D3D12_RESOURCE_STATE_COMMON, nullptr,
-                IID_PPV_ARGS(&state->display_texture))) ||
+                IID_PPV_ARGS(&state->display_texture)))) ||
             state->display_texture == nullptr) {
             state->display_texture = nullptr;
             return Fail(ExitCode::ResourceAllocationFailed, "resource",
@@ -4064,9 +4079,9 @@ ExitCode PackagePlayer::RecreateRenderTargets() {
         uav.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
         uav.Texture2D.MipSlice = 0u;
         uav.Texture2D.PlaneSlice = 0u;
-        state->device->CreateUnorderedAccessView(
+        NW191_CALL("CreateUnorderedAccessView", state->device->CreateUnorderedAccessView(
             state->display_texture, nullptr, &uav,
-            state->display_uav_cpu);
+            state->display_uav_cpu));
     }
 #endif
     return ExitCode::Success;
@@ -4191,6 +4206,26 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
 #include "package_player_retained_init.inl"
 #endif
     for (const auto& instruction : package_.initialization) {
+#if defined(NW191_DIAGNOSTIC_BATCH)
+        ::nw191::ordinal=static_cast<unsigned int>(&instruction-package_.initialization.data());
+        const auto report_instruction=[&](const char* phase) {
+            std::set<const void*> unique;
+            for (const auto& slot:state->pipelines)
+                if(slot.pipeline_state) unique.insert(slot.pipeline_state);
+            const auto arg=[&](std::size_t n){return n<instruction.operands.size()?instruction.operands[n].u32:0u;};
+            std::printf("NW191 {\"event\":\"instruction\",\"ordinal\":%u,\"operation\":\"%s\",\"phase\":\"%s\","
+                "\"operand0\":%u,\"operand1\":%u,\"operand2\":%u,\"logical_psos\":%llu,\"unique_psos\":%llu,"
+                "\"roots\":%llu,\"engine_bytes\":%llu,\"upload_bytes\":%llu,\"descriptors\":%llu,\"heaps\":%llu}\n",
+                ::nw191::ordinal,instruction.opcode.c_str(),phase,arg(0),arg(1),arg(2),
+                static_cast<unsigned long long>(state->pipelines.size()),static_cast<unsigned long long>(unique.size()),
+                static_cast<unsigned long long>(state->root_signatures.size()),
+                static_cast<unsigned long long>(stats_.engine_resource_bytes),static_cast<unsigned long long>(stats_.engine_upload_bytes),
+                static_cast<unsigned long long>(stats_.engine_descriptor_count),static_cast<unsigned long long>(stats_.engine_heap_count));
+            std::fflush(stdout);
+        };
+        report_instruction("begin");
+        const auto trace_instruction=::nw191::OnExit{[&]{report_instruction("end");}};
+#endif
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
         if (package::IsRetainedInitGraphics(instruction.opcode)) {
             if (!record_retained_draw(instruction)) {
@@ -4246,6 +4281,13 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
             if (placement->descriptor.usage != "sampler") {
                 const D3D12_RESOURCE_DESC desc =
                     MakeResourceDesc(placement->descriptor);
+#if defined(NW191_DIAGNOSTIC_BATCH)
+                std::printf("NW191 {\"event\":\"resource\",\"ordinal\":%u,\"id\":%u,\"width\":%llu,\"height\":%u,"
+                    "\"format\":%u,\"flags\":%u,\"allocation_bytes\":%llu}\n",::nw191::ordinal,resource_id,
+                    static_cast<unsigned long long>(desc.Width),desc.Height,static_cast<UINT>(desc.Format),
+                    static_cast<UINT>(desc.Flags),static_cast<unsigned long long>(placement->allocation_size_bytes));
+                std::fflush(stdout);
+#endif
                 D3D12_HEAP_PROPERTIES heap{};
                 heap.Type = HeapTypeForUsage(placement->descriptor);
                 const D3D12_RESOURCE_STATES initial =
@@ -4275,9 +4317,9 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                     slot->resource = static_cast<ID3D12Resource*>(placed);
                     slot->state = D3D12_RESOURCE_STATE_COMMON;
                 } else {
-                    if (FAILED(state->device->CreateCommittedResource(
+                    if (FAILED(NW191_CALL("CreateCommittedResource", state->device->CreateCommittedResource(
                             &heap, D3D12_HEAP_FLAG_NONE, &desc, initial,
-                            nullptr, IID_PPV_ARGS(&slot->resource))) ||
+                            nullptr, IID_PPV_ARGS(&slot->resource)))) ||
                         slot->resource == nullptr) {
                         return Fail(
                             ExitCode::ResourceAllocationFailed, "resource",
@@ -4304,7 +4346,7 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                         state->sampler_cpu_start;
                     handle.ptr += static_cast<SIZE_T>(slot->descriptor_index) *
                                   state->sampler_increment;
-                    state->device->CreateSampler(&sampler, handle);
+                    NW191_CALL("CreateSampler", state->device->CreateSampler(&sampler, handle));
                     slot->cpu_handle = handle;
                     slot->gpu_handle = state->sampler_gpu_start;
                     slot->gpu_handle.ptr +=
@@ -4324,7 +4366,7 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                                 256u,
                                 (placement->descriptor.size_bytes + 255u) &
                                     ~255ull));
-                        state->device->CreateConstantBufferView(&view, handle);
+                        NW191_CALL("CreateConstantBufferView", state->device->CreateConstantBufferView(&view, handle));
                     } else if (placement->descriptor.usage == "uav"
 #if NW06_COMPILE_COMBINED_BINDINGS
                                || placement->descriptor.usage == "uav_srv"
@@ -4375,8 +4417,8 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                             view.Texture3D.WSize =
                                 placement->descriptor.depth;
                         }
-                        state->device->CreateUnorderedAccessView(
-                            slot->resource, nullptr, &view, handle);
+                        NW191_CALL("CreateUnorderedAccessView", state->device->CreateUnorderedAccessView(
+                            slot->resource, nullptr, &view, handle));
                     } else if (placement->descriptor.usage == "srv"
 #if NW06_COMPILE_COMBINED_BINDINGS
                                || placement->descriptor.usage == "rtv_srv"
@@ -4429,8 +4471,8 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                                 placement->descriptor.mip_levels;
                             view.Texture3D.ResourceMinLODClamp = 0.0f;
                         }
-                        state->device->CreateShaderResourceView(
-                            slot->resource, &view, handle);
+                        NW191_CALL("CreateShaderResourceView", state->device->CreateShaderResourceView(
+                            slot->resource, &view, handle));
                     }
                     slot->cpu_handle = handle;
                     slot->gpu_handle = state->cbv_srv_uav_gpu_start;
@@ -4481,8 +4523,8 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                         srv_handle.ptr +=
                             static_cast<SIZE_T>(slot->srv_descriptor_index) *
                             state->cbv_srv_uav_increment;
-                        state->device->CreateShaderResourceView(
-                            slot->resource, &srv, srv_handle);
+                        NW191_CALL("CreateShaderResourceView", state->device->CreateShaderResourceView(
+                            slot->resource, &srv, srv_handle));
                         slot->srv_cpu_handle = srv_handle;
                         slot->srv_gpu_handle =
                             state->cbv_srv_uav_gpu_start;
@@ -4500,8 +4542,8 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                 handle.ptr +=
                     static_cast<SIZE_T>(slot->rtv_descriptor_index) *
                     state->package_rtv_increment;
-                state->device->CreateRenderTargetView(slot->resource, nullptr,
-                                                      handle);
+                NW191_CALL("CreateRenderTargetView", state->device->CreateRenderTargetView(slot->resource, nullptr,
+                                                      handle));
                 slot->rtv_cpu_handle = handle;
                 slot->cpu_handle = handle;
             }
@@ -4514,8 +4556,8 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                 D3D12_DEPTH_STENCIL_VIEW_DESC view{};
                 view.Format = DXGI_FORMAT_D32_FLOAT;
                 view.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
-                state->device->CreateDepthStencilView(slot->resource,
-                    placement->descriptor.usage == "dsv_srv" ? &view : nullptr, handle);
+                NW191_CALL("CreateDepthStencilView", state->device->CreateDepthStencilView(slot->resource,
+                    placement->descriptor.usage == "dsv_srv" ? &view : nullptr, handle));
                 slot->dsv_cpu_handle = handle;
                 slot->cpu_handle = handle;
             }
@@ -4557,6 +4599,9 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
             }
             PlatformState::RootSlot root_slot{};
             root_slot.root_signature_id = root_id;
+#if defined(NW191_DIAGNOSTIC_BATCH)
+            ::nw191::payload("root",root_id,root_id,record->blob.data(),record->blob.size());
+#endif
 #if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
             const bool optionalRoot=whole_dxr_requested_ && root_id==whole_dxr::kWholeCommonRootId;
             if(optionalRoot){
@@ -4570,8 +4615,8 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                 }
             }
             const HRESULT root_hr=optionalRoot?S_OK:
-                (record->blob.empty()?E_INVALIDARG:state->device->CreateRootSignature(
-                    0u,record->blob.data(),record->blob.size(),IID_PPV_ARGS(&root_slot.root_signature)));
+                (record->blob.empty()?E_INVALIDARG:NW191_CALL("CreateRootSignature", state->device->CreateRootSignature(
+                    0u,record->blob.data(),record->blob.size(),IID_PPV_ARGS(&root_slot.root_signature))));
             if(FAILED(root_hr) || !root_slot.root_signature) {
                 if(whole_dxr_requested_)
                     whole_dxr::ReportStartupCall(whole_dxr::StartupApi("root","create",root_hr,root_id),
@@ -4579,21 +4624,21 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
 #elif defined(NW13_INLINE_RAY)
             const HRESULT root_hr = root_id == film::kSampleRootId
                 ? (record->family == "compute.math_noise" ? film::Root(state->device, &root_slot.root_signature) : E_INVALIDARG)
-                : (record->blob.empty() ? E_INVALIDARG : state->device->CreateRootSignature(
-                       0u, record->blob.data(), record->blob.size(), IID_PPV_ARGS(&root_slot.root_signature)));
+                : (record->blob.empty() ? E_INVALIDARG : NW191_CALL("CreateRootSignature", state->device->CreateRootSignature(
+                       0u, record->blob.data(), record->blob.size(), IID_PPV_ARGS(&root_slot.root_signature))));
             if (FAILED(root_hr) || root_slot.root_signature == nullptr) {
 #elif defined(NW11_PRODUCTION_EXPERIMENT) && NW11_PRODUCTION_EXPERIMENT && (NW11_VARIANT_MESH || NW11_VARIANT_RAY)
             const HRESULT root_hr = record->family == "graphics.nw06.instanced"
                 ? ::nw11::production::GraphicsRoot(state->device, &root_slot.root_signature)
-                : (record->blob.empty() ? E_INVALIDARG : state->device->CreateRootSignature(
+                : (record->blob.empty() ? E_INVALIDARG : NW191_CALL("CreateRootSignature", state->device->CreateRootSignature(
                     0u, record->blob.data(), record->blob.size(),
-                    IID_PPV_ARGS(&root_slot.root_signature)));
+                    IID_PPV_ARGS(&root_slot.root_signature))));
             if (FAILED(root_hr) || root_slot.root_signature == nullptr) {
 #else
             if (record->blob.empty() ||
-                FAILED(state->device->CreateRootSignature(
+                FAILED(NW191_CALL("CreateRootSignature", state->device->CreateRootSignature(
                     0u, record->blob.data(), record->blob.size(),
-                    IID_PPV_ARGS(&root_slot.root_signature))) ||
+                    IID_PPV_ARGS(&root_slot.root_signature)))) ||
                 root_slot.root_signature == nullptr) {
 #endif
                 return Fail(ExitCode::RootSignatureCreationFailed,
@@ -4697,12 +4742,18 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                 }
             }
 #endif
+#if defined(NW191_DIAGNOSTIC_BATCH)
+            ::nw191::payload("compute",shader_id,root_id,pso_desc.CS.pShaderBytecode,pso_desc.CS.BytecodeLength);
+            std::printf("NW191 {\"event\":\"reuse\",\"ordinal\":%u,\"id\":%u,\"root\":%u,\"reused\":%u}\n",
+                ::nw191::ordinal,shader_id,root_id,pipeline.pipeline_state?1u:0u);
+            std::fflush(stdout);
+#endif
             const HRESULT compute_hr =
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION && !defined(NW13_INLINE_RAY)
                 pipeline.pipeline_state ? S_OK :
 #endif
-                state->device->CreateComputePipelineState(
-                    &pso_desc, IID_PPV_ARGS(&pipeline.pipeline_state));
+                NW191_CALL("CreateComputePipelineState", state->device->CreateComputePipelineState(
+                    &pso_desc, IID_PPV_ARGS(&pipeline.pipeline_state)));
             if (FAILED(compute_hr) || pipeline.pipeline_state == nullptr) {
 #if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
                 if(whole_dxr_requested_)
@@ -4760,7 +4811,8 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                 color_descriptor = FindPackageResource(package_, instruction.operands[3].u32);
                 depth_descriptor = FindPackageResource(package_, instruction.operands[4].u32);
                 const bool retained = color_descriptor != nullptr && package::IsRetainedSurfaceFamily(color_descriptor->pass_family);
-                const bool valid_state = retained ? package::ValidRetainedState(raster_state) : package::ValidRasterPipelineState(raster_state);
+                const bool valid_state = retained ? package::ValidRetainedStateForFamily(raster_state, color_descriptor->pass_family)
+                                                  : package::ValidRasterPipelineState(raster_state);
                 if (!valid_state || color_descriptor == nullptr || depth_descriptor == nullptr ||
                     color_descriptor->kind != "texture2d" || (color_descriptor->usage != "rtv_srv" &&
                         !(retained && color_descriptor->usage == "rtv")) ||
@@ -4836,20 +4888,23 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
             desc.DepthStencilState.StencilEnable = FALSE;
             auto& blend = desc.BlendState.RenderTarget[0];
             blend.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
-            if (package::ValidRetainedState(raster_state)) {
+            const bool sampled_retained = explicit_state && color_descriptor != nullptr &&
+                color_descriptor->pass_family == package::kRetainedSurfaceV4 &&
+                raster_state == static_cast<std::uint32_t>(package::RetainedState::SampledMultiply2);
+            if (package::ValidRetainedState(raster_state) || sampled_retained) {
                 using State = package::RetainedState;
                 const auto kind = static_cast<State>(raster_state);
                 const bool equal = kind == State::Light || kind == State::Postlight;
                 const bool darken = kind == State::Darken;
                 desc.RasterizerState.CullMode = D3D12_CULL_MODE_BACK;
                 desc.DepthStencilState.DepthEnable = TRUE;
-                desc.DepthStencilState.DepthWriteMask = equal || darken ? D3D12_DEPTH_WRITE_MASK_ZERO : D3D12_DEPTH_WRITE_MASK_ALL;
+                desc.DepthStencilState.DepthWriteMask = equal || darken || sampled_retained ? D3D12_DEPTH_WRITE_MASK_ZERO : D3D12_DEPTH_WRITE_MASK_ALL;
                 desc.DepthStencilState.DepthFunc = equal ? D3D12_COMPARISON_FUNC_EQUAL : D3D12_COMPARISON_FUNC_LESS_EQUAL;
                 if (kind == State::Shadow) blend.RenderTargetWriteMask = 0u;
-                if (equal || darken) {
+                if (equal || darken || sampled_retained) {
                     blend.BlendEnable = TRUE;
-                    blend.SrcBlend = darken ? D3D12_BLEND_ZERO : (kind == State::Postlight ? D3D12_BLEND_DEST_COLOR : D3D12_BLEND_ONE);
-                    blend.DestBlend = darken || kind == State::Postlight ? D3D12_BLEND_SRC_COLOR : D3D12_BLEND_ONE;
+                    blend.SrcBlend = darken ? D3D12_BLEND_ZERO : (kind == State::Postlight || sampled_retained ? D3D12_BLEND_DEST_COLOR : D3D12_BLEND_ONE);
+                    blend.DestBlend = darken || kind == State::Postlight || sampled_retained ? D3D12_BLEND_SRC_COLOR : D3D12_BLEND_ONE;
                     blend.BlendOp = D3D12_BLEND_OP_ADD;
                     blend.SrcBlendAlpha = D3D12_BLEND_ZERO;
                     blend.DestBlendAlpha = D3D12_BLEND_ONE;
@@ -4889,8 +4944,12 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
             if (FAILED(::nw11::production::MeshPipeline(state->device, desc, &pipeline.pipeline_state)) ||
                 pipeline.pipeline_state == nullptr) {
 #else
-            if (FAILED(state->device->CreateGraphicsPipelineState(
-                    &desc, IID_PPV_ARGS(&pipeline.pipeline_state))) ||
+#if defined(NW191_DIAGNOSTIC_BATCH)
+            ::nw191::payload("vertex",vertex_id,root_id,desc.VS.pShaderBytecode,desc.VS.BytecodeLength);
+            ::nw191::payload("pixel",pixel_id,root_id,desc.PS.pShaderBytecode,desc.PS.BytecodeLength);
+#endif
+            if (FAILED(NW191_CALL("CreateGraphicsPipelineState", state->device->CreateGraphicsPipelineState(
+                    &desc, IID_PPV_ARGS(&pipeline.pipeline_state)))) ||
                 pipeline.pipeline_state == nullptr) {
 #endif
                 return Fail(ExitCode::PipelineStateCreationFailed, "pipeline",
@@ -4909,9 +4968,9 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                     sizeof(D3D12_DRAW_INDEXED_ARGUMENTS));
                 signature.NumArgumentDescs = 1u;
                 signature.pArgumentDescs = &argument;
-                if (FAILED(state->device->CreateCommandSignature(
+                if (FAILED(NW191_CALL("CreateCommandSignature", state->device->CreateCommandSignature(
                         &signature, nullptr,
-                        IID_PPV_ARGS(&state->indirect_signature))) ||
+                        IID_PPV_ARGS(&state->indirect_signature)))) ||
                     state->indirect_signature == nullptr) {
                     return Fail(
                         ExitCode::PipelineStateCreationFailed, "pipeline",
@@ -5164,9 +5223,9 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                             "initialization dispatch close failed");
             }
             ID3D12CommandList* lists[] = {list};
-            state->queue->ExecuteCommandLists(1u, lists);
+            NW191_CALL("ExecuteCommandLists", state->queue->ExecuteCommandLists(1u, lists));
             const std::uint64_t fence_value = next_fence_value_++;
-            if (FAILED(state->queue->Signal(state->fence, fence_value))) {
+            if (FAILED(NW191_CALL("Signal", state->queue->Signal(state->fence, fence_value)))) {
                 return Fail(ExitCode::GpuSubmissionFailed,
                             "gpu_execution", "queue_signal_failed", "signal",
                             "succeeded", "failed", "init.dispatch",
@@ -5303,9 +5362,9 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                             "history upload command list close failed");
             }
             ID3D12CommandList* lists[] = {frame.command_list};
-            state->queue->ExecuteCommandLists(1u, lists);
+            NW191_CALL("ExecuteCommandLists", state->queue->ExecuteCommandLists(1u, lists));
             const std::uint64_t fence_value = next_fence_value_++;
-            if (FAILED(state->queue->Signal(state->fence, fence_value))) {
+            if (FAILED(NW191_CALL("Signal", state->queue->Signal(state->fence, fence_value)))) {
                 return Fail(ExitCode::GpuSubmissionFailed, "gpu_execution",
                             "queue_signal_failed", "signal", "succeeded",
                             "failed", "init.upload_history_state",
@@ -5405,7 +5464,9 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                     [&](const auto& p) {
                         if (p.name != name) return false;
                         if (raster_table) return p.type == package::kRasterPartsType;
-                        if (retained_table) return p.type == (upload_target.pass_family == package::kRetainedInitV2
+                        if (retained_table) return p.type == (upload_target.pass_family == package::kRetainedInitV4
+                            ? package::kRetainedDrawsTypeV4 : upload_target.pass_family == package::kRetainedInitV3
+                            ? package::kRetainedDrawsTypeV3 : upload_target.pass_family == package::kRetainedInitV2
                             ? package::kRetainedDrawsTypeV2 : package::kRetainedDrawsType);
                         return p.type == "film_scene_v1" || p.type == "film_overlay_v1";
                     });
@@ -5639,9 +5700,9 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                             "command list close failed");
             }
             ID3D12CommandList* lists[] = {frame.command_list};
-            state->queue->ExecuteCommandLists(1u, lists);
+            NW191_CALL("ExecuteCommandLists", state->queue->ExecuteCommandLists(1u, lists));
             const std::uint64_t fence_value = next_fence_value_++;
-            if (FAILED(state->queue->Signal(state->fence, fence_value))) {
+            if (FAILED(NW191_CALL("Signal", state->queue->Signal(state->fence, fence_value)))) {
                 return Fail(ExitCode::GpuSubmissionFailed,
                             "gpu_execution", "queue_signal_failed", "signal",
                             "succeeded", "failed", "init.upload_resource",
@@ -5699,9 +5760,9 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                         "closed",PipelineFailureDetails(closeHr,state->device),"init.nw23","Acceleration build recording could not close");
         }
         ID3D12CommandList* commands[]={frame.command_list};
-        state->queue->ExecuteCommandLists(1,commands);
+        NW191_CALL("ExecuteCommandLists", state->queue->ExecuteCommandLists(1,commands));
         frame.fence_value=next_fence_value_++;
-        const HRESULT signalHr=state->queue->Signal(state->fence,frame.fence_value);
+        const HRESULT signalHr=NW191_CALL("Signal", state->queue->Signal(state->fence,frame.fence_value));
         if(FAILED(signalHr)){
             constexpr auto code=ExitCode::GpuSubmissionFailed;
             whole_dxr::ReportStartupCall(whole_dxr::StartupApi("as_submit","signal",signalHr),static_cast<int>(code),state->device);
@@ -5735,9 +5796,9 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                         "NW-13 swept acceleration structure setup failed");
         }
         ID3D12CommandList* commands[] = {frame.command_list};
-        state->queue->ExecuteCommandLists(1, commands);
+        NW191_CALL("ExecuteCommandLists", state->queue->ExecuteCommandLists(1, commands));
         frame.fence_value = next_fence_value_++;
-        if (FAILED(state->queue->Signal(state->fence, frame.fence_value))) {
+        if (FAILED(NW191_CALL("Signal", state->queue->Signal(state->fence, frame.fence_value)))) {
             return Fail(ExitCode::GpuSubmissionFailed, "gpu_execution", "nw13_acceleration_signal",
                         "inline_ray", "submitted", "failed", "initialization_complete",
                         "NW-13 acceleration structure submission failed");
@@ -5772,9 +5833,9 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                         "Could not record graph instance readback");
         }
         ID3D12CommandList* lists[] = {frame.command_list};
-        state->queue->ExecuteCommandLists(1u, lists);
+        NW191_CALL("ExecuteCommandLists", state->queue->ExecuteCommandLists(1u, lists));
         const std::uint64_t fence_value = next_fence_value_++;
-        if (FAILED(state->queue->Signal(state->fence, fence_value))) {
+        if (FAILED(NW191_CALL("Signal", state->queue->Signal(state->fence, fence_value)))) {
             return Fail(ExitCode::GpuSubmissionFailed, "gpu_execution", "nw11_instance_signal_failed",
                         "fence", "signaled", "failed", "initialization_complete", "Instance copy signal failed");
         }
@@ -7567,7 +7628,7 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
         std::fflush(stderr);
     }
 #endif
-    state->queue->ExecuteCommandLists(1u, lists);
+    NW191_CALL("ExecuteCommandLists", state->queue->ExecuteCommandLists(1u, lists));
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
     if (config_.profile_gpu_stages && config_.headless) {
         std::fprintf(stderr,"NW_GPU_STAGE_TRACE=submit_end\n");
@@ -7593,7 +7654,7 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
         TraceD3D12ValidationStage(config_.enable_validation,
                                   "frame.queue.retire_signal.before");
 #endif
-        if (FAILED(state->queue->Signal(state->fence, fence_value))) {
+        if (FAILED(NW191_CALL("Signal", state->queue->Signal(state->fence, fence_value)))) {
             return Fail(ExitCode::GpuSubmissionFailed, "gpu_execution",
                         "queue_signal_failed", "signal", "succeeded", "failed",
                         "renderAtTick",
@@ -7628,7 +7689,7 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
         const HRESULT present_hr =
             config_.simulate_presentation_failure
                 ? static_cast<HRESULT>(E_FAIL)
-                : state->swapchain->Present(config_.present_sync_interval, 0u);
+                : NW191_CALL("Present", state->swapchain->Present(config_.present_sync_interval, 0u));
         if (config_.record_present_qpc) {
             ::QueryPerformanceCounter(&present_after);
             stats_.present_qpc_before = static_cast<std::uint64_t>(present_before.QuadPart);
@@ -7944,10 +8005,10 @@ ExitCode PackagePlayer::ReadbackOutputBuffer(std::uint32_t id, std::uint64_t off
         }
     }
     ID3D12Resource* readback = nullptr;
-    if (FAILED(state->device->CreateCommittedResource(
+    if (FAILED(NW191_CALL("CreateCommittedResource", state->device->CreateCommittedResource(
             &heap, D3D12_HEAP_FLAG_NONE, &desc,
             D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
-            IID_PPV_ARGS(&readback))) ||
+            IID_PPV_ARGS(&readback)))) ||
         readback == nullptr) {
         return Fail(ExitCode::ResourceAllocationFailed, "readback",
                     "readback_allocation_failed", "readback", "created",
@@ -8004,9 +8065,9 @@ ExitCode PackagePlayer::ReadbackOutputBuffer(std::uint32_t id, std::uint64_t off
                     "readback", "readback command list close failed");
     }
     ID3D12CommandList* lists[] = {frame.command_list};
-    state->queue->ExecuteCommandLists(1u, lists);
+    NW191_CALL("ExecuteCommandLists", state->queue->ExecuteCommandLists(1u, lists));
     const std::uint64_t fence_value = next_fence_value_++;
-    if (FAILED(state->queue->Signal(state->fence, fence_value))) {
+    if (FAILED(NW191_CALL("Signal", state->queue->Signal(state->fence, fence_value)))) {
         defer_release();
         return Fail(ExitCode::GpuSubmissionFailed, "readback",
                     "readback_signal_failed", "signal", "succeeded", "failed",
@@ -8130,10 +8191,10 @@ ExitCode PackagePlayer::readbackDisplayOutput(
     }
 
     ID3D12Resource* readback = nullptr;
-    if (FAILED(state->device->CreateCommittedResource(
+    if (FAILED(NW191_CALL("CreateCommittedResource", state->device->CreateCommittedResource(
             &heap, D3D12_HEAP_FLAG_NONE, &readback_desc,
             D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
-            IID_PPV_ARGS(&readback))) ||
+            IID_PPV_ARGS(&readback)))) ||
         readback == nullptr) {
         return Fail(ExitCode::ResourceAllocationFailed, "readback",
                     "display_readback_allocation_failed", "readback",
@@ -8215,9 +8276,9 @@ ExitCode PackagePlayer::readbackDisplayOutput(
     }
 
     ID3D12CommandList* lists[] = {frame.command_list};
-    state->queue->ExecuteCommandLists(1u, lists);
+    NW191_CALL("ExecuteCommandLists", state->queue->ExecuteCommandLists(1u, lists));
     const std::uint64_t fence_value = next_fence_value_++;
-    if (FAILED(state->queue->Signal(state->fence, fence_value))) {
+    if (FAILED(NW191_CALL("Signal", state->queue->Signal(state->fence, fence_value)))) {
         defer_release();
         return Fail(ExitCode::GpuSubmissionFailed, "readback",
                     "display_readback_signal_failed", "signal",
@@ -9217,6 +9278,10 @@ void PackagePlayer::ReleasePlatform() noexcept {
         state->package_heap = nullptr;
     }
     for (auto& pipeline : state->pipelines) {
+#if defined(NW191_DIAGNOSTIC_BATCH)
+        std::printf("NW191 {\"event\":\"release\",\"id\":%u,\"operation\":\"pipeline\"}\n",pipeline.shader_id);
+        std::fflush(stdout);
+#endif
         if (pipeline.pipeline_state != nullptr) {
             pipeline.pipeline_state->Release();
         }

@@ -1,0 +1,348 @@
+{
+  "samples/candytron-opening/bunt.nwgraph": {
+    "roles": [
+      {
+        "entry": "RasterSeedCS",
+        "family": "compute.nw06.raster_init",
+        "shader_id": 1,
+        "source_sha256": "0bb30eba6c0c08ca679c9f3cbf7bc5fe6bc0494f0c107f574b74783d06ef9767"
+      },
+      {
+        "entry": "RasterSubdivideCS",
+        "family": "compute.nw06.raster_init",
+        "shader_id": 2,
+        "source_sha256": "08b6315afd33e121e426770189c594fd596e3503d5684e2e7014ca572f5e4b6a"
+      },
+      {
+        "entry": "RasterSubdivideCS",
+        "family": "compute.nw06.raster_init",
+        "shader_id": 3,
+        "source_sha256": "08f1af2528b188c23d04605cb29cf9ce9f6a4570163815a432e0d3cf6798d45a"
+      },
+      {
+        "entry": "RasterMeshCS",
+        "family": "compute.nw06.raster_init",
+        "shader_id": 4,
+        "source_sha256": "7dc7f706dc94a50d996f743071c5c93477572fd1cebf63df7cc8f8c81cbb0e86"
+      },
+      {
+        "entry": "RasterInstanceCS",
+        "family": "compute.nw06.raster_init",
+        "shader_id": 5,
+        "source_sha256": "e9629d2092d550df8d881521a2fe58e8a3b66bd024186e0c502a887a73dc4272"
+      },
+      {
+        "entry": "RasterImageCS",
+        "family": "compute.nw06.raster_init",
+        "shader_id": 6,
+        "source_sha256": "3bf1d1ed39ad43467e85a3315f6598c818e06d59b94708133a80f35e62717886"
+      },
+      {
+        "entry": "RasterMipCS",
+        "family": "compute.nw06.raster_init",
+        "shader_id": 7,
+        "source_sha256": "5f739e2fe0238fedba3d8a8f8aedf8b4b9a59fb9fbee09e9f9d67afe1c103395"
+      },
+      {
+        "entry": "RasterMipCS",
+        "family": "compute.nw06.raster_init",
+        "shader_id": 8,
+        "source_sha256": "9d69bdad70d3fb1174aa0ffb7c81bcc80949d07b4bc90c5d00842abd991bdafe"
+      },
+      {
+        "entry": "RasterMipCS",
+        "family": "compute.nw06.raster_init",
+        "shader_id": 9,
+        "source_sha256": "a4baf89c13d062c03ddf34157eb9ff5756abfcc045e48a87b62997d1993cc32e"
+      },
+      {
+        "entry": "RasterMipCS",
+        "family": "compute.nw06.raster_init",
+        "shader_id": 10,
+        "source_sha256": "7103ed99e66248387cc9831ad2f15176e614dd5ff2cac6142af5a2a35448402a"
+      },
+      {
+        "entry": "RasterMipCS",
+        "family": "compute.nw06.raster_init",
+        "shader_id": 11,
+        "source_sha256": "2a7a1250254ac17079fd2aaf3d3583f80b41abea38e5081983440840202f8bae"
+      },
+      {
+        "entry": "RasterMipCS",
+        "family": "compute.nw06.raster_init",
+        "shader_id": 12,
+        "source_sha256": "fde145afb89dbc1b89a470230c27aa262f18bfc7a94ca9ddda9dc16e0bd3f03f"
+      },
+      {
+        "entry": "RasterMipCS",
+        "family": "compute.nw06.raster_init",
+        "shader_id": 13,
+        "source_sha256": "e2c88f426019670e9b0b74ac43e6cdeaea8519360e3b61466a54a0186d990a06"
+      },
+      {
+        "entry": "RasterMipCS",
+        "family": "compute.nw06.raster_init",
+        "shader_id": 14,
+        "source_sha256": "c202d265f3cc3c0105a1161b711ec72107d817a5384df61a4d0a4eee0a9b5b2e"
+      },
+      {
+        "entry": "RasterImageCS",
+        "family": "compute.nw06.raster_init",
+        "shader_id": 15,
+        "source_sha256": "b7024f314edc4d7f9aadafb2c32afdb06bc04fc62f557ca99fa210efc4efb109"
+      },
+      {
+        "entry": "RasterMipCS",
+        "family": "compute.nw06.raster_init",
+        "shader_id": 16,
+        "source_sha256": "3f95b90efeb5f6f5d56c9a76550422a2c0d2b219e467cbd635f6937e8f1312be"
+      },
+      {
+        "entry": "RasterMipCS",
+        "family": "compute.nw06.raster_init",
+        "shader_id": 17,
+        "source_sha256": "159efea37d04b4bfc510ba7d4dfc1c3122dab81b409f13e164abac24f113922d"
+      },
+      {
+        "entry": "RasterMipCS",
+        "family": "compute.nw06.raster_init",
+        "shader_id": 18,
+        "source_sha256": "26f76bf9e956c9ae7953ab28d8050ea8d3443afb290039da64af5cd26b704ce0"
+      },
+      {
+        "entry": "RasterMipCS",
+        "family": "compute.nw06.raster_init",
+        "shader_id": 19,
+        "source_sha256": "b7e59c6520174b668e2179587798dbc05deaa60fd7455f79d4312e0f5b7d3faa"
+      },
+      {
+        "entry": "RasterMipCS",
+        "family": "compute.nw06.raster_init",
+        "shader_id": 20,
+        "source_sha256": "ef1e526402c56e85dd485956226d38adc6741471f05e8714afc7a6a9e3d81da7"
+      },
+      {
+        "entry": "RasterMipCS",
+        "family": "compute.nw06.raster_init",
+        "shader_id": 21,
+        "source_sha256": "52b44a17f8c1426dbc90b3ce859282a052a171ee3ece576948ac93f20149ba2f"
+      },
+      {
+        "entry": "RasterMipCS",
+        "family": "compute.nw06.raster_init",
+        "shader_id": 22,
+        "source_sha256": "c609da41ea468772a0c44459a10c7b1fbac5439ad73462d72332ecf143b58132"
+      },
+      {
+        "entry": "RasterMipCS",
+        "family": "compute.nw06.raster_init",
+        "shader_id": 23,
+        "source_sha256": "4d00858aa964c00b403d6ec96f57a196f220d2671149df2e4fb6a2526ba895f9"
+      },
+      {
+        "entry": "RasterVS",
+        "family": "graphics.nw06.raster_surface",
+        "shader_id": 24,
+        "source_sha256": "40af717b5d9de02bf5d304c3e31870a9b6e0c2d5956da68514d2d804ee4d9211"
+      },
+      {
+        "entry": "RasterPS",
+        "family": "graphics.nw06.raster_surface",
+        "shader_id": 25,
+        "source_sha256": "11ee3bf13b1be2c97755387b086aa112f6f473083ed1e29975c964884adb572f"
+      },
+      {
+        "entry": "RasterVS",
+        "family": "graphics.nw06.raster_surface",
+        "shader_id": 26,
+        "source_sha256": "40af717b5d9de02bf5d304c3e31870a9b6e0c2d5956da68514d2d804ee4d9211"
+      },
+      {
+        "entry": "RasterPS",
+        "family": "graphics.nw06.raster_surface",
+        "shader_id": 27,
+        "source_sha256": "66b9b580942063088660388fcc4fbe8c00f9da2d512beb24a3e55c08d60f1477"
+      },
+      {
+        "entry": "RasterOutputCS",
+        "family": "compute.nw06.raster_output",
+        "shader_id": 28,
+        "source_sha256": "bb82d690f2e9b6851cdcb7784e7b13c89e011363f681e3213bb03ab920188356"
+      }
+    ],
+    "source_sha256": "e34fd960603753e070ab716ea3385ce8857b45365f564dcc513aac4853f44e68"
+  },
+  "samples/candytron/start004.nwgraph": {
+    "roles": [
+      {
+        "entry": "RasterSeedCS",
+        "family": "compute.nw06.raster_init",
+        "shader_id": 1,
+        "source_sha256": "0bb30eba6c0c08ca679c9f3cbf7bc5fe6bc0494f0c107f574b74783d06ef9767"
+      },
+      {
+        "entry": "RasterSubdivideCS",
+        "family": "compute.nw06.raster_init",
+        "shader_id": 2,
+        "source_sha256": "08b6315afd33e121e426770189c594fd596e3503d5684e2e7014ca572f5e4b6a"
+      },
+      {
+        "entry": "RasterSubdivideCS",
+        "family": "compute.nw06.raster_init",
+        "shader_id": 3,
+        "source_sha256": "08f1af2528b188c23d04605cb29cf9ce9f6a4570163815a432e0d3cf6798d45a"
+      },
+      {
+        "entry": "RasterMeshCS",
+        "family": "compute.nw06.raster_init",
+        "shader_id": 4,
+        "source_sha256": "7dc7f706dc94a50d996f743071c5c93477572fd1cebf63df7cc8f8c81cbb0e86"
+      },
+      {
+        "entry": "RasterInstanceCS",
+        "family": "compute.nw06.raster_init",
+        "shader_id": 5,
+        "source_sha256": "e9629d2092d550df8d881521a2fe58e8a3b66bd024186e0c502a887a73dc4272"
+      },
+      {
+        "entry": "RasterImageCS",
+        "family": "compute.nw06.raster_init",
+        "shader_id": 6,
+        "source_sha256": "3bf1d1ed39ad43467e85a3315f6598c818e06d59b94708133a80f35e62717886"
+      },
+      {
+        "entry": "RasterMipCS",
+        "family": "compute.nw06.raster_init",
+        "shader_id": 7,
+        "source_sha256": "5f739e2fe0238fedba3d8a8f8aedf8b4b9a59fb9fbee09e9f9d67afe1c103395"
+      },
+      {
+        "entry": "RasterMipCS",
+        "family": "compute.nw06.raster_init",
+        "shader_id": 8,
+        "source_sha256": "9d69bdad70d3fb1174aa0ffb7c81bcc80949d07b4bc90c5d00842abd991bdafe"
+      },
+      {
+        "entry": "RasterMipCS",
+        "family": "compute.nw06.raster_init",
+        "shader_id": 9,
+        "source_sha256": "a4baf89c13d062c03ddf34157eb9ff5756abfcc045e48a87b62997d1993cc32e"
+      },
+      {
+        "entry": "RasterMipCS",
+        "family": "compute.nw06.raster_init",
+        "shader_id": 10,
+        "source_sha256": "7103ed99e66248387cc9831ad2f15176e614dd5ff2cac6142af5a2a35448402a"
+      },
+      {
+        "entry": "RasterMipCS",
+        "family": "compute.nw06.raster_init",
+        "shader_id": 11,
+        "source_sha256": "2a7a1250254ac17079fd2aaf3d3583f80b41abea38e5081983440840202f8bae"
+      },
+      {
+        "entry": "RasterMipCS",
+        "family": "compute.nw06.raster_init",
+        "shader_id": 12,
+        "source_sha256": "fde145afb89dbc1b89a470230c27aa262f18bfc7a94ca9ddda9dc16e0bd3f03f"
+      },
+      {
+        "entry": "RasterMipCS",
+        "family": "compute.nw06.raster_init",
+        "shader_id": 13,
+        "source_sha256": "e2c88f426019670e9b0b74ac43e6cdeaea8519360e3b61466a54a0186d990a06"
+      },
+      {
+        "entry": "RasterMipCS",
+        "family": "compute.nw06.raster_init",
+        "shader_id": 14,
+        "source_sha256": "c202d265f3cc3c0105a1161b711ec72107d817a5384df61a4d0a4eee0a9b5b2e"
+      },
+      {
+        "entry": "RasterImageCS",
+        "family": "compute.nw06.raster_init",
+        "shader_id": 15,
+        "source_sha256": "b7024f314edc4d7f9aadafb2c32afdb06bc04fc62f557ca99fa210efc4efb109"
+      },
+      {
+        "entry": "RasterMipCS",
+        "family": "compute.nw06.raster_init",
+        "shader_id": 16,
+        "source_sha256": "3f95b90efeb5f6f5d56c9a76550422a2c0d2b219e467cbd635f6937e8f1312be"
+      },
+      {
+        "entry": "RasterMipCS",
+        "family": "compute.nw06.raster_init",
+        "shader_id": 17,
+        "source_sha256": "159efea37d04b4bfc510ba7d4dfc1c3122dab81b409f13e164abac24f113922d"
+      },
+      {
+        "entry": "RasterMipCS",
+        "family": "compute.nw06.raster_init",
+        "shader_id": 18,
+        "source_sha256": "26f76bf9e956c9ae7953ab28d8050ea8d3443afb290039da64af5cd26b704ce0"
+      },
+      {
+        "entry": "RasterMipCS",
+        "family": "compute.nw06.raster_init",
+        "shader_id": 19,
+        "source_sha256": "b7e59c6520174b668e2179587798dbc05deaa60fd7455f79d4312e0f5b7d3faa"
+      },
+      {
+        "entry": "RasterMipCS",
+        "family": "compute.nw06.raster_init",
+        "shader_id": 20,
+        "source_sha256": "ef1e526402c56e85dd485956226d38adc6741471f05e8714afc7a6a9e3d81da7"
+      },
+      {
+        "entry": "RasterMipCS",
+        "family": "compute.nw06.raster_init",
+        "shader_id": 21,
+        "source_sha256": "52b44a17f8c1426dbc90b3ce859282a052a171ee3ece576948ac93f20149ba2f"
+      },
+      {
+        "entry": "RasterMipCS",
+        "family": "compute.nw06.raster_init",
+        "shader_id": 22,
+        "source_sha256": "c609da41ea468772a0c44459a10c7b1fbac5439ad73462d72332ecf143b58132"
+      },
+      {
+        "entry": "RasterMipCS",
+        "family": "compute.nw06.raster_init",
+        "shader_id": 23,
+        "source_sha256": "4d00858aa964c00b403d6ec96f57a196f220d2671149df2e4fb6a2526ba895f9"
+      },
+      {
+        "entry": "RasterVS",
+        "family": "graphics.nw06.raster_surface",
+        "shader_id": 24,
+        "source_sha256": "8304b2afe59cca4f3688ae9d1c5a807781f68c506d0f8ab01304be56961243a8"
+      },
+      {
+        "entry": "RasterPS",
+        "family": "graphics.nw06.raster_surface",
+        "shader_id": 25,
+        "source_sha256": "11ee3bf13b1be2c97755387b086aa112f6f473083ed1e29975c964884adb572f"
+      },
+      {
+        "entry": "RasterVS",
+        "family": "graphics.nw06.raster_surface",
+        "shader_id": 26,
+        "source_sha256": "b1869449a57180c8f1141477d3ca4d83df61a44c5ada0851f980293755547d8d"
+      },
+      {
+        "entry": "RasterPS",
+        "family": "graphics.nw06.raster_surface",
+        "shader_id": 27,
+        "source_sha256": "66b9b580942063088660388fcc4fbe8c00f9da2d512beb24a3e55c08d60f1477"
+      },
+      {
+        "entry": "RasterOutputCS",
+        "family": "compute.nw06.raster_output",
+        "shader_id": 28,
+        "source_sha256": "d4c97f1c0052a0bdaba675f066e65d8db65c9ee9c0f2b9277637c90a57386f23"
+      }
+    ],
+    "source_sha256": "ef79d55112a9ae93afbbf845928a406512a1b670245cc945c85277363fd29576"
+  }
+}

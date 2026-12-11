@@ -60,9 +60,10 @@ initialization dispatches, RPT2 tables, root convention v2 and the multipart
 consumer remain unchanged. V1 uses its original producer body; tests freeze
 the complete Theta v1 HLSL sequence and structural package bytes.
 
-The consumer still builds its existing mips from packed 8-bit values. This
-extension does not add source 15-bit mip reduction, lighting or a retained
-renderer version.
+The multipart consumer still builds its existing mips from packed 8-bit
+values. This Stage A producer extension does not alter that consumer. The
+separate [Stage B static retained consumer](nw06-retained-images.md#static-mesh-and-procedural-image-consumer-v3)
+retains source15 channels through mip reduction and adds lit static meshes.
 
 ## Editable examples and source boundary
 
@@ -81,8 +82,8 @@ proposal status describes the original trace, not an execution result.
 
 ### BWSquare fixture attribution and license
 
-`bwsquare-producer-source.nwgraph` and the selected BWSquare material in
-`source-spec.json` adapt **fr-038: theta**, final version 1.01, by **Farbrausch**.
+`bwsquare-producer-source.nwgraph`, `bwsquare-static-source.nwgraph`, and the
+selected BWSquare content in `source-spec.json` and `static-lit-spec.json` adapt **fr-038: theta**, final version 1.01, by **Farbrausch**.
 Retain the [original credits](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/data/theta/readme.txt),
 also reproduced in the [Theta attribution](../samples/theta/README.md#attribution-and-license-for-this-sample-and-its-packaged-content).
 The upstream [license notice](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/data/theta/LICENSE)
@@ -90,7 +91,10 @@ and [Creative Commons Attribution–ShareAlike 3.0 Unported](https://creativecom
 apply to this source-derived fixture, its selected specification content and
 adapted content in generated packages. Nodewerk changes the selected bitmap
 chain into an editable typed procedural recipe, records numerical controls,
-and displays it through a neutral multipart consumer. The original authors
+and displays it through a neutral multipart consumer. Stage B also adapts the
+static six-cube branch, its authored UV0 and source15 mips into an editable
+assembly with explicit inspection camera/light and a modern max-four sampler.
+The original authors
 have not endorsed this adaptation. The independently authored neutral/control
 fixtures and Nodewerk engine software retain their repository licenses.
 

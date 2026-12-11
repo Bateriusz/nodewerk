@@ -7,6 +7,10 @@ player API, retained renderer, workflow, job or verdict format. The existing
 `windows-native-proofs` job owns the execution and its normal completion
 receipt. A caller failure remains a failure of that selected owner.
 
+Stage B [#186](https://github.com/Bateriusz/nodewerk/issues/186) extends this
+same caller with the ordinary static-mesh/source15 consumer. The complete
+invocation has eight captures in six sessions under the same deadline.
+
 ## Source and reader identity
 
 The caller checks the requested revision, current Git commit/tree and the
@@ -27,7 +31,7 @@ source HLSL hash must agree. These records are preserved with the source,
 package and report hashes, run ID and attempt, commit and tree, and observed
 adapter. Reconstruction and source identity do not themselves prove pixels.
 
-## Four captures in three sessions
+## Stage A: four captures in three sessions
 
 Every frame is 64 by 64 at local tick zero: 65,536 bytes of RGBA32F. All
 channels must be finite and in `[0,1]`, and alpha must be one.
@@ -53,6 +57,35 @@ capture does not expose those hidden low bits. The ordinary minified display
 still uses the multipart consumer's legacy packed 8-bit mips. Source material,
 source mips, lighting, retained geometry and full Gen2 parity remain outside
 Stage A.
+
+## Stage B: four ordinary static captures
+
+The exact three R1 graphs and their UTF-8 LF hashes are bound by
+`fixtures/graphs/channels15/static-lit-spec.json`. Its scalar controls remain
+the proposed values from the approved design, not tolerances fitted to an
+observed GPU. Each package uses the ordinary retained v3 compiler path;
+Stage B does not replace a final shader or upload an image or vertex array.
+
+| Session | Capture | Required comparison |
+| --- | --- | --- |
+| S3 | Neutral static consumer, 96 by 96 | Four exact color regions, base point and six anisotropic panel controls. Lighting clamps in LDR before post-light MUL2. |
+| S3 | In-place edited neutral, 96 by 96 | Only the first authored stripe color and its Work shader change. Full INIT replays; edited and unchanged main regions retain their frozen controls. |
+| S4 | Cold edited neutral, 96 by 96 | All 147,456 RGBA32F bytes equal the hot edit and differ from the original. |
+| S5 | BWSquare static six-cube assembly, 256 by 192 | Eighteen frozen source pixel controls, finite UNORM8 output, grayscale and opaque alpha. |
+
+The neutral panel allowance is one code; source controls allow two. The
+neutral main regions are exact codes with float representation within 2e-6.
+All pixels are checked for finite, bounded, opaque UNORM8 values. An edited
+panel is not compared with stale original-color expectations. Every semantic
+callback runs before another render or reload; hot/cold mismatch stops before
+the source session. A first mismatch retains its bytes and fails the caller;
+it does not authorize changing expectations or increasing the deadline.
+
+Stage B reads 1,228,800 bytes; the combined invocation reads 1,490,944.
+Source15 mips, authored UV0, the fixed four-tap sampler and existing light/post
+states are exercised through the normal player. The inspection camera/light
+settings do not reconstruct full Generation 2 lighting, animation or film
+fidelity, and these fixtures are not shipping Theta dependencies.
 
 ## Deadline and first failure
 
@@ -90,8 +123,10 @@ requests integration on the current synthetic merge.
 The caller and workflow require `groups.core` plus either the existing Theta
 target or an exact changed input under `fixtures/graphs/channels15/`:
 `neutral-colors.nwgraph`, `neutral-colors-edited.nwgraph`,
-`bwsquare-producer-source.nwgraph`, `legacy-route-control.nwgraph`, or
-`source-spec.json`. These inputs already select the native owner. The rule
+`bwsquare-producer-source.nwgraph`, `legacy-route-control.nwgraph`,
+`source-spec.json`, `neutral-static-lit.nwgraph`,
+`neutral-static-lit-edited.nwgraph`, `bwsquare-static-source.nwgraph`, or
+`static-lit-spec.json`. These inputs select the native owner. The rule
 preserves the shipping Theta input set and planner schema; unrelated fixtures,
 documentation, and explicit historical profiles do not add these captures.
 
