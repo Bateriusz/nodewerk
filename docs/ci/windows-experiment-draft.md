@@ -69,3 +69,31 @@ an input compatibility test, not a trusted API client. Composite residual
 stock obligations are not yet proof of per-command coverage and no new
 producer/consumer is registered. Native target shipping, the original
 readback check, and the full stock verdict have not been moved.
+
+## Pinned production-route review fixture
+
+`windows_production_review.py` is a local **non-authority** checker for the
+stock Windows production slice. It compares the actual entire stock workflow
+and Windows build action to reviewed independent #214 byte fingerprints
+(normalizing CRLF/LF only), then indexes commands and their conditions in that
+known YAML shape. It does not guess equivalence across unknown YAML or ignore
+new predicates/dependencies. A future guarded workflow insertion fails closed
+until reviewed normalization and dependency projection exist.
+
+In an eligible ordinary production/readback plan it records the original setup,
+pinned release and DXC path, separate 1440p command and upload, remaining
+canonical/Cube/inspection/optional diagnostic work, and independent native
+payload verification. The original single native dispatcher is recorded as
+replaced, not counted as another execution alongside target units and their
+aggregate. Each selected leaf has one fixture owner and exact command/target
+hash; a broad succeeded job cannot substitute for a missing selected command.
+Historical PR-specific, manual delivery, and NW-23 comparison modes are not
+admitted by this checker and their original routes are unchanged.
+
+Local tests feed real planner output and actual pinned workflow bytes into
+the checker. The target artifact fixture runs the **stock** index assembler
+and aggregate verifier with synthetic player files; only its per-target PE
+verification is mocked. No compiler, DXC, hardware readback or hosted job was
+run. YAML ordinals identify pinned source steps, not GitHub runtime producer
+IDs or immutable uploads. Release-sample scheduling and all workflow triggers
+and gates remain untouched.
