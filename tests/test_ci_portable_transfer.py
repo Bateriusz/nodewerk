@@ -159,3 +159,24 @@ def test_timing_report_distinguishes_runner_consumption_from_wall():
     assert measured["runner_seconds"] == 22
     assert measured["planner_to_portable_aggregate_seconds"] == 13
     assert measured["lanes"][transfer.AGGREGATE]["wait_after_dependencies_seconds"] == 1
+
+
+def test_exact_portable_protocol_marker_rejects_duplicates_and_type_aliases():
+    template = json.dumps(portable_mode.V2)
+    assert portable_mode.closed_marker(template)
+    with pytest.raises(ValueError, match="duplicate portable protocol key"):
+        portable_mode.closed_marker(template.replace('"version": 2', '"version": 99, "version": 2'))
+    assert not portable_mode.closed_marker(template.replace('"version": 2', '"version": 2.0'))
+    assert not portable_mode.closed_marker(template.replace('"version": 2', '"version": true'))
+    assert not portable_mode.closed_marker(template[:-1] + ', "unknown": 1}')
+
+
+def test_docs_and_windows_diagnostic_workflows_use_same_verified_worker_entry():
+    ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    assert "portable_lane controls --role docs-plan" in ci
+    windows = ci.split("\n  windows-authoring:\n", 1)[1].split("\n  windows-release-samples:\n", 1)[0]
+    assert "runs-on: windows-2025" in windows
+    assert "portable_lane controls --role windows-diagnostic" in windows
+    assert windows.index("portable_lane controls --role windows-diagnostic") < windows.index(
+        "uses: ./.github/actions/windows-build")
+    assert "python -m pytest -q tests/test_ci_production_distribution.py::test_real_windows_bunt" in windows

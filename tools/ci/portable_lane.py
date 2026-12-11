@@ -27,6 +27,12 @@ NEW_JOBS = (PREP, *partition.ROLES)
 FORMAT = "nodewerk-portable-role-v2"
 CHECKER = ROOT / "build" / "nw53-host-checker" / "nw06_capability_check"
 TEST_ROOTS = []  # Preserve default repository-wide discovery, including new owned nodes.
+CONTROLS = {
+    "docs-plan": ("linux", ["tests/test_ci_product_plan.py"]),
+    "windows-diagnostic": ("windows", ["tests/test_ci_diagnostic_command.py",
+        "tests/test_ci_workflow_separation.py::test_historical_diagnostic_prefix_runs_the_original_command"]),
+}
+
 FILES = {PREP: {"partition.json"}, **{role: {"audit.json", "junit.xml", "allocation.json"}
                                        for role in partition.ROLES}}
 FILES[partition.ROLES[0]].add("checker.json")
@@ -214,9 +220,34 @@ def merge_junit(paths: list[Path], target: Path):
     ElementTree.ElementTree(suites).write(target, encoding="utf-8", xml_declaration=True)
 
 
+def controls(role, output, plan):
+    platform, selectors = CONTROLS[role]
+    if role == "docs-plan":
+        if not plan["docs_only"]:
+            raise ValueError("docs-only worker command requires the exact docs-only plan")
+    elif not plan["jobs"]["windows-authoring"] or not plan["groups"]["compact"] or plan["delivery"] != "none":
+        raise ValueError("Windows diagnostic worker command is not selected by this plan")
+    identity = run_context(plan)
+    portable_xdist.guard_top_level()
+    allocation = portable_cpu.capacity()
+    portable_cpu.validate_record(allocation, platform=platform)
+    print(f"{role} allocated CPUs: {json.dumps(allocation, sort_keys=True)}", flush=True)
+    nodes = sorted(collect(selectors))
+    audit = portable_xdist.run(root=ROOT, selectors=selectors, owned_nodes=nodes,
+                              selected=nodes, output=output, workers=allocation["workers"],
+                              allowed_skips={})
+    write(output / "allocation.json", allocation)
+    write(output / "scope.json", {"role": role, "identity": identity, "selectors": selectors,
+                                  "claim": "only selected command/schema controls, not native or physical qualification",
+                                  "executed_nodes": len(audit["tests"])})
+
+
 def main(argv=None):
     cli = argparse.ArgumentParser(description=__doc__)
     sub = cli.add_subparsers(dest="command", required=True)
+    probe = sub.add_parser("controls")
+    probe.add_argument("--role", choices=sorted(CONTROLS), required=True)
+    probe.add_argument("--output", type=Path, required=True)
     prep = sub.add_parser("prepare")
     prep.add_argument("--output", type=Path, required=True)
     shard = sub.add_parser("shard")
@@ -228,6 +259,9 @@ def main(argv=None):
     combine.add_argument("--output", type=Path, required=True)
     args = cli.parse_args(argv)
     plan = actual_plan()
+    if args.command == "controls":
+        controls(args.role, args.output, plan)
+        return
     identity = run_context(plan)
     if args.command == "prepare":
         data = live_partition()

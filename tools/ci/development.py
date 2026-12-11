@@ -165,6 +165,27 @@ def focused(selected: list[str], output: Path, identity: dict, root: Path = ROOT
     return code
 
 
+def require_windows_focused_resources(requested: list[str], root: Path = ROOT) -> None:
+    from portable_partition import read_json
+
+    rule = read_json(root / "ci/portable-pytest-entrypoints.v1.json")
+    if (not isinstance(rule, dict) or rule.get("schema") != "nodewerk-pytest-resources-v1"
+            or not isinstance(rule.get("windows_owned_focus_exclusions"), dict)
+            or not isinstance(rule.get("windows_parallel_focused"), list)):
+        raise ValueError("invalid reviewed Windows focused resource policy")
+    permitted = rule["windows_parallel_focused"]
+    for selection in requested:
+        # A whole-file request can never inherit approval from one node.
+        exclusions = {owner for owner, paths in rule["windows_owned_focus_exclusions"].items()
+                      if any(_selected(selection, sensitive) or _selected(sensitive, selection)
+                             for sensitive in paths)}
+        if exclusions:
+            raise ValueError(f"Windows focused selector is reserved for {', '.join(sorted(exclusions))}: {selection}")
+        if not any(_selected(selection, safe) for safe in permitted):
+            raise ValueError(f"Windows focused selector has no reviewed parallel resource classification: {selection}")
+
+
+
 def focused_hosted(selected: list[str], output: Path, identity: dict, root: Path = ROOT) -> int:
     # Only the authenticated workflow CLI calls this entry point. The public
     # in-process focused() helper is used by bounded nested regressions and
@@ -174,6 +195,8 @@ def focused_hosted(selected: list[str], output: Path, identity: dict, root: Path
     sys.path.insert(0, str(root))
     from tools.ci import portable_cpu, portable_lane, portable_xdist
     portable_xdist.guard_top_level()
+    if sys.platform == "win32":
+        require_windows_focused_resources(selected, root)
     output.mkdir(parents=True, exist_ok=False)
     receipt = {"schema": "nodewerk-focused-tests-v1", "identity": identity,
                "claim": "only the recorded selected tests; no integration or hardware qualification",
@@ -348,6 +371,8 @@ def main(argv: list[str] | None = None) -> int:
                 raise ValueError("focused execution needs its authenticated PR dispatch")
             selection = selectors(args.tests_json)
             if args.command == "select":
+                if sys.platform == "win32":
+                    require_windows_focused_resources(selection)
                 print(json.dumps(selection))
                 return 0
             if args.hosted_workers:

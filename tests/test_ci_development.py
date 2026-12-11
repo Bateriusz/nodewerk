@@ -298,3 +298,16 @@ def test_workflow_roles_are_separate_and_authorization_precedes_checkout():
         assert "contents: read" in workflow and "pull-requests: read" in workflow
         assert ": write" not in workflow
         assert "ci-verdict" not in workflow
+
+
+def test_windows_focused_resource_policy_rejects_unclassified_and_native_selectors():
+    dev.require_windows_focused_resources(["tests/test_ci_product_plan.py"])
+    dev.require_windows_focused_resources([
+        "tests/test_ci_workflow_separation.py::test_historical_diagnostic_prefix_runs_the_original_command",
+    ])
+    with pytest.raises(ValueError, match="reserved for windows-authoring"):
+        dev.require_windows_focused_resources(["tests/test_ci_production_distribution.py"])
+    with pytest.raises(ValueError, match="no reviewed parallel resource classification"):
+        dev.require_windows_focused_resources(["tests/test_ci_workflow_separation.py"])
+    with pytest.raises(ValueError, match="reserved for"):
+        dev.require_windows_focused_resources(["tests/test_nw09_export_and_package.py"])

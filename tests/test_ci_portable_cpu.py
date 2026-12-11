@@ -95,3 +95,36 @@ def test_allocation_receipt_cannot_overstate_detected_effective_quota():
         cpu.validate_record({**facts, "workers": 4}, platform="test")
     with pytest.raises(cpu.UnsupportedCPU, match="allocated CPU ID"):
         cpu.validate_record({**facts, "cpu_ids": [0, 0, 2, 3]}, platform="test")
+
+
+def test_missing_child_quota_requires_proven_absent_delegation():
+    path = "/sys/fs/cgroup"
+    entries = {
+        path + "/cgroup.controllers": "cpu io memory",
+        path + "/parent/cpu.max": "150000 100000",
+        path + "/parent/cgroup.subtree_control": "io memory",
+        path + "/parent/ci/cgroup.controllers": "io memory",
+    }
+    result = cpu.linux_bounds("0::/parent/ci\n", V2, fake_read(entries))
+    assert result == ("v2", [Fraction(3, 2)])
+    entries[path + "/parent/cgroup.subtree_control"] += " cpu"
+    with pytest.raises(cpu.UnsupportedCPU, match="quota interface"):
+        cpu.linux_bounds("0::/parent/ci\n", V2, fake_read(entries))
+    entries[path + "/parent/ci/cgroup.controllers"] = "cpu io memory"
+    with pytest.raises(cpu.UnsupportedCPU, match="quota interface"):
+        cpu.linux_bounds("0::/parent/ci\n", V2, fake_read(entries))
+
+
+def test_windows_job_cap_proves_one_only_when_all_parent_grants_agree():
+    hard = 0x01 | 0x04
+    minmax = 0x01 | 0x10
+    weight = 0x01 | 0x02
+    assert cpu.windows_observed_job_bound(8, 4, hard, 1250) == [Fraction(1)]
+    assert cpu.windows_observed_job_bound(8, 4, minmax, (2000 << 16) | 1000) == [Fraction(8, 5)]
+    assert cpu.windows_observed_job_bound(8, 1, weight, 7) == []
+    with pytest.raises(cpu.UnsupportedCPU, match="ancestor"):
+        cpu.windows_observed_job_bound(8, 4, weight, 3)
+    with pytest.raises(cpu.UnsupportedCPU, match="ancestor"):
+        cpu.windows_observed_job_bound(8, 4, hard, 2500)
+    with pytest.raises(cpu.UnsupportedCPU, match="malformed"):
+        cpu.windows_observed_job_bound(8, 4, hard, 10_001)

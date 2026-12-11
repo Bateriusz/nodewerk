@@ -19,6 +19,21 @@ def git(*args):
     return subprocess.run(["git", *args], check=False, text=True, capture_output=True)
 
 
+def closed_marker(raw):
+    def unique(pairs):
+        values = {}
+        for key, value in pairs:
+            if key in values:
+                raise ValueError(f"duplicate portable protocol key: {key}")
+            values[key] = value
+        return values
+
+    candidate = json.loads(raw, object_pairs_hook=unique)
+    return (isinstance(candidate, dict) and candidate == V2
+            and all(type(candidate[key]) is type(value) for key, value in V2.items()))
+
+
+
 def decide(source, *, trusted_historical, profile, run=git, source_authorize=authorize):
     if not re.fullmatch(r"[0-9a-f]{40}", source):
         raise ValueError("portable mode requires an exact full SHA")
@@ -30,7 +45,7 @@ def decide(source, *, trusted_historical, profile, run=git, source_authorize=aut
     if tree.stdout:
         m = re.fullmatch(r"100644 blob [0-9a-f]{40}\t" + re.escape(MARKER) + r"\n?", tree.stdout)
         marker = run("show", source + ":" + MARKER) if m else None
-        if marker is None or marker.returncode or json.loads(marker.stdout) != V2:
+        if marker is None or marker.returncode or not closed_marker(marker.stdout):
             raise ValueError("malformed or unsupported portable protocol marker")
         return "v2"
     if (trusted_historical and run("merge-base", "--is-ancestor", LAST_LEGACY,

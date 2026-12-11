@@ -122,11 +122,19 @@ def linux_bounds(membership, mountinfo, read):
             try:
                 fields = read(absolute / "cpu.max").split()
             except FileNotFoundError:
-                # Linux exposes cpu.max to non-root cgroups only; absence on a
-                # visible hierarchy root is normal, not a missing leaf quota.
-                if rel != PurePosixPath("/") or "cpu" not in read(absolute / "cgroup.controllers").split():
-                    raise UnsupportedCPU("CPU quota interface is not visible") from None
-                continue
+                # A v2 child can exist without a local CPU interface: the
+                # parent's CPU limit still applies. Prove absent delegation
+                # from both metadata views before moving to that parent.
+                try:
+                    available = read(absolute / "cgroup.controllers").split()
+                    if rel == PurePosixPath("/") and "cpu" in available:
+                        continue
+                    if (rel != PurePosixPath("/") and "cpu" not in available
+                            and "cpu" not in read(absolute.parent / "cgroup.subtree_control").split()):
+                        continue
+                except FileNotFoundError:
+                    pass
+                raise UnsupportedCPU("CPU quota interface is not visible") from None
             if len(fields) != 2:
                 raise UnsupportedCPU("invalid cgroup v2 CPU quota")
             cap = _fraction(*fields, "max")
@@ -197,6 +205,30 @@ def linux_capacity():
                   model=model[1].strip() if model else "unknown")
 
 
+def windows_observed_job_bound(system_slots, eligible_slots, flags, value):
+    """Use a relative visible cap only when all possible parent rates agree on N."""
+    if not 1 <= eligible_slots <= system_slots:
+        raise UnsupportedCPU("inconsistent Windows process/system allocation")
+    # winnt.h: ENABLE=1, WEIGHT_BASED=2, HARD_CAP=4, NOTIFY=8, MIN_MAX_RATE=16.
+    mode = flags & ~8
+    cap = None
+    if mode == (1 | 4) and 1 <= value <= 10_000:
+        cap = Fraction(system_slots * value, 10_000)
+    elif mode == (1 | 16):
+        floor, ceiling = value & 0xffff, value >> 16
+        if not 1 <= floor <= ceiling <= 10_000:
+            raise UnsupportedCPU("malformed Windows job min/max rate")
+        cap = Fraction(system_slots * ceiling, 10_000)
+    elif not (mode == 0 and value == 0 or mode == (1 | 2) and 1 <= value <= 9):
+        raise UnsupportedCPU("malformed or unsupported Windows job CPU rate")
+    if eligible_slots == 1:
+        return [cap] if cap is not None else []
+    if cap is not None and cap < 2:
+        return [cap]  # At most one after integer flooring for every positive parent grant.
+    raise UnsupportedCPU("Windows job ancestor CPU restrictions cannot establish the allocated worker count")
+
+
+
 def windows_capacity():
     # Import only on Windows. The hosted supported topology is deliberately
     # one processor group, with currently observable process and CPU-set data.
@@ -259,13 +291,16 @@ def windows_capacity():
         assigned_job = boolean()
         if not in_job(current, None, c.byref(assigned_job)):
             raise UnsupportedCPU("Windows job membership unobservable")
+        rate = None
         if assigned_job.value:
-            # The NULL handle reports only the job associated with this
-            # process. Nested-parent CPU control cannot be ruled out from it.
-            rate, returned = (dword * 2)(), dword()
-            if not query_job(None, 15, c.byref(rate), c.sizeof(rate), c.byref(returned)):
+            # NULL returns the associated job, not an independently proven
+            # root. Interpret only observations that determine N regardless
+            # of any narrower positive grant by ancestors.
+            raw, returned = (dword * 2)(), dword()
+            if (not query_job(None, 15, c.byref(raw), c.sizeof(raw), c.byref(returned))
+                    or returned.value != c.sizeof(raw)):
                 raise UnsupportedCPU("Windows job CPU restriction is unreadable")
-            raise UnsupportedCPU("Windows job ancestor CPU restrictions are unobservable")
+            rate = tuple(raw)
         selected = set(read_query(process_sets, dword, dword, current))
         masks = read_query(process_masks, GroupAffinity, word, current)
         if len(masks) > 1 or any(mask.group != 0 or mask.reserved[:] != [0, 0, 0] for mask in masks):
@@ -306,15 +341,19 @@ def windows_capacity():
             offset += size
         if not selected <= found:
             raise UnsupportedCPU("process default CPU sets cannot be resolved")
-        return cores
+        bounds = windows_observed_job_bound(system.value.bit_count(), len(cores), *rate) if rate else []
+        return cores, bounds, rate
 
-    effective = observe()
-    if effective != observe():
+    effective, bounds, rate = observe()
+    if (effective, bounds, rate) != observe():
         raise UnsupportedCPU("Windows processor eligibility changed during observation")
     # Hypervisor/opaque topology is intentionally labeled vCPU on hosted
     # Windows. CPU-set core labels there don't assert host physical cores.
-    return result(set(effective), None, [], platform="windows",
-                  method="single-group-affinity+system-and-default-cpu-sets+vcpu",
+    method = "single-group-affinity+system-and-default-cpu-sets+vcpu"
+    if rate is not None:
+        method += "+observed-job-bounds-prove-one"
+    return result(set(effective), None, bounds, platform="windows",
+                  method=method,
                   model=os.environ.get("PROCESSOR_IDENTIFIER", "unknown"))
 
 

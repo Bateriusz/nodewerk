@@ -158,12 +158,26 @@ jobs:
         BASE_SHA: ${{ github.event.pull_request.base.sha }}
         EVENT: ${{ github.event_name }}
         PROFILE: ${{ inputs.delivery || 'none' }}
-    - name: Prove docs-only routing and schemas
+    - name: Prove docs-only routing and schemas with CPU-sized pytest
       run: |-
         python tools/schema_validator.py
-        python -m pip install pytest
-        python -m pytest -q tests/test_ci_product_plan.py
-      if: fromJSON(steps.select.outputs.plan).docs_only
+        python -m pip install -r ci/portable-pytest-requirements.txt
+        python -m tools.ci.portable_lane controls --role docs-plan --output build/nw53-docs-plan
+      env:
+        PLAN: ${{ steps.select.outputs.plan }}
+      if: steps.nw53-mode.outputs.mode == 'v2' && fromJSON(steps.select.outputs.plan).docs_only
+    - name: Retain docs-only allocation and selected control results
+      if: steps.nw53-mode.outputs.mode == 'v2' && fromJSON(steps.select.outputs.plan).docs_only
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw53-docs-plan-${{ github.run_id }}-${{ github.run_attempt }}
+        path: |
+          build/nw53-docs-plan/allocation.json
+          build/nw53-docs-plan/audit.json
+          build/nw53-docs-plan/scope.json
+          build/nw53-docs-plan/junit.xml
+        if-no-files-found: error
+        retention-days: 7
   portable-prep:
     needs: [plan]
     if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['portable-contracts'] && needs.plan.outputs.portable-mode == 'v2'
@@ -1387,11 +1401,27 @@ jobs:
         python-version: '3.12'
     - name: Verify planned revision and tree
       run: python tools/ci/product_plan.py check
-    - name: Install test runner
+    - name: Install historical test runner
+      if: needs.plan.outputs.portable-mode == 'v1'
       run: python -m pip install pytest
+    - name: Install pinned Windows command-control runner
+      if: needs.plan.outputs.portable-mode == 'v2'
+      run: python -m pip install -r ci/portable-pytest-requirements.txt
     - name: Check real Windows diagnostic and historical command behavior
-      if: inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).groups.compact
-      run: python -m pytest -q tests/test_ci_diagnostic_command.py tests/test_ci_workflow_separation.py::test_historical_diagnostic_prefix_runs_the_original_command
+      if: needs.plan.outputs.portable-mode == 'v2' && inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).groups.compact
+      run: python -m tools.ci.portable_lane controls --role windows-diagnostic --output build/nw53-win-diagnostic
+    - name: Retain Windows allocation and selected command-control results
+      if: needs.plan.outputs.portable-mode == 'v2' && inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).groups.compact
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw53-windows-diagnostic-${{ github.run_id }}-${{ github.run_attempt }}
+        path: |
+          build/nw53-win-diagnostic/allocation.json
+          build/nw53-win-diagnostic/audit.json
+          build/nw53-win-diagnostic/scope.json
+          build/nw53-win-diagnostic/junit.xml
+        if-no-files-found: error
+        retention-days: 7
     - uses: ./.github/actions/windows-build
     - name: Configure NW-07 release build
       run: cmake --preset nw07-release -DNW_ENFORCE_PINNED_TOOLCHAIN=ON
