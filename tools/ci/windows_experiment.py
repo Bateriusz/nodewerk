@@ -143,12 +143,15 @@ def describe(plan, identity, configurations):
     return {**value, "digest": digest(value)}
 
 
-def verify(spec, attempt, receipts, observations):
+def verify(plan, identity, configurations, attempt, receipts, observations):
     """Compare disjoint complete evidence to independently obtained metadata.
 
+    Always reconstruct from the authenticated plan and closed configuration;
+    a serialized or caller-supplied specification is not verification input.
     V1 consumes a local observation fixture only; wire/API acquisition and
     payload-byte verification are not implemented or eligible to produce CI PASS.
     """
+    spec = describe(plan, identity, configurations)
     require(closed(attempt, ("run", "attempt")) and all(matches(NUMBER, x) for x in attempt.values()),
             "invalid run attempt")
     require(type(receipts) is list and type(observations) is list, "wrong evidence form")
@@ -239,9 +242,9 @@ def main(argv=None):
         require(len(value) == len(pairs), "duplicate stock plan key")
         return value
     plan = json.loads(raw, object_pairs_hook=unique)
-    spec = describe(plan, checkout_identity(plan), read(args.variants))
-    payload = spec if args.command == "describe" else verify(
-        spec, read(args.attempt), read(args.receipts), read(args.observations))
+    identity, variants = checkout_identity(plan), read(args.variants)
+    payload = describe(plan, identity, variants) if args.command == "describe" else verify(
+        plan, identity, variants, read(args.attempt), read(args.receipts), read(args.observations))
     print(json.dumps(payload, sort_keys=True, separators=(",", ":")))
 
 

@@ -94,7 +94,7 @@ def test_closed_scope_cannot_rename_checkout_or_omit_source():
 def test_complete_attempt_evidence_is_only_a_fixture_result():
     value = experiment.describe(plan(), SOURCE, CONFIGS)
     receipts, observations = evidence(value)
-    report = experiment.verify(value, ATTEMPT, list(reversed(receipts)), observations)
+    report = experiment.verify(plan(), SOURCE, CONFIGS, ATTEMPT, list(reversed(receipts)), observations)
     assert report["enabled"] is False and report["evidence_rows"] == len(receipts)
     assert report["claim"] == "local protocol consistency only, not qualification"
 
@@ -139,7 +139,7 @@ def test_independent_check_refuses_partial_foreign_or_failed_result(bad):
     elif bad == "duplicate-job":
         observations[0]["producer"] = observations[1]["producer"]
     with pytest.raises(ValueError):
-        experiment.verify(value, ATTEMPT, receipts, observations)
+        experiment.verify(plan(), SOURCE, CONFIGS, ATTEMPT, receipts, observations)
 
 
 def test_actions_invocation_is_disabled_before_reading_any_inputs():
@@ -150,3 +150,16 @@ def test_actions_invocation_is_disabled_before_reading_any_inputs():
                             capture_output=True, text=True, timeout=15)
     assert result.returncode != 0 and not result.stdout
     assert "experiment execution not enabled" in result.stderr
+
+@pytest.mark.parametrize("forgery", ["erase-all-arms", "replace-pinned-obligation"])
+def test_proof_cannot_supply_or_rewrite_the_verifiers_expected_graph(forgery):
+    value = experiment.describe(plan(), SOURCE, CONFIGS)
+    if forgery == "erase-all-arms":
+        value["arms"].clear()
+    else:
+        value["arms"]["stock"]["cpu-reference.0"] = ["stock:does-not-exist"]
+    receipts, observations = evidence(value)
+    # The attacker's receipts reuse the authentic spec digest even though
+    # they were built from a self-consistent forged graph.
+    with pytest.raises(ValueError, match="wrong evidence cardinality|extra, skipped"):
+        experiment.verify(plan(), SOURCE, CONFIGS, ATTEMPT, receipts, observations)
