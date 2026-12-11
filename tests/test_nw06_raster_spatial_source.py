@@ -343,6 +343,13 @@ def test_real_windows_spatial_studio_export_and_native_reader(tmp_path, monkeypa
     assert facts == release_inputs.configuration(build)
     checker = build / "nw06_capability_check.exe"
     assert checker.is_file() and not checker.is_symlink()
+    # Each ordinary PE specializes manifest-dependent compile flags. Reuse
+    # one private generated-player root, preserving the authenticated generic
+    # template/checker configuration and its separate audio-OFF contract.
+    procedural_build = tmp_path / "shared-spatial-procedural-build"
+    assert procedural_build.resolve() != build.resolve() and not procedural_build.exists()
+    procedural_settings = export.ExportSettings(byte_ceiling=None, player_template=str(template),
+                                                specialized_build_root=str(procedural_build))
     session = editor.GraphEditorSession.open(FIXTURES / "neutral-filter-a.nwgraph")
     recipe = json.loads(session.parameter("render", "rgb_filter")[0])
     recipe["output_gain_code"] = 128
@@ -351,7 +358,7 @@ def test_real_windows_spatial_studio_export_and_native_reader(tmp_path, monkeypa
     reopened = editor.GraphEditorSession.open(saved)
     assert reopened.semantic_digest_canonical and reopened.semantic_digest == session.semantic_digest
     result = reopened.export(tmp_path / "windows-export",
-        settings=export.ExportSettings(byte_ceiling=None, player_template=str(template)), dxc_executable=str(dxc))
+        settings=procedural_settings, dxc_executable=str(dxc))
     artifact = result.artifacts[wire.COMMON_PROFILE_ID]
     model = wire.decode_package(artifact.package_bytes, allow_dev=False)
     assert model.flags == 1 and len(ownership.parse_ownership(model).banks) == 1
@@ -366,6 +373,11 @@ def test_real_windows_spatial_studio_export_and_native_reader(tmp_path, monkeypa
     checked = subprocess.run([str(checker), str(packages[0])], cwd=ROOT, check=True,
                              capture_output=True, text=True, timeout=30)
     assert checked.stdout == checker_output(model) and not checked.stderr
+    assert facts == release_inputs.configuration(build)
+    procedural_facts = release_inputs.configuration(procedural_build)
+    shipping.verify_build_facts(procedural_facts, {"source": source}, ROOT, native=True)
+    assert procedural_facts["tools"] == facts["tools"]
+    assert procedural_facts["effective"]["NW_GENERATED_PLAYER_AUDIO"] == "OFF"
 
     originals = projection_witness.authenticated_sources()
     current = projection_witness.current_sources(originals)
@@ -396,7 +408,7 @@ def test_real_windows_spatial_studio_export_and_native_reader(tmp_path, monkeypa
     for label, extent in (("FHD", (1920, 1080)), ("QHD", (2560, 1440))):
         reopened = reopen_projection("start004-" + label, extent)
         result = reopened.export(tmp_path / ("windows-start004-" + label),
-            settings=export.ExportSettings(byte_ceiling=None, player_template=str(template)), dxc_executable=str(dxc))
+            settings=procedural_settings, dxc_executable=str(dxc))
         artifact = result.artifacts[wire.COMMON_PROFILE_ID]
         model = wire.decode_package(artifact.package_bytes, allow_dev=False)
         projection_witness.direct_model(reopened.document, model)
@@ -415,6 +427,8 @@ def test_real_windows_spatial_studio_export_and_native_reader(tmp_path, monkeypa
         checked = subprocess.run([str(checker), str(packages[0])], cwd=ROOT, check=True,
                                  capture_output=True, text=True, timeout=30)
         assert checked.stdout == checker_output(model) and not checked.stderr
+        assert facts == release_inputs.configuration(build)
+        assert procedural_facts == release_inputs.configuration(procedural_build)
 
     # The direct UHD negative reaches all 34 real shader compiles before the
     # ordinary buffer admission fails. Observe calls without replacing their
@@ -434,12 +448,13 @@ def test_real_windows_spatial_studio_export_and_native_reader(tmp_path, monkeypa
         observed.setattr(compiler, "compile_generated_shader", observe_compile)
         with pytest.raises(wire.PackageValidationError, match=r"buffer resource 'output' size 132710400 is outside 1\.\.67108864"):
             reopened.export(failed_output,
-                settings=export.ExportSettings(byte_ceiling=None, player_template=str(template)), dxc_executable=str(dxc))
+                settings=procedural_settings, dxc_executable=str(dxc))
     expected = [(role.generated.hlsl_sha256, role.generated.entry_point, role.generated.target)
                 for role in raster.lower_program(reopened.document).shaders]
     assert len(compiled) == 34 and compiled == list(dict.fromkeys(expected))
     assert not list(failed_output.rglob("*.nwp")) and not list(failed_output.rglob("*.exe"))
     assert facts == release_inputs.configuration(build)
+    assert procedural_facts == release_inputs.configuration(procedural_build)
 
     # The complete current master has the existing CFA1 UHD allowance. Use
     # the production catalog/source kit and the real CLI film linker, which
@@ -469,6 +484,7 @@ def test_real_windows_spatial_studio_export_and_native_reader(tmp_path, monkeypa
     player.parent.mkdir()
     film_build = work / "shared-film-build"
     assert film_build.resolve() != build.resolve() and not film_build.exists()
+    assert film_build.resolve() != procedural_build.resolve()
     subprocess.run([sys.executable, str(ROOT / "tools/nodewerkc.py"), "export", str(graph), str(player),
                     "--render-profile", "2160p", "--dxc", str(dxc), "--film-build-dir", str(film_build)],
                    cwd=ROOT, check=True)
@@ -481,6 +497,7 @@ def test_real_windows_spatial_studio_export_and_native_reader(tmp_path, monkeypa
     shipping.verify_build_facts(film_facts, {"source": source}, ROOT, native=False)
     assert film_facts["effective"]["NW_BUILD_AUDIO"] == "ON"
     assert facts["effective"]["NW_BUILD_AUDIO"] == "OFF" and facts == release_inputs.configuration(build)
+    assert procedural_facts == release_inputs.configuration(procedural_build)
     report = json.loads((out / "UHD/composition.json").read_bytes())
     assert report["native_assets_verified"] is True
     raw = (out / "UHD/film.nwp").read_bytes()
