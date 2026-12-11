@@ -49,3 +49,52 @@ the actual manual route for the complete original full proof. The full
 proof's 360 s work / 5 s fence / 30 s cleanup and all [#203
 claims](https://github.com/Bateriusz/nodewerk/issues/203#issuecomment-7622704865)
 are not moved or relaxed here.
+
+## Prepared preview workflow — dispatch remains on HOLD
+
+Draft #219 adds one off-by-default operation to the already registered
+**Qualification Artifacts** workflow: **start004-small-preview**. No
+existing scope is relabeled or routed into it; an old scope with preview
+fields, or the preview with a historical run, fails. The new operation does
+not run on push, pull request, schedule, readiness, or a default invocation.
+It is neither the existing stock 23/7 owner nor a qualifying result.
+
+A future authorized maintainer would select the exact Draft #219 source
+branch nw-44/start004-small-witness, profile start004-small-preview, PR
+219, empty qualified_run and the separately reviewed full source/head,
+actual main parent, current two-parent synthetic merge, and tested tree.
+The pre-checkout Linux authorizer requires the open same-repository Draft,
+immutable current head/ref/base, ordered merge parents, and identical
+candidate-head and tested-merge trees. Each worker verifies its local
+checkout before using the hypervisor or portable-tool cache. If GitHub's
+registered launcher does not accept the branch-specific new inputs, or if
+an exact authorized maintainer is unavailable, **stop**. This Draft does
+not authorize a main dispatch, legacy input reuse, or default-branch
+registration change.
+
+The serial standard Windows job has a 34-minute outer cap, with 5 minutes
+for pinned tool setup, 4 minutes for Graphics Tools, 15 minutes for the
+runner step, and separate 2-minute seal and upload attempts. The runner's
+soft work cap is 775 seconds, shared three-session cap at most 95 seconds,
+with 25 seconds reserved for process retirement and an unchanged 5000 ms
+fence. Archive evidence is bounded at 64 MiB plus a 64 KiB container
+allowance; retain seven days. Raw frames and the receipt precede large
+optional failure evidence. Oversized/partial attempts remain red, and a
+runner killed before archival cannot masquerade as a passed preview.
+Auth/verifier jobs have 3/5 minute caps. An external queue limit and
+authorized operator still require approval before any launch. These are
+limits, not elapsed forecasts; the VM disposes of private build scratch.
+
+The preview's separate reader-only provenance binds the actual stock
+NW04 runtime headers, built reader, bootstrap/CMake/DXC tool identities,
+source, package, adapter/driver records and first raw failure. Three
+serial native sessions use ordinary compiler inputs and stock validation.
+The Linux verifier retrieves the current run/attempt's immutable upload
+by ID, checks exact upload/manifest and file digests, then independently
+checks ordinary packages, native lifecycle/command journal and each
+retained raw color/plate comparison. A failure cannot qualify via the
+upload alone. Local tests use synthetic raw/metadata and mock the
+Windows NWP/PE effects; the real workflow/provider, provisioning,
+PowerShell runtime, native proof, budget fit and active manual dispatch
+remain unverified. The full stock qualification, old gate and all
+physical/shipping claims remain untouched.
