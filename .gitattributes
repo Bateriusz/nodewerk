@@ -220,6 +220,7 @@ tools/nw20/sopho_trajectory.py text eol=lf
 
 # Neutral whole-film CI compares exact input and toolchain bytes across hosts.
 fixtures/whole_film/*.json text eol=lf
+fixtures/nw06/retained-clothing/silent-clock.song.json text eol=lf
 benchmarks/toolchain-manifest.v1.json text eol=lf
 
 # The joint headless verifier authenticates these checked-out bytes against Git.

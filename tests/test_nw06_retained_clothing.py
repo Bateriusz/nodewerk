@@ -1,5 +1,6 @@
 """Full authored facades against the reviewed source facts, without native claims."""
 from collections import Counter
+from copy import deepcopy
 import json
 from pathlib import Path
 import sys
@@ -13,6 +14,36 @@ import nw06_retained as retained
 import nw06_retained_mesh as mesh
 
 FOLDER = ROOT / "samples/debris-village-study"
+
+
+def test_retained_v2_catalog_matches_authored_ports_and_rejects_other_versions():
+    import nw06_retained_contract as contract
+    from schema_validator import SchemaValidationError, validate_instance
+
+    catalog = json.loads((ROOT / "schemas/nw06-operator-contracts.v1.json").read_text())
+    schema = json.loads((ROOT / "schemas/nw06-operator-contracts.schema.json").read_text())
+    validate_instance(catalog, schema)
+    records = {(row["operator_id"], row["operator_version"]): row for row in catalog["operators"]}
+    assert len(records) == len(catalog["operators"])
+    types = {"mesh": "mesh_recipe", "texture": "texture_recipe", "image": "render_image"}
+    for version, specs, optional in (("1.0.0", contract.OPERATORS, contract.OPTIONAL_INPUTS),
+                                     ("2.0.0", contract.V2_OPERATORS, contract.V2_OPTIONAL_INPUTS)):
+        for identity, (_, _, inputs, parameters) in specs.items():
+            row = records[identity, version]
+            assert {p["name"]: p["type"] for p in row["parameters"]} == parameters
+            assert all(p["required"] for p in row["parameters"])
+            assert {p["port"]: (p["logical_type"], p["residency"]) for p in row["inputs"]} == {
+                name: (types[kind], residency) for name, (kind, residency) in inputs.items()}
+            assert {p["port"] for p in row["inputs"] if p.get("optional")} == set(optional.get(identity, ()))
+    invalid = deepcopy(catalog)
+    next(row for row in invalid["operators"] if row["operator_id"] == "nw.render.multipart")["operator_version"] = "2.0.0"
+    with pytest.raises(SchemaValidationError, match="1.0.0"):
+        validate_instance(invalid, schema)
+    invalid = deepcopy(catalog)
+    records = [row for row in invalid["operators"] if row["operator_id"] == "nw.render.retained_passes"]
+    records[-1]["operator_version"] = "3.0.0"
+    with pytest.raises(SchemaValidationError):
+        validate_instance(invalid, schema)
 
 
 @pytest.fixture(scope="module")
