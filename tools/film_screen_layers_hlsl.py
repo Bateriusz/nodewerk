@@ -45,6 +45,37 @@ def _track(layer, index):
     return f"uint3 nwSLTrack{index}(uint t){{\n{branch(0,len(ticks))}\n}}"
 
 
+# Keep other renderers and historical short/long tracks on the existing tree.
+_RASTER_STEP_MIN = 2049
+_RASTER_STEP_MAX = 4096
+_RASTER_STEP_PROBES = 12
+
+
+def _raster_step_table(layer, index):
+    count = len(layer.ticks)
+    packed = []
+    for offsets in layer.offsets:
+        r, g, b = (_code(base + off) for base, off in zip(layer.base, offsets, strict=True))
+        packed.append(r | (g << 8) | (b << 16))
+    ticks = "nwSLTicks" + str(index)
+    codes = "nwSLPacked" + str(index)
+
+    def array(name, values):
+        return f"static const uint {name}[{count}]={{" + ",".join(f"{v}u" for v in values) + "};"
+
+    return f"""{array(ticks, layer.ticks)}
+{array(codes, packed)}
+uint3 nwSLTrack{index}(uint t){{
+    uint lo=0u,hi={count}u;
+    [loop]
+    for(uint probe=0u;probe<{_RASTER_STEP_PROBES}u && hi-lo>1u;++probe){{
+        uint mid=(lo+hi)>>1u;
+        if(t<{ticks}[mid])hi=mid;else lo=mid;
+    }}
+    uint rgb={codes}[lo];
+    return uint3(rgb&255u,(rgb>>8u)&255u,(rgb>>16u)&255u);
+}}"""
+
 _MATH = """uint nwSLCode(int a,int b,uint base,float alpha){
     precise float aa=float(a)*0.0000152587890625;
     precise float bb=float(b)*0.0000152587890625;
@@ -56,14 +87,19 @@ _MATH = """uint nwSLCode(int a,int b,uint base,float alpha){
 }"""
 
 
-def shader_source(layers, width, height):
+def shader_source(layers, width, height, *, raster_step_tables=False):
     if not layers:
         return ""
     if type(width) is not int or type(height) is not int or not (0<width<=0xffffffff and 0<height<=0xffffffff):
         raise ValueError("screen_layers: invalid raster")
     rows = [MARKER, "#if FILM_CAPTURE_DEPTH || defined(INLINE_RAY)",
             "#error screen_layers requires ordinary opaque Common color", "#endif", _MATH]
-    rows.extend(_track(layer,i) for i,layer in enumerate(layers))
+    for i, layer in enumerate(layers):
+        if (raster_step_tables and layer.blend == "multiply" and layer.interpolation == "step"
+                and _RASTER_STEP_MIN <= len(layer.ticks) <= _RASTER_STEP_MAX):
+            rows.append(_raster_step_table(layer, i))
+        else:
+            rows.append(_track(layer, i))
     rows.append("float3 nwSLApply(float3 color,uint2 pixel,uint t){")
     for i,layer in enumerate(layers):
         l,top,r,b = layer.bounds(width,height)
