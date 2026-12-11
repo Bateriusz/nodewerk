@@ -250,6 +250,10 @@ bool FormatSatisfiesUsage(const QueriedFormatCapability& format,
     if (usage == "uav") {
         return dimension_supported && format.unordered_access;
     }
+    if (usage == "uav_srv") {
+        return dimension_supported && format.shader_resource &&
+               format.unordered_access;
+    }
     if (usage == "rtv") {
         return dimension_supported && format.render_target;
     }
