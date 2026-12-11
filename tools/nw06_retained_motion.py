@@ -174,13 +174,14 @@ def read(document):
     def upstream(node, port, operator, version, output):
         pair = node.inputs.get(port)
         source = nodes.get(pair[0]) if pair and len(pair) == 2 else None
-        if (source is None or pair[1] != output or source.operator_id != operator or source.version != version or
+        versions = (version,) if isinstance(version, str) else version
+        if (source is None or pair[1] != output or source.operator_id != operator or source.version not in versions or
                 source.history is not None or source.node_id in reached):
             retained.fail(node.node_id, 'unexpected or shared producer on '+port)
         reached.add(source.node_id)
         return source
 
-    render = upstream(present, 'image', 'nw.render.retained_passes', '5.0.0', 'image')
+    render = upstream(present, 'image', 'nw.render.retained_passes', ('5.0.0', '6.0.0'), 'image')
     required = {'texture', 'mesh', 'model_transform'}
     if (set(render.inputs) not in (required, required | {'scene_translation'}) or
             render.frequency != 'frame' or render.residency != 'gpu'):
@@ -209,7 +210,7 @@ def read(document):
         _translation_only(common, 'scene_translation')
     # Use the unchanged, explicit v3 mesh/image/material/camera admission.
     projected = deepcopy(document)
-    # Native-equivalent V5 numeric spellings are already validated above.
+    # Native-equivalent numeric spellings are already validated above.
     # Feed their values to the unchanged V3 implementation, whose historical
     # source grammar deliberately remains separate from the new consumer.
     projected.nodes[render.node_id].params['duration_ticks'] = [str(values['duration_ticks'])]
@@ -219,7 +220,9 @@ def read(document):
         if pair is not None:
             del projected.nodes[pair[0]]
     projected.nodes[render.node_id].version = '3.0.0'
-    base = static.read(projected)
+    # The explicit source version selects validated per-row light policy;
+    # no placeholder directional row or new package version is synthesized.
+    base = static.read(projected, _independent_lights=render.version == '6.0.0')
     _camera_bound(base.camera)
     active = mesh.assembly_faces(base.assembly, triangle_limit=abi.MAX_V2_PRODUCER_TRIANGLES)
     radius = static._checked_geometry(base.assembly, active, radius=True)

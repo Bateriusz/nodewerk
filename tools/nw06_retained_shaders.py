@@ -600,13 +600,22 @@ float ShadowLoad(uint face,int2 pixel){
     float depth={f(far/(far-near))}-{f(near*far/(far-near))}/z;
     int2 pixel=clamp(int2(floor(uv*512.0)),0,511);return depth<=ShadowLoad(face,pixel)+{f(scene.lights['shadow_bias'])}?1.0:0.0;
 }}
-float4 RetainedLightPS(RetainedVarying i):SV_Target0{{
+"""
+    shadow_bindings="".join(f"Texture2D<float> Shadow{i}:register(t{2+i});\n" for i in range(6))
+    visibility="Visible(i.world)"
+    if row.get("shadow", True) is False:
+        # Source6 keeps the existing owned shadow resources/draws. Only this
+        # light's pixel specialization omits their reads and uses visibility1.
+        body=""
+        shadow_bindings=""
+        visibility="1.0"
+    body+=f"""float4 RetainedLightPS(RetainedVarying i):SV_Target0{{
     float lambert=max(0.0,dot(Unit(i.normal),{illumination}));
     float att=Attenuate(.5+(i.model-{v(c4)})/{f(2*row['range'])});
-    return float4(saturate({v(row['rgb'])}*{f(row['gain'])}*lambert*att*Visible(i.world)),0);
+    return float4(saturate({v(row['rgb'])}*{f(row['gain'])}*lambert*att*{visibility}),0);
 }}
 """
-    return HEADER+VARYING+UNIT+"Buffer<uint> Attenuation:register(t1);\n"+"".join(f"Texture2D<float> Shadow{i}:register(t{2+i});\n" for i in range(6))+ATTEN_SAMPLE+body
+    return HEADER+VARYING+UNIT+"Buffer<uint> Attenuation:register(t1);\n"+shadow_bindings+ATTEN_SAMPLE+body
 
 
 def post_pixel():
