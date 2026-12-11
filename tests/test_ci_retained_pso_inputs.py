@@ -168,8 +168,20 @@ def _model():
     return NS(shaders=shaders, root_signatures=roots, initialization=init), owner
 
 
-def test_original_role_resolution_uses_owned_dispatch_not_shader_name():
+def test_original_role_resolution_uses_owned_dispatch_not_shader_name(monkeypatch):
     model, owner = _model()
+    monkeypatch.syspath_prepend(str(inputs.TOOLS))
+    model.resources=[]
+    plan=inputs.context_plan(model)
+    assert len(plan["instructions"])==len(model.initialization)
+    assert [r["ordinal"] for r in plan["instructions"]]==list(range(len(model.initialization)))
+    dispatch=next(op for op in model.initialization if op.opcode=="init.dispatch")
+    changed=deepcopy(dispatch)
+    changed.operands[3].value=92 if dispatch.operands[3].value!=92 else 41
+    assert inputs.instruction_digest(dispatch)!=inputs.instruction_digest(changed)
+    table=next(op for op in model.initialization if op.opcode=="init.set_descriptor_table")
+    changed=deepcopy(table);changed.operands[1].value="sampler"
+    assert inputs.instruction_digest(table)!=inputs.instruction_digest(changed)
     seq = inputs.projection(model)
     roles = inputs.retained_roles(model, owner, seq)
     assert [roles[k]["shader"] for k in ("G1", "G2", "receiver")] == [41, 92, 71]

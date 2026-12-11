@@ -450,6 +450,19 @@ def context_instruction(row,window,live,objects,exit_code,diagnostics):
     creations=[t for t in window if t["event"]=="object"]
     reuse=[t for t in window if t["event"]=="reuse"]
     res=[t for t in window if t["event"]=="resource"]
+    creation_calls={"CreateRootSignature","CreateComputePipelineState","CreateGraphicsPipelineState",
+                    "CreateCommandSignature","CreateCommittedResource","CreatePlacedResource","CreateSampler"}
+    want_creations={
+        "init.create_root_signature":{"CreateRootSignature"},
+        "init.create_pipeline":{"CreateComputePipelineState"},
+        "init.create_graphics_pipeline":{"CreateGraphicsPipelineState","CreateCommandSignature"},
+        "init.create_graphics_pipeline_state":{"CreateGraphicsPipelineState","CreateCommandSignature"},
+        "init.create_resource":{"CreateCommittedResource","CreatePlacedResource","CreateSampler"},
+    }.get(name,set())
+    observed_creations=[t["operation"] for t in ends if t["operation"] in creation_calls]
+    if not set(observed_creations)<=want_creations or len(observed_creations)!=len(set(observed_creations)):
+        return False
+    if any(t["operation"]=="release" for t in creations):return False
     groups=[];allowed=set()
     if row["retained_flush"]:
         groups+=RETAINED_CHAIN
@@ -480,6 +493,9 @@ def context_instruction(row,window,live,objects,exit_code,diagnostics):
         if (o["ordinal"],o["operation"],o["id"],o["reused"])!=(ordinal,"compute",p["id"],u["reused"]):return False
         if not o["object_id"] or (prior is not None and prior!=o["object_id"]) or (prior is None and o["object_id"] in objects):return False
         if window.index(p)>window.index(u) or window.index(u)>window.index(o):return False
+        if not prior:
+            matching=[t for t in ends if t["operation"]=="CreateComputePipelineState"]
+            if len(matching)!=1 or not window.index(u)<window.index(matching[0])<window.index(o):return False
         live[key]=o["object_id"];objects.add(o["object_id"])
     elif name in ("init.create_graphics_pipeline","init.create_graphics_pipeline_state"):
         groups.append({"CreateGraphicsPipelineState"});allowed.update(("CreateGraphicsPipelineState","CreateCommandSignature"))
@@ -487,6 +503,8 @@ def context_instruction(row,window,live,objects,exit_code,diagnostics):
             if len(creations)!=1 or len(payloads)!=2:return False
             o=creations[0]
             if (o["ordinal"],o["operation"],o["id"],o["reused"])!=(ordinal,"graphics",payloads[0]["id"],0) or not o["object_id"] or o["object_id"] in objects:return False
+            matching=[t for t in ends if t["operation"]=="CreateGraphicsPipelineState"]
+            if len(matching)!=1 or window.index(matching[0])>=window.index(o):return False
             objects.add(o["object_id"])
     elif name=="init.create_resource":
         resource=row["resource"]
@@ -513,6 +531,11 @@ def context_instruction(row,window,live,objects,exit_code,diagnostics):
         if res and window.index(res[0])>window.index(failing[0]):return False
         return scoped_failure(window,ends,exit_code,allowed,groups=groups)
     if payloads!=expected or any(t["hr"]>=0x80000000 for t in ends):return False
+    if name=="init.create_resource":
+        if len(observed_creations)!=1:return False
+        if res:
+            creation=next(t for t in ends if t["operation"]==observed_creations[0])
+            if window.index(res[0])>=window.index(creation):return False
     if not ordered_calls(ends,groups):return False
     if row["retained_flush"] and not fence_receipt(window,ordinal):return False
     # Creation payloads must precede their API result; creation and reuse
@@ -520,8 +543,8 @@ def context_instruction(row,window,live,objects,exit_code,diagnostics):
     for p in payloads:
         operation={"root":"CreateRootSignature","compute":"CreateComputePipelineState",
                    "vertex":"CreateGraphicsPipelineState","pixel":"CreateGraphicsPipelineState"}[p["operation"]]
-        matching=[t for t in ends if t["operation"]==operation]
-        if matching and (len(matching)!=1 or window.index(p)>window.index(matching[0])):return False
+        matching=[t for t in window if t["event"]=="call" and t["operation"]==operation and t["phase"]=="begin"]
+        if matching and (len(matching)!=1 or window.index(p)>=window.index(matching[0])):return False
     return True
 
 
@@ -585,12 +608,15 @@ def context_receipt(id_,trace,exit_code,scratch,diagnostics):
         finish=[i for i,t in enumerate(after) if t=={**marker,"phase":"end"}]
         if len(finish)!=1:return False
         i=finish[0];window=after[1:i]
-        frames=[t for t in after[i+1:] if t["event"]=="context_frame"]
-        if len(frames)!=1 or frames[0]["exit"]!=exit_code:return False
+        frames=[t for t in after if t["event"]=="context_frame"]
+        if len(frames)!=1 or i+1>=len(after) or after[i+1]!=frames[0] or frames[0]["exit"]!=exit_code:return False
+        if any(t["event"] in ("instruction","context_init","context_frame","context_boundary","payload","resource","object","completed") for t in window):return False
         ends=context_calls(window,0xffffffff)
-        if exit_code:
-            return scoped_failure(window,ends,exit_code,{"Present","Signal","FenceRetirement"},groups=FRAME_CHAIN) and not any(t["event"]=="completed" for t in after)
         frame=frames[0]
+        if exit_code:
+            presents=[t for t in ends if t["operation"]=="Present"]
+            if len(presents)>1 or frame["presented"]!=sum(t["hr"]==0 for t in presents):return False
+            return scoped_failure(window,ends,exit_code,{"Present","Signal","FenceRetirement"},groups=FRAME_CHAIN) and not any(t["event"]=="completed" for t in after)
         if (frame["presented"],frame["native"],frame["width"],frame["height"],frame["software"])!=(1,1,1920,1080,0):return False
         if not ordered_calls(ends,FRAME_CHAIN) or not fence_receipt(window,0xffffffff):return False
         if any(t["hr"]>=0x80000000 for t in ends):return False

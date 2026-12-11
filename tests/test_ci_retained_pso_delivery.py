@@ -258,6 +258,7 @@ def test_retained_pso_context_requires_actual_config_failure_or_present(tmp_path
     frame_end=next(i for i,t in enumerate(disconnected) if t.get("operation")=="Present" and t.get("phase")=="end")
     disconnected[frame_end]["hr"]=0x80004005
     disconnected[-2]["exit"]=35
+    disconnected[-2]["presented"]=0
     disconnected.pop()
     assert collect.context_receipt("C01",disconnected,35,tmp_path,{})
     disconnected=[t for t in disconnected if not (t.get("operation")=="ExecuteCommandLists" and t.get("ordinal")==0xffffffff)]
