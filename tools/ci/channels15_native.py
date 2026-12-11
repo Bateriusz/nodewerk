@@ -1,4 +1,4 @@
-"""Thirteen bounded channels15 captures through the existing Bunt/Theta reader.
+"""Sixteen bounded channels15 captures through the existing Bunt/Theta reader.
 
 Three ordinary color captures test initialization, in-place reload and cold
 equality. The fourth replaces only the final output shader to expose selected
@@ -8,6 +8,8 @@ Four further ordinary RDL3 captures check static lit consumers, edit/reload,
 source15 mip sampling and the six-cube BWSquare source assembly.
 Five ordinary RDL5 captures then check finite affine motion, shadows/normals,
 the shared source clock and an exact A/B/A seek in two existing-reader sessions.
+Three source6 neutral captures append independent light/shadow policy, full
+INIT replay on hot reload and exact cold equality. The old 13-frame prefix is retained.
 """
 from __future__ import annotations
 
@@ -37,6 +39,7 @@ FIXTURES = ROOT / "fixtures/graphs/channels15"
 WIDTH, HEIGHT, TICK = 64, 64, 0
 FRAME_BYTES = WIDTH * HEIGHT * 16
 FRAME_BUDGET = 13
+TOTAL_FRAME_BUDGET = 16
 COMMAND_SECONDS = 360
 CLEANUP_SECONDS = host.CLEANUP_SECONDS
 SOURCES = ("neutral-colors", "neutral-colors-edited", "bwsquare-producer-source")
@@ -51,6 +54,14 @@ MOTION_HASHES = {
     "motion-lit-spec.json": "2f4a3ef56543da7ad9221541cd8b97938f6914587e50f57de2849e50d1dae648",
 }
 CAPTURE_BYTES = 4 * FRAME_BYTES + 6 * 96 * 96 * 16 + 3 * 256 * 192 * 16
+TOTAL_CAPTURE_BYTES = CAPTURE_BYTES + 3 * 96 * 96 * 16
+TWO_LIGHT_SOURCES = ("neutral-two-point", "neutral-two-point-edited")
+TWO_LIGHT_HASHES = {
+    "neutral-two-point.nwgraph": "b00288bd45e50fea9b0a907b64370aa856572631d3eeab7732d3f1c8b6f0c0e4",
+    "neutral-two-point-edited.nwgraph": "46323b8d3a1166aea7c05da5e99fc8fd3b986e3012b38b7e5f4ef6c0443f326e",
+    "bwsquare-two-point-source.nwgraph": "7758b5b2d2387c8146c4cff3473fe85f6713473f16f6e43ac54222611a1f7f44",
+    "two-light-spec.json": "c6795182b4c1695b8fe38a392ab995af5cb271a180b0217aa50bd6c0ce66fd6b",
+}
 PROOF_INPUTS = frozenset({
     "fixtures/graphs/channels15/neutral-colors.nwgraph",
     "fixtures/graphs/channels15/neutral-colors-edited.nwgraph",
@@ -64,6 +75,10 @@ PROOF_INPUTS = frozenset({
     "fixtures/graphs/channels15/neutral-motion-lit.nwgraph",
     "fixtures/graphs/channels15/bwsquare-motion-source.nwgraph",
     "fixtures/graphs/channels15/motion-lit-spec.json",
+    "fixtures/graphs/channels15/neutral-two-point.nwgraph",
+    "fixtures/graphs/channels15/neutral-two-point-edited.nwgraph",
+    "fixtures/graphs/channels15/bwsquare-two-point-source.nwgraph",
+    "fixtures/graphs/channels15/two-light-spec.json",
 })
 
 
@@ -496,6 +511,117 @@ def run_motion(args, reader, receipt, deadline):
     need(host.digest(spec_path) == receipt["motion_spec_sha256"], "motion specification changed")
 
 
+def check_two_light(raw, spec, source):
+    groups = [row for row in spec["pixel_controls"] if (row["source"], row["tick"]) == (source, 6000)]
+    need(len(groups) == 1, "missing or duplicate two-light control group")
+    controls = groups[0]
+    need(tuple(controls["extent"]) == STATIC_NEUTRAL_EXTENT and controls["tolerance_codes"] == 2 and
+         len(controls["pixels"]) == 12, "two-light extent/count/tolerance differs")
+    pixels = static_codes(raw, STATIC_NEUTRAL_EXTENT)
+    observed = []
+    for row in controls["pixels"]:
+        x, y = row["pixel"]
+        actual = pixels[x + 96 * y]
+        need(all(abs(a-b) <= 2 for a, b in zip(actual, row["rgba8"])),
+             f"two-light {source} control {x},{y} differs: {actual}")
+        observed.append({"pixel": [x, y], "rgba8": list(actual)})
+    x, y = controls["base_pixel"]["pixel"]
+    need(pixels[x + 96 * y] == tuple(controls["base_pixel"]["rgba8"]), "two-light uncovered base differs")
+    return observed
+
+
+def check_two_light_edit(original, edited, before_program, after_program):
+    for field in ("resources", "parameters", "root_signatures", "initialization", "frame"):
+        need(getattr(original, field) == getattr(edited, field), "shadow edit changed the fixed program")
+    need(len(original.shaders) == len(edited.shaders) == len(before_program.shaders) == len(after_program.shaders) == 58,
+         "two-light neutral shader count differs")
+    source_changes, byte_changes = [], []
+    for a, b, sa, sb in zip(original.shaders, edited.shaders, before_program.shaders, after_program.shaders, strict=True):
+        need(replace(b, blob=a.blob) == a, "shadow edit changed shader binding metadata")
+        if sa.generated.hlsl != sb.generated.hlsl:
+            source_changes.append((a.shader_id, a.entry_point))
+        if a.blob != b.blob:
+            byte_changes.append((a.shader_id, a.entry_point))
+    need(source_changes == byte_changes == [(2027, "RetainedLightPS"), (2029, "RetainedLightPS")],
+         "shadow edit must change exactly both light pixel roles")
+    dispatches = sum(row.opcode == "init.dispatch" for row in edited.initialization)
+    need(dispatches == 25, "two-light neutral must retain all 25 INIT dispatches")
+    return dispatches
+
+
+def observe_two_light(reader, original, edited, dispatches, out, receipt, deadline, spec):
+    need(receipt["frames_submitted"] == receipt["frames_captured"] == FRAME_BUDGET and len(receipt["sessions"]) == 8,
+         "two-light captures require the complete thirteen-frame prefix")
+    need(dispatches == 25, "two-light reload requires the full 25-dispatch INIT bank")
+    def semantic_frame(tick, path):
+        need(tick == 6000, "unexpected two-light capture tick")
+        remaining(deadline)
+        source = TWO_LIGHT_SOURCES[0 if path.name == "before-edit.rgba32f" else 1]
+        measured = check_two_light(path.read_bytes(), spec, source)
+        receipt.setdefault("semantic_controls", {})[path.relative_to(out).as_posix()] = measured
+    def capture(package, name, reload=None):
+        remaining(deadline)
+        folder = out / name
+        host.capture_session(reader, package, (6000, 6000) if reload else (6000,), folder, receipt, deadline,
+                             extent=STATIC_NEUTRAL_EXTENT, frame_budget=TOTAL_FRAME_BUDGET,
+                             reload_after_first=reload, validation=True, observe_native_failure=True,
+                             on_frame=semantic_frame)
+        remaining(deadline)
+        return folder / "tick_6000.rgba32f"
+    receipt["phase"] = "two-light source and full-bank shadow-policy reload"
+    hot = capture(original, "two-light-source", (edited, dispatches))
+    receipt["phase"] = "two-light cold edited comparison"
+    cold = capture(edited, "two-light-cold-edit")
+    receipt["two_light_edited_comparison"] = check_reload(hot.with_name("before-edit.rgba32f").read_bytes(),
+        hot.read_bytes(), cold.read_bytes(), frame_bytes=96 * 96 * 16)
+    need(receipt["frames_submitted"] == receipt["frames_captured"] == TOTAL_FRAME_BUDGET and
+         len(receipt["sessions"]) == 10, "incomplete sixteen-capture, ten-session witness")
+
+
+def run_two_light(args, reader, receipt, deadline):
+    receipt["phase"] = "two-light frozen source authentication"
+    for name, expected in TWO_LIGHT_HASHES.items():
+        remaining(deadline)
+        tracked, copied = FIXTURES / name, args.out / name
+        need(host.digest(tracked) == expected, "two-light fixture differs from approved R2")
+        shutil.copyfile(tracked, copied)
+        need(host.digest(copied) == expected, "two-light source copy changed")
+    spec = json.loads((args.out / "two-light-spec.json").read_bytes())
+    need(spec["native_total_frames"] == TOTAL_FRAME_BUDGET and spec["native_total_sessions"] == 10 and
+         len(spec["native_captures"]) == 3, "two-light capture selection differs from R2")
+    receipt["two_light_inputs"] = TWO_LIGHT_HASHES
+    receipt["two_light_source_native"] = "deferred-to-source-adoption; no third observer package"
+    receipt["phase"] = "two-light ordinary compile and source reconstruction"
+    compiled = []
+    for name in TWO_LIGHT_SOURCES:
+        remaining(deadline)
+        source = args.out / (name + ".nwgraph")
+        document = compiler.load_graph(source)
+        need(document.nodes["render"].version == "6.0.0" and retained.read(document).version == 5,
+             "two-light source6 must map explicitly to wire5")
+        package, report = source.with_suffix(".nwp"), args.out / (name + "-compile.json")
+        host.command([sys.executable, ROOT / "tools/nodewerkc.py", "compile-package", source, package,
+                      "--dxc", args.dxc, "--report", report], cwd=ROOT, log=args.out / (name + "-compile.log"),
+                     timeout=remaining(deadline))
+        model = nwp.decode_package(package.read_bytes(), allow_dev=False)
+        build = json.loads(report.read_bytes())
+        program = check_source_package(document, model, build, static=True, extent=STATIC_NEUTRAL_EXTENT)
+        need(len(model.resources) == 40 and len(model.root_signatures) == 10,
+             "two-light source changed the existing allocation")
+        receipt["ordinary_sources"].append({"source": source.name, "source_sha256": host.digest(source),
+            "package": package.name, "package_sha256": host.digest(package), "report_sha256": host.digest(report),
+            "canonical_semantic_digest": build["source_graph"]["canonical_semantic_digest"],
+            "source_renderer_version": 6, "retained_version": 5, "resources": 40, "roots": 10,
+            "initialization_instructions": len(program.initialization), "frame_instructions": len(program.frame_body)})
+        compiled.append((package, model, program))
+    (original, first_model, first_program), (edited, edited_model, edited_program) = compiled
+    dispatches = check_two_light_edit(first_model, edited_model, first_program, edited_program)
+    receipt["two_light_expected_reload_dispatches"] = dispatches
+    observe_two_light(reader, original, edited, dispatches, args.out, receipt, deadline, spec)
+    need(all(host.digest(FIXTURES / name) == expected for name, expected in TWO_LIGHT_HASHES.items()),
+         "two-light frozen inputs changed during observation")
+
+
 def run(args, receipt, deadline):
     need(sys.platform == "win32", "requires the Windows D3D12 presented-output reader")
     revision = host.git(ROOT, "rev-parse", "HEAD")
@@ -559,9 +685,10 @@ def run(args, receipt, deadline):
     observe(reader, original, edited, probe, dispatches, args.out, receipt, deadline, spec)
     run_static(args, reader, receipt, deadline)
     run_motion(args, reader, receipt, deadline)
+    run_two_light(args, reader, receipt, deadline)
     need(host.digest(args.dxc) == receipt["dxc_sha256"] and host.digest(spec_path) == receipt["source_spec_sha256"],
          "compiler or independent source specification changed")
-    receipt["capture_bytes"] = CAPTURE_BYTES
+    receipt["capture_bytes"] = TOTAL_CAPTURE_BYTES
     receipt["adapter_meaning"] = ("Windows D3D12 software raster semantics; no physical/performance claim"
                                   if receipt["adapter"]["adapter_is_software"] else
                                   "Observed Windows D3D12 adapter; no performance claim")
@@ -582,8 +709,8 @@ def main(argv=None):
     started = time.monotonic()
     deadline = started + COMMAND_SECONDS - CLEANUP_SECONDS
     old_deadline, host._command_deadline = host._command_deadline, deadline
-    receipt = {"format": "nodewerk.multipart-raster-witness.v1", "scope": "channels15-v2-static-retained-v3-and-affine-retained-v5",
-               "extent": [WIDTH, HEIGHT], "tick": TICK, "frame_budget": FRAME_BUDGET,
+    receipt = {"format": "nodewerk.multipart-raster-witness.v1", "scope": "channels15-v2-static-v3-affine-v5-and-independent-light-source6",
+               "extent": [WIDTH, HEIGHT], "tick": TICK, "frame_budget": TOTAL_FRAME_BUDGET,
                "static_extents": [list(STATIC_NEUTRAL_EXTENT), list(STATIC_SOURCE_EXTENT)],
                "phase": "reader eligibility", "sessions": [], "frames_submitted": 0, "frames_captured": 0,
                "run_id": os.environ.get("GITHUB_RUN_ID"), "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT"),
