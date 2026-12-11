@@ -707,3 +707,39 @@ retains the original R3 gate and adds four sampled observations through the
 same Windows reader. Portable source/export/reader controls do not establish
 native pixels or physical performance. This increment does not insert the
 material into the shipping production master or close whole-demo fidelity.
+
+## Independent retained light rows (source v6, wire RDL5)
+
+`nw.render.retained_passes@6.0.0` extends the finite affine/source15 closure
+with two authored light rows. The source API, including its ordinary Studio
+and compiler entry points, has the same ports and finite motion bounds as v5.
+Each row independently chooses `kind: "point"` or `kind: "directional"` and
+requires an explicit JSON boolean `shadow`. IDs remain distinct metadata,
+row order remains authored additive-pass order, and all previous numeric
+bounds apply. Missing, extra or non-boolean `shadow` values reject. Earlier
+source versions keep their original ordered directional/point pair and reject
+the new field.
+
+An unshadowed row specializes only that row's light pixel shader to visibility
+one and omits its shadow reads. The complete existing bank still owns 40
+resources, 10 roots, 16 draws and all 12 shadow passes. Point and directional
+Lambert/attenuation equations, ordered LDR accumulation, source15 sampling and
+post MUL2 are unchanged. Motion/common translation use the existing vertex
+specialization and ordinary clock.
+
+Source version 6 maps explicitly to the existing **RDL5** table and reader
+contract. Wire version 6 remains unsupported. No package-reader, player,
+resource, scheduling or allocation extension is required. Ordinary source
+replay authenticates the row kinds and shadow policy through generated roles.
+
+The [#199 R2 design](https://github.com/Bateriusz/nodewerk/issues/199#issuecomment-7617993899)
+and [coordinator PROCEED](https://github.com/Bateriusz/nodewerk/issues/199#issuecomment-7618157544)
+freeze three editable graphs and 48 numeric controls. The bounded native
+addition is neutral A, hot edited B and cold B: all 13 existing captures stay,
+for 16 captures in 10 sessions under the unchanged 360-second command with a
+20-second cleanup reserve. Reload must reuse the device/resources and replay
+all 25 neutral INIT dispatches with zero skips, change only light pixel roles
+2027/2029, and produce byte-exact hot/cold output. The authentic two-point
+source native image is deferred to source adoption; its ordinary export,
+readers, source replay and numeric controls remain required. This extension
+does not establish original-film fidelity, full Theta or physical acceptance.

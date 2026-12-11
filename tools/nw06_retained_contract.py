@@ -52,8 +52,15 @@ V5_OPERATORS = {"nw.render.retained_passes": (*V3_OPERATORS["nw.render.retained_
     V3_OPERATORS["nw.render.retained_passes"][3])}
 V5_OPTIONAL_INPUTS = {"nw.render.retained_passes": frozenset({"scene_translation"})}
 
+# Source-only light-policy extension. Its package remains the existing RDL5
+# bank; source admission must not infer this version from a wire header.
+V6 = "6.0.0"
+V6_OPERATORS = dict(V5_OPERATORS)
+
 
 def operator_specs(version):
+    if version == V6:
+        return V6_OPERATORS
     if version == V5:
         return V5_OPERATORS
     if version == V4:

@@ -282,6 +282,7 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
         def send(text):
             proc.stdin.write(text + "\n")
             proc.stdin.flush()
+        succeeded = False
         try:
             adapter = check_ready(event(), package_sha)
             previous = receipt.setdefault("adapter", adapter)
@@ -318,9 +319,9 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
             send("quit")
             need(event() == {"event": "shutdown", "ok": True, "fence_retired": True,
                              "session_renders": len(ticks)}, "reader did not retire the final fence")
-            need(proc.wait(timeout=10) == 0, "reader shutdown failed")
-            thread.join(timeout=1)
-            need(pending.get(timeout=1) is None and pending.empty(), "unexpected extra reader event")
+            need(proc.wait(timeout=min(10, time_left())) == 0, "reader shutdown failed")
+            thread.join(timeout=min(1, time_left()))
+            need(pending.get(timeout=min(1, time_left())) is None and pending.empty(), "unexpected extra reader event")
             stats = json.loads(stats_path.read_bytes())
             need(stats.get("package_sha256") == final_package_sha and stats.get("fence_retired") is True and
                  stats.get("session_renders") == len(ticks) and stats.get("frames_rendered") == len(ticks) and
@@ -334,27 +335,86 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
             need(digest(package) == package_sha and digest(reader) == reader_sha, "native input changed during capture")
             if reload_after_first is not None:
                 need(digest(edited_path) == final_package_sha, "edited package changed during capture")
+            time_left()
+            succeeded = True
             return body
         finally:
-            if proc.poll() is None:
-                # Quit can retire pending work, but never requests another frame.
-                try:
+            # Session and command deadlines exclude the same reserved cleanup.
+            # Never grant each wait/join a fresh budget or replace an observed
+            # frame failure with a secondary retirement/pipe failure.
+            cleanup_deadline = min(time.monotonic() + CLEANUP_SECONDS,
+                                   deadline + CLEANUP_SECONDS, _command_deadline + CLEANUP_SECONDS)
+            def cleanup_left():
+                return max(0., cleanup_deadline - time.monotonic())
+            cleanup_error = None
+            def cleanup_failed(operation, exc):
+                nonlocal cleanup_error
+                if cleanup_error is not None:
+                    return
+                cleanup_error = exc
+                if cleanup_left() > 0:
+                    name = re.sub(r"[^A-Za-z0-9_]", "_", type(exc).__name__)[:48]
+                    record = f"\nNW_HOST_CLEANUP_FAILURE operation={operation} exception={name}\n".encode("ascii")
+                    try:
+                        # One bounded raw write: no buffered flush can fail
+                        # again on context exit and replace the first error.
+                        os.write(errors.fileno(), record)
+                    except Exception:
+                        pass
+            try:
+                save(folder / "events.json", events)
+            except Exception as exc:
+                cleanup_failed("events_save", exc)
+            # Quit can retire pending work, but never requests another frame.
+            operation = "quit_poll"
+            try:
+                if proc.poll() is None:
                     if journal is not None:
+                        operation = "quit_journal"
                         journal.quit("cleanup")
-                    send("quit")
-                    proc.wait(timeout=10)
-                except (OSError, ValueError, subprocess.TimeoutExpired):
+                    if cleanup_left() > 0:
+                        operation = "quit_send"
+                        send("quit")
+                        operation = "quit_wait"
+                        proc.wait(timeout=min(10, cleanup_left()))
+            except Exception as exc:
+                cleanup_failed(operation, exc)
+            operation = "kill_poll"
+            try:
+                if proc.poll() is None:
+                    operation = "kill"
                     proc.kill()
-                    proc.wait(timeout=10)
+                    operation = "kill_wait"
+                    proc.wait(timeout=min(10, cleanup_left()))
+            except Exception as exc:
+                cleanup_failed(operation, exc)
             body["return_code"] = proc.returncode
-            proc.stdin.close()
-            thread.join(timeout=1)
-            proc.stdout.close()
-            save(folder / "events.json", events)
+            # Do not flush a live reader's pipe after failed termination. A
+            # live pump can hold stdout's buffered lock; leave that daemon's
+            # stream alone instead of blocking while closing it on this thread.
+            if proc.returncode is not None:
+                try:
+                    proc.stdin.close()
+                except Exception as exc:
+                    cleanup_failed("stdin_close", exc)
+            operation = "pump_join"
+            try:
+                thread.join(timeout=min(1, cleanup_left()))
+                operation = "pump_status"
+                if not thread.is_alive():
+                    operation = "stdout_close"
+                    proc.stdout.close()
+            except Exception as exc:
+                cleanup_failed(operation, exc)
             if outer_expired:
-                receipt["outer_deadline"] = wait_observation.outer_expiry_record(
-                    folder / "stderr.log", "small_native_phase", commands=commands_path, events=events,
-                    roles=roles, package_sha256=package_sha)
+                try:
+                    receipt["outer_deadline"] = wait_observation.outer_expiry_record(
+                        folder / "stderr.log", "small_native_phase", commands=commands_path, events=events,
+                        roles=roles, package_sha256=package_sha)
+                except Exception as exc:
+                    cleanup_failed("outer_observation", exc)
+            if succeeded and cleanup_error is not None:
+                raise cleanup_error
 
 
 def execute(args, receipt):

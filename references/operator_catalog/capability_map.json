@@ -16,7 +16,8 @@
     "This review makes no physical execution, image-equivalence, performance or complete-demo reproducibility claim.",
     "The dated materials-family NW42 update covers the authenticated Material15704 sampled INIT closure only; the global 2026-11-27 baseline and other families retain their existing scope.",
     "A family-specific dated review below overrides only that family; the global pinned revision remains the historical baseline for all other families.",
-    "The 2026-12-11 NW43 motion review updates only rigid_transforms and timeline_curves for the selected Theta six-cube hierarchy. Its implementation pin is a local author-inspected revision; public publication, independent FINAL approval and Windows qualification remain separate."
+    "The 2026-12-11 NW43 motion review updates only rigid_transforms and timeline_curves for the selected Theta six-cube hierarchy. Its implementation pin is a local author-inspected revision; public publication, independent FINAL approval and Windows qualification remain separate.",
+    "The 2026-12-11 NW43 two-light review updates only the lights family and the selected Theta Light583/587 relation. The public Draft implementation pin is separate from independent FINAL review and Windows Stage D qualification; the global historical baseline and other family mappings remain unchanged."
   ],
   "policy": {
     "authoring_semantics": "Backend-neutral authored functions; SDK/API/vendor names belong to capability-qualified lowering selection rather than artist-facing semantic node identities.",
@@ -142,6 +143,40 @@
         ],
         "design_url": "https://github.com/Bateriusz/nodewerk/issues/193#issuecomment-7615679937",
         "qualification": "Windows Stage C and independent FINAL review remain pending; portable and actual Linux DXC observations retain their own scope."
+      },
+      {
+        "id": "nw43-theta-selected-two-point-lights",
+        "family": "lights",
+        "relation": "partial_many_to_many_adaptation",
+        "reviewed_on": "2026-12-11",
+        "reviewed_nodewerk_revision": "316199e5101b5a1e67e8834295482707cf04b82c",
+        "reference_revision": "8c8f82c2ae01133370e649bbc05916e7aceecadd",
+        "reference_operator_keys": [
+          "werkkzeug3:WerkClasses:0x00c4"
+        ],
+        "source_carrier": "werkkzeug3/data/theta/theta_final.k",
+        "source_carrier_version": 13,
+        "source_carrier_sha256": "abe5e5e1cfb4a92635a1ba7a6e607c2b187f582ab87cf909d5d18b36d30c2f48",
+        "source_closure": "Light583 (point, flags0, unshadowed) then Light587 (point, flags2, shadowed) under common Transform589, paired with the selected 72-triangle Cube81 -> Transform570 -> Multiply577 -> Transform585 branch at event beats [48,64). The authored rows preserve the observed ordering for the two selected times.",
+        "nodewerk_operators": [
+          "nw.texture.channels15@2.0.0",
+          "nw.mesh.assembly@2.0.0",
+          "nw.scene.affine@2.0.0",
+          "nw.render.retained_passes@6.0.0"
+        ],
+        "realization": "Two ordered authored rows independently select point or directional illumination and an exact boolean shadow policy. Source6 specializes the existing RDL5 light pixel roles while retaining the 40-resource, 10-root, 16-draw motion pipeline, including all twelve shadow draws.",
+        "limits": [
+          "Exactly two finite rows; authored order is not dynamic source importance sorting. Source1..5 semantics and wire6 rejection remain unchanged.",
+          "The source shadow flag controls per-light visibility reads. Historical shadow-volume pixels and omission of unneeded shadow draws are not reproduced. The existing shadow-map, attenuation, ordered LDR and post-MUL2 conventions remain.",
+          "The authentic source pair retains ordinary source/export/reference verification. Its extra two-point native capture is deferred to production adoption; the existing source5 native images retain inspection lights.",
+          "No full Add588 composition, complete Theta fidelity, physical presentation, performance guarantee or shipping-master promotion is established."
+        ],
+        "source_refs": [
+          "nw43_retained_two_light"
+        ],
+        "design_url": "https://github.com/Bateriusz/nodewerk/issues/199#issuecomment-7617993899",
+        "implementation_url": "https://github.com/Bateriusz/nodewerk/pull/201",
+        "qualification": "Public Draft implementation; independent FINAL review and exact-head Windows Stage D qualification remain pending. Portable controls and Linux DXC validation are scoped separately."
       }
     ],
     "replacement_relations_note": "Explicit relations cover only their declared source closures and adaptations. Other family-level candidates and similar outputs remain unmapped; global reachable-demo extraction is still pending."
@@ -558,6 +593,24 @@
       "repository_contract": "docs/nw06-retained-images.md#finite-affine-motion-for-the-source15-consumer-v5",
       "support_issue": "https://github.com/Bateriusz/nodewerk/issues/193",
       "qualification": "Actual Linux DXC and portable source/native-reader observations are scoped separately; no observed Windows Stage C, physical startup fix or complete-demo fidelity is claimed."
+    },
+    {
+      "id": "nw43_retained_two_light",
+      "kind": "pinned_repository_file",
+      "repository": "Bateriusz/nodewerk",
+      "revision": "316199e5101b5a1e67e8834295482707cf04b82c",
+      "path": "tools/nw06_retained.py",
+      "blob_sha": "8725380af43e67c2195181fb1b1746e1c7abdeef",
+      "url": "https://github.com/Bateriusz/nodewerk/blob/316199e5101b5a1e67e8834295482707cf04b82c/tools/nw06_retained.py",
+      "locators": [
+        "lights",
+        "read"
+      ],
+      "contract_document": "https://github.com/Bateriusz/nodewerk/issues/199#issuecomment-7617993899",
+      "contract_sha256": "f57d68854a365c41ca7b9d431df3b54490cc7aecbce717f08547a148e80c4f76",
+      "repository_contract": "docs/nw06-retained-images.md#independent-retained-light-rows-source-v6-wire-rdl5",
+      "implementation_pull_request": "https://github.com/Bateriusz/nodewerk/pull/201",
+      "qualification": "The pin contains the public core source6 capability. Complete implementation and independent FINAL/Windows Stage D qualification are separate gates."
     }
   ],
   "families": [
@@ -1385,7 +1438,8 @@
       "title": "Light sources and direct illumination",
       "existing_operator_ids": [
         "nw.light.directional",
-        "nw.light.point"
+        "nw.light.point",
+        "nw.render.retained_passes"
       ],
       "current_state": "implemented",
       "coverage": {
@@ -1395,12 +1449,16 @@
       "current_scope": [
         "The historical directional v1 record keeps its original instanced raster behavior.",
         "nw.light.directional@2.0.0 supplies static world-emission direction, diffuse color, ambient and amplitude to nw.render.raster_passes@2.0.0. The ordinary raster consumer accepts one point, one directional, or their sum; no new runtime ABI is used.",
-        "Six editable neutral/source inputs and a linked room film exercise the actual GenThree Candytron start004 directional-plus-point use. The capability is independent of fixture names."
+        "Six editable neutral/source inputs and a linked room film exercise the actual GenThree Candytron start004 directional-plus-point use. The capability is independent of fixture names.",
+        "nw.render.retained_passes@6.0.0 adds two independently typed, ordered point/directional light rows, each with an explicit boolean shadow policy, to the ordinary affine/source15 retained consumer. It emits the existing RDL5 wire contract with unchanged resources, roots, INIT and draw schedule; unshadowed pixel roles omit shadow reads.",
+        "The selected Theta Light583/587 source pair supplies two point contributions with independent shadow flags and common affine translation. Three editable reference graphs retain ordinary native-source/Studio/compiler/export/readers/replay coverage, with 48 frozen portable controls and a bounded neutral hot/cold native contract."
       ],
       "limitations": [
-        "This is partial light-family coverage: at most one point and one directional, with no arbitrary light collection, spot light, direction track, specular, shadow or optional DXR semantics on this route.",
+        "The separate raster_passes@2.0.0 route remains limited to at most one point and one directional, with no arbitrary light collection, spot light, direction track, specular, shadow or optional DXR semantics on that route.",
         "The source point-placement correction is explicit in both new room controls. Historical production graphs and held analytic PR141/camera PR139 remain separate.",
-        "Implementation/source/portable evidence is distinct from the required current-head Windows native receipt. This mapping makes no full-Candytron fidelity, physical presentation, music, actor or performance claim."
+        "Implementation/source/portable evidence is distinct from the required current-head Windows native receipt. This mapping makes no full-Candytron fidelity, physical presentation, music, actor or performance claim.",
+        "The retained source6 route has exactly two static light rows and all twelve shadow draws, even when one or both rows are unshadowed. It does not add arbitrary light collections, animated light parameters, dynamic sorting, source shadow volumes or shadow-draw elimination.",
+        "The source6 neutral native contract is three captures appended to the existing thirteen under the unchanged 360-second whole deadline, including 20 seconds of cleanup. The authentic source-pair native capture is deferred to production adoption; no source6 Windows result or full-Theta equivalence is claimed by this map."
       ],
       "proposed_semantics": [
         "Bounded light collections, point/spot lights and authored intensity, color, falloff and range.",
@@ -1420,7 +1478,8 @@
         "nw06_export",
         "nw06_scene_pixel",
         "nw13_issue_snapshot",
-        "nw44_raster_lighting"
+        "nw44_raster_lighting",
+        "nw43_retained_two_light"
       ],
       "reference_query": {
         "terms": [
@@ -1434,7 +1493,7 @@
         "status": "Search hints only; not operator equivalence or reachable-demo usage."
       },
       "reviewed_on": "2026-12-11",
-      "reviewed_nodewerk_revision": "87456752de2db6292984f2749c89ffc1f43091ea"
+      "reviewed_nodewerk_revision": "316199e5101b5a1e67e8834295482707cf04b82c"
     },
     {
       "id": "primary_rendering",

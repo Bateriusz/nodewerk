@@ -11,10 +11,13 @@ Stage B [#186](https://github.com/Bateriusz/nodewerk/issues/186) extends this
 same caller with the ordinary static-mesh/source15 consumer. Stage A+B retains
 eight captures in six sessions. Stage C
 [#193](https://github.com/Bateriusz/nodewerk/issues/193#issuecomment-7615679937)
-adds the finite affine/source15 consumer: the complete invocation requires
-**13 captures in eight sessions**, under the same 360-second deadline and
-20-second cleanup reserve. This document states the required contract; it
-does not record a successful Windows Stage C observation.
+adds the finite affine/source15 consumer: Stages A+B+C require 13 captures in
+eight sessions. Stage D
+[#199](https://github.com/Bateriusz/nodewerk/issues/199#issuecomment-7617993899)
+adds independently selected light kinds and shadow policies. The complete
+invocation requires **16 captures in ten sessions**, under the same
+360-second deadline and 20-second cleanup reserve. This document states the
+required contract; it does not record a successful Windows Stage D observation.
 
 ## Source and reader identity
 
@@ -108,7 +111,7 @@ shadow vertex roles evaluate the new motion and shared rational clock.
 | S6 | `neutral-motion-lit.nwgraph`, 96×96; 6000 → 21000 → 6000 | Frozen pixels at both unique times; first and third complete RGBA32F buffers equal; B differs; no reload, stable allocations and retired seek. |
 | S7 | `bwsquare-motion-source.nwgraph`, 256×192; 85434 → 114782 | Both source captures satisfy their frozen controls and the ordinary source/package reconstruction. |
 
-Stage C reads 2,015,232 bytes; the full invocation reads **3,506,176 bytes**.
+Stage C reads 2,015,232 bytes; the Stage A+B+C prefix reads **3,506,176 bytes**.
 All eight earlier captures and their predicates remain required. Every pixel
 must be finite, bounded, opaque UNORM8. The 41 selected interior controls
 across the four unique images allow two 8-bit RGB codes; alpha is 255 and the
@@ -148,6 +151,58 @@ camera590 at beats `[48,64)`, with inspection lights. The complete seven-branch
 scene, full 609-beat Theta fidelity, physical rendering and #191 startup
 investigation keep their separate scope and evidence.
 
+## Stage D: three independent two-light captures
+
+The exact three source6 graphs and all 48 portable pixel controls are bound by
+`fixtures/graphs/channels15/two-light-spec.json` and the approved #199 R2
+design SHA256
+`f57d68854a365c41ca7b9d431df3b54490cc7aecbce717f08547a148e80c4f76`.
+`nw.render.retained_passes@6.0.0` accepts two ordered light rows. Each chooses
+point or directional illumination and an explicit JSON boolean `shadow`.
+The source compiles to the existing RDL5 wire table, 40 resources, ten roots
+and 16 draws, including all twelve existing shadow draws. An unshadowed light
+omits shadow texture reads from its pixel role; this does not omit GPU draws.
+
+| Session | Ordinary source and local ticks | Required comparison |
+| --- | --- | --- |
+| S8 | `neutral-two-point.nwgraph`, 96×96; 6000 | Twelve frozen controls distinguish the first shadowed and second unshadowed point light. |
+| S8 | In-place `neutral-two-point-edited.nwgraph`; 6000 | Both shadow flags change. Exactly pixel roles 2027 and 2029 change; the ordinary reload executes all 25 INIT dispatches, skips zero, reuses resources and does not recreate the device. Twelve edited controls must pass before the cold session. |
+| S9 | Cold `neutral-two-point-edited.nwgraph`; 6000 | All 147,456 RGBA32F bytes equal the hot edit and differ from the original. |
+
+Every pixel is finite, bounded, opaque UNORM8; each selected RGB control
+allows two codes, alpha is 255, and `(2,2)` is black. Stage D adds 442,368
+bytes, bringing the complete invocation to **3,948,544 bytes**. All thirteen
+prior captures and all their predicates remain required. Both neutral
+packages use the ordinary compiler and full source/package reconstruction;
+the flag edit must preserve every resource, parameter, root, INIT and FRAME
+command, shader binding and role count. The only changed HLSL and DXIL roles
+are the two light pixel roles. Reload assertions use the existing helper and
+counters, including full INIT replay for a frame-only pixel shader edit.
+
+The authenticated `bwsquare-two-point-source.nwgraph` retains authored
+Light583 (unshadowed) and Light587 (shadowed), common Transform589 and the
+selected six-cube geometry. Its ordinary source, Studio, real DXIL, export,
+reader and replay checks remain required. Its two-point native source
+capture is deferred to production adoption; the existing Stage C source
+captures retain their inspection lights and do not prove this new light pair.
+All three graphs remain nonshipping reference sources. No third package is
+built by this native invocation.
+
+R2 narrowed the proposed native extension before its first execution.
+The authenticated #198 run `48760494933/1` took 255.547 seconds for the
+existing thirteen captures, leaving 84.453 seconds before the 340-second
+work cap. Its motion-package file timestamps have two-second resolution;
+the observed 32-second intervals bound an indicative preparation allowance
+of less than 34 seconds per ordinary package. Two such packages plus the
+observed post-package window of less than four seconds give a **72-second
+planning allowance**, an estimated total of 327.547 seconds and 12.453
+seconds of work margin. This is a one-run proxy, not instrumented compile
+timing or a performance guarantee. It assumes no cross-package shader cache.
+Three proposed packages would require about 96 seconds of preparation alone,
+so the approved native selection contains only the neutral hot/cold pair.
+The 360-second whole deadline still includes the 20-second cleanup reserve;
+expiry fails the selected owner without retrying or relaxing the controls.
+
 ## Deadline and first failure
 
 One six-minute command deadline includes input checks, ordinary exports,
@@ -163,6 +218,13 @@ frame. Every capture is checked before the next submission. Cold-byte
 mismatch stops before the BWSquare session. The first reason, phase, available
 bytes, events, stderr and command logs survive cleanup; expiry does not turn
 into a GPU result or a successful unsupported case. There is no retry loop.
+Events are sealed on entry to cleanup. On the successful path, this already
+includes the verified shutdown and completed pipe drain. Cleanup waits and the
+reader thread join consume one absolute remaining reserve, bounded by both the session
+and whole-command work deadlines plus the existing twenty seconds. A secondary
+quit, kill, wait or stream-close failure cannot replace the first observation;
+an otherwise successful session still fails if its cleanup fails. A live reader
+thread's output stream is not closed across its potentially held buffer lock.
 
 Portable controls use valid alternate recipes: all-white targets, swapped
 red/blue, white inner BWSquare rectangles and identity affine. Stale
@@ -188,12 +250,15 @@ target or an exact changed input under `fixtures/graphs/channels15/`:
 `source-spec.json`, `neutral-static-lit.nwgraph`,
 `neutral-static-lit-edited.nwgraph`, `bwsquare-static-source.nwgraph`, or
 `static-lit-spec.json`, plus `neutral-motion-lit.nwgraph`,
-`bwsquare-motion-source.nwgraph` and `motion-lit-spec.json`. These inputs
+`bwsquare-motion-source.nwgraph`, `motion-lit-spec.json`,
+`neutral-two-point.nwgraph`, `neutral-two-point-edited.nwgraph`,
+`bwsquare-two-point-source.nwgraph` and `two-light-spec.json`. These inputs
 select the native owner. The rule
 preserves the shipping Theta input set and planner schema; unrelated fixtures,
 documentation, and explicit historical profiles do not add these captures.
-The two motion graphs are explicitly registered nonshipping reference sources
-in the planner. Both graph paths and the spec path appear in the caller's
+The two motion graphs and three source6 light graphs are explicitly
+registered nonshipping reference sources in the planner. Their graph paths
+and both spec paths appear in the caller's
 `PROOF_INPUTS` and the existing workflow step's literal `if`; the spec uses
 the existing core JSON routing. The exact selector test exercises each
 isolated input, shared and mixed edits, unrelated inputs and historical

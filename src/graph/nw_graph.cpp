@@ -1980,6 +1980,10 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
         schema.version = SemanticVersion{5, 0, 0};
         schema.inputs.push_back(Port("model_transform", LogicalType::SceneTable, Residency::Cpu));
         schema.inputs.push_back(Port("scene_translation", LogicalType::SceneTable, Residency::Cpu));
+        registry.Register(schema);
+        // Source v6 specializes the existing RDL5 light slots independently;
+        // its closed graph shape and runtime ownership remain those of v5.
+        schema.version = SemanticVersion{6, 0, 0};
         registry.Register(std::move(schema));
     }
 
@@ -5493,12 +5497,13 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
                     continue;
                 }
             }
-            // Affine v2 is a finite recipe input of the explicit RDL5
-            // consumer. Sharing its logical scene-table type does not widen
-            // older raster or retained operator contracts.
+            // Affine v2 is a finite recipe input of source v5/v6 consumers
+            // with the explicit RDL5 wire ownership. Sharing its logical
+            // scene-table type does not widen older raster or retained contracts.
             bool motion_pair = true;
             if (node.operator_id == "nw.render.retained_passes" &&
-                node.operator_version == SemanticVersion{5, 0, 0}) {
+                (node.operator_version == SemanticVersion{5, 0, 0} ||
+                 node.operator_version == SemanticVersion{6, 0, 0})) {
                 const auto expected = input.port == "texture" ? "nw.texture.channels15" :
                     input.port == "mesh" ? "nw.mesh.assembly" : "nw.scene.affine";
                 motion_pair = source_node.operator_id == expected &&
@@ -5507,7 +5512,8 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
             if (source_node.operator_id == "nw.scene.affine" &&
                 source_node.operator_version == SemanticVersion{2, 0, 0}) {
                 motion_pair = motion_pair && node.operator_id == "nw.render.retained_passes" &&
-                    node.operator_version == SemanticVersion{5, 0, 0} &&
+                    (node.operator_version == SemanticVersion{5, 0, 0} ||
+                     node.operator_version == SemanticVersion{6, 0, 0}) &&
                     (input.port == "model_transform" || input.port == "scene_translation");
             }
             if (!motion_pair) {
@@ -5673,7 +5679,8 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
                 port.id == "light_aux") continue;
             if (schema->id == "nw.render.retained_passes" &&
                 (port.id == "texture_aux" || port.id == "mesh_aux")) continue;
-            if (schema->id == "nw.render.retained_passes" && schema->version == SemanticVersion{5, 0, 0} &&
+            if (schema->id == "nw.render.retained_passes" &&
+                (schema->version == SemanticVersion{5, 0, 0} || schema->version == SemanticVersion{6, 0, 0}) &&
                 port.id == "scene_translation") continue;
             if (seen_input_ports.count(port.id) != 0u) {
                 continue;
@@ -5743,7 +5750,8 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
     }
 
     const bool has_motion_renderer = std::any_of(document.nodes.begin(), document.nodes.end(), [](const auto& node) {
-        return node.operator_id == "nw.render.retained_passes" && node.operator_version == SemanticVersion{5, 0, 0};
+        return node.operator_id == "nw.render.retained_passes" &&
+            (node.operator_version == SemanticVersion{5, 0, 0} || node.operator_version == SemanticVersion{6, 0, 0});
     });
     if (!has_motion_renderer) for (const auto& node : document.nodes) {
         if (node.operator_id != "nw.scene.affine" || node.operator_version != SemanticVersion{2, 0, 0}) continue;
@@ -5751,15 +5759,17 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
         source.node_id = node.id;
         source.operator_id = node.operator_id;
         diagnostics.push_back(MakeDiagnostic(DiagnosticCode::PortTypeMismatch,
-            "affine v2 requires the closed retained renderer v5 source graph", source));
+            "affine v2 requires the closed retained renderer v5 or v6 source graph", source));
     }
 
-    // RDL5 keeps source15 and geometry initialization in their existing bank.
-    // Its distinct affine recipes are compile-time inputs, never shared scene
-    // resources or a second animation runtime. JSON semantics remain Python's.
+    // Source v5/v6 lower to the same RDL5 ownership, retaining source15 and
+    // geometry initialization in their existing bank. Their distinct affine
+    // recipes are compile-time inputs, never shared scene resources or a second
+    // animation runtime. JSON semantics remain Python's.
     for (const auto& render : document.nodes) {
         if (render.operator_id != "nw.render.retained_passes" ||
-            render.operator_version != SemanticVersion{5, 0, 0}) continue;
+            (render.operator_version != SemanticVersion{5, 0, 0} &&
+             render.operator_version != SemanticVersion{6, 0, 0})) continue;
         DiagnosticSource source;
         source.node_id = render.id;
         source.operator_id = render.operator_id;
