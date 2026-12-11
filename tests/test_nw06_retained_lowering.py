@@ -2,6 +2,7 @@
 from copy import deepcopy
 import json
 from pathlib import Path
+import re
 import shutil
 import struct
 import subprocess
@@ -369,3 +370,25 @@ def test_static_color_edit_rebuilds_init_without_changing_geometry_or_frame():
         role_contract(s.entry_point,s.target,s.thread_group,s.family)
     with pytest.raises(ValueError,match="unsupported"):
         role_contract("RetainedPoseCS","cs_6_0",(64,1,1),abi.V3_OUTPUT)
+
+
+def test_real_dxc_static_cylinder_mask_has_no_approximate_trig(tmp_path):
+    from test_nw06_retained_source import static_cylinder_boundary_document
+    dxc=shutil.which("dxc") or shutil.which("dxc.exe")
+    if not dxc:
+        pytest.skip("real DXC is required to inspect cylinder primitive arithmetic")
+    document=static_cylinder_boundary_document()
+    scene=retained.read(document)
+    leaf=retained.lower_program(document)
+    role=next(r.generated for r in leaf.shaders if r.generated.entry_point=="RetainedStaticCS")
+    for label,entry,source in (("static",role.entry_point,role.hlsl),
+                               ("legacy","RetainedProducerCS",shaders.producer(scene))):
+        path=tmp_path/(label+".hlsl");blob=tmp_path/(label+".dxil")
+        path.write_text(source,encoding="utf-8")
+        subprocess.run([dxc,"-T","cs_6_0","-E",entry,"-Ges","-WX","-O2","-Fo",str(blob),str(path)],
+                       check=True,capture_output=True,text=True,timeout=60)
+        dumped=subprocess.run([dxc,"-dumpbin",str(blob)],check=True,capture_output=True,text=True,timeout=60).stdout
+        # DXIL unary op12/13 are Cos/Sin. Check compiled instructions, with
+        # the unchanged legacy generator as a positive detector control.
+        trig=re.findall(r"call float @dx\.op\.unary\.f32\(i32 (12|13),",dumped)
+        assert (set(trig)=={"12","13"}) if label=="legacy" else not trig

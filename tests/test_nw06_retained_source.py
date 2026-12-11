@@ -382,7 +382,7 @@ def test_static_binary32_admission_keeps_primitive_and_ordered_step_grammar(kind
     assert len(retained.read(document).triangles) == triangles
 
 
-def test_static_binary32_cylinder_does_not_depend_on_marginal_trig_positions():
+def test_static_binary32_cylinder_keeps_small_deterministic_geometry():
     document = compiler.load_graph(ROOT / "fixtures/graphs/channels15/neutral-static-lit.nwgraph")
     geometry = document.nodes["mesh"]
     recipe = json.loads(geometry.params["recipe"][0])
@@ -391,7 +391,56 @@ def test_static_binary32_cylinder_does_not_depend_on_marginal_trig_positions():
     recipe["placements"] = [dict(prototype=1,material=1,source_pass=0,steps=[])]
     recipe["transform"] = [1,1/128,1,0,0,0,1,1,1]
     geometry.params["recipe"] = [json.dumps(recipe)]
-    with pytest.raises(ValueError,match="numerically marginal binary32 cylinder"):
+    assert not compiler.validate_graph_document(document)
+    assert len(retained.read(document).triangles) == 32
+
+
+def static_cylinder_boundary_document():
+    document = compiler.load_graph(ROOT / "fixtures/graphs/channels15/neutral-static-lit.nwgraph")
+    recipe = dict(version=2,prototypes=[dict(id=1,kind="cylinder8",tessellation=[8,1,1],flags=0,
+                                           srt=[1,1,1,0,0,0,0,0,0])],
+                  placements=[dict(prototype=1,material=1,source_pass=0,steps=[
+                      dict(op="select_box",bit=128,center=[.35356104373931885,0,-.3535533845424652],
+                           size=[2**-16,2,.1]),
+                      dict(op="position_srt",mask=128,srt=[1,1,1,0,0,0,129,0,0])])],
+                  transform=[1,1,1,0,0,0,0,0,0])
+    document.nodes["mesh"].params["recipe"] = [json.dumps(recipe)]
+    return document
+
+
+def test_static_cylinder_boundary_mask_uses_the_same_fixed_binary32_basis(monkeypatch):
+    import nw06_static_retained as static
+    import nw06_retained_shaders as shaders
+    document = static_cylinder_boundary_document()
+    scene = retained.read(document)
+    assert not compiler.validate_graph_document(document) and len(scene.triangles) == 32
+    # The fixed primitive basis keeps ring1 outside this box. A one-ULP
+    # transcendental variation used to put it inside and translate it by129.
+    ring1, = struct.unpack("<f",struct.pack("<I",0x3eb504f3))
+    next_ring1, = struct.unpack("<f",struct.pack("<I",0x3eb504f4))
+    center = .35356104373931885
+    assert static._rounded(center-ring1) > 2**-17
+    assert static._rounded(center-next_ring1) == 2**-17
+    topology = shaders._topology(scene.assembly["prototypes"][0])[1]
+    points, _, _ = static._primitive32(scene.assembly["prototypes"][0],topology)
+    assert points[0][0] == ring1
+    # The cylinder basis no longer depends on runtime libm. The separate
+    # authored identity rotations still evaluate sin(0)/cos(0).
+    original_sin = static.math.sin
+    original_cos = static.math.cos
+    with monkeypatch.context() as local:
+        local.setattr(static.math,"sin",lambda x: original_sin(x) if x == 0 else float("nan"))
+        local.setattr(static.math,"cos",lambda x: original_cos(x) if x == 0 else float("nan"))
+        assert static._primitive32(scene.assembly["prototypes"][0],topology)[0] == points
+        source = shaders.static_producer(scene)
+        assert "sin(" not in source and "cos(" not in source
+    # Moving the selection center one binary32 ULP inward legitimately selects
+    # ring1. The ordinary source validator must reject its out-of-bounds result.
+    recipe = json.loads(document.nodes["mesh"].params["recipe"][0])
+    bits, = struct.unpack("<I",struct.pack("<f",center))
+    recipe["placements"][0]["steps"][0]["center"][0], = struct.unpack("<f",struct.pack("<I",bits-1))
+    document.nodes["mesh"].params["recipe"] = [json.dumps(recipe)]
+    with pytest.raises(ValueError,match="position exceeds finite bound"):
         retained.read(document)
 
 

@@ -326,9 +326,10 @@ Admission also checks the ordered binary32 primitive, transform and step
 arithmetic used by the static initializer. It rejects intermediate overflow,
 collapsed final triangles and normals below the initializer's nonzero threshold;
 a later inverse scale cannot restore precision already lost on the device.
-This check models subnormal results as zero. Cylinder sin/cos uses a conservative
-conditioning margin rather than asserting identical transcendental results on
-every GPU. Native Studio validation enforces the same exact producer operator
+This check models subnormal results as zero. The eight-sided cylinder uses the
+same fixed binary32 primitive coefficients in admission and the static shader;
+runtime trigonometric approximations cannot change an authored selection mask.
+Native Studio validation enforces the same exact producer operator
 and version pairing stated above; the older renderer versions retain their
 existing admission and shader text.
 

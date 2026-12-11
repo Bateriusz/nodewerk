@@ -14,6 +14,19 @@ import nw06_retained_mesh as mesh
 from nw06_raster import effective_render_extent, integer, object_exact, strict_json, vector
 
 
+# RDL3's fixed eight-sided primitive basis, in binary32 sin/cos bit pairs.
+# These preserve the previous admission model's ring bits. The GPU and CPU
+# consume this same basis; neither depends on a runtime transcendental library
+# for a mask boundary. Authored SRT, steps, UVs and final vertices remain
+# procedural and are still evaluated on the GPU.
+CYLINDER8_TRIG = (
+    (0x00000000, 0x3f800000), (0x3f3504f3, 0x3f3504f3),
+    (0x3f800000, 0xb33bbd2e), (0x3f3504f3, 0xbf3504f3),
+    (0xb3bbbd2e, 0xbf800000), (0xbf3504f5, 0xbf3504f1),
+    (0xbf800000, 0x324cde2e), (0xbf3504ef, 0x3f3504f7),
+)
+
+
 def _rounded(value):
     """One geometry arithmetic result in the device's binary32 domain.
 
@@ -54,11 +67,7 @@ def _sub32(a, b):
 
 
 def _primitive32(primitive, topology):
-    """Evaluate one integer primitive face; never supply a vertex payload.
-
-    The cylinder's sin/cos is a finite admission model, not an assertion of
-    bit-identical transcendental results on every GPU.
-    """
+    """Evaluate the shared primitive basis; never supply a vertex payload."""
     keys, count = topology
     kind, tess, flags, transform = (primitive[k] for k in ("kind", "tessellation", "flags", "srt"))
     positions, uvs, masks = [], [], []
@@ -90,9 +99,9 @@ def _primitive32(primitive, topology):
             uv = [_rounded(p[0]+.5 if key[3] == 0 else .5-p[0]), _rounded(.5-p[2]), 0.]
             mask = 1 if key[3] == 0 else 2
         else:
-            angle = _rounded(_rounded(key[0]*_rounded(math.tau))/8.)
-            p = [0. if key[2] else _rounded(.5*_rounded(math.sin(angle))),
-                 float(key[1])-.5, 0. if key[2] else _rounded(-.5*_rounded(math.cos(angle)))]
+            sine, cosine = struct.unpack("<2f", struct.pack("<2I", *CYLINDER8_TRIG[key[0]]))
+            p = [0. if key[2] else _rounded(.5*sine),
+                 float(key[1])-.5, 0. if key[2] else _rounded(-.5*cosine)]
             if key[3] == 0:
                 # The seam's authored coordinate is 1, not the wrapped ring0.
                 side = keys[0][0]
@@ -159,13 +168,6 @@ def _checked_geometry(recipe, active):
             norm2 = _rounded(_rounded(square[0]+square[1])+square[2])
             if norm2 <= _rounded(1e-20):
                 retained.fail("assembly", "degenerate binary32 static triangle or zero normal")
-            if primitive["kind"] == "cylinder8":
-                # Sin/cos is device-approximated. Do not rely on the last few
-                # position bits to keep a cylinder face nondegenerate. This
-                # scale-relative conditioning check is not a GPU parity claim.
-                margin = 2**-18*max(abs(x) for p in points for x in p)
-                if math.sqrt(norm2) <= margin*(sum(map(abs, a))+sum(map(abs, b))+3*margin):
-                    retained.fail("assembly", "numerically marginal binary32 cylinder triangle")
 
 
 @dataclass(frozen=True)

@@ -163,7 +163,16 @@ def static_producer(scene):
     rounding boundaries; geometry is still constructed from the authored
     primitive, integer topology and transform recipes on the GPU.
     """
-    source = producer(scene).replace("RetainedProducerCS", "RetainedStaticCS")
+    from nw06_static_retained import CYLINDER8_TRIG
+    basis = array("uint2", "Cylinder8Trig",
+                  (f"uint2(0x{sine:08x}u,0x{cosine:08x}u)" for sine, cosine in CYLINDER8_TRIG))
+    source = basis + producer(scene).replace("RetainedProducerCS", "RetainedStaticCS")
+    old_ring = """float angle=float(key.x)*6.283185307179586/8.0;
+            p=float3(key.z!=0u?0:.5*sin(angle),float(key.y)-.5,key.z!=0u?0:-.5*cos(angle));"""
+    new_ring = """float2 trig=asfloat(Cylinder8Trig[key.x]);
+            p=float3(key.z!=0u?0:.5*trig.x,float(key.y)-.5,key.z!=0u?0:-.5*trig.y);"""
+    assert old_ring in source
+    source = source.replace(old_ring, new_ring)
     old = "float3 Transform(float3 p,uint n){precise float3 q=p*Scale[n];return mul(q,Rotation[n])+Translation[n];}"
     new = """float3 StaticTransform(float3 p,float3 scale,float3x3 rotation,float3 translation){
     precise float3 q=p*scale;
@@ -172,6 +181,8 @@ def static_producer(scene):
 float3 Transform(float3 p,uint n){return StaticTransform(p,Scale[n],Rotation[n],Translation[n]);}"""
     assert old in source
     source = source.replace(old, new).replace("float3 p=0,uv=0;", "precise float3 p=0,uv=0;")
+    source = source.replace("bool selected=all(abs(d.p[j]-Extra[step.z])<=Extra[step.w]*.5);",
+                            "precise float3 offset=d.p[j]-Extra[step.z];precise float3 halfSize=Extra[step.w]*.5;bool selected=all(abs(offset)<=halfSize);")
     source = source.replace("float t=saturate(", "precise float t=saturate(")
     source = source.replace("d.p[j]=a+(b-a)*t;", "precise float3 bent=a+(b-a)*t;d.p[j]=bent;")
     source = source.replace("float3 n=cross(d.p[1]-d.p[0],d.p[2]-d.p[0]);", "precise float3 n=cross(d.p[1]-d.p[0],d.p[2]-d.p[0]);")
