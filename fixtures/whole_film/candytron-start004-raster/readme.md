@@ -44,3 +44,29 @@ tree DXIL shapes. The 23-frame sequence, including both late actual-color
 frames, its work deadline, and the stock frame fence are unchanged. Static
 DXIL shape or local compilation is not evidence that the earlier Windows
 fence timeout is resolved.
+
+For the pinned-package regression comparison, use the retained pre-change
+[qualification attempt 48704070999/1](https://github.com/Bateriusz/nodewerk/actions/runs/48704070999)
+and the equivalent artifact classes from the next qualified revision. Check
+the attempt, revision, tree, toolchain and hashes before comparing contents:
+
+- In the start004 native archive (before: artifact 16483711878), decode
+  `actual-color.nwp` and `actual-color-linked.nwp`. Compare shader records
+  and DXIL bytes by bound shader ID for each package, excluding only the
+  designated output role (28 direct, 56 linked). The direct package has
+  27 other roles. Compare roots, resources, initialization and frame
+  instructions independently; a whole-file hash alone cannot localize the
+  deliberate output change.
+- In the editable-release-sample archive (before: artifact 16483443812),
+  use the existing Bunt mixed witness's two direct embedded packages
+  (`direct/a.exe` and `direct/b.exe`) for the same-named fixture children.
+  Use the Candytron Opening and full Candytron editable artifacts for
+  their respective linked Bunt occurrences. Follow each exact cue-to-role
+  binding before comparing shader bytes, rather than assuming linked IDs
+  agree. Independently check the two production child source paths and
+  hashes even when they share identical tracked bytes. If an artifact
+  omits a needed package or role, keep that comparison unproven; do not
+  add a second Windows run or substitute unpinned Linux output.
+
+The output role's per-variant DXC command wall time is reported separately
+from the caller's aggregate timer; it is not GPU runtime.

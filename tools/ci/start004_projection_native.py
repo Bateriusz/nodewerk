@@ -392,13 +392,16 @@ def linked_model(doc, child, originals, actual, *, current=False):
     return generated, ids, {i: "shader-" + str(unique.index(keys[i - 1])) for i in ids}
 
 
-def compile_windows_source(shader, stem, folder, dxc):
+def compile_windows_source(shader, stem, folder, dxc, *, measurement=None):
     folder.mkdir()
     source, expected = folder / (stem + ".hlsl"), folder / (stem + ".dxil")
     source.write_text(shader.hlsl, encoding="utf-8")
+    started = time.monotonic_ns()
     host.command([dxc, "-T", shader.target, "-E", shader.entry_point, "-HV", "2021", "-O2",
                   "-Qstrip_reflect", "-Qstrip_debug", "-Fo", expected.name, source.name],
                  cwd=folder, log=folder / "compile.log")
+    if measurement is not None:
+        measurement["dxc_compile_wall_ms"] = (time.monotonic_ns() - started) / 1_000_000
     return expected.read_bytes()
 
 
@@ -426,6 +429,73 @@ def windows_role(shader, blob, stem, folder, dxc):
     ir = dumped_role(shader, blob, folder, dxc)
     return dict(hlsl_sha256=shader.hlsl_sha256, windows_dxil_sha256=sha(blob), checked_ir_sha256=sha(ir),
                 entry=shader.entry_point, target=shader.target)
+
+
+def bounded_output_latch(instructions, text):
+    """Check the pinned compiler's actual single-block rolled lookup (not dead SSA)."""
+    blocks = {"": []}
+    block = ""
+    for line in instructions.splitlines():
+        # DXC prints unnamed basic blocks as comments in the LLVM disassembly.
+        label = re.match(r"^; <label>:(\d+)\s*;|^([A-Za-z_.$][-A-Za-z_.$0-9]*):", line)
+        if label:
+            block = next(value for value in label.groups() if value is not None)
+            need(block not in blocks, "output shader repeats a basic block")
+            blocks[block] = []
+        elif line.strip() and not line.startswith(";"):
+            blocks[block].append(line.split(";", 1)[0].strip())
+
+    # Reject anything outside this closed branch/return control-flow shape.
+    edges = []
+    for name, body in blocks.items():
+        need(bool(body) and re.match(r"^(?:br\b|ret void$)", body[-1]) is not None,
+             "output shader has an unexpected block terminator")
+        for target in re.findall(r"label %([-A-Za-z_.$0-9]+)", body[-1]):
+            need(target in blocks, "output shader jumps to an undefined block")
+            edges.append((name, target))
+    order = {name: n for n, name in enumerate(blocks)}
+    backward = [(a, b) for a, b in edges if order[a] >= order[b]]
+    need(len(backward) == 1 and backward[0][0] == backward[0][1] and bool(backward[0][0]),
+         "output shader does not have one self-loop latch")
+    latch, _ = backward[0]
+    need(sum("!llvm.loop " in row for body in blocks.values() for row in body) == 1,
+         "output shader has missing or repeated loop attachment")
+    br = re.fullmatch(r"br i1 (%\d+), label %([-A-Za-z_.$0-9]+), label %([-A-Za-z_.$0-9]+), !llvm\.loop (!\d+)",
+                      blocks[latch][-1])
+    need(br is not None and br[2] == latch and br[3] != latch,
+         "output shader latch does not attach loop metadata to the true backedge")
+    inputs = [a for a, b in edges if b == latch and a != latch]
+    need(len(inputs) == 1 and bool(inputs[0]), "output shader lacks one explicit loop preheader")
+
+    defs = {}
+    for row in blocks[latch][:-1]:
+        match = re.fullmatch(r"(%\d+) = (.+)", row)
+        if match:
+            need(match[1] not in defs, "output shader repeats a latch SSA definition")
+            defs[match[1]] = match[2]
+    conjunction = re.fullmatch(r"and i1 (%\d+), (%\d+)", defs.get(br[1], ""))
+    predicate_ids = [br[1]] if conjunction is None else list(conjunction.groups())
+    matches = [re.fullmatch(r"icmp ult i32 (%\d+), 12", defs.get(pred, "")) for pred in predicate_ids]
+    counted = [m[1] for m in matches if m is not None]
+    need(len(counted) == 1, "output shader backedge is not gated by its twelve-probe counter")
+    inc, = counted
+    counter = re.fullmatch(r"add(?: nuw)?(?: nsw)? i32 (%\d+), 1", defs.get(inc, ""))
+    need(counter is not None, "output shader latch counter does not increment by one")
+    phi = re.fullmatch(r"phi i32 \[ (0|%\d+), %([-A-Za-z_.$0-9]+) \], \[ (0|%\d+), %([-A-Za-z_.$0-9]+) \]",
+                       defs.get(counter[1], ""))
+    need(phi is not None and {(phi[1], phi[2]), (phi[3], phi[4])} == {("0", inputs[0]), (inc, latch)},
+         "output shader counter does not start at zero and recur on this latch")
+
+    # The unroll-disable option must belong to this loop ID, not another loop
+    # or an unused metadata node. Check both the self reference and option.
+    loop = re.findall(r"^" + re.escape(br[4]) + r" = distinct !\{([^\n{}]+)\}$", text, re.M)
+    refs = loop[0].split(", ") if len(loop) == 1 else []
+    need(len(refs) >= 2 and refs[0] == br[4] and len(refs) == len(set(refs))
+         and all(re.fullmatch(r"!\d+", ref) for ref in refs), "output shader loop metadata is unresolved")
+    options = [re.findall(r"^" + re.escape(ref) + r" = !\{([^\n{}]+)\}$", text, re.M) for ref in refs[1:]]
+    need(all(len(option) == 1 for option in options)
+         and sum(option == ['!"llvm.loop.unroll.disable"'] for option in options) == 1,
+         "output shader backedge is missing its attached unroll-disable metadata")
 
 
 def output_ir(ir, layer=None):
@@ -473,10 +543,7 @@ def output_ir(ir, layer=None):
         need(len(uses) == 1 and len(re.findall(r"^  %\d+ = load i32, i32\* " + re.escape(uses[0])
                                              + r"(?:,|$)", instructions, re.M)) == 1,
              "output shader lacks an indexed read of " + name)
-    loops = re.findall(r"^\s*br\b[^\n]*!llvm\.loop (!\d+)$", instructions, re.M)
-    need(len(loops) == 1 and '!"llvm.loop.unroll.disable"' in text
-         and re.search(r"^  %\d+ = icmp ult i32 %\d+, 12$", instructions, re.M),
-         "output shader lacks the rolled twelve-probe guard")
+    bounded_output_latch(instructions, text)
     return dict(metrics, table_keys=count, table_bytes=8 * count, max_probes=12)
 
 
@@ -487,7 +554,8 @@ def windows_output_role(shader, record, shader_id, scene, folder, dxc):
     need(record.shader_id == shader_id and record.entry_point == shader.entry_point == "RasterOutputCS"
          and record.target == shader.target == "cs_6_0" and shader.thread_group == (8, 8, 1),
          "actual-color output role identity differs")
-    replay = compile_windows_source(shader, "compact", folder, dxc)
+    compact_timing = {}
+    replay = compile_windows_source(shader, "compact", folder, dxc, measurement=compact_timing)
     (folder / "actual.dxil").write_bytes(record.blob)
     need(replay == record.blob, "ordinary actual-color output differs from pinned source replay")
     current = dumped_role(shader, record.blob, folder, dxc)
@@ -500,7 +568,8 @@ def windows_output_role(shader, record, shader_id, scene, folder, dxc):
          "actual-color source does not use one indexed output layer")
     before = replace(shader, hlsl=shader.hlsl.replace(selected, legacy, 1))
     before_dir = folder / "tree-reference"
-    before_blob = compile_windows_source(before, "tree", before_dir, dxc)
+    tree_timing = {}
+    before_blob = compile_windows_source(before, "tree", before_dir, dxc, measurement=tree_timing)
     before_ir = dumped_role(before, before_blob, before_dir, dxc)
     tree = output_ir(before_ir)
 
@@ -509,8 +578,8 @@ def windows_output_role(shader, record, shader_id, scene, folder, dxc):
                     checked_ir_sha256=sha(ir), dxil_bytes=len(blob))
 
     return dict(shader_id=shader_id, entry_point=shader.entry_point, target=shader.target,
-                compact=measured(compact, shader, record.blob, current),
-                tree_reference=measured(tree, before, before_blob, before_ir))
+                compact=measured(compact | compact_timing, shader, record.blob, current),
+                tree_reference=measured(tree | tree_timing, before, before_blob, before_ir))
 
 
 def source_role_negatives(doc, originals, expected_hlsl):

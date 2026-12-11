@@ -513,21 +513,70 @@ target datalayout = ""
 @nwSLPacked0 = internal unnamed_addr constant [2049 x i32] [{codes}]
 define void @RasterOutputCS() {{
   %2 = call %dx.types.ResRet.f32 @dx.op.textureLoad.f32()
-  %3 = getelementptr inbounds [2049 x i32], [2049 x i32]* @nwSLTicks0, i32 0, i32 %1
-  %4 = load i32, i32* %3, align 4
-  %5 = getelementptr inbounds [2049 x i32], [2049 x i32]* @nwSLPacked0, i32 0, i32 %1
-  %6 = load i32, i32* %5, align 4
-  %7 = icmp ult i32 %1, 12
-  br i1 %7, label %0, label %1, !llvm.loop !19
+  br label %pre
+pre:
+  br label %loop
+loop:
+  %3 = phi i32 [ 0, %pre ], [ %8, %loop ]
+  %4 = getelementptr inbounds [2049 x i32], [2049 x i32]* @nwSLTicks0, i32 0, i32 %1
+  %5 = load i32, i32* %4, align 4
+  %8 = add nuw nsw i32 %3, 1
+  %9 = icmp ult i32 %8, 12
+  %10 = icmp ugt i32 %5, 1
+  %11 = and i1 %9, %10
+  br i1 %11, label %loop, label %out, !llvm.loop !19
+out:
+  %6 = getelementptr inbounds [2049 x i32], [2049 x i32]* @nwSLPacked0, i32 0, i32 %1
+  %7 = load i32, i32* %6, align 4
   call void @dx.op.bufferStore.i32(i32 %1, i32 1065353216, i8 15)
   ret void
 }}
+!19 = distinct !{{!19, !20}}
 !20 = !{{!"llvm.loop.unroll.disable"}}
 """
     assert projection.output_ir(ir.encode(), layer)["table_bytes"] == 2 * 4 * len(layer.ticks)
     for before, after in (("T0 t0 1", "T0 t1 1"), ("i32 197121", "i32 197120"),
-                          (" = load i32, i32* %3", " = alloca i32, i32* %3"),
-                          ("load i32, i32* %5", "load i32, i32* %3"),
-                          ("%1, 12", "%1, 13"), ("1065353216", "0")):
+                          (" = load i32, i32* %4", " = alloca i32, i32* %4"),
+                          ("load i32, i32* %6", "load i32, i32* %4"),
+                          ("%8, 12", "%8, 13"), ("1065353216", "0")):
         with pytest.raises(ValueError, match="output shader"):
             projection.output_ir(ir.replace(before, after, 1).encode(), layer)
+
+    # A dead comparison with 12 does not authorize an actual latch bound of 13.
+    wrong_bound = ir.replace("%9 = icmp ult i32 %8, 12",
+                             "%9 = icmp ult i32 %8, 13\n  %12 = icmp ult i32 %8, 12")
+    for wrong, reason in (
+        (wrong_bound, "backedge is not gated"),
+        (ir.replace("br i1 %11", "br i1 %10"), "backedge is not gated"),
+        (ir.replace("[ 0, %pre ]", "[ %5, %pre ]"), "counter does not start at zero"),
+        (ir.replace("add nuw nsw i32 %3, 1", "add nuw nsw i32 %3, 2"), "counter does not increment"),
+        (ir.replace("label %loop, label %out", "label %out, label %loop"), "true backedge"),
+        (ir.replace("!llvm.loop !19", "!llvm.loop !21"), "metadata is unresolved"),
+        (ir.replace("!19 = distinct !{!19, !20}", "!19 = distinct !{!19, !21}"),
+         "missing its attached unroll-disable"),
+        (ir.replace("!19 = distinct !{!19, !20}", '!19 = distinct !{!19, !21}\n!21 = !{!"llvm.loop.unroll.enable"}'),
+         "missing its attached unroll-disable"),
+        (ir.replace("!19 = distinct !{!19, !20}", "!19 = distinct !{!20, !19}"), "metadata is unresolved"),
+    ):
+        with pytest.raises(ValueError, match=reason):
+            projection.output_ir(wrong.encode(), layer)
+
+
+def test_pinned_output_compiler_records_actual_command_duration(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    clock = [1_000_000_000]
+
+    def command(args, *, cwd, log):
+        assert args[1:5] == ["-T", "cs_6_0", "-E", "RasterOutputCS"]
+        assert (cwd / "compact.hlsl").read_text() == "test source"
+        clock[0] += 941_200_000
+        (cwd / "compact.dxil").write_bytes(b"synthetic DXIL bytes")
+
+    monkeypatch.setattr(projection.time, "monotonic_ns", lambda: clock[0])
+    monkeypatch.setattr(projection.host, "command", command)
+    measurement = {}
+    shader = SimpleNamespace(hlsl="test source", target="cs_6_0", entry_point="RasterOutputCS")
+    assert projection.compile_windows_source(shader, "compact", tmp_path / "measure", "pinned-dxc",
+                                             measurement=measurement) == b"synthetic DXIL bytes"
+    assert measurement == {"dxc_compile_wall_ms": 941.2}
