@@ -220,13 +220,21 @@ def merge_junit(paths: list[Path], target: Path):
     ElementTree.ElementTree(suites).write(target, encoding="utf-8", xml_declaration=True)
 
 
-def controls(role, output, plan):
-    platform, selectors = CONTROLS[role]
+def require_control_scope(role, plan):
     if role == "docs-plan":
         if not plan["docs_only"]:
             raise ValueError("docs-only worker command requires the exact docs-only plan")
-    elif not plan["jobs"]["windows-authoring"] or not plan["groups"]["compact"] or plan["delivery"] != "none":
+        return
+    manual_artifact = plan["event"] == "workflow_dispatch" and plan["delivery"] != "none"
+    # Ready-for-review may select a compatible deliver:* label even when the
+    # workflow input delivery is unset. Keep the original PR command check.
+    if not plan["jobs"]["windows-authoring"] or not plan["groups"]["compact"] or manual_artifact:
         raise ValueError("Windows diagnostic worker command is not selected by this plan")
+
+
+def controls(role, output, plan):
+    platform, selectors = CONTROLS[role]
+    require_control_scope(role, plan)
     identity = run_context(plan)
     portable_xdist.guard_top_level()
     allocation = portable_cpu.capacity()

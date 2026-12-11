@@ -180,3 +180,18 @@ def test_docs_and_windows_diagnostic_workflows_use_same_verified_worker_entry():
     assert windows.index("portable_lane controls --role windows-diagnostic") < windows.index(
         "uses: ./.github/actions/windows-build")
     assert "python -m pytest -q tests/test_ci_production_distribution.py::test_real_windows_bunt" in windows
+
+
+def test_ready_label_preserves_diagnostic_owner_and_historical_source_remains_serial():
+    plan = {"event": "pull_request", "delivery": "production",
+            "jobs": {"windows-authoring": True}, "groups": {"compact": True}}
+    lane.require_control_scope("windows-diagnostic", plan)
+    with pytest.raises(ValueError, match="not selected"):
+        lane.require_control_scope("windows-diagnostic", {**plan, "event": "workflow_dispatch"})
+    lane.require_control_scope("windows-diagnostic", {**plan, "event": "workflow_dispatch", "delivery": "none"})
+    ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    portable = ci.split("\n  portable-contracts:\n", 1)[1].split("\n  cpu-reference:\n", 1)[0]
+    assert ("name: Run full portable collection exactly once\n"
+            "      if: needs.plan.outputs.portable-mode == 'v1'\n"
+            "      run: python tools/ci/portable_tests.py") in portable
+    assert "receipt --job portable-contracts" in portable
