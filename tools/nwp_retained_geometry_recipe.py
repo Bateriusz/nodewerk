@@ -46,7 +46,7 @@ def descriptor_shape(resource):
             and resource.size_bytes % 4 == 0)
 
 
-def decode(parameter):
+def decode(parameter, *, static_group=False):
     payload = parameter.value
     require((parameter.type, parameter.name, parameter.phase, parameter.timeline_start_frame,
              parameter.timeline_end_frame, parameter.timeline_step, parameter.timeline_interpolation) ==
@@ -54,8 +54,9 @@ def decode(parameter):
             and parameter.parameter_id > 0 and wire.HEADER.size <= len(payload) <= wire.MAX_BYTES
             and parameter.component_count * 4 == len(payload), "retained geometry recipe parameter shape")
     magic, version, role, ordinal, owner, size, count, zero = wire.HEADER.unpack_from(payload)
-    require(magic == wire.MAGIC and version == wire.VERSION and role in wire.SECTIONS and owner
-            and not zero and size == len(payload) and ordinal <= (1 if role == wire.PRODUCER else 0),
+    roles = (wire.STATIC_GROUP,) if static_group else (wire.PRODUCER, wire.RECEIVER)
+    require(magic == wire.MAGIC and version == wire.VERSION and role in roles and owner
+            and not zero and size == len(payload) and ordinal <= (0 if role == wire.RECEIVER else 1),
             "retained geometry recipe header")
     sections = wire.SECTIONS[role]
     cursor = wire.HEADER.size + wire.DIRECTORY_ENTRY.size * len(sections)
@@ -69,7 +70,10 @@ def decode(parameter):
         tables[name] = Rows(memoryview(payload)[cursor:end], rows, layout)
         cursor = end
     require(cursor == size, "retained geometry recipe contains trailing bytes")
-    return Recipe(owner, role, ordinal, parameter.parameter_id, size, tables)
+    recipe = Recipe(owner, role, ordinal, parameter.parameter_id, size, tables)
+    if static_group:
+        _validate_static_group(tables)
+    return recipe
 
 
 def _float(bits):
@@ -92,6 +96,118 @@ def _srt(words):
 def _face_span(tables, primitive):
     indices = tables["Primitive"]
     return indices[primitive][1], indices[primitive+1][1] if primitive+1 < len(indices) else len(tables["FaceIndex"])
+
+
+def _static_cylinder_keys(sides, face):
+    corner = face % sides
+    following = (corner + 1) % sides
+    if face < sides:
+        return ((following, 1, 0, 0), (following, 0, 0, 0), (corner, 0, 0, 0), (corner, 1, 0, 0))
+    top = face < 2 * sides
+    y, cap = (1, 1) if top else (0, 2)
+    a, b = (following, corner) if top else (corner, following)
+    center = (0, y, 1, cap)
+    return center, (a, y, 0, cap), (b, y, 0, cap), center
+
+
+def _static_box_cell(tessellation, keys):
+    require(_valid_keys(0, tessellation, None, keys), "static-group box corner")
+    side = keys[0][3]
+    u, v = (side // 2 + 1) % 3, (side // 2 + 2) % 3
+    points = tuple((key[u], key[v]) for key in keys)
+    for (x0, y0), (x1, y1) in zip(points, (*points[1:], points[0]), strict=True):
+        require(abs(x1 - x0) + abs(y1 - y0) == 1, "static-group box unit edges")
+    a, b, c = points[:3]
+    cross = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+    require(cross == (1 if side & 1 else -1), "static-group box orientation")
+    return side, min(p[0] for p in points), min(p[1] for p in points)
+
+
+def _static_group_faces(tables, srt_use):
+    faces, corners, ring = (tables[key] for key in ("FaceIndex", "Corner", "Ring"))
+    face_cursor = ring_cursor = 0
+    for i, (kind, first, flags, srt) in enumerate(tables["Primitive"]):
+        require(srt < len(srt_use) and first == face_cursor, "static-group primitive SRT or face span")
+        srt_use[srt] |= 1
+        x, y, z = tessellation = tables["Tessellation"][i]
+        if kind == 0:
+            require(flags <= 15 and all(1 <= n <= 32 for n in tessellation), "static-group box tessellation or flags")
+            count, expected_ring = 2 * (x*y + x*z + y*z), ()
+        else:
+            require(kind == 3 and flags in (0, 2) and 3 <= x <= 32 and y == z == 1,
+                    "static-group cylinder tessellation or flags")
+            count, expected_ring = 3 * x, wire.cylinder_ring(x)
+        require(tables["RingIndex"][i] == (ring_cursor, len(expected_ring))
+                and len(expected_ring) <= len(ring) - ring_cursor, "static-group ring span")
+        require(all(ring[ring_cursor + j] == pair for j, pair in enumerate(expected_ring)),
+                "static-group ring does not match canonical bits")
+        ring_cursor += len(expected_ring)
+        require(count <= len(faces) - first, "static-group primitive face count")
+        cells = set()
+        for ordinal in range(count):
+            face = first + ordinal
+            corner = 4 * face
+            lanes = 3 if kind == 3 and ordinal >= x else 4
+            require(faces[face] == (corner, lanes, ordinal), "static-group face order")
+            keys = tuple(corners[corner + j] for j in range(4))
+            if kind == 3:
+                require(keys == _static_cylinder_keys(x, ordinal), "static-group cylinder corner order")
+            else:
+                cell = _static_box_cell(tessellation, keys)
+                require(cell not in cells, "static-group duplicate box cell")
+                cells.add(cell)
+        face_cursor += count
+    require(face_cursor == len(faces) and ring_cursor == len(ring), "static-group face or ring tail")
+
+
+def _static_group_placements(tables, srt_use):
+    placements, steps = tables["Placement"], tables["Step"]
+    work, lanes = tables["TriangleFace"], tables["TriangleCorners"]
+    step_cursor = triangle = 0
+    live = set()
+    for i, (primitive, first, count) in enumerate(placements):
+        require(primitive < len(tables["Primitive"]) and first == step_cursor
+                and count <= 48 and count <= len(steps) - first, "static-group placement or step span")
+        live.add(primitive)
+        for j in range(first, first + count):
+            op, mask, srt, reserved = steps[j]
+            require(op in (0, 1, 5) and mask == reserved == 0 and srt < len(srt_use), "static-group step")
+            srt_use[srt] |= 1 if op == 0 else 2
+        step_cursor += count
+        begin, end = _face_span(tables, primitive)
+        for face in range(begin, end):
+            for corner in range(2, tables["FaceIndex"][face][1]):
+                require(triangle < len(work) and work[triangle] == (i, face)
+                        and lanes[triangle] == (0, corner - 1, corner), "static-group triangle order or fan")
+                triangle += 1
+    require(len(live) == len(tables["Primitive"]) and triangle == len(work), "static-group unused primitive or triangle tail")
+    require(len(steps) == step_cursor if step_cursor else len(steps) == 1 and steps[0] == (3, 0, 0, 0),
+            "static-group step tail")
+
+
+def _static_group_srt(scale, rotation, translation, *, geometry):
+    minimum = 2**-16 if geometry else -4096
+    return (_values(scale, minimum, 4096) and _values(rotation, -1, 1)
+            and 0x80000000 not in rotation and _values(translation, -4096, 4096))
+
+
+def _validate_static_group(tables):
+    p, q, srts = (len(tables[k]) for k in ("Primitive", "Placement", "Scale"))
+    work = len(tables["TriangleFace"])
+    require(0 < p <= 64 and 0 < q <= min(2048, work) and 0 < work <= 16384
+            and 0 < srts <= p + 48*q and srts == len(tables["Rotation"]) == len(tables["Translation"])
+            and p == len(tables["Tessellation"]) == len(tables["RingIndex"])
+            and 0 < len(tables["FaceIndex"]) <= work and len(tables["Corner"]) == 4*len(tables["FaceIndex"])
+            and len(tables["TriangleCorners"]) == work and len(tables["Assembly"]) == len(tables["Extra"]) == 1
+            and tables["Extra"][0] == (0, 0, 0), "static-group section counts or sentinel")
+    srt_use = [0] * srts
+    _static_group_faces(tables, srt_use)
+    _static_group_placements(tables, srt_use)
+    for use, scale, rotation, translation in zip(srt_use, tables["Scale"], tables["Rotation"], tables["Translation"], strict=True):
+        require(use and _static_group_srt(scale, rotation, translation, geometry=bool(use & 1)), "static-group SRT or use")
+    scale_rotation_translation = tables["Assembly"][0]
+    require(_static_group_srt(scale_rotation_translation[:3], scale_rotation_translation[3:12],
+                              scale_rotation_translation[12:], geometry=True), "static-group assembly SRT")
 
 
 def _valid_keys(kind, tessellation, ordinal, keys):
