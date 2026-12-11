@@ -34,11 +34,22 @@ def test_original_archive_member_admission():
     link.external_attr = (stat.S_IFLNK | 0o777) << 16
     for bad in ([('../x', b'x')], [('source/../x', b'x')], [('source/C:stream', b'x')],
                 [('source/CON.txt', b'x')], [('source/x.', b'x')], [('source/x ', b'x')],
-                [('source\\x', b'x')], [('source/x', b'x'), ('source/X', b'y')],
+                [('source/x', b'x'), ('source/X', b'y')],
                 [('source/x', b'x'), ('source/x', b'x')], [('unknown/x', b'x')],
                 [('source/', b'')], [(link, b'target')]):
         with pytest.raises(ValueError):
             inputs.archive_members(_zip(bad))
+
+    # ZipInfo normalizes native separators on Windows at write time. Put the
+    # malformed name into both ZIP headers so the reader sees the same actual
+    # bytes on every host, rather than a silently normalized valid member.
+    raw = _zip([("source/x", b"x")])
+    assert raw.count(b"source/x") == 2  # local and central directory names
+    raw = raw.replace(b"source/x", b"source\\x")
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        assert archive.infolist()[0].orig_filename == "source\\x"
+    with pytest.raises(ValueError, match="unsafe archive"):
+        inputs.archive_members(raw)
 
 
 def test_original_archive_expansion_bounds(monkeypatch):
