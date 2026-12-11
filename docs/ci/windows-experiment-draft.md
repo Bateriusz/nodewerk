@@ -45,3 +45,23 @@ producer/consumer transfer, implement actual current-attempt API and byte
 verification, and review a closed activation/budget against the rebased
 main-targeted PR before any hosted measurement. No profile or topology has
 been adopted.
+
+## Local release-template/readback seam
+
+The dormant release-template adapter derives the expected variant/run/attempt
+scope, matches the **exact** producer name, successful upload and subsequent
+attestation against supplied Actions REST-shaped fixtures, checks immutable
+artifact identity and bytes, and opens only the four stock release payload
+files plus its strict scope manifest. A separate consumer configures its own
+release tree; the existing release helper checks effective configuration and
+tool binaries against the staged signature, then imports the player and two
+generated headers, never producer-local CMake state. The adapter requires the
+consumer's configured DXC binary and prepares the original profiled readback
+command with a new scratch root outside the checkout. It does not execute it.
+
+The fixture exercises the real stock release stage/install code, not PE
+execution, MSVC/DXC, or a real 1440p WARP witness. The namespaced REST fields are
+an input compatibility test, not a trusted API client. Composite residual
+stock obligations are not yet proof of per-command coverage and no new
+producer/consumer is registered. Native target shipping, the original
+readback check, and the full stock verdict have not been moved.
