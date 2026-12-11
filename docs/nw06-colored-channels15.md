@@ -78,6 +78,22 @@ Transform284 chain in [`fr_public` at
 The frozen `source-spec.json` preserves the primary-source trace, exact 1024
 by 1024 recipe and selected level-0 15-bit and packed-byte controls. Its
 proposal status describes the original trace, not an execution result.
+
+### BWSquare fixture attribution and license
+
+`bwsquare-producer-source.nwgraph` and the selected BWSquare material in
+`source-spec.json` adapt **fr-038: theta**, final version 1.01, by **Farbrausch**.
+Retain the [original credits](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/data/theta/readme.txt),
+also reproduced in the [Theta attribution](../samples/theta/README.md#attribution-and-license-for-this-sample-and-its-packaged-content).
+The upstream [license notice](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/data/theta/LICENSE)
+and [Creative Commons Attribution–ShareAlike 3.0 Unported](https://creativecommons.org/licenses/by-sa/3.0/)
+apply to this source-derived fixture, its selected specification content and
+adapted content in generated packages. Nodewerk changes the selected bitmap
+chain into an editable typed procedural recipe, records numerical controls,
+and displays it through a neutral multipart consumer. The original authors
+have not endorsed this adaptation. The independently authored neutral/control
+fixtures and Nodewerk engine software retain their repository licenses.
+
 See [support issue #180](https://github.com/Bateriusz/nodewerk/issues/180) for
 the accepted Stage A scope and independent design dispositions.
 
