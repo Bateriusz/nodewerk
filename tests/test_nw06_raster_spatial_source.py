@@ -31,6 +31,7 @@ import nwp_package as wire
 import nwp_raster as ownership
 import raster_shader_verify as replay
 import release_sample_delivery as delivery
+import bunt_raster_spatial as spatial_witness
 
 FIXTURES = ROOT / "fixtures/nw06/raster-spatial"
 
@@ -177,6 +178,11 @@ def test_real_studio_recipe_edit_reopen_compile_and_restore(real_dxc, tmp_path, 
             snapshots.append((session.semantic_digest, wire.encode_package(model), raster.lower_program(reopened.document)))
         assert snapshots[0] == snapshots[2] and snapshots[0][:2] != snapshots[1][:2]
         assert snapshots[0][2].resources == snapshots[1][2].resources
+        original_model, edited_model = [wire.decode_package(snapshot[1], allow_dev=True) for snapshot in snapshots[:2]]
+        assert spatial_witness.neutral_reload_init_counts(original_model, edited_model) == (0, 8)
+        changed_roles = [(left.shader_id, left.entry_point) for left, right in
+                         zip(original_model.shaders, edited_model.shaders, strict=True) if left != right]
+        assert changed_roles == [(13, "RasterSpatialTapCS")]
         changed_entries = {a.generated.entry_point for a, b in zip(snapshots[0][2].shaders,
                            snapshots[1][2].shaders, strict=True) if a.generated != b.generated}
         assert changed_entries == {"RasterSpatialTapCS"}

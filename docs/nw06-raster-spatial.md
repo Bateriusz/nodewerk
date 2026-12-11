@@ -178,6 +178,14 @@ process instead of finding a developer checkout.
 Portable source, real-DXC, native-reader and SDK controls establish their named
 boundaries. The existing Bunt native owner retains the separate 30-frame,
 19-session numerical/reload/seek witness and unchanged command deadlines.
+Its frozen neutral gain edit changes only the final FRAME tap shader. The
+ordinary resources, parameters, roots, INIT instructions and eight INIT shaders
+remain identical, so the existing authoring runtime reuses that v1 INIT bank.
+This hot reload must report exactly zero executed and eight skipped INIT
+dispatches, retain resources without device recreation, and produce the same
+bytes as cold B. The witness checks those package dependencies before selecting
+this exact counter pair. Other consumers retain their full-replay expectation;
+the runtime policy and each frame's complete spatial overwrite are unchanged.
 The PR records actual hosted results, two exact-head final reviews and the
 integration decision. Full-resolution native execution, physical RTX timing,
 music and complete Farbrausch production equivalence retain their own gates.

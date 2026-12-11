@@ -68,6 +68,27 @@ def recipes(folder):
     return neutral, edited, source
 
 
+def neutral_reload_init_counts(original, edited):
+    """The frozen gain edit retains the ordinary v1 INIT dependency bank."""
+    def dependencies(model):
+        return (model.resources, model.parameters, model.root_signatures, model.initialization, model.frame,
+                model.capability.profile_id, model.capability.requirements_digest)
+    need(dependencies(original) == dependencies(edited), "neutral reload changed INIT/resource/schedule dependencies")
+    dispatches = [row for row in edited.initialization if row.opcode == "init.dispatch"]
+    need(len(dispatches) == 8, "neutral reload requires the frozen eight-dispatch INIT bank")
+    before = {shader.shader_id: shader for shader in original.shaders}
+    after = {shader.shader_id: shader for shader in edited.shaders}
+    roots = {root.root_signature_id: root for root in edited.root_signatures}
+    for row in dispatches:
+        shader_id = row.operands[3].value
+        shader = before.get(shader_id)
+        need(shader is not None and shader == after.get(shader_id), "neutral reload changed an INIT shader")
+        root = roots.get(shader.root_signature_id)
+        need(root is not None and root.family == "compute.nw06.raster_init" and
+             root.convention == "compute.nw06.raster_init.v1", "neutral reload requires unchanged v1 INIT roots")
+    return (0, 8)
+
+
 def compile_packages(repo, folder, closure, dxc, run, receipt):
     provenance = json.loads((repo / FIXTURES / "provenance.json").read_bytes())
     for name, row in provenance["files"].items():
@@ -126,10 +147,13 @@ def observe(reader, packages, source_off_package, source_off_87270, folder, rece
             need(Path(readbacks["neutral-a"]).read_bytes() != Path(path).read_bytes(), "gain edit did not change output")
         counter += 1
 
+    original_model = nwp.decode_package(packages["neutral-filter-a"].read_bytes())
     edited_model = nwp.decode_package(packages["neutral-filter-b"].read_bytes())
+    expected_init_counts = neutral_reload_init_counts(original_model, edited_model)
     init_dispatches = sum(row.opcode == "init.dispatch" for row in edited_model.initialization)
     capture(reader, packages["neutral-filter-a"], (0, 0), folder / "spatial-neutral-hot", receipt, deadline,
             validation=True, frame_budget=30, reload_after_first=(packages["neutral-filter-b"], init_dispatches),
+            reload_expected_init_counts=expected_init_counts,
             on_frame=hot_frame)
 
     def cold_frame(tick, path):

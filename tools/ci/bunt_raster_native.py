@@ -204,6 +204,7 @@ def check_rendered(event, tick):
 
 def capture_session(reader, package, ticks, folder, receipt, deadline, *, source=False, validation=False,
                     extent=(WIDTH, HEIGHT), frame_budget=16, reload_after_first=None,
+                    reload_expected_init_counts=None,
                     offline_frame_wait_ms=None, observe_native_failure=False, observation_role=None,
                     on_frame=None):
     """Do not enqueue another frame until the current result/capture is valid."""
@@ -212,12 +213,22 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
     roles = observation_roles() if offline_frame_wait_ms is not None else {}
     need((offline_frame_wait_ms is None and observation_role is None) or
          (offline_frame_wait_ms is not None and observation_role in roles), "invalid Bunt observation role")
+    need(reload_expected_init_counts is None or reload_after_first is not None,
+         "invalid expected INIT counts without an edited reload")
     folder.mkdir()
     package_sha, reader_sha = digest(package), digest(reader)
     final_package_sha = package_sha
     if reload_after_first is not None:
         edited_path, dispatch_count = reload_after_first
-        need(len(ticks) == 2 and ticks[0] == ticks[1] and dispatch_count > 0, "invalid edited reload capture")
+        need(len(ticks) == 2 and ticks[0] == ticks[1] and type(dispatch_count) is int and dispatch_count > 0,
+             "invalid edited reload capture")
+        # Existing callers require full replay. A scoped witness may instead
+        # assert an exact executed/skipped split of this same complete bank.
+        expected_init_counts = ((dispatch_count, 0) if reload_expected_init_counts is None
+                                else reload_expected_init_counts)
+        need(type(expected_init_counts) is tuple and len(expected_init_counts) == 2 and
+             all(type(count) is int and count >= 0 for count in expected_init_counts) and
+             sum(expected_init_counts) == dispatch_count, "invalid expected INIT counts")
         final_package_sha = digest(edited_path)
         need(final_package_sha != package_sha, "reload must change the package")
     stats_path = folder / "stats.json"
@@ -294,8 +305,11 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
                     need(loaded.get("event") == "reload" and loaded.get("ok") is True and
                          loaded.get("requires_device_recreation") is False and loaded.get("exit_code") == 0 and
                          loaded.get("package_sha256") == final_package_sha and loaded.get("reused_resources", 0) > 0 and
-                         loaded.get("executed_init_dispatches") == dispatch_count and loaded.get("skipped_init_dispatches") == 0,
-                         "edited package did not replay the full bank in this reader: " + json.dumps(loaded))
+                         type(loaded.get("executed_init_dispatches")) is int and
+                         type(loaded.get("skipped_init_dispatches")) is int and
+                         (loaded["executed_init_dispatches"], loaded["skipped_init_dispatches"]) == expected_init_counts,
+                         ("edited package did not replay the full bank in this reader: " if reload_expected_init_counts is None
+                          else "edited package did not satisfy expected reload INIT counts: ") + json.dumps(loaded))
                     body["reload"] = loaded
                 need(receipt["frames_submitted"] < frame_budget, "native frame budget exceeded")
                 time_left()

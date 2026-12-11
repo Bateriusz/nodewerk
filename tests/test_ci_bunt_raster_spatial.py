@@ -1,6 +1,8 @@
 """Portable checks of the spatial observer; synthetic buffers are not GPU proof."""
 from copy import deepcopy
+from dataclasses import replace
 from pathlib import Path
+import hashlib
 import json
 import shutil
 import struct
@@ -45,7 +47,8 @@ def prepare(directory):
     # Keep the actual ordinary source/lowering and strict NWP wire path for
     # INIT accounting. Structural DXIL avoids introducing a compiler/GPU
     # prerequisite into this scheduling regression; no opcode is fabricated.
-    packages["neutral-filter-b"].write_bytes(nwp.encode_package(source_model("neutral-filter-b")))
+    for name in ("neutral-filter-a", "neutral-filter-b"):
+        packages[name].write_bytes(nwp.encode_package(source_model(name)))
     source_off = directory / "source-off.nwp"
     source_off.write_bytes(b"unfiltered-source")
     return packages, source_off
@@ -108,6 +111,9 @@ def exercise_observer(directory, mutation=None):
         assert "offline_frame_wait_ms" not in kwargs  # Existing default 5000 ms remains.
         if package == packages["neutral-filter-a"]:
             assert kwargs["reload_after_first"] == (packages["neutral-filter-b"], 8)
+            assert kwargs["reload_expected_init_counts"] == (0, 8)
+        else:
+            assert "reload_expected_init_counts" not in kwargs
         calls.append((package.stem, ticks, kwargs.get("reload_after_first")))
         receipt["sessions"].append({})
         for index, tick in enumerate(ticks):
@@ -158,6 +164,56 @@ def test_spatial_observer_preserves_the_eight_frames_five_sessions_and_reload(tm
     assert calls[1][2] == (tmp_path / "neutral-filter-b.nwp", 8)
     assert receipt["spatial"]["pre_late_branch_changed_gt_one_code_pixels"] > 0
     assert receipt["spatial"]["hot_cold_bytes_equal"] and receipt["spatial"]["repeated_87270_bytes_equal"]
+
+
+def test_spatial_reload_expectation_requires_unchanged_v1_init():
+    # Actual source lowering, ordinary records and the production wire reader;
+    # structural shader containers isolate this package guard from GPU proof.
+    a, b = [nwp.decode_package(nwp.encode_package(source_model(name)))
+            for name in ("neutral-filter-a", "neutral-filter-b")]
+    assert spatial.neutral_reload_init_counts(a, b) == (0, 8)
+    dispatch = next(i for i, row in enumerate(b.initialization) if row.opcode == "init.dispatch")
+    changed_init = list(b.initialization)
+    row = changed_init[dispatch]
+    changed_init[dispatch] = replace(row, operands=(replace(row.operands[0], value=row.operands[0].value + 1),
+                                                  *row.operands[1:]))
+    # A different structurally valid shader still crosses the ordinary wire
+    # boundary. Its test-container identity remains explicitly synthetic.
+    blob = bytearray(b.shaders[0].blob); blob[-1] ^= 1
+    offsets = struct.unpack_from("<" + "I" * struct.unpack_from("<I", blob, 28)[0], blob, 32)
+    chunks = b"".join(blob[offset:offset + 8 + struct.unpack_from("<I", blob, offset + 4)[0]]
+                      for offset in offsets)
+    blob[4:20] = hashlib.blake2s(b"dxc-retail-sig:" + chunks, digest_size=16).digest()
+    changed_shader = nwp.decode_package(nwp.encode_package(replace(
+        b, shaders=[replace(b.shaders[0], blob=bytes(blob)), *b.shaders[1:]])))
+    changed = {
+        "resources": replace(b, resources=[replace(b.resources[0], name="changed"), *b.resources[1:]]),
+        "parameters": replace(b, parameters=[*b.parameters,
+            nwp.ParameterRecord(999, "changed", "u32", "initialization", 1, bytes(4))]),
+        "roots": replace(b, root_signatures=[replace(b.root_signatures[0], dword_cost=9),
+                                             *b.root_signatures[1:]]),
+        "initialization": replace(b, initialization=changed_init),
+        "init-shader": changed_shader,
+        "frame": replace(b, frame=b.frame[:-1]),
+        "profile": replace(b, capability=replace(b.capability, profile_id="changed")),
+        "requirements": replace(b, capability=replace(b.capability, requirements_digest="changed")),
+    }
+    for name, edited in changed.items():
+        with pytest.raises(ValueError, match="neutral reload"):
+            spatial.neutral_reload_init_counts(a, edited)
+    # Equal inputs alone do not authorize reuse of a different convention or
+    # a different-sized bank. Exercise these predicates with both sides equal.
+    changed_roots = [replace(b.root_signatures[0], convention="compute.nw06.raster_init.v2"),
+                     *b.root_signatures[1:]]
+    alternatives = (
+        replace(b, root_signatures=changed_roots),
+        replace(b, initialization=b.initialization[:dispatch] + b.initialization[dispatch + 1:]),
+        replace(b, initialization=[*b.initialization, b.initialization[dispatch]]),
+        replace(b, shaders=b.shaders[1:]),
+    )
+    for model in alternatives:
+        with pytest.raises(ValueError, match="neutral reload"):
+            spatial.neutral_reload_init_counts(model, model)
 
 
 @pytest.mark.parametrize("mutation", ["first-frame", "cold", "stale-middle", "return"])
