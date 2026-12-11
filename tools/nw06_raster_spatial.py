@@ -26,10 +26,16 @@ def read_recipe(raw, label="rgb_filter"):
     # The ordinary raster strict JSON decoder owns text, duplicate keys and
     # nonfinite tokens. This function owns the finite semantic descriptor.
     from nw06_raster import fail, integer, object_exact, vector
+    from nwp_package import MAX_BUFFER_BYTES
     object_exact(raw, ("version", "pool_extent", "input_gain_code", "passes",
                        "subtract_rgb8", "output_gain_code"), label)
     integer(raw["version"], 1, 1, label + ".version")
     extent = vector(raw["pool_extent"], 2, 1, 8192, label + ".pool_extent", True)
+    # The generic Common texture reader already enforces this per-resource
+    # byte bound. Diagnose it at the authored field before emitting shaders;
+    # the axis ceiling alone does not grant an 8192-square allocation.
+    if 4 * extent[0] * extent[1] > MAX_BUFFER_BYTES:
+        fail(label + ".pool_extent", "scratch texture exceeds the existing resource byte limit")
     input_gain = integer(raw["input_gain_code"], 0, 65535, label + ".input_gain_code")
     output_gain = integer(raw["output_gain_code"], 0, 65535, label + ".output_gain_code")
     subtract = vector(raw["subtract_rgb8"], 3, 0, 255, label + ".subtract_rgb8", True)

@@ -4236,6 +4236,16 @@ ParseResult ParseGraphText(std::string_view text,
                 continue;
             }
             std::vector<std::string> values(tokens.begin() + 2, tokens.end());
+            if (node.operator_id == "nw.render.raster_passes" &&
+                node.operator_version == SemanticVersion{3, 0, 0} &&
+                spec->type == ParamType::String && values.size() != 1u) {
+                result.diagnostics.push_back(MakeDiagnostic(
+                    DiagnosticCode::InvalidParameterType,
+                    "raster v3 parameter '" + spec->id + "' requires exactly one string value",
+                    source));
+                if (line_end == std::string_view::npos) break;
+                continue;
+            }
             if (schema->lowering_hook == kFilmCompositionLowering &&
                 ((spec->type == ParamType::String && values.size() != 1u) ||
                  (spec->type == ParamType::Float && values.size() == 1u &&

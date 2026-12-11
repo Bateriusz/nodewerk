@@ -1,4 +1,4 @@
-"""Run the approved twenty-two 64x48 captures on the existing Windows worker.
+"""Run the approved thirty 64x48 captures on the existing Windows worker.
 
 This command uses the existing Studio PackagePlayer presented-output reader:
 the NW-04 fixture has hashes but no raw file capture. It builds no new native
@@ -427,7 +427,8 @@ def execute(args, receipt):
     receipt.update(revision=revision, tree=git(repo, "rev-parse", "HEAD^{tree}"))
     source_roots = ("CMakeLists.txt", "CMakePresets.json", "src/player", "src/package", "src/studio",
                     "src/graph", "fixtures/nw04_package_player", "tools", "schemas", "cmake", "shaders",
-                    "samples/candytron-opening/bunt.nwgraph", "fixtures/nw06/raster-lighting")
+                    "samples/candytron-opening/bunt.nwgraph", "fixtures/nw06/raster-lighting",
+                    "fixtures/nw06/raster-spatial")
     need(not git(repo, "diff", "--name-only", "HEAD", "--", *source_roots), "tracked native/source inputs changed")
     source_files = git(repo, "ls-files", "--", *source_roots).splitlines()
     closure = {p: digest(repo / p) for p in source_files}
@@ -444,7 +445,7 @@ def execute(args, receipt):
     receipt["reader"] = {"path": str(reader), "sha256": digest(reader),
                          "observer": "PackagePlayer.readbackPresentedOutput", "width": WIDTH, "height": HEIGHT,
                          "d3d12_debug_layer_requested": True,
-                         "d3d12_debug_layer_scope": "all twenty-two small source, diagnostic and ordinary lighting captures",
+                         "d3d12_debug_layer_scope": "all thirty small source, diagnostic, ordinary lighting and spatial captures",
                          "runtime_headers": {name: digest(args.runtime_build.resolve() / "shaders/generated" / name)
                              for name in ("compute_fixture_dxil.h", "display_fixture_dxil.h")}}
     phase(receipt, "offline-packages")
@@ -470,6 +471,7 @@ def execute(args, receipt):
     sys.path[:0] = [str(repo / "tools/ci"), str(repo / "tools")]
     import bunt_raster_witness as witness
     import bunt_raster_lighting as lighting
+    import bunt_raster_spatial as spatial
     import nwp_package
     manifest_path = diagnostics / "manifest.json"
     manifest = json.loads(manifest_path.read_bytes())
@@ -510,6 +512,8 @@ def execute(args, receipt):
              "--report", output / "source-room-film-compile.json"],
             cwd=repo, log=output / "source-room-film-compile.log")
     package_files.append(linked)
+    spatial_packages = spatial.compile_packages(repo, output, closure, args.dxc.resolve(), command, receipt)
+    package_files.extend(spatial_packages.values())
     receipt["packages"] = []
     for path in package_files:
         model = nwp_package.decode_package(path.read_bytes())
@@ -544,15 +548,21 @@ def execute(args, receipt):
         capture_session(reader, lighting_packages[name], (tick,), folder, receipt, deadline,
                         validation=True, frame_budget=22)
         lighting_readbacks[name] = folder / f"tick_{tick}.rgba32f"
+    spatial_readbacks = spatial.observe(reader, spatial_packages, lighting_packages["source-room-mixed"],
+        lighting_readbacks["source-room-mixed"], output, receipt, deadline, capture_session)
     need(time.monotonic() <= deadline, "native setup/capture/shutdown exceeded the 360-second phase budget")
     phase(receipt, "independent-witness")
     remaining(COMMAND_SECONDS)
     receipt["diagnostics"] = witness.verify(manifest_path, readbacks)
     receipt["lighting"] = lighting.verify(lighting_readbacks)
     receipt["lighting_source_proof"] = lighting.verify_sources(output, args.dxc.resolve(), command)
+    receipt["spatial"]["independent"] = spatial.verify_mutants(output, spatial_readbacks)
+    receipt["spatial_source_proof"] = spatial.verify_sources(output, args.dxc.resolve(), command)
+    receipt["spatial"]["status"] = "passed"
     need(digest(manifest_path) == receipt["diagnostic_manifest_sha256"], "diagnostic manifest changed")
-    need(receipt["frames_submitted"] == receipt["frames_captured"] == 22, "incomplete native frame budget")
-    receipt["capture_bytes"] = FRAME_BYTES * 22
+    need(receipt["frames_submitted"] == receipt["frames_captured"] == 30 and len(receipt["sessions"]) == 19,
+         "incomplete native frame/session budget")
+    receipt["capture_bytes"] = FRAME_BYTES * 30
     receipt["adapter_meaning"] = ("Windows D3D12 software raster semantics; no hardware/performance claim"
         if receipt["adapter"]["adapter_is_software"] else "Observed Windows D3D12 hardware adapter; no performance claim")
     receipt["status"] = "passed"
@@ -580,7 +590,7 @@ def main(argv=None):
     _command_deadline = started + COMMAND_SECONDS - CLEANUP_SECONDS
     receipt = {"format": "nodewerk.bunt-raster-native", "version": 1, "status": "stopped",
                "phase": "eligibility", "width": WIDTH, "height": HEIGHT, "source_ticks": list(TICKS),
-               "frame_budget": 22, "native_timeout_seconds": NATIVE_SECONDS, "_phase_started": started,
+               "frame_budget": 30, "native_timeout_seconds": NATIVE_SECONDS, "_phase_started": started,
                "command_timeout_seconds": COMMAND_SECONDS,
                "phase_limits_seconds": {"reader_configure": 180, "reader_build": 180,
                    "ordinary_source_compile": 360, "seven_diagnostic_compiles": 360,
@@ -588,9 +598,10 @@ def main(argv=None):
                "frames_submitted": 0, "frames_captured": 0, "sessions": [],
                "capture_policy": {"mode": "studio-headless-offline", "frame_wait_ms": OFFLINE_FRAME_WAIT_MS,
                    "ordinary_lighting_frame_wait_ms": 5000,
+                   "ordinary_spatial_frame_wait_ms": 5000,
                    "native_phase_ms": NATIVE_SECONDS * 1000, "command_ms": COMMAND_SECONDS * 1000,
                    "failure_cleanup_ms": CLEANUP_SECONDS * 1000},
-               "scope": "Nine Bunt source frames, seven diagnostic frames and six ordinary lighting frames; excludes FHD release, performance and original-demo equivalence"}
+               "scope": "Nine Bunt source frames, seven diagnostic frames, six ordinary lighting frames and eight ordinary spatial frames; excludes FHD release, performance and original-demo equivalence"}
     try:
         execute(args, receipt)
     except Exception as exc:
