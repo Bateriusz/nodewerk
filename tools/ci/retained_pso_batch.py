@@ -124,13 +124,15 @@ CASES = (
 
 
 # R2 selected CI envelope: two 9-minute generation/replay phases, up
-# to 18 unique variants per phase, 10 minutes for the eight hosted
-# controls. Measurements are conservative admission estimates, not
+# to 18 unique variants per phase, 2 minutes for the early validation/N01
+# gate and 8 minutes for the remaining seven hosted controls. Measurements are conservative admission estimates, not
 # promises about unmeasured variants or hard OS/I/O limits.
 CI_VARIANTS=18
 CI_VARIANT_PHASE_SECONDS=540
 CI_VARIANT_OTHER_SECONDS=120
-CI_HOSTED_SECONDS=600
+CI_EARLY_GATE_SECONDS=120
+CI_EARLY_FINALIZE_SECONDS=5
+CI_HOSTED_SECONDS=480
 CI_HOSTED_OTHER_SECONDS=120
 CI_BUNDLE_BYTES=256*1024**2
 CI_BUNDLE_OTHER_BYTES=64*1024**2
@@ -186,20 +188,27 @@ def measured_gate(samples,neutral=None,*,historical_bytes=0):
     reasons=[]
     if phase>CI_VARIANT_PHASE_SECONDS:reasons.append("variant_phase_estimate_exceeds_cap")
     if extent>CI_BUNDLE_BYTES:reasons.append("bundle_estimate_exceeds_cap")
-    hosted=None
+    hosted=None;early=None
     if neutral is not None:
         if type(neutral) is not dict:raise ValueError("invalid neutral WARP measurement")
         seconds=neutral.get("seconds")
         if type(seconds) not in (int,float) or not math.isfinite(seconds) or seconds<=0:
             raise ValueError("missing/invalid neutral WARP measurement")
         if neutral.get("passed") is not True:reasons.append("neutral_warp_not_verified")
-        hosted=seconds+7*2*seconds+CI_HOSTED_OTHER_SECONDS
+        elapsed=neutral.get("early_elapsed_seconds")
+        if (type(elapsed) not in (int,float) or not math.isfinite(elapsed) or
+                elapsed<seconds+sum(row["validation_seconds"] for row in samples.values())):
+            raise ValueError("missing/invalid early gate elapsed time")
+        early=elapsed+CI_EARLY_FINALIZE_SECONDS
+        if early>CI_EARLY_GATE_SECONDS:reasons.append("early_gate_exceeds_cap")
+        hosted=7*2*seconds+CI_HOSTED_OTHER_SECONDS
         if hosted>CI_HOSTED_SECONDS:reasons.append("hosted_phase_estimate_exceeds_cap")
     else:
         reasons.append("neutral_warp_missing")
     return {"decision":"STOP" if reasons else "PROCEED","reasons":reasons,
             "variant_phase_estimated_seconds":round(phase,3),"variant_phase_cap_seconds":CI_VARIANT_PHASE_SECONDS,
             "bundle_estimated_bytes":extent,"bundle_cap_bytes":CI_BUNDLE_BYTES,
+            "early_gate_estimated_seconds":None if early is None else round(early,3),"early_gate_cap_seconds":CI_EARLY_GATE_SECONDS,
             "hosted_estimated_seconds":None if hosted is None else round(hosted,3),"hosted_cap_seconds":CI_HOSTED_SECONDS}
 
 

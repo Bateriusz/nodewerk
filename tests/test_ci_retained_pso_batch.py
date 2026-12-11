@@ -103,11 +103,13 @@ def test_archive_identity_rejects_tampered_truncated_or_oversized_bytes(tmp_path
 def test_measured_gate_rejects_missing_or_over_budget_samples():
     samples={name:dict(seconds=2.0,validation_seconds=1.0,dxil_bytes=100,hlsl_bytes=200,ir_bytes=300)
              for name in ("red","neutral")}
-    neutral={"seconds":2.0,"passed":True}
+    neutral={"seconds":2.0,"early_elapsed_seconds":6.0,"passed":True}
     accepted=batch.measured_gate(samples,neutral,historical_bytes=1024)
     assert accepted["decision"]=="PROCEED"
     assert accepted["variant_phase_estimated_seconds"]==228
-    assert accepted["hosted_estimated_seconds"]==150
+    assert accepted["hosted_estimated_seconds"]==148
+    assert accepted["early_gate_estimated_seconds"]==11
+    assert accepted["hosted_cap_seconds"]==480 and accepted["early_gate_cap_seconds"]==120
     assert batch.measured_gate(samples)["reasons"]==["neutral_warp_missing"]
     assert batch.compile_measurement_gate(samples)["decision"]=="PROCEED"
     for field in ("seconds","validation_seconds","dxil_bytes","ir_bytes"):
@@ -117,7 +119,12 @@ def test_measured_gate_rejects_missing_or_over_budget_samples():
     changed=deepcopy(samples);changed["red"]["seconds"]=20
     assert "variant_phase_estimate_exceeds_cap" in batch.measured_gate(changed,neutral)["reasons"]
     assert batch.compile_measurement_gate(changed)["decision"]=="STOP"
-    assert "hosted_phase_estimate_exceeds_cap" in batch.measured_gate(samples,{"seconds":50.0,"passed":True})["reasons"]
-    assert "neutral_warp_not_verified" in batch.measured_gate(samples,{"seconds":2.0,"passed":False})["reasons"]
+    # Aggregate 570s fits the former 600s cap, but the remaining phase needs 540s.
+    for seconds in (30.0,50.0):
+        assert "hosted_phase_estimate_exceeds_cap" in batch.measured_gate(samples,{**neutral,"seconds":seconds,"early_elapsed_seconds":seconds+3})["reasons"]
+    assert "early_gate_exceeds_cap" in batch.measured_gate(samples,{**neutral,"early_elapsed_seconds":116})["reasons"]
+    with pytest.raises(ValueError):batch.measured_gate(samples,{"seconds":2.0,"passed":True})
+    with pytest.raises(ValueError):batch.measured_gate(samples,{**neutral,"early_elapsed_seconds":3})
+    assert "neutral_warp_not_verified" in batch.measured_gate(samples,{**neutral,"passed":False})["reasons"]
     assert "bundle_estimate_exceeds_cap" in batch.measured_gate(samples,neutral,historical_bytes=batch.CI_BUNDLE_BYTES)["reasons"]
     with pytest.raises(ValueError):batch.measured_gate(samples,{"passed":True})

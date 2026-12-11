@@ -541,6 +541,7 @@ def measure(args):
 
 def gate(args):
     """Run the already-planned host-N01 early, before the remaining variants."""
+    gate_start=time.monotonic()
     import retained_pso_collect as collector
     work=args.work.resolve();identity=context()
     measured=json.loads((work/"samples.json").read_bytes())
@@ -593,6 +594,7 @@ def gate(args):
              "status":result["status"],"receipt_complete":result.get("receipt_complete",False),
              "readback":result.get("readback"),"process":result.get("process"),
              "first_failed_call":result.get("first_failed_call"),"outstanding_call":result.get("outstanding_call")}
+    neutral["early_elapsed_seconds"]=time.monotonic()-gate_start
     decision=batch.measured_gate(samples,neutral)
     record={"identity":identity,"samples":samples,"neutral":neutral,"decision":decision}
     dump(work/"decision.json",record)
