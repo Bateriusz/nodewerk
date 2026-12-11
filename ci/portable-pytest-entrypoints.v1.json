@@ -1,0 +1,17 @@
+{
+  "schema": "nodewerk-pytest-resources-v1",
+  "entrypoints": [
+    {"workflow": "ci.yml", "owner": "plan", "mode": "allocated-n", "scope": "Current docs-only schema and pure planner controls."},
+    {"workflow": "ci.yml", "owner": "portable-debris, portable-theta, portable-stairwell", "mode": "allocated-n", "scope": "Current full Linux node partition; exact primary worker allocation."},
+    {"workflow": "ci.yml", "owner": "portable-contracts (authorized historical v1 only)", "mode": "stock-historical", "scope": "Verified old source runs the unchanged historical serial contract and receipt."},
+    {"workflow": "ci.yml", "owner": "windows-authoring (diagnostic command contracts)", "mode": "owned-serial", "scope": "Original exact command controls before native setup on windows-2025; no CPU allocation or GPU claim."},
+    {"workflow": "ci.yml", "owner": "windows-authoring (actual Bunt and spatial export delivery)", "mode": "owned-serial", "scope": "Consumes exact imported release template and real Windows native build and readback."},
+    {"workflow": "ci.yml", "owner": "windows-film", "mode": "owned-serial", "scope": "Proof-specific pinned compiler, fixture and native graph/audio owner; retains measured film worker and build limits."},
+    {"workflow": "ci.yml", "owner": "windows-native-proofs", "mode": "owned-serial", "scope": "Native PE proof launcher, authenticated @nodes fixture selection, exact toolchain and WARP observation; do not run those proof arms concurrently."},
+    {"workflow": "ci.yml", "owner": "generated-ready", "mode": "owned-serial", "scope": "Exact generated PE proof inputs and owned byte-identity outputs."},
+    {"workflow": "pr-focused-tests.yml", "owner": "focused-tests (Linux)", "mode": "allocated-n", "scope": "Authenticated branch/head with strict selected collection and outcomes."},
+    {"workflow": "pr-focused-tests.yml", "owner": "focused-tests (Windows)", "mode": "owned-serial", "scope": "Unchanged authenticated selector surface and strict serial outcome; no Windows CPU allocation claim."},
+    {"workflow": "hardware-validation.yml", "owner": "physical-validation", "mode": "owned-serial", "scope": "Controls of an explicitly requested physical evidence workflow; no automatic transfer to hosted or general Focused Tests."},
+    {"workflow": "repository test probes", "owner": "nested focused helper", "mode": "bounded-serial", "scope": "Programmatic local test fixture stays serial and cannot start a top-level hosted worker pool."}
+  ]
+}

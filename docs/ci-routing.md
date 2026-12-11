@@ -9,7 +9,7 @@ retains the integration and historical delivery contracts.
 | Purpose | Trigger | Evidence and scope |
 | --- | --- | --- |
 | PR Build | PR open, reopen or synchronize against main | One cached Windows build of native `nodewerkc`, `nw_procedural_image_player` and `nodewerk-studio-preview`; Python syntax/entry checks. `pr-build` establishes buildability. |
-| PR Focused Tests | Manual dispatch on the exact current source branch of an open same-repository PR | Requested existing pytest paths/node IDs on Linux or Windows. Parameters are data, and the result identifies the selected tests and source. No bespoke per-PR workflow enters main. |
+| PR Focused Tests | Manual dispatch on the exact current source branch of an open same-repository PR | Requested existing pytest paths/node IDs on Linux or Windows. Linux uses CPU-sized workers; Windows keeps its authenticated serial command and prior selector surface. Parameters are data; results identify selection and source. No bespoke per-PR workflow enters main. |
 | Integration (`ci.yml`) | Explicit PR `ready_for_review`; manual and weekly regression remain available | Existing source-bound plan, complete portable inventory, selected independent native/runtime checks and `ci-verdict`. Only the PR-associated exact tested merge qualifies that PR. |
 | Diagnostic Artifacts | Manual exact-source dispatch | Compiler/player/Studio diagnostics, selected fixtures, configuration and hashes; no production or physical qualification. |
 | Qualification Artifacts | Manual exact-source/profile dispatch | Selected independent build and verifier routes for qualification material. A new candidate dispatch has its own identity and is not required integration. |
@@ -40,6 +40,11 @@ non-executable allowlist. This conservative selection applies when integration
 is requested; it does not turn every edit into a full run. Full portable,
 native production/readback and other existing selected gates remain in
 integration until a separately reviewed equivalent transfer is adopted.
+Current portable integration divides the complete collection among audited
+shards, sized to each runner's CPU allocation, and requires one exact-source,
+same-attempt aggregate. The
+[portable pytest contract](ci/design-contract.md#portable-pytest-capacity-and-qualification)
+owns the capacity, evidence and historical compatibility rules.
 The shared portable payload cache is never a build result.
 See the current [impact map](../ci/impact-map.v1.json), [test ownership](../ci/test-ownership.v1.json)
 and [reviewed node inventory](../ci/required-portable-nodes.txt) for executable details.

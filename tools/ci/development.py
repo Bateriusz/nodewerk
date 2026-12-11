@@ -165,6 +165,50 @@ def focused(selected: list[str], output: Path, identity: dict, root: Path = ROOT
     return code
 
 
+def focused_hosted(selected: list[str], output: Path, identity: dict, root: Path = ROOT) -> int:
+    # Only the authenticated workflow CLI calls this entry point. The public
+    # in-process focused() helper is used by bounded nested regressions and
+    # deliberately keeps the existing serial contract.
+    if sys.platform != "linux":
+        raise ValueError("hosted allocation is enabled only for Linux focused execution")
+    if os.environ.get("GITHUB_ACTIONS") != "true" or identity.get("role") != "focused-tests":
+        raise ValueError("hosted focused pytest requires the authenticated Actions entry point")
+    sys.path.insert(0, str(root))
+    from tools.ci import portable_cpu, portable_lane, portable_xdist
+    portable_xdist.guard_top_level()
+    output.mkdir(parents=True, exist_ok=False)
+    receipt = {"schema": "nodewerk-focused-tests-v1", "identity": identity,
+               "claim": "only the recorded selected tests; no integration or hardware qualification",
+               "requested": selected, "collected": [], "results": {},
+               "collection_skips": [], "selection_failure": None, "exit_code": 1}
+    started = time.monotonic()
+    try:
+        allocation = portable_cpu.capacity()
+        portable_cpu.validate_record(allocation, platform="linux")
+        receipt["allocation"] = allocation
+        print(f"Focused allocated CPUs: {json.dumps(allocation, sort_keys=True)}", flush=True)
+        collected = sorted(portable_lane.collect(selected, root=root))
+        receipt["collected"] = collected
+        if any(not any(_selected(node, request) for node in collected) for request in selected):
+            raise ValueError("a requested selector collected no tests")
+        if any(not any(_selected(node, request) for request in selected) for node in collected):
+            raise ValueError("pytest collected outside the requested selection")
+        audit = portable_xdist.run(root=root, selectors=selected, owned_nodes=collected,
+                                  selected=collected, output=output / "workers",
+                                  workers=allocation["workers"], allowed_skips={})
+        receipt["results"] = {node: {phase["when"]: phase["outcome"] for phase in item["reports"]
+                                    if not phase["subtest"]}
+                              for node, item in audit["tests"].items()}
+        receipt["actual_workers"] = sorted(audit["workers"])
+        receipt["exit_code"] = 0
+    except (ValueError, OSError) as err:
+        receipt["selection_failure"] = str(err)
+        print(f"hosted focused pytest rejected: {err}", file=sys.stderr)
+    finally:
+        receipt["elapsed_seconds"] = round(time.monotonic() - started, 3)
+        _write(output / "focused-receipt.json", receipt)
+    return receipt["exit_code"]
+
 def build_commands(output: Path, root: Path = ROOT, *, diagnostic: bool = False) -> list[tuple[str, list[str]]]:
     runtime = output / "runtime"
     studio = output / "studio"
@@ -295,6 +339,7 @@ def main(argv: list[str] | None = None) -> int:
     test = sub.add_parser("focused")
     test.add_argument("--tests-json", required=True)
     test.add_argument("--output", type=Path, required=True)
+    test.add_argument("--hosted-workers", action="store_true")
     args = parser.parse_args(argv)
     try:
         identity = context()
@@ -308,6 +353,8 @@ def main(argv: list[str] | None = None) -> int:
             if args.command == "select":
                 print(json.dumps(selection))
                 return 0
+            if args.hosted_workers:
+                return focused_hosted(selection, args.output, identity)
             return focused(selection, args.output, identity)
         expected_role = "diagnostic" if args.diagnostic else "buildability"
         if identity["role"] != expected_role:

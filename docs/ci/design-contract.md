@@ -61,6 +61,73 @@ and serial WARP. Avoid nested export pools and redundant toolchain setup;
 measure queue, setup, work, critical path and runner-minutes before changing
 capacity. These are starting resource policies, not guaranteed elapsed times.
 
+## Portable pytest capacity and qualification
+
+This policy takes effect after independent final review, applicable green CI,
+explicit owner acceptance of the final revision, and integration into `main`
+under the [engineering process](../engineering-process.md#adoption-and-applicability).
+
+- **Size the eligible Linux pools to the runner allocation.** The current
+  Linux portable shards, PR Focused Tests and docs-only planner checks each
+  start exactly one worker per available CPU core; the controller does not
+  count. Use reliable physical-core topology only for CPUs actually allocated
+  to the process. If physical topology is opaque, use and label assigned
+  vCPU capacity. Intersect process affinity and effective quota limits,
+  including Linux cgroup ancestry. Round positive fractional capacity down
+  to whole slots, with a minimum of one. Record the detected limit, method,
+  topology or its limitations, CPU model where available, selected worker
+  count and observed workers. Do not hard-code a count or silently substitute
+  host capacity or serial execution when reliable allocation cannot be
+  established. Only authenticated top-level hosted entry points enable the
+  full pool; local helpers and nested probes remain bounded.
+- **Windows stays on its existing serial routes.** Windows PR Focused Tests
+  and authoring diagnostics retain their original authenticated selection,
+  tests and outcome checks. This is an explicit platform route before pytest,
+  never an allocation-failure fallback. Do not claim a Windows worker-count
+  measurement. Native/WARP and physical proof owners, selection and gates
+  do not change. Linux Focused Tests cannot replace Windows-specific proof.
+  See the [pytest entry-point inventory](../../ci/portable-pytest-entrypoints.v1.json).
+  Reopen Windows allocation only after the CI owner has authoritative evidence
+  of effective process capacity, including any governing nested job limits,
+  a representative exact-source hosted worker-count and isolation proof,
+  and independent review. Keep the original failed Windows observation in
+  [NW-53 R4](https://github.com/Bateriusz/nodewerk/pull/214#issuecomment-7632366053).
+- **Shard the work, not the coverage.** The current portable topology assigns
+  each exact collected node to one shard and one functional owner, including
+  new and parameterized nodes. Recompute the partition independently using
+  the exact source, required inventory and reviewed balancing inputs; duration
+  hints never select or exclude tests. Keep Debris, Theta and Stairwell
+  witnesses independently scheduled. Workers may repeat collection, but
+  every assigned test must execute exactly once, with complete parent reports
+  and separately audited subtests. Reject empty, missing, duplicate,
+  unexpected, retried and partial results, worker crashes and any skip
+  outside the reviewed platform allowance. Preserve JUnit and independently
+  checked collection/outcome evidence. Isolate mutable state and nested tool
+  pools; share only authenticated immutable data. A required hosted binary
+  must be built and verified by its declared owner. For NW-06, run the fresh
+  C++ capability checker on the owning shard and verify its actual output;
+  a passing Python fallback is not the selected native result.
+- **Keep the portable receipt source- and attempt-bound.** Verify required
+  producer states before artifact retrieval and report the causal producer
+  failure. Authenticate named roles with immutable IDs from their direct
+  producer, current attempt job evidence, exact repository, workflow,
+  run/attempt, source/tree/plan, partition and payload digests. Reject
+  missing, stale, wrong-role, wrong-attempt or modified evidence even when
+  siblings pass. The independent rollup checks a disjoint and complete
+  union of results and emits completion only after all portable roles pass.
+  The final `ci-verdict` independently checks the attempt-bound portable
+  receipt for current topology. An older authorized delivery source uses
+  its original portable command and verifier only under the explicit
+  compatibility rule; a missing marker is not a fallback for new sources.
+  The separate historical `qualified_run` route retains its original contract.
+- **Measure portable and integration separately.** Compare serial, a
+  CPU-sized single job and balanced CPU-sized shards on equivalent source,
+  toolchain, runner allocation and coverage. Record worker use, setup,
+  queueing, critical paths, runner-minutes, cache outcomes and CPU/memory
+  where measurable. Keep the 10–15 minute portable target an optimization
+  target, not a qualification gate. Do not claim a whole-workflow speedup
+  from portable timing alone.
+
 ## Hosted and physical verification policy
 
 These rules apply to every product, renderer and output size. Assign each

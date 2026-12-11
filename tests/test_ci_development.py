@@ -298,3 +298,63 @@ def test_workflow_roles_are_separate_and_authorization_precedes_checkout():
         assert "contents: read" in workflow and "pull-requests: read" in workflow
         assert ": write" not in workflow
         assert "ci-verdict" not in workflow
+
+
+def test_windows_focused_restores_stock_selection_and_serial_entry(test_root, monkeypatch):
+    # Files/node IDs were accepted before NW-53 without a parallel allowlist.
+    # Test the authenticated CLI boundary with the Windows route indicator,
+    # then run the actual original serial helper on this portable synthetic test.
+    monkeypatch.setattr(dev, "sys", SimpleNamespace(platform="win32", stderr=sys.stderr))
+    monkeypatch.setattr(dev, "context", lambda: {"role": "focused-tests"})
+    real_selectors = dev.selectors
+    monkeypatch.setattr(dev, "selectors", lambda value: real_selectors(value, test_root))
+    real_focused = dev.focused
+    monkeypatch.setattr(dev, "focused", lambda selected, output, identity:
+                        real_focused(selected, output, identity, test_root))
+    monkeypatch.chdir(test_root)
+    monkeypatch.setenv("PYTEST_ADDOPTS", "--collect-only")
+    monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
+    for item in ("tests/test_small.py", "tests/test_small.py::test_ok"):
+        assert dev.main(["select", "--tests-json", json.dumps([item])]) == 0
+    command = ["focused", "--tests-json", '["tests/test_small.py"]',
+               "--output", str(test_root / "out")]
+    assert dev.main(command) == 0
+    record = json.loads((test_root / "out/focused-receipt.json").read_text())
+    assert "allocation" not in record and "actual_workers" not in record
+    assert record["collected"] == ["tests/test_small.py::test_ok"]
+    assert record["results"]["tests/test_small.py::test_ok"] == {
+        "setup": "passed", "call": "passed", "teardown": "passed"}
+    assert dev.main([*command, "--hosted-workers"]) != 0
+
+
+def test_windows_focused_workflow_preserves_auth_validation_and_stock_commands():
+    workflow = _workflow("pr-focused-tests.yml")
+    assert workflow.index("id: authorize") < workflow.index("uses: actions/checkout")
+    assert workflow.index("development.py select") < workflow.index("uses: ./.github/actions/windows-build")
+    assert "if: inputs.runner == 'windows'" in workflow.split(
+        "uses: ./.github/actions/windows-build", 1)[1].split("    - name:", 1)[0]
+    assert "continue-on-error" not in workflow
+    assert "python -m pip install pytest" in workflow.split(
+        "Install the Windows serial test runner", 1)[1].split("    - name:", 1)[0]
+    steps = workflow.split("    - name: Execute only the explicitly selected Windows tests", 1)[1]
+    serial = steps.split("    - name:", 1)[0]
+    assert "if: inputs.runner == 'windows'" in serial
+    assert 'run: python tools/ci/development.py focused --tests-json "$FOCUSED_TESTS_JSON" --output build/pr-focused' in serial
+    parallel = workflow.split("    - name: Execute only the explicitly selected Linux tests", 1)[1].split(
+        "    - name:", 1)[0]
+    assert "if: inputs.runner == 'ubuntu'" in parallel and "focused --hosted-workers" in parallel
+    for arm in (serial, parallel):
+        assert "NW_CI_CONTEXT: ${{ steps.authorize.outputs.identity }}" in arm
+    assert _guard("pr-focused-tests.yml", SELECTED_RUNNER="windows").returncode == 0
+    assert _guard("pr-focused-tests.yml", SELECTED_RUNNER="windows", EXPECTED_SOURCE="c" * 40).returncode != 0
+
+
+def test_windows_focused_cli_invalid_selector_or_role_cannot_start_pytest(test_root, monkeypatch):
+    monkeypatch.setattr(dev, "sys", SimpleNamespace(platform="win32", stderr=sys.stderr))
+    monkeypatch.setattr(dev, "context", lambda: {"role": "focused-tests"})
+    real_selectors = dev.selectors
+    monkeypatch.setattr(dev, "selectors", lambda value: real_selectors(value, test_root))
+    monkeypatch.setattr(dev, "focused", lambda *args: pytest.fail("invalid input reached pytest"))
+    assert dev.main(["select", "--tests-json", '["tests/missing.py"]']) == 1
+    monkeypatch.setattr(dev, "context", lambda: {"role": "diagnostic"})
+    assert dev.main(["select", "--tests-json", '["tests/test_small.py"]']) == 1

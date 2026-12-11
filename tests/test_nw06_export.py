@@ -224,6 +224,32 @@ def test_nw06_runtime_branches_are_manifest_compilation_guarded() -> None:
     assert guard >= 0
 
 
+def _portable_capability_checker() -> Path | None:
+    if os.environ.get("NODEWERK_NW53_CHECKER_REQUIRED") == "1":
+        exact = REPO_ROOT / "build/nw53-host-checker/nw06_capability_check"
+        assert os.environ.get("NODEWERK_NW53_CHECKER_PATH") == str(exact), "wrong NW-06 checker path"
+        assert exact.is_file() and exact.resolve() == exact and os.access(exact, os.X_OK), (
+            "missing or stale same-job NW-06 checker"
+        )
+        with exact.open("rb") as stream:
+            assert hashlib.file_digest(stream, "sha256").hexdigest() == os.environ.get(
+                "NODEWERK_NW53_CHECKER_SHA256"), "wrong NW-06 checker digest"
+        return exact
+    candidates = sorted(
+        (REPO_ROOT / "build").glob("**/nw06_capability_check*")
+    )
+    return next(
+        (
+            candidate
+            for candidate in candidates
+            if candidate.is_file()
+            and candidate.suffix.lower() in ("", ".exe")
+            and "CMakeFiles" not in candidate.parts
+        ),
+        None,
+    )
+
+
 def test_exported_package_passes_native_capability_check(
     tmp_path: Path,
 ) -> None:
@@ -260,19 +286,7 @@ def test_exported_package_passes_native_capability_check(
         )
     )
     assert package_path.is_file()
-    candidates = sorted(
-        (REPO_ROOT / "build").glob("**/nw06_capability_check*")
-    )
-    executable = next(
-        (
-            candidate
-            for candidate in candidates
-            if candidate.is_file()
-            and candidate.suffix.lower() in ("", ".exe")
-            and "CMakeFiles" not in candidate.parts
-        ),
-        None,
-    )
+    executable = _portable_capability_checker()
     if executable is None:
         # The Python contract above is unconditional.  CI builds additionally
         # execute the native checker that uses the exact C++ derivation path.

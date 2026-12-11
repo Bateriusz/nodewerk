@@ -1,0 +1,111 @@
+"""Deterministic, reviewed partition for one complete portable pytest pass.
+
+Timing data advises placement; the independently collected and owned node
+inventory alone determines coverage. No timing input can select or drop tests.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+import re
+from typing import Any, Iterable, Mapping
+
+
+ROOT = Path(__file__).resolve().parents[2]
+TIMING = ROOT / "ci" / "portable-timing.v1.json"
+ROLES = ("portable-debris", "portable-theta", "portable-stairwell")
+_DISTRIBUTION = "tests/test_ci_production_distribution.py::"
+CHECKER_NODE = "tests/test_nw06_export.py::test_exported_package_passes_native_capability_check"
+ANCHORS = {
+    _DISTRIBUTION + "test_public_retained_and_multipart_films_three_profiles_reopen_source[debris-village-study]": ROLES[0],
+    CHECKER_NODE: ROLES[0],
+    _DISTRIBUTION + "test_public_retained_and_multipart_films_three_profiles_reopen_source[theta]": ROLES[1],
+    _DISTRIBUTION + "test_public_stairwell_three_profiles_reopen_source": ROLES[2],
+}
+PARTITION_SCHEMA = "nodewerk-portable-partition-v1"
+
+
+def canonical(value: Any) -> bytes:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+                      allow_nan=False).encode("ascii")
+
+
+def digest(value: Any) -> str:
+    return hashlib.sha256(canonical(value)).hexdigest()
+
+
+def read_json(path: Path) -> Any:
+    def unique(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError(f"{path.name}: duplicate JSON key {key!r}")
+            result[key] = value
+        return result
+
+    return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique)
+
+
+def valid_node(node: Any) -> bool:
+    # Parametrized IDs are opaque and can themselves include :: or punctuation.
+    return (isinstance(node, str) and "::" in node and len(node) <= 8192
+            and not any(ord(ch) < 32 for ch in node)
+            and re.fullmatch(r"(?:tests|samples)/[A-Za-z0-9_./-]+\.py",
+                             node.split("::", 1)[0]) is not None
+            and all(part not in {".", "..", ""} for part in node.split("::", 1)[0].split("/"))
+            and bool(node.split("::", 1)[1]))
+
+
+def read_weights(path: Path = TIMING) -> tuple[dict, str]:
+    record = read_json(path)
+    if (not isinstance(record, dict) or set(record) != {"schema", "baseline", "default_ms", "node_ms"}
+            or record["schema"] != "nodewerk-portable-timing-input-v1"):
+        raise ValueError("unrecognized portable timing input")
+    baseline = record["baseline"]
+    keys = {"run", "attempt", "job", "revision", "tree", "runner_image", "allocation",
+            "python", "pytest", "cxx", "sample"}
+    if (not isinstance(baseline, dict) or set(baseline) != keys
+            or not all(isinstance(v, str) and v for v in baseline.values())
+            or not all(re.fullmatch(r"[1-9][0-9]*", baseline[f]) for f in ("run", "attempt", "job"))
+            or not all(re.fullmatch(r"[0-9a-f]{40}", baseline[f]) for f in ("revision", "tree"))):
+        raise ValueError("invalid portable timing provenance")
+    default, weights = record["default_ms"], record["node_ms"]
+    if (type(default) is not int or not 1 <= default <= 3_600_000 or not isinstance(weights, dict)
+            or any(not valid_node(n) or type(w) is not int or not 1 <= w <= 3_600_000
+                   for n, w in weights.items())):
+        raise ValueError("invalid portable timing weights")
+    return record, digest(record)
+
+
+def plan_partition(nodes: Iterable[str], owners: Mapping[str, str], timing: Path = TIMING) -> dict:
+    collected = list(nodes)
+    if (not collected or not all(valid_node(node) for node in collected)
+            or len(set(collected)) != len(collected)):
+        raise ValueError("empty, malformed, or duplicate portable collection")
+    if set(collected) != set(owners) or any(not isinstance(v, str) or not v for v in owners.values()):
+        raise ValueError("portable ownership does not match collection")
+    if missing := set(ANCHORS) - set(collected):
+        raise ValueError(f"reviewed portable placements missing: {sorted(missing)}")
+
+    weights, timing_sha = read_weights(timing)
+    node_weights = weights["node_ms"]
+    default = weights["default_ms"]
+    shards: dict[str, list[str]] = {role: [] for role in ROLES}
+    loads = dict.fromkeys(ROLES, 0)
+    for node, role in sorted(ANCHORS.items()):
+        shards[role].append(node)
+        loads[role] += node_weights.get(node, default)
+    for node in sorted(set(collected) - ANCHORS.keys(),
+                       key=lambda n: (-node_weights.get(n, default), n)):
+        role = min(ROLES, key=lambda r: (loads[r], r))
+        shards[role].append(node)
+        loads[role] += node_weights.get(node, default)
+    # Keep deterministic largest-first execution inside each shard, so a short
+    # tail cannot keep its longest independent workload waiting in the queue.
+    for nodes_in_role in shards.values():
+        nodes_in_role.sort(key=lambda n: (-node_weights.get(n, default), n))
+
+    value = {"schema": PARTITION_SCHEMA, "timing_sha256": timing_sha,
+             "owners": dict(sorted(owners.items())), "shards": shards, "predicted_ms": loads}
+    return {**value, "partition_sha256": digest(value)}

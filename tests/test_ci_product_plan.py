@@ -752,12 +752,19 @@ def test_nw20_reference_gate_uses_existing_portable_checkout_and_runs_before_rec
     assert pp.make("pull_request", ["README.md"], "a"*40, "b"*40, "c"*40,
                    bad_diff=pp.DIFF_FALLBACK)["nw20_reference"]
     ci=(ROOT/".github/workflows/ci.yml").read_text(encoding="utf-8")
-    portable=ci.split("\n  portable-contracts:\n",1)[1].split("\n  cpu-reference:\n",1)[0]
-    assert portable.count("if: fromJSON(needs.plan.outputs.plan).nw20_reference")==2
-    assert (portable.index("Verify pinned catalog regeneration") <
-            portable.index("Verify NW-20 reference evidence") <
-            portable.index("node --test tools/nw20/*.test.mjs") <
-            portable.index("receipt --job portable-contracts"))
+    legacy=ci.split("\n  portable-contracts:\n",1)[1].split("\n  cpu-reference:\n",1)[0]
+    modern=ci.split("\n  portable-ancillary:\n",1)[1].split("\n  portable-contracts:\n",1)[0]
+    for body, finished in ((legacy, "receipt --job portable-contracts"),
+                           (modern, "Attest portable ancillary")):
+        assert sum(line.lstrip().startswith("if:") and
+                   "fromJSON(needs.plan.outputs.plan).nw20_reference" in line
+                   for line in body.splitlines()) == 2
+        assert (body.index("Verify pinned catalog regeneration") <
+                body.index("Verify NW-20 reference evidence") <
+                body.index("node --test tools/nw20/*.test.mjs") < body.index(finished))
+    assert "- portable-ancillary" in legacy
+    assert legacy.index("portable_transfer --mode shards") < legacy.index("receipt --job portable-contracts")
+
 
 @pytest.mark.parametrize("path", [
     "shaders/nw13/nw17_film_guides.hlsl", "tools/nw13_film.py",
