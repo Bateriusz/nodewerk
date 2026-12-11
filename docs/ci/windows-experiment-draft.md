@@ -57,7 +57,11 @@ release tree; the existing release helper checks effective configuration and
 tool binaries against the staged signature, then imports the player and two
 generated headers, never producer-local CMake state. The adapter requires the
 consumer's configured DXC binary and prepares the original profiled readback
-command with a new scratch root outside the checkout. It does not execute it.
+command with a new scratch root outside the checkout. The checked command
+binds the actual clean Git top-level, revision, tree and child scripts as its
+working directory. ZIP hashing and extraction use the same bounded private
+snapshot and reject input-path replacement before import. The adapter does
+not execute the prepared command.
 
 The fixture exercises the real stock release stage/install code, not PE
 execution, MSVC/DXC, or a real 1440p WARP witness. The namespaced REST fields are

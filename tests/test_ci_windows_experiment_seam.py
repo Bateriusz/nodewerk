@@ -2,6 +2,7 @@
 from copy import deepcopy
 from pathlib import Path
 import stat
+import subprocess
 from zipfile import ZipFile, ZipInfo
 
 import pytest
@@ -34,7 +35,23 @@ def release(tmp_path):
         item = producer / member
         item.parent.mkdir(parents=True, exist_ok=True)
         item.write_bytes(f"non-executable fixture input {index}".encode())
-    scope = seam.scope_for(plan(), SOURCE, CONFIGS, CONFIGS[0]["id"], ATTEMPT)
+    root = Path(__file__).resolve().parents[1]
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    for relative in ("tools/film_readback.py", "tools/ci/profile_command.py"):
+        script = checkout / relative
+        script.parent.mkdir(parents=True, exist_ok=True)
+        script.write_bytes((root / relative).read_bytes())
+    def git(path, *args):
+        return subprocess.check_output(["git", "-C", str(path), *args], text=True).strip()
+    git(checkout, "init", "-q")
+    git(checkout, "add", "tools")
+    git(checkout, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+        "commit", "-qm", "Fixture exact readback checkout")
+    bound_plan = plan() | {"revision": git(checkout, "rev-parse", "HEAD"),
+                           "tree": git(checkout, "rev-parse", "HEAD^{tree}")}
+    bound_source = SOURCE | {key: bound_plan[key] for key in ("revision", "tree")}
+    scope = seam.scope_for(bound_plan, bound_source, CONFIGS, CONFIGS[0]["id"], ATTEMPT)
     payload = tmp_path / "payload"
     manifest_sha = seam.stage(producer, payload, scope)
     archive = tmp_path / "artifact.zip"
@@ -61,27 +78,29 @@ def release(tmp_path):
                     "digest": "sha256:" + direct["archive_sha256"], "workflow_run": {"id": int(ATTEMPT["run"])},
                     "size_in_bytes": archive.stat().st_size}
         return direct, jobs, artifact
-    root = Path(__file__).resolve().parents[1]
     def prepare(override=None):
         direct, jobs, artifact = metadata()
         request = {"direct": direct, "jobs": jobs, "artifact": artifact, "archive": archive,
-                   "consumer_build": consumer, "repo": root, "output": tmp_path / "private-readback",
+                   "consumer_build": consumer, "repo": checkout, "output": tmp_path / "private-readback",
                    "dxc": consumer / "dxc.exe"}
         if override:
             override(request)
-        return seam.prepare_readback(plan(), SOURCE, CONFIGS, CONFIGS[0]["id"], ATTEMPT, **request)
+        return seam.prepare_readback(bound_plan, bound_source, CONFIGS, CONFIGS[0]["id"], ATTEMPT, **request)
     return {"producer": producer, "consumer": consumer, "payload": payload, "archive": archive,
-            "scope": scope, "prepare": prepare, "zip_up": zip_up, "metadata": metadata}
+            "scope": scope, "prepare": prepare, "zip_up": zip_up, "metadata": metadata,
+            "checkout": checkout, "git": git}
 
 
 def test_verified_template_is_imported_without_moving_build_state_and_keeps_stock_readback(release):
-    command = release["prepare"]()
+    bound = release["prepare"]()
+    assert bound.cwd == release["checkout"]
+    command = bound.argv
     root = Path(__file__).resolve().parents[1]
     workflow = (root / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     assert "python tools/ci/profile_command.py tools/film_readback.py --out build/scalable-readback" in workflow
-    assert command[1:3] == ["tools/ci/profile_command.py", "tools/film_readback.py"]
-    assert command[3::2] == ["--out", "--template", "--dxc", "--revision"]
-    assert command[-1] == SOURCE["revision"]
+    assert command[1:3] == ("tools/ci/profile_command.py", "tools/film_readback.py")
+    assert command[3::2] == ("--out", "--template", "--dxc", "--revision")
+    assert command[-1] == release["scope"]["identity"]["revision"]
     assert not Path(command[4]).exists()
     assert Path(command[6]) == release["consumer"] / release_inputs.MEMBERS[0]
     assert all((release["producer"] / n).read_bytes() == (release["consumer"] / n).read_bytes()
@@ -136,4 +155,51 @@ def test_archive_and_member_validation_precedes_any_install(release, change):
                 stream.write(b"new bytes")
     with pytest.raises(ValueError, match="inventory|manifest|byte hash"):
         release["prepare"](modify)
+    assert not any((release["consumer"] / n).exists() for n in release_inputs.MEMBERS)
+
+def test_dirty_or_foreign_checkout_is_rejected_before_any_install(release):
+    checkout, git = release["checkout"], release["git"]
+    child = checkout / "tools/film_readback.py"
+    original = child.read_bytes()
+    child.write_bytes(original + b"\n# dirty")
+    with pytest.raises(ValueError, match="exact clean planned"):
+        release["prepare"]()
+    child.write_bytes(original)
+    # Identical committed tree, wrong HEAD: caller still presents expected
+    # revision/tree and correct artifact metadata, which is not sufficient.
+    git(checkout, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+        "commit", "--allow-empty", "-qm", "Different HEAD, same tree")
+    with pytest.raises(ValueError, match="exact clean planned"):
+        release["prepare"]()
+    assert not any((release["consumer"] / n).exists() for n in release_inputs.MEMBERS)
+
+
+def test_zip_uses_verified_private_stream_and_detects_path_replacement(release, monkeypatch):
+    action_zip = seam.ZipFile
+    archive = release["archive"]
+    replacement = archive.with_name("different.zip")
+    replacement.write_bytes(archive.read_bytes())
+
+    def swap(snapshot):
+        assert not isinstance(snapshot, Path)
+        assert snapshot.read(4) == b"PK\x03\x04"
+        snapshot.seek(0)
+        replacement.replace(archive)
+        return action_zip(snapshot)
+
+    monkeypatch.setattr(seam, "ZipFile", swap)
+    with pytest.raises(ValueError, match="archive was replaced"):
+        release["prepare"]()
+    assert not any((release["consumer"] / n).exists() for n in release_inputs.MEMBERS)
+
+
+def test_index_flags_cannot_hide_a_modified_readback_child(release):
+    checkout = release["checkout"]
+    relative = "tools/ci/profile_command.py"
+    release["git"](checkout, "update-index", "--assume-unchanged", relative)
+    path = checkout / relative
+    path.write_bytes(path.read_bytes() + b"\n# hidden modification")
+    assert release["git"](checkout, "status", "--porcelain") == ""
+    with pytest.raises(ValueError, match="modified or linked child scripts"):
+        release["prepare"]()
     assert not any((release["consumer"] / n).exists() for n in release_inputs.MEMBERS)

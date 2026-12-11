@@ -6,9 +6,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import hashlib
+import os
 from pathlib import Path
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 from zipfile import ZipFile
@@ -132,24 +134,51 @@ def stage(build, destination, scope):
     return sha(manifest)
 
 
+def file_identity(info):
+    return info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
 def _unpack(archive, folder, binding, scope):
-    # Independently bound stored and downloaded sizes; do not assume that
-    # the API's storage accounting equals the downloaded archive byte count.
-    require(archive.is_file() and not is_link(archive)
-            and 0 < archive.stat().st_size <= MAX_BYTES and sha(archive) == binding.archive_sha256,
-            "archive size or byte hash does not match authenticated upload")
-    with ZipFile(archive) as source:
-        rows = source.infolist()
-        allowed = FILES | {MANIFEST}
-        require(len(rows) == len(allowed) and {r.filename for r in rows} == allowed
-                and sum(r.file_size for r in rows) <= MAX_BYTES and not any(
-                    r.is_dir() or (stat.S_IFMT(r.external_attr >> 16) not in (0, stat.S_IFREG))
-                    or r.flag_bits & 1 for r in rows), "unsafe or incomplete release archive inventory")
-        for row in rows:
-            path = folder / row.filename
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with source.open(row) as incoming, path.open("xb") as outgoing:
-                shutil.copyfileobj(incoming, outgoing)
+    require(archive.is_absolute() and archive.resolve() == archive and not is_link(archive),
+            "archive is not an ordinary absolute input path")
+    before = archive.lstat()
+    require(stat.S_ISREG(before.st_mode) and 0 < before.st_size <= MAX_BYTES,
+            "archive is not a bounded ordinary file")
+
+    def still_current(stream):
+        require(not is_link(archive) and file_identity(archive.lstat()) == file_identity(before)
+                and file_identity(os.fstat(stream.fileno())) == file_identity(before),
+                "release archive was replaced or modified between verification and use")
+
+    flags = (os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+             | getattr(os, "O_NONBLOCK", 0))
+    with os.fdopen(os.open(archive, flags), "rb") as incoming, tempfile.TemporaryFile(mode="w+b") as snapshot:
+        still_current(incoming)
+        hashed = hashlib.sha256()
+        count = 0
+        while chunk := incoming.read(1024 * 1024):
+            count += len(chunk)
+            require(count <= MAX_BYTES, "release archive exceeds download bound")
+            hashed.update(chunk)
+            snapshot.write(chunk)
+        still_current(incoming)
+        require(count == before.st_size and hashed.hexdigest() == binding.archive_sha256,
+                "archive size or byte hash does not match authenticated upload")
+        snapshot.seek(0)
+        with ZipFile(snapshot) as source:
+            still_current(incoming)
+            rows = source.infolist()
+            allowed = FILES | {MANIFEST}
+            require(len(rows) == len(allowed) and {r.filename for r in rows} == allowed
+                    and sum(r.file_size for r in rows) <= MAX_BYTES and not any(
+                        r.is_dir() or (stat.S_IFMT(r.external_attr >> 16) not in (0, stat.S_IFREG))
+                        or r.flag_bits & 1 for r in rows), "unsafe or incomplete release archive inventory")
+            for row in rows:
+                path = folder / row.filename
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with source.open(row) as member, path.open("xb") as outgoing:
+                    shutil.copyfileobj(member, outgoing)
+        still_current(incoming)
     manifest = folder / MANIFEST
     require(sha(manifest) == binding.manifest_sha256, "unattested release manifest")
     value = portable_partition.read_json(manifest)
@@ -176,20 +205,39 @@ def _install(archive, binding, scope, consumer_build):
     return consumer_build / release_inputs.MEMBERS[0]
 
 
+@dataclass(frozen=True)
+class ReadbackCommand:
+    cwd: Path
+    argv: tuple[str, ...]
+
+
+def verified_checkout(repo, plan):
+    require(repo.is_absolute() and repo.resolve() == repo and repo.is_dir(),
+            "readback requires an ordinary repository root")
+    prefix = ("git", "-C", str(repo))
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+    def git(*args):
+        return subprocess.check_output([*prefix, *args], env=env, text=True, timeout=30).rstrip("\n")
+
+    require(Path(git("rev-parse", "--show-toplevel")).resolve() == repo
+            and git("rev-parse", "HEAD") == plan["revision"] and git("rev-parse", "HEAD^{tree}") == plan["tree"]
+            and not git("status", "--porcelain=v1", "--untracked-files=all"),
+            "readback checkout must be the exact clean planned revision and tree")
+    for relative in ("tools/film_readback.py", "tools/ci/profile_command.py"):
+        path = repo / relative
+        require(path.is_file() and path.resolve() == path
+                and git("hash-object", "--path", relative, relative) == git("rev-parse", f"HEAD:{relative}"),
+                "readback cannot use modified or linked child scripts")
+
+
 def _readback_command(repo, output, template, dxc, plan):
     """Construct, but do not run, the unchanged stock independent witness."""
-    fresh_path(output)
-    require(plan["groups"]["film"] is True and plan["groups"]["native"] is True
-            and plan["jobs"][OWNER] is True, "stock readback unselected")
-    require(repo.is_absolute() and repo.resolve() == repo
-            and (repo / "tools/film_readback.py").is_file()
-            and (repo / "tools/ci/profile_command.py").is_file()
-            and template.is_absolute() and template.is_file() and not is_link(template)
-            and dxc.is_absolute() and dxc.is_file() and not is_link(dxc)
-            and not output.is_relative_to(repo), "readback requires fresh isolated scratch and verified local tools")
-    return [sys.executable, "tools/ci/profile_command.py", "tools/film_readback.py",
-            "--out", str(output), "--template", str(template),
-            "--dxc", str(dxc), "--revision", plan["revision"]]
+    require(template.is_absolute() and template.is_file() and not is_link(template),
+            "readback requires the verified locally installed player template")
+    return ReadbackCommand(repo, (sys.executable, "tools/ci/profile_command.py", "tools/film_readback.py",
+                                  "--out", str(output), "--template", str(template),
+                                  "--dxc", str(dxc), "--revision", plan["revision"]))
 
 
 def prepare_readback(plan, identity, configurations, variant, attempt, *,
@@ -201,8 +249,9 @@ def prepare_readback(plan, identity, configurations, variant, attempt, *,
     """
     scope = scope_for(plan, identity, configurations, variant, attempt)
     binding = bind_upload(scope, direct, jobs, artifact)
+    verified_checkout(repo, plan)
     fresh_path(output)
-    require(repo.is_absolute() and repo.resolve() == repo and not output.is_relative_to(repo)
+    require(not output.is_relative_to(repo)
             and dxc.is_absolute() and dxc.resolve() == dxc and dxc.is_file()
             and dxc.name.lower() == "dxc.exe"
             and sha(dxc) == release_inputs.configuration(consumer_build)["tools"]["NW_DXC_EXECUTABLE"],
