@@ -166,7 +166,7 @@ def test_source_recipes_and_late_layer_are_exact():
 @pytest.mark.parametrize("change", [
     "bad_version", "bool_version", "bad_pass", "bad_stage", "unknown_key", "too_many", "unsorted",
     "overlap", "shorter", "wrong_origin", "wide_clock", "overflow", "width", "negative", "bool_tick",
-    "pass_zero", "normal", "not_add", "stale_reset", "duplicate_key", "null",
+    "pass_zero", "normal", "not_add", "duplicate_key", "null",
 ])
 def test_track_admission_fails_closed(change):
     doc = document()
@@ -174,7 +174,7 @@ def test_track_admission_fails_closed(change):
     rows = raw["windows"]
     if change in {"bad_version", "bool_version", "bad_pass", "bad_stage", "unknown_key"}:
         key, value = {
-            "bad_version": ("version", 2), "bool_version": ("version", True),
+            "bad_version": ("version", 1), "bool_version": ("version", True),
             "bad_pass": ("pass", 0), "bad_stage": ("stage", 1), "unknown_key": ("axis", "y"),
         }[change]
         raw[key] = value
@@ -190,7 +190,6 @@ def test_track_admission_fails_closed(change):
         rows[row][key] = value
     elif change == "normal": doc.nodes["text_material"].params["coordinates"] = ["camera_normal"]
     elif change == "not_add": doc.nodes["text_material"].params["blend"] = ["replace"]
-    elif change == "stale_reset": doc.nodes["text_material"].params["uv_translation"][0] = ".5"
     elif change == "null": raw = None
     elif change == "pass_zero": store_track(doc, raw, "glow_material")
     store_track(doc, raw)
@@ -244,7 +243,7 @@ def test_editable_studio_roundtrip_with_real_digest(tmp_path, monkeypatch):
         assert reopened.semantic_digest_canonical
         assert reopened.semantic_digest == session.semantic_digest != initial
         assert raster.read(reopened.document) == raster.read(session.document)
-        assert len(raster.read(reopened.document).passes[1][FIELD]) == 2
+        assert len(raster.read(reopened.document).passes[1][FIELD].windows) == 2
 
 
 def _helper(vs):

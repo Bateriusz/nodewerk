@@ -83,7 +83,7 @@ node text_material nw.material.raster_pass@1.0.0 frequency=frame residency=cpu
   param depth read_write
   param diffuse 1 1 1
   param emissive 0 0 0
-  param projection_translation_track "{\"version\":1,\"pass\":1,\"stage\":0,\"windows\":[{\"local_begin\":0,\"local_end\":349083,\"master_begin\":174542,\"cut_begin_q16\":524288,\"cut_end_q16\":1572864},{\"local_begin\":349083,\"local_end\":366810,\"master_begin\":1858595,\"cut_begin_q16\":5582848,\"cut_end_q16\":5636096},{\"local_begin\":366810,\"local_end\":379082,\"master_begin\":1907685,\"cut_begin_q16\":5730304,\"cut_end_q16\":5767168}]}"
+  param projection_translation_track "{\"version\":2,\"pass\":1,\"stage\":0,\"windows\":[{\"local_begin\":0,\"local_end\":349083,\"master_begin\":174542,\"cut_begin_q16\":524288,\"cut_end_q16\":1572864},{\"local_begin\":349083,\"local_end\":366810,\"master_begin\":1858595,\"cut_begin_q16\":5582848,\"cut_end_q16\":5636096},{\"local_begin\":366810,\"local_end\":379082,\"master_begin\":1907685,\"cut_begin_q16\":5730304,\"cut_end_q16\":5767168}],\"clock\":{\"numerator\":147,\"denominator\":160,\"samples_per_beat\":20045},\"start_q16\":32750,\"end_q16\":-67347}"
   param uv_rotation 0 0 0
   param uv_scale 0.500274658203125 0.500274658203125 0.500274658203125
   param uv_translation 0.499725341796875 0.499725341796875 0.499725341796875

@@ -1,6 +1,6 @@
 # Candytron start004 projection — nonrelease source fixture
 
-This editable fixture exercises the optional v1 X translation track on the
+This editable fixture exercises the optional v2 X translation track on the
 second raster pass only. It reuses the attributed Bunt procedural room mesh
 and two texture recipes, source-selected start004 room transforms, and the
 unchanged start004 Spline 11 layer. The camera and point-only lighting are a
@@ -8,6 +8,16 @@ room witness, not restoration of the actor, original lighting, font, effects,
 soundtrack or shot. The reference is Farbrausch fr_public commit
 8c8f82c2ae01133370e649bbc05916e7aceecadd, `genthree/data/candytron_final_064.csl`;
 see `samples/candytron/SOURCE-MAP.md` for attribution and source boundaries.
+
+The track now authors its reduced rational source clock, signed Q16 start
+and end values, and half-open source/local windows. These values belong to
+the graph rather than the compiler. Outside the windows, the ordinary
+`uv_translation.x` applies; it may differ from the track's first value.
+Interpolation rounds the complete signed affine value to nearest-even Q16.
+Version 1 was an unshipped source fixture and is no longer admitted. The
+player clock, package ABI, other material channels and original late RGB
+layer are unchanged. Reusable arithmetic controls are in
+`tests/test_nw06_projection_track.py`; actual native qualification remains open.
 
 The test stages a disposable same-directory companion film from the exact
 authority manifest and replaces only clip_02, clip_08 and clip_11 production

@@ -140,7 +140,10 @@
     "fixtures/whole_film/arc.scene.json",
     "fixtures/whole_film/signal.nwgraph",
     "fixtures/whole_film/signal.song.json",
-    "fixtures/whole_film/sopho-b-control-00.json"
+    "fixtures/whole_film/sopho-b-control-00.json",
+    "fixtures/whole_film/candytron-start004-raster/README.md",
+    "fixtures/whole_film/candytron-start004-raster/source-authority.json",
+    "fixtures/whole_film/candytron-start004-raster/start004-projection.nwgraph"
   ],
   "reference_sources": [
     "productions/nw24/README.md",

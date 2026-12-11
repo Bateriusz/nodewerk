@@ -277,7 +277,9 @@ def _admit_geometry(scene):
                     translation = pas["uv_translation"]
                     extrema = (translation,)
                     if projection.FIELD in pas:
-                        extrema += ((projection.END_X / projection.Q, *translation[1:]),)
+                        track = pas[projection.FIELD]
+                        extrema += tuple((value / projection.Q, *translation[1:])
+                                         for value in (track.start_q16, track.end_q16))
                     for shift in extrema:
                         uv = transform_point(view, dict(scale=pas["uv_scale"], rotation_turns=pas["uv_rotation"], translation=shift), 0)
                         if max(map(abs,uv)) > 1024: fail("UV", "position projection exceeds 1024")
@@ -387,9 +389,8 @@ def read(document):
             if pas[key] not in choices: fail(node.node_id+"."+key,"unsupported value")
         if projection.FIELD in pas:
             label = node.node_id + "." + projection.FIELD
-            if (index != 1 or pas["coordinates"] != "camera_position" or pas["blend"] != "add"
-                    or pas["uv_translation"][0] != projection.RESET_X / projection.Q):
-                fail(label, "requires additive camera-position pass 1 and exact authored reset X")
+            if index != 1 or pas["coordinates"] != "camera_position" or pas["blend"] != "add":
+                fail(label, "requires additive camera-position pass 1")
             pas[projection.FIELD] = projection.read_track(
                 strict_json(pas[projection.FIELD], label), duration, label)
         passes.append(pas)
@@ -541,8 +542,9 @@ def lower_program(document, extent=None):
                   ins("frame.set_descriptor_table",("u32",2),("string","cbv_srv_uav"),("resource_ref",2)),
                   ins("frame.barrier",("u32",4),("resource_ref",2)),
                   ins("frame.dispatch",("u32",(w+7)//8),("u32",(h+7)//8),("u32",1),("shader_ref",output_shader))))
+    track = scene.passes[-1].get(projection.FIELD)
     return RasterLeafProgram(tuple(resources),parameters,tuple(roots),tuple(roles),tuple(init),tuple(frame),scene.duration,
-                             projection_windows=scene.passes[-1].get(projection.FIELD, ()))
+                             projection_windows=track.windows if track is not None else ())
 
 
 def build_package(document,shader_rows,extent,*,semantic_digest,allow_test_payloads):
