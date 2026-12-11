@@ -24,6 +24,8 @@ import time
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 import nw03_compiler as compiler
+from evidence_checks import MANIFEST, immutable_pins
+from nw13_physical_film import json_object
 import nw06_retained as retained
 import nw20_composition as composition
 import nw20_whole_film as whole
@@ -427,8 +429,18 @@ def checkout_identity(revision, *, deadline=None):
     tree = _git("rev-parse", "HEAD^{tree}", deadline=deadline)
     need(current == revision and re.fullmatch(r"[0-9a-f]{40}", tree) is not None,
          "requested revision differs from checkout")
-    need(not _git("diff", "--name-only", "HEAD", "--", *SOURCE_ROOTS, deadline=deadline),
-         "tracked native or authored source changed")
+    changed = set(_git("diff", "--name-only", "HEAD", "--", *SOURCE_ROOTS, deadline=deadline).splitlines())
+    need(not changed - {MANIFEST}, "tracked native or authored source changed")
+    # NW-01 BuildChecks records measurements in this mixed manifest. Its
+    # source-owned pins remain authoritative; the derived evidence is not an
+    # authored change. Strict parsing and canonical bytes preserve pin types.
+    manifest = ROOT / MANIFEST
+    need(manifest.is_file() and not manifest.is_symlink(), "missing ordinary source-owned toolchain manifest")
+    def pins(raw):
+        return json.dumps(immutable_pins(json_object(raw)), sort_keys=True, separators=(",", ":"),
+                          ensure_ascii=False, allow_nan=False).encode("utf-8")
+    committed = _git("show", revision + ":" + MANIFEST, deadline=deadline).encode("utf-8")
+    need(pins(manifest.read_bytes()) == pins(committed), "source-owned toolchain pins changed")
     _git("ls-files", "--error-unmatch", "tools/ci/debris_clothing_native.py", deadline=deadline)
     paths = _git("ls-files", "--", FIXTURES, deadline=deadline).splitlines()
     need(set(SOURCES.values()) | {"dual-receiver-fhd.nwgraph", "v1-red-receiver-fhd.nwgraph", "silent-clock.song.json"}

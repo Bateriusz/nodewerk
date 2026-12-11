@@ -365,7 +365,7 @@ def test_r3_run_rejects_non_windows_before_compile_or_reader(tmp_path, monkeypat
         native.run(SimpleNamespace(out=tmp_path), {})
 
 
-def test_r3_checkout_authentication_binds_all_tracked_fixtures_and_rejects_edits(tmp_path, monkeypatch):
+def test_r3_checkout_authentication_binds_all_tracked_fixtures_and_rejects_edits(tmp_path, monkeypatch, subtests):
     folder = tmp_path / native.FIXTURES
     folder.mkdir(parents=True)
     names = {*native.SOURCES.values(), "dual-receiver-fhd.nwgraph", "v1-red-receiver-fhd.nwgraph", "silent-clock.song.json",
@@ -375,6 +375,13 @@ def test_r3_checkout_authentication_binds_all_tracked_fixtures_and_rejects_edits
     helper = tmp_path / "tools/ci/debris_clothing_native.py"
     helper.parent.mkdir(parents=True)
     helper.write_text("# authentication unit input, not an executable caller\n")
+    workflow = tmp_path / ".github/workflows/ci.yml"
+    workflow.parent.mkdir(parents=True)
+    workflow.write_text("# authentication unit input, not an executable workflow\n")
+    manifest = tmp_path / native.MANIFEST
+    manifest.parent.mkdir(parents=True)
+    source = (ROOT / native.MANIFEST).read_bytes()
+    manifest.write_bytes(source)
     def git(*args):
         return subprocess.run(["git", "-C", str(tmp_path), *args], check=True, capture_output=True, text=True).stdout.strip()
     git("init", "-q")
@@ -388,9 +395,76 @@ def test_r3_checkout_authentication_binds_all_tracked_fixtures_and_rejects_edits
     assert set(actual["fixtures"].values()) == {native.sha(b"authentication unit input")}
     with pytest.raises(ValueError, match="revision differs"):
         native.checkout_identity("0" * 40)
-    (folder / "tracked-control.txt").write_text("changed fixture")
-    with pytest.raises(ValueError, match="source changed"):
+    for changed in (folder / "tracked-control.txt", helper, workflow):
+        with subtests.test(authored_path=str(changed.relative_to(tmp_path))):
+            before = changed.read_bytes()
+            try:
+                changed.write_bytes(before + b"changed authored input")
+                with pytest.raises(ValueError, match="source changed"):
+                    native.checkout_identity(revision)
+            finally:
+                changed.write_bytes(before)
+
+    measured = json.loads(source)
+    measured["evaluated_toolchains"][0]["empty_player_bytes"] = 156160
+    measured["evaluated_toolchains"][1]["compute_fixture_bytes"] = 172032
+    measured["selected_toolchain"]["selection_rationale"] = "measured byte sizes; qualification remains unverified"
+    measured["unavailable_measurements"] = []
+    # The real producer rewrites JSON with native line endings; neither key
+    # order nor measurement formatting is part of the source-owned pin value.
+    updated = (json.dumps(measured, sort_keys=True, indent=3) + "\n").replace("\n", "\r\n").encode()
+    manifest.write_bytes(updated)
+    assert git("diff", "--name-only", "HEAD", "--", *native.SOURCE_ROOTS) == native.MANIFEST
+    assert native.checkout_identity(revision) == actual
+
+    mutations = [
+        (("selected_toolchain", "compiler_version"), "0.0.0"),
+        (("selected_toolchain", "linker_version"), "0.0.0"),
+        (("evaluated_toolchains", 0, "compiler_version"), "0.0.0"),
+        (("evaluated_toolchains", 1, "linker_version"), "0.0.0"),
+        (("pinned_dependencies", "dxc_version"), "0.0.0"),
+        (("build_profiles", "release", "compiler_flags"), []),
+        (("reproducibility_policy", "require_two_clean_dir_hash_match"), False),
+        (("intended_minimum_windows_build",), "10.0.0.0"),
+        (("schema_version",), "0"),
+        (("manifest_version",), "0"),
+        (("required_feature_manifest_ref",), "changed.json"),
+        (("evaluated_toolchains", 0, "toolchain_id"), "msvc-ltcg"),
+        (("evaluated_toolchains",), measured["evaluated_toolchains"][:1]),
+        (("reproducibility_policy", "require_brepro_flag"), 1),
+        (("reproducibility_policy", "require_brepro_flag"), 1.0),
+        (("build_profiles", "release", "player_exceptions_enabled"), 0),
+        (("build_profiles", "release", "player_exceptions_enabled"), 0.0),
+    ]
+    for path, value in mutations:
+        with subtests.test(pin_path=path, value=value):
+            mutated = deepcopy(measured)
+            target = mutated
+            for key in path[:-1]:
+                target = target[key]
+            target[path[-1]] = value
+            manifest.write_text(json.dumps(mutated))
+            with pytest.raises(ValueError, match="source-owned toolchain pins|toolchain identity"):
+                native.checkout_identity(revision)
+
+    bad_json = [
+        b"{", b"[]",
+        source.replace(b'"schema_version": "1.0.0",',
+                       b'"schema_version": "wrong", "schema_version": "1.0.0",', 1),
+        source.replace(b'"require_brepro_flag": true,',
+                       b'"require_brepro_flag": false, "require_brepro_flag": true,', 1),
+        source.replace(b'"require_brepro_flag": true,', b'"require_brepro_flag": NaN,', 1),
+    ]
+    for index, raw in enumerate(bad_json):
+        with subtests.test(malformed_case=index):
+            assert raw != source
+            manifest.write_bytes(raw)
+            with pytest.raises(ValueError):
+                native.checkout_identity(revision)
+    manifest.unlink()
+    with pytest.raises(ValueError, match="missing ordinary source-owned toolchain manifest"):
         native.checkout_identity(revision)
+    manifest.write_bytes(source)
     monkeypatch.setattr(native.time, "monotonic", lambda: 21.)
     with pytest.raises(ValueError, match="setup deadline"):
         native.checkout_identity(revision, deadline=20.)
