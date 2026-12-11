@@ -104,15 +104,14 @@ jobs:
       shell: pwsh
       timeout-minutes: 4
       run: |
-        $capability = Get-WindowsCapability -Online |
+        $capability = Get-WindowsCapability -Online -ErrorAction Stop |
           Where-Object { $_.Name -like 'Tools.Graphics.DirectX*' } |
           Select-Object -First 1
         if ($null -eq $capability) { throw 'The Windows Graphics Tools capability is unavailable' }
         if ($capability.State -ne 'Installed') {
-          Add-WindowsCapability -Online -Name $capability.Name
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Add-WindowsCapability -Online -Name $capability.Name -ErrorAction Stop
         }
-        $installed = Get-WindowsCapability -Online -Name $capability.Name
+        $installed = Get-WindowsCapability -Online -Name $capability.Name -ErrorAction Stop
         if ($installed.State -ne 'Installed') { throw 'The D3D12 debug layer is not installed' }
     - name: Build stock reader and run only three small R1a sessions
       timeout-minutes: 15
@@ -140,11 +139,15 @@ jobs:
 
   verify-preview:
     needs: [authorize, capture]
-    if: needs.authorize.result == 'success' && needs.capture.result == 'success'
+    if: >-
+      ${{ !cancelled() && needs.authorize.result == 'success' &&
+        (needs.capture.result == 'success' ||
+         (needs.capture.result == 'failure' && needs.capture.outputs.artifact-id != '')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
       NW_START004_PREVIEW_SCOPE: ${{ needs.authorize.outputs.scope }}
+      PREVIEW_CAPTURE_RESULT: ${{ needs.capture.result }}
       PREVIEW_ID: ${{ needs.capture.outputs.artifact-id }}
       PREVIEW_SHA: ${{ needs.capture.outputs.archive-digest }}
       GH_TOKEN: ${{ github.token }}
@@ -156,5 +159,5 @@ jobs:
     - uses: actions/setup-python@v5
       with:
         python-version: '3.12'
-    - name: Independently verify exact preview upload and raw endpoint evidence
+    - name: Independently verify preview archive (stopped remains unqualified)
       run: python -m tools.ci.start004_preview verify

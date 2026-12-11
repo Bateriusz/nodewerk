@@ -24,7 +24,7 @@ ROOT = small.ROOT
 REPO = "Bateriusz/nodewerk"
 REF = "refs/heads/nw-44/start004-small-witness"
 FORMAT = "nodewerk.start004-small-native-preview.v1"
-SEALED = "nodewerk.start004-small-native-preview-archive.v1"
+SEALED = "nodewerk.start004-small-native-preview-archive.v2"
 READER = "nodewerk.start004-small-reader-only.v1"
 WORK_SECONDS, CLEANUP_SECONDS, CAPTURE_SECONDS = 775, 25, 95
 BYTE_LIMIT = 64 * 1024 * 1024
@@ -118,12 +118,10 @@ def shader_tool_prep(scope, dxc, area, work):
     headers = ("compute_fixture_dxil.h", "display_fixture_dxil.h")
     for name in headers:
         shutil.copyfile(runtime/"shaders/generated"/name, area/name)
-    reader_work = work / "reader-metadata"
-    reader_work.mkdir()
-    reader = host.build_reader(ROOT, runtime, reader_work, tools)
-    for path in reader_work.iterdir():
-        require(path.is_file() and path.stat().st_size <= FILE_LIMIT, "invalid stock reader build evidence")
-        shutil.copyfile(path, area/path.name)
+    # The stock helper writes configure/build logs directly into its output
+    # directory. Its raw build tree is a fresh private sibling (not archived).
+    # Avoid a post-success copy, which loses logs when either command fails.
+    reader = host.build_reader(ROOT, runtime, area, tools)
     # Never copy the build tree or issue a synthetic Bunt native proof.
     require(reader.stat().st_size <= FILE_LIMIT, "reader too large for bounded preview evidence")
     shutil.copyfile(reader, area/"preview-reader.exe")
@@ -243,24 +241,54 @@ def allowed(name):
             and name == f"{parts[0]}/{parts[1]}")
 
 
+RAW_NAME = f"tick_{small.TICK}.rgba32f"
+ALL_MEMBERS = ROOT_MEMBERS | {f"{role}/{name}" for role in small.ROLES for name in ROLE_MEMBERS}
+
+
+def required_priority(receipt, observed):
+    """Receipt, first raw and its failure context before ordinary evidence."""
+    phase = receipt.get("phase")
+    capture_role = next((r for r in small.ROLES if phase == "capture " + r), None)
+    first_raw = [f"{capture_role}/{RAW_NAME}"] if capture_role is not None else []
+    other_raw = [f"{r}/{RAW_NAME}" for r in small.ROLES
+                 if r != capture_role and f"{r}/{RAW_NAME}" in observed]
+    failure_context = ([
+        f"{capture_role}/{name}" for name in ("commands.jsonl", "stderr.log", "stats.json")
+        if f"{capture_role}/{name}" in observed
+    ] if capture_role is not None else [])
+    # These are the actual stock command logs, written before attempting
+    # child launch. Among the command logs already produced, prioritize
+    # the latest one for the failing phase; it carries the first error.
+    command_logs = {
+        "fresh stock reader and runtime": ["reader-build.log", "reader-configure.log",
+                                          "runtime-build.log", "runtime-configure.log"],
+        "ordinary compile": [r + "-compile.log" for r in reversed(small.ROLES)],
+    }.get(phase, [])
+    ordered = ["receipt.json", *first_raw, *other_raw, *failure_context,
+               *(n for n in command_logs if n in observed)]
+    if receipt.get("status") == "passed":
+        ordered.extend(sorted(ALL_MEMBERS-set(ordered)))
+    return ordered
+
+
 def seal(scope, area, destination):
     require(not destination.exists() and destination.resolve() == destination,
             "preview archive must be fresh")
+    receipt_raw = small.read_exact(area/"receipt.json", min(FILE_LIMIT, BYTE_LIMIT-65536))
+    receipt = checked_receipt(scope, receipt_raw)
+    observed = {name for name in ALL_MEMBERS if (area/name).exists() or (area/name).is_symlink()}
+    priority = required_priority(receipt, observed)
     files = {}
     omitted = []
-    names = sorted((name for name in ROOT_MEMBERS if (area/name).exists()),
-                   key=lambda n: (n == "preview-reader.exe", n))
-    # Reserve raw failure and session data ahead of large renderer binary/logs.
-    names = ["receipt.json", *(f"{role}/{name}" for role in small.ROLES
-                                for name in sorted(ROLE_MEMBERS) if (area/role/name).exists()),
-             *(n for n in names if n != "receipt.json")]
     used = 0
     with ZipFile(destination, "x", compression=ZIP_DEFLATED, compresslevel=3) as archive:
-        for name in names:
+        for name in [*priority, *sorted(observed-set(priority))]:
             try:
-                raw = small.read_exact(area/name, min(FILE_LIMIT, BYTE_LIMIT-used-65536))
+                raw = receipt_raw if name == "receipt.json" else small.read_exact(
+                    area/name, min(FILE_LIMIT, BYTE_LIMIT-used-65536))
             except (ValueError, OSError) as failure:
-                omitted.append({"name": name, "reason": str(failure)[:256]})
+                omitted.append({"name": name, "required": name in priority,
+                                "reason": ("not produced" if name not in observed else str(failure)[:256])})
                 continue
             files[name] = small.sha(raw)
             used += len(raw)
@@ -283,25 +311,61 @@ def zip_data(raw, *, cap, allow):
         return {x.filename: archive.read(x) for x in members}
 
 
-def verify_capture_payload(scope, sealed_content):
+def checked_receipt(scope, raw):
+    receipt = strict_json(raw)
+    require(type(receipt) is dict and receipt.get("format") == FORMAT and receipt.get("scope") == scope
+            and receipt.get("limits") == initial(scope)["limits"]
+            and receipt.get("status") in ("stopped", "passed")
+            and receipt.get("phase") in (initial(scope)["phase"], "fresh stock reader and runtime",
+                                        "ordinary compile", "complete", *("capture " + r for r in small.ROLES))
+            and (receipt["status"] == "passed") == (receipt["phase"] == "complete")
+            and type(receipt.get("frames_submitted")) is int and type(receipt.get("frames_captured")) is int
+            and 0 <= receipt["frames_captured"] <= receipt["frames_submitted"] <= 3
+            and type(receipt.get("sessions")) is list and len(receipt["sessions"]) <= 3,
+            "invalid preview receipt identity or lifecycle")
+    return receipt
+
+
+def verify_archive(scope, sealed_content):
     data = zip_data(sealed_content, cap=BYTE_LIMIT+65536,
                     allow=lambda n: allowed(n) or n == "manifest.json")
     require("manifest.json" in data and "receipt.json" in data, "preview archive omitted its report")
     manifest = strict_json(data.pop("manifest.json"))
     require(small.closed(manifest, ("format", "scope", "files", "omitted"))
-            and manifest["format"] == SEALED and manifest["scope"] == scope and manifest["omitted"] == []
-            and manifest["files"] == {n: small.sha(raw) for n, raw in data.items()}, "invalid preview payload custody")
-    receipt = strict_json(data["receipt.json"])
-    require(receipt.get("format") == FORMAT and receipt.get("scope") == scope
-            and receipt.get("limits") == initial(scope)["limits"]
-            and receipt.get("status") == "passed" and receipt.get("phase") == "complete"
-            and type(receipt.get("frames_submitted")) is int and receipt["frames_submitted"] == 3
-            and type(receipt.get("frames_captured")) is int and receipt["frames_captured"] == 3
-            and type(receipt.get("sessions")) is list and len(receipt["sessions"]) == 3
+            and manifest["format"] == SEALED and manifest["scope"] == scope
+            and manifest["files"] == {n: small.sha(raw) for n, raw in data.items()},
+            "invalid preview payload custody")
+    receipt = checked_receipt(scope, data["receipt.json"])
+    omissions = manifest["omitted"]
+    require(type(omissions) is list and all(
+        small.closed(row, ("name", "required", "reason")) and type(row["name"]) is str
+        and row["name"] in ALL_MEMBERS and row["name"] not in data and type(row["required"]) is bool
+        and type(row["reason"]) is str and 0 < len(row["reason"]) <= 256 for row in omissions),
+        "invalid preview omission records")
+    absent = {row["name"] for row in omissions}
+    priority = set(required_priority(receipt, set(data) | absent))
+    require(len(absent) == len(omissions) and priority <= (set(data) | absent)
+            and all(row["required"] == (row["name"] in priority) for row in omissions),
+            "unclassified preview evidence omission")
+    return data, receipt, omissions
+
+
+def verify_stopped_payload(scope, sealed_content):
+    data, receipt, omissions = verify_archive(scope, sealed_content)
+    return {"scope": scope, "status": "stopped-unqualified", "verified": "archive-custody-only",
+            "capture_phase": receipt["phase"], "receipt_status": receipt["status"],
+            "payload_files": sorted(data), "omitted": omissions,
+            "required_evidence_incomplete": any(row["required"] for row in omissions),
+            "claim": "capture job failed; no raw endpoint, integration, full-suite or physical verdict"}
+
+
+def verify_capture_payload(scope, sealed_content):
+    data, receipt, omissions = verify_archive(scope, sealed_content)
+    require(not omissions and receipt["status"] == "passed"
+            and receipt["frames_submitted"] == receipt["frames_captured"] == len(receipt["sessions"]) == 3
             and not ({"failure_session", "first_pending", "failure_type", "reason"} & set(receipt)),
             "preview did not complete its three bounded native sessions")
-    required = ROOT_MEMBERS | {f"{role}/{name}" for role in small.ROLES for name in ROLE_MEMBERS}
-    require(required == set(data), "missing exact complete preview role inventory")
+    require(ALL_MEMBERS == set(data), "missing exact complete preview role inventory")
     source_bytes, source = small.source_payload({"revision": scope["head"], "tree": scope["tree"]})
     require(strict_json(data["sources.json"]) == source, "preview ordinary source scope differs")
     reader = strict_json(data["reader-provenance.json"])
@@ -393,6 +457,8 @@ def artifact_metadata(scope, identifier, reported_digest, data):
 
 def verify_from_needs(scope):
     small.authenticated_checkout(scope["head"], scope["tree"])
+    outcome = os.environ["PREVIEW_CAPTURE_RESULT"]
+    require(outcome in ("success", "failure"), "unexpected capture job conclusion")
     identifier, digest = os.environ["PREVIEW_ID"], os.environ["PREVIEW_SHA"].removeprefix("sha256:")
     require(identifier.isascii() and identifier.isdigit() and 1 <= len(identifier) <= 20
             and not identifier.startswith("0") and small.matches(small.HASH, digest),
@@ -408,7 +474,8 @@ def verify_from_needs(scope):
     require(hashlib.sha256(raw).hexdigest() == digest, "download differs from immutable archive digest")
     payload = zip_data(raw, cap=BYTE_LIMIT+131072, allow=lambda n: n == ARCHIVE_NAME)
     require(set(payload) == {ARCHIVE_NAME}, "preview artifact missing closed inner archive")
-    return verify_capture_payload(scope, payload[ARCHIVE_NAME])
+    verifier = verify_capture_payload if outcome == "success" else verify_stopped_payload
+    return verifier(scope, payload[ARCHIVE_NAME])
 
 
 def main(argv=None):

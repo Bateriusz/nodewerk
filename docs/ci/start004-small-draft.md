@@ -78,9 +78,12 @@ runner step, and separate 2-minute seal and upload attempts. The runner's
 soft work cap is 775 seconds, shared three-session cap at most 95 seconds,
 with 25 seconds reserved for process retirement and an unchanged 5000 ms
 fence. Archive evidence is bounded at 64 MiB plus a 64 KiB container
-allowance; retain seven days. Raw frames and the receipt precede large
-optional failure evidence. Oversized/partial attempts remain red, and a
-runner killed before archival cannot masquerade as a passed preview.
+allowance; retain seven days. The receipt, first pending role's raw frame,
+other available raw frames, and relevant failure journal/stderr or stock
+configure/build logs precede optional evidence. Missing or over-cap
+required members are explicitly enumerated. Oversized/partial attempts
+remain unqualified, and a runner killed before archival cannot masquerade
+as a passed preview.
 Auth/verifier jobs have 3/5 minute caps. An external queue limit and
 authorized operator still require approval before any launch. These are
 limits, not elapsed forecasts; the VM disposes of private build scratch.
@@ -92,8 +95,15 @@ serial native sessions use ordinary compiler inputs and stock validation.
 The Linux verifier retrieves the current run/attempt's immutable upload
 by ID, checks exact upload/manifest and file digests, then independently
 checks ordinary packages, native lifecycle/command journal and each
-retained raw color/plate comparison. A failure cannot qualify via the
-upload alone. Local tests use synthetic raw/metadata and mock the
+retained raw color/plate comparison. If the capture job failed but uploaded
+its archive, a separate custody-only verdict checks bound scope and bytes,
+reports required omissions and remains **stopped-unqualified**; no raw
+comparison or passed capture verdict is inferred. A failed job without an
+upload has no custody check. The verifier checks the reported Windows
+toolchain hash relationships; it does not revalidate installations on the
+Windows runner. The stock validation flag is required by the command, not
+a claim that a validation callback occurred. Local tests use synthetic
+raw/metadata and mock the
 Windows NWP/PE effects; the real workflow/provider, provisioning,
 PowerShell runtime, native proof, budget fit and active manual dispatch
 remain unverified. The full stock qualification, old gate and all

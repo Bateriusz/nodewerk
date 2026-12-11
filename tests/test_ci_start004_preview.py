@@ -251,3 +251,166 @@ def test_capture_closes_three_sessions_and_exact_native_flags(tmp_path, monkeypa
     work, hard = preview.deadline()
     preview.observe(target, packages, area, receipt, work, hard)
     assert role_calls == list(preview.small.ROLES)
+
+
+def test_graphics_capability_is_checked_independent_of_stale_native_exit():
+    worker = WORKER.read_text()
+    powershell = worker.split("Require the stock D3D12 validation capability", 1)[1]
+    capability, native = powershell.split("Build stock reader and run only three small R1a sessions", 1)
+    assert "Get-WindowsCapability -Online -ErrorAction Stop |" in capability
+    assert "Add-WindowsCapability -Online -Name $capability.Name -ErrorAction Stop" in capability
+    assert "\n        $installed = Get-WindowsCapability -Online -Name $capability.Name -ErrorAction Stop" in capability
+    assert "if ($installed.State -ne 'Installed') { throw" in capability
+    assert "$LASTEXITCODE" not in capability
+    assert "python -m tools.ci.start004_preview record --dxc $dxc\n        exit $LASTEXITCODE" in native
+    assert "needs.capture.result == 'failure' && needs.capture.outputs.artifact-id != ''" in worker
+    assert "PREVIEW_CAPTURE_RESULT: ${{ needs.capture.result }}" in worker
+    assert "continue-on-error" not in worker
+
+
+@pytest.mark.parametrize("failed", ["reader-configure.log", "reader-build.log"])
+def test_real_stock_reader_failure_logs_survive_seal_without_masking_original_error(tmp_path, monkeypatch, failed):
+    area, work = tmp_path/"evidence", tmp_path/"work"
+    area.mkdir(); work.mkdir()
+    dxc = tmp_path/"dxc.exe"
+    dxc.write_bytes(b"fixture")
+    preview.write(tmp_path/"nw01-bootstrap-provenance.json", {})
+    monkeypatch.setattr(preview.host, "toolchain", lambda *args: {})
+    calls = []
+    def command(args, *, cwd, log, timeout):
+        calls.append(log.name)
+        log.write_text(f"actual diagnostic for {log.name}")
+        if log.name == "runtime-build.log":
+            runtime = work/"clang-cl-dev"
+            (runtime/"shaders/generated").mkdir(parents=True)
+            for n in ("compute_fixture_dxil.h", "display_fixture_dxil.h"):
+                (runtime/"shaders/generated"/n).write_text("header")
+            (runtime/"nw_graph_cli.exe").write_text("not a PE")
+        if log.name == failed:
+            raise ValueError("first exact command error: " + failed)
+    monkeypatch.setattr(preview.host, "command", command)
+    with pytest.raises(ValueError, match=f"first exact command error: {failed}"):
+        preview.shader_tool_prep(SCOPE, dxc, area, work)
+    assert calls[-1] == failed
+    assert not (area/"preview-reader.exe").exists()
+    preview.write(area/"receipt.json", preview.initial(SCOPE) | {
+        "phase":"fresh stock reader and runtime", "reason":"first exact command error: " + failed})
+    destination = tmp_path/"review.zip"
+    preview.seal(SCOPE, area, destination)
+    payload, receipt, omissions = preview.verify_archive(SCOPE, destination.read_bytes())
+    assert payload[failed].decode() == f"actual diagnostic for {failed}"
+    assert receipt["reason"] == "first exact command error: " + failed and not omissions
+    assert preview.verify_stopped_payload(SCOPE, destination.read_bytes())["status"] == "stopped-unqualified"
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_stopped_raw_and_failure_journal_outrank_earlier_logs_under_cap(tmp_path, monkeypatch, missing):
+    area = tmp_path/"evidence"
+    area.mkdir()
+    failed = area/"neutral-wrong-clock"
+    earlier = area/"neutral"
+    failed.mkdir(); earlier.mkdir()
+    (earlier/"stderr.log").write_bytes(b"z"*100000)
+    (failed/"stderr.log").write_bytes(b"first actual stderr")
+    (failed/"commands.jsonl").write_bytes(b"first actual commands")
+    if not missing:
+        (failed/preview.RAW_NAME).write_bytes(frame((0,0,96)))
+    preview.write(area/"receipt.json", preview.initial(SCOPE) | {"phase": "capture neutral-wrong-clock",
+                 "frames_submitted": 1, "first_pending": [str(failed/preview.RAW_NAME), None]})
+    monkeypatch.setattr(preview, "BYTE_LIMIT", 200000)
+    monkeypatch.setattr(preview, "FILE_LIMIT", 120000)
+    destination = tmp_path/"review.zip"
+    preview.seal(SCOPE, area, destination)
+    payload, _, omissions = preview.verify_archive(SCOPE, destination.read_bytes())
+    selected = f"neutral-wrong-clock/{preview.RAW_NAME}"
+    if missing:
+        assert {k:"not produced" for k in (selected,)} == {
+            x["name"]:x["reason"] for x in omissions if x["required"]}
+    else:
+        assert payload[selected] == frame((0,0,96))
+        assert not any(x["required"] for x in omissions)
+        assert omissions[0]["name"] == "neutral/stderr.log"
+    assert payload["neutral-wrong-clock/commands.jsonl"] == b"first actual commands"
+    assert payload["neutral-wrong-clock/stderr.log"] == b"first actual stderr"
+    result = preview.verify_stopped_payload(SCOPE, destination.read_bytes())
+    assert result["status"] == "stopped-unqualified" and result["verified"] == "archive-custody-only"
+    assert result["required_evidence_incomplete"] is missing
+    with pytest.raises(ValueError):
+        preview.verify_capture_payload(SCOPE, destination.read_bytes())
+
+
+@pytest.mark.parametrize("changed", ["foreign-attempt", "tampered-member", "hidden-required", "fake-omit"])
+def test_stopped_custody_rejects_foreign_tampered_or_unclassified_evidence(tmp_path, changed):
+    from zipfile import ZipFile
+    area = tmp_path/"evidence"
+    area.mkdir()
+    preview.write(area/"receipt.json", preview.initial(SCOPE) | {"phase": "capture neutral"})
+    original = tmp_path/"review.zip"
+    preview.seal(SCOPE, area, original)
+    data = preview.zip_data(original.read_bytes(), cap=preview.BYTE_LIMIT, allow=lambda _:True)
+    scope = SCOPE if changed != "foreign-attempt" else SCOPE | {"attempt":"4"}
+    manifest = preview.strict_json(data["manifest.json"])
+    if changed == "tampered-member":
+        data["receipt.json"] += b" "
+    elif changed == "hidden-required":
+        manifest["omitted"] = []
+    elif changed == "fake-omit":
+        manifest["omitted"][0]["required"] = False
+    data["manifest.json"] = preview.small.canonical(manifest)
+    modified = tmp_path/"modified.zip"
+    with ZipFile(modified, "x") as z:
+        for k, v in data.items():
+            z.writestr(k, v)
+    with pytest.raises(ValueError):
+        preview.verify_stopped_payload(scope, modified.read_bytes())
+
+
+@pytest.mark.parametrize("altered", [None, "outer-sha", "id", "archive-attempt", "disallowed-outcome"])
+def test_stopped_job_custody_uses_authenticated_download_path(tmp_path, monkeypatch, altered):
+    from io import BytesIO
+    from zipfile import ZipFile
+    area = tmp_path/"evidence"
+    area.mkdir()
+    scope = SCOPE if altered != "archive-attempt" else SCOPE | {"attempt":"2"}
+    preview.write(area/"receipt.json", preview.initial(scope))
+    archive = tmp_path/"review.zip"
+    preview.seal(scope, area, archive)
+    outer = BytesIO()
+    with ZipFile(outer, "x") as z:
+        z.writestr(preview.ARCHIVE_NAME, archive.read_bytes())
+    payload = outer.getvalue()
+    digest = preview.small.sha(payload)
+    metadata = {"id": 98 if altered == "id" else 99,
+                "name": f"start004-preview-{SCOPE['head']}-{SCOPE['run']}-{SCOPE['attempt']}",
+                "digest": "sha256:" + digest, "expired": False, "size_in_bytes": len(payload),
+                "workflow_run": {"id":42, "head_sha":SCOPE["head"], "repository_id":1451966100,
+                                 "head_repository_id":1451966100}}
+    endpoint = f"repos/{preview.REPO}/actions/artifacts/99"
+    calls = []
+
+    def check_output(args, *, timeout):
+        assert args == ["gh", "api", "--method", "GET", endpoint] and timeout == 45
+        calls.append("metadata")
+        return json.dumps(metadata).encode()
+
+    def run(args, *, stdout, check, timeout):
+        assert args == ["gh", "api", "--method", "GET", endpoint+"/zip"] and check and timeout == 90
+        calls.append("download")
+        stdout.write(payload + (b"tampered" if altered == "outer-sha" else b""))
+
+    monkeypatch.setattr(preview.small, "authenticated_checkout",
+                        lambda head, tree: calls.append((head, tree)))
+    monkeypatch.setattr(preview.subprocess, "check_output", check_output)
+    monkeypatch.setattr(preview.subprocess, "run", run)
+    monkeypatch.setattr(preview, "verify_capture_payload",
+                        lambda *a: pytest.fail("stopped custody evaluated raw success"))
+    monkeypatch.setenv("PREVIEW_CAPTURE_RESULT", "cancelled" if altered == "disallowed-outcome" else "failure")
+    monkeypatch.setenv("PREVIEW_ID", "99")
+    monkeypatch.setenv("PREVIEW_SHA", "sha256:" + digest)
+    if altered:
+        with pytest.raises(ValueError):
+            preview.verify_from_needs(SCOPE)
+    else:
+        result = preview.verify_from_needs(SCOPE)
+        assert result["status"] == "stopped-unqualified"
+        assert calls == [(SCOPE["head"], SCOPE["tree"]), "metadata", "download"]
