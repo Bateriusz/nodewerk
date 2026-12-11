@@ -42,6 +42,9 @@ INITIALIZATION_ONLY = frozenset({
     "nw.mesh.box", "nw.mesh.subdivide", "nw.texture.layered", "nw.scene.affine",
     "nw.texture.channels15", "nw.mesh.displaced_pair", "nw.scene.repeated_affine"})
 RASTER_OPERATORS = frozenset(OPERATORS)
+# The image grammar is selected by the authored operator version. Other
+# operators retain their original v1 contract, including multipart/RPT2.
+OPERATOR_VERSIONS = {"nw.texture.channels15": frozenset({"1.0.0", "2.0.0"})}
 INIT_FAMILY = "compute.nw06.raster_init"
 SURFACE_FAMILY = "graphics.nw06.raster_surface"
 OUTPUT_FAMILY = "compute.nw06.raster_output"

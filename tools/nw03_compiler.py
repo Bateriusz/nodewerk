@@ -2412,7 +2412,7 @@ def validate_graph_document(document: GraphDocument) -> list[dict[str, Any]]:
                 )
             )
             continue
-        if node.version != "1.0.0":
+        if node.version not in _raster_contract.OPERATOR_VERSIONS.get(node.operator_id, ("1.0.0",)):
             diagnostics.append(
                 _diagnostic(
                     "unknown_operator_version",
