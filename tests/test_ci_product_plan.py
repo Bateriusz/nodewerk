@@ -78,8 +78,8 @@ def test_start004_runtime_fixtures_keep_whole_film_and_add_native_owner():
 
 def test_start004_routing_rejects_near_misses_and_unrelated_inputs():
     observe = _start004_steps()[2]
-    for path in ("fixtures/whole_film/candytron-start004-raster/README.md",
-                 "fixtures/whole_film/projection-translation/README.md",
+    for path in ("fixtures/whole_film/candytron-start004-raster/readme.md",
+                 "fixtures/whole_film/projection-translation/readme.md",
                  START004_INPUTS[0] + ".backup", START004_INPUTS[2].replace("neutral.", "neutral-copy."),
                  "samples/theta/theta.nwgraph", "tests/test_nw06_projection_consumer.py"):
         p = plan([path])

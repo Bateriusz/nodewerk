@@ -141,10 +141,10 @@
     "fixtures/whole_film/signal.nwgraph",
     "fixtures/whole_film/signal.song.json",
     "fixtures/whole_film/sopho-b-control-00.json",
-    "fixtures/whole_film/candytron-start004-raster/README.md",
+    "fixtures/whole_film/candytron-start004-raster/readme.md",
     "fixtures/whole_film/candytron-start004-raster/source-authority.json",
     "fixtures/whole_film/candytron-start004-raster/start004-projection.nwgraph",
-    "fixtures/whole_film/projection-translation/README.md",
+    "fixtures/whole_film/projection-translation/readme.md",
     "fixtures/whole_film/projection-translation/neutral.nwgraph",
     "fixtures/whole_film/projection-translation/neutral-film.nwgraph",
     "fixtures/whole_film/projection-translation/neutral-clock.song.json"
