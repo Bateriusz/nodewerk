@@ -299,15 +299,71 @@ def original_diagnostics(raw):
     if first:result["startup"]={"cue":"whole_film","resource":int(first[2]),"phase":"whole_film_initialize","tick":int(first[4]),"exit":int(first[5])}
     return result
 
+MAX_READBACK=16*1024**2
+
+
+def witness_bytes(path,limit=MAX_READBACK):
+    # Bound the actual read, not only a preceding stat of a mutable file.
+    with path.open("rb") as f:
+        data=f.read(limit+1)
+    if len(data)>limit:
+        raise OverflowError("witness exceeds bound")
+    return data
+
+
 def compare_readback(row,scratch,id_):
-    expected=row.get("expected")
-    if not expected:return None
-    out=scratch/"work"/(id_+".bin")
-    need(out.stat().st_size<=16*1024**2,"readback exceeds bound")
-    data=out.read_bytes();wanted=(scratch/expected["bytes"]).read_bytes()
-    if expected["kind"]=="words":r=reference.check_words(data,wanted)
-    else:r=reference.compare(data,wanted,(scratch/expected["mask"]).read_bytes(),neutral=row["neutral"])
-    return dict(r,sha256=sha(data),expected_sha256=sha(wanted))
+    expected=row["expected"]
+    kind=expected["kind"]
+    result={"kind":kind,"disposition":"INCOMPLETE"}
+    # A missing/unreadable/oversized observation is not a semantic negative.
+    # Preserve bounded identities even when a later validation rejects them.
+    try:
+        wanted=witness_bytes(scratch/expected["bytes"])
+        result.update(expected_sha256=sha(wanted),expected_bytes=len(wanted))
+    except (OSError,OverflowError):
+        return dict(result,reason="expected_unavailable")
+    try:
+        data=witness_bytes(scratch/"work"/(id_+".bin"))
+        result.update(sha256=sha(data),bytes=len(data))
+    except FileNotFoundError:
+        return dict(result,reason="actual_missing")
+    except OSError:
+        return dict(result,reason="actual_unreadable")
+    except OverflowError:
+        return dict(result,reason="actual_over_bound")
+
+    # The authenticated dispatch spec determines extent independently of both
+    # files. A pair of equally truncated files is not a comparable witness.
+    try:
+        dispatches=[op for op in roles.read_spec(scratch,row) if op[0]=="D"]
+        need(len(dispatches)==1,"one expected readback")
+        op=dispatches[0]
+        count=int(op[2])
+        need(op[4]=="work/"+id_+".bin" and 0<count<=4194304,"wrong dispatch extent")
+        need((kind=="geometry" and op[1]=="geometry") or
+             (kind=="words" and op[1] in ("words","trivial")),"wrong dispatch kind")
+    except (ValueError,OSError,KeyError,IndexError):
+        return dict(result,reason="invalid_expected_spec")
+    extent=count*(36 if kind=="geometry" else 4)
+    if extent>MAX_READBACK or len(wanted)!=extent:
+        return dict(result,reason="invalid_expected_extent")
+    if len(data)!=extent:
+        return dict(result,reason="invalid_actual_extent")
+    try:
+        if kind=="words":
+            metrics=reference.check_words(data,wanted)
+        else:
+            mask=witness_bytes(scratch/expected["mask"])
+            if len(mask)!=count:
+                return dict(result,reason="invalid_expected_mask")
+            metrics=reference.compare(data,wanted,mask,neutral=row["neutral"])
+    except reference.InvalidWitness as exc:
+        return dict(result,reason=str(exc))
+    except reference.SemanticMismatch as exc:
+        return dict(result,disposition="MISMATCH",reason=str(exc))
+    except (ValueError,OSError,OverflowError):
+        return dict(result,reason="invalid_expected_witness")
+    return dict(result,disposition="MATCH",**metrics)
 
 def context_receipt(id_,trace,exit_code,scratch,diagnostics):
     """Match actual admitted historical package/config and reached INIT prefix."""
@@ -469,10 +525,11 @@ def classify(id_,row,scratch,private,p,session,physical,controls):
     result["receipt_complete"]=complete
     if not complete or p["exit"]!=0:return result
     if row.get("expected"):
-        try:result["readback"]=compare_readback(row,scratch,id_)
-        except (ValueError,OSError,OverflowError) as exc:
-            result["readback_error"]="readback_check_failed"
-            result["receipt_complete"]=not isinstance(exc,OSError)
+        observed=compare_readback(row,scratch,id_)
+        result["readback"]=observed
+        if observed["disposition"]!="MATCH":
+            result["readback_error"]=observed["reason"]
+            result["receipt_complete"]=observed["disposition"]=="MISMATCH"
             return result
     # Factual outcome is independent of physical interpretation.
     result["status"]="PASS"
@@ -605,7 +662,7 @@ def seal(private,manifest_hash,identity,physical,records,*,interrupted=False,out
     started=clock()
     finish=min(started+batch.FINALIZATION,deadline) if deadline is not None else started+batch.FINALIZATION
     need(len(records)==len({r["id"] for r in records}) and all(r["id"] in {c.id for c in batch.CASES} for r in records),"invalid terminal record inventory")
-    ordered=[next((r for r in records if r["id"]==c.id),{"id":c.id,"status":"NOT_RUN","reason":"interrupted" if interrupted else "deadline"}) for c in batch.CASES]
+    ordered=[dict(next((r for r in records if r["id"]==c.id),{"id":c.id,"status":"NOT_RUN","reason":"interrupted" if interrupted else "deadline"})) for c in batch.CASES]
     # Complete factual evidence is distinct from eligible interpretation.
     complete=all(r.get("receipt_complete",False) for r in ordered[:batch.CORE_COUNT])
     controls=controls_for("",ordered)
@@ -618,13 +675,20 @@ def seal(private,manifest_hash,identity,physical,records,*,interrupted=False,out
     retained={};total=0
     for r in ordered:
         if "readback" not in r:continue
+        observation=r["readback"]
+        if observation["disposition"] not in ("MATCH","MISMATCH"):
+            r["readback_retention"]="not_comparable";continue
         p=private/"scratch/work"/(r["id"]+".bin")
-        if clock()>=finish-30 or not p.is_file() or p.stat().st_size>16*1024**2 or total+p.stat().st_size>32*1024**2:
-            r["readback_retention"]="not_retained_bound_or_missing";complete=False;continue
-        data=p.read_bytes()
-        if sha(data)!=r["readback"]["sha256"]:
+        if clock()>=finish-30 or observation["bytes"]>MAX_READBACK or total+observation["bytes"]>32*1024**2:
+            r["readback_retention"]="not_retained_bound";complete=False;continue
+        try:
+            data=witness_bytes(p,limit=observation["bytes"])
+        except (OSError,OverflowError):
+            r["readback_retention"]="not_retained_missing_or_changed";complete=False;continue
+        if len(data)!=observation["bytes"] or sha(data)!=observation["sha256"]:
             r["readback_retention"]="digest_mismatch";complete=False;continue
         retained["readbacks/"+r["id"]+".bin"]=data;total+=len(data)
+        r["readback_retention"]="retained"
     timed_out=clock()>=finish-10
     data={"kind":"physical-diagnostic-results-not-qualification","identity":identity,
           "bundle_manifest_sha256":manifest_hash,"physical_identity":physical,
@@ -656,7 +720,19 @@ def seal(private,manifest_hash,identity,physical,records,*,interrupted=False,out
     tmp.replace(output)
     atomic_json(private/"finalization.json",{"status":"sealed","seconds":round(elapsed,3)})
     print("NW191 result ZIP:",output.name,flush=True)
-    return complete and not timed_out
+    # Publication succeeded even when the factual result is partial or failed.
+    return True
+
+
+def publish_result(private,*args,**kwargs):
+    """Non-success means recovery is needed, not that cases should be rerun."""
+    try:
+        published=seal(private,*args,**kwargs)
+    except (OSError,ValueError,RuntimeError,zipfile.BadZipFile):
+        raise SystemExit("NW191 result publication/finalization failed; retain the private directory and use -Recover")
+    if not published:
+        raise SystemExit("NW191 result ZIP not published; retain the private directory and use -Recover")
+
 
 def lifecycle_smoke(private,e):
     """Drive the actual loop/recovery/sealing with a deterministic clock,
@@ -671,7 +747,7 @@ def lifecycle_smoke(private,e):
     recovered=recover_records(folder,e,None,{})
     need(len(recovered)==1 and recovered[0]["status"]=="INTERRUPTED" and recovered[0]["ordinary"]["failure"]["shader"]==85,"interrupted first failure lost")
     result=folder/"partial.zip"
-    seal(folder,"0"*64,{},{"eligible":False},recovered,interrupted=True,output=result)
+    publish_result(folder,"0"*64,{},{"eligible":False},recovered,interrupted=True,output=result)
     with zipfile.ZipFile(result) as z:
         hashes=json_object(z.read("SHA256.json"));data=json_object(z.read("results.json"))
     need(data["interrupted"] and not data["required_observations_complete"] and data["cases"][0]["ordinary"]["failure"]["shader"]==85,"recovered partial seal differs")
@@ -694,17 +770,31 @@ def lifecycle_smoke(private,e):
          all(r["status"]=="NOT_RUN" for r in records[batch.CORE_COUNT:]),"deadline/continuation control failed")
 
 
+def hosted_witness_ok(row,result):
+    if not result.get("receipt_complete") or not result.get("warp_eligible"):
+        return False
+    exit_code=result.get("process",{}).get("exit")
+    negative=row.get("negative")
+    if negative=="root":
+        failed=result.get("first_failed_call",{})
+        return (result["status"]=="FAIL" and exit_code==41 and
+                failed.get("operation")=="CreateRootSignature" and failed.get("phase")=="end" and
+                failed.get("hr",0)>=0x80000000)
+    if negative=="readback":
+        observed=result.get("readback",{})
+        kind=row["expected"]["kind"]
+        reasons={"word_mismatch"} if kind=="words" else {"numeric_mismatch","topology_mismatch","nonfinite_geometry"}
+        return (result["status"]=="FAIL" and exit_code==0 and observed.get("kind")==kind and
+                observed.get("disposition")=="MISMATCH" and observed.get("reason") in reasons)
+    return result["status"]=="PASS" and exit_code==0
+
+
 def smoke(root,private,scratch,e):
     # All actual matched neutral and semantic-negative arms on explicit WARP.
     for id_,row in e["hosted"].items():
         print("NW191 hosted",id_,flush=True)
         r=execute(id_,row,scratch,private,90,None,{},True)
-        negative=row.get("negative")
-        if negative=="readback":
-            need(r["status"]=="FAIL" and r["process"]["exit"]==0 and r.get("readback_error") and r.get("warp_eligible"),"semantic negative did not execute/reject")
-        elif negative=="root":
-            need(r["status"]=="FAIL" and r["process"]["exit"]==41 and r.get("warp_eligible"),"root negative not observed")
-        else:need(r["status"]=="PASS" and r.get("warp_eligible"),"required WARP witness failed")
+        need(hosted_witness_ok(row,r),"required WARP witness did not execute or meet its checked disposition")
     # Actual bundled interpreter/Job Object timeout with a live grandchild.
     code="import subprocess,sys,time;subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)']);time.sleep(60)"
     p=contained([Path(sys.executable),"-B","-c",code],scratch,private/"logs"/"timeout.out",private/"logs"/"timeout.err",cap=10)
@@ -734,7 +824,7 @@ def main():
         # A previous interrupted seal may have left a verified private .tmp;
         # recovery never overwrites the original public archive.
         output=private.parent/("retained-pso-recovered-"+private.name.removeprefix("nw191-private-")+"-"+str(time.time_ns())+".zip")
-        seal(private,digest,m["identity"],header["physical_identity"],records,interrupted=True,output=output,
+        publish_result(private,digest,m["identity"],header["physical_identity"],records,interrupted=True,output=output,
              preflight_elapsed=header["preflight_seconds"])
         return
     if args.smoke:
@@ -781,6 +871,6 @@ def main():
         if verified:
             header["preflight_seconds"]=header["preflight_seconds"] or round(time.monotonic()-start,3)
             atomic_json(private/"header.json",header)
-            seal(private,digest,identity,header["physical_identity"],records,interrupted=interrupted,deadline=deadline,
+            publish_result(private,digest,identity,header["physical_identity"],records,interrupted=interrupted,deadline=deadline,
                  preflight_elapsed=header["preflight_seconds"])
 if __name__=="__main__":main()

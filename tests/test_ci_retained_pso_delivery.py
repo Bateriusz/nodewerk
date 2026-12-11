@@ -255,3 +255,134 @@ def test_retained_pso_independent_closure_rejects_mutation_and_wrong_attempt(tmp
     with pytest.raises(ValueError):delivery.verify_zip(bad,root,receipt["files"],receipt["manifest"])
     dump(closure,{**receipt,"role":"buildability"})
     with pytest.raises(ValueError):delivery.verified_closure(root,closure,roles.digest(closure.read_bytes()),identity)
+
+def write_native_trace(private,id_,trace):
+    # Make the real collector's closed allowlist, not a mocked receipt, admit
+    # the synthetic native events. WARP identity alone is never sufficient.
+    s=session_fixture()
+    s["adapter"]["software"]=1
+    rows=list(s.values())+trace
+    full=[]
+    for event in rows:
+        record={k:0 for k in collect.NATIVE_EVENTS[event["event"]].split()}
+        record.update(event)
+        assert collect.safe_event(record)
+        full.append("NW191 "+json.dumps(record)+"\n")
+    (private/"logs"/(id_+".out")).write_text("".join(full),encoding="ascii")
+
+
+def classify_warp(private,id_,row,exit_code):
+    p={"exit":exit_code,"timeout":False,"log_limit":False,"cleanup":True,"elapsed_seconds":1.0,"total_processes":1}
+    return collect.classify(id_,row,private/"scratch",private,p,None,{},
+                            {"hardware_controls_passed":False,"neutral_controls_passed":False,"warp_control_passed":True})
+
+
+def test_retained_pso_semantic_negative_requires_comparable_readback(tmp_path):
+    scratch=tmp_path/"scratch";scratch.mkdir()
+    (tmp_path/"logs").mkdir();(scratch/"work").mkdir()
+    row,ops,_=probe_fixture(scratch)
+    id_="R01"
+    row["argv"][1]="WARP";row["negative"]="readback"
+    output=scratch/"work"/(id_+".bin")
+    for kind,expected,mask,count,changes in (
+        ("words",b"\0"*4,None,1,[(b"\1\0\0\0","word_mismatch")]),
+        ("geometry",*geometry(),1,[(struct.pack("<f",8)+geometry()[0][4:],"numeric_mismatch"),
+                                   (geometry()[0][:-4]+struct.pack("<I",1),"topology_mismatch"),
+                                   (struct.pack("<f",float("nan"))+geometry()[0][4:],"nonfinite_geometry")])):
+        row["neutral"]=kind=="geometry"
+        row["expected"]={"kind":kind,"bytes":"expected.bin"}
+        (scratch/"expected.bin").write_bytes(expected)
+        if mask is not None:
+            row["expected"]["mask"]="mask.bin"
+            (scratch/"mask.bin").write_bytes(mask)
+        dispatch=["D",kind,str(count),"-","work/"+id_+".bin"]
+        (scratch/row["argv"][2]).write_text("\n".join(" ".join(op) for op in ops+[dispatch])+"\n")
+        trace=make_trace(scratch,ops)[:-1]+[
+            {"event":"dispatch_input","ordinal":200,"operation":kind,"count":count,"bytes":0,"sha256":roles.digest(b"")},
+            {"event":"dispatch_retired"},{"event":"completed"}]
+        write_native_trace(tmp_path,id_,trace)
+        output.unlink(missing_ok=True)
+        for actual,reason in ((None,"actual_missing"),(expected[:-1],"invalid_actual_extent")):
+            if actual is not None:output.write_bytes(actual)
+            result=classify_warp(tmp_path,id_,row,0)
+            assert result["status"]=="FAIL" and not result["receipt_complete"]
+            assert result["readback"]["disposition"]=="INCOMPLETE" and result["readback_error"]==reason
+            assert not collect.hosted_witness_ok(row,result)
+        # Even two equally truncated files must not satisfy the spec extent.
+        (scratch/"expected.bin").write_bytes(expected[:-1])
+        result=classify_warp(tmp_path,id_,row,0)
+        assert not result["receipt_complete"] and result["readback_error"]=="invalid_expected_extent"
+        (scratch/"expected.bin").write_bytes(expected)
+        output.write_bytes(expected)
+        result=classify_warp(tmp_path,id_,row,0)
+        assert result["status"]=="PASS" and result["readback"]["disposition"]=="MATCH"
+        assert not collect.hosted_witness_ok(row,result)
+        for actual,reason in changes:
+            output.write_bytes(actual)
+            result=classify_warp(tmp_path,id_,row,0)
+            assert result["status"]=="FAIL" and result["receipt_complete"]
+            assert result["readback"]["disposition"]=="MISMATCH" and result["readback_error"]==reason
+            assert result["readback"]["sha256"]==roles.digest(actual) and result["readback"]["bytes"]==len(actual)
+            assert result["readback"]["expected_sha256"]==roles.digest(expected)
+            assert collect.hosted_witness_ok(row,result)
+        if mask is not None:
+            (scratch/"mask.bin").write_bytes(b"\xff")
+            result=classify_warp(tmp_path,id_,row,0)
+            assert not result["receipt_complete"] and result["readback_error"]=="invalid_expected_mask"
+            assert not collect.hosted_witness_ok(row,result)
+            (scratch/"mask.bin").write_bytes(mask)
+    # Seal the actual first mismatching observation, including its raw bounded
+    # numeric bytes, not just a generic error. The result is a valid partial ZIP.
+    result=classify_warp(tmp_path,id_,row,0)
+    archive=tmp_path/"partial-readback.zip"
+    assert collect.seal(tmp_path,"0"*64,{},{"eligible":False},[result],output=archive)
+    with zipfile.ZipFile(archive) as z:
+        data=json.loads(z.read("results.json"))
+        observed=next(r for r in data["cases"] if r["id"]==id_)
+        assert observed["readback_retention"]=="retained" and observed["readback"]["disposition"]=="MISMATCH"
+        assert z.read("readbacks/R01.bin")==output.read_bytes()
+        assert observed["readback"]["sha256"]==roles.digest(z.read("readbacks/R01.bin"))
+        hashes=json.loads(z.read("SHA256.json"))
+    collect.verify_result_zip(archive,hashes)
+    # If the first observed bytes change before sealing, never retain them as
+    # the original observation; preserve its digest and mark the loss.
+    output.write_bytes(expected)
+    archive=tmp_path/"changed-readback.zip"
+    assert collect.seal(tmp_path,"0"*64,{},{"eligible":False},[result],output=archive)
+    with zipfile.ZipFile(archive) as z:
+        observed=next(r for r in json.loads(z.read("results.json"))["cases"] if r["id"]==id_)
+        assert observed["readback_retention"]=="digest_mismatch" and "readbacks/R01.bin" not in z.namelist()
+
+
+def test_retained_pso_hosted_invalid_root_requires_exact_failure(tmp_path):
+    scratch=tmp_path/"scratch";scratch.mkdir();(tmp_path/"logs").mkdir()
+    row,ops,_=probe_fixture(scratch)
+    row["argv"][1]="WARP";row["negative"]="root"
+    id_="host-bad-root"
+    valid=make_trace(scratch,ops)[:3]
+    valid[-1]["hr"]=0x80070057
+    wrong=deepcopy(valid);wrong[0]["sha256"]="1"*64
+    for trace,ok in (([],False),(wrong,False),(valid,True)):
+        write_native_trace(tmp_path,id_,trace)
+        result=classify_warp(tmp_path,id_,row,41)
+        assert result["warp_eligible"] and result["status"]=="FAIL"
+        assert result["receipt_complete"]==ok
+        assert collect.hosted_witness_ok(row,result)==ok
+
+
+def test_retained_pso_unpublished_finalization_is_recoverable_non_success(tmp_path,monkeypatch):
+    (tmp_path/"logs").mkdir()
+    clock=[0.]
+    original=collect.verify_result_zip
+    def overrun(path,expected):
+        original(path,expected)
+        clock[0]=batch.FINALIZATION+1
+    monkeypatch.setattr(collect,"verify_result_zip",overrun)
+    output=tmp_path/"unpublished.zip"
+    with pytest.raises(SystemExit,match="not published"):
+        collect.publish_result(tmp_path,"0"*64,{},{"eligible":False},[],output=output,clock=lambda:clock[0])
+    assert not output.exists() and output.with_suffix(".tmp").is_file()
+    assert json.loads((tmp_path/"finalization.json").read_bytes())["status"]=="deadline"
+    # Both CLI branches use the same checked publication boundary; the result
+    # remains recoverable without starting a second diagnostic experiment.
+    assert collect.main.__code__.co_names.count("publish_result")==1

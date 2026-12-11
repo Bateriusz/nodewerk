@@ -55,35 +55,57 @@ def generate(scene):
     out.extend(struct.pack("<"+"I"*count,*range(count)))
     return bytes(out),bytes(mask)
 
+class InvalidWitness(ValueError):
+    """The expected witness or observed extent cannot support comparison."""
+
+
+class SemanticMismatch(ValueError):
+    """A comparable actual result violates the independently checked reference."""
+
+
 def compare(actual,expected,mask,*,neutral=False):
-    """All vertices/indices; finite checks even for conditioning-limited normals."""
+    """All vertices/indices; validate the reference before judging actual data."""
     count=len(mask)
-    need(count>0 and len(actual)==len(expected)==count*36,"geometry readback extent")
-    need(set(mask)<={0,1,2},"invalid conditioning mask")
-    need(actual[count*32:]==expected[count*32:],"geometry index mismatch")
-    need(expected[count*32:]==struct.pack("<"+"I"*count,*range(count)),"reference index mismatch")
+    if count==0 or len(expected)!=count*36:
+        raise InvalidWitness("invalid_expected_extent")
+    if not set(mask)<={0,1,2} or (neutral and any(mask)):
+        raise InvalidWitness("invalid_expected_mask")
+    if expected[count*32:]!=struct.pack("<"+"I"*count,*range(count)):
+        raise InvalidWitness("invalid_expected_topology")
+    if any(not all(map(math.isfinite,row)) for row in struct.iter_unpack("<8f",expected[:count*32])):
+        raise InvalidWitness("invalid_expected_nonfinite")
+    if len(actual)!=len(expected):
+        raise InvalidWitness("invalid_actual_extent")
+    if actual[count*32:]!=expected[count*32:]:
+        raise SemanticMismatch("topology_mismatch")
     max_error=[0.,0.,0.]
     for i,(a,b) in enumerate(zip(struct.iter_unpack("<8f",actual[:count*32]),
                                  struct.iter_unpack("<8f",expected[:count*32]),strict=True)):
-        need(all(map(math.isfinite,(*a,*b))),"nonfinite geometry readback")
+        if not all(map(math.isfinite,a)):
+            raise SemanticMismatch("nonfinite_geometry")
         for j in (0,1,2,6,7):
             error=abs(a[j]-b[j]);group=0 if j<3 else 2
             max_error[group]=max(max_error[group],error)
-            need(error<=(2e-5 if neutral else 1e-4)+2e-5*abs(b[j]),f"geometry position/UV mismatch vertex {i} field {j}")
+            if error>(2e-5 if neutral else 1e-4)+2e-5*abs(b[j]):
+                raise SemanticMismatch("numeric_mismatch")
         nerr=max(abs(a[j]-b[j]) for j in (3,4,5))
         max_error[1]=max(max_error[1],nerr)
-        if neutral:
-            need(mask[i]==0,"neutral geometry is degenerate")
         if mask[i]==0:
             limit=1e-4 if neutral else 2e-3
-            need(nerr<=limit,f"geometry normal mismatch vertex {i}")
-            if neutral:
-                need(abs(math.sqrt(sum(x*x for x in a[3:6]))-1)<=1e-4,"neutral normal length")
+            if nerr>limit or (neutral and abs(math.sqrt(sum(x*x for x in a[3:6]))-1)>1e-4):
+                raise SemanticMismatch("numeric_mismatch")
         elif mask[i]==2:
-            need(max(map(abs,a[3:6]))<=2e-3,"expected zero normal")
+            if max(map(abs,a[3:6]))>2e-3:
+                raise SemanticMismatch("numeric_mismatch")
     return {"vertices":count,"near_degenerate":mask.count(1),"zero_normals":mask.count(2),
             "max_position_error":max_error[0],"max_normal_error":max_error[1],"max_uv_error":max_error[2]}
 
+
 def check_words(actual,expected):
-    need(actual==expected and len(actual)>0 and len(actual)%4==0,"word readback mismatch")
+    if not expected or len(expected)%4:
+        raise InvalidWitness("invalid_expected_extent")
+    if len(actual)!=len(expected):
+        raise InvalidWitness("invalid_actual_extent")
+    if actual!=expected:
+        raise SemanticMismatch("word_mismatch")
     return {"words":len(actual)//4}
