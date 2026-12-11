@@ -227,6 +227,26 @@ def pytest_configure(config):
         config.pluginmanager.register(WorkerSelection(data))
 
 
+def scratch_parent(root: Path) -> Path:
+    hosted = os.environ.get("GITHUB_ACTIONS") == "true"
+    key = "RUNNER_TEMP" if hosted else "local temporary directory"
+    raw = os.environ.get("RUNNER_TEMP") if hosted else tempfile.gettempdir()
+    if not raw or not Path(raw).is_absolute():
+        raise ValueError(f"{key} must be an absolute directory")
+    try:
+        parent = Path(raw).resolve(strict=True)
+    except OSError as err:
+        raise ValueError(f"{key} cannot be resolved") from err
+    if not parent.is_dir():
+        raise ValueError(f"{key} is not a directory")
+    # Pytest creates byte fixtures with real executable names. Keeping any
+    # ancestor of their paths inside the checkout lets repository build/**
+    # discovery promote another test's synthetic files as native proof inputs.
+    if parent.is_relative_to(root):
+        raise ValueError(f"{key} must be outside the repository checkout")
+    return parent
+
+
 def run(*, root: Path, selectors: list[str], owned_nodes: list[str], selected: list[str],
         output: Path, workers: int, allowed_skips: dict[str, str]) -> dict:
     guard_top_level()
@@ -237,27 +257,33 @@ def run(*, root: Path, selectors: list[str], owned_nodes: list[str], selected: l
     if (len(owned_nodes) != len(set(owned_nodes)) or len(selected) != len(set(selected))
             or not selected or not set(selected) <= set(owned_nodes)):
         raise ValueError("invalid selection for runner")
+    repository = root.resolve(strict=True)
+    scratch_base = scratch_parent(repository)
     output.mkdir(parents=True, exist_ok=False)
+    scratch = tempfile.TemporaryDirectory(prefix="nw53-pytest-", dir=scratch_base)
     audit = ControllerAudit(all_nodes=owned_nodes, selected=selected, workers=workers)
     env_flags = ("PYTEST_ADDOPTS", "PYTEST_PLUGINS", "PYTEST_DISABLE_PLUGIN_AUTOLOAD", NESTED)
     prior = {name: os.environ.get(name) for name in env_flags}
-    relative_root = str(root.resolve(strict=True))
     try:
         os.environ.pop("PYTEST_ADDOPTS", None)
         os.environ.pop("PYTEST_PLUGINS", None)
         os.environ["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
         os.environ[NESTED] = "1"
         rc = pytest.main(["-q", "-p", "xdist.plugin", "-p", PLUGIN, "-p", "no:cacheprovider",
-                          "-o", "addopts=", "--rootdir", relative_root, "-n", str(workers),
+                          "-o", "addopts=", "--rootdir", str(repository), "-n", str(workers),
                           "--max-worker-restart=0", "--dist=load", "--durations=25", "-rs",
                           "--junitxml", str((output / "junit.xml").resolve()), "--basetemp",
-                          str((output / "scratch").resolve()), "--", *selectors], plugins=[audit])
+                          str(Path(scratch.name) / "fixtures"), "--", *selectors], plugins=[audit])
     finally:
         for name, old in prior.items():
             if old is None:
                 os.environ.pop(name, None)
             else:
                 os.environ[name] = old
+        try:
+            scratch.cleanup()
+        except OSError as err:
+            audit.unexpected.append(f"owned worker scratch cleanup failed: {err}")
     record = audit.record(rc)
     (output / "audit.json").write_text(json.dumps(record, indent=2, sort_keys=True) + "\n",
                                        encoding="utf-8")

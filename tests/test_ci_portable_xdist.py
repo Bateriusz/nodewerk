@@ -131,3 +131,79 @@ def test_nested_hosted_launcher_fails_before_output(tmp_path):
     result, audit = run_actual(tmp_path, nested_test=True)
     assert result.returncode != 0 and audit is None
     assert "cannot start runner-sized pytest" in result.stderr
+
+
+PROJECT_FIXTURE_PROBE = """import time
+from pathlib import Path
+from test_ci_development import test_diagnostic_bundle_contains_only_bound_general_outputs as _stage_diagnostic_fixture
+import test_nw06_export as discovery
+
+
+def _wait_for(path):
+    deadline = time.monotonic() + 10
+    while not path.exists():
+        assert time.monotonic() < deadline, "two independent xdist workers did not overlap"
+        time.sleep(0.01)
+
+
+def test_publish_fake_diagnostic_fixture(tmp_path):
+    _stage_diagnostic_fixture(tmp_path)
+    artifact = tmp_path / "out/bundle/diagnostic/nw_package_player_fixture.exe"
+    assert artifact.read_bytes() == b"MZfixture"
+    Path("fixture-ready").write_text(str(artifact), encoding="utf-8")
+    _wait_for(Path("fixture-read"))
+
+
+def test_discover_only_repository_owned_package_player(monkeypatch):
+    ready = Path("fixture-ready")
+    _wait_for(ready)
+    try:
+        fake = Path(ready.read_text(encoding="utf-8"))
+        assert fake.read_bytes() == b"MZfixture", "the real producer must still be alive"
+        monkeypatch.delenv("NW04_FIXTURE", raising=False)
+        monkeypatch.setattr(discovery, "REPO_ROOT", Path.cwd())
+        assert discovery._player_fixture() is None, "repository fixture lookup admitted a peer worker product"
+    finally:
+        Path("fixture-read").touch()
+"""
+FIXTURE_PROBE_NODES = ["test_cases.py::test_publish_fake_diagnostic_fixture",
+                       "test_cases.py::test_discover_only_repository_owned_package_player"]
+
+
+def run_fixture_probe(tmp_path, temp_location):
+    worktree = tmp_path / "worktree"
+    worktree.mkdir()
+    (worktree / "test_cases.py").write_text(PROJECT_FIXTURE_PROBE, encoding="utf-8")
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join((str(ROOT), str(ROOT / "tests"))),
+           "GITHUB_ACTIONS": "true", "RUNNER_TEMP": str(temp_location)}
+    for key in ("PYTEST_XDIST_WORKER", "NODEWERK_XDIST_NESTED"):
+        env.pop(key, None)
+    code = ("all_nodes = " + repr(json.dumps(FIXTURE_PROBE_NODES)) + "\n"
+            "selected = all_nodes\nskips = '{}'\n" +
+            COMMAND.replace('output=Path("evidence")', 'output=Path("build/nw53-shard")'))
+    result = subprocess.run([sys.executable, "-B", "-c", code], env=env, cwd=worktree,
+                            capture_output=True, text=True, timeout=30)
+    return result, worktree
+
+
+def test_hosted_workers_keep_synthetic_fixture_out_of_repository_discovery(tmp_path):
+    outside = tmp_path / "runner-temp"
+    outside.mkdir()
+    result, worktree = run_fixture_probe(tmp_path, outside)
+    assert result.returncode == 0, result.stdout + result.stderr
+    report = json.loads((worktree / "build/nw53-shard/audit.json").read_text(encoding="utf-8"))
+    assert {test["reports"][0]["worker"] for test in report["tests"].values()} == {"gw0", "gw1"}
+    fabricated = Path((worktree / "fixture-ready").read_text(encoding="utf-8"))
+    assert fabricated.is_relative_to(outside)
+    assert not fabricated.exists(), "owned worker scratch survived cleanup"
+    assert (worktree / "build/nw53-shard/junit.xml").is_file()
+
+
+def test_hosted_workers_reject_repository_or_relative_runner_temp(tmp_path):
+    for i in range(2):
+        case = tmp_path / str(i)
+        case.mkdir()
+        placed = case / "worktree" if i == 0 else Path("relative-scratch")
+        result, worktree = run_fixture_probe(case, placed)
+        assert result.returncode != 0 and "RUNNER_TEMP" in result.stderr
+        assert not (worktree / "build/nw53-shard").exists()
