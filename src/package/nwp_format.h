@@ -187,17 +187,21 @@ inline constexpr std::string_view kRetainedInitV4 = "compute.nw06.retained_init.
 inline constexpr std::string_view kRetainedSurfaceV4 = "graphics.nw06.retained_surface.v4";
 inline constexpr std::string_view kRetainedOutputV4 = "compute.nw06.retained_output.v4";
 inline constexpr std::string_view kRetainedDrawsTypeV4 = "retained_draws_v4";
+inline constexpr std::string_view kRetainedInitV5 = "compute.nw06.retained_init.v5";
+inline constexpr std::string_view kRetainedSurfaceV5 = "graphics.nw06.retained_surface.v5";
+inline constexpr std::string_view kRetainedOutputV5 = "compute.nw06.retained_output.v5";
+inline constexpr std::string_view kRetainedDrawsTypeV5 = "retained_draws_v5";
 
 inline constexpr bool IsRetainedInitFamily(std::string_view family) noexcept {
-    return family == kRetainedInit || family == kRetainedInitV2 || family == kRetainedInitV3 || family == kRetainedInitV4;
+    return family == kRetainedInit || family == kRetainedInitV2 || family == kRetainedInitV3 || family == kRetainedInitV4 || family == kRetainedInitV5;
 }
 
 inline constexpr bool IsRetainedSurfaceFamily(std::string_view family) noexcept {
-    return family == kRetainedSurface || family == kRetainedSurfaceV2 || family == kRetainedSurfaceV3 || family == kRetainedSurfaceV4;
+    return family == kRetainedSurface || family == kRetainedSurfaceV2 || family == kRetainedSurfaceV3 || family == kRetainedSurfaceV4 || family == kRetainedSurfaceV5;
 }
 
 inline constexpr bool IsRetainedOutputFamily(std::string_view family) noexcept {
-    return family == kRetainedOutput || family == kRetainedOutputV2 || family == kRetainedOutputV3 || family == kRetainedOutputV4;
+    return family == kRetainedOutput || family == kRetainedOutputV2 || family == kRetainedOutputV3 || family == kRetainedOutputV4 || family == kRetainedOutputV5;
 }
 
 inline constexpr bool IsRetainedFamily(std::string_view family) noexcept {
@@ -205,7 +209,7 @@ inline constexpr bool IsRetainedFamily(std::string_view family) noexcept {
 }
 
 inline constexpr bool IsRetainedDrawsType(std::string_view type) noexcept {
-    return type == kRetainedDrawsType || type == kRetainedDrawsTypeV2 || type == kRetainedDrawsTypeV3 || type == kRetainedDrawsTypeV4;
+    return type == kRetainedDrawsType || type == kRetainedDrawsTypeV2 || type == kRetainedDrawsTypeV3 || type == kRetainedDrawsTypeV4 || type == kRetainedDrawsTypeV5;
 }
 
 inline constexpr std::array<std::string_view, 7u> kRetainedInitGraphics = {

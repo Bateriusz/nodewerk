@@ -49,6 +49,7 @@ RASTER_OPERATORS = frozenset(OPERATORS)
 # The image grammar is selected by the authored operator version. Other
 # operators retain their original v1 contract, including multipart/RPT2.
 OPERATOR_VERSIONS = {
+    "nw.scene.affine": frozenset({"1.0.0", "2.0.0"}),
     "nw.texture.channels15": frozenset({"1.0.0", "2.0.0"}),
     "nw.light.directional": frozenset({"1.0.0", "2.0.0"}),
     "nw.render.raster_passes": frozenset({"1.0.0", "2.0.0"}),

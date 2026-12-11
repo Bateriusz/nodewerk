@@ -344,6 +344,9 @@ def read(document, *, _sampled=False):
     render_node=nodes.get(render_port[0]) if render_port else None
     if render_node is None or render_node.operator_id not in contract.RENDER_OPERATORS:
         fail("closure", "Present needs the retained renderer")
+    if render_node.version == contract.V5:
+        import nw06_retained_motion
+        return nw06_retained_motion.read(document)
     if render_node.version == contract.V3:
         import nw06_static_retained
         return nw06_static_retained.read(document)
@@ -469,6 +472,9 @@ def read(document, *, _sampled=False):
 def lower_program(document, extent=None):
     """Ordinary relocatable INIT producer and stateless FRAME receiver leaf."""
     scene=read(document)
+    if scene.version == 5:
+        import nw06_retained_motion
+        return nw06_retained_motion.lower_program(document, scene, extent)
     if scene.version == 3:
         import nw06_static_retained
         return nw06_static_retained.lower_program(document, scene, extent)
