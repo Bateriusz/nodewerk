@@ -1213,6 +1213,9 @@ bool CreateAliasedPlacedResource(void* heap,
         return false;
     }
     ID3D12Resource* created = nullptr;
+#if defined(NW191_DIAGNOSTIC_BATCH)
+    ::nw191::resource_creation(placement.descriptor.resource_id,desc,placement.allocation_size_bytes,placement.allocation_alignment);
+#endif
     const HRESULT create_hr = NW191_RESOURCE_CALL("CreatePlacedResource",device,device->CreatePlacedResource(
         static_cast<ID3D12Heap*>(heap), placement.heap_offset_bytes, &desc,
         initial, nullptr, IID_PPV_ARGS(&created)));

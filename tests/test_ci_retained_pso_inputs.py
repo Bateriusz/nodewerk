@@ -175,10 +175,18 @@ def test_original_role_resolution_uses_owned_dispatch_not_shader_name(monkeypatc
     model.frame=[_op("frame.select_cue"),_op("frame.present",("resource_ref",2))]
     model.history=[]
     plan=inputs.context_plan(model)
-    assert plan["setup"]=={"present":True,"cue":True,"sampler":False,"package_rtv":False,"package_dsv":False,"upload":False}
-    model.resources=[NS(usage=u) for u in ("sampler","rtv_srv","dsv_srv")]
+    assert plan["setup"]=={"present":True,"cue":True,"sampler":False,"package_rtv":False,"package_dsv":False,"upload":False,"resource_ids":[]}
+    model.resources=[NS(resource_id=i,usage=u) for i,u in enumerate(("sampler","rtv_srv","dsv_srv"),1)]
     model.initialization.append(_op("init.upload_resource",("resource_ref",54)))
-    assert inputs.context_setup_plan(model)=={"present":True,"cue":True,"sampler":True,"package_rtv":True,"package_dsv":True,"upload":True}
+    assert inputs.context_setup_plan(model)=={"present":True,"cue":True,"sampler":True,"package_rtv":True,"package_dsv":True,"upload":True,"resource_ids":[1,2,3]}
+    buf=inputs.context_resource(NS(resource_id=7,kind="buffer",size_bytes=8192,usage="uav"))
+    assert buf["committed"]==buf["placed"]==dict(dimension=1,width=8192,height=1,depth_or_array=1,mips=1,format=0,flags=4,layout=1)
+    depth=inputs.context_resource(NS(resource_id=8,kind="texture2d",width=1920,height=1080,array_size=1,mip_levels=1,
+                                     usage="dsv_srv",format="DXGI_FORMAT_D32_FLOAT"))
+    assert depth["committed"]==depth["placed"]==dict(dimension=3,width=1920,height=1080,depth_or_array=1,mips=1,format=39,flags=2,layout=0)
+    placed_only=inputs.context_resource(NS(resource_id=9,kind="texture2d",width=4,height=4,array_size=1,mip_levels=1,
+                                           usage="srv",format="DXGI_FORMAT_R16_FLOAT"))
+    assert placed_only["committed"]["format"]==0 and placed_only["placed"]["format"]==54
     model.initialization.pop()
     model.resources=[]
     assert len(plan["instructions"])==len(model.initialization)

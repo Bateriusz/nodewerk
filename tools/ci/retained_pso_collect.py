@@ -44,7 +44,8 @@ NATIVE_EVENTS={
     "init_operand":"ordinal operation sha256",
     "context_boundary":"ordinal operation phase",
     "reuse":"ordinal id root reused",
-    "resource":"ordinal id width height format flags allocation_bytes",
+    "resource":"ordinal id dimension width height depth_or_array mips format flags layout allocation_bytes alignment",
+    "allocation_query":"ordinal id allocation_bytes alignment",
     "release":"id operation",
     "context_init":"exit",
     "context_config":"package_sha256 width height create_window visible_window borrowed_window borderless_window present_sync_interval frames_in_flight wait_for_gpu_each_frame allow_audio_package allow_software_adapter enable_validation headless profile_gpu_stages force_non_aliased_plan",
@@ -424,14 +425,24 @@ def context_setup_receipt(prefix,plan,config):
     marker={"event":"context_boundary","ordinal":0xffffffff,"operation":"context_setup","phase":"begin"}
     if len(prefix)<4 or [t["event"] for t in prefix[:2]]!=["runtime","adapter"]:return None
     if native_session(prefix[:2]) is None:return None
-    if prefix[2]!=marker or prefix[-1]!={**marker,"phase":"end"}:return None
+    begin=[i for i,t in enumerate(prefix) if t==marker]
+    if len(begin)!=1 or prefix[-1]!={**marker,"phase":"end"}:return None
+    begin=begin[0];queries=prefix[2:begin]
+    if any(t["event"]!="allocation_query" or t["ordinal"]!=0xffffffff for t in queries):return None
     if not plan["present"] or config["frames_in_flight"]!=2 or config["create_window"]!=1 or config["headless"]!=0:return None
-    window=prefix[3:-1]
+    window=prefix[begin+1:-1]
     if any(t["event"] not in ("call","budget","budget_unavailable","info_queue","dred") for t in window):return None
     ends=context_calls(window,0xffffffff)
     names=[t["operation"] for t in ends]
     aliased=names[:2]==["CreateHeap","CreateAliasedResourceHeap"]
     if aliased and (plan["cue"] or config["force_non_aliased_plan"]):return None
+    # Native first asks for the alias plan, then asks again for the selected
+    # non-aliased plan when falling back. Bind the last, selected pass.
+    ids=plan["resource_ids"]
+    if not ids or len(set(ids))!=len(ids) or [t["id"] for t in queries]!=ids*(1 if aliased else 2):return None
+    allocations={t["id"]:(t["allocation_bytes"],t["alignment"]) for t in queries[-len(ids):]}
+    if any(not 0<size<2**64-1 or alignment<=0 or alignment&(alignment-1) or size%alignment
+           for size,alignment in allocations.values()):return None
     wanted=["CreateHeap","CreateAliasedResourceHeap"] if aliased else []
     wanted+=["CreateCommandQueue","CreateSwapChainForHwnd","QuerySwapChain3",
              "CreateDescriptorHeap.swapchain_rtv","CreateDescriptorHeap.cbv_srv_uav",
@@ -457,7 +468,7 @@ def context_setup_receipt(prefix,plan,config):
     expected_pairs += [(name,phase) for name in names[2 if aliased else 0:] for phase in ("begin","end")]
     calls=[t for t in window if t["event"]=="call"]
     if [(t["operation"],t["phase"]) for t in calls]!=expected_pairs or any(t["id"] or t["root"] for t in calls):return None
-    return {"aliased":aliased,"indirect_signature":False}
+    return {"aliased":aliased,"indirect_signature":False,"allocations":allocations}
 
 
 def dispatch_fence_receipt(window,ordinal,exit_code=0):
@@ -518,7 +529,7 @@ def context_instruction(row,window,live,objects,setup,exit_code,diagnostics):
     payloads=[t for t in window if t["event"]=="payload"]
     expected=row["payloads"]
     if payloads!=expected[:len(payloads)]:return False
-    if any(t["event"] in ("instruction","context_boundary","context_init","context_frame","completed","release") for t in window):return False
+    if any(t["event"] in ("instruction","context_boundary","context_init","context_frame","completed","release","allocation_query") for t in window):return False
     creations=[t for t in window if t["event"]=="object"]
     reuse=[t for t in window if t["event"]=="reuse"]
     res=[t for t in window if t["event"]=="resource"]
@@ -593,8 +604,14 @@ def context_instruction(row,window,live,objects,setup,exit_code,diagnostics):
             groups.append({"CreateSampler"})
             if res:return False
         else:
-            groups.append({"CreatePlacedResource","CreateCommittedResource"} if setup["aliased"] else {"CreateCommittedResource"});allowed.update(groups[-1])
-            if len(res)!=1 or res[0]["ordinal"]!=ordinal or res[0]["id"]!=resource["id"] or not res[0]["allocation_bytes"]:return False
+            placed=setup["aliased"] and resource["placed"] is not None
+            expected_desc=resource["placed"] if placed else resource["committed"]
+            groups.append({"CreatePlacedResource"} if placed else {"CreateCommittedResource"});allowed.update(groups[-1])
+            if len(res)!=1 or res[0]["ordinal"]!=ordinal or res[0]["id"]!=resource["id"]:return False
+            observed=res[0]
+            if any(observed[k]!=v for k,v in expected_desc.items()):return False
+            if (observed["allocation_bytes"],observed["alignment"])!=setup["allocations"].get(resource["id"]):return False
+            if expected_desc["dimension"]==1 and observed["allocation_bytes"]<expected_desc["width"]:return False
     elif name in ("init.dispatch","init.upload_resource","init.upload_history_state"):
         groups.extend([{"ExecuteCommandLists"},{"Signal"}]);allowed.add("Signal")
         if name=="init.dispatch":

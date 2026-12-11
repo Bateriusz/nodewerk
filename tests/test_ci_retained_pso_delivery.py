@@ -179,7 +179,9 @@ def test_retained_pso_context_requires_actual_config_failure_or_present(tmp_path
         if target:r["target"]=target
         return r
     rows=[
-        instr(0,"init.create_resource",[("resource_ref",100)],resource={"id":100,"sampler":False}),
+        instr(0,"init.create_resource",[("resource_ref",100)],resource={"id":100,"sampler":False,
+              "committed":dict(dimension=1,width=8192,height=1,depth_or_array=1,mips=1,format=0,flags=4,layout=1),
+              "placed":dict(dimension=1,width=8192,height=1,depth_or_array=1,mips=1,format=0,flags=4,layout=1)}),
         instr(1,"init.create_root_signature",[("root_signature_ref",2)],[p(1,"root",2,2,root_blob)]),
         instr(2,"init.create_graphics_pipeline_state",[("shader_ref",10),("shader_ref",11),("root_signature_ref",2),
                ("resource_ref",100),("resource_ref",101),("u32",4)],[p(2,"vertex",10,2,dxil),p(2,"pixel",11,2,dxil)]),
@@ -188,7 +190,7 @@ def test_retained_pso_context_requires_actual_config_failure_or_present(tmp_path
         instr(5,"init.set_render_targets",[("resource_ref",100),("resource_ref",101)]),
         instr(6,"init.execute_indirect",[("resource_ref",102),("u32",1)]),
         instr(7,"init.dispatch",[("u32",64),("u32",1),("u32",1),("shader_ref",85)],flush=True)]
-    setup_plan={"present":True,"cue":True,"sampler":True,"package_rtv":True,"package_dsv":True,"upload":True}
+    setup_plan={"present":True,"cue":True,"sampler":True,"package_rtv":True,"package_dsv":True,"upload":True,"resource_ids":[100]}
     original={"profiles":{"P1/FHD":{"context_plan":{"instructions":rows,"tail_retained_flush":False,"setup":setup_plan}}}}
     cfg={"event":"context_config","package_sha256":"a"*64,"frames_in_flight":2,
          "create_window":1,"headless":0,"force_non_aliased_plan":0}
@@ -220,11 +222,13 @@ def test_retained_pso_context_requires_actual_config_failure_or_present(tmp_path
                  "CreateDescriptorHeap.sampler","CreateDescriptorHeap.package_rtv","CreateDescriptorHeap.package_dsv",
                  "CreateRootSignature","CreateComputePipelineState","CreateFence","CreateFenceEvent"]
     setup_names+=["CreateCommandAllocator","CreateCommandList","CloseSetupCommandList","CreateCommittedResource.frame_upload"]*2
-    prefix=[cfg,session["runtime"],session["adapter"],boundary(sentinel,"context_setup","begin")]
+    query=dict(event="allocation_query",ordinal=sentinel,id=100,allocation_bytes=65536,alignment=65536)
+    prefix=[cfg,session["runtime"],session["adapter"],dict(query),dict(query),boundary(sentinel,"context_setup","begin")]
     for op in setup_names:prefix+=call(sentinel,op)
     # Optional query allocation may fail without invalidating the required route.
     prefix+=call(sentinel,"CreateQueryHeap",0x8007000e)+[boundary(sentinel,"context_setup","end")]
-    common=prefix+scope(r0,[dict(event="resource",ordinal=0,id=100,allocation_bytes=65536),*call(0,"CreateCommittedResource")])
+    actual_resource=dict(event="resource",ordinal=0,id=100,allocation_bytes=65536,alignment=65536,**r0["resource"]["committed"])
+    common=prefix+scope(r0,[actual_resource,*call(0,"CreateCommittedResource")])
     common+=scope(r1,r1["payloads"]+call(1,"CreateRootSignature"))
     graphics=r2["payloads"]+call(2,"CreateGraphicsPipelineState")+[dict(event="object",ordinal=2,operation="graphics",id=10,object_id=1,reused=0)]
     common+=scope(r2,graphics+call(2,"CreateCommandSignature"))
@@ -286,13 +290,30 @@ def test_retained_pso_context_requires_actual_config_failure_or_present(tmp_path
     j=next(i for i,t in enumerate(changed) if t["event"]=="dispatch_signal")
     changed[j:j]=wait
     assert not collect.context_receipt("C01",sequences(changed),0,tmp_path,{})
+    # Independently decoded descriptor fields and the selected allocation
+    # query, not arbitrary nonzero byte counts, bind the actual creation.
+    for field,value in (("width",8193),("height",2),("dimension",3),("depth_or_array",2),
+                        ("mips",2),("format",28),("flags",0),("layout",0),
+                        ("allocation_bytes",131072),("alignment",32768)):
+        changed=deepcopy(trace)
+        next(t for t in changed if t["event"]=="resource")[field]=value
+        assert not collect.context_receipt("C01",changed,0,tmp_path,{})
+    changed=deepcopy(trace)
+    next(t for t in changed if t.get("operation")=="CreateCommittedResource" and t["phase"]=="begin")["operation"]="CreatePlacedResource"
+    next(t for t in changed if t.get("operation")=="CreateCommittedResource" and t["phase"]=="end")["operation"]="CreatePlacedResource"
+    assert not collect.context_receipt("C01",changed,0,tmp_path,{})
+    changed=[t for t in trace if t["event"]!="allocation_query"]
+    assert not collect.context_receipt("C01",changed,0,tmp_path,{})
+    changed=deepcopy(trace)
+    [t for t in changed if t["event"]=="allocation_query"][-1]["allocation_bytes"]=131072
+    assert not collect.context_receipt("C01",changed,0,tmp_path,{})
     # The optional diagnostic query is neither required nor allowed to
     # substitute for a missing mandatory heap/allocation.
     no_query=[t for t in trace if t.get("operation")!="CreateQueryHeap"]
     assert collect.context_receipt("C01",no_query,0,tmp_path,{})
     # Failure at the reached first indirect signature must not require
     # any subsequent instructions; it is a typed, scoped creation failure.
-    sig_failure=sequences(deepcopy(prefix)+scope(r0,[dict(event="resource",ordinal=0,id=100,allocation_bytes=65536),*call(0,"CreateCommittedResource")])+
+    sig_failure=sequences(deepcopy(prefix)+scope(r0,[dict(actual_resource),*call(0,"CreateCommittedResource")])+
                          scope(r1,r1["payloads"]+call(1,"CreateRootSignature"))+
                          scope(r2,graphics+call(2,"CreateCommandSignature",0x8007000e))+
                          [{"event":"context_init","exit":42}])

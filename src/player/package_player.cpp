@@ -1274,6 +1274,12 @@ ResourceAllocationQuery QueryAdapterAllocationInfo(
     const D3D12_RESOURCE_DESC desc = MakeResourceDesc(resource);
     const D3D12_RESOURCE_ALLOCATION_INFO info =
         state->device->GetResourceAllocationInfo(0u, 1u, &desc);
+#if defined(NW191_DIAGNOSTIC_BATCH)
+    std::printf("NW191 {\"event\":\"allocation_query\",\"ordinal\":%u,\"id\":%u,\"allocation_bytes\":%llu,\"alignment\":%llu}\n",
+                ::nw191::ordinal,resource.resource_id,static_cast<unsigned long long>(info.SizeInBytes),
+                static_cast<unsigned long long>(info.Alignment));
+    std::fflush(stdout);
+#endif
     if (info.SizeInBytes == 0u || info.Alignment == 0u ||
         info.SizeInBytes == UINT64_MAX) {
         result.detail = "GetResourceAllocationInfo returned an invalid size";
@@ -4293,13 +4299,6 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
             if (placement->descriptor.usage != "sampler") {
                 const D3D12_RESOURCE_DESC desc =
                     MakeResourceDesc(placement->descriptor);
-#if defined(NW191_DIAGNOSTIC_BATCH)
-                std::printf("NW191 {\"event\":\"resource\",\"ordinal\":%u,\"id\":%u,\"width\":%llu,\"height\":%u,"
-                    "\"format\":%u,\"flags\":%u,\"allocation_bytes\":%llu}\n",::nw191::ordinal,resource_id,
-                    static_cast<unsigned long long>(desc.Width),desc.Height,static_cast<UINT>(desc.Format),
-                    static_cast<UINT>(desc.Flags),static_cast<unsigned long long>(placement->allocation_size_bytes));
-                std::fflush(stdout);
-#endif
                 D3D12_HEAP_PROPERTIES heap{};
                 heap.Type = HeapTypeForUsage(placement->descriptor);
                 const D3D12_RESOURCE_STATES initial =
@@ -4329,6 +4328,9 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                     slot->resource = static_cast<ID3D12Resource*>(placed);
                     slot->state = D3D12_RESOURCE_STATE_COMMON;
                 } else {
+#if defined(NW191_DIAGNOSTIC_BATCH)
+                    ::nw191::resource_creation(resource_id,desc,placement->allocation_size_bytes,placement->allocation_alignment);
+#endif
                     if (FAILED(NW191_CALL("CreateCommittedResource", state->device->CreateCommittedResource(
                             &heap, D3D12_HEAP_FLAG_NONE, &desc, initial,
                             nullptr, IID_PPV_ARGS(&slot->resource)))) ||
