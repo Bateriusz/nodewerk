@@ -44,7 +44,9 @@ job graph. Record the following in the PR before hosted qualification:
   Verify pinned tools, no-exception and /WX flags, imports/ABI, and CRLF/LF.
 - [ ] For portable pytest changes, apply the
   [capacity and qualification rules](design-contract.md#portable-pytest-capacity-and-qualification).
-  Observe the actual hosted allocation and launch count. Exercise restricted,
+  Observe the actual Linux hosted allocation and launch count and verify that
+  the prior Windows serial commands, selector surface and proof owners do
+  not change. Exercise restricted,
   unsupported and nested-process cases, deterministic complete partitioning,
   exact execution counts, parent/subtest boundaries, worker loss, reviewed
   skips and mandatory checker execution. Reject missing or mismatched

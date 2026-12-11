@@ -67,28 +67,31 @@ This policy takes effect after independent final review, applicable green CI,
 explicit owner acceptance of the final revision, and integration into `main`
 under the [engineering process](../engineering-process.md#adoption-and-applicability).
 
-- **Size the pool to the runner allocation.** An eligible hosted pytest
-  invocation starts exactly one worker per available CPU core; the controller
-  does not count. Use reliable physical-core topology only for CPUs actually
-  allocated to the process. Where physical topology is opaque, use and label
-  the assigned vCPU capacity. Intersect process affinity, applicable CPU
-  sets and CPU quota limits, including Linux cgroup ancestry. Round positive
-  fractional capacity down to whole slots, with a minimum of one. Record the
-  detected limit, method, topology or its limits, CPU model where available,
-  selected worker count and observed workers. Do not hard-code a count or
-  silently substitute host capacity, serial execution or a partial Windows
-  processor group when reliable allocation cannot be established. The
-  supported Windows focused route is single-group; an unsupported runner
-  fails explicitly. Only authenticated top-level hosted entry points enable
-  the full pool; local helpers and nested test probes remain bounded. Keep
-  explicitly owned serial native/WARP and physical checks where their
-  resource or proof policy requires it. Windows PR Focused Tests accepts
-  only selectors classified as parallel-safe in the
-  [pytest entry-point inventory](../../ci/portable-pytest-entrypoints.v1.json).
-  Requests for a resource-owned or unclassified test fail before Windows
-  build setup. Use its named proof owner where applicable, or review the
-  selector's eligibility and isolation before adding it. Do not treat
-  Linux Focused Tests as a replacement for a Windows-specific proof.
+- **Size the eligible Linux pools to the runner allocation.** The current
+  Linux portable shards, PR Focused Tests and docs-only planner checks each
+  start exactly one worker per available CPU core; the controller does not
+  count. Use reliable physical-core topology only for CPUs actually allocated
+  to the process. If physical topology is opaque, use and label assigned
+  vCPU capacity. Intersect process affinity and effective quota limits,
+  including Linux cgroup ancestry. Round positive fractional capacity down
+  to whole slots, with a minimum of one. Record the detected limit, method,
+  topology or its limitations, CPU model where available, selected worker
+  count and observed workers. Do not hard-code a count or silently substitute
+  host capacity or serial execution when reliable allocation cannot be
+  established. Only authenticated top-level hosted entry points enable the
+  full pool; local helpers and nested probes remain bounded.
+- **Windows stays on its existing serial routes.** Windows PR Focused Tests
+  and authoring diagnostics retain their original authenticated selection,
+  tests and outcome checks. This is an explicit platform route before pytest,
+  never an allocation-failure fallback. Do not claim a Windows worker-count
+  measurement. Native/WARP and physical proof owners, selection and gates
+  do not change. Linux Focused Tests cannot replace Windows-specific proof.
+  See the [pytest entry-point inventory](../../ci/portable-pytest-entrypoints.v1.json).
+  Reopen Windows allocation only after the CI owner has authoritative evidence
+  of effective process capacity, including any governing nested job limits,
+  a representative exact-source hosted worker-count and isolation proof,
+  and independent review. Keep the original failed Windows observation in
+  [NW-53 R4](https://github.com/Bateriusz/nodewerk/pull/214#issuecomment-7632366053).
 - **Shard the work, not the coverage.** The current portable topology assigns
   each exact collected node to one shard and one functional owner, including
   new and parameterized nodes. Recompute the partition independently using
