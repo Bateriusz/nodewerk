@@ -57,8 +57,14 @@ V5_OPTIONAL_INPUTS = {"nw.render.retained_passes": frozenset({"scene_translation
 V6 = "6.0.0"
 V6_OPERATORS = dict(V5_OPERATORS)
 
+# Source renderer selection for versioned data-backed RDL2 geometry INIT.
+V8 = "8.0.0"
+V8_OPERATORS = {"nw.render.retained_passes": V2_OPERATORS["nw.render.retained_passes"]}
+
 
 def operator_specs(version):
+    if version == V8:
+        return V8_OPERATORS
     if version == V6:
         return V6_OPERATORS
     if version == V5:

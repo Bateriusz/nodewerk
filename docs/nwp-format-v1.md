@@ -492,11 +492,11 @@ complete owned schedule rather than inferred from these role names.
 | Root role | Ordered bindings after the FRAME clock, if present |
 | --- | --- |
 | Arguments | table `t0`, own argument buffer `u0` |
-| Producer geometry | own vertices `u0`, own indices `u1` |
+| Producer geometry | own vertices `u0`, own indices `u1`; an RGR1 bank appends recipe `t0` |
 | Producer graphics | attenuation `t0` |
 | Pack | own producer color `t0`, own RGBA15 work `u0`, own packed image `u1` |
 | Mip | own RGBA15 work `u0`, own packed image `u1` |
-| Receiver initialization | combined vertices `u0`, combined indices `u1`, attributes `u2` |
+| Receiver initialization | combined vertices `u0`, combined indices `u1`, attributes `u2`; an RGR1 bank appends recipe `t0` |
 | Attenuation initialization | attenuation `u0` |
 | Pose | attributes `t0`, poses `u0` |
 | Shadow / ambient | poses `t0` |
@@ -556,6 +556,175 @@ one bank and exactly the same local body. The compiler's source replay also
 binds canonical curve, geometry, material and motion inputs to each generated
 shader; structural package ownership does not establish shader source or
 native pixel parity by itself.
+
+#### Source-selected geometry recipe storage (RGR1)
+
+Renderer `nw.render.retained_passes@8.0.0` explicitly selects immutable
+procedural geometry data for the existing RDL2 scene and draw schedule. Its
+source ports and artist parameters are those of renderer `@2.0.0`, paired
+with the existing version-2 image, assembly and fragment operators. Existing
+source versions retain their original export paths. The source selector is
+independent of an internal version-2 numeric helper used by another renderer;
+such a helper cannot select this representation. RGR1 is admitted only in an
+RDL2 bank. It does not change the RDL2 table, material, clock, output or
+capacity contracts. Source version 7 is separately owned by the two-group
+renderer work.
+
+Each producer geometry dispatch and the combined receiver initialization
+dispatch owns one `retained_geometry_recipe_v1` initialization parameter and
+one immutable SRV buffer. Parameter ID and resource ID are equal; the name is
+`nw.buffer.init.<resource-id>`. There is one component per DWORD, zero
+timeline start/end/step and interpolation `none`. A bank contains either all
+of its geometry recipes or none. Separate legacy and RGR1 banks may coexist
+in a linked film; they cannot share recipe resources.
+
+The descriptor has exact family `compute.nw06.retained_init.v2`, name
+`geometry_recipe`, type `buffer`, usage `srv`, format
+`DXGI_FORMAT_R32_UINT`, slot 14 and register space zero. It has zero texture
+extents and flags, one mip and array element, and exactly the parameter's
+byte size. This closed role selects a native raw SRV with `R32_TYPELESS`,
+`D3D12_BUFFER_SRV_FLAG_RAW`, zero structure stride and first element, and
+`size_bytes / 4` elements. The committed buffer retains its ordinary
+`UNKNOWN` resource format. Other typed SRVs retain their existing views.
+
+The geometry root appends one count-one descriptor table at `t0,space0`
+after its original UAV tables. Its root parameter is 2 for a producer and
+3 for the receiver. A legacy geometry root has no such binding. Both
+readers bind the recipe to the matching validated geometry dispatch and
+owner, rather than identifying it by a fixed compiler-local resource ID.
+Each resource is created and uploaded exactly once before that bank's INIT
+body. Existing upload retirement, copy-to-SRV transition and dispatch
+barriers apply. The recipe is persistent, private and read-only; it is not
+a FRAME input or a general root-constant parameter.
+
+The payload is little-endian DWORD data. Its eight-word header is:
+
+| Word | Meaning |
+| --- | --- |
+| 0 | Magic `0x31524752` (`RGR1`) |
+| 1 | Recipe version 1 |
+| 2 | Role: 1 producer, 2 combined receiver |
+| 3 | Producer ordinal 0 or 1; zero for the receiver |
+| 4 | Owning final RDL2 draw-table resource ID |
+| 5 | Exact total payload byte count |
+| 6 | Section count: 13 producer or 21 receiver |
+| 7 | Reserved zero |
+
+The directory starts at byte 32 and has one pair of DWORDs per section:
+absolute byte offset and row count. The first row data starts at byte 136
+for a producer or 200 for a receiver. Sections are in the fixed order below,
+four-byte aligned, contiguous and tightly packed. There are no gaps,
+overlaps, padding, duplicate entries or trailing bytes. Empty sections still
+have their exact directory entry. Section strides are in DWORDs.
+
+| Index | Common section | Stride | Producer suffix | Stride | Receiver suffix | Stride |
+| --- | --- | ---: | --- | ---: | --- | ---: |
+| 0 | Scale | 3 | | | | |
+| 1 | Rotation, three matrix rows | 9 | | | | |
+| 2 | Translation | 3 | | | | |
+| 3 | Extra | 3 | | | | |
+| 4 | Primitive | 4 | | | | |
+| 5 | Tessellation | 3 | | | | |
+| 6 | FaceIndex | 3 | | | | |
+| 7 | Corner | 4 | | | | |
+| 8 | Step | 4 | | | | |
+| 9 | Placement | 3 | | | | |
+| 10 | | | TriangleFace | 2 | FragmentFace | 2 |
+| 11 | | | TriangleCorners | 3 | NormalStart | 1 |
+| 12 | | | Assembly | 15 | NormalFace | 1 |
+| 13 | | | | | ReceiverFirst | 1 |
+| 14 | | | | | Shape | 2 |
+| 15 | | | | | MotionCenter | 3 |
+| 16 | | | | | Delay | 4 |
+| 17 | | | | | RotationRate | 3 |
+| 18 | | | | | Branch | 46 |
+| 19 | | | | | Permutation | 1 |
+| 20 | | | | | Gradients | 3 |
+
+Integer topology, references and flags remain uint32. Numeric source fields
+carry exact finite binary32 words in their declared positions. The format
+preserves signed zero, staged source arithmetic, matrix row order, step
+order and original triangle/corner order. It never stores the final vertex
+or index buffers. Canonical and other applicable packing paths preserve
+recipe bytes by their declared type instead of quantizing them as floats.
+The existing per-parameter, section and container size limits still apply;
+an opted-in source that exceeds them fails with the responsible role and
+required encoded size. No truncation or representation fallback occurs.
+
+`Primitive` stores kind (box 0, grid 1, cylinder8 2), first compact face row,
+flags and transform row. Its face span ends at the next primitive's start or
+the final face count. `FaceIndex` stores first corner row, corner count
+(3 or 4), and the original primitive-local face ordinal. Four ordered corner
+keys are stored per face, repeating the first as the fourth for a triangle.
+The original face ordinal, rather than its compact rank, determines the
+cylinder's side UV. `Placement` stores primitive index and a consecutive
+step span. Triangle/fragment face records point to a compact placement or
+branch and an absolute compact face row within the corresponding primitive.
+The three triangle corner indices select valid corners of that face.
+
+Lowering keeps source-live producer placements and faces, with all authored
+steps of each kept placement. It preserves the first bitwise SRT
+representative chosen by the original encounter order, including a signed
+zero first encountered in an otherwise inactive source. References are
+compacted by those original IDs. Receiver branches remain in source order
+even when one has an empty face span. Unused face data is omitted. Empty
+Extra data uses one zero float3; when every placement has an empty step span,
+the Step section contains its inactive `(3,0,0,0)` sentinel.
+
+For a receiver, Branch, Placement, Primitive and Tessellation counts agree
+exactly. Branch `b` owns `Placement[b]`, whose primitive index must equal `b`,
+and the matching primitive and tessellation rows. Step spans advance one
+exact cursor in source order. Each receiver owns one to four consecutive
+source branches; flags explicitly bind each branch to that receiver.
+Fragments are partitioned by `ReceiverFirst`, use a branch in their own
+partition, and retain strictly increasing original face ordinals within each
+ordered branch run. Same-shape primitive pointer swaps, cross-owner
+references, repeated faces and inconsistent spans are rejected.
+
+The 46-word Branch row has flags at word 0, displacement center/size/domain/
+amplitude at words 1–12, UV SRT at 13–27, three reserved zero words at 28–30,
+and post-SRT at 31–45. Flag bit 0 enables displacement, bit 1 selects
+position-derived UV, bit 2 is required for post-SRT, and bit 3 selects the
+receiver ordinal. Higher bits are zero. Absent displacement words are exact
+positive zero. This storage version has no direct-translation alternative.
+
+`NormalStart` has exactly `4 * fragment_count + 1` entries, beginning at
+zero and ending at the exact NormalFace count. Each corner has at most four
+neighbors. Both readers reconstruct and compare the complete ordered
+adjacency from the branch and lattice-corner keys; a same-position corner
+in a different branch is not an alias. Receiver-local fragment indices
+retain the original RNG seed, warm-up, skip and z/y/x draw order. Shape,
+motion and noise sections retain the closed source model and algorithm
+records. Readers validate field ranges, flags, topology keys, references,
+reserved values and complete layout before any native INIT.
+
+Whole-film linking relocates the parameter/resource ID and parameter name,
+then only header word 4 through the owning draw-table map. Source-local
+indices, ordinals, row offsets and shader arithmetic are not relocated.
+Ordinary INIT/root references use their existing typed maps. Re-entry into
+the same child and extent reuses its initialized bank; separate banks have
+separate recipes. A recipe-only source edit must invalidate its geometry
+initialization and dependent outputs even if shader bytes are identical.
+Studio may use the existing complete affected-bank INIT/rebuild route.
+
+When recipes exist, the compiler fingerprint adds
+`retained_geometry_recipes_v1`, an array ordered numerically by final
+`(owner_table_id, role, ordinal, resource_id)`. Each entry has exactly
+`owner_table_id`, `role`, `ordinal`, `resource_id`, `recipe_sha256`,
+`shader_id`, `root_id`, `root_sha256`, and `root_bindings`. SHA values cover
+the canonical relocated payload and serialized root blob; bindings are
+dense ordered `[name,usage,slot,space,root_parameter]` arrays. Validated
+headers, INIT and roots supply these identities. The shader code cache key
+is unchanged and cannot replace source-data or owner identity.
+
+Packages without recipes retain the old fingerprint object, including the
+qualified Cube UHD promotion path. Independent production verification
+re-lowers source and reconstructs the optional member for every extent;
+release verification compares the complete typed model. A structurally
+valid, integrity-resealed recipe substitution must still fail original
+source replay, and a fingerprint-only substitution must fail independent
+compiler identity. Wire validity alone does not establish source or GPU
+numerical equivalence.
 
 ### Static procedural image ownership (RDL3)
 

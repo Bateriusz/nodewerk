@@ -30,6 +30,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -59,6 +60,7 @@ struct Options {
     bool validation = false;
     bool profile_gpu_stages = false;
     bool observe_native_failure = false;
+    bool observe_retained_geometry = false;
     std::uint32_t offline_frame_wait_ms = 0u; // Omitted: original policy and statistics.
     std::string capture_dir;
     std::string stats_path;
@@ -72,7 +74,7 @@ void Usage() {
         "[--width N] [--height N] [--capture-dir DIR] "
         "[--memory-budget N] [--stats-json PATH] [--session] "
         "[--allow-software-adapter] [--validation] [--visible] [--profile-gpu-stages] [--observe-native-failure] "
-        "[--offline-frame-wait-ms 1..360000]\n");
+        "[--offline-frame-wait-ms 1..360000] [--observe-retained-geometry]\n");
 }
 
 bool ParseU64(const char* text, std::uint64_t* value) {
@@ -133,6 +135,8 @@ bool ParseArgs(int argc, char** argv, Options* options) {
             options->profile_gpu_stages = true;
         } else if (arg == "--observe-native-failure") {
             options->observe_native_failure = true;
+        } else if (arg == "--observe-retained-geometry") {
+            options->observe_retained_geometry = true;
         } else if (arg == "--offline-frame-wait-ms" && next(&value)) {
             std::uint64_t parsed = 0u;
             if (options->offline_frame_wait_ms != 0u || !ParseU64(value, &parsed) ||
@@ -145,7 +149,13 @@ bool ParseArgs(int argc, char** argv, Options* options) {
     return !options->package_path.empty() &&
            (options->headless || (!options->profile_gpu_stages && !options->observe_native_failure)) &&
            (options->offline_frame_wait_ms == 0u ||
-            (options->headless && options->session && !options->capture_dir.empty()));
+            (options->headless && options->session && !options->capture_dir.empty())) &&
+           (!options->observe_retained_geometry ||
+            (options->headless && options->session && options->validation &&
+             options->allow_software_adapter && options->width == 48u && options->height == 27u &&
+             options->tick == 0u && !options->capture_dir.empty() && !options->stats_path.empty() &&
+             !options->profile_gpu_stages && !options->observe_native_failure &&
+             options->offline_frame_wait_ms == 0u));
 }
 
 void AppendJsonEscaped(std::string* out, const std::string& value) {
@@ -179,8 +189,8 @@ bool WriteReadback(const std::string& path, const std::vector<std::uint8_t>& byt
     }
     const std::size_t written =
         std::fwrite(bytes.data(), 1u, bytes.size(), file);
-    std::fclose(file);
-    return written == bytes.size();
+    const int closed = std::fclose(file);
+    return written == bytes.size() && closed == 0;
 }
 
 struct TimingSnapshot {
@@ -420,8 +430,33 @@ void EmitReady(const nw::player::PackagePlayer& player) {
     std::fflush(stdout);
 }
 
+using RetainedRole = nw::player::PackagePlayer::RetainedObservationRole;
+
+bool CaptureRetainedRole(nw::player::PackagePlayer* player, RetainedRole role,
+                         const std::string& path) {
+    std::vector<std::uint8_t> bytes;
+    return player->readbackRetainedObservation(role, &bytes) == nw::player::ExitCode::Success &&
+        WriteReadback(path, bytes);
+}
+
+bool CaptureRetainedInit(nw::player::PackagePlayer* player, const std::string& directory) {
+    constexpr const char* names[] = {
+        "producer_0_vertices.bin", "producer_0_indices.bin",
+        "producer_1_vertices.bin", "producer_1_indices.bin",
+        "receiver_vertices.bin", "receiver_indices.bin", "attributes.bin",
+    };
+    for (std::size_t i = 0u; i < std::size(names); ++i) {
+        if (!CaptureRetainedRole(player, static_cast<RetainedRole>(i), directory + "/" + names[i])) {
+            std::fprintf(stderr, "retained INIT readback failed for %s\n", names[i]);
+            return false;
+        }
+    }
+    return true;
+}
+
 int RunSession(const Options& options, nw::player::PackagePlayer* player) {
     std::uint64_t session_renders = 0u;
+    bool retained_init_captured = false;
     if (!EnsureDirectory(options.capture_dir)) {
         return 1;
     }
@@ -438,6 +473,21 @@ int RunSession(const Options& options, nw::player::PackagePlayer* player) {
         while (!command.empty() &&
                (command.back() == '\n' || command.back() == '\r')) {
             command.pop_back();
+        }
+        if (options.observe_retained_geometry) {
+            if (command == "retained-init" && !retained_init_captured && session_renders == 0u) {
+                retained_init_captured = CaptureRetainedInit(player, options.capture_dir);
+                std::printf("{\"event\":\"retained-init\",\"ok\":%s}\n",
+                            retained_init_captured ? "true" : "false");
+                std::fflush(stdout);
+                if (!retained_init_captured) break;
+                continue;
+            }
+            if (command != "quit" && (!retained_init_captured || command.rfind("render ", 0u) != 0u)) {
+                std::printf("{\"event\":\"error\",\"message\":\"invalid retained observation command\"}\n");
+                std::fflush(stdout);
+                continue;
+            }
         }
         if (command == "audio-stop") {
             audio.stop();
@@ -627,6 +677,13 @@ int RunSession(const Options& options, nw::player::PackagePlayer* player) {
             std::fflush(stdout);
             continue;
         }
+        constexpr std::uint64_t retained_ticks[] = {0u, 634587u, 705096u, 0u};
+        if (options.observe_retained_geometry &&
+            (session_renders >= std::size(retained_ticks) || tick != retained_ticks[session_renders])) {
+            std::printf("{\"event\":\"error\",\"message\":\"invalid retained observation tick\"}\n");
+            std::fflush(stdout);
+            continue;
+        }
         if (manual_seek) player->resetReconstructionHistory();
         // Recursive History replays on backwards scrub. The sampled film
         // reconstructs its single absolute predecessor without a replay.
@@ -682,6 +739,10 @@ int RunSession(const Options& options, nw::player::PackagePlayer* player) {
             continue;
         }
         const bool captured = CaptureFrame(player, options.capture_dir, tick);
+        const bool pose_captured = !options.observe_retained_geometry ||
+            CaptureRetainedRole(player, RetainedRole::Poses, options.capture_dir + "/pose_" +
+                                std::to_string(session_renders - 1u) + ".bin");
+        if (!pose_captured) std::fputs("retained frame pose readback failed\n", stderr);
         const TimingSnapshot timing = CaptureTimings(*player);
         const bool stats_ok =
             WriteStats(options, *player, player->allocation_stats(),
@@ -690,7 +751,7 @@ int RunSession(const Options& options, nw::player::PackagePlayer* player) {
         std::printf(
             "{\"event\":\"rendered\",\"ok\":%s,\"tick\":%llu,"
             "\"capture\":%s,\"stats\":%s,\"exit_code\":0}\n",
-            (captured && stats_ok) ? "true" : "false",
+            (captured && pose_captured && stats_ok) ? "true" : "false",
             static_cast<unsigned long long>(tick),
             captured ? "true" : "false", stats_ok ? "true" : "false");
         std::fflush(stdout);
@@ -723,6 +784,8 @@ int main(int argc, char** argv) {
     config.allow_software_adapter = options.allow_software_adapter;
     config.profile_gpu_stages = options.profile_gpu_stages;
     config.observe_native_failure = options.observe_native_failure;
+    config.observe_retained_geometry = options.observe_retained_geometry;
+    config.diagnostic_software_adapter_only = options.observe_retained_geometry;
     if (options.offline_frame_wait_ms != 0u)
         config.offline_frame_wait_ms = options.offline_frame_wait_ms;
     config.profile_history_reuse = options.profile_gpu_stages;

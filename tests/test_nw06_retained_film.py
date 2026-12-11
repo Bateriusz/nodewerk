@@ -72,7 +72,8 @@ def test_actual_master_appends_after_original_sixteen_cues_and_extends_both_scor
     assert set(manifest["children"])=={name+".nwgraph" for name in names}
     assert sha256(film.score).hexdigest()==manifest["score"]["sha256"]==document.nodes["score"].params["sha256"][0]
     assert nw13_audio.decode_nwas(film.score)["duration_ticks"]==5875810
-    assert len(model.resources)==115 and len(model.shaders)==261
+    assert (len(model.resources),len(model.initialization),len(model.frame),
+            len(model.shaders),len(model.root_signatures))==(118,802,543,261,20)
     assert sum(op.opcode=="frame.present" for op in model.frame)==17
     assert nwp.decode_package(nwp.encode_package(model),allow_dev=True)==model
 
@@ -80,7 +81,11 @@ def test_actual_master_appends_after_original_sixteen_cues_and_extends_both_scor
 def test_actual_master_retained_roles_are_relocated_and_owned_by_terminal_source(actual):
     document,film,lowered,model=actual
     proof=nwp_retained.parse_ownership(model);bank,=proof.banks
-    assert (len(bank.rows),len(bank.resources),len(bank.roots),len(bank.shaders))==(62,95,19,212)
+    assert (len(bank.rows),len(bank.resources),len(bank.roots),len(bank.shaders))==(62,98,19,212)
+    sidecars=[p for p in model.parameters if p.type=="retained_geometry_recipe_v1"]
+    assert len(sidecars)==3 and {p.parameter_id for p in sidecars}<=bank.resources
+    assert [struct.unpack_from("<3I",p.value,8) for p in sidecars]==[
+        (1,0,bank.table),(1,1,bank.table),(2,0,bank.table)]
     assert len(proof.body_spans)==1 and len(bank.body)==198
     assert not nwp_raster.present(model,proof)
     assert 1 not in bank.resources and 2 not in bank.resources

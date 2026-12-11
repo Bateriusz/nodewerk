@@ -14,6 +14,13 @@ struct RetainedRow {
     std::uint32_t color, depth, state, material, retained, light, face, clock, table, receiver, source_pass;
 };
 
+#include "nwp_retained_recipe.inl"
+
+struct RetainedRecipeBank {
+    std::array<RetainedRecipe, 2> producers;
+    RetainedRecipe receiver;
+};
+
 struct RetainedImageShape {
     std::uint32_t width = 0u, height = 0u, branches = 0u, packed_texels = 0u;
     std::uint32_t material = 0u;
@@ -470,7 +477,7 @@ bool RetainedSampledImageInit(RetainedCursor& cursor, RetainedProgram& p,
 bool RetainedInitProgram(const Package& package, RetainedProgram& p, std::uint32_t table,
                          const std::vector<RetainedRow>& rows, std::vector<RetainedProducer>& producers,
                          std::uint32_t fragments, std::size_t upload, std::size_t& first, std::uint32_t& attenuation,
-                         std::uint32_t& attributes, const RetainedSampledShape* maps = nullptr) {
+                         std::uint32_t& attributes, const RetainedSampledShape* maps, const RetainedRecipeBank* recipes) {
     using T = RasterType;
     const auto& init = package.initialization;
     for (std::size_t i = upload + 1u; i + 1u < init.size(); ++i) {
@@ -493,9 +500,13 @@ bool RetainedInitProgram(const Package& package, RetainedProgram& p, std::uint32
         std::uint32_t geometry_root = 0u, pack_root = 0u, mip_root = 0u;
         if (p.version == 4u && producer.sampled_image &&
             (maps == nullptr || !RetainedSampledImageInit(cursor, p, maps->maps[bank], producer))) return false;
-        if (!cursor.InitCompute("RetainedProducerCS", geometry_root,
-                {{"vertices", "uav", 0u, producer.vertex}, {"indices", "uav", 1u, producer.index}}, producer.vertices) ||
-            !cursor.Targets("init", rows[producer.start])) return false;
+        auto recipe = recipes ? recipes->producers[bank].resource : 0u;
+        const auto geometry_ok = recipe ? cursor.InitCompute("RetainedProducerCS", geometry_root,
+            {{"vertices", "uav", 0u, producer.vertex}, {"indices", "uav", 1u, producer.index},
+             {"geometry_recipe", "srv", 0u, recipe}}, producer.vertices) :
+            cursor.InitCompute("RetainedProducerCS", geometry_root,
+                {{"vertices", "uav", 0u, producer.vertex}, {"indices", "uav", 1u, producer.index}}, producer.vertices);
+        if (!geometry_ok || !cursor.Targets("init", rows[producer.start])) return false;
         if (p.version == 4u) {
             for (auto i = producer.start; i < producer.end; ++i) {
                 const auto& row = rows[i];
@@ -518,9 +529,13 @@ bool RetainedInitProgram(const Package& package, RetainedProgram& p, std::uint32
                 {{"image_work", "uav", 0u, producer.work}, {"image", "uav", 1u, producer.image}}, side * side)) return false;
     }
     auto vertex = rows.back().vertex, index = rows.back().index;
-    if (!cursor.InitCompute("RetainedReceiverCS", receiver_root,
-        {{"vertices", "uav", 0u, vertex}, {"indices", "uav", 1u, index}, {"attributes", "uav", 2u, attributes}}, 36u * fragments) ||
-        !p.Storage(attributes, p.InitFamily(), 4u, 32u * fragments)) return false;
+    auto recipe = recipes ? recipes->receiver.resource : 0u;
+    const auto receiver_ok = recipe ? cursor.InitCompute("RetainedReceiverCS", receiver_root,
+        {{"vertices", "uav", 0u, vertex}, {"indices", "uav", 1u, index}, {"attributes", "uav", 2u, attributes},
+         {"geometry_recipe", "srv", 0u, recipe}}, 36u * fragments) :
+        cursor.InitCompute("RetainedReceiverCS", receiver_root,
+            {{"vertices", "uav", 0u, vertex}, {"indices", "uav", 1u, index}, {"attributes", "uav", 2u, attributes}}, 36u * fragments);
+    if (!receiver_ok || !p.Storage(attributes, p.InitFamily(), 4u, 32u * fragments)) return false;
     for (auto i = first; i < cursor.pos; ++i) p.proof.initialization.insert(i);
     p.proof.initialization.insert(upload);
     return true;
@@ -792,6 +807,32 @@ bool RetainedCheckCreations(const std::vector<Instruction>& init, RetainedProgra
     return true;
 }
 
+bool ClaimRetainedRecipes(RetainedProgram& p, const RetainedRecipeBank& recipes,
+                          const std::vector<RetainedProducer>& producers, std::uint32_t fragments,
+                          const std::vector<RetainedRow>& rows, const RetainedCreation& creations,
+                          const std::map<std::uint32_t, std::size_t>& uploads, std::size_t first) {
+    auto claim = [&](std::uint32_t id) {
+        const auto upload = uploads.find(id), creation = creations.resources.find(id);
+        if (upload == uploads.end() || creation == creations.resources.end() ||
+            creation->second >= upload->second || upload->second >= first ||
+            !p.Storage(id, kRetainedInitV2, kRetainedGeometryRecipeSlot)) return false;
+        return p.proof.initialization.insert(upload->second).second;
+    };
+    std::uint32_t placements = 0u;
+    for (std::size_t i = 0; i < recipes.producers.size(); ++i) {
+        const auto& recipe = recipes.producers[i];
+        if (i >= producers.size()) {
+            if (recipe.resource) return false;
+            continue;
+        }
+        if (!claim(recipe.resource) || !ValidateRetainedProducerRecipe(recipe, producers[i].vertices / 3u)) return false;
+        placements += recipe.Count(RecipePlacement);
+    }
+    return placements <= 2048u && claim(recipes.receiver.resource) &&
+        ValidateRetainedReceiverRecipe(recipes.receiver, fragments, rows, producers.back().end + 12u,
+                                       static_cast<std::uint32_t>(producers.size()));
+}
+
 bool ParseRetainedOwnership(const Package& package, RasterOwnership& proof) {
     using T = RasterType;
     if (!HasRetainedRecords(package) || !AdvertisesRaster(package.capability)) return false;
@@ -848,12 +889,28 @@ bool ParseRetainedOwnership(const Package& package, RasterOwnership& proof) {
             !tables.emplace(table, Table{version, std::move(rows), image, maps}).second) return false;
     }
     if (tables.empty()) return false;
+    std::map<std::uint32_t, RetainedRecipeBank> recipes;
+    std::set<std::uint32_t> recipe_ids;
+    for (const auto& parameter : package.parameters) {
+        if (parameter.type != kRetainedGeometryRecipeType) continue;
+        RetainedRecipe recipe;
+        if (!ReadRetainedRecipe(parameter, recipe) || !tables.count(recipe.table) || tables.at(recipe.table).version != 2u ||
+            !resources.count(recipe.resource) || !IsRetainedGeometryRecipeResource(*resources.at(recipe.resource)) ||
+            resources.at(recipe.resource)->size_bytes != parameter.value.size() || !recipe_ids.insert(recipe.resource).second ||
+            std::count_if(package.parameters.begin(), package.parameters.end(),
+                [&](const auto& p) { return p.name == parameter.name; }) != 1) return false;
+        auto& bank = recipes[recipe.table];
+        auto& target = recipe.role == 1u ? bank.producers[recipe.ordinal] : bank.receiver;
+        if (target.resource) return false;
+        target = recipe;
+    }
     std::map<std::uint32_t, std::size_t> uploads;
     const auto& init = package.initialization;
     const auto& frame = package.frame;
     for (std::size_t i = 0u; i < init.size(); ++i) {
         const auto& op = init[i];
-        if (op.opcode == "init.upload_resource" && !op.operands.empty() && tables.count(op.operands[0].u32)) {
+        if (op.opcode == "init.upload_resource" && !op.operands.empty() &&
+            (tables.count(op.operands[0].u32) || recipe_ids.count(op.operands[0].u32))) {
             if (!RasterSignature(op, op.opcode, {T::ResourceRef}) || !uploads.emplace(op.operands[0].u32, i).second) return false;
         }
     }
@@ -875,6 +932,8 @@ bool ParseRetainedOwnership(const Package& package, RasterOwnership& proof) {
     }
     for (const auto& [table, record] : tables) {
         const auto& rows = record.rows;
+        const auto recipes_found = recipes.find(table);
+        const auto bank_recipes = recipes_found == recipes.end() ? nullptr : &recipes_found->second;
         if (!uploads.count(table) || !cr.resources.count(table) || cr.resources.at(table) >= uploads.at(table)) return false;
         RetainedProgram p{resources, roots, shaders, record.version, {}};
         std::vector<RetainedProducer> producers;
@@ -885,7 +944,9 @@ bool ParseRetainedOwnership(const Package& package, RasterOwnership& proof) {
             if (!RetainedStaticRows(p, table, rows) ||
                 !RetainedStaticInit(package, p, table, rows, record.image, uploads.at(table), first, attenuation)) return false;
         } else if (!RetainedMeshRows(p, table, rows, producers, fragments, &record.maps) ||
-                   !RetainedInitProgram(package, p, table, rows, producers, fragments, uploads.at(table), first, attenuation, attributes, &record.maps)) return false;
+                   !RetainedInitProgram(package, p, table, rows, producers, fragments, uploads.at(table), first,
+                                        attenuation, attributes, &record.maps, bank_recipes) ||
+                   (bank_recipes && !ClaimRetainedRecipes(p, *bank_recipes, producers, fragments, rows, cr, uploads, first))) return false;
         const auto first_args = rows[static_bank ? 0u : producers.back().end].arguments;
         std::vector<std::pair<std::size_t, std::size_t>> bodies;
         for (const auto& [a, b] : candidates) {
@@ -902,6 +963,7 @@ bool ParseRetainedOwnership(const Package& package, RasterOwnership& proof) {
         } else {
             if (!RetainedFrameProgram(frame, p, rows, producers, fragments, attenuation, attributes, begin, end)) return false;
             auto resource_count = 21u + rows.size() + 6u * producers.size();
+            if (bank_recipes) resource_count += producers.size() + 1u;
             auto root_count = 10u + 4u * producers.size() + extra_post_roots;
             if (record.version == 4u) {
                 const auto map_count = (record.maps.map_mask & 1u) + ((record.maps.map_mask >> 1u) & 1u);

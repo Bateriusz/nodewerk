@@ -324,6 +324,8 @@ def test_public_retained_and_multipart_films_three_profiles_reopen_source(tmp_pa
             bank, = retained.banks
             assert bank.version == 2
             assert (bank.width, bank.height) == extent
+            sidecars = [p for p in model.parameters if p.type == "retained_geometry_recipe_v1"]
+            assert len(sidecars) == 3 and {p.parameter_id for p in sidecars} <= bank.resources
             cameras = [r for r in model.resources if r.resource_id in bank.resources
                        and r.pass_family == retained_abi.V2_SURFACE and r.binding_slot in (2, 3)]
             assert {r.binding_slot for r in cameras} == {2, 3}
@@ -594,3 +596,63 @@ def test_film_build_reuses_one_root_serially(tmp_path, monkeypatch, plan):
     assert [c[c.index("--render-profile") + 1] for c in calls] == ["1080p", "1440p", "2160p"]
     assert {c[c.index("--film-build-dir") + 1] for c in calls} == {str(work / "shared-film-build")}
     assert all(c[2] == "export" and c[3] == str(shipping.film_source(target, out)) for c in calls)
+
+
+def test_recipe_release_rejects_resealed_source_bytes_and_wrong_fingerprint(tmp_path, codec_dxc, monkeypatch):
+    import nw06_retained_geometry_recipe as recipe
+
+    graph_path = "samples/debris-village-study/debris-village-study.nwgraph"
+    target = {"id": "fixture.retained-recipes", "kind": "film", "graph": graph_path}
+    out = tmp_path / "delivery"
+    source = out / "source/samples/debris-village-study"
+    shutil.copytree(ROOT / "samples/debris-village-study", source)
+    document, film = shipping.read_film(target, out)
+    profile = shipping.PROFILES[0]
+    exported = tmp_path / "exported"
+    report = whole.export(document, exported, dxc="synthetic-codec-test", generic_assets=True,
+                          render_profile=profile["render_profile"])
+    raw = (exported / "film.nwp").read_bytes()
+    model = nwp.decode_package(raw, allow_dev=False)
+    directory = out / profile["name"]
+    directory.mkdir()
+    evidence = {"role": shipping.FILM_ROLE, "extent": profile["extent"],
+                "inbox_imports": [], "shared_build": "shared-film-build"}
+
+    def install(payload):
+        image = pe(payload)
+        report.update(delivery_state="whole-film-executable", native_assets_verified=True,
+                      package_bytes=len(payload), package_sha256=rs.sha(payload),
+                      executable_bytes=len(image), executable_sha256=rs.sha(image))
+        for name, value in (("film.nwp", payload), ("nodewerk-player.exe", image), ("composition.json", shipping.encode(report))):
+            (directory / name).write_bytes(value)
+
+    install(raw)
+    shipping.verify_film(target, out, profile, evidence)
+    extent = tuple(profile["extent"])
+    atlas = whole.overlay_atlas(film, extent)
+    resources, params, init, frame, roots, shaders, maximum = whole.lower_program(document, film, atlas, extent)
+    producer = next(p for p in params if p.type == recipe.TYPE and struct.unpack_from("<I", p.value, 8) == (recipe.PRODUCER,))
+    edited = bytearray(producer.value)
+    assembly = struct.unpack_from("<I", edited, 32+8*12)[0]
+    struct.pack_into("<f", edited, assembly+56, 1.125)
+    changed_params = [replace(p, value=bytes(edited)) if p == producer else p for p in params]
+    stage = tmp_path / "edited"
+    stage.mkdir()
+    # The ordinary writer recomputes CAP, profile and container integrity for
+    # the internally consistent changed recipe and retains the same kernel.
+    with monkeypatch.context() as draft:
+        draft.setattr(whole, "lower_program", lambda *_args, **_kw: (resources, changed_params, init, frame, roots, shaders, maximum))
+        altered, *_ = whole.compile_whole(document, film, atlas, dxc="synthetic-codec-test", cache_dir=None,
+            optimization="O2", allow_unpinned_dxc=False, stage=stage, render_extent=extent)
+    parsed = nwp.decode_package(altered, allow_dev=False)
+    assert parsed.shaders == model.shaders and parsed.initialization == model.initialization
+    assert parsed.capability.compiler_fingerprint != model.capability.compiler_fingerprint
+    install(altered)
+    with pytest.raises(ValueError, match="independent lowering"):
+        shipping.verify_film(target, out, profile, evidence)
+
+    cap = replace(model.capability, compiler_fingerprint="sha256:v1:" + "1"*64)
+    cap = replace(cap, profile_fingerprint=cap.computed_profile_fingerprint())
+    install(nwp.encode_package(replace(model, capability=cap)))
+    with pytest.raises(ValueError, match="shader-source fingerprint"):
+        shipping.verify_film(target, out, profile, evidence)

@@ -2441,7 +2441,9 @@ def validate_graph_document(document: GraphDocument) -> list[dict[str, Any]]:
                         node.version == _retained_contract.V5 and
                         node.operator_id in _retained_contract.V5_OPERATORS or
                         node.version == _retained_contract.V6 and
-                        node.operator_id in _retained_contract.V6_OPERATORS)
+                        node.operator_id in _retained_contract.V6_OPERATORS or
+                        node.version == _retained_contract.V8 and
+                        node.operator_id in _retained_contract.V8_OPERATORS)
         if (node.version not in _raster_contract.OPERATOR_VERSIONS.get(node.operator_id, ("1.0.0",))
                 and not retained_v2 and not retained_new):
             diagnostics.append(
@@ -2541,7 +2543,7 @@ def validate_graph_document(document: GraphDocument) -> list[dict[str, Any]]:
         required_inputs.difference_update(_raster_contract.optional_inputs(node))
         retained_optional = (_retained_contract.V5_OPTIONAL_INPUTS if node.version in (_retained_contract.V5, _retained_contract.V6) else
                              {} if node.version == _retained_contract.V3 else
-                             _retained_contract.V2_OPTIONAL_INPUTS if retained_v2 or node.version == _retained_contract.V4
+                             _retained_contract.V2_OPTIONAL_INPUTS if retained_v2 or node.version in (_retained_contract.V4, _retained_contract.V8)
                              else _retained_contract.OPTIONAL_INPUTS)
         required_inputs.difference_update(retained_optional.get(node.operator_id, ()))
         if node.operator_id == FILM_COMPOSITION_ROOT:

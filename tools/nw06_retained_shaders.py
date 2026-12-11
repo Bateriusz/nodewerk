@@ -5,9 +5,12 @@ inputs. GPU INIT generates positions, normals, pixels, mips and arguments.
 Source equations adapt the BSD code attributed in nw06_retained_mesh.py.
 """
 import math
+from string import Template
 
+import nw06_retained_geometry_recipe as geom_recipe
 import nw06_retained_layout as abi
 import nw06_retained_mesh as mesh
+from nw06_retained_geometry_recipe import topology as _topology
 from nw06_raster import rotation
 from nw06_raster_shaders import f, v, u, array
 
@@ -22,83 +25,55 @@ def matrix(rows):
     return "float3x3("+",".join(f(x) for row in rows for x in row)+")"
 
 
-def _topology(primitive):
-    """Integer lattice/side coordinates, preserving source Face.Edge order."""
-    kind,tess = primitive["kind"],primitive["tessellation"]
-    rows=[]
-    if kind in ("box","grid"):
-        topology=mesh.box(tess) if kind=="box" else mesh.grid(tess[0],tess[1])
-        for fi in range(len(topology.faces)):
-            points=[topology.positions[i] for i in topology.corners(fi)]
-            if kind=="box":
-                side=next(j for j in range(6) if all(abs(p[j//2]-(-.5 if j%2==0 else .5))<1e-7 for p in points))
-                keys=[tuple(round((p[k]+.5)*tess[k]) for k in range(3))+(side,) for p in points]
-            else:
-                front=mesh.cross(mesh.sub(points[1],points[0]),mesh.sub(points[2],points[0]))[1]<0
-                keys=[(round((p[0]+.5)*tess[0]),0,round((p[2]+.5)*tess[1]),0 if front else 1) for p in points]
-            rows.append((tuple(keys),4))
-    else:
-        for i in range(8):
-            j=(i+1)%8
-            rows.append((((i,1,0,0),(i,0,0,0),(j,0,0,0),(j,1,0,0)),4))
-        for cap in range(2):
-            for i in range(8):
-                keys=[(0,1-cap,1,cap+1),(i,1-cap,0,cap+1),((i+1)%8,1-cap,0,cap+1)]
-                if cap==0:keys[1],keys[2]=keys[2],keys[1]
-                rows.append((tuple(keys+[keys[0]]),3))
-    return rows
+def geometry_recipe(prototypes, placements):
+    """Historical shader-literal serialization of the shared geometry records."""
+    source = geom_recipe.source_geometry(prototypes, placements)
+    primitives, faces, corners = geom_recipe.legacy_topology(prototypes, source)
+    text = array("float3", "Scale", (v(s[:3]) for s in source.srts))
+    text += array("float3x3", "Rotation", (matrix(rotation(s[3:6])) for s in source.srts))
+    text += array("float3", "Translation", (v(s[6:]) for s in source.srts))
+    text += array("float3", "Extra", (v(e) for e in source.extras or [(0, 0, 0)]))
+    text += array("uint4", "Primitive", (u(p) for p in primitives))
+    text += array("uint3", "Tessellation", (u(p["tessellation"]) for p in prototypes))
+    text += array("uint2", "FaceIndex", (u(p) for p in faces))
+    text += array("uint4", "Corner", (u(p) for p in corners))
+    text += array("uint4", "Step", (u(p) for p in source.steps or [(3, 0, 0, 0)]))
+    text += array("uint3", "Placement", (u(p) for p in source.placements))
+    return text + _geometry_source(raw=False)
 
 
-def geometry_recipe(prototypes,placements):
-    """Closed integer topology and shared authored transforms, no positions."""
-    srts=[];srt_ids={};steps=[];extras=[];primitives=[];corners=[];faces=[];instances=[]
-    def srt_id(value):
-        value=tuple(value)
-        if value not in srt_ids:srt_ids[value]=len(srts);srts.append(value)
-        return srt_ids[value]
-    def extra(value):
-        idx=len(extras);extras.append(tuple(value));return idx
-    proto_index={p["id"]:i for i,p in enumerate(prototypes)}
-    for p in prototypes:
-        start=len(faces)
-        for keys,count in _topology(p):
-            faces.append((len(corners),count));corners.extend(keys)
-        primitives.append(({"box":0,"grid":1,"cylinder8":2}[p["kind"]],start,p["flags"],srt_id(p["srt"])))
-    for row in placements:
-        start=len(steps)
-        for step in row["steps"]:
-            op=step["op"]
-            if op in ("position_srt","uv_srt"):
-                steps.append((0 if op=="position_srt" else 1,step["mask"],srt_id(step["srt"]),0))
-            elif op=="select_box":
-                steps.append((2,step["bit"],extra(step["center"]),extra(step["size"])))
-            elif op=="drop_faces":steps.append((3,step["mask"],0,0))
-            elif op=="invert":steps.append((4,0,0,0))
-            elif op=="uv_project":steps.append((5,0,srt_id(step["srt"]),0))
-            elif op=="bend":
-                steps.append((6,srt_id(step["a"]),srt_id(step["b"]),extra((*step["range"],0))))
-        instances.append((proto_index[row["prototype"]],start,len(steps)-start))
-    text=array("float3","Scale",(v(s[:3]) for s in srts))
-    text+=array("float3x3","Rotation",(matrix(rotation(s[3:6])) for s in srts))
-    text+=array("float3","Translation",(v(s[6:]) for s in srts))
-    text+=array("float3","Extra",(v(e) for e in (extras or [(0,0,0)])))
-    text+=array("uint4","Primitive",(u(p) for p in primitives))
-    text+=array("uint3","Tessellation",(u(p["tessellation"]) for p in prototypes))
-    text+=array("uint2","FaceIndex",(u(p) for p in faces))
-    text+=array("uint4","Corner",(u(p) for p in corners))
-    text+=array("uint4","Step",(u(p) for p in (steps or [(3,0,0,0)])))
-    text+=array("uint3","Placement",(u(p) for p in instances))
-    text+=UNIT+"""
-float3 Transform(float3 p,uint n){precise float3 q=p*Scale[n];return mul(q,Rotation[n])+Translation[n];}
+def _table_access(name, index):
+    return f"{name}[{index}]"
+
+
+def _raw_access(name, index):
+    return f"Load{name}({index})"
+
+
+def _geometry_source(*, raw):
+    read = _raw_access if raw else _table_access
+    face_index = "uint3 fi=LoadFaceIndex(face)" if raw else "uint2 fi=FaceIndex[spec.y+face]"
+    cylinder_face = ("uint k=fi.z+(j>=2u?1u:0u)" if raw else "uint k=face+(j>=2u?1u:0u)")
+    return UNIT + _GEOMETRY_OPERATIONS.substitute(
+        scale_n=read("Scale", "n"), rotation_n=read("Rotation", "n"), translation_n=read("Translation", "n"),
+        primitive=read("Primitive", "prototype"), tessellation=read("Tessellation", "prototype"),
+        face_index=face_index, corner=read("Corner", "fi.x+j"), scale_primitive=read("Scale", "spec.w"),
+        cylinder_face=cylinder_face, placement=read("Placement", "instance"), step=read("Step", "s"),
+        extra_z=read("Extra", "step.z"), extra_w=read("Extra", "step.w"),
+    )
+
+
+_GEOMETRY_OPERATIONS = Template("""
+float3 Transform(float3 p,uint n){precise float3 q=p*${scale_n};return mul(q,${rotation_n})+${translation_n};}
 struct FaceData{float3 p[4];float3 uv[4];uint mask[4];uint count;};
 FaceData PrimitiveFace(uint prototype,uint face){
-    FaceData d=(FaceData)0;uint4 spec=Primitive[prototype];uint3 tess=Tessellation[prototype];
-    uint2 fi=FaceIndex[spec.y+face];d.count=fi.y;
+    FaceData d=(FaceData)0;uint4 spec=${primitive};uint3 tess=${tessellation};
+    ${face_index};d.count=fi.y;
     for(uint j=0;j<4u;++j){
-        uint4 key=Corner[fi.x+j];float3 p=0,uv=0;
+        uint4 key=${corner};float3 p=0,uv=0;
         if(spec.x==0u){
             p=float3(key.xyz)/float3(tess)-0.5;
-            float3 scale=(spec.z&8u)!=0u?Scale[spec.w]:float3(1,1,1);
+            float3 scale=(spec.z&8u)!=0u?${scale_primitive}:float3(1,1,1);
             uint side=key.w;float bm=(side&1u)!=0u?1.0:-1.0;
             if(side/2u==0u)uv=float3(bm*p.z*scale.z+scale.z*.5,-p.y*scale.y+scale.y*.5,0);
             else if(side/2u==1u)uv=float3(p.x*scale.x+scale.x*.5,-bm*p.z*scale.z+scale.z*.5,0);
@@ -112,7 +87,7 @@ FaceData PrimitiveFace(uint prototype,uint face){
         }else{
             float angle=float(key.x)*6.283185307179586/8.0;
             p=float3(key.z!=0u?0:.5*sin(angle),float(key.y)-.5,key.z!=0u?0:-.5*cos(angle));
-            if(key.w==0u){uint k=face+(j>=2u?1u:0u);uv=float3(float(k)/8.0,1.0-float(key.y),0);d.mask[j]=0u;}
+            if(key.w==0u){${cylinder_face};uv=float3(float(k)/8.0,1.0-float(key.y),0);d.mask[j]=0u;}
             else{uv=float3(p.x+.5,.5-p.z*(key.w==1u?1.0:-1.0),0);d.mask[j]=1u;}
         }
         d.p[j]=Transform(p,spec.w);d.uv[j]=uv;
@@ -120,35 +95,75 @@ FaceData PrimitiveFace(uint prototype,uint face){
     return d;
 }
 FaceData AuthoredFace(uint instance,uint face){
-    uint3 placement=Placement[instance];FaceData d=PrimitiveFace(placement.x,face);
+    uint3 placement=${placement};FaceData d=PrimitiveFace(placement.x,face);
     for(uint s=placement.y;s<placement.y+placement.z;++s){
-        uint4 step=Step[s];
+        uint4 step=${step};
         if(step.x<=1u){for(uint j=0;j<d.count;++j)if(step.y==0u||(d.mask[j]&step.y)!=0u){
             if(step.x==0u)d.p[j]=Transform(d.p[j],step.z);else d.uv[j]=Transform(d.uv[j],step.z);}}
-        else if(step.x==2u){for(uint j=0;j<d.count;++j){bool selected=all(abs(d.p[j]-Extra[step.z])<=Extra[step.w]*.5);d.mask[j]=(d.mask[j]&~step.y)|(selected?step.y:0u);}}
+        else if(step.x==2u){for(uint j=0;j<d.count;++j){bool selected=all(abs(d.p[j]-${extra_z})<=${extra_w}*.5);d.mask[j]=(d.mask[j]&~step.y)|(selected?step.y:0u);}}
         // Deletions selected the integer triangle topology before lowering.
         else if(step.x==4u){for(uint j=0;j<d.count/2u;++j){uint k=d.count-1u-j;float3 p=d.p[j],uv=d.uv[j];uint m=d.mask[j];d.p[j]=d.p[k];d.uv[j]=d.uv[k];d.mask[j]=d.mask[k];d.p[k]=p;d.uv[k]=uv;d.mask[k]=m;}}
         else if(step.x==5u){float3 n=cross(d.p[1]-d.p[0],d.p[2]-d.p[0]);float3 a=abs(n);uint axis=a.x>=a.y&&a.x>=a.z?0u:(a.y>=a.z?1u:2u);float sign=n[axis]>0?1.0:-1.0;
             for(uint j=0;j<d.count;++j){float3 q=Transform(d.p[j],step.z);d.uv[j]=axis==0u?float3(sign*q.z,-q.y,0):(axis==1u?float3(q.x,-sign*q.z,0):float3(-sign*q.x,-q.y,0));}}
-        else if(step.x==6u){for(uint j=0;j<d.count;++j){float t=saturate((d.p[j].y-Extra[step.w].x)/(Extra[step.w].y-Extra[step.w].x));float3 a=Transform(d.p[j],step.y),b=Transform(d.p[j],step.z);d.p[j]=a+(b-a)*t;}}
+        else if(step.x==6u){for(uint j=0;j<d.count;++j){float t=saturate((d.p[j].y-${extra_w}.x)/(${extra_w}.y-${extra_w}.x));float3 a=Transform(d.p[j],step.y),b=Transform(d.p[j],step.z);d.p[j]=a+(b-a)*t;}}
     }
     return d;
 }
+""")
+
+
+def _recipe_reads(role):
+    """Closed scalar/vector instructions for the versioned raw DWORD layout."""
+    text = """ByteAddressBuffer Recipe:register(t0);
+uint RecipeSection(uint i){return Recipe.Load(32u+8u*i);}
+uint RecipeCount(uint i){return Recipe.Load(36u+8u*i);}
+float3 RecipeTransform(float3 p,uint a){
+    float3 scale=asfloat(Recipe.Load3(a));
+    float3x3 rotation=float3x3(asfloat(Recipe.Load3(a+12u)),asfloat(Recipe.Load3(a+24u)),asfloat(Recipe.Load3(a+36u)));
+    return mul(p*scale,rotation)+asfloat(Recipe.Load3(a+48u));
+}
 """
+    for ordinal, (name, kind, width) in enumerate(geom_recipe.SECTIONS[role]):
+        if kind is None:
+            continue
+        if kind == "float3x3":
+            rows = ",".join(f"asfloat(Recipe.Load3(a+{12*i}u))" for i in range(3))
+            expression = f"float3x3({rows})"
+        else:
+            load = "Load" if width == 1 else f"Load{width}"
+            expression = f"Recipe.{load}(a)"
+            if kind.startswith("float"):
+                expression = f"asfloat({expression})"
+        text += (f"{kind} Load{name}(uint i){{uint a=RecipeSection({ordinal}u)+i*{width*4}u;"
+                 f"return {expression};}}\n")
     return text
 
+PRODUCER_OUTPUTS = "RWByteAddressBuffer Vertices:register(u0);\nRWBuffer<uint> Indices:register(u1);\n"
 
-def producer(scene,index=0):
-    # Current actual source has one retained producer. The same generator is
-    # used by an explicitly authored auxiliary producer in the two-image test.
-    a=scene.assembly; t=a["transform"]
-    metadata=array("uint2","TriangleFace",(u((instance,face)) for instance,face,_ in scene.triangles))
-    metadata+=array("uint3","TriangleCorners",(u(corners) for _,_,corners in scene.triangles))
-    return HEADER+"RWByteAddressBuffer Vertices:register(u0);\nRWBuffer<uint> Indices:register(u1);\n"+geometry_recipe(a["prototypes"],a["placements"])+metadata+THREAD+f"""void RetainedProducerCS(uint3 id:SV_DispatchThreadID){{
-    uint i=id.x;if(i>={3*len(scene.triangles)}u)return;
-    uint tri=i/3u;uint2 item=TriangleFace[tri];uint3 corners=TriangleCorners[tri];
+
+def producer(scene, index=0):
+    a = scene.assembly
+    t = a["transform"]
+    metadata = array("uint2", "TriangleFace", (u((instance, face)) for instance, face, _ in scene.triangles))
+    metadata += array("uint3", "TriangleCorners", (u(corners) for _, _, corners in scene.triangles))
+    transform = f"mul(d.p[k]*{v(t[:3])},{matrix(rotation(t[3:6]))})+{v(t[6:])}"
+    return (HEADER + PRODUCER_OUTPUTS + geometry_recipe(a["prototypes"], a["placements"]) + metadata
+            + _producer_shader(f"{3*len(scene.triangles)}u", transform, _table_access))
+
+
+def recipe_producer(scene, index=0):
+    payload = geom_recipe.pack(geom_recipe.PRODUCER, index, abi.TABLE, geom_recipe.producer_tables(scene))
+    source = (V2_HEADER + PRODUCER_OUTPUTS + _recipe_reads(geom_recipe.PRODUCER) + _geometry_source(raw=True)
+              + _producer_shader("3u*RecipeCount(10u)", "RecipeTransform(d.p[k],RecipeSection(12u))", _raw_access))
+    return source, payload
+
+
+def _producer_shader(limit, transform, read):
+    return THREAD + f"""void RetainedProducerCS(uint3 id:SV_DispatchThreadID){{
+    uint i=id.x;if(i>={limit})return;
+    uint tri=i/3u;uint2 item={read("TriangleFace","tri")};uint3 corners={read("TriangleCorners","tri")};
     FaceData d=AuthoredFace(item.x,item.y);
-    for(uint k=0;k<d.count;++k)d.p[k]=mul(d.p[k]*{v(t[:3])},{matrix(rotation(t[3:6]))})+{v(t[6:])};
+    for(uint k=0;k<d.count;++k)d.p[k]={transform};
     float3 normal=Unit(cross(d.p[1]-d.p[0],d.p[2]-d.p[0]));uint corner=corners[i%3u];
     Vertices.Store3(i*32u,asuint(d.p[corner]));Vertices.Store3(i*32u+12u,asuint(normal));
     Vertices.Store2(i*32u+24u,asuint(d.uv[corner].xy));Indices[i]=i;
@@ -201,11 +216,22 @@ float RandomUnit(inout uint seed){return float(NextRandom(seed)&0x3fffffffu)/107
 
 
 def _noise():
-    return array("uint","Permutation",(str(x)+"u" for x in mesh.permutation()))+array("float3","Gradients",(v(g) for g in mesh.GRADIENTS))+"""
+    return (array("uint", "Permutation", (str(x)+"u" for x in mesh.permutation()))
+            + array("float3", "Gradients", (v(g) for g in mesh.GRADIENTS)) + _noise_shader(_table_access))
+
+
+def _noise_shader(read):
+    index = read("Permutation", "c.x+x")
+    index = read("Permutation", index+"+c.y+y")
+    return _NOISE_OPERATIONS.substitute(
+        permutation=read("Permutation", index+"+c.z+z"), gradient=read("Gradients", "n"))
+
+
+_NOISE_OPERATIONS = Template("""
 float3 VectorPerlin(float3 p){int3 cell=int3(floor(p));float3 q=p-float3(cell);q=q*q*q*(10+q*(6*q-15));uint3 c=uint3(cell)&255u;float3 value=0;
-    for(uint z=0;z<2u;++z)for(uint y=0;y<2u;++y)for(uint x=0;x<2u;++x){uint n=Permutation[Permutation[Permutation[c.x+x]+c.y+y]+c.z+z]&15u;
-        float weight=(x!=0u?q.x:1-q.x)*(y!=0u?q.y:1-q.y)*(z!=0u?q.z:1-q.z);value+=weight*Gradients[n];}return value;}
-"""
+    for(uint z=0;z<2u;++z)for(uint y=0;y<2u;++y)for(uint x=0;x<2u;++x){uint n=${permutation}&15u;
+        float weight=(x!=0u?q.x:1-q.x)*(y!=0u?q.y:1-q.y)*(z!=0u?q.z:1-q.z);value+=weight*${gradient};}return value;}
+""")
 
 
 def receiver(scene):
@@ -327,16 +353,58 @@ def receiver_v2(scene):
     metadata+=array("float3","MotionCenter",(v(m["center"]) for m in motions))
     metadata+=array("float4","Delay",(v((m["delay_constant"],m["delay_distance"],m["delay_power"],m["delay_random"])) for m in motions))
     metadata+=array("float3","RotationRate",(v(m["rotation_rate"]) for m in motions))
-    return V2_HEADER+"RWByteAddressBuffer Vertices:register(u0);\nRWBuffer<uint> Indices:register(u1);\nRWBuffer<uint> Attributes:register(u2);\n"+geometry_recipe(tuple(b["primitive"] for b in branches),placements)+_noise()+RANDOM+metadata+_receiver_selector(scene)+"""
-FaceData ReceiverFace(uint fid){uint2 item=FragmentFace[fid];uint branch=item.x;FaceData d=AuthoredFace(branch,item.y);
-"""+"".join(body)+"return d;}\n"+"""
+    return (V2_HEADER + RECEIVER_OUTPUTS + geometry_recipe(tuple(b["primitive"] for b in branches), placements)
+            + _noise() + RANDOM + metadata + _receiver_selector(scene)
+            + _receiver_v2_shader(f"{face_count}u", "".join(body), _table_access))
+
+
+RECEIVER_OUTPUTS = PRODUCER_OUTPUTS + "RWBuffer<uint> Attributes:register(u2);\n"
+
+
+def recipe_receiver(scene):
+    role = geom_recipe.RECEIVER
+    payload = geom_recipe.pack(role, 0, abi.TABLE, geom_recipe.receiver_tables(scene))
+    selector = ("uint ReceiverIndex(uint fragment){if(RecipeCount(13u)==1u)return 0u;"
+                "return fragment<LoadReceiverFirst(1u)?0u:1u;}\n")
+    source = (V2_HEADER + RECEIVER_OUTPUTS + _recipe_reads(role) + _geometry_source(raw=True)
+              + _noise_shader(_raw_access) + RANDOM + selector
+              + _receiver_v2_shader("RecipeCount(10u)", _RAW_BRANCH_OPERATIONS, _raw_access))
+    return source, payload
+
+
+_RAW_BRANCH_OPERATIONS = """    uint a=RecipeSection(18u)+branch*184u;uint flags=Recipe.Load(a);
+    if((flags&1u)!=0u){
+        float3 center=asfloat(Recipe.Load3(a+4u)),size=asfloat(Recipe.Load3(a+16u));
+        float3 domain=asfloat(Recipe.Load3(a+28u)),amplitude=asfloat(Recipe.Load3(a+40u));
+        for(uint j=0;j<4u;++j)if(all(abs(d.p[j]-center)<=size*.5))d.p[j]+=VectorPerlin(d.p[j]*domain)*amplitude;
+    }
+    for(uint j=0;j<4u;++j){
+        float3 sourceUv=(flags&2u)!=0u?d.p[j]:d.uv[j];
+        d.uv[j]=RecipeTransform(sourceUv,a+52u);
+        d.p[j]=RecipeTransform(d.p[j],a+124u);
+    }
+"""
+
+
+_RECEIVER_FACE = Template("""
+FaceData ReceiverFace(uint fid){uint2 item=${fragment_face};uint branch=item.x;FaceData d=AuthoredFace(branch,item.y);
+""")
+_RECEIVER_NORMALS = Template("""
 float3 InputNormal(uint fid,uint corner){float3 n=0;uint first=fid*4u+corner;
-    for(uint q=NormalStart[first];q<NormalStart[first+1u];++q){FaceData f=ReceiverFace(NormalFace[q]);n+=Unit(cross(f.p[1]-f.p[0],f.p[2]-f.p[0]));}return Unit(n);}
+    for(uint q=${normal_first};q<${normal_past};++q){FaceData f=ReceiverFace(${normal_face});n+=Unit(cross(f.p[1]-f.p[0],f.p[2]-f.p[0]));}return Unit(n);}
 void StoreVertex(uint i,float3 p,float3 n,float2 uv){Vertices.Store3(i*32u,asuint(p));Vertices.Store3(i*32u+12u,asuint(n));Vertices.Store2(i*32u+24u,asuint(uv));}
-"""+THREAD+f"""void RetainedReceiverCS(uint3 id:SV_DispatchThreadID){{
-    uint fid=id.x;if(fid>={face_count}u)return;uint receiver=ReceiverIndex(fid);FaceData d=ReceiverFace(fid);
+""")
+
+
+def _receiver_v2_shader(limit, branches, read):
+    face = _RECEIVER_FACE.substitute(fragment_face=read("FragmentFace", "fid"))
+    normals = _RECEIVER_NORMALS.substitute(
+        normal_first=read("NormalStart", "first"), normal_past=read("NormalStart", "first+1u"),
+        normal_face=read("NormalFace", "q"))
+    return face + branches + "return d;}\n" + normals + THREAD + f"""void RetainedReceiverCS(uint3 id:SV_DispatchThreadID){{
+    uint fid=id.x;if(fid>={limit})return;uint receiver=ReceiverIndex(fid);FaceData d=ReceiverFace(fid);
     float3 center=(d.p[0]+d.p[1]+d.p[2]+d.p[3])*.25;float3 back[4];
-    for(uint j=0;j<4u;++j)back[j]=center+(d.p[j]-center)*Shape[receiver].x-InputNormal(fid,j)*Shape[receiver].y;
+    for(uint j=0;j<4u;++j)back[j]=center+(d.p[j]-center)*{read("Shape", "receiver")}.x-InputNormal(fid,j)*{read("Shape", "receiver")}.y;
     float3 fn0=Unit(cross(d.p[1]-d.p[0],d.p[2]-d.p[0])),fn1=Unit(cross(d.p[2]-d.p[0],d.p[3]-d.p[0]));
     float3 bn0=Unit(cross(back[1]-back[2],back[0]-back[2])),bn1=Unit(cross(back[2]-back[3],back[0]-back[3]));
     uint first=fid*24u;
@@ -350,11 +418,11 @@ void StoreVertex(uint i,float3 p,float3 n,float2 uv){Vertices.Store3(i*32u,asuin
     for(uint j=0;j<12u;++j)Indices[ii+j]=first+top[j];
     uint sideIndices[6]={{2u,3u,1u,2u,1u,0u}};
     for(uint j=0;j<4u;++j)for(uint k=0;k<6u;++k)Indices[ii+12u+6u*j+k]=first+8u+4u*j+sideIndices[k];
-    uint local_face=fid-ReceiverFirst[receiver];
+    uint local_face=fid-{read("ReceiverFirst", "receiver")};
     uint random=InitialRandom();for(uint j=0;j<local_face*7u+3u;++j)NextRandom(random);
-    float3 distance=center-MotionCenter[receiver];float4 delay_spec=Delay[receiver];
+    float3 distance=center-{read("MotionCenter", "receiver")};float4 delay_spec={read("Delay", "receiver")};
     float delay=delay_spec.x+delay_spec.y*pow(dot(distance,distance),delay_spec.z)+delay_spec.w*RandomUnit(random);
-    float rz=(RandomUnit(random)*2-1)*RotationRate[receiver].z;float ry=(RandomUnit(random)*2-1)*RotationRate[receiver].y;float rx=(RandomUnit(random)*2-1)*RotationRate[receiver].x;
+    float rz=(RandomUnit(random)*2-1)*{read("RotationRate", "receiver")}.z;float ry=(RandomUnit(random)*2-1)*{read("RotationRate", "receiver")}.y;float rx=(RandomUnit(random)*2-1)*{read("RotationRate", "receiver")}.x;
     uint a=fid*8u;Attributes[a]=asuint(center.x);Attributes[a+1u]=asuint(center.y);Attributes[a+2u]=asuint(center.z);Attributes[a+3u]=asuint(delay);
     Attributes[a+4u]=asuint(rx);Attributes[a+5u]=asuint(ry);Attributes[a+6u]=asuint(rz);Attributes[a+7u]=0u;
 }}
