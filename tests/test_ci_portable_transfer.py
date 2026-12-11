@@ -171,24 +171,29 @@ def test_exact_portable_protocol_marker_rejects_duplicates_and_type_aliases():
     assert not portable_mode.closed_marker(template[:-1] + ', "unknown": 1}')
 
 
-def test_docs_and_windows_diagnostic_workflows_use_same_verified_worker_entry():
+def test_windows_authoring_restores_stock_diagnostic_and_native_commands():
     ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     assert "portable_lane controls --role docs-plan" in ci
     windows = ci.split("\n  windows-authoring:\n", 1)[1].split("\n  windows-release-samples:\n", 1)[0]
     assert "runs-on: windows-2025" in windows
-    assert "portable_lane controls --role windows-diagnostic" in windows
-    assert windows.index("portable_lane controls --role windows-diagnostic") < windows.index(
-        "uses: ./.github/actions/windows-build")
+    stock = ("    - name: Install test runner\n"
+             "      run: python -m pip install pytest\n"
+             "    - name: Check real Windows diagnostic and historical command behavior\n"
+             "      if: inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).groups.compact\n"
+             "      run: python -m pytest -q tests/test_ci_diagnostic_command.py "
+             "tests/test_ci_workflow_separation.py::test_historical_diagnostic_prefix_runs_the_original_command\n")
+    assert stock in windows
+    assert windows.index(stock) < windows.index("uses: ./.github/actions/windows-build")
+    assert "portable-mode" not in windows and "portable_lane" not in windows
     assert "python -m pytest -q tests/test_ci_production_distribution.py::test_real_windows_bunt" in windows
 
 
-def test_ready_label_preserves_diagnostic_owner_and_historical_source_remains_serial():
-    plan = {"event": "pull_request", "delivery": "production",
-            "jobs": {"windows-authoring": True}, "groups": {"compact": True}}
-    lane.require_control_scope("windows-diagnostic", plan)
-    with pytest.raises(ValueError, match="not selected"):
-        lane.require_control_scope("windows-diagnostic", {**plan, "event": "workflow_dispatch"})
-    lane.require_control_scope("windows-diagnostic", {**plan, "event": "workflow_dispatch", "delivery": "none"})
+def test_linux_controls_only_and_historical_source_remains_serial():
+    assert list(lane.CONTROLS) == ["docs-plan"]
+    with pytest.raises(ValueError, match="docs-only"):
+        lane.controls("docs-plan", None, {"docs_only": False})
+    with pytest.raises(ValueError, match="docs-only"):
+        lane.controls("windows-diagnostic", None, {"docs_only": True})
     ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     portable = ci.split("\n  portable-contracts:\n", 1)[1].split("\n  cpu-reference:\n", 1)[0]
     assert ("name: Run full portable collection exactly once\n"

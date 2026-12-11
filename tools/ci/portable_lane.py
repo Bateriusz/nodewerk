@@ -27,11 +27,7 @@ NEW_JOBS = (PREP, *partition.ROLES)
 FORMAT = "nodewerk-portable-role-v2"
 CHECKER = ROOT / "build" / "nw53-host-checker" / "nw06_capability_check"
 TEST_ROOTS = []  # Preserve default repository-wide discovery, including new owned nodes.
-CONTROLS = {
-    "docs-plan": ("linux", ["tests/test_ci_product_plan.py"]),
-    "windows-diagnostic": ("windows", ["tests/test_ci_diagnostic_command.py",
-        "tests/test_ci_workflow_separation.py::test_historical_diagnostic_prefix_runs_the_original_command"]),
-}
+CONTROLS = {"docs-plan": ["tests/test_ci_product_plan.py"]}
 
 FILES = {PREP: {"partition.json"}, **{role: {"audit.json", "junit.xml", "allocation.json"}
                                        for role in partition.ROLES}}
@@ -220,25 +216,14 @@ def merge_junit(paths: list[Path], target: Path):
     ElementTree.ElementTree(suites).write(target, encoding="utf-8", xml_declaration=True)
 
 
-def require_control_scope(role, plan):
-    if role == "docs-plan":
-        if not plan["docs_only"]:
-            raise ValueError("docs-only worker command requires the exact docs-only plan")
-        return
-    manual_artifact = plan["event"] == "workflow_dispatch" and plan["delivery"] != "none"
-    # Ready-for-review may select a compatible deliver:* label even when the
-    # workflow input delivery is unset. Keep the original PR command check.
-    if not plan["jobs"]["windows-authoring"] or not plan["groups"]["compact"] or manual_artifact:
-        raise ValueError("Windows diagnostic worker command is not selected by this plan")
-
-
 def controls(role, output, plan):
-    platform, selectors = CONTROLS[role]
-    require_control_scope(role, plan)
+    if role != "docs-plan" or not plan["docs_only"]:
+        raise ValueError("docs-only worker command requires the exact docs-only plan")
+    selectors = CONTROLS[role]
     identity = run_context(plan)
     portable_xdist.guard_top_level()
     allocation = portable_cpu.capacity()
-    portable_cpu.validate_record(allocation, platform=platform)
+    portable_cpu.validate_record(allocation, platform="linux")
     print(f"{role} allocated CPUs: {json.dumps(allocation, sort_keys=True)}", flush=True)
     nodes = sorted(collect(selectors))
     audit = portable_xdist.run(root=ROOT, selectors=selectors, owned_nodes=nodes,

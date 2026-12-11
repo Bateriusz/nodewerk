@@ -115,16 +115,10 @@ def test_missing_child_quota_requires_proven_absent_delegation():
         cpu.linux_bounds("0::/parent/ci\n", V2, fake_read(entries))
 
 
-def test_windows_job_cap_proves_one_only_when_all_parent_grants_agree():
-    hard = 0x01 | 0x04
-    minmax = 0x01 | 0x10
-    weight = 0x01 | 0x02
-    assert cpu.windows_observed_job_bound(8, 4, hard, 1250) == [Fraction(1)]
-    assert cpu.windows_observed_job_bound(8, 4, minmax, (2000 << 16) | 1000) == [Fraction(8, 5)]
-    assert cpu.windows_observed_job_bound(8, 1, weight, 7) == []
-    with pytest.raises(cpu.UnsupportedCPU, match="ancestor"):
-        cpu.windows_observed_job_bound(8, 4, weight, 3)
-    with pytest.raises(cpu.UnsupportedCPU, match="ancestor"):
-        cpu.windows_observed_job_bound(8, 4, hard, 2500)
-    with pytest.raises(cpu.UnsupportedCPU, match="malformed"):
-        cpu.windows_observed_job_bound(8, 4, hard, 10_001)
+def test_platform_not_activated_fails_without_inspecting_linux_capacity(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(cpu, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(cpu, "linux_capacity", lambda: pytest.fail("Windows reached Linux detector"))
+    with pytest.raises(cpu.UnsupportedCPU, match="no reviewed allocation detector for win32"):
+        cpu.capacity()

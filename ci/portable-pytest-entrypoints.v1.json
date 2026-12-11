@@ -1,46 +1,16 @@
 {
   "schema": "nodewerk-pytest-resources-v1",
-  "windows_parallel_focused": [
-    "tests/test_ci_development.py",
-    "tests/test_ci_diagnostic_command.py",
-    "tests/test_ci_impact_and_ownership.py",
-    "tests/test_ci_portable_cpu.py",
-    "tests/test_ci_portable_partition.py",
-    "tests/test_ci_portable_transfer.py",
-    "tests/test_ci_portable_xdist.py",
-    "tests/test_ci_product_plan.py",
-    "tests/test_ci_workflow_separation.py::test_historical_diagnostic_prefix_runs_the_original_command"
-  ],
-  "windows_owned_focus_exclusions": {
-    "windows-authoring": [
-      "tests/test_ci_production_distribution.py::test_real_windows_bunt_three_profile_export_and_native_reader",
-      "tests/test_nw06_raster_spatial_source.py::test_real_windows_spatial_studio_export_and_native_reader"
-    ],
-    "windows-film": [
-      "tests/test_nw13_production_render.py::test_release_film_shaders_validate_and_report_actual_bytes",
-      "tests/test_nw13_geometry_graph_cpp.py::test_public_geometry_graph_validates_evaluates_and_hashes",
-      "tests/test_nw13_audio.py::test_shared_cpp_decoder_reaches_v2_instruments_filter_pan_bus_and_automation",
-      "tests/test_nw13_audio.py::test_shared_cpp_contract_selects_waveforms_pan_envelope_filter_and_automation"
-    ],
-    "windows-native-proofs or generated-ready": [
-      "tests/test_nw05_real_export.py",
-      "tests/test_nw09_export_and_package.py",
-      "tests/test_nw09_review_fixes.py"
-    ],
-    "physical-validation": [
-      "tests/test_nw07_regression_verify.py"
-    ]
-  },
   "entrypoints": [
     {"workflow": "ci.yml", "owner": "plan", "mode": "allocated-n", "scope": "Current docs-only schema and pure planner controls."},
     {"workflow": "ci.yml", "owner": "portable-debris, portable-theta, portable-stairwell", "mode": "allocated-n", "scope": "Current full Linux node partition; exact primary worker allocation."},
     {"workflow": "ci.yml", "owner": "portable-contracts (authorized historical v1 only)", "mode": "stock-historical", "scope": "Verified old source runs the unchanged historical serial contract and receipt."},
-    {"workflow": "ci.yml", "owner": "windows-authoring (diagnostic command contracts)", "mode": "allocated-n", "scope": "Pure command controls before native setup, on windows-2025; no GPU claim."},
+    {"workflow": "ci.yml", "owner": "windows-authoring (diagnostic command contracts)", "mode": "owned-serial", "scope": "Original exact command controls before native setup on windows-2025; no CPU allocation or GPU claim."},
     {"workflow": "ci.yml", "owner": "windows-authoring (actual Bunt and spatial export delivery)", "mode": "owned-serial", "scope": "Consumes exact imported release template and real Windows native build and readback."},
     {"workflow": "ci.yml", "owner": "windows-film", "mode": "owned-serial", "scope": "Proof-specific pinned compiler, fixture and native graph/audio owner; retains measured film worker and build limits."},
     {"workflow": "ci.yml", "owner": "windows-native-proofs", "mode": "owned-serial", "scope": "Native PE proof launcher, authenticated @nodes fixture selection, exact toolchain and WARP observation; do not run those proof arms concurrently."},
     {"workflow": "ci.yml", "owner": "generated-ready", "mode": "owned-serial", "scope": "Exact generated PE proof inputs and owned byte-identity outputs."},
-    {"workflow": "pr-focused-tests.yml", "owner": "focused-tests", "mode": "allocated-n", "scope": "Authenticated branch/head. Windows only admits the reviewed parallel-safe selectors listed here; unclassified selection is not assigned to this owner."},
+    {"workflow": "pr-focused-tests.yml", "owner": "focused-tests (Linux)", "mode": "allocated-n", "scope": "Authenticated branch/head with strict selected collection and outcomes."},
+    {"workflow": "pr-focused-tests.yml", "owner": "focused-tests (Windows)", "mode": "owned-serial", "scope": "Unchanged authenticated selector surface and strict serial outcome; no Windows CPU allocation claim."},
     {"workflow": "hardware-validation.yml", "owner": "physical-validation", "mode": "owned-serial", "scope": "Controls of an explicitly requested physical evidence workflow; no automatic transfer to hosted or general Focused Tests."},
     {"workflow": "repository test probes", "owner": "nested focused helper", "mode": "bounded-serial", "scope": "Programmatic local test fixture stays serial and cannot start a top-level hosted worker pool."}
   ]
