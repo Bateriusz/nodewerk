@@ -32,6 +32,8 @@ ROLES = {
     "RasterVS":("vs_6_0",(1,1,1),nwp_raster.SURFACE),
     "RasterPS":("ps_6_0",(1,1,1),nwp_raster.SURFACE),
     "RasterOutputCS":("cs_6_0",(8,8,1),nwp_raster.OUTPUT),
+    "RasterSpatialSeedCS":("cs_6_0",(8,8,1),nwp_raster.SPATIAL),
+    "RasterSpatialTapCS":("cs_6_0",(8,8,1),nwp_raster.SPATIAL),
     **{entry:("cs_6_0",(64,1,1),retained.INIT) for entry in (
         "RetainedProducerCS","RetainedReceiverCS","RetainedAttenuationCS","RetainedPackCS","RetainedMipCS")},
     "RetainedArgsCS":("cs_6_0",(1,1,1),retained.INIT),

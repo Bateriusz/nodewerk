@@ -15,6 +15,7 @@ import film_screen_layers
 import nw06_raster_contract as contract
 import nw06_raster_mesh as mesh
 import nw06_raster_projection as projection
+import nw06_raster_spatial as spatial
 
 
 def fail(label, message):
@@ -167,7 +168,7 @@ def _lights(render, nodes, values):
             point["ambient"] = _rgb(point["ambient"], "light.ambient")
             if tuple(point["attenuation"]) != (1, 0, 0):
                 fail("light.attenuation", "only constant (1,0,0) is supported")
-        elif (render.version == "2.0.0" and node.operator_id == "nw.light.directional"
+        elif (render.version in ("2.0.0", "3.0.0") and node.operator_id == "nw.light.directional"
               and node.version == "2.0.0"):
             if directional is not None: fail(port, "duplicate directional light")
             directional = _directional(values[node_id])
@@ -321,6 +322,7 @@ class RasterScene:
     passes: tuple
     layers: tuple
     directional: dict | None = None
+    rgb_filter: spatial.Recipe | None = None
 
     @property
     def viewport(self):
@@ -478,7 +480,8 @@ def read(document):
             fail(n.node_id,"unsupported raster closure node")
         if n.operator_id.startswith("nw.residency.") and (n.frequency!="initialization" or n.params):
             fail(n.node_id,"requires parameter-free initialization residency")
-    scene=RasterScene(render.node_id,tuple(sorted(nodes)),width,height,duration,aspect,tess,scale,trans,iterations,alpha,grid,levels,tuple(textures),stages,clock,camera,light,tuple(passes),layers,directional)
+    rgb_filter = spatial.read_recipe(strict_json(rv["rgb_filter"], "rgb_filter")) if render.version == "3.0.0" else None
+    scene=RasterScene(render.node_id,tuple(sorted(nodes)),width,height,duration,aspect,tess,scale,trans,iterations,alpha,grid,levels,tuple(textures),stages,clock,camera,light,tuple(passes),layers,directional,rgb_filter)
     if min(scene.viewport[2:])<1: fail("viewport","aspect produces an empty viewport")
     _admit_geometry(scene)
     return scene
@@ -537,6 +540,12 @@ def lower_program(document, extent=None):
         scene=replace(scene,width=w,height=h)
         if min(scene.viewport[2:])<1:fail("viewport","aspect produces an empty viewport")
     w,h=scene.width,scene.height
+    if scene.rgb_filter is not None:
+        # The actual program retains the existing per-section record ceiling.
+        # Bound before emitting P separate source-specialized shader strings.
+        frame_records = 14 + 3*len(scene.textures) + 5*(len(scene.rgb_filter.passes)+1) + 1
+        if frame_records > nwp.MAX_RECORD_COUNT:
+            fail("rgb_filter.passes", "complete FRAME program exceeds the existing record limit")
     def ins(op,*args):return nwp.Instruction(op,tuple(nwp.InstructionOperand(k,v) for k,v in args))
     def buffer(id_,name,size,slot,usage="uav_srv",family=contract.INIT_FAMILY,fmt="DXGI_FORMAT_R32_UINT"):
         return nwp.ResourceDescriptor(id_,name,"buffer",fmt,usage,family,slot,0,size_bytes=size)
@@ -551,6 +560,11 @@ def lower_program(document, extent=None):
         resources.append(buffer(17+i,f"image{i}",4*(offset+mw*mh),7+i))
     resources.extend((nwp.ResourceDescriptor(20,"color","texture2d","DXGI_FORMAT_R8G8B8A8_UNORM","rtv_srv",contract.SURFACE_FAMILY,0,0,width=w,height=h,size_bytes=4*w*h),
                       nwp.ResourceDescriptor(21,"depth","texture2d","DXGI_FORMAT_D32_FLOAT","dsv",contract.SURFACE_FAMILY,0,0,width=w,height=h,size_bytes=4*w*h)))
+    if scene.rgb_filter is not None:
+        pw,ph=scene.rgb_filter.pool_extent
+        resources.extend(nwp.ResourceDescriptor(22+i,name,"texture2d","DXGI_FORMAT_R8G8B8A8_UNORM",
+                         "uav_srv",contract.SPATIAL_FAMILY,i,0,width=pw,height=ph,size_bytes=4*pw*ph)
+                         for i,name in enumerate(("spatial_a","spatial_b")))
     settings=compiler.normalise_nw06_settings(document.settings)
     metadata=(("time",0,"frame"),("nw05.present.width",w,"initialization"),("nw05.present.height",h,"initialization"),
               ("nw06.timeline.ticks_per_second",48000,"frame"),("nw06.timeline.duration_ticks",scene.duration,"frame"),
@@ -559,10 +573,11 @@ def lower_program(document, extent=None):
               ("nw06.timeline.stateless_scene",1,"frame"))
     parameters=tuple(nwp.ParameterRecord(i+1,name,"uint",phase,1,struct.pack("<I",value)) for i,(name,value,phase) in enumerate(metadata))
     roots=[];roles=[];dispatches=[];pipelines=[]
-    def root(family,bindings,graphics=False):
+    def root(family,bindings,graphics=False,version=1):
         id_=len(roots)+1
         roots.append(_root_signature(id_,family,tuple((name,usage,slot,0,i) for i,(name,usage,slot) in enumerate(bindings)),
                                      constant_dwords={"time":1},flags=1 if graphics else 0))
+        if version != 1: roots[-1]=replace(roots[-1],convention=f"{family}.v{version}")
         return id_
     def role(root_id,entry,target,family,source,group=(64,1,1)):
         id_=len(roles)+1
@@ -596,8 +611,21 @@ def lower_program(document, extent=None):
         ps=role(graphics_root,"RasterPS","ps_6_0",contract.SURFACE_FAMILY,shaders.pixel(scene,i),(1,1,1))
         state={"replace":0,"add":1}[pas["blend"]]|{"off":0,"read":4,"read_write":12}[pas["depth"]]|{"back":0,"front":16,"none":32}[pas["cull"]]
         pipelines.append(ins("init.create_graphics_pipeline_state",("shader_ref",vs),("shader_ref",ps),("root_signature_ref",graphics_root),("resource_ref",20),("resource_ref",21),("u32",state)))
-    output_root=root(contract.OUTPUT_FAMILY,[("time","cbv",0),("color","srv",0),("output","uav",0)])
-    output_shader=role(output_root,"RasterOutputCS","cs_6_0",contract.OUTPUT_FAMILY,shaders.output(scene),(8,8,1))
+    spatial_stages=[]
+    output_bindings=[("time","cbv",0),("color","srv",0),("output","uav",0)]
+    if scene.rgb_filter is not None:
+        spatial_root=root(contract.SPATIAL_FAMILY,[("source","srv",0),("destination","uav",0)])
+        seed_shader=role(spatial_root,"RasterSpatialSeedCS","cs_6_0",contract.SPATIAL_FAMILY,spatial.seed(scene),(8,8,1))
+        spatial_stages.append((20,22,seed_shader))
+        previous=22
+        for index in range(len(scene.rgb_filter.passes)):
+            destination=23 if previous==22 else 22
+            tap_shader=role(spatial_root,"RasterSpatialTapCS","cs_6_0",contract.SPATIAL_FAMILY,spatial.tap(scene,index),(8,8,1))
+            spatial_stages.append((previous,destination,tap_shader));previous=destination
+        output_bindings.insert(2,("filtered","srv",1))
+    output_root=root(contract.OUTPUT_FAMILY,output_bindings,version=2 if spatial_stages else 1)
+    output_source=spatial.output(scene) if spatial_stages else shaders.output(scene)
+    output_shader=role(output_root,"RasterOutputCS","cs_6_0",contract.OUTPUT_FAMILY,output_source,(8,8,1))
     init=[ins("init.create_resource",("resource_ref",r.resource_id)) for r in resources]
     init.extend(ins("init.create_root_signature",("root_signature_ref",r.root_signature_id)) for r in roots)
     init.extend(ins("init.create_pipeline",("shader_ref",r.shader_id),("root_signature_ref",r.root_signature_id)) for r in roles if r.generated.target=="cs_6_0")
@@ -613,10 +641,18 @@ def lower_program(document, extent=None):
     for pipeline in pipelines:
         frame.extend((ins("frame.set_graphics_pipeline",("shader_ref",pipeline.operands[0].value)),
                       ins("frame.execute_indirect",("resource_ref",16),("u32",1))))
+    for source,destination,shader in spatial_stages:
+        frame.extend((ins("frame.set_root_signature",("root_signature_ref",spatial_root)),
+                      ins("frame.set_descriptor_table",("u32",0),("string","cbv_srv_uav"),("resource_ref",source)),
+                      ins("frame.set_descriptor_table",("u32",1),("string","cbv_srv_uav"),("resource_ref",destination)),
+                      ins("frame.barrier",("u32",4),("resource_ref",destination)),
+                      ins("frame.dispatch",("u32",(pw+7)//8),("u32",(ph+7)//8),("u32",1),("shader_ref",shader))))
     frame.extend((ins("frame.set_root_signature",("root_signature_ref",output_root)),
                   ins("frame.set_root_constants",("u32",0),("resource_ref",1),("u32",1)),
-                  ins("frame.set_descriptor_table",("u32",1),("string","cbv_srv_uav"),("resource_ref",20)),
-                  ins("frame.set_descriptor_table",("u32",2),("string","cbv_srv_uav"),("resource_ref",2)),
+                  ins("frame.set_descriptor_table",("u32",1),("string","cbv_srv_uav"),("resource_ref",20))))
+    if spatial_stages:
+        frame.append(ins("frame.set_descriptor_table",("u32",2),("string","cbv_srv_uav"),("resource_ref",previous)))
+    frame.extend((ins("frame.set_descriptor_table",("u32",3 if spatial_stages else 2),("string","cbv_srv_uav"),("resource_ref",2)),
                   ins("frame.barrier",("u32",4),("resource_ref",2)),
                   ins("frame.dispatch",("u32",(w+7)//8),("u32",(h+7)//8),("u32",1),("shader_ref",output_shader))))
     track = scene.passes[-1].get(projection.FIELD)

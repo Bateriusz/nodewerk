@@ -227,6 +227,8 @@ fixtures/whole_film/*.json text eol=lf
 fixtures/nw06/retained-clothing/silent-clock.song.json text eol=lf
 fixtures/nw06/retained-sampled/sampled-controls.json text eol=lf
 fixtures/nw06/raster-lighting/room-clock.song.json text eol=lf
+# Frozen spatial recipes, numerical controls and provenance bind exact bytes.
+fixtures/nw06/raster-spatial/*.json text eol=lf
 fixtures/whole_film/candytron-start004-raster/readme.md text eol=lf
 fixtures/whole_film/candytron-start004-raster/source-authority.json text eol=lf
 fixtures/whole_film/projection-translation/readme.md text eol=lf

@@ -56,7 +56,7 @@ Reference equivalence remains `unreviewed` until concrete operators/subgraphs ar
 | Ambient occlusion and indirect illumination | `deferred` | `none` | 4 |
 | Particles and spatial effects | `implemented` | `partial` | 3 |
 | Explicit temporal state and image feedback | `implemented` | `partial` | 3 |
-| Postprocessing and color response | `restricted_fixture` | `partial` | 3 |
+| Postprocessing and color response | `implemented` | `partial` | 3 |
 | Procedural audio and audiovisual sequencing | `implemented` | `partial` | 3 |
 | Antialiasing, reconstruction and presentation enhancement | `planned` | `none` | 4 |
 | Text, vector outlines and geometric paths | `deferred` | `none` | 4 |

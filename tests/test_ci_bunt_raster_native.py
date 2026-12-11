@@ -357,3 +357,82 @@ for line in sys.stdin:
         else:
             with pytest.raises(ValueError,match="replay the full bank"):run()
             assert receipt["frames_submitted"]==receipt["frames_captured"]==1
+
+
+def test_spatial_in_place_reload_protocol_requires_exact_unchanged_init_counts(tmp_path, monkeypatch):
+    # Exercise the actual capture helper against a subprocess protocol fixture.
+    # The reported counters are protocol inputs, not native-player/GPU proof.
+    driver = tmp_path / "protocol.py"
+    driver.write_text('''import hashlib,json,struct,sys
+from pathlib import Path
+arg=lambda key: Path(sys.argv[sys.argv.index(key)+1])
+p=arg("--package");folder=arg("--capture-dir");stats=arg("--stats-json")
+sha=lambda:hashlib.sha256(p.read_bytes()).hexdigest()
+emit=lambda **row: print(json.dumps(row),flush=True)
+adapter=dict(adapter_vendor_id=1,adapter_device_id=1,adapter_subsystem_id=0,
+ adapter_luid_low=1,adapter_luid_high=0,adapter_is_software=True,driver_version="protocol",windows_build_number=1)
+emit(event="ready",package_sha256=sha(),adapter_identity_queried=True,**adapter)
+count=0
+for line in sys.stdin:
+ cmd=line.strip()
+ print(cmd,file=sys.stderr,flush=True)
+ if cmd.startswith("load "):
+  p=Path(cmd[5:]);mode=p.name
+  executed,skipped={"full":(8,0),"partial":(1,7),"short":(0,7),"excess":(0,9),
+   "bool-executed":(False,8),"float-executed":(0.0,8),"string-executed":("0",8),
+   "bool-skipped":(0,True),"float-skipped":(0,8.0),"string-skipped":(0,"8")}.get(mode,(0,8))
+  row=dict(event="reload",ok=True,requires_device_recreation=mode=="recreate",exit_code=0,
+   package_sha256=sha(),reused_resources=0 if mode=="no-reuse" else 12,
+   executed_init_dispatches=executed,skipped_init_dispatches=skipped)
+  if mode=="missing-executed":del row["executed_init_dispatches"]
+  if mode=="missing-skipped":del row["skipped_init_dispatches"]
+  emit(**row)
+ elif cmd.startswith("render "):
+  tick=int(cmd.split()[1]);count+=1;color=float(count==2)
+  (folder/f"tick_{tick}.rgba32f").write_bytes(struct.pack("<4f",color,color,color,1))
+  stats.write_text(json.dumps(dict(**adapter,package_sha256=sha(),fence_retired=True,width=1,height=1,
+   session_renders=count,frames_rendered=count,post_initialization_allocation_violation=False)))
+  emit(event="rendered",ok=True,tick=tick,capture=True,stats=True,exit_code=0)
+ elif cmd=="quit":
+  emit(event="shutdown",ok=True,fence_retired=True,session_renders=count);break
+''', encoding="utf-8")
+    original = tmp_path / "original"; original.write_bytes(b"original")
+    popen = subprocess.Popen
+    monkeypatch.setattr(native.subprocess, "Popen", lambda argv, **kw: popen([sys.executable, *argv], **kw))
+    modes = ("edited", "full", "partial", "short", "excess", "missing-executed", "missing-skipped",
+             "bool-executed", "bool-skipped", "float-executed", "float-skipped",
+             "string-executed", "string-skipped", "recreate", "no-reuse")
+    for mode in modes:
+        edited = tmp_path / mode; edited.write_bytes(mode.encode())
+        receipt = {"sessions": [], "frames_submitted": 0, "frames_captured": 0}
+        folder = tmp_path / ("capture-" + mode)
+        def run():
+            return native.capture_session(driver, original, (0, 0), folder, receipt, time.monotonic() + 10,
+                extent=(1, 1), frame_budget=30, reload_after_first=(edited, 8), reload_expected_init_counts=(0, 8))
+        if mode == "edited":
+            body = run()
+            assert (body["reload"]["executed_init_dispatches"], body["reload"]["skipped_init_dispatches"]) == (0, 8)
+            assert receipt["frames_submitted"] == receipt["frames_captured"] == 2
+            assert [event["event"] for event in body["events"]] == ["ready", "rendered", "reload", "rendered", "shutdown"]
+        else:
+            with pytest.raises(ValueError, match="expected reload INIT counts"):
+                run()
+            assert receipt["frames_submitted"] == receipt["frames_captured"] == 1
+            assert (folder / "before-edit.rgba32f").read_bytes() == struct.pack("<4f", 0, 0, 0, 1)
+            assert (folder / "stderr.log").read_text().splitlines() == ["render 0", "load " + str(edited.resolve()), "quit"]
+            assert [event["event"] for event in json.loads((folder / "events.json").read_bytes())] == ["ready", "rendered", "reload"]
+            assert receipt["sessions"][0]["captures"][0]["sha256"] == native.digest(folder / "before-edit.rgba32f")
+    # Invalid expectations fail before launching any subprocess, and never
+    # grant permission to skip an unspecified or differently sized INIT bank.
+    monkeypatch.setattr(native.subprocess, "Popen", lambda *a, **k: pytest.fail("invalid override launched a reader"))
+    invalid = ([0, 8], (), (0,), (0, 8, 0), (False, 8), (0, True), (0.0, 8), (0, 8.0),
+               ("0", 8), (0, "8"), (-1, 9), (9, -1), (0, 7), (0, 9), 8, "0,8")
+    for index, counts in enumerate(invalid):
+        with pytest.raises(ValueError, match="invalid expected INIT counts"):
+            native.capture_session(driver, original, (0, 0), tmp_path / f"invalid-{index}",
+                {"sessions": [], "frames_submitted": 0, "frames_captured": 0}, time.monotonic() + 10,
+                reload_after_first=(edited, 8), reload_expected_init_counts=counts)
+    with pytest.raises(ValueError, match="invalid expected INIT counts"):
+        native.capture_session(driver, original, (0,), tmp_path / "without-reload",
+            {"sessions": [], "frames_submitted": 0, "frames_captured": 0}, time.monotonic() + 10,
+            reload_expected_init_counts=(0, 8))
