@@ -45,7 +45,7 @@ Reference equivalence remains `unreviewed` until concrete operators/subgraphs ar
 | Deformation and procedural displacement | `restricted_fixture` | `partial` | 2 |
 | Repetition and procedural instancing | `restricted_fixture` | `partial` | 2 |
 | Scene objects, identity and heterogeneous composition | `restricted_fixture` | `partial` | 1 |
-| Rigid transforms and articulated part animation | `planned` | `partial` | 1 |
+| Rigid transforms and articulated part animation | `implemented` | `partial` | 1 |
 | Time, curves, cues and action-time mapping | `implemented` | `partial` | 1 |
 | Camera pose, paths and shots | `restricted_fixture` | `partial` | 1 |
 | Material description and effective surface shading | `implemented` | `partial` | 1 |

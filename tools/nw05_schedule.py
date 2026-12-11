@@ -607,7 +607,8 @@ def build_logical_schedule(
                 "compute.nw06.retained_init", "graphics.nw06.retained_surface",
                 "compute.nw06.retained_init.v2", "graphics.nw06.retained_surface.v2",
                 "compute.nw06.retained_init.v3", "graphics.nw06.retained_surface.v3",
-                "compute.nw06.retained_init.v4", "graphics.nw06.retained_surface.v4"} else None
+                "compute.nw06.retained_init.v4", "graphics.nw06.retained_surface.v4",
+                "compute.nw06.retained_init.v5", "graphics.nw06.retained_surface.v5"} else None
             retained_bound.clear()
         elif opcode in {
             "init.set_descriptor_table",

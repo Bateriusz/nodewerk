@@ -64,6 +64,9 @@ The multipart consumer still builds its existing mips from packed 8-bit
 values. This Stage A producer extension does not alter that consumer. The
 separate [Stage B static retained consumer](nw06-retained-images.md#static-mesh-and-procedural-image-consumer-v3)
 retains source15 channels through mip reduction and adds lit static meshes.
+The [Stage C affine consumer](nw06-retained-images.md#finite-affine-motion-for-the-source15-consumer-v5)
+binds finite translation/rotation tracks to that same initialized image and
+assembly. It keeps the producer, source15 mips and post-light sampler unchanged.
 
 ## Editable examples and source boundary
 
@@ -82,8 +85,10 @@ proposal status describes the original trace, not an execution result.
 
 ### BWSquare fixture attribution and license
 
-`bwsquare-producer-source.nwgraph`, `bwsquare-static-source.nwgraph`, and the
-selected BWSquare content in `source-spec.json` and `static-lit-spec.json` adapt **fr-038: theta**, final version 1.01, by **Farbrausch**.
+`bwsquare-producer-source.nwgraph`, `bwsquare-static-source.nwgraph`,
+`bwsquare-motion-source.nwgraph`, and the selected BWSquare content in
+`source-spec.json`, `static-lit-spec.json` and `motion-lit-spec.json` adapt
+**fr-038: theta**, final version 1.01, by **Farbrausch**.
 Retain the [original credits](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/data/theta/readme.txt),
 also reproduced in the [Theta attribution](../samples/theta/README.md#attribution-and-license-for-this-sample-and-its-packaged-content).
 The upstream [license notice](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/data/theta/LICENSE)
@@ -94,6 +99,17 @@ chain into an editable typed procedural recipe, records numerical controls,
 and displays it through a neutral multipart consumer. Stage B also adapts the
 static six-cube branch, its authored UV0 and source15 mips into an editable
 assembly with explicit inspection camera/light and a modern max-four sampler.
+Stage C adapts the selected version-13 `theta_final.k` hierarchy
+Cube81 → Transform570 → Multiply577 → Transform585 → Add588 → Transform589
+→ Viewport590 for beats `[48,64)`. The model rotation/translation and common
+translation use the traced linear roundabout, basspound2 and poundecho curves,
+including the float32 `.166` rotation step and phase resets. Its declared
+rational tick adapter and local coordinate frame are modern Nodewerk
+contracts. The selected camera590 endpoint curve is retained; two light rows
+are explicitly inspection settings. The remaining Add588 branches, original
+complete light execution, transitions and full 609-beat film remain outside
+this adaptation. The complete bounded source trace and R2 motion design are
+bound by [support #193](https://github.com/Bateriusz/nodewerk/issues/193).
 The original authors
 have not endorsed this adaptation. The independently authored neutral/control
 fixtures and Nodewerk engine software retain their repository licenses.
@@ -101,9 +117,11 @@ fixtures and Nodewerk engine software retain their repository licenses.
 See [support issue #180](https://github.com/Bateriusz/nodewerk/issues/180) for
 the accepted Stage A scope and independent design dispositions.
 
-Its ordinary minified display uses the legacy consumer mips. Only selected
-level-0 producer values are the BWSquare parity claim. The source material,
-lighting, geometry placement and full Gen2 composition remain outside this
-increment. The [bounded native witness](ci/channels15-native.md) uses the
+Stage A's ordinary minified display uses the legacy consumer mips. Its
+BWSquare parity claim covers the selected level-0 producer values. Source
+material, lighting, geometry placement and full Gen2 composition remain
+outside Stage A; the retained consumer documents the separate Stage B/C
+scope. The [bounded native witness](ci/channels15-native.md) uses the
 existing Bunt/Theta reader and the existing `windows-native-proofs` job;
-portable export checks do not claim DXIL compilation or native execution.
+portable source/export controls do not establish native pixels. Actual DXC,
+Windows observations and physical acceptance retain their separate evidence.

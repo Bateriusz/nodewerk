@@ -45,7 +45,17 @@ V4 = "4.0.0"
 V4_OPERATORS = {"nw.render.retained_passes": V2_OPERATORS["nw.render.retained_passes"]}
 
 
+V5 = "5.0.0"
+V5_OPERATORS = {"nw.render.retained_passes": (*V3_OPERATORS["nw.render.retained_passes"][:2], {
+    **V3_OPERATORS["nw.render.retained_passes"][2],
+    "model_transform": ("scene", "cpu"), "scene_translation": ("scene", "cpu")},
+    V3_OPERATORS["nw.render.retained_passes"][3])}
+V5_OPTIONAL_INPUTS = {"nw.render.retained_passes": frozenset({"scene_translation"})}
+
+
 def operator_specs(version):
+    if version == V5:
+        return V5_OPERATORS
     if version == V4:
         return V4_OPERATORS
     if version == V3:

@@ -281,7 +281,7 @@ def test_caller_runs_only_the_required_three_sessions_and_stops_before_next_capt
     calls = []
     def capture(reader, package, ticks, folder, observed, shared_deadline, **options):
         assert observed is receipt and shared_deadline == deadline
-        assert options["extent"] == (64, 64) and options["frame_budget"] == 8
+        assert options["extent"] == (64, 64) and options["frame_budget"] == 13
         assert options["validation"] is True and options["observe_native_failure"] is True
         calls.append((package, ticks, options["reload_after_first"]))
         receipt["sessions"].append({"unit_protocol_only": True})
@@ -351,7 +351,8 @@ def test_workflow_and_caller_select_exact_fixture_shared_and_mixed_plans():
     fixtures = {"fixtures/graphs/channels15/" + name for name in (
         "neutral-colors.nwgraph", "neutral-colors-edited.nwgraph", "bwsquare-producer-source.nwgraph",
         "legacy-route-control.nwgraph", "source-spec.json", "neutral-static-lit.nwgraph",
-        "neutral-static-lit-edited.nwgraph", "bwsquare-static-source.nwgraph", "static-lit-spec.json")}
+        "neutral-static-lit-edited.nwgraph", "bwsquare-static-source.nwgraph", "static-lit-spec.json",
+        "neutral-motion-lit.nwgraph", "bwsquare-motion-source.nwgraph", "motion-lit-spec.json")}
     assert native.PROOF_INPUTS == fixtures
     cases = [([path], True, False, True, True) for path in sorted(fixtures)] + [
         (["tools/nw06_multipart.py"], True, True, True, True),
@@ -447,7 +448,7 @@ def test_static_frozen_inputs_and_neutral_source_comparators():
         raw = (ROOT / path).read_bytes()
         assert native.sha(raw) == digest and b'\r' not in raw
     assert STATIC_SPEC['provenance']['design_issue'] == 186
-    assert native.FRAME_BUDGET == 8 and native.CAPTURE_BYTES == 1490944
+    assert native.FRAME_BUDGET == 13 and native.CAPTURE_BYTES == 3506176
     assert native.COMMAND_SECONDS == 360 and native.CLEANUP_SECONDS == 20
     assert native.check_static_neutral(static_control_frame(), STATIC_SPEC)['interior_rgba8'][0] == [66, 130, 194, 255]
     assert native.check_static_neutral(static_control_frame(edited=True), STATIC_SPEC, edited=True)['interior_rgba8'][0] == [98, 194, 34, 255]
@@ -520,7 +521,7 @@ def test_eight_frames_six_sessions_share_deadline_and_stop_at_first_static_failu
     deadline = native.time.monotonic() + 30
     calls = []
     def capture(reader, package, ticks, folder, observed, shared_deadline, **options):
-        assert observed is receipt and shared_deadline == deadline and options['frame_budget'] == 8
+        assert observed is receipt and shared_deadline == deadline and options['frame_budget'] == 13
         assert options['validation'] and options['observe_native_failure']
         extent = (64, 64) if package in (paths['a'], paths['ae'], paths['ap']) else (256, 192) if package == paths['bs'] else (96, 96)
         assert options['extent'] == extent
@@ -552,7 +553,7 @@ def test_eight_frames_six_sessions_share_deadline_and_stop_at_first_static_failu
         assert [row[0] for row in calls] == [paths[name] for name in ('a', 'ae', 'ap', 'b', 'be', 'bs')]
         assert calls[3][2] == (paths['be'], 27)
         assert len(receipt['semantic_controls']) == 8
-        assert sum(path.stat().st_size for path in tmp_path.glob('*/*.rgba32f')) == native.CAPTURE_BYTES
+        assert sum(path.stat().st_size for path in tmp_path.glob('*/*.rgba32f')) == 1490944
     else:
         reason = {'first-static': 'static original color region', 'cold-static': 'reload differs', 'source-static': 'nonopaque'}[failure]
         with pytest.raises(ValueError, match=reason):

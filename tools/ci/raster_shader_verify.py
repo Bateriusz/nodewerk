@@ -76,6 +76,14 @@ def role_contract(entry, target, group, family):
             expected = ("ps_6_0",(1,1,1),retained.V4_SURFACE)
         elif entry in image_entries-{ "RetainedStaticCS" }:
             expected = ("cs_6_0",(64,1,1),retained.V4_INIT)
+    # RDL5 reuses only the closed static source15 role grammar. Motion lives
+    # in the existing camera/shadow vertex roles, never a new compute stage.
+    if family in retained.V5_FAMILIES:
+        original = ROLES.get(entry)
+        if entry in static_entries and original is not None:
+            expected = (*original[:2], original[2]+".v5")
+        elif entry in image_entries:
+            expected = ("cs_6_0", (64,1,1), retained.V5_INIT)
     need(expected==(target,tuple(group),family),
          "unsupported entry, target, thread group or family")
     return entry.encode("ascii")

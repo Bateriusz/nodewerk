@@ -58,8 +58,14 @@ Neither a black frame nor the wrapped result certifies the raw clock.
 
 The donor authority is the complete [qualified Bunt opening graph](https://github.com/Bateriusz/nodewerk/blob/f62341039c856b4b9dc079176ca41bdcd002de82/samples/candytron-opening/bunt.nwgraph), not selected fields or a second local copy.
 The live child is explicitly pinned to SHA-256
-`ef79d55112a9ae93afbbf845928a406512a1b670245cc945c85277363fd29576`, the
-228,324-byte raster source admitted by [issue #184](https://github.com/Bateriusz/nodewerk/issues/184).
+`c60926656921fc80d2e819bbb79e34fc5c106e07cff4b736eb1c30d315d045f1`, the
+228,651-byte mixed-light raster source promoted by
+[issue #194](https://github.com/Bateriusz/nodewerk/issues/194). It matches
+`fixtures/nw06/raster-lighting/source-room-linked.nwgraph`. This separately
+adopts the reviewed directional light and the explicit parent-transform
+correction to the point position. Geometry, camera, projection and late
+color remain the source established by
+[issue #184](https://github.com/Bateriusz/nodewerk/issues/184).
 The sample verifier inspects its actual second-pass track and unchanged late
 layer. It authenticates SHA-256 over Git LF bytes, then parses those same
 bytes. It also accepts a uniform CRLF checkout by converting
@@ -76,12 +82,17 @@ SHA-256 `48864d448e0d44cf677b56dce2016ace6df8e614b4d45198616d20e39eda60e4`,
 and supplies the independent original Spline 11 oracle. The current master,
 other thirteen children and score retain their fifteen exact live-path
 checks against that authority. Only the live start004 child has the separate
-admitted pin and equality check against the reviewed fixture. The original
-manifest is not resealed to describe the replacement.
+admitted pin and equality check against the reviewed mixed-light fixture.
+The original manifest is not resealed to describe the replacement. The old
+228,324-byte projection fixture retains SHA-256
+`ef79d55112a9ae93afbbf845928a406512a1b670245cc945c85277363fd29576` and remains
+the historical point-light input for projection and legacy shader/digest
+checks. Its reference bytes and `legacy-shaders.json` are unchanged.
 
-This child now activates the published projection operator in the ordinary
-film. The room remains partial: the original actor/material, complete lighting,
-effects, font and soundtrack are not restored. The previous native fixture
+This child activates the published projection and static mixed-light
+operators in the ordinary film. The room remains partial: the original
+actor/material, effects, font and soundtrack are not restored. The bounded
+ambient/diffuse light model does not establish original-driver pixel parity. The previous native fixture
 record keeps its exact tested-source scope. The promoted child requires its
 own current actual-color direct/linked result and ordinary export/archive
 verification; portable source checks alone claim no new native or physical

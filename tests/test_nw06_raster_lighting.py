@@ -20,6 +20,10 @@ import nw06_raster_shaders as shaders
 import nw08_editor as editor
 
 FIXTURES = ROOT / "fixtures/nw06/raster-lighting"
+# Manifest keys retain their original source identity after production promotion.
+# The old point-only source and its expected digests are never resealed to v2.
+LEGACY_SOURCES = {"samples/candytron/start004.nwgraph":
+                  ROOT / "fixtures/whole_film/candytron-start004-raster/start004-projection.nwgraph"}
 
 
 def load(name="neutral-mixed"):
@@ -105,7 +109,7 @@ def test_real_native_and_python_reject_wrong_light_versions_and_classes(native_h
 def test_native_legacy_point_and_instanced_directional_digests_are_unchanged(native_helper, path, expected):
     # Measured at the preceding published head 9909e1a, before tightening only
     # invalid light edges. Valid v1 contracts and canonical bytes stay intact.
-    result = native(native_helper, "digest", ROOT / path)
+    result = native(native_helper, "digest", LEGACY_SOURCES.get(path, ROOT / path))
     assert result.returncode == 0 and result.stdout.strip() == "sha256:v1:" + expected
 
 
@@ -341,7 +345,7 @@ def test_real_editable_sources_select_the_declared_light_classes(name, point, di
 
 def test_existing_bunt_and_start004_shader_roles_are_byte_exact():
     for path, baseline in json.loads((FIXTURES / "legacy-shaders.json").read_text()).items():
-        source = ROOT / path
+        source = LEGACY_SOURCES.get(path, ROOT / path)
         assert hashlib.sha256(source.read_bytes()).hexdigest() == baseline["source_sha256"]
         actual = [{"shader_id": row.shader_id, "entry": row.generated.entry_point,
                    "family": row.generated.family, "source_sha256": row.generated.hlsl_sha256}

@@ -109,13 +109,23 @@ soundtrack is embedded.
 
 ## `start004`: projected raster room and three local phases
 
-The existing `start004.nwgraph` now uses the source-selected procedural raster
-room admitted in [issue #184](https://github.com/Bateriusz/nodewerk/issues/184).
-It replaces the earlier box/subtract SDF environment study with the published
-ordinary subdivision, nested SRT and two-pass material operators. The source
-is byte-identical to the reviewed projection fixture, SHA-256
-`ef79d55112a9ae93afbbf845928a406512a1b670245cc945c85277363fd29576`.
+The existing `start004.nwgraph` uses the source-selected procedural raster
+room introduced by [issue #184](https://github.com/Bateriusz/nodewerk/issues/184)
+with ordinary subdivision, nested SRT and two-pass material operators.
+The separate [issue #194 lighting promotion](https://github.com/Bateriusz/nodewerk/issues/194)
+adopts the reviewed static directional plus point source through
+`nw.render.raster_passes@2.0.0`. Its 228,651 bytes match
+`fixtures/nw06/raster-lighting/source-room-linked.nwgraph`, SHA-256
+`c60926656921fc80d2e819bbb79e34fc5c106e07cff4b736eb1c30d315d045f1`.
 The master still refers to the same child name at the same three cuts.
+
+The directional light preserves the source-derived world emission, diffuse,
+ambient and amplitude. Separately, the point position
+`(3.407501220703125,4.40447998046875,-0.3730371594429016)` includes its common
+parent transform; its range, color and amplitude retain their previous values.
+The old point-only projection fixture remains unchanged for historical and
+legacy compatibility checks. See the [lighting recipe](../../docs/nw06-raster-lighting.md)
+for the editable parameters and the bounded ambient/diffuse contract.
 
 The signed (1,2,2)-tessellated box receives two alpha-1 subdivisions with
 smooth-sine normals. Its three room transforms retain the original order;
@@ -163,22 +173,24 @@ The three expanded modeled RGB8 byte stream digests, in master order, are:
 The unchanged source diffuse factor multiplies this raster room at the
 existing output hook. Production retains the actual Spline 11 layer; the
 constant-white material-motion witness is a separate comparison input.
-The original actor and its material, original directional plus point-light
-arrangement, FXBlur8/FXWideBlur/FXColor/FXMerge, and framebuffer gamma and
-quantization remain incomplete. This room uses the existing point-only
-lighting witness and independently authored polygonal glyphs, not Arial.
+The original actor and its material, FXBlur8/FXWideBlur/FXColor/FXMerge,
+and original framebuffer gamma and quantization remain incomplete. The
+static source-derived light pair covers ambient and diffuse lighting; it
+does not establish original-driver pixel parity. The glyphs remain an
+independently authored polygonal substitution for Arial.
 In particular Spline 9 and 10 drive the
 [label 42 actor transform](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L2837-L2851),
 not the room. The selected actor source has animation off and phase zero;
 this room increment does not establish a need for a new skinning or extrusion
 operator. It improves room coverage without claiming a restored shot.
 
-The existing native caller retains its white direct/linked motion and neutral
-controls. Current actual-color direct/linked observation and ordinary Windows
-export/archive verification are required for this promoted source. The earlier
-21-frame fixture result belongs to its original tested revision and does not
-qualify this production replacement. Full image, soundtrack and physical
-audiovisual acceptance remain open under #113.
+The existing native callers retain all 22 lighting observations and all
+23 projection, motion, neutral and actual-color observations. The latter
+bind the promoted source to the current full 20-cue film. Ordinary Windows
+export/archive verification is also required. Historical point-only results
+belong to their tested sources and do not qualify this lighting replacement.
+Full image, soundtrack and physical audiovisual acceptance remain open
+under #113.
 
 ## `start`: an editable camera path for beats 72–84.5
 

@@ -5481,7 +5481,8 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                     [&](const auto& p) {
                         if (p.name != name) return false;
                         if (raster_table) return p.type == package::kRasterPartsType;
-                        if (retained_table) return p.type == (upload_target.pass_family == package::kRetainedInitV4
+                        if (retained_table) return p.type == (upload_target.pass_family == package::kRetainedInitV5
+                            ? package::kRetainedDrawsTypeV5 : upload_target.pass_family == package::kRetainedInitV4
                             ? package::kRetainedDrawsTypeV4 : upload_target.pass_family == package::kRetainedInitV3
                             ? package::kRetainedDrawsTypeV3 : upload_target.pass_family == package::kRetainedInitV2
                             ? package::kRetainedDrawsTypeV2 : package::kRetainedDrawsType);
@@ -7786,6 +7787,12 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
             std::fflush(stderr);
         }
 #endif
+#if defined(NW191_DIAGNOSTIC_BATCH)
+        // Keep the ordinary frame wait source marker intact for the NW-08
+        // authoring overlay; only the diagnostic build adds these receipts.
+        ::nw191::mark("FenceRetirement","begin",state->adapter,state->device);
+        const auto nw191_frame_wait_begin=::nw191::qpc();
+#endif
 #if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
         // Only the explicit hosted WARP Common fallback control observes this
         // fence. A timed-out frame still fails, even if it later retires.
@@ -7794,16 +7801,18 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
                                   !whole_dxr_requested_;
         Nw23WarpFenceTrace warp_trace{};
 #endif
-#if defined(NW191_DIAGNOSTIC_BATCH)
-        const ExitCode wait = NW191_RETIRE(WaitForFenceValue(
-            state->fence, fence_value, state->fence_event, kFenceTimeoutMs));
-#else
         const ExitCode wait = WaitForFenceValue(
             state->fence, fence_value, state->fence_event, kFenceTimeoutMs
 #if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
             , warp_control ? &warp_trace : nullptr
 #endif
         );
+#if defined(NW191_DIAGNOSTIC_BATCH)
+        ::nw191::mark("FenceRetirement","end",state->adapter,state->device,
+                      wait==ExitCode::Success?S_OK:E_FAIL,0,0,::nw191::qpc()-nw191_frame_wait_begin);
+        std::printf("NW191 {\"event\":\"fence\",\"ordinal\":%u,\"exit\":%u}\n",
+                    ::nw191::ordinal,static_cast<unsigned int>(wait));
+        std::fflush(stdout);
 #endif
         if (wait != ExitCode::Success) {
 #if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR

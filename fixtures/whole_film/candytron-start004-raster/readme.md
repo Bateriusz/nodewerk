@@ -17,16 +17,22 @@ Interpolation rounds the complete signed affine value to nearest-even Q16.
 Version 1 was an unshipped source fixture and is no longer admitted. The
 player clock, package ABI, other material channels and original late RGB
 layer are unchanged. Reusable arithmetic controls are in
-`tests/test_nw06_projection_track.py`; actual native qualification remains open.
+`tests/test_nw06_projection_track.py`. Native results retain their exact
+recorded source and claim scope.
 
 The test stages a disposable same-directory companion film from the exact
 authority manifest and replaces only clip_02, clip_08 and clip_11 production
 references. It never modifies or enrolls a production sample. The separate
-[issue #184 promotion](https://github.com/Bateriusz/nodewerk/issues/184) places
-these exact actual-color bytes at the existing production path
-`samples/candytron/start004.nwgraph`. The immutable original manifest and SDF
-Spline 11 oracle remain unchanged; both live and fixture bytes must match the
-explicit admitted pin. A separate neutral gap control leaves the middle
+[issue #184 promotion](https://github.com/Bateriusz/nodewerk/issues/184) originally
+placed these exact actual-color bytes at `samples/candytron/start004.nwgraph`.
+The later [issue #194 lighting promotion](https://github.com/Bateriusz/nodewerk/issues/194)
+uses a separate admitted mixed-light reference at
+`fixtures/nw06/raster-lighting/source-room-linked.nwgraph`. This old point-only
+fixture remains byte-identical and supplies historical projection and legacy
+shader/digest controls. The original manifest and SDF Spline 11 oracle also
+remain unchanged. Historical and mixed-light companions each compare with
+their matching real-name source; the current live source has its own literal
+pin and reference equality. A separate neutral gap control leaves the middle
 track window unassigned.
 
 Run `python -m pytest -q tests/test_nw06_start004_projection.py`. The checks
