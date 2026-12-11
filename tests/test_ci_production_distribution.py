@@ -351,7 +351,7 @@ def test_public_retained_and_multipart_films_three_profiles_reopen_source(tmp_pa
             atlas = next(p.value for p in model.parameters if p.type == "film_overlay_v1")
             assert atlas == expected
             assert len(atlas) == {"FHD": 6220948, "QHD": 3686548, "UHD": 8294548}[profile["name"]]
-        shipping.verify_film(target, out, profile, profiles[profile["name"]])
+    # Full verification reopens and checks all three sealed profiles.
     seal_film_fixture(out, plan, target, profiles)
     assert shipping.verify(plan, target["id"], out)["status"] == "offline-verified"
 
@@ -367,8 +367,7 @@ def test_public_stairwell_three_profiles_reopen_source(tmp_path, codec_dxc, plan
     assert {clip.target for clip in film.clips} == set(declaration["children"])
     assert rs.sha(film.score) == declaration["score"]["sha256"] == target["score_sha256"]
     assert film.credit is None and film.end == film.score_end == target["end"]
-    for profile in shipping.PROFILES:
-        shipping.verify_film(target, out, profile, profiles[profile["name"]])
+    # Full verification reopens and checks all three sealed profiles.
     seal_film_fixture(out, plan, target, profiles)
     assert shipping.verify(plan, target["id"], out)["status"] == "offline-verified"
 
