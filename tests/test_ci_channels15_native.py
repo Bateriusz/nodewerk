@@ -388,8 +388,8 @@ def test_workflow_requires_source_setup_and_retains_only_selected_attempted_evid
         assert not workflow_if(observe, actual, setup=state)
     assert not workflow_if(observe, actual, cancelled=True)
     assert "!cancelled()" in observe and "success()" not in observe
-    assert job.index("id: planned_native_source") < job.index("id: pinned_native_setup") < job.index("Run sixteen bounded Bunt")
-    assert job.index("Run sixteen bounded Bunt") < job.index("id: channels15_native\n") < job.index("id: channels15_native_evidence")
+    assert job.index("id: planned_native_source") < job.index("id: pinned_native_setup") < job.index("python tools/ci/bunt_raster_native.py")
+    assert job.index("python tools/ci/bunt_raster_native.py") < job.index("id: channels15_native\n") < job.index("id: channels15_native_evidence")
     assert job.index("id: channels15_native_evidence") < job.index("Observe the retained Debris")
     assert '"selected=true" >> $env:GITHUB_OUTPUT' in observe and '"attempted=true" >> $env:GITHUB_OUTPUT' in observe
     assert observe.index('"attempted=true"') < observe.index("$dxc =") < observe.index("python tools/ci/channels15_native.py")
