@@ -13,13 +13,14 @@ import zipfile
 
 import pytest
 
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
 import nw03_compiler as compiler
 import nw06_retained as retained
 import nw06_retained_geometry_recipe as recipe
 import nw06_retained_mesh as mesh
 import nw06_retained_shaders as shaders
 
-ROOT = Path(__file__).resolve().parents[1]
 DEBRIS = ROOT / "samples/debris-village-study/retained-facades.nwgraph"
 NEUTRAL = ROOT / "fixtures/nw06/retained-clothing/dual-receiver-fhd.nwgraph"
 
@@ -31,6 +32,15 @@ def rows(payload, ordinal, width):
 
 def test_source_recipe_shares_producer_kernel_while_preserving_literal_hlsl():
     scene = retained.read(compiler.load_graph(DEBRIS))
+    assert scene.geometry_recipes
+    raw = DEBRIS.read_bytes()
+    marked = b"nw.render.retained_passes@8.0.0"
+    assert raw.count(marked) == 1
+    legacy_bytes = raw.replace(marked, b"nw.render.retained_passes@2.0.0")
+    assert sha256(legacy_bytes).hexdigest() == "a1552ea83399fc43c5516ceedc8945fdc60dba86e1fe2ec0932193961980de23"
+    legacy, diagnostics = compiler.parse_graph_text(legacy_bytes.decode("utf-8"))
+    assert not diagnostics
+    assert retained.read(legacy) == replace(scene, geometry_recipes=False)
     a, b = [shaders.recipe_producer(bank, index) for index, bank in enumerate(scene.producers)]
     assert a[0] == b[0]
     assert a[1] != b[1]

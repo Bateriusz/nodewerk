@@ -324,6 +324,8 @@ def test_public_retained_and_multipart_films_three_profiles_reopen_source(tmp_pa
             bank, = retained.banks
             assert bank.version == 2
             assert (bank.width, bank.height) == extent
+            sidecars = [p for p in model.parameters if p.type == "retained_geometry_recipe_v1"]
+            assert len(sidecars) == 3 and {p.parameter_id for p in sidecars} <= bank.resources
             cameras = [r for r in model.resources if r.resource_id in bank.resources
                        and r.pass_family == retained_abi.V2_SURFACE and r.binding_slot in (2, 3)]
             assert {r.binding_slot for r in cameras} == {2, 3}
@@ -604,8 +606,6 @@ def test_recipe_release_rejects_resealed_source_bytes_and_wrong_fingerprint(tmp_
     out = tmp_path / "delivery"
     source = out / "source/samples/debris-village-study"
     shutil.copytree(ROOT / "samples/debris-village-study", source)
-    child = source / "retained-facades.nwgraph"
-    child.write_text(child.read_text().replace("nw.render.retained_passes@2.0.0", "nw.render.retained_passes@8.0.0"))
     document, film = shipping.read_film(target, out)
     profile = shipping.PROFILES[0]
     exported = tmp_path / "exported"

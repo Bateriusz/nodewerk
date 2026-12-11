@@ -16,8 +16,9 @@ dependencies, runtime forks, optional vendor feature, or media files.
 
 `retained-facades.nwgraph` is the full editable RDL2 child for source event
 109/root 9991 at beats [1136,1184). It keeps the red producer and adds the actual
-clothing producer and its separate fragment receiver. The original
-The original RDL1 source bytes are retained in
+clothing producer and its separate fragment receiver. The renderer
+`nw.render.retained_passes@8.0.0` selects data-backed geometry for ordinary
+initialization. The original RDL1 source bytes are retained in
 `fixtures/nw06/retained-clothing/full-red-v1.nwgraph`. This compatibility fixture
 is separate from the shipped master and its declared child inventory.
 
