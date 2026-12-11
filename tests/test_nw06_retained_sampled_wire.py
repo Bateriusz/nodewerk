@@ -74,6 +74,15 @@ def two_map_document():
     return document
 
 
+def first_map_document():
+    document = sampled_document()
+    render = document.nodes["render"]
+    for primary,auxiliary in (("mesh","mesh_aux"),("texture","texture_aux")):
+        render.inputs[primary],render.inputs[auxiliary] = render.inputs[auxiliary],render.inputs[primary]
+    render.params["observed_image"] = ["0"]
+    return document
+
+
 def maximum_image_document():
     document = single_sampled_document()
     recipe = json_parameter(document,"pattern","recipe")
@@ -94,15 +103,28 @@ def repeated_sampled_pass_document():
     return document
 
 
+def maximum_rows_document():
+    document = single_sampled_document()
+    assembly = json_parameter(document,"house_aux","recipe")
+    sampled = deepcopy(assembly["placements"][-1])
+    assembly["placements"] = assembly["placements"][:1]+[
+        {**deepcopy(sampled),"source_pass":i} for i in range(63)]
+    assembly["range_order"] = [[1,0]]+[[15704,i] for i in range(63)]
+    set_json(document,"house_aux","recipe",assembly)
+    return document
+
+
 @pytest.mark.parametrize("document,expected_maps,omitted", [
     (lambda:sampled_document("proposed-neutral"), (None,(64,64,1,15704)), 0),
     (sampled_document, (None,(64,64,1,15704)), 0),
     (lambda:sampled_document("proposed-source-edited"), (None,(64,64,1,15704)), 0),
+    (first_map_document, ((64,64,1,15704),None), 0),
     (single_sampled_document, ((64,64,1,15704),), 0),
     (lambda:single_sampled_document(sampled_only=True,material=0), ((64,64,1,0),), 1),
     (two_map_document, ((32,16,1,15704),(64,64,1,15704)), 0),
     (maximum_image_document, ((1024,512,2,15704),), 0),
     (repeated_sampled_pass_document, ((64,64,1,15704),), 1),
+    (maximum_rows_document, ((64,64,1,15704),), 0),
 ])
 def test_rdl4_source_lowering_reader_and_init_lifetimes(document, expected_maps, omitted):
     model = standalone(document=document())
@@ -113,6 +135,8 @@ def test_rdl4_source_lowering_reader_and_init_lifetimes(document, expected_maps,
     assert len(bank.resources) == 21+len(bank.rows)+6*count+3*mapped
     assert len(bank.roots) == 9+5*count+2*mapped-omitted
     assert len(table.value) == 64+128*len(bank.rows)
+    if document is maximum_rows_document:
+        assert len(bank.rows) == 80 and len(table.value) == 10304
     data = wire.encode_package(model)
     assert wire.encode_package(wire.decode_package(data,allow_dev=True)) == data
     planned = schedule.build_logical_schedule(model,frames_in_flight=2)
@@ -120,7 +144,8 @@ def test_rdl4_source_lowering_reader_and_init_lifetimes(document, expected_maps,
         if resource.name in ("sampled_image","sampled_work_a","sampled_work_b"):
             assert resource.access and all(a.phase == "initialization" for a in resource.access)
             if resource.name == "sampled_image":
-                assert any(a.opcode == "init.execute_indirect" and a.access == "read" for a in resource.access)
+                assert any(a.opcode == "init.execute_indirect" and a.access == "read" and
+                           a.state == "PIXEL_SHADER_RESOURCE" for a in resource.access)
     image_stages = [s for s in model.shaders if s.entry_point.startswith("RetainedImage")]
     if expected_maps == ((1024,512,2,15704),): assert len(image_stages) == 29
     if omitted:
@@ -169,13 +194,98 @@ def rdl4_mutations(model):
         yield "ordinary-with-map",alter_table(model,64+128*ordinary+4*abi.IMAGE,bank.rows[sample].retained)
     yield "old-table-type",replace(model,parameters=[replace(p,type=abi.V2_TABLE_TYPE) if p == table else p for p in model.parameters])
     yield "table-trailing-byte",replace(model,parameters=[replace(p,value=p.value+b"\0") if p == table else p for p in model.parameters])
+    samples = [i for i,row in enumerate(bank.rows) if row.state == abi.SAMPLED_MULTIPLY2 and row.image == mapped]
+    if len(samples) > 1:
+        yield "duplicate-source-pass",alter_table(model,64+128*samples[1]+4*abi.SOURCE_PASS,bank.rows[samples[0]].reserved[1])
+
+    owned = [r for r in model.resources if r.resource_id in bank.resources]
+    for name in ("sampled_image","sampled_work_a","sampled_work_b"):
+        resource = next(r for r in owned if r.name == name)
+        yield name+"-capacity",replace(model,resources=[replace(r,size_bytes=r.size_bytes-8) if r == resource else r for r in model.resources])
+        yield name+"-v3-family",replace(model,resources=[replace(r,pass_family=abi.V3_INIT) if r == resource else r for r in model.resources])
+    root = next(r for r in model.root_signatures if r.root_signature_id in bank.roots and
+                any(b.name == "sampled_work_a" for b in r.bindings))
+    bindings = (*root.bindings[:1],replace(root.bindings[1],slot=6),*root.bindings[2:])
+    yield "work-root-register",replace(model,root_signatures=[replace(r,bindings=bindings) if r == root else r for r in model.root_signatures])
+    graphic = next(r for r in model.root_signatures if r.root_signature_id == bank.rows[sample].root)
+    yield "sampled-root-clock",replace(model,root_signatures=[replace(r,bindings=(wire.RootBinding("time","cbv",0,0,0),))
+                                                            if r == graphic else r for r in model.root_signatures])
+    init = list(model.initialization)
+    at = init.index(op("init.set_root_signature",("root_signature_ref",root.root_signature_id)))
+    work_a,work_b = (init[at+i].operands[-1].value for i in (1,2))
+    alias = list(init); alias[at+2] = replace(alias[at+2],operands=(*alias[at+2].operands[:2],wire.InstructionOperand("resource_ref",work_a)))
+    yield "work-bank-alias",replace(model,initialization=alias)
+    alias = list(init); alias[at+3] = replace(alias[at+3],operands=(*alias[at+3].operands[:2],wire.InstructionOperand("resource_ref",work_b)))
+    yield "packed-work-alias",replace(model,initialization=alias)
+    sample_root = init.index(op("init.set_graphics_root_signature",("root_signature_ref",graphic.root_signature_id)))
+    yield "missing-sampled-bind",replace(model,initialization=init[:sample_root+1]+init[sample_root+2:])
+    yield "missing-sampled-root",replace(model,initialization=init[:sample_root]+init[sample_root+1:])
+    target = op("init.set_render_targets",("resource_ref",bank.rows[sample].color),("resource_ref",bank.rows[sample].depth))
+    yield "second-clear",replace(model,initialization=init[:sample_root]+[target]+init[sample_root:])
+    pixel = next(s for s in model.shaders if s.shader_id == bank.rows[sample].ps)
+    yield "ordinary-sampled-PS",replace(model,shaders=[replace(s,entry_point="RetainedProducerPS") if s == pixel else s for s in model.shaders])
+    yield "old-sampled-family",replace(model,shaders=[replace(s,family=abi.V2_SURFACE) if s == pixel else s for s in model.shaders])
+    other_map = next((row.retained for row in bank.rows if row.state == abi.SAMPLED_MULTIPLY2 and row.image != mapped),None)
+    if other_map is not None:
+        borrowed = list(init)
+        borrowed[sample_root+1] = replace(borrowed[sample_root+1],operands=(
+            *borrowed[sample_root+1].operands[:2],wire.InstructionOperand("resource_ref",other_map)))
+        yield "other-producer-map",replace(model,initialization=borrowed)
+
+    for entry in ("RetainedImageWorkCS","RetainedImageStore15CS","RetainedImageMip15CS"):
+        shader = next(s for s in model.shaders if s.shader_id in bank.shaders and s.entry_point == entry)
+        site = next(i for i,inst in enumerate(init) if inst.opcode == "init.dispatch" and inst.operands[-1].value == shader.shader_id)
+        yield entry+"-missing",replace(model,initialization=init[:site-4]+init[site+1:])
+        yield entry+"-duplicate",replace(model,initialization=init[:site+1]+init[site-4:site+1]+init[site+1:])
+        wrong = list(init); wrong[site] = replace(wrong[site],operands=(replace(wrong[site].operands[0],value=0xffffffff),*wrong[site].operands[1:]))
+        yield entry+"-work-count",replace(model,initialization=wrong)
+        yield entry+"-old-family",replace(model,shaders=[replace(s,family=abi.V3_INIT) if s == shader else s for s in model.shaders])
+    store = next(s for s in model.shaders if s.shader_id in bank.shaders and s.entry_point == "RetainedImageStore15CS")
+    yield "packed8-store",replace(model,shaders=[replace(s,entry_point="RasterStoreCS") if s == store else s for s in model.shaders])
+    affine = next((s for s in model.shaders if s.shader_id in bank.shaders and s.entry_point == "RetainedImageBranchAffineCS"),None)
+    if affine:
+        site = next(i for i,inst in enumerate(init) if inst.opcode == "init.dispatch" and inst.operands[-1].value == affine.shader_id)
+        removed = init[:site-4]+init[site+1:]
+        removed = [inst for inst in removed if not (inst.opcode == "init.create_pipeline" and inst.operands[0].value == affine.shader_id)]
+        yield "branch-parity",replace(model,initialization=removed,shaders=[s for s in model.shaders if s != affine])
+    blur = next((s for s in model.shaders if s.shader_id in bank.shaders and s.entry_point == "RetainedImageBlurXCS"),None)
+    if blur:
+        site = next(i for i,inst in enumerate(init) if inst.opcode == "init.dispatch" and inst.operands[-1].value == blur.shader_id)
+        yield "unpaired-blur",replace(model,initialization=init[:site-4]+init[site+1:])
+    upload = op("init.upload_resource",("resource_ref",bank.table))
+    yield "late-upload",replace(model,initialization=[inst for inst in init if inst != upload]+[upload])
+    created = init.index(op("init.create_resource",("resource_ref",work_b)))
+    yield "late-work-creation",replace(model,initialization=init[:created]+init[created+1:]+[init[created]])
+    yield "late-init-map-write",replace(model,initialization=init+init[at:at+5])
+    frame = list(model.frame)
+    start,_ = next((a,b) for a,b in proof.body_spans if tuple(frame[a:b]) == bank.body)
+    yield "frame-map-touch",replace(model,frame=frame[:start]+[op("frame.barrier",("u32",8),("resource_ref",bank.rows[sample].retained))]+frame[start:])
+    other = next((b for b in proof.banks if b.version != 4),None)
+    if other:
+        yield "foreign-retained-map",alter_table(model,64+128*sample+4*abi.IMAGE,other.rows[-1].retained)
 
 
 def test_rdl4_public_reader_rejects_malformed_header_and_typed_rows(monkeypatch):
-    for model in (standalone(document=sampled_document()), standalone(document=single_sampled_document(sampled_only=True,material=0))):
+    for document in (sampled_document, lambda:single_sampled_document(sampled_only=True,material=0),
+                     two_map_document, maximum_image_document, repeated_sampled_pass_document):
+        model = standalone(document=document())
         for name,changed in rdl4_mutations(model):
+            with pytest.raises(ValueError):
+                nwp_retained.parse_ownership(changed)
             valid, diagnostics = wire.validate_package_bytes(encode_invalid(changed,monkeypatch))
-            assert not valid and "package_retained_schedule" in {d["code"] for d in diagnostics}, (name,diagnostics)
+            # The public reader may reject a malformed descriptor/root before
+            # its retained pass; the direct owner above must reject it too.
+            assert not valid and diagnostics, (name,diagnostics)
+
+
+def test_sampled_only_bank_rejects_created_unowned_ordinary_root():
+    from nw06_export import _root_signature
+    model = standalone(document=single_sampled_document(sampled_only=True))
+    ordinary = _root_signature(abi.producer_roots(0)[1],abi.V4_SURFACE,(),flags=1)
+    changed = replace(model,root_signatures=[*model.root_signatures,ordinary],initialization=[
+        op("init.create_root_signature",("root_signature_ref",ordinary.root_signature_id)),*model.initialization])
+    with pytest.raises(ValueError,match="records left without ownership"):
+        nwp_retained.parse_ownership(changed)
 
 
 def test_rdl4_requires_init_graphics_and_preserves_version_specific_table_bounds():

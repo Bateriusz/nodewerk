@@ -63,6 +63,8 @@
         "src/common/**",
         "shaders/fixture*",
         "fixtures/graphs/**",
+        "fixtures/nw06/retained-sampled/*.nwgraph",
+        "fixtures/nw06/retained-sampled/sampled-controls.json",
         "src/audio/**",
         "fixtures/audio/**",
         "src/package/**",

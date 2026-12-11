@@ -293,6 +293,12 @@ Portable tests use explicitly synthetic comparator images, non-DXIL structural
 models and protocol-only pipes; they do not establish native pixels, physical
 parity, product appearance or GPU performance.
 
+The approved NW42 R2 [sampled INIT extension](ci/nw42-sampled-init.md) appends
+three ordinary 512-square sessions and four captures in this same command.
+The original R3 counters, predicates and 300-second deadline remain intact;
+the new `sampled_init` receipt section has its own 240-second segment. Both
+must pass under the unchanged 12-minute owning step.
+
 
 ## Static mesh and procedural image consumer (v3)
 
@@ -380,3 +386,136 @@ Stage A captures and adds neutral original/hot-edit, cold-edit and source
 Stage B captures within its unchanged shared deadline. Portable registry,
 source, export, wire and scalar controls do not establish native pixels;
 qualification and any later physical/fidelity acceptance retain their own evidence.
+
+## Sampled materials in retained INIT producers (v4)
+
+The [approved NW42 R2 contract](https://github.com/Bateriusz/nodewerk/issues/189)
+adds procedural image consumption to retained-image production. The shared
+graph, Studio, compiler, package readers, scheduler, film linker and player
+use explicit new source versions. Authored source images and geometry are
+generated during GPU initialization; final pixels or vertices are not uploaded
+as precomputed assets. The three ordinary editable consumers are in
+`fixtures/nw06/retained-sampled`.
+
+`nw.texture.render_once@3.0.0` has these exact inputs:
+
+| Input | Upstream source | Output and lifetime |
+| --- | --- | --- |
+| `mesh` | `nw.mesh.assembly@2.0.0` | `out`, initialization/logical |
+| `material_texture` | `nw.texture.channels15@2.0.0` | `out`, initialization/logical |
+
+Both sources have no inputs. The producer preserves the existing camera,
+`mips=wz3_rgba15_full` and RGB-curve controls. Its `materials` JSON has version
+2, at most 32 rows, and exactly one sampled row with this closed shape:
+
+```json
+{"id":15704,"kind":"sampled","state":"multiply2","texture_input":"material_texture","sampling":"uv0_clamp_aniso4_v1"}
+```
+
+The ID may be any material ID from 0 through 65535; 15704 is a source example,
+not an implementation switch. Every range of that material, including distinct
+`source_pass` values, consumes the same bound image. The material must own at
+least one range. Missing, duplicate, unused or foreign bindings and extra
+fields reject. Existing flat, checker and other ordinary palette rows retain
+their earlier grammar. Opaque/cutout ranges precede sampled ranges, which
+precede terminal Darken ranges. A sampled-only producer is legal and does not
+acquire an implicit neutral underlay.
+
+`nw.render.retained_passes@4.0.0` owns one or two matched retained producer and
+fragment pairs, preserving the RDL2 receiver model. Each producer is explicitly
+`render_once@2.0.0` (ordinary) or `render_once@3.0.0` (sampled); at least one is
+sampled. Each mesh assembly and fragment producer has version 2. Auxiliary
+`texture_aux` and `mesh_aux` are both present or both absent. Banks cannot share
+a source node, and unreachable nodes reject. Ordinary `nw.render.present@1.0.0`
+remains the output with its inherited frame/GPU lifetime; the renderer keeps
+its initialization/frame frequency domain. Native and Python admission enforce exact producer IDs,
+versions and output ports; compatible logical value types alone do not admit
+a different producer. Receiver materials, camera, lights, clocks, output extent,
+grade and output-view restrictions keep RDL2 semantics. `retained_level0`
+requires 512×512 and selects an owned retained image.
+
+### Sampled draw and initialization
+
+The sampled state is an unlit two-times multiplicative RGB blend:
+`source * destination_color + destination * source_color`. Alpha preserves
+the existing destination. It uses clockwise front faces/back-face culling,
+an RGBA8 target, D32 depth, LESS_EQUAL testing and no depth writes. It adds no
+alpha clip or lighting term. The explicit `RetainedSampledProducerPS` reads
+authored UV0 and one pixel SRV at `t1`; it has no time or attenuation binding.
+
+Each mapped bank first executes the existing channels15 source15 work, Store
+and mip stages. It then generates its producer geometry, sets/clears the target
+once and draws the ordered material ranges. Every row binds its owned ordinary
+or sampled graphics root and required descriptors; switching roots does not
+clear the target or depth buffer. After all ranges, the existing RGBA8→RGBA15
+pack applies the authored RGB curve and builds the retained 512-square mip
+chain. The procedural source image's mips and the final retained image's mips
+are separate. Ordinary FRAME pose, shadows, ambient, light, post and output
+continue to consume the resulting retained image.
+
+The [RDL4 wire contract](nwp-format-v1.md) gives these instructions separate
+v4 families and a typed `retained_draws_v4` table. Python and native readers
+validate map dimensions, work capacities, exact source15 stages, descriptor
+registers, material/source-pass binding, target-clear order and complete
+INIT/FRAME ownership. Linked films relocate typed IDs while retaining material
+and source-pass scalars. Each source closure owns one initialization bank and
+reuses it when the same source returns, including mixed v4/v3/v2/v4 films.
+The renderer adds no opcode, resource lifetime or general material interpreter.
+
+### Image, sampler and geometry bounds
+
+Images retain channels15@2 dimensions 2..1024 on power-of-two axes, one or two
+branches and `width * height * branches <= 2^20`. Each branch has 1..16 rectangles
+and up to four branch transforms; up to four final transforms and existing
+blur limits remain. Two work banks each use `8 * width * height * branches`
+bytes. Mips reduce 15-bit channels before packing, halve both axes and stop
+when either axis reaches one. Separate mapped banks own separate work and
+packed-image resources.
+
+`uv0_clamp_aniso4_v1` reuses the explicit four-tap anisotropic/trilinear kernel
+and guarded arithmetic described for RDL3 above, with clamp addressing.
+Fine UV derivatives are evaluated before any branch. The kernel selects the
+longer texel-space derivative (x on a tie), derives the minor footprint from
+the determinant, uses `rho=max(1,b,a/4)`, and takes one to four centered taps
+at the two neighboring mip levels. Every finite tap saturates UV to `[0,1]`
+before scaling, flooring or integer conversion; integer neighbors clamp to
+the level extent. This keeps even very large finite helper-derived taps within
+the address conversion domain.
+
+Covered UV, derivatives and dependent intermediate arithmetic use binary32
+exponent checks and `precise` arithmetic. Any nonfinite input or intermediate,
+including overflow from finite values, discards accumulated taps and returns
+one bilinear sample from the last available mip at covered UV. Only nonfinite
+covered coordinate components become zero. A rectangular final mip therefore
+preserves its meaningful finite coordinate. Zero finite derivatives keep the
+ordinary one-tap, level-zero case. Actual DXC tests check the producing
+arithmetic and guarded conversions. RDL3 retains its separately reviewed wrap
+behavior and generated bytes; the clamp rule is a declared modern adaptation,
+not a claim about a historical driver's sample positions.
+
+The existing bounds remain: 64 prototypes per producer, aggregate 2,048
+placements, 16,384 producer triangles, 1,536 receiver fragments and 80 draw
+rows. On the explicit renderer4 path, both sampled and ordinary producer banks
+validate ordered binary32 geometry and UV arithmetic, intermediate nonfinite
+results, final positions within ±128, UV within ±4096, nondegenerate final
+triangles and usable normals. Admission treats subnormal intermediate results
+as zero. The shared fixed binary32 eight-sided-cylinder basis and precise
+selection arithmetic keep admitted and emitted geometry consistent. The
+new-version entry preserves historical v1/v2 and amended v3 shader bytes.
+
+### Material15704 relation and acceptance scope
+
+The reviewed source closure is Material15704 through Store→GlowRect→Flat in
+the pinned Debris carrier. The operator catalog records those four exact
+Werkkzeug3 registrations as a partial many-to-many adaptation. It reuses the
+separately qualified RDL3 source15 generator, mip logic and finite sampler
+support. The source's bypassed Blur is excluded; serialized material IDs do
+not establish the original allocation-dependent tie ordering.
+
+Neutral, source and edited fixtures preserve the small existing red peer and
+receiver clocks. They exercise coplanar/occluded depth, MUL2, no depth write,
+clamp sampling and an edited source recipe. The [bounded CI contract](ci/nw42-sampled-init.md)
+retains the original R3 gate and adds four sampled observations through the
+same Windows reader. Portable source/export/reader controls do not establish
+native pixels or physical performance. This increment does not insert the
+material into the shipping production master or close whole-demo fidelity.

@@ -313,6 +313,26 @@ def test_retained_wire_ownership_requires_complete_init_frame_and_owned_views(tm
                 "static-max-image": standalone(document=static_maximum_image_document()),
                 "static-mixed-return": static_mixed_program(static_folder)[-1]}
     cases.update(v3_cases)
+    from test_nw06_retained_sampled_wire import (sampled_document, single_sampled_document,
+        first_map_document, two_map_document, maximum_image_document,
+        repeated_sampled_pass_document, maximum_rows_document, rdl4_mutations)
+    from test_nw06_sampled_film import sampled_mixed_program
+    sampled_folder = tmp_path / "sampled-mixed"
+    sampled_folder.mkdir()
+    v4_cases = {
+        "sampled-neutral": standalone(document=sampled_document("proposed-neutral")),
+        "sampled-source": standalone(document=sampled_document()),
+        "sampled-edit": standalone(document=sampled_document("proposed-source-edited")),
+        "sampled-first-bank": standalone(document=first_map_document()),
+        "sampled-single": standalone(document=single_sampled_document()),
+        "sampled-only-zero": standalone(document=single_sampled_document(sampled_only=True, material=0)),
+        "sampled-both-banks": standalone(document=two_map_document()),
+        "sampled-max-image": standalone(document=maximum_image_document()),
+        "sampled-repeated-pass": standalone(document=repeated_sampled_pass_document()),
+        "sampled-max-rows": standalone(document=maximum_rows_document()),
+        "sampled-mixed-return": sampled_mixed_program(sampled_folder)[-1],
+    }
+    cases.update(v4_cases)
     cxx = shutil.which("c++") or shutil.which("clang++")
     if not cxx or sys.platform == "win32":
         pytest.skip("portable C++20 reader; native Windows runs its separate player")
@@ -353,6 +373,15 @@ def test_retained_wire_ownership_requires_complete_init_frame_and_owned_views(tm
             nwp.write_bytes(data)
             run = subprocess.run([str(reader), str(nwp), str(result), "roundtrip"], capture_output=True, text=True, timeout=20)
             assert run.returncode == 3 and "package_retained_schedule" in run.stderr, (source, name, run.stderr)
+
+    for source, model in v4_cases.items():
+        for name, malformed in rdl4_mutations(model):
+            data = encode_invalid(malformed, monkeypatch)
+            valid, diagnostics = wire.validate_package_bytes(data)
+            assert not valid, (source, name, diagnostics)
+            nwp.write_bytes(data)
+            run = subprocess.run([str(reader), str(nwp), str(result), "roundtrip"], capture_output=True, text=True, timeout=20)
+            assert run.returncode == 3, (source, name, run.stderr)
 
     for name, model in cases.items():
         if not name.startswith("mixed-reentry"):
@@ -423,8 +452,10 @@ def test_frozen_reader_retains_bounded_draw_metadata_only_with_indexed_feature(t
     if not cxx or sys.platform == "win32":
         pytest.skip("portable C++20 frozen feature check")
     nwp = tmp_path / "retained.nwp"
+    from test_nw06_retained_sampled_wire import sampled_document, maximum_rows_document
     cases = (standalone(), standalone(document=single_receiver_graph()),
-             standalone(document=clothing_graph()))
+             standalone(document=clothing_graph()), standalone(document=sampled_document()),
+             standalone(document=maximum_rows_document()))
     src = tmp_path / "frozen.cpp"
     src.write_text(r'''
 #include "package/nwp_format.h"

@@ -34,6 +34,7 @@ import nwp_retained
 import bunt_film_native as session
 import bunt_raster_native as host
 import debris_retained_native as images
+import debris_sampled_init as sampled
 from theta_raster_witness import eligible_reader
 
 FIXTURES = "fixtures/nw06/retained-clothing"
@@ -59,7 +60,7 @@ CLEANUP_SECONDS = 15
 GRACEFUL_QUIT_SECONDS = 5
 SOURCE_ROOTS = ("CMakeLists.txt", "CMakePresets.json", "src", "tools", "schemas", "cmake", "shaders",
                 "include", "ci", ".github/workflows/ci.yml", ".github/actions/windows-build",
-                "benchmarks/toolchain-manifest.v1.json", "fixtures/nw04_package_player", FIXTURES,
+                "benchmarks/toolchain-manifest.v1.json", "fixtures/nw04_package_player", FIXTURES, sampled.FIXTURES,
                 "samples/debris-village-study")
 WINDOWS = {"red": (1250, 120, 1350, 1060), "clothing": (660, 0, 740, 150)}
 
@@ -441,10 +442,14 @@ def checkout_identity(revision, *, deadline=None):
                           ensure_ascii=False, allow_nan=False).encode("utf-8")
     committed = _git("show", revision + ":" + MANIFEST, deadline=deadline).encode("utf-8")
     need(pins(manifest.read_bytes()) == pins(committed), "source-owned toolchain pins changed")
-    _git("ls-files", "--error-unmatch", "tools/ci/debris_clothing_native.py", deadline=deadline)
-    paths = _git("ls-files", "--", FIXTURES, deadline=deadline).splitlines()
+    _git("ls-files", "--error-unmatch", "tools/ci/debris_clothing_native.py",
+         "tools/ci/debris_sampled_init.py", deadline=deadline)
+    paths = _git("ls-files", "--", FIXTURES, sampled.FIXTURES, deadline=deadline).splitlines()
     need(set(SOURCES.values()) | {"dual-receiver-fhd.nwgraph", "v1-red-receiver-fhd.nwgraph", "silent-clock.song.json"}
          <= {Path(name).name for name in paths}, "tracked R3 fixture closure is incomplete")
+    need(set(sampled.SOURCES.values()) | {sampled.CONTROL} <=
+         {Path(name).name for name in paths if name.startswith(sampled.FIXTURES + "/")},
+         "tracked sampled INIT fixture closure is incomplete")
     fixtures = {}
     for name in paths:
         fixtures[name] = host.digest(ROOT / name)
@@ -594,12 +599,19 @@ def save_evidence(folder, receipt):
         destination = folder / role / "events.json"
         if destination.parent.is_dir():
             destination.write_text(json.dumps(body["events"], indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    if "sampled_init" in receipt:
+        sampled.save_evidence(folder / "sampled-init", receipt["sampled_init"])
     (folder / "receipt.json").write_text(json.dumps(receipt, indent=2, sort_keys=True, default=str) + "\n", encoding="utf-8")
 
 
 def run(args, receipt):
     need(sys.platform == "win32", "requires the real Windows D3D12 observer")
+    receipt["r3_status"] = "stopped"
+    receipt.setdefault("sampled_init", sampled.new_receipt())
     reader, packages, programs = prepare(args, receipt)
+    owner = sys.modules[__name__]
+    receipt["phase"] = "sampled ordinary package preparation"
+    sampled_packages = sampled.prepare(args, receipt, owner)
     started = time.monotonic()
     try:
         observe(args, receipt, reader, packages, programs)
@@ -616,6 +628,16 @@ def run(args, receipt):
         receipt["native"]["elapsed_including_evidence_seconds"] = round(time.monotonic() - started, 6)
     need(receipt["native"]["elapsed_including_evidence_seconds"] <= NATIVE_SECONDS,
          "native authentication, captures, logging and cleanup exceeded 300 seconds")
+    receipt["r3_status"] = "passed"
+    receipt["phase"] = "sampled INIT"
+    sampled.run(args, receipt, sampled_packages, owner)
+    receipt["totals"] = {"frames_submitted": receipt["frames_submitted"] + receipt["sampled_init"]["frames_submitted"],
+        "frames_captured": receipt["frames_captured"] + receipt["sampled_init"]["frames_captured"],
+        "sessions": len(receipt["sessions"]) + len(receipt["sampled_init"]["sessions"]),
+        "raw_capture_bytes": RAW_BYTES + sampled.RAW_BYTES}
+    need(receipt["totals"] == {"frames_submitted": 12, "frames_captured": 12, "sessions": 7,
+                               "raw_capture_bytes": 224231424}, "combined capture inventory differs")
+    receipt["phase"] = "complete"
 
 
 def main(argv=None):

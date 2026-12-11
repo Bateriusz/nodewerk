@@ -1560,14 +1560,27 @@ bool RetainedDescriptorShape(const ResourceDescriptor& r) {
         return slot < 2u ? r.width >= 2u && r.width <= 8192u && r.height >= 2u && r.height <= 8192u
                          : r.width == 512u && r.height == 512u;
     }
+    if (r.pass_family == kRetainedInitV4 && slot >= 11u) {
+        constexpr Role sampled_buffers[]{
+            {"sampled_image", "uav_srv", uint_format},
+            {"sampled_work_a", "uav", uint_format}, {"sampled_work_b", "uav", uint_format},
+        };
+        if (r.kind != "buffer" || r.width || r.height || slot > 13u || !matches(sampled_buffers[slot - 11u])) return false;
+        return slot == 11u ? r.size_bytes >= 20u && r.size_bytes <= 5592404u && r.size_bytes % 4u == 0u
+                           : r.size_bytes >= 32u && r.size_bytes <= 8388608u && r.size_bytes % 8u == 0u;
+    }
     if (IsRetainedInitFamily(r.pass_family)) {
         if (r.kind != "buffer" || r.width || r.height || slot >= std::size(buffers) || !matches(buffers[slot])) return false;
         constexpr std::uint64_t stride[]{0u, 32u*32u*32u*4u, 24u*32u, 36u*4u, 32u, 64u, 3u*32u, 3u*4u, 4u*349525u, 8u*349525u, 20u};
-        const auto fragments = r.pass_family == kRetainedInitV2 ? 1536u : 1024u;
-        const auto triangles = r.pass_family == kRetainedInitV2 ? 16384u : 4096u;
+        const bool multiple_receivers = r.pass_family == kRetainedInitV2 || r.pass_family == kRetainedInitV4;
+        const auto fragments = multiple_receivers ? 1536u : 1024u;
+        const auto triangles = multiple_receivers ? 16384u : 4096u;
         const std::uint32_t counts[]{0u, 1u, fragments, fragments, fragments, fragments, triangles, triangles, 1u, 1u, 1u};
         const auto size = r.size_bytes;
-        if (slot == 0u) return size >= 16u + 17u * 128u && size <= kMaxRetainedDrawBytes && (size - 16u) % 128u == 0u;
+        if (slot == 0u) {
+            const auto header = r.pass_family == kRetainedInitV4 ? 64u : 16u;
+            return size >= header + 17u * 128u && size <= header + 128u * kMaxRetainedDraws && (size - header) % 128u == 0u;
+        }
         return size >= stride[slot] && size <= stride[slot] * counts[slot] && size % stride[slot] == 0u;
     }
     if (!IsRetainedSurfaceFamily(r.pass_family) || r.kind != "texture2d" || slot >= std::size(targets) ||
@@ -6009,6 +6022,7 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
                 // The indexed specialization also admits bounded raster part and retained draw metadata.
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
             const std::uint32_t value_limit = parameter.type == kRasterPartsType ? 16u + 64u * 8u :
+                parameter.type == kRetainedDrawsTypeV4 ? kMaxRetainedDrawBytesV4 :
                 IsRetainedDrawsType(parameter.type) ? kMaxRetainedDrawBytes : 16u;
 #else
             constexpr std::uint32_t value_limit = 16u;

@@ -3,7 +3,10 @@ from copy import deepcopy
 import hashlib
 import json
 from pathlib import Path
+import re
+import shutil
 import struct
+import subprocess
 import sys
 
 import pytest
@@ -127,3 +130,116 @@ def test_new_init_geometry_has_shared_precise_cylinder_basis_and_clamp_sampler()
     # This use of the shared finite kernel never alters its wrap generator.
     old=shaders.static_post_pixel(64,64)
     assert "p=frac(uv)*float2(size)-.5" in old and "p=saturate(uv)" not in old
+
+
+@pytest.mark.parametrize("bank", ["house", "house_aux"])
+@pytest.mark.parametrize("case", ["collapse", "intermediate-overflow"])
+def test_new_renderer_checks_ordered_binary32_geometry_in_each_bank(bank, case):
+    document = graph()
+    recipe = value(document,bank,"recipe")
+    if case == "collapse":
+        for prototype in recipe["prototypes"]:
+            prototype["srt"] = [2**-16,2**-16,2**-16,0,0,0,0,0,0]
+        recipe["transform"] = [2**-16,2**-16,2**-16,0,0,0,1,1,1]
+    else:
+        for placement in recipe["placements"]:
+            placement["steps"] = ([{"op":"position_srt","mask":0,"srt":[4096,4096,4096,0,0,0,0,0,0]}]*12 +
+                                  [{"op":"position_srt","mask":0,"srt":[1/4096,1/4096,1/4096,0,0,0,0,0,0]}]*12)
+    set_value(document,bank,"recipe",recipe)
+    with pytest.raises(ValueError,match="binary32"):
+        retained.read(document)
+
+
+def test_sampled_and_ordinary_bank_cannot_share_the_source_image():
+    document=graph()
+    document.nodes["retained"].version="3.0.0"
+    document.nodes["retained"].inputs["material_texture"]=("pattern","out")
+    old=value(document,"retained","materials")
+    set_value(document,"retained","materials",{"version":2,"rows":[dict(id=old["rows"][0]["id"],kind="sampled",
+        state="multiply2",texture_input="material_texture",sampling="uv0_clamp_aniso4_v1")]})
+    with pytest.raises(ValueError,match="duplicate retained source ownership"):
+        retained.read(document)
+
+
+def test_new_sampled_init_preserves_the_existing_receiver_frame_program():
+    document=graph()
+    before=retained.lower_program(document)
+    ordinary=deepcopy(document)
+    ordinary.nodes["render"].version="2.0.0"
+    ordinary.nodes["retained_aux"].version="2.0.0"
+    ordinary.nodes["retained_aux"].inputs.pop("material_texture")
+    ordinary.nodes.pop("pattern")
+    materials=value(ordinary,"retained_aux","materials")
+    materials["version"]=1
+    materials["rows"][1]={**materials["rows"][0],"id":15704}
+    set_value(ordinary,"retained_aux","materials",materials)
+    after=retained.lower_program(ordinary)
+    assert before.frame_body==after.frame_body
+    frame_ids={row[abi.VS] for row in retained.read(document).draw_plan.rows if row[abi.PHASE]}
+    frame_ids|={row[abi.PS] for row in retained.read(document).draw_plan.rows if row[abi.PHASE]}
+    frame_ids|={602,603}
+    assert {r.shader_id:r.generated.hlsl for r in before.shaders if r.shader_id in frame_ids} == {
+        r.shader_id:r.generated.hlsl for r in after.shaders if r.shader_id in frame_ids}
+
+
+def test_sampled_source_retains_the_existing_renderer_and_present_frequency_contract():
+    document=graph()
+    document.nodes["render"].frequency="initialization"
+    assert compiler.validate_graph_document(document)==[]
+    assert retained.lower_program(document).frame_body==retained.lower_program(graph()).frame_body
+    document.nodes["present"].frequency="initialization"
+    with pytest.raises(ValueError,match="ordinary Present1"):
+        retained.read(document)
+    assert compiler.validate_graph_document(document)
+
+
+def test_real_dxc_sampled_clamp_is_bounded_and_guarded(tmp_path):
+    dxc=shutil.which("dxc") or shutil.which("dxc.exe")
+    if not dxc:
+        pytest.skip("real DXC is required to inspect finite sampled clamp arithmetic")
+    source=shaders.sampled_producer_pixel(64,32)
+    def compile_ir(label,hlsl,target="cs_6_0",entry="ProbeCS"):
+        path=tmp_path/(label+".hlsl");blob=tmp_path/(label+".dxil")
+        path.write_text(hlsl,encoding="utf-8")
+        subprocess.run([dxc,"-T",target,"-E",entry,"-Ges","-WX","-O2","-Fo",str(blob),str(path)],
+                       check=True,capture_output=True,text=True,timeout=60)
+        return subprocess.run([dxc,"-dumpbin",str(blob)],check=True,capture_output=True,text=True,timeout=60).stdout
+    compiled=compile_ir("sampled-pixel",source,"ps_6_0","RetainedSampledProducerPS")
+    body=compiled.split("define void @RetainedSampledProducerPS()",1)[1].split("\n}",1)[0]
+    assert len(re.findall(r"@dx\.op\.unary\.f32\(i32 (85|86),",body))==4
+    assert "2139095040" in body
+    definitions=dict(re.findall(r"^\s*(%[\w.]+) = (.*)$",body,re.M))
+    pending=re.findall(r"bitcast float (%[\w.]+) to i32",body)
+    assert pending
+    visited=set()
+    while pending:
+        value=pending.pop()
+        if value in visited or value not in definitions:continue
+        visited.add(value);instruction=definitions[value]
+        assert not re.search(r"\b(fast|nnan|ninf)\b",instruction),instruction
+        pending.extend(re.findall(r"%[\w.]+",instruction))
+    prefix=source.split("float4 RetainedSampledProducerPS(",1)[0]
+    def probe(label,expression,body=prefix):
+        return compile_ir(label,body+"\nRWStructuredBuffer<float4> Result:register(u0);\n"+
+            "[numthreads(1,1,1)]void ProbeCS(uint3 id:SV_DispatchThreadID){Result[id.x]="+expression+";}\n")
+    def addresses(ir):
+        return sorted(set(int(x) for x in re.findall(
+            r"@dx\.op\.bufferLoad\.i32\(i32 68, %dx\.types\.Handle %\w+, i32 (\d+),",ir)))
+    expected=addresses(probe("coarse","SampleLevel(float2(.75,.5),5u)"))
+    assert expected==[2729]
+    for label,derivatives in {
+        "helper-pole":"float2(asfloat(0x7f800000u),0),float2(0,0)",
+        "nan":"float2(asfloat(0x7fc00000u),0),float2(0,0)",
+        "scale-overflow":"float2(asfloat(0x7e967699u),0),float2(0,0)",
+        "dot-overflow":"float2(1e30,0),float2(0,0)",
+        "det-overflow":"float2(2e18,2e18),float2(-2e18,2e18)",
+    }.items():
+        assert addresses(probe(label,"SampleStaticImage(float2(.75,.5),"+derivatives+")"))==expected
+    assert addresses(probe("nan-v","SampleStaticImage(float2(.75,asfloat(0x7fc00000u)),float2(0,0),float2(0,0))"))==expected
+    assert addresses(probe("nan-u","SampleStaticImage(float2(asfloat(0x7fc00000u),.5),float2(0,0),float2(0,0))"))==[2728]
+    huge="SampleStaticImage(float2(1.2676506002282294e30,-1.2676506002282294e30),float2(0,0),float2(0,0))"
+    assert addresses(probe("finite-large-clamp",huge))==[63]
+    # A finite wrap substitution is a meaningful wrong-addressing control.
+    assert addresses(probe("finite-large-wrong-wrap",huge,prefix.replace("saturate(uv)","frac(uv)")))!=[63]
+    normal=addresses(probe("zero-derivatives","SampleStaticImage(float2(.75,.5),float2(0,0),float2(0,0))"))
+    assert normal==addresses(probe("magnification","SampleLevel(float2(.75,.5),0u)")) and normal!=expected

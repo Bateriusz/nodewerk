@@ -1905,6 +1905,10 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
         registry.Register(schema);
         schema.version = SemanticVersion{2, 0, 0};
         schema.params.push_back(RequiredParam(StringParam("rgb_curve", "")));
+        registry.Register(schema);
+        schema.version = SemanticVersion{3, 0, 0};
+        schema.inputs.push_back(ResourcePort("material_texture", LogicalType::TextureRecipe,
+                                            Residency::Logical, TextureDescriptor()));
         registry.Register(std::move(schema));
     }
     {
@@ -1934,6 +1938,9 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
                                             Residency::Logical, MeshDescriptor()));
         schema.params.push_back(RequiredParam(StringParam("receiver_materials", "")));
         registry.Register(schema);
+        auto sampled_schema = schema;
+        sampled_schema.version = SemanticVersion{4, 0, 0};
+        registry.Register(std::move(sampled_schema));
         schema.version = SemanticVersion{3, 0, 0};
         schema.frequency_policy.allowed = {Frequency::Frame};
         schema.inputs = {
@@ -5382,6 +5389,33 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
             }
             const NodeDefinition& source_node =
                 document.nodes[source_it->second];
+            // The new sampled producer is owned only by the explicit RDL4
+            // consumer. Logical texture/mesh types do not confer compatibility.
+            bool sampled_pair = true;
+            if (node.operator_id == "nw.texture.render_once" &&
+                node.operator_version == SemanticVersion{3, 0, 0}) {
+                const auto expected = input.port == "mesh" ? "nw.mesh.assembly" : "nw.texture.channels15";
+                sampled_pair = source_node.operator_id == expected &&
+                    source_node.operator_version == SemanticVersion{2, 0, 0} && input.source_port == "out";
+            }
+            if (node.operator_id == "nw.render.retained_passes" &&
+                node.operator_version == SemanticVersion{4, 0, 0}) {
+                const bool texture = input.port == "texture" || input.port == "texture_aux";
+                sampled_pair = source_node.operator_id == (texture ? "nw.texture.render_once" : "nw.mesh.fragments") &&
+                    (source_node.operator_version == SemanticVersion{2, 0, 0} ||
+                     (texture && source_node.operator_version == SemanticVersion{3, 0, 0})) && input.source_port == "out";
+            }
+            if (source_node.operator_id == "nw.texture.render_once" &&
+                source_node.operator_version == SemanticVersion{3, 0, 0}) {
+                sampled_pair = sampled_pair && node.operator_id == "nw.render.retained_passes" &&
+                    node.operator_version == SemanticVersion{4, 0, 0} &&
+                    (input.port == "texture" || input.port == "texture_aux");
+            }
+            if (!sampled_pair) {
+                diagnostics.push_back(MakeDiagnostic(DiagnosticCode::PortTypeMismatch,
+                    "input '" + node.id + "." + input.port + "' violates the sampled retained producer/version contract", source));
+                continue;
+            }
             // RDL3 has a versioned producer contract in addition to the
             // logical mesh/image types shared by the older retained paths.
             if (node.operator_id == "nw.render.retained_passes" &&
@@ -5531,6 +5565,58 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
                 "node '" + node.id + "' is missing a connection for input "
                 "port '" + port.id + "'",
                 source));
+        }
+    }
+
+    // RDL4 owns a closed ordinary graph: each producer, assembly, fragment and
+    // sampled map has one identity, and the optional receiver pair is complete.
+    // Recipe JSON semantics remain checked by the ordinary procedural compiler.
+    for (const auto& render : document.nodes) {
+        if (render.operator_id != "nw.render.retained_passes" ||
+            render.operator_version != SemanticVersion{4, 0, 0}) continue;
+        DiagnosticSource source;
+        source.node_id = render.id;
+        source.operator_id = render.operator_id;
+        bool valid = true, sampled = false;
+        std::set<std::string> owned{render.id};
+        auto input_node = [&](const NodeDefinition& consumer, std::string_view port) -> const NodeDefinition* {
+            for (const auto& edge : consumer.inputs) if (edge.port == port) {
+                const auto found = node_index.find(edge.source_node);
+                if (found != node_index.end()) return &document.nodes[found->second];
+            }
+            return nullptr;
+        };
+        auto claim = [&](const NodeDefinition* node) {
+            if (!node || !owned.insert(node->id).second) valid = false;
+        };
+        const auto texture_aux = input_node(render, "texture_aux");
+        const auto mesh_aux = input_node(render, "mesh_aux");
+        if (bool(texture_aux) != bool(mesh_aux)) valid = false;
+        for (const auto port : {"texture", "texture_aux"}) {
+            const auto producer = input_node(render, port);
+            if (std::string_view(port) == "texture_aux" && !producer) continue;
+            claim(producer);
+            if (!producer) continue;
+            const auto assembly = input_node(*producer, "mesh");
+            claim(assembly);
+            if (!assembly || assembly->operator_id != "nw.mesh.assembly" ||
+                assembly->operator_version != SemanticVersion{2, 0, 0}) valid = false;
+            if (producer->operator_version == SemanticVersion{3, 0, 0}) {
+                sampled = true;
+                claim(input_node(*producer, "material_texture"));
+            }
+        }
+        claim(input_node(render, "mesh"));
+        if (mesh_aux) claim(mesh_aux);
+        std::size_t presents = 0u;
+        for (const auto& present : document.nodes) {
+            if (present.operator_id != "nw.render.present" || present.operator_version != SemanticVersion{1, 0, 0}) continue;
+            const auto image = input_node(present, "image");
+            if (image && image->id == render.id) { claim(&present); ++presents; }
+        }
+        if (!valid || !sampled || presents != 1u || owned.size() != document.nodes.size()) {
+            diagnostics.push_back(MakeDiagnostic(DiagnosticCode::PortTypeMismatch,
+                "sampled retained renderer requires a closed graph with distinct owned sources, a sampled map and complete receiver pairs", source));
         }
     }
 

@@ -13,7 +13,8 @@
     "Proposed semantics are behavior descriptions, not committed nw.* IDs, interface spellings or guarantees of adoption.",
     "Candidate backends are planning options, not approved integrations. Technologies may support several families and one family may require several operators/passes.",
     "Reference query terms and prospective names are retrieval hints only. Their appearances in individual source variants and graph uses must be linked to inventory records before claiming coverage.",
-    "This review makes no physical execution, image-equivalence, performance or complete-demo reproducibility claim."
+    "This review makes no physical execution, image-equivalence, performance or complete-demo reproducibility claim.",
+    "The dated materials-family NW42 update covers the authenticated Material15704 sampled INIT closure only; the global 2026-11-27 baseline and other families retain their existing scope."
   ],
   "policy": {
     "authoring_semantics": "Backend-neutral authored functions; SDK/API/vendor names belong to capability-qualified lowering selection rather than artist-facing semantic node identities.",
@@ -53,8 +54,40 @@
     "reachable_demo_operator_count": null,
     "per_demo_usage_counts": null,
     "rationale": "Registration count and name matching cannot identify reachable operators in .k/.wz4 production graphs. Decode/reference graph roots and dependencies before prioritizing by actual use.",
-    "replacement_relations": [],
-    "replacement_relations_note": "Intentionally empty. A family-level candidate or similar output is not yet a verified one-to-one or many-to-many replacement relation."
+    "replacement_relations": [
+      {
+        "id": "nw42-material15704-sampled-init",
+        "family": "materials",
+        "relation": "partial_many_to_many_adaptation",
+        "reviewed_on": "2026-12-11",
+        "reviewed_nodewerk_revision": "7a27cd276637bc59507f20a4b1b0a5575960a0aa",
+        "reference_revision": "8c8f82c2ae01133370e649bbc05916e7aceecadd",
+        "reference_operator_keys": [
+          "werkkzeug3:WerkClasses:0x00d0",
+          "werkkzeug3:WerkClasses:0x0002",
+          "werkkzeug3:WerkClasses:0x0039",
+          "werkkzeug3:WerkClasses:0x0021"
+        ],
+        "source_closure": "Authenticated Debris Material15704 -> Store -> GlowRect -> Flat; bypassed Blur excluded.",
+        "nodewerk_operators": [
+          "nw.texture.channels15@2.0.0",
+          "nw.texture.render_once@3.0.0",
+          "nw.render.retained_passes@4.0.0"
+        ],
+        "realization": "Owned source15 image generation and mip reduction feed a UV0 clamp/aniso4 sampled MUL2 INIT material in the shared retained pipeline; the source material ID is authored data.",
+        "limits": [
+          "Modern finite clamp/aniso4 rule, not historical driver sampling identity.",
+          "Original allocation-dependent material tie ordering is unresolved.",
+          "No whole-family equivalence, complete demo graph extraction or shipping-master promotion."
+        ],
+        "source_refs": [
+          "nw42_sampled_init"
+        ],
+        "design_url": "https://github.com/Bateriusz/nodewerk/issues/189",
+        "implementation_url": "https://github.com/Bateriusz/nodewerk/pull/190"
+      }
+    ],
+    "replacement_relations_note": "Explicit relations cover only their declared source closures and adaptations. Other family-level candidates and similar outputs remain unmapped; global reachable-demo extraction is still pending."
   },
   "priority_order": [
     {
@@ -413,6 +446,25 @@
         "Dependencies and boundaries"
       ],
       "note": "Planning evidence only. The issue body is not pinned by the repository revision and may subsequently change."
+    },
+    {
+      "id": "nw42_sampled_init",
+      "kind": "pinned_repository_file",
+      "repository": "Bateriusz/nodewerk",
+      "revision": "7a27cd276637bc59507f20a4b1b0a5575960a0aa",
+      "path": "tools/nw06_sampled_retained.py",
+      "url": "https://github.com/Bateriusz/nodewerk/blob/7a27cd276637bc59507f20a4b1b0a5575960a0aa/tools/nw06_sampled_retained.py",
+      "locators": [
+        "palette",
+        "make_producer",
+        "read",
+        "lower_program"
+      ],
+      "contract_document": "https://github.com/Bateriusz/nodewerk/issues/189",
+      "contract_sha256": "2445c2414028a89a66172a9a28d95069654929d664d4c938db9e2b88bde540e4",
+      "repository_contract": "docs/nw06-retained-images.md#sampled-materials-in-retained-init-producers-v4",
+      "implementation_pull_request": "https://github.com/Bateriusz/nodewerk/pull/190",
+      "blob_sha": "5ec39d9b2f296e35946dc5d48b71e125397ed0f6"
     }
   ],
   "families": [
@@ -1119,19 +1171,26 @@
       "title": "Material description and effective surface shading",
       "existing_operator_ids": [
         "nw.material.describe",
-        "nw.material.standard"
+        "nw.material.standard",
+        "nw.texture.render_once",
+        "nw.render.retained_passes",
+        "nw.texture.channels15"
       ],
-      "current_state": "restricted_fixture",
+      "current_state": "implemented",
       "coverage": {
         "current_capability": "partial",
-        "reference_mapping": "unreviewed"
+        "reference_mapping": "partial"
       },
       "current_scope": [
-        "The concrete raster shader reads base color, roughness, metallic and specular plus one procedural albedo texture; these parameters affect its analytic shading."
+        "The historical fixed raster material path remains available; its dated scope and limitations are preserved separately in historical_baseline.",
+        "Reusable render_once@3 and retained_passes@4 consume an owned channels15@2 image during retained GPU INIT. Each mapped producer has one sampled material ID, authored UV0, ordered ranges, an unlit MUL2 blend, LESS_EQUAL depth and no depth writes; ordinary producer and RDL2 receiver semantics remain available.",
+        "The explicit uv0_clamp_aniso4_v1 adaptation reuses separately reviewed RDL3 source15 generation, 15-bit mip reduction and finite guarded sampling, with clamp addressing on the new consumer. Ordinary graph/Studio save-reopen, package export, typed readers, scheduler and mixed linked-film re-entry use the shared engine.",
+        "The reviewed reference relation is limited to authenticated Debris Material15704 through Store, GlowRect and Flat, with neutral/source/edited ordinary consumers. It does not characterize the full material family or a whole demo."
       ],
       "limitations": [
-        "This is a single-material fixed path, not a complete material graph or a general physically based BSDF implementation.",
-        "The common ScenePS output is opaque; the reviewed family has no authored emission/local-light contribution model or complete secondary-hit material lookup."
+        "This bounded sampled INIT material is not a general material graph, physically based BSDF, authored emission system or complete secondary-hit material lookup.",
+        "Reference mapping covers only the declared Material15704 closure and modern finite clamp/aniso4 adaptation. The bypassed Blur is excluded, and original allocation-derived material tie ordering remains unknown.",
+        "No initial shipping-master promotion, whole-demo fidelity, native hot-reload, physical image equality or GPU performance follows from portable controls or the existence of these operators. Applicable Windows native observations and independent final integration approvals remain required."
       ],
       "proposed_semantics": [
         "Multiple effective material identities, authored color/roughness/metallic/specular/emission and required procedural texture bindings.",
@@ -1150,7 +1209,8 @@
         "nw06_operator_contracts",
         "nw06_export",
         "nw06_scene_pixel",
-        "nw13_issue_snapshot"
+        "nw13_issue_snapshot",
+        "nw42_sampled_init"
       ],
       "reference_query": {
         "terms": [
@@ -1164,7 +1224,21 @@
           "SetMaterial"
         ],
         "status": "Search hints only; not operator equivalence or reachable-demo usage."
-      }
+      },
+      "historical_baseline": {
+        "reviewed_on": "2026-11-27",
+        "reviewed_nodewerk_revision": "1c9e1559c8d43530c7b213461c6719b6aa43ae35",
+        "current_state": "restricted_fixture",
+        "current_scope": [
+          "The concrete raster shader reads base color, roughness, metallic and specular plus one procedural albedo texture; these parameters affect its analytic shading."
+        ],
+        "limitations": [
+          "This is a single-material fixed path, not a complete material graph or a general physically based BSDF implementation.",
+          "The common ScenePS output is opaque; the reviewed family has no authored emission/local-light contribution model or complete secondary-hit material lookup."
+        ]
+      },
+      "reviewed_on": "2026-12-11",
+      "reviewed_nodewerk_revision": "7a27cd276637bc59507f20a4b1b0a5575960a0aa"
     },
     {
       "id": "lights",

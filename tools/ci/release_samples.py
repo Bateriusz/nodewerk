@@ -69,11 +69,21 @@ SAMPLE_DELIVERY_INPUTS = (
 )
 SHARED = ("tools/nodewerkc.py","tools/nw20*.py","tools/nw02*.py","tools/nw03*.py","tools/nw05*.py","tools/nw06*.py",
           "tools/nw07*.py","tools/nw08*.py","tools/nw13*.py","tools/film_*.py","tools/audio_*.py",
-          "tools/geometry_dag.py","tools/nwp_package.py","tools/nwp_raster*.py","tools/nwp_retained.py","tools/nwp_retained_v3.py","tools/schema_validator.py","schemas/nw13*","schemas/nw06*",
+          "tools/geometry_dag.py","tools/nwp_package.py","tools/nwp_raster*.py","tools/nwp_retained.py","tools/nwp_retained_v3.py","tools/nwp_retained_v4.py","tools/schema_validator.py","schemas/nw13*","schemas/nw06*",
           "CMakeLists.txt","CMakePresets.json","cmake/**","include/**","src/core/**","src/platform/**",
           "src/cube/**","src/whole_film/**","src/graph/**","src/player/**","src/package/**","src/audio/**",
           "src/studio/**","shaders/nw06/**","shaders/nw13/**","shaders/nw20/**","shaders/cube/**","shaders/display_fixture.hlsl",
           ".gitattributes", *PINNED_SETUP_INPUTS, *SAMPLE_DELIVERY_INPUTS)
+# These nonshipping references use the existing core/Debris native caller.
+# An isolated helper/control edit must not leave that required step unselected.
+DEBRIS_NATIVE_INPUTS = frozenset((
+    "tools/ci/debris_clothing_native.py", "tools/ci/debris_sampled_init.py",
+    "tests/test_nw06_retained_clothing_native.py", "tests/test_nw06_retained_sampled_native.py",
+    "fixtures/nw06/retained-sampled/proposed-neutral.nwgraph",
+    "fixtures/nw06/retained-sampled/proposed-source.nwgraph",
+    "fixtures/nw06/retained-sampled/proposed-source-edited.nwgraph",
+    "fixtures/nw06/retained-sampled/sampled-controls.json",
+))
 def need(value,message):
     if not value:
         raise ValueError(message)
@@ -277,4 +287,5 @@ def select(catalog,paths,*,comprehensive=False,explicit=False):
     changed=set(paths)
     return {s:t for s,t in catalog.items() if shared or changed.intersection(t["inputs"])
             or (s==BUNT_FIXTURE and changed.intersection(BUNT_PROOF_INPUTS))
+            or (s=="debris-village-study" and changed.intersection(DEBRIS_NATIVE_INPUTS))
             or (s=="theta" and THETA_NATIVE_HELPER in changed)}
