@@ -432,7 +432,7 @@ def test_real_windows_spatial_studio_export_and_native_reader(tmp_path, monkeypa
     failed_output = tmp_path / "windows-start004-UHD"
     with monkeypatch.context() as observed:
         observed.setattr(compiler, "compile_generated_shader", observe_compile)
-        with pytest.raises(editor.EditorError, match=r"buffer resource 'output' size 132710400 is outside 1\.\.67108864"):
+        with pytest.raises(wire.PackageValidationError, match=r"buffer resource 'output' size 132710400 is outside 1\.\.67108864"):
             reopened.export(failed_output,
                 settings=export.ExportSettings(byte_ceiling=None, player_template=str(template)), dxc_executable=str(dxc))
     expected = [(role.generated.hlsl_sha256, role.generated.entry_point, role.generated.target)
