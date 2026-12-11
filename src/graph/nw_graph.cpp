@@ -5382,6 +5382,22 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
             }
             const NodeDefinition& source_node =
                 document.nodes[source_it->second];
+            // RDL3 has a versioned producer contract in addition to the
+            // logical mesh/image types shared by the older retained paths.
+            if (node.operator_id == "nw.render.retained_passes" &&
+                node.operator_version == SemanticVersion{3, 0, 0}) {
+                const std::string expected_operator = input.port == "mesh"
+                    ? "nw.mesh.assembly" : "nw.texture.channels15";
+                if (source_node.operator_id != expected_operator ||
+                    source_node.operator_version != SemanticVersion{2, 0, 0}) {
+                    diagnostics.push_back(MakeDiagnostic(
+                        DiagnosticCode::PortTypeMismatch,
+                        "input '" + node.id + "." + input.port +
+                            "' requires " + expected_operator + "@2.0.0",
+                        source));
+                    continue;
+                }
+            }
             const OperatorSchema* source_schema = registry.Find(
                 source_node.operator_id, source_node.operator_version);
             if (source_schema == nullptr) {

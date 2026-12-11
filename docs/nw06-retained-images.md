@@ -322,6 +322,15 @@ nonempty range covers the complete expanded mesh. Positions must be finite
 and within ±128, UV0 within ±4096, and triangles nondegenerate. Each triangle
 has three 32-byte vertices (position, normal, UV0) and identity uint32 indices.
 The receiver uses these initialized positions directly, without a pose buffer.
+Admission also checks the ordered binary32 primitive, transform and step
+arithmetic used by the static initializer. It rejects intermediate overflow,
+collapsed final triangles and normals below the initializer's nonzero threshold;
+a later inverse scale cannot restore precision already lost on the device.
+This check models subnormal results as zero. Cylinder sin/cos uses a conservative
+conditioning margin rather than asserting identical transcendental results on
+every GPU. Native Studio validation enforces the same exact producer operator
+and version pairing stated above; the older renderer versions retain their
+existing admission and shader text.
 
 Image grammar and level-zero channels15 meaning remain unchanged. Each source
 image has power-of-two dimensions 2..1024, one or two work planes, and

@@ -14,6 +14,160 @@ import nw06_retained_mesh as mesh
 from nw06_raster import effective_render_extent, integer, object_exact, strict_json, vector
 
 
+def _rounded(value):
+    """One geometry arithmetic result in the device's binary32 domain.
+
+    Admission must not depend on preserving a subnormal through later device
+    arithmetic. Model flush-to-zero, then check the resulting final geometry.
+    An overflow is rejected before a later scale could hide it in binary64.
+    """
+    try:
+        value = struct.unpack("<f", struct.pack("<f", value))[0]
+    except OverflowError:
+        retained.fail("assembly", "nonfinite binary32 geometry intermediate")
+    if not math.isfinite(value):
+        retained.fail("assembly", "nonfinite binary32 geometry intermediate")
+    if 0 < abs(value) < 2**-126:
+        return math.copysign(0., value)
+    return value
+
+
+def _srt32(point, transform):
+    # StaticTransform spells out this same ordered, precise arithmetic. The
+    # matrix coefficients are already rounded by the existing rotation helper.
+    rotation = mesh.rotation(transform[3:6])
+    scaled = tuple(_rounded(x*s) for x, s in zip(point, transform[:3], strict=True))
+    result = []
+    for k in range(3):
+        terms = [_rounded(scaled[j]*rotation[j][k]) for j in range(3)]
+        result.append(_rounded(_rounded(_rounded(terms[0]+terms[1])+terms[2])+transform[6+k]))
+    return tuple(result)
+
+
+def _cross32(a, b):
+    return tuple(_rounded(_rounded(a[j]*b[k])-_rounded(a[k]*b[j]))
+                 for j, k in ((1, 2), (2, 0), (0, 1)))
+
+
+def _sub32(a, b):
+    return tuple(_rounded(x-y) for x, y in zip(a, b, strict=True))
+
+
+def _primitive32(primitive, topology):
+    """Evaluate one integer primitive face; never supply a vertex payload.
+
+    The cylinder's sin/cos is a finite admission model, not an assertion of
+    bit-identical transcendental results on every GPU.
+    """
+    keys, count = topology
+    kind, tess, flags, transform = (primitive[k] for k in ("kind", "tessellation", "flags", "srt"))
+    positions, uvs, masks = [], [], []
+    for key in keys[:count]:
+        if kind == "box":
+            p = [_rounded(_rounded(key[k]/tess[k])-.5) for k in range(3)]
+            scale = transform[:3] if flags & 8 else (1., 1., 1.)
+            side = key[3]
+            bm = 1. if side & 1 else -1.
+            if side//2 == 0:
+                uv = [_rounded(_rounded(bm*p[2]*scale[2])+_rounded(scale[2]*.5)),
+                      _rounded(_rounded(-p[1]*scale[1])+_rounded(scale[1]*.5)), 0.]
+            elif side//2 == 1:
+                uv = [_rounded(_rounded(p[0]*scale[0])+_rounded(scale[0]*.5)),
+                      _rounded(_rounded(-bm*p[2]*scale[2])+_rounded(scale[2]*.5)), 0.]
+            else:
+                uv = [_rounded(_rounded(-bm*p[0]*scale[0])+_rounded(scale[0]*.5)),
+                      _rounded(_rounded(-p[1]*scale[1])+_rounded(scale[1]*.5)), 0.]
+            if flags & 2:
+                offset = {4: scale[2], 1: _rounded(scale[2]+scale[0]),
+                          5: _rounded(_rounded(2*scale[2])+scale[0])}.get(side, 0.)
+                uv[0] = _rounded(uv[0]+offset)
+            if flags & 4:
+                p[1] = _rounded(p[1]+.5)
+            mask = 1 << side
+        elif kind == "grid":
+            p = [_rounded(_rounded(key[0]/tess[0])-.5), 0.,
+                 _rounded(_rounded(key[2]/tess[1])-.5)]
+            uv = [_rounded(p[0]+.5 if key[3] == 0 else .5-p[0]), _rounded(.5-p[2]), 0.]
+            mask = 1 if key[3] == 0 else 2
+        else:
+            angle = _rounded(_rounded(key[0]*_rounded(math.tau))/8.)
+            p = [0. if key[2] else _rounded(.5*_rounded(math.sin(angle))),
+                 float(key[1])-.5, 0. if key[2] else _rounded(-.5*_rounded(math.cos(angle)))]
+            if key[3] == 0:
+                # The seam's authored coordinate is 1, not the wrapped ring0.
+                side = keys[0][0]
+                uv = [float(side+(len(positions) >= 2))/8., 1.-key[1], 0.]
+                mask = 0
+            else:
+                uv = [_rounded(p[0]+.5), _rounded(.5-p[2]*(1 if key[3] == 1 else -1)), 0.]
+                mask = 1
+        positions.append(_srt32(p, transform)); uvs.append(tuple(uv)); masks.append(mask)
+    return positions, uvs, masks
+
+
+def _checked_geometry(recipe, active):
+    """Check every emitted face through all GPU arithmetic stages.
+
+    The old mesh evaluator still owns selected integer topology. Inactive
+    faces do not execute in StaticCS. In an emitted face, masks use the rounded
+    positions as on the GPU; dropping a face is already resolved by topology.
+    """
+    from nw06_retained_shaders import _topology
+    prototypes = {p["id"]: p for p in recipe["prototypes"]}
+    topology = {key: _topology(p) for key, p in prototypes.items()}
+    for _, instance, face in active:
+        placement = recipe["placements"][instance]
+        primitive = prototypes[placement["prototype"]]
+        points, uvs, masks = _primitive32(primitive, topology[placement["prototype"]][face.source_face])
+        for step in placement["steps"]:
+            op = step["op"]
+            if op in ("position_srt", "uv_srt"):
+                values = points if op == "position_srt" else uvs
+                for j, value in enumerate(values):
+                    if not step["mask"] or masks[j] & step["mask"]:
+                        values[j] = _srt32(value, step["srt"])
+            elif op == "select_box":
+                for j, value in enumerate(points):
+                    selected = all(abs(_rounded(value[k]-step["center"][k])) <= _rounded(step["size"][k]*.5)
+                                   for k in range(3))
+                    masks[j] = (masks[j] & ~step["bit"]) | (step["bit"] if selected else 0)
+            elif op == "invert":
+                points.reverse(); uvs.reverse(); masks.reverse()
+            elif op == "uv_project":
+                normal = _cross32(_sub32(points[1], points[0]), _sub32(points[2], points[0]))
+                axis = max(range(3), key=lambda k: abs(normal[k]))
+                sign = 1 if normal[axis] > 0 else -1
+                for j, value in enumerate(points):
+                    q = _srt32(value, step["srt"])
+                    uvs[j] = ((sign*q[2], -q[1], 0.) if axis == 0 else
+                              (q[0], -sign*q[2], 0.) if axis == 1 else (-sign*q[0], -q[1], 0.))
+            elif op == "bend":
+                for j, value in enumerate(points):
+                    t = min(1., max(0., _rounded(_rounded(value[1]-step["range"][0]) /
+                                                _rounded(step["range"][1]-step["range"][0]))))
+                    a, b = _srt32(value, step["a"]), _srt32(value, step["b"])
+                    points[j] = tuple(_rounded(a[k]+_rounded(_rounded(b[k]-a[k])*t)) for k in range(3))
+        points = [_srt32(p, recipe["transform"]) for p in points]
+        if any(abs(x) > 128 for p in points for x in p):
+            retained.fail("assembly", "binary32 position exceeds finite bound")
+        if any(abs(x) > 4096 for uv in uvs for x in uv):
+            retained.fail("assembly", "binary32 UV exceeds finite bound")
+        for j in range(2, len(points)):
+            a, b = _sub32(points[j-1], points[0]), _sub32(points[j], points[0])
+            normal = _cross32(a, b)
+            square = [_rounded(x*x) for x in normal]
+            norm2 = _rounded(_rounded(square[0]+square[1])+square[2])
+            if norm2 <= _rounded(1e-20):
+                retained.fail("assembly", "degenerate binary32 static triangle or zero normal")
+            if primitive["kind"] == "cylinder8":
+                # Sin/cos is device-approximated. Do not rely on the last few
+                # position bits to keep a cylinder face nondegenerate. This
+                # scale-relative conditioning check is not a GPU parity claim.
+                margin = 2**-18*max(abs(x) for p in points for x in p)
+                if math.sqrt(norm2) <= margin*(sum(map(abs, a))+sum(map(abs, b))+3*margin):
+                    retained.fail("assembly", "numerically marginal binary32 cylinder triangle")
+
+
 @dataclass(frozen=True)
 class StaticScene:
     node_id: str
@@ -94,6 +248,7 @@ def read(document):
             cross = mesh.cross(mesh.sub(positions[j-1], positions[0]), mesh.sub(positions[j], positions[0]))
             if not any(x != 0 for x in cross):
                 retained.fail("assembly", "degenerate static triangle")
+    _checked_geometry(recipe, active)
     grade = strict_json(rv["grade"], render.node_id)
     object_exact(grade, ("c0", "c1", "gain"), "grade")
     grade = dict(c0=retained._rgb(grade["c0"], "grade"), c1=retained._rgb(grade["c1"], "grade"),
@@ -184,7 +339,7 @@ def lower_program(document, scene, extent=None):
     for spec in computes:
         source = {"arguments": lambda: shaders.arguments(rows[spec.index]).replace("uint row=4u+", "uint row=8u+"),
                   "attenuation": shaders.attenuation,
-                  "static": lambda: shaders.producer(scene).replace("RetainedProducerCS", "RetainedStaticCS"),
+                  "static": lambda: shaders.static_producer(scene),
                   "image": lambda: stages[spec.index].source,
                   "output": lambda: shaders.output(scene).replace("Buffer<uint> Image:register(t1);\n", "")}[spec.role]()
         role(spec.id, spec.root, spec.entry, "cs_6_0", abi.V3_INIT if spec.phase == "init" else abi.V3_OUTPUT,

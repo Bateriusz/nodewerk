@@ -156,6 +156,32 @@ def producer(scene,index=0):
 """
 
 
+def static_producer(scene):
+    """RDL3 arithmetic order also used by its binary32 source admission.
+
+    Keep the historical producer text unchanged for RDL1/RDL2. This only fixes
+    rounding boundaries; geometry is still constructed from the authored
+    primitive, integer topology and transform recipes on the GPU.
+    """
+    source = producer(scene).replace("RetainedProducerCS", "RetainedStaticCS")
+    old = "float3 Transform(float3 p,uint n){precise float3 q=p*Scale[n];return mul(q,Rotation[n])+Translation[n];}"
+    new = """float3 StaticTransform(float3 p,float3 scale,float3x3 rotation,float3 translation){
+    precise float3 q=p*scale;
+    precise float3 r=q.x*rotation[0]+q.y*rotation[1];r+=q.z*rotation[2];r+=translation;return r;
+}
+float3 Transform(float3 p,uint n){return StaticTransform(p,Scale[n],Rotation[n],Translation[n]);}"""
+    assert old in source
+    source = source.replace(old, new).replace("float3 p=0,uv=0;", "precise float3 p=0,uv=0;")
+    source = source.replace("float t=saturate(", "precise float t=saturate(")
+    source = source.replace("d.p[j]=a+(b-a)*t;", "precise float3 bent=a+(b-a)*t;d.p[j]=bent;")
+    source = source.replace("float3 n=cross(d.p[1]-d.p[0],d.p[2]-d.p[0]);", "precise float3 n=cross(d.p[1]-d.p[0],d.p[2]-d.p[0]);")
+    t = scene.assembly["transform"]
+    source = source.replace(f"mul(d.p[k]*{v(t[:3])},{matrix(rotation(t[3:6]))})+{v(t[6:])}",
+                            f"StaticTransform(d.p[k],{v(t[:3])},{matrix(rotation(t[3:6]))},{v(t[6:])})")
+    source = source.replace("float3 normal=Unit(cross(", "precise float3 normal=Unit(cross(")
+    return source.replace("float q=dot(p,p);", "precise float q=(p.x*p.x+p.y*p.y)+p.z*p.z;")
+
+
 RANDOM = """
 uint NextRandom(inout uint seed){uint a=seed*0x343fdu+0x269ec3u;seed=a*0x343fdu+0x269ec3u;return ((seed>>10u)&0xffffu)|((a<<6u)&0xffff0000u);}
 uint InitialRandom(){uint seed=146u;uint initial=seed;for(uint i=0;i<3u;++i){NextRandom(seed);seed^=initial;}NextRandom(seed);return seed;}

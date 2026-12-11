@@ -3,6 +3,7 @@ from copy import deepcopy
 import hashlib
 import json
 from pathlib import Path
+import subprocess
 import sys
 
 import pytest
@@ -350,3 +351,25 @@ def test_static_native_registry_edit_save_and_ordinary_package(tmp_path, monkeyp
         assert decoded.resources==list(leaf.resources) and decoded.initialization==list(leaf.initialization)
         assert decoded.frame[:-1]==list(leaf.frame_body)
         assert model.flags==0  # Synthetic export DXIL/PE, real source registry only.
+
+
+@pytest.mark.parametrize("before,after,port", [
+    ("nw.mesh.assembly@2.0.0", "nw.mesh.fragments@2.0.0", "mesh"),
+    ("nw.mesh.assembly@2.0.0", "nw.mesh.assembly@1.0.0", "mesh"),
+    ("nw.texture.channels15@2.0.0", "nw.texture.channels15@1.0.0", "texture"),
+])
+def test_static_native_registry_rejects_wrong_producer_version(tmp_path, before, after, port):
+    executable=compiler._ensure_nw02_digest_binary()
+    if executable is None:
+        if compiler._nw02_digest_compiler() is None:
+            pytest.skip("real source admission test requires C++20")
+        pytest.fail("the real NW02 source helper did not build")
+    source=(FIXTURES/"neutral-static-lit.nwgraph").read_text()
+    assert before in source
+    path=tmp_path/"wrong-producer.nwgraph"
+    path.write_text(source.replace(before,after))
+    for command in ("validate", "digest", "canonical"):
+        result=subprocess.run([str(executable),command,str(path)],capture_output=True,text=True,timeout=30)
+        assert result.returncode != 0, (command,result.stdout,result.stderr)
+        assert "requires " in result.stdout+result.stderr
+        assert "render."+port in result.stdout+result.stderr

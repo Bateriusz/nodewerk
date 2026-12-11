@@ -311,6 +311,90 @@ def test_static_shadow_bias_endpoint_is_the_authored_binary32_value():
         retained.lights(raw,version=2)
 
 
+@pytest.mark.parametrize("case", ["final-collapse", "ordered-collapse", "position-overflow",
+                                  "uv-overflow", "position-underflow", "zero-normal"])
+def test_static_source_rejects_lost_binary32_geometry_before_gpu_dispatch(case):
+    document = compiler.load_graph(ROOT / "fixtures/graphs/channels15/neutral-static-lit.nwgraph")
+    geometry = document.nodes["mesh"]
+    recipe = json.loads(geometry.params["recipe"][0])
+    recipe["prototypes"] = recipe["prototypes"][:1]
+    recipe["placements"] = recipe["placements"][:1]
+    identity = [1,1,1,0,0,0,0,0,0]
+    recipe["prototypes"][0]["srt"] = identity.copy()
+    recipe["transform"] = identity.copy()
+    steps = recipe["placements"][0]["steps"] = []
+    if case in ("final-collapse", "zero-normal"):
+        recipe["prototypes"][0]["srt"][:3] = [2**-16]*3
+        recipe["transform"][:3] = [2**-16]*3
+        if case == "final-collapse":
+            recipe["transform"][6:] = [1,1,1]
+    elif case == "ordered-collapse":
+        steps.extend(dict(op="position_srt",mask=0,srt=[2**-16]*3+[0,0,0,1,1,1]) for _ in range(2))
+        steps.append(dict(op="position_srt",mask=0,srt=[4096]*3+[0,0,0,-4096,-4096,-4096]))
+        steps.append(dict(op="position_srt",mask=0,srt=[4096]*3+[0,0,0,-256,-256,-256]))
+        # Restore the finite mathematical output into the camera's domain.
+        recipe["transform"] = [256,256,256,0,0,0,0,0,0]
+    else:
+        op = "uv_srt" if case == "uv-overflow" else "position_srt"
+        first = 2**-16 if case == "position-underflow" else 4096
+        second = 4096 if case == "position-underflow" else 1/4096
+        count = 8 if case == "position-underflow" else 12
+        steps.extend(dict(op=op,mask=0,srt=[first]*3+[0,0,0,0,0,0]) for _ in range(count))
+        steps.extend(dict(op=op,mask=0,srt=[second]*3+[0,0,0,0,0,0]) for _ in range(count))
+    geometry.params["recipe"] = [json.dumps(recipe)]
+    assert any(d["code"] == "invalid_retained_source" for d in compiler.validate_graph_document(document))
+    with pytest.raises(ValueError,match="binary32"):
+        retained.read(document)
+
+
+def test_static_source_keeps_representable_ordered_scale_and_small_geometry():
+    document = compiler.load_graph(ROOT / "fixtures/graphs/channels15/neutral-static-lit.nwgraph")
+    geometry = document.nodes["mesh"]
+    recipe = json.loads(geometry.params["recipe"][0])
+    recipe["prototypes"] = recipe["prototypes"][:1]
+    recipe["placements"] = recipe["placements"][:1]
+    recipe["prototypes"][0]["srt"] = [2**-16]*3+[0,0,0,0,0,0]
+    recipe["placements"][0]["steps"] = [
+        dict(op="position_srt",mask=0,srt=[4096]*3+[0,0,0,0,0,0]),
+        dict(op="position_srt",mask=0,srt=[1/4096]*3+[0,0,0,0,0,0])]
+    geometry.params["recipe"] = [json.dumps(recipe)]
+    assert not compiler.validate_graph_document(document)
+    assert len(retained.read(document).triangles) == 12
+
+
+@pytest.mark.parametrize("kind,tessellation,flags,triangles", [
+    ("box", [2,3,1], 15, 44), ("grid", [3,5,1], 1, 60), ("cylinder8", [8,1,1], 0, 32)])
+def test_static_binary32_admission_keeps_primitive_and_ordered_step_grammar(kind, tessellation, flags, triangles):
+    document = compiler.load_graph(ROOT / "fixtures/graphs/channels15/neutral-static-lit.nwgraph")
+    geometry = document.nodes["mesh"]
+    recipe = json.loads(geometry.params["recipe"][0])
+    identity = [1,1,1,0,0,0,0,0,0]
+    recipe["prototypes"] = [dict(id=1,kind=kind,tessellation=tessellation,flags=flags,srt=identity)]
+    recipe["placements"] = [dict(prototype=1,material=1,source_pass=0,steps=[
+        dict(op="select_box",bit=128,center=[0,.25,0],size=[2,2,2]),
+        dict(op="position_srt",mask=128,srt=[1,.75,1,0,.125,0,0,0,0]),
+        dict(op="uv_srt",mask=128,srt=[2,3,1,0,0,0,.125,0,0]),
+        dict(op="uv_project",srt=identity),
+        dict(op="bend",a=identity,b=[1,1,1,0,0,0,.125,0,0],range=[-2,2]),
+        dict(op="invert"), dict(op="drop_faces",mask=64)])]
+    geometry.params["recipe"] = [json.dumps(recipe)]
+    assert not compiler.validate_graph_document(document)
+    assert len(retained.read(document).triangles) == triangles
+
+
+def test_static_binary32_cylinder_does_not_depend_on_marginal_trig_positions():
+    document = compiler.load_graph(ROOT / "fixtures/graphs/channels15/neutral-static-lit.nwgraph")
+    geometry = document.nodes["mesh"]
+    recipe = json.loads(geometry.params["recipe"][0])
+    recipe["prototypes"] = [dict(id=1,kind="cylinder8",tessellation=[8,1,1],flags=0,
+                                 srt=[1,2**-16,1,0,0,0,0,0,0])]
+    recipe["placements"] = [dict(prototype=1,material=1,source_pass=0,steps=[])]
+    recipe["transform"] = [1,1/128,1,0,0,0,1,1,1]
+    geometry.params["recipe"] = [json.dumps(recipe)]
+    with pytest.raises(ValueError,match="numerically marginal binary32 cylinder"):
+        retained.read(document)
+
+
 def test_static_version_is_registered_only_for_the_renderer():
     from schema_validator import SchemaValidationError, validate_instance
     contracts = json.loads((ROOT / "schemas/nw06-operator-contracts.v1.json").read_text())
