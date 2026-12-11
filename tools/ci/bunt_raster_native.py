@@ -1,11 +1,12 @@
-"""Run the approved sixteen 64x48 Bunt captures on the existing Windows worker.
+"""Run the approved twenty-two 64x48 captures on the existing Windows worker.
 
 This command uses the existing Studio PackagePlayer presented-output reader:
 the NW-04 fixture has hashes but no raw file capture. It builds no new native
 API, queues one render at a time, and never retries a failed or missing frame.
 The seven explicitly diagnostic packages are separate from the nine unchanged
-source frames. This is native raster semantics evidence, not FHD release or
-original-demo visual-equivalence evidence.
+source frames. Six ordinary lighting fixtures follow those unchanged controls.
+This is native raster semantics evidence, not FHD release or original-demo
+visual-equivalence evidence.
 """
 from __future__ import annotations
 
@@ -366,7 +367,7 @@ def execute(args, receipt):
     receipt.update(revision=revision, tree=git(repo, "rev-parse", "HEAD^{tree}"))
     source_roots = ("CMakeLists.txt", "CMakePresets.json", "src/player", "src/package", "src/studio",
                     "src/graph", "fixtures/nw04_package_player", "tools", "schemas", "cmake", "shaders",
-                    "samples/candytron-opening/bunt.nwgraph")
+                    "samples/candytron-opening/bunt.nwgraph", "fixtures/nw06/raster-lighting")
     need(not git(repo, "diff", "--name-only", "HEAD", "--", *source_roots), "tracked native/source inputs changed")
     source_files = git(repo, "ls-files", "--", *source_roots).splitlines()
     closure = {p: digest(repo / p) for p in source_files}
@@ -383,7 +384,7 @@ def execute(args, receipt):
     receipt["reader"] = {"path": str(reader), "sha256": digest(reader),
                          "observer": "PackagePlayer.readbackPresentedOutput", "width": WIDTH, "height": HEIGHT,
                          "d3d12_debug_layer_requested": True,
-                         "d3d12_debug_layer_scope": "all sixteen small source and diagnostic captures",
+                         "d3d12_debug_layer_scope": "all twenty-two small source, diagnostic and ordinary lighting captures",
                          "runtime_headers": {name: digest(args.runtime_build.resolve() / "shaders/generated" / name)
                              for name in ("compute_fixture_dxil.h", "display_fixture_dxil.h")}}
     phase(receipt, "offline-packages")
@@ -408,6 +409,7 @@ def execute(args, receipt):
             cwd=repo, log=output / "diagnostic-build.log")
     sys.path[:0] = [str(repo / "tools/ci"), str(repo / "tools")]
     import bunt_raster_witness as witness
+    import bunt_raster_lighting as lighting
     import nwp_package
     manifest_path = diagnostics / "manifest.json"
     manifest = json.loads(manifest_path.read_bytes())
@@ -420,6 +422,34 @@ def execute(args, receipt):
         need(path.parent == diagnostics and digest(path) == case["sha256"] and case["tick"] == 40000,
              "changed diagnostic package identity/tick")
         package_files.append(path)
+    lighting_packages = {}
+    receipt["lighting_sources"] = []
+    for name, tick in lighting.CASES:
+        source_path = repo / lighting.FIXTURES / (name + ".nwgraph")
+        copied = output / (name + ".nwgraph")
+        shutil.copyfile(source_path, copied)
+        need(digest(copied) == closure[lighting.FIXTURES + "/" + copied.name],
+             "lighting source differs from the checked-out closure")
+        path = output / (name + ".nwp")
+        started = time.monotonic()
+        command([sys.executable, repo / "tools/nodewerkc.py", "compile-package", copied, path,
+                 "--dxc", args.dxc.resolve(), "--report", output / (name + "-compile.json")],
+                cwd=repo, log=output / (name + "-compile.log"))
+        receipt["lighting_sources"].append({"name": name, "source": lighting.FIXTURES + "/" + copied.name,
+            "file": copied.name, "sha256": digest(copied), "tick": tick,
+            "compile_seconds": round(time.monotonic() - started, 6)})
+        lighting_packages[name] = path
+        package_files.append(path)
+    for name in ("bunt-prefix.nwgraph", "source-room-linked.nwgraph", "source-room-film.nwgraph", "room-clock.song.json"):
+        shutil.copyfile(repo / lighting.FIXTURES / name, output / name)
+        need(digest(output / name) == closure[lighting.FIXTURES + "/" + name],
+             "linked lighting source differs from the checked-out closure")
+    linked = output / "source-room-film.nwp"
+    command([sys.executable, repo / "tools/nodewerkc.py", "compile-package",
+             output / "source-room-film.nwgraph", linked, "--dxc", args.dxc.resolve(),
+             "--report", output / "source-room-film-compile.json"],
+            cwd=repo, log=output / "source-room-film-compile.log")
+    package_files.append(linked)
     receipt["packages"] = []
     for path in package_files:
         model = nwp_package.decode_package(path.read_bytes())
@@ -445,13 +475,24 @@ def execute(args, receipt):
                         validation=True, offline_frame_wait_ms=OFFLINE_FRAME_WAIT_MS, observe_native_failure=True,
                         observation_role=case["name"])
         readbacks[case["name"]] = folder / f"tick_{case['tick']}.rgba32f"
+    lighting_readbacks = {}
+    for name, tick in lighting.CASES:
+        folder = output / ("lighting-" + name)
+        # These ordinary fixtures have their own fixed ticks, not the Bunt
+        # source's black/interior whitelist. Keep the default 5000ms wait and
+        # the same absolute phase deadline, with no new observer protocol.
+        capture_session(reader, lighting_packages[name], (tick,), folder, receipt, deadline,
+                        validation=True, frame_budget=22)
+        lighting_readbacks[name] = folder / f"tick_{tick}.rgba32f"
     need(time.monotonic() <= deadline, "native setup/capture/shutdown exceeded the 360-second phase budget")
     phase(receipt, "independent-witness")
     remaining(COMMAND_SECONDS)
     receipt["diagnostics"] = witness.verify(manifest_path, readbacks)
+    receipt["lighting"] = lighting.verify(lighting_readbacks)
+    receipt["lighting_source_proof"] = lighting.verify_sources(output, args.dxc.resolve(), command)
     need(digest(manifest_path) == receipt["diagnostic_manifest_sha256"], "diagnostic manifest changed")
-    need(receipt["frames_submitted"] == receipt["frames_captured"] == 16, "incomplete native frame budget")
-    receipt["capture_bytes"] = FRAME_BYTES * 16
+    need(receipt["frames_submitted"] == receipt["frames_captured"] == 22, "incomplete native frame budget")
+    receipt["capture_bytes"] = FRAME_BYTES * 22
     receipt["adapter_meaning"] = ("Windows D3D12 software raster semantics; no hardware/performance claim"
         if receipt["adapter"]["adapter_is_software"] else "Observed Windows D3D12 hardware adapter; no performance claim")
     receipt["status"] = "passed"
@@ -472,23 +513,24 @@ def main(argv=None):
     need(not args.output.exists(), "output directory must be fresh; evidence is never overwritten")
     args.output.mkdir(parents=True)
     started = time.monotonic()
-    # 180+180 reader configuration/build, 360+360 offline compile phases,
-    # and 360 total native session seconds leave sixty seconds for bounded
-    # metadata/oracle work and failure cleanup. Each external operation also
-    # consumes this shared deadline; no phase gets a fresh whole-command cap.
+    # Every old/new compile and source replay consumes this same work budget.
+    # Reader configure/build keep their 180-second caps; each ordinary compile,
+    # all seven diagnostic compiles and the whole native phase retain their
+    # 360-second caps. No later package or phase gets a fresh whole-command cap.
     _command_deadline = started + COMMAND_SECONDS - CLEANUP_SECONDS
     receipt = {"format": "nodewerk.bunt-raster-native", "version": 1, "status": "stopped",
                "phase": "eligibility", "width": WIDTH, "height": HEIGHT, "source_ticks": list(TICKS),
-               "frame_budget": 16, "native_timeout_seconds": NATIVE_SECONDS, "_phase_started": started,
+               "frame_budget": 22, "native_timeout_seconds": NATIVE_SECONDS, "_phase_started": started,
                "command_timeout_seconds": COMMAND_SECONDS,
                "phase_limits_seconds": {"reader_configure": 180, "reader_build": 180,
                    "ordinary_source_compile": 360, "seven_diagnostic_compiles": 360,
                    "all_native_session_setup_capture_shutdown": NATIVE_SECONDS, "failure_cleanup": CLEANUP_SECONDS},
                "frames_submitted": 0, "frames_captured": 0, "sessions": [],
                "capture_policy": {"mode": "studio-headless-offline", "frame_wait_ms": OFFLINE_FRAME_WAIT_MS,
+                   "ordinary_lighting_frame_wait_ms": 5000,
                    "native_phase_ms": NATIVE_SECONDS * 1000, "command_ms": COMMAND_SECONDS * 1000,
                    "failure_cleanup_ms": CLEANUP_SECONDS * 1000},
-               "scope": "Nine actual source frames and seven diagnostic frames; excludes FHD release, performance and original-demo equivalence"}
+               "scope": "Nine Bunt source frames, seven diagnostic frames and six ordinary lighting frames; excludes FHD release, performance and original-demo equivalence"}
     try:
         execute(args, receipt)
     except Exception as exc:

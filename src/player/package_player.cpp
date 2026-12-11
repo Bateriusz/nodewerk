@@ -4760,7 +4760,8 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                 color_descriptor = FindPackageResource(package_, instruction.operands[3].u32);
                 depth_descriptor = FindPackageResource(package_, instruction.operands[4].u32);
                 const bool retained = color_descriptor != nullptr && package::IsRetainedSurfaceFamily(color_descriptor->pass_family);
-                const bool valid_state = retained ? package::ValidRetainedState(raster_state) : package::ValidRasterPipelineState(raster_state);
+                const bool valid_state = retained ? package::ValidRetainedStateForFamily(raster_state, color_descriptor->pass_family)
+                                                  : package::ValidRasterPipelineState(raster_state);
                 if (!valid_state || color_descriptor == nullptr || depth_descriptor == nullptr ||
                     color_descriptor->kind != "texture2d" || (color_descriptor->usage != "rtv_srv" &&
                         !(retained && color_descriptor->usage == "rtv")) ||
@@ -4836,20 +4837,23 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
             desc.DepthStencilState.StencilEnable = FALSE;
             auto& blend = desc.BlendState.RenderTarget[0];
             blend.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
-            if (package::ValidRetainedState(raster_state)) {
+            const bool sampled_retained = explicit_state && color_descriptor != nullptr &&
+                color_descriptor->pass_family == package::kRetainedSurfaceV4 &&
+                raster_state == static_cast<std::uint32_t>(package::RetainedState::SampledMultiply2);
+            if (package::ValidRetainedState(raster_state) || sampled_retained) {
                 using State = package::RetainedState;
                 const auto kind = static_cast<State>(raster_state);
                 const bool equal = kind == State::Light || kind == State::Postlight;
                 const bool darken = kind == State::Darken;
                 desc.RasterizerState.CullMode = D3D12_CULL_MODE_BACK;
                 desc.DepthStencilState.DepthEnable = TRUE;
-                desc.DepthStencilState.DepthWriteMask = equal || darken ? D3D12_DEPTH_WRITE_MASK_ZERO : D3D12_DEPTH_WRITE_MASK_ALL;
+                desc.DepthStencilState.DepthWriteMask = equal || darken || sampled_retained ? D3D12_DEPTH_WRITE_MASK_ZERO : D3D12_DEPTH_WRITE_MASK_ALL;
                 desc.DepthStencilState.DepthFunc = equal ? D3D12_COMPARISON_FUNC_EQUAL : D3D12_COMPARISON_FUNC_LESS_EQUAL;
                 if (kind == State::Shadow) blend.RenderTargetWriteMask = 0u;
-                if (equal || darken) {
+                if (equal || darken || sampled_retained) {
                     blend.BlendEnable = TRUE;
-                    blend.SrcBlend = darken ? D3D12_BLEND_ZERO : (kind == State::Postlight ? D3D12_BLEND_DEST_COLOR : D3D12_BLEND_ONE);
-                    blend.DestBlend = darken || kind == State::Postlight ? D3D12_BLEND_SRC_COLOR : D3D12_BLEND_ONE;
+                    blend.SrcBlend = darken ? D3D12_BLEND_ZERO : (kind == State::Postlight || sampled_retained ? D3D12_BLEND_DEST_COLOR : D3D12_BLEND_ONE);
+                    blend.DestBlend = darken || kind == State::Postlight || sampled_retained ? D3D12_BLEND_SRC_COLOR : D3D12_BLEND_ONE;
                     blend.BlendOp = D3D12_BLEND_OP_ADD;
                     blend.SrcBlendAlpha = D3D12_BLEND_ZERO;
                     blend.DestBlendAlpha = D3D12_BLEND_ONE;
@@ -5405,7 +5409,9 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                     [&](const auto& p) {
                         if (p.name != name) return false;
                         if (raster_table) return p.type == package::kRasterPartsType;
-                        if (retained_table) return p.type == (upload_target.pass_family == package::kRetainedInitV2
+                        if (retained_table) return p.type == (upload_target.pass_family == package::kRetainedInitV4
+                            ? package::kRetainedDrawsTypeV4 : upload_target.pass_family == package::kRetainedInitV3
+                            ? package::kRetainedDrawsTypeV3 : upload_target.pass_family == package::kRetainedInitV2
                             ? package::kRetainedDrawsTypeV2 : package::kRetainedDrawsType);
                         return p.type == "film_scene_v1" || p.type == "film_overlay_v1";
                     });

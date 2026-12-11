@@ -3155,7 +3155,7 @@ jobs:
         python tools/verify_nw04.py --mode Full --fixture "$env:NW04_FIXTURE" --package "$env:NW04_PACKAGE" --summary-json "$env:RUNNER_TEMP\nw04-full.json"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       if: fromJSON(needs.plan.outputs.plan).groups.core
-    - name: Run sixteen bounded Bunt raster captures with the existing PackagePlayer reader
+    - name: Run 22 bounded Bunt raster captures with the existing PackagePlayer reader
       shell: pwsh
       run: |
         $dxc = (Get-Command dxc -ErrorAction Stop).Source
@@ -3215,7 +3215,7 @@ jobs:
         if-no-files-found: warn
         retention-days: 7
       if: always() && fromJSON(needs.plan.outputs.plan).groups.core && fromJSON(needs.plan.outputs.plan).release_samples.theta
-    - name: Observe channels15 colors, reload and BWSquare level zero
+    - name: Observe channels15 colors, static lit consumers and BWSquare
       id: channels15_native
       if: >-
         ${{ !cancelled() && fromJSON(needs.plan.outputs.plan).groups.core &&
@@ -3224,7 +3224,11 @@ jobs:
              contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/neutral-colors-edited.nwgraph') ||
              contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/bwsquare-producer-source.nwgraph') ||
              contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/legacy-route-control.nwgraph') ||
-             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/source-spec.json')) &&
+             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/source-spec.json') ||
+             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/neutral-static-lit.nwgraph') ||
+             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/neutral-static-lit-edited.nwgraph') ||
+             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/bwsquare-static-source.nwgraph') ||
+             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/static-lit-spec.json')) &&
             steps.planned_native_source.outcome == 'success' && steps.pinned_native_setup.outcome == 'success' }}
       shell: pwsh
       timeout-minutes: 7
@@ -3234,7 +3238,7 @@ jobs:
         $dxc = (Get-Command dxc -ErrorAction Stop).Source
         python tools/ci/channels15_native.py --reader-receipt "$env:RUNNER_TEMP/bunt-raster-native/receipt.json" --revision $env:CI_REVISION --dxc $dxc --out "$env:RUNNER_TEMP/channels15-native"
         exit $LASTEXITCODE
-    - name: Upload channels15 color and level-zero evidence
+    - name: Upload channels15 color and static consumer evidence
       id: channels15_native_evidence
       if: >-
         ${{ always() && steps.channels15_native.outputs.selected == 'true' &&

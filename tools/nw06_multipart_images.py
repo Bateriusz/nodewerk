@@ -225,3 +225,79 @@ def producers(scene):
     yield from stages(scene.height_image,5)
     for i, recipe in enumerate(scene.textures):
         yield from stages(recipe,IMAGE_SLOT+i)
+
+
+def source15_layout(recipe):
+    """RDL3 packs every 15-bit-derived mip, stopping at the first unit axis.
+
+    The legacy multipart layout and packed8 stages remain independent.
+    """
+    width, height = recipe["width"], recipe["height"]
+    levels = []
+    offset = 0
+    while True:
+        levels.append((offset, width, height))
+        offset += width * height
+        if min(width, height) == 1:
+            return tuple(levels)
+        width //= 2
+        height //= 2
+
+
+def source15_stages(recipe):
+    """Explicit RDL3 consumer of the unchanged channels15 level-zero program.
+
+    All stages own the same dense root (work A/u6, work B/u7, packed image/u8).
+    Store fully materializes invariant rows into the other bank before the
+    first mip. Each mip reads a complete previous 15-bit level, never packed8.
+    The existing stages() entry point and its emitted bytes stay frozen.
+    """
+    if recipe.get("version") != "2.0.0":
+        raise ValueError("RDL3 requires an admitted channels15@2 recipe")
+    w, h = recipe["width"], recipe["height"]
+    roles = []
+    for _, transforms in recipe["branches"]:
+        roles.append("RetainedImageWorkCS")
+        roles.extend("RetainedImageBranchAffineCS" for _ in transforms)
+    if len(recipe["branches"]) == 2:
+        roles.append("RetainedImageMergeCS")
+    for axis, span in zip(("X", "Y"), recipe["blur"], strict=True):
+        if span:
+            roles.extend((f"RetainedImageBlur{axis}CS",) * 2)
+    roles.extend("RetainedImageTransformCS" for _ in recipe["transforms"])
+    old_stages = iter(stages(recipe, 8))
+    for entry in roles:
+        stage = next(old_stages)
+        yield make_stage(entry, (6, 7, 8), stage.threads,
+                         stage.source.replace(stage.entry, entry))
+    old_store = next(old_stages)
+    if old_store.entry != "RasterStoreCS":
+        raise ValueError("channels15 source prefix differs from RDL3 grammar")
+    source_slot = old_store.slots[0]
+    destination_slot = 13 - source_slot
+    # Reuse the old producer's exact invariance decision. Its Store source
+    # names the source index explicitly, avoiding a second geometric rule.
+    source_index = "uint(pixel.x)" if "uint j=2*uint(pixel.x);" in old_store.source else "i"
+    entry = "RetainedImageStore15CS"
+    helpers = declaration(source_slot, "Src") + declaration(destination_slot, "Dst") + declaration(8, "Image") + PACK
+    body = f"""uint j=2u*{source_index};uint4 c=Decode15(uint2(Src[j],Src[j+1u]));
+    uint2 packed=Pack15(c);Dst[2u*i]=packed.x;Dst[2u*i+1u]=packed.y;
+    Image[i]=Pack8(c>>7);"""
+    yield make_stage(entry, (6, 7, 8), w*h, shader(entry, (w, h), body, helpers))
+    source_slot = destination_slot
+    levels = source15_layout(recipe)
+    for (_, pw, ph), (offset, width, height) in zip(levels, levels[1:]):
+        destination_slot = 13 - source_slot
+        entry = "RetainedImageMip15CS"
+        helpers = declaration(source_slot, "Src") + declaration(destination_slot, "Dst") + declaration(8, "Image") + PACK
+        body = f"""uint2 p=uint2(pixel)*2u;uint4 sum=0u;
+    [unroll]for(uint y=0;y<2u;++y)[unroll]for(uint x=0;x<2u;++x){{
+        uint j=2u*(p.x+x+(p.y+y)*{pw}u);
+        sum+=Decode15(uint2(Src[j],Src[j+1u]));
+    }}
+    uint4 c=(sum+2u)>>2;uint2 packed=Pack15(c);
+    Dst[2u*i]=packed.x;Dst[2u*i+1u]=packed.y;
+    Image[{offset}u+i]=Pack8(c>>7);"""
+        yield make_stage(entry, (6, 7, 8), width*height,
+                         shader(entry, (width, height), body, helpers))
+        source_slot = destination_slot

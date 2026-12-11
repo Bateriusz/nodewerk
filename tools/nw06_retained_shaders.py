@@ -156,6 +156,43 @@ def producer(scene,index=0):
 """
 
 
+def static_producer(scene):
+    """RDL3 arithmetic order also used by its binary32 source admission.
+
+    Keep the historical producer text unchanged for RDL1/RDL2. This only fixes
+    rounding boundaries; geometry is still constructed from the authored
+    primitive, integer topology and transform recipes on the GPU.
+    """
+    from nw06_static_retained import CYLINDER8_TRIG
+    basis = array("uint2", "Cylinder8Trig",
+                  (f"uint2(0x{sine:08x}u,0x{cosine:08x}u)" for sine, cosine in CYLINDER8_TRIG))
+    source = basis + producer(scene).replace("RetainedProducerCS", "RetainedStaticCS")
+    old_ring = """float angle=float(key.x)*6.283185307179586/8.0;
+            p=float3(key.z!=0u?0:.5*sin(angle),float(key.y)-.5,key.z!=0u?0:-.5*cos(angle));"""
+    new_ring = """float2 trig=asfloat(Cylinder8Trig[key.x]);
+            p=float3(key.z!=0u?0:.5*trig.x,float(key.y)-.5,key.z!=0u?0:-.5*trig.y);"""
+    assert old_ring in source
+    source = source.replace(old_ring, new_ring)
+    old = "float3 Transform(float3 p,uint n){precise float3 q=p*Scale[n];return mul(q,Rotation[n])+Translation[n];}"
+    new = """float3 StaticTransform(float3 p,float3 scale,float3x3 rotation,float3 translation){
+    precise float3 q=p*scale;
+    precise float3 r=q.x*rotation[0]+q.y*rotation[1];r+=q.z*rotation[2];r+=translation;return r;
+}
+float3 Transform(float3 p,uint n){return StaticTransform(p,Scale[n],Rotation[n],Translation[n]);}"""
+    assert old in source
+    source = source.replace(old, new).replace("float3 p=0,uv=0;", "precise float3 p=0,uv=0;")
+    source = source.replace("bool selected=all(abs(d.p[j]-Extra[step.z])<=Extra[step.w]*.5);",
+                            "precise float3 offset=d.p[j]-Extra[step.z];precise float3 halfSize=Extra[step.w]*.5;bool selected=all(abs(offset)<=halfSize);")
+    source = source.replace("float t=saturate(", "precise float t=saturate(")
+    source = source.replace("d.p[j]=a+(b-a)*t;", "precise float3 bent=a+(b-a)*t;d.p[j]=bent;")
+    source = source.replace("float3 n=cross(d.p[1]-d.p[0],d.p[2]-d.p[0]);", "precise float3 n=cross(d.p[1]-d.p[0],d.p[2]-d.p[0]);")
+    t = scene.assembly["transform"]
+    source = source.replace(f"mul(d.p[k]*{v(t[:3])},{matrix(rotation(t[3:6]))})+{v(t[6:])}",
+                            f"StaticTransform(d.p[k],{v(t[:3])},{matrix(rotation(t[3:6]))},{v(t[6:])})")
+    source = source.replace("float3 normal=Unit(cross(", "precise float3 normal=Unit(cross(")
+    return source.replace("float q=dot(p,p);", "precise float q=(p.x*p.x+p.y*p.y)+p.z*p.z;")
+
+
 RANDOM = """
 uint NextRandom(inout uint seed){uint a=seed*0x343fdu+0x269ec3u;seed=a*0x343fdu+0x269ec3u;return ((seed>>10u)&0xffffu)|((a<<6u)&0xffff0000u);}
 uint InitialRandom(){uint seed=146u;uint initial=seed;for(uint i=0;i<3u;++i){NextRandom(seed);seed^=initial;}NextRandom(seed);return seed;}
@@ -531,15 +568,18 @@ def producer_pixel(scene,material_index):
 
 
 def ambient_pixel(scene,receiver=0):
-    ambient=scene.receivers[receiver].ambient if scene.version==2 else scene.lights["ambient"]
+    ambient=scene.receivers[receiver].ambient if scene.version in (2,3) else scene.lights["ambient"]
     return HEADER+VARYING+f"float4 RetainedAmbientPS(RetainedVarying i):SV_Target0{{return float4({v(ambient)},1);}}\n"
 
 
 def light_pixel(scene,index,receiver=0):
     row=scene.lights["rows"][index];origin=row["position"];near=scene.lights["shadow_near"];far=row["range"]
     if row["kind"]=="point":
-        recipe=scene.receivers[receiver].recipe if scene.version==2 else scene.fragments
-        c4=mesh.sub(origin,recipe["motion"]["translation"])
+        if scene.version == 3:
+            c4=origin
+        else:
+            recipe=scene.receivers[receiver].recipe if scene.version==2 else scene.fragments
+            c4=mesh.sub(origin,recipe["motion"]["translation"])
         illumination=f"Unit({v(origin)}-i.world)"
     else:
         c4=rotation(row["rotation_turns"])[2]
@@ -594,3 +634,93 @@ def output(scene):
     Output.Store4(16u*(id.x+{w}u*id.y),asuint(color));
 }}
 """
+
+
+def static_camera_vertex(scene):
+    """The assembly initializer has already authored world positions/UV0."""
+    near, far = scene.camera["near"], scene.camera["far"]
+    return HEADER+TIME+VERTEX+VARYING+UNIT+EULER+_camera(scene)+f"""RetainedVarying RetainedCameraVS(RetainedVertex input){{
+    RetainedVarying o=(RetainedVarying)0;precise float3 world=input.position;
+    float3 eye,turns;float zoom;Camera(float(min(Tick,{scene.duration}u))/float({scene.duration}u),eye,turns,zoom);
+    precise float3 view=mul(world-eye,transpose(Euler(turns)));
+    o.position=float4(view.x*zoom,view.y*zoom*{f(scene.aspect[0]/scene.aspect[1])},view.z*{f(far/(far-near))}-{f(near*far/(far-near))},view.z);
+    o.model=world;o.world=world;o.normal=Unit(input.normal);o.uv=input.uv;return o;
+}}
+"""
+
+
+def static_shadow_vertex(scene, light, face):
+    origin = scene.lights["rows"][light]["position"]
+    near, far = scene.lights["shadow_near"], scene.lights["rows"][light]["range"]
+    forward, up = FACES[face]; right = mesh.cross(up, forward)
+    return HEADER+TIME+VERTEX+f"""float4 RetainedShadowVS(RetainedVertex input):SV_Position{{
+    float3 p=input.position-{v(origin)};float3 view=float3(dot(p,{v(right)}),dot(p,{v(up)}),dot(p,{v(forward)}));
+    return float4(view.xy,view.z*{f(far/(far-near))}-{f(near*far/(far-near))},view.z);
+}}
+"""
+
+
+def static_post_pixel(width, height):
+    levels = abi.static_mip_layout(width, height)
+    return HEADER+VARYING+"Buffer<uint> Image:register(t1);\n"+array(
+        "uint", "MipOffset", (str(offset)+"u" for offset, _, _ in levels))+f"""
+float4 Decode(uint p){{return float4(uint4(p,p>>8u,p>>16u,p>>24u)&255u)/255.0;}}
+bool SamplerFinite(float value){{return (asuint(value)&0x7f800000u)!=0x7f800000u;}}
+bool SamplerFinite2(float2 value){{return all((asuint(value)&0x7f800000u)!=0x7f800000u);}}
+float4 SampleLevel(float2 uv,uint level){{
+    uint2 size=uint2({width}u,{height}u)>>level;precise float2 p=frac(uv)*float2(size)-.5;
+    int2 lo=int2(floor(p));precise float2 t=p-float2(lo);uint2 mask=size-1u;uint offset=MipOffset[level];
+    float4 a=Decode(Image[offset+(uint(lo.x)&mask.x)+(uint(lo.y)&mask.y)*size.x]);
+    float4 b=Decode(Image[offset+(uint(lo.x+1)&mask.x)+(uint(lo.y)&mask.y)*size.x]);
+    float4 c=Decode(Image[offset+(uint(lo.x)&mask.x)+(uint(lo.y+1)&mask.y)*size.x]);
+    float4 d=Decode(Image[offset+(uint(lo.x+1)&mask.x)+(uint(lo.y+1)&mask.y)*size.x]);
+    return lerp(lerp(a,b,t.x),lerp(c,d,t.x),t.y);
+}}
+float4 SamplerFallback(float2 uv){{
+    float2 safe=float2(SamplerFinite(uv.x)?uv.x:0.0,SamplerFinite(uv.y)?uv.y:0.0);
+    return SampleLevel(safe,{len(levels)-1}u);
+}}
+float4 SampleStaticImage(float2 baseUV,float2 dx,float2 dy){{
+    if(!SamplerFinite2(baseUV)||!SamplerFinite2(dx)||!SamplerFinite2(dy))return SamplerFallback(baseUV);
+    precise float2 x=dx*float2({width},{height}),y=dy*float2({width},{height});
+    if(!SamplerFinite2(x)||!SamplerFinite2(y))return SamplerFallback(baseUV);
+    precise float xx=dot(x,x),yy=dot(y,y),determinant=x.x*y.y-x.y*y.x;
+    if(!SamplerFinite(xx)||!SamplerFinite(yy)||!SamplerFinite(determinant))return SamplerFallback(baseUV);
+    bool xMajor=xx>=yy;precise float a=sqrt(max(xx,yy));
+    precise float b=a>0.0?abs(determinant)/a:0.0;
+    if(!SamplerFinite(a)||!SamplerFinite(b))return SamplerFallback(baseUV);
+    precise float2 major=xMajor?dx:dy;precise float rho=max(1.0,max(b,a/4.0));
+    precise float ratio=a/rho,lod=clamp(log2(rho),0.0,{f(len(levels)-1)});
+    if(!SamplerFinite(rho)||!SamplerFinite(ratio)||!SamplerFinite(lod))return SamplerFallback(baseUV);
+    uint taps=(uint)clamp(ceil(ratio),1.0,4.0);
+    uint level=(uint)floor(lod);float4 result=0;
+    [loop]for(uint j=0u;j<taps;++j){{
+        precise float2 uv=baseUV+major*((float(j)+.5)/float(taps)-.5);
+        if(!SamplerFinite2(uv))return SamplerFallback(baseUV);
+        result+=lerp(SampleLevel(uv,level),SampleLevel(uv,min(level+1u,{len(levels)-1}u)),frac(lod));
+    }}
+    return result/float(taps);
+}}
+float4 RetainedPostPS(RetainedVarying i):SV_Target0{{
+    precise float2 dx=ddx_fine(i.uv),dy=ddy_fine(i.uv);
+    return SampleStaticImage(i.uv,dx,dy);
+}}
+"""
+
+
+def sampled_producer(scene):
+    """The new INIT consumer shares the reviewed staged geometry arithmetic."""
+    return static_producer(scene).replace("RetainedStaticCS", "RetainedProducerCS")
+
+
+def sampled_producer_pixel(width, height):
+    """RDL4's finite clamp adaptation; repaired RDL3 wrap bytes stay frozen."""
+    source = static_post_pixel(width, height)
+    source = source.replace("precise float2 p=frac(uv)*float2(size)-.5;",
+                            "precise float2 p=saturate(uv)*float2(size)-.5;")
+    source = source.replace("uint2 mask=size-1u;", "int2 hi=int2(size)-1;")
+    for axis in ("x", "y"):
+        for offset in ("", "+1"):
+            source = source.replace(f"(uint(lo.{axis}{offset})&mask.{axis})",
+                                    f"uint(clamp(lo.{axis}{offset},0,hi.{axis}))")
+    return source.replace("RetainedPostPS", "RetainedSampledProducerPS")

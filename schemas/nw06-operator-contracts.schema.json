@@ -27,7 +27,7 @@
         ],
         "properties": {
           "operator_id": { "type": "string", "pattern": "^nw\\." },
-          "operator_version": { "enum": ["1.0.0", "2.0.0"] },
+          "operator_version": { "enum": ["1.0.0", "2.0.0", "3.0.0", "4.0.0"] },
           "kind": {
             "enum": ["cpu_control", "pure_shader_expr", "gpu_pass"]
           },
@@ -90,12 +90,20 @@
         "if": {
           "properties": { "operator_id": { "enum": [
             "nw.mesh.assembly", "nw.mesh.fragments", "nw.texture.render_once",
-            "nw.render.retained_passes", "nw.texture.channels15"
+            "nw.render.retained_passes", "nw.texture.channels15",
+            "nw.light.directional", "nw.render.raster_passes"
           ] } }
         },
         "else": {
           "properties": { "operator_version": { "const": "1.0.0" } }
         },
+        "allOf": [{
+          "if": { "properties": { "operator_version": { "const": "3.0.0" } } },
+          "then": { "properties": { "operator_id": { "enum": ["nw.render.retained_passes", "nw.texture.render_once"] } } }
+        }, {
+          "if": { "properties": { "operator_version": { "const": "4.0.0" } } },
+          "then": { "properties": { "operator_id": { "const": "nw.render.retained_passes" } } }
+        }],
         "additionalProperties": true
       }
     }

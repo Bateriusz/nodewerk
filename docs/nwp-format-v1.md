@@ -405,7 +405,7 @@ linked-film contract. A raster-only cue film has no unused SDF prepared
 workspace. Legacy all-SDF and old NW-06 rules are unchanged when no new raster
 record or instruction is supplied.
 
-Retained RDL1 and RDL2 camera color and depth attachments obey the same exact master
+Retained RDL1, RDL2, RDL3 and RDL4 camera color and depth attachments obey the same exact master
 extent rule. Their producer-image and shadow attachments retain their separate
 512×512 roles; equal byte area does not substitute for matching camera width
 and height. The retained ownership proof exposes its checked camera extent to
@@ -556,6 +556,177 @@ one bank and exactly the same local body. The compiler's source replay also
 binds canonical curve, geometry, material and motion inputs to each generated
 shader; structural package ownership does not establish shader source or
 native pixel parity by itself.
+
+### Static procedural image ownership (RDL3)
+
+Renderer `nw.render.retained_passes@3.0.0` has distinct families
+`compute.nw06.retained_init.v3`, `graphics.nw06.retained_surface.v3` and
+`compute.nw06.retained_output.v3`. Root serialization remains version 1
+(`<exact-family>.v1`). Its parameter type is `retained_draws_v3`; old table,
+shader, root, mip and admission contracts retain their meanings.
+
+RDL3 is exactly 2,080 bytes: eight little-endian uint32 header words and
+sixteen 32-word draw rows. Header words are magic `0x334c4452`, version 3,
+count 16, nonzero owning table resource ID, image width, image height,
+branch/work-plane count, and reserved zero. Width and height are powers of
+two in 2..1024; branches is 1 or 2; `width*height*branches <= 1024²`.
+Derive every mip extent and prefix offset by halving both axes until the
+first axis reaches one. No redundant offset/count fields or trailing bytes
+are admitted. Only header word 3 relocates.
+
+Rows retain positions 0..26 from RDL1/RDL2. Word 27 is receiver ordinal
+(UINT_MAX for shadows, zero for camera rows); word 28 is source pass (zero
+for shadows, the sole source range's value for camera rows); 29..31 are zero.
+Material and source-pass IDs are scalar values 0..65535. All rows use FRAME,
+one static vertex/index pair, first index/vertex zero, `N=3*T` indices and
+vertices (`1 <= T <= 16384`), no pose, first instance zero and one instance.
+Rows 0..11 are ordered shadows, six faces per light; 12..15 are ambient,
+light0, light1 and post. Image ordinal is zero only for post, UINT_MAX
+otherwise; only post has an image resource reference. Each draw owns its
+unique 20-byte argument buffer and distinct shader pair. Resource words
+5,6,7,12,18,19,22,25,26, shader words 15/16 and root word 17 relocate exactly
+as typed references; zero optional references remain zero.
+
+The 38 private resources (plus shared clock/output) use these v3 slots:
+
+| Family / slot | Name, access, format | Exact bytes |
+| --- | --- | --- |
+| INIT 0 | draw_table, srv, R32_UINT | 2080 |
+| INIT 1 | attenuation, uav_srv, R32_UINT | 32³×4 |
+| INIT 2 / 3 | receiver_vertices uav RGBA32_FLOAT / receiver_indices uav R32_UINT | N×32 / N×4 |
+| INIT 4 | image, uav_srv, R32_UINT | 4×sum(mip texels) |
+| INIT 5 / 6 | image_work_a / image_work_b, uav, R32_UINT | each 8×width×height×branches |
+| INIT 7 | arguments, uav, R32_UINT | 20 each, sixteen buffers |
+| SURFACE 0 / 1 | color rtv_srv RGBA8 / depth dsv D32 | each 4×output width×height |
+| SURFACE 2 / 3 | shadow_color rtv RGBA8 / shadow_depth dsv_srv D32 | each 4×512²; one color, twelve depths |
+
+Buffers have zero dimensions; array/mip counts are one, flags/space zero.
+Camera extent must match output and, in a film, the master canvas. Resource
+identity is learned injectively from actual rows, descriptors and execution;
+canonical local IDs or matching dimensions do not authorize aliasing.
+
+Ten roots bind arguments(table t0, owned argument u0), attenuation(u0),
+static geometry(vertices u0, indices u1), image(work_a u6, work_b u7, image u8),
+shadow(time b0), ambient(time b0), two lights(time b0, attenuation t1, owned
+shadow faces t2..t7), post(time b0, image t1), and output(time b0, color t0,
+presented u0). Graphics roots have flags 1 and time is one DWORD. The image
+root owns all three distinct buffers throughout every image stage.
+
+INIT creates resources/roots/pipelines, uploads only the table, initializes
+sixteen arguments, attenuation, static geometry and the finite source15
+image sequence. This sequence is one work stage plus 0..4 branch affines
+per branch, one merge iff two branches (matching affine parity), optional
+X and Y blur pairs in that order, 0..4 global transforms, one Store15 and
+one Mip15 per remaining level. At most 29 image stages are admitted. All
+image-prefix work counts are width×height; each mip count is its exact
+halved extent. Existing 64×1×1 compute groups and INIT UAV ordering apply.
+Arguments use one thread and begin at table word 8. No INIT graphics or
+FRAME pose operation exists in this bank.
+
+FRAME sets the local timeline, executes twelve shadow draws and transitions
+their depths, then one camera target bind and four camera draws, followed by
+the existing grade/output dispatch and outer Present. Readers validate the
+entire owned sequence, creation before use, roots, shader roles, exact work,
+barriers and resource capacities. A mixed v1/v2/v3 package requires the union
+of its actual bank instructions: v3's absence of INIT graphics does not
+remove that requirement from an older bank. Re-entry and independent saved
+source/shader replay retain the same existing authorities.
+
+### Procedural sampled producer ownership (RDL4)
+
+Renderer `nw.render.retained_passes@4.0.0` retains the RDL2 paired producer,
+fragment and FRAME model while admitting an INIT material image from
+`nw.texture.render_once@3.0.0`. At least one of its one or two producers is
+sampled. Each sampled producer owns one channels15 image and exactly one
+sampled material binding; several distinct source-pass ranges may use that
+material. Ordinary `render_once@2.0.0` producers may occupy the other bank.
+The operator admission contract is in [retained image operators](nw06-retained-images.md).
+
+This version has parameter type `retained_draws_v4` and exact families
+`compute.nw06.retained_init.v4`, `graphics.nw06.retained_surface.v4` and
+`compute.nw06.retained_output.v4`. Root serialization remains
+`<exact-family>.v1`. It does not extend an older version's accepted states,
+header sizes, reserved words or image grammar.
+
+The table has sixteen little-endian uint32 header words and 17–80 rows of
+32 words each: exactly `64 + 128 * draw_count` bytes, at most 10,304 bytes.
+
+| Header word(s) | Meaning |
+| --- | --- |
+| 0–3 | Magic `0x344c4452`, version 4, draw count, nonzero owning table ID |
+| 4–5 | Producer count (1 or 2), nonzero mapped-producer bit mask |
+| 6–9 | Producer 0 image width, height, work-plane count, sampled material ID |
+| 10–13 | Producer 1 equivalent fields |
+| 14–15 | Zero |
+
+The map mask has no bits outside the declared producers. Every unmapped or
+absent producer has four zero image fields. A mapped image has power-of-two
+width and height in 2..1024, one or two work planes, and
+`width * height * planes <= 1024²`. Its arbitrary source material ID is in
+0..65535. Mip extents and packed offsets derive by halving both axes until
+the first axis reaches one. Only the table ID in header word 3 relocates;
+dimensions, mask, counts and material identities do not.
+
+Row words 0..27 retain RDL2 meanings. Word 28 is the source-pass ID in
+0..65535 for INIT producer rows and zero for every FRAME row. Words 29..31
+are zero. Within each producer, `(material, source_pass)` pairs are unique,
+ranges are contiguous and cover the full owned mesh, and a material has
+one consistent state. Opaque/cutout rows precede sampled rows; darken rows
+are terminal. The header's sampled material occurs if and only if that
+producer is mapped. Its INIT rows use state `0x107`, and word 22 holds the
+owned sampled image resource ID. Other INIT rows have zero in word 22.
+FRAME post rows continue to reference their retained producer image.
+Typed row relocation remains exactly the RDL2 reference-field mapping.
+
+The original eleven INIT descriptor slots retain their RDL2 roles. Three
+additional slots describe each map; all are buffers in register space zero,
+with zero dimensions and one array/mip level:
+
+| INIT slot | Name, access, format | Exact bytes |
+| --- | --- | --- |
+| 11 | sampled_image, uav_srv, R32_UINT | `4 * sum(mip texels)` |
+| 12 | sampled_work_a, uav, R32_UINT | `8 * width * height * planes` |
+| 13 | sampled_work_b, uav, R32_UINT | `8 * width * height * planes` |
+
+Each map has a compute root with ordered bindings `sampled_work_a u6`,
+`sampled_work_b u7`, `sampled_image u8`, and a separate graphics root with
+`sampled_image t1`. The latter has the input-assembler flag and no clock.
+Unmapped producers retain their ordinary attenuation graphics root. A
+sampled-only producer omits that unused ordinary root. For `I` producers,
+`M` mapped producers, `D` draws and `Z` sampled-only producers, the bank
+owns `21 + D + 6*I + 3*M` private resources and `9 + 5*I + 2*M - Z` roots;
+clock and output are the two existing shared resources. Both readers learn
+every resource identity from the owned schedule and reject aliases and
+extra creations even when their dimensions agree.
+
+INIT uploads the table, initializes every argument buffer and attenuation,
+then processes each producer in order. A mapped producer first runs the
+same bounded source15 work/affine/merge/paired-blur/Store15/mip grammar as
+RDL3, with at most 29 image stages. Its producer geometry follows. The
+target pair is bound and cleared once, and the vertex/index buffers are
+bound once. Every material draw explicitly binds its ordinary or sampled
+graphics root and descriptors before execution. The existing graphics SRV
+binding transitions the map for shader reads; a root change never clears
+the target. Corrected pack and retained-image mip reductions follow all
+producer ranges, then the combined receiver initialization completes INIT.
+There are no FRAME accesses to the source map or its work buffers. FRAME
+retains the RDL2 pose, shadow, ambient, light, post and output sequence.
+
+`SampledMultiply2` (`0x107`) is legal only for an RDL4 INIT producer row.
+It uses the ordinary producer VS and `RetainedSampledProducerPS`, clockwise
+front faces with back culling, RGBA8/D32 attachments, LESS_EQUAL depth tests
+with depth writes disabled, and RGB `DEST_COLOR/SRC_COLOR` additive blending.
+Alpha uses ZERO/ONE and preserves destination alpha. The sampled PS uses
+authored UV0, clamp/aniso4 sampling and the explicit finite fallback policy
+specified by the operator contract. This state is not admitted to RDL1,
+RDL2, RDL3, ordinary raster bitfields or any FRAME role.
+
+Python and native readers reconstruct the entire bounded source15 and draw
+schedule, including creation before use, stage parity, exact dispatch work,
+one target clear, a fresh root binding for every draw, and the complete
+owned union across mixed-version films. RDL4 return cues reuse one INIT
+bank. Independent saved-source and compiled-role replay remain required;
+structural acceptance alone does not establish source or pixel fidelity.
 
 ## Whole-film CFA1 title mask storage
 
