@@ -40,6 +40,11 @@ non-executable allowlist. This conservative selection applies when integration
 is requested; it does not turn every edit into a full run. Full portable,
 native production/readback and other existing selected gates remain in
 integration until a separately reviewed equivalent transfer is adopted.
+Current portable integration divides the complete collection among audited
+shards, sized to each runner's CPU allocation, and requires one exact-source,
+same-attempt aggregate. The
+[portable pytest contract](ci/design-contract.md#portable-pytest-capacity-and-qualification)
+owns the capacity, evidence and historical compatibility rules.
 The shared portable payload cache is never a build result.
 See the current [impact map](../ci/impact-map.v1.json), [test ownership](../ci/test-ownership.v1.json)
 and [reviewed node inventory](../ci/required-portable-nodes.txt) for executable details.
