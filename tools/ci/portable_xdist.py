@@ -8,6 +8,7 @@ import math
 import os
 from pathlib import Path
 import sys
+import tempfile
 import time
 
 import pytest
@@ -211,6 +212,18 @@ def pytest_configure(config):
         if not isinstance(data, dict) or set(data) != {"all", "selected"}:
             raise pytest.UsageError("missing authenticated portable worker selection")
         os.environ[NESTED] = "1"
+        # The xdist basetemp is per worker; use a sibling so pytest's tmp_path
+        # initialization cannot delete a subprocess's temporary working files.
+        base = Path(config.option.basetemp)
+        private = base.with_name(base.name + "-process").resolve()
+        private.mkdir(parents=True, exist_ok=False)
+        for key in ("TMPDIR", "TMP", "TEMP"):
+            os.environ[key] = str(private)
+        tempfile.tempdir = None
+        # These defaults only govern eligible portable/focused worker children.
+        # Explicit native CI proof commands are not driven by this launcher.
+        os.environ["CMAKE_BUILD_PARALLEL_LEVEL"] = "1"
+        os.environ["OMP_NUM_THREADS"] = "1"
         config.pluginmanager.register(WorkerSelection(data))
 
 

@@ -17,6 +17,7 @@ SOURCE = """import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import time
 import pytest
 
@@ -27,7 +28,10 @@ def skip_setup():
 @pytest.fixture
 def isolated(tmp_path):
     probe = tmp_path / "owned.txt"
-    probe.write_text(os.environ["PYTEST_XDIST_WORKER"], encoding="utf-8")
+    worker = os.environ["PYTEST_XDIST_WORKER"]
+    assert Path(tempfile.gettempdir()).name == f"popen-{worker}-process"
+    assert os.environ["CMAKE_BUILD_PARALLEL_LEVEL"] == "1"
+    probe.write_text(worker, encoding="utf-8")
     return probe
 
 def test_sibling_a(isolated):

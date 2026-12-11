@@ -69,6 +69,7 @@ jobs:
       pull-requests: read
     outputs:
       plan: ${{ steps.select.outputs.plan }}
+      portable-mode: ${{ steps.nw53-mode.outputs.mode }}
     steps:
     - name: Authenticate explicit candidate before checkout or cache access
       if: inputs.candidate_delivery
@@ -132,6 +133,14 @@ jobs:
         SOURCE: ${{ inputs.source }}
         DELIVERY_PROFILE: ${{ inputs.delivery }}
       if: inputs.native_cpu_reference
+    - name: Select exact-source portable execution protocol
+      id: nw53-mode
+      run: python tools/ci/portable_mode.py
+      env:
+        NW_PORTABLE_SOURCE: ${{ inputs.source }}
+        NW_PORTABLE_PROFILE: ${{ inputs.delivery }}
+        NW_PORTABLE_CANDIDATE: ${{ inputs.candidate_delivery }}
+        NW_PORTABLE_NATIVE_REFERENCE: ${{ inputs.native_cpu_reference }}
     - uses: actions/checkout@v4
       if: inputs.delivery != ''
       with:
@@ -155,16 +164,18 @@ jobs:
         python -m pip install pytest
         python -m pytest -q tests/test_ci_product_plan.py
       if: fromJSON(steps.select.outputs.plan).docs_only
-  portable-contracts:
-    needs:
-    - plan
-    if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['portable-contracts']
+  portable-prep:
+    needs: [plan]
+    if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['portable-contracts'] && needs.plan.outputs.portable-mode == 'v2'
     runs-on: ubuntu-latest
+    timeout-minutes: 65
     env:
       PLAN: ${{ needs.plan.outputs.plan }}
       CI_REVISION: ${{ fromJSON(needs.plan.outputs.plan).revision }}
     outputs:
-      receipt: ${{ steps.receipt.outputs.receipt }}
+      upload_id: ${{ steps.nw53-upload.outputs.artifact-id }}
+      archive_sha: ${{ steps.nw53-upload.outputs.artifact-digest }}
+      payload_sha: ${{ steps.nw53-seal.outputs.payload_sha }}
     steps:
     - uses: actions/checkout@v4
       with:
@@ -176,17 +187,227 @@ jobs:
         python-version: '3.12'
     - name: Verify planned revision and tree
       run: python tools/ci/product_plan.py check
-    - name: Install test runner
-      run: python -m pip install pytest
+    - name: Install pinned portable pytest runner
+      run: python -m pip install -r ci/portable-pytest-requirements.txt
+    - name: Collect and partition the full portable inventory
+      id: nw53-seal
+      run: python -m tools.ci.portable_lane prepare --output build/nw53-prepare
+    - name: Upload immutable portable portable-prep
+      id: nw53-upload
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ steps.nw53-seal.outputs.name }}
+        path: build/nw53-prepare/
+        if-no-files-found: error
+        retention-days: 7
+    - name: Attest portable upload portable-prep ${{ github.run_id }} ${{ github.run_attempt }} ${{ steps.nw53-upload.outputs.artifact-id }} ${{ steps.nw53-upload.outputs.artifact-digest }} ${{ steps.nw53-seal.outputs.payload_sha }}
+      run: test -n "$ARTIFACT_ID" && test -n "$ARCHIVE_SHA" && test -n "$PAYLOAD_SHA"
+      env:
+        ARTIFACT_ID: ${{ steps.nw53-upload.outputs.artifact-id }}
+        ARCHIVE_SHA: ${{ steps.nw53-upload.outputs.artifact-digest }}
+        PAYLOAD_SHA: ${{ steps.nw53-seal.outputs.payload_sha }}
+  portable-debris:
+    needs: [plan, portable-prep]
+    if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['portable-contracts'] && needs.plan.outputs.portable-mode == 'v2'
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    permissions:
+      contents: read
+      actions: read
+    env:
+      PLAN: ${{ needs.plan.outputs.plan }}
+      CI_REVISION: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+    outputs:
+      upload_id: ${{ steps.nw53-upload.outputs.artifact-id }}
+      archive_sha: ${{ steps.nw53-upload.outputs.artifact-digest }}
+      payload_sha: ${{ steps.nw53-seal.outputs.payload_sha }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Verify planned revision and tree
+      run: python tools/ci/product_plan.py check
+    - name: Install pinned portable pytest runner
+      run: python -m pip install -r ci/portable-pytest-requirements.txt
+    - name: Authenticate exact current-attempt portable producers before downloads
+      id: nw53-transfer
+      run: python -m tools.ci.portable_transfer --mode prepare --output build/nw53-input
+      env:
+        PORTABLE_NEEDS: ${{ toJSON(needs) }}
+        GH_TOKEN: ${{ github.token }}
+    - name: Build exact same-job NW-06 native capability checker
+      run: |
+        test ! -e build/nw53-host-checker
+        cmake -S . -B build/nw53-host-checker -DCMAKE_BUILD_TYPE=Release -DNW_ENFORCE_PINNED_TOOLCHAIN=OFF
+        cmake --build build/nw53-host-checker --target nw06_capability_check --parallel 2
+    - name: Run CPU-sized pytest shard portable-debris
+      id: nw53-seal
+      run: python -m tools.ci.portable_lane shard --role portable-debris --input build/nw53-input/portable-prep --output build/nw53-shard
+      env:
+        PORTABLE_PRODUCERS: ${{ steps.nw53-transfer.outputs.producers }}
+    - name: Upload immutable portable portable-debris
+      id: nw53-upload
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ steps.nw53-seal.outputs.name }}
+        path: |
+          build/nw53-shard/audit.json
+          build/nw53-shard/junit.xml
+          build/nw53-shard/allocation.json
+          build/nw53-shard/manifest.json
+          build/nw53-shard/checker.json
+        if-no-files-found: error
+        retention-days: 7
+    - name: Attest portable upload portable-debris ${{ github.run_id }} ${{ github.run_attempt }} ${{ steps.nw53-upload.outputs.artifact-id }} ${{ steps.nw53-upload.outputs.artifact-digest }} ${{ steps.nw53-seal.outputs.payload_sha }}
+      run: test -n "$ARTIFACT_ID" && test -n "$ARCHIVE_SHA" && test -n "$PAYLOAD_SHA"
+      env:
+        ARTIFACT_ID: ${{ steps.nw53-upload.outputs.artifact-id }}
+        ARCHIVE_SHA: ${{ steps.nw53-upload.outputs.artifact-digest }}
+        PAYLOAD_SHA: ${{ steps.nw53-seal.outputs.payload_sha }}
+  portable-theta:
+    needs: [plan, portable-prep]
+    if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['portable-contracts'] && needs.plan.outputs.portable-mode == 'v2'
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    permissions:
+      contents: read
+      actions: read
+    env:
+      PLAN: ${{ needs.plan.outputs.plan }}
+      CI_REVISION: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+    outputs:
+      upload_id: ${{ steps.nw53-upload.outputs.artifact-id }}
+      archive_sha: ${{ steps.nw53-upload.outputs.artifact-digest }}
+      payload_sha: ${{ steps.nw53-seal.outputs.payload_sha }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Verify planned revision and tree
+      run: python tools/ci/product_plan.py check
+    - name: Install pinned portable pytest runner
+      run: python -m pip install -r ci/portable-pytest-requirements.txt
+    - name: Authenticate exact current-attempt portable producers before downloads
+      id: nw53-transfer
+      run: python -m tools.ci.portable_transfer --mode prepare --output build/nw53-input
+      env:
+        PORTABLE_NEEDS: ${{ toJSON(needs) }}
+        GH_TOKEN: ${{ github.token }}
+    - name: Run CPU-sized pytest shard portable-theta
+      id: nw53-seal
+      run: python -m tools.ci.portable_lane shard --role portable-theta --input build/nw53-input/portable-prep --output build/nw53-shard
+      env:
+        PORTABLE_PRODUCERS: ${{ steps.nw53-transfer.outputs.producers }}
+    - name: Upload immutable portable portable-theta
+      id: nw53-upload
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ steps.nw53-seal.outputs.name }}
+        path: |
+          build/nw53-shard/audit.json
+          build/nw53-shard/junit.xml
+          build/nw53-shard/allocation.json
+          build/nw53-shard/manifest.json
+        if-no-files-found: error
+        retention-days: 7
+    - name: Attest portable upload portable-theta ${{ github.run_id }} ${{ github.run_attempt }} ${{ steps.nw53-upload.outputs.artifact-id }} ${{ steps.nw53-upload.outputs.artifact-digest }} ${{ steps.nw53-seal.outputs.payload_sha }}
+      run: test -n "$ARTIFACT_ID" && test -n "$ARCHIVE_SHA" && test -n "$PAYLOAD_SHA"
+      env:
+        ARTIFACT_ID: ${{ steps.nw53-upload.outputs.artifact-id }}
+        ARCHIVE_SHA: ${{ steps.nw53-upload.outputs.artifact-digest }}
+        PAYLOAD_SHA: ${{ steps.nw53-seal.outputs.payload_sha }}
+  portable-stairwell:
+    needs: [plan, portable-prep]
+    if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['portable-contracts'] && needs.plan.outputs.portable-mode == 'v2'
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    permissions:
+      contents: read
+      actions: read
+    env:
+      PLAN: ${{ needs.plan.outputs.plan }}
+      CI_REVISION: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+    outputs:
+      upload_id: ${{ steps.nw53-upload.outputs.artifact-id }}
+      archive_sha: ${{ steps.nw53-upload.outputs.artifact-digest }}
+      payload_sha: ${{ steps.nw53-seal.outputs.payload_sha }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Verify planned revision and tree
+      run: python tools/ci/product_plan.py check
+    - name: Install pinned portable pytest runner
+      run: python -m pip install -r ci/portable-pytest-requirements.txt
+    - name: Authenticate exact current-attempt portable producers before downloads
+      id: nw53-transfer
+      run: python -m tools.ci.portable_transfer --mode prepare --output build/nw53-input
+      env:
+        PORTABLE_NEEDS: ${{ toJSON(needs) }}
+        GH_TOKEN: ${{ github.token }}
+    - name: Run CPU-sized pytest shard portable-stairwell
+      id: nw53-seal
+      run: python -m tools.ci.portable_lane shard --role portable-stairwell --input build/nw53-input/portable-prep --output build/nw53-shard
+      env:
+        PORTABLE_PRODUCERS: ${{ steps.nw53-transfer.outputs.producers }}
+    - name: Upload immutable portable portable-stairwell
+      id: nw53-upload
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ steps.nw53-seal.outputs.name }}
+        path: |
+          build/nw53-shard/audit.json
+          build/nw53-shard/junit.xml
+          build/nw53-shard/allocation.json
+          build/nw53-shard/manifest.json
+        if-no-files-found: error
+        retention-days: 7
+    - name: Attest portable upload portable-stairwell ${{ github.run_id }} ${{ github.run_attempt }} ${{ steps.nw53-upload.outputs.artifact-id }} ${{ steps.nw53-upload.outputs.artifact-digest }} ${{ steps.nw53-seal.outputs.payload_sha }}
+      run: test -n "$ARTIFACT_ID" && test -n "$ARCHIVE_SHA" && test -n "$PAYLOAD_SHA"
+      env:
+        ARTIFACT_ID: ${{ steps.nw53-upload.outputs.artifact-id }}
+        ARCHIVE_SHA: ${{ steps.nw53-upload.outputs.artifact-digest }}
+        PAYLOAD_SHA: ${{ steps.nw53-seal.outputs.payload_sha }}
+  portable-ancillary:
+    needs: [plan]
+    if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['portable-contracts'] && needs.plan.outputs.portable-mode == 'v2'
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    env:
+      PLAN: ${{ needs.plan.outputs.plan }}
+      CI_REVISION: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Verify planned revision and tree
+      run: python tools/ci/product_plan.py check
+    - name: Install pinned portable pytest runner
+      run: python -m pip install -r ci/portable-pytest-requirements.txt
     - name: Compile PackagePlayer portability target
       run: |
         cmake -S . -B build/host-player -DCMAKE_BUILD_TYPE=Release -DNW_ENFORCE_PINNED_TOOLCHAIN=OFF
         cmake --build build/host-player --target nw_package_player_host_compile --parallel 2
-    - name: Build NW-06 native capability checker
-      run: |
-        cmake --build build/host-player --target nw06_capability_check --parallel 2
-    - name: Run full portable collection exactly once
-      run: python tools/ci/portable_tests.py
     - name: Run NW-03 package/oracle/lowering contract checks
       run: python tools/verify_nw03.py --mode ContractsOnly --summary-json "$RUNNER_TEMP/nw03-contracts.json"
     - name: Run NW-04 package-player contract checks
@@ -262,12 +483,6 @@ jobs:
       run: |
         python tools/schema_validator.py
         python tools/nw11_verify.py self-check
-    - uses: actions/upload-artifact@v4
-      with:
-        name: portable-contract-evidence
-        path: build/ci-portable/
-        if-no-files-found: error
-        retention-days: 7
     - name: Verify pinned catalog regeneration and clean-room boundary
       run: |
         reference="$RUNNER_TEMP/fr-public-nw13"
@@ -293,6 +508,208 @@ jobs:
           git -C "$reference" show "$pin:$source_dir/$doc" > "$submodule/$source_dir/$doc"
         done
         node --test tools/nw20/*.test.mjs
+    - name: Attest portable ancillary ${{ github.run_id }} ${{ github.run_attempt }}
+      run: python tools/ci/product_plan.py check
+  portable-contracts:
+    needs:
+    - plan
+    - portable-ancillary
+    - portable-prep
+    - portable-debris
+    - portable-theta
+    - portable-stairwell
+    if: always() && !cancelled() && needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['portable-contracts']
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    env:
+      PLAN: ${{ needs.plan.outputs.plan }}
+      CI_REVISION: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+    outputs:
+      receipt: ${{ steps.receipt.outputs.receipt }}
+      upload_id: ${{ steps.nw53-upload.outputs.artifact-id }}
+      archive_sha: ${{ steps.nw53-upload.outputs.artifact-digest }}
+      payload_sha: ${{ steps.nw53-seal.outputs.bundle }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Verify planned revision and tree
+      run: python tools/ci/product_plan.py check
+    - name: Install test runner
+      if: needs.plan.outputs.portable-mode == 'v1'
+      run: python -m pip install pytest
+    - name: Compile PackagePlayer portability target
+      if: needs.plan.outputs.portable-mode == 'v1'
+      run: |
+        cmake -S . -B build/host-player -DCMAKE_BUILD_TYPE=Release -DNW_ENFORCE_PINNED_TOOLCHAIN=OFF
+        cmake --build build/host-player --target nw_package_player_host_compile --parallel 2
+    - name: Build NW-06 native capability checker
+      if: needs.plan.outputs.portable-mode == 'v1'
+      run: |
+        cmake --build build/host-player --target nw06_capability_check --parallel 2
+    - name: Run full portable collection exactly once
+      if: needs.plan.outputs.portable-mode == 'v1'
+      run: python tools/ci/portable_tests.py
+    - name: Run NW-03 package/oracle/lowering contract checks
+      if: needs.plan.outputs.portable-mode == 'v1'
+      run: python tools/verify_nw03.py --mode ContractsOnly --summary-json "$RUNNER_TEMP/nw03-contracts.json"
+    - name: Run NW-04 package-player contract checks
+      if: needs.plan.outputs.portable-mode == 'v1'
+      run: python tools/verify_nw04.py --mode ContractsOnly --summary-json "$RUNNER_TEMP/nw04-contracts.json"
+    - name: Run NW-05 typed-graph optimisation, scheduling and export closure checks
+      if: needs.plan.outputs.portable-mode == 'v1'
+      run: python tools/verify_nw05.py --mode ContractsOnly --summary-json "$RUNNER_TEMP/nw05-contracts.json"
+    - name: Run NW-01 ContractsOnly verification
+      if: needs.plan.outputs.portable-mode == 'v1'
+      run: python tools/verify_nw01.py --mode ContractsOnly
+    - name: Configure NW-07 frozen host compile gate
+      if: needs.plan.outputs.portable-mode == 'v1'
+      run: cmake -S . -B build/nw07-frozen-host -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel -DNW_BUILD_PROFILE=release -DNW_ENFORCE_PINNED_TOOLCHAIN=OFF
+    - name: Compile exact NW-07 frozen host path
+      if: needs.plan.outputs.portable-mode == 'v1'
+      run: cmake --build build/nw07-frozen-host --target nw07_frozen_host_compile --parallel 2
+    - name: Run NW-07 ContractsOnly verification
+      if: needs.plan.outputs.portable-mode == 'v1'
+      run: python tools/verify_nw07.py --mode ContractsOnly --summary-json "$RUNNER_TEMP/nw07-contracts.json"
+    - name: Run NW-08 ContractsOnly verification
+      if: needs.plan.outputs.portable-mode == 'v1'
+      run: python tools/verify_nw08.py --mode ContractsOnly --summary-json "$RUNNER_TEMP/nw08-contracts.json"
+    - name: Regenerate deterministic contract evidence twice
+      if: needs.plan.outputs.portable-mode == 'v1'
+      env:
+        NODEWERK_NW03_TEST_DIGEST: '1'
+      run: |
+        python tools/nw10_evidence.py --output-dir build/nw10-evidence-a
+        python tools/nw10_evidence.py --output-dir build/nw10-evidence-b
+    - name: Parse NW-10 evidence publisher PowerShell
+      if: needs.plan.outputs.portable-mode == 'v1'
+      shell: pwsh
+      run: |
+        $failed = $false
+        foreach ($path in @(
+          "tools/nw10/run-correctness-evidence.ps1",
+          "tools/nw10/publish-system-evidence.ps1"
+        )) {
+          $tokens = $null
+          $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path $path).Path,
+            [ref]$tokens,
+            [ref]$errors
+          )
+          if ($errors.Count -gt 0) {
+            foreach ($parseError in $errors) {
+              Write-Error (
+                "PowerShell parse failed for " + $path +
+                " line " + $parseError.Extent.StartLineNumber +
+                " col " + $parseError.Extent.StartColumnNumber +
+                ": " + $parseError.Message
+              )
+            }
+            $failed = $true
+          }
+        }
+        if ($failed) { exit 1 }
+    - name: Verify deterministic contract evidence regeneration
+      if: needs.plan.outputs.portable-mode == 'v1'
+      run: |
+        python - <<'PY'
+        from pathlib import Path
+        names = (
+            "compact-proof.v1.json",
+            "intro-profile.v1.json",
+            "evidence-status.v1.json",
+            "proof-export-report.v1.json",
+            "intro-export-report.v1.json",
+            "common-artifact-correctness.v1.json",
+            "system-validation.v1.json",
+        )
+        for name in names:
+            first = Path("build/nw10-evidence-a") / name
+            second = Path("build/nw10-evidence-b") / name
+            assert first.read_bytes() == second.read_bytes(), f"{name} regeneration is not deterministic"
+        print("NW-10 contract evidence regenerates byte-identically")
+        PY
+    - name: Compile NW-11 Python implementation
+      if: needs.plan.outputs.portable-mode == 'v1'
+      run: python -m compileall -q tools/nw11_contract.py tools/nw11_capability.py tools/nw11_experiment.py tools/nw11_bundle.py tools/nw11_evidence.py tools/nw11_followup.py tools/nw11_build_bundle.py tools/nw11_verify.py tools/nw11_graph_scene.py tools/nw11_toolchain_identity.py tools/nw11_shader_payloads.py tools/nw11_pe_dependencies.py tools/nw11_pack_python_runtime.py tools/hardware_evidence_host.py tools/hardware_evidence_devices.py tools/validation_gpu_telemetry.py tools/validation_cold_start.py tools/gpu_experiment_measurements.py tools/validation_errors.py tools/nw11_production_binding.py tools/nw11/validate-device.py tools/nw11/collect-evidence.py tools/nw11/compare-captures.py
+    - name: Validate schemas and tracked evidence state
+      if: needs.plan.outputs.portable-mode == 'v1'
+      run: |
+        python tools/schema_validator.py
+        python tools/nw11_verify.py self-check
+    - uses: actions/upload-artifact@v4
+      if: needs.plan.outputs.portable-mode == 'v1'
+      with:
+        name: portable-contract-evidence
+        path: build/ci-portable/
+        if-no-files-found: error
+        retention-days: 7
+    - name: Verify pinned catalog regeneration and clean-room boundary
+      if: needs.plan.outputs.portable-mode == 'v1'
+      run: |
+        reference="$RUNNER_TEMP/fr-public-nw13"
+        git clone --filter=blob:none --no-checkout https://github.com/farbrausch/fr_public.git "$reference"
+        git -C "$reference" -c core.autocrlf=false checkout --detach 8c8f82c2ae01133370e649bbc05916e7aceecadd
+        python tools/operator_catalog.py check --reference-root "$reference"
+    - uses: actions/setup-node@v4
+      if: needs.plan.outputs.portable-mode == 'v1' && fromJSON(needs.plan.outputs.plan).nw20_reference
+      with:
+        node-version: '24'
+    - name: Verify NW-20 reference evidence against the pinned source
+      if: needs.plan.outputs.portable-mode == 'v1' && fromJSON(needs.plan.outputs.plan).nw20_reference
+      shell: bash
+      run: |
+        set -euo pipefail
+        reference="$RUNNER_TEMP/fr-public-nw13"
+        submodule=references/farbrausch/fr_public
+        pin=$(git rev-parse "HEAD:$submodule")
+        test "$pin" = "$(git -C "$reference" rev-parse HEAD)"
+        source_dir=altona_wz4/demos/the_cube
+        mkdir -p "$submodule/$source_dir"
+        for doc in fr-062_party.wz4 fr-062_texts_kb.wz4; do
+          git -C "$reference" show "$pin:$source_dir/$doc" > "$submodule/$source_dir/$doc"
+        done
+        node --test tools/nw20/*.test.mjs
+    - name: Install pinned portable pytest runner
+      if: needs.plan.outputs.portable-mode == 'v2'
+      run: python -m pip install -r ci/portable-pytest-requirements.txt
+    - name: Authenticate exact current-attempt portable producers before downloads
+      if: needs.plan.outputs.portable-mode == 'v2'
+      id: nw53-transfer
+      run: python -m tools.ci.portable_transfer --mode shards --output build/nw53-lanes
+      env:
+        PORTABLE_NEEDS: ${{ toJSON(needs) }}
+        GH_TOKEN: ${{ github.token }}
+    - name: Independently recollect, aggregate and verify portable proof
+      if: needs.plan.outputs.portable-mode == 'v2'
+      id: nw53-seal
+      run: python -m tools.ci.portable_lane aggregate --input build/nw53-lanes --output build/nw53-aggregate
+      env:
+        PORTABLE_PRODUCERS: ${{ steps.nw53-transfer.outputs.producers }}
+    - name: Upload immutable portable portable-contracts
+      if: needs.plan.outputs.portable-mode == 'v2'
+      id: nw53-upload
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw53-portable-contracts-${{ github.run_id }}-${{ github.run_attempt }}-${{ fromJSON(needs.plan.outputs.plan).id }}
+        path: build/nw53-aggregate/
+        if-no-files-found: error
+        retention-days: 7
+    - name: Attest portable upload portable-contracts ${{ github.run_id }} ${{ github.run_attempt }} ${{ steps.nw53-upload.outputs.artifact-id }} ${{ steps.nw53-upload.outputs.artifact-digest }} ${{ steps.nw53-seal.outputs.bundle }}
+      if: needs.plan.outputs.portable-mode == 'v2'
+      run: test -n "$ARTIFACT_ID" && test -n "$ARCHIVE_SHA" && test -n "$PAYLOAD_SHA"
+      env:
+        ARTIFACT_ID: ${{ steps.nw53-upload.outputs.artifact-id }}
+        ARCHIVE_SHA: ${{ steps.nw53-upload.outputs.artifact-digest }}
+        PAYLOAD_SHA: ${{ steps.nw53-seal.outputs.bundle }}
     - name: Record exact-source completion
       run: python tools/ci/product_plan.py receipt --job portable-contracts
       id: receipt
@@ -3869,6 +4286,11 @@ jobs:
     needs:
     - plan
     - portable-contracts
+    - portable-ancillary
+    - portable-prep
+    - portable-debris
+    - portable-theta
+    - portable-stairwell
     - cpu-reference
     - windows-production
     - windows-nw23-proof
@@ -3925,13 +4347,41 @@ jobs:
         if [[ "$HISTORICAL_RELEASE_SAMPLES_SKIP" == 'true' ]]; then
           export NEEDS="$(python -c 'import json,os; value=json.loads(os.environ["NEEDS"]); assert value.pop("windows-release-samples")["result"]=="skipped"; print(json.dumps(value))')"
         fi
+        NEEDS="$(python - <<'PY'
+        import json, os, sys
+        needs = json.loads(os.environ["NEEDS"])
+        plan = json.loads(os.environ["PLAN"])
+        mode = os.environ["PORTABLE_MODE"]
+        if mode not in {"v1", "v2"}:
+            sys.exit("unknown portable execution protocol")
+        required = "success" if mode == "v2" and plan["jobs"]["portable-contracts"] else "skipped"
+        failed = []
+        for role in ("portable-prep", "portable-ancillary", "portable-debris", "portable-theta", "portable-stairwell"):
+            actual = needs.pop(role, {}).get("result", "missing")
+            if actual != required:
+                failed.append(f"{role}: expected {required}, actual {actual}")
+        if failed:
+            sys.exit("; ".join(failed))
+        print(json.dumps(needs))
+        PY
+        )" || exit "$?"
+        export NEEDS
         python tools/ci/product_plan.py verdict
       env:
         NEEDS: ${{ toJSON(needs) }}
         GH_TOKEN: ${{ github.token }}
+        PORTABLE_MODE: ${{ needs.plan.outputs.portable-mode }}
         HISTORICAL_NW23_SKIP: ${{ inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-nw23-proof":') && needs.windows-nw23-proof.result == 'skipped' }}
         HISTORICAL_RELEASE_SAMPLES_SKIP: ${{ inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-release-samples":') && needs.windows-release-samples.result == 'skipped' }}
         HISTORICAL_WHOLE_FILM_SKIP: ${{ inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-whole-film-proof":') && needs.windows-whole-film-proof.result == 'skipped' }}
+    - name: Verify attempt-bound portable aggregate before downstream proof
+      if: needs.plan.outputs.portable-mode == 'v2' && fromJSON(needs.plan.outputs.plan).jobs['portable-contracts']
+      run: |
+        python -m pip install -r ci/portable-pytest-requirements.txt
+        python -m tools.ci.portable_transfer --mode final --output build/nw53-final
+      env:
+        PORTABLE_NEEDS: ${{ toJSON(needs) }}
+        GH_TOKEN: ${{ github.token }}
     - uses: actions/download-artifact@v4
       with:
         name: current-production-${{ fromJSON(needs.plan.outputs.plan).revision }}

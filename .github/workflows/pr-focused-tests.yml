@@ -72,18 +72,21 @@ jobs:
     - uses: ./.github/actions/windows-build
       if: inputs.runner == 'windows'
     - name: Install the test runner
-      run: python -m pip install pytest
+      run: python -m pip install -r ci/portable-pytest-requirements.txt
     - name: Execute only the explicitly selected tests
       shell: bash
       env:
         FOCUSED_TESTS_JSON: ${{ inputs.tests }}
         NW_CI_CONTEXT: ${{ steps.authorize.outputs.identity }}
-      run: python tools/ci/development.py focused --tests-json "$FOCUSED_TESTS_JSON" --output build/pr-focused
+      run: python tools/ci/development.py focused --hosted-workers --tests-json "$FOCUSED_TESTS_JSON" --output build/pr-focused
     - name: Retain selected collection and outcomes
       if: always()
       uses: actions/upload-artifact@v4
       with:
         name: focused-tests-${{ inputs.pr }}-${{ github.sha }}-${{ github.run_attempt }}
-        path: build/pr-focused/focused-receipt.json
+        path: |
+          build/pr-focused/focused-receipt.json
+          build/pr-focused/workers/audit.json
+          build/pr-focused/workers/junit.xml
         if-no-files-found: warn
         retention-days: 7
