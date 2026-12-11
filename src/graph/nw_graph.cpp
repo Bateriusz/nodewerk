@@ -1649,6 +1649,21 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
     }
     {
         OperatorSchema schema = BaseOperator(
+            "nw.light.directional", OperatorKind::CpuControl,
+            "Static world-emission directional light for raster materials",
+            RuntimeFrequencies(), Frequency::Frame, "nw.lower.cpu.light");
+        schema.version = SemanticVersion{2, 0, 0};
+        schema.outputs = {Port("out", LogicalType::Light, Residency::Cpu)};
+        ParamSpec direction = RequiredParam(VectorParam("direction", ParamType::Vec3));
+        direction.normalization = NormalizationRule::FiniteOnly;
+        schema.params = {direction,
+            RequiredParam(VectorParam("color", ParamType::Vec3)),
+            RequiredParam(VectorParam("ambient", ParamType::Vec3)),
+            RequiredParam(FloatParam("amplitude", 0.0, true, 0.0, 4.0))};
+        registry.Register(std::move(schema));
+    }
+    {
+        OperatorSchema schema = BaseOperator(
             "nw.material.describe", OperatorKind::CpuControl,
             "Material description authoring value", AllFrequencies(),
             Frequency::Frame, "nw.lower.cpu.material");
@@ -1807,7 +1822,7 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
             OptionalAuthoredParam(StringParam("projection_translation_track", ""))};
         registry.Register(std::move(schema));
     }
-    {
+    for (const SemanticVersion version : {SemanticVersion{1, 0, 0}, SemanticVersion{2, 0, 0}}) {
         OperatorSchema schema = BaseOperator(
             "nw.render.raster_passes", OperatorKind::GpuPass,
             "Closed indexed LDR raster passes with explicit generated inputs",
@@ -1818,6 +1833,10 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
             Port("material", LogicalType::Material, Residency::Cpu),
             Port("camera", LogicalType::Camera, Residency::Cpu),
             Port("light", LogicalType::Light, Residency::Cpu)};
+        schema.version = version;
+        if (version.major == 2u) {
+            schema.inputs.push_back(Port("light_aux", LogicalType::Light, Residency::Cpu));
+        }
         schema.outputs = {ResourcePort("image", LogicalType::RenderImage,
                                        Residency::Gpu, RenderImageDescriptor())};
         schema.params = {
@@ -5488,6 +5507,8 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
             // alone is sufficient for a normal full-length film.
             if (schema->id == "nw.film.compose" && port.id == "coda") continue;
             if (schema->id == "nw.material.raster_pass" && port.id == "previous") continue;
+            if (schema->id == "nw.render.raster_passes" && schema->version.major == 2u &&
+                port.id == "light_aux") continue;
             if (schema->id == "nw.render.retained_passes" &&
                 (port.id == "texture_aux" || port.id == "mesh_aux")) continue;
             if (seen_input_ports.count(port.id) != 0u) {
@@ -6643,6 +6664,15 @@ bool EvaluateNode(const GraphSnapshot& snapshot, const NodeDefinition& node,
         for (std::uint32_t i = 0; i < 3u; ++i) {
             light.numbers[i] = direction->components[i];
             light.numbers[3u + i] = color->components[i];
+        }
+        if (node.operator_version == SemanticVersion{2, 0, 0}) {
+            light.text = "light:directional.raster.v2";
+            light.component_count = 10u;
+            const ParamValue* ambient = param("ambient");
+            for (std::uint32_t i = 0; i < 3u; ++i) {
+                light.numbers[6u + i] = ambient->components[i];
+            }
+            light.numbers[9u] = param("amplitude")->number;
         }
         outputs["out"] = std::move(light);
         return true;

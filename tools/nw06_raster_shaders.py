@@ -213,6 +213,19 @@ def vertex(scene, *, tracked_pass=False):
     near,far=camera["near"],camera["far"]
     materials=[]
     clock_shader = ""
+    point_source = ""
+    if scene.light is not None:
+        point_source = f"""    precise float3 toLight={v(scene.light['position'])}-world;
+    precise float distance2=dot(toLight,toLight);float lambert=0;
+    bool validLight=all(isfinite(toLight))&&isfinite(distance2)&&distance2>={f(2**-8)};
+    if(validLight)lambert=max(0.0,dot(normal,toLight*rsqrt(distance2)));
+    float inRange=validLight&&distance2<={f(scene.light['range']**2)}?1.0:0.0;
+"""
+    directional_source = ""
+    if scene.directional is not None:
+        toward = tuple(-x for x in scene.directional['direction'])
+        directional_source = (f"    precise float3 directionalToward={v(toward)};\n"
+                              "    float directionalLambert=max(0.0,dot(normal,directionalToward));\n")
     for i,pas in enumerate(scene.passes):
         coord="cameraNormal" if pas["coordinates"]=="camera_normal" else "view"
         shift = v(pas["uv_translation"])
@@ -221,7 +234,13 @@ def vertex(scene, *, tracked_pass=False):
             y,z=pas["uv_translation"][1:]
             shift = f"float3(ProjectionTranslationX(Tick),{f(y)},{f(z)})"
         materials.append(f"outv.uv{i}=(mul({coord}*{v(pas['uv_scale'])},{_matrix(rotation(pas['uv_rotation']))})+{shift}).xy;")
-        materials.append(f"outv.color{i}=saturate({v(pas['emissive'])}+inRange*{f(scene.light['amplitude'])}*({v(pas['ambient'])}*{v(scene.light['ambient'])}+lambert*{v(pas['diffuse'])}*{v(scene.light['diffuse'])}));")
+        terms = [v(pas['emissive'])]
+        if scene.light is not None:
+            terms.append(f"inRange*{f(scene.light['amplitude'])}*({v(pas['ambient'])}*{v(scene.light['ambient'])}+lambert*{v(pas['diffuse'])}*{v(scene.light['diffuse'])})")
+        if scene.directional is not None:
+            sun = scene.directional
+            terms.append(f"{f(sun['amplitude'])}*({v(pas['ambient'])}*{v(sun['ambient'])}+directionalLambert*{v(pas['diffuse'])}*{v(sun['color'])})")
+        materials.append(f"outv.color{i}=saturate({'+'.join(terms)});")
     return _HEADER+"cbuffer RasterTime:register(b0){uint Tick;};\nBuffer<uint> Instance:register(t2);\n"+_INTERPOLANTS+clock_shader+"""struct RasterVertex{float3 position:POSITION;float3 normal:NORMAL;float2 uv:TEXCOORD0;uint instance_id:SV_InstanceID;};
 float4 InstanceRow(uint row){uint i=row*4u;return asfloat(uint4(Instance[i],Instance[i+1u],Instance[i+2u],Instance[i+3u]));}
 RasterVarying RasterVS(RasterVertex input){
@@ -238,12 +257,7 @@ RasterVarying RasterVS(RasterVertex input){
     if(all(isfinite(normal))&&isfinite(nn)&&nn>={f(2**-36)}&&nn<={f(2**20)})normal*=rsqrt(nn);else normal=0;
     precise float3 view=mul(world-{v(camera['position'])},transpose({camrot}));
     precise float3 cameraNormal=mul(normal,transpose({camrot}));
-    precise float3 toLight={v(scene.light['position'])}-world;
-    precise float distance2=dot(toLight,toLight);float lambert=0;
-    bool validLight=all(isfinite(toLight))&&isfinite(distance2)&&distance2>={f(2**-8)};
-    if(validLight)lambert=max(0.0,dot(normal,toLight*rsqrt(distance2)));
-    float inRange=validLight&&distance2<={f(scene.light['range']**2)}?1.0:0.0;
-    outv.position=float4(view.xy*{v(camera['projection_scale'])},view.z*{f(far/(far-near))}-{f(near*far/(far-near))},view.z);
+"""+point_source+directional_source+f"""    outv.position=float4(view.xy*{v(camera['projection_scale'])},view.z*{f(far/(far-near))}-{f(near*far/(far-near))},view.z);
     """+"\n    ".join(materials)+"\n    return outv;\n}\n"
 
 

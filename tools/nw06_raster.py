@@ -65,10 +65,13 @@ def _tokens(node, name):
 
 def node_values(node):
     """Strict flat descriptor validation shared by CLI, editor and lowering."""
-    spec = contract.OPERATORS[node.operator_id][3]
+    if node.version not in contract.OPERATOR_VERSIONS.get(node.operator_id, ("1.0.0",)):
+        fail(node.node_id, "unsupported operator version")
+    descriptor = contract.operator_spec(node)
+    spec = descriptor[3]
     optional = contract.OPTIONAL_PARAMETERS.get(node.operator_id, ())
     object_exact(node.params, tuple(k for k in spec if k not in optional), node.node_id, optional)
-    if node.residency != contract.OPERATORS[node.operator_id][1]:
+    if node.residency != descriptor[1]:
         fail(node.node_id,"residency differs from the typed operator output")
     if node.operator_id in contract.INITIALIZATION_ONLY and node.frequency != "initialization":
         fail(node.node_id, "recipe must be initialization-only")
@@ -97,6 +100,53 @@ def node_values(node):
 
 def _rgb(value, label): return vector(value, 3, 0, 1, label)
 def _rgba(value, label): return vector(value, 4, 0, 255, label, True)
+
+
+def _directional(values):
+    """Normalize packed source emission without an overflowing squared length."""
+    maximum = float.fromhex("0x1.fffffep+127")
+    direction = vector(values["direction"], 3, -maximum, maximum, "light.direction")
+    scale = max(map(abs, direction))
+    if not scale: fail("light.direction", "expected a nonzero packed direction")
+    def derived(value):
+        packed = struct.unpack("<f", struct.pack("<f", value))[0]
+        return 0. if abs(packed) < 2**-126 else packed
+    scaled = tuple(derived(v / scale) for v in direction)
+    length = math.sqrt(sum(v * v for v in scaled))
+    return dict(direction=tuple(derived(v / length) for v in scaled),
+                color=_rgb(values["color"], "light.color"),
+                ambient=_rgb(values["ambient"], "light.ambient"),
+                amplitude=f32(values["amplitude"], 0, 4, "light.amplitude"))
+
+
+def _lights(render, nodes, values):
+    """One point and/or one directional; class, not port order, owns semantics."""
+    required = contract.operator_spec(render)[2]
+    optional = contract.optional_inputs(render)
+    object_exact(render.inputs, tuple(k for k in required if k not in optional), render.node_id, optional)
+    point = directional = None
+    for port in ("light", "light_aux"):
+        if port not in render.inputs: continue
+        node_id, output = render.inputs[port]
+        node = nodes[node_id]
+        if output != "out": fail(port, "expected light output")
+        if node.operator_id == "nw.light.point" and node.version == "1.0.0":
+            if point is not None: fail(port, "duplicate point light")
+            point = values[node_id].copy()
+            point["position"] = vector(point["position"], 3, -128, 128, "light.position")
+            point["range"] = f32(point["range"], .0625, 256, "light.range")
+            point["amplitude"] = f32(point["amplitude"], 0, 4, "light.amplitude")
+            point["diffuse"] = _rgb(point["diffuse"], "light.diffuse")
+            point["ambient"] = _rgb(point["ambient"], "light.ambient")
+            if tuple(point["attenuation"]) != (1, 0, 0):
+                fail("light.attenuation", "only constant (1,0,0) is supported")
+        elif (render.version == "2.0.0" and node.operator_id == "nw.light.directional"
+              and node.version == "2.0.0"):
+            if directional is not None: fail(port, "duplicate directional light")
+            directional = _directional(values[node_id])
+        else:
+            fail(render.node_id, "unexpected producer on " + port)
+    return point, directional
 
 
 def texture_recipe(raw, label):
@@ -240,9 +290,10 @@ class RasterScene:
     stages: tuple
     clock: dict
     camera: dict
-    light: dict
+    light: dict | None
     passes: tuple
     layers: tuple
+    directional: dict | None = None
 
     @property
     def viewport(self):
@@ -284,7 +335,7 @@ def _admit_geometry(scene):
                         uv = transform_point(view, dict(scale=pas["uv_scale"], rotation_turns=pas["uv_rotation"], translation=shift), 0)
                         if max(map(abs,uv)) > 1024: fail("UV", "position projection exceeds 1024")
         ends.append(world)
-    for a,b in zip(*ends,strict=True):
+    for a,b in zip(*ends,strict=True) if scene.light is not None else ():
         delta, direction = mesh.sub(a,scene.light["position"]), mesh.sub(b,a)
         dd=mesh.dot(direction,direction)
         t=min(1.,max(0.,-mesh.dot(delta,direction)/dd)) if dd else 0.
@@ -339,7 +390,7 @@ def read(document):
             fail(node.node_id,"unexpected producer on "+port)
         return n
     render=source(presents[0],"image","nw.render.raster_passes")
-    values={n.node_id:node_values(n) for n in nodes.values() if n.operator_id in contract.RASTER_OPERATORS}
+    values={n.node_id:node_values(n) for n in nodes.values() if contract.is_raster_value(n)}
     rv=values[render.node_id]
     duration=integer(rv["duration_ticks"],1,0xfffffffe,render.node_id+".duration")
     aspect=vector(rv["content_aspect"],2,1,65535,"content_aspect",True)
@@ -366,11 +417,7 @@ def read(document):
     camera["projection_scale"]=vector(camera["projection_scale"],2,.25,8,"camera.projection")
     camera["near"]=f32(camera["near"],.0625,1,"camera.near");camera["far"]=f32(camera["far"],2,1024,"camera.far")
     if camera["far"]<2*camera["near"]: fail("camera","far must be at least twice near")
-    light=values[source(render,"light","nw.light.point").node_id].copy()
-    light["position"]=vector(light["position"],3,-128,128,"light.position")
-    light["range"]=f32(light["range"],.0625,256,"light.range");light["amplitude"]=f32(light["amplitude"],0,4,"light.amplitude")
-    light["diffuse"]=_rgb(light["diffuse"],"light.diffuse");light["ambient"]=_rgb(light["ambient"],"light.ambient")
-    if tuple(light["attenuation"])!=(1,0,0): fail("light.attenuation","only constant (1,0,0) is supported")
+    light,directional = _lights(render,nodes,values)
     chain=[];current=source(render,"material","nw.material.raster_pass")
     while True:
         if len(chain)>=2 or current.node_id in {n.node_id for n in chain}: fail("passes","expected one or two acyclic passes")
@@ -398,10 +445,11 @@ def read(document):
     if len(layers)>1 or any(l.blend!="multiply" for l in layers): fail("screen_layers","at most one multiply layer")
     allowed=contract.RASTER_OPERATORS|{"nw.render.present","nw.residency.generate_mesh","nw.residency.generate_texture","nw.residency.generate_instances"}
     for n in nodes.values():
-        if n.operator_id not in allowed or n.history is not None: fail(n.node_id,"unsupported raster closure node")
+        if (n.operator_id not in allowed and not contract.is_raster_value(n)) or n.history is not None:
+            fail(n.node_id,"unsupported raster closure node")
         if n.operator_id.startswith("nw.residency.") and (n.frequency!="initialization" or n.params):
             fail(n.node_id,"requires parameter-free initialization residency")
-    scene=RasterScene(render.node_id,tuple(sorted(nodes)),width,height,duration,aspect,tess,scale,trans,iterations,alpha,grid,levels,tuple(textures),stages,clock,camera,light,tuple(passes),layers)
+    scene=RasterScene(render.node_id,tuple(sorted(nodes)),width,height,duration,aspect,tess,scale,trans,iterations,alpha,grid,levels,tuple(textures),stages,clock,camera,light,tuple(passes),layers,directional)
     if min(scene.viewport[2:])<1: fail("viewport","aspect produces an empty viewport")
     _admit_geometry(scene)
     return scene
