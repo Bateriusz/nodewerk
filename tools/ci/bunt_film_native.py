@@ -120,10 +120,11 @@ def adapter_identity(ready,package_sha):
     return adapter
 
 
-def readback_stats(path,adapter,package_sha,count,*,offline_frame_wait_ms=None):
+def readback_stats(path,adapter,package_sha,count,*,offline_frame_wait_ms=None,extent=None):
+    extent=(WIDTH,HEIGHT) if extent is None else extent
     data=rs.load(path.read_bytes())
     expected={**adapter,"adapter_identity_queried":True,"fence_retired":True,"package_sha256":package_sha,
-              "session_renders":count,"width":WIDTH,"height":HEIGHT}
+              "session_renders":count,"width":extent[0],"height":extent[1]}
     if offline_frame_wait_ms is not None:expected["offline_frame_wait_ms"]=offline_frame_wait_ms
     need(type(data) is dict and set(expected)<=set(data)
          and exact({key:data[key] for key in expected},expected)
@@ -192,18 +193,37 @@ def scan_frame(path,*,baseline=None,width=WIDTH,height=HEIGHT):
 
 def _capture_session(reader,package,ticks,folder,receipt,on_frame,*,frame_limit=NATIVE_FRAME_COUNT,
                      offline_frame_wait_ms=None,
-                     observation_role=None):
+                     observation_role=None,observation_roles=None,deadline=None,extent=None):
     # Theta also uses this reader helper. The omitted option preserves its
     # existing command line and exact statistics; only Bunt's caller opts in.
     need(offline_frame_wait_ms is None or
          (type(offline_frame_wait_ms) is int and 1<=offline_frame_wait_ms<=360000),"invalid offline frame wait")
+    extent=(WIDTH,HEIGHT) if extent is None else extent
+    need(type(frame_limit) is int and frame_limit>0,"invalid native frame budget")
+    need(type(extent) in (tuple,list) and len(extent)==2 and
+         all(reader_contract._integer(axis,2,8192) for axis in extent),"invalid native capture extent")
+    need(deadline is None or (type(deadline) in (int,float) and math.isfinite(deadline)),
+         "invalid shared native deadline")
+    roles=OBSERVATION_ROLES
+    if observation_roles is not None:
+        need(type(observation_roles) is dict and observation_roles and
+             all(type(role) is str and 0<len(role)<=64 and role.isascii() and
+                 role.replace("-","").replace("_","").isalnum() and
+                 type(sequence) in (tuple,list) and sequence and
+                 all(reader_contract._integer(tick,0,0xffffffff) for tick in sequence)
+                 for role,sequence in observation_roles.items()) and
+             sum(len(sequence) for sequence in observation_roles.values())<=frame_limit,
+             "invalid finite observation role map")
+        roles={role:tuple(sequence) for role,sequence in observation_roles.items()}
+        need(offline_frame_wait_ms is not None and observation_role in roles and
+             tuple(ticks)==roles[observation_role],"capture differs from its declared observation role")
     need((offline_frame_wait_ms is None and observation_role is None) or
-         (offline_frame_wait_ms is not None and observation_role in OBSERVATION_ROLES),"invalid Bunt observation role")
+         (offline_frame_wait_ms is not None and observation_role in roles),"invalid Bunt observation role")
     folder.mkdir()
     package_sha=filehash(package);reader_sha=filehash(reader)
     stats_path=folder/"stats.json"
     commands_path=folder/"commands.jsonl"
-    deadline=time.monotonic()+SESSION_SECONDS
+    deadline=min(deadline if deadline is not None else math.inf,time.monotonic()+SESSION_SECONDS)
     started=time.monotonic_ns()
     events=[];pending=queue.Queue()
     body={"events":events,"captures":[],"package_sha256":package_sha}
@@ -223,7 +243,7 @@ def _capture_session(reader,package,ticks,folder,receipt,on_frame,*,frame_limit=
             outer_expired=True
             diagnostic["outer_deadline"]=wait_observation.outer_expiry_record(
                 diagnostic["stderr"],"fhd_session",commands=commands_path,events=events,
-                roles=OBSERVATION_ROLES,package_sha256=package_sha)
+                roles=roles,package_sha256=package_sha)
             raise wait_observation.OuterDeadlineExpired()
         raise ValueError("Bunt direct/linked: existing stock session deadline expired")
     def time_left():
@@ -231,12 +251,12 @@ def _capture_session(reader,package,ticks,folder,receipt,on_frame,*,frame_limit=
         if remaining<=0:expiry()
         return remaining
     argv=[str(reader),"--package",str(package),"--session","--allow-software-adapter",
-          "--observe-native-failure","--width",str(WIDTH),"--height",str(HEIGHT),
+          "--observe-native-failure","--width",str(extent[0]),"--height",str(extent[1]),
           "--stats-json",str(stats_path),"--capture-dir",str(folder)]
     if offline_frame_wait_ms is not None:argv.extend(("--offline-frame-wait-ms",str(offline_frame_wait_ms)))
     time_left()
     if offline_frame_wait_ms is not None:
-        journal=wait_observation.CommandJournal(commands_path,observation_role,package_sha,OBSERVATION_ROLES)
+        journal=wait_observation.CommandJournal(commands_path,observation_role,package_sha,roles)
     with (folder/"stderr.log").open("w",encoding="utf-8") as errors:
         proc=subprocess.Popen(argv,
              cwd=reader.parent,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=errors,text=True,encoding="utf-8")
@@ -270,10 +290,12 @@ def _capture_session(reader,package,ticks,folder,receipt,on_frame,*,frame_limit=
                 need(exact(rendered,{"event":"rendered","ok":True,"tick":tick,"capture":True,"stats":True,"exit_code":0}),
                      "required native render/readback failed")
                 if journal is not None:journal.acknowledge(tick)
-                stats=readback_stats(stats_path,adapter,package_sha,count,offline_frame_wait_ms=offline_frame_wait_ms)
+                stats=readback_stats(stats_path,adapter,package_sha,count,
+                                     offline_frame_wait_ms=offline_frame_wait_ms,extent=extent)
                 # The callback scans/compares/deletes this frame before another
                 # render command can enter the reader's input stream.
                 measured=on_frame(tick,path,(time.monotonic_ns()-started)//1000000,stats)
+                time_left()
                 body["captures"].append({"tick":tick,**measured})
                 receipt["frames_captured"]+=1
                 receipt.pop("first_pending",None)
@@ -286,8 +308,11 @@ def _capture_session(reader,package,ticks,folder,receipt,on_frame,*,frame_limit=
             try:finished=pending.get(timeout=1)
             except queue.Empty as exc:raise ValueError("Bunt direct/linked: reader stream did not close") from exc
             need(finished is None and pending.empty(),"unexpected extra reader event")
-            body["stats"]=readback_stats(stats_path,adapter,package_sha,len(ticks),offline_frame_wait_ms=offline_frame_wait_ms)
-            reader_contract._events(events,{k:v for k,v in body["stats"].items() if k!="offline_frame_wait_ms"},ticks,package_sha)
+            body["stats"]=readback_stats(stats_path,adapter,package_sha,len(ticks),
+                                         offline_frame_wait_ms=offline_frame_wait_ms,extent=extent)
+            reader_contract._events(events,{k:v for k,v in body["stats"].items() if k!="offline_frame_wait_ms"},
+                                    ticks,package_sha,extent=extent)
+            time_left()
             need(filehash(package)==package_sha and filehash(reader)==reader_sha,"reader or package changed during session")
             body["elapsed_ms"]=(time.monotonic_ns()-started)//1000000
             need(body["elapsed_ms"]<=SESSION_SECONDS*1000+30000,"stock session including cleanup exceeded its bound")
@@ -304,7 +329,7 @@ def _capture_session(reader,package,ticks,folder,receipt,on_frame,*,frame_limit=
             if outer_expired:
                 diagnostic["outer_deadline"]=wait_observation.outer_expiry_record(
                     diagnostic["stderr"],"fhd_session",commands=commands_path,events=events,
-                    roles=OBSERVATION_ROLES,package_sha256=package_sha)
+                    roles=roles,package_sha256=package_sha)
             body["elapsed_ms"]=(time.monotonic_ns()-started)//1000000
             if succeeded:receipt.pop("failure_session",None)
 

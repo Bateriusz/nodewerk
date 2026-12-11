@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def standalone(auxiliary=False, document=None):
     if document is None:
-        document = compiler.load_graph(FOLDER / "red-house-fragments.nwgraph")
+        document = compiler.load_graph(ROOT / "fixtures/nw06/retained-clothing/full-red-v1.nwgraph")
     if auxiliary:
         document = two_producers(document)
         node(document, "nw.render.retained_passes").params["observed_image"] = ["1"]
@@ -301,6 +301,10 @@ def test_retained_wire_ownership_requires_complete_init_frame_and_owned_views(tm
                 ("dual-image0", "dual-image1", "dual-receiver-fhd", "wrong-clothing-clock-fhd")}
     v2_cases["single-v2"] = standalone(document=single_receiver_graph())
     v2_cases["mixed-v2-v1-return"] = structural_program(clothing_graph("mixed-return-fhd"))[-1]
+    # The complete authored consumer exercises the larger aggregate capacity
+    # and adjacent repeated-material source-pass ranges through the same reader.
+    v2_cases["full-facades"] = standalone(document=compiler.load_graph(FOLDER / "retained-facades.nwgraph"))
+    v2_cases["full-facades-film"] = structural_program(compiler.load_graph(FOLDER / "debris-village-study.nwgraph"))[-1]
     cases.update(v2_cases)
     cxx = shutil.which("c++") or shutil.which("clang++")
     if not cxx or sys.platform == "win32":
@@ -366,7 +370,7 @@ def test_retained_cue_cannot_use_private_sdf_observer_extent(tmp_path, monkeypat
     from test_nw06_retained_film import structural_program
     from test_nw20_cue_package_wire import _exercise_readers
 
-    source = FOLDER / "red-house-fragments.nwgraph"
+    source = ROOT / "fixtures/nw06/retained-clothing/full-red-v1.nwgraph"
     score = json.loads((FOLDER / "silent-clock.song.json").read_bytes())
     score["duration_ticks"] = 12000
     film = SimpleNamespace(

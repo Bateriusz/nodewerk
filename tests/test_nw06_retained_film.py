@@ -60,7 +60,7 @@ def test_actual_master_appends_after_original_sixteen_cues_and_extends_both_scor
                235032,352549,554006,209849,235032,293791,470065,705097,705097]
     names=["facade","stairs","rise","breakout","release","greet-06","greet-02","greet-03",
            "parking-01","greet-04","greet-lines-04","fade-black","hund-street","hund-lookout",
-           "hund-breakout","breakout-wall","red-house-fragments"]
+           "hund-breakout","breakout-wall","retained-facades"]
     cursor=0
     for clip,name,duration in zip(film.clips,names,durations,strict=True):
         assert (clip.target,clip.start,clip.end,clip.local_start)==(name+".nwgraph",cursor,cursor+duration,0)
@@ -72,7 +72,7 @@ def test_actual_master_appends_after_original_sixteen_cues_and_extends_both_scor
     assert set(manifest["children"])=={name+".nwgraph" for name in names}
     assert sha256(film.score).hexdigest()==manifest["score"]["sha256"]==document.nodes["score"].params["sha256"][0]
     assert nw13_audio.decode_nwas(film.score)["duration_ticks"]==5875810
-    assert len(model.resources)==82 and len(model.shaders)==169
+    assert len(model.resources)==115 and len(model.shaders)==261
     assert sum(op.opcode=="frame.present" for op in model.frame)==17
     assert nwp.decode_package(nwp.encode_package(model),allow_dev=True)==model
 
@@ -80,18 +80,18 @@ def test_actual_master_appends_after_original_sixteen_cues_and_extends_both_scor
 def test_actual_master_retained_roles_are_relocated_and_owned_by_terminal_source(actual):
     document,film,lowered,model=actual
     proof=nwp_retained.parse_ownership(model);bank,=proof.banks
-    assert (len(bank.rows),len(bank.resources),len(bank.roots),len(bank.shaders))==(35,62,14,120)
-    assert len(proof.body_spans)==1 and len(bank.body)==162
+    assert (len(bank.rows),len(bank.resources),len(bank.roots),len(bank.shaders))==(62,95,19,212)
+    assert len(proof.body_spans)==1 and len(bank.body)==198
     assert not nwp_raster.present(model,proof)
     assert 1 not in bank.resources and 2 not in bank.resources
     assert bank.table!=abi.TABLE
-    table=next(p for p in model.parameters if p.type==abi.TABLE_TYPE)
+    table=next(p for p in model.parameters if p.type==abi.V2_TABLE_TYPE)
     assert table.name==f"nw.buffer.init.{bank.table}"
     assert struct.unpack_from("<I",table.value,12)==(bank.table,)
     assert all(row.table==bank.table for row in bank.rows)
     rows=delivery.raster_program_rows(document,film,model,lowered)
     owned=[row for row in rows if row["slot"] in bank.shaders]
-    assert len(owned)==120
+    assert len(owned)==212
     assert all(row["occurrences"]==[[16,sha256(film.clips[16].graph.encode()).hexdigest()]] for row in owned)
     assert {row["entry"] for row in owned}>={"RetainedProducerCS","RetainedProducerPS","RetainedReceiverCS",
         "RetainedPoseCS","RetainedShadowVS","RetainedLightPS","RetainedPostPS","RetainedOutputCS"}
@@ -100,15 +100,16 @@ def test_actual_master_retained_roles_are_relocated_and_owned_by_terminal_source
 
 def test_actual_master_rejects_stale_draw_upload_and_wrong_light_shadow_face(actual):
     _,_,_,model=actual
-    table=next(p for p in model.parameters if p.type==abi.TABLE_TYPE)
+    table=next(p for p in model.parameters if p.type==abi.V2_TABLE_TYPE)
     payload=bytearray(table.value);struct.pack_into("<I",payload,12,abi.TABLE)
     changed=replace(model,parameters=[replace(p,value=bytes(payload)) if p==table else p for p in model.parameters])
     with pytest.raises(nwp.PackageValidationError):nwp.encode_package(changed)
     # A structurally valid face resource from the other light cannot replace
     # this light's owned cubemap face, even when its dimensions match exactly.
     bank,=nwp_retained.parse_ownership(model).banks
-    light0=bank.rows[-3];light1=bank.rows[-2]
-    other_face=bank.rows[-10].depth
+    light0=next(row for row in bank.rows if row.role==abi.LIGHT_ROLE and row.light==1)
+    light1=next(row for row in bank.rows if row.role==abi.LIGHT_ROLE and row.light==2)
+    other_face=next(row.depth for row in bank.rows if row.role==abi.SHADOW_ROLE and row.light==2)
     frame=list(model.frame)
     start=next(i for i,op in enumerate(frame) if op.opcode=="frame.set_graphics_root_signature"
                and op.operands[0].value==light0.root)
@@ -127,10 +128,10 @@ def mixed_program(tmp_path,render_extent=(1920,1080)):
     source=compiler.load_graph(FOLDER/"debris-village-study.nwgraph")
     clips={"stock":("fixtures/release-samples/joint-material-layers/stock.nwgraph",1000,0),
            "bunt":("samples/candytron-opening/bunt.nwgraph",1000,0),
-           "red":("samples/debris-village-study/red-house-fragments.nwgraph",1000,40000),
+           "red":("fixtures/nw06/retained-clothing/full-red-v1.nwgraph",1000,40000),
            "after":("fixtures/release-samples/joint-material-layers/stock.nwgraph",1000,1000),
            "wormhole":("samples/theta/wormhole.nwgraph",1000,146086),
-           "return":("samples/debris-village-study/red-house-fragments.nwgraph",1000,30000)}
+           "return":("fixtures/nw06/retained-clothing/full-red-v1.nwgraph",1000,30000)}
     template=source.nodes["shot"]
     source.nodes={key:node for key,node in source.nodes.items() if node.operator_id!="nw.film.clip"}
     previous="clips"

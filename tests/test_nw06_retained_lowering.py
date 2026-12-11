@@ -21,7 +21,7 @@ import nw05_optimizer as optimizer
 
 @pytest.fixture(scope="module")
 def document():
-    return compiler.load_graph(ROOT/"samples/debris-village-study/red-house-fragments.nwgraph")
+    return compiler.load_graph(ROOT/"fixtures/nw06/retained-clothing/full-red-v1.nwgraph")
 
 
 def node(document,operator):

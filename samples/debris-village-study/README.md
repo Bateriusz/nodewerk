@@ -1,4 +1,4 @@
-# NW-42 village study and retained red-house fragments
+# NW-42 village study and retained facades
 
 **Prototype, not the fr-041 remake or a release candidate.** Open
 `debris-village-study.nwgraph` in Nodewerk Studio. The linked scene documents
@@ -7,44 +7,165 @@
 `greet-03.nwgraph`, `parking-01.nwgraph`, `greet-04.nwgraph`,
 `greet-lines-04.nwgraph`, `fade-black.nwgraph`, `hund-street.nwgraph` and
 `hund-lookout.nwgraph`, `hund-breakout.nwgraph`, `breakout-wall.nwgraph` and
-`red-house-fragments.nwgraph` are ordinary editable Common
+`retained-facades.nwgraph` are ordinary editable Common
 film graphs: editable solid/placement controls, materials, lights, sampled
-cameras and viewport. Keep the nineteen graph/score data files together. There are no external asset
+cameras and viewport. Keep the master, linked scenes and score together. There are no external asset
 dependencies, runtime forks, optional vendor feature, or media files.
 
-## Retained red-house slice
+## Retained red and clothing facades
 
-`red-house-fragments.nwgraph` is the actual editable retained-image slice for
-House 26446 → Render 10259 → Store 10265 → Material 10264 slot 0 → receiver
-10398 / Explode 10382. Its finite source expands 43 primitive definitions and
-376 placements into 2,580 house triangles, with 19 ordered material ranges.
-The receiver preserves four source branches in order (192, 384, 28 and 28
-quads), generating 632 rigid extruded fragments. Geometry, retained RGB,
-the ten-level Wz3 RGBA15 mip chain and draw arguments are GPU initialization
-roles; the source contains recipes and topology rather than finished meshes
-or a copied raster.
+`retained-facades.nwgraph` is the full editable RDL2 child for source event
+109/root 9991 at beats [1136,1184). It keeps the red producer and adds the actual
+clothing producer and its separate fragment receiver. The original
+The original RDL1 source bytes are retained in
+`fixtures/nw06/retained-clothing/full-red-v1.nwgraph`. This compatibility fixture
+is separate from the shipped master and its declared child inventory.
 
-The first palette and analytic surface patterns are authored approximations:
-red/ochre/grey brick, plaster, rust, roof, shutter cutouts, reflected-view glass,
-an authored `SHOP` sign and multiplicative shadow overlays. The default chimney
-color is authored. The cylinder caps use explicit eight-triangle fans. Motion
-uses the source-ordered seven RNG draws per fragment with explicit Z/Y/X
-rotation order and modern binary32 shader arithmetic. The base Hermite camera
-omits both camera-shake layers. Two lights use twelve finite cubemap shadow
-faces, replacing the source stencil volumes; only this slice's fragments cast
-shadows. The independently sourced clothing building and its second retained
-image, omitted scene geometry, original audio and full-demo fidelity remain
-open in NW-42.
+| Source bank | Producer route | Prototypes / placements | Producer triangles | Receiver fragments |
+| --- | --- | ---: | ---: | ---: |
+| Red | House 26446 → Render 10259 → Store 10265 → Material 10264 slot 0 | 43 / 376 | 2,580 | 632 |
+| Clothing | Store 16157 → Transform 9998 → Viewport 10006 → Render 10010 → HSCB 10013 → Store 10015 → Material 9985 slot 0 | 38 / 1,313 | 9,402 | 576 |
+| Combined | Two owned retained images and receivers | 81 / 1,689 | 11,982 | 1,208 |
 
-The retained child is appended after the existing sixteen clips at ticks
-**[5,170,713, 5,875,810)**, for source event 109/root 9991 at beats [1136,1184).
-The preceding child bytes and all earlier cue times remain unchanged. The
-silent score only extends its endpoint. Source validation and offline shader compilation do not establish
-native draw/readback, image fidelity or natural playback completion. The
-source-selected `retained_level0` output view is restricted to a 512×512
-diagnostic export and still executes the same real fragment consumer. It
-observes the owned packed retained image through ordinary presented-output
-capture; it does not expose an arbitrary private GPU resource.
+Prototype limits apply separately to each image; placements and triangles use
+aggregate v2 limits. The red receiver keeps its four source branches in order
+(192, 384, 28 and 28 quads). Clothing keeps all 576 source faces from Grid
+10032, its selected Perlin displacement, position-derived UVs, then the source
+post-UV half-turn and Z−6 transform. Each receiver restarts seed 1 and its local
+face order independently. Geometry, retained RGB, the complete ten-level
+RGBA15 mip chains and draw arguments are GPU initialization roles. The graph
+contains primitive and operation recipes, with no imported final mesh or raster.
+
+Red keeps its original palette and identity image curve. Clothing uses the
+frozen procedural palette described below and source HSCB contrast 1.25 /
+brightness 1.5 before every mip reduction. Its producer camera is `(0,0,-512)`,
+projection `(21,24.75)`, near 128 and far 4096; assembly translation is
+`(0,-20.125,0)`. Red keeps its existing camera and assembly settings.
+
+The receivers use distinct source materials and clocks: red 10264 samples image 0
+with ambient `#182830`, placement `(8,8,-30)` and `3.125*t+.5`; clothing 9985 samples
+image 1 with ambient `#384850`, placement `(-28,24,15)` and `4*t-.375`. Both use the
+existing source event scale `.699999988079071` and their own fragment delays.
+The original product Hermite camera, content aspect 2:1, two lights and grade
+remain unchanged. The twelve cubemap shadow faces draw the combined fragment
+range; the four camera phases each draw both owned receiver ranges.
+
+The retained child occupies the unchanged terminal interval
+**[5,170,713, 5,875,810)** and lasts **705,097 ticks**. All sixteen earlier child
+files, cue times and the silent score's bytes and endpoint remain unchanged by
+the clothing addition. The master changes only its terminal production path.
+The source-selected `retained_level0` output view remains restricted to 512×512;
+selecting image 0 or 1 still executes the same producer and receiver package.
+See the [editable retained operator contract](../../docs/nw06-retained-images.md).
+
+These palettes and analytic patterns are authored approximations. The original
+material texture closure, normal/environment/alpha behavior, original audio,
+other scene assemblies and camera shake remain open. The red source keeps its
+authored `SHOP` approximation; clothing material 11652 is explicitly a flat
+sign face, with no substitution of `SHOP` for source `hund.`. Modern binary32
+geometry and motion do not establish original x87 parity. Source validation,
+CPU reconstruction and offline compilation do not establish native image
+fidelity, natural playback completion or physical GPU performance.
+
+### Source reconstruction and range-count correction
+
+The recipe was reconstructed from the pinned `debris_9241.k` linked in the
+source section below, SHA-256
+`0c6047cae625ecf30abd878e9beae900ddd6d2ba238df580ada2cab126299776`.
+Only the selected primitive, transform, UV, material and receiver recipes are
+included in the authored graph.
+
+The clothing geometry closure has 363 live operators and 10 bypassed operators.
+Its 38 primitives are 25 boxes and 13 grids. All 31 live TransEx nodes map UV0 to
+UV0; all seven UVProject nodes use cubic mapping. DeleteFaces 38655 and 40723
+remove mask 48. The resulting 1,313 placements contain 10,338 operation steps,
+with at most 17 per placement. The source Multiply2 nodes 16186/16187 each choose
+16 windows (7 first input, 9 second); 16188 chooses 32 (11 first, 21 second), using
+seed 1 and emphasize-last 2. Each source position selects one input. The source
+Bends 31294/31295 use a projected −X axis and are composed from an existing
+Z−quarter-turn, the existing Y-bend, then the inverse turn. No new mesh
+primitive or runtime random selection operator is required.
+
+The source reconstruction corrected one earlier design count. The original
+red file has 19 material aggregates; two contain different source mesh passes.
+The new v2 graph keeps truthful `(material, source-pass)` partitions adjacent
+in first-occurrence order:
+
+| Red material | Source pass | First expanded index/vertex | Count | Triangles |
+| ---: | ---: | ---: | ---: | ---: |
+| 38533 | 8 | 3,780 | 24 | 8 |
+| 38533 | 0 | 3,804 | 6 | 2 |
+| 42253 | 8 | 5,280 | 444 | 148 |
+| 42253 | 0 | 5,724 | 2,016 | 672 |
+
+Both pass groups were already contiguous in the old material stream. Splitting
+at these boundaries preserves the complete red placement and expanded
+triangle order, palette and geometry. Red therefore has 21 v2 producer ranges,
+clothing has the approved 21, and the full package has **42 INIT producer draws
+plus 20 FRAME draws = 62**, within the existing 80-row limit. This corrects the
+previous 60-draw estimate. It is an adapted v2 partition order; it is not a claim
+of original Wz3 pass parity or frozen-v1 native pixel equivalence. RDL1 source
+and bytes remain unchanged.
+
+### Frozen clothing palette and draw order
+
+Seven rows are copied unchanged from red: 15706, 31212, 35365, 40716, 42000, 42232 and
+42253. The following 13 rows are the approved additional palette. Colors are
+exact 8-bit fractions of 255; modulation is 0. Period is `(1/8,1/16)` except 41956,
+which uses `(1,1/8)`. Cutout and darken use their respective existing states;
+all other rows are opaque.
+
+| Material | Pattern | Color0 | Color1 |
+| ---: | --- | --- | --- |
+| 11652 | flat | `#3b403d` | `#3b403d` |
+| 12050 | brick | `#877263` | `#514c46` |
+| 12260 | brick | `#8b8274` | `#514c46` |
+| 12262 | brick | `#948b7c` | `#514c46` |
+| 12269 | brick | `#7b756c` | `#514c46` |
+| 15704 | flat | `#c4c0af` | `#c4c0af` |
+| 15709 | flat | `#a5a18e` | `#a5a18e` |
+| 31100 | flat | `#66645c` | `#66645c` |
+| 31613 | flat | `#59564f` | `#59564f` |
+| 38677 | glass | `#38464c` | `#a2aaa0` |
+| 38688 | glass | `#665d3c` | `#d5c887` |
+| 41956 | cutout | `#5f6255` | `#2e3735` |
+| 42235 | darken | `#ffffff` | `#737373` |
+
+Clothing has 4,701 surviving quads and 28,206 expanded indices/vertices. Its
+literal adapted range order is:
+
+| Draw | Material | Source pass | First index/vertex | Count |
+| ---: | ---: | ---: | ---: | ---: |
+| 0 | 31613 | 0 | 0 | 36 |
+| 1 | 15704 | 8 | 36 | 900 |
+| 2 | 12262 | 8 | 936 | 1,152 |
+| 3 | 15706 | 8 | 2,088 | 2,016 |
+| 4 | 12269 | 8 | 4,104 | 864 |
+| 5 | 12260 | 8 | 4,968 | 864 |
+| 6 | 38677 | 0 | 5,832 | 528 |
+| 7 | 42000 | 4 | 6,360 | 2,616 |
+| 8 | 35365 | 0 | 8,976 | 4,944 |
+| 9 | 38688 | 0 | 13,920 | 150 |
+| 10 | 12050 | 0 | 14,070 | 288 |
+| 11 | 31212 | 0 | 14,358 | 144 |
+| 12 | 15709 | 8 | 14,502 | 6 |
+| 13 | 31100 | 8 | 14,508 | 3,168 |
+| 14 | 11652 | 8 | 17,676 | 96 |
+| 15 | 40716 | 3 | 17,772 | 702 |
+| 16 | 41956 | 8 | 18,474 | 192 |
+| 17 | 42253 | 0 | 18,666 | 7,848 |
+| 18 | 42232 | 8 | 26,514 | 1,404 |
+| 19 | 42253 | 8 | 27,918 | 192 |
+| 20 | 42235 | 8 | 28,110 | 96 |
+
+The adapted states are opaque through row 14, cutout for 15/16, and darken for
+17–20. Rows retain the approved single clear, depth and blend rules. Source
+material 42253 deliberately occurs in two separately owned source-pass ranges.
+The focused portable source tests check these ranges, literal palette values,
+red geometry preservation, selected Multiply2 choices, masked UV 31092, the
+projected bends and the post-UV receiver transform.
+
+### Existing v1 red-only native control
 
 The bounded native observation uses the existing Studio preview host built
 from the same Windows checkout. From a provisioned release shell:
@@ -716,7 +837,7 @@ source-driven groups, not a cut-only sequence or an implied missing shot:
 | [1036,1056) | Second Hund base camera, moving city and fixed transit foreground added; original optical shake, luma-dependent grade, glare and capture proof remain open. |
 | [1056,1088) | Hund breakout: base lens, intact translating wordmark and stock directional slab motion. Legacy texture, light, grade, glare and capture proof open. |
 | [1088,1136) | Source-remapped base camera, radial wall study and one quadrant of directional ground lift; the other plates/branches, original texture, post and capture proof remain open. |
-| [1136,1184) | Actual retained red-house producer and fragment consumer added; second building, other assemblies, camera shake, original material appearance and matched native reference comparison remain open. |
+| [1136,1184) | Actual retained red and clothing producers with 1,208 fragment receivers in the unchanged terminal child; other assemblies, camera shake, original material appearance and matched native reference comparison remain open. |
 | [1184,1248) | Remaining render-to-target, bridge and tumble work. |
 | [1248,1425) | Sunset and long descent, then explicit fade [1408,1424); verify the 1424–1425 tail from actual master rather than calling it another shot. |
 

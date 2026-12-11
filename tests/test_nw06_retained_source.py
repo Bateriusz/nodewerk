@@ -14,7 +14,7 @@ import nw03_compiler as compiler
 import nw06_retained as retained
 import nw06_retained_layout as layout
 
-SOURCE = ROOT / "samples/debris-village-study/red-house-fragments.nwgraph"
+SOURCE = ROOT / "fixtures/nw06/retained-clothing/full-red-v1.nwgraph"
 
 
 @pytest.fixture(scope="module")
