@@ -417,7 +417,7 @@ def _lower_raster_program(document,film,atlas,render_extent,raster):
             for parameter in leaf.parameters[1:]:
                 if parameter.type == multipart.TYPE:
                     wire = multipart
-                elif parameter.type == nwp_retained.TYPE:
+                elif parameter.type in nwp_retained.TYPES:
                     wire = nwp_retained
                 else:
                     continue

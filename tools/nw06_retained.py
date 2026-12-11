@@ -438,8 +438,8 @@ def lower_program(document, extent=None):
     from nw06_export import _root_signature
     from nw06_raster import RasterLeafProgram, RasterShader
     scene=read(document)
-    if scene.version == 2:
-        fail("lowering", "retained v2 package lowering is not available")
+    v2=scene.version==2
+    init_family,surface_family,output_family=(abi.V2_INIT,abi.V2_SURFACE,abi.V2_OUTPUT) if v2 else (abi.INIT,abi.SURFACE,abi.OUTPUT)
     if extent is not None:
         width,height=vector(extent,2,2,8192,"output extent",True)
         scene=replace(scene,width=width,height=height)
@@ -447,9 +447,9 @@ def lower_program(document, extent=None):
             fail("observation","retained view requires 512 square")
     w,h=scene.width,scene.height
     if min(scene.viewport[2:])<1:fail("viewport","aspect produces an empty viewport")
-    rows=abi.draw_rows(tuple((p.ranges,p.palette) for p in scene.producers),len(scene.faces))
-    table=abi.draw_blob(rows)
-    rootspec=abi.root_roles(len(scene.producers),scene.observed_image)
+    rows=scene.draw_plan.rows if v2 else abi.draw_rows(tuple((p.ranges,p.palette) for p in scene.producers),len(scene.faces))
+    table=scene.draw_plan.table_bytes() if v2 else abi.draw_blob(rows)
+    rootspec=scene.draw_plan.roots if v2 else abi.root_roles(len(scene.producers),scene.observed_image)
     computes=abi.compute_roles(tuple(3*len(p.triangles) for p in scene.producers),len(scene.faces),rows,(w,h),scene.observed_image)
     def producer_scene(index):
         producer=scene.producers[index]
@@ -458,10 +458,10 @@ def lower_program(document, extent=None):
     def ins(op,*args):return nwp.Instruction(op,tuple(nwp.InstructionOperand(k,v) for k,v in args))
     def buffer(ident,slot,size):
         name,usage,fmt=abi.BUFFER_ROLES[slot]
-        return nwp.ResourceDescriptor(ident,name,"buffer",fmt,usage,abi.INIT,slot,0,size_bytes=size)
+        return nwp.ResourceDescriptor(ident,name,"buffer",fmt,usage,init_family,slot,0,size_bytes=size)
     def target(ident,slot,width,height):
         name,usage,fmt=abi.TARGET_ROLES[slot]
-        return nwp.ResourceDescriptor(ident,name,"texture2d",fmt,usage,abi.SURFACE,slot,0,width=width,height=height,size_bytes=4*width*height)
+        return nwp.ResourceDescriptor(ident,name,"texture2d",fmt,usage,surface_family,slot,0,width=width,height=height,size_bytes=4*width*height)
     resources=[
         nwp.ResourceDescriptor(1,"params","buffer",abi.FLOAT4,"cbv",compiler.PASS_FAMILY,0,0,size_bytes=compiler.PARAMETER_BUFFER_BYTES),
         nwp.ResourceDescriptor(2,"output","buffer",abi.UINT,"uav",compiler.PASS_FAMILY,0,0,size_bytes=16*w*h),
@@ -484,7 +484,7 @@ def lower_program(document, extent=None):
               ("nw06.timeline.frame_step_denominator",int(settings["nw06_frame_step_denominator"]),"frame"),
               ("nw06.timeline.stateless_scene",1,"frame"))
     parameters=[nwp.ParameterRecord(i+1,name,"uint",phase,1,struct.pack("<I",value)) for i,(name,value,phase) in enumerate(metadata)]
-    parameters.append(nwp.ParameterRecord(abi.TABLE,f"nw.buffer.init.{abi.TABLE}",abi.TABLE_TYPE,"initialization",len(table)//4,table))
+    parameters.append(nwp.ParameterRecord(abi.TABLE,f"nw.buffer.init.{abi.TABLE}",abi.V2_TABLE_TYPE if v2 else abi.TABLE_TYPE,"initialization",len(table)//4,table))
     roots=tuple(_root_signature(r.id,r.family,tuple((name,usage,slot,0,i) for i,(name,usage,slot,_) in enumerate(r.bindings)),
                                 constant_dwords={"time":1},flags=1 if r.graphics else 0) for r in rootspec)
     roles=[]
@@ -494,27 +494,30 @@ def lower_program(document, extent=None):
             thread_group=group,execution_root=scene.node_id,execution_order=len(roles),unfused=True)
         roles.append(RasterShader(ident,root,generated))
     for spec in computes:
+        curve=scene.producers[spec.index].curve if spec.role=="pack" else None
         source={"arguments":lambda:shaders.arguments(rows[spec.index]),"attenuation":shaders.attenuation,
-                "producer":lambda:shaders.producer(producer_scene(spec.index),spec.index),"pack":shaders.pack,"mip":lambda:shaders.mip(spec.level),
+                "producer":lambda:shaders.producer(producer_scene(spec.index),spec.index),"pack":lambda:shaders.pack(curve_lut(*curve) if curve else None),"mip":lambda:shaders.mip(spec.level),
                 "receiver":lambda:shaders.receiver(scene),"pose":lambda:shaders.pose(scene),"output":lambda:shaders.output(scene)}[spec.role]()
-        role(spec.id,spec.root,spec.entry,"cs_6_0",abi.INIT if spec.phase=="init" else abi.OUTPUT,source,spec.group)
+        role(spec.id,spec.root,spec.entry,"cs_6_0",init_family if spec.phase=="init" else output_family,source,spec.group)
     camera_vertex=shaders.camera_vertex(scene)
     for row in rows:
         kind=row[abi.ROLE]
         if kind==abi.PRODUCER_ROLE:
             selected=producer_scene(row[abi.IMAGE_INDEX])
-            vs,ps=shaders.producer_vertex(selected),shaders.producer_pixel(selected,row[abi.ORDER])
+            palette_index=next(i for i,m in enumerate(selected.palette) if m["id"]==row[abi.MATERIAL]) if v2 else row[abi.ORDER]
+            vs,ps=shaders.producer_vertex(selected),shaders.producer_pixel(selected,palette_index)
             ve,pe="RetainedProducerVS","RetainedProducerPS"
         elif kind==abi.SHADOW_ROLE:
             vs,ps=shaders.shadow_vertex(scene,row[abi.LIGHT_INDEX]-1,row[abi.FACE]),shaders.shadow_pixel()
             ve,pe="RetainedShadowVS","RetainedShadowPS"
         else:
             vs=camera_vertex;ve="RetainedCameraVS"
-            if kind==abi.AMBIENT_ROLE:ps,pe=shaders.ambient_pixel(scene),"RetainedAmbientPS"
-            elif kind==abi.LIGHT_ROLE:ps,pe=shaders.light_pixel(scene,row[abi.LIGHT_INDEX]-1),"RetainedLightPS"
+            receiver=row[abi.RECEIVER_INDEX] if v2 else 0
+            if kind==abi.AMBIENT_ROLE:ps,pe=shaders.ambient_pixel(scene,receiver),"RetainedAmbientPS"
+            elif kind==abi.LIGHT_ROLE:ps,pe=shaders.light_pixel(scene,row[abi.LIGHT_INDEX]-1,receiver),"RetainedLightPS"
             else:ps,pe=shaders.post_pixel(),"RetainedPostPS"
-        role(row[abi.VS],row[abi.ROOT],ve,"vs_6_0",abi.SURFACE,vs)
-        role(row[abi.PS],row[abi.ROOT],pe,"ps_6_0",abi.SURFACE,ps)
+        role(row[abi.VS],row[abi.ROOT],ve,"vs_6_0",surface_family,vs)
+        role(row[abi.PS],row[abi.ROOT],pe,"ps_6_0",surface_family,ps)
     init=[ins("init.create_resource",("resource_ref",r.resource_id)) for r in resources]
     init.extend(ins("init.create_root_signature",("root_signature_ref",r.root_signature_id)) for r in roots)
     init.extend(ins("init.create_pipeline",("shader_ref",r.shader_id),("root_signature_ref",r.root_signature_id)) for r in roles if r.generated.target=="cs_6_0")

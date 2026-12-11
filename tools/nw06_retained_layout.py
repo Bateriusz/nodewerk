@@ -11,7 +11,12 @@ INIT = "compute.nw06.retained_init"
 SURFACE = "graphics.nw06.retained_surface"
 OUTPUT = "compute.nw06.retained_output"
 FAMILIES = frozenset((INIT, SURFACE, OUTPUT))
+V2_INIT, V2_SURFACE, V2_OUTPUT = (name + ".v2" for name in (INIT, SURFACE, OUTPUT))
+V2_FAMILIES = frozenset((V2_INIT, V2_SURFACE, V2_OUTPUT))
+ALL_FAMILIES = FAMILIES | V2_FAMILIES
 TABLE_TYPE = "retained_draws_v1"
+V2_TABLE_TYPE = "retained_draws_v2"
+TABLE_TYPES = frozenset((TABLE_TYPE, V2_TABLE_TYPE))
 DRAW_MAGIC = 0x314C4452
 DRAW_VERSION = 1
 DRAW_WORDS = 32
@@ -19,6 +24,8 @@ MAX_IMAGES = 2
 MAX_DRAWS = 80
 MAX_PRODUCER_TRIANGLES = 4096
 MAX_FRAGMENTS = 1024
+MAX_V2_PRODUCER_TRIANGLES = 16384
+MAX_V2_FRAGMENTS = 1536
 IMAGE_SIZE = SHADOW_SIZE = 512
 IMAGE_TEXELS = 349525
 MIP_OFFSETS = (0, 262144, 327680, 344064, 348160, 349184, 349440, 349504, 349520, 349524)
@@ -212,13 +219,7 @@ def draw_plan_v2(producers, receivers, observed_image):
         raise ValueError("RDL2 requires one or two matched image/receiver bindings")
     if sum(len(p.ranges) for p in producers) + 12 + 4*len(receivers) > MAX_DRAWS:
         raise ValueError("RDL2 source exceeds the aggregate draw limit")
-    roots = [RootRole(r.id, r.family + ".v2", r.bindings, r.graphics)
-             for r in root_roles(len(producers), observed_image)]
-    if len(receivers) == 2:
-        first_post = next(r for r in roots if r.id == POST_ROOT)
-        bindings = tuple((name, access, slot, producer_resources(1)[4] if name == "image" else resource)
-                         for name, access, slot, resource in first_post.bindings)
-        roots.append(RootRole(V2_POST_AUX_ROOT, first_post.family, bindings, True))
+    roots = root_roles_v2(len(producers), observed_image)
     rows = []
     for i, producer in enumerate(producers):
         palette = {m["id"]: m for m in producer.palette}
@@ -255,6 +256,17 @@ def draw_plan_v2(producers, receivers, observed_image):
                         draw_root, COLOR, DEPTH, state, receiver.material,
                         image=producer_resources(i)[4] if post else 0, light=light, receiver=i)
     return DrawPlanV2(tuple(rows), tuple(roots))
+
+
+def root_roles_v2(count, observed_image=0):
+    roots = [RootRole(r.id, r.family + ".v2", r.bindings, r.graphics)
+             for r in root_roles(count, observed_image)]
+    if count == 2:
+        first_post = next(r for r in roots if r.id == POST_ROOT)
+        bindings = tuple((name, access, slot, producer_resources(1)[4] if name == "image" else resource)
+                         for name, access, slot, resource in first_post.bindings)
+        roots.append(RootRole(V2_POST_AUX_ROOT, first_post.family, bindings, True))
+    return tuple(roots)
 
 
 @dataclass(frozen=True)

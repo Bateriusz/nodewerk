@@ -10,8 +10,8 @@ import pytest
 
 from test_nw06_raster_package import encode_invalid, op, with_capability
 from test_nw03_package_contract import make_dxil_container
-from test_nw06_retained_lowering import two_producers, node
-from test_nw06_retained_film import FOLDER, mixed_program
+from test_nw06_retained_lowering import two_producers, node, clothing_graph
+from test_nw06_retained_film import FOLDER, mixed_program, structural_program
 
 import nw03_compiler as compiler
 import nw05_schedule as schedule
@@ -24,8 +24,9 @@ import nwp_retained
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def standalone(auxiliary=False):
-    document = compiler.load_graph(FOLDER / "red-house-fragments.nwgraph")
+def standalone(auxiliary=False, document=None):
+    if document is None:
+        document = compiler.load_graph(FOLDER / "red-house-fragments.nwgraph")
     if auxiliary:
         document = two_producers(document)
         node(document, "nw.render.retained_passes").params["observed_image"] = ["1"]
@@ -38,6 +39,80 @@ def standalone(auxiliary=False):
         resources=leaf.resources, parameters=leaf.parameters, initialization=leaf.initialization,
         frame=[*leaf.frame_body, op("frame.present", ("resource_ref", 2))], shaders=shaders,
         root_signatures=leaf.roots, flags=0))
+
+
+def rdl2_mutations(model):
+    """The same byte cases are available to both independent wire readers."""
+    table=next(p for p in model.parameters if p.type==abi.V2_TABLE_TYPE)
+    _,rows=nwp_retained.decode(table.value)
+    def altered(payload):
+        return replace(model,parameters=[replace(p,value=bytes(payload)) if p==table else p for p in model.parameters])
+    for tag,row,field,value in (
+        ("producer-receiver-sentinel",0,27,0),
+        ("nonzero-reserved",21,28,1),
+        ("wrong-receiver",15,27,0),
+        ("shifted-index-range",15,8,0),
+        ("shifted-vertex-range",15,10,0),
+        ("receiver-range-overflow",15,11,0xfffffff0),
+        ("wrong-ambient-material",15,21,rows[14].material),
+        ("wrong-post-material",21,21,rows[20].material),
+        ("wrong-image-ordinal",21,4,0),
+        ("wrong-post-image",21,22,rows[20].retained),
+        ("wrong-post-root",21,17,rows[20].root),
+        ("wrong-light-span",17,10,0),
+        ("shared-arguments",15,5,rows[14].arguments),
+        ("shared-pixel-shader",15,16,rows[14].ps),
+    ):
+        bad=bytearray(table.value);struct.pack_into("<I",bad,16+128*row+4*field,value)
+        yield tag,altered(bad)
+    yield "v1-type-v2-payload",replace(model,parameters=[replace(p,type=abi.TABLE_TYPE) if p==table else p for p in model.parameters])
+    bank=next(b for b in nwp_retained.parse_ownership(model).banks if b.version==2)
+    resource=next(r for r in model.resources if r.resource_id in bank.resources and r.pass_family==abi.V2_INIT)
+    yield "v1-resource-in-v2-bank",replace(model,resources=[replace(r,pass_family=abi.INIT) if r==resource else r for r in model.resources])
+    post=rows[-1]
+    frame=list(model.frame)
+    site=frame.index(op("frame.set_graphics_root_signature",("root_signature_ref",post.root)))
+    frame[site+3]=op("frame.set_graphics_descriptor_table",("u32",2),("string","cbv_srv_uav"),("resource_ref",rows[-2].retained))
+    yield "foreign-image-descriptor",replace(model,frame=frame)
+
+
+def test_rdl2_python_ownership_closes_dual_banks_and_linked_return(monkeypatch):
+    cases={name:standalone(document=clothing_graph(name)) for name in
+           ("dual-image0","dual-image1","dual-receiver-fhd","wrong-clothing-clock-fhd")}
+    document,film,lowered,mixed=structural_program(clothing_graph("mixed-return-fhd"))
+    cases["mixed-return-fhd"]=mixed
+    for name,model in cases.items():
+        proof=nwp_retained.parse_ownership(model)
+        bank=next(b for b in proof.banks if b.version==2)
+        assert (len(bank.rows),len(bank.resources),len(bank.roots),len(bank.shaders))==(22,55,19,92)
+        assert [row.reserved[0] for row in bank.rows[14:]]==[0,1]*4
+        data=wire.encode_package(model)
+        assert wire.encode_package(wire.decode_package(data,allow_dev=True))==data
+        planned=schedule.build_logical_schedule(model,frames_in_flight=2)
+        table=next(r for r in planned.resources if r.resource_id==bank.table)
+        assert table.lifetime.persistent and not table.alias_eligible
+        assert sum(a.opcode=="init.dispatch" and a.access=="read" for a in table.access)==22
+        assert not any(a.phase=="frame" for a in table.access)
+        for tag,malformed in rdl2_mutations(model):
+            data=encode_invalid(malformed,monkeypatch)
+            valid,diagnostics=wire.validate_package_bytes(data)
+            assert not valid and "package_retained_schedule" in {d["code"] for d in diagnostics},(name,tag,diagnostics)
+    proof=nwp_retained.parse_ownership(mixed)
+    assert [b.version for b in proof.banks]==[2,1]
+    assert len(proof.body_spans)==3 and proof.banks[0].resources.isdisjoint(proof.banks[1].resources)
+    first,middle,last=[tuple(mixed.frame[a:b]) for a,b in proof.body_spans]
+    assert first==last and first!=middle
+    assert all(row.table==proof.banks[0].table for row in proof.banks[0].rows)
+    from release_sample_delivery import check_raster_program
+    check_raster_program(document,film,mixed,lowered)
+    # A structurally valid new source material is not evidence that the old
+    # editable source produced the package. Independent source replay rejects.
+    table=next(p for p in mixed.parameters if p.type==abi.V2_TABLE_TYPE)
+    bad=bytearray(table.value);struct.pack_into("<I",bad,16+4*abi.MATERIAL,65535)
+    changed=replace(mixed,parameters=[replace(p,value=bytes(bad)) if p==table else p for p in mixed.parameters])
+    wire.encode_package(changed)
+    with pytest.raises(ValueError,match="schedule disagrees with source"):
+        check_raster_program(document,film,changed,lowered)
 
 
 def mutations(model):

@@ -177,13 +177,16 @@ def test_rdl2_source_to_wire_preserves_disjoint_draw_and_root_ownership():
     assert [roots[r[17]].bindings[-1] for r in rows[-2:]] == [
         ("image", "srv", 1, 104), ("image", "srv", 1, 120)]
     assert len(roots) == len(plan.roots)
-    # A local plan is not a qualified package; the legacy wire reader and
-    # standard export must not reinterpret a partial v2 implementation.
+    # The versioned table keeps its independent type and cannot be relabeled
+    # as a legacy table by changing only the magic or version word.
     import nwp_retained
+    assert nwp_retained.decode(data)[0]==10
+    damaged=bytearray(data);struct.pack_into("<I",damaged,0,layout.DRAW_MAGIC)
     with pytest.raises(ValueError, match="header or size"):
-        nwp_retained.decode(data)
-    with pytest.raises(ValueError, match="v2 package lowering is not available"):
-        retained.lower_program(graph)
+        nwp_retained.decode(damaged)
+    leaf=retained.lower_program(graph)
+    assert {root.family for root in leaf.roots}==layout.V2_FAMILIES
+    assert next(p.value for p in leaf.parameters if p.type==layout.V2_TABLE_TYPE)==data
 
 
 def test_rdl2_view_and_source_pass_edits_replay_their_own_bindings():

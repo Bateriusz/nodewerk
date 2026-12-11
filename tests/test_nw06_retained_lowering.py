@@ -179,10 +179,9 @@ def test_v2_receiver_shader_keeps_topology_adjacency_and_rng_in_its_own_bank():
     selected=source.split("if(branch==1u){",1)[1].split("return d;",1)[0]
     assert selected.index("d.uv[j]=") < selected.index("d.p[j]=mul(")
     assert "0xc0c00000u" in selected  # -6 in its own post-UV translation.
-    # The source admission and export refusal remain intact in this partial
-    # implementation; shader generation alone cannot admit an RDL2 package.
-    with pytest.raises(ValueError,match="v2 package lowering is not available"):
-        retained.lower_program(graph)
+    leaf=retained.lower_program(graph)
+    assert next(role.generated.hlsl for role in leaf.shaders
+                if role.generated.entry_point=="RetainedReceiverCS")==source
 
 
 def test_v2_pose_emits_independent_signed_clocks_and_owned_placements():
@@ -243,3 +242,26 @@ def test_v1_receiver_shader_bytes_remain_frozen(document):
     sources.extend(shaders.shadow_vertex(scene,i,j) for i in range(2) for j in range(6))
     # Captured from the published d6876478 implementation before v2 generation.
     assert sha256("".join(sources).encode()).hexdigest()=="e1473601cb9974ac3f93c71f7de54b10f31116b611b273b1b20e4cbf948af775"
+
+
+def test_v2_lowering_owns_correction_before_mips_and_repeated_material_ranges():
+    graph=clothing_graph();leaf=retained.lower_program(graph)
+    packs=[r for r in leaf.shaders if r.generated.entry_point=="RetainedPackCS"]
+    assert len(packs)==2 and packs[0].generated.hlsl==shaders.pack()
+    lut=emitted_array(packs[1].generated.hlsl,"CorrectedRgb15")
+    assert lut[128]==16742 and ((sum(lut[x] for x in (0,0,0,255))+2)>>2)>>7==64
+    assert "Store15(i,expanded);Image[i]=Pack(expanded>>7u)" in packs[1].generated.hlsl
+    raw=json.loads(graph.nodes["house_aux"].params["recipe"][0])
+    extra=deepcopy(raw["placements"][0]);extra["source_pass"]=0;raw["placements"].append(extra)
+    graph.nodes["house_aux"].params["recipe"]=[json.dumps(raw)]
+    changed=retained.lower_program(graph)
+    palette_shaders=[r.generated.hlsl for r in changed.shaders if r.generated.entry_point=="RetainedProducerPS"]
+    assert len(palette_shaders)==3 and palette_shaders[1]==palette_shaders[2]
+    # Changing one source curve must not substitute a sibling's pack or
+    # leave the original corrected PackCS in the emitted program.
+    graph.nodes["retained_aux"].params["rgb_curve"]=[json.dumps(dict(mode="identity",version=1))]
+    identity=retained.lower_program(graph)
+    edits=[a.generated.entry_point for a,b in zip(changed.shaders,identity.shaders,strict=True)
+           if a.generated.hlsl!=b.generated.hlsl]
+    assert edits==["RetainedPackCS"]
+    assert changed.initialization==identity.initialization and changed.frame_body==identity.frame_body
