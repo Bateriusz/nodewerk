@@ -6,6 +6,7 @@ import json
 import math
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 
 import pytest
@@ -22,6 +23,132 @@ FIXTURES = ROOT / "fixtures/nw06/raster-lighting"
 
 def load(name="neutral-mixed"):
     return compiler.load_graph(FIXTURES / (name + ".nwgraph"))
+
+
+@pytest.fixture(scope="module")
+def native_helper():
+    executable = compiler._ensure_nw02_digest_binary()
+    if executable is None:
+        if compiler._nw02_digest_compiler() is None:
+            pytest.skip("real canonical lighting tests require a C++20 compiler")
+        pytest.fail("the real NW02 helper did not build")
+    return executable
+
+
+def native(executable, command, path):
+    return subprocess.run([str(executable), command, str(path)], capture_output=True,
+                          text=True, timeout=30, check=False)
+
+
+@pytest.mark.parametrize("name", [
+    "neutral-stock-point", "neutral-directional", "neutral-mixed", "neutral-reversed",
+    "source-room-point", "source-room-mixed", "v2-point-only", "swapped-mixed",
+])
+def test_real_native_and_python_accept_the_same_light_bindings(native_helper, tmp_path, name):
+    document = load("neutral-stock-point" if name == "v2-point-only" else
+                    "neutral-mixed" if name == "swapped-mixed" else name)
+    if name == "v2-point-only":
+        document.nodes["render"].version = "2.0.0"
+    if name == "swapped-mixed":
+        inputs = document.nodes["render"].inputs
+        inputs["light"], inputs["light_aux"] = inputs["light_aux"], inputs["light"]
+    assert compiler.validate_graph_document(document) == []
+    path = tmp_path / (name + ".nwgraph")
+    path.write_text(compiler.emit_semantic_graph_text(document))
+    assert native(native_helper, "validate", path).returncode == 0
+    result = native(native_helper, "digest", path)
+    assert result.returncode == 0 and result.stdout.startswith("sha256:v1:")
+
+
+@pytest.mark.parametrize("mutation,reason", [
+    ("generic-v1-to-v2", "raster v2 light ports require"),
+    ("generic-v1-to-v1", "raster v1 light port requires"),
+    ("raster-v2-to-v1", "raster v1 light port requires"),
+    ("raster-v2-to-instanced", "requires a raster_passes@2.0.0 light port"),
+    ("duplicate-point", "complementary point and directional classes"),
+    ("duplicate-directional", "complementary point and directional classes"),
+])
+def test_real_native_and_python_reject_wrong_light_versions_and_classes(native_helper, tmp_path, mutation, reason):
+    if mutation.startswith("duplicate-"):
+        document = load()
+        target, source = ("directional", "point") if mutation == "duplicate-point" else ("point", "directional")
+        document.nodes[target] = deepcopy(document.nodes[source])
+        document.nodes[target].node_id = target
+    elif mutation == "raster-v2-to-instanced":
+        document = compiler.load_graph(ROOT / "fixtures/nw06/procedural_scene.nwgraph")
+        light = next(node for node in document.nodes.values() if node.operator_id == "nw.light.directional")
+        light.version = "2.0.0"
+        light.params.update(ambient=["0", "0", "0"], amplitude=["1"])
+    else:
+        document = load("neutral-directional")
+        if mutation.startswith("generic-"):
+            light = document.nodes["directional"]
+            light.version = "1.0.0"
+            light.params = {key: light.params[key] for key in ("direction", "color")}
+        if mutation.endswith("-v1"):
+            document.nodes["render"].version = "1.0.0"
+    assert compiler.validate_graph_document(document)
+    path = tmp_path / (mutation + ".nwgraph")
+    path.write_text(compiler.emit_semantic_graph_text(document))
+    for command in ("validate", "digest"):
+        result = native(native_helper, command, path)
+        assert result.returncode == 1, (command, result.stdout, result.stderr)
+        assert reason in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("path,expected", [
+    ("fixtures/nw06/procedural_scene.nwgraph", "7411106ebc55d2519d67ebb84dc3a9e74316a3e6166f5e8662b9d7c268434e4b"),
+    ("samples/candytron-opening/bunt.nwgraph", "7277003fe7d16384644ac964ee58d3d2320d85c445b050b2eab2b8350e5f7be9"),
+    ("samples/candytron/start004.nwgraph", "de198a6bc1a716c42278d5d7c71a8400b97c9cc540a05f225c632b0e05f86dfb"),
+])
+def test_native_legacy_point_and_instanced_directional_digests_are_unchanged(native_helper, path, expected):
+    # Measured at the preceding published head 9909e1a, before tightening only
+    # invalid light edges. Valid v1 contracts and canonical bytes stay intact.
+    result = native(native_helper, "digest", ROOT / path)
+    assert result.returncode == 0 and result.stdout.strip() == "sha256:v1:" + expected
+
+
+@pytest.mark.parametrize("parameter,value,valid", [
+    ("direction", ["0", "0", "1"], True),
+    ("direction", ["1e-50", "0", "1"], True),
+    ("direction", ["3e30", "0", "4e30"], True),
+    ("direction", ["3e-30", "0", "4e-30"], True),
+    ("direction", ["3.4028235e38", "0", "0"], True),
+    ("direction", ["1e-30", "0", "1e30"], True),
+    ("color", ["1.00000001", "-1e-50", "0"], True),
+    ("ambient", ["0", "1", "1e-50"], True),
+    ("amplitude", ["4.00000001"], True),
+    ("amplitude", ["-1e-50"], True),
+    ("direction", ["0", "0", "0"], False),
+    ("direction", ["1e-50", "0", "0"], False),
+    ("direction", ["1e-45", "0", "1"], False),
+    ("direction", ["3.4028236e38", "0", "0"], False),
+    ("direction", ["inf", "0", "1"], False),
+    ("direction", ["nan", "0", "1"], False),
+    ("color", ["1.1", "0", "0"], False),
+    ("ambient", ["-.1", "0", "0"], False),
+    ("amplitude", ["4.1"], False),
+])
+def test_real_native_directional_numeric_admission_matches_packed_source(native_helper, tmp_path, parameter, value, valid):
+    document = load("neutral-directional")
+    document.nodes["directional"].params[parameter] = value
+    assert (compiler.validate_graph_document(document) == []) is valid
+    path = tmp_path / "numeric.nwgraph"
+    path.write_text(compiler.emit_semantic_graph_text(document))
+    result = native(native_helper, "validate", path)
+    assert result.returncode == (0 if valid else 1), result.stdout + result.stderr
+    if valid:
+        canonical = native(native_helper, "canonical", path)
+        assert canonical.returncode == 0, canonical.stdout
+        # Admission uses packed values, but identity/editing keep the original
+        # authored values. Normalization happens once in the raster compiler.
+        # Native canonical numbers are exact hexadecimal binary64, and node
+        # names are content hashes rather than the editable source IDs.
+        light, = [block for block in canonical.stdout.split("\nnode ")[1:]
+                  if " nw.light.directional@2.0.0 " in block.splitlines()[0]]
+        serialized, = [line.split()[2:] for line in light.splitlines()
+                       if line.startswith("  param " + parameter + " ")]
+        assert list(map(float.fromhex, serialized)) == list(map(float, value))
 
 
 @pytest.mark.parametrize("name,point,directional", [
