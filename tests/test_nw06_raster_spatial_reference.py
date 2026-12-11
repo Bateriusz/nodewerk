@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 import struct
+import subprocess
 import sys
 
 import pytest
@@ -114,3 +115,14 @@ def test_fixture_files_are_exact_approved_members():
     assert set(provenance["files"]) == {path.name for path in FIXTURES.iterdir() if path.name != "provenance.json"}
     for name, row in provenance["files"].items():
         assert hashlib.sha256((FIXTURES / name).read_bytes()).hexdigest() == row["sha256"]
+    # Exercise Git's actual Windows checkout filters even on Linux. Frozen
+    # members and their provenance must retain their tracked bytes, including
+    # JSON inputs that would otherwise acquire CRLF under core.autocrlf=true.
+    for path in sorted(FIXTURES.iterdir()):
+        relative = path.relative_to(ROOT).as_posix()
+        tracked = subprocess.check_output(["git", "cat-file", "blob", "HEAD:" + relative], cwd=ROOT)
+        windows = subprocess.check_output(
+            ["git", "-c", "core.autocrlf=true", "cat-file", "--filters", "--path=" + relative,
+             "HEAD:" + relative], cwd=ROOT)
+        assert path.read_bytes() == tracked, relative
+        assert windows == tracked, relative
