@@ -1,6 +1,7 @@
 """Source-only NW-44 clock, authoring, and compiled-program selection controls."""
 
 from copy import deepcopy
+from dataclasses import replace
 from fractions import Fraction
 from hashlib import sha1, sha256
 import json
@@ -45,8 +46,9 @@ MAX_CANDIDATE = 1 << 20
 SOURCE_COMMIT = "36c29016f85bb150cdd8e0b1576df3211851ca7e"
 SOURCE_TREE = "bd8472120bdc6277427c98033891ba1f74a2e1eb"
 SOURCE_DIRECTORY = "samples/candytron"
-ADMITTED_BYTES = 228324
-ADMITTED_SHA256 = "ef79d55112a9ae93afbbf845928a406512a1b670245cc945c85277363fd29576"
+ADMITTED_REFERENCE = ROOT / "fixtures/nw06/raster-lighting/source-room-linked.nwgraph"
+ADMITTED_BYTES = 228651
+ADMITTED_SHA256 = "c60926656921fc80d2e819bbb79e34fc5c106e07cff4b736eb1c30d315d045f1"
 
 
 def document():
@@ -98,8 +100,8 @@ def source_bytes():
         if name == STOCK:
             assert len(raw) == ADMITTED_BYTES and sha256(raw).hexdigest() == ADMITTED_SHA256, (
                 "live start004 differs from the admitted raster source")
-            fixture = FIXTURE / NAME
-            assert fixture.is_file() and not fixture.is_symlink() and fixture.resolve().parent == FIXTURE
+            fixture = ADMITTED_REFERENCE
+            assert fixture.is_file() and not fixture.is_symlink() and fixture.resolve().parent == ADMITTED_REFERENCE.parent.resolve()
             with fixture.open("rb") as stream:
                 assert stream.read(ADMITTED_BYTES + 1) == raw, "live start004 differs from the reviewed fixture"
         else:
@@ -173,6 +175,23 @@ def test_source_recipes_and_late_layer_are_exact():
         assert scene.layers[0].codes(tick) == (248, 248, 249)
     for tick in (174541, 357946, 372946):
         assert scene.layers[0].codes(tick) == (235, 240, 250)
+
+    # The production promotion uses the exact reviewed mixed source and only
+    # the explicit source-point correction plus its v2 directional consumer.
+    live = compiler.load_graph(SAMPLE / STOCK)
+    expected = deepcopy(doc)
+    expected.nodes["point"].params["position"] = ["3.407501220703125", "4.40447998046875", "-0.3730371594429016"]
+    expected.nodes["render"].version = "2.0.0"
+    expected.nodes["render"].inputs["light_aux"] = ("directional", "out")
+    expected.nodes["directional"] = compiler.GraphNode(
+        "directional", "nw.light.directional", "2.0.0", "frame", "cpu", params={
+            "ambient": ["0.99609375", "0.30859375", "0.23046875"],
+            "amplitude": ["0.4403076171875"],
+            "color": ["0.4765625", "0.7265625", "0.5390625"],
+            "direction": ["-0.41798311114990094", "-0.8343355584419623", "-0.359408256322512"],
+        })
+    for field in ("schema_version", "profile_id", "requirements_digest", "settings", "layout", "nodes"):
+        assert getattr(live, field) == getattr(expected, field)
 
 
 @pytest.mark.parametrize("change", [
@@ -328,77 +347,123 @@ def _values(op):
 
 def test_linked_companion_uses_real_compiler_route_and_preserves_stock_peers(tmp_path):
     original = source_bytes()
-    path = stage(tmp_path.resolve(), original)
-    doc = compiler.load_graph(path)
-    untouched = compiler.load_graph(SAMPLE / MASTER)
-    assert {k for k in doc.nodes if doc.nodes[k] != untouched.nodes[k]} == TARGETS
-    for key in TARGETS:
-        old, new = untouched.nodes[key], deepcopy(doc.nodes[key])
-        assert new.params["production"] == [NAME]
-        new.params["production"] = [STOCK]
-        assert new == old
-    sources = []
-    film = composition.read(doc, observe_source=sources.append)
-    baseline = composition.read(untouched)
-    assert film.score == baseline.score and film.score_end == film.end == 4712621
-    assert sha256(film.score).hexdigest() == "63f1da31492c6f4bae415df090bfdd55fb3c0c82fc4f6eccdc3d4d1ee0c5e023"
-    assert film.titles == baseline.titles == () and film.credit == baseline.credit is None
-    assert len(sources) == 15 and {s.name for s in sources} == PEERS | {NAME}
-    for dep in sources:
-        if dep.name != NAME:
-            assert (dep.size, dep.sha256) == (len(original[dep.name]), sha256(original[dep.name]).hexdigest())
-    assert tuple(a for a in film.clips if a.node not in TARGETS) == tuple(a for a in baseline.clips if a.node not in TARGETS)
-    assert [(a.start, a.end, a.local_start) for a in film.clips if a.node in TARGETS] == [row[:3] for row in CUTS]
+    historical = (FIXTURE / NAME).read_bytes()
+    admitted = ADMITTED_REFERENCE.read_bytes()
+    historical_alias = tmp_path / "historical-alias"
+    historical_alias.mkdir()
+    old_alias_path = stage(historical_alias.resolve(), original)
 
-    extent = (1920, 1080)
-    program = whole.lower_program(doc, film, whole.overlay_atlas(film, extent), extent)
-    # The promoted real-name product and the exact actual-color companion
-    # reach the same ordinary program; source fingerprints still name their
-    # independently checked closures.
-    assert whole.lower_program(untouched, baseline, whole.overlay_atlas(baseline, extent), extent) == program
-    resources, params, init, frame, roots, shaders, _ = program
-    assert (params[0].parameter_id, params[0].name, params[0].type, params[0].value) == (1, "time", "uint", bytes(4))
-    assert resources[0].resource_id == 1
-    gpu_roots = {root.root_signature_id: root for root in roots}
-    vs_ids = {i for i, s in enumerate(shaders, 1)
-              if s.entry_point == "RasterVS" and "ProjectionTranslationX" in s.hlsl}
-    assert len(vs_ids) == 1
-    vs_id, = vs_ids
-    ps_id, root_id = next((_values(op)[1], _values(op)[2]) for op in init
-                          if op.opcode == "init.create_graphics_pipeline_state" and _values(op)[0] == vs_id)
-    assert shaders[ps_id - 1].entry_point == "RasterPS"
-    assert "Buffer<uint> Image:register(t1);" in shaders[ps_id - 1].hlsl
-    assert "uv=input.uv1;" in shaders[ps_id - 1].hlsl
-    assert [(b.usage, b.slot) for b in gpu_roots[root_id].bindings if b.name == "time"] == [("cbv", 0)]
+    def companion(folder, child_name, child, master):
+        folder.mkdir()
+        rows = {**{name: original[name] for name in PEERS}, child_name: child, MASTER: master}
+        assert len(rows) == 16 and set(rows) == PEERS | {child_name, MASTER}
+        assert sum(map(len, rows.values())) <= 1647594
+        for name, raw in rows.items():
+            (folder / name).write_bytes(raw)
+        return folder / MASTER
 
-    cues = [(i, _values(op)) for i, op in enumerate(frame) if op.opcode == "frame.select_cue"]
-    assert len(cues) == len(film.clips) == 20
-    assert [c[1] for c in cues] == [(c.start, c.end, c.local_start) for c in film.clips]
-    for j, (i, (begin, end, local)) in enumerate(cues):
-        limit = cues[j + 1][0] if j + 1 < len(cues) else len(frame)
-        body = frame[i + 1:limit]
-        cut = next((row for row in CUTS if row[:3] == (begin, end, local)), None)
-        tracked = [k for k, op in enumerate(body)
-                   if op.opcode == "frame.set_graphics_pipeline" and _values(op) == (vs_id,)]
-        if not cut:
-            assert not tracked
+    old_real_path = companion(tmp_path / "historical-real", STOCK, historical, original[MASTER])
+    new_alias_path = companion(tmp_path / "mixed-alias", NAME, admitted, old_alias_path.read_bytes())
+    live_path = SAMPLE / MASTER
+    assert live_path.read_bytes() == original[MASTER]
+    programs, films = [], []
+    for alias_path, real_path, child in ((old_alias_path, old_real_path, historical),
+                                         (new_alias_path, live_path, admitted)):
+        doc = compiler.load_graph(alias_path)
+        untouched = compiler.load_graph(real_path)
+        assert {k for k in doc.nodes if doc.nodes[k] != untouched.nodes[k]} == TARGETS
+        for key in TARGETS:
+            old, new = untouched.nodes[key], deepcopy(doc.nodes[key])
+            assert new.params["production"] == [NAME]
+            new.params["production"] = [STOCK]
+            assert new == old
+        sources, real_sources = [], []
+        film = composition.read(doc, observe_source=sources.append)
+        baseline = composition.read(untouched, observe_source=real_sources.append)
+        assert film.score == baseline.score and film.score_end == film.end == 4712621
+        assert sha256(film.score).hexdigest() == "63f1da31492c6f4bae415df090bfdd55fb3c0c82fc4f6eccdc3d4d1ee0c5e023"
+        assert film.titles == baseline.titles == () and film.credit == baseline.credit is None
+        for dependencies, child_name in ((sources, NAME), (real_sources, STOCK)):
+            assert len(dependencies) == 15 and {dep.name for dep in dependencies} == PEERS | {child_name}
+            for dep in dependencies:
+                raw = child if dep.name == child_name else original[dep.name]
+                assert (dep.size, dep.sha256) == (len(raw), sha256(raw).hexdigest())
+        assert tuple(a for a in film.clips if a.node not in TARGETS) == tuple(a for a in baseline.clips if a.node not in TARGETS)
+        assert [(a.start, a.end, a.local_start) for a in film.clips if a.node in TARGETS] == [row[:3] for row in CUTS]
+        extent = (1920, 1080)
+        program = whole.lower_program(doc, film, whole.overlay_atlas(film, extent), extent)
+        # Compare each alias with its source-matched real-name program. The old
+        # fixture remains historical after the live child adopts v2 lighting.
+        assert whole.lower_program(untouched, baseline, whole.overlay_atlas(baseline, extent), extent) == program
+        programs.append(program)
+        films.append(film)
+
+    old_program, new_program = programs
+    assert [a == b for a, b in zip(old_program, new_program, strict=True)] == [True, True, True, True, True, False, True]
+    assert len(old_program[5]) == len(new_program[5]) == 105
+    hlsl_hashes = {52: "fdd9daafb029a37e1a0c3ff5531658857264f9483820e8e64174a5f303c2edb6",
+                   54: "de2442c8b7d63fa1601b7276b5d53ae5722b74a5c8b21a4d6cbeea0ae62a92be"}
+    for slot, (old, new) in enumerate(zip(old_program[5], new_program[5], strict=True), 1):
+        if not 29 <= slot <= 56:
+            assert new == old
             continue
-        at, = tracked
-        assert body[0].opcode == "frame.set_timeline" and _values(body[0]) == (1, 0)
-        assert any(op.opcode == "frame.set_graphics_root_signature" and _values(op) == (root_id,) for op in body[:at])
-        assert any(op.opcode == "frame.set_graphics_root_constants" and _values(op) == (0, 1, 1) for op in body[:at])
-        boundary = next(k for k, op in enumerate(body) if op.opcode == "frame.global_clock")
-        assert boundary > at
-        assert any(op.opcode == "frame.set_root_constants" and _values(op) == (0, 1, 1)
-                   for op in body[at:boundary])
-    for right, neighbor in ((523625, "clip_03"), (1876322, "clip_09"), (1919957, "clip_12")):
-        assert next(c.node for c in film.clips if c.start <= right < c.end) == neighbor
+        assert new.root_node_ids == tuple(sorted((*old.root_node_ids, "directional")))
+        if slot in hlsl_hashes:
+            assert old.entry_point == new.entry_point == "RasterVS"
+            assert new.hlsl != old.hlsl and new.hlsl_sha256 == hlsl_hashes[slot]
+        else:
+            assert new.hlsl == old.hlsl
+        assert replace(new, hlsl=old.hlsl, root_node_ids=old.root_node_ids) == old
+    assert films[0].score == films[1].score
+    assert tuple(c for c in films[0].clips if c.node not in TARGETS) == tuple(c for c in films[1].clips if c.node not in TARGETS)
+    assert [(c.start, c.end, c.local_start) for c in films[0].clips] == [(c.start, c.end, c.local_start) for c in films[1].clips]
 
+    for film, program in zip(films, programs, strict=True):
+        resources, params, init, frame, roots, shaders, _ = program
+        assert (params[0].parameter_id, params[0].name, params[0].type, params[0].value) == (1, "time", "uint", bytes(4))
+        assert resources[0].resource_id == 1
+        gpu_roots = {root.root_signature_id: root for root in roots}
+        vs_ids = {i for i, s in enumerate(shaders, 1)
+                  if s.entry_point == "RasterVS" and "ProjectionTranslationX" in s.hlsl}
+        assert len(vs_ids) == 1
+        vs_id, = vs_ids
+        assert vs_id == 54
+        ps_id, root_id = next((_values(op)[1], _values(op)[2]) for op in init
+                              if op.opcode == "init.create_graphics_pipeline_state" and _values(op)[0] == vs_id)
+        assert ps_id == 55
+        assert shaders[ps_id - 1].entry_point == "RasterPS"
+        assert "Buffer<uint> Image:register(t1);" in shaders[ps_id - 1].hlsl
+        assert "uv=input.uv1;" in shaders[ps_id - 1].hlsl
+        assert [(b.usage, b.slot) for b in gpu_roots[root_id].bindings if b.name == "time"] == [("cbv", 0)]
+
+        cues = [(i, _values(op)) for i, op in enumerate(frame) if op.opcode == "frame.select_cue"]
+        assert len(cues) == len(film.clips) == 20
+        assert [c[1] for c in cues] == [(c.start, c.end, c.local_start) for c in film.clips]
+        for j, (i, (begin, end, local)) in enumerate(cues):
+            limit = cues[j + 1][0] if j + 1 < len(cues) else len(frame)
+            body = frame[i + 1:limit]
+            cut = next((row for row in CUTS if row[:3] == (begin, end, local)), None)
+            tracked = [k for k, op in enumerate(body)
+                       if op.opcode == "frame.set_graphics_pipeline" and _values(op) == (vs_id,)]
+            if not cut:
+                assert not tracked
+                continue
+            at, = tracked
+            assert body[0].opcode == "frame.set_timeline" and _values(body[0]) == (1, 0)
+            assert any(op.opcode == "frame.set_graphics_root_signature" and _values(op) == (root_id,) for op in body[:at])
+            assert any(op.opcode == "frame.set_graphics_root_constants" and _values(op) == (0, 1, 1) for op in body[:at])
+            boundary = next(k for k, op in enumerate(body) if op.opcode == "frame.global_clock")
+            assert boundary > at
+            assert any(op.opcode == "frame.set_root_constants" and _values(op) == (0, 1, 1)
+                       for op in body[at:boundary])
+        for right, neighbor in ((523625, "clip_03"), (1876322, "clip_09"), (1919957, "clip_12")):
+            assert next(c.node for c in film.clips if c.start <= right < c.end) == neighbor
 
 def test_jointly_resealed_equal_length_peer_fails_independent_git_authority(tmp_path, monkeypatch):
     original = source_bytes()
     published = json.loads((FIXTURE / "source-authority.json").read_bytes())
-    admitted = (FIXTURE / NAME).read_bytes()
+    admitted = ADMITTED_REFERENCE.read_bytes()
+    historical = (FIXTURE / NAME).read_bytes()
     sample = tmp_path / "mutable-sample"
     fixture = tmp_path / "mutable-fixture"
     sample.mkdir()
@@ -411,11 +476,14 @@ def test_jointly_resealed_equal_length_peer_fails_independent_git_authority(tmp_
     assert compiler.parse_graph_text(changed.decode("utf-8"))[0] is not None
     for peer, data in original.items():
         (sample / peer).write_bytes(admitted if peer == STOCK else changed if peer == name else data)
-    (fixture / NAME).write_bytes(admitted)
+    (fixture / NAME).write_bytes(historical)
+    reference = tmp_path / "admitted-reference.nwgraph"
+    reference.write_bytes(admitted)
     manifest_path = fixture / "source-authority.json"
     manifest_path.write_text(json.dumps(published), encoding="utf-8")
     monkeypatch.setattr(sys.modules[__name__], "SAMPLE", sample)
     monkeypatch.setattr(sys.modules[__name__], "FIXTURE", fixture)
+    monkeypatch.setattr(sys.modules[__name__], "ADMITTED_REFERENCE", reference)
     with pytest.raises(AssertionError, match="checkout peer differs.*start003"):
         source_bytes()
     published["inputs"][name].update({
