@@ -1,0 +1,202 @@
+"""Frozen R2 retained-PSO diagnostic input contract (issue #191).
+
+This is an offline planning and archive authentication entry point, not a
+physical runner or an integration verdict. Historical ZIPs are never executed
+or extracted here. Later producers/collectors consume this closed inventory.
+"""
+from __future__ import annotations
+
+import argparse
+from dataclasses import asdict, dataclass
+import hashlib
+import json
+from pathlib import Path
+
+PROFILE = "retained-pso-batch-v1"
+BASELINE = "f34a48da10bf7c118a6ff5a118e65a49961279cf"
+REPOSITORY_ID = 1451966100
+PREFLIGHT = 180
+FINALIZATION = 240
+RESERVE = 225
+TOTAL = 3300
+CLEANUP = 5
+CORE_COUNT = 38
+H01_REASON = "nominated historical main archive contains no Debris sample"
+H01_EVIDENCE = "https://github.com/Bateriusz/nodewerk/issues/191#issuecomment-7614414196"
+
+
+@dataclass(frozen=True)
+class Archive:
+    source: str
+    run: int
+    attempt: int
+    artifact: int
+    name: str
+    size: int
+    sha256: str
+
+
+def _production(source, run, artifact, sample, size, digest):
+    return Archive(source, run, 1, artifact,
+                   f"demo-sample-{sample}-FHD-QHD-UHD-{source}-attempt-1",
+                   size, digest)
+
+
+ARCHIVES = {
+    "P0": _production("1b916dd584f252e3542a3b153d3037f14887d35c", 48684666959,
+                      16475273315, "debris-village-study-58db0fb152f4", 19424117,
+                      "987b5aef596a0d71078add1f9f4c4281219c7fb67839dee618fd1f5bc7339c66"),
+    "P1": _production(BASELINE, 48721710875, 16492274745,
+                      "debris-village-study-58db0fb152f4", 19994663,
+                      "c2b67b1afdcc2cc8e9a54a1101e60a00eaa2f72692d1dec0097a9a07afec3891"),
+    "K": _production(BASELINE, 48721710875, 16491992010,
+                     "theta-688064e419be", 3092517,
+                     "a741087f51e8f94bd6229f42c8d1758294568b34b76504405c720787b27a467d"),
+}
+RED_DXIL_SHA = "1b2a730d4a1e761204ca8789d724814fe40897817670a76c3dd283c85eb46bd2"
+RED_ROOT_SHA = "f3993ffce3bc5c4c56b2a2e60ee0fa0e2f2eaccc8dc123789e49f563671f5d28"
+
+
+@dataclass(frozen=True)
+class Case:
+    id: str
+    backend: str
+    cap: int
+    input: str
+    operation: str
+    alias: str = ""
+    eligibility: str = ""
+
+
+# Order and caps are normative for the diagnostic profile, not shipping fences.
+CASES = (
+    Case("H02", "HW", 90, "P0/FHD", "ordinary startup"),
+    Case("H03", "HW", 90, "P1/FHD", "ordinary startup"),
+    Case("I01", "HW", 45, "T", "trivial checked dispatch"),
+    Case("I02", "HW", 45, "K", "isolated PSO"),
+    Case("I03", "HW", 45, "F0", "isolated PSO"),
+    Case("I04", "HW", 45, "F1", "isolated PSO"),
+    Case("C01", "HW", 120, "P1/FHD", "stock initialization trace"),
+    Case("C02", "HW", 120, "P0/FHD", "stock initialization trace"),
+    Case("I05", "HW", 45, "G1 archived", "checked geometry"),
+    Case("I06", "HW", 45, "G2 archived", "checked geometry"),
+    Case("I07", "HW", 45, "P1 receiver", "isolated PSO"),
+    Case("N01", "HW", 45, "N static O2/A", "checked geometry"),
+    Case("N02", "HW", 45, "N01 DXIL/A+", "checked geometry"),
+    Case("N03", "HW", 45, "N SRV O2/A+", "checked geometry"),
+    Case("R01", "HW", 45, "G1 static O2/A", "checked geometry", "I05"),
+    Case("R02", "HW", 45, "R01 DXIL/A+", "checked geometry"),
+    Case("R03", "HW", 45, "G1 SRV O2/A+", "checked geometry"),
+    Case("R04", "HW", 45, "G1 static O1/A", "checked geometry"),
+    Case("R05", "HW", 45, "G2 static O2/A", "checked geometry", "I06"),
+    Case("R06", "HW", 45, "R05 DXIL/A+", "checked geometry"),
+    Case("R07", "HW", 45, "G2 SRV O2/A+", "checked geometry"),
+    Case("R08", "HW", 45, "G2 static O1/A", "checked geometry"),
+    Case("O01", "HW", 90, "P0", "compute/root projection hold/reuse"),
+    Case("O02", "HW", 90, "P1", "compute/root projection hold/reuse"),
+    Case("O03", "HW", 90, "P1", "compute/root projection release"),
+    Case("O04", "HW", 60, "G1,G2", "matched producer order hold"),
+    Case("O05", "HW", 60, "G2,G1", "matched producer order hold"),
+    Case("D01", "HW+debug", 45, "F0", "isolated PSO", eligibility="debug layer"),
+    Case("D02", "HW+debug", 45, "F1", "isolated PSO", eligibility="debug layer"),
+    Case("D03", "WARP", 90, "T", "trivial checked dispatch"),
+    Case("D04", "WARP", 90, "F0", "isolated PSO", eligibility="D03"),
+    Case("D05", "WARP", 90, "F1", "isolated PSO", eligibility="D03"),
+    Case("S01", "HW", 45, "G1 quarter", "checked geometry"),
+    Case("S02", "HW", 45, "G1 half", "checked geometry"),
+    Case("S03", "HW", 45, "G2 quarter", "checked geometry"),
+    Case("S04", "HW", 45, "G2 half", "checked geometry"),
+    Case("S05", "HW", 45, "N plus 8 steps", "checked geometry"),
+    Case("S06", "HW", 45, "N plus 32 steps", "checked geometry"),
+    Case("S07", "HW", 45, "N grid 2x2x1", "checked geometry", "N01"),
+    Case("S08", "HW", 45, "N grid 8x8x1", "checked geometry"),
+    Case("H01", "HW", 90, "B unavailable", "NOT_AVAILABLE"),
+    Case("E01", "HW", 45, "P1/QHD G1", "extent pair or byte identity"),
+    Case("E02", "HW", 45, "P1/QHD G2", "extent pair or byte identity"),
+    Case("E03", "HW", 45, "P1/UHD G1", "extent pair or byte identity"),
+    Case("E04", "HW", 45, "P1/UHD G2", "extent pair or byte identity"),
+    Case("X01", "HW", 45, "F0", "isolated PSO drift recheck"),
+)
+
+
+def plan():
+    rows = [dict(asdict(case), priority="core" if i < CORE_COUNT else "optional")
+            for i, case in enumerate(CASES)]
+    return {
+        "version": 1, "profile": PROFILE, "baseline": BASELINE,
+        "kind": "diagnostic-plan-not-qualification",
+        "archives": {key: asdict(value) for key, value in ARCHIVES.items()},
+        "red_pair": {"P0_shader": 85, "P1_shader": 112, "root": 2,
+                     "dxil_bytes": 68448, "root_bytes": 148,
+                     "dxil_sha256": RED_DXIL_SHA, "root_sha256": RED_ROOT_SHA},
+        "h01": {"status": "NOT_AVAILABLE", "reason": H01_REASON,
+                "evidence": H01_EVIDENCE},
+        "budget": {"total": TOTAL, "preflight": PREFLIGHT,
+                   "finalization": FINALIZATION, "reserve": RESERVE,
+                   "cleanup_per_case_included": CLEANUP,
+                   "core": sum(c.cap for c in CASES[:CORE_COUNT]),
+                   "cases": sum(c.cap for c in CASES)},
+        "cases": rows,
+    }
+
+
+def validate_plan(value):
+    """Reject any change to the reviewed closed inventory before execution."""
+    if json.dumps(value, sort_keys=True) != json.dumps(plan(), sort_keys=True):
+        raise ValueError("retained PSO plan differs from frozen R2 contract")
+
+
+def verify_archive(pin: Archive, metadata: dict, path: Path):
+    """Authenticate listed identity and ZIP bytes; no extraction or trust in names alone."""
+    expected = {"id": pin.artifact, "name": pin.name, "size_in_bytes": pin.size,
+                "digest": "sha256:" + pin.sha256, "expired": False}
+    run = {"id": pin.run, "repository_id": REPOSITORY_ID,
+           "head_repository_id": REPOSITORY_ID, "head_sha": pin.source,
+           "head_branch": "main"}
+    for key, value in expected.items():
+        if type(metadata.get(key)) is not type(value) or metadata[key] != value:
+            raise ValueError("artifact identity mismatch: " + key)
+    actual_run = metadata.get("workflow_run")
+    if not isinstance(actual_run, dict):
+        raise ValueError("artifact workflow run missing")
+    for key, value in run.items():
+        if type(actual_run.get(key)) is not type(value) or actual_run[key] != value:
+            raise ValueError("artifact run mismatch: " + key)
+    if pin.attempt != 1 or not pin.name.endswith(f"-attempt-{pin.attempt}"):
+        raise ValueError("artifact attempt mismatch")
+    digest = hashlib.sha256()
+    count = 0
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("artifact must be a regular file")
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            count += len(chunk)
+            if count > pin.size:
+                raise ValueError("artifact exceeds pinned size")
+            digest.update(chunk)
+    if count != pin.size or digest.hexdigest() != pin.sha256:
+        raise ValueError("artifact bytes differ from pinned archive")
+    return {"artifact": pin.artifact, "run": pin.run, "attempt": pin.attempt,
+            "source": pin.source, "bytes": count, "sha256": digest.hexdigest(),
+            "status": "archive-identity-verified"}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("plan")
+    verify = sub.add_parser("verify-archive")
+    verify.add_argument("role", choices=sorted(ARCHIVES))
+    verify.add_argument("metadata", type=Path)
+    verify.add_argument("archive", type=Path)
+    args = parser.parse_args()
+    try:
+        result = plan() if args.command == "plan" else verify_archive(
+            ARCHIVES[args.role], json.loads(args.metadata.read_text(encoding="utf-8")), args.archive)
+    except (ValueError, OSError) as exc:
+        parser.exit(1, f"retained PSO batch: {exc}\n")
+    print(json.dumps(result, indent=2, sort_keys=True))
+
+
+if __name__ == "__main__":
+    main()
