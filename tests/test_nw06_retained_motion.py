@@ -93,10 +93,10 @@ def test_source_tracks_match_all_independent_fixed_beat_and_wrap_controls():
 
 
 @pytest.mark.parametrize("case", [
-    "duplicate-json", "unknown-json", "nan", "inf", "subnormal", "overflow", "boolean",
-    "clock-zero", "clock-unreduced", "clock-span", "clock-remainder", "clock-overflow",
+    "duplicate-json", "unknown-json", "missing-json", "nan", "inf", "subnormal", "overflow", "boolean",
+    "clock-zero", "clock-unreduced", "clock-span", "clock-remainder", "clock-overflow", "clock-sum-overflow",
     "stages", "terms", "keys", "zero-scale", "negative-scale", "channel", "interpolation",
-    "repeat", "phase", "one-key", "duplicate-key", "unsorted-key", "close-key", "channel-bound",
+    "repeat", "phase", "one-key", "missing-key", "duplicate-key", "unsorted-key", "close-key", "channel-bound",
     "sphere-bound", "common-rotation", "common-scale", "common-sum", "different-clock", "camera-hull",
 ])
 def test_motion_source_rejects_outside_the_approved_finite_domain(case):
@@ -106,6 +106,7 @@ def test_motion_source_rejects_outside_the_approved_finite_domain(case):
     if case == "duplicate-json":
         document.nodes["motion"].params["transforms"][0] = document.nodes["motion"].params["transforms"][0].replace('"version":2', '"version":2,"version":2')
     elif case == "unknown-json": recipe["unknown"] = 0
+    elif case == "missing-json": del term["phase"]["multiply"]
     elif case in ("nan", "inf", "subnormal", "overflow", "boolean"):
         stage["translation"][0] = {"nan": float("nan"), "inf": float("inf"), "subnormal": 1e-40,
                                    "overflow": 1e100, "boolean": True}[case]
@@ -114,6 +115,9 @@ def test_motion_source_rejects_outside_the_approved_finite_domain(case):
     elif case == "clock-span": recipe["clock"]["span"] = 3
     elif case == "clock-remainder": recipe["clock"]["remainder"] = 1875
     elif case == "clock-overflow": recipe["clock"].update(numerator=65535, denominator=1, remainder=0)
+    elif case == "clock-sum-overflow":
+        document.nodes["render"].params["duration_ticks"] = [str(0xfffffffe)]
+        recipe["clock"].update(numerator=1, denominator=1, remainder=0, offset=1048576)
     elif case == "stages": recipe["stages"] *= 4
     elif case == "terms":
         stage["terms"] = [deepcopy(term)] * 4
@@ -127,6 +131,7 @@ def test_motion_source_rejects_outside_the_approved_finite_domain(case):
     elif case == "repeat": term["phase"]["repeat"] = 1
     elif case == "phase": term["phase"]["multiply"] = 17
     elif case == "one-key": term["keys"] = term["keys"][:1]
+    elif case == "missing-key": term["keys"][1] = [term["keys"][1][1]]
     elif case == "duplicate-key": term["keys"][1][0] = 0
     elif case == "unsorted-key": term["keys"][1], term["keys"][2] = term["keys"][2], term["keys"][1]
     elif case == "close-key": term["keys"][1][0] = 2**-17

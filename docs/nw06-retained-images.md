@@ -19,7 +19,9 @@ container. The exact execution contract is
 All four operators support `@1.0.0` and `@2.0.0`. Within these two versions,
 every retained node in one reachable closure uses the renderer's version.
 The separate [v3 static consumer](#static-mesh-and-procedural-image-consumer-v3)
-pairs existing v2 mesh/image recipes with its v3 renderer. Assembly, fragments and
+pairs existing v2 mesh/image recipes with its v3 renderer. The
+[v5 affine consumer](#finite-affine-motion-for-the-source15-consumer-v5)
+adds an explicit affine v2 recipe to that mesh/image pair. Assembly, fragments and
 render-once nodes are initialization-only. The renderer feeds the existing
 `nw.render.present@1.0.0` terminal. Recipe, material, camera, light, grade and
 receiver-material parameters contain strict JSON with exact declared keys;
@@ -386,6 +388,190 @@ Stage A captures and adds neutral original/hot-edit, cold-edit and source
 Stage B captures within its unchanged shared deadline. Portable registry,
 source, export, wire and scalar controls do not establish native pixels;
 qualification and any later physical/fidelity acceptance retain their own evidence.
+
+## Finite affine motion for the source15 consumer (v5)
+
+[Support #193](https://github.com/Bateriusz/nodewerk/issues/193) binds the
+existing source15-lit assembly consumer to finite linear translation/rotation
+tracks and an ordered affine stack. The [R2 coordinator decision](https://github.com/Bateriusz/nodewerk/issues/193#issuecomment-7615679937)
+binds design SHA256
+`9c6fcf18e220b3ca18fb0872ad67f76b3e42a3c9e09b812dc3ccd62534793244`.
+The implementation is in [`nw06_retained_motion.py`](../tools/nw06_retained_motion.py).
+Geometry and images keep their existing initialization work; vertex shaders
+evaluate the small motion recipe from the ordinary integer `Tick`.
+
+### Closed source inputs
+
+`nw.render.retained_passes@5.0.0` is frame/GPU only, with the same renderer
+parameters, two inspection-light rows, one material/source-pass mesh range,
+`sampling=uv0_wrap_aniso4_v1` and `output_view=receiver` as v3. It requires:
+
+| Input | Exact producer | Lifetime and output |
+| --- | --- | --- |
+| `texture` | `nw.texture.channels15@2.0.0` | initialization/logical, `out` |
+| `mesh` | `nw.mesh.assembly@2.0.0` | initialization/logical, `out` |
+| `model_transform` | `nw.scene.affine@2.0.0` | initialization/CPU, `out:scene_table` |
+| `scene_translation` (optional) | a separate `nw.scene.affine@2.0.0` | initialization/CPU, `out:scene_table` |
+
+Every producer has no inputs. One ordinary frame/GPU `nw.render.present@1.0.0`
+consumes the renderer's `image`. The graph has exactly these five or six
+distinct nodes. Shared recipes, dead nodes, auxiliary ports, history and
+foreign producer versions reject. Affine v2 is admitted by this explicit
+consumer; its scene-table type does not widen older consumers. Native graph
+validation owns versions, types, ports, lifetime and closure. The Python
+compiler owns detailed JSON semantics, using the ordinary editable recipe
+string and Studio save/reopen path.
+
+### Affine v2 grammar and bounds
+
+The affine operator has one required string parameter, `transforms`. Its JSON
+contains exactly `version`, `clock` and `stages`. A small valid recipe is:
+
+```json
+{
+  "version": 2,
+  "clock": {"numerator": 512, "denominator": 375, "remainder": 0, "offset": 0, "span": 65536},
+  "stages": [{
+    "scale": [1, 1, 1],
+    "rotation_turns": [0, 0, 0],
+    "translation": [0, 0, 0],
+    "terms": [{
+      "channel": "transform.rotation",
+      "interpolation": "linear",
+      "phase": {"multiply": 2, "add": 0, "repeat": true},
+      "gain": 1,
+      "keys": [[0, [0, 0, 0]], [1, [0, 0.125, 0]]]
+    }]
+  }]
+}
+```
+
+| Field | Admitted domain |
+| --- | --- |
+| Stages | 1–3, in authored order |
+| Terms | 0–4 across the entire recipe |
+| Keys | 2–32 per term; at most 32 rows across the recipe |
+| Static `scale` | each component in `[1/8,32]`; scale is not animated |
+| Base `rotation_turns` | each component in `[-16,16]` |
+| Base `translation` | each component in `[-64,64]` |
+| `channel` | `transform.rotation` or `transform.position` |
+| `interpolation` | `linear` |
+| `phase.multiply`, `phase.add` | `[0,16]` and `[-16,16]` respectively |
+| `phase.repeat` | a JSON boolean |
+| `gain` | `[-4,4]` |
+| Key times | increasing in `[0,1]`, separated by at least `2^-16` |
+| Key vectors | three components in `[-64,64]` |
+
+All scalar inputs must be finite binary32 zero or normal values; authored
+nonzero subnormals, overflow, booleans in numeric fields and duplicate,
+unknown or missing object keys reject. Conservative intervals check each
+authored term addition: rotation stays within 16 turns and translation within
+64 units. Bounds include rounded interpolation endpoints. Keys clamp before
+their first and after their last time; they need not end at one.
+
+The per-term phase is `f32(f32(u*multiply)+add)`. Repeated phases subtract
+floor, including negative inputs; other phases saturate to `[0,1]`. Linear
+interpolation evaluates `a + ((phase-ta)/(tb-ta))*(b-a)` with separate binary32
+operations, then applies the gain and adds the result in authored term order.
+Intermediate subnormals follow the existing flush-to-zero interpretation.
+There is no automatic tangent, matrix interpolation or cumulative angle unwrap.
+
+Each stage applies scale, the existing Euler rotation in turns, then
+translation about the current origin. Stages apply in list order; in column
+notation two stages are `T1 R1 S1 T0 R0 S0 p`, with `R=Rz Ry Rx`. Normals
+apply inverse scale followed by the same rotation at each stage and normalize
+after the complete stack. UV0 is unchanged. The static initializer retains
+its precise geometry admission. A sphere containing every admitted static
+vertex is propagated through the model stack with outward bounds and a
+`1/64` arithmetic reserve per stage; a radius above 128 rejects.
+
+### One rational clock and a common coordinate frame
+
+Both affine inputs must have identical normalized clock fields. The clock
+uses the renderer's existing `duration_ticks`:
+
+```text
+t = min(Tick, duration_ticks)
+a = t*numerator + remainder
+raw = offset + a/denominator
+q = min(span, raw)
+u = float(q)/float(span)
+```
+
+Division before `u` is unsigned integer division. Numerator and denominator
+are reduced positive integers in `1..65535`; remainder is less than the
+denominator, offset lies in `0..span`, and span is a power of two in
+`1..2^24`. Host checks prove every product, sum and quotient fits uint32
+through the full duration. Thus every admitted `q/span` is exactly
+representable. This same `u` drives the model, common translation and the
+existing 2–8-key Hermite camera, preserving its time-scale semantics.
+
+`scene_translation` admits unit scales, zero rotations and position terms
+only. Its stages add to a common translation `T` bounded by 64 per component.
+The renderer keeps model points and inspection lights in their common local
+frame and uses `effectiveEye = cameraEye - T`. Model motion runs in both
+camera and all shadow vertex roles; shadow origins remain the local authored
+light positions. Inherited directional attenuation uses
+`model - rotation(rotation_turns)[2]`, while point attenuation uses the local
+light position. The source fixture's directional gain is zero. The nonzero
+neutral directional light checks the declared local-frame calculation, not
+arbitrary world-coordinate invariance of the original material.
+
+New clock, phase, interpolation, point and camera arithmetic has explicit
+`precise` ordering. Camera admission bounds each Hermite segment's equivalent
+Bézier controls within `[-127,127]`, leaving its eye within 128 with the
+declared finite reserve. For admitted points, camera and translation, the
+binary32 difference between `(P+T)-C` and `P-(C-T)` is bounded by `2^-14`
+before projection. The folded form is the declared rendering contract;
+trigonometric or original-player bit identity is not promised.
+
+### RDL5 ownership and compatibility
+
+RDL5 uses magic `0x354c4452`, version 5, type `retained_draws_v5`, and the
+families `compute.nw06.retained_init.v5`,
+`graphics.nw06.retained_surface.v5` and `compute.nw06.retained_output.v5`.
+Its eight-word header is `[magic,5,16,table_id,width,height,branches,0]`, where
+width/height describe the procedural image. Sixteen 32-word rows follow;
+the table is exactly 2,080 bytes. Row order is twelve shadows, ambient, two
+lights and post MUL2, with pose zero, first instance zero and instance count
+one. All typed ownership, range, family, root and stage checks remain explicit.
+
+The allocation and command plan equal the corresponding v3 plan: 40 resources
+including shared clock/output, 10 roots and no added dispatch, pose buffer or
+runtime bytecode. Geometry, source15 work/mips, arguments, attenuation, pixel
+and output HLSL remain byte-identical to their v3 counterparts; only camera
+and shadow vertex source changes. The new family metadata does not change
+historical v1/v2/repaired-v3/v4 source, package or shader bytes. Mixed
+v5/v3/v4/v5 films share only clock/output aliases and reuse the exact first
+bank on return. A saved recipe edit uses the normal export/reload path.
+
+### Selected Theta motion and evidence boundary
+
+`neutral-motion-lit.nwgraph`, `bwsquare-motion-source.nwgraph` and
+`motion-lit-spec.json` in `fixtures/graphs/channels15/` are nonshipping
+reference inputs. The neutral has two asymmetric boxes and two ordered model
+stages, including nonuniform scale. The source preserves the exact six-cube,
+72-triangle Cube81 → Transform570 → Multiply577 assembly, its authored UV0
+and BWSquare recipe. It adds the traced Transform585 below Add588 and common
+Transform589 above Add588, with the existing camera590 for source beats
+`[48,64)`. Multiply577 retains the repeated matrix step with float32 word
+`3e29fbe7` (approximately .166 turns), not an exact sixth-turn replacement.
+
+The source clock is `{numerator:5888,denominator:1875,remainder:1370,offset:2,
+span:1048576}` with duration 333,913. It maps modern 48 kHz ticks to the
+selected fixed16.16 source beat phase: local tick zero has `q=2`, the last
+active tick 333,912 has `q=1,048,575`, and the duration endpoint clamps to one
+and resets repeated phases. It is not the original 44.1 kHz audio transport.
+The frozen specification retains 66 source/clock cases and 41 interior RGB
+controls, with the two-code tolerance and explicit repeat/wrap boundaries.
+
+[Stage C of the existing native owner](ci/channels15-native.md#stage-c-five-affine-motion-captures)
+defines the Windows capture gate. Source/compiler, isolated delivered-reader,
+actual Linux DXC and portable numeric observations establish their stated
+contracts; they do not supply a Windows pixel result or physical acceptance.
+The other six Add588 branches, original complete light execution, transitions
+and full 609-beat Theta fidelity remain open. This support task neither
+promotes a full Generation 2 scene nor claims a physical startup fix for #191.
 
 ## Sampled materials in retained INIT producers (v4)
 

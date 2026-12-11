@@ -8,6 +8,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import zipfile
 
 import pytest
 
@@ -230,3 +231,48 @@ def test_ordinary_export_rejects_stale_motion_roles(tmp_path):
         edited.nodes[node].params["transforms"] = [json.dumps(recipe)]
         with pytest.raises(ValueError, match="compiled role does not match the saved graph"):
             export.build_package(optimized, document=edited, shader_rows=rows, width=96, height=96, allow_test_payloads=True)
+
+
+@pytest.mark.parametrize("delivery", ["nw11", "nw13"])
+def test_extracted_shipping_helpers_read_rdl5_without_source_compiler(tmp_path, delivery):
+    # These are the real, deliberately small package-reader closures. Source
+    # re-export uses the SDK; motion compilation must not become a dependency
+    # of a physical bundle's independent immutable-package reader.
+    from nw11_build_bundle import TOOL_FILES
+    from nw13_physical_film import HELPERS
+    helpers = TOOL_FILES if delivery == "nw11" else HELPERS
+    models = [("motion.nwp", standalone(document=motion_document()), [5])]
+    if delivery == "nw13":
+        source = tmp_path / "mixed-source"; source.mkdir()
+        models.append(("mixed.nwp", motion_mixed_program(source)[-1], [5, 3, 4]))
+    archive_path = tmp_path / "shipping.zip"
+    with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_STORED) as archive:
+        for name in helpers:
+            archive.write(ROOT / "tools" / name, "tools/" + name)
+        for name, model, _ in models:
+            archive.writestr(name, wire.encode_package(model))
+    extracted = tmp_path / "extracted"
+    with zipfile.ZipFile(archive_path) as archive:
+        archive.extractall(extracted)
+    script = """import importlib.util, json, pathlib, sys
+root = pathlib.Path.cwd()
+sys.path.insert(0, str(root / 'tools'))
+assert importlib.util.find_spec('nw03_compiler') is None
+assert importlib.util.find_spec('nw06_retained_motion') is None
+import nwp_package, nwp_retained
+assert pathlib.Path(nwp_package.__file__).resolve().is_relative_to(root)
+for name, versions in json.loads(sys.argv[1]):
+    raw = pathlib.Path(name).read_bytes()
+    model = nwp_package.decode_package(raw, allow_dev=True)
+    assert nwp_package.encode_package(model) == raw
+    assert [b.version for b in nwp_retained.parse_ownership(model).banks] == versions
+"""
+    args = [sys.executable, "-I", "-B", "-S", "-c", script,
+            json.dumps([(name, versions) for name, _, versions in models])]
+    checked = subprocess.run(args, cwd=extracted, capture_output=True, text=True, timeout=30)
+    assert checked.returncode == 0, checked.stderr
+    # The positive run really exercised the shared v3/v5 ownership module.
+    # An incomplete delivered reader must fail instead of using the checkout.
+    (extracted / "tools/nwp_retained_v3.py").unlink()
+    missing = subprocess.run(args, cwd=extracted, capture_output=True, text=True, timeout=30)
+    assert missing.returncode != 0 and "nwp_retained_v3" in missing.stderr

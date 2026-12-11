@@ -15,7 +15,8 @@
     "Reference query terms and prospective names are retrieval hints only. Their appearances in individual source variants and graph uses must be linked to inventory records before claiming coverage.",
     "This review makes no physical execution, image-equivalence, performance or complete-demo reproducibility claim.",
     "The dated materials-family NW42 update covers the authenticated Material15704 sampled INIT closure only; the global 2026-11-27 baseline and other families retain their existing scope.",
-    "A family-specific dated review below overrides only that family; the global pinned revision remains the historical baseline for all other families."
+    "A family-specific dated review below overrides only that family; the global pinned revision remains the historical baseline for all other families.",
+    "The 2026-12-11 NW43 motion review updates only rigid_transforms and timeline_curves for the selected Theta six-cube hierarchy. Its implementation pin is a local author-inspected revision; public publication, independent FINAL approval and Windows qualification remain separate."
   ],
   "policy": {
     "authoring_semantics": "Backend-neutral authored functions; SDK/API/vendor names belong to capability-qualified lowering selection rather than artist-facing semantic node identities.",
@@ -103,6 +104,44 @@
         "review": "https://github.com/Bateriusz/nodewerk/issues/131#issuecomment-7612230472",
         "implementation": "https://github.com/Bateriusz/nodewerk/pull/188",
         "limitations": "Static ambient/diffuse light semantics for the selected room; explicit point correction and glyph/actor/effect limits remain. No whole-demo equivalence."
+      },
+      {
+        "id": "nw43-theta-gen2-selected-affine-motion",
+        "families": [
+          "rigid_transforms",
+          "timeline_curves"
+        ],
+        "relation": "partial_many_to_many_adaptation",
+        "reviewed_on": "2026-12-11",
+        "reviewed_nodewerk_revision": "c7276bd199e6f30e23b7273ecf150d79df0952d4",
+        "implementation_revision_scope": "local author-inspected commit; publication and independent FINAL qualification pending",
+        "reference_revision": "8c8f82c2ae01133370e649bbc05916e7aceecadd",
+        "reference_operator_keys": [
+          "werkkzeug3:WerkClasses:0x00c3",
+          "werkkzeug3:WerkClasses:0x00c1",
+          "werkkzeug3:WerkClasses:0x00f0"
+        ],
+        "source_carrier": "werkkzeug3/data/theta/theta_final.k",
+        "source_carrier_version": 13,
+        "source_carrier_sha256": "abe5e5e1cfb4a92635a1ba7a6e607c2b187f582ab87cf909d5d18b36d30c2f48",
+        "source_closure": "For event beats [48,64), Transform585 acts on only the 72-triangle six-cube Cube81 -> Transform570 -> Multiply577 branch below Add588. Transform589 moves the complete Add588 group, including lights, before Viewport590. The relation adapts this selected branch and common translation, not all seven Add588 children.",
+        "nodewerk_operators": [
+          "nw.texture.channels15@2.0.0",
+          "nw.mesh.assembly@2.0.0",
+          "nw.scene.affine@2.0.0",
+          "nw.render.retained_passes@5.0.0"
+        ],
+        "realization": "Finite authored linear rotation/translation terms drive an ordered affine stack in ordinary camera and shadow vertex roles. The common Transform589 translation folds into the existing Hermite camera eye in a declared local frame. Source15 generation, geometry INIT, pixel shading and resource allocations remain the v3 paths.",
+        "limits": [
+          "Preserves the serialized float32 .166 repeated matrix step (3e29fbe7), linear roundabout/basspound2/poundecho expressions and fractional phase resets. A generic rational 48 kHz tick adapter supplies the selected fixed16.16 source phase; it is not original 44.1 kHz transport identity.",
+          "The common-camera fold has declared binary32 order and a 2^-14 pre-projection error bound in the admitted finite domain; the two light rows are inspection settings. This is not arbitrary original-player lighting or bitwise trigonometric identity.",
+          "No general scene hierarchy, full Add588 composition, transitions, full 609-beat Theta fidelity, shipping-master promotion or #191 physical startup fix is established."
+        ],
+        "source_refs": [
+          "nw43_retained_motion"
+        ],
+        "design_url": "https://github.com/Bateriusz/nodewerk/issues/193#issuecomment-7615679937",
+        "qualification": "Windows Stage C and independent FINAL review remain pending; portable and actual Linux DXC observations retain their own scope."
       }
     ],
     "replacement_relations_note": "Explicit relations cover only their declared source closures and adaptations. Other family-level candidates and similar outputs remain unmapped; global reachable-demo extraction is still pending."
@@ -496,6 +535,29 @@
         "Small editable examples",
         "Execution and evidence"
       ]
+    },
+    {
+      "id": "nw43_retained_motion",
+      "kind": "pinned_repository_file",
+      "repository": "Bateriusz/nodewerk",
+      "revision": "c7276bd199e6f30e23b7273ecf150d79df0952d4",
+      "revision_scope": "local author-inspected implementation commit; no public availability or FINAL qualification claim",
+      "path": "tools/nw06_retained_motion.py",
+      "blob_sha": "de21690e25d45a11ed1ed98998bbae2e44857e0c",
+      "locators": [
+        "clock",
+        "recipe",
+        "read",
+        "evaluate",
+        "camera_vertex",
+        "shadow_vertex",
+        "lower_program"
+      ],
+      "contract_document": "https://github.com/Bateriusz/nodewerk/issues/193#issuecomment-7615679937",
+      "contract_sha256": "9c6fcf18e220b3ca18fb0872ad67f76b3e42a3c9e09b812dc3ccd62534793244",
+      "repository_contract": "docs/nw06-retained-images.md#finite-affine-motion-for-the-source15-consumer-v5",
+      "support_issue": "https://github.com/Bateriusz/nodewerk/issues/193",
+      "qualification": "Actual Linux DXC and portable source/native-reader observations are scoped separately; no observed Windows Stage C, physical startup fix or complete-demo fidelity is claimed."
     }
   ],
   "families": [
@@ -1051,19 +1113,25 @@
       "existing_operator_ids": [
         "nw.math.mat4_const",
         "nw.scene.instances",
-        "nw.animation.twist"
+        "nw.animation.twist",
+        "nw.scene.affine",
+        "nw.render.retained_passes"
       ],
-      "current_state": "planned",
+      "current_state": "implemented",
       "coverage": {
         "current_capability": "partial",
-        "reference_mapping": "unreviewed"
+        "reference_mapping": "partial"
       },
       "current_scope": [
-        "A matrix constant type, generated instance transforms and fixed analytic twist exist."
+        "Historical matrix constants, generated instance transforms and analytic twist remain available; their original review is retained in historical_baseline.",
+        "Reusable affine@2 and retained_passes@5 bind one source15-lit assembly to 1-3 ordered scale/rotation/translation stages, with positive static scale, finite linear position/rotation terms and an optional separate common-translation recipe. Normals use inverse scale and the same rotations; both camera and shadow geometry use the current model transform.",
+        "The shared rational clock and compile-time finite recipes use existing vertex roles and RDL3 allocation/draw ownership under explicit RDL5 typing: 40 resources, 10 roots and no added GPU allocation, INIT dispatch, pose buffer or runtime VM. Old v1-v4 shader/package paths remain unchanged.",
+        "The explicit reference relation covers only Theta Transform585 on the six-cube branch, common Transform589 and existing camera590 for beats [48,64), using a declared camera-relative translation fold and inspection lights."
       ],
       "limitations": [
-        "A matrix value in the registry does not establish authored transform tracks, hierarchy composition or independent object motion in the exported renderer.",
-        "The reviewed concrete 3D path does not implement a general parent-child rigid part authoring workflow."
+        "The consumer has one assembly material/source-pass range, up to three origin-based stages, four terms and 32 key rows per recipe; scale is static and positive. It is not a general parent-child hierarchy, animated-scale, skeletal or arbitrary-pivot authoring system.",
+        "Common translation is translation-only in the renderer local frame. Independent moving lights and full original Add588 scene composition are not added.",
+        "The two reference graphs are nonshipping. Actual Linux DXC/source/native-reader controls do not establish Windows pixels, physical performance, the #191 startup fix or full 609-beat Theta fidelity; applicable native qualification and independent FINAL approval remain required."
       ],
       "proposed_semantics": [
         "Compose position/rotation/scale and bounded parent-child transforms with explicit pivots and interpolation.",
@@ -1071,7 +1139,8 @@
       ],
       "candidate_backends": {
         "common": [
-          "Compile-time/generated buffers and bounded CPU/compute evaluation in the shared player."
+          "Compile-time/generated buffers and bounded CPU/compute evaluation in the shared player.",
+          "The bounded affine@2 consumer specializes finite constants and linear tracks into the existing retained camera/shadow vertex shaders driven by ordinary Tick."
         ],
         "optional": []
       },
@@ -1080,7 +1149,8 @@
         "compiler_registry",
         "nw06_scene_vertex",
         "nw06_procedural",
-        "nw13_issue_snapshot"
+        "nw13_issue_snapshot",
+        "nw43_retained_motion"
       ],
       "reference_query": {
         "terms": [
@@ -1096,27 +1166,48 @@
           "TransformEx"
         ],
         "status": "Search hints only; not operator equivalence or reachable-demo usage."
-      }
+      },
+      "historical_baseline": {
+        "reviewed_on": "2026-11-27",
+        "reviewed_nodewerk_revision": "1c9e1559c8d43530c7b213461c6719b6aa43ae35",
+        "current_state": "planned",
+        "current_scope": [
+          "A matrix constant type, generated instance transforms and fixed analytic twist exist."
+        ],
+        "limitations": [
+          "A matrix value in the registry does not establish authored transform tracks, hierarchy composition or independent object motion in the exported renderer.",
+          "The reviewed concrete 3D path does not implement a general parent-child rigid part authoring workflow."
+        ]
+      },
+      "reviewed_on": "2026-12-11",
+      "reviewed_nodewerk_revision": "c7276bd199e6f30e23b7273ecf150d79df0952d4",
+      "review_scope": "Author inspection of the approved #193 R2 implementation at a local immutable commit; independent FINAL review, publication pin and Windows Stage C qualification remain separate."
     },
     {
       "id": "timeline_curves",
       "title": "Time, curves, cues and action-time mapping",
       "existing_operator_ids": [
         "nw.curve.keyframes",
-        "nw.curve.sample"
+        "nw.curve.sample",
+        "nw.scene.affine",
+        "nw.render.retained_passes"
       ],
       "current_state": "implemented",
       "coverage": {
         "current_capability": "partial",
-        "reference_mapping": "unreviewed"
+        "reference_mapping": "partial"
       },
       "current_scope": [
         "Integer 48000-tick timing, rational frame stepping, scalar curves and event-cursor semantics are implemented in shared timeline tools.",
-        "History adds fixed-step replay/reset; procedural audio supplies an optional sample-clock boundary."
+        "History adds fixed-step replay/reset; procedural audio supplies an optional sample-clock boundary.",
+        "Affine@2 adds a bounded rational integer clock with reduced numerator/denominator, remainder, offset and a power-of-two span. uint32 overflow is rejected before lowering; the exactly representable normalized phase drives finite linear position/rotation terms and the retained v5 base Hermite camera.",
+        "Each term declares multiply/add phase mapping, positive-frac repeat or clamp, gain and strictly ordered binary32 keys. Authored term order, repeated endpoint reset and the existing integer Tick are explicit; no BPM-specific runtime or new animation VM is introduced.",
+        "The selected Theta relation adapts roundabout, basspound2 and poundecho for Transform585/589 through a declared modern tick-to-fixed16.16 phase mapping. The serialized .166 step, wrap points, interior samples and last active tick are retained as source controls."
       ],
       "limitations": [
-        "Existing scalar curves and event infrastructure do not by themselves provide the planned independently controlled action-time and camera-time authoring graph.",
-        "The reviewed renderer has a special four-key orbital camera path; it is not a general sequencer."
+        "The v5 model, optional common translation and existing Hermite camera share one clock. This bounded consumer does not provide independently controlled action/camera clocks or a general sequencer.",
+        "Motion terms use linear position/rotation interpolation with bounded phase/gain/key domains; they do not add tangent authoring, cumulative angle unwrapping, matrix interpolation, reverse audio or a generic event system.",
+        "The rational adapter defines modern 48 kHz tick behavior for the selected source phase; it does not claim original 44.1 kHz audio transport identity. Full scene/609-beat film fidelity and Windows native/physical qualification remain separate."
       ],
       "proposed_semantics": [
         "Typed tracks and explicit mapping from authoritative presentation/audio ticks to action time.",
@@ -1124,7 +1215,8 @@
       ],
       "candidate_backends": {
         "common": [
-          "Shared timeline/audio clock, compiled schedules and bounded reconstruction."
+          "Shared timeline/audio clock, compiled schedules and bounded reconstruction.",
+          "Compile-time finite affine recipes evaluated in existing retained vertex shaders, using the same normalized rational clock for model, common translation and the admitted Hermite camera."
         ],
         "optional": []
       },
@@ -1134,7 +1226,8 @@
         "nw06_export",
         "nw09_docs",
         "audio_docs",
-        "nw13_issue_snapshot"
+        "nw13_issue_snapshot",
+        "nw43_retained_motion"
       ],
       "reference_query": {
         "terms": [
@@ -1146,7 +1239,23 @@
         ],
         "prospective_example_names": [],
         "status": "Search hints only; not operator equivalence or reachable-demo usage."
-      }
+      },
+      "historical_baseline": {
+        "reviewed_on": "2026-11-27",
+        "reviewed_nodewerk_revision": "1c9e1559c8d43530c7b213461c6719b6aa43ae35",
+        "current_state": "implemented",
+        "current_scope": [
+          "Integer 48000-tick timing, rational frame stepping, scalar curves and event-cursor semantics are implemented in shared timeline tools.",
+          "History adds fixed-step replay/reset; procedural audio supplies an optional sample-clock boundary."
+        ],
+        "limitations": [
+          "Existing scalar curves and event infrastructure do not by themselves provide the planned independently controlled action-time and camera-time authoring graph.",
+          "The reviewed renderer has a special four-key orbital camera path; it is not a general sequencer."
+        ]
+      },
+      "reviewed_on": "2026-12-11",
+      "reviewed_nodewerk_revision": "c7276bd199e6f30e23b7273ecf150d79df0952d4",
+      "review_scope": "Author inspection of the approved #193 R2 implementation at a local immutable commit; independent FINAL review, publication pin and Windows Stage C qualification remain separate."
     },
     {
       "id": "camera_shots",

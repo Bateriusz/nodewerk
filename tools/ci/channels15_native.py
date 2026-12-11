@@ -1,4 +1,4 @@
-"""Eight bounded channels15 captures through the existing Bunt/Theta reader.
+"""Thirteen bounded channels15 captures through the existing Bunt/Theta reader.
 
 Three ordinary color captures test initialization, in-place reload and cold
 equality. The fourth replaces only the final output shader to expose selected
@@ -6,6 +6,8 @@ BWSquare packed level-0 texels. No product producer or retained renderer is
 replaced, and the diagnostic package is never a shipping artifact.
 Four further ordinary RDL3 captures check static lit consumers, edit/reload,
 source15 mip sampling and the six-cube BWSquare source assembly.
+Five ordinary RDL5 captures then check finite affine motion, shadows/normals,
+the shared source clock and an exact A/B/A seek in two existing-reader sessions.
 """
 from __future__ import annotations
 
@@ -34,14 +36,21 @@ from theta_raster_witness import eligible_reader
 FIXTURES = ROOT / "fixtures/graphs/channels15"
 WIDTH, HEIGHT, TICK = 64, 64, 0
 FRAME_BYTES = WIDTH * HEIGHT * 16
-FRAME_BUDGET = 8
+FRAME_BUDGET = 13
 COMMAND_SECONDS = 360
 CLEANUP_SECONDS = host.CLEANUP_SECONDS
 SOURCES = ("neutral-colors", "neutral-colors-edited", "bwsquare-producer-source")
 STATIC_SOURCES = ("neutral-static-lit", "neutral-static-lit-edited", "bwsquare-static-source")
 STATIC_NEUTRAL_EXTENT = (96, 96)
 STATIC_SOURCE_EXTENT = (256, 192)
-CAPTURE_BYTES = 4 * FRAME_BYTES + 3 * 96 * 96 * 16 + 256 * 192 * 16
+MOTION_SOURCES = ("neutral-motion-lit", "bwsquare-motion-source")
+MOTION_TICKS = ((6000, 21000, 6000), (85434, 114782))
+MOTION_HASHES = {
+    "neutral-motion-lit.nwgraph": "2f8eb2bc50e38ee9970caa4d89c4d035e66b19f582334209981884e73fb3dce8",
+    "bwsquare-motion-source.nwgraph": "b39234c0345b56870ff5abdea8cd039879708ab8aa992f3a8a712f80c43238a7",
+    "motion-lit-spec.json": "2f4a3ef56543da7ad9221541cd8b97938f6914587e50f57de2849e50d1dae648",
+}
+CAPTURE_BYTES = 4 * FRAME_BYTES + 6 * 96 * 96 * 16 + 3 * 256 * 192 * 16
 PROOF_INPUTS = frozenset({
     "fixtures/graphs/channels15/neutral-colors.nwgraph",
     "fixtures/graphs/channels15/neutral-colors-edited.nwgraph",
@@ -52,6 +61,9 @@ PROOF_INPUTS = frozenset({
     "fixtures/graphs/channels15/neutral-static-lit-edited.nwgraph",
     "fixtures/graphs/channels15/bwsquare-static-source.nwgraph",
     "fixtures/graphs/channels15/static-lit-spec.json",
+    "fixtures/graphs/channels15/neutral-motion-lit.nwgraph",
+    "fixtures/graphs/channels15/bwsquare-motion-source.nwgraph",
+    "fixtures/graphs/channels15/motion-lit-spec.json",
 })
 
 
@@ -338,7 +350,7 @@ def observe_static(reader, original, edited, source, dispatches, out, receipt, d
                                                       frame_bytes=96 * 96 * 16)
     receipt["phase"] = "static BWSquare source assembly"
     capture(source, "static-bwsquare", STATIC_SOURCE_EXTENT)
-    need(receipt["frames_submitted"] == receipt["frames_captured"] == FRAME_BUDGET and len(receipt["sessions"]) == 6,
+    need(receipt["frames_submitted"] == receipt["frames_captured"] == 8 and len(receipt["sessions"]) == 6,
          "incomplete eight-capture, six-session witness")
 
 
@@ -378,6 +390,110 @@ def run_static(args, reader, receipt, deadline):
     receipt["static_expected_reload_dispatches"] = dispatches
     observe_static(reader, original, edited, source, dispatches, args.out, receipt, deadline, spec)
     need(host.digest(spec_path) == receipt["static_spec_sha256"], "static specification changed")
+
+
+def check_motion(raw, spec, source, tick):
+    controls = [row for row in spec["pixel_controls"] if (row["source"], row["tick"]) == (source, tick)]
+    need(len(controls) == 1, "missing or duplicate frozen motion control group")
+    controls = controls[0]
+    extent = STATIC_NEUTRAL_EXTENT if source == "neutral" else STATIC_SOURCE_EXTENT
+    need(tuple(controls["extent"]) == extent and controls["tolerance_codes"] == 2,
+         "motion control extent or two-code tolerance differs")
+    pixels = static_codes(raw, extent)
+    observed = []
+    for row in controls["pixels"]:
+        x, y = row["pixel"]
+        actual = pixels[x + extent[0] * y]
+        need(all(abs(a-b) <= 2 for a, b in zip(actual, row["rgba8"])),
+             f"motion {source} tick {tick} control {x},{y} differs: {actual}")
+        observed.append({"pixel": [x, y], "rgba8": list(actual)})
+    x, y = controls["base_pixel"]["pixel"]
+    need(pixels[x + extent[0] * y] == tuple(controls["base_pixel"]["rgba8"]), "motion uncovered base differs")
+    return observed
+
+
+def observe_motion(reader, neutral, source, out, receipt, deadline, spec):
+    need(receipt["frames_submitted"] == receipt["frames_captured"] == 8 and len(receipt["sessions"]) == 6,
+         "motion captures require the complete eight-frame prefix")
+    for label, package, ticks, extent in zip(("neutral", "source"), (neutral, source), MOTION_TICKS,
+                                            (STATIC_NEUTRAL_EXTENT, STATIC_SOURCE_EXTENT), strict=True):
+        receipt["phase"] = "motion " + label + " time and seek"
+        folder = out / ("motion-" + label)
+        seen = []
+        first_path = folder / "first-6000.rgba32f"
+        def semantic_frame(tick, path):
+            remaining(deadline)
+            index = len(seen)
+            need(index < len(ticks) and tick == ticks[index], "unexpected motion capture order")
+            raw = path.read_bytes()
+            key = path
+            if label == "neutral" and index == 0:
+                # The reader writes tick_6000 again on the final seek. Preserve
+                # the first actual bytes before returning control to render B.
+                first_path.write_bytes(raw)
+                key = first_path
+                receipt["motion_first_a"] = {"file": first_path.relative_to(out).as_posix(), "sha256": sha(raw)}
+            measured = check_motion(raw, spec, label, tick)
+            receipt.setdefault("semantic_controls", {})[key.relative_to(out).as_posix()] = measured
+            if label == "neutral" and index > 0:
+                original = first_path.read_bytes()
+                need(sha(original) == receipt["motion_first_a"]["sha256"], "preserved first A changed")
+                if index == 1:
+                    need(raw != original, "motion B is identical to A")
+                else:
+                    need(raw == original, "motion seek A differs from the preserved first A")
+                    receipt["motion_seek_comparison"] = {"bytes_compared": len(raw),
+                        "first_sha256": sha(original), "seek_sha256": sha(raw), "middle_sha256": seen[1]}
+            seen.append(sha(raw))
+        remaining(deadline)
+        body = host.capture_session(reader, package, ticks, folder, receipt, deadline,
+                                    extent=extent, frame_budget=FRAME_BUDGET, reload_after_first=None,
+                                    validation=True, observe_native_failure=True, on_frame=semantic_frame)
+        remaining(deadline)
+        need(len(seen) == len(ticks) and "reload" not in body and
+             not any(row.get("event") == "reload" for row in body["events"]),
+             "motion session was incomplete or reloaded a package")
+    need(receipt["frames_submitted"] == receipt["frames_captured"] == FRAME_BUDGET and len(receipt["sessions"]) == 8,
+         "incomplete thirteen-capture, eight-session witness")
+    receipt["motion_seek_evidence"] = spec["neutral_seek_equality"]
+
+
+def run_motion(args, reader, receipt, deadline):
+    spec_path = FIXTURES / "motion-lit-spec.json"
+    need(host.digest(spec_path) == MOTION_HASHES[spec_path.name], "motion specification differs from approved R2")
+    spec = json.loads(spec_path.read_bytes())
+    shutil.copyfile(spec_path, args.out / spec_path.name)
+    receipt["motion_spec_sha256"] = host.digest(spec_path)
+    receipt["phase"] = "motion ordinary compile and source reconstruction"
+    packages = []
+    for name, extent in zip(MOTION_SOURCES, (STATIC_NEUTRAL_EXTENT, STATIC_SOURCE_EXTENT), strict=True):
+        remaining(deadline)
+        source = args.out / (name + ".nwgraph")
+        tracked = FIXTURES / source.name
+        need(host.digest(tracked) == MOTION_HASHES[source.name], "motion fixture differs from frozen R2 bytes")
+        shutil.copyfile(tracked, source)
+        need(host.digest(source) == MOTION_HASHES[source.name], "motion source copy changed")
+        document = compiler.load_graph(source)
+        need(retained.read(document).version == 5, "motion source has the wrong consumer version")
+        package, report = source.with_suffix(".nwp"), args.out / (name + "-compile.json")
+        host.command([sys.executable, ROOT / "tools/nodewerkc.py", "compile-package", source, package,
+                      "--dxc", args.dxc, "--report", report], cwd=ROOT, log=args.out / (name + "-compile.log"),
+                     timeout=remaining(deadline))
+        model = nwp.decode_package(package.read_bytes(), allow_dev=False)
+        build = json.loads(report.read_bytes())
+        program = check_source_package(document, model, build, static=True, extent=extent)
+        need(len(model.resources) == 40 and len(model.root_signatures) == 10,
+             "motion changed the fixed static allocation")
+        receipt["ordinary_sources"].append({"source": source.name, "source_sha256": host.digest(source),
+                                            "package": package.name, "package_sha256": host.digest(package),
+                                            "report_sha256": host.digest(report),
+                                            "canonical_semantic_digest": build["source_graph"]["canonical_semantic_digest"],
+                                            "retained_version": 5, "resources": 40, "roots": 10,
+                                            "initialization_instructions": len(program.initialization),
+                                            "frame_instructions": len(program.frame_body)})
+        packages.append(package)
+    observe_motion(reader, *packages, args.out, receipt, deadline, spec)
+    need(host.digest(spec_path) == receipt["motion_spec_sha256"], "motion specification changed")
 
 
 def run(args, receipt, deadline):
@@ -442,6 +558,7 @@ def run(args, receipt, deadline):
     probe, receipt["diagnostic_delta"] = build_probe(bw_model, bw_program, spec, args.out, args.dxc, deadline)
     observe(reader, original, edited, probe, dispatches, args.out, receipt, deadline, spec)
     run_static(args, reader, receipt, deadline)
+    run_motion(args, reader, receipt, deadline)
     need(host.digest(args.dxc) == receipt["dxc_sha256"] and host.digest(spec_path) == receipt["source_spec_sha256"],
          "compiler or independent source specification changed")
     receipt["capture_bytes"] = CAPTURE_BYTES
@@ -465,7 +582,7 @@ def main(argv=None):
     started = time.monotonic()
     deadline = started + COMMAND_SECONDS - CLEANUP_SECONDS
     old_deadline, host._command_deadline = host._command_deadline, deadline
-    receipt = {"format": "nodewerk.multipart-raster-witness.v1", "scope": "channels15-v2-and-static-retained-v3",
+    receipt = {"format": "nodewerk.multipart-raster-witness.v1", "scope": "channels15-v2-static-retained-v3-and-affine-retained-v5",
                "extent": [WIDTH, HEIGHT], "tick": TICK, "frame_budget": FRAME_BUDGET,
                "static_extents": [list(STATIC_NEUTRAL_EXTENT), list(STATIC_SOURCE_EXTENT)],
                "phase": "reader eligibility", "sessions": [], "frames_submitted": 0, "frames_captured": 0,
