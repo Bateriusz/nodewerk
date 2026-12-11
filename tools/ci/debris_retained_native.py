@@ -33,6 +33,7 @@ import bunt_raster_native as native_inputs
 
 SIZE=512
 FRAME_BYTES=SIZE*SIZE*16
+DEFAULT_SOURCE=ROOT/"fixtures/nw06/retained-clothing/full-red-v1.nwgraph"
 ADAPTER_KEYS=("adapter_vendor_id","adapter_device_id","adapter_subsystem_id","adapter_luid_low",
               "adapter_luid_high","adapter_is_software","driver_version","windows_build_number")
 
@@ -219,8 +220,8 @@ def execute(args,receipt):
     need(differences==["RetainedOutputCS"],"compiled pair differs outside selected final output")
     ticks=(0,352548,0) if args.persistence else (0,)
     results={}
-    # First capture is the house retained level zero. Failures stop immediately;
-    # no extra geometry mode, timeout retry or successful native inference.
+    # First capture is the house retained level zero. An earlier failure
+    # preserves the evidence acquired so far and stops the selected step.
     for view in ("retained_level0","receiver"):
         results[view]=capture(reader,packages[view],ticks,out/view,receipt)
         need(results[view]["captures"][0]["nonblack_pixels"]>0,"actual selected image is entirely black")
@@ -230,28 +231,49 @@ def execute(args,receipt):
         need(len({c["rgba8_sha256"] for c in houses})==1,"retained INIT image changed across local ticks")
         need(frames[0]["raw_sha256"]==frames[2]["raw_sha256"] and frames[0]["raw_sha256"]!=frames[1]["raw_sha256"],"receiver re-entry or changing local state failed")
     need(sha(source.read_bytes())==receipt["source_sha256"],"editable source changed during observation")
-    receipt["status"]="pass"
+    if args.geometry_pair:
+        import debris_retained_geometry as geometry
+        geometry.run_pair(args,reader,out,receipt)
+    else:
+        receipt["status"]="pass"
 
 
-def main():
+def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--source",type=Path,default=ROOT/"fixtures/nw06/retained-clothing/full-red-v1.nwgraph")
+    parser.add_argument("--source",type=Path,default=DEFAULT_SOURCE)
     parser.add_argument("--reader",type=Path,required=True)
     parser.add_argument("--dxc",type=Path,required=True)
     parser.add_argument("--output",type=Path,required=True)
     parser.add_argument("--reader-receipt",type=Path,help="current Bunt stock-reader build receipt; later draw status is independent")
     parser.add_argument("--bootstrap-provenance",type=Path)
     parser.add_argument("--expected-revision")
-    parser.add_argument("--persistence",action="store_true",help="same-session ticks0,352548,0 for each actual view")
-    args=parser.parse_args();receipt={"scope":"actual retained-house 512-square observation","status":"fail",
+    modes=parser.add_mutually_exclusive_group()
+    modes.add_argument("--persistence",action="store_true",help="same-session ticks 0,352548,0 for each actual view")
+    modes.add_argument("--geometry-pair",action="store_true",help="authenticated hosted literal/recipe comparison after the stock views")
+    args=parser.parse_args(argv)
+    if args.geometry_pair and not all((args.reader_receipt,args.bootstrap_provenance,args.expected_revision)):
+        parser.error("--geometry-pair requires --reader-receipt, --bootstrap-provenance and --expected-revision")
+    if args.geometry_pair and args.source.resolve()!=DEFAULT_SOURCE.resolve():
+        parser.error("--geometry-pair uses the frozen stock source before the neutral comparison")
+    receipt={"scope":"actual retained-house 512-square observation","status":"fail",
         "natural_playback_completion":False,"full_demo_fidelity":False,"persistence_requested":args.persistence}
+    output_existed=args.output.exists()
+    if args.geometry_pair:
+        receipt["geometry_pair_requested"]=True
     try:execute(args,receipt)
     except Exception as exc:
-        receipt["failure"]=str(exc)
+        receipt.setdefault("failure",str(exc))
         raise
     finally:
-        if args.output.is_dir():save(args.output/"observation.json",receipt)
-    print(json.dumps({"status":receipt["status"],"output":str(args.output),"native_frames":6 if args.persistence else 2}))
+        if args.output.is_dir() and not args.geometry_pair:
+            save(args.output/"observation.json",receipt)
+        elif args.output.is_dir() and not output_existed and "geometry_pair" not in receipt:
+            # Failure before pair entry. The running pair owns its own
+            # deadline-guarded enclosing receipt once it starts.
+            receipt["geometry_pair"]={"status":"not-started","arms_started":0}
+            save(args.output/"observation.json",receipt)
+    frames=6 if args.persistence else 2+receipt.get("geometry_pair",{}).get("frames_captured",0)
+    print(json.dumps({"status":receipt["status"],"output":str(args.output),"native_frames":frames}))
 
 
 if __name__=="__main__":main()
