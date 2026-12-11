@@ -1,5 +1,8 @@
 // Offline CI validator; never shipped in the physical diagnostic archive.
 #include <windows.h>
+// WIN32_LEAN_AND_MEAN excludes COM/OLE declarations required by dxcapi.h.
+#include <objbase.h>
+#include <oaidl.h>
 #include <dxcapi.h>
 #include <wrl/client.h>
 #include <fstream>
