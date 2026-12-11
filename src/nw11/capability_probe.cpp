@@ -308,6 +308,24 @@ std::string JsonNumber(unsigned int value) {
 }  // namespace
 
 int main(int argc, char** argv) {
+    // Independent expectation for the opt-in hosted Common smoke only.
+    // Never use the physical probe's enumeration heuristic to identify WARP.
+    if (argc == 2 && std::strcmp(argv[1], "--hosted-warp-luid") == 0) {
+        ComPtr<IDXGIFactory4> factory;
+        ComPtr<IDXGIAdapter1> adapter;
+        DXGI_ADAPTER_DESC1 desc{};
+        if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))) ||
+            FAILED(factory->EnumWarpAdapter(IID_PPV_ARGS(&adapter))) ||
+            FAILED(adapter->GetDesc1(&desc)) ||
+            !(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) ||
+            FAILED(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_12_0,
+                                     __uuidof(ID3D12Device), nullptr))) {
+            std::fputs("No independently verified FL12.0 DXGI WARP adapter\n", stderr);
+            return kExitInitializationFailed;
+        }
+        std::puts(LuidString(desc.AdapterLuid).c_str());
+        return kExitOk;
+    }
     if (argc == 6 && std::strcmp(argv[1], "--capture-release-pid") == 0) {
         const auto pid = static_cast<DWORD>(std::strtoul(argv[2], nullptr, 10));
         return nw11::CaptureReleaseFrame(pid, argv[3], argv[4], std::strtod(argv[5], nullptr))
