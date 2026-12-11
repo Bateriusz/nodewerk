@@ -93,6 +93,18 @@ def negative_controls(film, document, ledger, reads):
     if len(film.clips) > 1:
         reversed_clips = replace(film, clips=(film.clips[1], first, *film.clips[2:]))
         cases.append((reversed_clips, ledger, reads, "clip identity or order differs"))
+    # The former valid-looking schedule preserved duration and ordering but lost
+    # the last six beats of original event 39. Test it separately from a wrong
+    # local clock at the correct, visually opaque return.
+    opening, wormhole, returned, *later = film.clips
+    old_cut = tick(40)
+    cases += [
+        (replace(film, clips=(opening, replace(wormhole, end=old_cut),
+                              replace(returned, start=old_cut, local_start=old_cut), *later)),
+         ledger, reads, "clip clock differs"),
+        (replace(film, clips=(opening, wormhole, replace(returned, local_start=0), *later)),
+         ledger, reads, "clip clock differs"),
+    ]
     for candidate, expected, peer_reads, reason in cases:
         try:
             check_source(candidate, document, expected, peer_reads)

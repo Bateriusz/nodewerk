@@ -12,6 +12,7 @@ from nw06_raster import rotation
 from nw06_raster_shaders import f, v, u, array
 
 HEADER = "// Source-selected retained-lit v1. No uploaded final geometry or image.\n"
+V2_HEADER = "// Source-selected retained-lit v2. No uploaded final geometry or image.\n"
 THREAD = "[numthreads(64,1,1)]\n"
 TIME = "cbuffer RetainedTime:register(b0){uint Tick;};\n"
 UNIT = "float3 Unit(float3 p){float q=dot(p,p);return q>1e-20?p*rsqrt(q):float3(0,0,0);}\n"
@@ -171,6 +172,8 @@ float3 VectorPerlin(float3 p){int3 cell=int3(floor(p));float3 q=p-float3(cell);q
 
 
 def receiver(scene):
+    if scene.version == 2:
+        return receiver_v2(scene)
     recipe=scene.fragments;branches=recipe["branches"]
     placements=[dict(prototype=b["primitive"]["id"],steps=b["steps"]) for b in branches]
     bindex={b["id"]:i for i,b in enumerate(branches)}
@@ -227,6 +230,100 @@ void StoreVertex(uint i,float3 p,float3 n,float2 uv){Vertices.Store3(i*32u,asuin
 """
 
 
+def _receiver_selector(scene, argument="fragment"):
+    """Use owned aggregate ranges, never a source material/node identifier."""
+    if len(scene.receivers) == 1:
+        return f"uint ReceiverIndex(uint {argument}){{return 0u;}}\n"
+    first_count = len(scene.receivers[0].faces)
+    return f"uint ReceiverIndex(uint {argument}){{return {argument}<{first_count}u?0u:1u;}}\n"
+
+
+def receiver_v2(scene):
+    """Generate both sources into disjoint ranges of one retained mesh bank.
+
+    Primitive/branch identities and adjacency are private to each receiver.
+    The concatenated face ID addresses storage; only the receiver-local face
+    ID advances that receiver's source RNG.
+    """
+    branches=[];placements=[];ordered=[];first_faces=[];face_count=0
+    for receiver in scene.receivers:
+        first_faces.append(face_count)
+        branch_map={}
+        for branch in receiver.recipe["branches"]:
+            slot=len(branches)
+            primitive=dict(branch["primitive"],id=slot+1)
+            branches.append(dict(branch,primitive=primitive))
+            placements.append(dict(prototype=slot+1,steps=branch["steps"]))
+            branch_map[branch["id"]]=slot
+        ordered.extend((branch_map[branch],face.source_face) for branch,face in receiver.faces)
+        face_count+=len(receiver.faces)
+    topology=[_topology(branch["primitive"]) for branch in branches]
+    by_vertex={}
+    for fid,(branch,face) in enumerate(ordered):
+        for key in topology[branch][face][0]:
+            by_vertex.setdefault((branch,key),[]).append(fid)
+    offsets=[0];neighbors=[]
+    for branch,face in ordered:
+        for key in topology[branch][face][0]:
+            neighbors.extend(by_vertex[(branch,key)]);offsets.append(len(neighbors))
+    body=[]
+    for i,branch in enumerate(branches):
+        noise=branch["displacement"]
+        code=f"if(branch=={i}u){{\n"
+        if noise:
+            code+=f"for(uint j=0;j<4u;++j)if(all(abs(d.p[j]-{v(noise['center'])})<={v(noise['size'])}*.5))d.p[j]+=VectorPerlin(d.p[j]*{v(noise['domain'])})*{v(noise['amplitude'])};\n"
+        sr=branch["uv_srt"]
+        uv="d.p[j]" if branch["uv_source"]=="position" else "d.uv[j]"
+        code+=f"for(uint j=0;j<4u;++j){{d.uv[j]=mul({uv}*{v(sr[:3])},{matrix(rotation(sr[3:6]))})+{v(sr[6:])};"
+        if "post_transform" in branch:
+            post=branch["post_transform"]
+            code+=f"d.p[j]=mul(d.p[j]*{v(post[:3])},{matrix(rotation(post[3:6]))})+{v(post[6:])};"
+        else:
+            code+=f"d.p[j]+={v(branch['translation'])};"
+        body.append(code+"}\n}\n")
+    motions=[receiver.recipe["motion"] for receiver in scene.receivers]
+    metadata=array("uint2","FragmentFace",(u(row) for row in ordered))
+    metadata+=array("uint","NormalStart",(str(x)+"u" for x in offsets))
+    metadata+=array("uint","NormalFace",(str(x)+"u" for x in neighbors))
+    metadata+=array("uint","ReceiverFirst",(str(x)+"u" for x in first_faces))
+    metadata+=array("float2","Shape",(v((1-r.recipe["flatness"],r.recipe["extrude"])) for r in scene.receivers))
+    metadata+=array("float3","MotionCenter",(v(m["center"]) for m in motions))
+    metadata+=array("float4","Delay",(v((m["delay_constant"],m["delay_distance"],m["delay_power"],m["delay_random"])) for m in motions))
+    metadata+=array("float3","RotationRate",(v(m["rotation_rate"]) for m in motions))
+    return V2_HEADER+"RWByteAddressBuffer Vertices:register(u0);\nRWBuffer<uint> Indices:register(u1);\nRWBuffer<uint> Attributes:register(u2);\n"+geometry_recipe(tuple(b["primitive"] for b in branches),placements)+_noise()+RANDOM+metadata+_receiver_selector(scene)+"""
+FaceData ReceiverFace(uint fid){uint2 item=FragmentFace[fid];uint branch=item.x;FaceData d=AuthoredFace(branch,item.y);
+"""+"".join(body)+"return d;}\n"+"""
+float3 InputNormal(uint fid,uint corner){float3 n=0;uint first=fid*4u+corner;
+    for(uint q=NormalStart[first];q<NormalStart[first+1u];++q){FaceData f=ReceiverFace(NormalFace[q]);n+=Unit(cross(f.p[1]-f.p[0],f.p[2]-f.p[0]));}return Unit(n);}
+void StoreVertex(uint i,float3 p,float3 n,float2 uv){Vertices.Store3(i*32u,asuint(p));Vertices.Store3(i*32u+12u,asuint(n));Vertices.Store2(i*32u+24u,asuint(uv));}
+"""+THREAD+f"""void RetainedReceiverCS(uint3 id:SV_DispatchThreadID){{
+    uint fid=id.x;if(fid>={face_count}u)return;uint receiver=ReceiverIndex(fid);FaceData d=ReceiverFace(fid);
+    float3 center=(d.p[0]+d.p[1]+d.p[2]+d.p[3])*.25;float3 back[4];
+    for(uint j=0;j<4u;++j)back[j]=center+(d.p[j]-center)*Shape[receiver].x-InputNormal(fid,j)*Shape[receiver].y;
+    float3 fn0=Unit(cross(d.p[1]-d.p[0],d.p[2]-d.p[0])),fn1=Unit(cross(d.p[2]-d.p[0],d.p[3]-d.p[0]));
+    float3 bn0=Unit(cross(back[1]-back[2],back[0]-back[2])),bn1=Unit(cross(back[2]-back[3],back[0]-back[3]));
+    uint first=fid*24u;
+    for(uint j=0;j<4u;++j){{float3 fn=j==1u?fn0:(j==3u?fn1:Unit(fn0+fn1));float3 bn=j==1u?bn0:(j==3u?bn1:Unit(bn0+bn1));
+        StoreVertex(first+j,d.p[j],fn,d.uv[j].xy);StoreVertex(first+4u+j,back[j],bn,d.uv[j].xy);
+        uint k=(j+1u)&3u;float3 side=Unit(cross(back[k]-back[j],d.p[k]-back[j]));uint s=first+8u+4u*j;
+        StoreVertex(s,d.p[j],side,d.uv[j].xy);StoreVertex(s+1u,d.p[k],side,d.uv[k].xy);
+        StoreVertex(s+2u,back[j],side,d.uv[j].xy);StoreVertex(s+3u,back[k],side,d.uv[k].xy);
+    }}
+    uint ii=fid*36u;uint top[12]={{0u,1u,2u,0u,2u,3u,6u,5u,4u,7u,6u,4u}};
+    for(uint j=0;j<12u;++j)Indices[ii+j]=first+top[j];
+    uint sideIndices[6]={{2u,3u,1u,2u,1u,0u}};
+    for(uint j=0;j<4u;++j)for(uint k=0;k<6u;++k)Indices[ii+12u+6u*j+k]=first+8u+4u*j+sideIndices[k];
+    uint local_face=fid-ReceiverFirst[receiver];
+    uint random=InitialRandom();for(uint j=0;j<local_face*7u+3u;++j)NextRandom(random);
+    float3 distance=center-MotionCenter[receiver];float4 delay_spec=Delay[receiver];
+    float delay=delay_spec.x+delay_spec.y*pow(dot(distance,distance),delay_spec.z)+delay_spec.w*RandomUnit(random);
+    float rz=(RandomUnit(random)*2-1)*RotationRate[receiver].z;float ry=(RandomUnit(random)*2-1)*RotationRate[receiver].y;float rx=(RandomUnit(random)*2-1)*RotationRate[receiver].x;
+    uint a=fid*8u;Attributes[a]=asuint(center.x);Attributes[a+1u]=asuint(center.y);Attributes[a+2u]=asuint(center.z);Attributes[a+3u]=asuint(delay);
+    Attributes[a+4u]=asuint(rx);Attributes[a+5u]=asuint(ry);Attributes[a+6u]=asuint(rz);Attributes[a+7u]=0u;
+}}
+"""
+
+
 EULER = """
 float3x3 Euler(float3 turns){float3 a=turns*6.283185307179586;float sx=sin(a.x),sy=sin(a.y),sz=sin(a.z),cx=cos(a.x),cy=cos(a.y),cz=cos(a.z);
     return float3x3(cy*cz,cy*sz,-sy,-cx*sz+sx*sy*cz,cx*cz+sx*sy*sz,sx*cy,sx*sz+cx*sy*cz,-sx*cz+cx*sy*sz,cx*cy);}
@@ -234,6 +331,8 @@ float3x3 Euler(float3 turns){float3 a=turns*6.283185307179586;float sx=sin(a.x),
 
 
 def pose(scene):
+    if scene.version == 2:
+        return pose_v2(scene)
     m=scene.fragments["motion"]
     return HEADER+TIME+"Buffer<uint> Attributes:register(t0);\nRWBuffer<uint> Poses:register(u0);\n"+EULER+THREAD+f"""void RetainedPoseCS(uint3 id:SV_DispatchThreadID){{
     uint i=id.x;if(i>={len(scene.faces)}u)return;uint a=i*8u;
@@ -243,6 +342,24 @@ def pose(scene):
     float3 center=asfloat(uint3(Attributes[a],Attributes[a+1u],Attributes[a+2u]));
     float3 rate=asfloat(uint3(Attributes[a+4u],Attributes[a+5u],Attributes[a+6u]));
     precise float3x3 rotation=Euler(rate*tau);precise float3 translation=center+{v(m['gravity'])}*(tau*tau)-mul(center,rotation);
+    uint p=i*16u;for(uint r=0;r<3u;++r){{Poses[p+4u*r]=asuint(rotation[r].x);Poses[p+4u*r+1u]=asuint(rotation[r].y);Poses[p+4u*r+2u]=asuint(rotation[r].z);Poses[p+4u*r+3u]=0u;}}
+    Poses[p+12u]=asuint(translation.x);Poses[p+13u]=asuint(translation.y);Poses[p+14u]=asuint(translation.z);Poses[p+15u]=asuint(1.0);
+}}
+"""
+
+
+def pose_v2(scene):
+    motions=[receiver.recipe["motion"] for receiver in scene.receivers]
+    controls=array("float3","Clock",(v((m["time_scale"],m["source_time_scale"],m["time_offset"])) for m in motions))
+    controls+=array("float3","Gravity",(v(m["gravity"]) for m in motions))
+    return V2_HEADER+TIME+"Buffer<uint> Attributes:register(t0);\nRWBuffer<uint> Poses:register(u0);\n"+EULER+controls+_receiver_selector(scene)+THREAD+f"""void RetainedPoseCS(uint3 id:SV_DispatchThreadID){{
+    uint i=id.x;if(i>={len(scene.faces)}u)return;uint a=i*8u;uint receiver=ReceiverIndex(i);
+    precise float u=float(min(Tick,{scene.duration}u))/float({scene.duration}u);
+    precise float time=Clock[receiver].x*(Clock[receiver].y*u)+Clock[receiver].z;
+    precise float tau=max(0.0,time-asfloat(Attributes[a+3u]));
+    float3 center=asfloat(uint3(Attributes[a],Attributes[a+1u],Attributes[a+2u]));
+    float3 rate=asfloat(uint3(Attributes[a+4u],Attributes[a+5u],Attributes[a+6u]));
+    precise float3x3 rotation=Euler(rate*tau);precise float3 translation=center+Gravity[receiver]*(tau*tau)-mul(center,rotation);
     uint p=i*16u;for(uint r=0;r<3u;++r){{Poses[p+4u*r]=asuint(rotation[r].x);Poses[p+4u*r+1u]=asuint(rotation[r].y);Poses[p+4u*r+2u]=asuint(rotation[r].z);Poses[p+4u*r+3u]=0u;}}
     Poses[p+12u]=asuint(translation.x);Poses[p+13u]=asuint(translation.y);Poses[p+14u]=asuint(translation.z);Poses[p+15u]=asuint(1.0);
 }}
@@ -337,10 +454,11 @@ float4x4 Pose(uint vertex){uint base=(vertex/24u)*16u;return float4x4(PoseRow(ba
 
 def camera_vertex(scene):
     near,far=scene.camera["near"],scene.camera["far"]
-    return HEADER+TIME+VERTEX+VARYING+POSE_READ+UNIT+EULER+_camera(scene)+f"""RetainedVarying RetainedCameraVS(RetainedVertex input){{
+    translations,placement=_placements(scene)
+    return HEADER+TIME+VERTEX+VARYING+POSE_READ+UNIT+EULER+_camera(scene)+translations+f"""RetainedVarying RetainedCameraVS(RetainedVertex input){{
     RetainedVarying o=(RetainedVarying)0;float4x4 pose=Pose(input.vertex);
     precise float3 model=mul(float4(input.position,1),pose).xyz;
-    precise float3 world=model+{v(scene.fragments['motion']['translation'])};
+    precise float3 world=model+{placement};
     float3 eye,turns;float zoom;Camera(float(min(Tick,{scene.duration}u))/float({scene.duration}u),eye,turns,zoom);
     precise float3 view=mul(world-eye,transpose(Euler(turns)));
     o.position=float4(view.x*zoom,view.y*zoom*{f(scene.aspect[0]/scene.aspect[1])},view.z*{f(far/(far-near))}-{f(near*far/(far-near))},view.z);
@@ -352,11 +470,19 @@ def camera_vertex(scene):
 FACES = (((1,0,0),(0,1,0)),((-1,0,0),(0,1,0)),((0,1,0),(0,0,-1)),((0,-1,0),(0,0,1)),((0,0,1),(0,1,0)),((0,0,-1),(0,1,0)))
 
 
+def _placements(scene):
+    if scene.version == 1:
+        return "",v(scene.fragments["motion"]["translation"])
+    table=array("float3","PlacementTranslation",(v(r.recipe["motion"]["translation"]) for r in scene.receivers))
+    return table+_receiver_selector(scene),"PlacementTranslation[ReceiverIndex(input.vertex/24u)]"
+
+
 def shadow_vertex(scene,light,face):
     origin=scene.lights["rows"][light]["position"];near=scene.lights["shadow_near"];far=scene.lights["rows"][light]["range"]
     forward,up=FACES[face];right=mesh.cross(up,forward)
-    return HEADER+TIME+VERTEX+POSE_READ+f"""float4 RetainedShadowVS(RetainedVertex input):SV_Position{{
-    float3 world=mul(float4(input.position,1),Pose(input.vertex)).xyz+{v(scene.fragments['motion']['translation'])};
+    translations,placement=_placements(scene)
+    return HEADER+TIME+VERTEX+POSE_READ+translations+f"""float4 RetainedShadowVS(RetainedVertex input):SV_Position{{
+    float3 world=mul(float4(input.position,1),Pose(input.vertex)).xyz+{placement};
     float3 p=world-{v(origin)};float3 view=float3(dot(p,{v(right)}),dot(p,{v(up)}),dot(p,{v(forward)}));
     return float4(view.xy,view.z*{f(far/(far-near))}-{f(near*far/(far-near))},view.z);
 }}
@@ -404,14 +530,16 @@ def producer_pixel(scene,material_index):
     return HEADER+VARYING+UNIT+"Buffer<uint> Attenuation:register(t0);\n"+ATTEN_SAMPLE+"float4 RetainedProducerPS(RetainedVarying i):SV_Target0{\n"+body+"return float4(saturate(color),1);}\n"
 
 
-def ambient_pixel(scene):
-    return HEADER+VARYING+f"float4 RetainedAmbientPS(RetainedVarying i):SV_Target0{{return float4({v(scene.lights['ambient'])},1);}}\n"
+def ambient_pixel(scene,receiver=0):
+    ambient=scene.receivers[receiver].ambient if scene.version==2 else scene.lights["ambient"]
+    return HEADER+VARYING+f"float4 RetainedAmbientPS(RetainedVarying i):SV_Target0{{return float4({v(ambient)},1);}}\n"
 
 
-def light_pixel(scene,index):
+def light_pixel(scene,index,receiver=0):
     row=scene.lights["rows"][index];origin=row["position"];near=scene.lights["shadow_near"];far=row["range"]
     if row["kind"]=="point":
-        c4=mesh.sub(origin,scene.fragments["motion"]["translation"])
+        recipe=scene.receivers[receiver].recipe if scene.version==2 else scene.fragments
+        c4=mesh.sub(origin,recipe["motion"]["translation"])
         illumination=f"Unit({v(origin)}-i.world)"
     else:
         c4=rotation(row["rotation_turns"])[2]

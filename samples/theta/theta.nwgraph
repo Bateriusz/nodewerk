@@ -42,15 +42,15 @@ node generation11 nw.film.clip@1.0.0 frequency=initialization residency=logical
   param production generation11.nwgraph
   input previous start.out
 node wormhole nw.film.clip@1.0.0 frequency=initialization residency=logical
-  param duration 500869
+  param duration 626086
   param label "Wormhole bands and titles"
   param local_start 0
   param production wormhole.nwgraph
   input previous generation11.out
 node generation11_return nw.film.clip@1.0.0 frequency=initialization residency=logical
-  param duration 166957
+  param duration 41740
   param label "Generation 11 return"
-  param local_start 834783
+  param local_start 960000
   param production generation11.nwgraph
   input previous wormhole.out
 node grid_cascade nw.film.clip@1.0.0 frequency=initialization residency=logical

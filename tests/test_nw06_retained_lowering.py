@@ -15,6 +15,7 @@ import nw03_compiler as compiler
 import nw06_export as export
 import nw06_retained as retained
 import nw06_retained_layout as abi
+import nw06_retained_shaders as shaders
 import nw05_optimizer as optimizer
 
 
@@ -140,3 +141,105 @@ def test_ordinary_optimizer_and_compiler_preserve_selected_recipe_roles(document
     assert len(rows)==120
     assert {row["family"] for row in rows}==abi.FAMILIES
     assert {row["target"] for row in rows}=={"cs_6_0","vs_6_0","ps_6_0"}
+
+
+def clothing_graph(name="dual-receiver-fhd"):
+    return compiler.load_graph(ROOT/"fixtures/nw06/retained-clothing"/(name+".nwgraph"))
+
+
+def emitted_array(source,name,*,floating=False):
+    """Read literal compiler output independently of its source-side tables."""
+    import re
+    declaration=next(line for line in source.splitlines() if re.search(r"\b"+name+r"\[\d+\]=",line))
+    data=declaration.split("={",1)[1].rsplit("};",1)[0]
+    if floating:
+        return [struct.unpack("<f",struct.pack("<I",int(x,16)))[0]
+                for x in re.findall(r"0x([0-9a-f]{8})u",data)]
+    return [int(x) for x in re.findall(r"(?<!\w)(\d+)u",data)]
+
+
+def test_v2_receiver_shader_keeps_topology_adjacency_and_rng_in_its_own_bank():
+    graph=clothing_graph();scene=retained.read(graph)
+    source=shaders.receiver(scene)
+    assert emitted_array(source,"FragmentFace")==[0,292,1,233]
+    assert emitted_array(source,"ReceiverFirst")==[0,1]
+    assert emitted_array(source,"NormalStart")==list(range(9))
+    assert emitted_array(source,"NormalFace")==[0]*4+[1]*4
+    assert "uint local_face=fid-ReceiverFirst[receiver];" in source
+    assert "j<local_face*7u+3u" in source
+    assert "uint ii=fid*36u" in source and "uint first=fid*24u" in source
+    # Source identifiers are private to each receiver and do not select a
+    # neighbour's primitive/UV lattice when equal identifiers are reused.
+    raw=json.loads(graph.nodes["fragments_aux"].params["recipe"][0])
+    raw["branches"][0]["primitive"]["id"]=10286
+    raw["branches"][0]["id"]=10352
+    graph.nodes["fragments_aux"].params["recipe"]=[json.dumps(raw)]
+    assert shaders.receiver(retained.read(graph))==source
+    # The actual clothing position-derived UV precedes its half-turn/Z-6.
+    selected=source.split("if(branch==1u){",1)[1].split("return d;",1)[0]
+    assert selected.index("d.uv[j]=") < selected.index("d.p[j]=mul(")
+    assert "0xc0c00000u" in selected  # -6 in its own post-UV translation.
+    # The source admission and export refusal remain intact in this partial
+    # implementation; shader generation alone cannot admit an RDL2 package.
+    with pytest.raises(ValueError,match="v2 package lowering is not available"):
+        retained.lower_program(graph)
+
+
+def test_v2_pose_emits_independent_signed_clocks_and_owned_placements():
+    scene=retained.read(clothing_graph())
+    pose=shaders.pose(scene)
+    clocks=emitted_array(pose,"Clock",floating=True)
+    assert clocks==[3.125,struct.unpack("<f",struct.pack("<I",0x3f333333))[0],.5,
+                   4,struct.unpack("<f",struct.pack("<I",0x3f333333))[0],-.375]
+    def f32(value):return struct.unpack("<f",struct.pack("<f",value))[0]
+    observed=[]
+    for tick in (0,634587,705096):
+        u=f32(f32(tick)/f32(705097))
+        observed.append(tuple(f32(f32(clocks[i]*f32(clocks[i+1]*u))+clocks[i+2])
+                              for i in (0,3)))
+    assert observed==[(.5,-.375),(2.4687490463256836,2.144998788833618),
+                     (2.6874969005584717,2.4249958992004395)]
+    assert "Clock[receiver].x*(Clock[receiver].y*u)+Clock[receiver].z" in pose
+    assert "max(0.0,time-asfloat(Attributes[a+3u]))" in pose
+    assert "fragment<1u?0u:1u" in pose
+    camera=shaders.camera_vertex(scene)
+    shadow=shaders.shadow_vertex(scene,1,0)
+    for source in (camera,shadow):
+        assert emitted_array(source,"PlacementTranslation",floating=True)==[8,8,-30,-28,24,15]
+        assert "ReceiverIndex(input.vertex/24u)" in source
+    wrong=retained.read(clothing_graph("wrong-clothing-clock-fhd"))
+    assert emitted_array(shaders.pose(wrong),"Clock",floating=True)==clocks[:3]*2
+    assert shaders.receiver(wrong)==shaders.receiver(scene)
+    assert shaders.camera_vertex(wrong)==camera
+    assert shaders.shadow_vertex(wrong,1,0)==shadow
+
+
+def test_v2_material_and_light_sources_keep_receiver_local_meaning():
+    graph=clothing_graph();scene=retained.read(graph)
+    ambients=[shaders.ambient_pixel(scene,i) for i in range(2)]
+    point=[shaders.light_pixel(scene,1,i) for i in range(2)]
+    assert ambients[0]!=ambients[1] and point[0]!=point[1]
+    # Point attenuation uses light minus this receiver's outer translation.
+    # Directional illumination is independent of this placement.
+    assert "0xc1980000u,0x00000000u,0xc0f00000u" in point[0]  # (-19,0,-7.5)
+    assert "0x41880000u,0xc1800000u,0xc2520000u" in point[1]  # (17,-16,-52.5)
+    assert shaders.light_pixel(scene,0,0)==shaders.light_pixel(scene,0,1)
+    raw=json.loads(graph.nodes["fragments_aux"].params["recipe"][0])
+    raw["motion"]["translation"][0]-=1
+    graph.nodes["fragments_aux"].params["recipe"]=[json.dumps(raw)]
+    changed=retained.read(graph)
+    assert shaders.light_pixel(changed,1,0)==point[0]
+    assert shaders.light_pixel(changed,1,1)!=point[1]
+    assert [shaders.ambient_pixel(changed,i) for i in range(2)]==ambients
+    assert shaders.receiver(changed)==shaders.receiver(scene)
+    assert shaders.pose(changed)==shaders.pose(scene)
+
+
+def test_v1_receiver_shader_bytes_remain_frozen(document):
+    from hashlib import sha256
+    scene=retained.read(document)
+    sources=[shaders.receiver(scene),shaders.pose(scene),shaders.camera_vertex(scene),shaders.ambient_pixel(scene)]
+    sources.extend(shaders.light_pixel(scene,i) for i in range(2))
+    sources.extend(shaders.shadow_vertex(scene,i,j) for i in range(2) for j in range(6))
+    # Captured from the published d6876478 implementation before v2 generation.
+    assert sha256("".join(sources).encode()).hexdigest()=="e1473601cb9974ac3f93c71f7de54b10f31116b611b273b1b20e4cbf948af775"
