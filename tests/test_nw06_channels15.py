@@ -253,3 +253,70 @@ def test_colored_merge_blur_affine_and_invariance_reuse_unchanged_filters(rotate
     # goes 1027 -> 1027 -> 1026 -> 1025 through the four source passes.
     assert blurred[0] == (682, 1281, 25696, 8220)
     assert blurred[8] == (1025, 1281, 25696, 8220)
+
+
+@pytest.mark.parametrize("width,height,levels,texels", [(128, 128, 8, 21845), (1024, 1024, 11, 1398101), (1024, 2, 2, 2560), (2, 1024, 2, 2560)])
+def test_source15_mips_stop_at_first_unit_axis(width, height, levels, texels):
+    recipe = deepcopy(SPEC["neutral"]["recipe"])
+    recipe.update(width=width, height=height)
+    admitted = multipart.image_recipe(recipe, "2.0.0")
+    layout = images.source15_layout(admitted)
+    assert len(layout) == levels and min(layout[-1][1:]) == 1
+    assert layout[-1][0] + layout[-1][1]*layout[-1][2] == texels
+    stages = list(images.source15_stages(admitted))
+    mips = [stage for stage in stages if stage.entry == "RetainedImageMip15CS"]
+    assert len(mips) == levels-1
+    assert [stage.threads for stage in mips] == [w*h for _, w, h in layout[1:]]
+    for stage in mips:
+        assert "uint4 c=(sum+2u)>>2;" in stage.source
+        assert "Image[" in stage.source and "Pack8(c>>7)" in stage.source
+        assert "Decode8(Image[" not in stage.source
+        assert stage.slots == (6, 7, 8)
+
+
+@pytest.mark.parametrize("branches,transforms", [(1, 0), (1, 1), (2, 0), (2, 1)])
+def test_source15_store_materializes_every_invariant_row_into_opposite_bank(branches, transforms):
+    recipe = deepcopy(SPEC["neutral"]["recipe"])
+    recipe.update(width=16, height=16)
+    branch = recipe["branches"][0]
+    for rectangle in branch["rectangles"]:
+        rectangle["center"][1] = .5
+        rectangle["half_size"][1] = .5
+    branch["transforms"] = [[0, 1, 1, .5, .5, 0]] * transforms
+    recipe["branches"] = [deepcopy(branch) for _ in range(branches)]
+    admitted = multipart.image_recipe(recipe, "2.0.0")
+    old = list(images.stages(admitted, 8))
+    stages = list(images.source15_stages(admitted))
+    prefix = old[:next(i for i, row in enumerate(old) if row.entry == "RasterStoreCS")]
+    assert len(stages) == len(prefix) + 5
+    for previous, current in zip(prefix, stages):
+        assert previous.source == current.source.replace(current.entry, previous.entry)
+    store = next(row for row in stages if row.entry == "RetainedImageStore15CS")
+    assert store.threads == 256 and "if(pixel.y!=0)return;" not in store.source
+    assert "uint j=2u*uint(pixel.x);" in store.source
+    assert "Dst[2u*i]=packed.x;Dst[2u*i+1u]=packed.y;" in store.source
+    old_slot = next(row for row in old if row.entry == "RasterStoreCS").slots[0]
+    assert f"Src:register(u{old_slot})" in store.source
+    assert f"Dst:register(u{13-old_slot})" in store.source
+    for mip_index, stage in enumerate(row for row in stages if row.entry == "RetainedImageMip15CS"):
+        source_slot = (13-old_slot) if mip_index % 2 == 0 else old_slot
+        assert f"Src:register(u{source_slot})" in stage.source
+        assert f"Dst:register(u{13-source_slot})" in stage.source
+
+
+def test_source15_stage_grammar_distinguishes_merge_axis_and_affine_roles():
+    recipe = deepcopy(SPEC["neutral"]["recipe"])
+    recipe.update(width=16, height=16, blur=[.0625, .0625])
+    recipe["branches"][0]["transforms"] = [[0, 1, 1, .5, .5, 0]]
+    recipe["branches"] *= 2
+    recipe["transforms"] = [[.125, 1, 1, .5, .5, 0]]
+    stages = list(images.source15_stages(multipart.image_recipe(recipe, "2.0.0")))
+    assert [stage.entry for stage in stages] == [
+        "RetainedImageWorkCS", "RetainedImageBranchAffineCS",
+        "RetainedImageWorkCS", "RetainedImageBranchAffineCS", "RetainedImageMergeCS",
+        "RetainedImageBlurXCS", "RetainedImageBlurXCS",
+        "RetainedImageBlurYCS", "RetainedImageBlurYCS", "RetainedImageTransformCS",
+        "RetainedImageStore15CS", *(["RetainedImageMip15CS"]*4)]
+    assert all(stage.slots == (6, 7, 8) for stage in stages)
+    with pytest.raises(ValueError, match="channels15@2"):
+        list(images.source15_stages({"width": 16, "height": 16}))
