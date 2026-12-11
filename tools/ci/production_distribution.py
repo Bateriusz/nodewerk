@@ -16,6 +16,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -558,6 +559,37 @@ def verify_native(repo, plan, target, root, profile, row, work, *, expected_arms
             need(not lowering, "Common/Fallback unexpectedly contains optional lowering")
 
 
+def _verified_retained_fingerprint(parameters, initialization, roots):
+    """Reconstruct source-derived runtime identities without the exporter helper."""
+    recipes = {p.parameter_id: p for p in parameters if p.type == "retained_geometry_recipe_v1"}
+    if not recipes:
+        return []
+    roots_by_id = {root.root_signature_id: root for root in roots}
+    found = {}
+    current_root = current_recipe = None
+    for op in initialization:
+        if op.opcode == "init.set_root_signature":
+            current_root = op.operands[0].value
+            current_recipe = None
+        elif op.opcode == "init.set_descriptor_table" and op.operands[2].value in recipes:
+            need(current_root in roots_by_id and current_recipe is None, "recipe root or binding is not unique")
+            current_recipe = op.operands[2].value
+        elif op.opcode == "init.dispatch" and current_recipe is not None:
+            p = recipes[current_recipe]
+            need(current_recipe not in found, "recipe has more than one dispatch")
+            role, ordinal, owner = struct.unpack_from("<3I", p.value, 8)
+            root = roots_by_id[current_root]
+            found[current_recipe] = {
+                "owner_table_id": owner, "role": role, "ordinal": ordinal, "resource_id": p.parameter_id,
+                "recipe_sha256": rs.sha(p.value), "shader_id": op.operands[3].value,
+                "root_id": root.root_signature_id, "root_sha256": rs.sha(root.blob),
+                "root_bindings": [[b.name, b.usage, b.slot, b.space, b.root_parameter] for b in root.bindings],
+            }
+            current_recipe = None
+    need(found.keys() == recipes.keys(), "recipe dispatch inventory differs from independently lowered source")
+    return sorted(found.values(), key=lambda e: (e["owner_table_id"], e["role"], e["ordinal"], e["resource_id"]))
+
+
 def verify_film(target, root, profile, row):
     import nw20_whole_film as whole
     import nwp_package as nwp
@@ -585,6 +617,9 @@ def verify_film(target, root, profile, row):
                    "scenes": [c.sources for c in film.clips],
                    "shaders": [(s.hlsl_sha256, s.entry_point, s.target) for s in shaders],
                    "overlay_sha256": rs.sha(atlas), "score_sha256": rs.sha(film.score)}
+    recipe_entries = _verified_retained_fingerprint(params, init, whole.program_roots(signature))
+    if recipe_entries:
+        fingerprint["retained_geometry_recipes_v1"] = recipe_entries
     if whole.uses_reference_lowering(document) and profile["render_profile"] == "2160p":
         import nw21_whole_uhd_promotion as promotion
         shaders, promoted = promotion.specialize(shaders, fingerprint, frame, resources, params)

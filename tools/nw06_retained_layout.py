@@ -4,7 +4,7 @@ Identifiers here are a canonical *local* allocation, not an ownership proof.
 Readers derive ownership from RDL1 references, roots and the complete schedule;
 linked films relocate those references. This module has no graph dependencies.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import struct
 
 INIT = "compute.nw06.retained_init"
@@ -319,6 +319,25 @@ def compute_roles(producer_vertex_counts, fragment_count, rows, extent, observed
     result.append(ComputeRole(603, OUTPUT_ROOT, "RetainedOutputCS", "frame", (8,8,1), ((w+7)//8,(h+7)//8,1),
                               (CLOCK,COLOR,producer_resources(observed_image)[4],PRESENTED), "output"))
     return tuple(result)
+
+
+
+def geometry_recipe_resources(computes):
+    """The extra dense t0 slot is private to each RDL2 geometry dispatch."""
+    from nw06_retained_geometry_recipe import PRODUCER_IDS, RECEIVER_ID
+    return {role.id: PRODUCER_IDS[role.index] if role.role == "producer" else RECEIVER_ID
+            for role in computes if role.role in ("producer", "receiver")}
+
+
+def with_geometry_recipes(roots, computes):
+    from nw06_retained_geometry_recipe import RESOURCE_NAME
+    extra = geometry_recipe_resources(computes)
+    root_resources = {role.root: extra[role.id] for role in computes if role.id in extra}
+    roots = tuple(replace(root, bindings=(*root.bindings, (RESOURCE_NAME, "srv", 0, root_resources[root.id])))
+                  if root.id in root_resources else root for root in roots)
+    computes = tuple(replace(role, resources=(*role.resources, extra[role.id])) if role.id in extra else role
+                     for role in computes)
+    return roots, computes
 
 
 # RDL3 has a distinct header and static receiver resources. RDL1/2 functions

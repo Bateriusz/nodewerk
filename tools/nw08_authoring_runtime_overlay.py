@@ -860,6 +860,12 @@ AuthoringReloadResult PackagePlayer::reloadForAuthoringFromFile(
         if (keep && is_uploaded) {
             if (slot.resource_id == 1u) {
                 keep = parameters_unchanged;
+            } else if (const auto* placement = old_plan.Find(slot.resource_id);
+                       placement != nullptr &&
+                       package::IsRetainedGeometryRecipeResource(placement->descriptor)) {
+                // Replay the retained INIT bank with its current uploaded bytes,
+                // even when geometry DXIL and the root remain identical.
+                keep = false;
             } else {
                 keep = texture_seed_equal(old_package, loaded.package,
                                           slot.resource_id);

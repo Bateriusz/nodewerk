@@ -181,7 +181,7 @@ KNOWN_RESOURCE_USAGES = frozenset(
     {"uav", "srv", "cbv", "sampler", "rtv", "dsv", "readback", "uav_srv", "rtv_srv", "dsv_srv"}
 )
 KNOWN_PARAMETER_TYPES = frozenset(
-    {"float", "float2", "float3", "float4", "uint", "int", "film_scene_v1", "film_overlay_v1", "raster_parts_v2", *nwp_retained.TYPES}
+    {"float", "float2", "float3", "float4", "uint", "int", "film_scene_v1", "film_overlay_v1", "raster_parts_v2", nwp_retained.RECIPE_TYPE, *nwp_retained.TYPES}
 )
 KNOWN_PARAMETER_PHASES = frozenset({"initialization", "frame", "timeline"})
 KNOWN_TIMELINE_INTERPOLATIONS = frozenset({"none", "linear", "step"})
@@ -1682,6 +1682,17 @@ def _encode_parameters(parameters: Sequence[ParameterRecord]) -> bytes:
         writer.u32(parameter.timeline_step)
         writer.string(parameter.timeline_interpolation)
     return bytes(writer.buffer)
+
+
+
+def check_geometry_recipe_parameter_budget(parameters):
+    """Reject an opted-in recipe over the existing PARM bound before DXC."""
+    from nw06_retained_geometry_recipe import TYPE
+    if not any(parameter.type == TYPE for parameter in parameters):
+        return
+    size = len(_encode_parameters(parameters))
+    if size > MAX_SECTION_BYTES:
+        raise ValueError(f"retained geometry recipes require {size} PARM bytes, above the NWP section bound {MAX_SECTION_BYTES}")
 
 
 def _decode_parameters(
@@ -3199,6 +3210,10 @@ def _validate_parameters(
             expected_components = len(parameter.value) // 4
             if retained_ownership is None:
                 error("package_retained_schedule", "draw table requires a proved retained initialization and frame schedule")
+        if parameter.type == nwp_retained.RECIPE_TYPE:
+            expected_components = len(parameter.value) // 4
+            if retained_ownership is None or parameter.parameter_id not in retained_ownership.resource_ids:
+                error("package_retained_schedule", "geometry recipe requires a proved retained INIT owner")
         if parameter.type == "film_overlay_v1":
             expected_components = len(parameter.value)//4
             if (not cue_film or parameter.name != "nw.buffer.init.8" or parameter.phase != "initialization"
@@ -3993,7 +4008,7 @@ def _validate_cue_film(package, scene_tables, diagnostics, *, raster_ownership=N
     cue_roots = [r for r in package.root_signatures
                  if raster_ownership is None or r.root_signature_id not in raster_ownership.root_ids]
     raster_spans = dict(raster_ownership.body_spans) if raster_ownership else {}
-    cue_parameters = [p for p in package.parameters if raster_ownership is None or p.type not in {"raster_parts_v2",*nwp_retained.TYPES}]
+    cue_parameters = [p for p in package.parameters if raster_ownership is None or p.type not in {"raster_parts_v2", nwp_retained.RECIPE_TYPE, *nwp_retained.TYPES}]
     params = {p.name:p for p in cue_parameters}
     if len({p.name for p in package.parameters}) != len(package.parameters):
         fail(); return

@@ -1,12 +1,14 @@
 """Source-derived typed data for the legacy and RGR1 retained geometry kernels."""
 
 from dataclasses import dataclass
+from hashlib import sha256
 import struct
 
 import nw06_retained_mesh as mesh
 from nw06_raster import rotation
 
 TYPE = "retained_geometry_recipe_v1"
+FINGERPRINT_KEY = "retained_geometry_recipes_v1"
 RESOURCE_NAME = "geometry_recipe"
 SLOT = 14
 PRODUCER_IDS = (150, 151)
@@ -273,3 +275,40 @@ def pack(role, ordinal, owner, tables):
             data.extend(row_format.pack(*row))
         offset = end
     return HEADER.pack(MAGIC, VERSION, role, ordinal, owner, offset, len(inventory), 0) + directory + data
+
+
+
+def relocate(data, resource_ids):
+    owner = HEADER.unpack_from(data)[4]
+    result = bytearray(data)
+    struct.pack_into("<I", result, 16, resource_ids[owner])
+    return bytes(result)
+
+
+def fingerprint_entries(parameters, roots, initialization):
+    """Record authored data and its exact INIT kernel/root, not a cache key."""
+    payloads = {p.parameter_id: p.value for p in parameters if p.type == TYPE}
+    if not payloads:
+        return []
+    roots_by_id = {root.root_signature_id: root for root in roots}
+    pipeline_roots = {op.operands[0].value: op.operands[1].value for op in initialization
+                      if op.opcode == "init.create_pipeline"}
+    pairs = zip(initialization, initialization[1:])
+    entries = []
+    for bind, dispatch in pairs:
+        if bind.opcode != "init.set_descriptor_table" or dispatch.opcode != "init.dispatch":
+            continue
+        rid = bind.operands[2].value
+        if rid not in payloads:
+            continue
+        data = payloads[rid]
+        _, _, role, ordinal, owner, _, _, _ = HEADER.unpack_from(data)
+        shader_id = dispatch.operands[-1].value
+        root = roots_by_id[pipeline_roots[shader_id]]
+        entries.append(dict(owner_table_id=owner, role=role, ordinal=ordinal, resource_id=rid,
+                            recipe_sha256=sha256(data).hexdigest(), shader_id=shader_id,
+                            root_id=root.root_signature_id, root_sha256=sha256(root.blob).hexdigest(),
+                            root_bindings=[[b.name, b.usage, b.slot, b.space, b.root_parameter] for b in root.bindings]))
+    if len(entries) != len(payloads) or {e["resource_id"] for e in entries} != set(payloads):
+        raise ValueError("retained geometry recipe fingerprint requires one owned INIT dispatch per payload")
+    return sorted(entries, key=lambda e: (e["owner_table_id"], e["role"], e["ordinal"], e["resource_id"]))
