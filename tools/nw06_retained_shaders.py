@@ -665,27 +665,44 @@ def static_post_pixel(width, height):
     return HEADER+VARYING+"Buffer<uint> Image:register(t1);\n"+array(
         "uint", "MipOffset", (str(offset)+"u" for offset, _, _ in levels))+f"""
 float4 Decode(uint p){{return float4(uint4(p,p>>8u,p>>16u,p>>24u)&255u)/255.0;}}
+bool SamplerFinite(float value){{return (asuint(value)&0x7f800000u)!=0x7f800000u;}}
+bool SamplerFinite2(float2 value){{return all((asuint(value)&0x7f800000u)!=0x7f800000u);}}
 float4 SampleLevel(float2 uv,uint level){{
-    uint2 size=uint2({width}u,{height}u)>>level;float2 p=frac(uv)*float2(size)-.5;
-    int2 lo=int2(floor(p));float2 t=p-float2(lo);uint2 mask=size-1u;uint offset=MipOffset[level];
+    uint2 size=uint2({width}u,{height}u)>>level;precise float2 p=frac(uv)*float2(size)-.5;
+    int2 lo=int2(floor(p));precise float2 t=p-float2(lo);uint2 mask=size-1u;uint offset=MipOffset[level];
     float4 a=Decode(Image[offset+(uint(lo.x)&mask.x)+(uint(lo.y)&mask.y)*size.x]);
     float4 b=Decode(Image[offset+(uint(lo.x+1)&mask.x)+(uint(lo.y)&mask.y)*size.x]);
     float4 c=Decode(Image[offset+(uint(lo.x)&mask.x)+(uint(lo.y+1)&mask.y)*size.x]);
     float4 d=Decode(Image[offset+(uint(lo.x+1)&mask.x)+(uint(lo.y+1)&mask.y)*size.x]);
     return lerp(lerp(a,b,t.x),lerp(c,d,t.x),t.y);
 }}
-float4 RetainedPostPS(RetainedVarying i):SV_Target0{{
-    float2 dx=ddx_fine(i.uv),dy=ddy_fine(i.uv);
-    float2 x=dx*float2({width},{height}),y=dy*float2({width},{height});
-    float xx=dot(x,x),yy=dot(y,y);bool xMajor=xx>=yy;
-    float a=sqrt(max(xx,yy)),b=a>0.0?abs(x.x*y.y-x.y*y.x)/a:0.0;
-    float2 major=xMajor?dx:dy;float rho=max(1.0,max(b,a/4.0));
-    uint taps=(uint)clamp(ceil(a/rho),1.0,4.0);float lod=clamp(log2(rho),0.0,{f(len(levels)-1)});
+float4 SamplerFallback(float2 uv){{
+    float2 safe=float2(SamplerFinite(uv.x)?uv.x:0.0,SamplerFinite(uv.y)?uv.y:0.0);
+    return SampleLevel(safe,{len(levels)-1}u);
+}}
+float4 SampleStaticImage(float2 baseUV,float2 dx,float2 dy){{
+    if(!SamplerFinite2(baseUV)||!SamplerFinite2(dx)||!SamplerFinite2(dy))return SamplerFallback(baseUV);
+    precise float2 x=dx*float2({width},{height}),y=dy*float2({width},{height});
+    if(!SamplerFinite2(x)||!SamplerFinite2(y))return SamplerFallback(baseUV);
+    precise float xx=dot(x,x),yy=dot(y,y),determinant=x.x*y.y-x.y*y.x;
+    if(!SamplerFinite(xx)||!SamplerFinite(yy)||!SamplerFinite(determinant))return SamplerFallback(baseUV);
+    bool xMajor=xx>=yy;precise float a=sqrt(max(xx,yy));
+    precise float b=a>0.0?abs(determinant)/a:0.0;
+    if(!SamplerFinite(a)||!SamplerFinite(b))return SamplerFallback(baseUV);
+    precise float2 major=xMajor?dx:dy;precise float rho=max(1.0,max(b,a/4.0));
+    precise float ratio=a/rho,lod=clamp(log2(rho),0.0,{f(len(levels)-1)});
+    if(!SamplerFinite(rho)||!SamplerFinite(ratio)||!SamplerFinite(lod))return SamplerFallback(baseUV);
+    uint taps=(uint)clamp(ceil(ratio),1.0,4.0);
     uint level=(uint)floor(lod);float4 result=0;
     [loop]for(uint j=0u;j<taps;++j){{
-        float2 uv=i.uv+major*((float(j)+.5)/float(taps)-.5);
+        precise float2 uv=baseUV+major*((float(j)+.5)/float(taps)-.5);
+        if(!SamplerFinite2(uv))return SamplerFallback(baseUV);
         result+=lerp(SampleLevel(uv,level),SampleLevel(uv,min(level+1u,{len(levels)-1}u)),frac(lod));
     }}
     return result/float(taps);
+}}
+float4 RetainedPostPS(RetainedVarying i):SV_Target0{{
+    precise float2 dx=ddx_fine(i.uv),dy=ddy_fine(i.uv);
+    return SampleStaticImage(i.uv,dx,dy);
 }}
 """

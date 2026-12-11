@@ -351,8 +351,8 @@ def test_static_lowering_has_only_gpu_init_and_the_owned_frame_bank(name, vertic
             assert "Poses" not in text and "Pose(" not in text and "input.position" in text
         if r.generated.entry_point=="RetainedArgsCS": assert "uint row=8u+" in text
     post=next(r.generated.hlsl for r in leaf.shaders if r.generated.entry_point=="RetainedPostPS")
-    assert "ddx_fine(i.uv)" in post and "ddy_fine(i.uv)" in post and "abs(x.x*y.y-x.y*y.x)/a" in post
-    assert "max(b,a/4.0)" in post and "ceil(a/rho),1.0,4.0" in post
+    assert "ddx_fine(i.uv)" in post and "ddy_fine(i.uv)" in post and "abs(determinant)/a" in post
+    assert "max(b,a/4.0)" in post and "ceil(ratio),1.0,4.0" in post
 
 
 def test_static_color_edit_rebuilds_init_without_changing_geometry_or_frame():
@@ -392,3 +392,70 @@ def test_real_dxc_static_cylinder_mask_has_no_approximate_trig(tmp_path):
         # the unchanged legacy generator as a positive detector control.
         trig=re.findall(r"call float @dx\.op\.unary\.f32\(i32 (12|13),",dumped)
         assert (set(trig)=={"12","13"}) if label=="legacy" else not trig
+
+
+def test_real_dxc_static_sampler_guards_exceptional_arithmetic(tmp_path):
+    dxc=shutil.which("dxc") or shutil.which("dxc.exe")
+    if not dxc:
+        pytest.skip("real DXC is required to inspect finite static sampler arithmetic")
+    # A rectangular last mip retains two different texel addresses. A square
+    # 1x1 tail would hide an incorrect fallback coordinate or mip choice.
+    source=shaders.static_post_pixel(64,32)
+    def compile_ir(label,hlsl,target="cs_6_0",entry="ProbeCS"):
+        path=tmp_path/(label+".hlsl");blob=tmp_path/(label+".dxil")
+        path.write_text(hlsl,encoding="utf-8")
+        subprocess.run([dxc,"-T",target,"-E",entry,"-Ges","-WX","-O2","-Fo",str(blob),str(path)],
+                       check=True,capture_output=True,text=True,timeout=60)
+        return subprocess.run([dxc,"-dumpbin",str(blob)],check=True,capture_output=True,text=True,timeout=60).stdout
+    compiled=compile_ir("pixel",source,"ps_6_0","RetainedPostPS")
+    body=compiled.split("define void @RetainedPostPS()",1)[1].split("\n}",1)[0]
+    assert len(re.findall(r"@dx\.op\.unary\.f32\(i32 (85|86),",body))==4
+    assert "2139095040" in body  # binary32 exponent mask 0x7f800000
+    # Every float value reinterpreted for finiteness must be produced without
+    # fast/nnan/ninf assumptions. Follow its SSA arithmetic dependencies too.
+    def assert_guarded_arithmetic(body):
+        definitions=dict(re.findall(r"^\s*(%[\w.]+) = (.*)$",body,re.M))
+        pending=re.findall(r"bitcast float (%[\w.]+) to i32",body)
+        assert pending
+        visited=set()
+        while pending:
+            value=pending.pop()
+            if value in visited or value not in definitions:continue
+            visited.add(value);instruction=definitions[value]
+            assert not re.search(r"\b(fast|nnan|ninf)\b",instruction),instruction
+            pending.extend(re.findall(r"%[\w.]+",instruction))
+    assert_guarded_arithmetic(body)
+    unprotected=compile_ir("fast-negative",source.replace("precise ",""),"ps_6_0","RetainedPostPS")
+    with pytest.raises(AssertionError,match="fast|nnan|ninf"):
+        assert_guarded_arithmetic(unprotected)
+    # Use the actual emitted sampling helper in constant compiler probes.
+    # DXC folds exceptional paths to exactly the expected coarsest read;
+    # this exercises guards/branches rather than a copied Python sampler.
+    prefix=source.split("float4 RetainedPostPS(",1)[0]
+    def probe(label,expression):
+        hlsl=prefix+"\nRWStructuredBuffer<float4> Result:register(u0);\n"+\
+            "[numthreads(1,1,1)]void ProbeCS(uint3 id:SV_DispatchThreadID){Result[id.x]="+expression+";}\n"
+        return compile_ir(label,hlsl)
+    def addresses(ir):
+        return sorted(set(int(x) for x in re.findall(
+            r"@dx\.op\.bufferLoad\.i32\(i32 68, %dx\.types\.Handle %\w+, i32 (\d+),",ir)))
+    expected=addresses(probe("coarse","SampleLevel(float2(.75,.5),5u)"))
+    assert expected==[2729]
+    cases={
+        "infinite-derivative":"float2(asfloat(0x7f800000u),0),float2(0,0)",
+        "nan-derivative":"float2(asfloat(0x7fc00000u),0),float2(0,0)",
+        "scale-overflow":"float2(asfloat(0x7e967699u),0),float2(0,0)",
+        "square-overflow":"float2(1e30,0),float2(0,0)",
+        "determinant-overflow":"float2(2e18,2e18),float2(-2e18,2e18)",
+    }
+    for label,derivatives in cases.items():
+        assert addresses(probe(label,"SampleStaticImage(float2(.75,.5),"+derivatives+")"))==expected
+    for label,coordinate,safe in (
+        ("infinite-u","float2(asfloat(0x7f800000u),.5)","float2(0,.5)"),
+        ("nan-v","float2(.75,asfloat(0x7fc00000u))","float2(.75,0)"),
+    ):
+        actual=probe(label,"SampleStaticImage("+coordinate+",float2(0,0),float2(0,0))")
+        assert addresses(actual)==addresses(probe(label+"-expected","SampleLevel("+safe+",5u)"))
+    normal=addresses(probe("zero-derivatives","SampleStaticImage(float2(.75,.5),float2(0,0),float2(0,0))"))
+    assert normal==addresses(probe("magnification","SampleLevel(float2(.75,.5),0u)"))
+    assert normal!=expected

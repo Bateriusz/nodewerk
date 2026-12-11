@@ -395,6 +395,40 @@ def test_static_binary32_cylinder_keeps_small_deterministic_geometry():
     assert len(retained.read(document).triangles) == 32
 
 
+def test_static_admitted_grid_has_an_exact_fine_derivative_helper_pole():
+    from fractions import Fraction
+    import nw06_static_retained as static
+    import nw06_retained_shaders as shaders
+    document = compiler.load_graph(ROOT / "fixtures/graphs/channels15/neutral-static-lit.nwgraph")
+    recipe = dict(version=2, prototypes=[dict(id=1,kind="grid",flags=2,tessellation=[1,1,1],
+                  srt=[1,1,1,.25,0,0,0,0,0])], placements=[dict(prototype=1,material=1,source_pass=0,
+                  steps=[dict(op="position_srt",mask=0,srt=[1,1,1,0,-.125,0,0,0,0])])],
+                  transform=[.008286407592029855,.046875,2**.5,0,0,0,.0029296875,0,1.5])
+    document.nodes["mesh"].params["recipe"] = [json.dumps(recipe)]
+    camera = dict(near=.125,far=32,interpolation="hermite_time",time_scale=0,keys=[
+        dict(time=t,position=[2**-32,0,0],rotation_turns=[0,0,0],zoom=1) for t in (0,1)])
+    document.nodes["render"].params["camera"] = [json.dumps(camera)]
+    assert not compiler.validate_graph_document(document)
+    scene = retained.read(document)
+    leaf = retained.lower_program(document,(512,512))
+    assert (len(leaf.resources),len(leaf.roots),len(leaf.shaders)) == (40,10,60)
+    primitive = scene.assembly["prototypes"][0]
+    points, uv, _ = static._primitive32(primitive,shaders._topology(primitive)[0])
+    step = scene.assembly["placements"][0]["steps"][0]
+    view = [static._sub32(static._srt32(static._srt32(p,step["srt"]),scene.assembly["transform"]),
+                          scene.camera["keys"][0]["position"]) for p in points]
+    projection = [(256+256*Fraction(x)/Fraction(z),256-256*Fraction(y)/Fraction(z)) for x,y,z in view]
+    assert projection == [(Fraction(1027,4),253),(Fraction(1027,4),259),(256,262),(256,250)]
+    assert [z for _,_,z in view] == [2,2,1,1] and [u for u,_,_ in uv] == [1,1,0,0]
+    # This clockwise triangle covers (256.5,256.5). Its same-quad x helper
+    # extrapolates outside the primitive: U/W=1, reciprocal W=0, not finite U.
+    def interpolate(x):
+        weight = (x-256)/Fraction(3,4)
+        return 1-weight+weight/2, weight/2
+    assert interpolate(Fraction(513,2)) == (Fraction(2,3),Fraction(1,3))
+    assert interpolate(Fraction(515,2)) == (0,1)
+
+
 def static_cylinder_boundary_document():
     document = compiler.load_graph(ROOT / "fixtures/graphs/channels15/neutral-static-lit.nwgraph")
     recipe = dict(version=2,prototypes=[dict(id=1,kind="cylinder8",tessellation=[8,1,1],flags=0,

@@ -352,6 +352,21 @@ kernel adapts the source's max-four setting without asserting D3D9 driver
 pixel identity. Ambient and two light passes clamp/quantize in LDR before the
 existing EQUAL-depth `2 * texture * lit` post blend; alpha stays opaque.
 
+Fine derivatives can include extrapolated helper lanes outside a covered
+triangle, where a bounded vertex UV does not guarantee a finite interpolant.
+The v3 sampler evaluates both derivatives before branching and checks binary32
+exponent bits for the covered UV, derivatives, scaled vectors, squared lengths,
+determinant, kernel intermediates and each tap coordinate. Guarded arithmetic
+is `precise`, preserving exceptional results until those checks. Any nonfinite
+value replaces the whole result with one bilinear sample from the last available
+mip at the covered UV; only a nonfinite coordinate component becomes zero.
+This also handles overflow from finite derivatives. No unsafe tap-count or
+address integer conversion precedes its guard. Finite wrap coordinates pass
+through `frac` before scaling, so the remaining address conversion is bounded.
+The mathematical finite kernel and frozen numeric tolerances remain unchanged;
+removing fusion may change v3 rounding. Historical v1/v2 shader bytes remain
+unchanged. See the [reviewed arithmetic amendment](https://github.com/Bateriusz/nodewerk/issues/186#issuecomment-7612953614).
+
 `neutral-static-lit.nwgraph`, its color edit, and `bwsquare-static-source.nwgraph`
 in `fixtures/graphs/channels15/` are ordinary editable consumers. The source
 consumer retains Cube81 through Multiply577: six placements, 72 triangles,

@@ -44,6 +44,7 @@
   "tests/test_nw06_retained_lowering.py::test_real_dxc_presented_output_uses_the_shared_raw_uav[receiver]": "real DXC is required to inspect the emitted resource binding",
   "tests/test_nw06_retained_lowering.py::test_real_dxc_presented_output_uses_the_shared_raw_uav[retained_level0]": "real DXC is required to inspect the emitted resource binding",
   "tests/test_nw06_retained_lowering.py::test_real_dxc_static_cylinder_mask_has_no_approximate_trig": "real DXC is required to inspect cylinder primitive arithmetic",
+  "tests/test_nw06_retained_lowering.py::test_real_dxc_static_sampler_guards_exceptional_arithmetic": "real DXC is required to inspect finite static sampler arithmetic",
   "tests/test_nw09_export_and_package.py::test_history_hlsl_compiles_with_real_dxc_when_available[fixture0]": "offline DXC is unavailable on this host",
   "tests/test_nw09_export_and_package.py::test_history_hlsl_compiles_with_real_dxc_when_available[fixture1]": "offline DXC is unavailable on this host",
   "tests/test_nw09_export_and_package.py::test_native_player_stateful_schedule_and_presentation_when_available": "native NW-04 fixture is not built on this host",
