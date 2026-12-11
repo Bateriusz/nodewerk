@@ -251,6 +251,17 @@ def test_retained_pso_context_requires_actual_config_failure_or_present(tmp_path
     assert not collect.context_receipt("C01",failed,42,tmp_path,{})
     assert not collect.context_receipt("C01",failed,42,tmp_path,{"failure":{**observed["failure"],"shader":86}})
     assert not collect.context_receipt("C01",failed,41,tmp_path,observed)
+    unrelated=deepcopy(failed)
+    next(t for t in unrelated if t["event"]=="call" and t["operation"]=="CreateComputePipelineState" and t["phase"]=="end")["ordinal"]=2
+    assert not collect.context_receipt("C01",unrelated,42,tmp_path,observed)
+    disconnected=deepcopy(trace)
+    frame_end=next(i for i,t in enumerate(disconnected) if t.get("operation")=="Present" and t.get("phase")=="end")
+    disconnected[frame_end]["hr"]=0x80004005
+    disconnected[-2]["exit"]=35
+    disconnected.pop()
+    assert collect.context_receipt("C01",disconnected,35,tmp_path,{})
+    disconnected=[t for t in disconnected if not (t.get("operation")=="ExecuteCommandLists" and t.get("ordinal")==0xffffffff)]
+    assert not collect.context_receipt("C01",disconnected,35,tmp_path,{})
 
 
 def test_retained_pso_actual_loop_deadline_and_interrupted_recovery(tmp_path):
@@ -445,3 +456,38 @@ def test_retained_pso_unpublished_finalization_is_recoverable_non_success(tmp_pa
     # Both CLI branches use the same checked publication boundary; the result
     # remains recoverable without starting a second diagnostic experiment.
     assert collect.main.__code__.co_names.count("publish_result")==1
+
+def test_retained_pso_early_neutral_is_bound_to_final_inputs(tmp_path):
+    root=tmp_path/"bundle";root.mkdir()
+    early=tmp_path/"measure";early.mkdir()
+    scratch=early/"neutral-witness";scratch.mkdir()
+    private=early/"neutral-private";(private/"logs").mkdir(parents=True)
+    (scratch/"work").mkdir()
+    row,ops,_=probe_fixture(scratch)
+    row["argv"]=["bin/nw191_pso_probe.exe","WARP","specs/I03.txt","hold"]
+    row["expected"]={"kind":"geometry","bytes":"expected.bin","mask":"mask.bin"}
+    row["neutral"]=True
+    (scratch/"bin").mkdir();(scratch/row["argv"][0]).write_bytes(b"native probe")
+    expected,mask=geometry()
+    (scratch/"expected.bin").write_bytes(expected);(scratch/"mask.bin").write_bytes(mask)
+    (scratch/"work/host-N01.bin").write_bytes(expected)
+    dispatch=["D","geometry","1","-","work/host-N01.bin"]
+    (scratch/row["argv"][2]).write_text("\n".join(" ".join(op) for op in ops+[dispatch])+"\n")
+    trace=make_trace(scratch,ops)[:-1]+[
+        {"event":"dispatch_input","ordinal":200,"operation":"geometry","count":1,"bytes":0,"sha256":roles.digest(b"")},
+        {"event":"dispatch_retired"},{"event":"completed"}]
+    write_native_trace(private,"host-N01",trace)
+    p={"exit":0,"timeout":False,"log_limit":False,"cleanup":True,"elapsed_seconds":1.0,"total_processes":1}
+    collect.atomic_json(private/"logs/host-N01.process.json",p)
+    result=collect.classify("host-N01",row,scratch,private,p,None,{},collect.controls_for("host-N01",[]))
+    assert collect.hosted_witness_ok(row,result)
+    record={"neutral":{"readback":result["readback"],"process":p}}
+    collect.atomic_json(early/"decision.json",record)
+    collect.atomic_json(early/"neutral-row.json",row)
+    import shutil
+    shutil.copytree(scratch,root,dirs_exist_ok=True)
+    collect.atomic_json(root/"measurement.json",record)
+    assert collect.hosted_witness_ok(row,collect.recheck_early_neutral(root,row,early))
+    (root/row["argv"][0]).write_bytes(b"foreign probe")
+    with pytest.raises(ValueError,match="early neutral input"):
+        collect.recheck_early_neutral(root,row,early)

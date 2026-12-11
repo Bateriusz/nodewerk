@@ -454,6 +454,7 @@ def build(args):
     builder=Builder(out,work/"compile",args.native/"nw191_dxil_validate.exe")
     builder.generate(receipt)
     independent_roles(out,receipt)
+    verify_measured_variants(out)
     validate_original_dxil(out,receipt,builder.validator,builder.dxcompiler)
     context_route(out,receipt,args.native)
     (out/"bin").mkdir();(out/"runtime").mkdir()
@@ -479,6 +480,7 @@ def verify(args):
     builder=Builder(other,args.work.resolve()/"independent-compile",args.native/"nw191_dxil_validate.exe")
     builder.generate(receipt)
     independent_roles(other,receipt)
+    verify_measured_variants(other)
     validate_original_dxil(other,receipt,builder.validator,builder.dxcompiler)
     context_route(other,receipt,args.native)
     for path in sorted(other.rglob("*")):
@@ -531,7 +533,10 @@ def measure(args):
         samples[name]={"seconds":time.monotonic()-start,"dxil_bytes":len(raw),"dxil_sha256":sha(raw),
                        "hlsl_bytes":len(source),"hlsl_sha256":sha(source)}
         print("NW191 measured DXC "+name+": "+json.dumps(samples[name],sort_keys=True),flush=True)
-    dump(work/"samples.json",{"identity":identity,"samples":samples})
+    preliminary=batch.compile_measurement_gate(samples)
+    dump(work/"samples.json",{"identity":identity,"samples":samples,"compile_decision":preliminary})
+    print("NW191 pre-native measured compile gate: "+json.dumps(preliminary,sort_keys=True),flush=True)
+    need(preliminary["decision"]=="PROCEED","measured compiler spike does not admit native build")
 
 
 def gate(args):
@@ -541,6 +546,8 @@ def gate(args):
     measured=json.loads((work/"samples.json").read_bytes())
     need(measured["identity"]==identity and set(measured["samples"])=={"neutral","red"},"measurement identity differs")
     samples=measured["samples"]
+    need(measured["compile_decision"]==batch.compile_measurement_gate(samples) and
+         measured["compile_decision"]["decision"]=="PROCEED","rejected pre-native compile gate")
     dxc=compiler.resolve_dxc()
     need(dxc and compiler.PINNED_DXC_VERSION in compiler.query_dxc_version(dxc),"pinned DXC not available")
     dll=Path(dxc).parent/"dxcompiler.dll"
@@ -591,6 +598,21 @@ def gate(args):
     dump(work/"decision.json",record)
     print("NW191 measured stop gate: "+json.dumps(record,sort_keys=True,allow_nan=False),flush=True)
     need(decision["decision"]=="PROCEED","measured gate stopped before remaining variant generation")
+
+
+def verify_measured_variants(out):
+    measurement=json.loads((out/"measurement.json").read_bytes())
+    variants_=json.loads((out/"variant-roles.json").read_bytes())
+    execution=json.loads((out/"execution.json").read_bytes())
+    for name,role in (("neutral","N"),("red","G1")):
+        row=measurement["samples"][name]
+        dxil=variants_["geometry"][role]["static_O2"]
+        need(dxil=="blobs/"+row["dxil_sha256"]+".dxil" and
+             (out/dxil).stat().st_size==row["dxil_bytes"],"measured sample differs from generated role")
+        source="blobs/"+row["hlsl_sha256"]+".hlsl"
+        need((out/source).stat().st_size==row["hlsl_bytes"] and
+             any(r["source"]==source and r["dxil"]==dxil and r["optimization"]=="O2"
+                 for r in execution["compile_records"]),"measured source differs from generated role")
 
 
 def stage_measurement(args,out):

@@ -401,11 +401,13 @@ def ordered_calls(ends,groups):
 
 
 def fence_receipt(window,ordinal,exit_code=0):
-    fences=[t for t in window if t["event"]=="fence" and t["ordinal"]==ordinal]
-    waits=[t for t in window if t["event"]=="call" and t["operation"]=="FenceRetirement" and t["phase"]=="end"]
-    return bool(fences and waits and len(fences)==len(waits) and
-                all(window.index(w)<window.index(f) and ((w["hr"]>=0x80000000)==(f["exit"]!=0))
-                    for w,f in zip(waits,fences,strict=True)) and fences[-1]["exit"]==exit_code)
+    fences=[(i,t) for i,t in enumerate(window) if t["event"]=="fence" and t["ordinal"]==ordinal]
+    waits=[(i,t) for i,t in enumerate(window) if t["event"]=="call" and t["operation"]=="FenceRetirement" and t["phase"]=="end"]
+    if not fences or len(fences)!=len(waits):return False
+    return (all(wi<fi<(waits[j+1][0] if j+1<len(waits) else len(window)) and
+                ((w["hr"]>=0x80000000)==(f["exit"]!=0))
+                for j,((wi,w),(fi,f)) in enumerate(zip(waits,fences,strict=True))) and
+            fences[-1][1]["exit"]==exit_code)
 
 
 RETAINED_CHAIN=[{"CloseRetainedCommandList"},{"ExecuteRetainedCommandLists"},{"SignalRetained"},{"FenceRetirement"}]
@@ -416,11 +418,20 @@ CALL_EXITS={"CreateRootSignature":{41},"CreateComputePipelineState":{42},"Create
             "SignalRetained":{52},"Signal":{52},"Present":{35,51},"FenceRetirement":{50,51}}
 
 
-def scoped_failure(window,ends,exit_code,allowed,*,diagnostics=None,payload=None):
+def scoped_failure(window,ends,exit_code,allowed,*,groups=(),diagnostics=None,payload=None):
     failures=[t for t in ends if t["hr"]>=0x80000000]
     if len(failures)!=1:return False
     f=failures[0];op=f["operation"]
     if op not in allowed or exit_code not in CALL_EXITS.get(op,set()):return False
+    # The failing operation must be reached through the expected earlier
+    # calls in this same scope, not merely appear somewhere in the trace.
+    positions=[i for i,g in enumerate(groups) if op in g]
+    before=ends[:ends.index(f)]
+    if positions:
+        if not any(ordered_calls(before,groups[:i]) for i in positions):return False
+    elif op=="CreateCommandSignature":
+        if not ordered_calls(before,groups):return False
+    elif op!="FenceRetirement":return False
     if op=="FenceRetirement":
         return fence_receipt(window,f["ordinal"],exit_code)
     if op=="CreateComputePipelineState":
@@ -435,7 +446,7 @@ def context_instruction(row,window,live,objects,exit_code,diagnostics):
     payloads=[t for t in window if t["event"]=="payload"]
     expected=row["payloads"]
     if payloads!=expected[:len(payloads)]:return False
-    if any(t["event"] in ("instruction","context_boundary","context_init","context_frame","completed") for t in window):return False
+    if any(t["event"] in ("instruction","context_boundary","context_init","context_frame","completed","release") for t in window):return False
     creations=[t for t in window if t["event"]=="object"]
     reuse=[t for t in window if t["event"]=="reuse"]
     res=[t for t in window if t["event"]=="resource"]
@@ -450,7 +461,7 @@ def context_instruction(row,window,live,objects,exit_code,diagnostics):
             # The preceding retained-list flush can fail before reaching this
             # instruction's own creation. Do not invent a compute result.
             return bool(exit_code and row["retained_flush"] and not payloads and not reuse and not creations and
-                        scoped_failure(window,ends,exit_code,allowed))
+                        scoped_failure(window,ends,exit_code,allowed,groups=groups))
         p=payloads[0];u=reuse[0]
         if (u["ordinal"],u["id"],u["root"])!=(ordinal,p["id"],p["root"]) or u["reused"] not in (0,1):return False
         key=(p["root"],row["target"],p["bytes"],p["sha256"])
@@ -460,7 +471,10 @@ def context_instruction(row,window,live,objects,exit_code,diagnostics):
             groups.append({"CreateComputePipelineState"});allowed.add("CreateComputePipelineState")
         elif any(t["operation"]=="CreateComputePipelineState" for t in ends):return False
         if exit_code:
-            return (not creations and scoped_failure(window,ends,exit_code,allowed,diagnostics=diagnostics,payload=p))
+            failing=[t for t in ends if t["hr"]>=0x80000000]
+            return (not creations and len(failing)==1 and window.index(p)<window.index(failing[0]) and
+                    window.index(u)<window.index(failing[0]) and
+                    scoped_failure(window,ends,exit_code,allowed,groups=groups,diagnostics=diagnostics,payload=p))
         if len(creations)!=1:return False
         o=creations[0]
         if (o["ordinal"],o["operation"],o["id"],o["reused"])!=(ordinal,"compute",p["id"],u["reused"]):return False
@@ -491,8 +505,13 @@ def context_instruction(row,window,live,objects,exit_code,diagnostics):
     if name not in ("init.create_pipeline","init.create_graphics_pipeline","init.create_graphics_pipeline_state") and creations:return False
     if name!="init.create_resource" and res:return False
     if exit_code:
-        if name in ("init.create_root_signature","init.create_graphics_pipeline","init.create_graphics_pipeline_state") and payloads!=expected:return False
-        return scoped_failure(window,ends,exit_code,allowed)
+        failing=[t for t in ends if t["hr"]>=0x80000000]
+        if len(failing)!=1:return False
+        if name in ("init.create_root_signature","init.create_graphics_pipeline","init.create_graphics_pipeline_state"):
+            if failing[0]["operation"] not in {x for g in RETAINED_CHAIN for x in g}:
+                if payloads!=expected or any(window.index(p)>window.index(failing[0]) for p in payloads):return False
+        if res and window.index(res[0])>window.index(failing[0]):return False
+        return scoped_failure(window,ends,exit_code,allowed,groups=groups)
     if payloads!=expected or any(t["hr"]>=0x80000000 for t in ends):return False
     if not ordered_calls(ends,groups):return False
     if row["retained_flush"] and not fence_receipt(window,ordinal):return False
@@ -518,6 +537,8 @@ def context_receipt(id_,trace,exit_code,scratch,diagnostics):
         if len(configs)!=1 or len(init)!=1 or configs[0]>=init[0] or trace[configs[0]]!=route["runtime"][role]:return False
         terminal=trace[init[0]]["exit"]
         if terminal and terminal!=exit_code:return False
+        seq=[t["seq"] for t in trace if t["event"]=="call"]
+        if any(a>=b for a,b in zip(seq,seq[1:])):return False
         body=trace[configs[0]+1:init[0]]
         starts=[i for i,t in enumerate(body) if t["event"]=="instruction" and t["phase"]=="begin"]
         if not starts or len(starts)>len(expected):return False
@@ -550,7 +571,8 @@ def context_receipt(id_,trace,exit_code,scratch,diagnostics):
         if terminal:
             ends=context_calls(tail[1:],n)
             allowed={"FenceRetirement","SignalRetained","CloseRetainedCommandList"}
-            return end not in tail and scoped_failure(tail[1:],ends,terminal,allowed) and not any(
+            groups=(RETAINED_CHAIN if plan["tail_retained_flush"] else [])+[{"FenceRetirement"}]
+            return end not in tail and scoped_failure(tail[1:],ends,terminal,allowed,groups=groups) and not any(
                 t["event"] in ("context_frame","completed") for t in trace[init[0]+1:])
         if tail[-1]!=end:return False
         ends=context_calls(tail[1:-1],n)
@@ -567,7 +589,7 @@ def context_receipt(id_,trace,exit_code,scratch,diagnostics):
         if len(frames)!=1 or frames[0]["exit"]!=exit_code:return False
         ends=context_calls(window,0xffffffff)
         if exit_code:
-            return scoped_failure(window,ends,exit_code,{"Present","Signal","FenceRetirement"}) and not any(t["event"]=="completed" for t in after)
+            return scoped_failure(window,ends,exit_code,{"Present","Signal","FenceRetirement"},groups=FRAME_CHAIN) and not any(t["event"]=="completed" for t in after)
         frame=frames[0]
         if (frame["presented"],frame["native"],frame["width"],frame["height"],frame["software"])!=(1,1,1920,1080,0):return False
         if not ordered_calls(ends,FRAME_CHAIN) or not fence_receipt(window,0xffffffff):return False

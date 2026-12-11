@@ -136,6 +136,28 @@ CI_BUNDLE_BYTES=256*1024**2
 CI_BUNDLE_OTHER_BYTES=64*1024**2
 
 
+def compile_measurement_gate(samples):
+    """Stop a slow/oversized DXC spike before the opt-in native build."""
+    if type(samples) is not dict or set(samples)!={"neutral","red"}:
+        raise ValueError("missing measured DXC samples")
+    for row in samples.values():
+        if type(row) is not dict:raise ValueError("invalid measured DXC sample")
+        seconds=row.get("seconds")
+        if type(seconds) not in (int,float) or not math.isfinite(seconds) or seconds<=0:
+            raise ValueError("missing/invalid measured seconds")
+        for key in ("dxil_bytes","hlsl_bytes"):
+            value=row.get(key)
+            if type(value) is not int or not 0<value<=16*1024**2:
+                raise ValueError("missing/invalid measured "+key)
+    seconds=CI_VARIANTS*2*max(row["seconds"] for row in samples.values())+CI_VARIANT_OTHER_SECONDS
+    extent=CI_BUNDLE_OTHER_BYTES+CI_VARIANTS*2*max(row["dxil_bytes"]+row["hlsl_bytes"] for row in samples.values())
+    reasons=[]
+    if seconds>CI_VARIANT_PHASE_SECONDS:reasons.append("variant_phase_estimate_exceeds_cap")
+    if extent>CI_BUNDLE_BYTES:reasons.append("bundle_estimate_exceeds_cap")
+    return {"decision":"STOP" if reasons else "PROCEED","reasons":reasons,
+            "variant_phase_estimated_seconds":round(seconds,3),"bundle_estimated_bytes":extent}
+
+
 def measured_gate(samples,neutral=None,*,historical_bytes=0):
     """Fail closed on missing/invalid samples and enforce R2 phase estimates.
 
@@ -143,8 +165,7 @@ def measured_gate(samples,neutral=None,*,historical_bytes=0):
     disassembly operation, plus a fixed reserve for native admission, source
     reconstruction and staging. Later actual inventory/timeout checks remain.
     """
-    if type(samples) is not dict or set(samples)!={"neutral","red"}:
-        raise ValueError("missing measured DXC samples")
+    compile_measurement_gate(samples)
     if type(historical_bytes) is not int or historical_bytes<0:
         raise ValueError("invalid measured historical extent")
     for row in samples.values():
@@ -167,6 +188,7 @@ def measured_gate(samples,neutral=None,*,historical_bytes=0):
     if extent>CI_BUNDLE_BYTES:reasons.append("bundle_estimate_exceeds_cap")
     hosted=None
     if neutral is not None:
+        if type(neutral) is not dict:raise ValueError("invalid neutral WARP measurement")
         seconds=neutral.get("seconds")
         if type(seconds) not in (int,float) or not math.isfinite(seconds) or seconds<=0:
             raise ValueError("missing/invalid neutral WARP measurement")

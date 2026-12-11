@@ -109,12 +109,14 @@ def test_measured_gate_rejects_missing_or_over_budget_samples():
     assert accepted["variant_phase_estimated_seconds"]==228
     assert accepted["hosted_estimated_seconds"]==150
     assert batch.measured_gate(samples)["reasons"]==["neutral_warp_missing"]
+    assert batch.compile_measurement_gate(samples)["decision"]=="PROCEED"
     for field in ("seconds","validation_seconds","dxil_bytes","ir_bytes"):
         missing=deepcopy(samples);del missing["red"][field]
         with pytest.raises(ValueError):batch.measured_gate(missing,neutral)
     with pytest.raises(ValueError):batch.measured_gate({"red":samples["red"]},neutral)
     changed=deepcopy(samples);changed["red"]["seconds"]=20
     assert "variant_phase_estimate_exceeds_cap" in batch.measured_gate(changed,neutral)["reasons"]
+    assert batch.compile_measurement_gate(changed)["decision"]=="STOP"
     assert "hosted_phase_estimate_exceeds_cap" in batch.measured_gate(samples,{"seconds":50.0,"passed":True})["reasons"]
     assert "neutral_warp_not_verified" in batch.measured_gate(samples,{"seconds":2.0,"passed":False})["reasons"]
     assert "bundle_estimate_exceeds_cap" in batch.measured_gate(samples,neutral,historical_bytes=batch.CI_BUNDLE_BYTES)["reasons"]
