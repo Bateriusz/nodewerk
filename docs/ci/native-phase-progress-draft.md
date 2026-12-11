@@ -20,15 +20,22 @@ source staging, each ordinary package, shader inspection, named DXC role
 replays and controls, capture role, reader launch/ready, frame submission,
 ACK, readback/comparison acceptance, retirement and cleanup. Fields are
 closed identifiers, range-checked ordinals/ticks/slots, UTC projected from
-the monotonic run origin, duration and elapsed milliseconds, the original
-work/fence configuration, work remainder, and an effective remainder only
-when explicitly observed from the original capture calculation. Optional
-local owner is unknown rather than inferred from a failed subprocess. No
+the monotonic observation origin, duration and elapsed milliseconds, and
+separate work elapsed time (unset before stock work starts). They also show the original
+work/fence configuration and work remainder. Mixed phases (including
+synchronous pipe writes or legacy shutdown waits) are not claimed to have
+a single enforced cap. The trace describes global work remainder, not a
+verified effective deadline for a phase or a failure owner. Both shared
+helpers and their existing predicates are unchanged by this observer
+repair; preparation, subprocess and native expiry ownership remain unknown.
+The new records do not infer ownership from a caller hint or exception
+message. No
 commands, paths, output streams, environment, exceptions or raw proof bytes
 are copied into the new records. Nested phase durations are not additive to
 elapsed time. Before cleanup, the parent records the observed initial
 failure; the unchanged legacy cleanup path can still raise a different
-exception, which is independently logged as secondary.
+exception, logged as secondary only after an earlier observed failure. A
+cleanup-only failure owns the first observed fault.
 
 The parent enqueues at most 128 pending compact records; each is limited to
 640 bytes and the run admits at most 768 attempts. The worker uses a duplicate

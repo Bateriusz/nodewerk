@@ -41,7 +41,7 @@ def test_nested_elapsed_known_work_and_observed_failure_without_message():
     assert end["configured_work_ms"] == 360000 and end["duration_ms"] == 350000
     assert end["configured_native_fence_ms"] == 5000
     assert end["global_work_remaining_ms"] == 10000 and end["effective_remaining_ms"] is None
-    assert frame["effective_remaining_ms"] == 10000 and frame["deadline_owner"] == "global-work"
+    assert frame["effective_remaining_ms"] is None and frame["deadline_owner"] == "unknown"
     assert failed["failure"] == "subprocess-timeout" and failed["timeout_owner"] == "unknown"
     assert failed["first_fault"] == final["first_fault"] == frame["id"]
     assert final["elapsed_ms"] == 360000 and final["duration_ms"] == 360000
@@ -163,9 +163,11 @@ def test_default_cli_proof_shape_and_trace_opt_in(tmp_path):
             assert [row["event"] for row in events(wire)] == ["START", "FAIL", "TRACE"]
 
 
-@pytest.mark.parametrize("cleanup_fail", [False, True])
-def test_actual_session_wrapper_orders_ack_before_rejected_capture_and_original_cleanup(
-        tmp_path, monkeypatch, cleanup_fail):
+@pytest.mark.parametrize("case", ["proof-only", "proof-and-cleanup", "cleanup-only", "native-expiry"])
+def test_actual_session_wrapper_observes_original_failures(tmp_path, monkeypatch, case):
+    cleanup_fail = case in ("proof-and-cleanup", "cleanup-only")
+    reject_frame = case in ("proof-only", "proof-and-cleanup")
+    native_expiry = case == "native-expiry"
     # A real child delivers protocol lines, not rendered frame bytes/GPU evidence.
     reader = tmp_path / "reader.py"
     reader.write_text('''
@@ -178,13 +180,19 @@ ready = {"event":"ready","package_sha256":hashlib.sha256(package.read_bytes()).h
          "adapter_subsystem_id":0,"adapter_luid_low":1,"adapter_luid_high":0,
          "adapter_is_software":True,"driver_version":"fixture","windows_build_number":1}
 print(json.dumps(ready), flush=True)
+count = 0
 for command in sys.stdin:
     if command.startswith("render "):
+        count += 1
+        if WITHHOLD:
+            continue
         print(json.dumps({"event":"rendered","ok":True,"tick":int(command.split()[1]),
                           "capture":True,"stats":True,"exit_code":0}), flush=True)
     elif command.strip() == "quit":
+        print(json.dumps({"event":"shutdown","ok":True,"fence_retired":True,
+                          "session_renders":count}), flush=True)
         break
-''')
+'''.replace("WITHHOLD", repr(native_expiry)))
     package = tmp_path / "unit.package"
     package.write_bytes(b"synthetic protocol")
     real_popen = subprocess.Popen
@@ -215,26 +223,33 @@ for command in sys.stdin:
 
     monkeypatch.setattr(capture.subprocess, "Popen", launch)
     monkeypatch.setattr(capture, "readback_stats", lambda *a, **k: {})
+    monkeypatch.setattr(capture.reader_contract, "_events", lambda *a, **k: None)
     rows = []
     observer = progress.Observer(rows.append)
     started = time.monotonic()
-    observer.begin_work(started, started + 360)
+    deadline = started + (1 if native_expiry else 360)
+    observer.begin_work(started, deadline)
     receipt = {"sessions": [], "frames_submitted": 0, "frames_captured": 0}
     error = ValueError("stock color failure")
 
-    def reject(*_):
-        raise error
+    def check(*_):
+        if reject_frame:
+            raise error
+        return {}
 
     folder = tmp_path / "session"
+    expected = (capture.wait_observation.OuterDeadlineExpired if native_expiry else
+                OSError if cleanup_fail else ValueError)
     try:
-        with pytest.raises(OSError if cleanup_fail else ValueError) as failed:
-            capture._capture_session(reader, package, (87270, 174541), folder, receipt, reject,
-                                     frame_limit=23, offline_frame_wait_ms=5000,
-                                     observation_role="direct", observation_roles={"direct": (87270, 174541)},
-                                     deadline=started + 360, extent=(64,48), observer=observer)
-        if cleanup_fail:
+        with pytest.raises(expected) as failed:
+            with observer.span("capture-role", role="direct", deadline=deadline):
+                capture._capture_session(reader, package, (87270, 174541), folder, receipt, check,
+                                         frame_limit=23, offline_frame_wait_ms=5000,
+                                         observation_role="direct", observation_roles={"direct": (87270, 174541)},
+                                         deadline=deadline, extent=(64,48), observer=observer)
+        if cleanup_fail and reject_frame:
             assert failed.value.__context__ is error  # legacy masking is intentionally not changed
-        else:
+        elif reject_frame:
             assert failed.value is error
     finally:
         for proc in processes:
@@ -245,40 +260,71 @@ for command in sys.stdin:
     assert observer.finish()
     data = events(rows)
     observed = [(row["event"], row.get("phase")) for row in data]
-    assert observed.index(("END", "frame-ack")) < observed.index(("FAIL", "frame-accept"))
-    assert observed.index(("FAIL", "capture-failure")) < observed.index(("START", "reader-cleanup"))
-    assert not ("END", "frame-accept") in observed
-    assert not ("START", "reader-retire") in observed
-    first = next(row for row in data if row.get("phase") == "frame-accept" and row["event"] == "FAIL")
     cleanup = next(row for row in data if row.get("phase") == "reader-cleanup" and row["event"] != "START")
-    assert first["first_fault"] == first["id"]
-    if cleanup_fail:
-        assert cleanup["event"] == "FAIL" and cleanup["secondary"] and cleanup["first_fault"] == first["id"]
-    else:
+    outer = next(row for row in data if row.get("phase") == "capture-role" and row["event"] == "FAIL")
+    for row in data:
+        if row.get("phase") in ("reader-launch", "frame-submit", "reader-retire"):
+            assert row["effective_remaining_ms"] is None
+    if native_expiry:
+        assert ("START", "frame-ack") in observed and ("END", "frame-ack") not in observed
+        assert ("START", "frame-accept") not in observed
+        first = next(row for row in data if row.get("phase") == "frame-ack" and row["event"] == "FAIL")
+        assert first["timeout_owner"] == first["deadline_owner"] == "unknown"
+        assert first["failure"] == "legacy-outer-expiry" and first["id"] == first["first_fault"]
+        assert outer["first_fault"] == first["id"]
         assert cleanup["event"] == "END"
-    assert receipt["frames_submitted"] == 1 and receipt["frames_captured"] == 0
-    assert receipt["first_pending"][0].name == "tick_87270.rgba32f"
+    elif reject_frame:
+        assert observed.index(("END", "frame-ack")) < observed.index(("FAIL", "frame-accept"))
+        assert observed.index(("FAIL", "capture-failure")) < observed.index(("START", "reader-cleanup"))
+        assert not ("END", "frame-accept") in observed
+        assert not ("START", "reader-retire") in observed
+        first = next(row for row in data if row.get("phase") == "frame-accept" and row["event"] == "FAIL")
+        assert first["first_fault"] == first["id"]
+        if cleanup_fail:
+            assert cleanup["event"] == "FAIL" and cleanup["secondary"] and cleanup["first_fault"] == first["id"]
+        else:
+            assert cleanup["event"] == "END"
+    else:
+        assert ("END", "reader-retire") in observed
+        assert cleanup["event"] == "FAIL" and not cleanup["secondary"]
+        assert cleanup["id"] == cleanup["first_fault"] == outer["first_fault"]
+    if native_expiry or reject_frame:
+        assert receipt["frames_submitted"] == 1 and receipt["frames_captured"] == 0
+        assert receipt["first_pending"][0].name == "tick_87270.rgba32f"
+    else:
+        assert receipt["frames_submitted"] == receipt["frames_captured"] == 2
     assert not any("stock color failure" in line or "stock cleanup failure" in line for line in rows)
 
 
 
-@pytest.mark.parametrize("effective,owner", [(400., "global-work"), (396., "unknown")])
-def test_stock_expiry_observation_reports_known_or_unknown_owner(effective, owner):
-    actual = [40.]
+def test_unmarked_legacy_expiry_does_not_infer_owner_from_a_phase():
     rows = []
-    observer = progress.Observer(rows.append, clock=lambda: actual[0])
+    observer = progress.Observer(rows.append, clock=lambda: 40.)
     observer.begin_work(40., 400., native_fence_ms=5000)
     with pytest.raises(capture.wait_observation.OuterDeadlineExpired):
         with observer.span("frame-ack", role="direct", frame=1, tick=87270,
-                           deadline=effective, effective=True):
-            actual[0] = effective
+                           deadline=400., effective=True):
             raise capture.wait_observation.OuterDeadlineExpired()
     assert observer.finish()
     failure = events(rows)[1]
     assert failure["failure"] == "legacy-outer-expiry"
-    assert failure["timeout_owner"] == owner
-    assert failure["effective_remaining_ms"] == 0
-    assert failure["configured_native_fence_ms"] == 5000
+    assert failure["timeout_owner"] == failure["deadline_owner"] == "unknown"
+
+
+def test_observation_epoch_never_resets_when_stock_work_begins():
+    now = [40.]
+    rows = []
+    observer = progress.Observer(rows.append, clock=lambda: now[0])
+    now[0] = 42.
+    with observer.span("work"):
+        now[0] = 45.
+        observer.begin_work(now[0], now[0] + 360.)
+        with observer.span("reader-eligibility", deadline=405.):
+            now[0] = 49.
+    assert observer.finish()
+    observed = events(rows)[:-1]
+    assert [r["elapsed_ms"] for r in observed] == [2000, 5000, 9000, 9000]
+    assert [r["work_elapsed_ms"] for r in observed] == [None, 0, 4000, 4000]
 
 
 def test_start_reaches_sink_before_blocking_operation_finishes():

@@ -58,8 +58,6 @@ class Event:
     tick: int | None
     unit: int | None
     started: float
-    deadline: float | None
-    effective: bool
     parent: int | None
 
 
@@ -120,28 +118,29 @@ class Observer:
     def _number(self, seconds):
         return max(0, round(seconds * 1000))
 
-    def _log(self, kind, event, now, *, fault=None, secondary=False):
+    def _log(self, kind, event, now, *, error=None, secondary=False):
         relative = now - self._clock_zero
         row = dict(event=kind, id=event.seq, parent=event.parent, phase=event.phase,
                    role=event.role, frame=event.ordinal, tick=event.tick, unit=event.unit,
                    utc=datetime.fromtimestamp(self._utc_zero + relative, timezone.utc).isoformat(
                        timespec="milliseconds"),
-                   elapsed_ms=self._number(now - (self._clock_zero if self._work_started is None
-                                                    else self._work_started)),
+                   elapsed_ms=self._number(relative),
+                   work_elapsed_ms=(None if self._work_started is None else
+                                    self._number(now - self._work_started)),
                    duration_ms=self._number(now - event.started),
-                   deadline_owner=("global-work" if event.effective and event.deadline is not None
-                                   and event.deadline == self._work_deadline else "unknown"),
+                   # A caller's phase spans mixed proof operations. A passed
+                   # work deadline or effective hint does not independently
+                   # establish a cap governing the whole observed phase.
+                   deadline_owner="unknown",
                    configured_native_fence_ms=self._native_fence_ms,
                    configured_work_ms=(None if self._work_deadline is None else
                                        self._number(self._work_deadline - self._work_started)),
                    global_work_remaining_ms=(None if self._work_deadline is None else
                                              self._number(self._work_deadline - now)),
-                   effective_remaining_ms=(None if event.deadline is None or not event.effective
-                                           else self._number(event.deadline - now)))
-        if fault is not None:
-            row.update(failure=fault, first_fault=self._first_fault, secondary=secondary,
-                       timeout_owner=(row["deadline_owner"] if fault == "legacy-outer-expiry"
-                                      else "unknown"))
+                   effective_remaining_ms=None)
+        if error is not None:
+            row.update(failure=category(error), first_fault=self._first_fault,
+                       secondary=secondary, timeout_owner="unknown")
         self._emit(row)
 
     def _make(self, phase, role, frame, tick, unit, deadline, effective):
@@ -152,7 +151,7 @@ class Observer:
                 (deadline is not None and not math.isfinite(deadline)) or type(effective) is not bool):
             self._invalid.set()
             return None
-        return Event(self._sequence + 1, phase, role, frame, tick, unit, self._clock(), deadline, effective,
+        return Event(self._sequence + 1, phase, role, frame, tick, unit, self._clock(),
                      self._stack[-1].seq if self._stack else None)
 
     def fault(self, phase, error, *, role=None, deadline=None, effective=False, secondary=False):
@@ -163,9 +162,10 @@ class Observer:
             current = self._make(phase, role, None, None, None, deadline, effective)
             if current is None:
                 return
-            if self._first_fault is None and not secondary:
+            secondary = secondary and self._first_fault is not None
+            if self._first_fault is None:
                 self._first_fault = current.seq
-            self._log("FAIL", current, current.started, fault=category(error), secondary=secondary)
+            self._log("FAIL", current, current.started, error=error, secondary=secondary)
         except Exception:
             self._invalid.set()
 
@@ -185,10 +185,11 @@ class Observer:
         except BaseException as error:
             if current is not None and not self._invalid.is_set():
                 try:
-                    secondary = phase in ("reader-cleanup", "cleanup-failure")
-                    if self._first_fault is None and not secondary:
+                    secondary = (phase in ("reader-cleanup", "cleanup-failure")
+                                 and self._first_fault is not None)
+                    if self._first_fault is None:
                         self._first_fault = current.seq
-                    self._log("FAIL", current, self._clock(), fault=category(error), secondary=secondary)
+                    self._log("FAIL", current, self._clock(), error=error, secondary=secondary)
                 except Exception:
                     self._invalid.set()
             raise
