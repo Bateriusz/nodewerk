@@ -254,7 +254,7 @@ def test_retained_pso_context_requires_actual_config_failure_or_present(tmp_path
         next(t for t in changed if t["event"]==event and t["ordinal"]==ordinal)[field]=value
         assert not collect.context_receipt("C01",changed,0,tmp_path,{})
     for operation in ("CreateCommittedResource","CreateGraphicsPipelineState","CreateCommandSignature",
-                      "SignalRetained","Present","Signal","DispatchFenceRetirement",*set(setup_names)):
+                      "SignalRetained","Present","Signal","DispatchFenceRetirement",*dict.fromkeys(setup_names)):
         changed=[t for t in deepcopy(trace) if not(t["event"]=="call" and t["operation"]==operation)]
         assert not collect.context_receipt("C01",changed,0,tmp_path,{})
     # A complete, successful prefix and an exact own-dispatch wait are
@@ -298,6 +298,16 @@ def test_retained_pso_context_requires_actual_config_failure_or_present(tmp_path
                          [{"event":"context_init","exit":42}])
     assert collect.context_receipt("C01",sig_failure,42,tmp_path,{})
     assert not collect.context_receipt("C01",sig_failure,33,tmp_path,{})
+    assert not collect.context_receipt("C01",[t for t in sig_failure if t["event"]!="object"],42,tmp_path,{})
+    # The own dispatch failure is complete only with the same submitted
+    # value and its typed wait outcome; the unexecuted tail is not required.
+    stop=next(i for i,t in enumerate(trace) if t["event"]=="instruction" and t["ordinal"]==7 and t["phase"]=="end")
+    dispatch_failure=deepcopy(trace[:stop+1])+[{"event":"context_init","exit":50}]
+    next(t for t in dispatch_failure if t["event"]=="dispatch_fence")["exit"]=50
+    next(t for t in dispatch_failure if t.get("operation")=="DispatchFenceRetirement" and t.get("phase")=="end")["hr"]=0x80004005
+    assert collect.context_receipt("C01",dispatch_failure,50,tmp_path,{})
+    next(t for t in dispatch_failure if t["event"]=="dispatch_fence")["value"]=999
+    assert not collect.context_receipt("C01",dispatch_failure,50,tmp_path,{})
     changed=[t for t in trace if not(t["event"]=="instruction" and t["ordinal"]==6)]
     assert not collect.context_receipt("C01",changed,0,tmp_path,{})
     changed=deepcopy(original)
@@ -312,7 +322,7 @@ def test_retained_pso_context_requires_actual_config_failure_or_present(tmp_path
     assert not collect.context_receipt("C01",failed,42,tmp_path,{"failure":{**observed["failure"],"shader":86}})
     assert not collect.context_receipt("C01",failed,41,tmp_path,observed)
     unrelated=deepcopy(failed)
-    next(t for t in unrelated if t["event"]=="call" and t["operation"]=="CreateComputePipelineState" and t["phase"]=="end")["ordinal"]=2
+    next(t for t in unrelated if t["event"]=="call" and t["operation"]=="CreateComputePipelineState" and t["phase"]=="end" and t["ordinal"]==3)["ordinal"]=2
     assert not collect.context_receipt("C01",unrelated,42,tmp_path,observed)
     disconnected=deepcopy(trace)
     frame_end=next(i for i,t in enumerate(disconnected) if t.get("operation")=="Present" and t.get("phase")=="end")
