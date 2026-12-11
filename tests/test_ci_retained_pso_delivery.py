@@ -179,7 +179,7 @@ def test_retained_pso_context_requires_actual_config_failure_or_present(tmp_path
         if target:r["target"]=target
         return r
     rows=[
-        instr(0,"init.create_resource",[("resource_ref",100)],resource={"id":100,"sampler":False}),
+        instr(0,"init.create_resource",[("resource_ref",100)],resource={"id":100,"sampler":False,"width":65536,"height":1,"format":0,"flags":4,"minimum_bytes":65536,"default_heap":True}),
         instr(1,"init.create_root_signature",[("root_signature_ref",2)],[p(1,"root",2,2,root_blob)]),
         instr(2,"init.create_graphics_pipeline_state",[("shader_ref",10),("shader_ref",11),("root_signature_ref",2),
                ("resource_ref",100),("resource_ref",101),("u32",4)],[p(2,"vertex",10,2,dxil),p(2,"pixel",11,2,dxil)]),
@@ -188,8 +188,9 @@ def test_retained_pso_context_requires_actual_config_failure_or_present(tmp_path
         instr(5,"init.set_render_targets",[("resource_ref",100),("resource_ref",101)]),
         instr(6,"init.execute_indirect",[("resource_ref",102),("u32",1)]),
         instr(7,"init.dispatch",[("u32",64),("u32",1),("u32",1),("shader_ref",85)],flush=True)]
-    original={"profiles":{"P1/FHD":{"context_plan":{"instructions":rows,"tail_retained_flush":False}}}}
-    cfg={"event":"context_config","package_sha256":"a"*64}
+    setup={"present":True,"views":True,"sampler":False,"rtv":False,"dsv":False,"upload":False,"allow_alias":False}
+    original={"profiles":{"P1/FHD":{"context_plan":{"instructions":rows,"tail_retained_flush":False,"setup":setup}}}}
+    cfg={"event":"context_config","package_sha256":"a"*64,"frames_in_flight":2,"force_non_aliased_plan":0}
     (tmp_path/"original-inputs.json").write_text(json.dumps(original))
     (tmp_path/"context-route.json").write_text(json.dumps({"runtime":{"P1":cfg}}))
     def marker(r,phase):
@@ -209,9 +210,14 @@ def test_retained_pso_context_requires_actual_config_failure_or_present(tmp_path
             if t["event"]=="call":t["seq"]=i+1
         return trace
     r0,r1,r2,r3,r4,r5,r6,r7=rows
-    common=[cfg]+scope(r0,[dict(event="resource",ordinal=0,id=100,allocation_bytes=65536),*call(0,"CreatePlacedResource")])
+    prefix=[cfg]
+    for op in ["CreateCommandQueue","CreateSwapChainForHwnd","QuerySwapChain3","CreateSwapchainRTVHeap","CreateShaderViewHeap"]+["GetSwapchainBuffer","CreateSwapchainRTV"]*2+["CreateDisplayTexture","CreateDisplayUAV","CreateRootSignature","CreateComputePipelineState","CreateFence"]+["CreateCommandAllocator","CreateCommandList","CloseInitialCommandList"]*2:
+        prefix+=call(0xffffffff,op)
+    common=prefix+scope(r0,[dict(event="resource",ordinal=0,id=100,width=65536,height=1,format=0,flags=4,allocation_bytes=65536),*call(0,"CreateCommittedResource")])
     common+=scope(r1,r1["payloads"]+call(1,"CreateRootSignature"))
-    common+=scope(r2,r2["payloads"]+call(2,"CreateGraphicsPipelineState")+[dict(event="object",ordinal=2,operation="graphics",id=10,object_id=1,reused=0)])
+    graphics=r2["payloads"]+call(2,"CreateGraphicsPipelineState")+[dict(event="object",ordinal=2,operation="graphics",id=10,object_id=1,reused=0)]
+    before_graphics=common[:]
+    common+=scope(r2,graphics+call(2,"CreateCommandSignature"))
     def compute(r,id_,reused,oid,hr=0):
         i=r["ordinal"];out=r["payloads"]+[dict(event="reuse",ordinal=i,id=id_,root=2,reused=reused)]
         if not reused:out+=call(i,"CreateComputePipelineState",hr)
@@ -220,7 +226,7 @@ def test_retained_pso_context_requires_actual_config_failure_or_present(tmp_path
     trace=common+compute(r3,85,0,2)+compute(r4,86,1,2)
     trace+=scope(r5,call(5,"ResetRetainedAllocator")+call(5,"ResetRetainedCommandList"))+scope(r6,[])
     trace+=scope(r7,call(7,"CloseRetainedCommandList")+call(7,"ExecuteRetainedCommandLists")+call(7,"SignalRetained")+fence(7)+
-                 call(7,"ExecuteCommandLists")+call(7,"Signal"))
+                 call(7,"ExecuteCommandLists")+call(7,"Signal")+fence(7))
     trace+=[boundary(8,"init_tail","begin"),*fence(8),boundary(8,"init_tail","end"),{"event":"context_init","exit":0},
             boundary(0xffffffff,"frame_tick0","begin"),*call(0xffffffff,"ExecuteCommandLists"),*call(0xffffffff,"Present"),
             *call(0xffffffff,"Signal"),*fence(0xffffffff),boundary(0xffffffff,"frame_tick0","end"),
@@ -235,9 +241,27 @@ def test_retained_pso_context_requires_actual_config_failure_or_present(tmp_path
         changed=deepcopy(trace)
         next(t for t in changed if t["event"]==event and t["ordinal"]==ordinal)[field]=value
         assert not collect.context_receipt("C01",changed,0,tmp_path,{})
-    for operation in ("CreatePlacedResource","CreateGraphicsPipelineState","SignalRetained","Present","Signal"):
+    for operation in ("CreateCommittedResource","CreateGraphicsPipelineState","CreateCommandSignature","CreateCommandQueue","CreateShaderViewHeap","GetSwapchainBuffer","CreateFence","CreateCommandList","SignalRetained","Present","Signal"):
         changed=[t for t in deepcopy(trace) if not(t["event"]=="call" and t["operation"]==operation)]
         assert not collect.context_receipt("C01",changed,0,tmp_path,{})
+    for field,value in (("width",65535),("height",2),("format",28),("flags",0),("allocation_bytes",1)):
+        changed=deepcopy(trace)
+        next(t for t in changed if t["event"]=="resource")[field]=value
+        assert not collect.context_receipt("C01",changed,0,tmp_path,{})
+    changed=deepcopy(trace)
+    signature=[t for t in changed if t.get("operation")=="CreateCommandSignature"]
+    changed=[t for t in changed if t not in signature]
+    i=next(i for i,t in enumerate(changed) if t.get("event")=="object" and t["ordinal"]==2)
+    changed[i:i]=signature
+    assert not collect.context_receipt("C01",sequences(changed),0,tmp_path,{})
+    # One retained retirement cannot stand in for the following synchronous dispatch.
+    changed=deepcopy(trace)
+    i=max(i for i,t in enumerate(changed) if t.get("event")=="fence" and t["ordinal"]==7)
+    del changed[i-2:i+1]
+    assert not collect.context_receipt("C01",sequences(changed),0,tmp_path,{})
+    typed=sequences(deepcopy(before_graphics)+scope(r2,deepcopy(graphics)+call(2,"CreateCommandSignature",0x80004005))+[{"event":"context_init","exit":42}])
+    assert collect.context_receipt("C01",typed,42,tmp_path,{})
+    assert not collect.context_receipt("C01",[t for t in typed if t.get("operation")!="CreateCommandSignature"],42,tmp_path,{})
     changed=[t for t in trace if not(t["event"]=="instruction" and t["ordinal"]==6)]
     assert not collect.context_receipt("C01",changed,0,tmp_path,{})
     changed=deepcopy(original)

@@ -3569,17 +3569,17 @@ ExitCode PackagePlayer::CreateSwapChainAndFrames() {
 #endif
         {
         IDXGISwapChain1* swapchain1 = nullptr;
-        const HRESULT swap_hr = state->factory->CreateSwapChainForHwnd(
+        const HRESULT swap_hr = NW191_CALL("CreateSwapChainForHwnd", state->factory->CreateSwapChainForHwnd(
             state->queue, static_cast<HWND>(state->window.NativeHandle()),
-            &swap_desc, nullptr, nullptr, &swapchain1);
+            &swap_desc, nullptr, nullptr, &swapchain1));
         if (FAILED(swap_hr) || swapchain1 == nullptr) {
             return Fail(ExitCode::SwapChainCreationFailed, "swapchain",
                         "swapchain_creation_failed", "buffers", "2", "0",
                         "swapchain",
                         "CreateSwapChainForHwnd(FLIP_DISCARD) failed");
         }
-        if (FAILED(swapchain1->QueryInterface(
-                IID_PPV_ARGS(&state->swapchain))) ||
+        if (FAILED(NW191_CALL("QuerySwapChain3", swapchain1->QueryInterface(
+                IID_PPV_ARGS(&state->swapchain)))) ||
             state->swapchain == nullptr) {
             swapchain1->Release();
             return Fail(ExitCode::SwapChainCreationFailed, "swapchain",
@@ -3598,7 +3598,7 @@ ExitCode PackagePlayer::CreateSwapChainAndFrames() {
         rtv_heap_desc.NumDescriptors = package::kSwapChainBufferCount;
         rtv_heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
         rtv_heap_desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
-        if (FAILED(NW191_CALL("CreateDescriptorHeap", state->device->CreateDescriptorHeap(
+        if (FAILED(NW191_CALL("CreateSwapchainRTVHeap", state->device->CreateDescriptorHeap(
                 &rtv_heap_desc, IID_PPV_ARGS(&state->rtv_heap)))) ||
             state->rtv_heap == nullptr) {
             return Fail(ExitCode::DescriptorHeapCreationFailed, "descriptor",
@@ -3621,7 +3621,7 @@ ExitCode PackagePlayer::CreateSwapChainAndFrames() {
         heap_desc.NumDescriptors = static_cast<UINT>(cbv_count);
         heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
         heap_desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
-        if (FAILED(NW191_CALL("CreateDescriptorHeap", state->device->CreateDescriptorHeap(
+        if (FAILED(NW191_CALL("CreateShaderViewHeap", state->device->CreateDescriptorHeap(
                 &heap_desc, IID_PPV_ARGS(&state->cbv_srv_uav_heap)))) ||
             state->cbv_srv_uav_heap == nullptr) {
             return Fail(ExitCode::DescriptorHeapCreationFailed, "descriptor",
@@ -3666,7 +3666,7 @@ ExitCode PackagePlayer::CreateSwapChainAndFrames() {
         heap_desc.NumDescriptors = static_cast<UINT>(sampler_count);
         heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER;
         heap_desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
-        if (FAILED(NW191_CALL("CreateDescriptorHeap", state->device->CreateDescriptorHeap(
+        if (FAILED(NW191_CALL("CreateSamplerHeap", state->device->CreateDescriptorHeap(
                 &heap_desc, IID_PPV_ARGS(&state->sampler_heap)))) ||
             state->sampler_heap == nullptr) {
             return Fail(ExitCode::DescriptorHeapCreationFailed, "descriptor",
@@ -3701,7 +3701,7 @@ ExitCode PackagePlayer::CreateSwapChainAndFrames() {
         heap_desc.NumDescriptors = static_cast<UINT>(package_rtv_count);
         heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
         heap_desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
-        if (FAILED(NW191_CALL("CreateDescriptorHeap", state->device->CreateDescriptorHeap(
+        if (FAILED(NW191_CALL("CreatePackageRTVHeap", state->device->CreateDescriptorHeap(
                 &heap_desc, IID_PPV_ARGS(&state->package_rtv_heap)))) ||
             state->package_rtv_heap == nullptr) {
             return Fail(ExitCode::DescriptorHeapCreationFailed, "descriptor",
@@ -3723,7 +3723,7 @@ ExitCode PackagePlayer::CreateSwapChainAndFrames() {
         heap_desc.NumDescriptors = static_cast<UINT>(package_dsv_count);
         heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_DSV;
         heap_desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
-        if (FAILED(NW191_CALL("CreateDescriptorHeap", state->device->CreateDescriptorHeap(
+        if (FAILED(NW191_CALL("CreatePackageDSVHeap", state->device->CreateDescriptorHeap(
                 &heap_desc, IID_PPV_ARGS(&state->package_dsv_heap)))) ||
             state->package_dsv_heap == nullptr) {
             return Fail(ExitCode::DescriptorHeapCreationFailed, "descriptor",
@@ -3881,7 +3881,7 @@ ExitCode PackagePlayer::CreateSwapChainAndFrames() {
                         "failed", "frame_ring",
                         "CreateCommandList failed");
         }
-        if (FAILED(frame.command_list->Close())) {
+        if (FAILED(NW191_CALL("CloseInitialCommandList", frame.command_list->Close()))) {
             return Fail(ExitCode::CommandListRecordingFailed, "command_list",
                         "command_list_close_failed", "closed", "closed",
                         "failed", "frame_ring",
@@ -3899,7 +3899,7 @@ ExitCode PackagePlayer::CreateSwapChainAndFrames() {
             upload_desc.Format = DXGI_FORMAT_UNKNOWN;
             upload_desc.SampleDesc.Count = 1u;
             upload_desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-            if (FAILED(NW191_CALL("CreateCommittedResource", state->device->CreateCommittedResource(
+            if (FAILED(NW191_CALL("CreateFrameUpload", state->device->CreateCommittedResource(
                     &upload_heap, D3D12_HEAP_FLAG_NONE, &upload_desc,
                     D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
                     IID_PPV_ARGS(&frame.upload)))) ||
@@ -3975,7 +3975,7 @@ ExitCode PackagePlayer::CreateSwapChainAndFrames() {
         readback_desc.Format = DXGI_FORMAT_UNKNOWN;
         readback_desc.SampleDesc.Count = 1u;
         readback_desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-        if (FAILED(NW191_CALL("CreateCommittedResource", state->device->CreateCommittedResource(
+        if (FAILED(NW191_CALL("CreateTimestampReadback", state->device->CreateCommittedResource(
                 &readback_heap, D3D12_HEAP_FLAG_NONE, &readback_desc,
                 D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
                 IID_PPV_ARGS(&state->timestamp_readback))))) {
@@ -4010,7 +4010,7 @@ ExitCode PackagePlayer::RecreateRenderTargets() {
         state->rtv_heap->GetCPUDescriptorHandleForHeapStart();
     for (UINT index = 0u; index < package::kSwapChainBufferCount; ++index) {
         ID3D12Resource* buffer = nullptr;
-        if (FAILED(state->swapchain->GetBuffer(index, IID_PPV_ARGS(&buffer))) ||
+        if (FAILED(NW191_CALL("GetSwapchainBuffer", state->swapchain->GetBuffer(index, IID_PPV_ARGS(&buffer)))) ||
             buffer == nullptr) {
             return Fail(ExitCode::SwapChainCreationFailed, "swapchain",
                         "swapchain_buffer_unavailable", "buffer",
@@ -4019,7 +4019,7 @@ ExitCode PackagePlayer::RecreateRenderTargets() {
         }
         D3D12_CPU_DESCRIPTOR_HANDLE handle = rtv_start;
         handle.ptr += static_cast<SIZE_T>(index) * state->rtv_increment;
-        NW191_CALL("CreateRenderTargetView", state->device->CreateRenderTargetView(buffer, nullptr, handle));
+        NW191_CALL("CreateSwapchainRTV", state->device->CreateRenderTargetView(buffer, nullptr, handle));
         state->backbuffers[index] = buffer;
         state->rtv_handles[index] = handle;
     }
@@ -4063,7 +4063,7 @@ ExitCode PackagePlayer::RecreateRenderTargets() {
                         "GetResourceAllocationInfo rejected the display "
                         "texture");
         }
-        if (FAILED(NW191_CALL("CreateCommittedResource", state->device->CreateCommittedResource(
+        if (FAILED(NW191_CALL("CreateDisplayTexture", state->device->CreateCommittedResource(
                 &heap, D3D12_HEAP_FLAG_NONE, &desc,
                 D3D12_RESOURCE_STATE_COMMON, nullptr,
                 IID_PPV_ARGS(&state->display_texture)))) ||
@@ -4084,7 +4084,7 @@ ExitCode PackagePlayer::RecreateRenderTargets() {
         uav.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
         uav.Texture2D.MipSlice = 0u;
         uav.Texture2D.PlaneSlice = 0u;
-        NW191_CALL("CreateUnorderedAccessView", state->device->CreateUnorderedAccessView(
+        NW191_CALL("CreateDisplayUAV", state->device->CreateUnorderedAccessView(
             state->display_texture, nullptr, &uav,
             state->display_uav_cpu));
     }
@@ -5249,9 +5249,9 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                             "succeeded", "failed", "init.dispatch",
                             "initialization dispatch queue Signal failed");
             }
-            const ExitCode wait = WaitForFenceValue(
+            const ExitCode wait = NW191_RETIRE(WaitForFenceValue(
                 state->fence, fence_value, state->fence_event,
-                kFenceTimeoutMs);
+                kFenceTimeoutMs));
             if (wait != ExitCode::Success) return wait;
 #endif
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION

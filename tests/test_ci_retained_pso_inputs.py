@@ -174,6 +174,8 @@ def test_original_role_resolution_uses_owned_dispatch_not_shader_name(monkeypatc
     model.resources=[]
     plan=inputs.context_plan(model)
     assert len(plan["instructions"])==len(model.initialization)
+    resource=NS(resource_id=123,usage="dsv_srv",kind="texture2d",width=1920,height=1080,format="DXGI_FORMAT_D32_FLOAT")
+    assert inputs.context_resource(resource)=={"id":123,"sampler":False,"width":1920,"height":1080,"format":39,"flags":2,"minimum_bytes":1920*1080*4,"default_heap":True}
     assert [r["ordinal"] for r in plan["instructions"]]==list(range(len(model.initialization)))
     dispatch=next(op for op in model.initialization if op.opcode=="init.dispatch")
     changed=deepcopy(dispatch)

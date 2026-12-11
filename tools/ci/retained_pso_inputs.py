@@ -307,6 +307,46 @@ def instruction_digest(op):
     return sha(raw)
 
 
+def context_resource(res):
+    """Expected native descriptor fields from admitted package, not the trace.
+
+    Allocation extent is adapter-dependent; compare a logical lower bound, not
+    a fabricated exact GetResourceAllocationInfo result.
+    """
+    if res.usage=="sampler":
+        return {"id":res.resource_id,"sampler":True}
+    formats={"DXGI_FORMAT_R8G8B8A8_UNORM":28,"DXGI_FORMAT_R32G32B32A32_FLOAT":2,
+             "DXGI_FORMAT_R32_UINT":42,"DXGI_FORMAT_D32_FLOAT":40}
+    flags=4 if res.usage in ("uav","uav_srv") else 1 if res.usage in ("rtv","rtv_srv") else 2 if res.usage in ("dsv","dsv_srv") else 0
+    if res.kind=="buffer":
+        width,height,fmt=res.size_bytes,1,0
+        minimum=width
+    else:
+        width,height=res.width,res.height
+        fmt=39 if res.usage=="dsv_srv" else formats[res.format]
+        minimum=width*height*(16 if fmt==2 else 4)
+    return {"id":res.resource_id,"sampler":False,"width":width,"height":height,
+            "format":fmt,"flags":flags,"minimum_bytes":minimum,
+            "default_heap":res.usage not in ("upload","readback")}
+
+
+def context_setup(model):
+    """Independent expected Common window/descriptor/frame-ring setup."""
+    frame=getattr(model,"frame",())
+    present=any(op.opcode=="frame.present" for op in frame)
+    usages={r.usage for r in model.resources}
+    root_constants={values[1][1] for op in list(model.initialization)+list(frame)
+                    if op.opcode in ("frame.set_root_constants","frame.set_graphics_root_constants","init.set_root_constants")
+                    and len(values:=args(op))==3 and values[1][0]=="resource_ref"}
+    views=present or bool(usages&{"srv","uav","uav_srv","rtv_srv","dsv_srv"}) or any(
+        r.usage=="cbv" and r.resource_id not in root_constants for r in model.resources)
+    return {"present":present,"views":views,"sampler":"sampler" in usages,
+            "rtv":bool(usages&{"rtv","rtv_srv"}),"dsv":bool(usages&{"dsv","dsv_srv"}),
+            "upload":any(op.opcode in ("init.upload_resource","init.upload_history_state") for op in model.initialization)
+                     or any(h.initial_state for h in getattr(model,"history",())),
+            "allow_alias":not frame or frame[0].opcode!="frame.select_cue"}
+
+
 def context_plan(model):
     """Expected full stock INIT prefix from the independently admitted package."""
     import nwp_retained
@@ -337,11 +377,11 @@ def context_plan(model):
                              payload(ordinal,"pixel",ps,rid,shaders[ps].blob)]
         elif name=="init.create_resource":
             res=resources[values[0]]
-            row["resource"]={"id":res.resource_id,"sampler":res.usage=="sampler"}
+            row["resource"]=context_resource(res)
         elif name=="init.set_render_targets":
             retained_open=True
         rows.append(row)
-    return {"instructions":rows,"tail_retained_flush":retained_open}
+    return {"instructions":rows,"tail_retained_flush":retained_open,"setup":context_setup(model)}
 
 
 def inspect_profile(role, profile, members):
