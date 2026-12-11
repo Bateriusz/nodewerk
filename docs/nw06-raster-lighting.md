@@ -21,10 +21,19 @@ no dummy point and has no point-distance guard.
 Direction points **from the light toward the scene**. For a face with normal
 `(0,0,-1)`, direction `(0,0,1)` lights that face. The compiler normalizes finite
 packed binary32 components by dividing by their maximum magnitude before
-forming the length. Zero vectors and representable subnormal source components
-are rejected. Values that round to zero use the existing packed source rule;
+forming the length. Those intermediate operations use binary64; only the
+final normalized components round to binary32. Zero vectors and
+representable subnormal source components are rejected. Values that round
+to zero use the existing packed source rule;
 derived underflow components become canonical positive zero. Diffuse and
 ambient channels are in `[0,1]`, amplitude in `[0,4]`.
+
+Directional v2 accepts the native reader's ASCII decimal or hexadecimal
+numeric spellings, including signed values and exponents. Vector components
+may use commas; the scalar amplitude must remain one complete numeric token.
+Underscores, Unicode digits and a scalar trailing comma are rejected before
+conversion, consistently in Studio, Python validation and the native reader.
+The legacy operators keep their existing token rules.
 
 The directional term has no translation, range or attenuation. Ambient remains
 when diffuse faces away. Each material's color is its emission plus the point

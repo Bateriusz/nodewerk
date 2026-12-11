@@ -221,6 +221,7 @@ tools/nw20/sopho_trajectory.py text eol=lf
 # Neutral whole-film CI compares exact input and toolchain bytes across hosts.
 fixtures/whole_film/*.json text eol=lf
 fixtures/nw06/retained-clothing/silent-clock.song.json text eol=lf
+fixtures/nw06/raster-lighting/room-clock.song.json text eol=lf
 fixtures/whole_film/candytron-start004-raster/readme.md text eol=lf
 fixtures/whole_film/candytron-start004-raster/source-authority.json text eol=lf
 fixtures/whole_film/projection-translation/readme.md text eol=lf

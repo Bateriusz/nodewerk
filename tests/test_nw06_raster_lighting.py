@@ -6,6 +6,7 @@ import json
 import math
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 
@@ -149,6 +150,78 @@ def test_real_native_directional_numeric_admission_matches_packed_source(native_
         serialized, = [line.split()[2:] for line in light.splitlines()
                        if line.startswith("  param " + parameter + " ")]
         assert list(map(float.fromhex, serialized)) == list(map(float, value))
+
+
+@pytest.mark.parametrize("parameter,value,valid", [
+    pytest.param("direction", ["0", "0", "1e+1"], True, id="decimal-exponent"),
+    pytest.param("direction", ["0,0,0x1p0"], True, id="hex-vector-commas"),
+    pytest.param("direction", [".0", "+0.", "6."], True, id="signed-decimal"),
+    pytest.param("direction", ["0", "0", " 0x1p0"], True, id="native-leading-space"),
+    pytest.param("amplitude", ["0x1p+2"], True, id="hex-scalar"),
+    pytest.param("amplitude", ["+4.00000001"], True, id="rounded-scalar-bound"),
+    pytest.param("color", ["0x1p-1", "1.00000001", "-1e-50"], True, id="packed-color-bounds"),
+    pytest.param("direction", ["0", "0", "1_0"], False, id="underscore-vector"),
+    pytest.param("direction", ["0", "0", "１"], False, id="unicode-vector"),
+    pytest.param("direction", ["0 0 1"], False, id="quoted-vector-whitespace"),
+    pytest.param("direction", ["0", "0", "\u00a01"], False, id="unicode-whitespace"),
+    pytest.param("direction", ["0", "0", "0x1p"], False, id="incomplete-hex-exponent"),
+    pytest.param("amplitude", ["1,"], False, id="scalar-comma"),
+    pytest.param("amplitude", ["1_0"], False, id="underscore-scalar"),
+    pytest.param("amplitude", ["1 "], False, id="scalar-trailing-space"),
+    pytest.param("ambient", ["0", "0", "０"], False, id="unicode-ambient"),
+])
+def test_v2_numeric_tokens_agree_in_native_python_and_studio(native_helper, tmp_path, monkeypatch,
+                                                           parameter, value, valid):
+    monkeypatch.delenv("NODEWERK_NW03_TEST_DIGEST", raising=False)
+    document = load("neutral-directional")
+    document.nodes["directional"].params[parameter] = value
+    assert (compiler.validate_graph_document(document) == []) is valid
+    path = tmp_path / "tokens.nwgraph"
+    path.write_text(compiler.emit_semantic_graph_text(document), encoding="utf-8")
+    for command in ("validate", "digest"):
+        checked = native(native_helper, command, path)
+        assert checked.returncode == (0 if valid else 1), checked.stdout + checked.stderr
+    with compiler._verified_nw02_executable(native_helper.resolve(), native_helper.parent.resolve()):
+        session = editor.GraphEditorSession(load("neutral-directional"))
+        baseline = session.semantic_digest
+        original = deepcopy(session.document.nodes["directional"].params)
+        result = session.set_parameter("directional", parameter, value)
+        assert result.valid is valid
+        assert session.semantic_digest_canonical
+        saved = tmp_path / "studio.nwgraph"
+        if valid:
+            reopened = editor.GraphEditorSession.open(session.save(saved))
+            assert reopened.semantic_digest_canonical
+            assert native(native_helper, "validate", saved).returncode == 0
+            assert raster.lower_program(reopened.document).shaders
+        else:
+            assert session.semantic_digest == baseline
+            assert session.document.nodes["directional"].params == original
+            # A rejected parameter edit leaves the last valid snapshot as
+            # the editor's saveable document; malformed text must not leak.
+            reopened = editor.GraphEditorSession.open(session.save(saved))
+            assert reopened.semantic_digest == baseline and reopened.semantic_digest_canonical
+            assert reopened.document.nodes["directional"].params == original
+            assert native(native_helper, "validate", saved).returncode == 0
+            output = tmp_path / "rejected.nwp"
+            # The real public caller must reject source before DXC setup or
+            # any package publication, rather than fail only at export time.
+            with pytest.raises(compiler.CompilerError):
+                compiler.compile_package(path, output, dxc_executable="unused-invalid-source")
+            assert not output.exists()
+
+
+@pytest.mark.parametrize("direction,expected_bits", [
+    ((1, 1, 6), (0x3e261d5f, 0x3e261d5f, 0x3f792c0f)),
+    ((-1, 1, 6), (0xbe261d5f, 0x3e261d5f, 0x3f792c0f)),
+    ((3, 3, 18), (0x3e261d5f, 0x3e261d5f, 0x3f792c0f)),
+    ((1e-30, 0, 1e30), (0, 0, 0x3f800000)),
+])
+def test_direction_normalization_rounds_only_after_binary64_scaled_length(direction, expected_bits):
+    document = load("neutral-directional")
+    document.nodes["directional"].params["direction"] = list(map(str, direction))
+    actual = raster.read(document).directional["direction"]
+    assert tuple(struct.unpack("<I", struct.pack("<f", component))[0] for component in actual) == expected_bits
 
 
 @pytest.mark.parametrize("name,point,directional", [

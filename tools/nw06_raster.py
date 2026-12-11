@@ -63,6 +63,25 @@ def _tokens(node, name):
     return [word for token in node.params[name] for word in re.split(r"[,\s]+", token) if word]
 
 
+def _directional_numbers(raw, size, label):
+    # Match the native reader's finite numeric spellings for this new version.
+    # Only vectors split commas; a scalar such as "1," is not one number.
+    # Quoted whitespace is retained, just as in ParseDouble/SplitCommaTokens.
+    tokens = [part for token in raw for part in token.split(",") if part] if size > 1 else raw
+    if len(tokens) != size: fail(label, f"expected {size} components")
+    sign = r"[ \t\r\n\v\f]*[+-]?"
+    decimal = sign + r"(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
+    hexadecimal = sign + r"0[xX](?:[0-9a-fA-F]+(?:\.[0-9a-fA-F]*)?|\.[0-9a-fA-F]+)(?:[pP][+-]?[0-9]+)?"
+    values = []
+    for token in tokens:
+        try:
+            if re.fullmatch(decimal, token): values.append(float(token))
+            elif re.fullmatch(hexadecimal, token): values.append(float.fromhex(token))
+            else: fail(label, "expected native numeric spelling for zero or finite normal binary32")
+        except OverflowError: fail(label, "outside binary32")
+    return tuple(values)
+
+
 def node_values(node):
     """Strict flat descriptor validation shared by CLI, editor and lowering."""
     if node.version not in contract.OPERATOR_VERSIONS.get(node.operator_id, ("1.0.0",)):
@@ -91,9 +110,12 @@ def node_values(node):
             values[name] = packed if size != 1 else packed[0]
         else:
             size = int(typ[3:]) if typ.startswith("vec") else 1
-            if len(tokens) != size: fail(label, f"expected {size} components")
-            try: packed = tuple(float(t) for t in tokens)
-            except ValueError: fail(label, "expected numeric components")
+            if node.operator_id == "nw.light.directional" and node.version == "2.0.0":
+                packed = _directional_numbers(node.params[name], size, label)
+            else:
+                if len(tokens) != size: fail(label, f"expected {size} components")
+                try: packed = tuple(float(t) for t in tokens)
+                except ValueError: fail(label, "expected numeric components")
             values[name] = packed if size != 1 else packed[0]
     return values
 
@@ -111,7 +133,10 @@ def _directional(values):
     def derived(value):
         packed = struct.unpack("<f", struct.pack("<f", value))[0]
         return 0. if abs(packed) < 2**-126 else packed
-    scaled = tuple(derived(v / scale) for v in direction)
+    # R1 uses binary64 for both divisions and the scaled length. Round only
+    # the final normalized components; rounding the first division changes
+    # even a small ordinary direction such as (1, 1, 6).
+    scaled = tuple(v / scale for v in direction)
     length = math.sqrt(sum(v * v for v in scaled))
     return dict(direction=tuple(derived(v / length) for v in scaled),
                 color=_rgb(values["color"], "light.color"),
