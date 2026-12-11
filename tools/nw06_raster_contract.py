@@ -52,7 +52,7 @@ OPERATOR_VERSIONS = {
     "nw.scene.affine": frozenset({"1.0.0", "2.0.0"}),
     "nw.texture.channels15": frozenset({"1.0.0", "2.0.0"}),
     "nw.light.directional": frozenset({"1.0.0", "2.0.0"}),
-    "nw.render.raster_passes": frozenset({"1.0.0", "2.0.0"}),
+    "nw.render.raster_passes": frozenset({"1.0.0", "2.0.0", "3.0.0"}),
 }
 # Directional v1 is a generic instanced-renderer value. Do not put its ID in
 # RASTER_OPERATORS: doing so would select this closed route for legacy graphs.
@@ -63,6 +63,10 @@ VERSIONED_OPERATORS = {
         "image", "gpu", {**OPERATORS["nw.render.raster_passes"][2],
                           "light_aux": ("light", "cpu")},
         OPERATORS["nw.render.raster_passes"][3]),
+    ("nw.render.raster_passes", "3.0.0"): (
+        "image", "gpu", {**OPERATORS["nw.render.raster_passes"][2],
+                          "light_aux": ("light", "cpu")},
+        {**OPERATORS["nw.render.raster_passes"][3], "rgb_filter": "string"}),
 }
 
 
@@ -75,7 +79,7 @@ def is_raster_value(node):
 
 
 def optional_inputs(node):
-    if node.operator_id == "nw.render.raster_passes" and node.version == "2.0.0":
+    if node.operator_id == "nw.render.raster_passes" and node.version in ("2.0.0", "3.0.0"):
         return frozenset({"light_aux"})
     return OPTIONAL_INPUTS.get(node.operator_id, ())
 
@@ -83,3 +87,4 @@ def optional_inputs(node):
 INIT_FAMILY = "compute.nw06.raster_init"
 SURFACE_FAMILY = "graphics.nw06.raster_surface"
 OUTPUT_FAMILY = "compute.nw06.raster_output"
+SPATIAL_FAMILY = "compute.nw06.raster_spatial"

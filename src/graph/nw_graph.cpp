@@ -1826,7 +1826,8 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
             OptionalAuthoredParam(StringParam("projection_translation_track", ""))};
         registry.Register(std::move(schema));
     }
-    for (const SemanticVersion version : {SemanticVersion{1, 0, 0}, SemanticVersion{2, 0, 0}}) {
+    for (const SemanticVersion version : {SemanticVersion{1, 0, 0}, SemanticVersion{2, 0, 0},
+                                         SemanticVersion{3, 0, 0}}) {
         OperatorSchema schema = BaseOperator(
             "nw.render.raster_passes", OperatorKind::GpuPass,
             "Closed indexed LDR raster passes with explicit generated inputs",
@@ -1838,7 +1839,7 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
             Port("camera", LogicalType::Camera, Residency::Cpu),
             Port("light", LogicalType::Light, Residency::Cpu)};
         schema.version = version;
-        if (version.major == 2u) {
+        if (version == SemanticVersion{2, 0, 0} || version == SemanticVersion{3, 0, 0}) {
             schema.inputs.push_back(Port("light_aux", LogicalType::Light, Residency::Cpu));
         }
         schema.outputs = {ResourcePort("image", LogicalType::RenderImage,
@@ -1847,6 +1848,9 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
             RequiredParam(IntParam("duration_ticks", 0, true, 1.0, 4294967295.0)),
             RequiredParam(VectorParam("content_aspect", ParamType::Vec2)),
             OptionalAuthoredParam(StringParam("screen_layers", ""))};
+        if (version == SemanticVersion{3, 0, 0}) {
+            schema.params.push_back(RequiredParam(StringParam("rgb_filter", "")));
+        }
         schema.produces_resource = true;
         schema.resource_descriptor = RenderImageDescriptor();
         registry.Register(std::move(schema));
@@ -4232,6 +4236,16 @@ ParseResult ParseGraphText(std::string_view text,
                 continue;
             }
             std::vector<std::string> values(tokens.begin() + 2, tokens.end());
+            if (node.operator_id == "nw.render.raster_passes" &&
+                node.operator_version == SemanticVersion{3, 0, 0} &&
+                spec->type == ParamType::String && values.size() != 1u) {
+                result.diagnostics.push_back(MakeDiagnostic(
+                    DiagnosticCode::InvalidParameterType,
+                    "raster v3 parameter '" + spec->id + "' requires exactly one string value",
+                    source));
+                if (line_end == std::string_view::npos) break;
+                continue;
+            }
             if (schema->lowering_hook == kFilmCompositionLowering &&
                 ((spec->type == ParamType::String && values.size() != 1u) ||
                  (spec->type == ParamType::Float && values.size() == 1u &&
@@ -5567,21 +5581,24 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
                     source_node.operator_version == SemanticVersion{1, 0, 0};
                 const bool directional_v2 = source_node.operator_id == "nw.light.directional" &&
                     source_node.operator_version == SemanticVersion{2, 0, 0};
-                const bool raster_v2 = node.operator_id == "nw.render.raster_passes" &&
-                    node.operator_version == SemanticVersion{2, 0, 0};
+                const bool raster_mixed = node.operator_id == "nw.render.raster_passes" &&
+                    (node.operator_version == SemanticVersion{2, 0, 0} ||
+                     node.operator_version == SemanticVersion{3, 0, 0});
+                const std::string raster_label = node.operator_version == SemanticVersion{3, 0, 0}
+                    ? "raster v3" : "raster v2";
                 const bool raster_port = node.operator_id == "nw.render.raster_passes" &&
                     (input.port == "light" || input.port == "light_aux");
                 std::string light_error;
                 if (raster_port) {
-                    if (!(point_v1 || (raster_v2 && directional_v2))) {
-                        light_error = raster_v2
-                            ? "raster v2 light ports require point@1.0.0 or directional@2.0.0"
+                    if (!(point_v1 || (raster_mixed && directional_v2))) {
+                        light_error = raster_mixed
+                            ? raster_label + " light ports require point@1.0.0 or directional@2.0.0"
                             : "raster v1 light port requires point@1.0.0";
                     } else if (!raster_light_classes.insert(source_node.operator_id).second) {
-                        light_error = "raster v2 light ports require complementary point and directional classes";
+                        light_error = raster_label + " light ports require complementary point and directional classes";
                     }
                 } else if (directional_v2) {
-                    light_error = "directional@2.0.0 requires a raster_passes@2.0.0 light port";
+                    light_error = "directional@2.0.0 requires a raster_passes@2.0.0 light port or a raster_passes@3.0.0 light port";
                 }
                 if (!light_error.empty()) {
                     Diagnostic diagnostic = MakeDiagnostic(
@@ -5675,7 +5692,8 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
             // alone is sufficient for a normal full-length film.
             if (schema->id == "nw.film.compose" && port.id == "coda") continue;
             if (schema->id == "nw.material.raster_pass" && port.id == "previous") continue;
-            if (schema->id == "nw.render.raster_passes" && schema->version.major == 2u &&
+            if (schema->id == "nw.render.raster_passes" &&
+                (schema->version == SemanticVersion{2, 0, 0} || schema->version == SemanticVersion{3, 0, 0}) &&
                 port.id == "light_aux") continue;
             if (schema->id == "nw.render.retained_passes" &&
                 (port.id == "texture_aux" || port.id == "mesh_aux")) continue;

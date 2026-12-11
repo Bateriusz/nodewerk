@@ -1,5 +1,8 @@
 # Static directional and point raster lighting
 
+The opt-in [raster v3 RGB filter](nw06-raster-spatial.md) retains the light
+contracts described here and adds a frame-local branch after raster shading.
+
 `nw.render.raster_passes@2.0.0` accepts one static point light, one static
 directional light, or their mixture. The existing procedural box/subdivision,
 scene transforms, camera, ordered materials and projected-material tracks

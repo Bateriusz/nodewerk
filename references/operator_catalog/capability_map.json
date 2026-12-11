@@ -17,7 +17,8 @@
     "The dated materials-family NW42 update covers the authenticated Material15704 sampled INIT closure only; the global 2026-11-27 baseline and other families retain their existing scope.",
     "A family-specific dated review below overrides only that family; the global pinned revision remains the historical baseline for all other families.",
     "The 2026-12-11 NW43 motion review updates only rigid_transforms and timeline_curves for the selected Theta six-cube hierarchy. Its implementation pin is a local author-inspected revision; public publication, independent FINAL approval and Windows qualification remain separate.",
-    "The 2026-12-11 NW43 two-light review updates only the lights family and the selected Theta Light583/587 relation. The public Draft implementation pin is separate from independent FINAL review and Windows Stage D qualification; the global historical baseline and other family mappings remain unchanged."
+    "The 2026-12-11 NW43 two-light review updates only the lights family and the selected Theta Light583/587 relation. The public Draft implementation pin is separate from independent FINAL review and Windows Stage D qualification; the global historical baseline and other family mappings remain unchanged.",
+    "The dated NW44 frame-local RGB update changes only the postprocessing family and its selected GenThree start004 relation. Its public Draft PR is separate from pending final review and Windows/native qualification; the global historical baseline and other families retain their existing scope."
   ],
   "policy": {
     "authoring_semantics": "Backend-neutral authored functions; SDK/API/vendor names belong to capability-qualified lowering selection rather than artist-facing semantic node identities.",
@@ -177,6 +178,30 @@
         "design_url": "https://github.com/Bateriusz/nodewerk/issues/199#issuecomment-7617993899",
         "implementation_url": "https://github.com/Bateriusz/nodewerk/pull/201",
         "qualification": "Public Draft implementation; independent FINAL review and exact-head Windows Stage D qualification remain pending. Portable controls and Linux DXC validation are scoped separately."
+      },
+      {
+        "id": "nw44-start004-frame-local-rgb-filter",
+        "family": "postprocessing",
+        "relation": "partial_many_to_many_adaptation",
+        "reviewed_on": "2026-12-11",
+        "reference_engine": "GenThree",
+        "reference_revision": "8c8f82c2ae01133370e649bbc05916e7aceecadd",
+        "source_url": "https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L2837-L2889",
+        "source_closure": "Selected same-frame RenderID and ordered Blend4x filter chain, independent RGB tint subtraction and gain, additive recombination before the late keyed multiply.",
+        "nodewerk_operators": [
+          "nw.render.raster_passes@3.0.0"
+        ],
+        "realization": "Two owned frame-local RGB8 scratch textures, exact integer-code resampling and ordered two-store taps in the existing Common raster route.",
+        "limits": [
+          "Partial modern nearest-half-up RGB8 adaptation; historical binary64/floor investigations remain separately pinned.",
+          "No original-driver precision, full-demo equivalence, production promotion or physical performance claim.",
+          "Exact final published revision reviews and applicable Windows qualification remain pending in PR202."
+        ],
+        "source_refs": [
+          "nw44_frame_local_rgb_filter"
+        ],
+        "design_url": "https://github.com/Bateriusz/nodewerk/issues/200",
+        "implementation_url": "https://github.com/Bateriusz/nodewerk/pull/202"
       }
     ],
     "replacement_relations_note": "Explicit relations cover only their declared source closures and adaptations. Other family-level candidates and similar outputs remain unmapped; global reachable-demo extraction is still pending."
@@ -611,6 +636,21 @@
       "repository_contract": "docs/nw06-retained-images.md#independent-retained-light-rows-source-v6-wire-rdl5",
       "implementation_pull_request": "https://github.com/Bateriusz/nodewerk/pull/201",
       "qualification": "The pin contains the public core source6 capability. Complete implementation and independent FINAL/Windows Stage D qualification are separate gates."
+    },
+    {
+      "id": "nw44_frame_local_rgb_filter",
+      "kind": "pull_request_implementation",
+      "repository": "Bateriusz/nodewerk",
+      "url": "https://github.com/Bateriusz/nodewerk/pull/202",
+      "design_url": "https://github.com/Bateriusz/nodewerk/issues/200",
+      "path": "docs/nw06-raster-spatial.md",
+      "revision_scope": "Mutable Draft implementation; no unpublished local commit is represented as a public source pin.",
+      "locators": [
+        "Editable source and domain",
+        "Exact sampling and RGB8 stores",
+        "Owned resources and ordinary execution",
+        "Linking, projections and source proof"
+      ]
     }
   ],
   "families": [
@@ -1797,20 +1837,25 @@
       "title": "Postprocessing and color response",
       "existing_operator_ids": [
         "nw.post.bloom",
-        "nw.post.tonemap"
+        "nw.post.tonemap",
+        "nw.render.raster_passes"
       ],
-      "current_state": "restricted_fixture",
+      "current_state": "implemented",
       "coverage": {
         "current_capability": "partial",
-        "reference_mapping": "unreviewed"
+        "reference_mapping": "partial"
       },
       "current_scope": [
-        "Bloom and tonemapping have concrete shader/export implementations; the History export path supports downstream image post passes."
+        "The historical bloom/tonemap and History paths remain available with their pinned scope preserved in historical_baseline.",
+        "Opt-in raster_passes@3.0.0 admits one finite authored RGB recipe: same-frame content seed, ordered four-tap RGB filtering with two exact nearest-half-up RGB8 stores per pass, per-channel subtract/gain, and additive recombination before the existing late keyed screen layer.",
+        "The shared Common SM6.0 lowering owns two alternating RGBA8 SRV/UAV textures and explicit FRAME stages. Integer code arithmetic, ordinary Studio/source compilation, package readers, SDK helper closure and whole-film bank re-entry use the existing engine routes.",
+        "The selected GenThree start004 RenderID/Blend4x/subtract-gain chain is a partial modern adaptation, separately recorded below. Draft implementation is not final integration or a complete postprocessing-family claim."
       ],
       "limitations": [
-        "The fixed 3D exporter requires exactly one half-resolution bloom followed by one tonemap.",
-        "The available post stack is not the full blur, distortion, depth-of-field, grading and stylization vocabulary.",
-        "DLSS/denoising does not replace intentional artistic post effects."
+        "Closed finite RGB filtering does not introduce an arbitrary post DAG, programmable blend modes, animated filter recipes, external image inputs or cross-frame history.",
+        "The exact modern nearest-half-up RGB8 rule is not original-driver precision identity. It preserves the approved two-store and late-layer order within the declared adaptation.",
+        "Native filtered pixels, actual Windows executable export and independent exact-head qualification retain their named PR gates. Portable/source/DXC controls alone do not prove physical RTX behavior, performance or original-film fidelity.",
+        "This capability does not promote the Candytron production child or complete blur, distortion, depth-of-field and stylization vocabulary. Existing source clocks, standalone limits and physical acceptance remain separate."
       ],
       "proposed_semantics": [
         "Reuse bloom and tonemapping in general image composition.",
@@ -1827,7 +1872,8 @@
         "nw06_operator_contracts",
         "nw06_export",
         "nw09_export",
-        "nw13_issue_snapshot"
+        "nw13_issue_snapshot",
+        "nw44_frame_local_rgb_filter"
       ],
       "reference_query": {
         "terms": [
@@ -1845,7 +1891,27 @@
           "ColorGrade"
         ],
         "status": "Search hints only; not operator equivalence or reachable-demo usage."
-      }
+      },
+      "historical_baseline": {
+        "current_state": "restricted_fixture",
+        "current_scope": [
+          "Bloom and tonemapping have concrete shader/export implementations; the History export path supports downstream image post passes."
+        ],
+        "limitations": [
+          "The fixed 3D exporter requires exactly one half-resolution bloom followed by one tonemap.",
+          "The available post stack is not the full blur, distortion, depth-of-field, grading and stylization vocabulary.",
+          "DLSS/denoising does not replace intentional artistic post effects."
+        ],
+        "coverage": {
+          "current_capability": "partial",
+          "reference_mapping": "unreviewed"
+        },
+        "reviewed_on": "2026-11-27",
+        "reviewed_nodewerk_revision": "1c9e1559c8d43530c7b213461c6719b6aa43ae35"
+      },
+      "reviewed_on": "2026-12-11",
+      "implementation_url": "https://github.com/Bateriusz/nodewerk/pull/202",
+      "implementation_revision_scope": "Scoped Draft implementation; exact final-head reviews and Windows qualification remain pending."
     },
     {
       "id": "audio",

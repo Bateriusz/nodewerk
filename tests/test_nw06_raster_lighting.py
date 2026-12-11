@@ -65,6 +65,71 @@ def test_real_native_and_python_accept_the_same_light_bindings(native_helper, tm
     assert result.returncode == 0 and result.stdout.startswith("sha256:v1:")
 
 
+def spatial_document(name="neutral-mixed"):
+    document = load(name)
+    document.nodes["render"].version = "3.0.0"
+    document.nodes["render"].params["rgb_filter"] = [json.dumps({
+        "version": 1, "pool_extent": [1, 1], "input_gain_code": 255,
+        "passes": [{"offsets_q2": [[0, 0]] * 4, "weight_code": 0}],
+        "subtract_rgb8": [0, 0, 0], "output_gain_code": 255,
+    }, separators=(",", ":"))]
+    return document
+
+
+@pytest.mark.parametrize("name", ["neutral-stock-point", "neutral-directional", "neutral-mixed", "neutral-reversed"])
+def test_real_native_spatial_schema_keeps_complementary_light_bindings(native_helper, tmp_path, name):
+    document = spatial_document(name)
+    path = tmp_path / "spatial.nwgraph"
+    path.write_text(compiler.emit_semantic_graph_text(document))
+    result = native(native_helper, "validate", path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    original = native(native_helper, "digest", path)
+    assert original.returncode == 0 and original.stdout.startswith("sha256:v1:")
+    recipe = json.loads(document.nodes["render"].params["rgb_filter"][0])
+    recipe["output_gain_code"] = 128
+    document.nodes["render"].params["rgb_filter"] = [json.dumps(recipe, separators=(",", ":"))]
+    path.write_text(compiler.emit_semantic_graph_text(document))
+    changed = native(native_helper, "digest", path)
+    assert changed.returncode == 0 and changed.stdout != original.stdout
+
+
+@pytest.mark.parametrize("mutation", [
+    "missing-recipe", "unknown-parameter", "legacy-v1", "legacy-v2",
+    "future-minor", "future-patch", "future-major", "duplicate-point", "duplicate-directional",
+    "generic-directional",
+])
+def test_real_native_spatial_schema_rejects_unowned_recipe_and_light_contracts(native_helper, tmp_path, mutation):
+    document = spatial_document()
+    render = document.nodes["render"]
+    if mutation == "missing-recipe":
+        del render.params["rgb_filter"]
+    elif mutation == "unknown-parameter":
+        render.params["rgb_filter_extra"] = ["{}"]
+    elif mutation in {"legacy-v1", "legacy-v2", "future-minor", "future-patch", "future-major"}:
+        render.version = {"legacy-v1": "1.0.0", "legacy-v2": "2.0.0", "future-minor": "3.1.0",
+                          "future-patch": "3.0.1", "future-major": "4.0.0"}[mutation]
+        if mutation == "legacy-v1":
+            document = spatial_document("neutral-stock-point")
+            document.nodes["render"].version = "1.0.0"
+    elif mutation.startswith("duplicate-"):
+        target, source = ("directional", "point") if mutation == "duplicate-point" else ("point", "directional")
+        document.nodes[target] = deepcopy(document.nodes[source])
+        document.nodes[target].node_id = target
+    else:
+        light = document.nodes["directional"]
+        light.version = "1.0.0"
+        light.params = {key: light.params[key] for key in ("direction", "color")}
+    path = tmp_path / "spatial-invalid.nwgraph"
+    path.write_text(compiler.emit_semantic_graph_text(document))
+    for command in ("validate", "digest"):
+        result = native(native_helper, command, path)
+        assert result.returncode == 1, (mutation, command, result.stdout, result.stderr)
+        if mutation.startswith("duplicate-"):
+            assert "raster v3 light ports require complementary point and directional classes" in result.stdout + result.stderr
+        if mutation == "generic-directional":
+            assert "raster v3 light ports require point@1.0.0 or directional@2.0.0" in result.stdout + result.stderr
+
+
 @pytest.mark.parametrize("mutation,reason", [
     ("generic-v1-to-v2", "raster v2 light ports require"),
     ("generic-v1-to-v1", "raster v1 light port requires"),

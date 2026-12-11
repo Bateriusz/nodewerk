@@ -156,6 +156,33 @@ def test_raster_lighting_fixtures_keep_existing_core_owner_without_shipping_enro
     with pytest.raises(ValueError, match="unregistered authored input"):
         plan([folder + "unreviewed.nwgraph"])
 
+def test_raster_spatial_inputs_keep_the_bounded_core_owner_and_nonshipping_authority():
+    folder = "fixtures/nw06/raster-spatial/"
+    graphs = [folder + name + ".nwgraph" for name in (
+        "neutral-filter-a", "neutral-filter-b", "neutral-off", "source-filter")]
+    registry = json.loads((ROOT / "ci/production-targets.v1.json").read_bytes())
+    assert set(graphs) <= set(registry["reference_sources"])
+    for path in graphs + [folder + name for name in (
+            "neutral-recipe.json", "source-recipe.json", "r2-controls.json", "provenance.json")]:
+        selected = plan([path])
+        assert selected["groups"]["core"] and selected["jobs"]["windows-native-proofs"]
+        assert selected["jobs"]["portable-contracts"] and selected["release_samples"] == {}
+        assert selected["routing_error"] is None
+        assert not any("unclassified" in reason for reason in selected["reasons"].values())
+    with pytest.raises(ValueError, match="unregistered authored input"):
+        plan([folder + "unreviewed.nwgraph"])
+    driver = (ROOT / "tools/ci/bunt_raster_native.py").read_text()
+    assert '"fixtures/nw06/raster-spatial"' in driver
+    assert "spatial.compile_packages(" in driver and "spatial.verify_sources(" in driver
+    assert "COMMAND_SECONDS = 1500" in driver and "NATIVE_SECONDS = 360" in driver
+    assert "CLEANUP_SECONDS = 20" in driver
+    workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+    assert workflow.count("python tools/ci/bunt_raster_native.py") == 1
+    authoring = workflow.split("\n  windows-authoring:\n", 1)[1].split("\n  windows-release-samples:\n", 1)[0]
+    pe_test = "tests/test_nw06_raster_spatial_source.py::test_real_windows_spatial_studio_export_and_native_reader"
+    assert authoring.count(pe_test) == 1
+    assert authoring.index("NW08A_PLAYER_TEMPLATE=$template") < authoring.index(pe_test)
+
 def test_start004_routing_rejects_near_misses_and_unrelated_inputs():
     observe = _start004_steps()[2]
     for path in ("fixtures/whole_film/candytron-start004-raster/readme.md",
