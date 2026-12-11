@@ -186,8 +186,15 @@ def material_comparison_after(live):
     keys = [key for key in shots[0]["target_track"]["keys"] if key["tick"] == 540000]
     need(len(keys) == 1 and keys[0]["value"] == [-26.1, 5.4, -7.76],
          "room live after must contain the reviewed target key")
-    keys[0]["value"] = [-27.9, 7.36, -1.44]
-    projected = rewrite(live, {"  param scene": encode(encode(scene))})
+    # The scene document is stored as a quoted JSON string. Locate the exact
+    # raw key record and splice only its value; parsed/serialized bytes cannot
+    # prove that unrelated whitespace, duplicate fields, or line endings stayed put.
+    prefix = br'{\"interpolation\":\"smoothstep\",\"tick\":540000,\"value\":'
+    new = b"[-26.1,5.4,-7.76]"
+    record = prefix + new + b"}"
+    need(live.count(record) == 1, "room live after must contain the unique raw target record")
+    start = live.index(record) + len(prefix)
+    projected = live[:start] + b"[-27.9,7.36,-1.44]" + live[start + len(new):]
     need(digest(projected) == HISTORICAL_R11_SHA,
          "room live after differs beyond the reviewed target key")
     return projected

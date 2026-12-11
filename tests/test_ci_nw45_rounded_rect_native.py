@@ -52,17 +52,37 @@ def test_live_gallery_target_preserves_frozen_material_witnesses(source_control,
     with pytest.raises(ValueError, match="outside the selected material"):
         native.swatch_source(before, after)
 
+    def rejected_raw(raw, error):
+        assert raw != after
+        with monkeypatch.context() as pin:
+            pin.setattr(native, "LIVE_AFTER_SHA", native.digest(raw))
+            with pytest.raises(ValueError, match=error):
+                native.material_comparison_after(raw)
+
+    target = br'{\"interpolation\":\"smoothstep\",\"tick\":540000,\"value\":[-26.1,5.4,-7.76]}'
+    assert after.count(target) == 1 and after.endswith(b"\n")
+    for raw in (
+        after.replace(br'\"far\":39', br'\"far\": 39', 1),
+        after.replace(b"\n", b"\r\n"),
+        after[:-1],
+        after.replace(br'\"far\":39', br'\"far\":40,\"far\":39', 1),
+        after.replace(br'\"id\":\"the_terminal_gallery\"',
+                      br'\"id\":\"shadowed\",\"id\":\"the_terminal_gallery\"', 1),
+    ):
+        rejected_raw(raw, "differs beyond the reviewed target key")
+    for raw_target in (
+        target.replace(br'\"tick\":540000', br'\"tick\": 540000'),
+        target.replace(br'\"value\":', br'\"value\":[-1,4,0],\"value\":'),
+    ):
+        rejected_raw(after.replace(target, raw_target), "unique raw target record")
+
     def rejected(edit, error):
         _, _, scene, production = native.parsed(after)
         terminal = scene["cameras"][0]["shots"][-1]
         edit(scene, production, terminal)
         raw = native.rewrite(after, {"  param scene": native.encode(native.encode(scene)),
                                      "  param production": native.encode(native.encode(production))})
-        assert raw != after
-        with monkeypatch.context() as pin:
-            pin.setattr(native, "LIVE_AFTER_SHA", native.digest(raw))
-            with pytest.raises(ValueError, match=error):
-                native.material_comparison_after(raw)
+        rejected_raw(raw, error)
 
     rejected(lambda s,p,t: s["cameras"][0]["shots"].append(t.copy()), "one terminal gallery shot")
     rejected(lambda s,p,t: t["target_track"]["keys"].append(t["target_track"]["keys"][2].copy()),
