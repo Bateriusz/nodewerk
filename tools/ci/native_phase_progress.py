@@ -86,6 +86,7 @@ class Observer:
         self._work_started = None
         self._work_deadline = None
         self._native_fence_ms = None
+        self._command_limit = None
         self._worker = threading.Thread(target=self._drain, daemon=True)
         self._worker.start()
 
@@ -97,6 +98,14 @@ class Observer:
         self._work_started = started
         self._work_deadline = deadline
         self._native_fence_ms = native_fence_ms
+
+    def note_command_limit(self, error, failure, *, cap_owner):
+        """Keep typed provenance for this exact exception, without rendering it."""
+        if failure not in ("global-work-exhausted-before-start", "subprocess-timeout") or cap_owner not in (
+                "global-work", "subprocess-local", "unknown"):
+            self._invalid.set()
+            return
+        self._command_limit = error, failure, cap_owner
 
     def _emit(self, row):
         if self._closed.is_set():
@@ -139,8 +148,13 @@ class Observer:
                                              self._number(self._work_deadline - now)),
                    effective_remaining_ms=None)
         if error is not None:
-            row.update(failure=category(error), first_fault=self._first_fault,
-                       secondary=secondary, timeout_owner="unknown")
+            failure, cap_owner, expiry = category(error), "unknown", "unknown"
+            if self._command_limit is not None and error is self._command_limit[0]:
+                _, failure, cap_owner = self._command_limit
+                if failure == "global-work-exhausted-before-start":
+                    expiry = "global-work"
+            row.update(failure=failure, first_fault=self._first_fault, secondary=secondary,
+                       selected_timeout_cap_owner=cap_owner, timeout_owner=expiry)
         self._emit(row)
 
     def _make(self, phase, role, frame, tick, unit, deadline, effective):

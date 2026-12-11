@@ -874,7 +874,8 @@ def run(args, receipt, *, observer=None):
                 output = args.out / (role + ".nwp")
                 host.command([sys.executable, ROOT / "tools/nodewerkc.py", "compile-package", source, output,
                               "--dxc", args.dxc, "--report", args.out / (role + "-compile.json"),
-                              "--cache-dir", args.out / "shader-cache"], cwd=ROOT, log=args.out / (role + "-compile.log"))
+                              "--cache-dir", args.out / "shader-cache"], cwd=ROOT, log=args.out / (role + "-compile.log"),
+                             **({} if observer is None else {"observer": observer}))
                 packages[role] = output
                 models[role] = nwp.decode_package(output.read_bytes(), allow_dev=False)
                 if role not in ("linked", "legacy-color-linked", "actual-color-linked"):

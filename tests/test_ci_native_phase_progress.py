@@ -7,12 +7,14 @@ import subprocess
 import sys
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "tools/ci"), str(ROOT / "tools")]
 import bunt_film_native as capture
+import bunt_raster_native as host
 import native_phase_progress as progress
 
 
@@ -325,6 +327,107 @@ def test_observation_epoch_never_resets_when_stock_work_begins():
     observed = events(rows)[:-1]
     assert [r["elapsed_ms"] for r in observed] == [2000, 5000, 9000, 9000]
     assert [r["work_elapsed_ms"] for r in observed] == [None, 0, 4000, 4000]
+
+
+def test_work_exhaustion_at_stock_remaining_before_subprocess(tmp_path, monkeypatch):
+    rows = []
+    observer = progress.Observer(rows.append, clock=lambda: 400.)
+    observer.begin_work(40., 400.)
+    monkeypatch.setattr(host, "_command_deadline", 400.)
+    calls = []
+
+    def read_budget():
+        calls.append("clock")
+        return 400.
+
+    monkeypatch.setattr(host, "time", SimpleNamespace(monotonic=read_budget))
+    monkeypatch.setattr(host.subprocess, "run", lambda *a, **k: pytest.fail("subprocess attempted"))
+    for diagnostic in (None, observer):
+        log = tmp_path / ("stock.log" if diagnostic is None else "observed.log")
+        with pytest.raises(ValueError) as failed:
+            with progress.span(diagnostic, "package-compile", role="direct", deadline=400.):
+                host.command(["private-exe"], cwd=tmp_path, log=log,
+                             **({} if diagnostic is None else {"observer": diagnostic}))
+        assert str(failed.value) == "full native command work budget exhausted; cleanup reserve retained"
+    assert calls == ["clock", "clock"]
+    assert (tmp_path / "stock.log").read_bytes() == (tmp_path / "observed.log").read_bytes()
+    with pytest.raises(ValueError):
+        with observer.span("source-authority", deadline=400.):
+            host.remaining(1)
+    assert observer.finish()
+    failures = [r for r in events(rows) if r["event"] == "FAIL"]
+    assert failures[0]["failure"] == "global-work-exhausted-before-start"
+    assert failures[0]["selected_timeout_cap_owner"] == failures[0]["timeout_owner"] == "global-work"
+    assert failures[1]["failure"] == "verification-error"
+    assert failures[1]["selected_timeout_cap_owner"] == failures[1]["timeout_owner"] == "unknown"
+    assert not any("private-exe" in row for row in rows)
+
+
+@pytest.mark.parametrize("now,limit,budget,deadline,owner", [
+    (390., 360., 10., 400., "global-work"),
+    (40., 5., 5., 400., "subprocess-local"),
+    (395., 5., 5., 400., "unknown"),
+    (390., 360., 9., 399., "unknown"),
+])
+def test_stock_subprocess_timeout_reports_the_selected_cap_not_a_cause(
+        tmp_path, monkeypatch, now, limit, budget, deadline, owner):
+    rows = []
+    observer = progress.Observer(rows.append, clock=lambda: now)
+    observer.begin_work(40., 400.)
+    monkeypatch.setattr(host, "_command_deadline", deadline)
+    clock_reads, child_calls = [], []
+
+    def read_budget():
+        clock_reads.append(now)
+        return now
+
+    error = subprocess.TimeoutExpired(["private-exe"], budget)
+
+    def stock_child(args, **kw):
+        child_calls.append((args, kw["timeout"], kw["stderr"], kw["check"]))
+        raise error
+
+    monkeypatch.setattr(host, "time", SimpleNamespace(monotonic=read_budget))
+    monkeypatch.setattr(host.subprocess, "run", stock_child)
+    for diagnostic in (None, observer):
+        log = tmp_path / ("stock.log" if diagnostic is None else "observed.log")
+        with pytest.raises(subprocess.TimeoutExpired) as failed:
+            with progress.span(diagnostic, "package-compile", role="direct", deadline=400.):
+                host.command(["private-exe"], cwd=tmp_path, log=log, timeout=limit,
+                             **({} if diagnostic is None else {"observer": diagnostic}))
+        assert failed.value is error
+    assert clock_reads == [now, now]
+    assert child_calls == [(["private-exe"], budget, subprocess.STDOUT, False)] * 2
+    assert (tmp_path / "stock.log").read_bytes() == (tmp_path / "observed.log").read_bytes()
+    assert observer.finish()
+    failure = events(rows)[1]
+    assert failure["failure"] == "subprocess-timeout" and failure["selected_timeout_cap_owner"] == owner
+    assert failure["timeout_owner"] == failure["deadline_owner"] == "unknown"
+    assert failure["effective_remaining_ms"] is None
+    assert not any("private-exe" in row for row in rows)
+
+
+def test_child_value_error_is_not_mislabeled_as_budget_exhaustion(tmp_path, monkeypatch):
+    rows = []
+    observer = progress.Observer(rows.append, clock=lambda: 390.)
+    observer.begin_work(40., 400.)
+    monkeypatch.setattr(host, "_command_deadline", 400.)
+    monkeypatch.setattr(host, "time", SimpleNamespace(monotonic=lambda: 390.))
+    child_error = ValueError("private child error")
+
+    def unexpected_child_result(*args, **kwargs):
+        raise child_error
+
+    monkeypatch.setattr(host.subprocess, "run", unexpected_child_result)
+    with pytest.raises(ValueError) as failed:
+        with observer.span("package-compile", role="direct", deadline=400.):
+            host.command(["private-exe"], cwd=tmp_path, log=tmp_path / "stock.log", observer=observer)
+    assert failed.value is child_error
+    assert observer.finish()
+    failure = events(rows)[1]
+    assert failure["failure"] == "verification-error"
+    assert failure["selected_timeout_cap_owner"] == failure["timeout_owner"] == "unknown"
+    assert not any("private" in row for row in rows)
 
 
 def test_start_reaches_sink_before_blocking_operation_finishes():

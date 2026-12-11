@@ -25,11 +25,14 @@ separate work elapsed time (unset before stock work starts). They also show the 
 work/fence configuration and work remainder. Mixed phases (including
 synchronous pipe writes or legacy shutdown waits) are not claimed to have
 a single enforced cap. The trace describes global work remainder, not a
-verified effective deadline for a phase or a failure owner. Both shared
-helpers and their existing predicates are unchanged by this observer
-repair; preparation, subprocess and native expiry ownership remain unknown.
-The new records do not infer ownership from a caller hint or exception
-message. No
+verified effective deadline for a phase. For start004 package compilation
+only, `selected_timeout_cap_owner` identifies the observed stock subprocess
+timeout input (global work budget or per-command limit; a tie is unknown).
+A subprocess timeout's cause remains unknown. If the stock budget check
+rejects compilation before spawning, it identifies global exhaustion only
+when established by that check. Other preparation, replay and native expiry
+ownership remain unknown. Records do not infer ownership from a caller hint
+or exception message. No
 commands, paths, output streams, environment, exceptions or raw proof bytes
 are copied into the new records. Nested phase durations are not additive to
 elapsed time. Before cleanup, the parent records the observed initial

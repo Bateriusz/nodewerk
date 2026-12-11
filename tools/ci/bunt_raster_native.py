@@ -68,19 +68,39 @@ def phase(receipt, name):
     receipt["phase"], receipt["_phase_started"] = name, now
 
 
-def remaining(limit):
-    seconds = min(limit, _command_deadline - time.monotonic())
+def remaining(limit, *, selected=None):
+    deadline = _command_deadline
+    work_left = deadline - time.monotonic()
+    seconds = min(limit, work_left)
+    if selected is not None:
+        selected.append((limit, work_left, deadline))
     need(seconds > 0, "full native command work budget exhausted; cleanup reserve retained")
     return seconds
 
 
-def command(args, *, cwd, log, timeout=360):
+def command(args, *, cwd, log, timeout=360, observer=None):
     """Keep the actual command and both output streams, including failures."""
     with Path(log).open("w", encoding="utf-8") as out:
         out.write(json.dumps([str(a) for a in args]) + "\n")
         out.flush()
-        result = subprocess.run([str(a) for a in args], cwd=cwd, stdout=out,
-                                stderr=subprocess.STDOUT, timeout=remaining(timeout), check=False)
+        selected = [] if observer is not None else None
+        try:
+            result = subprocess.run([str(a) for a in args], cwd=cwd, stdout=out,
+                                    stderr=subprocess.STDOUT,
+                                    timeout=(remaining(timeout) if selected is None else
+                                             remaining(timeout, selected=selected)), check=False)
+        except (ValueError, subprocess.TimeoutExpired) as error:
+            if selected:
+                local, work_left, deadline = selected[0]
+                known_work_budget = deadline == observer.work_deadline
+                if isinstance(error, subprocess.TimeoutExpired):
+                    owner = ("global-work" if work_left < local and known_work_budget else
+                             "subprocess-local" if local < work_left else "unknown")
+                    observer.note_command_limit(error, "subprocess-timeout", cap_owner=owner)
+                elif known_work_budget and work_left <= 0 < local:
+                    observer.note_command_limit(error, "global-work-exhausted-before-start",
+                                                cap_owner="global-work")
+            raise
     need(result.returncode == 0, f"command failed ({result.returncode}); see {Path(log).name}")
 
 
