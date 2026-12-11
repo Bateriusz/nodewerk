@@ -179,3 +179,77 @@ def test_colored_native_registry_edit_save_and_ordinary_package(tmp_path, monkey
         assert model.initialization == list(leaf.initialization)
         assert model.frame[:-1] == list(leaf.frame_body)
         assert model.flags == 0  # Test PE/DXIL; actual Windows witness is separate.
+
+
+def test_source_fade64_low_bits_preserve_color_and_alpha_lane_order():
+    sys.path.insert(0, str(ROOT / "tools/ci"))
+    import channels15_reference as reference
+    assert reference.expand((1, 2, 127, 255)) == (128, 257, 16319, 32767)
+    before, target = reference.expand((0, 1, 2, 3)), reference.expand((4, 5, 6, 7))
+    assert reference.fade64(before, target, 0) == (0, 126, 256, 384)
+    assert reference.fade64(before, target, 65534) == (512, 640, 770, 898)
+    half = reference.fade64(reference.expand((16, 32, 48, 255)),
+                            reference.expand((208, 176, 32, 255)), 32768)
+    assert half == (14392, 13364, 5140, 32764)
+    assert tuple(value >> 7 for value in half) == (112, 104, 40, 255)
+    assert reference.fade64((0,) * 4, (32767,) * 4, 65534) == (32766,) * 4
+    assert reference.fade64((32767,) * 4, (0,) * 4, 65534) == (0,) * 4
+    assert reference.interpolate((32766, 0, 257, 385), (0, 32766, 128, 899), 32768) == (16382, 16382, 191, 641)
+
+
+def test_independent_source_level0_controls_match_frozen_low_bits():
+    sys.path.insert(0, str(ROOT / "tools/ci"))
+    import channels15_reference as reference
+    bitmap = SPEC["bitmap"]
+    for row in bitmap["native_level0_controls"]:
+        measured = reference.level0(bitmap["recipe"], (row["x"], row["y"]), bitmap["q16_inverse"])
+        assert measured == tuple(row["rgba15"])
+        assert tuple(value >> 7 for value in measured) == tuple(row["rgba8"])
+    for row in SPEC["neutral"]["interior_rois"]:
+        x0, y0, x1, y1 = row["bounds"]
+        for x, y in ((x0, y0), (x1 - 1, y1 - 1)):
+            measured = reference.hard_pixel(SPEC["neutral"]["recipe"], x, y)
+            assert tuple(value >> 7 for value in measured) == tuple(row["rgba8"])
+    assert reference.hard_pixel(SPEC["neutral"]["recipe"], *SPEC["neutral"]["base_pixel"]) == (2056, 4112, 6168, 32767)
+
+
+@pytest.mark.parametrize("rotated", [False, True])
+def test_colored_merge_blur_affine_and_invariance_reuse_unchanged_filters(rotated):
+    # Both colors use the identical geometric program and scratch parity as
+    # a v1 source. Only Work may change; every filter/store/mip remains exact.
+    colored = deepcopy(SPEC["neutral"]["recipe"])
+    colored.update(width=16, height=16, blur=[.0625, .0625])
+    branch = colored["branches"][0]
+    branch["rectangles"] = [dict(center=[.25, .5], radius=[0, 0], half_size=[.125, .5],
+                                  alpha=.5, power=.25, rgba8=[19, 133, 241, 73])]
+    branch["transforms"] = [[.125 if rotated else 0, 1, 1, .5, .5, 0]]
+    peer = deepcopy(branch)
+    peer["base_rgba8"] = [31, 1, 3, 5]
+    colored["branches"].append(peer)
+    colored["transforms"] = [[0, 1.25, .75, .125, .25, 3]]
+    legacy = deepcopy(colored)
+    for row in legacy["branches"]:
+        del row["base_rgba8"]
+        row["rectangles"] = [[*r["center"], *r["radius"], *r["half_size"], r["alpha"], r["power"]]
+                             for r in row["rectangles"]]
+    before = list(images.stages(multipart.image_recipe(legacy), 25))
+    after = list(images.stages(multipart.image_recipe(colored, "2.0.0"), 25))
+    assert [(s.entry, s.slots, s.threads) for s in before] == [(s.entry, s.slots, s.threads) for s in after]
+    assert sum(a.entry == "RasterWorkCS" for a in after) == 2
+    assert sum(a.entry == "RasterFilterCS" for a in after) == 8
+    for a, b in zip(before, after, strict=True):
+        if a.entry == "RasterWorkCS":
+            assert a.source != b.source
+            assert ("if(pixel.y!=0)return;" in b.source) is not rotated
+        else:
+            assert a.source == b.source
+    sys.path.insert(0, str(ROOT / "tools/ci"))
+    import channels15_reference as reference
+    assert reference.merge((32766, 0, 257, 385), (128, 32766, 128, 899)) == (32767, 32766, 385, 1284)
+    row = tuple(reference.expand((i, 10, 200, 64)) for i in range(16))
+    blurred = reference.blur_row(reference.blur_row(row, .0625), .0625)
+    blurred = reference.blur_row(reference.blur_row(blurred, .0625, vertical=True), .0625, vertical=True)
+    # Red's periodic border goes 684 -> 684 -> 683 -> 682; its interior
+    # goes 1027 -> 1027 -> 1026 -> 1025 through the four source passes.
+    assert blurred[0] == (682, 1281, 25696, 8220)
+    assert blurred[8] == (1025, 1281, 25696, 8220)

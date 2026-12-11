@@ -203,7 +203,8 @@ def check_rendered(event, tick):
 
 def capture_session(reader, package, ticks, folder, receipt, deadline, *, source=False, validation=False,
                     extent=(WIDTH, HEIGHT), frame_budget=16, reload_after_first=None,
-                    offline_frame_wait_ms=None, observe_native_failure=False, observation_role=None):
+                    offline_frame_wait_ms=None, observe_native_failure=False, observation_role=None,
+                    on_frame=None):
     """Do not enqueue another frame until the current result/capture is valid."""
     need(offline_frame_wait_ms is None or
          (type(offline_frame_wait_ms) is int and 1 <= offline_frame_wait_ms <= 360000), "invalid offline frame wait")
@@ -309,6 +310,8 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
                 measured = scan_capture(capture_path, source_tick=tick if source else None, extent=extent)
                 body["captures"].append({"tick": tick, **measured})
                 receipt["frames_captured"] += 1
+                if on_frame is not None:
+                    on_frame(tick, capture_path)
             if journal is not None:
                 journal.quit("normal")
             send("quit")

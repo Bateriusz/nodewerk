@@ -310,6 +310,7 @@ emit(event="ready",package_sha256=sha(),adapter_identity_queried=True,**adapter)
 count=0
 for line in sys.stdin:
  cmd=line.strip()
+ print(cmd,file=sys.stderr,flush=True)
  if cmd.startswith("load "):
   p=Path(cmd[5:]);recreate=p.name=="recreate"
   emit(event="reload",ok=True,requires_device_recreation=recreate,exit_code=0,package_sha256=sha(),
@@ -327,19 +328,31 @@ for line in sys.stdin:
     initial=tmp_path/"original";initial.write_bytes(b"original")
     popen=subprocess.Popen
     monkeypatch.setattr(native.subprocess,"Popen",lambda argv,**kw:popen([sys.executable,*argv],**kw))
-    for mode in ("edited","recreate","partial"):
+    for mode in ("edited","recreate","partial","predicate"):
         altered=tmp_path/mode;altered.write_bytes(mode.encode())
         receipt={"sessions":[],"frames_submitted":0,"frames_captured":0}
         folder=tmp_path/("capture-"+mode)
         def run():
+            def reject_first(tick,path):
+                assert tick==146086 and path.name=="before-edit.rgba32f"
+                assert path.read_bytes()==struct.pack("<4f",0,0,0,1)
+                raise ValueError("first semantic predicate failed")
             return native.capture_session(driver,initial,(146086,146086),folder,receipt,time.monotonic()+10,
-                                          extent=(1,1),frame_budget=4,reload_after_first=(altered,94))
+                                          extent=(1,1),frame_budget=4,reload_after_first=(altered,94),
+                                          on_frame=reject_first if mode=="predicate" else None)
         if mode=="edited":
             session=run()
             assert [r["event"] for r in session["events"]]==["ready","rendered","reload","rendered","shutdown"]
             assert [r["sha256"] for r in session["captures"]]==[
                 native.digest(folder/"before-edit.rgba32f"),native.digest(folder/"tick_146086.rgba32f")]
             assert session["captures"][0]["sha256"]!=session["captures"][1]["sha256"]
+        elif mode=="predicate":
+            with pytest.raises(ValueError,match="first semantic predicate failed"):run()
+            assert receipt["frames_submitted"]==receipt["frames_captured"]==1
+            assert (folder/"before-edit.rgba32f").read_bytes()==struct.pack("<4f",0,0,0,1)
+            assert (folder/"stderr.log").read_text().splitlines()==["render 146086","quit"]
+            assert [e["event"] for e in json.loads((folder/"events.json").read_bytes())]==["ready","rendered"]
+            assert receipt["sessions"][0]["captures"][0]["sha256"]==native.digest(folder/"before-edit.rgba32f")
         else:
             with pytest.raises(ValueError,match="replay the full bank"):run()
             assert receipt["frames_submitted"]==receipt["frames_captured"]==1

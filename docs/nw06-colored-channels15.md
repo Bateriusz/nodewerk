@@ -84,6 +84,6 @@ the accepted Stage A scope and independent design dispositions.
 Its ordinary minified display uses the legacy consumer mips. Only selected
 level-0 producer values are the BWSquare parity claim. The source material,
 lighting, geometry placement and full Gen2 composition remain outside this
-increment. The planned native check uses the existing Bunt/Theta reader and
-the existing `windows-native-proofs` job; portable export checks do not claim
-DXIL compilation or native execution.
+increment. The [bounded native witness](ci/channels15-native.md) uses the
+existing Bunt/Theta reader and the existing `windows-native-proofs` job;
+portable export checks do not claim DXIL compilation or native execution.
