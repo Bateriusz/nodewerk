@@ -185,12 +185,19 @@ jobs:
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         cmake --build build/nw191/native --target nw191_pso_probe nw191_context nw191_dxil_validate --parallel 2
         exit $LASTEXITCODE
+    - name: Enforce measured DXC budget and execute early neutral WARP witness
+      timeout-minutes: 2
+      env:
+        NW_CI_CONTEXT: ${{ steps.authorize.outputs.identity }}
+      run: |
+        python tools/ci/retained_pso_build.py gate --archives build/nw191/archives --bundle build/nw191/bundle --work build/nw191/measure --native build/nw191/native --python-zip build/nw191/python.zip
+        exit $LASTEXITCODE
     - name: Prepare all historical, matched and scaling inputs in one bundle
       timeout-minutes: 9
       env:
         NW_CI_CONTEXT: ${{ steps.authorize.outputs.identity }}
       run: |
-        python tools/ci/retained_pso_build.py build --archives build/nw191/archives --bundle build/nw191/bundle --work build/nw191/work --native build/nw191/native --python-zip build/nw191/python.zip
+        python tools/ci/retained_pso_build.py build --archives build/nw191/archives --bundle build/nw191/bundle --work build/nw191/work --native build/nw191/native --python-zip build/nw191/python.zip --measurement build/nw191/measure
         exit $LASTEXITCODE
     - name: Independently replay exact source roles, native readers and DXIL
       id: verify_closure
@@ -198,18 +205,19 @@ jobs:
       env:
         NW_CI_CONTEXT: ${{ steps.authorize.outputs.identity }}
       run: |
-        python tools/ci/retained_pso_build.py verify --archives build/nw191/archives --bundle build/nw191/bundle --work build/nw191/verify --native build/nw191/native --python-zip build/nw191/python.zip
+        python tools/ci/retained_pso_build.py verify --archives build/nw191/archives --bundle build/nw191/bundle --work build/nw191/verify --native build/nw191/native --python-zip build/nw191/python.zip --measurement build/nw191/measure
         exit $LASTEXITCODE
     - name: Actual PowerShell 5.1 and bounded explicit WARP controls
-      timeout-minutes: 10
+      timeout-minutes: 8
       shell: pwsh
       run: |
         $smoke = Join-Path $env:RUNNER_TEMP ('NW191 Polish ' + [char]0x0142 + ' fixture')
         Copy-Item build/nw191/bundle $smoke -Recurse
         $script = Join-Path $smoke 'Run-Diagnostics.ps1'
+        $preflight = (Resolve-Path build/nw191/measure).Path
         Push-Location $env:RUNNER_TEMP
         try {
-          powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script -Smoke
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script -Smoke -Preflight $preflight
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         } finally { Pop-Location }
         Remove-Item $smoke -Recurse -Force

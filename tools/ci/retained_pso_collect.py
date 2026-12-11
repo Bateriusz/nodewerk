@@ -96,6 +96,12 @@ def verify_bundle(root):
          "wrong diagnostic bundle identity")
     need(m["files"]==inventory(root),"bundle integrity mismatch")
     batch.validate_plan(json_object((root/"plan.json").read_bytes()))
+    measurement=json_object((root/"measurement.json").read_bytes())
+    need(measurement["identity"]==m["identity"] and
+         measurement["decision"]==batch.measured_gate(measurement["samples"],measurement["neutral"]) and
+         measurement["decision"]["decision"]=="PROCEED" and
+         measurement["staged_decision"]==batch.measured_gate(measurement["samples"],measurement["neutral"],historical_bytes=measurement["historical_bytes"]) and
+         measurement["staged_decision"]["decision"]=="PROCEED","measured gate receipt differs")
     e=json_object((root/"execution.json").read_bytes())
     need(set(e["cases"])=={c.id for c in batch.CASES} and set(e["hosted"])==roles.HOSTED and not set(e["cases"])&set(e["hosted"]),"incomplete/disjoint case inventory")
     for id_,row in {**e["cases"],**e["hosted"]}.items():
@@ -940,11 +946,32 @@ def hosted_witness_ok(row,result):
     return result["status"]=="PASS" and exit_code==0
 
 
-def smoke(root,private,scratch,e):
-    # All actual matched neutral and semantic-negative arms on explicit WARP.
+def recheck_early_neutral(root,row,preflight):
+    """Reclassify the already-run N01 against the final independently verified
+    role, exact executable and payload bytes. Do not execute it a second time."""
+    id_="host-N01";scratch=preflight/"neutral-witness";private=preflight/"neutral-private"
+    measured=json_object((root/"measurement.json").read_bytes())
+    record=json_object((preflight/"decision.json").read_bytes())
+    need(all(measured[k]==v for k,v in record.items()),"early measurement differs from final manifest")
+    need(row==json_object((preflight/"neutral-row.json").read_bytes()),"early neutral role differs")
+    operands=roles.read_spec(root,row)
+    paths={row["argv"][0],row["argv"][2],row["expected"]["bytes"],row["expected"]["mask"]}
+    paths.update(op[-1] for op in operands if op[0] in ("R","P"))
+    need(all(witness_bytes(root/path,limit=64*1024**2)==witness_bytes(scratch/path,limit=64*1024**2) for path in paths),
+         "early neutral input differs from final role")
+    p=json_object((private/"logs"/(id_+".process.json")).read_bytes())
+    result=classify(id_,row,scratch,private,p,None,{},controls_for(id_,[]))
+    need(hosted_witness_ok(row,result) and result["readback"]==record["neutral"]["readback"] and
+         p==record["neutral"]["process"],"early neutral receipt differs")
+    return result
+
+
+def smoke(root,private,scratch,e,preflight):
+    # host-N01 already executed in the same measured gate before generation.
+    # Authenticate its exact receipt and execute the seven remaining arms.
     for id_,row in e["hosted"].items():
         print("NW191 hosted",id_,flush=True)
-        r=execute(id_,row,scratch,private,90,None,{},True)
+        r=recheck_early_neutral(root,row,preflight) if id_=="host-N01" else execute(id_,row,scratch,private,90,None,{},True)
         need(hosted_witness_ok(row,r),"required WARP witness did not execute or meet its checked disposition")
     # Actual bundled interpreter/Job Object timeout with a live grandchild.
     code="import subprocess,sys,time;subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)']);time.sleep(60)"
@@ -963,7 +990,10 @@ def main():
     parser.add_argument("--bundle",type=Path,required=True)
     parser.add_argument("--smoke",action="store_true")
     parser.add_argument("--recover",type=Path)
+    parser.add_argument("--preflight",type=Path)
     args=parser.parse_args()
+    if args.smoke != (args.preflight is not None):
+        parser.error("--preflight is required only for hosted smoke")
     root=args.bundle.resolve()
     start=time.monotonic();deadline=start+batch.TOTAL
     if args.recover:
@@ -982,7 +1012,7 @@ def main():
         m,digest,e=verify_bundle(root)
         private=Path(tempfile.mkdtemp(prefix="nw191-private-",dir=root.parent))
         scratch=setup(root,private,m)
-        smoke(root,private,scratch,e)
+        smoke(root,private,scratch,e,args.preflight.resolve())
         shutil.rmtree(private)
         return
     # Authenticate the manifest before binding recovery identity, then create

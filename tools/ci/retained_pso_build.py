@@ -449,6 +449,7 @@ def build(args):
     work=args.work.resolve();out=args.bundle.resolve()
     out.parent.mkdir(parents=True,exist_ok=True);work.mkdir(parents=True,exist_ok=True)
     receipt=originals.stage_originals(args.archives.resolve(),out)
+    stage_measurement(args,out)
     native_verify(out,args.native/"nw191_context.exe")
     builder=Builder(out,work/"compile",args.native/"nw191_dxil_validate.exe")
     builder.generate(receipt)
@@ -473,6 +474,7 @@ def verify(args):
     out=args.bundle.resolve();args.work.resolve().mkdir(parents=True,exist_ok=True);other=args.work.resolve()/"independent"
     need(not other.exists(),"independent staging must be fresh")
     receipt=originals.stage_originals(args.archives.resolve(),other)
+    stage_measurement(args,other)
     native_verify(other,args.native/"nw191_context.exe")
     builder=Builder(other,args.work.resolve()/"independent-compile",args.native/"nw191_dxil_validate.exe")
     builder.generate(receipt)
@@ -509,32 +511,114 @@ def verify(args):
     print("NW191 independent exact-source/variant/native-reader/runtime verification succeeded",flush=True)
 
 def measure(args):
-    """Bounded real-tool preflight in the same workflow, before the native build."""
-    from time import monotonic
+    """Bounded real-tool preflight in the same workflow, before native build."""
     identity=context()
     need(identity.get("profile")==batch.PROFILE,"wrong diagnostic profile")
     dxc=compiler.resolve_dxc()
     need(dxc and compiler.PINNED_DXC_VERSION in compiler.query_dxc_version(dxc),"pinned DXC not available")
-    red,_=source_scenes()
+    red,_=source_scenes();samples={}
+    work=args.work.resolve()
     for name,scene in (("neutral",sweep_neutral()),("red",red)):
-        start=monotonic()
+        start=time.monotonic()
         static,_,_,_=variants.generate(scene)
-        path=args.work.resolve()/name/"shader.dxil";path.parent.mkdir(parents=True,exist_ok=True)
+        path=work/name/"shader.dxil";path.parent.mkdir(parents=True,exist_ok=True)
         shader=compiler.GeneratedShader("nw191-measure-"+name,"RetainedProducerCS","cs_6_0","compute.nw06.retained_init",static,(),"",())
         result=compiler.compile_generated_shader(shader,path,dxc_executable=dxc,optimization="O2")
-        need(len(result["blob"])>0,"empty measured DXIL")
-        print(f"NW191 measure {name}: {len(result['blob'])} bytes in {monotonic()-start:.3f}s",flush=True)
+        raw=result["blob"];source=static.encode("utf-8")
+        need(0<len(raw)<=16*1024**2 and 0<len(source)<=16*1024**2,"measured payload outside bound")
+        need(path.read_bytes()==raw,"measured compiler output differs")
+        (path.parent/"shader.hlsl").write_bytes(source)
+        samples[name]={"seconds":time.monotonic()-start,"dxil_bytes":len(raw),"dxil_sha256":sha(raw),
+                       "hlsl_bytes":len(source),"hlsl_sha256":sha(source)}
+        print("NW191 measured DXC "+name+": "+json.dumps(samples[name],sort_keys=True),flush=True)
+    dump(work/"samples.json",{"identity":identity,"samples":samples})
+
+
+def gate(args):
+    """Run the already-planned host-N01 early, before the remaining variants."""
+    import retained_pso_collect as collector
+    work=args.work.resolve();identity=context()
+    measured=json.loads((work/"samples.json").read_bytes())
+    need(measured["identity"]==identity and set(measured["samples"])=={"neutral","red"},"measurement identity differs")
+    samples=measured["samples"]
+    dxc=compiler.resolve_dxc()
+    need(dxc and compiler.PINNED_DXC_VERSION in compiler.query_dxc_version(dxc),"pinned DXC not available")
+    dll=Path(dxc).parent/"dxcompiler.dll"
+    for name,row in samples.items():
+        path=work/name/"shader.dxil";source=path.parent/"shader.hlsl"
+        need(path.stat().st_size==row["dxil_bytes"] and sha(path.read_bytes())==row["dxil_sha256"] and
+             source.stat().st_size==row["hlsl_bytes"] and sha(source.read_bytes())==row["hlsl_sha256"],"measured sample custody differs")
+        start=time.monotonic()
+        run([args.native/"nw191_dxil_validate.exe",dll,path],timeout=30)
+        ir=run([dxc,"-dumpbin",path],timeout=30)
+        row.update(validation_seconds=time.monotonic()-start,ir_bytes=len(ir))
+    preliminary=batch.measured_gate(samples)
+    print("NW191 preliminary measured decision: "+json.dumps(preliminary,sort_keys=True),flush=True)
+    if any(x!="neutral_warp_missing" for x in preliminary["reasons"]):
+        dump(work/"decision.json",{"identity":identity,"samples":samples,"neutral":None,"decision":preliminary})
+        raise ValueError("measured DXC budget does not admit remaining variants")
+    scratch=work/"neutral-witness";scratch.mkdir()
+    private=work/"neutral-private";(private/"logs").mkdir(parents=True)
+    (scratch/"work").mkdir()
+    scene=sweep_neutral();static,_,_,_=variants.generate(scene)
+    need(sha(static.encode("utf-8"))==samples["neutral"]["hlsl_sha256"],"neutral measured source differs")
+    expected,mask=reference.generate(scene)
+    def put(name,data):
+        path=scratch/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(data);return name
+    def blob(data,suffix):return put(roles.blob(data,suffix),data)
+    a=blob(root([("vertices","uav",0),("indices","uav",1)]),".root")
+    dxil=blob((work/"neutral/shader.dxil").read_bytes(),".dxil")
+    raw=blob(expected,".geometry");m=blob(mask,".mask")
+    exe="bin/nw191_pso_probe.exe";put(exe,(args.native/"nw191_pso_probe.exe").read_bytes())
+    id_="host-N01"
+    spec="specs/"+id_+".txt"
+    put(spec,("\n".join(" ".join(op) for op in roles.simple_pair(a,dxil)+
+        [["D","geometry",str(len(mask)),"-","work/"+id_+".bin"]])+"\n").encode("ascii"))
+    row={"argv":[exe,"WARP",spec,"hold"],"kind":"probe","expected":{"kind":"geometry","bytes":raw,"mask":m},"neutral":True}
+    dump(work/"neutral-row.json",row)
+    start=time.monotonic()
+    try:
+        result=collector.execute(id_,row,scratch,private,60,None,{},True)
+    except (ValueError,OSError,RuntimeError,KeyError) as exc:
+        result=collector.partial(id_,private,"execution_or_evidence_error")
+    seconds=time.monotonic()-start
+    neutral={"seconds":seconds,"passed":collector.hosted_witness_ok(row,result),
+             "status":result["status"],"receipt_complete":result.get("receipt_complete",False),
+             "readback":result.get("readback"),"process":result.get("process"),
+             "first_failed_call":result.get("first_failed_call"),"outstanding_call":result.get("outstanding_call")}
+    decision=batch.measured_gate(samples,neutral)
+    record={"identity":identity,"samples":samples,"neutral":neutral,"decision":decision}
+    dump(work/"decision.json",record)
+    print("NW191 measured stop gate: "+json.dumps(record,sort_keys=True,allow_nan=False),flush=True)
+    need(decision["decision"]=="PROCEED","measured gate stopped before remaining variant generation")
+
+
+def stage_measurement(args,out):
+    """Recheck the same-attempt measurement and exact staged historic extent."""
+    work=args.measurement.resolve()
+    record=json.loads((work/"decision.json").read_bytes())
+    need(record["identity"]==context() and record["decision"]==batch.measured_gate(record["samples"],record["neutral"]) and
+         record["decision"]["decision"]=="PROCEED","missing or rejected measured gate")
+    historical_bytes=sum(x["bytes"] for x in inventory(out).values())
+    decision=batch.measured_gate(record["samples"],record["neutral"],historical_bytes=historical_bytes)
+    print("NW191 measured staged extent gate: "+json.dumps(decision,sort_keys=True),flush=True)
+    need(decision["decision"]=="PROCEED","measured/staged bundle budget exceeds cap")
+    record.update(historical_bytes=historical_bytes,staged_decision=decision)
+    dump(out/"measurement.json",record)
 
 
 def main():
     parser=argparse.ArgumentParser()
-    parser.add_argument("command",choices=("build","verify","measure"))
+    parser.add_argument("command",choices=("build","verify","measure","gate"))
     parser.add_argument("--archives",type=Path,required=True)
     parser.add_argument("--bundle",type=Path,required=True)
     parser.add_argument("--work",type=Path,required=True)
     parser.add_argument("--native",type=Path,required=True)
     parser.add_argument("--python-zip",type=Path,required=True)
+    parser.add_argument("--measurement",type=Path)
     args=parser.parse_args()
+    if args.command in ("build","verify") and args.measurement is None:
+        parser.error("--measurement is required for build/verify")
     args.native=args.native.resolve()
-    {"build":build,"verify":verify,"measure":measure}[args.command](args)
+    {"build":build,"verify":verify,"measure":measure,"gate":gate}[args.command](args)
 if __name__=="__main__":main()

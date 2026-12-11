@@ -58,6 +58,8 @@ def test_retained_pso_batch_workflow_keeps_explicit_branch_and_read_only_roles()
     assert "powershell.exe -NoProfile" in batch
     assert "retained_pso_build.py verify" in batch
     assert "retained_pso_delivery.py readback" in batch
+    assert batch.index("retained_pso_build.py measure")<batch.index("retained_pso_build.py gate")<batch.index("retained_pso_build.py build")<batch.index("retained_pso_build.py verify")
+    assert "-Smoke -Preflight $preflight" in batch and "--measurement build/nw191/measure" in batch
 
 # Exact role, native evidence and post-verifier custody regressions from the
 # independent implementation reviews. No additional GPU experiment is needed.

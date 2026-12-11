@@ -10,6 +10,7 @@ import argparse
 from dataclasses import asdict, dataclass
 import hashlib
 import json
+import math
 from pathlib import Path
 
 PROFILE = "retained-pso-batch-v1"
@@ -120,6 +121,64 @@ CASES = (
     Case("E04", "HW", 45, "P1/UHD G2", "extent pair or byte identity"),
     Case("X01", "HW", 45, "F0", "isolated PSO drift recheck"),
 )
+
+
+# R2 selected CI envelope: two 9-minute generation/replay phases, up
+# to 18 unique variants per phase, 10 minutes for the eight hosted
+# controls. Measurements are conservative admission estimates, not
+# promises about unmeasured variants or hard OS/I/O limits.
+CI_VARIANTS=18
+CI_VARIANT_PHASE_SECONDS=540
+CI_VARIANT_OTHER_SECONDS=120
+CI_HOSTED_SECONDS=600
+CI_HOSTED_OTHER_SECONDS=120
+CI_BUNDLE_BYTES=256*1024**2
+CI_BUNDLE_OTHER_BYTES=64*1024**2
+
+
+def measured_gate(samples,neutral=None,*,historical_bytes=0):
+    """Fail closed on missing/invalid samples and enforce R2 phase estimates.
+
+    Use twice the slower measured sample for each remaining compile/validator/
+    disassembly operation, plus a fixed reserve for native admission, source
+    reconstruction and staging. Later actual inventory/timeout checks remain.
+    """
+    if type(samples) is not dict or set(samples)!={"neutral","red"}:
+        raise ValueError("missing measured DXC samples")
+    if type(historical_bytes) is not int or historical_bytes<0:
+        raise ValueError("invalid measured historical extent")
+    for row in samples.values():
+        for key in ("seconds","validation_seconds"):
+            val=row.get(key)
+            if type(val) not in (int,float) or not math.isfinite(val) or val<0 or (key=="seconds" and val==0):
+                raise ValueError("missing/invalid measured "+key)
+        for key in ("dxil_bytes","hlsl_bytes","ir_bytes"):
+            val=row.get(key)
+            if type(val) is not int or not 0<val<=16*1024**2:
+                raise ValueError("missing/invalid measured "+key)
+    per=max(row["seconds"]+row["validation_seconds"] for row in samples.values())
+    phase=CI_VARIANTS*2*per+CI_VARIANT_OTHER_SECONDS
+    # HLSL and DXIL are retained (disassembly is not), plus bounded recipe,
+    # witness, native/runtime overhead and exact already staged history.
+    extent=historical_bytes+CI_BUNDLE_OTHER_BYTES+CI_VARIANTS*2*max(
+        row["dxil_bytes"]+row["hlsl_bytes"] for row in samples.values())
+    reasons=[]
+    if phase>CI_VARIANT_PHASE_SECONDS:reasons.append("variant_phase_estimate_exceeds_cap")
+    if extent>CI_BUNDLE_BYTES:reasons.append("bundle_estimate_exceeds_cap")
+    hosted=None
+    if neutral is not None:
+        seconds=neutral.get("seconds")
+        if type(seconds) not in (int,float) or not math.isfinite(seconds) or seconds<=0:
+            raise ValueError("missing/invalid neutral WARP measurement")
+        if neutral.get("passed") is not True:reasons.append("neutral_warp_not_verified")
+        hosted=seconds+7*2*seconds+CI_HOSTED_OTHER_SECONDS
+        if hosted>CI_HOSTED_SECONDS:reasons.append("hosted_phase_estimate_exceeds_cap")
+    else:
+        reasons.append("neutral_warp_missing")
+    return {"decision":"STOP" if reasons else "PROCEED","reasons":reasons,
+            "variant_phase_estimated_seconds":round(phase,3),"variant_phase_cap_seconds":CI_VARIANT_PHASE_SECONDS,
+            "bundle_estimated_bytes":extent,"bundle_cap_bytes":CI_BUNDLE_BYTES,
+            "hosted_estimated_seconds":None if hosted is None else round(hosted,3),"hosted_cap_seconds":CI_HOSTED_SECONDS}
 
 
 def plan():
