@@ -603,7 +603,9 @@ def build_logical_schedule(
             init_bound.clear()
             immutable_reads.clear()
             record = root_by_id.get(instruction.operands[0].value) if instruction.operands else None
-            retained_root = record if record and record.family in {"compute.nw06.retained_init", "graphics.nw06.retained_surface"} else None
+            retained_root = record if record and record.family in {
+                "compute.nw06.retained_init", "graphics.nw06.retained_surface",
+                "compute.nw06.retained_init.v2", "graphics.nw06.retained_surface.v2"} else None
             retained_bound.clear()
         elif opcode in {
             "init.set_descriptor_table",

@@ -14,10 +14,12 @@ Q = 1 << 16
 U = Q * Q                          # denominator for ideal, signed, pre-wrap UV
 SAMPLES_PER_BEAT = 20045
 FR_BLOB = "7a46df95f4affc861172dc6a0d224ad66ea4645b"
-# Independent historical inputs, not digests computed from a sibling in this kit.
-# See SOURCE-MAP.md for revisions, paths and source-only baseline policy.
+# Independent source pins, not digests computed from a sibling in this kit.
+# The old SDF child remains the immutable Spline 11 oracle in the repository
+# portable/native owners; this source-kit witness now inspects the live raster.
 BUNT_SOURCE_SHA256 = "e34fd960603753e070ab716ea3385ce8857b45365f564dcc513aac4853f44e68"
-START004_SOURCE_SHA256 = "48864d448e0d44cf677b56dce2016ace6df8e614b4d45198616d20e39eda60e4"
+HISTORICAL_START004_SOURCE_SHA256 = "48864d448e0d44cf677b56dce2016ace6df8e614b4d45198616d20e39eda60e4"
+START004_SOURCE_SHA256 = "ef79d55112a9ae93afbbf845928a406512a1b670245cc945c85277363fd29576"
 SOURCE_CUTS = ((0x080000, 0x180000), (0x553000, 0x560000), (0x577000, 0x580000))
 LOCAL_STARTS = (0, 349083, 366810)
 RESET_Q16 = 0x7fee
@@ -121,6 +123,7 @@ def pinned_graph(path, expected, role):
 def connected_source(graph):
     import nw03_compiler as compiler
     import nw06_raster as raster
+    import nw06_raster_projection as projection
     import nw20_composition as composition
 
     doc = compiler.load_graph(graph)
@@ -151,8 +154,8 @@ def connected_source(graph):
           "connected start004 clock differs from original source cuts/child origins")
     check(end == cursor, "connected clip extent mismatch")
     check(opening == (["bunt.nwgraph"], ["0"], cuts[0].master_start), "wrong connected Bunt donor")
-    # Inspect the existing no-track donor, not a fictional active raster
-    # binding on the current (SDF) start004 child.
+    # Preserve the independently pinned no-track donor beside the promoted
+    # child. Its unchanged material fields remain the source baseline.
     donor = raster.read(pinned_graph(graph.with_name("bunt.nwgraph"), BUNT_SOURCE_SHA256, "Bunt donor"))
     check(len(donor.passes) == 2 and
           [(p["coordinates"], p["uv_translation"], p["blend"]) for p in donor.passes] ==
@@ -160,19 +163,23 @@ def connected_source(graph):
            ("camera_position", (RESET_Q16 / Q,) * 3, "add")],
           "stock no-track two-pass donor contract differs")
     check([[layer["type"] for layer in tex["layers"]] for tex in donor.textures] ==
-          [["glow_rect"] * 6, ["glyph_outline"]], "wrong ordered procedural textures")
+          [["glow_rect"] * 6, ["glyph_outline"]] and
+          not any(projection.FIELD in pas for pas in donor.passes),
+          "wrong ordered procedural textures or tracked donor")
     # Spline 11 is *after* projected sampling. The actual editable late layer
     # masks both endpoints, so those final pixels cannot prove a clock.
-    import film_screen_layers
-    leaf = pinned_graph(graph.with_name("start004.nwgraph"), START004_SOURCE_SHA256, "start004 stock child")
-    presented, = (n for n in leaf.nodes.values() if n.operator_id == "nw.render.present")
-    renderer = leaf.nodes[presented.inputs["image"][0]]
-    check(renderer.operator_id == "nw.render.film", "expected stock environment receiver only")
-    material = leaf.nodes[renderer.inputs["shader"][0]]
-    scene = json.loads(material.params["scene"][0])
-    production = json.loads(material.params["production"][0])
-    layers = film_screen_layers.parse(production["screen_layers"], scene["duration_ticks"])
-    check(len(layers) == 1 and layers[0].blend == "multiply", "stock late layer differs")
+    leaf = pinned_graph(graph.with_name("start004.nwgraph"), START004_SOURCE_SHA256, "start004 live child")
+    scene = raster.read(leaf)
+    expected = projection.Track(projection.Clock(147, 160, SAMPLES_PER_BEAT), RESET_Q16,
+        RESET_Q16 + END_X_Q16, tuple(projection.Window(c.local_start,
+            c.local_start + c.master_end - c.master_start, c.master_start, c.beat_start, c.beat_end)
+            for c in cuts))
+    check(len(scene.passes) == 2 and projection.FIELD not in scene.passes[0] and
+          scene.passes[1].get(projection.FIELD) == expected and
+          scene.passes[1]["uv_translation"] == (RESET_Q16 / Q,) * 3 and
+          scene.duration == 379082, "live projected material clock or reset differs")
+    layers = scene.layers
+    check(len(layers) == 1 and layers[0].blend == "multiply", "live late layer differs")
     for c in cuts:
         first = c.local_start
         last = first + c.master_end - c.master_start - 1

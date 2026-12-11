@@ -18,8 +18,8 @@ The release-sample job freezes the ordinary Theta executable and archive before 
 | --- | --- | --- |
 | 333913 | Generation 11 at 333913 | Inactive |
 | 333914 | Wormhole at 0 | Existing full-coverage white row at unit alpha |
-| 480000 | Wormhole at 146086 | Inactive |
-| 834782 | Wormhole at 500868 | Inactive |
-| 834783 | Generation 11 at 834783 | Inactive |
+| 834783 | Wormhole at 500869 | Inactive; retained continued frame |
+| 959999 | Wormhole at 626085 | Cross-cut white row, quantized unit alpha |
+| 960000 | Generation 11 at 960000 | Cross-cut white hold at unit alpha |
 
-Each of the five master buffers is compared over all 33,177,600 bytes. The exact entry comparison requires the zero-scale direct image to be opaque black, authenticates the source master mask and compares the overlaid baseline to the actual linked image. The artifact contains the ordinary direct executables, reader provenance, one Full-HD PNG and the ten acknowledged readbacks' measurements. The independent verifier reconstructs each direct program, checks its DXIL and the linked source program, validates the tick and overlay mapping, and verifies the recorded frame hashes and stats. A failure retains the first mismatching pair or the bounded native events, stats and stderr available at the first stopped operation.
+Each of the five master buffers is compared over all 33,177,600 bytes. The exact entry comparison requires the zero-scale direct image to be opaque black, authenticates the source master mask and compares the overlaid baseline to the actual linked image. Both sides of the beat-46 cut also require opaque white across the full output. The independently checked source schedule, not the white image, identifies the hidden child and its local clock. The still at 834783 retains the continued wormhole without the cross-cut overlay. The artifact contains the ordinary direct executables, reader provenance, one Full-HD PNG and the ten acknowledged readbacks' measurements. The independent verifier reconstructs each direct program, checks its DXIL and the linked source program, validates the tick and overlay mapping, and verifies the recorded frame hashes and stats. A failure retains the first mismatching pair or the bounded native events, stats and stderr available at the first stopped operation.

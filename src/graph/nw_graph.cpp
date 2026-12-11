@@ -1803,7 +1803,8 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
             RequiredParam(VectorParam("emissive", ParamType::Vec3)),
             RequiredParam(EnumParam("blend", "", {"replace", "add"})),
             RequiredParam(EnumParam("depth", "", {"off", "read", "read_write"})),
-            RequiredParam(EnumParam("cull", "", {"back", "front", "none"}))};
+            RequiredParam(EnumParam("cull", "", {"back", "front", "none"})),
+            OptionalAuthoredParam(StringParam("projection_translation_track", ""))};
         registry.Register(std::move(schema));
     }
     {
@@ -1830,10 +1831,12 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
 
     {
         auto register_recipe = [&](const char* id, const char* summary, PortSpec output,
-                                   std::vector<PortSpec> inputs, bool frame) {
+                                   std::vector<PortSpec> inputs, bool frame,
+                                   SemanticVersion version = SemanticVersion{1, 0, 0}) {
             OperatorSchema schema = BaseOperator(id, OperatorKind::CpuControl, summary,
                 frame ? RuntimeFrequencies() : InitializationFrequency(),
                 frame ? Frequency::Frame : Frequency::Initialization, "nw.lower.cpu.recipe");
+            schema.version = version;
             schema.inputs = std::move(inputs);
             schema.outputs = {std::move(output)};
             schema.params = {RequiredParam(StringParam("recipe", ""))};
@@ -1841,6 +1844,9 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
         };
         register_recipe("nw.texture.channels15", "Packed procedural rectangle, blur and transform image",
             ResourcePort("out", LogicalType::TextureRecipe, Residency::Logical, TextureDescriptor()), {}, false);
+        register_recipe("nw.texture.channels15", "Explicit RGBA8 base and colored 15-bit rectangle image",
+            ResourcePort("out", LogicalType::TextureRecipe, Residency::Logical, TextureDescriptor()), {}, false,
+            SemanticVersion{2, 0, 0});
         register_recipe("nw.mesh.displaced_pair", "Displaced face grids, centered forward bend and flash grid",
             ResourcePort("out", LogicalType::MeshRecipe, Residency::Logical, MeshDescriptor()),
             {ResourcePort("height", LogicalType::TextureRecipe, Residency::Logical, TextureDescriptor())}, false);
@@ -1878,6 +1884,8 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
                                        Residency::Logical, MeshDescriptor())};
         schema.params = {RequiredParam(StringParam("recipe", ""))};
         schema.resource_descriptor = MeshDescriptor();
+        registry.Register(schema);
+        schema.version = SemanticVersion{2, 0, 0};
         registry.Register(std::move(schema));
     }
     {
@@ -1894,6 +1902,9 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
                          RequiredParam(StringParam("camera", "")),
                          RequiredParam(EnumParam("mips", "", {"wz3_rgba15_full"}))};
         schema.resource_descriptor = TextureDescriptor();
+        registry.Register(schema);
+        schema.version = SemanticVersion{2, 0, 0};
+        schema.params.push_back(RequiredParam(StringParam("rgb_curve", "")));
         registry.Register(std::move(schema));
     }
     {
@@ -1917,6 +1928,11 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
             RequiredParam(IntParam("observed_image", 0, true, 0.0, 1.0))};
         schema.produces_resource = true;
         schema.resource_descriptor = RenderImageDescriptor();
+        registry.Register(schema);
+        schema.version = SemanticVersion{2, 0, 0};
+        schema.inputs.push_back(ResourcePort("mesh_aux", LogicalType::MeshRecipe,
+                                            Residency::Logical, MeshDescriptor()));
+        schema.params.push_back(RequiredParam(StringParam("receiver_materials", "")));
         registry.Register(std::move(schema));
     }
 
@@ -5472,7 +5488,8 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
             // alone is sufficient for a normal full-length film.
             if (schema->id == "nw.film.compose" && port.id == "coda") continue;
             if (schema->id == "nw.material.raster_pass" && port.id == "previous") continue;
-            if (schema->id == "nw.render.retained_passes" && port.id == "texture_aux") continue;
+            if (schema->id == "nw.render.retained_passes" &&
+                (port.id == "texture_aux" || port.id == "mesh_aux")) continue;
             if (seen_input_ports.count(port.id) != 0u) {
                 continue;
             }

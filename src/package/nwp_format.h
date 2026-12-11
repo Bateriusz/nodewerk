@@ -175,6 +175,31 @@ inline constexpr std::string_view kRetainedInit = "compute.nw06.retained_init";
 inline constexpr std::string_view kRetainedSurface = "graphics.nw06.retained_surface";
 inline constexpr std::string_view kRetainedOutput = "compute.nw06.retained_output";
 inline constexpr std::string_view kRetainedDrawsType = "retained_draws_v1";
+inline constexpr std::string_view kRetainedInitV2 = "compute.nw06.retained_init.v2";
+inline constexpr std::string_view kRetainedSurfaceV2 = "graphics.nw06.retained_surface.v2";
+inline constexpr std::string_view kRetainedOutputV2 = "compute.nw06.retained_output.v2";
+inline constexpr std::string_view kRetainedDrawsTypeV2 = "retained_draws_v2";
+
+inline constexpr bool IsRetainedInitFamily(std::string_view family) noexcept {
+    return family == kRetainedInit || family == kRetainedInitV2;
+}
+
+inline constexpr bool IsRetainedSurfaceFamily(std::string_view family) noexcept {
+    return family == kRetainedSurface || family == kRetainedSurfaceV2;
+}
+
+inline constexpr bool IsRetainedOutputFamily(std::string_view family) noexcept {
+    return family == kRetainedOutput || family == kRetainedOutputV2;
+}
+
+inline constexpr bool IsRetainedFamily(std::string_view family) noexcept {
+    return IsRetainedInitFamily(family) || IsRetainedSurfaceFamily(family) || IsRetainedOutputFamily(family);
+}
+
+inline constexpr bool IsRetainedDrawsType(std::string_view type) noexcept {
+    return type == kRetainedDrawsType || type == kRetainedDrawsTypeV2;
+}
+
 inline constexpr std::array<std::string_view, 7u> kRetainedInitGraphics = {
     "init.set_render_targets", "init.set_viewport_scissor", "init.set_indexed_mesh",
     "init.set_graphics_root_signature", "init.set_graphics_descriptor_table",

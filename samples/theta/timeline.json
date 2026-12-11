@@ -10,16 +10,16 @@
     },
     {
       "beat_start": 16,
-      "beat_end": 40,
+      "beat_end": 46,
       "child": "wormhole",
       "label": "Wormhole bands and titles"
     },
     {
-      "beat_start": 40,
+      "beat_start": 46,
       "beat_end": 48,
       "child": "generation11",
       "node": "generation11_return",
-      "local_start": 834783,
+      "local_start": 960000,
       "label": "Generation 11 return"
     },
     {
@@ -96,22 +96,22 @@
       "status": "authored continuous generation11 clip: editable pyramid/ribs, inertial camera hold, independent stateless flecks; original multiply fade and exact particle solver not reproduced"
     },
     {
-      "end": 40,
+      "end": 46,
       "scene": "wormhole/title overlap",
       "start": 16,
-      "status": "Displaced face grids and flash plane with source affine repetitions, animated root, tracked camera, unlit material images and ordered functional title masks. The existing white master overlay runs through sample 417391."
+      "status": "Displaced face grids and flash plane with source affine repetitions, animated root, tracked camera, unlit material images and ordered functional title masks. Original event 39 retains the wormhole during beats [38,46), with phase [.5,1]. Its camera and phase knots continue after beat 40; the titles end at beat 40 or earlier. The existing opening overlay ends after sample 417391."
     },
     {
       "end": 48,
       "scene": "generation11/wormhole lead-out",
-      "start": 40,
-      "status": "Generation 11 resumes from its original local sample 834783. The authored lead-out and white transition remain approximations."
+      "start": 46,
+      "status": "Generation 11 resumes at its original local sample 960000 below the opaque white hold. The scalar white smoothstep approximation is not the original per-channel linear Screen effect."
     },
     {
       "end": 64,
       "scene": "generation2",
       "start": 48,
-      "status": "included unmodified middle .nwgraph; reference camera (camrot/campos), poundecho motion, material/flash/fade still outstanding"
+      "status": "Six static, unparented stock boxes replace only the outer ring proxies. Upstream mesh.cube (81/91/101), +X 4.625 translation (570), and six post-translation Y repetitions at saved 0x3e29fbe7 turns (577) define their base geometry. No original animated parent, camrot/campos, poundecho, BWSquare UV0/post-light modulation or exact flash/fade is reproduced."
     },
     {
       "end": 80,

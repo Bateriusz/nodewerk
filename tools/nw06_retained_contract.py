@@ -17,6 +17,22 @@ OPERATORS = {
 RETAINED_OPERATORS = frozenset(OPERATORS)
 RENDER_OPERATORS = frozenset({"nw.render.retained_passes"})
 OPTIONAL_INPUTS = {"nw.render.retained_passes": frozenset({"texture_aux"})}
+V2 = "2.0.0"
+V2_OPERATORS = {
+    **OPERATORS,
+    "nw.texture.render_once": (*OPERATORS["nw.texture.render_once"][:3], {
+        **OPERATORS["nw.texture.render_once"][3], "rgb_curve": "string"}),
+    "nw.render.retained_passes": (*OPERATORS["nw.render.retained_passes"][:2], {
+        **OPERATORS["nw.render.retained_passes"][2], "mesh_aux": ("mesh", "logical")}, {
+        **OPERATORS["nw.render.retained_passes"][3], "receiver_materials": "string"}),
+}
+V2_OPTIONAL_INPUTS = {"nw.render.retained_passes": frozenset({"texture_aux", "mesh_aux"})}
+
+
+def operator_specs(version):
+    return V2_OPERATORS if version == V2 else OPERATORS
+
+
 INITIALIZATION_ONLY = RETAINED_OPERATORS - RENDER_OPERATORS
 from nw06_retained_layout import (INIT, SURFACE, OUTPUT, FAMILIES, IMAGE_SIZE,
                                  MIP_OFFSETS, IMAGE_TEXELS, DRAW_MAGIC, DRAW_WORDS,
@@ -24,3 +40,7 @@ from nw06_retained_layout import (INIT, SURFACE, OUTPUT, FAMILIES, IMAGE_SIZE,
 SOURCE_PIN = "8c8f82c2ae01133370e649bbc05916e7aceecadd"
 MAX_PROTOTYPES = 64
 MAX_PLACEMENTS = 512
+
+MAX_V2_PLACEMENTS = 2048
+MAX_V2_PRODUCER_TRIANGLES = 16384
+MAX_V2_FRAGMENTS = 1536

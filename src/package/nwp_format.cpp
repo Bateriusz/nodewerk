@@ -1504,12 +1504,8 @@ bool RasterDescriptorShape(const ResourceDescriptor& r) {
     return RasterV1DescriptorShape(r) || RasterMultipartDescriptorShape(r);
 }
 
-bool IsRetainedFamily(std::string_view family) {
-    return family == kRetainedInit || family == kRetainedSurface || family == kRetainedOutput;
-}
-
 bool HasRetainedRecords(const Package& package) {
-    return std::any_of(package.parameters.begin(), package.parameters.end(), [](const auto& p) { return p.type == kRetainedDrawsType; }) ||
+    return std::any_of(package.parameters.begin(), package.parameters.end(), [](const auto& p) { return IsRetainedDrawsType(p.type); }) ||
         std::any_of(package.resources.begin(), package.resources.end(), [](const auto& r) { return IsRetainedFamily(r.pass_family); }) ||
         std::any_of(package.root_signatures.begin(), package.root_signatures.end(), [](const auto& r) { return IsRetainedFamily(r.family); }) ||
         std::any_of(package.shaders.begin(), package.shaders.end(), [](const auto& s) { return IsRetainedFamily(s.family); }) ||
@@ -1535,15 +1531,17 @@ bool RetainedDescriptorShape(const ResourceDescriptor& r) {
     };
     const auto slot = r.binding_slot;
     auto matches = [&](const Role& role) { return std::tie(r.name, r.usage, r.format) == std::tie(role.name, role.usage, role.format); };
-    if (r.pass_family == kRetainedInit) {
+    if (IsRetainedInitFamily(r.pass_family)) {
         if (r.kind != "buffer" || r.width || r.height || slot >= std::size(buffers) || !matches(buffers[slot])) return false;
         constexpr std::uint64_t stride[]{0u, 32u*32u*32u*4u, 24u*32u, 36u*4u, 32u, 64u, 3u*32u, 3u*4u, 4u*349525u, 8u*349525u, 20u};
-        constexpr std::uint32_t counts[]{0u, 1u, 1024u, 1024u, 1024u, 1024u, 4096u, 4096u, 1u, 1u, 1u};
+        const auto fragments = r.pass_family == kRetainedInitV2 ? 1536u : 1024u;
+        const auto triangles = r.pass_family == kRetainedInitV2 ? 16384u : 4096u;
+        const std::uint32_t counts[]{0u, 1u, fragments, fragments, fragments, fragments, triangles, triangles, 1u, 1u, 1u};
         const auto size = r.size_bytes;
         if (slot == 0u) return size >= 16u + 17u * 128u && size <= kMaxRetainedDrawBytes && (size - 16u) % 128u == 0u;
         return size >= stride[slot] && size <= stride[slot] * counts[slot] && size % stride[slot] == 0u;
     }
-    if (r.pass_family != kRetainedSurface || r.kind != "texture2d" || slot >= std::size(targets) ||
+    if (!IsRetainedSurfaceFamily(r.pass_family) || r.kind != "texture2d" || slot >= std::size(targets) ||
         !matches(targets[slot]) || r.size_bytes != 4ull * r.width * r.height) return false;
     if (slot == 2u || slot == 3u) return r.width >= 2u && r.width <= 8192u && r.height >= 2u && r.height <= 8192u;
     return r.width == 512u && r.height == 512u;
@@ -2454,7 +2452,7 @@ bool ValidateParameters(const std::vector<ParameterRecord>& parameters,
         } else if (parameter.type == kRasterPartsType) {
             expected = static_cast<std::uint32_t>(parameter.value.size() / 4u);
             if (!raster) error("package_raster_parts", "raster part payload requires a closed multipart bank");
-        } else if (parameter.type == kRetainedDrawsType) {
+        } else if (IsRetainedDrawsType(parameter.type)) {
             expected = static_cast<std::uint32_t>(parameter.value.size() / 4u);
             if (!retained) error("package_retained_schedule", "draw table requires a proved retained initialization and frame schedule");
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
@@ -3779,7 +3777,7 @@ std::optional<std::vector<RasterDrawArguments>> RasterArgumentBindings(const Pac
 std::optional<std::vector<RetainedDrawBinding>> ReadRetainedDrawBindings(const Package& package) {
     std::vector<RetainedDrawBinding> result;
     for (const auto& parameter : package.parameters) {
-        if (parameter.type != kRetainedDrawsType) continue;
+        if (!IsRetainedDrawsType(parameter.type)) continue;
         std::uint32_t table = 0u;
         std::vector<RetainedRow> rows;
         if (!ReadRetainedRows(parameter, table, rows)) return std::nullopt;
@@ -4119,7 +4117,7 @@ bool ValidateCueFilm(const Package& package, bool& extended, const RasterOwnersh
     std::set<std::string_view> parameter_names;
     for (const auto& p : package.parameters) {
         if (!parameter_names.insert(p.name).second) return false;
-        if (!raster || (p.type != kRasterPartsType && p.type != kRetainedDrawsType)) params.emplace(p.name, &p);
+        if (!raster || (p.type != kRasterPartsType && !IsRetainedDrawsType(p.type))) params.emplace(p.name, &p);
     }
     auto param = [&](std::string_view name) -> const ParameterRecord* {
         const auto it = params.find(name);
@@ -4151,7 +4149,7 @@ bool ValidateCueFilm(const Package& package, bool& extended, const RasterOwnersh
     if (raster) for (const auto& r : package.resources)
         if (raster->resources.count(r.resource_id) &&
             (r.pass_family == kRasterSurface ||
-             (r.pass_family == kRetainedSurface && (r.binding_slot == 2u || r.binding_slot == 3u))) &&
+             (IsRetainedSurfaceFamily(r.pass_family) && (r.binding_slot == 2u || r.binding_slot == 3u))) &&
             (r.width != width || r.height != height)) return false;
     if ((width > 1920u && (clock->HasCoda() || !AdvertisesCueBuffers(package.capability))) || (clock->HasCoda() && starts.size() < 2u) ||
         (clock->IsObserver() && (starts.size() != 1u || raster)) ||
@@ -5981,7 +5979,7 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
                 // The indexed specialization also admits bounded raster part and retained draw metadata.
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
             const std::uint32_t value_limit = parameter.type == kRasterPartsType ? 16u + 64u * 8u :
-                parameter.type == kRetainedDrawsType ? kMaxRetainedDrawBytes : 16u;
+                IsRetainedDrawsType(parameter.type) ? kMaxRetainedDrawBytes : 16u;
 #else
             constexpr std::uint32_t value_limit = 16u;
 #endif

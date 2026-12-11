@@ -1,0 +1,86 @@
+{
+  "main": "36c29016f85bb150cdd8e0b1576df3211851ca7e",
+  "tree": "bd8472120bdc6277427c98033891ba1f74a2e1eb",
+  "inputs": {
+    "blau_raum_fx0.nwgraph": {
+      "bytes": 16273,
+      "blob": "16452dafd20deaf2f656754c1ea897fe07157372",
+      "sha256": "ca8c4327126e282b54ff8ffcf2352ecc79b55b57e83e5f2f89b4e5c3de5d530d"
+    },
+    "blau_raum_fx8.nwgraph": {
+      "bytes": 47962,
+      "blob": "11e0d2296a84c77b2ee16232c096c4650d529446",
+      "sha256": "231d29cb8b7e8a0ef4834a1d92c03bc4d6d0d1e000e860e83c2373d0999b5212"
+    },
+    "blau_raum_fx8_2.nwgraph": {
+      "bytes": 11816,
+      "blob": "dd49862258d70ec048b21a952b478d30c12f55d2",
+      "sha256": "b24e72bb531f25a308d94d71677a2166d89290f27e07561ea0f1278d03c39154"
+    },
+    "blau_raum_fx9.nwgraph": {
+      "bytes": 64722,
+      "blob": "5b65508d6aa29cb635d9796cc0ed00ab2861fef9",
+      "sha256": "a09da258e1203589642ba570be4b997a673d12705933a0b8e92b61bee78acf89"
+    },
+    "blau_raum_fxs.nwgraph": {
+      "bytes": 16548,
+      "blob": "2b6f80b09ee1e23867bdcca2782fd0e42bd46b09",
+      "sha256": "4e6f01041b4279b4f2b9e3b43830b79c1d2e47281ad4981f9623785ff4838692"
+    },
+    "bunt.nwgraph": {
+      "bytes": 108198,
+      "blob": "e9d90ea1c2c7d236ec2e98634e848e75dc9e0caf",
+      "sha256": "e34fd960603753e070ab716ea3385ce8857b45365f564dcc513aac4853f44e68"
+    },
+    "neutral-clock.song.json": {
+      "bytes": 2524,
+      "blob": "78fc239181bbe106935e294d41afef31f63105c2",
+      "sha256": "dd6bced1dd7c571deee603aef4775005dc35af9a553faf078dbc06acf2e62746"
+    },
+    "rotate_josie_fx.nwgraph": {
+      "bytes": 134868,
+      "blob": "00dc7cc20f4543d8a5288ed4656fb68ab0f605bb",
+      "sha256": "9d504f3f0b8ff431bb1a1ba921718b06faf89cb536dfee553b90781f2ae4add1"
+    },
+    "start.nwgraph": {
+      "bytes": 38970,
+      "blob": "876900113c231436925799f509012ea5a3fa7af4",
+      "sha256": "5a63a3320f88cb527c93223a1bf40254f74aecac32fd3ac8078be2501594be10"
+    },
+    "start003.nwgraph": {
+      "bytes": 3217,
+      "blob": "d41d17cf302af2bc4b6c4f9c3729dc6ee13bc72a",
+      "sha256": "acab1e5f2d20045646453a073ba94285745b4c116c37a8bd9a1fb07fd4321c29"
+    },
+    "start01.nwgraph": {
+      "bytes": 3215,
+      "blob": "982f645d91c9d2ff2cda4a2af5f1ba41db23d7a3",
+      "sha256": "aeec641baed39b581d370e6a14dfabe58ba35cc06ff5054869d01558a8210eba"
+    },
+    "start02.nwgraph": {
+      "bytes": 3211,
+      "blob": "a4aeeda42f3ca5d1fd460717b128ef5f9465402b",
+      "sha256": "6a6520541cf53fda2119b15973f90441b6629118cab266738e638f635ff34cf9"
+    },
+    "walk_scene_fx1.nwgraph": {
+      "bytes": 22844,
+      "blob": "dc2340868eb883072bb61d7f6333781b09c1d694",
+      "sha256": "3803a5a02813cda1b6a0912a4902149cd232ed3298ae66eb57ae5412fd90afa2"
+    },
+    "walk_scene_fx2.nwgraph": {
+      "bytes": 116458,
+      "blob": "995ec59d4a0463cd45979d7a100df6e8a08bc1b1",
+      "sha256": "5e99ec0685bdb8741a74915f63565ab654ad6ebb681493d13d848e22642ef1a0"
+    },
+    "candytron.nwgraph": {
+      "bytes": 6340,
+      "blob": "355a4397f384d0dbba694603480fc62d69d1202b",
+      "sha256": "b7cd74f2df72cc5ec8f68966c32dc67369aa3721b750de96e953fdefb49d44bb"
+    },
+    "start004.nwgraph": {
+      "bytes": 224600,
+      "blob": "62a8da909c615491495e70f0954346fc8513d0ab",
+      "sha256": "48864d448e0d44cf677b56dce2016ace6df8e614b4d45198616d20e39eda60e4"
+    }
+  }
+}

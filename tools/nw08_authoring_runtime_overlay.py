@@ -1191,7 +1191,7 @@ ExitCode PackagePlayer::RunInitializationInstructions() {""",
             // packed work and image data are one initialization dependency
             // chain, so a hot reload always replays that chain in order.
             const bool authoring_retained_dispatch = init_root_record != nullptr &&
-                init_root_record->family == package::kRetainedInit;
+                package::IsRetainedInitFamily(init_root_record->family);
             if (authoring_reload_in_progress_ && !multipart_init && !authoring_retained_dispatch &&
                 authoring_signature_unchanged && authoring_root_reused &&
                 authoring_pipeline_reused && authoring_resources_clean) {

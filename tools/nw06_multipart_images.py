@@ -67,6 +67,30 @@ uint4 Glow(uint4 before,float2 pixel,float2 extent,float2 center,float2 radius,
     return 2u*((before*inverse>>16)+(32767u*t>>16));
 }
 """
+# Keep the v1 helper and its emitted bytes intact. V2 changes only the
+# authored target in Fade64; the two high products are truncated separately.
+GLOW_COLOR = """
+int GammaCode(float x,float power,float alpha){
+    return 2*clamp((int)((1.0-pow(x,0.5/max(power,1.0/65536.0)))*alpha*32768.0),0,32767);
+}
+uint4 GlowColor(uint4 before,uint4 target,float2 pixel,float2 extent,float2 center,float2 radius,
+           float2 halfSize,float alpha,float power){
+    precise float2 d=max(abs(pixel-center*extent)-halfSize*extent,0.0);
+    precise float2 r=max(radius*extent,1.0/65536.0);
+    precise float2 sq=d*d/(r*r);
+    precise float distance=sq.x+sq.y;
+    if(distance>=1.0-1.0/32768.0)return before;
+    int index=(int)round(distance*32768.0), fade;
+    if(index<32)fade=GammaCode((float)index/32768.0,power,alpha);
+    else {
+        int a=GammaCode((float)(index>>5)/1024.0,power,alpha);
+        int b=GammaCode((float)((index>>5)+1)/1024.0,power,alpha);
+        fade=a+(((b-a)*(index&31))>>5);
+    }
+    uint t=(uint)fade>>1, inverse=min(32768u-t,32767u);
+    return 2u*((before*inverse>>16)+(target*t>>16));
+}
+"""
 
 
 def declaration(slot,name):
@@ -111,6 +135,16 @@ def stages(recipe, target):
         return make_stage("RasterWorkCS",(6,),count,
                           shader("RasterWorkCS",size,body,declaration(6,"Out")+PACK+GLOW))
 
+    def colored_work(rectangles,base,offset):
+        def rgba15(color):
+            return "uint4("+",".join(str((c<<7)|(c>>1))+"u" for c in color)+")"
+        draws = [f"c=GlowColor(c,{rgba15(r[8])},pixel,float2({w},{h}),{v(r[:2])},{v(r[2:4])},{v(r[4:6])},{f(r[6])},{f(r[7])});"
+                 for r in rectangles]
+        body = skip_rows+f"uint4 c={rgba15(base)};\n"+"\n".join(draws)+f"""
+    uint2 packed=Pack15(c);uint j=2u*(i+{offset}u);Out[j]=packed.x;Out[j+1u]=packed.y;"""
+        return make_stage("RasterWorkCS",(6,),count,
+                          shader("RasterWorkCS",size,body,declaration(6,"Out")+PACK+GLOW_COLOR))
+
     def filtered(slot,offset,body):
         dest=13-slot
         helpers=declaration(slot,"Src")+declaration(dest,"Dst")+PACK+LERP15+f"""
@@ -139,7 +173,10 @@ uint4 ReadAt(int x,int y){{
     for index,(rects,transforms) in enumerate(recipe["branches"]):
         slot=6
         offset=index*count
-        yield work(rects,offset)
+        if recipe.get("version") == "2.0.0":
+            yield colored_work(rects,recipe["base_rgba8"][index],offset)
+        else:
+            yield work(rects,offset)
         for row in transforms:
             yield affine(slot,offset,row)
             slot=13-slot
