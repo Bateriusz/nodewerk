@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -126,6 +127,45 @@ def verify_aggregate(folder, data, identity, expected_producers):
         raise ValueError("portable aggregate is stale, foreign or incomplete")
 
 
+def timing_report(jobs, identity, prefix_name):
+    def wall(timestamp):
+        return datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+
+    def start(role):
+        return wall(owned[role]["started_at"])
+
+    def finish(role):
+        return wall(owned[role]["completed_at"])
+
+    def elapsed(later, earlier):
+        return round(max(0, (later - earlier).total_seconds()), 3)
+
+    roles = ("plan", ANCILLARY, *lane.NEW_JOBS, AGGREGATE)
+    owned = {role: current_job(role, identity, jobs, prefix_name) for role in roles}
+    dependencies = {ANCILLARY: ("plan",), lane.PREP: ("plan",),
+                    **{role: (lane.PREP,) for role in partition.ROLES},
+                    AGGREGATE: (ANCILLARY, *lane.NEW_JOBS)}
+    intervals = {}
+    runner_seconds = 0.0
+    for role, required in dependencies.items():
+        runtime = elapsed(finish(role), start(role))
+        runner_seconds += runtime
+        intervals[role] = {"runner_seconds": runtime,
+                           "wait_after_dependencies_seconds": elapsed(
+                               start(role), max(finish(job) for job in required))}
+        steps = owned[role].get("steps", [])
+        intervals[role]["setup_compile_steps_seconds"] = {
+            step["name"]: elapsed(wall(step["completed_at"]), wall(step["started_at"]))
+            for step in steps if step.get("started_at") and step.get("completed_at")
+            and any(token in step.get("name", "") for token in (
+                "checkout", "Set up job", "Install pinned", "Build exact same-job", "Compile "))
+        }
+    return {"runner_seconds": round(runner_seconds, 3),
+            "planner_to_portable_aggregate_seconds": elapsed(finish(AGGREGATE), start("plan")),
+            "wait_definition": "start after latest prerequisite completion; includes dispatch and queue",
+            "lanes": intervals}
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--mode", choices=("prepare", "shards", "final"), required=True)
@@ -159,6 +199,19 @@ def main():
         sealed = verified.pop(AGGREGATE)
         download_exact(AGGREGATE, sealed, identity, argv.output, AGG_FILES)
         verify_aggregate(argv.output, sealed, identity, verified)
+        # Telemetry never changes validated evidence; missing API timestamps are
+        # explicitly unobserved, not advantage or a new qualification gate.
+        try:
+            measurements = timing_report(jobs, identity, prefix(identity))
+        except (KeyError, ValueError) as err:
+            measurements = {"status": "times unobserved", "reason": str(err)}
+        lane.write(argv.output / "timing-report.json", measurements)
+        with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as stream:
+            print("Portable timing (not total integration time):", file=stream)
+            print("```json", file=stream)
+            print(json.dumps(measurements, indent=2, sort_keys=True), file=stream)
+            print("```", file=stream)
+
     else:
         for role, sealed in verified.items():
             target = argv.output / role

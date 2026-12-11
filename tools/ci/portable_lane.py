@@ -175,13 +175,31 @@ def verify_checker(mark, identity):
 
 def summary(value, audits):
     with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as stream:
-        print("| Portable lane | Worker allocation | Nodes | Observed pytest wall | Peak worker KiB |", file=stream)
+        print("| Portable lane | Allocated workers | Nodes | Pytest wall | Peak worker KiB |", file=stream)
         print("| --- | ---: | ---: | ---: | ---: |", file=stream)
         for role, facts in audits.items():
             audit = facts["audit"]
             peak = max((x["peak_kib"] or 0 for x in audit["workers"].values()), default=0)
             print(f"| {role} | {audit['expected_workers']} | {len(value['shards'][role])} | "
                   f"{audit['wall_ms']} ms | {peak or 'unobserved'} |", file=stream)
+        print("\nWorker CPU is the worker process's measured CPU time, not descendant or host utilization.", file=stream)
+        for role, facts in audits.items():
+            audit = facts["audit"]
+            rank = []
+            assigned = dict.fromkeys(audit["workers"], 0)
+            phases = {phase: 0 for phase in ("setup", "call", "teardown")}
+            for node, test in audit["tests"].items():
+                reports = [p for p in test["reports"] if not p["subtest"]]
+                assigned[reports[0]["worker"]] += 1
+                for phase in reports:
+                    phases[phase["when"]] += phase["ms"]
+                rank.append((sum(p["ms"] for p in reports), node))
+            print(f"\n#### {role} phase totals and slowest nodes", file=stream)
+            print(f"Phase durations summed across workers (ms): {json.dumps(phases, sort_keys=True)}", file=stream)
+            for worker, fact in sorted(audit["workers"].items()):
+                print(f"- {worker}: {assigned[worker]} nodes; {fact['cpu_ms']} ms CPU", file=stream)
+            for ms, node in sorted(rank, key=lambda row: (-row[0], row[1]))[:5]:
+                print(f"- {ms} ms: `{node}`", file=stream)
 
 
 def merge_junit(paths: list[Path], target: Path):
@@ -224,6 +242,7 @@ def main(argv=None):
         if data != value or envelope["partition"] != data["partition_sha256"]:
             raise ValueError("portable partition has changed")
         allocation = portable_cpu.capacity()
+        portable_cpu.validate_record(allocation, platform="linux")
         print(f"Portable allocated CPUs: {json.dumps(allocation, sort_keys=True)}", flush=True)
         needed = args.role == partition.ROLES[0]
         if needed:
@@ -264,6 +283,7 @@ def main(argv=None):
             folder = args.input / role
             audit = partition.read_json(folder / "audit.json")
             cpu = partition.read_json(folder / "allocation.json")
+            portable_cpu.validate_record(cpu, platform="linux")
             portable_xdist.validate_record(audit, value["shards"][role], allowed_skips, cpu["workers"])
             if role == partition.ROLES[0]:
                 verify_checker(partition.read_json(folder / "checker.json"), identity)

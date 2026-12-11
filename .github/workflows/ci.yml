@@ -4382,6 +4382,15 @@ jobs:
       env:
         PORTABLE_NEEDS: ${{ toJSON(needs) }}
         GH_TOKEN: ${{ github.token }}
+    - name: Retain independent portable timing after verification
+      if: needs.plan.outputs.portable-mode == 'v2' && fromJSON(needs.plan.outputs.plan).jobs['portable-contracts']
+      continue-on-error: true
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw53-portable-timing-${{ github.run_id }}-${{ github.run_attempt }}
+        path: build/nw53-final/timing-report.json
+        if-no-files-found: warn
+        retention-days: 7
     - uses: actions/download-artifact@v4
       with:
         name: current-production-${{ fromJSON(needs.plan.outputs.plan).revision }}

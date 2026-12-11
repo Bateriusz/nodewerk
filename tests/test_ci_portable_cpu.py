@@ -86,3 +86,12 @@ def test_smt_only_collapses_consistent_observable_siblings():
     values[str(directory / "cpu4/topology/thread_siblings_list")] = "4"
     assert cpu.linux_cores(own, fake_read(values)) is None
     assert capacity(own)["workers"] == 3
+
+
+def test_allocation_receipt_cannot_overstate_detected_effective_quota():
+    facts = capacity({0, 1, 2, 3}, quotas=[Fraction(5, 2)])
+    cpu.validate_record(facts, platform="test")
+    with pytest.raises(cpu.UnsupportedCPU, match="effective quota"):
+        cpu.validate_record({**facts, "workers": 4}, platform="test")
+    with pytest.raises(cpu.UnsupportedCPU, match="allocated CPU ID"):
+        cpu.validate_record({**facts, "cpu_ids": [0, 0, 2, 3]}, platform="test")

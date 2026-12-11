@@ -143,3 +143,19 @@ def test_qualified_checker_requires_same_job_exact_path_and_bytes(tmp_path, monk
         example._portable_capability_checker()
     monkeypatch.setenv("NODEWERK_NW53_CHECKER_SHA256", lane.sha(expected))
     assert example._portable_capability_checker() == expected
+
+
+def test_timing_report_distinguishes_runner_consumption_from_wall():
+    inputs = {
+        "plan": (0, 1), transfer.ANCILLARY: (1, 6), lane.PREP: (2, 3),
+        **dict(zip(lane.partition.ROLES, [(4, 9), (4, 10), (5, 8)])),
+        transfer.AGGREGATE: (11, 13),
+    }
+    jobs = []
+    for role, (start, end) in inputs.items():
+        jobs.append({**role_job(role), "started_at": f"2026-12-11T12:00:{start:02}Z",
+                     "completed_at": f"2026-12-11T12:00:{end:02}Z"})
+    measured = transfer.timing_report(jobs, IDENTITY, "")
+    assert measured["runner_seconds"] == 22
+    assert measured["planner_to_portable_aggregate_seconds"] == 13
+    assert measured["lanes"][transfer.AGGREGATE]["wait_after_dependencies_seconds"] == 1

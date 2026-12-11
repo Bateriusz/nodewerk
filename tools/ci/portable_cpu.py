@@ -25,6 +25,31 @@ def result(allowed, cores, bounds, *, platform, method, model):
             "quota": [str(x) for x in bounds], "workers": max(1, capped.numerator // capped.denominator)}
 
 
+def validate_record(record, *, platform):
+    keys = {"platform", "method", "model", "cpu_ids", "vcpu_count", "physical_cores",
+            "quota", "workers"}
+    if (not isinstance(record, dict) or set(record) != keys or record["platform"] != platform
+            or not all(isinstance(record[k], str) and record[k] for k in ("method", "model"))
+            or not isinstance(record["cpu_ids"], list)
+            or not all(type(cpu) is int and cpu >= 0 for cpu in record["cpu_ids"])
+            or not isinstance(record["quota"], list)
+            or not all(isinstance(x, str) and re.fullmatch(r"[1-9][0-9]*(?:/[1-9][0-9]*)?", x)
+                       for x in record["quota"])
+            or type(record["workers"]) is not int or type(record["vcpu_count"]) is not int):
+        raise UnsupportedCPU("malformed runner allocation receipt")
+    ids = record["cpu_ids"]
+    if ids != sorted(set(ids)) or not ids or record["vcpu_count"] != len(ids):
+        raise UnsupportedCPU("invalid allocated CPU ID inventory")
+    physical = record["physical_cores"]
+    if physical is not None and (type(physical) is not int or not 1 <= physical <= len(ids)):
+        raise UnsupportedCPU("inconsistent physical CPU topology")
+    effective = min(Fraction(physical if physical is not None else len(ids)),
+                    *(Fraction(x) for x in record["quota"])) if record["quota"] else (
+                        Fraction(physical if physical is not None else len(ids)))
+    if record["workers"] != max(1, effective.numerator // effective.denominator):
+        raise UnsupportedCPU("pytest allocation receipt does not account for effective quota")
+
+
 def _unescape(text: str) -> str:
     return re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), text)
 
@@ -99,7 +124,7 @@ def linux_bounds(membership, mountinfo, read):
             except FileNotFoundError:
                 # Linux exposes cpu.max to non-root cgroups only; absence on a
                 # visible hierarchy root is normal, not a missing leaf quota.
-                if rel != PurePosixPath("/") or not read(absolute / "cgroup.controllers").strip():
+                if rel != PurePosixPath("/") or "cpu" not in read(absolute / "cgroup.controllers").split():
                     raise UnsupportedCPU("CPU quota interface is not visible") from None
                 continue
             if len(fields) != 2:
