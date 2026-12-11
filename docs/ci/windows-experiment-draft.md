@@ -152,3 +152,35 @@ keeps the existing 1×4 stock RAM floor plus the stated configuration's reserve.
 These are screening controls, not runner slots, throughput, a guaranteed
 memory envelope, or hosted proof. No host API, WARP, PE, release-sample,
 Ready, or performance test was run for this slice.
+
+## Offline fixed-site producer-binding fixture
+
+`windows_producer_binding_fixture.py` exercises one **hypothetical** template,
+two native-target calls and a readback call on the recognized stock plan. It
+requires the clean actual local planner checkout, recomputes expected source
+and target scope, and accepts no serialized producer spec. The nonexistent
+reusable worker path in the local fixture is an explicit design identifier,
+not an installed workflow.
+
+The verifier keeps three inputs separate: provisioned static call-site
+outputs, API-response fixtures, and ZIP bytes from the known artifact IDs.
+Each static output must identify the exact caller and inner reusable workflow
+repo/path/SHA, check-run ID from that same job, and its own immutable upload
+step and ID/archive/manifest hashes. It matches the complete paginated
+current-attempt job inventory by exact repo check-run URL and uses the API
+Actions job ID separately. Before reading the closed ZIP it independently
+requires eventual job success and matching artifact metadata/bytes. Whole
+same-run tuples cannot move across sites without being rejected; names and
+ordinals of runtime jobs are not identity.
+
+For the local CLI, set the same authenticated planner environment and
+`PLAN` as above; provide `--run`, `--outputs`, `--pages`, `--artifacts`
+JSON fixtures and an absolute `--archive-directory` containing only the
+selected numerical ID ZIPs. It has no network path or Actions entry.
+The output fixtures are assumed to come from their designated provisioned
+slots; they do **not** establish that real GitHub emitted them. A future
+run must demonstrate the real same-job output link and provider SHA
+semantics. GitHub artifact metadata alone does not identify its producer
+job. Neither relabeled fixtures nor the readback fixture's scoped
+`fixture-result.json` can authenticate raw ray bytes, replay the native
+oracle, establish physical execution, or substitute for the stock verdict.
