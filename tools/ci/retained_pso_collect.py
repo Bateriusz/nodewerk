@@ -24,6 +24,13 @@ import retained_pso_batch as batch
 import retained_pso_reference as reference
 import retained_pso_roles as roles
 from retained_pso_process import contained
+
+# A source-tree CLI starts with tools/ci on sys.path, unlike pytest and the
+# build entry. In the sealed runtime the shared modules are copied alongside
+# this file; never search a parent of that standalone bundle.
+_module_dir = Path(__file__).resolve().parent
+if _module_dir.name == "ci" and _module_dir.parent.name == "tools":
+    sys.path.insert(0, str(_module_dir.parent))
 import hardware_evidence_host as host
 import hardware_evidence_devices as devices
 

@@ -5,6 +5,8 @@ import sys
 import zipfile
 import json
 import hashlib
+import shutil
+import subprocess
 import pytest
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -47,8 +49,26 @@ def test_retained_pso_result_path_and_duplicate_json_rejection():
     with pytest.raises(ValueError):collect.json_object(b'{"x":1,"x":2}')
     assert collect.path_name("blobs/a.dxil")=="blobs/a.dxil"
 
-def test_retained_pso_batch_workflow_keeps_explicit_branch_and_read_only_roles():
+def test_retained_pso_batch_workflow_keeps_explicit_branch_and_read_only_roles(tmp_path):
     text=(ROOT/".github/workflows/diagnostic-artifacts.yml").read_text()
+    # pytest injects both tools directories; a real CLI subprocess does not.
+    # Check the failing delivery entry and its neighboring collector/build
+    # entries without inheriting PYTHONPATH, user-site or the checkout cwd.
+    def check_cli(script):
+        result=subprocess.run([sys.executable,"-E","-s","-B",str(script),"--help"],
+                              cwd=tmp_path,capture_output=True,timeout=30)
+        assert result.returncode==0, result.stderr.decode("utf-8","replace")
+        assert b"usage:" in result.stdout.lower()
+    for name in ("retained_pso_delivery.py","retained_pso_collect.py","retained_pso_build.py"):
+        check_cli(ROOT/"tools/ci"/name)
+    # Mirror the flattened runtime layout without any repository imports.
+    runtime=tmp_path/"runtime";runtime.mkdir()
+    for name in ("retained_pso_batch.py","retained_pso_reference.py","retained_pso_collect.py",
+                 "retained_pso_process.py","retained_pso_roles.py"):
+        shutil.copyfile(ROOT/"tools/ci"/name,runtime/name)
+    for name in ("hardware_evidence_host.py","hardware_evidence_devices.py"):
+        shutil.copyfile(ROOT/"tools"/name,runtime/name)
+    check_cli(runtime/"retained_pso_collect.py")
     assert "retained-pso-batch-v1" in text
     assert "workflow_dispatch:" in text and "\n  pull_request:" not in text
     batch=text.split("  retained-pso-batch:",1)[1]
