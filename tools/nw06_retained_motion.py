@@ -167,7 +167,7 @@ def read(document):
         retained.fail('motion closure', 'one Present required')
     present = presents[0]
     if (present.version != '1.0.0' or present.frequency != 'frame' or present.residency != 'gpu' or
-            present.history is not None or set(present.inputs) != {'image'}):
+            present.history is not None or present.params or set(present.inputs) != {'image'}):
         retained.fail('motion closure', 'ordinary frame/gpu Present v1 required')
     reached = {present.node_id}
 
@@ -209,6 +209,11 @@ def read(document):
         _translation_only(common, 'scene_translation')
     # Use the unchanged, explicit v3 mesh/image/material/camera admission.
     projected = deepcopy(document)
+    # Native-equivalent V5 numeric spellings are already validated above.
+    # Feed their values to the unchanged V3 implementation, whose historical
+    # source grammar deliberately remains separate from the new consumer.
+    projected.nodes[render.node_id].params['duration_ticks'] = [str(values['duration_ticks'])]
+    projected.nodes[render.node_id].params['content_aspect'] = [str(x) for x in values['content_aspect']]
     for port in ('model_transform', 'scene_translation'):
         pair = projected.nodes[render.node_id].inputs.pop(port, None)
         if pair is not None:

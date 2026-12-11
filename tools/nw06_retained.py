@@ -14,7 +14,8 @@ import struct
 import nw06_retained_contract as contract
 import nw06_retained_mesh as mesh
 import nw06_retained_layout as abi
-from nw06_raster import object_exact, integer, f32, vector, strict_json, effective_render_extent
+from nw06_raster import (object_exact, integer, f32, vector, strict_json, effective_render_extent,
+                         _directional_numbers)
 
 
 def fail(label, message):
@@ -37,6 +38,23 @@ def node_values(node):
         if typ in ("enum", "string"):
             if len(raw) != 1: fail(key, "expected one quoted value")
             result[key] = raw[0]
+        elif node.version == contract.V5:
+            # V5 follows the existing native Vec2 / Int parameter readers.
+            # Quoted whitespace cannot become extra vector components, and
+            # a scalar never splits commas. Leave legacy version spelling intact.
+            if typ == "int2":
+                values = _directional_numbers(raw, 2, key)
+                if any(not math.isfinite(v) or not v.is_integer() for v in values):
+                    fail(key, "expected finite integer components")
+                result[key] = tuple(int(v) for v in values)
+            else:
+                if len(raw) != 1 or not re.fullmatch(r"[+-]?[0-9]+", raw[0]):
+                    fail(key, "expected one native decimal integer")
+                digits = raw[0].lstrip("+-").lstrip("0") or "0"
+                if len(digits) > 19: fail(key, "integer outside int64")
+                value = (-1 if raw[0].startswith("-") else 1)*int(digits)
+                if not -(1 << 63) <= value < 1 << 63: fail(key, "integer outside int64")
+                result[key] = value
         else:
             words = [w for token in raw for w in re.split(r"[,\s]+", token) if w]
             count = 2 if typ == "int2" else 1

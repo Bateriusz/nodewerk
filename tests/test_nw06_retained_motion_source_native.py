@@ -154,3 +154,97 @@ def test_real_studio_affine_recipe_edit_save_reopen_restores_identity(native_hel
     assert retained.read(reopened.document) == retained.read(session.document)
     assert session.set_parameter("motion", "transforms", original).valid
     assert session.semantic_digest_canonical and session.semantic_digest == initial.stdout.strip()
+
+
+@pytest.mark.parametrize("original,replacement,valid", [
+    pytest.param(r'param transforms "{\"version\":2,', r'param transforms "{\"version\":\x32,', True,
+                 id="affine-hex-json"),
+    pytest.param('param transforms "', 'param transforms """', True, id="affine-adjacent-empty-json"),
+    pytest.param('param transforms ', 'pa"ram" transforms ', True, id="affine-adjacent-directive"),
+    pytest.param('param transforms ', 'param trans"forms" ', True, id="affine-adjacent-parameter"),
+    pytest.param('param transforms ', 'param\u00a0transforms ', False, id="affine-nbsp-directive"),
+    pytest.param('param transforms ', 'param transforms\u00a0', False, id="affine-nbsp-json-separator"),
+    pytest.param(']}]}"\nnode mesh ', ']}]}\nnode mesh ', False, id="affine-unterminated-json"),
+    pytest.param('param output_view receiver', r'param output_view "\x72eceiver"', True,
+                 id="renderer-hex-enum"),
+    pytest.param('param output_view receiver', 'param output_view re"ceiver"', True,
+                 id="renderer-adjacent-enum"),
+    pytest.param(r'\"time_scale\":1,', r'\"time_scale\":\x31,', True, id="renderer-hex-json"),
+    pytest.param('param content_aspect 1 1', 'param content_aspect 1\u00a01', False,
+                 id="renderer-nbsp-components"),
+    pytest.param('param content_aspect 1 1', 'param content_aspect 1\u20031', False,
+                 id="renderer-em-space-components"),
+    pytest.param('param content_aspect 1 1', 'param content_aspect "1 1"', False,
+                 id="renderer-quoted-components"),
+    pytest.param('param content_aspect 1 1', 'param content_aspect "1\u00a01"', False,
+                 id="renderer-quoted-nbsp-components"),
+    pytest.param('param content_aspect 1 1', r'param content_aspect "\x0b1" 1', True,
+                 id="renderer-quoted-leading-ascii"),
+    pytest.param('param content_aspect 1 1', 'param content_aspect "1 " 1', False,
+                 id="renderer-quoted-trailing-ascii"),
+    pytest.param('param content_aspect 1 1', 'param content_aspect "0x1p+0,1"', True,
+                 id="renderer-hex-vector"),
+    pytest.param('param duration_ticks 48000', r'param duration_ticks "\x34\x38\x30\x30\x30"', True,
+                 id="renderer-hex-escaped-integer"),
+    pytest.param('param duration_ticks 48000', 'param duration_ticks +0048000', True,
+                 id="renderer-signed-leading-zero-integer"),
+    pytest.param('param duration_ticks 48000', 'param duration_ticks 48000,', False,
+                 id="renderer-scalar-comma"),
+    pytest.param('param duration_ticks 48000', 'param duration_ticks " 48000"', False,
+                 id="renderer-quoted-integer-whitespace"),
+    pytest.param('param output_view receiver', 'param output_view "receiver', False,
+                 id="renderer-unterminated-enum"),
+    pytest.param('  input image render.image', '  param ignored 5\n  input image render.image', False,
+                 id="present-unknown-parameter"),
+])
+def test_raw_motion_source_matches_native_studio_and_ordinary_export(
+        native_helper, tmp_path, monkeypatch, original, replacement, valid):
+    import nwp_package as wire
+    import nwp_retained
+
+    baseline = SOURCES / "neutral-motion-lit.nwgraph"
+    raw = baseline.read_text(encoding="utf-8")
+    assert original in raw
+    path = tmp_path / "raw.nwgraph"
+    path.write_text(raw.replace(original, replacement, 1), encoding="utf-8")
+    # No writer or editor may normalize away the authored lexical failure
+    # before the real native, compiler, Studio and public export boundaries.
+    expected = native(native_helper, "digest", baseline)
+    assert expected.returncode == 0
+    for command in ("validate", "digest"):
+        checked = native(native_helper, command, path)
+        assert checked.returncode == (0 if valid else 1), checked.stdout + checked.stderr
+        if valid and command == "digest":
+            assert checked.stdout.strip() == expected.stdout.strip()
+    document, diagnostics = compiler.parse_graph_text(path.read_text(encoding="utf-8"))
+    assert (document is not None and not diagnostics) is valid
+    output = tmp_path / "raw.nwp"
+    if not valid:
+        assert diagnostics
+        if document is not None:
+            with pytest.raises(ValueError):
+                retained.read(document)
+        with pytest.raises(compiler.CompilerError):
+            editor.GraphEditorSession.open(path)
+        monkeypatch.setattr(compiler, "resolve_dxc", lambda _: pytest.fail("invalid source reached DXC setup"))
+        with pytest.raises(compiler.CompilerError) as rejected:
+            compiler.compile_package(path, output, dxc_executable="unused-invalid-source")
+        assert not isinstance(rejected.value, compiler.CanonicalSourceRejected)
+        assert not output.exists()
+        return
+    assert retained.lower_program(document) == retained.lower_program(motion_document())
+    session = editor.GraphEditorSession.open(path)
+    assert session.semantic_digest_canonical and session.semantic_digest == expected.stdout.strip()
+    saved = session.save(tmp_path / "saved.nwgraph")
+    reopened = editor.GraphEditorSession.open(saved)
+    assert reopened.semantic_digest_canonical and reopened.semantic_digest == expected.stdout.strip()
+    assert native(native_helper, "digest", saved).stdout.strip() == expected.stdout.strip()
+    assert retained.read(reopened.document) == retained.read(document)
+    # The ordinary caller resolves the real native identity from the original
+    # raw file. Structural DXIL is explicitly nonrelease test payload here.
+    report = compiler.compile_package(path, output, allow_test_payloads=True, allow_unpinned_dxc=True)
+    assert report["source_graph"]["canonical_semantic_digest"] == expected.stdout.strip()
+    assert not report["source_graph"]["semantic_digest_test_identity"]
+    model = wire.decode_package(output.read_bytes(), allow_dev=True)
+    assert model.flags == 0 and len(model.shaders) == 58
+    assert [bank.version for bank in nwp_retained.parse_ownership(model).banks] == [5]
