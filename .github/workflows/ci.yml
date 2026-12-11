@@ -3261,7 +3261,7 @@ jobs:
       timeout-minutes: 12
       run: |
         $dxc = (Get-Command dxc -ErrorAction Stop).Source
-        python tools/ci/debris_retained_native.py --reader "$env:RUNNER_TEMP/bunt-raster-native-reader-build/nodewerk-studio-preview.exe" --reader-receipt "$env:RUNNER_TEMP/bunt-raster-native/receipt.json" --bootstrap-provenance "$env:RUNNER_TEMP/nw01-bootstrap-provenance.json" --expected-revision $env:CI_REVISION --dxc $dxc --output "$env:RUNNER_TEMP/debris-retained-native"
+        python tools/ci/debris_retained_native.py --geometry-pair --reader "$env:RUNNER_TEMP/bunt-raster-native-reader-build/nodewerk-studio-preview.exe" --reader-receipt "$env:RUNNER_TEMP/bunt-raster-native/receipt.json" --bootstrap-provenance "$env:RUNNER_TEMP/nw01-bootstrap-provenance.json" --expected-revision $env:CI_REVISION --dxc $dxc --output "$env:RUNNER_TEMP/debris-retained-native"
         exit $LASTEXITCODE
       if: >-
         !cancelled() && fromJSON(needs.plan.outputs.plan).groups.core &&

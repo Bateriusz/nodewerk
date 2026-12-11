@@ -16,8 +16,9 @@ dependencies, runtime forks, optional vendor feature, or media files.
 
 `retained-facades.nwgraph` is the full editable RDL2 child for source event
 109/root 9991 at beats [1136,1184). It keeps the red producer and adds the actual
-clothing producer and its separate fragment receiver. The original
-The original RDL1 source bytes are retained in
+clothing producer and its separate fragment receiver. The renderer
+`nw.render.retained_passes@8.0.0` selects data-backed geometry for ordinary
+initialization. The original RDL1 source bytes are retained in
 `fixtures/nw06/retained-clothing/full-red-v1.nwgraph`. This compatibility fixture
 is separate from the shipped master and its declared child inventory.
 
@@ -189,14 +190,19 @@ claimed as executed merely because source or package checks pass. Cold-session
 and local-tick re-entry observations do not establish Studio edit/hot-reload
 invalidation; changed initialization dependencies require their own rerun.
 
-The existing `windows-native-proofs` job also runs the two-frame observation
-when this film is selected. It authenticates the stock reader's completed
-build against the exact checkout, executable hash, bootstrap and measured
-toolchain before use. A later failure in Bunt's separate raster diagnostics
-does not suppress these Debris observations; it still fails the overall job.
-The Debris artifact keeps both images or the first failure, and does not
-borrow any Bunt draw result. This stage uses a twelve-minute orchestration
-cap without changing the engine fence or the per-frame/shutdown deadlines.
+The existing `windows-native-proofs` job selects `--geometry-pair` when this
+film is in the plan. It authenticates the stock reader's completed build
+against the exact checkout, executable hash, bootstrap and measured toolchain.
+After both stock views pass, it compiles and runs the same neutral 48×27 source
+with the literal `@2` and recipe `@8` renderers on the same queried WARP
+adapter. Each arm checks INIT geometry and attributes against source equations
+and captures pose and presented output at ticks 0, 634587, 705096 and 0.
+The pair has one 300-second deadline inside the existing twelve-minute step.
+Its artifact records the captures, source and tool identities, and the first
+failure if the selected observation stops early. A later Bunt draw failure
+still fails the overall job while the Debris observation uses the authenticated
+reader build. Ordinary Debris startup and playback have a separate physical
+validation obligation.
 
 ## Source and rights
 

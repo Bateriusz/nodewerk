@@ -27,7 +27,8 @@ def test_retained_v2_catalog_matches_authored_ports_and_rejects_other_versions()
     assert len(records) == len(catalog["operators"])
     types = {"mesh": "mesh_recipe", "texture": "texture_recipe", "image": "render_image"}
     for version, specs, optional in (("1.0.0", contract.OPERATORS, contract.OPTIONAL_INPUTS),
-                                     ("2.0.0", contract.V2_OPERATORS, contract.V2_OPTIONAL_INPUTS)):
+                                     ("2.0.0", contract.V2_OPERATORS, contract.V2_OPTIONAL_INPUTS),
+                                     ("8.0.0", contract.V8_OPERATORS, contract.V2_OPTIONAL_INPUTS)):
         for identity, (_, _, inputs, parameters) in specs.items():
             row = records[identity, version]
             assert {p["name"]: p["type"] for p in row["parameters"]} == parameters
@@ -42,7 +43,8 @@ def test_retained_v2_catalog_matches_authored_ports_and_rejects_other_versions()
     # Select a known source row explicitly: later valid renderer versions must
     # not turn this negative into a no-op on the last appended catalog entry.
     for identity, rejected in (("nw.render.retained_passes", "7.0.0"),
-                               ("nw.mesh.assembly", "3.0.0")):
+                               ("nw.mesh.assembly", "3.0.0"),
+                               ("nw.mesh.assembly", "8.0.0")):
         invalid = deepcopy(catalog)
         record = next(row for row in invalid["operators"]
                       if (row["operator_id"], row["operator_version"]) == (identity, "2.0.0"))
