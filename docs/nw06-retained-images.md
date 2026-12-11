@@ -230,8 +230,13 @@ Before compilation, the caller checks the actual current revision/tree, clean
 tracked native and authored inputs, every tracked file in the clothing fixture
 directory, the independently reconstructed `PLAN`, and the workflow run and
 attempt. The plan must select core, `windows-native-proofs` and Debris. The
-qualified reader receipt, toolchain record, bootstrap provenance and DXC bytes
-are checked and retained. The source checks reopen all six graphs, preserve the
+mixed toolchain manifest may retain measurement updates from BuildChecks. Its
+immutable pins are checked against the committed revision using strict JSON
+parsing and a type-sensitive canonical JSON comparison; duplicate members and
+changed pin values or types reject. Revision/tree, tracked-source, fixture and
+manifest checks repeat after preparation, before native execution and after
+native work. The qualified reader receipt, toolchain record, bootstrap
+provenance and DXC bytes are checked and retained. The source checks reopen all six graphs, preserve the
 zero-light/identity-grade controls and frozen camera, material, placement and
 clock inputs, and lower each source at its own extent. Typed package records,
 each shader's entry/stage/family/root, image-observer non-output equality,
