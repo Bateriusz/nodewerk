@@ -5256,21 +5256,28 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                             "initialization dispatch queue Signal failed");
             }
 #if defined(NW191_DIAGNOSTIC_BATCH)
-            std::printf("NW191 {\"event\":\"dispatch_signal\",\"ordinal\":%u,\"value\":%llu}\n",
-                        ::nw191::ordinal,static_cast<unsigned long long>(fence_value));
-            ::nw191::mark("DispatchFenceRetirement","begin",state->adapter,state->device);
-            const auto nw191_dispatch_wait_begin=::nw191::qpc();
+            // Opt-in local callable around the real synchronous wait. Keep
+            // the original wait/return source anchor below verbatim: NW08
+            // authoring overlays it to track completed initialization work.
+            const auto nw191_wait_for_fence = &WaitForFenceValue;
+            const auto WaitForFenceValue = [&](ID3D12Fence* fence, std::uint64_t value,
+                                               HANDLE event, DWORD timeout) -> ExitCode {
+                std::printf("NW191 {\"event\":\"dispatch_signal\",\"ordinal\":%u,\"value\":%llu}\n",
+                            ::nw191::ordinal,static_cast<unsigned long long>(value));
+                ::nw191::mark("DispatchFenceRetirement","begin",state->adapter,state->device);
+                const auto begin=::nw191::qpc();
+                const auto status=nw191_wait_for_fence(fence,value,event,timeout);
+                ::nw191::mark("DispatchFenceRetirement","end",state->adapter,state->device,
+                              status==ExitCode::Success?S_OK:E_FAIL,0,0,::nw191::qpc()-begin);
+                std::printf("NW191 {\"event\":\"dispatch_fence\",\"ordinal\":%u,\"value\":%llu,\"exit\":%u}\n",
+                            ::nw191::ordinal,static_cast<unsigned long long>(value),static_cast<unsigned int>(status));
+                std::fflush(stdout);
+                return status;
+            };
 #endif
             const ExitCode wait = WaitForFenceValue(
                 state->fence, fence_value, state->fence_event,
                 kFenceTimeoutMs);
-#if defined(NW191_DIAGNOSTIC_BATCH)
-            ::nw191::mark("DispatchFenceRetirement","end",state->adapter,state->device,
-                          wait==ExitCode::Success?S_OK:E_FAIL,0,0,::nw191::qpc()-nw191_dispatch_wait_begin);
-            std::printf("NW191 {\"event\":\"dispatch_fence\",\"ordinal\":%u,\"value\":%llu,\"exit\":%u}\n",
-                        ::nw191::ordinal,static_cast<unsigned long long>(fence_value),static_cast<unsigned int>(wait));
-            std::fflush(stdout);
-#endif
             if (wait != ExitCode::Success) return wait;
 #endif
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
