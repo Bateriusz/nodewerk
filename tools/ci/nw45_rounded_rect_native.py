@@ -37,11 +37,13 @@ ROLE = "nw45-rounded-rect-common.v1"
 ISOLATED_ROLE = "nw45-isolated-wall-common.v1"
 ISOLATED_ROI_PATH = "fixtures/nw13/nw45-isolated-wall-roi.json"
 ISOLATED_ROI_SHA = "005860b8535de18c2be0da71925122896c4ad6e2e0f7b3ba8b21555345c26d3c"
+HISTORICAL_R11_SHA = "c9903a77c8a3fd202ab125d5ec7a15e90c2fc773e35cfb3ba5036b8c6dcb05d5"
+LIVE_AFTER_SHA = "35f903f6c1739a428852acdab7a516a511fe54ef4a9f6deeb4a5171dff167b41"
 ISOLATED_WALL = "north_terminal_masonry"
 ISOLATED_GEOMETRY = "box_north_terminal_masonry"
 ISOLATED_ORIGINAL = {
     "before": "a0b5652fae8e28f19311bdf10e8cef44ed950b5ac1fb48757480f336db90a43f",
-    "after": "c9903a77c8a3fd202ab125d5ec7a15e90c2fc773e35cfb3ba5036b8c6dcb05d5",
+    "after": LIVE_AFTER_SHA,
 }
 ISOLATED_NEAR = {
     "before": "924c6a88d16fbf32713c3cb8d179d05a6c9fde71396e712e4373506ed88344cd",
@@ -174,10 +176,35 @@ def wall_pixel_result(raw, arm, roi):
     return {"tested_pixels": len(errors), "rejected_pixels": rejected, "max_absolute_rgb_error": max(errors)}
 
 
+def material_comparison_after(live):
+    """Reverse only the reviewed target key for the unchanged R10/R11 comparison."""
+    need(digest(live) == LIVE_AFTER_SHA, "room live after source drift")
+    _, _, scene, _ = parsed(live)
+    shots = [shot for camera in scene["cameras"] for shot in camera["shots"]
+             if shot["id"] == "the_terminal_gallery"]
+    need(len(shots) == 1, "room live after must contain one terminal gallery shot")
+    keys = [key for key in shots[0]["target_track"]["keys"] if key["tick"] == 540000]
+    need(len(keys) == 1 and keys[0]["value"] == [-26.1, 5.4, -7.76],
+         "room live after must contain the reviewed target key")
+    # The scene document is stored as a quoted JSON string. Locate the exact
+    # raw key record and splice only its value; parsed/serialized bytes cannot
+    # prove that unrelated whitespace, duplicate fields, or line endings stayed put.
+    prefix = br'{\"interpolation\":\"smoothstep\",\"tick\":540000,\"value\":'
+    new = b"[-26.1,5.4,-7.76]"
+    record = prefix + new + b"}"
+    need(live.count(record) == 1, "room live after must contain the unique raw target record")
+    start = live.index(record) + len(prefix)
+    projected = live[:start] + b"[-27.9,7.36,-1.44]" + live[start + len(new):]
+    need(digest(projected) == HISTORICAL_R11_SHA,
+         "room live after differs beyond the reviewed target key")
+    return projected
+
+
 def source_pair(root, revision):
     before = rs.git(root, "cat-file", "blob", BEFORE_BLOB)
     after = rs.git(root, "show", f"{revision}:{SOURCE}")
-    need(digest(before) == BEFORE_SHA and (root / SOURCE).read_bytes() == after,
+    need(digest(before) == BEFORE_SHA and digest(after) == LIVE_AFTER_SHA and
+         (root / SOURCE).read_bytes() == after,
          "room comparison source differs from its authenticated Git bytes")
     return before, after
 
@@ -741,7 +768,7 @@ def main():
             print("NW-45 qualification remains failed at c669; retained the separate D3D12 validation observation.",
                   file=sys.stderr)
             return 1
-        control,old_course = swatch_source(before,after)
+        control,old_course = swatch_source(before,material_comparison_after(after))
         (directory/"room-original-after.nwgraph").write_bytes(after)
         rows = intervals(control,old_course)
         (directory/"swatch-intervals.json").write_text(encode(rows)+"\n",encoding="utf-8")
