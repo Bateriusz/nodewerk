@@ -9,7 +9,7 @@ retains the integration and historical delivery contracts.
 | Purpose | Trigger | Evidence and scope |
 | --- | --- | --- |
 | PR Build | PR open, reopen or synchronize against main | One cached Windows build of native `nodewerkc`, `nw_procedural_image_player` and `nodewerk-studio-preview`; Python syntax/entry checks. `pr-build` establishes buildability. |
-| PR Focused Tests | Manual dispatch on the exact current source branch of an open same-repository PR | Requested existing pytest paths/node IDs on Linux or Windows. Parameters are data, and the result identifies the selected tests and source. No bespoke per-PR workflow enters main. |
+| PR Focused Tests | Manual dispatch on the exact current source branch of an open same-repository PR | Existing pytest paths/node IDs on Linux; on Windows, only the [reviewed parallel-safe selectors](../ci/portable-pytest-entrypoints.v1.json). Resource-owned checks retain their named proof route. Parameters are data; results identify selection and source. No bespoke per-PR workflow enters main. |
 | Integration (`ci.yml`) | Explicit PR `ready_for_review`; manual and weekly regression remain available | Existing source-bound plan, complete portable inventory, selected independent native/runtime checks and `ci-verdict`. Only the PR-associated exact tested merge qualifies that PR. |
 | Diagnostic Artifacts | Manual exact-source dispatch | Compiler/player/Studio diagnostics, selected fixtures, configuration and hashes; no production or physical qualification. |
 | Qualification Artifacts | Manual exact-source/profile dispatch | Selected independent build and verifier routes for qualification material. A new candidate dispatch has its own identity and is not required integration. |

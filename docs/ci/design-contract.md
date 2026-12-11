@@ -82,7 +82,13 @@ under the [engineering process](../engineering-process.md#adoption-and-applicabi
   fails explicitly. Only authenticated top-level hosted entry points enable
   the full pool; local helpers and nested test probes remain bounded. Keep
   explicitly owned serial native/WARP and physical checks where their
-  resource or proof policy requires it.
+  resource or proof policy requires it. Windows PR Focused Tests accepts
+  only selectors classified as parallel-safe in the
+  [pytest entry-point inventory](../../ci/portable-pytest-entrypoints.v1.json).
+  Requests for a resource-owned or unclassified test fail before Windows
+  build setup. Use its named proof owner where applicable, or review the
+  selector's eligibility and isolation before adding it. Do not treat
+  Linux Focused Tests as a replacement for a Windows-specific proof.
 - **Shard the work, not the coverage.** The current portable topology assigns
   each exact collected node to one shard and one functional owner, including
   new and parameterized nodes. Recompute the partition independently using
