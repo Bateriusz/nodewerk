@@ -1,0 +1,35 @@
+{
+  "design_sha256": "e7ad665c0fb43024129a196da0ec89cad78aa6a61d1ece38a0871bfdb24ada80",
+  "files": {
+    "neutral-filter-a.nwgraph": {
+      "design_path": "inputs/neutral-filter-a.proposed.nwgraph",
+      "sha256": "004a985934a55d8517afffee7b8813a30a74cd2060d0284be70e5c8ebb9b3276"
+    },
+    "neutral-filter-b.nwgraph": {
+      "design_path": "inputs/neutral-filter-b.proposed.nwgraph",
+      "sha256": "e026f9f3d717e86b91e8fe154b28fb6aed89a63692a94974e6dd990ede58bc39"
+    },
+    "neutral-off.nwgraph": {
+      "design_path": "inputs/neutral-off.nwgraph",
+      "sha256": "3d2d086f7e6de8e087d94dae8533c8943fbb21adcf6e5c9a9a534a065d993657"
+    },
+    "neutral-recipe.json": {
+      "design_path": "numeric/neutral-recipe.json",
+      "sha256": "d6ad8ef27f8319936d4a8136791292c2cceffc14d6221408421a7fc8d973874d"
+    },
+    "r2-controls.json": {
+      "design_path": "numeric-r2/modern-controls.json",
+      "sha256": "af5598ab6ad2a524699e5bfdd6c98b9939ef0d867b140f3d032df5fe61b2e66f"
+    },
+    "source-filter.nwgraph": {
+      "design_path": "inputs/source-filter.proposed.nwgraph",
+      "sha256": "c2f42ac2d87b3310d156be065af23f122b3bba30c62d837f4244d61b2074fa9d"
+    },
+    "source-recipe.json": {
+      "design_path": "numeric/source-recipe.json",
+      "sha256": "a1a1eff29b1c186b7a785d4525462187cb816d7f174d0ad65a35846cac92ba53"
+    }
+  },
+  "manifest_sha256": "f4a5175810b23131c5be6c8acb50a4f29461afb97f5196ce0d1d00b0f29cac6e",
+  "scope": "Ordinary editable sources and exact authored recipes from approved #200 R2; no production adoption or uploaded image pixels."
+}

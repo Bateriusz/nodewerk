@@ -56,6 +56,7 @@ TOOL_FILES = (
     "nw07_contract.py",
     "nwp_package.py",
     "nwp_raster.py",
+    "nw06_raster_spatial.py",
     "nw06_multipart_layout.py",
     "nwp_raster_multipart.py",
     "nw06_retained_layout.py", "nwp_retained.py", "nwp_retained_v3.py", "nwp_retained_v4.py",
