@@ -109,13 +109,31 @@ soundtrack is embedded.
 
 ## `start004`: projected raster room and three local phases
 
-The existing `start004.nwgraph` now uses the source-selected procedural raster
-room admitted in [issue #184](https://github.com/Bateriusz/nodewerk/issues/184).
-It replaces the earlier box/subtract SDF environment study with the published
-ordinary subdivision, nested SRT and two-pass material operators. The source
-is byte-identical to the reviewed projection fixture, SHA-256
-`ef79d55112a9ae93afbbf845928a406512a1b670245cc945c85277363fd29576`.
-The master still refers to the same child name at the same three cuts.
+The existing `start004.nwgraph` uses the source-selected procedural raster
+room introduced by [issue #184](https://github.com/Bateriusz/nodewerk/issues/184)
+with ordinary subdivision, nested SRT and two-pass material operators.
+The separate [issue #194 lighting promotion](https://github.com/Bateriusz/nodewerk/issues/194)
+introduced the reviewed static directional plus point source through v2.
+[Issue #203](https://github.com/Bateriusz/nodewerk/issues/203) adopts the finite
+source RGB filter through `nw.render.raster_passes@3.0.0`, using the shared
+operator from [PR #202](https://github.com/Bateriusz/nodewerk/pull/202).
+The live child has 229,136 bytes and SHA-256
+`168adfbb4a36140a6b7a5280df357a7a38ed7e74a41a1398f0b50d644b8f7617`.
+It equals `fixtures/nw06/raster-spatial/source-filter.nwgraph` with only the
+two output settings projected from 64×48 to the authored 1920×1080.
+The fixed 228,651-byte mixed-light v2 source remains independently pinned in
+`fixtures/nw06/raster-lighting/source-room-linked.nwgraph` at SHA-256
+`c60926656921fc80d2e819bbb79e34fc5c106e07cff4b736eb1c30d315d045f1`
+for the legacy comparisons. The master still refers to the same child name
+at the same three cuts.
+
+The directional light preserves the source-derived world emission, diffuse,
+ambient and amplitude. Separately, the point position
+`(3.407501220703125,4.40447998046875,-0.3730371594429016)` includes its common
+parent transform; its range, color and amplitude retain their previous values.
+The old point-only projection fixture remains unchanged for historical and
+legacy compatibility checks. See the [lighting recipe](../../docs/nw06-raster-lighting.md)
+for the editable parameters and the bounded ambient/diffuse contract.
 
 The signed (1,2,2)-tessellated box receives two alpha-1 subdivisions with
 smooth-sine normals. Its three room transforms retain the original order;
@@ -125,6 +143,33 @@ glyphs, with the source-authored rational-clock X translation before wrap.
 Its complete signed Q16 value moves from 32750 to -67347 using nearest-even
 rounding. The existing Y/Z values and static fallback remain. The fixed
 camera uses the same centered `(240,0,1440,1080)` viewport in FHD.
+
+### Finite source RGB filter
+
+The editable `rgb_filter` string seeds a 128×64 RGB branch from the current
+room frame. It applies these five ordered four-tap passes, subtracts the
+RGB8 tint `[196,139,215]`, applies output gain, then adds the branch to the
+preserved room before the existing Spline 11 layer. Input and output gain
+codes are 256 and 212; gains and tap weights use the shared code/255 rule.
+
+| Pass | Four offsets in quarter pool texels | Weight code per tap |
+| --- | --- | ---: |
+| 1 | `[-10,0]`, `[-2,0]`, `[6,0]`, `[14,0]` | 64 |
+| 2 | `[0,-10]`, `[0,-2]`, `[0,6]`, `[0,14]` | 91 |
+| 3 | `[-3,0]`, `[3,0]`, `[0,-3]`, `[0,3]` | 64 |
+| 4 | `[-6,0]`, `[6,0]`, `[0,-6]`, `[0,6]` | 64 |
+| 5 | `[-12,0]`, `[12,0]`, `[0,-12]`, `[0,12]` | 102 |
+
+The [shared filter contract](../../docs/nw06-raster-spatial.md) specifies
+exact clamped sampling, the two RGB8 rounding/saturation stores per tap pass,
+the final grade and the order relative to the late layer. This source uses
+two 128×64 RGBA8 scratch textures, totaling 65,536 raw bytes, and six added
+dispatches per selected frame. Their extent stays fixed in every output
+profile. The ordinary Common implementation uses no optional shader-int64
+operation or cross-frame filter state. Geometry, lights, camera, projection
+clock, late multiplier, master schedule and procedural audio are preserved.
+
+### Three local phases and the retained late layer
 
 The same editable room child serves the original `start004` intervals
 [8–24](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L4201-L4208),
@@ -163,22 +208,66 @@ The three expanded modeled RGB8 byte stream digests, in master order, are:
 The unchanged source diffuse factor multiplies this raster room at the
 existing output hook. Production retains the actual Spline 11 layer; the
 constant-white material-motion witness is a separate comparison input.
-The original actor and its material, original directional plus point-light
-arrangement, FXBlur8/FXWideBlur/FXColor/FXMerge, and framebuffer gamma and
-quantization remain incomplete. This room uses the existing point-only
-lighting witness and independently authored polygonal glyphs, not Arial.
+The finite RGB branch represents the selected filter recipe; it does not
+establish complete original FXBlur8/FXWideBlur/FXColor/FXMerge fidelity.
+The original actor and its material, original framebuffer gamma and
+original-driver quantization remain incomplete. The
+static source-derived light pair covers ambient and diffuse lighting; it
+does not establish original-driver pixel parity. The glyphs remain an
+independently authored polygonal substitution for Arial.
 In particular Spline 9 and 10 drive the
 [label 42 actor transform](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L2837-L2851),
 not the room. The selected actor source has animation off and phase zero;
 this room increment does not establish a need for a new skinning or extrusion
 operator. It improves room coverage without claiming a restored shot.
 
-The existing native caller retains its white direct/linked motion and neutral
-controls. Current actual-color direct/linked observation and ordinary Windows
-export/archive verification are required for this promoted source. The earlier
-21-frame fixture result belongs to its original tested revision and does not
-qualify this production replacement. Full image, soundtrack and physical
-audiovisual acceptance remain open under #113.
+The existing lighting witness retains its 22 observations on its fixed
+source. The projection witness retains 23 frames in seven sessions: nineteen
+mixed-light v2 room controls, two independent neutral v1 controls, and the
+current v3 direct/current-master pair. Its two extra v2 colored packages
+preserve the old compiled-role and output-IR comparisons without adding
+captures. The v3 pair requires exact direct/linked equality and separate
+source/ownership/shader checks. Comparing v3 color against v2 white is only
+cross-version sanity; it cannot isolate the late multiplier or prove filter
+accuracy. The 360-second work deadline and existing fence bounds remain.
+
+These are required candidate checks, not a record of a new Windows or native
+pass. Historical point-only and mixed-light results remain bound to their
+tested sources. Current Windows export/archive verification, full image,
+soundtrack and physical audiovisual acceptance remain separate obligations.
+Full-production acceptance under #113 remains open.
+
+### Direct and whole-film export profiles
+
+The two output settings may project a direct child to FHD or QHD. Direct UHD
+needs a 132,710,400-byte display buffer and exceeds the existing 67,108,864-byte
+ordinary buffer bound; valid source dimensions do not grant the separate
+native-UHD exception. Package/PE export must reject that direct transaction
+without publishing either artifact. The complete master uses its existing
+whole-film CFA1 output contract for all three profiles.
+
+| Ordinary source route | Output extent | Admission contract |
+| --- | --- | --- |
+| Direct `start004.nwgraph` | 1920×1080 | FHD package and Windows PE |
+| Direct `start004.nwgraph` | 2560×1440 | QHD package and Windows PE |
+| Direct `start004.nwgraph` | 3840×2160 | Reject the oversized standalone output buffer |
+| Complete `candytron.nwgraph` | FHD, QHD, UHD | Existing whole-film package and Windows PE route |
+
+For a complete UHD executable, keep the current master and its peers intact
+and let the ordinary composition profile perform the extent projection:
+
+```powershell
+python tools/nodewerkc.py export samples/candytron/candytron.nwgraph out/candytron-uhd.exe --render-profile 2160p --dxc (Get-Command dxc.exe -ErrorAction Stop).Source --film-build-dir out/candytron-film-build
+```
+
+The film linker configures a separate ordinary audio-enabled film player,
+embeds the one complete package and runs that player's `--verify-assets`.
+It cannot reuse the procedural Studio template's audio-disabled configuration.
+The existing authoring tests retain their neutral cases and exercise the real
+current-source Studio edit/restore, all three current-master packages, direct
+FHD/QHD PEs, the direct-UHD rejection and a complete current-master UHD PE.
+Production independently verifies its current-main FHD/QHD/UHD downloads;
+neither offline route is native visual or physical acceptance.
 
 ## `start`: an editable camera path for beats 72–84.5
 

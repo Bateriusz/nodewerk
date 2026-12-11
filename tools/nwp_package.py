@@ -260,6 +260,7 @@ PASS_FAMILY_BINDINGS.update({
         "image1": ("srv", 1, 0), "instance": ("srv", 2, 0),
         "color": ("rtv", 0, 0), "depth": ("dsv", 0, 0)},
     nwp_raster.OUTPUT: {"time": ("cbv", 0, 0), "color": ("srv", 0, 0), "output": ("uav", 0, 0)},
+    nwp_raster.SPATIAL: {"source": ("srv", 0, 0), "destination": ("uav", 0, 0)},
     **{family: {} for family in nwp_retained.FAMILIES},
 })
 

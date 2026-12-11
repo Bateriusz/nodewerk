@@ -15,6 +15,7 @@ import film_screen_layers
 import nw06_raster_contract as contract
 import nw06_raster_mesh as mesh
 import nw06_raster_projection as projection
+import nw06_raster_spatial as spatial
 
 
 def fail(label, message):
@@ -63,12 +64,36 @@ def _tokens(node, name):
     return [word for token in node.params[name] for word in re.split(r"[,\s]+", token) if word]
 
 
+def _directional_numbers(raw, size, label):
+    # Match the native reader's finite numeric spellings for this new version.
+    # Only vectors split commas; a scalar such as "1," is not one number.
+    # Quoted whitespace is retained, just as in ParseDouble/SplitCommaTokens.
+    tokens = [part for token in raw for part in token.split(",") if part] if size > 1 else raw
+    if len(tokens) != size: fail(label, f"expected {size} components")
+    sign = r"[ \t\r\n\v\f]*[+-]?"
+    decimal = sign + r"(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
+    hexadecimal = sign + r"0[xX](?:[0-9a-fA-F]+(?:\.[0-9a-fA-F]*)?|\.[0-9a-fA-F]+)(?:[pP][+-]?[0-9]+)?"
+    values = []
+    for token in tokens:
+        try:
+            if re.fullmatch(decimal, token): values.append(float(token))
+            elif re.fullmatch(hexadecimal, token): values.append(float.fromhex(token))
+            else: fail(label, "expected native numeric spelling for zero or finite normal binary32")
+        except OverflowError: fail(label, "outside binary32")
+    return tuple(values)
+
+
 def node_values(node):
     """Strict flat descriptor validation shared by CLI, editor and lowering."""
-    spec = contract.OPERATORS[node.operator_id][3]
+    if node.version not in contract.OPERATOR_VERSIONS.get(node.operator_id, ("1.0.0",)):
+        fail(node.node_id, "unsupported operator version")
+    descriptor = contract.operator_spec(node)
+    spec = descriptor[3]
+    if node.operator_id == "nw.light.directional" and node.version == "2.0.0" and node.inputs:
+        fail(node.node_id, "directional v2 does not accept input ports")
     optional = contract.OPTIONAL_PARAMETERS.get(node.operator_id, ())
     object_exact(node.params, tuple(k for k in spec if k not in optional), node.node_id, optional)
-    if node.residency != contract.OPERATORS[node.operator_id][1]:
+    if node.residency != descriptor[1]:
         fail(node.node_id,"residency differs from the typed operator output")
     if node.operator_id in contract.INITIALIZATION_ONLY and node.frequency != "initialization":
         fail(node.node_id, "recipe must be initialization-only")
@@ -88,15 +113,68 @@ def node_values(node):
             values[name] = packed if size != 1 else packed[0]
         else:
             size = int(typ[3:]) if typ.startswith("vec") else 1
-            if len(tokens) != size: fail(label, f"expected {size} components")
-            try: packed = tuple(float(t) for t in tokens)
-            except ValueError: fail(label, "expected numeric components")
+            if node.operator_id == "nw.light.directional" and node.version == "2.0.0":
+                packed = _directional_numbers(node.params[name], size, label)
+            else:
+                if len(tokens) != size: fail(label, f"expected {size} components")
+                try: packed = tuple(float(t) for t in tokens)
+                except ValueError: fail(label, "expected numeric components")
             values[name] = packed if size != 1 else packed[0]
     return values
 
 
 def _rgb(value, label): return vector(value, 3, 0, 1, label)
 def _rgba(value, label): return vector(value, 4, 0, 255, label, True)
+
+
+def _directional(values):
+    """Normalize packed source emission without an overflowing squared length."""
+    maximum = float.fromhex("0x1.fffffep+127")
+    direction = vector(values["direction"], 3, -maximum, maximum, "light.direction")
+    scale = max(map(abs, direction))
+    if not scale: fail("light.direction", "expected a nonzero packed direction")
+    def derived(value):
+        packed = struct.unpack("<f", struct.pack("<f", value))[0]
+        return 0. if abs(packed) < 2**-126 else packed
+    # R1 uses binary64 for both divisions and the scaled length. Round only
+    # the final normalized components; rounding the first division changes
+    # even a small ordinary direction such as (1, 1, 6).
+    scaled = tuple(v / scale for v in direction)
+    length = math.sqrt(sum(v * v for v in scaled))
+    return dict(direction=tuple(derived(v / length) for v in scaled),
+                color=_rgb(values["color"], "light.color"),
+                ambient=_rgb(values["ambient"], "light.ambient"),
+                amplitude=f32(values["amplitude"], 0, 4, "light.amplitude"))
+
+
+def _lights(render, nodes, values):
+    """One point and/or one directional; class, not port order, owns semantics."""
+    required = contract.operator_spec(render)[2]
+    optional = contract.optional_inputs(render)
+    object_exact(render.inputs, tuple(k for k in required if k not in optional), render.node_id, optional)
+    point = directional = None
+    for port in ("light", "light_aux"):
+        if port not in render.inputs: continue
+        node_id, output = render.inputs[port]
+        node = nodes[node_id]
+        if output != "out": fail(port, "expected light output")
+        if node.operator_id == "nw.light.point" and node.version == "1.0.0":
+            if point is not None: fail(port, "duplicate point light")
+            point = values[node_id].copy()
+            point["position"] = vector(point["position"], 3, -128, 128, "light.position")
+            point["range"] = f32(point["range"], .0625, 256, "light.range")
+            point["amplitude"] = f32(point["amplitude"], 0, 4, "light.amplitude")
+            point["diffuse"] = _rgb(point["diffuse"], "light.diffuse")
+            point["ambient"] = _rgb(point["ambient"], "light.ambient")
+            if tuple(point["attenuation"]) != (1, 0, 0):
+                fail("light.attenuation", "only constant (1,0,0) is supported")
+        elif (render.version in ("2.0.0", "3.0.0") and node.operator_id == "nw.light.directional"
+              and node.version == "2.0.0"):
+            if directional is not None: fail(port, "duplicate directional light")
+            directional = _directional(values[node_id])
+        else:
+            fail(render.node_id, "unexpected producer on " + port)
+    return point, directional
 
 
 def texture_recipe(raw, label):
@@ -240,9 +318,11 @@ class RasterScene:
     stages: tuple
     clock: dict
     camera: dict
-    light: dict
+    light: dict | None
     passes: tuple
     layers: tuple
+    directional: dict | None = None
+    rgb_filter: spatial.Recipe | None = None
 
     @property
     def viewport(self):
@@ -284,7 +364,7 @@ def _admit_geometry(scene):
                         uv = transform_point(view, dict(scale=pas["uv_scale"], rotation_turns=pas["uv_rotation"], translation=shift), 0)
                         if max(map(abs,uv)) > 1024: fail("UV", "position projection exceeds 1024")
         ends.append(world)
-    for a,b in zip(*ends,strict=True):
+    for a,b in zip(*ends,strict=True) if scene.light is not None else ():
         delta, direction = mesh.sub(a,scene.light["position"]), mesh.sub(b,a)
         dd=mesh.dot(direction,direction)
         t=min(1.,max(0.,-mesh.dot(delta,direction)/dd)) if dd else 0.
@@ -317,6 +397,8 @@ def effective_render_extent(document):
 def read(document):
     """Read exactly one presented, fully reached stateless raster closure."""
     nodes=document.nodes
+    if any(n.operator_id == "nw.scene.affine" and n.version != "1.0.0" for n in nodes.values()):
+        fail("affine", "the raster consumer requires affine v1")
     if any(n.operator_id == "nw.render.multipart" for n in nodes.values()):
         import nw06_multipart
         return nw06_multipart.read(document)
@@ -339,7 +421,7 @@ def read(document):
             fail(node.node_id,"unexpected producer on "+port)
         return n
     render=source(presents[0],"image","nw.render.raster_passes")
-    values={n.node_id:node_values(n) for n in nodes.values() if n.operator_id in contract.RASTER_OPERATORS}
+    values={n.node_id:node_values(n) for n in nodes.values() if contract.is_raster_value(n)}
     rv=values[render.node_id]
     duration=integer(rv["duration_ticks"],1,0xfffffffe,render.node_id+".duration")
     aspect=vector(rv["content_aspect"],2,1,65535,"content_aspect",True)
@@ -366,11 +448,7 @@ def read(document):
     camera["projection_scale"]=vector(camera["projection_scale"],2,.25,8,"camera.projection")
     camera["near"]=f32(camera["near"],.0625,1,"camera.near");camera["far"]=f32(camera["far"],2,1024,"camera.far")
     if camera["far"]<2*camera["near"]: fail("camera","far must be at least twice near")
-    light=values[source(render,"light","nw.light.point").node_id].copy()
-    light["position"]=vector(light["position"],3,-128,128,"light.position")
-    light["range"]=f32(light["range"],.0625,256,"light.range");light["amplitude"]=f32(light["amplitude"],0,4,"light.amplitude")
-    light["diffuse"]=_rgb(light["diffuse"],"light.diffuse");light["ambient"]=_rgb(light["ambient"],"light.ambient")
-    if tuple(light["attenuation"])!=(1,0,0): fail("light.attenuation","only constant (1,0,0) is supported")
+    light,directional = _lights(render,nodes,values)
     chain=[];current=source(render,"material","nw.material.raster_pass")
     while True:
         if len(chain)>=2 or current.node_id in {n.node_id for n in chain}: fail("passes","expected one or two acyclic passes")
@@ -398,10 +476,12 @@ def read(document):
     if len(layers)>1 or any(l.blend!="multiply" for l in layers): fail("screen_layers","at most one multiply layer")
     allowed=contract.RASTER_OPERATORS|{"nw.render.present","nw.residency.generate_mesh","nw.residency.generate_texture","nw.residency.generate_instances"}
     for n in nodes.values():
-        if n.operator_id not in allowed or n.history is not None: fail(n.node_id,"unsupported raster closure node")
+        if (n.operator_id not in allowed and not contract.is_raster_value(n)) or n.history is not None:
+            fail(n.node_id,"unsupported raster closure node")
         if n.operator_id.startswith("nw.residency.") and (n.frequency!="initialization" or n.params):
             fail(n.node_id,"requires parameter-free initialization residency")
-    scene=RasterScene(render.node_id,tuple(sorted(nodes)),width,height,duration,aspect,tess,scale,trans,iterations,alpha,grid,levels,tuple(textures),stages,clock,camera,light,tuple(passes),layers)
+    rgb_filter = spatial.read_recipe(strict_json(rv["rgb_filter"], "rgb_filter")) if render.version == "3.0.0" else None
+    scene=RasterScene(render.node_id,tuple(sorted(nodes)),width,height,duration,aspect,tess,scale,trans,iterations,alpha,grid,levels,tuple(textures),stages,clock,camera,light,tuple(passes),layers,directional,rgb_filter)
     if min(scene.viewport[2:])<1: fail("viewport","aspect produces an empty viewport")
     _admit_geometry(scene)
     return scene
@@ -460,6 +540,12 @@ def lower_program(document, extent=None):
         scene=replace(scene,width=w,height=h)
         if min(scene.viewport[2:])<1:fail("viewport","aspect produces an empty viewport")
     w,h=scene.width,scene.height
+    if scene.rgb_filter is not None:
+        # The actual program retains the existing per-section record ceiling.
+        # Bound before emitting P separate source-specialized shader strings.
+        frame_records = 14 + 3*len(scene.textures) + 5*(len(scene.rgb_filter.passes)+1) + 1
+        if frame_records > nwp.MAX_RECORD_COUNT:
+            fail("rgb_filter.passes", "complete FRAME program exceeds the existing record limit")
     def ins(op,*args):return nwp.Instruction(op,tuple(nwp.InstructionOperand(k,v) for k,v in args))
     def buffer(id_,name,size,slot,usage="uav_srv",family=contract.INIT_FAMILY,fmt="DXGI_FORMAT_R32_UINT"):
         return nwp.ResourceDescriptor(id_,name,"buffer",fmt,usage,family,slot,0,size_bytes=size)
@@ -474,6 +560,11 @@ def lower_program(document, extent=None):
         resources.append(buffer(17+i,f"image{i}",4*(offset+mw*mh),7+i))
     resources.extend((nwp.ResourceDescriptor(20,"color","texture2d","DXGI_FORMAT_R8G8B8A8_UNORM","rtv_srv",contract.SURFACE_FAMILY,0,0,width=w,height=h,size_bytes=4*w*h),
                       nwp.ResourceDescriptor(21,"depth","texture2d","DXGI_FORMAT_D32_FLOAT","dsv",contract.SURFACE_FAMILY,0,0,width=w,height=h,size_bytes=4*w*h)))
+    if scene.rgb_filter is not None:
+        pw,ph=scene.rgb_filter.pool_extent
+        resources.extend(nwp.ResourceDescriptor(22+i,name,"texture2d","DXGI_FORMAT_R8G8B8A8_UNORM",
+                         "uav_srv",contract.SPATIAL_FAMILY,i,0,width=pw,height=ph,size_bytes=4*pw*ph)
+                         for i,name in enumerate(("spatial_a","spatial_b")))
     settings=compiler.normalise_nw06_settings(document.settings)
     metadata=(("time",0,"frame"),("nw05.present.width",w,"initialization"),("nw05.present.height",h,"initialization"),
               ("nw06.timeline.ticks_per_second",48000,"frame"),("nw06.timeline.duration_ticks",scene.duration,"frame"),
@@ -482,10 +573,11 @@ def lower_program(document, extent=None):
               ("nw06.timeline.stateless_scene",1,"frame"))
     parameters=tuple(nwp.ParameterRecord(i+1,name,"uint",phase,1,struct.pack("<I",value)) for i,(name,value,phase) in enumerate(metadata))
     roots=[];roles=[];dispatches=[];pipelines=[]
-    def root(family,bindings,graphics=False):
+    def root(family,bindings,graphics=False,version=1):
         id_=len(roots)+1
         roots.append(_root_signature(id_,family,tuple((name,usage,slot,0,i) for i,(name,usage,slot) in enumerate(bindings)),
                                      constant_dwords={"time":1},flags=1 if graphics else 0))
+        if version != 1: roots[-1]=replace(roots[-1],convention=f"{family}.v{version}")
         return id_
     def role(root_id,entry,target,family,source,group=(64,1,1)):
         id_=len(roles)+1
@@ -519,8 +611,21 @@ def lower_program(document, extent=None):
         ps=role(graphics_root,"RasterPS","ps_6_0",contract.SURFACE_FAMILY,shaders.pixel(scene,i),(1,1,1))
         state={"replace":0,"add":1}[pas["blend"]]|{"off":0,"read":4,"read_write":12}[pas["depth"]]|{"back":0,"front":16,"none":32}[pas["cull"]]
         pipelines.append(ins("init.create_graphics_pipeline_state",("shader_ref",vs),("shader_ref",ps),("root_signature_ref",graphics_root),("resource_ref",20),("resource_ref",21),("u32",state)))
-    output_root=root(contract.OUTPUT_FAMILY,[("time","cbv",0),("color","srv",0),("output","uav",0)])
-    output_shader=role(output_root,"RasterOutputCS","cs_6_0",contract.OUTPUT_FAMILY,shaders.output(scene),(8,8,1))
+    spatial_stages=[]
+    output_bindings=[("time","cbv",0),("color","srv",0),("output","uav",0)]
+    if scene.rgb_filter is not None:
+        spatial_root=root(contract.SPATIAL_FAMILY,[("source","srv",0),("destination","uav",0)])
+        seed_shader=role(spatial_root,"RasterSpatialSeedCS","cs_6_0",contract.SPATIAL_FAMILY,spatial.seed(scene),(8,8,1))
+        spatial_stages.append((20,22,seed_shader))
+        previous=22
+        for index in range(len(scene.rgb_filter.passes)):
+            destination=23 if previous==22 else 22
+            tap_shader=role(spatial_root,"RasterSpatialTapCS","cs_6_0",contract.SPATIAL_FAMILY,spatial.tap(scene,index),(8,8,1))
+            spatial_stages.append((previous,destination,tap_shader));previous=destination
+        output_bindings.insert(2,("filtered","srv",1))
+    output_root=root(contract.OUTPUT_FAMILY,output_bindings,version=2 if spatial_stages else 1)
+    output_source=spatial.output(scene) if spatial_stages else shaders.output(scene)
+    output_shader=role(output_root,"RasterOutputCS","cs_6_0",contract.OUTPUT_FAMILY,output_source,(8,8,1))
     init=[ins("init.create_resource",("resource_ref",r.resource_id)) for r in resources]
     init.extend(ins("init.create_root_signature",("root_signature_ref",r.root_signature_id)) for r in roots)
     init.extend(ins("init.create_pipeline",("shader_ref",r.shader_id),("root_signature_ref",r.root_signature_id)) for r in roles if r.generated.target=="cs_6_0")
@@ -536,10 +641,18 @@ def lower_program(document, extent=None):
     for pipeline in pipelines:
         frame.extend((ins("frame.set_graphics_pipeline",("shader_ref",pipeline.operands[0].value)),
                       ins("frame.execute_indirect",("resource_ref",16),("u32",1))))
+    for source,destination,shader in spatial_stages:
+        frame.extend((ins("frame.set_root_signature",("root_signature_ref",spatial_root)),
+                      ins("frame.set_descriptor_table",("u32",0),("string","cbv_srv_uav"),("resource_ref",source)),
+                      ins("frame.set_descriptor_table",("u32",1),("string","cbv_srv_uav"),("resource_ref",destination)),
+                      ins("frame.barrier",("u32",4),("resource_ref",destination)),
+                      ins("frame.dispatch",("u32",(pw+7)//8),("u32",(ph+7)//8),("u32",1),("shader_ref",shader))))
     frame.extend((ins("frame.set_root_signature",("root_signature_ref",output_root)),
                   ins("frame.set_root_constants",("u32",0),("resource_ref",1),("u32",1)),
-                  ins("frame.set_descriptor_table",("u32",1),("string","cbv_srv_uav"),("resource_ref",20)),
-                  ins("frame.set_descriptor_table",("u32",2),("string","cbv_srv_uav"),("resource_ref",2)),
+                  ins("frame.set_descriptor_table",("u32",1),("string","cbv_srv_uav"),("resource_ref",20))))
+    if spatial_stages:
+        frame.append(ins("frame.set_descriptor_table",("u32",2),("string","cbv_srv_uav"),("resource_ref",previous)))
+    frame.extend((ins("frame.set_descriptor_table",("u32",3 if spatial_stages else 2),("string","cbv_srv_uav"),("resource_ref",2)),
                   ins("frame.barrier",("u32",4),("resource_ref",2)),
                   ins("frame.dispatch",("u32",(w+7)//8),("u32",(h+7)//8),("u32",1),("shader_ref",output_shader))))
     track = scene.passes[-1].get(projection.FIELD)

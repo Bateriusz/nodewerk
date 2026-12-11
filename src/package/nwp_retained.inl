@@ -2,37 +2,100 @@
 // common raster instruction/root helpers in nwp_format.cpp.
 constexpr std::uint32_t kRetainedMagic = 0x314c4452u;
 constexpr std::uint32_t kRetainedMagicV2 = 0x324c4452u;
+constexpr std::uint32_t kRetainedMagicV3 = 0x334c4452u;
+constexpr std::uint32_t kRetainedMagicV4 = 0x344c4452u;
+constexpr std::uint32_t kRetainedMagicV5 = 0x354c4452u;
 constexpr std::uint32_t kNoRetainedValue = 0xffffffffu;
 
 struct RetainedRow {
     std::uint32_t id, phase, role, order, image;
     std::uint32_t arguments, vertex, index, first_index, index_count, first_vertex, vertex_count;
     std::uint32_t pose, first_instance, instance_count, vs, ps, root;
-    std::uint32_t color, depth, state, material, retained, light, face, clock, table, receiver;
+    std::uint32_t color, depth, state, material, retained, light, face, clock, table, receiver, source_pass;
+};
+
+struct RetainedImageShape {
+    std::uint32_t width = 0u, height = 0u, branches = 0u, packed_texels = 0u;
+    std::uint32_t material = 0u;
+};
+
+struct RetainedSampledShape {
+    std::uint32_t producers = 0u, map_mask = 0u;
+    std::array<RetainedImageShape, 2u> maps{};
 };
 
 bool ReadRetainedRows(const ParameterRecord& parameter, std::uint32_t& table,
-                      std::vector<RetainedRow>& rows) {
+                      std::vector<RetainedRow>& rows, RetainedImageShape* image = nullptr,
+                      RetainedSampledShape* sampled = nullptr) {
     const auto& value = parameter.value;
-    const auto version = parameter.type == kRetainedDrawsTypeV2 ? 2u : 1u;
-    const auto magic = version == 2u ? kRetainedMagicV2 : kRetainedMagic;
+    const auto version = parameter.type == kRetainedDrawsTypeV5 ? 5u : parameter.type == kRetainedDrawsTypeV4 ? 4u : parameter.type == kRetainedDrawsTypeV3 ? 3u : parameter.type == kRetainedDrawsTypeV2 ? 2u : 1u;
+    const auto magic = version == 5u ? kRetainedMagicV5 : version == 4u ? kRetainedMagicV4 : version == 3u ? kRetainedMagicV3 : version == 2u ? kRetainedMagicV2 : kRetainedMagic;
     if (!IsRetainedDrawsType(parameter.type) || value.size() < 16u ||
         ReadU32(value.data()) != magic || ReadU32(value.data() + 4u) != version) return false;
     const auto count = ReadU32(value.data() + 8u);
     table = ReadU32(value.data() + 12u);
-    if (!table || count < 17u || count > kMaxRetainedDraws || value.size() != 16u + 128u * count ||
+    const bool static_bank = version == 3u || version == 5u;
+    const auto header = version == 4u ? 64u : static_bank ? 32u : 16u;
+    if (!table || (static_bank ? count != 16u : count < 17u || count > kMaxRetainedDraws) || value.size() != header + 128u * count ||
         parameter.name != "nw.buffer.init." + std::to_string(table) || parameter.phase != "initialization" ||
         parameter.component_count != value.size() / 4u || parameter.timeline_start_frame || parameter.timeline_end_frame ||
         parameter.timeline_step || parameter.timeline_interpolation != "none") return false;
+    if (static_bank) {
+        RetainedImageShape shape;
+        shape.width = ReadU32(value.data() + 16u);
+        shape.height = ReadU32(value.data() + 20u);
+        shape.branches = ReadU32(value.data() + 24u);
+        auto extent = [](std::uint32_t n) { return n >= 2u && n <= 1024u && !(n & (n - 1u)); };
+        if (!extent(shape.width) || !extent(shape.height) || shape.branches < 1u || shape.branches > 2u ||
+            std::uint64_t(shape.width) * shape.height * shape.branches > 1048576u || ReadU32(value.data() + 28u)) return false;
+        auto w = shape.width, h = shape.height;
+        while (true) {
+            shape.packed_texels += w * h;
+            if (w == 1u || h == 1u) break;
+            w /= 2u; h /= 2u;
+        }
+        if (image) *image = shape;
+    }
+    if (version == 4u) {
+        RetainedSampledShape shape;
+        shape.producers = ReadU32(value.data() + 16u);
+        shape.map_mask = ReadU32(value.data() + 20u);
+        if (shape.producers < 1u || shape.producers > 2u || !shape.map_mask ||
+            (shape.map_mask >> shape.producers) || ReadU32(value.data() + 56u) || ReadU32(value.data() + 60u)) return false;
+        for (std::uint32_t bank = 0u; bank < 2u; ++bank) {
+            auto& map = shape.maps[bank];
+            const auto offset = 24u + bank * 16u;
+            map.width = ReadU32(value.data() + offset);
+            map.height = ReadU32(value.data() + offset + 4u);
+            map.branches = ReadU32(value.data() + offset + 8u);
+            map.material = ReadU32(value.data() + offset + 12u);
+            if (!(shape.map_mask & (1u << bank))) {
+                if (map.width || map.height || map.branches || map.material) return false;
+                continue;
+            }
+            auto extent = [](std::uint32_t n) { return n >= 2u && n <= 1024u && !(n & (n - 1u)); };
+            if (!extent(map.width) || !extent(map.height) || map.branches < 1u || map.branches > 2u ||
+                std::uint64_t(map.width) * map.height * map.branches > 1048576u || map.material > 65535u) return false;
+            auto w = map.width, h = map.height;
+            while (true) {
+                map.packed_texels += w * h;
+                if (w == 1u || h == 1u) break;
+                w /= 2u; h /= 2u;
+            }
+        }
+        if (sampled) *sampled = shape;
+    }
     for (std::uint32_t i = 0u; i < count; ++i) {
-        std::array<std::uint32_t, 28u> w;
-        const auto row = value.data() + 16u + i * 128u;
+        std::array<std::uint32_t, 29u> w;
+        const auto row = value.data() + header + i * 128u;
         for (std::size_t j = 0u; j < w.size(); ++j) w[j] = ReadU32(row + j * 4u);
         if (version == 1u && w[27]) return false;
+        if (!static_bank && version != 4u && w[28]) return false;
+        if (version == 4u && (w[28] > 65535u || (w[1] && w[28]))) return false;
         for (auto j = w.size(); j < 32u; ++j) if (ReadU32(row + j * 4u)) return false;
         rows.push_back({w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7], w[8], w[9], w[10], w[11],
                         w[12], w[13], w[14], w[15], w[16], w[17], w[18], w[19], w[20], w[21], w[22], w[23],
-                        w[24], w[25], w[26], w[27]});
+                        w[24], w[25], w[26], w[27], w[28]});
     }
     return true;
 }
@@ -46,6 +109,7 @@ struct RetainedProducer {
     std::size_t start, end;
     std::uint32_t vertex, index, color, depth, root, vertices;
     std::uint32_t image = 0u, work = 0u;
+    std::uint32_t sampled_image = 0u, sampled_root = 0u;
 };
 
 struct RetainedProgram {
@@ -55,9 +119,9 @@ struct RetainedProgram {
     std::uint32_t version;
     RasterOwnership proof;
 
-    std::string_view InitFamily() const { return version == 2u ? kRetainedInitV2 : kRetainedInit; }
-    std::string_view SurfaceFamily() const { return version == 2u ? kRetainedSurfaceV2 : kRetainedSurface; }
-    std::string_view OutputFamily() const { return version == 2u ? kRetainedOutputV2 : kRetainedOutput; }
+    std::string_view InitFamily() const { return version == 5u ? kRetainedInitV5 : version == 4u ? kRetainedInitV4 : version == 3u ? kRetainedInitV3 : version == 2u ? kRetainedInitV2 : kRetainedInit; }
+    std::string_view SurfaceFamily() const { return version == 5u ? kRetainedSurfaceV5 : version == 4u ? kRetainedSurfaceV4 : version == 3u ? kRetainedSurfaceV3 : version == 2u ? kRetainedSurfaceV2 : kRetainedSurface; }
+    std::string_view OutputFamily() const { return version == 5u ? kRetainedOutputV5 : version == 4u ? kRetainedOutputV4 : version == 3u ? kRetainedOutputV3 : version == 2u ? kRetainedOutputV2 : kRetainedOutput; }
 
     const ResourceDescriptor* Storage(std::uint32_t id, std::string_view family,
                                       std::uint32_t slot, std::uint64_t size = 0u) {
@@ -161,9 +225,10 @@ struct RetainedCursor {
         using T = RasterType;
         constexpr std::string_view pixel[]{"RetainedProducerPS", "RetainedShadowPS", "RetainedAmbientPS", "RetainedLightPS", "RetainedPostPS"};
         const auto vertex = row.role == 0u ? "RetainedProducerVS" : row.role == 1u ? "RetainedShadowVS" : "RetainedCameraVS";
+        const auto sampled_pixel = program.version == 4u && row.phase == 0u && row.role == 0u && row.state == 0x107u;
         return row.role < std::size(pixel) && program.shaders.count(row.vs) && program.shaders.count(row.ps) &&
             RasterShader(*program.shaders.at(row.vs), program.SurfaceFamily(), row.root, vertex, "vs_6_0", 1u, 1u, 1u) &&
-            RasterShader(*program.shaders.at(row.ps), program.SurfaceFamily(), row.root, pixel[row.role], "ps_6_0", 1u, 1u, 1u) &&
+            RasterShader(*program.shaders.at(row.ps), program.SurfaceFamily(), row.root, sampled_pixel ? "RetainedSampledProducerPS" : pixel[row.role], "ps_6_0", 1u, 1u, 1u) &&
             program.proof.shaders.insert(row.vs).second && program.proof.shaders.insert(row.ps).second &&
             Exact(std::string(phase) + ".set_graphics_pipeline", {{T::ShaderRef, row.vs}}) &&
             Exact(std::string(phase) + ".execute_indirect", {{T::ResourceRef, row.arguments}, {T::U32, 1u}});
@@ -231,7 +296,10 @@ bool RetainedMeshRowsV1(RetainedProgram& p, const std::vector<RetainedRow>& rows
 }
 
 bool RetainedMeshRowsV2(RetainedProgram& p, const std::vector<RetainedRow>& rows,
-                        std::vector<RetainedProducer>& producers, std::uint32_t& fragments) {
+                        std::vector<RetainedProducer>& producers, std::uint32_t& fragments,
+                        const RetainedSampledShape* maps = nullptr) {
+    const bool v4 = p.version == 4u;
+    if (v4 && maps == nullptr) return false;
     const auto first_frame = std::find_if(rows.begin(), rows.end(), [](const auto& r) { return r.phase != 0u; });
     const auto producer_count = static_cast<std::size_t>(first_frame - rows.begin());
     if (!producer_count) return false;
@@ -244,17 +312,34 @@ bool RetainedMeshRowsV2(RetainedProgram& p, const std::vector<RetainedRow>& rows
         const auto& seed = rows[i];
         std::uint64_t vertices = 0u;
         std::map<std::uint32_t, std::uint32_t> materials;
-        bool darken = false;
+        std::set<std::pair<std::uint32_t, std::uint32_t>> ranges;
+        const auto mapped = v4 && (maps->map_mask & (1u << image));
+        std::uint32_t ordinary_root = 0u, sampled_root = 0u, sampled_image = 0u;
+        bool darken = false, sampled_started = false;
         while (i < producer_count && rows[i].image == image) {
             const auto& r = rows[i];
             const auto material = materials.find(r.material);
+            const bool sampled = v4 && r.state == 0x107u;
             if (r.phase || r.role || r.order != i - first || r.vertex != seed.vertex ||
-                r.index != seed.index || r.color != seed.color || r.depth != seed.depth || r.root != seed.root ||
-                r.clock || r.pose || r.light || r.retained || r.face != kNoRetainedValue ||
-                r.receiver != kNoRetainedValue || r.state < 0x100u || r.state > 0x102u ||
+                r.index != seed.index || r.color != seed.color || r.depth != seed.depth || (!v4 && r.root != seed.root) ||
+                r.clock || r.pose || r.light || (!sampled && r.retained) || r.face != kNoRetainedValue ||
+                r.receiver != kNoRetainedValue || (!sampled && (r.state < 0x100u || r.state > 0x102u)) ||
                 r.material > 65535u || (material != materials.end() && material->second != r.state) ||
                 (darken && r.state != 0x102u) || r.first_index != vertices || r.first_vertex != vertices ||
                 !r.index_count || r.index_count % 3u || r.vertex_count != r.index_count) return false;
+            if (v4) {
+                if (!ranges.emplace(r.material, r.source_pass).second ||
+                    (sampled_started && !sampled && r.state != 0x102u) ||
+                    (mapped && (r.material == maps->maps[image].material) != sampled)) return false;
+                if (sampled) {
+                    if (!mapped || !r.retained || (sampled_image && sampled_image != r.retained) ||
+                        (sampled_root && sampled_root != r.root)) return false;
+                    sampled_image = r.retained; sampled_root = r.root; sampled_started = true;
+                } else {
+                    if (ordinary_root && ordinary_root != r.root) return false;
+                    ordinary_root = r.root;
+                }
+            }
             materials.emplace(r.material, r.state);
             darken = darken || r.state == 0x102u;
             vertices += r.index_count;
@@ -265,10 +350,13 @@ bool RetainedMeshRowsV2(RetainedProgram& p, const std::vector<RetainedRow>& rows
         if (!p.Storage(seed.vertex, p.InitFamily(), 6u, 32u * vertices) ||
             !p.Storage(seed.index, p.InitFamily(), 7u, 4u * vertices) ||
             !p.Storage(seed.color, p.SurfaceFamily(), 0u) || !p.Storage(seed.depth, p.SurfaceFamily(), 1u)) return false;
-        producers.push_back({first, i, seed.vertex, seed.index, seed.color, seed.depth, seed.root, static_cast<std::uint32_t>(vertices)});
+        if (v4 && bool(mapped) != bool(sampled_root)) return false;
+        producers.push_back({first, i, seed.vertex, seed.index, seed.color, seed.depth,
+            v4 ? ordinary_root : seed.root, static_cast<std::uint32_t>(vertices), 0u, 0u, sampled_image, sampled_root});
     }
     const auto receiver_count = static_cast<std::uint32_t>(producers.size());
-    if (!receiver_count || rows.size() != producer_count + 12u + 4u * receiver_count) return false;
+    if (!receiver_count || (v4 && receiver_count != maps->producers) ||
+        rows.size() != producer_count + 12u + 4u * receiver_count) return false;
     const auto first_camera = producer_count + 12u;
     const auto& shadow = rows[producer_count];
     const auto& ambient = rows[first_camera];
@@ -319,22 +407,70 @@ bool RetainedMeshRowsV2(RetainedProgram& p, const std::vector<RetainedRow>& rows
 }
 
 bool RetainedMeshRows(RetainedProgram& p, std::uint32_t table, const std::vector<RetainedRow>& rows,
-                      std::vector<RetainedProducer>& producers, std::uint32_t& fragments) {
-    if (!p.Storage(table, p.InitFamily(), 0u, 16u + 128u * rows.size())) return false;
+                      std::vector<RetainedProducer>& producers, std::uint32_t& fragments,
+                      const RetainedSampledShape* maps = nullptr) {
+    if (!p.Storage(table, p.InitFamily(), 0u, (p.version == 4u ? 64u : 16u) + 128u * rows.size())) return false;
     for (std::size_t i = 0u; i < rows.size(); ++i) {
         const auto& r = rows[i];
         if (r.id != i || r.table != table || r.first_instance || r.instance_count != 1u ||
             !p.roots.count(r.root) || !p.shaders.count(r.vs) || !p.shaders.count(r.ps) ||
             !p.Storage(r.arguments, p.InitFamily(), 10u, 20u)) return false;
     }
-    return p.version == 2u ? RetainedMeshRowsV2(p, rows, producers, fragments)
+    return p.version == 2u || p.version == 4u ? RetainedMeshRowsV2(p, rows, producers, fragments, maps)
                            : RetainedMeshRowsV1(p, rows, producers, fragments);
+}
+
+bool RetainedSampledImageInit(RetainedCursor& cursor, RetainedProgram& p,
+                             const RetainedImageShape& shape, RetainedProducer& producer) {
+    using T = RasterType;
+    if (p.version != 4u || !shape.width || !producer.sampled_image) return false;
+    std::uint32_t root = 0u, work_a = 0u, work_b = 0u, stages = 0u;
+    const auto count = shape.width * shape.height;
+    auto next_entry = [&]() -> std::string_view {
+        if (cursor.pos + 4u >= cursor.end) return {};
+        const auto& op = cursor.ops[cursor.pos + 4u];
+        if (!RasterSignature(op, "init.dispatch", {T::U32, T::U32, T::U32, T::ShaderRef}) ||
+            !p.shaders.count(op.operands[3].u32)) return {};
+        return p.shaders.at(op.operands[3].u32)->entry_point;
+    };
+    auto stage = [&](std::string_view entry, std::uint32_t work) {
+        return ++stages <= 29u && cursor.InitCompute(entry, root,
+            {{"sampled_work_a", "uav", 6u, work_a}, {"sampled_work_b", "uav", 7u, work_b},
+             {"sampled_image", "uav", 8u, producer.sampled_image}}, work);
+    };
+    std::uint32_t parity = 0u;
+    for (std::uint32_t branch = 0u; branch < shape.branches; ++branch) {
+        if (!stage("RetainedImageWorkCS", count)) return false;
+        std::uint32_t transforms = 0u;
+        while (next_entry() == "RetainedImageBranchAffineCS") {
+            if (++transforms > 4u || !stage("RetainedImageBranchAffineCS", count)) return false;
+        }
+        if (branch && transforms % 2u != parity) return false;
+        parity = transforms % 2u;
+    }
+    if (shape.branches == 2u && !stage("RetainedImageMergeCS", count)) return false;
+    for (const auto entry : {"RetainedImageBlurXCS", "RetainedImageBlurYCS"}) {
+        if (next_entry() == entry && (!stage(entry, count) || !stage(entry, count))) return false;
+    }
+    std::uint32_t transforms = 0u;
+    while (next_entry() == "RetainedImageTransformCS") {
+        if (++transforms > 4u || !stage("RetainedImageTransformCS", count)) return false;
+    }
+    if (!stage("RetainedImageStore15CS", count)) return false;
+    auto w = shape.width, h = shape.height;
+    while (w > 1u && h > 1u) {
+        w /= 2u; h /= 2u;
+        if (!stage("RetainedImageMip15CS", w * h)) return false;
+    }
+    return p.Storage(producer.sampled_image, p.InitFamily(), 11u, 4ull * shape.packed_texels) &&
+        p.Storage(work_a, p.InitFamily(), 12u, 8ull * count * shape.branches) &&
+        p.Storage(work_b, p.InitFamily(), 13u, 8ull * count * shape.branches);
 }
 
 bool RetainedInitProgram(const Package& package, RetainedProgram& p, std::uint32_t table,
                          const std::vector<RetainedRow>& rows, std::vector<RetainedProducer>& producers,
                          std::uint32_t fragments, std::size_t upload, std::size_t& first, std::uint32_t& attenuation,
-                         std::uint32_t& attributes) {
+                         std::uint32_t& attributes, const RetainedSampledShape* maps = nullptr) {
     using T = RasterType;
     const auto& init = package.initialization;
     for (std::size_t i = upload + 1u; i + 1u < init.size(); ++i) {
@@ -352,13 +488,28 @@ bool RetainedInitProgram(const Package& package, RetainedProgram& p, std::uint32
     }
     if (!cursor.InitCompute("RetainedAttenuationCS", attenuation_root, {{"attenuation", "uav", 0u, attenuation}}, 32u * 32u * 32u) ||
         !p.Storage(attenuation, p.InitFamily(), 1u, 32u * 32u * 32u * 4u)) return false;
-    for (auto& producer : producers) {
+    for (std::size_t bank = 0u; bank < producers.size(); ++bank) {
+        auto& producer = producers[bank];
         std::uint32_t geometry_root = 0u, pack_root = 0u, mip_root = 0u;
+        if (p.version == 4u && producer.sampled_image &&
+            (maps == nullptr || !RetainedSampledImageInit(cursor, p, maps->maps[bank], producer))) return false;
         if (!cursor.InitCompute("RetainedProducerCS", geometry_root,
                 {{"vertices", "uav", 0u, producer.vertex}, {"indices", "uav", 1u, producer.index}}, producer.vertices) ||
-            !cursor.Targets("init", rows[producer.start]) ||
-            !cursor.Root("init", p.SurfaceFamily(), true, producer.root, {{"attenuation", "srv", 0u, attenuation}})) return false;
-        for (auto i = producer.start; i < producer.end; ++i) if (!cursor.Draw("init", rows[i])) return false;
+            !cursor.Targets("init", rows[producer.start])) return false;
+        if (p.version == 4u) {
+            for (auto i = producer.start; i < producer.end; ++i) {
+                const auto& row = rows[i];
+                if (row.state == 0x107u) {
+                    if (!cursor.Root("init", p.SurfaceFamily(), true, producer.sampled_root,
+                            {{"sampled_image", "srv", 1u, producer.sampled_image}})) return false;
+                } else if (!cursor.Root("init", p.SurfaceFamily(), true, producer.root,
+                                        {{"attenuation", "srv", 0u, attenuation}})) return false;
+                if (!cursor.Draw("init", row)) return false;
+            }
+        } else {
+            if (!cursor.Root("init", p.SurfaceFamily(), true, producer.root, {{"attenuation", "srv", 0u, attenuation}})) return false;
+            for (auto i = producer.start; i < producer.end; ++i) if (!cursor.Draw("init", rows[i])) return false;
+        }
         if (!cursor.InitCompute("RetainedPackCS", pack_root, {{"color", "srv", 0u, producer.color},
                 {"image_work", "uav", 0u, producer.work}, {"image", "uav", 1u, producer.image}}, 512u * 512u) ||
             !p.Storage(producer.image, p.InitFamily(), 8u, 4u * 349525u) || !p.Storage(producer.work, p.InitFamily(), 9u, 8u * 349525u)) return false;
@@ -381,7 +532,7 @@ bool RetainedFrameProgram(const std::vector<Instruction>& frame, RetainedProgram
                           std::size_t begin, std::size_t end) {
     using T = RasterType;
     const auto start = producers.back().end;
-    const auto receiver_count = p.version == 2u ? producers.size() : 1u;
+    const auto receiver_count = p.version == 2u || p.version == 4u ? producers.size() : 1u;
     auto clock = 1u, output = 2u, poses = rows.back().pose;
     std::uint32_t pose_root = 0u, output_root = 0u, observed = 0u;
     RetainedCursor cursor{frame, begin, end, p};
@@ -432,6 +583,158 @@ bool RetainedFrameProgram(const std::vector<Instruction>& frame, RetainedProgram
     if (!cursor.Root("frame", p.OutputFamily(), false, output_root, {{"time", "cbv", 0u, clock},
             {"color", "srv", 0u, color}, {"image", "srv", 1u, observed}, {"output", "uav", 0u, output}}) ||
         !std::any_of(producers.begin(), producers.end(), [&](const auto& producer) { return producer.image == observed; }) ||
+        !cursor.Barrier(4u, output) || !cursor.Dispatch("frame", p.OutputFamily(), "RetainedOutputCS", output_root,
+            (c->width + 7u) / 8u, (c->height + 7u) / 8u, 8u, 8u) || cursor.pos != end) return false;
+    p.proof.bodies.emplace(begin, end);
+    return true;
+}
+
+// RDL3 has no graphics producer or animated receiver. Its static assembly
+// and source15 image are distinct INIT products owned by one frame-only bank.
+bool RetainedStaticRows(RetainedProgram& p, std::uint32_t table, const std::vector<RetainedRow>& rows) {
+    if (rows.size() != 16u || !p.Storage(table, p.InitFamily(), 0u, 2080u)) return false;
+    const auto& ambient = rows[12u];
+    const auto& shadow = rows.front();
+    const auto& post = rows.back();
+    const auto count = ambient.vertex_count;
+    if (!count || count % 3u || count > 3u * 16384u || ambient.material > 65535u || ambient.source_pass > 65535u) return false;
+    const auto color = p.Storage(ambient.color, p.SurfaceFamily(), 0u);
+    const auto depth = p.Storage(ambient.depth, p.SurfaceFamily(), 1u);
+    if (!color || !depth || color->width != depth->width || color->height != depth->height ||
+        p.resources.at(2u)->size_bytes != 16ull * color->width * color->height ||
+        !p.Storage(ambient.vertex, p.InitFamily(), 2u, 32ull * count) ||
+        !p.Storage(ambient.index, p.InitFamily(), 3u, 4ull * count) ||
+        !p.Storage(shadow.color, p.SurfaceFamily(), 2u)) return false;
+    for (std::uint32_t i = 0u; i < 16u; ++i) {
+        const auto& r = rows[i];
+        const auto role = i < 12u ? 1u : i == 12u ? 2u : i < 15u ? 3u : 4u;
+        const auto light = i < 12u ? i / 6u + 1u : role == 3u ? i - 12u : 0u;
+        const auto order = i < 12u ? i : role == 3u ? i - 13u : 0u;
+        if (r.id != i || r.phase != 1u || r.role != role || r.order != order || r.state != 0x102u + role ||
+            r.table != table || r.clock != 1u || r.pose || r.first_instance || r.instance_count != 1u ||
+            r.first_index || r.first_vertex || r.index_count != count || r.vertex_count != count ||
+            r.vertex != ambient.vertex || r.index != ambient.index || r.light != light ||
+            r.face != (i < 12u ? i % 6u : kNoRetainedValue) || r.image != (i == 15u ? 0u : kNoRetainedValue) ||
+            r.receiver != (i < 12u ? kNoRetainedValue : 0u) ||
+            r.material != (i < 12u ? 0u : ambient.material) || r.source_pass != (i < 12u ? 0u : ambient.source_pass) ||
+            r.retained != (i == 15u ? post.retained : 0u) || !p.roots.count(r.root) ||
+            !p.shaders.count(r.vs) || !p.shaders.count(r.ps) || !p.Storage(r.arguments, p.InitFamily(), 7u, 20u)) return false;
+        if (i < 12u) {
+            if (r.color != shadow.color || r.root != shadow.root || !p.Storage(r.depth, p.SurfaceFamily(), 3u)) return false;
+        } else if (r.color != ambient.color || r.depth != ambient.depth) return false;
+    }
+    return true;
+}
+
+bool RetainedStaticInit(const Package& package, RetainedProgram& p, std::uint32_t table,
+                        const std::vector<RetainedRow>& rows, const RetainedImageShape& shape,
+                        std::size_t upload, std::size_t& first, std::uint32_t& attenuation) {
+    using T = RasterType;
+    const auto& init = package.initialization;
+    for (std::size_t i = upload + 1u; i + 1u < init.size(); ++i) {
+        if (RasterExact(init[i + 1u], "init.set_descriptor_table", {{T::U32, 0u}, {T::String, 0u, "cbv_srv_uav"}, {T::ResourceRef, table}})) {
+            first = i;
+            break;
+        }
+    }
+    if (!first) return false;
+    RetainedCursor cursor{init, first, init.size(), p};
+    std::uint32_t args_root = 0u, attenuation_root = 0u, geometry_root = 0u, image_root = 0u;
+    for (const auto& r : rows) {
+        auto args = r.arguments;
+        if (!cursor.InitCompute("RetainedArgsCS", args_root,
+                {{"draw_table", "srv", 0u, table}, {"arguments", "uav", 0u, args}}, 1u, 1u)) return false;
+    }
+    auto vertex = rows.back().vertex, index = rows.back().index;
+    if (!cursor.InitCompute("RetainedAttenuationCS", attenuation_root, {{"attenuation", "uav", 0u, attenuation}}, 32u * 32u * 32u) ||
+        !p.Storage(attenuation, p.InitFamily(), 1u, 32u * 32u * 32u * 4u) ||
+        !cursor.InitCompute("RetainedStaticCS", geometry_root,
+            {{"vertices", "uav", 0u, vertex}, {"indices", "uav", 1u, index}}, rows.back().vertex_count)) return false;
+    std::uint32_t work_a = 0u, work_b = 0u, image = rows.back().retained;
+    const auto count = shape.width * shape.height;
+    auto next_entry = [&]() -> std::string_view {
+        // Every image stage has the same root and exactly three UAV bindings.
+        if (cursor.pos + 4u >= cursor.end) return {};
+        const auto& op = init[cursor.pos + 4u];
+        if (!RasterSignature(op, "init.dispatch", {T::U32, T::U32, T::U32, T::ShaderRef}) ||
+            !p.shaders.count(op.operands[3].u32)) return {};
+        return p.shaders.at(op.operands[3].u32)->entry_point;
+    };
+    auto image_stage = [&](std::string_view entry, std::uint32_t work) {
+        return cursor.InitCompute(entry, image_root, {{"image_work_a", "uav", 6u, work_a},
+            {"image_work_b", "uav", 7u, work_b}, {"image", "uav", 8u, image}}, work);
+    };
+    std::uint32_t parity = 0u;
+    for (std::uint32_t branch = 0u; branch < shape.branches; ++branch) {
+        if (!image_stage("RetainedImageWorkCS", count)) return false;
+        std::uint32_t transforms = 0u;
+        while (next_entry() == "RetainedImageBranchAffineCS") {
+            if (++transforms > 4u || !image_stage("RetainedImageBranchAffineCS", count)) return false;
+        }
+        if (branch && transforms % 2u != parity) return false;
+        parity = transforms % 2u;
+    }
+    if (shape.branches == 2u && !image_stage("RetainedImageMergeCS", count)) return false;
+    for (const auto entry : {"RetainedImageBlurXCS", "RetainedImageBlurYCS"}) {
+        if (next_entry() == entry && (!image_stage(entry, count) || !image_stage(entry, count))) return false;
+    }
+    std::uint32_t transforms = 0u;
+    while (next_entry() == "RetainedImageTransformCS") {
+        if (++transforms > 4u || !image_stage("RetainedImageTransformCS", count)) return false;
+    }
+    if (!image_stage("RetainedImageStore15CS", count)) return false;
+    auto w = shape.width, h = shape.height;
+    while (w > 1u && h > 1u) {
+        w /= 2u; h /= 2u;
+        if (!image_stage("RetainedImageMip15CS", w * h)) return false;
+    }
+    if (!p.Storage(image, p.InitFamily(), 4u, 4ull * shape.packed_texels) ||
+        !p.Storage(work_a, p.InitFamily(), 5u, 8ull * count * shape.branches) ||
+        !p.Storage(work_b, p.InitFamily(), 6u, 8ull * count * shape.branches)) return false;
+    for (auto i = first; i < cursor.pos; ++i) p.proof.initialization.insert(i);
+    p.proof.initialization.insert(upload);
+    return true;
+}
+
+bool RetainedStaticFrame(const std::vector<Instruction>& frame, RetainedProgram& p,
+                         const std::vector<RetainedRow>& rows, std::uint32_t attenuation,
+                         std::size_t begin, std::size_t end) {
+    using T = RasterType;
+    auto clock = 1u, output = 2u;
+    std::uint32_t output_root = 0u;
+    RetainedCursor cursor{frame, begin, end, p};
+    if (!cursor.Exact("frame.set_timeline", {{T::U32, 1u}, {T::U64, 0u}})) return false;
+    for (std::size_t i = 0u; i < 12u; ++i) {
+        const auto& row = rows[i];
+        auto root = row.root;
+        if (!cursor.Targets("frame", row) ||
+            !cursor.Root("frame", p.SurfaceFamily(), true, root, {{"time", "cbv", 0u, clock}}) ||
+            !cursor.Draw("frame", row)) return false;
+    }
+    for (std::size_t i = 0u; i < 12u; ++i) if (!cursor.Barrier(8u, rows[i].depth)) return false;
+    const auto& ambient = rows[12u];
+    auto ambient_root = ambient.root;
+    if (!cursor.Targets("frame", ambient, true) ||
+        !cursor.Root("frame", p.SurfaceFamily(), true, ambient_root, {{"time", "cbv", 0u, clock}}) ||
+        !cursor.Draw("frame", ambient)) return false;
+    for (std::size_t i = 0u; i < 2u; ++i) {
+        const auto& row = rows[13u + i];
+        auto root = row.root;
+        std::array<std::uint32_t, 6u> faces;
+        for (std::size_t f = 0u; f < faces.size(); ++f) faces[f] = rows[6u * i + f].depth;
+        if (!cursor.Root("frame", p.SurfaceFamily(), true, root, {{"time", "cbv", 0u, clock},
+            {"attenuation", "srv", 1u, attenuation}, {"shadow0", "srv", 2u, faces[0]}, {"shadow1", "srv", 3u, faces[1]},
+            {"shadow2", "srv", 4u, faces[2]}, {"shadow3", "srv", 5u, faces[3]}, {"shadow4", "srv", 6u, faces[4]}, {"shadow5", "srv", 7u, faces[5]}}) ||
+            !cursor.Draw("frame", row)) return false;
+    }
+    const auto& post = rows.back();
+    auto post_root = post.root, image = post.retained;
+    if (!cursor.Barrier(8u, image) || !cursor.Root("frame", p.SurfaceFamily(), true, post_root,
+        {{"time", "cbv", 0u, clock}, {"image", "srv", 1u, image}}) || !cursor.Draw("frame", post)) return false;
+    auto color = ambient.color;
+    const auto c = p.resources.at(color);
+    if (!cursor.Root("frame", p.OutputFamily(), false, output_root, {{"time", "cbv", 0u, clock},
+            {"color", "srv", 0u, color}, {"output", "uav", 0u, output}}) ||
         !cursor.Barrier(4u, output) || !cursor.Dispatch("frame", p.OutputFamily(), "RetainedOutputCS", output_root,
             (c->width + 7u) / 8u, (c->height + 7u) / 8u, 8u, 8u) || cursor.pos != end) return false;
     p.proof.bodies.emplace(begin, end);
@@ -492,9 +795,12 @@ bool RetainedCheckCreations(const std::vector<Instruction>& init, RetainedProgra
 bool ParseRetainedOwnership(const Package& package, RasterOwnership& proof) {
     using T = RasterType;
     if (!HasRetainedRecords(package) || !AdvertisesRaster(package.capability)) return false;
+    const bool graphics_producer = std::any_of(package.parameters.begin(), package.parameters.end(),
+        [](const auto& parameter) { return parameter.type == kRetainedDrawsType || parameter.type == kRetainedDrawsTypeV2 ||
+            parameter.type == kRetainedDrawsTypeV4; });
     for (auto op : kRetainedInitGraphics) {
         const auto& cap = package.capability.required_init_instructions;
-        if (std::find(cap.begin(), cap.end(), op) == cap.end()) return false;
+        if (graphics_producer && std::find(cap.begin(), cap.end(), op) == cap.end()) return false;
     }
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION || NW09_FORCE_STATEFUL_PACKAGE_MODEL
     if (!package.history.empty() || !package.release_checkpoints.empty()) return false;
@@ -528,16 +834,18 @@ bool ParseRetainedOwnership(const Package& package, RasterOwnership& proof) {
     if (time.parameter_id != 1u || time.name != "time" || time.type != "uint" || time.phase != "frame" ||
         time.component_count != 1u || time.value.size() != 4u || ReadU32(time.value.data()) || time.timeline_start_frame ||
         time.timeline_end_frame || time.timeline_step || time.timeline_interpolation != "none") return false;
-    struct Table { std::uint32_t version; std::vector<RetainedRow> rows; };
+    struct Table { std::uint32_t version; std::vector<RetainedRow> rows; RetainedImageShape image; RetainedSampledShape maps; };
     std::map<std::uint32_t, Table> tables;
     for (const auto& parameter : package.parameters) {
         if (!IsRetainedDrawsType(parameter.type)) continue;
         std::uint32_t table = 0u;
         std::vector<RetainedRow> rows;
-        const auto version = parameter.type == kRetainedDrawsTypeV2 ? 2u : 1u;
-        if (!ReadRetainedRows(parameter, table, rows) || std::count_if(package.parameters.begin(), package.parameters.end(),
+        RetainedImageShape image;
+        RetainedSampledShape maps;
+        const auto version = parameter.type == kRetainedDrawsTypeV5 ? 5u : parameter.type == kRetainedDrawsTypeV4 ? 4u : parameter.type == kRetainedDrawsTypeV3 ? 3u : parameter.type == kRetainedDrawsTypeV2 ? 2u : 1u;
+        if (!ReadRetainedRows(parameter, table, rows, &image, &maps) || std::count_if(package.parameters.begin(), package.parameters.end(),
             [&](const auto& p) { return p.name == parameter.name; }) != 1 ||
-            !tables.emplace(table, Table{version, std::move(rows)}).second) return false;
+            !tables.emplace(table, Table{version, std::move(rows), image, maps}).second) return false;
     }
     if (tables.empty()) return false;
     std::map<std::uint32_t, std::size_t> uploads;
@@ -572,9 +880,13 @@ bool ParseRetainedOwnership(const Package& package, RasterOwnership& proof) {
         std::vector<RetainedProducer> producers;
         std::uint32_t fragments = 0u, attenuation = 0u, attributes = 0u;
         std::size_t first = 0u;
-        if (!RetainedMeshRows(p, table, rows, producers, fragments) ||
-            !RetainedInitProgram(package, p, table, rows, producers, fragments, uploads.at(table), first, attenuation, attributes)) return false;
-        const auto first_args = rows[producers.back().end].arguments;
+        const bool static_bank = record.version == 3u || record.version == 5u;
+        if (static_bank) {
+            if (!RetainedStaticRows(p, table, rows) ||
+                !RetainedStaticInit(package, p, table, rows, record.image, uploads.at(table), first, attenuation)) return false;
+        } else if (!RetainedMeshRows(p, table, rows, producers, fragments, &record.maps) ||
+                   !RetainedInitProgram(package, p, table, rows, producers, fragments, uploads.at(table), first, attenuation, attributes, &record.maps)) return false;
+        const auto first_args = rows[static_bank ? 0u : producers.back().end].arguments;
         std::vector<std::pair<std::size_t, std::size_t>> bodies;
         for (const auto& [a, b] : candidates) {
             if (std::any_of(frame.begin() + a, frame.begin() + b, [&](const auto& op) {
@@ -583,11 +895,24 @@ bool ParseRetainedOwnership(const Package& package, RasterOwnership& proof) {
         }
         if (bodies.empty()) return false;
         const auto [begin, end] = bodies.front();
-        const auto extra_post_roots = record.version == 2u ? producers.size() - 1u : 0u;
-        if (!RetainedFrameProgram(frame, p, rows, producers, fragments, attenuation, attributes, begin, end) ||
-            p.proof.resources.size() != 21u + rows.size() + 6u * producers.size() ||
-            p.proof.roots.size() != 10u + 4u * producers.size() + extra_post_roots ||
-            !RetainedCheckCreations(init, p, cr, rows, first)) return false;
+        const auto extra_post_roots = record.version == 2u || record.version == 4u ? producers.size() - 1u : 0u;
+        if (static_bank) {
+            if (!RetainedStaticFrame(frame, p, rows, attenuation, begin, end) ||
+                p.proof.resources.size() != 38u || p.proof.roots.size() != 10u) return false;
+        } else {
+            if (!RetainedFrameProgram(frame, p, rows, producers, fragments, attenuation, attributes, begin, end)) return false;
+            auto resource_count = 21u + rows.size() + 6u * producers.size();
+            auto root_count = 10u + 4u * producers.size() + extra_post_roots;
+            if (record.version == 4u) {
+                const auto map_count = (record.maps.map_mask & 1u) + ((record.maps.map_mask >> 1u) & 1u);
+                resource_count += 3u * map_count;
+                root_count += 2u * map_count;
+                root_count -= static_cast<std::size_t>(std::count_if(producers.begin(), producers.end(),
+                    [](const auto& producer) { return producer.root == 0u; }));
+            }
+            if (p.proof.resources.size() != resource_count || p.proof.roots.size() != root_count) return false;
+        }
+        if (!RetainedCheckCreations(init, p, cr, rows, first)) return false;
         for (const auto id : p.proof.resources) if (!proof.resources.insert(id).second) return false;
         for (const auto id : p.proof.roots) if (!proof.roots.insert(id).second) return false;
         for (const auto id : p.proof.shaders) if (!proof.shaders.insert(id).second) return false;

@@ -21,6 +21,7 @@ import nw06_raster as raster
 import nwp_package as nwp
 
 SPEC = json.loads((native.FIXTURES / "source-spec.json").read_bytes())
+STATIC_SPEC = json.loads((native.FIXTURES / "static-lit-spec.json").read_bytes())
 
 
 def native_workflow_steps():
@@ -72,10 +73,11 @@ def edited_recipe():
     return recipe
 
 
-def structural_program(document):
+def structural_program(document, *, static=False, extent=(64, 64)):
     """Metadata/reconstruction fixture with synthetic containers, not DXC bytes."""
     from test_nw03_package_contract import make_dxil_container
-    program = raster.lower_program(document)
+    owner = native.retained if static else raster
+    program = owner.lower_program(document, extent)
     rows = []
     for role in program.shaders:
         generated = role.generated
@@ -87,7 +89,7 @@ def structural_program(document):
                          family=generated.family, hlsl_sha256=generated.hlsl_sha256, blob=blob,
                          measured_dxc_version=compiler.PINNED_DXC_VERSION + ".7"))
     digest = "sha256:v1:" + hashlib.sha256(compiler.emit_semantic_graph_text(document).encode()).hexdigest()
-    model = raster.build_package(document, rows, (64, 64), semantic_digest=digest, allow_test_payloads=False)
+    model = owner.build_package(document, rows, extent, semantic_digest=digest, allow_test_payloads=False)
     raw = nwp.encode_package(model)
     report = dict(format="nw06-build-report", version=1,
                   source_graph=dict(semantic_digest=digest, canonical_semantic_digest=digest,
@@ -279,7 +281,7 @@ def test_caller_runs_only_the_required_three_sessions_and_stops_before_next_capt
     calls = []
     def capture(reader, package, ticks, folder, observed, shared_deadline, **options):
         assert observed is receipt and shared_deadline == deadline
-        assert options["extent"] == (64, 64) and options["frame_budget"] == 4
+        assert options["extent"] == (64, 64) and options["frame_budget"] == 13
         assert options["validation"] is True and options["observe_native_failure"] is True
         calls.append((package, ticks, options["reload_after_first"]))
         receipt["sessions"].append({"unit_protocol_only": True})
@@ -348,7 +350,10 @@ def test_workflow_and_caller_select_exact_fixture_shared_and_mixed_plans():
     _, observe, _ = native_workflow_steps()
     fixtures = {"fixtures/graphs/channels15/" + name for name in (
         "neutral-colors.nwgraph", "neutral-colors-edited.nwgraph", "bwsquare-producer-source.nwgraph",
-        "legacy-route-control.nwgraph", "source-spec.json")}
+        "legacy-route-control.nwgraph", "source-spec.json", "neutral-static-lit.nwgraph",
+        "neutral-static-lit-edited.nwgraph", "bwsquare-static-source.nwgraph", "static-lit-spec.json",
+        "neutral-motion-lit.nwgraph", "bwsquare-motion-source.nwgraph", "motion-lit-spec.json",
+        "neutral-two-point.nwgraph", "neutral-two-point-edited.nwgraph", "bwsquare-two-point-source.nwgraph", "two-light-spec.json")}
     assert native.PROOF_INPUTS == fixtures
     cases = [([path], True, False, True, True) for path in sorted(fixtures)] + [
         (["tools/nw06_multipart.py"], True, True, True, True),
@@ -385,8 +390,8 @@ def test_workflow_requires_source_setup_and_retains_only_selected_attempted_evid
         assert not workflow_if(observe, actual, setup=state)
     assert not workflow_if(observe, actual, cancelled=True)
     assert "!cancelled()" in observe and "success()" not in observe
-    assert job.index("id: planned_native_source") < job.index("id: pinned_native_setup") < job.index("Run sixteen bounded Bunt")
-    assert job.index("Run sixteen bounded Bunt") < job.index("id: channels15_native\n") < job.index("id: channels15_native_evidence")
+    assert job.index("id: planned_native_source") < job.index("id: pinned_native_setup") < job.index("python tools/ci/bunt_raster_native.py")
+    assert job.index("python tools/ci/bunt_raster_native.py") < job.index("id: channels15_native\n") < job.index("id: channels15_native_evidence")
     assert job.index("id: channels15_native_evidence") < job.index("Observe the retained Debris")
     assert '"selected=true" >> $env:GITHUB_OUTPUT' in observe and '"attempted=true" >> $env:GITHUB_OUTPUT' in observe
     assert observe.index('"attempted=true"') < observe.index("$dxc =") < observe.index("python tools/ci/channels15_native.py")
@@ -415,3 +420,149 @@ def test_caller_or_missing_evidence_failure_keeps_existing_native_verdict_failed
         peer["windows-native-proofs"]["result"] = outcome
         with pytest.raises(ValueError, match=f"windows-native-proofs: required=True, actual={outcome}"):
             pp.verdict(actual, peer)
+
+
+def static_control_frame(*, edited=False, source=False):
+    """Populate only frozen predicates; this artificial frame is not a render."""
+    width, height = native.STATIC_SOURCE_EXTENT if source else native.STATIC_NEUTRAL_EXTENT
+    raw = bytearray(struct.pack('<4f', 0., 0., 0., 1.) * (width * height))
+    def pixel(x, y, rgba):
+        struct.pack_into('<4f', raw, 16 * (x + width * y), *(c / 255 for c in rgba))
+    if source:
+        for row in STATIC_SPEC['source_pixels']:
+            pixel(*row['pixel'], row['rgba8'])
+    else:
+        for index, row in enumerate(STATIC_SPEC['neutral_rois']):
+            rgba = STATIC_SPEC['neutral_edited_first_rgba8'] if edited and index == 0 else row['rgba8']
+            x0, y0, x1, y1 = row['bounds']
+            for y in range(y0, y1):
+                for x in range(x0, x1):
+                    pixel(x, y, rgba)
+        pixel(*STATIC_SPEC['neutral_base']['pixel'], STATIC_SPEC['neutral_base']['rgba8'])
+        for row in STATIC_SPEC['anisotropic_panel']:
+            pixel(*row['pixel'], row['rgba8'])
+    return bytes(raw)
+
+
+def test_static_frozen_inputs_and_neutral_source_comparators():
+    for path, digest in STATIC_SPEC['provenance']['fixtures'].items():
+        raw = (ROOT / path).read_bytes()
+        assert native.sha(raw) == digest and b'\r' not in raw
+    assert STATIC_SPEC['provenance']['design_issue'] == 186
+    assert native.FRAME_BUDGET == 13 and native.CAPTURE_BYTES == 3506176
+    assert native.COMMAND_SECONDS == 360 and native.CLEANUP_SECONDS == 20
+    assert native.check_static_neutral(static_control_frame(), STATIC_SPEC)['interior_rgba8'][0] == [66, 130, 194, 255]
+    assert native.check_static_neutral(static_control_frame(edited=True), STATIC_SPEC, edited=True)['interior_rgba8'][0] == [98, 194, 34, 255]
+    assert len(native.check_static_source(static_control_frame(source=True), STATIC_SPEC)) == 18
+    assert native.check_reload(static_control_frame(), static_control_frame(edited=True), static_control_frame(edited=True),
+                               frame_bytes=96 * 96 * 16)['bytes_compared'] == 147456
+
+
+@pytest.mark.parametrize('control', ['zero', 'flat', 'missing-mul2', 'old-mip', 'nonfinite', 'nonunorm', 'alpha', 'source-error', 'source-color'])
+def test_static_frozen_controls_reject_wrong_semantics_without_changing_tolerances(control):
+    source = control.startswith('source-')
+    raw = bytearray(static_control_frame(source=source))
+    width = 256 if source else 96
+    x, y = (220, 133) if source else (24, 56)
+    rgba = (0, 0, 0, 255)
+    reason = 'color region'
+    if control == 'flat':
+        rgba = (128, 128, 128, 255)
+    elif control == 'missing-mul2':
+        rgba = (33, 65, 97, 255)
+    elif control == 'old-mip':
+        x, y = STATIC_SPEC['anisotropic_panel'][0]['pixel']
+        rgba = (120, 85, 123, 255)
+        reason = 'anisotropic control'
+    elif control == 'source-error':
+        rgba = (168, 168, 168, 255)  # Three codes from the frozen165, allowance2.
+        reason = 'source control'
+    elif control == 'source-color':
+        rgba = (165, 164, 165, 255)
+        reason = 'not grayscale'
+    struct.pack_into('<4f', raw, 16 * (x + width * y), *(c / 255 for c in rgba))
+    if control in ('nonfinite', 'nonunorm', 'alpha'):
+        # Outside every selected ROI: the complete output must still be valid.
+        offset, value = (0, float('nan')) if control == 'nonfinite' else (0, .5) if control == 'nonunorm' else (12, 0.)
+        struct.pack_into('<f', raw, offset, value)
+        reason = 'UNORM8' if control == 'nonunorm' else 'nonopaque'
+    check = native.check_static_source if source else native.check_static_neutral
+    with pytest.raises(ValueError, match=reason):
+        check(bytes(raw), STATIC_SPEC)
+
+
+def test_static_ordinary_reconstruction_color_edit_and_foreign_source_rejection():
+    before_doc = compiler.load_graph(native.FIXTURES / 'neutral-static-lit.nwgraph')
+    edited_doc = compiler.load_graph(native.FIXTURES / 'neutral-static-lit-edited.nwgraph')
+    original, first, report = structural_program(before_doc, static=True, extent=(96, 96))
+    edited, second, _ = structural_program(edited_doc, static=True, extent=(96, 96))
+    assert native.check_source_package(before_doc, original, report, static=True, extent=(96, 96)) == first
+    assert native.check_edit(original, edited, first, second, entry='RetainedImageWorkCS') == 27
+    with pytest.raises(ValueError, match='compiled role does not match'):
+        native.check_source_package(edited_doc, original, report, static=True, extent=(96, 96))
+    with pytest.raises(ValueError, match='actual work shader'):
+        native.check_edit(original, replace(edited, shaders=original.shaders), first, second, entry='RetainedImageWorkCS')
+    source = compiler.load_graph(native.FIXTURES / 'bwsquare-static-source.nwgraph')
+    model, program, report = structural_program(source, static=True, extent=(256, 192))
+    assert native.check_source_package(source, model, report, static=True, extent=(256, 192)) == program
+
+
+@pytest.mark.parametrize('failure', ['none', 'first-static', 'cold-static', 'source-static'])
+def test_eight_frames_six_sessions_share_deadline_and_stop_at_first_static_failure(tmp_path, monkeypatch, failure):
+    a_before = reference_frame(SPEC['neutral']['recipe'])
+    a_edit = reference_frame(edited_recipe())
+    a_probe = reference_frame(SPEC['bitmap']['recipe'], probe=True)
+    b_before = static_control_frame()
+    b_edit = static_control_frame(edited=True)
+    b_source = static_control_frame(source=True)
+    receipt = {'sessions': [], 'frames_submitted': 0, 'frames_captured': 0}
+    paths = {name: tmp_path / (name + '.nwp') for name in ('a', 'ae', 'ap', 'b', 'be', 'bs')}
+    samples = {paths['a']: (a_before, a_edit), paths['ae']: (a_edit,), paths['ap']: (a_probe,),
+               paths['b']: (b_before, b_edit), paths['be']: (b_edit,), paths['bs']: (b_source,)}
+    deadline = native.time.monotonic() + 30
+    calls = []
+    def capture(reader, package, ticks, folder, observed, shared_deadline, **options):
+        assert observed is receipt and shared_deadline == deadline and options['frame_budget'] == 13
+        assert options['validation'] and options['observe_native_failure']
+        extent = (64, 64) if package in (paths['a'], paths['ae'], paths['ap']) else (256, 192) if package == paths['bs'] else (96, 96)
+        assert options['extent'] == extent
+        calls.append((package, ticks, options['reload_after_first']))
+        receipt['sessions'].append({'unit_protocol_only': True})
+        folder.mkdir()
+        for index, data in enumerate(samples[package]):
+            if failure == 'first-static' and package == paths['b'] and index == 0:
+                data = b_edit
+            if failure == 'cold-static' and package == paths['be']:
+                data = bytearray(data)
+                struct.pack_into('<f', data, 0, 1 / 255)  # Valid code outside ROI, whole-frame mismatch.
+            if failure == 'source-static' and package == paths['bs']:
+                data = b'\0' * len(data)
+            path = folder / ('before-edit.rgba32f' if len(ticks) == 2 and index == 0 else 'tick_0.rgba32f')
+            path.write_bytes(data)
+            receipt['frames_submitted'] += 1
+            receipt['frames_captured'] += 1
+            options['on_frame'](0, path)
+    monkeypatch.setattr(native.host, 'capture_session', capture)
+    native.observe(tmp_path / 'reader.exe', paths['a'], paths['ae'], paths['ap'], 35, tmp_path, receipt, deadline, SPEC)
+    def observe_b():
+        native.observe_static(tmp_path / 'reader.exe', paths['b'], paths['be'], paths['bs'], 27,
+                              tmp_path, receipt, deadline, STATIC_SPEC)
+    if failure == 'none':
+        observe_b()
+        assert receipt['frames_submitted'] == receipt['frames_captured'] == 8
+        assert len(calls) == len(receipt['sessions']) == 6
+        assert [row[0] for row in calls] == [paths[name] for name in ('a', 'ae', 'ap', 'b', 'be', 'bs')]
+        assert calls[3][2] == (paths['be'], 27)
+        assert len(receipt['semantic_controls']) == 8
+        assert sum(path.stat().st_size for path in tmp_path.glob('*/*.rgba32f')) == 1490944
+    else:
+        reason = {'first-static': 'static original color region', 'cold-static': 'reload differs', 'source-static': 'nonopaque'}[failure]
+        with pytest.raises(ValueError, match=reason):
+            observe_b()
+        expected_frames = {'first-static': 5, 'cold-static': 7, 'source-static': 8}[failure]
+        expected_sessions = {'first-static': 4, 'cold-static': 5, 'source-static': 6}[failure]
+        assert receipt['frames_captured'] == receipt['frames_submitted'] == expected_frames
+        assert len(calls) == expected_sessions
+        assert (tmp_path / 'static-source/before-edit.rgba32f').is_file()
+        if failure != 'source-static':
+            assert not (tmp_path / 'static-bwsquare').exists()

@@ -179,17 +179,29 @@ inline constexpr std::string_view kRetainedInitV2 = "compute.nw06.retained_init.
 inline constexpr std::string_view kRetainedSurfaceV2 = "graphics.nw06.retained_surface.v2";
 inline constexpr std::string_view kRetainedOutputV2 = "compute.nw06.retained_output.v2";
 inline constexpr std::string_view kRetainedDrawsTypeV2 = "retained_draws_v2";
+inline constexpr std::string_view kRetainedInitV3 = "compute.nw06.retained_init.v3";
+inline constexpr std::string_view kRetainedSurfaceV3 = "graphics.nw06.retained_surface.v3";
+inline constexpr std::string_view kRetainedOutputV3 = "compute.nw06.retained_output.v3";
+inline constexpr std::string_view kRetainedDrawsTypeV3 = "retained_draws_v3";
+inline constexpr std::string_view kRetainedInitV4 = "compute.nw06.retained_init.v4";
+inline constexpr std::string_view kRetainedSurfaceV4 = "graphics.nw06.retained_surface.v4";
+inline constexpr std::string_view kRetainedOutputV4 = "compute.nw06.retained_output.v4";
+inline constexpr std::string_view kRetainedDrawsTypeV4 = "retained_draws_v4";
+inline constexpr std::string_view kRetainedInitV5 = "compute.nw06.retained_init.v5";
+inline constexpr std::string_view kRetainedSurfaceV5 = "graphics.nw06.retained_surface.v5";
+inline constexpr std::string_view kRetainedOutputV5 = "compute.nw06.retained_output.v5";
+inline constexpr std::string_view kRetainedDrawsTypeV5 = "retained_draws_v5";
 
 inline constexpr bool IsRetainedInitFamily(std::string_view family) noexcept {
-    return family == kRetainedInit || family == kRetainedInitV2;
+    return family == kRetainedInit || family == kRetainedInitV2 || family == kRetainedInitV3 || family == kRetainedInitV4 || family == kRetainedInitV5;
 }
 
 inline constexpr bool IsRetainedSurfaceFamily(std::string_view family) noexcept {
-    return family == kRetainedSurface || family == kRetainedSurfaceV2;
+    return family == kRetainedSurface || family == kRetainedSurfaceV2 || family == kRetainedSurfaceV3 || family == kRetainedSurfaceV4 || family == kRetainedSurfaceV5;
 }
 
 inline constexpr bool IsRetainedOutputFamily(std::string_view family) noexcept {
-    return family == kRetainedOutput || family == kRetainedOutputV2;
+    return family == kRetainedOutput || family == kRetainedOutputV2 || family == kRetainedOutputV3 || family == kRetainedOutputV4 || family == kRetainedOutputV5;
 }
 
 inline constexpr bool IsRetainedFamily(std::string_view family) noexcept {
@@ -197,7 +209,7 @@ inline constexpr bool IsRetainedFamily(std::string_view family) noexcept {
 }
 
 inline constexpr bool IsRetainedDrawsType(std::string_view type) noexcept {
-    return type == kRetainedDrawsType || type == kRetainedDrawsTypeV2;
+    return type == kRetainedDrawsType || type == kRetainedDrawsTypeV2 || type == kRetainedDrawsTypeV3 || type == kRetainedDrawsTypeV4 || type == kRetainedDrawsTypeV5;
 }
 
 inline constexpr std::array<std::string_view, 7u> kRetainedInitGraphics = {
@@ -213,6 +225,7 @@ inline constexpr bool IsRetainedInitGraphics(std::string_view opcode) noexcept {
 
 inline constexpr std::uint32_t kMaxRetainedDraws = 80u;
 inline constexpr std::uint32_t kMaxRetainedDrawBytes = 16u + 128u * kMaxRetainedDraws;
+inline constexpr std::uint32_t kMaxRetainedDrawBytesV4 = 64u + 128u * kMaxRetainedDraws;
 
 enum class RetainedState : std::uint32_t {
     Opaque = 0x100u,
@@ -222,11 +235,17 @@ enum class RetainedState : std::uint32_t {
     Ambient = 0x104u,
     Light = 0x105u,
     Postlight = 0x106u,
+    SampledMultiply2 = 0x107u,
 };
 
 inline constexpr bool ValidRetainedState(std::uint32_t state) noexcept {
     return state >= static_cast<std::uint32_t>(RetainedState::Opaque) &&
            state <= static_cast<std::uint32_t>(RetainedState::Postlight);
+}
+
+inline constexpr bool ValidRetainedStateForFamily(std::uint32_t state, std::string_view family) noexcept {
+    return ValidRetainedState(state) || (family == kRetainedSurfaceV4 &&
+        state == static_cast<std::uint32_t>(RetainedState::SampledMultiply2));
 }
 
 

@@ -13,7 +13,12 @@
     "Proposed semantics are behavior descriptions, not committed nw.* IDs, interface spellings or guarantees of adoption.",
     "Candidate backends are planning options, not approved integrations. Technologies may support several families and one family may require several operators/passes.",
     "Reference query terms and prospective names are retrieval hints only. Their appearances in individual source variants and graph uses must be linked to inventory records before claiming coverage.",
-    "This review makes no physical execution, image-equivalence, performance or complete-demo reproducibility claim."
+    "This review makes no physical execution, image-equivalence, performance or complete-demo reproducibility claim.",
+    "The dated materials-family NW42 update covers the authenticated Material15704 sampled INIT closure only; the global 2026-11-27 baseline and other families retain their existing scope.",
+    "A family-specific dated review below overrides only that family; the global pinned revision remains the historical baseline for all other families.",
+    "The 2026-12-11 NW43 motion review updates only rigid_transforms and timeline_curves for the selected Theta six-cube hierarchy. Its implementation pin is a local author-inspected revision; public publication, independent FINAL approval and Windows qualification remain separate.",
+    "The 2026-12-11 NW43 two-light review updates only the lights family and the selected Theta Light583/587 relation. The public Draft implementation pin is separate from independent FINAL review and Windows Stage D qualification; the global historical baseline and other family mappings remain unchanged.",
+    "The dated NW44 frame-local RGB update changes only the postprocessing family and its selected GenThree start004 relation. Its public Draft PR is separate from pending final review and Windows/native qualification; the global historical baseline and other families retain their existing scope."
   ],
   "policy": {
     "authoring_semantics": "Backend-neutral authored functions; SDK/API/vendor names belong to capability-qualified lowering selection rather than artist-facing semantic node identities.",
@@ -53,8 +58,153 @@
     "reachable_demo_operator_count": null,
     "per_demo_usage_counts": null,
     "rationale": "Registration count and name matching cannot identify reachable operators in .k/.wz4 production graphs. Decode/reference graph roots and dependencies before prioritizing by actual use.",
-    "replacement_relations": [],
-    "replacement_relations_note": "Intentionally empty. A family-level candidate or similar output is not yet a verified one-to-one or many-to-many replacement relation."
+    "replacement_relations": [
+      {
+        "id": "nw42-material15704-sampled-init",
+        "family": "materials",
+        "relation": "partial_many_to_many_adaptation",
+        "reviewed_on": "2026-12-11",
+        "reviewed_nodewerk_revision": "7a27cd276637bc59507f20a4b1b0a5575960a0aa",
+        "reference_revision": "8c8f82c2ae01133370e649bbc05916e7aceecadd",
+        "reference_operator_keys": [
+          "werkkzeug3:WerkClasses:0x00d0",
+          "werkkzeug3:WerkClasses:0x0002",
+          "werkkzeug3:WerkClasses:0x0039",
+          "werkkzeug3:WerkClasses:0x0021"
+        ],
+        "source_closure": "Authenticated Debris Material15704 -> Store -> GlowRect -> Flat; bypassed Blur excluded.",
+        "nodewerk_operators": [
+          "nw.texture.channels15@2.0.0",
+          "nw.texture.render_once@3.0.0",
+          "nw.render.retained_passes@4.0.0"
+        ],
+        "realization": "Owned source15 image generation and mip reduction feed a UV0 clamp/aniso4 sampled MUL2 INIT material in the shared retained pipeline; the source material ID is authored data.",
+        "limits": [
+          "Modern finite clamp/aniso4 rule, not historical driver sampling identity.",
+          "Original allocation-dependent material tie ordering is unresolved.",
+          "No whole-family equivalence, complete demo graph extraction or shipping-master promotion."
+        ],
+        "source_refs": [
+          "nw42_sampled_init"
+        ],
+        "design_url": "https://github.com/Bateriusz/nodewerk/issues/189",
+        "implementation_url": "https://github.com/Bateriusz/nodewerk/pull/190"
+      },
+      {
+        "production": "Candytron start004",
+        "reference_engine": "GenThree",
+        "source_revision": "8c8f82c2ae01133370e649bbc05916e7aceecadd",
+        "source_url": "https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L2837-L2890",
+        "reference_subgraph": "Scene_Light mode 2 and mode 0 under the common start004 transform; room materials have no specular",
+        "nodewerk_subgraph": [
+          "nw.light.directional@2.0.0",
+          "nw.light.point@1.0.0",
+          "nw.render.raster_passes@2.0.0"
+        ],
+        "coverage": "partial",
+        "decision": "preserve capability",
+        "review": "https://github.com/Bateriusz/nodewerk/issues/131#issuecomment-7612230472",
+        "implementation": "https://github.com/Bateriusz/nodewerk/pull/188",
+        "limitations": "Static ambient/diffuse light semantics for the selected room; explicit point correction and glyph/actor/effect limits remain. No whole-demo equivalence."
+      },
+      {
+        "id": "nw43-theta-gen2-selected-affine-motion",
+        "families": [
+          "rigid_transforms",
+          "timeline_curves"
+        ],
+        "relation": "partial_many_to_many_adaptation",
+        "reviewed_on": "2026-12-11",
+        "reviewed_nodewerk_revision": "c7276bd199e6f30e23b7273ecf150d79df0952d4",
+        "implementation_revision_scope": "local author-inspected commit; publication and independent FINAL qualification pending",
+        "reference_revision": "8c8f82c2ae01133370e649bbc05916e7aceecadd",
+        "reference_operator_keys": [
+          "werkkzeug3:WerkClasses:0x00c3",
+          "werkkzeug3:WerkClasses:0x00c1",
+          "werkkzeug3:WerkClasses:0x00f0"
+        ],
+        "source_carrier": "werkkzeug3/data/theta/theta_final.k",
+        "source_carrier_version": 13,
+        "source_carrier_sha256": "abe5e5e1cfb4a92635a1ba7a6e607c2b187f582ab87cf909d5d18b36d30c2f48",
+        "source_closure": "For event beats [48,64), Transform585 acts on only the 72-triangle six-cube Cube81 -> Transform570 -> Multiply577 branch below Add588. Transform589 moves the complete Add588 group, including lights, before Viewport590. The relation adapts this selected branch and common translation, not all seven Add588 children.",
+        "nodewerk_operators": [
+          "nw.texture.channels15@2.0.0",
+          "nw.mesh.assembly@2.0.0",
+          "nw.scene.affine@2.0.0",
+          "nw.render.retained_passes@5.0.0"
+        ],
+        "realization": "Finite authored linear rotation/translation terms drive an ordered affine stack in ordinary camera and shadow vertex roles. The common Transform589 translation folds into the existing Hermite camera eye in a declared local frame. Source15 generation, geometry INIT, pixel shading and resource allocations remain the v3 paths.",
+        "limits": [
+          "Preserves the serialized float32 .166 repeated matrix step (3e29fbe7), linear roundabout/basspound2/poundecho expressions and fractional phase resets. A generic rational 48 kHz tick adapter supplies the selected fixed16.16 source phase; it is not original 44.1 kHz transport identity.",
+          "The common-camera fold has declared binary32 order and a 2^-14 pre-projection error bound in the admitted finite domain; the two light rows are inspection settings. This is not arbitrary original-player lighting or bitwise trigonometric identity.",
+          "No general scene hierarchy, full Add588 composition, transitions, full 609-beat Theta fidelity, shipping-master promotion or #191 physical startup fix is established."
+        ],
+        "source_refs": [
+          "nw43_retained_motion"
+        ],
+        "design_url": "https://github.com/Bateriusz/nodewerk/issues/193#issuecomment-7615679937",
+        "qualification": "Windows Stage C and independent FINAL review remain pending; portable and actual Linux DXC observations retain their own scope."
+      },
+      {
+        "id": "nw43-theta-selected-two-point-lights",
+        "family": "lights",
+        "relation": "partial_many_to_many_adaptation",
+        "reviewed_on": "2026-12-11",
+        "reviewed_nodewerk_revision": "316199e5101b5a1e67e8834295482707cf04b82c",
+        "reference_revision": "8c8f82c2ae01133370e649bbc05916e7aceecadd",
+        "reference_operator_keys": [
+          "werkkzeug3:WerkClasses:0x00c4"
+        ],
+        "source_carrier": "werkkzeug3/data/theta/theta_final.k",
+        "source_carrier_version": 13,
+        "source_carrier_sha256": "abe5e5e1cfb4a92635a1ba7a6e607c2b187f582ab87cf909d5d18b36d30c2f48",
+        "source_closure": "Light583 (point, flags0, unshadowed) then Light587 (point, flags2, shadowed) under common Transform589, paired with the selected 72-triangle Cube81 -> Transform570 -> Multiply577 -> Transform585 branch at event beats [48,64). The authored rows preserve the observed ordering for the two selected times.",
+        "nodewerk_operators": [
+          "nw.texture.channels15@2.0.0",
+          "nw.mesh.assembly@2.0.0",
+          "nw.scene.affine@2.0.0",
+          "nw.render.retained_passes@6.0.0"
+        ],
+        "realization": "Two ordered authored rows independently select point or directional illumination and an exact boolean shadow policy. Source6 specializes the existing RDL5 light pixel roles while retaining the 40-resource, 10-root, 16-draw motion pipeline, including all twelve shadow draws.",
+        "limits": [
+          "Exactly two finite rows; authored order is not dynamic source importance sorting. Source1..5 semantics and wire6 rejection remain unchanged.",
+          "The source shadow flag controls per-light visibility reads. Historical shadow-volume pixels and omission of unneeded shadow draws are not reproduced. The existing shadow-map, attenuation, ordered LDR and post-MUL2 conventions remain.",
+          "The authentic source pair retains ordinary source/export/reference verification. Its extra two-point native capture is deferred to production adoption; the existing source5 native images retain inspection lights.",
+          "No full Add588 composition, complete Theta fidelity, physical presentation, performance guarantee or shipping-master promotion is established."
+        ],
+        "source_refs": [
+          "nw43_retained_two_light"
+        ],
+        "design_url": "https://github.com/Bateriusz/nodewerk/issues/199#issuecomment-7617993899",
+        "implementation_url": "https://github.com/Bateriusz/nodewerk/pull/201",
+        "qualification": "Public Draft implementation; independent FINAL review and exact-head Windows Stage D qualification remain pending. Portable controls and Linux DXC validation are scoped separately."
+      },
+      {
+        "id": "nw44-start004-frame-local-rgb-filter",
+        "family": "postprocessing",
+        "relation": "partial_many_to_many_adaptation",
+        "reviewed_on": "2026-12-11",
+        "reference_engine": "GenThree",
+        "reference_revision": "8c8f82c2ae01133370e649bbc05916e7aceecadd",
+        "source_url": "https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L2837-L2889",
+        "source_closure": "Selected same-frame RenderID and ordered Blend4x filter chain, independent RGB tint subtraction and gain, additive recombination before the late keyed multiply.",
+        "nodewerk_operators": [
+          "nw.render.raster_passes@3.0.0"
+        ],
+        "realization": "Two owned frame-local RGB8 scratch textures, exact integer-code resampling and ordered two-store taps in the existing Common raster route.",
+        "limits": [
+          "Partial modern nearest-half-up RGB8 adaptation; historical binary64/floor investigations remain separately pinned.",
+          "No original-driver precision, full-demo equivalence, production promotion or physical performance claim.",
+          "Exact final published revision reviews and applicable Windows qualification remain pending in PR202."
+        ],
+        "source_refs": [
+          "nw44_frame_local_rgb_filter"
+        ],
+        "design_url": "https://github.com/Bateriusz/nodewerk/issues/200",
+        "implementation_url": "https://github.com/Bateriusz/nodewerk/pull/202"
+      }
+    ],
+    "replacement_relations_note": "Explicit relations cover only their declared source closures and adaptations. Other family-level candidates and similar outputs remain unmapped; global reachable-demo extraction is still pending."
   },
   "priority_order": [
     {
@@ -413,6 +563,94 @@
         "Dependencies and boundaries"
       ],
       "note": "Planning evidence only. The issue body is not pinned by the repository revision and may subsequently change."
+    },
+    {
+      "id": "nw42_sampled_init",
+      "kind": "pinned_repository_file",
+      "repository": "Bateriusz/nodewerk",
+      "revision": "7a27cd276637bc59507f20a4b1b0a5575960a0aa",
+      "path": "tools/nw06_sampled_retained.py",
+      "url": "https://github.com/Bateriusz/nodewerk/blob/7a27cd276637bc59507f20a4b1b0a5575960a0aa/tools/nw06_sampled_retained.py",
+      "locators": [
+        "palette",
+        "make_producer",
+        "read",
+        "lower_program"
+      ],
+      "contract_document": "https://github.com/Bateriusz/nodewerk/issues/189",
+      "contract_sha256": "2445c2414028a89a66172a9a28d95069654929d664d4c938db9e2b88bde540e4",
+      "repository_contract": "docs/nw06-retained-images.md#sampled-materials-in-retained-init-producers-v4",
+      "implementation_pull_request": "https://github.com/Bateriusz/nodewerk/pull/190",
+      "blob_sha": "5ec39d9b2f296e35946dc5d48b71e125397ed0f6"
+    },
+    {
+      "id": "nw44_raster_lighting",
+      "kind": "pinned_repository_file",
+      "repository": "Bateriusz/nodewerk",
+      "revision": "87456752de2db6292984f2749c89ffc1f43091ea",
+      "path": "docs/nw06-raster-lighting.md",
+      "url": "https://github.com/Bateriusz/nodewerk/blob/87456752de2db6292984f2749c89ffc1f43091ea/docs/nw06-raster-lighting.md",
+      "locators": [
+        "Authoring",
+        "Small editable examples",
+        "Execution and evidence"
+      ]
+    },
+    {
+      "id": "nw43_retained_motion",
+      "kind": "pinned_repository_file",
+      "repository": "Bateriusz/nodewerk",
+      "revision": "c7276bd199e6f30e23b7273ecf150d79df0952d4",
+      "revision_scope": "local author-inspected implementation commit; no public availability or FINAL qualification claim",
+      "path": "tools/nw06_retained_motion.py",
+      "blob_sha": "de21690e25d45a11ed1ed98998bbae2e44857e0c",
+      "locators": [
+        "clock",
+        "recipe",
+        "read",
+        "evaluate",
+        "camera_vertex",
+        "shadow_vertex",
+        "lower_program"
+      ],
+      "contract_document": "https://github.com/Bateriusz/nodewerk/issues/193#issuecomment-7615679937",
+      "contract_sha256": "9c6fcf18e220b3ca18fb0872ad67f76b3e42a3c9e09b812dc3ccd62534793244",
+      "repository_contract": "docs/nw06-retained-images.md#finite-affine-motion-for-the-source15-consumer-v5",
+      "support_issue": "https://github.com/Bateriusz/nodewerk/issues/193",
+      "qualification": "Actual Linux DXC and portable source/native-reader observations are scoped separately; no observed Windows Stage C, physical startup fix or complete-demo fidelity is claimed."
+    },
+    {
+      "id": "nw43_retained_two_light",
+      "kind": "pinned_repository_file",
+      "repository": "Bateriusz/nodewerk",
+      "revision": "316199e5101b5a1e67e8834295482707cf04b82c",
+      "path": "tools/nw06_retained.py",
+      "blob_sha": "8725380af43e67c2195181fb1b1746e1c7abdeef",
+      "url": "https://github.com/Bateriusz/nodewerk/blob/316199e5101b5a1e67e8834295482707cf04b82c/tools/nw06_retained.py",
+      "locators": [
+        "lights",
+        "read"
+      ],
+      "contract_document": "https://github.com/Bateriusz/nodewerk/issues/199#issuecomment-7617993899",
+      "contract_sha256": "f57d68854a365c41ca7b9d431df3b54490cc7aecbce717f08547a148e80c4f76",
+      "repository_contract": "docs/nw06-retained-images.md#independent-retained-light-rows-source-v6-wire-rdl5",
+      "implementation_pull_request": "https://github.com/Bateriusz/nodewerk/pull/201",
+      "qualification": "The pin contains the public core source6 capability. Complete implementation and independent FINAL/Windows Stage D qualification are separate gates."
+    },
+    {
+      "id": "nw44_frame_local_rgb_filter",
+      "kind": "pull_request_implementation",
+      "repository": "Bateriusz/nodewerk",
+      "url": "https://github.com/Bateriusz/nodewerk/pull/202",
+      "design_url": "https://github.com/Bateriusz/nodewerk/issues/200",
+      "path": "docs/nw06-raster-spatial.md",
+      "revision_scope": "Mutable Draft implementation; no unpublished local commit is represented as a public source pin.",
+      "locators": [
+        "Editable source and domain",
+        "Exact sampling and RGB8 stores",
+        "Owned resources and ordinary execution",
+        "Linking, projections and source proof"
+      ]
     }
   ],
   "families": [
@@ -968,19 +1206,25 @@
       "existing_operator_ids": [
         "nw.math.mat4_const",
         "nw.scene.instances",
-        "nw.animation.twist"
+        "nw.animation.twist",
+        "nw.scene.affine",
+        "nw.render.retained_passes"
       ],
-      "current_state": "planned",
+      "current_state": "implemented",
       "coverage": {
         "current_capability": "partial",
-        "reference_mapping": "unreviewed"
+        "reference_mapping": "partial"
       },
       "current_scope": [
-        "A matrix constant type, generated instance transforms and fixed analytic twist exist."
+        "Historical matrix constants, generated instance transforms and analytic twist remain available; their original review is retained in historical_baseline.",
+        "Reusable affine@2 and retained_passes@5 bind one source15-lit assembly to 1-3 ordered scale/rotation/translation stages, with positive static scale, finite linear position/rotation terms and an optional separate common-translation recipe. Normals use inverse scale and the same rotations; both camera and shadow geometry use the current model transform.",
+        "The shared rational clock and compile-time finite recipes use existing vertex roles and RDL3 allocation/draw ownership under explicit RDL5 typing: 40 resources, 10 roots and no added GPU allocation, INIT dispatch, pose buffer or runtime VM. Old v1-v4 shader/package paths remain unchanged.",
+        "The explicit reference relation covers only Theta Transform585 on the six-cube branch, common Transform589 and existing camera590 for beats [48,64), using a declared camera-relative translation fold and inspection lights."
       ],
       "limitations": [
-        "A matrix value in the registry does not establish authored transform tracks, hierarchy composition or independent object motion in the exported renderer.",
-        "The reviewed concrete 3D path does not implement a general parent-child rigid part authoring workflow."
+        "The consumer has one assembly material/source-pass range, up to three origin-based stages, four terms and 32 key rows per recipe; scale is static and positive. It is not a general parent-child hierarchy, animated-scale, skeletal or arbitrary-pivot authoring system.",
+        "Common translation is translation-only in the renderer local frame. Independent moving lights and full original Add588 scene composition are not added.",
+        "The two reference graphs are nonshipping. Actual Linux DXC/source/native-reader controls do not establish Windows pixels, physical performance, the #191 startup fix or full 609-beat Theta fidelity; applicable native qualification and independent FINAL approval remain required."
       ],
       "proposed_semantics": [
         "Compose position/rotation/scale and bounded parent-child transforms with explicit pivots and interpolation.",
@@ -988,7 +1232,8 @@
       ],
       "candidate_backends": {
         "common": [
-          "Compile-time/generated buffers and bounded CPU/compute evaluation in the shared player."
+          "Compile-time/generated buffers and bounded CPU/compute evaluation in the shared player.",
+          "The bounded affine@2 consumer specializes finite constants and linear tracks into the existing retained camera/shadow vertex shaders driven by ordinary Tick."
         ],
         "optional": []
       },
@@ -997,7 +1242,8 @@
         "compiler_registry",
         "nw06_scene_vertex",
         "nw06_procedural",
-        "nw13_issue_snapshot"
+        "nw13_issue_snapshot",
+        "nw43_retained_motion"
       ],
       "reference_query": {
         "terms": [
@@ -1013,27 +1259,48 @@
           "TransformEx"
         ],
         "status": "Search hints only; not operator equivalence or reachable-demo usage."
-      }
+      },
+      "historical_baseline": {
+        "reviewed_on": "2026-11-27",
+        "reviewed_nodewerk_revision": "1c9e1559c8d43530c7b213461c6719b6aa43ae35",
+        "current_state": "planned",
+        "current_scope": [
+          "A matrix constant type, generated instance transforms and fixed analytic twist exist."
+        ],
+        "limitations": [
+          "A matrix value in the registry does not establish authored transform tracks, hierarchy composition or independent object motion in the exported renderer.",
+          "The reviewed concrete 3D path does not implement a general parent-child rigid part authoring workflow."
+        ]
+      },
+      "reviewed_on": "2026-12-11",
+      "reviewed_nodewerk_revision": "c7276bd199e6f30e23b7273ecf150d79df0952d4",
+      "review_scope": "Author inspection of the approved #193 R2 implementation at a local immutable commit; independent FINAL review, publication pin and Windows Stage C qualification remain separate."
     },
     {
       "id": "timeline_curves",
       "title": "Time, curves, cues and action-time mapping",
       "existing_operator_ids": [
         "nw.curve.keyframes",
-        "nw.curve.sample"
+        "nw.curve.sample",
+        "nw.scene.affine",
+        "nw.render.retained_passes"
       ],
       "current_state": "implemented",
       "coverage": {
         "current_capability": "partial",
-        "reference_mapping": "unreviewed"
+        "reference_mapping": "partial"
       },
       "current_scope": [
         "Integer 48000-tick timing, rational frame stepping, scalar curves and event-cursor semantics are implemented in shared timeline tools.",
-        "History adds fixed-step replay/reset; procedural audio supplies an optional sample-clock boundary."
+        "History adds fixed-step replay/reset; procedural audio supplies an optional sample-clock boundary.",
+        "Affine@2 adds a bounded rational integer clock with reduced numerator/denominator, remainder, offset and a power-of-two span. uint32 overflow is rejected before lowering; the exactly representable normalized phase drives finite linear position/rotation terms and the retained v5 base Hermite camera.",
+        "Each term declares multiply/add phase mapping, positive-frac repeat or clamp, gain and strictly ordered binary32 keys. Authored term order, repeated endpoint reset and the existing integer Tick are explicit; no BPM-specific runtime or new animation VM is introduced.",
+        "The selected Theta relation adapts roundabout, basspound2 and poundecho for Transform585/589 through a declared modern tick-to-fixed16.16 phase mapping. The serialized .166 step, wrap points, interior samples and last active tick are retained as source controls."
       ],
       "limitations": [
-        "Existing scalar curves and event infrastructure do not by themselves provide the planned independently controlled action-time and camera-time authoring graph.",
-        "The reviewed renderer has a special four-key orbital camera path; it is not a general sequencer."
+        "The v5 model, optional common translation and existing Hermite camera share one clock. This bounded consumer does not provide independently controlled action/camera clocks or a general sequencer.",
+        "Motion terms use linear position/rotation interpolation with bounded phase/gain/key domains; they do not add tangent authoring, cumulative angle unwrapping, matrix interpolation, reverse audio or a generic event system.",
+        "The rational adapter defines modern 48 kHz tick behavior for the selected source phase; it does not claim original 44.1 kHz audio transport identity. Full scene/609-beat film fidelity and Windows native/physical qualification remain separate."
       ],
       "proposed_semantics": [
         "Typed tracks and explicit mapping from authoritative presentation/audio ticks to action time.",
@@ -1041,7 +1308,8 @@
       ],
       "candidate_backends": {
         "common": [
-          "Shared timeline/audio clock, compiled schedules and bounded reconstruction."
+          "Shared timeline/audio clock, compiled schedules and bounded reconstruction.",
+          "Compile-time finite affine recipes evaluated in existing retained vertex shaders, using the same normalized rational clock for model, common translation and the admitted Hermite camera."
         ],
         "optional": []
       },
@@ -1051,7 +1319,8 @@
         "nw06_export",
         "nw09_docs",
         "audio_docs",
-        "nw13_issue_snapshot"
+        "nw13_issue_snapshot",
+        "nw43_retained_motion"
       ],
       "reference_query": {
         "terms": [
@@ -1063,7 +1332,23 @@
         ],
         "prospective_example_names": [],
         "status": "Search hints only; not operator equivalence or reachable-demo usage."
-      }
+      },
+      "historical_baseline": {
+        "reviewed_on": "2026-11-27",
+        "reviewed_nodewerk_revision": "1c9e1559c8d43530c7b213461c6719b6aa43ae35",
+        "current_state": "implemented",
+        "current_scope": [
+          "Integer 48000-tick timing, rational frame stepping, scalar curves and event-cursor semantics are implemented in shared timeline tools.",
+          "History adds fixed-step replay/reset; procedural audio supplies an optional sample-clock boundary."
+        ],
+        "limitations": [
+          "Existing scalar curves and event infrastructure do not by themselves provide the planned independently controlled action-time and camera-time authoring graph.",
+          "The reviewed renderer has a special four-key orbital camera path; it is not a general sequencer."
+        ]
+      },
+      "reviewed_on": "2026-12-11",
+      "reviewed_nodewerk_revision": "c7276bd199e6f30e23b7273ecf150d79df0952d4",
+      "review_scope": "Author inspection of the approved #193 R2 implementation at a local immutable commit; independent FINAL review, publication pin and Windows Stage C qualification remain separate."
     },
     {
       "id": "camera_shots",
@@ -1119,19 +1404,26 @@
       "title": "Material description and effective surface shading",
       "existing_operator_ids": [
         "nw.material.describe",
-        "nw.material.standard"
+        "nw.material.standard",
+        "nw.texture.render_once",
+        "nw.render.retained_passes",
+        "nw.texture.channels15"
       ],
-      "current_state": "restricted_fixture",
+      "current_state": "implemented",
       "coverage": {
         "current_capability": "partial",
-        "reference_mapping": "unreviewed"
+        "reference_mapping": "partial"
       },
       "current_scope": [
-        "The concrete raster shader reads base color, roughness, metallic and specular plus one procedural albedo texture; these parameters affect its analytic shading."
+        "The historical fixed raster material path remains available; its dated scope and limitations are preserved separately in historical_baseline.",
+        "Reusable render_once@3 and retained_passes@4 consume an owned channels15@2 image during retained GPU INIT. Each mapped producer has one sampled material ID, authored UV0, ordered ranges, an unlit MUL2 blend, LESS_EQUAL depth and no depth writes; ordinary producer and RDL2 receiver semantics remain available.",
+        "The explicit uv0_clamp_aniso4_v1 adaptation reuses separately reviewed RDL3 source15 generation, 15-bit mip reduction and finite guarded sampling, with clamp addressing on the new consumer. Ordinary graph/Studio save-reopen, package export, typed readers, scheduler and mixed linked-film re-entry use the shared engine.",
+        "The reviewed reference relation is limited to authenticated Debris Material15704 through Store, GlowRect and Flat, with neutral/source/edited ordinary consumers. It does not characterize the full material family or a whole demo."
       ],
       "limitations": [
-        "This is a single-material fixed path, not a complete material graph or a general physically based BSDF implementation.",
-        "The common ScenePS output is opaque; the reviewed family has no authored emission/local-light contribution model or complete secondary-hit material lookup."
+        "This bounded sampled INIT material is not a general material graph, physically based BSDF, authored emission system or complete secondary-hit material lookup.",
+        "Reference mapping covers only the declared Material15704 closure and modern finite clamp/aniso4 adaptation. The bypassed Blur is excluded, and original allocation-derived material tie ordering remains unknown.",
+        "No initial shipping-master promotion, whole-demo fidelity, native hot-reload, physical image equality or GPU performance follows from portable controls or the existence of these operators. Applicable Windows native observations and independent final integration approvals remain required."
       ],
       "proposed_semantics": [
         "Multiple effective material identities, authored color/roughness/metallic/specular/emission and required procedural texture bindings.",
@@ -1150,7 +1442,8 @@
         "nw06_operator_contracts",
         "nw06_export",
         "nw06_scene_pixel",
-        "nw13_issue_snapshot"
+        "nw13_issue_snapshot",
+        "nw42_sampled_init"
       ],
       "reference_query": {
         "terms": [
@@ -1164,25 +1457,48 @@
           "SetMaterial"
         ],
         "status": "Search hints only; not operator equivalence or reachable-demo usage."
-      }
+      },
+      "historical_baseline": {
+        "reviewed_on": "2026-11-27",
+        "reviewed_nodewerk_revision": "1c9e1559c8d43530c7b213461c6719b6aa43ae35",
+        "current_state": "restricted_fixture",
+        "current_scope": [
+          "The concrete raster shader reads base color, roughness, metallic and specular plus one procedural albedo texture; these parameters affect its analytic shading."
+        ],
+        "limitations": [
+          "This is a single-material fixed path, not a complete material graph or a general physically based BSDF implementation.",
+          "The common ScenePS output is opaque; the reviewed family has no authored emission/local-light contribution model or complete secondary-hit material lookup."
+        ]
+      },
+      "reviewed_on": "2026-12-11",
+      "reviewed_nodewerk_revision": "7a27cd276637bc59507f20a4b1b0a5575960a0aa"
     },
     {
       "id": "lights",
       "title": "Light sources and direct illumination",
       "existing_operator_ids": [
-        "nw.light.directional"
+        "nw.light.directional",
+        "nw.light.point",
+        "nw.render.retained_passes"
       ],
-      "current_state": "restricted_fixture",
+      "current_state": "implemented",
       "coverage": {
         "current_capability": "partial",
-        "reference_mapping": "unreviewed"
+        "reference_mapping": "partial"
       },
       "current_scope": [
-        "One directional-light record supplies direction/color to the concrete raster scene shader."
+        "The historical directional v1 record keeps its original instanced raster behavior.",
+        "nw.light.directional@2.0.0 supplies static world-emission direction, diffuse color, ambient and amplitude to nw.render.raster_passes@2.0.0. The ordinary raster consumer accepts one point, one directional, or their sum; no new runtime ABI is used.",
+        "Six editable neutral/source inputs and a linked room film exercise the actual GenThree Candytron start004 directional-plus-point use. The capability is independent of fixture names.",
+        "nw.render.retained_passes@6.0.0 adds two independently typed, ordered point/directional light rows, each with an explicit boolean shadow policy, to the ordinary affine/source15 retained consumer. It emits the existing RDL5 wire contract with unchanged resources, roots, INIT and draw schedule; unshadowed pixel roles omit shadow reads.",
+        "The selected Theta Light583/587 source pair supplies two point contributions with independent shadow flags and common affine translation. Three editable reference graphs retain ordinary native-source/Studio/compiler/export/readers/replay coverage, with 48 frozen portable controls and a bounded neutral hot/cold native contract."
       ],
       "limitations": [
-        "The fixed exporter selects a single light.",
-        "No dedicated point/spot light operator or heterogeneous light collection was found in the reviewed registry; the shader's ambient constant is not scene-derived indirect illumination."
+        "The separate raster_passes@2.0.0 route remains limited to at most one point and one directional, with no arbitrary light collection, spot light, direction track, specular, shadow or optional DXR semantics on that route.",
+        "The source point-placement correction is explicit in both new room controls. Historical production graphs and held analytic PR141/camera PR139 remain separate.",
+        "Implementation/source/portable evidence is distinct from the required current-head Windows native receipt. This mapping makes no full-Candytron fidelity, physical presentation, music, actor or performance claim.",
+        "The retained source6 route has exactly two static light rows and all twelve shadow draws, even when one or both rows are unshadowed. It does not add arbitrary light collections, animated light parameters, dynamic sorting, source shadow volumes or shadow-draw elimination.",
+        "The source6 neutral native contract is three captures appended to the existing thirteen under the unchanged 360-second whole deadline, including 20 seconds of cleanup. The authentic source-pair native capture is deferred to production adoption; no source6 Windows result or full-Theta equivalence is claimed by this map."
       ],
       "proposed_semantics": [
         "Bounded light collections, point/spot lights and authored intensity, color, falloff and range.",
@@ -1201,7 +1517,9 @@
         "compiler_registry",
         "nw06_export",
         "nw06_scene_pixel",
-        "nw13_issue_snapshot"
+        "nw13_issue_snapshot",
+        "nw44_raster_lighting",
+        "nw43_retained_two_light"
       ],
       "reference_query": {
         "terms": [
@@ -1213,7 +1531,9 @@
         ],
         "prospective_example_names": [],
         "status": "Search hints only; not operator equivalence or reachable-demo usage."
-      }
+      },
+      "reviewed_on": "2026-12-11",
+      "reviewed_nodewerk_revision": "316199e5101b5a1e67e8834295482707cf04b82c"
     },
     {
       "id": "primary_rendering",
@@ -1517,20 +1837,25 @@
       "title": "Postprocessing and color response",
       "existing_operator_ids": [
         "nw.post.bloom",
-        "nw.post.tonemap"
+        "nw.post.tonemap",
+        "nw.render.raster_passes"
       ],
-      "current_state": "restricted_fixture",
+      "current_state": "implemented",
       "coverage": {
         "current_capability": "partial",
-        "reference_mapping": "unreviewed"
+        "reference_mapping": "partial"
       },
       "current_scope": [
-        "Bloom and tonemapping have concrete shader/export implementations; the History export path supports downstream image post passes."
+        "The historical bloom/tonemap and History paths remain available with their pinned scope preserved in historical_baseline.",
+        "Opt-in raster_passes@3.0.0 admits one finite authored RGB recipe: same-frame content seed, ordered four-tap RGB filtering with two exact nearest-half-up RGB8 stores per pass, per-channel subtract/gain, and additive recombination before the existing late keyed screen layer.",
+        "The shared Common SM6.0 lowering owns two alternating RGBA8 SRV/UAV textures and explicit FRAME stages. Integer code arithmetic, ordinary Studio/source compilation, package readers, SDK helper closure and whole-film bank re-entry use the existing engine routes.",
+        "The selected GenThree start004 RenderID/Blend4x/subtract-gain chain is a partial modern adaptation, separately recorded below. Draft implementation is not final integration or a complete postprocessing-family claim."
       ],
       "limitations": [
-        "The fixed 3D exporter requires exactly one half-resolution bloom followed by one tonemap.",
-        "The available post stack is not the full blur, distortion, depth-of-field, grading and stylization vocabulary.",
-        "DLSS/denoising does not replace intentional artistic post effects."
+        "Closed finite RGB filtering does not introduce an arbitrary post DAG, programmable blend modes, animated filter recipes, external image inputs or cross-frame history.",
+        "The exact modern nearest-half-up RGB8 rule is not original-driver precision identity. It preserves the approved two-store and late-layer order within the declared adaptation.",
+        "Native filtered pixels, actual Windows executable export and independent exact-head qualification retain their named PR gates. Portable/source/DXC controls alone do not prove physical RTX behavior, performance or original-film fidelity.",
+        "This capability does not promote the Candytron production child or complete blur, distortion, depth-of-field and stylization vocabulary. Existing source clocks, standalone limits and physical acceptance remain separate."
       ],
       "proposed_semantics": [
         "Reuse bloom and tonemapping in general image composition.",
@@ -1547,7 +1872,8 @@
         "nw06_operator_contracts",
         "nw06_export",
         "nw09_export",
-        "nw13_issue_snapshot"
+        "nw13_issue_snapshot",
+        "nw44_frame_local_rgb_filter"
       ],
       "reference_query": {
         "terms": [
@@ -1565,7 +1891,27 @@
           "ColorGrade"
         ],
         "status": "Search hints only; not operator equivalence or reachable-demo usage."
-      }
+      },
+      "historical_baseline": {
+        "current_state": "restricted_fixture",
+        "current_scope": [
+          "Bloom and tonemapping have concrete shader/export implementations; the History export path supports downstream image post passes."
+        ],
+        "limitations": [
+          "The fixed 3D exporter requires exactly one half-resolution bloom followed by one tonemap.",
+          "The available post stack is not the full blur, distortion, depth-of-field, grading and stylization vocabulary.",
+          "DLSS/denoising does not replace intentional artistic post effects."
+        ],
+        "coverage": {
+          "current_capability": "partial",
+          "reference_mapping": "unreviewed"
+        },
+        "reviewed_on": "2026-11-27",
+        "reviewed_nodewerk_revision": "1c9e1559c8d43530c7b213461c6719b6aa43ae35"
+      },
+      "reviewed_on": "2026-12-11",
+      "implementation_url": "https://github.com/Bateriusz/nodewerk/pull/202",
+      "implementation_revision_scope": "Scoped Draft implementation; exact final-head reviews and Windows qualification remain pending."
     },
     {
       "id": "audio",

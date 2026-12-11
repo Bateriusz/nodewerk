@@ -62,11 +62,24 @@ class Draw:
 def decode(payload):
     require(len(payload) >= HEADER.size, "truncated retained draw table")
     magic, version, count, table = HEADER.unpack_from(payload)
-    require((magic,version) in ((abi.DRAW_MAGIC,1),(abi.V2_DRAW_MAGIC,2)) and 17 <= count <= abi.MAX_DRAWS and table
-            and len(payload) == HEADER.size + ROW.size * count, "invalid retained draw table header or size")
+    header_size = 64 if version == 4 else 32 if version in (3,5) else HEADER.size
+    if version == 4:
+        import nwp_retained_v4
+        nwp_retained_v4.read_header(payload)
+    elif version in (3,5):
+        expected_magic = abi.V5_DRAW_MAGIC if version == 5 else abi.V3_DRAW_MAGIC
+        require(magic == expected_magic and count == 16 and len(payload) == 2080 and table,
+                f"invalid RDL{version} draw table header or size")
+        width, height, branches, reserved = struct.unpack_from("<4I", payload, HEADER.size)
+        require(2 <= width <= 1024 and 2 <= height <= 1024 and not width & (width-1) and
+                not height & (height-1) and branches in (1,2) and width*height*branches <= 1024**2
+                and reserved == 0, f"invalid RDL{version} image dimensions or work planes")
+    else:
+        require((magic,version) in ((abi.DRAW_MAGIC,1),(abi.V2_DRAW_MAGIC,2)) and 17 <= count <= abi.MAX_DRAWS and table
+                and len(payload) == HEADER.size + ROW.size * count, "invalid retained draw table header or size")
     rows = []
     for i in range(count):
-        words = ROW.unpack_from(payload, HEADER.size + i * ROW.size)
+        words = ROW.unpack_from(payload, header_size + i * ROW.size)
         rows.append(Draw(*words[:27], words[27:]))
     return table, tuple(rows)
 
@@ -82,6 +95,8 @@ def relocate(payload, resource_ids, root_ids, shader_ids):
     rid = resource_ids[table]
     magic,version,_,_=HEADER.unpack_from(payload)
     result = bytearray(HEADER.pack(magic, version, len(rows), rid))
+    if version in (3,4,5):
+        result.extend(payload[16:64 if version == 4 else 32])
     for row in rows:
         words = list(astuple(row)[:27])
         for field in abi.RESOURCE_WORDS:
@@ -102,6 +117,15 @@ def present(package):
 
 
 def descriptor_shape(r):
+    if r.pass_family in abi.V5_FAMILIES:
+        import nwp_retained_v3
+        return nwp_retained_v3.descriptor_shape(r, version=5)
+    if r.pass_family in abi.V4_FAMILIES:
+        import nwp_retained_v4
+        return nwp_retained_v4.descriptor_shape(r)
+    if r.pass_family in abi.V3_FAMILIES:
+        import nwp_retained_v3
+        return nwp_retained_v3.descriptor_shape(r)
     if r.binding_space or r.flags or r.array_size != 1 or r.mip_levels != 1:
         return False
     slot = r.binding_slot
@@ -164,7 +188,11 @@ class Program:
     def __init__(self, resources, roots, shaders, version=1):
         self.resources, self.roots, self.shaders = resources, roots, shaders
         self.version=version
-        self.init_family,self.surface_family,self.output_family=(abi.V2_INIT,abi.V2_SURFACE,abi.V2_OUTPUT) if version==2 else (INIT,SURFACE,OUTPUT)
+        self.init_family,self.surface_family,self.output_family = (
+            (abi.V5_INIT,abi.V5_SURFACE,abi.V5_OUTPUT) if version == 5 else
+            (abi.V4_INIT,abi.V4_SURFACE,abi.V4_OUTPUT) if version == 4 else
+            (abi.V3_INIT,abi.V3_SURFACE,abi.V3_OUTPUT) if version == 3 else
+            (abi.V2_INIT,abi.V2_SURFACE,abi.V2_OUTPUT) if version == 2 else (INIT,SURFACE,OUTPUT))
         self.ids = {"resource_ref": {1: 1, 2: 2}, "shader_ref": {}, "root_signature_ref": {}}
         self.bindings = set()
         self.rootspec = {}
@@ -278,6 +306,8 @@ class Program:
         role = row[abi.ROLE]
         vs = ("RetainedProducerVS" if role == abi.PRODUCER_ROLE else "RetainedShadowVS" if role == abi.SHADOW_ROLE else "RetainedCameraVS")
         ps = ("RetainedProducerPS", "RetainedShadowPS", "RetainedAmbientPS", "RetainedLightPS", "RetainedPostPS")[role]
+        if self.version == 4 and role == abi.PRODUCER_ROLE and row[abi.STATE] == abi.SAMPLED_MULTIPLY2:
+            ps = "RetainedSampledProducerPS"
         root = self.ids["root_signature_ref"][row[abi.ROOT]]
         sid = self.ids["shader_ref"][row[abi.VS if stage == "vs" else abi.PS]]
         _shader(self.shaders[sid], self.surface_family, root, vs if stage == "vs" else ps, f"{stage}_6_0", (1, 1, 1))
@@ -395,7 +425,15 @@ def _check_creation(program, package, created, rows, begin):
         require(created["root_signature_ref"][root] < created["shader_ref"][rid], "retained pipeline precedes its root")
 
 
-def _validate_bank(package, table, draw_rows, resources, roots, shaders, created, uploads, bodies, version=1):
+def _validate_bank(package, table, draw_rows, resources, roots, shaders, created, uploads, bodies, version=1, dimensions=None):
+    if version == 4:
+        import nwp_retained_v4
+        return nwp_retained_v4.validate_bank(package, table, draw_rows, resources, roots, shaders,
+                                             created, uploads, bodies, dimensions)
+    if version in (3,5):
+        import nwp_retained_v3
+        return nwp_retained_v3.validate_bank(package, table, draw_rows, resources, roots, shaders,
+                                             created, uploads, bodies, dimensions, version=version)
     p = Program(resources, roots, shaders,version)
     p.bind("resource_ref", abi.TABLE, table)
     rows, counts, fragments = p.bind_table(draw_rows)
@@ -480,9 +518,14 @@ def _validate_bank(package, table, draw_rows, resources, roots, shaders, created
 
 
 def parse_ownership(package):
-    require(present(package) and NEW_PIPELINE in package.capability.required_init_instructions
-            and set(INIT_GRAPHICS) <= set(package.capability.required_init_instructions),
+    require(present(package) and NEW_PIPELINE in package.capability.required_init_instructions,
             "retained draw bank requires its exact initialization feature opcodes")
+    if any(p.type in (TYPE, abi.V2_TABLE_TYPE) for p in package.parameters):
+        require(set(INIT_GRAPHICS) <= set(package.capability.required_init_instructions),
+                "legacy retained bank requires its initialization graphics opcodes")
+    if any(p.type == abi.V4_TABLE_TYPE for p in package.parameters):
+        require(set(INIT_GRAPHICS) <= set(package.capability.required_init_instructions),
+                "RDL4 retained bank requires its initialization graphics opcodes")
     require(not package.history and not package.release_checkpoints, "retained stateless bank contains History")
     resources = _unique(package.resources, "resource_id")
     roots = _unique(package.root_signatures, "root_signature_id")
@@ -498,19 +541,25 @@ def parse_ownership(package):
              clock.timeline_start_frame, clock.timeline_end_frame, clock.timeline_step, clock.timeline_interpolation) ==
             (1, "time", "uint", "frame", 1, bytes(4), 0, 0, 0, "none"), "retained bank requires the ordinary shared clock")
     names = [p.name for p in package.parameters]
-    tables = {};versions={}
+    tables = {};versions={};dimensions={}
     for param in package.parameters:
         if param.type not in TYPES:
             continue
         table, rows = decode(param.value)
         version=table_version(param.value)
-        require(param.type==(abi.V2_TABLE_TYPE if version==2 else TYPE),"retained draw type/version mismatch")
+        require(param.type=={1:TYPE, 2:abi.V2_TABLE_TYPE, 3:abi.V3_TABLE_TYPE, 4:abi.V4_TABLE_TYPE,
+                            5:abi.V5_TABLE_TYPE}[version],"retained draw type/version mismatch")
         require(table not in tables and names.count(param.name) == 1 and param.name == PREFIX + str(table) and
                 (param.phase, param.component_count * 4, param.timeline_start_frame, param.timeline_end_frame,
                  param.timeline_step, param.timeline_interpolation) == ("initialization", len(param.value), 0, 0, 0, "none"),
                 "invalid retained draw table association or phase")
         tables[table] = rows
         versions[table]=version
+        if version == 4:
+            import nwp_retained_v4
+            dimensions[table] = nwp_retained_v4.read_header(param.value)
+        else:
+            dimensions[table] = struct.unpack_from("<3I", param.value, 16) if version in (3,5) else None
     require(tables, "retained schedule has no typed draw authority")
 
     association = {}
@@ -544,7 +593,7 @@ def parse_ownership(package):
     created = _creation_records(package)
     banks, owned_resources, owned_roots, owned_shaders, init_use, binds, spans = [], set(), set(), set(), set(), set(), []
     for table, rows in tables.items():
-        bank, bank_init, bank_views = _validate_bank(package, table, rows, resources, roots, shaders, created, uploads, visited[table],versions[table])
+        bank, bank_init, bank_views = _validate_bank(package, table, rows, resources, roots, shaders, created, uploads, visited[table],versions[table],dimensions[table])
         require(not (owned_resources & bank.resources or owned_roots & bank.roots or
                      owned_shaders & bank.shaders or init_use & bank_init), "retained banks overlap")
         banks.append(bank)

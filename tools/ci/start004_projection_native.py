@@ -1,7 +1,7 @@
 """Finite NW44 source/Windows-role and stock presented-output witness.
 
-The constant-white late layer isolates the actual room's material motion. A
-separate actual-color pair binds the promoted child to its current master.
+The fixed v2 white late layer isolates the room's material motion. A separate
+actual-color pair binds the current v3 child to its unchanged full master.
 This is not a full-shot parity, raw-UV GPU or physical GPU claim. All packages
 use ordinary compilation; the existing Bunt reader owns capture.
 """
@@ -29,8 +29,10 @@ import nw06_raster_projection as projection
 import nw20_composition as composition
 import nw20_whole_film as whole
 import nwp_package as nwp
+import nwp_raster
 import bunt_film_native as capture
 import bunt_raster_native as host
+from release_sample_delivery import raster_program_rows
 from theta_raster_witness import eligible_reader
 
 FIXTURE = ROOT / "fixtures/whole_film/candytron-start004-raster"
@@ -39,8 +41,14 @@ NAME = "start004-projection.nwgraph"
 MASTER, STOCK = "candytron.nwgraph", "start004.nwgraph"
 SOURCE_COMMIT = "36c29016f85bb150cdd8e0b1576df3211851ca7e"
 SOURCE_TREE = "bd8472120bdc6277427c98033891ba1f74a2e1eb"
-LIVE_CHILD_BYTES = 228324
-LIVE_CHILD_SHA256 = "ef79d55112a9ae93afbbf845928a406512a1b670245cc945c85277363fd29576"
+LEGACY_REFERENCE = ROOT / "fixtures/nw06/raster-lighting/source-room-linked.nwgraph"
+LEGACY_CHILD_BYTES = 228651
+LEGACY_CHILD_SHA256 = "c60926656921fc80d2e819bbb79e34fc5c106e07cff4b736eb1c30d315d045f1"
+LIVE_REFERENCE = ROOT / "fixtures/nw06/raster-spatial/source-filter.nwgraph"
+LIVE_REFERENCE_BYTES = 229132
+LIVE_REFERENCE_SHA256 = "c2f42ac2d87b3310d156be065af23f122b3bba30c62d837f4244d61b2074fa9d"
+LIVE_CHILD_BYTES = 229136
+LIVE_CHILD_SHA256 = "168adfbb4a36140a6b7a5280df357a7a38ed7e74a41a1398f0b50d644b8f7617"
 PEERS = frozenset((
     "blau_raum_fx0.nwgraph", "blau_raum_fx8.nwgraph", "blau_raum_fx8_2.nwgraph", "blau_raum_fx9.nwgraph",
     "blau_raum_fxs.nwgraph", "bunt.nwgraph", "neutral-clock.song.json", "rotate_josie_fx.nwgraph",
@@ -123,6 +131,20 @@ def authenticated_sources():
     return originals
 
 
+def pinned_reference(path, size, digest, reason):
+    need(path.is_file() and not path.is_symlink() and path.resolve().parent == path.parent.resolve(),
+         "reviewed fixture is not an ordinary confined file")
+    with path.open("rb") as stream:
+        raw = stream.read(size + 1)
+    need(len(raw) == size and sha(raw) == digest, reason)
+    return raw
+
+
+def legacy_source():
+    return pinned_reference(LEGACY_REFERENCE, LEGACY_CHILD_BYTES, LEGACY_CHILD_SHA256,
+                            "mixed v2 reference differs from the admitted legacy source")
+
+
 def current_sources(originals):
     """The one admitted live replacement does not rewrite historical authority."""
     need(set(originals) == PEERS | {MASTER, STOCK}, "historical input inventory differs")
@@ -140,11 +162,12 @@ def current_sources(originals):
         else:
             need(raw == original, "checkout peer differs from historical source: " + name)
         current[name] = raw
-    fixture = FIXTURE / NAME
-    need(fixture.is_file() and not fixture.is_symlink() and fixture.resolve().parent == FIXTURE.resolve(),
-         "reviewed fixture is not an ordinary confined file")
-    with fixture.open("rb") as stream:
-        need(stream.read(LIVE_CHILD_BYTES + 1) == current[STOCK], "live child differs from reviewed fixture")
+    reference = pinned_reference(LIVE_REFERENCE, LIVE_REFERENCE_BYTES, LIVE_REFERENCE_SHA256,
+                                 "live child differs from reviewed fixture")
+    projected = reference.replace(b"setting nw06_output_height 48\n", b"setting nw06_output_height 1080\n")
+    projected = projected.replace(b"setting nw06_output_width 64\n", b"setting nw06_output_width 1920\n")
+    need(projected == current[STOCK], "live child differs from reviewed fixture")
+    legacy_source()
     return current
 
 
@@ -248,7 +271,7 @@ def stage(folder, originals, white):
 def stage_current(folder, originals):
     """Copy the checked product with its real child name and unchanged master."""
     rows = current_sources(originals)
-    need(len(rows) == 16 and sum(map(len, rows.values())) == 825490,
+    need(len(rows) == 16 and sum(map(len, rows.values())) == 826302,
          "current product staging inventory differs")
     folder.mkdir()
     for name, raw in rows.items():
@@ -367,7 +390,8 @@ def linked_model(doc, child, originals, actual, *, current=False):
          and [(c.start, c.end, c.local_start) for c in film.clips if c.node in TARGETS] == [r[:3] for r in CUTS],
          "companion changed unrelated clips or selected origins")
     atlas = whole.overlay_atlas(film, FHD)
-    resources, params, init, frame, selected, generated, _ = whole.lower_program(doc, film, atlas, FHD)
+    lowered = whole.lower_program(doc, film, atlas, FHD)
+    resources, params, init, frame, selected, generated, _ = lowered
     roots = whole.program_roots(selected)
     root_ids = whole.shader_root_ids(init)
     need((actual.resources, actual.parameters, actual.initialization, actual.frame, actual.root_signatures,
@@ -388,16 +412,76 @@ def linked_model(doc, child, originals, actual, *, current=False):
     direct = raster.lower_program(child)
     need(generated[ids[0] - 1].hlsl == next(r.generated.hlsl for r in direct.shaders
          if "ProjectionTranslationX" in r.generated.hlsl), "linking changed tracked vertex source")
-    unique = list(dict.fromkeys(keys))
-    return generated, ids, {i: "shader-" + str(unique.index(keys[i - 1])) for i in ids}
+    rows = raster_program_rows(doc, film, actual, lowered)
+    return generated, ids, {row["slot"]: "shader-" + str(row["ordinal"]) for row in rows}, rows
 
 
-def compile_windows_source(shader, stem, folder, dxc, *, measurement=None):
+def spatial_roles(actual, rows=None):
+    """Select the source-checked bank's complete filter/output suffix."""
+    proof = nwp_raster.parse_ownership(actual)
+    banks = [bank for bank in proof.banks
+             if any(actual.shaders[slot - 1].family == nwp_raster.SPATIAL for slot in bank.shaders)]
+    need(len(banks) == 1, "current source must own exactly one spatial bank")
+    bank, = banks
+    ids = tuple(values(op)[-1] for op in bank.body if op.opcode == "frame.dispatch")
+    need(tuple(actual.shaders[slot - 1].entry_point for slot in ids) ==
+         ("RasterSpatialSeedCS", *("RasterSpatialTapCS",) * 5, "RasterOutputCS")
+         and set(ids) <= bank.shaders, "current spatial source role order or ownership differs")
+    scratch = [resource for resource in actual.resources
+               if resource.resource_id in bank.resources and resource.pass_family == nwp_raster.SPATIAL]
+    need(len(scratch) == 2 and all((r.width, r.height, r.format) == (128, 64, nwp_raster.RGBA8)
+                                 for r in scratch), "current source spatial scratch differs")
+    expected_ids = tuple(range(28, 35)) if rows is None else tuple(range(56, 63))
+    need(ids == expected_ids, "current source spatial role trace differs")
+    if rows is not None:
+        expected = [[ordinal, LIVE_CHILD_SHA256] for ordinal in (1, 7, 10)]
+        need(all(rows[slot - 1]["slot"] == slot and rows[slot - 1]["occurrences"] == expected
+                 for slot in bank.shaders), "current spatial bank source occurrences differ")
+        need([rows[slot - 1]["ordinal"] for slot in ids] == list(range(29, 36)),
+             "current linked spatial source ordinals differ")
+    return ids
+
+
+def unchanged_source_roles(before, after, baseline, actual, new_ids, count):
+    """Compare ordinary DXIL for every exact source key retained from v2."""
+    need(len(before) == len(baseline.shaders) and len(after) == len(actual.shaders),
+         "source correspondence role inventory differs")
+    key = lambda shader: (shader.hlsl_sha256, shader.entry_point, shader.target)
+    reference = {}
+    for shader, record in zip(before, baseline.shaders, strict=True):
+        previous = reference.setdefault(key(shader), record.blob)
+        require_role_bytes(previous, record.blob)
+    common = tuple(slot for slot, shader in enumerate(after, 1) if key(shader) in reference)
+    need(len(common) == count and tuple(slot for slot in range(1, len(after) + 1)
+                                       if slot not in common) == tuple(new_ids),
+         "current source correspondence changed an unapproved role")
+    for slot in common:
+        require_role_bytes(reference[key(after[slot - 1])], actual.shaders[slot - 1].blob)
+    return common
+
+
+def reject_compiled_donor(actual, target, donor, verify, *, allow_dev=False):
+    """Admit an ordinary wrong-body package, then use the positive comparator."""
+    records = list(actual.shaders)
+    need(records[target - 1].blob != records[donor - 1].blob, "compiled donor did not change role bytes")
+    records[target - 1] = replace(records[target - 1], blob=records[donor - 1].blob)
+    stale = nwp.decode_package(nwp.encode_package(replace(actual, shaders=records)), allow_dev=allow_dev)
+    try:
+        verify(stale)
+    except ValueError as exc:
+        need("source-selected material role bytes differ" in str(exc), "compiled donor failed an unrelated predicate")
+    else:
+        raise ValueError("start004 projection: structurally valid foreign source role was admitted")
+    return dict(target_slot=target, donor_slot=donor, structural_admission=True, source_replay_rejected=True,
+                actual_sha256=sha(stale.shaders[target - 1].blob), expected_sha256=sha(actual.shaders[target - 1].blob))
+
+
+def compile_windows_source(shader, stem, folder, dxc, *, measurement=None, run=None):
     folder.mkdir()
     source, expected = folder / (stem + ".hlsl"), folder / (stem + ".dxil")
     source.write_text(shader.hlsl, encoding="utf-8")
     started = time.monotonic_ns()
-    host.command([dxc, "-T", shader.target, "-E", shader.entry_point, "-HV", "2021", "-O2",
+    (run or host.command)([dxc, "-T", shader.target, "-E", shader.entry_point, "-HV", "2021", "-O2",
                   "-Qstrip_reflect", "-Qstrip_debug", "-Fo", expected.name, source.name],
                  cwd=folder, log=folder / "compile.log")
     if measurement is not None:
@@ -409,24 +493,24 @@ def require_role_bytes(expected, actual):
     need(expected == actual, "Windows source-selected material role bytes differ")
 
 
-def dumped_role(shader, blob, folder, dxc):
+def dumped_role(shader, blob, folder, dxc, *, run=None):
     from raster_shader_verify import layout, program
 
     actual = folder / "actual.dxil"
     actual.write_bytes(blob)
     _, digest = layout(blob, shader.target)
-    host.command([dxc, "-dumpbin", actual], cwd=folder, log=folder / "dump.txt")
+    (run or host.command)([dxc, "-dumpbin", actual], cwd=folder, log=folder / "dump.txt")
     dump = (folder / "dump.txt").read_bytes().replace(b"\r\n", b"\n").split(b"\n", 1)[1]
     return program(dump, "windows", digest, entry=shader.entry_point, target=shader.target,
                    group=shader.thread_group, family=shader.family)
 
 
-def windows_role(shader, blob, stem, folder, dxc):
+def windows_role(shader, blob, stem, folder, dxc, *, run=None):
     """Same pinned Windows compiler, fresh source replay; no Linux tool setup."""
-    expected = compile_windows_source(shader, stem, folder, dxc)
+    expected = compile_windows_source(shader, stem, folder, dxc, run=run)
     (folder / "actual.dxil").write_bytes(blob)
     require_role_bytes(expected, blob)
-    ir = dumped_role(shader, blob, folder, dxc)
+    ir = dumped_role(shader, blob, folder, dxc, run=run)
     return dict(hlsl_sha256=shader.hlsl_sha256, windows_dxil_sha256=sha(blob), checked_ir_sha256=sha(ir),
                 entry=shader.entry_point, target=shader.target)
 
@@ -707,7 +791,7 @@ def collect(reader, packages, folder, receipt, deadline):
                 if role == "neutral-edited":
                     compare(paths["neutral", 0], False, "neutral endpoint edit")
             elif role == "actual-color":
-                compare(paths["direct", 0], False, "actual color versus white")
+                compare(paths["direct", 0], False, "actual color versus white (v3/v2 cross-version sanity)")
             elif role == "actual-color-linked":
                 compare(paths["actual-color", 0], True, "actual-color direct versus current linked")
             paths[role, at] = path
@@ -733,7 +817,9 @@ def run(args, receipt):
         revision, tree = host.git(ROOT, "rev-parse", "HEAD"), host.git(ROOT, "rev-parse", "HEAD^{tree}")
         need(args.revision == revision, "requested revision differs from checkout")
         need(not host.git(ROOT, "diff", "--name-only", "HEAD", "--", "tools", "src", "samples/candytron",
-                          "fixtures/whole_film/candytron-start004-raster", "fixtures/whole_film/projection-translation"),
+                          "fixtures/whole_film/candytron-start004-raster", "fixtures/whole_film/projection-translation",
+                          "fixtures/nw06/raster-lighting/source-room-linked.nwgraph",
+                          "fixtures/nw06/raster-spatial/source-filter.nwgraph"),
              "worktree differs from the qualified source")
         reader, info = eligible_reader(args.reader_receipt, revision, tree, args.dxc)
         receipt.update(revision=revision, tree=tree, reader_sha256=host.digest(reader), dxc_sha256=host.digest(args.dxc),
@@ -744,23 +830,33 @@ def run(args, receipt):
         originals = authenticated_sources()
         current = current_sources(originals)
         actual = parse(current[STOCK], ROOT / "samples/candytron" / STOCK)
+        legacy = parse(legacy_source(), LEGACY_REFERENCE)
         receipt["current_source_sha256"] = {name: sha(raw) for name, raw in current.items()}
         receipt["independent_selected_x_q16"] = check_source(actual, originals)
-        receipt["actual_color"] = dict(direct_tick=DIRECT[0], linked_tick=LINKED[0], rgb8=[248, 248, 249])
-        white = white_scene(actual)
-        check_white_scene(actual, white)
+        need(check_source(legacy, originals) == receipt["independent_selected_x_q16"],
+             "legacy and current material clocks differ")
+        receipt["source_authorities"] = dict(historical_commit=SOURCE_COMMIT, historical_tree=SOURCE_TREE,
+            historical_sdf_sha256=sha(originals[STOCK]), legacy_v2_sha256=LEGACY_CHILD_SHA256,
+            small_v3_sha256=LIVE_REFERENCE_SHA256, current_v3_sha256=LIVE_CHILD_SHA256)
+        receipt["actual_color"] = dict(direct_tick=DIRECT[0], linked_tick=LINKED[0], rgb8=[248, 248, 249],
+                                      rgb8_meaning="inherited late source multiplier after the v3 filter")
+        white = white_scene(legacy)
+        check_white_scene(legacy, white)
         disabled = deepcopy(white)
         del disabled.nodes["text_material"].params[projection.FIELD]
         neutral, edited = neutral_documents()
         source_dir = args.out / "source"
         source_dir.mkdir()
         sources = {}
-        for role, doc in (("actual-color", actual), ("direct", white), ("disabled", disabled),
+        for role, doc in (("legacy-color", legacy), ("direct", white), ("disabled", disabled),
                           ("neutral", neutral), ("neutral-edited", edited)):
             path = source_dir / (role + ".nwgraph")
             path.write_text(compiler.emit_semantic_graph_text(doc), encoding="utf-8")
             sources[role] = path
         sources["linked"] = stage(source_dir / "linked", originals, white)
+        sources["legacy-color-linked"] = stage(source_dir / "legacy-color-linked", originals, legacy)
+        sources["actual-color"] = source_dir / "actual-color.nwgraph"
+        sources["actual-color"].write_bytes(current[STOCK])
         sources["actual-color-linked"] = stage_current(source_dir / "actual-color-linked", originals)
         receipt["source_sha256"] = {role: host.digest(path) for role, path in sources.items()}
         packages, models, leaves = {}, {}, {}
@@ -772,9 +868,9 @@ def run(args, receipt):
                           "--cache-dir", args.out / "shader-cache"], cwd=ROOT, log=args.out / (role + "-compile.log"))
             packages[role] = output
             models[role] = nwp.decode_package(output.read_bytes(), allow_dev=False)
-            if role not in ("linked", "actual-color-linked"):
+            if role not in ("linked", "legacy-color-linked", "actual-color-linked"):
                 leaves[role] = direct_model(actual if role == "actual-color" else compiler.load_graph(source), models[role])
-        only_changed_role(models["actual-color"], models["direct"], "RasterOutputCS", compiled=True)
+        only_changed_role(models["legacy-color"], models["direct"], "RasterOutputCS", compiled=True)
         only_changed_role(models["direct"], models["disabled"], "RasterVS", compiled=True)
         only_changed_role(models["neutral"], models["neutral-edited"], "RasterVS", compiled=True)
         receipt["package_sha256"] = {role: host.digest(path) for role, path in packages.items()}
@@ -782,27 +878,31 @@ def run(args, receipt):
         generated = tuple(r.generated for r in leaves["direct"].shaders)
         direct_ids = binding(leaves["direct"].roots, leaves["direct"].initialization,
                              leaves["direct"].frame_body, generated)
-        linked, linked_ids, linked_stems = linked_model(compiler.load_graph(sources["linked"]), white,
-                                                       originals, models["linked"])
-        current_linked, current_ids, _ = linked_model(compiler.load_graph(sources["actual-color-linked"]), actual,
-                                                     originals, models["actual-color-linked"], current=True)
+        linked, linked_ids, linked_stems, _ = linked_model(compiler.load_graph(sources["linked"]), white,
+                                                          originals, models["linked"])
+        legacy_linked, legacy_ids, _, _ = linked_model(compiler.load_graph(sources["legacy-color-linked"]), legacy,
+                                                       originals, models["legacy-color-linked"])
+        current_linked, current_ids, current_stems, current_rows = linked_model(
+            compiler.load_graph(sources["actual-color-linked"]), actual,
+            originals, models["actual-color-linked"], current=True)
         need(current_ids == linked_ids, "actual-color linking changed material role selection")
-        changed = [(left, right) for left, right in zip(current_linked, linked, strict=True) if left != right]
+        need(legacy_ids == linked_ids, "legacy-color linking changed material role selection")
+        changed = [(left, right) for left, right in zip(legacy_linked, linked, strict=True) if left != right]
         need(len(changed) == 1 and changed[0][0].entry_point == "RasterOutputCS"
              and replace(changed[0][1], hlsl=changed[0][0].hlsl) == changed[0][0],
              "actual-color linking changed a source role other than RasterOutputCS")
-        only_changed_role(models["actual-color-linked"], models["linked"], "RasterOutputCS", compiled=True)
+        only_changed_role(models["legacy-color-linked"], models["linked"], "RasterOutputCS", compiled=True)
         receipt["phase"] = "Windows generated output role inspection"
         receipt["windows_output_roles"] = {}
-        scene = raster.read(actual)
+        scene = raster.read(legacy)
         for role, source, shader_id in (
-                ("actual-color", tuple(r.generated for r in leaves["actual-color"].shaders), 28),
-                ("actual-color-linked", current_linked, 56)):
+                ("legacy-color", tuple(r.generated for r in leaves["legacy-color"].shaders), 28),
+                ("legacy-color-linked", legacy_linked, 56)):
             receipt["windows_output_roles"][role] = windows_output_role(
                 source[shader_id - 1], models[role].shaders[shader_id - 1], shader_id, scene,
                 args.out / (role + "-output-role-" + str(shader_id)), args.dxc)
         receipt["phase"] = "Windows generated material role inspection"
-        negatives, mutations = source_role_negatives(actual, originals, generated[direct_ids[0] - 1].hlsl)
+        negatives, mutations = source_role_negatives(legacy, originals, generated[direct_ids[0] - 1].hlsl)
         receipt["negative_controls"] = negatives
         receipt["windows_roles"] = []
         for role, shaders, ids, stems in (("direct", generated, direct_ids, {i: "raster-" + str(i) for i in direct_ids}),
@@ -824,6 +924,38 @@ def run(args, receipt):
         reject_role_mutation(tracked, static)
         receipt["negative_controls"].append(dict(mutation="source-role", rejected=True,
                                                 actual_sha256=sha(static), expected_sha256=sha(tracked)))
+        receipt["phase"] = "current v3 source correspondence and Windows spatial role replay"
+        receipt["unchanged_source_roles"] = {}
+        receipt["windows_spatial_roles"] = []
+        for before, role, previous, shaders, rows, stems, count, vs, static in (
+                ("legacy-color", "actual-color", tuple(r.generated for r in leaves["legacy-color"].shaders),
+                 tuple(r.generated for r in leaves["actual-color"].shaders), None,
+                 {i: "raster-" + str(i) for i in range(1, len(models["actual-color"].shaders) + 1)}, 27, 26, 24),
+                ("legacy-color-linked", "actual-color-linked", legacy_linked, current_linked,
+                 current_rows, current_stems, 104, 54, 52)):
+            model = models[role]
+            ids = spatial_roles(model, rows)
+            def verify_common(candidate):
+                return unchanged_source_roles(previous, shaders, models[before], candidate, ids, count)
+            common = verify_common(model)
+            receipt["unchanged_source_roles"][role] = dict(reference=before, compared_roles=len(common),
+                                                           new_role_slots=list(ids))
+            receipt["negative_controls"].append(dict(mutation="current-unchanged-source-role", role=role,
+                **reject_compiled_donor(model, vs, static, verify_common)))
+            replayed = {}
+            for slot in ids:
+                result = windows_role(shaders[slot - 1], model.shaders[slot - 1].blob, stems[slot],
+                                      args.out / (role + "-spatial-role-" + str(slot)), args.dxc)
+                replayed[slot] = model.shaders[slot - 1].blob
+                receipt["windows_spatial_roles"].append(dict(role=role, shader_id=slot, stem=stems[slot], **result))
+            target, donor = ids[1:3]
+            left, right = model.shaders[target - 1], model.shaders[donor - 1]
+            need(replace(right, shader_id=left.shader_id, blob=left.blob) == left,
+                 "wrong-tap donor must retain the same stage, root, family and group")
+            receipt["negative_controls"].append(dict(mutation="current-wrong-tap", role=role,
+                **reject_compiled_donor(model, target, donor,
+                    lambda candidate: require_role_bytes(replayed[target], candidate.shaders[target - 1].blob))))
+        need(len(receipt["windows_spatial_roles"]) == 14, "current spatial replay inventory differs")
         collect(reader, {role: packages[role] for role in ROLES}, args.out, receipt, deadline)
         host.remaining(1)
         receipt["phase"] = "complete"

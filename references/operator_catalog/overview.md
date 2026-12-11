@@ -45,18 +45,18 @@ Reference equivalence remains `unreviewed` until concrete operators/subgraphs ar
 | Deformation and procedural displacement | `restricted_fixture` | `partial` | 2 |
 | Repetition and procedural instancing | `restricted_fixture` | `partial` | 2 |
 | Scene objects, identity and heterogeneous composition | `restricted_fixture` | `partial` | 1 |
-| Rigid transforms and articulated part animation | `planned` | `partial` | 1 |
+| Rigid transforms and articulated part animation | `implemented` | `partial` | 1 |
 | Time, curves, cues and action-time mapping | `implemented` | `partial` | 1 |
 | Camera pose, paths and shots | `restricted_fixture` | `partial` | 1 |
-| Material description and effective surface shading | `restricted_fixture` | `partial` | 1 |
-| Light sources and direct illumination | `restricted_fixture` | `partial` | 1 |
+| Material description and effective surface shading | `implemented` | `partial` | 1 |
+| Light sources and direct illumination | `implemented` | `partial` | 1 |
 | Primary visibility and shared rendering realization | `restricted_fixture` | `partial` | 1 |
 | Scene-dependent shadow visibility | `planned` | `none` | 3 |
 | Scene reflection and environment response | `experimental` | `partial` | 3 |
 | Ambient occlusion and indirect illumination | `deferred` | `none` | 4 |
 | Particles and spatial effects | `implemented` | `partial` | 3 |
 | Explicit temporal state and image feedback | `implemented` | `partial` | 3 |
-| Postprocessing and color response | `restricted_fixture` | `partial` | 3 |
+| Postprocessing and color response | `implemented` | `partial` | 3 |
 | Procedural audio and audiovisual sequencing | `implemented` | `partial` | 3 |
 | Antialiasing, reconstruction and presentation enhancement | `planned` | `none` | 4 |
 | Text, vector outlines and geometric paths | `deferred` | `none` | 4 |

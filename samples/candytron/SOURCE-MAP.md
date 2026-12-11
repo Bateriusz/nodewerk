@@ -9,7 +9,7 @@ at `8c8f82c2ae01133370e649bbc05916e7aceecadd`.
 | Six GlowRects and mip chain | Original procedural material sequence, camera-normal UV inputs | Procedurally generated GPU images; no stored source bitmap |
 | `030` glyph material | Original camera-position projection and ordered second material pass | Fresh polygon contours substitute for Arial; full font fidelity remains open |
 | 1,930 late-color steps | [Layer after the viewport](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L1504-L1520), [Spline 13](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L3551-L3557), [cubic consumer](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/genmisc.cpp#L454-L511) | Converted finite editable keys; not five live cubic controls |
-| `start004.nwgraph`, clips 02/08/11 | Source-selected subdivision and three room SRT stages, fixed camera, two ordered materials and rational-clock projected X; original Spline 11 step layer retained | Ordinary raster room replacement under the existing child name; point-only lighting and independent glyphs remain partial, with actor/effects/font fidelity open |
+| `start004.nwgraph`, clips 02/08/11 | Source-selected subdivision and three room SRT stages, fixed camera, two ordered materials, point/directional lights and rational-clock projected X; finite v3 RGB branch added before the retained Spline 11 step layer | Ordinary editable source under the existing child name; actor/material, complete effects, original-driver and font fidelity remain open |
 | Other sixteen clips and twelve children | Existing authored environment, camera and color studies | Their contents and timing are unchanged; remaining geometry, actors, textures and effects are still incomplete |
 | `neutral-clock.song.json` | Independently authored marker score, endpoint 4,712,621 | Transport aid, not the original soundtrack |
 
@@ -58,8 +58,17 @@ Neither a black frame nor the wrapped result certifies the raw clock.
 
 The donor authority is the complete [qualified Bunt opening graph](https://github.com/Bateriusz/nodewerk/blob/f62341039c856b4b9dc079176ca41bdcd002de82/samples/candytron-opening/bunt.nwgraph), not selected fields or a second local copy.
 The live child is explicitly pinned to SHA-256
-`ef79d55112a9ae93afbbf845928a406512a1b670245cc945c85277363fd29576`, the
-228,324-byte raster source admitted by [issue #184](https://github.com/Bateriusz/nodewerk/issues/184).
+`168adfbb4a36140a6b7a5280df357a7a38ed7e74a41a1398f0b50d644b8f7617`, the
+229,136-byte v3 source adopted by
+[issue #203](https://github.com/Bateriusz/nodewerk/issues/203).
+Its shared `nw.render.raster_passes@3.0.0` operator comes from
+[PR #202](https://github.com/Bateriusz/nodewerk/pull/202). Relative to the
+mixed-light v2 child from [issue #194](https://github.com/Bateriusz/nodewerk/issues/194),
+the only semantic changes are the render version and one `rgb_filter` string.
+It retains the reviewed directional light and the explicit parent-transform
+correction to the point position. Geometry, camera, projection and late color
+remain the source established by
+[issue #184](https://github.com/Bateriusz/nodewerk/issues/184).
 The sample verifier inspects its actual second-pass track and unchanged late
 layer. It authenticates SHA-256 over Git LF bytes, then parses those same
 bytes. It also accepts a uniform CRLF checkout by converting
@@ -76,13 +85,93 @@ SHA-256 `48864d448e0d44cf677b56dce2016ace6df8e614b4d45198616d20e39eda60e4`,
 and supplies the independent original Spline 11 oracle. The current master,
 other thirteen children and score retain their fifteen exact live-path
 checks against that authority. Only the live start004 child has the separate
-admitted pin and equality check against the reviewed fixture. The original
-manifest is not resealed to describe the replacement.
+admitted pin. The repository witnesses independently authenticate the
+229,132-byte `fixtures/nw06/raster-spatial/source-filter.nwgraph`, SHA-256
+`c2f42ac2d87b3310d156be065af23f122b3bba30c62d837f4244d61b2074fa9d`, before
+requiring exact equality after its two output settings change from 64×48 to
+1920×1080. Editing both the live child and fixture cannot reseal these pins.
+The immutable 228,651-byte mixed-light v2 reference remains
+`fixtures/nw06/raster-lighting/source-room-linked.nwgraph`, SHA-256
+`c60926656921fc80d2e819bbb79e34fc5c106e07cff4b736eb1c30d315d045f1`.
+It independently supplies the legacy colored and white controls.
+The original manifest is not resealed to describe the replacement. The old
+228,324-byte projection fixture retains SHA-256
+`ef79d55112a9ae93afbbf845928a406512a1b670245cc945c85277363fd29576` and remains
+the historical point-light input for projection and legacy shader/digest
+checks. Its reference bytes and `legacy-shaders.json` are unchanged.
 
-This child now activates the published projection operator in the ordinary
-film. The room remains partial: the original actor/material, complete lighting,
-effects, font and soundtrack are not restored. The previous native fixture
-record keeps its exact tested-source scope. The promoted child requires its
-own current actual-color direct/linked result and ordinary export/archive
-verification; portable source checks alone claim no new native or physical
-result. Full-production acceptance and #113 remain open.
+## Finite RGB branch and retained evidence
+
+The live source adopts the independently pinned R2 filter recipe described in
+the [shared operator contract](../../docs/nw06-raster-spatial.md) and
+[sample recipe](README.md#finite-source-rgb-filter). The 128×64 branch has
+input gain 256, five ordered four-tap passes with weight codes
+`[64,91,64,64,102]`, subtract tint `[196,139,215]` and output gain 212.
+The shared exact RGB8 sampling/stores and per-channel saturation apply; the
+graded branch is added to the preserved room before the unchanged late layer.
+Two fixed 128×64 RGBA8 textures add 65,536 raw scratch bytes. The source
+introduces no runtime fork, clock change, optional shader-int64 operation,
+cross-frame history or original media.
+
+The native projection witness keeps distinct source authorities:
+
+| Role | Source authority | Captures |
+| --- | --- | ---: |
+| White direct, projection-disabled and alias-linked motion controls | Fixed mixed-light v2 reference with the prescribed white-layer and disabled-track edits | 19 |
+| Neutral and neutral endpoint edit | Existing independent v1 neutral source | 2 |
+| Current actual-color direct and real-name current-master linked | Exact admitted v3 child and unchanged complete master/peers/score | 2 |
+| Offline `legacy-color` and `legacy-color-linked` references | Fixed mixed-light v2 reference with its real late layer | 0 |
+
+Nine ordinary packages supply the seven capture sessions and 23 frames.
+The original role order, first captures, 360-second work deadline, 5000 ms
+fence and 30-second cleanup remain. The v2 colored-to-white, white-to-disabled
+and neutral endpoint comparisons keep their complete compiled-role
+predicates. The old output-IR proof remains attached to v2 direct output
+slot 28 and linked slot 56. The current v3 direct and linked packages instead
+use the existing complete source reconstruction and closed ownership proof,
+with seven fresh source-role replays each. Their 27 direct and 104 linked
+unchanged source roles must retain their v2 compiled bytes. Same-stage wrong
+tap and wrong material-role donors must be structurally admitted and then
+rejected by that source-byte comparison.
+
+The current direct tick 87270 and master tick 261812 must produce exactly
+equal pixels. Comparing their v3 result to old v2 white is cross-version
+sanity only; it cannot assign a difference solely to the late multiplier or
+establish filter accuracy. `actual_color.rgb8` records the inherited source
+multiplier at that tick, not a uniform frame color. The two current frames
+do not establish native image coverage of all three returns. Complete
+source ownership separately binds occurrences 1, 7 and 10 (zero-based),
+all twenty cues, unchanged origins and the unchanged compiled score
+`63f1da31492c6f4bae415df090bfdd55fb3c0c82fc4f6eccdc3d4d1ee0c5e023`.
+
+## Export and acceptance boundary
+
+The actual compile closure remains sixteen inputs: master, fourteen children
+and marker score. Cataloged documentation and source-kit tools do not add
+runtime scenes. Studio edit/reopen/compile/restore and the existing three
+profile real-DXC/C++ tests retain their neutral controls and separately
+exercise the current production source. Direct start004 FHD/QHD export uses
+the procedural player template. Direct UHD requires a 132,710,400-byte output
+buffer and must fail its existing 67,108,864-byte bound without publishing a
+package or PE; the source itself remains editable.
+
+The complete current master uses the existing CFA1 whole-film profile route
+for FHD/QHD/UHD. The named UHD Windows authoring transaction stages the current
+`sample.candytron` catalog source kit and calls ordinary `nodewerkc export`
+with `--render-profile 2160p` and a separate `--film-build-dir`. That ordinary
+film-player build enables audio, while the procedural template/checker build
+keeps audio disabled. Its real PE, embedded NWP, composition report, actual
+`--verify-assets` output, build facts, source ownership and native package
+checker result require independent checks. The production distributor
+separately verifies the current-main three-profile downloads. These route
+requirements do not record successful current Windows or native execution.
+
+The room remains partial. The finite source-selected RGB branch does not
+restore the original actor/material, full effects chain, framebuffer gamma,
+original-driver quantization, font or soundtrack. The bounded ambient/diffuse
+light model does not establish original-driver pixel parity. Historical
+point-only, mixed-light and physical transport records keep their exact
+tested-source scope, including the owner's prior visual rejection. Current
+native/export qualification, full image, physical playback and audiovisual
+acceptance retain their separate obligations. Full-production acceptance
+and #113 remain open.

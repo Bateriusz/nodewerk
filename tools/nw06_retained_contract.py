@@ -29,7 +29,44 @@ V2_OPERATORS = {
 V2_OPTIONAL_INPUTS = {"nw.render.retained_passes": frozenset({"texture_aux", "mesh_aux"})}
 
 
+V3 = "3.0.0"
+V3_OPERATORS = {
+    "nw.texture.render_once": (*V2_OPERATORS["nw.texture.render_once"][:2], {
+        "mesh": ("mesh", "logical"), "material_texture": ("texture", "logical")},
+        V2_OPERATORS["nw.texture.render_once"][3]),
+    "nw.render.retained_passes": ("image", "gpu", {
+        "texture": ("texture", "logical"), "mesh": ("mesh", "logical")}, {
+        "duration_ticks": "int", "content_aspect": "int2", "camera": "string",
+        "lights": "string", "grade": "string", "receiver_materials": "string",
+        "sampling": "enum", "output_view": "enum"}),
+}
+
+V4 = "4.0.0"
+V4_OPERATORS = {"nw.render.retained_passes": V2_OPERATORS["nw.render.retained_passes"]}
+
+
+V5 = "5.0.0"
+V5_OPERATORS = {"nw.render.retained_passes": (*V3_OPERATORS["nw.render.retained_passes"][:2], {
+    **V3_OPERATORS["nw.render.retained_passes"][2],
+    "model_transform": ("scene", "cpu"), "scene_translation": ("scene", "cpu")},
+    V3_OPERATORS["nw.render.retained_passes"][3])}
+V5_OPTIONAL_INPUTS = {"nw.render.retained_passes": frozenset({"scene_translation"})}
+
+# Source-only light-policy extension. Its package remains the existing RDL5
+# bank; source admission must not infer this version from a wire header.
+V6 = "6.0.0"
+V6_OPERATORS = dict(V5_OPERATORS)
+
+
 def operator_specs(version):
+    if version == V6:
+        return V6_OPERATORS
+    if version == V5:
+        return V5_OPERATORS
+    if version == V4:
+        return V4_OPERATORS
+    if version == V3:
+        return V3_OPERATORS
     return V2_OPERATORS if version == V2 else OPERATORS
 
 

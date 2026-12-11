@@ -32,6 +32,8 @@ ROLES = {
     "RasterVS":("vs_6_0",(1,1,1),nwp_raster.SURFACE),
     "RasterPS":("ps_6_0",(1,1,1),nwp_raster.SURFACE),
     "RasterOutputCS":("cs_6_0",(8,8,1),nwp_raster.OUTPUT),
+    "RasterSpatialSeedCS":("cs_6_0",(8,8,1),nwp_raster.SPATIAL),
+    "RasterSpatialTapCS":("cs_6_0",(8,8,1),nwp_raster.SPATIAL),
     **{entry:("cs_6_0",(64,1,1),retained.INIT) for entry in (
         "RetainedProducerCS","RetainedReceiverCS","RetainedAttenuationCS","RetainedPackCS","RetainedMipCS")},
     "RetainedArgsCS":("cs_6_0",(1,1,1),retained.INIT),
@@ -55,6 +57,35 @@ def role_contract(entry, target, group, family):
     # every generated role; a v2 suffix on any unrelated family is rejected.
     if expected is not None and expected[2] in retained.FAMILIES and family==expected[2]+".v2":
         expected=(*expected[:2],family)
+    static_entries = {"RetainedArgsCS", "RetainedAttenuationCS", "RetainedOutputCS",
+                      "RetainedShadowVS", "RetainedCameraVS", "RetainedShadowPS",
+                      "RetainedAmbientPS", "RetainedLightPS", "RetainedPostPS"}
+    image_entries = {"RetainedStaticCS", "RetainedImageWorkCS", "RetainedImageBranchAffineCS",
+                     "RetainedImageMergeCS", "RetainedImageBlurXCS", "RetainedImageBlurYCS",
+                     "RetainedImageTransformCS", "RetainedImageStore15CS", "RetainedImageMip15CS"}
+    if entry in static_entries and expected is not None and family == expected[2]+".v3":
+        expected = (*expected[:2], family)
+    if entry in image_entries:
+        expected = ("cs_6_0", (64,1,1), retained.V3_INIT)
+    # RDL4 has the ordinary retained INIT/FRAME stages plus its one sampled
+    # producer PS and the closed source15 image stages. RDL3's StaticCS is not
+    # an RDL4 role: producer geometry has its explicit RetainedProducerCS.
+    if family in retained.V4_FAMILIES:
+        original = ROLES.get(entry)
+        if original is not None and original[2] in retained.FAMILIES:
+            expected = (*original[:2],original[2]+".v4")
+        elif entry == "RetainedSampledProducerPS":
+            expected = ("ps_6_0",(1,1,1),retained.V4_SURFACE)
+        elif entry in image_entries-{ "RetainedStaticCS" }:
+            expected = ("cs_6_0",(64,1,1),retained.V4_INIT)
+    # RDL5 reuses only the closed static source15 role grammar. Motion lives
+    # in the existing camera/shadow vertex roles, never a new compute stage.
+    if family in retained.V5_FAMILIES:
+        original = ROLES.get(entry)
+        if entry in static_entries and original is not None:
+            expected = (*original[:2], original[2]+".v5")
+        elif entry in image_entries:
+            expected = ("cs_6_0", (64,1,1), retained.V5_INIT)
     need(expected==(target,tuple(group),family),
          "unsupported entry, target, thread group or family")
     return entry.encode("ascii")

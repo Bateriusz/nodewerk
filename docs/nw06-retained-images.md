@@ -16,8 +16,12 @@ container. The exact execution contract is
 | `nw.texture.render_once` | `mesh: mesh(logical)` | `out: texture(logical)` | `materials`, `camera`, `mips`; v2 also `rgb_curve` |
 | `nw.render.retained_passes` | `texture: texture(logical)`, `mesh: mesh(logical)`; optional ports below | `image: image(gpu)` | `duration_ticks`, `content_aspect`, `camera`, `lights`, `grade`, `output_view`, `observed_image`; v2 also `receiver_materials` |
 
-All four operators support `@1.0.0` and `@2.0.0`. Every retained node in one
-reachable closure must use the renderer's version. Assembly, fragments and
+All four operators support `@1.0.0` and `@2.0.0`. Within these two versions,
+every retained node in one reachable closure uses the renderer's version.
+The separate [v3 static consumer](#static-mesh-and-procedural-image-consumer-v3)
+pairs existing v2 mesh/image recipes with its v3 renderer. The
+[v5 affine consumer](#finite-affine-motion-for-the-source15-consumer-v5)
+adds an explicit affine v2 recipe to that mesh/image pair. Assembly, fragments and
 render-once nodes are initialization-only. The renderer feeds the existing
 `nw.render.present@1.0.0` terminal. Recipe, material, camera, light, grade and
 receiver-material parameters contain strict JSON with exact declared keys;
@@ -290,3 +294,452 @@ The command fails on non-Windows before compilation or launching a reader.
 Portable tests use explicitly synthetic comparator images, non-DXIL structural
 models and protocol-only pipes; they do not establish native pixels, physical
 parity, product appearance or GPU performance.
+
+The approved NW42 R2 [sampled INIT extension](ci/nw42-sampled-init.md) appends
+three ordinary 512-square sessions and four captures in this same command.
+The original R3 counters, predicates and 300-second deadline remain intact;
+the new `sampled_init` receipt section has its own 240-second segment. Both
+must pass under the unchanged 12-minute owning step.
+
+
+## Static mesh and procedural image consumer (v3)
+
+`nw.render.retained_passes@3.0.0` consumes one initialization/logical
+`nw.mesh.assembly@2.0.0` on `mesh` and one initialization/logical
+`nw.texture.channels15@2.0.0` on `texture`. Its frame/GPU output connects to
+ordinary `nw.render.present@1.0.0`. This closed four-node graph has no auxiliary
+ports, fragment motion, retained graphics producer or uploaded final pixels
+or vertices. Both geometry and image are generated during GPU initialization.
+The [RDL3 contract](nwp-format-v1.md#static-procedural-image-ownership-rdl3)
+owns separate resources, roots and shader families; v1/v2 behavior is unchanged.
+
+Renderer parameters are `duration_ticks`, reduced `content_aspect`, existing
+Hermite `camera`, fixed directional-then-point `lights`, `grade`,
+`receiver_materials`, `sampling` and `output_view`. `receiver_materials` has
+version 1 and exactly one row binding `mesh` to `texture`, with its material ID
+and RGB ambient. `sampling` is exactly `uv0_wrap_aniso4_v1`; `output_view` is
+exactly `receiver`. The light schema omits global ambient, as in v2. The
+admitted upper shadow-bias endpoint is the binary32 representation of authored
+`0.001` (`0.0010000000474974513`); the next larger binary32 value rejects.
+Existing v1/v2 source admission is unchanged.
+
+The full assembly@2 primitive/placement/step grammar remains available, within
+64 referenced prototypes, 2,048 placements, 48 steps per placement and 16,384
+active triangles. All placements name one material/source-pass pair; the one
+nonempty range covers the complete expanded mesh. Positions must be finite
+and within ±128, UV0 within ±4096, and triangles nondegenerate. Each triangle
+has three 32-byte vertices (position, normal, UV0) and identity uint32 indices.
+The receiver uses these initialized positions directly, without a pose buffer.
+Admission also checks the ordered binary32 primitive, transform and step
+arithmetic used by the static initializer. It rejects intermediate overflow,
+collapsed final triangles and normals below the initializer's nonzero threshold;
+a later inverse scale cannot restore precision already lost on the device.
+This check models subnormal results as zero. The eight-sided cylinder uses the
+same fixed binary32 primitive coefficients in admission and the static shader;
+runtime trigonometric approximations cannot change an authored selection mask.
+Native Studio validation enforces the same exact producer operator
+and version pairing stated above; the older renderer versions retain their
+existing admission and shader text.
+
+Image grammar and level-zero channels15 meaning remain unchanged. Each source
+image has power-of-two dimensions 2..1024, one or two work planes, and
+`width * height * branches <= 1024²`. Store15 materializes every base texel
+into the opposite work bank, including vertically invariant images. Mips read
+15-bit channels, round `(a+b+c+d+2)>>2`, write to the opposite bank, and pack
+each completed level with `>>7`. Both axes halve until either reaches one;
+a 1024×2 image therefore ends at 512×1. Old multipart packed8 mips are separate.
+
+The sampler uses authored UV0 with independent wrap. With texel-space fine
+derivatives `x` and `y`, let `a` be the longer length (x wins a tie),
+`b = abs(det(x,y))/a` or zero when `a=0`, and `rho = max(1,b,a/4)`.
+It takes `clamp(ceil(a/rho),1,4)` equal-weight trilinear samples along the
+corresponding UV derivative, centered at `((j+.5)/n-.5)`. LOD is
+`clamp(log2(rho),0,last_level)`; bilinear texel centers are `frac(uv)*size-.5`.
+At most 32 packed texel loads occur per post pixel. This explicit modern
+kernel adapts the source's max-four setting without asserting D3D9 driver
+pixel identity. Ambient and two light passes clamp/quantize in LDR before the
+existing EQUAL-depth `2 * texture * lit` post blend; alpha stays opaque.
+
+Fine derivatives can include extrapolated helper lanes outside a covered
+triangle, where a bounded vertex UV does not guarantee a finite interpolant.
+The v3 sampler evaluates both derivatives before branching and checks binary32
+exponent bits for the covered UV, derivatives, scaled vectors, squared lengths,
+determinant, kernel intermediates and each tap coordinate. Guarded arithmetic
+is `precise`, preserving exceptional results until those checks. Any nonfinite
+value replaces the whole result with one bilinear sample from the last available
+mip at the covered UV; only a nonfinite coordinate component becomes zero.
+This also handles overflow from finite derivatives. No unsafe tap-count or
+address integer conversion precedes its guard. Finite wrap coordinates pass
+through `frac` before scaling, so the remaining address conversion is bounded.
+The mathematical finite kernel and frozen numeric tolerances remain unchanged;
+removing fusion may change v3 rounding. Historical v1/v2 shader bytes remain
+unchanged. See the [reviewed arithmetic amendment](https://github.com/Bateriusz/nodewerk/issues/186#issuecomment-7612953614).
+
+`neutral-static-lit.nwgraph`, its color edit, and `bwsquare-static-source.nwgraph`
+in `fixtures/graphs/channels15/` are ordinary editable consumers. The source
+consumer retains Cube81 through Multiply577: six placements, 72 triangles,
+authored UV0, Material310/pass0 and the exact BWSquare recipe. Its fixed camera
+and light are inspection settings. Transform585/589, the complete animated
+Generation 2 scene and full-film fidelity remain outside this increment.
+
+The complete design and independent dispositions are in [#186](https://github.com/Bateriusz/nodewerk/issues/186).
+The [existing channels15 native caller](ci/channels15-native.md) retains four
+Stage A captures and adds neutral original/hot-edit, cold-edit and source
+Stage B captures within its unchanged shared deadline. Portable registry,
+source, export, wire and scalar controls do not establish native pixels;
+qualification and any later physical/fidelity acceptance retain their own evidence.
+
+## Finite affine motion for the source15 consumer (v5)
+
+[Support #193](https://github.com/Bateriusz/nodewerk/issues/193) binds the
+existing source15-lit assembly consumer to finite linear translation/rotation
+tracks and an ordered affine stack. The [R2 coordinator decision](https://github.com/Bateriusz/nodewerk/issues/193#issuecomment-7615679937)
+binds design SHA256
+`9c6fcf18e220b3ca18fb0872ad67f76b3e42a3c9e09b812dc3ccd62534793244`.
+The implementation is in [`nw06_retained_motion.py`](../tools/nw06_retained_motion.py).
+Geometry and images keep their existing initialization work; vertex shaders
+evaluate the small motion recipe from the ordinary integer `Tick`.
+
+### Closed source inputs
+
+`nw.render.retained_passes@5.0.0` is frame/GPU only, with the same renderer
+parameters, two inspection-light rows, one material/source-pass mesh range,
+`sampling=uv0_wrap_aniso4_v1` and `output_view=receiver` as v3. It requires:
+
+| Input | Exact producer | Lifetime and output |
+| --- | --- | --- |
+| `texture` | `nw.texture.channels15@2.0.0` | initialization/logical, `out` |
+| `mesh` | `nw.mesh.assembly@2.0.0` | initialization/logical, `out` |
+| `model_transform` | `nw.scene.affine@2.0.0` | initialization/CPU, `out:scene_table` |
+| `scene_translation` (optional) | a separate `nw.scene.affine@2.0.0` | initialization/CPU, `out:scene_table` |
+
+Every producer has no inputs. One ordinary frame/GPU `nw.render.present@1.0.0`
+consumes the renderer's `image`. The graph has exactly these five or six
+distinct nodes. Shared recipes, dead nodes, auxiliary ports, history and
+foreign producer versions reject. Affine v2 is admitted by this explicit
+consumer; its scene-table type does not widen older consumers. Native graph
+validation owns versions, types, ports, lifetime and closure. The Python
+compiler owns detailed JSON semantics, using the ordinary editable recipe
+string and Studio save/reopen path.
+
+### Affine v2 grammar and bounds
+
+The affine operator has one required string parameter, `transforms`. Its JSON
+contains exactly `version`, `clock` and `stages`. A small valid recipe is:
+
+```json
+{
+  "version": 2,
+  "clock": {"numerator": 512, "denominator": 375, "remainder": 0, "offset": 0, "span": 65536},
+  "stages": [{
+    "scale": [1, 1, 1],
+    "rotation_turns": [0, 0, 0],
+    "translation": [0, 0, 0],
+    "terms": [{
+      "channel": "transform.rotation",
+      "interpolation": "linear",
+      "phase": {"multiply": 2, "add": 0, "repeat": true},
+      "gain": 1,
+      "keys": [[0, [0, 0, 0]], [1, [0, 0.125, 0]]]
+    }]
+  }]
+}
+```
+
+| Field | Admitted domain |
+| --- | --- |
+| Stages | 1–3, in authored order |
+| Terms | 0–4 across the entire recipe |
+| Keys | 2–32 per term; at most 32 rows across the recipe |
+| Static `scale` | each component in `[1/8,32]`; scale is not animated |
+| Base `rotation_turns` | each component in `[-16,16]` |
+| Base `translation` | each component in `[-64,64]` |
+| `channel` | `transform.rotation` or `transform.position` |
+| `interpolation` | `linear` |
+| `phase.multiply`, `phase.add` | `[0,16]` and `[-16,16]` respectively |
+| `phase.repeat` | a JSON boolean |
+| `gain` | `[-4,4]` |
+| Key times | increasing in `[0,1]`, separated by at least `2^-16` |
+| Key vectors | three components in `[-64,64]` |
+
+All scalar inputs must be finite binary32 zero or normal values; authored
+nonzero subnormals, overflow, booleans in numeric fields and duplicate,
+unknown or missing object keys reject. Conservative intervals check each
+authored term addition: rotation stays within 16 turns and translation within
+64 units. Bounds include rounded interpolation endpoints. Keys clamp before
+their first and after their last time; they need not end at one.
+
+The per-term phase is `f32(f32(u*multiply)+add)`. Repeated phases subtract
+floor, including negative inputs; other phases saturate to `[0,1]`. Linear
+interpolation evaluates `a + ((phase-ta)/(tb-ta))*(b-a)` with separate binary32
+operations, then applies the gain and adds the result in authored term order.
+Intermediate subnormals follow the existing flush-to-zero interpretation.
+There is no automatic tangent, matrix interpolation or cumulative angle unwrap.
+
+Each stage applies scale, the existing Euler rotation in turns, then
+translation about the current origin. Stages apply in list order; in column
+notation two stages are `T1 R1 S1 T0 R0 S0 p`, with `R=Rz Ry Rx`. Normals
+apply inverse scale followed by the same rotation at each stage and normalize
+after the complete stack. UV0 is unchanged. The static initializer retains
+its precise geometry admission. A sphere containing every admitted static
+vertex is propagated through the model stack with outward bounds and a
+`1/64` arithmetic reserve per stage; a radius above 128 rejects.
+
+### One rational clock and a common coordinate frame
+
+Both affine inputs must have identical normalized clock fields. The clock
+uses the renderer's existing `duration_ticks`:
+
+```text
+t = min(Tick, duration_ticks)
+a = t*numerator + remainder
+raw = offset + a/denominator
+q = min(span, raw)
+u = float(q)/float(span)
+```
+
+Division before `u` is unsigned integer division. Numerator and denominator
+are reduced positive integers in `1..65535`; remainder is less than the
+denominator, offset lies in `0..span`, and span is a power of two in
+`1..2^24`. Host checks prove every product, sum and quotient fits uint32
+through the full duration. Thus every admitted `q/span` is exactly
+representable. This same `u` drives the model, common translation and the
+existing 2–8-key Hermite camera, preserving its time-scale semantics.
+
+`scene_translation` admits unit scales, zero rotations and position terms
+only. Its stages add to a common translation `T` bounded by 64 per component.
+The renderer keeps model points and inspection lights in their common local
+frame and uses `effectiveEye = cameraEye - T`. Model motion runs in both
+camera and all shadow vertex roles; shadow origins remain the local authored
+light positions. Inherited directional attenuation uses
+`model - rotation(rotation_turns)[2]`, while point attenuation uses the local
+light position. The source fixture's directional gain is zero. The nonzero
+neutral directional light checks the declared local-frame calculation, not
+arbitrary world-coordinate invariance of the original material.
+
+New clock, phase, interpolation, point and camera arithmetic has explicit
+`precise` ordering. Camera admission bounds each Hermite segment's equivalent
+Bézier controls within `[-127,127]`, leaving its eye within 128 with the
+declared finite reserve. For admitted points, camera and translation, the
+binary32 difference between `(P+T)-C` and `P-(C-T)` is bounded by `2^-14`
+before projection. The folded form is the declared rendering contract;
+trigonometric or original-player bit identity is not promised.
+
+### RDL5 ownership and compatibility
+
+RDL5 uses magic `0x354c4452`, version 5, type `retained_draws_v5`, and the
+families `compute.nw06.retained_init.v5`,
+`graphics.nw06.retained_surface.v5` and `compute.nw06.retained_output.v5`.
+Its eight-word header is `[magic,5,16,table_id,width,height,branches,0]`, where
+width/height describe the procedural image. Sixteen 32-word rows follow;
+the table is exactly 2,080 bytes. Row order is twelve shadows, ambient, two
+lights and post MUL2, with pose zero, first instance zero and instance count
+one. All typed ownership, range, family, root and stage checks remain explicit.
+
+The allocation and command plan equal the corresponding v3 plan: 40 resources
+including shared clock/output, 10 roots and no added dispatch, pose buffer or
+runtime bytecode. Geometry, source15 work/mips, arguments, attenuation, pixel
+and output HLSL remain byte-identical to their v3 counterparts; only camera
+and shadow vertex source changes. The new family metadata does not change
+historical v1/v2/repaired-v3/v4 source, package or shader bytes. Mixed
+v5/v3/v4/v5 films share only clock/output aliases and reuse the exact first
+bank on return. A saved recipe edit uses the normal export/reload path.
+
+### Selected Theta motion and evidence boundary
+
+`neutral-motion-lit.nwgraph`, `bwsquare-motion-source.nwgraph` and
+`motion-lit-spec.json` in `fixtures/graphs/channels15/` are nonshipping
+reference inputs. The neutral has two asymmetric boxes and two ordered model
+stages, including nonuniform scale. The source preserves the exact six-cube,
+72-triangle Cube81 → Transform570 → Multiply577 assembly, its authored UV0
+and BWSquare recipe. It adds the traced Transform585 below Add588 and common
+Transform589 above Add588, with the existing camera590 for source beats
+`[48,64)`. Multiply577 retains the repeated matrix step with float32 word
+`3e29fbe7` (approximately .166 turns), not an exact sixth-turn replacement.
+
+The source clock is `{numerator:5888,denominator:1875,remainder:1370,offset:2,
+span:1048576}` with duration 333,913. It maps modern 48 kHz ticks to the
+selected fixed16.16 source beat phase: local tick zero has `q=2`, the last
+active tick 333,912 has `q=1,048,575`, and the duration endpoint clamps to one
+and resets repeated phases. It is not the original 44.1 kHz audio transport.
+The frozen specification retains 66 source/clock cases and 41 interior RGB
+controls, with the two-code tolerance and explicit repeat/wrap boundaries.
+
+[Stage C of the existing native owner](ci/channels15-native.md#stage-c-five-affine-motion-captures)
+defines the Windows capture gate. Source/compiler, isolated delivered-reader,
+actual Linux DXC and portable numeric observations establish their stated
+contracts; they do not supply a Windows pixel result or physical acceptance.
+The other six Add588 branches, original complete light execution, transitions
+and full 609-beat Theta fidelity remain open. This support task neither
+promotes a full Generation 2 scene nor claims a physical startup fix for #191.
+
+## Sampled materials in retained INIT producers (v4)
+
+The [approved NW42 R2 contract](https://github.com/Bateriusz/nodewerk/issues/189)
+adds procedural image consumption to retained-image production. The shared
+graph, Studio, compiler, package readers, scheduler, film linker and player
+use explicit new source versions. Authored source images and geometry are
+generated during GPU initialization; final pixels or vertices are not uploaded
+as precomputed assets. The three ordinary editable consumers are in
+`fixtures/nw06/retained-sampled`.
+
+`nw.texture.render_once@3.0.0` has these exact inputs:
+
+| Input | Upstream source | Output and lifetime |
+| --- | --- | --- |
+| `mesh` | `nw.mesh.assembly@2.0.0` | `out`, initialization/logical |
+| `material_texture` | `nw.texture.channels15@2.0.0` | `out`, initialization/logical |
+
+Both sources have no inputs. The producer preserves the existing camera,
+`mips=wz3_rgba15_full` and RGB-curve controls. Its `materials` JSON has version
+2, at most 32 rows, and exactly one sampled row with this closed shape:
+
+```json
+{"id":15704,"kind":"sampled","state":"multiply2","texture_input":"material_texture","sampling":"uv0_clamp_aniso4_v1"}
+```
+
+The ID may be any material ID from 0 through 65535; 15704 is a source example,
+not an implementation switch. Every range of that material, including distinct
+`source_pass` values, consumes the same bound image. The material must own at
+least one range. Missing, duplicate, unused or foreign bindings and extra
+fields reject. Existing flat, checker and other ordinary palette rows retain
+their earlier grammar. Opaque/cutout ranges precede sampled ranges, which
+precede terminal Darken ranges. A sampled-only producer is legal and does not
+acquire an implicit neutral underlay.
+
+`nw.render.retained_passes@4.0.0` owns one or two matched retained producer and
+fragment pairs, preserving the RDL2 receiver model. Each producer is explicitly
+`render_once@2.0.0` (ordinary) or `render_once@3.0.0` (sampled); at least one is
+sampled. Each mesh assembly and fragment producer has version 2. Auxiliary
+`texture_aux` and `mesh_aux` are both present or both absent. Banks cannot share
+a source node, and unreachable nodes reject. Ordinary `nw.render.present@1.0.0`
+remains the output with its inherited frame/GPU lifetime; the renderer keeps
+its initialization/frame frequency domain. Native and Python admission enforce exact producer IDs,
+versions and output ports; compatible logical value types alone do not admit
+a different producer. Receiver materials, camera, lights, clocks, output extent,
+grade and output-view restrictions keep RDL2 semantics. `retained_level0`
+requires 512×512 and selects an owned retained image.
+
+### Sampled draw and initialization
+
+The sampled state is an unlit two-times multiplicative RGB blend:
+`source * destination_color + destination * source_color`. Alpha preserves
+the existing destination. It uses clockwise front faces/back-face culling,
+an RGBA8 target, D32 depth, LESS_EQUAL testing and no depth writes. It adds no
+alpha clip or lighting term. The explicit `RetainedSampledProducerPS` reads
+authored UV0 and one pixel SRV at `t1`; it has no time or attenuation binding.
+
+Each mapped bank first executes the existing channels15 source15 work, Store
+and mip stages. It then generates its producer geometry, sets/clears the target
+once and draws the ordered material ranges. Every row binds its owned ordinary
+or sampled graphics root and required descriptors; switching roots does not
+clear the target or depth buffer. After all ranges, the existing RGBA8→RGBA15
+pack applies the authored RGB curve and builds the retained 512-square mip
+chain. The procedural source image's mips and the final retained image's mips
+are separate. Ordinary FRAME pose, shadows, ambient, light, post and output
+continue to consume the resulting retained image.
+
+The [RDL4 wire contract](nwp-format-v1.md) gives these instructions separate
+v4 families and a typed `retained_draws_v4` table. Python and native readers
+validate map dimensions, work capacities, exact source15 stages, descriptor
+registers, material/source-pass binding, target-clear order and complete
+INIT/FRAME ownership. Linked films relocate typed IDs while retaining material
+and source-pass scalars. Each source closure owns one initialization bank and
+reuses it when the same source returns, including mixed v4/v3/v2/v4 films.
+The renderer adds no opcode, resource lifetime or general material interpreter.
+
+### Image, sampler and geometry bounds
+
+Images retain channels15@2 dimensions 2..1024 on power-of-two axes, one or two
+branches and `width * height * branches <= 2^20`. Each branch has 1..16 rectangles
+and up to four branch transforms; up to four final transforms and existing
+blur limits remain. Two work banks each use `8 * width * height * branches`
+bytes. Mips reduce 15-bit channels before packing, halve both axes and stop
+when either axis reaches one. Separate mapped banks own separate work and
+packed-image resources.
+
+`uv0_clamp_aniso4_v1` reuses the explicit four-tap anisotropic/trilinear kernel
+and guarded arithmetic described for RDL3 above, with clamp addressing.
+Fine UV derivatives are evaluated before any branch. The kernel selects the
+longer texel-space derivative (x on a tie), derives the minor footprint from
+the determinant, uses `rho=max(1,b,a/4)`, and takes one to four centered taps
+at the two neighboring mip levels. Every finite tap saturates UV to `[0,1]`
+before scaling, flooring or integer conversion; integer neighbors clamp to
+the level extent. This keeps even very large finite helper-derived taps within
+the address conversion domain.
+
+Covered UV, derivatives and dependent intermediate arithmetic use binary32
+exponent checks and `precise` arithmetic. Any nonfinite input or intermediate,
+including overflow from finite values, discards accumulated taps and returns
+one bilinear sample from the last available mip at covered UV. Only nonfinite
+covered coordinate components become zero. A rectangular final mip therefore
+preserves its meaningful finite coordinate. Zero finite derivatives keep the
+ordinary one-tap, level-zero case. Actual DXC tests check the producing
+arithmetic and guarded conversions. RDL3 retains its separately reviewed wrap
+behavior and generated bytes; the clamp rule is a declared modern adaptation,
+not a claim about a historical driver's sample positions.
+
+The existing bounds remain: 64 prototypes per producer, aggregate 2,048
+placements, 16,384 producer triangles, 1,536 receiver fragments and 80 draw
+rows. On the explicit renderer4 path, both sampled and ordinary producer banks
+validate ordered binary32 geometry and UV arithmetic, intermediate nonfinite
+results, final positions within ±128, UV within ±4096, nondegenerate final
+triangles and usable normals. Admission treats subnormal intermediate results
+as zero. The shared fixed binary32 eight-sided-cylinder basis and precise
+selection arithmetic keep admitted and emitted geometry consistent. The
+new-version entry preserves historical v1/v2 and amended v3 shader bytes.
+
+### Material15704 relation and acceptance scope
+
+The reviewed source closure is Material15704 through Store→GlowRect→Flat in
+the pinned Debris carrier. The operator catalog records those four exact
+Werkkzeug3 registrations as a partial many-to-many adaptation. It reuses the
+RDL3 source15 generator, mip logic and finite sampler support. That dependency
+was independently reviewed and verified by hosted native execution; it remains
+included in this joint qualification. The source's bypassed Blur is excluded;
+serialized material IDs do not establish the original allocation-dependent tie
+ordering.
+
+Neutral, source and edited fixtures preserve the small existing red peer and
+receiver clocks. They exercise coplanar/occluded depth, MUL2, no depth write,
+clamp sampling and an edited source recipe. The [bounded CI contract](ci/nw42-sampled-init.md)
+retains the original R3 gate and adds four sampled observations through the
+same Windows reader. Portable source/export/reader controls do not establish
+native pixels or physical performance. This increment does not insert the
+material into the shipping production master or close whole-demo fidelity.
+
+## Independent retained light rows (source v6, wire RDL5)
+
+`nw.render.retained_passes@6.0.0` extends the finite affine/source15 closure
+with two authored light rows. The source API, including its ordinary Studio
+and compiler entry points, has the same ports and finite motion bounds as v5.
+Each row independently chooses `kind: "point"` or `kind: "directional"` and
+requires an explicit JSON boolean `shadow`. IDs remain distinct metadata,
+row order remains authored additive-pass order, and all previous numeric
+bounds apply. Missing, extra or non-boolean `shadow` values reject. Earlier
+source versions keep their original ordered directional/point pair and reject
+the new field.
+
+An unshadowed row specializes only that row's light pixel shader to visibility
+one and omits its shadow reads. The complete existing bank still owns 40
+resources, 10 roots, 16 draws and all 12 shadow passes. Point and directional
+Lambert/attenuation equations, ordered LDR accumulation, source15 sampling and
+post MUL2 are unchanged. Motion/common translation use the existing vertex
+specialization and ordinary clock.
+
+Source version 6 maps explicitly to the existing **RDL5** table and reader
+contract. Wire version 6 remains unsupported. No package-reader, player,
+resource, scheduling or allocation extension is required. Ordinary source
+replay authenticates the row kinds and shadow policy through generated roles.
+
+The [#199 R2 design](https://github.com/Bateriusz/nodewerk/issues/199#issuecomment-7617993899)
+and [coordinator PROCEED](https://github.com/Bateriusz/nodewerk/issues/199#issuecomment-7618157544)
+freeze three editable graphs and 48 numeric controls. The bounded native
+addition is neutral A, hot edited B and cold B: all 13 existing captures stay,
+for 16 captures in 10 sessions under the unchanged 360-second command with a
+20-second cleanup reserve. Reload must reuse the device/resources and replay
+all 25 neutral INIT dispatches with zero skips, change only light pixel roles
+2027/2029, and produce byte-exact hot/cold output. The authentic two-point
+source native image is deferred to source adoption; its ordinary export,
+readers, source replay and numeric controls remain required. This extension
+does not establish original-film fidelity, full Theta or physical acceptance.

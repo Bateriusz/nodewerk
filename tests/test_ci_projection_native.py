@@ -122,6 +122,20 @@ def test_source_white_witness_preserves_every_other_role_and_rejects_spatial_cha
     changed.nodes["camera"].params["position"][0] = "-.1"
     with pytest.raises(ValueError, match="geometry, materials or projection windows"):
         projection.check_white_scene(actual, changed)
+    # Keep the historical point-only proof above. The nineteen native room
+    # controls now remain on their independently pinned mixed-v2 source.
+    legacy = projection.parse(projection.legacy_source(), projection.LEGACY_REFERENCE)
+    current = projection.parse(projection.current_sources(originals)[projection.STOCK], projection.STOCK)
+    assert legacy.nodes["render"].version == "2.0.0" and current.nodes["render"].version == "3.0.0"
+    assert projection.check_source(legacy, originals) == projection.check_source(current, originals)
+    projection.check_white_scene(legacy, projection.white_scene(legacy))
+    old, new = projection.raster.lower_program(legacy), projection.raster.lower_program(current)
+    assert old.shaders[:27] == new.shaders[:27]
+    assert (len(old.shaders), len(new.shaders), len(old.resources), len(new.resources)) == (28, 34, 13, 15)
+    assert [row.generated.entry_point for row in new.shaders[27:]] == [
+        "RasterSpatialSeedCS", *("RasterSpatialTapCS",) * 5, "RasterOutputCS"]
+    with pytest.raises(ValueError, match="witness changed resources"):
+        projection.only_changed_role(old, new, "RasterOutputCS")
 
 
 def test_source_whole_period_clock_and_wrong_compiled_role_controls():
@@ -179,13 +193,19 @@ def test_current_companion_stages_real_names_and_preserves_historical_authority(
     expected_names = projection.PEERS | {projection.MASTER, projection.STOCK}
     assert set(current) == expected_names
     assert sha256(originals[projection.STOCK]).hexdigest() == "48864d448e0d44cf677b56dce2016ace6df8e614b4d45198616d20e39eda60e4"
-    assert sha256(current[projection.STOCK]).hexdigest() == "ef79d55112a9ae93afbbf845928a406512a1b670245cc945c85277363fd29576"
-    assert current[projection.STOCK] == (projection.FIXTURE / projection.NAME).read_bytes()
+    assert sha256(current[projection.STOCK]).hexdigest() == "168adfbb4a36140a6b7a5280df357a7a38ed7e74a41a1398f0b50d644b8f7617"
+    small = projection.LIVE_REFERENCE.read_bytes()
+    assert (len(small), sha256(small).hexdigest()) == (
+        229132, "c2f42ac2d87b3310d156be065af23f122b3bba30c62d837f4244d61b2074fa9d")
+    assert current[projection.STOCK] == small.replace(b"setting nw06_output_height 48\n", b"setting nw06_output_height 1080\n").replace(
+        b"setting nw06_output_width 64\n", b"setting nw06_output_width 1920\n")
+    assert (len(projection.legacy_source()), sha256(projection.legacy_source()).hexdigest()) == (
+        228651, "c60926656921fc80d2e819bbb79e34fc5c106e07cff4b736eb1c30d315d045f1")
     for name in expected_names - {projection.STOCK}:
         assert current[name] == originals[name]
     path = projection.stage_current(tmp_path / "current", originals)
     staged = {p.name: p.read_bytes() for p in path.parent.iterdir()}
-    assert staged == current and len(staged) == 16 and sum(map(len, staged.values())) == 825490
+    assert staged == current and len(staged) == 16 and sum(map(len, staged.values())) == 826302
     assert path.name == projection.MASTER and path.read_bytes() == originals[projection.MASTER]
     assert projection.NAME not in staged
     assert path.read_bytes().count(b'param production "start004.nwgraph"') == 3
@@ -206,7 +226,7 @@ def test_current_companion_stages_real_names_and_preserves_historical_authority(
 ])
 def test_current_linked_source_guard_rejects_stage_tampering_before_model_use(tmp_path, mutation, reason):
     originals = projection.authenticated_sources()
-    child = projection.compiler.load_graph(projection.FIXTURE / projection.NAME)
+    child = projection.parse(projection.current_sources(originals)[projection.STOCK], projection.STOCK)
     path = projection.stage_current(tmp_path / "current", originals)
     if mutation == "master-alias":
         path.write_bytes(path.read_bytes().replace(projection.STOCK.encode(), projection.NAME.encode()))
@@ -242,9 +262,13 @@ def test_current_sources_reject_unapproved_live_fixture_master_and_peer_edits(tm
     fixture.mkdir()
     for name, raw in current.items():
         (sample / name).write_bytes(raw)
-    (fixture / projection.NAME).write_bytes(current[projection.STOCK])
+    reference = fixture / projection.LIVE_REFERENCE.name
+    reference.write_bytes(projection.LIVE_REFERENCE.read_bytes())
+    legacy = fixture / projection.LEGACY_REFERENCE.name
+    legacy.write_bytes(projection.legacy_source())
     monkeypatch.setattr(projection, "ROOT", tmp_path)
-    monkeypatch.setattr(projection, "FIXTURE", fixture)
+    monkeypatch.setattr(projection, "LIVE_REFERENCE", reference)
+    monkeypatch.setattr(projection, "LEGACY_REFERENCE", legacy)
     assert projection.current_sources(originals) == current
     name = projection.MASTER if mutation == "master" else "start003.nwgraph" if mutation == "peer" else projection.STOCK
     raw = current[name]
@@ -254,10 +278,23 @@ def test_current_sources_reject_unapproved_live_fixture_master_and_peer_edits(tm
     if mutation != "fixture":
         (sample / name).write_bytes(changed)
     if mutation in {"fixture", "live-and-fixture"}:
-        (fixture / projection.NAME).write_bytes(changed)
+        raw_reference = reference.read_bytes()
+        reference.write_bytes(raw_reference.replace(b"node ", b"node\t", 1))
     with pytest.raises(ValueError, match=reason):
         projection.current_sources(originals)
     assert sha256(originals[projection.STOCK]).hexdigest() == "48864d448e0d44cf677b56dce2016ace6df8e614b4d45198616d20e39eda60e4"
+    if mutation == "fixture":
+        reference.write_bytes(raw_reference)
+        assert projection.current_sources(originals) == current
+        old_legacy = legacy.read_bytes()
+        legacy.write_bytes(old_legacy.replace(b"node ", b"node\t", 1))
+        with pytest.raises(ValueError, match="mixed v2 reference differs from the admitted legacy source"):
+            projection.current_sources(originals)
+        legacy.write_bytes(old_legacy)
+        score = sample / "neutral-clock.song.json"
+        score.write_bytes(score.read_bytes() + b"\n")
+        with pytest.raises(ValueError, match="checkout peer differs from historical source: neutral-clock.song.json"):
+            projection.current_sources(originals)
 
 
 def test_neutral_reduction_and_edit_change_only_authored_extent_and_endpoint(tmp_path):
