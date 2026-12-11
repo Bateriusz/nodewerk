@@ -127,7 +127,7 @@ def observe(reader, packages, source_off_package, source_off_87270, folder, rece
         counter += 1
 
     edited_model = nwp.decode_package(packages["neutral-filter-b"].read_bytes())
-    init_dispatches = sum(row.opcode == "resource.dispatch" for row in edited_model.initialization)
+    init_dispatches = sum(row.opcode == "init.dispatch" for row in edited_model.initialization)
     capture(reader, packages["neutral-filter-a"], (0, 0), folder / "spatial-neutral-hot", receipt, deadline,
             validation=True, frame_budget=30, reload_after_first=(packages["neutral-filter-b"], init_dispatches),
             on_frame=hot_frame)

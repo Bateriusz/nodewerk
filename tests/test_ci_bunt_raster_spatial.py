@@ -1,13 +1,13 @@
 """Portable checks of the spatial observer; synthetic buffers are not GPU proof."""
 from copy import deepcopy
 from pathlib import Path
-from types import SimpleNamespace
 import json
 import shutil
 import struct
 import sys
 
 import pytest
+from test_nw06_raster_spatial_package import source_model
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tools/ci")]
@@ -42,6 +42,10 @@ def prepare(directory):
     for name in spatial.VARIANTS:
         packages[name] = directory / (name + ".nwp")
         packages[name].write_bytes(name.encode())
+    # Keep the actual ordinary source/lowering and strict NWP wire path for
+    # INIT accounting. Structural DXIL avoids introducing a compiler/GPU
+    # prerequisite into this scheduling regression; no opcode is fabricated.
+    packages["neutral-filter-b"].write_bytes(nwp.encode_package(source_model("neutral-filter-b")))
     source_off = directory / "source-off.nwp"
     source_off.write_bytes(b"unfiltered-source")
     return packages, source_off
@@ -88,15 +92,13 @@ def test_spatial_observer_checks_value_and_lattice_separately(tmp_path):
         spatial.check_output(path, spatial.NEUTRAL_RECT, base, recipe, spatial.NEUTRAL_LATE)
 
 
-def exercise_observer(directory, monkeypatch, mutation=None):
+def exercise_observer(directory, mutation=None):
     packages, source_off = prepare(directory)
     neutral, edited, source = spatial.recipes(directory)
     bases = {"neutral": input_image(48, 48), 87270: input_image(64, 48),
              40000: input_image(64, 48, 23)}
     unfiltered = capture_file(directory / "existing-source-87270.rgba32f", bases[87270],
                               spatial.SOURCE_RECT, spatial.SOURCE_LATE[87270])
-    monkeypatch.setattr(nwp, "decode_package", lambda raw: SimpleNamespace(
-        initialization=[SimpleNamespace(opcode="resource.dispatch")] * 7))
     receipt = {"frames_submitted": 22, "frames_captured": 22, "sessions": [{} for _ in range(14)]}
     calls = []
 
@@ -104,6 +106,8 @@ def exercise_observer(directory, monkeypatch, mutation=None):
         assert actual_receipt is receipt and deadline == 12345
         assert kwargs["validation"] is True and kwargs["frame_budget"] == 30
         assert "offline_frame_wait_ms" not in kwargs  # Existing default 5000 ms remains.
+        if package == packages["neutral-filter-a"]:
+            assert kwargs["reload_after_first"] == (packages["neutral-filter-b"], 8)
         calls.append((package.stem, ticks, kwargs.get("reload_after_first")))
         receipt["sessions"].append({})
         for index, tick in enumerate(ticks):
@@ -145,20 +149,20 @@ def exercise_observer(directory, monkeypatch, mutation=None):
     return receipt, calls
 
 
-def test_spatial_observer_preserves_the_eight_frames_five_sessions_and_reload(tmp_path, monkeypatch):
-    receipt, calls = exercise_observer(tmp_path, monkeypatch)
+def test_spatial_observer_preserves_the_eight_frames_five_sessions_and_reload(tmp_path):
+    receipt, calls = exercise_observer(tmp_path)
     assert (receipt["frames_submitted"], receipt["frames_captured"], len(receipt["sessions"])) == (30, 30, 19)
     assert [(name, ticks) for name, ticks, _ in calls] == [
         ("neutral-off", (0,)), ("neutral-filter-a", (0, 0)), ("neutral-filter-b", (0,)),
         ("source-off", (40000,)), ("source-filter", (87270, 40000, 87270))]
-    assert calls[1][2] == (tmp_path / "neutral-filter-b.nwp", 7)
+    assert calls[1][2] == (tmp_path / "neutral-filter-b.nwp", 8)
     assert receipt["spatial"]["pre_late_branch_changed_gt_one_code_pixels"] > 0
     assert receipt["spatial"]["hot_cold_bytes_equal"] and receipt["spatial"]["repeated_87270_bytes_equal"]
 
 
 @pytest.mark.parametrize("mutation", ["first-frame", "cold", "stale-middle", "return"])
-def test_spatial_observer_stops_at_the_first_invalid_capture(tmp_path, monkeypatch, mutation):
-    receipt, calls = exercise_observer(tmp_path, monkeypatch, mutation)
+def test_spatial_observer_stops_at_the_first_invalid_capture(tmp_path, mutation):
+    receipt, calls = exercise_observer(tmp_path, mutation)
     assert receipt["spatial"]["status"] == "capturing"
     assert len(calls) == {"first-frame": 1, "cold": 3, "stale-middle": 5, "return": 5}[mutation]
     assert receipt["frames_submitted"] == {"first-frame": 23, "cold": 26, "stale-middle": 29, "return": 30}[mutation]
