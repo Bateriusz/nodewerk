@@ -1,9 +1,11 @@
 """Source6 observer controls; synthetic comparator bytes are not native proof."""
 from copy import deepcopy
 from dataclasses import replace
+import io
 import json
 from pathlib import Path
 import struct
+import subprocess
 import sys
 from types import SimpleNamespace
 
@@ -151,3 +153,145 @@ def test_two_light_preparation_compiles_only_two_neutral_packages_and_reuses_one
     assert "deferred-to-source-adoption" in receipt["two_light_source_native"]
     assert (out / "bwsquare-two-point-source.nwgraph").is_file()
     assert not (out / "bwsquare-two-point-source.nwp").exists()
+
+
+@pytest.mark.parametrize("failure,cleanup_start", [
+    ("both-waits", 100.), ("both-waits", 355.), ("both-waits", 361.),
+    ("quit", 100.), ("kill", 100.), ("stdin-close", 100.), ("stdout-close", 100.),
+    ("otherwise-successful-close", 0.),
+])
+def test_actual_shared_cleanup_keeps_first_observation_and_one_absolute_budget(
+        tmp_path, monkeypatch, failure, cleanup_start):
+    """Real caller/comparator/receipt with deterministic process I/O; no GPU."""
+    host = native.host
+    clock, waits, joins, commands, closes = [0.], [], [], [], []
+    semantic_failure = failure != "otherwise-successful-close"
+    stuck = failure in ("both-waits", "quit", "kill")
+    original, edited, executable = (tmp_path / n for n in ("a.nwp", "b.nwp", "reader.exe"))
+    for path in original, edited, executable:
+        path.write_bytes(path.name.encode())
+    adapter = dict(adapter_vendor_id=1, adapter_device_id=1, adapter_subsystem_id=0,
+                   adapter_luid_low=1, adapter_luid_high=0, adapter_is_software=True,
+                   driver_version="protocol-only", windows_build_number=1)
+    ready = dict(event="ready", package_sha256=host.digest(original), adapter_identity_queried=True, **adapter)
+    rendered = dict(event="rendered", ok=True, tick=6000, capture=True, stats=True, exit_code=0)
+    shutdown = dict(event="shutdown", ok=True, fence_retired=True, session_renders=1)
+    rows = [ready, rendered] + ([] if semantic_failure else [shutdown])
+
+    class Input(io.StringIO):
+        def write(self, value):
+            commands.append(value.strip())
+            return super().write(value)
+        def flush(self):
+            if commands[-1] == "quit" and semantic_failure:
+                clock[0] += .25  # This consumed time must reduce the next wait.
+                if failure == "quit":
+                    raise BrokenPipeError("unit quit failure")
+        def close(self):
+            closes.append("stdin")
+            if failure == "stdin-close":
+                raise OSError("unit stdin close failure")
+            super().close()
+
+    class Output(io.StringIO):
+        def close(self):
+            closes.append("stdout")
+            if failure in ("stdout-close", "otherwise-successful-close"):
+                raise OSError("unit stdout close failure")
+            super().close()
+
+    class Reader:
+        def __init__(self):
+            self.stdin, self.stdout = Input(), Output("".join(json.dumps(r) + "\n" for r in rows))
+            self.returncode = None
+            self.killed = 0
+        def poll(self):
+            return self.returncode
+        def wait(self, timeout):
+            waits.append((clock[0], timeout))
+            if stuck:
+                clock[0] += timeout
+                raise subprocess.TimeoutExpired("unit reader", timeout)
+            self.returncode = 0
+            return 0
+        def kill(self):
+            self.killed += 1
+            if failure == "kill":
+                raise OSError("unit kill failure")
+
+    class Pump:
+        def __init__(self, *, target, daemon):
+            assert daemon
+            self.target = target
+        def start(self):
+            self.target()
+        def join(self, timeout):
+            joins.append((clock[0], timeout))
+            if stuck:
+                clock[0] += timeout
+        def is_alive(self):
+            return stuck
+
+    reader = Reader()
+    raw = struct.pack("<4f", 0., 0., 0., 1.) * (96 * 96)
+    def launch(argv, **kwargs):
+        folder = Path(argv[argv.index("--capture-dir") + 1])
+        (folder / "tick_6000.rgba32f").write_bytes(raw)
+        Path(argv[argv.index("--stats-json") + 1]).write_text(json.dumps(dict(
+            **adapter, package_sha256=host.digest(original), fence_retired=True,
+            session_renders=1, frames_rendered=1, width=96, height=96,
+            post_initialization_allocation_violation=False)))
+        return reader
+    observed = []
+    actual_check = native.check_two_light
+    def checked(*args):
+        try:
+            return actual_check(*args)
+        except ValueError as exc:
+            observed.append(str(exc))
+            clock[0] = cleanup_start
+            raise
+    def enter(args, receipt, deadline):
+        receipt.update(sessions=[{"existing_session": i} for i in range(8)],
+                       frames_submitted=13, frames_captured=13)
+        if semantic_failure:
+            native.observe_two_light(executable, original, edited, 25, args.out, receipt, deadline, SPEC)
+        else:
+            receipt["phase"] = "ordinary session close"
+            host.capture_session(executable, original, (6000,), args.out / "one", receipt, deadline,
+                                 extent=(96, 96), frame_budget=16)
+    monkeypatch.setattr(host.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(host.subprocess, "Popen", launch)
+    monkeypatch.setattr(host.threading, "Thread", Pump)
+    monkeypatch.setattr(native, "check_two_light", checked)
+    monkeypatch.setattr(native, "run", enter)
+    output = tmp_path / "out"
+    assert native.main(["--reader-receipt", str(tmp_path / "prior.json"), "--revision", "a" * 40,
+                        "--dxc", str(executable), "--out", str(output)]) == 1
+    receipt = json.loads((output / "receipt.json").read_bytes())
+    folder = output / ("two-light-source" if semantic_failure else "one")
+    assert json.loads((folder / "events.json").read_bytes()) == rows
+    capture = folder / ("before-edit.rgba32f" if semantic_failure else "tick_6000.rgba32f")
+    assert capture.read_bytes() == raw
+    assert receipt["frames_submitted"] == receipt["frames_captured"] == 14
+    assert len(receipt["sessions"]) == 9
+    assert receipt["sessions"][-1]["captures"][0]["sha256"] == host.digest(capture)
+    assert sum(c.startswith("render ") for c in commands) == 1
+    assert not any(c.startswith("load ") for c in commands)
+    if semantic_failure:
+        assert len(observed) == 1 and "control 24,24 differs" in observed[0]
+        assert receipt["reason"] == receipt["first_failure"]["reason"] == observed[0]
+        assert receipt["first_failure"]["phase"] == "two-light source and full-bank shadow-policy reload"
+        end = min(cleanup_start + 20, 360.)
+        assert all(timeout <= max(0., end - start) for start, timeout in [*waits, *joins])
+        assert clock[0] <= max(cleanup_start, end)
+        if stuck:
+            assert reader.killed == 1 and closes == []
+        if failure == "both-waits":
+            assert len(waits) == (1 if cleanup_start >= 360 else 2)
+            assert waits[-1][1] <= max(0., end - waits[-1][0])
+            assert joins[-1][1] == 0
+    else:
+        assert not observed
+        assert receipt["first_failure"]["reason"] == "unit stdout close failure"
+        assert closes == ["stdin", "stdout"] and reader.killed == 0

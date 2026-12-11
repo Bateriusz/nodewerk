@@ -218,6 +218,13 @@ frame. Every capture is checked before the next submission. Cold-byte
 mismatch stops before the BWSquare session. The first reason, phase, available
 bytes, events, stderr and command logs survive cleanup; expiry does not turn
 into a GPU result or a successful unsupported case. There is no retry loop.
+Events are sealed on entry to cleanup. On the successful path, this already
+includes the verified shutdown and completed pipe drain. Cleanup waits and the
+reader thread join consume one absolute remaining reserve, bounded by both the session
+and whole-command work deadlines plus the existing twenty seconds. A secondary
+quit, kill, wait or stream-close failure cannot replace the first observation;
+an otherwise successful session still fails if its cleanup fails. A live reader
+thread's output stream is not closed across its potentially held buffer lock.
 
 Portable controls use valid alternate recipes: all-white targets, swapped
 red/blue, white inner BWSquare rectangles and identity affine. Stale

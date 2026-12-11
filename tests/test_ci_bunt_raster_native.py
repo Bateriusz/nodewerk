@@ -343,6 +343,7 @@ for line in sys.stdin:
         if mode=="edited":
             session=run()
             assert [r["event"] for r in session["events"]]==["ready","rendered","reload","rendered","shutdown"]
+            assert json.loads((folder/"events.json").read_bytes())==session["events"]
             assert [r["sha256"] for r in session["captures"]]==[
                 native.digest(folder/"before-edit.rgba32f"),native.digest(folder/"tick_146086.rgba32f")]
             assert session["captures"][0]["sha256"]!=session["captures"][1]["sha256"]
