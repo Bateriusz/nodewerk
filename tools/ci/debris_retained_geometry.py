@@ -171,6 +171,7 @@ def verify_calibration(folder, expected, deadline=None):
     calibration = json.loads(sealed)
     require(digest(sealed) == expected["calibration_sha256"] and calibration["status"] == "pass" and
             calibration["mode"] == "literal" and calibration["frames_captured"] == len(ref.TICKS) and
+            calibration["frames_checked"] == len(ref.TICKS) and calibration["capture_bytes"] == 97008 and
             calibration["bindings"] == expected["bindings"] and calibration["adapter"] == expected["adapter"] and
             calibration["source_sha256"] == digest(read(folder / "source.nwgraph")) and
             calibration["oracle_sha256"] == digest(read(folder / "oracle.json")) and
@@ -189,24 +190,37 @@ def compile_child(request_path):
     helper = Path(tools["nw02"]["path"])
     dxc = Path(tools["dxc"]["path"])
     source = folder / "source.nwgraph"
+    require(request["mode"] in ("literal", "recipe"), "unknown neutral compile mode")
     require(digest(source.read_bytes()) == request["source_sha256"], "neutral compile source changed")
-    require(digest(dxc.read_bytes()) == tools["dxc"]["sha256"], "DXC changed before child compile")
+    verify_tools(tools)
     if request["mode"] == "recipe":
         literal = folder.parent / "literal"
+        require(request["calibration"]["bindings"]["tools"] == tools,
+                "recipe compiler tools differ from the literal calibration")
         verify_calibration(literal, request["calibration"])
         require(digest((folder / "oracle.json").read_bytes()) == request["oracle_sha256"] and
                 (folder / "oracle.json").read_bytes() == (literal / "oracle.json").read_bytes() and
                 source.read_bytes() == (literal / "source.nwgraph").read_bytes().replace(
                     b"nw.render.retained_passes@2.0.0", b"nw.render.retained_passes@8.0.0", 1),
                 "recipe admission differs from the completed literal source or oracle")
+    result = None
     try:
         with compiler._verified_nw02_executable(helper, helper.parent, expected_hash=tools["nw02"]["sha256"]):
             result = nodewerkc.main(["compile-package", str(source), str(folder / "geometry.nwp"),
                                       "--dxc", str(dxc), "--report", str(folder / "build.json"),
                                       "--cache-dir", str(folder.parent / "shader-cache")])
+    except Exception as exc:
+        if not result:
+            raise
+        print(f"retained geometry: secondary compiler identity error: {exc}", file=sys.stderr, flush=True)
     finally:
-        require(digest(helper.read_bytes()) == tools["nw02"]["sha256"], "NW-02 helper changed during child compile")
-    require(digest(dxc.read_bytes()) == tools["dxc"]["sha256"], "DXC changed during child compile")
+        first_error = sys.exc_info()[0] is not None or bool(result)
+        try:
+            verify_tools(tools)
+        except Exception as exc:
+            if not first_error:
+                raise
+            print(f"retained geometry: secondary tool recheck error: {exc}", file=sys.stderr, flush=True)
     return result
 
 
@@ -384,9 +398,10 @@ def current_tools(args, reader, receipt, deadline):
     return tools
 
 
-def verify_tools(tools, deadline):
+def verify_tools(tools, deadline=None):
+    read = deadline.read if deadline is not None else Path.read_bytes
     for role, tool in tools.items():
-        require(digest(deadline.read(Path(tool["path"]))) == tool["sha256"], f"{role} changed during observation")
+        require(digest(read(Path(tool["path"]))) == tool["sha256"], f"{role} changed during observation")
 
 
 def _matched_schedules(literal, recipe):

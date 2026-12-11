@@ -471,7 +471,9 @@ def add_retained_geometry_observation(header: str, cpp: str) -> tuple[str, str]:
 """, "authoring retained observation pre-device admission")
     cpp = replace_once(cpp, "ExitCode PackagePlayer::readbackPresentedOutput(",
         r"""namespace {
-constexpr std::array<std::uint64_t, 8> kRetainedObservationSizes{
+constexpr std::array<std::uint64_t,
+                     static_cast<std::size_t>(PackagePlayer::RetainedObservationRole::Count)>
+    kRetainedObservationSizes{
     1152u, 144u, 9216u, 1152u, 1536u, 288u, 64u, 128u
 };
 }
@@ -485,7 +487,8 @@ bool PackagePlayer::PrepareRetainedObservation() {
         [](const auto& parameter) { return package::IsRetainedDrawsType(parameter.type); });
     const auto rdl2 = std::count_if(package_.parameters.begin(), package_.parameters.end(),
         [](const auto& parameter) { return parameter.type == package::kRetainedDrawsTypeV2; });
-    if (tables != 1 || rdl2 != 1) return false;
+    if (tables != 1 || rdl2 != 1 || std::any_of(package_.frame.begin(), package_.frame.end(),
+        [](const auto& instruction) { return instruction.opcode == "frame.select_cue"; })) return false;
 
     // ValidatePackage has already closed the draw, binding and ownership
     // transcript. Derive the fixed capture roles from its actual dispatches.
