@@ -1531,6 +1531,35 @@ bool RetainedDescriptorShape(const ResourceDescriptor& r) {
     };
     const auto slot = r.binding_slot;
     auto matches = [&](const Role& role) { return std::tie(r.name, r.usage, r.format) == std::tie(role.name, role.usage, role.format); };
+    if (r.pass_family == kRetainedInitV3) {
+        constexpr Role static_buffers[]{
+            {"draw_table", "srv", uint_format}, {"attenuation", "uav_srv", uint_format},
+            {"receiver_vertices", "uav", float_format}, {"receiver_indices", "uav", uint_format},
+            {"image", "uav_srv", uint_format}, {"image_work_a", "uav", uint_format},
+            {"image_work_b", "uav", uint_format}, {"arguments", "uav", uint_format},
+        };
+        if (r.kind != "buffer" || r.width || r.height || slot >= std::size(static_buffers) || !matches(static_buffers[slot])) return false;
+        const auto size = r.size_bytes;
+        if (slot == 0u) return size == 2080u;
+        if (slot == 1u) return size == 32u * 32u * 32u * 4u;
+        if (slot == 2u || slot == 3u) {
+            const auto stride = slot == 2u ? 96u : 12u;
+            return size >= stride && size <= 16384u * stride && size % stride == 0u;
+        }
+        if (slot == 4u) return size >= 20u && size <= 4u * 1398101u && size % 4u == 0u;
+        if (slot == 5u || slot == 6u) return size >= 32u && size <= 8u * 1048576u && size % 8u == 0u;
+        return size == 20u;
+    }
+    if (r.pass_family == kRetainedSurfaceV3) {
+        constexpr Role static_targets[]{
+            {"color", "rtv_srv", rgba}, {"depth", "dsv", d32},
+            {"shadow_color", "rtv", rgba}, {"shadow_depth", "dsv_srv", d32},
+        };
+        if (r.kind != "texture2d" || slot >= std::size(static_targets) || !matches(static_targets[slot]) ||
+            r.size_bytes != 4ull * r.width * r.height) return false;
+        return slot < 2u ? r.width >= 2u && r.width <= 8192u && r.height >= 2u && r.height <= 8192u
+                         : r.width == 512u && r.height == 512u;
+    }
     if (IsRetainedInitFamily(r.pass_family)) {
         if (r.kind != "buffer" || r.width || r.height || slot >= std::size(buffers) || !matches(buffers[slot])) return false;
         constexpr std::uint64_t stride[]{0u, 32u*32u*32u*4u, 24u*32u, 36u*4u, 32u, 64u, 3u*32u, 3u*4u, 4u*349525u, 8u*349525u, 20u};
@@ -4149,7 +4178,8 @@ bool ValidateCueFilm(const Package& package, bool& extended, const RasterOwnersh
     if (raster) for (const auto& r : package.resources)
         if (raster->resources.count(r.resource_id) &&
             (r.pass_family == kRasterSurface ||
-             (IsRetainedSurfaceFamily(r.pass_family) && (r.binding_slot == 2u || r.binding_slot == 3u))) &&
+             (r.pass_family == kRetainedSurfaceV3 ? r.binding_slot < 2u :
+              (IsRetainedSurfaceFamily(r.pass_family) && (r.binding_slot == 2u || r.binding_slot == 3u)))) &&
             (r.width != width || r.height != height)) return false;
     if ((width > 1920u && (clock->HasCoda() || !AdvertisesCueBuffers(package.capability))) || (clock->HasCoda() && starts.size() < 2u) ||
         (clock->IsObserver() && (starts.size() != 1u || raster)) ||

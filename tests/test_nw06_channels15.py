@@ -320,3 +320,33 @@ def test_source15_stage_grammar_distinguishes_merge_axis_and_affine_roles():
     assert all(stage.slots == (6, 7, 8) for stage in stages)
     with pytest.raises(ValueError, match="channels15@2"):
         list(images.source15_stages({"width": 16, "height": 16}))
+
+
+def test_static_native_registry_edit_save_and_ordinary_package(tmp_path, monkeypatch):
+    import nw08_editor as editor
+    import nw06_retained as retained
+    from test_nw06_export import _export_graph
+    monkeypatch.delenv("NODEWERK_NW03_TEST_DIGEST",raising=False)
+    executable=compiler._ensure_nw02_digest_binary()
+    if executable is None:
+        if compiler._nw02_digest_compiler() is None:
+            pytest.skip("real canonical source test requires C++20")
+        pytest.fail("the real NW02 source helper did not build")
+    with compiler._verified_nw02_executable(executable.resolve(),executable.parent.resolve()):
+        session=editor.GraphEditorSession.open(FIXTURES/"neutral-static-lit.nwgraph")
+        assert session.semantic_digest_canonical
+        initial=session.semantic_digest
+        recipe=json.loads(session.document.nodes["pattern"].params["recipe"][0])
+        recipe["branches"][0]["rectangles"][0]["rgba8"]=[49,97,17,255]
+        assert session.set_parameter("pattern","recipe",[json.dumps(recipe,separators=(",",":"))]).valid
+        assert session.semantic_digest_canonical and session.semantic_digest!=initial
+        saved=session.save(tmp_path/"static.nwgraph")
+        reopened=editor.GraphEditorSession.open(saved)
+        assert reopened.semantic_digest==session.semantic_digest and reopened.semantic_digest_canonical
+        result=_export_graph(tmp_path,saved,"static")
+        model=result.artifacts[nwp.COMMON_PROFILE_ID].package
+        decoded=nwp.decode_package(nwp.encode_package(model),allow_dev=True)
+        leaf=retained.lower_program(reopened.document)
+        assert decoded.resources==list(leaf.resources) and decoded.initialization==list(leaf.initialization)
+        assert decoded.frame[:-1]==list(leaf.frame_body)
+        assert model.flags==0  # Synthetic export DXIL/PE, real source registry only.

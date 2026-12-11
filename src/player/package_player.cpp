@@ -5405,7 +5405,8 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                     [&](const auto& p) {
                         if (p.name != name) return false;
                         if (raster_table) return p.type == package::kRasterPartsType;
-                        if (retained_table) return p.type == (upload_target.pass_family == package::kRetainedInitV2
+                        if (retained_table) return p.type == (upload_target.pass_family == package::kRetainedInitV3
+                            ? package::kRetainedDrawsTypeV3 : upload_target.pass_family == package::kRetainedInitV2
                             ? package::kRetainedDrawsTypeV2 : package::kRetainedDrawsType);
                         return p.type == "film_scene_v1" || p.type == "film_overlay_v1";
                     });

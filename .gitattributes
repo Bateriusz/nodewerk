@@ -1,5 +1,7 @@
 *.hlsl text eol=lf
 *.nwgraph text eol=lf
+# Frozen channels15 source controls are authenticated as raw UTF-8 bytes.
+fixtures/graphs/channels15/static-lit-spec.json text eol=lf
 *.txt text eol=lf
 # Film provenance and image sidecars bind exact fixture bytes on every OS.
 fixtures/nw13/*.json text eol=lf

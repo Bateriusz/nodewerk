@@ -55,6 +55,16 @@ def role_contract(entry, target, group, family):
     # every generated role; a v2 suffix on any unrelated family is rejected.
     if expected is not None and expected[2] in retained.FAMILIES and family==expected[2]+".v2":
         expected=(*expected[:2],family)
+    static_entries = {"RetainedArgsCS", "RetainedAttenuationCS", "RetainedOutputCS",
+                      "RetainedShadowVS", "RetainedCameraVS", "RetainedShadowPS",
+                      "RetainedAmbientPS", "RetainedLightPS", "RetainedPostPS"}
+    image_entries = {"RetainedStaticCS", "RetainedImageWorkCS", "RetainedImageBranchAffineCS",
+                     "RetainedImageMergeCS", "RetainedImageBlurXCS", "RetainedImageBlurYCS",
+                     "RetainedImageTransformCS", "RetainedImageStore15CS", "RetainedImageMip15CS"}
+    if entry in static_entries and expected is not None and family == expected[2]+".v3":
+        expected = (*expected[:2], family)
+    if entry in image_entries:
+        expected = ("cs_6_0", (64,1,1), retained.V3_INIT)
     need(expected==(target,tuple(group),family),
          "unsupported entry, target, thread group or family")
     return entry.encode("ascii")

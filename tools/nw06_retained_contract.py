@@ -29,7 +29,19 @@ V2_OPERATORS = {
 V2_OPTIONAL_INPUTS = {"nw.render.retained_passes": frozenset({"texture_aux", "mesh_aux"})}
 
 
+V3 = "3.0.0"
+V3_OPERATORS = {
+    "nw.render.retained_passes": ("image", "gpu", {
+        "texture": ("texture", "logical"), "mesh": ("mesh", "logical")}, {
+        "duration_ticks": "int", "content_aspect": "int2", "camera": "string",
+        "lights": "string", "grade": "string", "receiver_materials": "string",
+        "sampling": "enum", "output_view": "enum"}),
+}
+
+
 def operator_specs(version):
+    if version == V3:
+        return V3_OPERATORS
     return V2_OPERATORS if version == V2 else OPERATORS
 
 

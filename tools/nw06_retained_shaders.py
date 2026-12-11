@@ -531,15 +531,18 @@ def producer_pixel(scene,material_index):
 
 
 def ambient_pixel(scene,receiver=0):
-    ambient=scene.receivers[receiver].ambient if scene.version==2 else scene.lights["ambient"]
+    ambient=scene.receivers[receiver].ambient if scene.version in (2,3) else scene.lights["ambient"]
     return HEADER+VARYING+f"float4 RetainedAmbientPS(RetainedVarying i):SV_Target0{{return float4({v(ambient)},1);}}\n"
 
 
 def light_pixel(scene,index,receiver=0):
     row=scene.lights["rows"][index];origin=row["position"];near=scene.lights["shadow_near"];far=row["range"]
     if row["kind"]=="point":
-        recipe=scene.receivers[receiver].recipe if scene.version==2 else scene.fragments
-        c4=mesh.sub(origin,recipe["motion"]["translation"])
+        if scene.version == 3:
+            c4=origin
+        else:
+            recipe=scene.receivers[receiver].recipe if scene.version==2 else scene.fragments
+            c4=mesh.sub(origin,recipe["motion"]["translation"])
         illumination=f"Unit({v(origin)}-i.world)"
     else:
         c4=rotation(row["rotation_turns"])[2]
@@ -592,5 +595,60 @@ def output(scene):
     return HEADER+TIME+"Texture2D<float4> Color:register(t0);\nBuffer<uint> Image:register(t1);\nRWByteAddressBuffer Output:register(u0);\n[numthreads(8,8,1)]\n"+f"""void RetainedOutputCS(uint3 id:SV_DispatchThreadID){{
     if(id.x>={w}u||id.y>={h}u)return;{code}
     Output.Store4(16u*(id.x+{w}u*id.y),asuint(color));
+}}
+"""
+
+
+def static_camera_vertex(scene):
+    """The assembly initializer has already authored world positions/UV0."""
+    near, far = scene.camera["near"], scene.camera["far"]
+    return HEADER+TIME+VERTEX+VARYING+UNIT+EULER+_camera(scene)+f"""RetainedVarying RetainedCameraVS(RetainedVertex input){{
+    RetainedVarying o=(RetainedVarying)0;precise float3 world=input.position;
+    float3 eye,turns;float zoom;Camera(float(min(Tick,{scene.duration}u))/float({scene.duration}u),eye,turns,zoom);
+    precise float3 view=mul(world-eye,transpose(Euler(turns)));
+    o.position=float4(view.x*zoom,view.y*zoom*{f(scene.aspect[0]/scene.aspect[1])},view.z*{f(far/(far-near))}-{f(near*far/(far-near))},view.z);
+    o.model=world;o.world=world;o.normal=Unit(input.normal);o.uv=input.uv;return o;
+}}
+"""
+
+
+def static_shadow_vertex(scene, light, face):
+    origin = scene.lights["rows"][light]["position"]
+    near, far = scene.lights["shadow_near"], scene.lights["rows"][light]["range"]
+    forward, up = FACES[face]; right = mesh.cross(up, forward)
+    return HEADER+TIME+VERTEX+f"""float4 RetainedShadowVS(RetainedVertex input):SV_Position{{
+    float3 p=input.position-{v(origin)};float3 view=float3(dot(p,{v(right)}),dot(p,{v(up)}),dot(p,{v(forward)}));
+    return float4(view.xy,view.z*{f(far/(far-near))}-{f(near*far/(far-near))},view.z);
+}}
+"""
+
+
+def static_post_pixel(width, height):
+    levels = abi.static_mip_layout(width, height)
+    return HEADER+VARYING+"Buffer<uint> Image:register(t1);\n"+array(
+        "uint", "MipOffset", (str(offset)+"u" for offset, _, _ in levels))+f"""
+float4 Decode(uint p){{return float4(uint4(p,p>>8u,p>>16u,p>>24u)&255u)/255.0;}}
+float4 SampleLevel(float2 uv,uint level){{
+    uint2 size=uint2({width}u,{height}u)>>level;float2 p=frac(uv)*float2(size)-.5;
+    int2 lo=int2(floor(p));float2 t=p-float2(lo);uint2 mask=size-1u;uint offset=MipOffset[level];
+    float4 a=Decode(Image[offset+(uint(lo.x)&mask.x)+(uint(lo.y)&mask.y)*size.x]);
+    float4 b=Decode(Image[offset+(uint(lo.x+1)&mask.x)+(uint(lo.y)&mask.y)*size.x]);
+    float4 c=Decode(Image[offset+(uint(lo.x)&mask.x)+(uint(lo.y+1)&mask.y)*size.x]);
+    float4 d=Decode(Image[offset+(uint(lo.x+1)&mask.x)+(uint(lo.y+1)&mask.y)*size.x]);
+    return lerp(lerp(a,b,t.x),lerp(c,d,t.x),t.y);
+}}
+float4 RetainedPostPS(RetainedVarying i):SV_Target0{{
+    float2 dx=ddx_fine(i.uv),dy=ddy_fine(i.uv);
+    float2 x=dx*float2({width},{height}),y=dy*float2({width},{height});
+    float xx=dot(x,x),yy=dot(y,y);bool xMajor=xx>=yy;
+    float a=sqrt(max(xx,yy)),b=a>0.0?abs(x.x*y.y-x.y*y.x)/a:0.0;
+    float2 major=xMajor?dx:dy;float rho=max(1.0,max(b,a/4.0));
+    uint taps=(uint)clamp(ceil(a/rho),1.0,4.0);float lod=clamp(log2(rho),0.0,{f(len(levels)-1)});
+    uint level=(uint)floor(lod);float4 result=0;
+    [loop]for(uint j=0u;j<taps;++j){{
+        float2 uv=i.uv+major*((float(j)+.5)/float(taps)-.5);
+        result+=lerp(SampleLevel(uv,level),SampleLevel(uv,min(level+1u,{len(levels)-1}u)),frac(lod));
+    }}
+    return result/float(taps);
 }}
 """

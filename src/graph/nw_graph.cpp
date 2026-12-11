@@ -1933,6 +1933,19 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
         schema.inputs.push_back(ResourcePort("mesh_aux", LogicalType::MeshRecipe,
                                             Residency::Logical, MeshDescriptor()));
         schema.params.push_back(RequiredParam(StringParam("receiver_materials", "")));
+        registry.Register(schema);
+        schema.version = SemanticVersion{3, 0, 0};
+        schema.frequency_policy.allowed = {Frequency::Frame};
+        schema.inputs = {
+            ResourcePort("texture", LogicalType::TextureRecipe, Residency::Logical, TextureDescriptor()),
+            ResourcePort("mesh", LogicalType::MeshRecipe, Residency::Logical, MeshDescriptor())};
+        schema.params = {
+            RequiredParam(IntParam("duration_ticks", 0, true, 1.0, 4294967294.0)),
+            RequiredParam(VectorParam("content_aspect", ParamType::Vec2)),
+            RequiredParam(StringParam("camera", "")), RequiredParam(StringParam("lights", "")),
+            RequiredParam(StringParam("grade", "")), RequiredParam(StringParam("receiver_materials", "")),
+            RequiredParam(EnumParam("sampling", "", {"uv0_wrap_aniso4_v1"})),
+            RequiredParam(EnumParam("output_view", "", {"receiver"}))};
         registry.Register(std::move(schema));
     }
 

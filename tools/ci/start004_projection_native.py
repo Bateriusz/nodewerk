@@ -1,8 +1,9 @@
 """Finite NW44 source/Windows-role and stock presented-output witness.
 
-The constant-white late layer isolates the actual room's material motion. This
-is not an original-color product image, raw-UV GPU probe, or physical GPU claim.
-All packages use ordinary compilation; the existing Bunt reader owns capture.
+The constant-white late layer isolates the actual room's material motion. A
+separate actual-color pair binds the promoted child to its current master.
+This is not a full-shot parity, raw-UV GPU or physical GPU claim. All packages
+use ordinary compilation; the existing Bunt reader owns capture.
 """
 from __future__ import annotations
 
@@ -38,6 +39,8 @@ NAME = "start004-projection.nwgraph"
 MASTER, STOCK = "candytron.nwgraph", "start004.nwgraph"
 SOURCE_COMMIT = "36c29016f85bb150cdd8e0b1576df3211851ca7e"
 SOURCE_TREE = "bd8472120bdc6277427c98033891ba1f74a2e1eb"
+LIVE_CHILD_BYTES = 228324
+LIVE_CHILD_SHA256 = "ef79d55112a9ae93afbbf845928a406512a1b670245cc945c85277363fd29576"
 PEERS = frozenset((
     "blau_raum_fx0.nwgraph", "blau_raum_fx8.nwgraph", "blau_raum_fx8_2.nwgraph", "blau_raum_fx9.nwgraph",
     "blau_raum_fxs.nwgraph", "bunt.nwgraph", "neutral-clock.song.json", "rotate_josie_fx.nwgraph",
@@ -51,8 +54,9 @@ DIRECT = (87270, 174541, 353514, 357946, 369877, 372946)
 LINKED = (261812, 349083, 1863026, 1867458, 1910752, 1913821)
 NEUTRAL_TICK = 10000
 ROLES = {"direct": DIRECT, "disabled": DIRECT, "linked": (*LINKED, LINKED[0]),
-         "neutral": (NEUTRAL_TICK,), "neutral-edited": (NEUTRAL_TICK,)}
-FRAME_LIMIT, WORK_SECONDS, FENCE_MS = 21, 360, 5000
+         "neutral": (NEUTRAL_TICK,), "neutral-edited": (NEUTRAL_TICK,),
+         "actual-color": (DIRECT[0],), "actual-color-linked": (LINKED[0],)}
+FRAME_LIMIT, WORK_SECONDS, FENCE_MS = 23, 360, 5000
 FHD, SMALL = (1920, 1080), (64, 48)
 
 
@@ -115,14 +119,33 @@ def authenticated_sources():
     need(len(manifest) <= 4096 and json.loads(manifest) ==
          dict(main=SOURCE_COMMIT, tree=SOURCE_TREE, inputs=authority),
          "staging manifest differs from independently pinned Git source")
-    folder = ROOT / "samples/candytron"
-    for name, raw in originals.items():
+    current_sources(originals)
+    return originals
+
+
+def current_sources(originals):
+    """The one admitted live replacement does not rewrite historical authority."""
+    need(set(originals) == PEERS | {MASTER, STOCK}, "historical input inventory differs")
+    folder, current = ROOT / "samples/candytron", {}
+    for name, original in originals.items():
         path = folder / name
         need(path.is_file() and not path.is_symlink() and path.resolve().parent == folder.resolve(),
              "checkout peer is not an ordinary confined file")
+        size = LIVE_CHILD_BYTES if name == STOCK else len(original)
         with path.open("rb") as stream:
-            need(stream.read(len(raw) + 1) == raw, "checkout peer differs from historical source: " + name)
-    return originals
+            raw = stream.read(size + 1)
+        if name == STOCK:
+            need(len(raw) == LIVE_CHILD_BYTES and sha(raw) == LIVE_CHILD_SHA256,
+                 "live child differs from the admitted source")
+        else:
+            need(raw == original, "checkout peer differs from historical source: " + name)
+        current[name] = raw
+    fixture = FIXTURE / NAME
+    need(fixture.is_file() and not fixture.is_symlink() and fixture.resolve().parent == FIXTURE.resolve(),
+         "reviewed fixture is not an ordinary confined file")
+    with fixture.open("rb") as stream:
+        need(stream.read(LIVE_CHILD_BYTES + 1) == current[STOCK], "live child differs from reviewed fixture")
+    return current
 
 
 def independent_x(tick):
@@ -162,6 +185,8 @@ def check_source(doc, originals):
          "independent selected material spreads differ")
     need(tuple(begin + tick - local for tick in DIRECT for begin, end, local, _lo, _hi in CUTS
                if local <= tick < local + end - begin) == LINKED, "direct/linked effective tick mapping differs")
+    need((DIRECT[0], LINKED[0]) == (87270, 261812) and scene.layers[0].codes(DIRECT[0]) == (248, 248, 249),
+         "selected actual-color tick or source multiplier differs")
     return xs
 
 
@@ -214,6 +239,18 @@ def stage(folder, originals, white):
     need(count == 3 and len(master) <= 8192, "original master does not have exactly three substitutions")
     rows = {**{name: originals[name] for name in PEERS}, NAME: candidate, MASTER: master}
     need(len(rows) == 16 and sum(map(len, rows.values())) <= 1647594, "bounded staging inventory differs")
+    for name, raw in rows.items():
+        with (folder / name).open("xb") as stream:
+            stream.write(raw)
+    return folder / MASTER
+
+
+def stage_current(folder, originals):
+    """Copy the checked product with its real child name and unchanged master."""
+    rows = current_sources(originals)
+    need(len(rows) == 16 and sum(map(len, rows.values())) == 825490,
+         "current product staging inventory differs")
+    folder.mkdir()
     for name, raw in rows.items():
         with (folder / name).open("xb") as stream:
             stream.write(raw)
@@ -299,17 +336,33 @@ def direct_model(doc, actual):
     return leaf
 
 
-def linked_model(doc, white, originals, actual):
+def linked_model(doc, child, originals, actual, *, current=False):
+    name = STOCK if current else NAME
+    if current:
+        expected = current_sources(originals)
+        folder = Path(doc.source_name).parent
+        need(Path(doc.source_name).name == MASTER and doc.source_text.encode("utf-8") == originals[MASTER],
+             "current linked master differs from historical source")
+        need({path.name for path in folder.iterdir()} == set(expected), "current staged source inventory differs")
+        for peer, raw in expected.items():
+            path = folder / peer
+            need(path.is_file() and not path.is_symlink() and path.resolve().parent == folder.resolve(),
+                 "current staged source is not an ordinary confined file")
+            with path.open("rb") as stream:
+                need(stream.read(len(raw) + 1) == raw, "current staged source differs: " + peer)
+        expected_child = expected[STOCK]
+    else:
+        expected_child = compiler.emit_semantic_graph_text(child).encode()
     sources = []
     film = composition.read(doc, observe_source=sources.append)
     baseline = composition.read(parse(originals[MASTER], ROOT / "samples/candytron" / MASTER))
     need(film.score == baseline.score and film.end == film.score_end == 4712621
          and not film.titles and film.credit is None, "authenticated companion score or duration changed")
-    need(len(sources) == 15 and {s.name for s in sources} == PEERS | {NAME}, "linked source closure differs")
+    need(len(sources) == 15 and {s.name for s in sources} == PEERS | {name}, "linked source closure differs")
     for source in sources:
-        if source.name != NAME:
-            need((source.size, source.sha256) == (len(originals[source.name]), sha(originals[source.name])),
-                 "linked peer differs from authenticated source")
+        raw = expected_child if source.name == name else originals[source.name]
+        need((source.size, source.sha256) == (len(raw), sha(raw)),
+             "linked peer differs from authenticated source")
     need(tuple(c for c in film.clips if c.node not in TARGETS) == tuple(c for c in baseline.clips if c.node not in TARGETS)
          and [(c.start, c.end, c.local_start) for c in film.clips if c.node in TARGETS] == [r[:3] for r in CUTS],
          "companion changed unrelated clips or selected origins")
@@ -332,20 +385,23 @@ def linked_model(doc, white, originals, actual):
     need(actual.capability.compiler_fingerprint == "sha256:v1:" + sha(nwp.canonical_json_bytes(fingerprint)),
          "linked source fingerprint differs")
     ids = binding(roots, init, frame, generated, linked=True)
-    direct = raster.lower_program(white)
+    direct = raster.lower_program(child)
     need(generated[ids[0] - 1].hlsl == next(r.generated.hlsl for r in direct.shaders
          if "ProjectionTranslationX" in r.generated.hlsl), "linking changed tracked vertex source")
     unique = list(dict.fromkeys(keys))
     return generated, ids, {i: "shader-" + str(unique.index(keys[i - 1])) for i in ids}
 
 
-def compile_windows_source(shader, stem, folder, dxc):
+def compile_windows_source(shader, stem, folder, dxc, *, measurement=None):
     folder.mkdir()
     source, expected = folder / (stem + ".hlsl"), folder / (stem + ".dxil")
     source.write_text(shader.hlsl, encoding="utf-8")
+    started = time.monotonic_ns()
     host.command([dxc, "-T", shader.target, "-E", shader.entry_point, "-HV", "2021", "-O2",
                   "-Qstrip_reflect", "-Qstrip_debug", "-Fo", expected.name, source.name],
                  cwd=folder, log=folder / "compile.log")
+    if measurement is not None:
+        measurement["dxc_compile_wall_ms"] = (time.monotonic_ns() - started) / 1_000_000
     return expected.read_bytes()
 
 
@@ -353,20 +409,177 @@ def require_role_bytes(expected, actual):
     need(expected == actual, "Windows source-selected material role bytes differ")
 
 
-def windows_role(shader, blob, stem, folder, dxc):
-    """Same pinned Windows compiler, fresh source replay; no Linux tool setup."""
+def dumped_role(shader, blob, folder, dxc):
     from raster_shader_verify import layout, program
-    expected = compile_windows_source(shader, stem, folder, dxc)
+
     actual = folder / "actual.dxil"
     actual.write_bytes(blob)
-    require_role_bytes(expected, blob)
     _, digest = layout(blob, shader.target)
     host.command([dxc, "-dumpbin", actual], cwd=folder, log=folder / "dump.txt")
     dump = (folder / "dump.txt").read_bytes().replace(b"\r\n", b"\n").split(b"\n", 1)[1]
-    ir = program(dump, "windows", digest, entry=shader.entry_point, target=shader.target,
-                 group=shader.thread_group, family=shader.family)
+    return program(dump, "windows", digest, entry=shader.entry_point, target=shader.target,
+                   group=shader.thread_group, family=shader.family)
+
+
+def windows_role(shader, blob, stem, folder, dxc):
+    """Same pinned Windows compiler, fresh source replay; no Linux tool setup."""
+    expected = compile_windows_source(shader, stem, folder, dxc)
+    (folder / "actual.dxil").write_bytes(blob)
+    require_role_bytes(expected, blob)
+    ir = dumped_role(shader, blob, folder, dxc)
     return dict(hlsl_sha256=shader.hlsl_sha256, windows_dxil_sha256=sha(blob), checked_ir_sha256=sha(ir),
                 entry=shader.entry_point, target=shader.target)
+
+
+def bounded_output_latch(instructions, text):
+    """Check the pinned compiler's actual single-block rolled lookup (not dead SSA)."""
+    blocks = {"": []}
+    block = ""
+    for line in instructions.splitlines():
+        # DXC prints unnamed basic blocks as comments in the LLVM disassembly.
+        label = re.match(r"^; <label>:(\d+)\s*;|^([A-Za-z_.$][-A-Za-z_.$0-9]*):", line)
+        if label:
+            block = next(value for value in label.groups() if value is not None)
+            need(block not in blocks, "output shader repeats a basic block")
+            blocks[block] = []
+        elif line.strip() and not line.startswith(";"):
+            blocks[block].append(line.split(";", 1)[0].strip())
+
+    # Reject anything outside this closed branch/return control-flow shape.
+    edges = []
+    for name, body in blocks.items():
+        need(bool(body) and re.match(r"^(?:br\b|ret void$)", body[-1]) is not None,
+             "output shader has an unexpected block terminator")
+        for target in re.findall(r"label %([-A-Za-z_.$0-9]+)", body[-1]):
+            need(target in blocks, "output shader jumps to an undefined block")
+            edges.append((name, target))
+    order = {name: n for n, name in enumerate(blocks)}
+    backward = [(a, b) for a, b in edges if order[a] >= order[b]]
+    need(len(backward) == 1 and backward[0][0] == backward[0][1] and bool(backward[0][0]),
+         "output shader does not have one self-loop latch")
+    latch, _ = backward[0]
+    need(sum("!llvm.loop " in row for body in blocks.values() for row in body) == 1,
+         "output shader has missing or repeated loop attachment")
+    br = re.fullmatch(r"br i1 (%\d+), label %([-A-Za-z_.$0-9]+), label %([-A-Za-z_.$0-9]+), !llvm\.loop (!\d+)",
+                      blocks[latch][-1])
+    need(br is not None and br[2] == latch and br[3] != latch,
+         "output shader latch does not attach loop metadata to the true backedge")
+    inputs = [a for a, b in edges if b == latch and a != latch]
+    need(len(inputs) == 1 and bool(inputs[0]), "output shader lacks one explicit loop preheader")
+
+    defs = {}
+    for row in blocks[latch][:-1]:
+        match = re.fullmatch(r"(%\d+) = (.+)", row)
+        if match:
+            need(match[1] not in defs, "output shader repeats a latch SSA definition")
+            defs[match[1]] = match[2]
+    conjunction = re.fullmatch(r"and i1 (%\d+), (%\d+)", defs.get(br[1], ""))
+    predicate_ids = [br[1]] if conjunction is None else list(conjunction.groups())
+    matches = [re.fullmatch(r"icmp ult i32 (%\d+), 12", defs.get(pred, "")) for pred in predicate_ids]
+    counted = [m[1] for m in matches if m is not None]
+    need(len(counted) == 1, "output shader backedge is not gated by its twelve-probe counter")
+    inc, = counted
+    counter = re.fullmatch(r"add(?: nuw)?(?: nsw)? i32 (%\d+), 1", defs.get(inc, ""))
+    need(counter is not None, "output shader latch counter does not increment by one")
+    phi = re.fullmatch(r"phi i32 \[ (0|%\d+), %([-A-Za-z_.$0-9]+) \], \[ (0|%\d+), %([-A-Za-z_.$0-9]+) \]",
+                       defs.get(counter[1], ""))
+    need(phi is not None and {(phi[1], phi[2]), (phi[3], phi[4])} == {("0", inputs[0]), (inc, latch)},
+         "output shader counter does not start at zero and recur on this latch")
+
+    # The unroll-disable option must belong to this loop ID, not another loop
+    # or an unused metadata node. Check both the self reference and option.
+    loop = re.findall(r"^" + re.escape(br[4]) + r" = distinct !\{([^\n{}]+)\}$", text, re.M)
+    refs = loop[0].split(", ") if len(loop) == 1 else []
+    need(len(refs) >= 2 and refs[0] == br[4] and len(refs) == len(set(refs))
+         and all(re.fullmatch(r"!\d+", ref) for ref in refs), "output shader loop metadata is unresolved")
+    options = [re.findall(r"^" + re.escape(ref) + r" = !\{([^\n{}]+)\}$", text, re.M) for ref in refs[1:]]
+    need(all(len(option) == 1 for option in options)
+         and sum(option == ['!"llvm.loop.unroll.disable"'] for option in options) == 1,
+         "output shader backedge is missing its attached unroll-disable metadata")
+
+
+def output_ir(ir, layer=None):
+    """Check the closed role, resource surface and compiler-selected lookup shape."""
+    text = ir.decode("ascii")
+    bindings, sep, body = text.partition("; Resource Bindings:\n")
+    resource_table, end, _ = body.partition('\ntarget datalayout = ')
+    rows = [tuple(row.split()[-2:]) for row in resource_table.splitlines()
+            if re.fullmatch(r";\s*[A-Za-z_][A-Za-z_0-9]*\s+.+\s+\d+", row)
+            and "HLSL Bind" not in row]
+    need(bool(bindings and sep and end) and rows == [("cb0", "1"), ("t0", "1"), ("u0", "1")],
+         "output shader resource bindings differ")
+    entry = re.findall(r"^define void @RasterOutputCS\(\) \{\n(.*?)^\}$", text, re.M | re.S)
+    need(len(entry) == 1, "output shader entry extent differs")
+    instructions = entry[0]
+    stores = [row for row in instructions.splitlines() if re.search(r"\bcall void @dx\.op\.bufferStore", row)]
+    loads = [row for row in instructions.splitlines() if re.search(r"\bcall .+ @dx\.op\.textureLoad", row)]
+    need(len(stores) == len(loads) == 1 and ", i32 1065353216, i8 15)" in stores[0],
+         "output shader no longer has one load and one opaque four-channel store")
+    metrics = dict(static_branches=len(re.findall(r"^\s*br\b", instructions, re.M)),
+                   static_ir_instructions=len(re.findall(r"^  [^\n;]+", instructions, re.M)))
+    if layer is None:
+        need("@nwSLTicks0" not in text and "@nwSLPacked0" not in text,
+             "tree reference unexpectedly has a lookup table")
+        return metrics
+    count = len(layer.ticks)
+    need(layer.interpolation == "step" and 2049 <= count <= 4096,
+         "unexpected actual-color output track")
+    packed = []
+    for tick in layer.ticks:
+        r, g, b = layer.codes(tick)
+        packed.append(r | (g << 8) | (b << 16))
+    globals_found = re.findall(r"^@[^\n]*", text, re.M)
+    need(len(globals_found) == 2 and not re.search(
+         r"\b(?:alloca|addrspacecast|atomicrmw|cmpxchg)\b|\bstore\s+[^;]", instructions),
+         "output shader has unexpected global, private or shared writable storage")
+    for name, expected in (("nwSLTicks0", layer.ticks), ("nwSLPacked0", packed)):
+        pair = re.findall(rf"^@{name} = internal (?:unnamed_addr )?constant \[{count} x i32\] "
+                          r"\[([^\n]*)\](?:, align 4)?$", text, re.M)
+        values = tuple(f"i32 {v}" for v in expected)
+        need(len(pair) == 1 and tuple(pair[0].split(", ")) == values,
+             "output shader constants differ from authored " + name)
+        uses = re.findall(rf"^  (%\d+) = getelementptr inbounds \[{count} x i32\], "
+                          rf"\[{count} x i32\]\* @{name}, i32 0, i32 %\d+$", instructions, re.M)
+        need(len(uses) == 1 and len(re.findall(r"^  %\d+ = load i32, i32\* " + re.escape(uses[0])
+                                             + r"(?:,|$)", instructions, re.M)) == 1,
+             "output shader lacks an indexed read of " + name)
+    bounded_output_latch(instructions, text)
+    return dict(metrics, table_keys=count, table_bytes=8 * count, max_probes=12)
+
+
+def windows_output_role(shader, record, shader_id, scene, folder, dxc):
+    """Bind the ordinary-package output to exact fresh pinned-source replay."""
+    from film_screen_layers_hlsl import shader_source
+
+    need(record.shader_id == shader_id and record.entry_point == shader.entry_point == "RasterOutputCS"
+         and record.target == shader.target == "cs_6_0" and shader.thread_group == (8, 8, 1),
+         "actual-color output role identity differs")
+    compact_timing = {}
+    replay = compile_windows_source(shader, "compact", folder, dxc, measurement=compact_timing)
+    (folder / "actual.dxil").write_bytes(record.blob)
+    need(replay == record.blob, "ordinary actual-color output differs from pinned source replay")
+    current = dumped_role(shader, record.blob, folder, dxc)
+    layer, = scene.layers
+    compact = output_ir(current, layer)
+    w, h = scene.viewport[-2:]
+    selected = shader_source(scene.layers, w, h, raster_step_tables=True)
+    legacy = shader_source(scene.layers, w, h)
+    need(selected != legacy and shader.hlsl.count(selected) == 1,
+         "actual-color source does not use one indexed output layer")
+    before = replace(shader, hlsl=shader.hlsl.replace(selected, legacy, 1))
+    before_dir = folder / "tree-reference"
+    tree_timing = {}
+    before_blob = compile_windows_source(before, "tree", before_dir, dxc, measurement=tree_timing)
+    before_ir = dumped_role(before, before_blob, before_dir, dxc)
+    tree = output_ir(before_ir)
+
+    def measured(metrics, source, blob, ir):
+        return dict(metrics, hlsl_sha256=source.hlsl_sha256, windows_dxil_sha256=sha(blob),
+                    checked_ir_sha256=sha(ir), dxil_bytes=len(blob))
+
+    return dict(shader_id=shader_id, entry_point=shader.entry_point, target=shader.target,
+                compact=measured(compact | compact_timing, shader, record.blob, current),
+                tree_reference=measured(tree | tree_timing, before, before_blob, before_ir))
 
 
 def source_role_negatives(doc, originals, expected_hlsl):
@@ -453,6 +666,7 @@ def collect(reader, packages, folder, receipt, deadline):
         def observed(tick, path, elapsed, stats):
             nonlocal ordinal
             at = ordinal
+            need(at < len(ticks) and tick == ticks[at], role + " capture tick or ordinal differs")
             ordinal += 1
             extent = SMALL if role.startswith("neutral") else FHD
             data = capture.scan_frame(path, width=extent[0], height=extent[1])
@@ -488,10 +702,14 @@ def collect(reader, packages, folder, receipt, deadline):
                     path.rename(retained)
                     path = retained
                     receipt["first_pending"] = (path, paths["direct", 0])
-            else:
+            elif role.startswith("neutral"):
                 data.update(neutral_pixels(path, role == "neutral-edited"))
                 if role == "neutral-edited":
                     compare(paths["neutral", 0], False, "neutral endpoint edit")
+            elif role == "actual-color":
+                compare(paths["direct", 0], False, "actual color versus white")
+            elif role == "actual-color-linked":
+                compare(paths["actual-color", 0], True, "actual-color direct versus current linked")
             paths[role, at] = path
             if role == "direct" and at == 0:
                 receipt["eligibility"] = dict(package_sha256=host.digest(packages[role]),
@@ -502,7 +720,8 @@ def collect(reader, packages, folder, receipt, deadline):
         capture._capture_session(reader, packages[role], ticks, folder / role, receipt, observed,
             frame_limit=FRAME_LIMIT, extent=SMALL if role.startswith("neutral") else FHD,
             deadline=deadline, offline_frame_wait_ms=FENCE_MS, observation_role=role, observation_roles=ROLES)
-    need(receipt["frames_submitted"] == receipt["frames_captured"] == FRAME_LIMIT, "incomplete 21-frame witness")
+        need(ordinal == len(ticks), role + " incomplete session capture count")
+    need(receipt["frames_submitted"] == receipt["frames_captured"] == FRAME_LIMIT, "incomplete 23-frame witness")
 
 
 def run(args, receipt):
@@ -523,8 +742,11 @@ def run(args, receipt):
             receipt["adapter"] = info["adapter"]
         receipt["phase"] = "authenticated source and white witness"
         originals = authenticated_sources()
-        actual = compiler.load_graph(FIXTURE / NAME)
+        current = current_sources(originals)
+        actual = parse(current[STOCK], ROOT / "samples/candytron" / STOCK)
+        receipt["current_source_sha256"] = {name: sha(raw) for name, raw in current.items()}
         receipt["independent_selected_x_q16"] = check_source(actual, originals)
+        receipt["actual_color"] = dict(direct_tick=DIRECT[0], linked_tick=LINKED[0], rgb8=[248, 248, 249])
         white = white_scene(actual)
         check_white_scene(actual, white)
         disabled = deepcopy(white)
@@ -539,6 +761,7 @@ def run(args, receipt):
             path.write_text(compiler.emit_semantic_graph_text(doc), encoding="utf-8")
             sources[role] = path
         sources["linked"] = stage(source_dir / "linked", originals, white)
+        sources["actual-color-linked"] = stage_current(source_dir / "actual-color-linked", originals)
         receipt["source_sha256"] = {role: host.digest(path) for role, path in sources.items()}
         packages, models, leaves = {}, {}, {}
         for role, source in sources.items():
@@ -549,8 +772,8 @@ def run(args, receipt):
                           "--cache-dir", args.out / "shader-cache"], cwd=ROOT, log=args.out / (role + "-compile.log"))
             packages[role] = output
             models[role] = nwp.decode_package(output.read_bytes(), allow_dev=False)
-            if role != "linked":
-                leaves[role] = direct_model(compiler.load_graph(source), models[role])
+            if role not in ("linked", "actual-color-linked"):
+                leaves[role] = direct_model(actual if role == "actual-color" else compiler.load_graph(source), models[role])
         only_changed_role(models["actual-color"], models["direct"], "RasterOutputCS", compiled=True)
         only_changed_role(models["direct"], models["disabled"], "RasterVS", compiled=True)
         only_changed_role(models["neutral"], models["neutral-edited"], "RasterVS", compiled=True)
@@ -561,6 +784,24 @@ def run(args, receipt):
                              leaves["direct"].frame_body, generated)
         linked, linked_ids, linked_stems = linked_model(compiler.load_graph(sources["linked"]), white,
                                                        originals, models["linked"])
+        current_linked, current_ids, _ = linked_model(compiler.load_graph(sources["actual-color-linked"]), actual,
+                                                     originals, models["actual-color-linked"], current=True)
+        need(current_ids == linked_ids, "actual-color linking changed material role selection")
+        changed = [(left, right) for left, right in zip(current_linked, linked, strict=True) if left != right]
+        need(len(changed) == 1 and changed[0][0].entry_point == "RasterOutputCS"
+             and replace(changed[0][1], hlsl=changed[0][0].hlsl) == changed[0][0],
+             "actual-color linking changed a source role other than RasterOutputCS")
+        only_changed_role(models["actual-color-linked"], models["linked"], "RasterOutputCS", compiled=True)
+        receipt["phase"] = "Windows generated output role inspection"
+        receipt["windows_output_roles"] = {}
+        scene = raster.read(actual)
+        for role, source, shader_id in (
+                ("actual-color", tuple(r.generated for r in leaves["actual-color"].shaders), 28),
+                ("actual-color-linked", current_linked, 56)):
+            receipt["windows_output_roles"][role] = windows_output_role(
+                source[shader_id - 1], models[role].shaders[shader_id - 1], shader_id, scene,
+                args.out / (role + "-output-role-" + str(shader_id)), args.dxc)
+        receipt["phase"] = "Windows generated material role inspection"
         negatives, mutations = source_role_negatives(actual, originals, generated[direct_ids[0] - 1].hlsl)
         receipt["negative_controls"] = negatives
         receipt["windows_roles"] = []

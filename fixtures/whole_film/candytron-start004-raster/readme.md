@@ -21,10 +21,52 @@ layer are unchanged. Reusable arithmetic controls are in
 
 The test stages a disposable same-directory companion film from the exact
 authority manifest and replaces only clip_02, clip_08 and clip_11 production
-references. It never modifies or enrolls a production sample. A separate
-neutral gap control leaves the middle track window unassigned.
+references. It never modifies or enrolls a production sample. The separate
+[issue #184 promotion](https://github.com/Bateriusz/nodewerk/issues/184) places
+these exact actual-color bytes at the existing production path
+`samples/candytron/start004.nwgraph`. The immutable original manifest and SDF
+Spline 11 oracle remain unchanged; both live and fixture bytes must match the
+explicit admitted pin. A separate neutral gap control leaves the middle
+track window unassigned.
 
 Run `python -m pytest -q tests/test_nw06_start004_projection.py`. The checks
 cover editable admission and round-trip, generated shader roles and clock
 wiring, arithmetic and independent reference controls. They do not produce
 DXIL or observe rendered, pre-wrap UV, Windows, GPU, or physical results.
+
+For the actual-color raster output, the authored 4,073-key step track is
+lowered to bounded indexed tick and packed RGB constant tables. This is a
+raster-only code-generation choice for 2,049–4,096 step keys; it preserves
+the exact lookup, output binding, graph bytes and short/other renderer paths.
+The existing Windows owner checks the real direct and linked output role
+bytes against fresh pinned source replay and records their compact and legacy
+tree DXIL shapes. The 23-frame sequence, including both late actual-color
+frames, its work deadline, and the stock frame fence are unchanged. Static
+DXIL shape or local compilation is not evidence that the earlier Windows
+fence timeout is resolved.
+
+For the pinned-package regression comparison, use the retained pre-change
+[qualification attempt 48704070999/1](https://github.com/Bateriusz/nodewerk/actions/runs/48704070999)
+and the equivalent artifact classes from the next qualified revision. Check
+the attempt, revision, tree, toolchain and hashes before comparing contents:
+
+- In the start004 native archive (before: artifact 16483711878), decode
+  `actual-color.nwp` and `actual-color-linked.nwp`. Compare shader records
+  and DXIL bytes by bound shader ID for each package, excluding only the
+  designated output role (28 direct, 56 linked). The direct package has
+  27 other roles. Compare roots, resources, initialization and frame
+  instructions independently; a whole-file hash alone cannot localize the
+  deliberate output change.
+- In the editable-release-sample archive (before: artifact 16483443812),
+  use the existing Bunt mixed witness's two direct embedded packages
+  (`direct/a.exe` and `direct/b.exe`) for the same-named fixture children.
+  Use the Candytron Opening and full Candytron editable artifacts for
+  their respective linked Bunt occurrences. Follow each exact cue-to-role
+  binding before comparing shader bytes, rather than assuming linked IDs
+  agree. Independently check the two production child source paths and
+  hashes even when they share identical tracked bytes. If an artifact
+  omits a needed package or role, keep that comparison unproven; do not
+  add a second Windows run or substitute unpinned Linux output.
+
+The output role's per-variant DXC command wall time is reported separately
+from the caller's aggregate timer; it is not GPU runtime.

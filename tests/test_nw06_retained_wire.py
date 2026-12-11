@@ -306,6 +306,13 @@ def test_retained_wire_ownership_requires_complete_init_frame_and_owned_views(tm
     v2_cases["full-facades"] = standalone(document=compiler.load_graph(FOLDER / "retained-facades.nwgraph"))
     v2_cases["full-facades-film"] = structural_program(compiler.load_graph(FOLDER / "debris-village-study.nwgraph"))[-1]
     cases.update(v2_cases)
+    static_folder = tmp_path / "static-mixed"
+    static_folder.mkdir()
+    v3_cases = {"static-neutral": standalone(document=static_document()),
+                "static-source": standalone(document=static_document("bwsquare-static-source")),
+                "static-max-image": standalone(document=static_maximum_image_document()),
+                "static-mixed-return": static_mixed_program(static_folder)[-1]}
+    cases.update(v3_cases)
     cxx = shutil.which("c++") or shutil.which("clang++")
     if not cxx or sys.platform == "win32":
         pytest.skip("portable C++20 reader; native Windows runs its separate player")
@@ -331,6 +338,15 @@ def test_retained_wire_ownership_requires_complete_init_frame_and_owned_views(tm
 
     for source in ("single-v2", "dual-receiver-fhd", "mixed-v2-v1-return"):
         for name, malformed in rdl2_mutations(v2_cases[source]):
+            data = encode_invalid(malformed, monkeypatch)
+            valid, diagnostics = wire.validate_package_bytes(data)
+            assert not valid and "package_retained_schedule" in {d["code"] for d in diagnostics}, (source, name, diagnostics)
+            nwp.write_bytes(data)
+            run = subprocess.run([str(reader), str(nwp), str(result), "roundtrip"], capture_output=True, text=True, timeout=20)
+            assert run.returncode == 3 and "package_retained_schedule" in run.stderr, (source, name, run.stderr)
+
+    for source, model in v3_cases.items():
+        for name, malformed in rdl3_mutations(model):
             data = encode_invalid(malformed, monkeypatch)
             valid, diagnostics = wire.validate_package_bytes(data)
             assert not valid and "package_retained_schedule" in {d["code"] for d in diagnostics}, (source, name, diagnostics)
@@ -449,3 +465,144 @@ int main(int argc, char** argv) {
             nwp.write_bytes(wire.encode_package(model))
             bank, = nwp_retained.parse_ownership(model).banks
             subprocess.run([str(reader), str(nwp), str(len(bank.rows))], check=True, timeout=20)
+
+
+def static_document(name="neutral-static-lit"):
+    return compiler.load_graph(ROOT/"fixtures/graphs/channels15"/(name+".nwgraph"))
+
+
+def static_maximum_image_document():
+    document=static_document()
+    recipe=json.loads(document.nodes["pattern"].params["recipe"][0])
+    recipe.update(width=1024,height=512,blur=[.01,.01],transforms=[[0,1,1,.5,.5,0]]*4)
+    recipe["branches"]*=2
+    for branch in recipe["branches"]: branch["transforms"]=[[0,1,1,.5,.5,0]]*4
+    document.nodes["pattern"].params["recipe"]=[json.dumps(recipe)]
+    return document
+
+
+def static_mixed_program(tmp_path):
+    from copy import deepcopy
+    from hashlib import sha256
+    import nw13_audio
+    source=compiler.load_graph(FOLDER/"debris-village-study.nwgraph")
+    template=source.nodes["shot"]
+    source.nodes={key:node for key,node in source.nodes.items() if node.operator_id!="nw.film.clip"}
+    child=static_document();child.nodes["render"].params["duration_ticks"]=["1000"]
+    child.settings.update(nw06_output_width="1920",nw06_output_height="1080")
+    (tmp_path/"static.nwgraph").write_text(compiler.emit_semantic_graph_text(child),encoding="utf-8")
+    (tmp_path/"clothing.nwgraph").write_bytes((ROOT/"fixtures/nw06/retained-clothing/dual-receiver-fhd.nwgraph").read_bytes())
+    previous="clips"
+    for name,target in (("static","static.nwgraph"),("clothing","clothing.nwgraph"),("return","static.nwgraph")):
+        clip=deepcopy(template);clip.node_id=name
+        clip.params={"duration":["1000"],"local_start":["0"],"label":[name],"production":[target]}
+        clip.inputs={"previous":(previous,"out")};source.nodes[name]=clip;previous=name
+    source.nodes["sequence"].inputs["clips"]=(previous,"out")
+    song=json.loads((FOLDER/"silent-clock.song.json").read_bytes());song["duration_ticks"]=3000
+    score=nw13_audio.compile_to_nwas(song)
+    (tmp_path/"silent-clock.song.json").write_text(json.dumps(song),encoding="utf-8")
+    source.nodes["score"].params["sha256"]=[sha256(score).hexdigest()]
+    path=tmp_path/"mixed.nwgraph";path.write_text(compiler.emit_semantic_graph_text(source),encoding="utf-8")
+    return structural_program(compiler.load_graph(path))
+
+
+def rdl3_mutations(model):
+    table=next(p for p in model.parameters if p.type==abi.V3_TABLE_TYPE)
+    _,rows=nwp_retained.decode(table.value)
+    def altered(payload):
+        return replace(model,parameters=[replace(p,value=bytes(payload)) if p==table else p for p in model.parameters])
+    for name,offset,value in (("magic",0,abi.V2_DRAW_MAGIC),("version",4,2),("draw-count",8,17),
+        ("table",12,2),("width-nonpower",16,3),("width-overflow",16,2048),("height-zero",20,0),
+        ("branches-zero",24,0),("branches-excess",24,3),("header-reserved",28,1)):
+        payload=bytearray(table.value);struct.pack_into("<I",payload,offset,value)
+        yield name,altered(payload)
+    for name,row,field,value in (("init-phase",0,abi.PHASE,0),("pose",0,abi.POSE,2),
+        ("receiver-sentinel",0,27,0),("shadow-source-pass",0,28,1),("camera-source-pass",15,28,1),
+        ("reserved-row",15,29,1),("nonzero-range",12,abi.FIRST_INDEX,3),
+        ("index-capacity",12,abi.INDEX_COUNT,0xfffffff0),("arguments-alias",12,abi.ARGUMENT,rows[0].arguments),
+        ("camera-material",15,abi.MATERIAL,(rows[12].material+1)%65536),("nonpost-image",12,abi.IMAGE,rows[-1].retained),
+        ("wrong-post-image",15,abi.IMAGE,2),("wrong-post-image-index",15,abi.IMAGE_INDEX,1),
+        ("vertex-index-alias",0,abi.INDEX,rows[0].vertex),("pixel-shader-alias",15,abi.PS,rows[0].ps)):
+        payload=bytearray(table.value);struct.pack_into("<I",payload,32+128*row+4*field,value)
+        yield name,altered(payload)
+    yield "trailing-table-byte",altered(table.value+b"\0")
+    yield "old-table-type",replace(model,parameters=[replace(p,type=abi.V2_TABLE_TYPE) if p==table else p for p in model.parameters])
+    proof=nwp_retained.parse_ownership(model);bank=next(b for b in proof.banks if b.version==3)
+    owned=[r for r in model.resources if r.resource_id in bank.resources]
+    scratch=next(r for r in owned if r.name=="image_work_b")
+    yield "scratch-size",replace(model,resources=[replace(r,size_bytes=r.size_bytes//2) if r==scratch else r for r in model.resources])
+    image=next(r for r in owned if r.name=="image")
+    yield "image-size",replace(model,resources=[replace(r,size_bytes=r.size_bytes-4) if r==image else r for r in model.resources])
+    root=next(r for r in model.root_signatures if r.root_signature_id in bank.roots and
+              any(b.name=="image_work_b" for b in r.bindings))
+    init=list(model.initialization)
+    at=init.index(op("init.set_root_signature",("root_signature_ref",root.root_signature_id)))
+    duplicate=list(init);duplicate[at+2]=replace(duplicate[at+2],operands=(
+        *duplicate[at+2].operands[:2],duplicate[at+1].operands[-1]))
+    yield "work-bank-alias",replace(model,initialization=duplicate)
+    shader=next(s for s in model.shaders if s.shader_id in bank.shaders and s.entry_point=="RetainedImageStore15CS")
+    yield "packed8-store",replace(model,shaders=[replace(s,entry_point="RasterStoreCS") if s==shader else s for s in model.shaders])
+    role=next(s for s in model.shaders if s.shader_id in bank.shaders and s.entry_point=="RetainedImageMip15CS")
+    yield "old-mip-family",replace(model,shaders=[replace(s,family=abi.V2_INIT) if s==role else s for s in model.shaders])
+    site=next(i for i,op_ in enumerate(init) if op_.opcode=="init.dispatch" and op_.operands[-1].value==role.shader_id)
+    wrong=list(init);wrong[site]=replace(wrong[site],operands=(replace(wrong[site].operands[0],value=1),*wrong[site].operands[1:]))
+    yield "mip-work",replace(model,initialization=wrong)
+    yield "missing-image-stage",replace(model,initialization=init[:site-4]+init[site+1:])
+    yield "duplicate-image-stage",replace(model,initialization=init[:site+1]+init[site-4:site+1]+init[site+1:])
+    upload=op("init.upload_resource",("resource_ref",bank.table))
+    yield "late-upload",replace(model,initialization=[i for i in init if i!=upload]+[upload])
+    created=next(i for i,op_ in enumerate(init) if op_==op("init.create_resource",("resource_ref",scratch.resource_id)))
+    yield "late-creation",replace(model,initialization=init[:created]+init[created+1:]+[init[created]])
+    frame=list(model.frame);first=next(i for i,op_ in enumerate(frame) if op_==op("frame.execute_indirect",("resource_ref",rows[0].arguments),("u32",1)))
+    yield "missing-shadow",replace(model,frame=frame[:first]+frame[first+1:])
+    affine=next((s for s in model.shaders if s.shader_id in bank.shaders and s.entry_point=="RetainedImageBranchAffineCS"),None)
+    if affine:
+        site=next(i for i,op_ in enumerate(init) if op_.opcode=="init.dispatch" and op_.operands[-1].value==affine.shader_id)
+        changed=init[:site-4]+init[site+1:]
+        changed=[op_ for op_ in changed if not (op_.opcode=="init.create_pipeline" and op_.operands[0].value==affine.shader_id)]
+        yield "branch-parity",replace(model,initialization=changed,shaders=[s for s in model.shaders if s!=affine])
+    extra=next((b for b in proof.banks if b.version==2),None)
+    if extra:
+        payload=bytearray(table.value);struct.pack_into("<I",payload,32+128*15+4*abi.IMAGE,extra.rows[-1].retained)
+        yield "foreign-v2-image",altered(payload)
+
+
+def test_rdl3_python_ownership_relocates_static_banks_and_keeps_old_init_obligations(tmp_path,monkeypatch):
+    document,film,lowered,mixed=static_mixed_program(tmp_path)
+    cases={"neutral":standalone(document=static_document()),
+           "source":standalone(document=static_document("bwsquare-static-source")),
+           "max-image":standalone(document=static_maximum_image_document()),
+           "mixed":mixed}
+    for name,model in cases.items():
+        proof=nwp_retained.parse_ownership(model);bank=next(b for b in proof.banks if b.version==3)
+        assert len(bank.rows)==16 and len(bank.resources)==38 and len(bank.roots)==10
+        data=wire.encode_package(model)
+        assert wire.encode_package(wire.decode_package(data,allow_dev=True))==data
+        logical=schedule.build_logical_schedule(model,frames_in_flight=2)
+        work_ids={r.resource_id for r in model.resources if r.resource_id in bank.resources and r.name.startswith("image_work_")}
+        for resource in logical.resources:
+            if resource.resource_id in work_ids:
+                assert not any(a.phase=="frame" for a in resource.access)
+        for tag,malformed in rdl3_mutations(model):
+            data=encode_invalid(malformed,monkeypatch)
+            valid,diagnostics=wire.validate_package_bytes(data)
+            assert not valid and "package_retained_schedule" in {d["code"] for d in diagnostics},(name,tag,diagnostics)
+    proof=nwp_retained.parse_ownership(cases["mixed"])
+    assert [b.version for b in proof.banks]==[3,2] and len(proof.body_spans)==3
+    first,middle,last=[tuple(cases["mixed"].frame[a:b]) for a,b in proof.body_spans]
+    assert first==last and first!=middle
+    assert proof.banks[0].resources.isdisjoint(proof.banks[1].resources)
+    cap=replace(cases["mixed"].capability,required_init_instructions=tuple(
+        name for name in cases["mixed"].capability.required_init_instructions if name!="init.execute_indirect"))
+    with pytest.raises(ValueError,match="legacy retained"):
+        nwp_retained.parse_ownership(replace(cases["mixed"],capability=cap))
+
+    from release_sample_delivery import check_raster_program
+    check_raster_program(document,film,mixed,lowered)
+    table=next(p for p in mixed.parameters if p.type==abi.V3_TABLE_TYPE)
+    payload=bytearray(table.value)
+    for row in range(12,16):struct.pack_into("<I",payload,32+128*row+4*abi.MATERIAL,65535)
+    forged=replace(mixed,parameters=[replace(p,value=bytes(payload)) if p==table else p for p in mixed.parameters])
+    wire.encode_package(forged)  # Structurally valid ownership is not source authority.
+    with pytest.raises(ValueError,match="schedule disagrees with source"):
+        check_raster_program(document,film,forged,lowered)

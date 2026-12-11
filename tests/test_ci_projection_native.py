@@ -3,6 +3,7 @@
 import json
 from copy import deepcopy
 from dataclasses import replace
+from hashlib import sha256
 from pathlib import Path
 import struct
 import subprocess
@@ -171,6 +172,94 @@ def test_authenticated_full_companion_retains_peers_and_exact_three_local_origin
         projection.binding(projection.whole.program_roots(roots), init, wrong, generated, linked=True)
 
 
+def test_current_companion_stages_real_names_and_preserves_historical_authority(tmp_path):
+    originals = projection.authenticated_sources()
+    before = dict(originals)
+    current = projection.current_sources(originals)
+    expected_names = projection.PEERS | {projection.MASTER, projection.STOCK}
+    assert set(current) == expected_names
+    assert sha256(originals[projection.STOCK]).hexdigest() == "48864d448e0d44cf677b56dce2016ace6df8e614b4d45198616d20e39eda60e4"
+    assert sha256(current[projection.STOCK]).hexdigest() == "ef79d55112a9ae93afbbf845928a406512a1b670245cc945c85277363fd29576"
+    assert current[projection.STOCK] == (projection.FIXTURE / projection.NAME).read_bytes()
+    for name in expected_names - {projection.STOCK}:
+        assert current[name] == originals[name]
+    path = projection.stage_current(tmp_path / "current", originals)
+    staged = {p.name: p.read_bytes() for p in path.parent.iterdir()}
+    assert staged == current and len(staged) == 16 and sum(map(len, staged.values())) == 825490
+    assert path.name == projection.MASTER and path.read_bytes() == originals[projection.MASTER]
+    assert projection.NAME not in staged
+    assert path.read_bytes().count(b'param production "start004.nwgraph"') == 3
+    sources = []
+    film = projection.composition.read(projection.compiler.load_graph(path), observe_source=sources.append)
+    assert {source.name for source in sources} == projection.PEERS | {projection.STOCK}
+    assert len(film.clips) == 20 and film.end == film.score_end == 4712621
+    assert [(c.start, c.end, c.local_start) for c in film.clips if c.node in projection.TARGETS] == [r[:3] for r in projection.CUTS]
+    assert originals == before
+
+
+@pytest.mark.parametrize("mutation,reason", [
+    ("master-alias", "current linked master differs from historical source"),
+    ("child", "current staged source differs: start004"),
+    ("peer", "current staged source differs: start003"),
+    ("extra", "current staged source inventory differs"),
+    ("missing", "current staged source inventory differs"),
+])
+def test_current_linked_source_guard_rejects_stage_tampering_before_model_use(tmp_path, mutation, reason):
+    originals = projection.authenticated_sources()
+    child = projection.compiler.load_graph(projection.FIXTURE / projection.NAME)
+    path = projection.stage_current(tmp_path / "current", originals)
+    if mutation == "master-alias":
+        path.write_bytes(path.read_bytes().replace(projection.STOCK.encode(), projection.NAME.encode()))
+    elif mutation in {"child", "peer"}:
+        changed = path.parent / (projection.STOCK if mutation == "child" else "start003.nwgraph")
+        raw = changed.read_bytes()
+        replacement = raw.replace(b"node ", b"node\t", 1)
+        assert replacement != raw and len(replacement) == len(raw)
+        changed.write_bytes(replacement)
+    elif mutation == "extra":
+        (path.parent / "extra.nwgraph").write_text("unapproved extra source")
+    else:
+        (path.parent / "neutral-clock.song.json").unlink()
+    doc = projection.compiler.load_graph(path)
+    # No package or shader bytes are fabricated: the source guard must fail first.
+    with pytest.raises(ValueError, match=reason):
+        projection.linked_model(doc, child, originals, None, current=True)
+
+
+@pytest.mark.parametrize("mutation,reason", [
+    ("live", "live child differs from the admitted source"),
+    ("live-and-fixture", "live child differs from the admitted source"),
+    ("fixture", "live child differs from reviewed fixture"),
+    ("master", "checkout peer differs from historical source: candytron"),
+    ("peer", "checkout peer differs from historical source: start003"),
+])
+def test_current_sources_reject_unapproved_live_fixture_master_and_peer_edits(tmp_path, monkeypatch, mutation, reason):
+    originals = projection.authenticated_sources()
+    current = projection.current_sources(originals)
+    sample = tmp_path / "samples/candytron"
+    fixture = tmp_path / "fixture"
+    sample.mkdir(parents=True)
+    fixture.mkdir()
+    for name, raw in current.items():
+        (sample / name).write_bytes(raw)
+    (fixture / projection.NAME).write_bytes(current[projection.STOCK])
+    monkeypatch.setattr(projection, "ROOT", tmp_path)
+    monkeypatch.setattr(projection, "FIXTURE", fixture)
+    assert projection.current_sources(originals) == current
+    name = projection.MASTER if mutation == "master" else "start003.nwgraph" if mutation == "peer" else projection.STOCK
+    raw = current[name]
+    changed = raw.replace(b"node ", b"node\t", 1)
+    assert changed != raw and len(changed) == len(raw)
+    assert projection.compiler.parse_graph_text(changed.decode())[0] is not None
+    if mutation != "fixture":
+        (sample / name).write_bytes(changed)
+    if mutation in {"fixture", "live-and-fixture"}:
+        (fixture / projection.NAME).write_bytes(changed)
+    with pytest.raises(ValueError, match=reason):
+        projection.current_sources(originals)
+    assert sha256(originals[projection.STOCK]).hexdigest() == "48864d448e0d44cf677b56dce2016ace6df8e614b4d45198616d20e39eda60e4"
+
+
 def test_neutral_reduction_and_edit_change_only_authored_extent_and_endpoint(tmp_path):
     original = projection.compiler.load_graph(projection.NEUTRAL / "neutral.nwgraph")
     baseline, edited = projection.neutral_documents()
@@ -202,13 +291,18 @@ def finite_capture_fixture(tmp_path, monkeypatch, mutation=None):
     deadline = 123456.0
     def session(reader, package, ticks, folder, report, callback, **options):
         role = options["observation_role"]
-        assert options == dict(frame_limit=21, extent=(64, 48), deadline=deadline, offline_frame_wait_ms=5000,
+        assert options == dict(frame_limit=23, extent=(64, 48), deadline=deadline, offline_frame_wait_ms=5000,
                                observation_role=role, observation_roles=projection.ROLES)
         assert ticks == projection.ROLES[role] and package == packages[role]
         folder.mkdir()
+        if mutation == "missing-actual-frame" and role == "actual-color":
+            return
+        if mutation == "extra-actual-frame" and role == "actual-color":
+            ticks = (*ticks, ticks[0])
         for ordinal, tick in enumerate(ticks):
             calls.append((role, ordinal, tick))
             report["frames_submitted"] += 1
+            alpha = 1
             if role == "direct":
                 index = ordinal - 1 if mutation == "frozen-" + str(ordinal // 2) and ordinal % 2 else ordinal
                 rgb = ((index + 1) / 16, 0., 0.)
@@ -222,31 +316,55 @@ def finite_capture_fixture(tmp_path, monkeypatch, mutation=None):
                 rgb = ((ordinal + 1) / 16 if ordinal < 6 else 1 / 16, 0., 0.)
                 if (mutation == "linked" and ordinal == 0) or (mutation == "repeat" and ordinal == 6):
                     rgb = (.5, 0., 0.)
-            else:
+            elif role.startswith("neutral"):
                 rgb = (0., 0., 96 / 255) if role == "neutral" else (192 / 255, 0., 0.)
                 if mutation == "neutral" and role == "neutral-edited":
                     rgb = (0., 0., 96 / 255)
+            else:
+                assert role in {"actual-color", "actual-color-linked"}
+                rgb = (248 / (255 * 16), 0., 0.)
+                prefix = "actual" if role == "actual-color" else "actual-linked"
+                if mutation == prefix + "-black":
+                    rgb = (0., 0., 0.)
+                elif mutation == prefix + "-transparent":
+                    alpha = 0
+                elif mutation == prefix + "-nonfinite":
+                    rgb = (float("nan"), 0., 0.)
+                elif mutation == "actual-white" and role == "actual-color":
+                    rgb = (1 / 16, 0., 0.)
+                elif mutation == "actual-linked-mismatch" and role == "actual-color-linked":
+                    rgb = (.5, 0., 0.)
             path = folder / ("tick_" + str(tick) + ".rgba32f")
-            path.write_bytes(struct.pack("<4f", *rgb, 1) * (64 * 48))
+            path.write_bytes(struct.pack("<4f", *rgb, alpha) * (64 * 48))
             report["first_pending"] = (path, None)
-            data = callback(tick, path, ordinal, {"unit_protocol": True})
+            wrong_tick = ((mutation == "actual-tick" and role == "actual-color") or
+                          (mutation == "actual-linked-tick" and role == "actual-color-linked"))
+            data = callback(tick + int(wrong_tick), path, ordinal, {"unit_protocol": True})
             report["frames_captured"] += 1
             report.setdefault("unit_captures", []).append(data)
             report.pop("first_pending", None)
+        if mutation == "reported-count" and role == "actual-color-linked":
+            report["frames_captured"] -= 1
     monkeypatch.setattr(projection.capture, "_capture_session", session)
     return packages, receipt, calls, deadline
 
 
-def test_finite_caller_uses_21_serial_frames_exact_pairs_and_retained_backward_repeat(tmp_path, monkeypatch):
+def test_finite_caller_uses_23_serial_frames_exact_pairs_and_retained_backward_repeat(tmp_path, monkeypatch):
     packages, receipt, calls, deadline = finite_capture_fixture(tmp_path, monkeypatch)
     projection.collect(tmp_path / "unit-reader", packages, tmp_path, receipt, deadline)
-    assert receipt["frames_submitted"] == receipt["frames_captured"] == 21
-    assert [row[0] for row in calls] == ["direct"] * 6 + ["disabled"] * 6 + ["linked"] * 7 + ["neutral", "neutral-edited"]
+    assert receipt["frames_submitted"] == receipt["frames_captured"] == 23
+    assert [row[0] for row in calls] == ["direct"] * 6 + ["disabled"] * 6 + ["linked"] * 7 + [
+        "neutral", "neutral-edited", "actual-color", "actual-color-linked"]
+    assert calls[-2:] == [("actual-color", 0, 87270), ("actual-color-linked", 0, 261812)]
     assert [(r["mutation"], r["occurrence"]) for r in receipt["negative_controls"]] == [("frozen-Tick", i) for i in range(3)]
-    assert len(receipt["comparisons"]) == 21
+    assert len(receipt["comparisons"]) == 23
     retained = tmp_path / "linked/first-linked.rgba32f"
     repeated = tmp_path / ("linked/tick_" + str(projection.LINKED[0]) + ".rgba32f")
     assert retained.is_file() and repeated.is_file() and retained.read_bytes() == repeated.read_bytes()
+    actual = tmp_path / "actual-color/tick_87270.rgba32f"
+    linked = tmp_path / "actual-color-linked/tick_261812.rgba32f"
+    assert actual.read_bytes() == linked.read_bytes()
+    assert actual.read_bytes() != (tmp_path / "direct/tick_87270.rgba32f").read_bytes()
     assert receipt["eligibility"]["checked_before_next_render"] is True
 
 
@@ -255,6 +373,12 @@ def test_finite_caller_uses_21_serial_frames_exact_pairs_and_retained_backward_r
     ("frozen-2", 6, "missing material motion"), ("disabled-pair", 8, "bytes differ"),
     ("disabled-equal", 7, "missing material motion"), ("linked", 13, "bytes differ"),
     ("repeat", 19, "bytes differ"), ("neutral", 21, "authored endpoint color"),
+    ("actual-black", 22, "frame is black"), ("actual-linked-black", 23, "frame is black"),
+    ("actual-transparent", 22, "nonfinite or transparent"), ("actual-linked-transparent", 23, "nonfinite or transparent"),
+    ("actual-nonfinite", 22, "nonfinite or transparent"), ("actual-linked-nonfinite", 23, "nonfinite or transparent"),
+    ("actual-linked-mismatch", 23, "bytes differ"), ("actual-white", 22, "missing material motion"),
+    ("actual-tick", 22, "tick|ordinal"), ("actual-linked-tick", 23, "tick|ordinal"),
+    ("extra-actual-frame", 23, "tick|ordinal"),
 ])
 def test_finite_caller_stops_at_first_failed_predicate_without_next_submission(tmp_path, monkeypatch, mutation, submitted, reason):
     packages, receipt, calls, deadline = finite_capture_fixture(tmp_path, monkeypatch, mutation)
@@ -266,3 +390,193 @@ def test_finite_caller_stops_at_first_failed_predicate_without_next_submission(t
     if mutation == "repeat":
         retained = tmp_path / "linked/first-linked.rgba32f"
         assert retained.is_file() and retained.read_bytes() != receipt["first_pending"][0].read_bytes()
+
+
+@pytest.mark.parametrize("mutation", ["missing-direct", "missing-linked", "extra-role", "renamed-role", "frame-limit"])
+def test_finite_caller_rejects_changed_actual_color_inventory_before_submission(tmp_path, monkeypatch, mutation):
+    packages, receipt, calls, deadline = finite_capture_fixture(tmp_path, monkeypatch)
+    if mutation.startswith("missing"):
+        del packages["actual-color" if mutation == "missing-direct" else "actual-color-linked"]
+    elif mutation == "extra-role":
+        packages["extra"] = packages["actual-color"]
+    elif mutation == "renamed-role":
+        packages["actual-colour"] = packages.pop("actual-color")
+    else:
+        monkeypatch.setattr(projection, "FRAME_LIMIT", 22)
+    with pytest.raises(ValueError, match="finite native session inventory"):
+        projection.collect(tmp_path / "unit-reader", packages, tmp_path, receipt, deadline)
+    assert calls == [] and receipt["frames_submitted"] == receipt["frames_captured"] == 0
+
+
+@pytest.mark.parametrize("mutation,submitted,captured", [("missing-actual-frame", 21, 21), ("reported-count", 23, 22)])
+def test_finite_caller_rejects_incomplete_actual_color_observation_counts(tmp_path, monkeypatch, mutation, submitted, captured):
+    packages, receipt, calls, deadline = finite_capture_fixture(tmp_path, monkeypatch, mutation)
+    with pytest.raises(ValueError, match="incomplete|count"):
+        projection.collect(tmp_path / "unit-reader", packages, tmp_path, receipt, deadline)
+    assert len(calls) == receipt["frames_submitted"] == submitted
+    assert receipt["frames_captured"] == captured
+    if mutation == "missing-actual-frame":
+        assert not (tmp_path / "actual-color-linked").exists()
+
+
+def _packed_lookup(hlsl, tick):
+    import re
+
+    def values(name):
+        match = re.search(r"^static const uint " + name + r"\[(\d+)\]=\{([\d,u]+)\};$", hlsl, re.M)
+        assert match
+        data = tuple(int(v.rstrip("u")) for v in match[2].split(","))
+        assert len(data) == int(match[1])
+        return data
+
+    return _table_lookup(values("nwSLTicks0"), values("nwSLPacked0"), tick)
+
+
+def _table_lookup(ticks, packed, tick):
+    lo, hi = 0, len(ticks)
+    for probes in range(13):
+        if hi - lo == 1:
+            rgb = packed[lo]
+            return tuple((rgb >> channel) & 255 for channel in (0, 8, 16)), probes
+        mid = (lo + hi) // 2
+        if tick < ticks[mid]:
+            hi = mid
+        else:
+            lo = mid
+    raise AssertionError("bounded table did not select a key")
+
+
+def test_raster_step_table_selection_and_unsigned_boundaries():
+    from film_screen_layers import Layer
+    from film_screen_layers_hlsl import shader_source
+
+    # Synthetic keys at both bounds include a nonzero first key, a large gap,
+    # high-bit timestamps, saturation in opposite directions and mixed RGB.
+    for count, compact in ((2048, False), (2049, True), (4096, True), (4097, False)):
+        ticks = tuple(0x80000000 + i * 307 for i in range(count))
+        offsets = tuple((-2**31, i * 256, 2**31 - 1) if i % 2 else (1, -257, 513) for i in range(count))
+        layer = Layer("multiply", (0, 0, 65536, 65536), (12345, 256, 512), "step", ticks, offsets)
+        common = shader_source((layer,), 1920, 1080)
+        raster = shader_source((layer,), 1920, 1080, raster_step_tables=True)
+        assert (raster != common) is compact
+        assert "nwSLTicks0" not in common
+        if compact:
+            assert "[loop]" in raster and "probe<12u && hi-lo>1u" in raster
+            assert "register(" not in raster and "groupshared" not in raster
+            checks = (0, ticks[0] - 1, ticks[0], ticks[0] + 1, ticks[count // 2] - 1,
+                      ticks[count // 2], ticks[count // 2] + 1, ticks[-1] - 1, ticks[-1], 0xffffffff)
+            for tick in checks:
+                got, probes = _packed_lookup(raster, tick)
+                assert got == layer.codes(tick) and probes <= 12
+            for other in (replace(layer, blend="add"), replace(layer, interpolation="linear"),
+                          replace(layer, ticks=(0,), offsets=((0, 0, 0),))):
+                assert shader_source((other,), 1920, 1080, raster_step_tables=True) == shader_source((other,), 1920, 1080)
+
+
+def test_actual_raster_step_table_preserves_every_source_tick():
+    import re
+
+    from nw06_raster_shaders import output
+
+    scene = projection.raster.read(projection.compiler.load_graph(projection.FIXTURE / projection.NAME))
+    layer, = scene.layers
+    text = output(scene)
+    data = {}
+    for name in ("nwSLTicks0", "nwSLPacked0"):
+        match = re.search(r"^static const uint " + name + r"\[4073\]=\{([\d,u]+)\};$", text, re.M)
+        assert match
+        data[name] = tuple(int(v[:-1]) for v in match[1].split(","))
+    ticks, packed = data["nwSLTicks0"], data["nwSLPacked0"]
+    assert ticks == layer.ticks and len(packed) == len(ticks) == 4073
+    for tick in range(scene.duration + 1):
+        lookup, probes = _table_lookup(ticks, packed, tick)
+        assert lookup == layer.codes(tick) and probes <= 12
+    assert _table_lookup(ticks, packed, 87270)[0] == (248, 248, 249)
+    assert "min(Tick,379082u)" in text and "Output.Store4((pixel.x+1920u*pixel.y)*16u" in text
+
+
+def test_output_dxil_schema_rejects_noncanonical_shape():
+    # Parser controls only: the integration caller supplies actual pinned DXIL.
+    from film_screen_layers import Layer
+
+    layer = Layer("multiply", (0, 0, 65536, 65536), (0, 0, 0), "step",
+                  tuple(range(2049)), ((256, 512, 768),) * 2049)
+    ticks = ", ".join(f"i32 {i}" for i in layer.ticks)
+    codes = ", ".join(["i32 197121"] * 2049)
+    ir = f"""; DXIL fixture
+; Resource Bindings:
+; RasterTime cbuffer NA NA CB0 cb0 1
+; Color texture f32 2d T0 t0 1
+; Output UAV byte r/w U0 u0 1
+target datalayout = ""
+@nwSLTicks0 = internal unnamed_addr constant [2049 x i32] [{ticks}]
+@nwSLPacked0 = internal unnamed_addr constant [2049 x i32] [{codes}]
+define void @RasterOutputCS() {{
+  %2 = call %dx.types.ResRet.f32 @dx.op.textureLoad.f32()
+  br label %pre
+pre:
+  br label %loop
+loop:
+  %3 = phi i32 [ 0, %pre ], [ %8, %loop ]
+  %4 = getelementptr inbounds [2049 x i32], [2049 x i32]* @nwSLTicks0, i32 0, i32 %1
+  %5 = load i32, i32* %4, align 4
+  %8 = add nuw nsw i32 %3, 1
+  %9 = icmp ult i32 %8, 12
+  %10 = icmp ugt i32 %5, 1
+  %11 = and i1 %9, %10
+  br i1 %11, label %loop, label %out, !llvm.loop !19
+out:
+  %6 = getelementptr inbounds [2049 x i32], [2049 x i32]* @nwSLPacked0, i32 0, i32 %1
+  %7 = load i32, i32* %6, align 4
+  call void @dx.op.bufferStore.i32(i32 %1, i32 1065353216, i8 15)
+  ret void
+}}
+!19 = distinct !{{!19, !20}}
+!20 = !{{!"llvm.loop.unroll.disable"}}
+"""
+    assert projection.output_ir(ir.encode(), layer)["table_bytes"] == 2 * 4 * len(layer.ticks)
+    for before, after in (("T0 t0 1", "T0 t1 1"), ("i32 197121", "i32 197120"),
+                          (" = load i32, i32* %4", " = alloca i32, i32* %4"),
+                          ("load i32, i32* %6", "load i32, i32* %4"),
+                          ("%8, 12", "%8, 13"), ("1065353216", "0")):
+        with pytest.raises(ValueError, match="output shader"):
+            projection.output_ir(ir.replace(before, after, 1).encode(), layer)
+
+    # A dead comparison with 12 does not authorize an actual latch bound of 13.
+    wrong_bound = ir.replace("%9 = icmp ult i32 %8, 12",
+                             "%9 = icmp ult i32 %8, 13\n  %12 = icmp ult i32 %8, 12")
+    for wrong, reason in (
+        (wrong_bound, "backedge is not gated"),
+        (ir.replace("br i1 %11", "br i1 %10"), "backedge is not gated"),
+        (ir.replace("[ 0, %pre ]", "[ %5, %pre ]"), "counter does not start at zero"),
+        (ir.replace("add nuw nsw i32 %3, 1", "add nuw nsw i32 %3, 2"), "counter does not increment"),
+        (ir.replace("label %loop, label %out", "label %out, label %loop"), "true backedge"),
+        (ir.replace("!llvm.loop !19", "!llvm.loop !21"), "metadata is unresolved"),
+        (ir.replace("!19 = distinct !{!19, !20}", "!19 = distinct !{!19, !21}"),
+         "missing its attached unroll-disable"),
+        (ir.replace("!19 = distinct !{!19, !20}", '!19 = distinct !{!19, !21}\n!21 = !{!"llvm.loop.unroll.enable"}'),
+         "missing its attached unroll-disable"),
+        (ir.replace("!19 = distinct !{!19, !20}", "!19 = distinct !{!20, !19}"), "metadata is unresolved"),
+    ):
+        with pytest.raises(ValueError, match=reason):
+            projection.output_ir(wrong.encode(), layer)
+
+
+def test_pinned_output_compiler_records_actual_command_duration(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    clock = [1_000_000_000]
+
+    def command(args, *, cwd, log):
+        assert args[1:5] == ["-T", "cs_6_0", "-E", "RasterOutputCS"]
+        assert (cwd / "compact.hlsl").read_text() == "test source"
+        clock[0] += 941_200_000
+        (cwd / "compact.dxil").write_bytes(b"synthetic DXIL bytes")
+
+    monkeypatch.setattr(projection.time, "monotonic_ns", lambda: clock[0])
+    monkeypatch.setattr(projection.host, "command", command)
+    measurement = {}
+    shader = SimpleNamespace(hlsl="test source", target="cs_6_0", entry_point="RasterOutputCS")
+    assert projection.compile_windows_source(shader, "compact", tmp_path / "measure", "pinned-dxc",
+                                             measurement=measurement) == b"synthetic DXIL bytes"
+    assert measurement == {"dxc_compile_wall_ms": 941.2}

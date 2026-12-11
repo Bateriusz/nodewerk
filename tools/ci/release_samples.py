@@ -69,7 +69,7 @@ SAMPLE_DELIVERY_INPUTS = (
 )
 SHARED = ("tools/nodewerkc.py","tools/nw20*.py","tools/nw02*.py","tools/nw03*.py","tools/nw05*.py","tools/nw06*.py",
           "tools/nw07*.py","tools/nw08*.py","tools/nw13*.py","tools/film_*.py","tools/audio_*.py",
-          "tools/geometry_dag.py","tools/nwp_package.py","tools/nwp_raster*.py","tools/nwp_retained.py","tools/schema_validator.py","schemas/nw13*","schemas/nw06*",
+          "tools/geometry_dag.py","tools/nwp_package.py","tools/nwp_raster*.py","tools/nwp_retained.py","tools/nwp_retained_v3.py","tools/schema_validator.py","schemas/nw13*","schemas/nw06*",
           "CMakeLists.txt","CMakePresets.json","cmake/**","include/**","src/core/**","src/platform/**",
           "src/cube/**","src/whole_film/**","src/graph/**","src/player/**","src/package/**","src/audio/**",
           "src/studio/**","shaders/nw06/**","shaders/nw13/**","shaders/nw20/**","shaders/cube/**","shaders/display_fixture.hlsl",

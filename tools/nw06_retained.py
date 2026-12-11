@@ -22,7 +22,10 @@ def fail(label, message):
 
 
 def node_values(node):
-    output, residency, _, spec = contract.operator_specs(node.version)[node.operator_id]
+    specs = contract.operator_specs(node.version)
+    if node.operator_id not in specs:
+        fail(node.node_id, "unsupported retained operator version")
+    output, residency, _, spec = specs[node.operator_id]
     object_exact(node.params, tuple(spec), node.node_id)
     if node.residency != residency: fail(node.node_id, "incorrect typed residency")
     if node.operator_id in contract.INITIALIZATION_ONLY and node.frequency != "initialization":
@@ -227,7 +230,8 @@ def lights(raw, at="lights", *, version=1):
     if tuple(r["kind"] for r in rows)!=("directional","point") or rows[0]["id"]==rows[1]["id"]:
         fail(at,"expected distinct directional then point light")
     result = dict(rows=tuple(rows), shadow_size=512,
-                  shadow_near=f32(raw["shadow_near"],.0625,.5,at),shadow_bias=f32(raw["shadow_bias"],0,.001,at))
+                  shadow_near=f32(raw["shadow_near"],.0625,.5,at),
+                  shadow_bias=f32(raw["shadow_bias"],0,0.0010000000474974513 if version == 3 else .001,at))
     if version == 1:
         result["ambient"] = _rgb(raw["ambient"], at)
     return result
@@ -340,6 +344,9 @@ def read(document):
     render_node=nodes.get(render_port[0]) if render_port else None
     if render_node is None or render_node.operator_id not in contract.RENDER_OPERATORS:
         fail("closure", "Present needs the retained renderer")
+    if render_node.version == contract.V3:
+        import nw06_static_retained
+        return nw06_static_retained.read(document)
     version = {"1.0.0": 1, contract.V2: 2}.get(render_node.version)
     if version is None:
         fail("closure", "unsupported retained source version")
@@ -438,6 +445,9 @@ def lower_program(document, extent=None):
     from nw06_export import _root_signature
     from nw06_raster import RasterLeafProgram, RasterShader
     scene=read(document)
+    if scene.version == 3:
+        import nw06_static_retained
+        return nw06_static_retained.lower_program(document, scene, extent)
     v2=scene.version==2
     init_family,surface_family,output_family=(abi.V2_INIT,abi.V2_SURFACE,abi.V2_OUTPUT) if v2 else (abi.INIT,abi.SURFACE,abi.OUTPUT)
     if extent is not None:

@@ -249,3 +249,76 @@ def test_rdl2_aggregate_limit_counts_source_passes_not_palette_rows():
     house.params["recipe"] = [json.dumps(raw)]
     assert any("aggregate draw limit" in d["message"]
                for d in compiler.validate_graph_document(graph))
+
+
+@pytest.mark.parametrize("name,triangles", [("neutral-static-lit",24), ("neutral-static-lit-edited",24),
+                                            ("bwsquare-static-source",72)])
+def test_static_source_roundtrip_retains_one_authored_range(name, triangles):
+    source = ROOT / "fixtures/graphs/channels15" / (name+".nwgraph")
+    original = compiler.load_graph(source)
+    reopened, diagnostics = compiler.parse_graph_text(compiler.emit_semantic_graph_text(original))
+    assert not diagnostics and retained.read(reopened) == retained.read(original)
+    scene = retained.read(original)
+    assert scene.version == 3 and len(scene.triangles) == triangles and len(scene.ranges) == 1
+    assert scene.ranges[0]["source_pass"] == 0
+    assert scene.image["version"] == "2.0.0" and scene.assembly["version"] == 2
+    if triangles == 72:
+        faces = retained.mesh.assembly_faces(scene.assembly)
+        assert len(faces) == 36
+        assert faces[0][2].positions == ((5.125,0,.5),(5.125,1,.5),(4.125,1,.5),(4.125,0,.5))
+        assert faces[0][2].uv == ((3,1,0),(3,0,0),(4,0,0),(4,1,0))
+
+
+@pytest.mark.parametrize("case", ["aux", "old-image", "fragment", "other-v3", "two-materials", "two-passes",
+                                  "unreachable", "sampling", "preview", "position", "uv", "degenerate"])
+def test_static_source_rejects_undeclared_pairing_and_ranges(case):
+    document = compiler.load_graph(ROOT / "fixtures/graphs/channels15/neutral-static-lit.nwgraph")
+    render, image, geometry = (document.nodes[k] for k in ("render","pattern","mesh"))
+    recipe = json.loads(geometry.params["recipe"][0])
+    if case == "aux": render.inputs["mesh_aux"] = ("mesh","out")
+    elif case == "old-image": image.version = "1.0.0"
+    elif case == "fragment": geometry.operator_id = "nw.mesh.fragments"
+    elif case == "other-v3": geometry.version = "3.0.0"
+    elif case == "two-materials": recipe["placements"][1]["material"] = 2
+    elif case == "two-passes": recipe["placements"][1]["source_pass"] = 1
+    elif case == "unreachable":
+        extra = deepcopy(image); extra.node_id="extra"; document.nodes["extra"] = extra
+    elif case == "sampling": render.params["sampling"] = ["trilinear"]
+    elif case == "preview": render.params["output_view"] = ["retained_level0"]
+    elif case == "position": recipe["transform"][6] = 128
+    elif case == "uv": recipe["placements"][1]["steps"][0]["srt"][6] = 4096
+    elif case == "degenerate":
+        recipe["prototypes"][0]["srt"][0] = 0
+    geometry.params["recipe"] = [json.dumps(recipe)]
+    assert compiler.validate_graph_document(document)
+    with pytest.raises((ValueError, KeyError)):
+        retained.read(document)
+
+
+def test_static_shadow_bias_endpoint_is_the_authored_binary32_value():
+    document = compiler.load_graph(ROOT / "fixtures/graphs/channels15/neutral-static-lit.nwgraph")
+    row = document.nodes["render"]
+    raw = json.loads(row.params["lights"][0])
+    assert retained.read(document).lights["shadow_bias"] == struct.unpack("<f",struct.pack("<f",.001))[0]
+    bits, = struct.unpack("<I",struct.pack("<f",.001))
+    raw["shadow_bias"], = struct.unpack("<f",struct.pack("<I",bits+1))
+    row.params["lights"] = [json.dumps(raw)]
+    with pytest.raises(ValueError,match="shadow_bias|lights"):
+        retained.read(document)
+    # The old source contract remains unchanged.
+    raw["shadow_bias"] = .001
+    with pytest.raises(ValueError):
+        retained.lights(raw,version=2)
+
+
+def test_static_version_is_registered_only_for_the_renderer():
+    from schema_validator import SchemaValidationError, validate_instance
+    contracts = json.loads((ROOT / "schemas/nw06-operator-contracts.v1.json").read_text())
+    schema = json.loads((ROOT / "schemas/nw06-operator-contracts.schema.json").read_text())
+    validate_instance(contracts,schema)
+    version3 = [row for row in contracts["operators"] if row["operator_version"] == "3.0.0"]
+    assert len(version3) == 1 and version3[0]["operator_id"] == "nw.render.retained_passes"
+    changed=deepcopy(contracts)
+    next(row for row in changed["operators"] if row["operator_id"] == "nw.mesh.assembly")["operator_version"]="3.0.0"
+    with pytest.raises(SchemaValidationError):
+        validate_instance(changed,schema)

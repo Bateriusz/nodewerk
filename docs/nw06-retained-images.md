@@ -16,8 +16,10 @@ container. The exact execution contract is
 | `nw.texture.render_once` | `mesh: mesh(logical)` | `out: texture(logical)` | `materials`, `camera`, `mips`; v2 also `rgb_curve` |
 | `nw.render.retained_passes` | `texture: texture(logical)`, `mesh: mesh(logical)`; optional ports below | `image: image(gpu)` | `duration_ticks`, `content_aspect`, `camera`, `lights`, `grade`, `output_view`, `observed_image`; v2 also `receiver_materials` |
 
-All four operators support `@1.0.0` and `@2.0.0`. Every retained node in one
-reachable closure must use the renderer's version. Assembly, fragments and
+All four operators support `@1.0.0` and `@2.0.0`. Within these two versions,
+every retained node in one reachable closure uses the renderer's version.
+The separate [v3 static consumer](#static-mesh-and-procedural-image-consumer-v3)
+pairs existing v2 mesh/image recipes with its v3 renderer. Assembly, fragments and
 render-once nodes are initialization-only. The renderer feeds the existing
 `nw.render.present@1.0.0` terminal. Recipe, material, camera, light, grade and
 receiver-material parameters contain strict JSON with exact declared keys;
@@ -230,8 +232,13 @@ Before compilation, the caller checks the actual current revision/tree, clean
 tracked native and authored inputs, every tracked file in the clothing fixture
 directory, the independently reconstructed `PLAN`, and the workflow run and
 attempt. The plan must select core, `windows-native-proofs` and Debris. The
-qualified reader receipt, toolchain record, bootstrap provenance and DXC bytes
-are checked and retained. The source checks reopen all six graphs, preserve the
+mixed toolchain manifest may retain measurement updates from BuildChecks. Its
+immutable pins are checked against the committed revision using strict JSON
+parsing and a type-sensitive canonical JSON comparison; duplicate members and
+changed pin values or types reject. Revision/tree, tracked-source, fixture and
+manifest checks repeat after preparation, before native execution and after
+native work. The qualified reader receipt, toolchain record, bootstrap
+provenance and DXC bytes are checked and retained. The source checks reopen all six graphs, preserve the
 zero-light/identity-grade controls and frozen camera, material, placement and
 clock inputs, and lower each source at its own extent. Typed package records,
 each shader's entry/stage/family/root, image-observer non-output equality,
@@ -285,3 +292,66 @@ The command fails on non-Windows before compilation or launching a reader.
 Portable tests use explicitly synthetic comparator images, non-DXIL structural
 models and protocol-only pipes; they do not establish native pixels, physical
 parity, product appearance or GPU performance.
+
+
+## Static mesh and procedural image consumer (v3)
+
+`nw.render.retained_passes@3.0.0` consumes one initialization/logical
+`nw.mesh.assembly@2.0.0` on `mesh` and one initialization/logical
+`nw.texture.channels15@2.0.0` on `texture`. Its frame/GPU output connects to
+ordinary `nw.render.present@1.0.0`. This closed four-node graph has no auxiliary
+ports, fragment motion, retained graphics producer or uploaded final pixels
+or vertices. Both geometry and image are generated during GPU initialization.
+The [RDL3 contract](nwp-format-v1.md#static-procedural-image-ownership-rdl3)
+owns separate resources, roots and shader families; v1/v2 behavior is unchanged.
+
+Renderer parameters are `duration_ticks`, reduced `content_aspect`, existing
+Hermite `camera`, fixed directional-then-point `lights`, `grade`,
+`receiver_materials`, `sampling` and `output_view`. `receiver_materials` has
+version 1 and exactly one row binding `mesh` to `texture`, with its material ID
+and RGB ambient. `sampling` is exactly `uv0_wrap_aniso4_v1`; `output_view` is
+exactly `receiver`. The light schema omits global ambient, as in v2. The
+admitted upper shadow-bias endpoint is the binary32 representation of authored
+`0.001` (`0.0010000000474974513`); the next larger binary32 value rejects.
+Existing v1/v2 source admission is unchanged.
+
+The full assembly@2 primitive/placement/step grammar remains available, within
+64 referenced prototypes, 2,048 placements, 48 steps per placement and 16,384
+active triangles. All placements name one material/source-pass pair; the one
+nonempty range covers the complete expanded mesh. Positions must be finite
+and within ±128, UV0 within ±4096, and triangles nondegenerate. Each triangle
+has three 32-byte vertices (position, normal, UV0) and identity uint32 indices.
+The receiver uses these initialized positions directly, without a pose buffer.
+
+Image grammar and level-zero channels15 meaning remain unchanged. Each source
+image has power-of-two dimensions 2..1024, one or two work planes, and
+`width * height * branches <= 1024²`. Store15 materializes every base texel
+into the opposite work bank, including vertically invariant images. Mips read
+15-bit channels, round `(a+b+c+d+2)>>2`, write to the opposite bank, and pack
+each completed level with `>>7`. Both axes halve until either reaches one;
+a 1024×2 image therefore ends at 512×1. Old multipart packed8 mips are separate.
+
+The sampler uses authored UV0 with independent wrap. With texel-space fine
+derivatives `x` and `y`, let `a` be the longer length (x wins a tie),
+`b = abs(det(x,y))/a` or zero when `a=0`, and `rho = max(1,b,a/4)`.
+It takes `clamp(ceil(a/rho),1,4)` equal-weight trilinear samples along the
+corresponding UV derivative, centered at `((j+.5)/n-.5)`. LOD is
+`clamp(log2(rho),0,last_level)`; bilinear texel centers are `frac(uv)*size-.5`.
+At most 32 packed texel loads occur per post pixel. This explicit modern
+kernel adapts the source's max-four setting without asserting D3D9 driver
+pixel identity. Ambient and two light passes clamp/quantize in LDR before the
+existing EQUAL-depth `2 * texture * lit` post blend; alpha stays opaque.
+
+`neutral-static-lit.nwgraph`, its color edit, and `bwsquare-static-source.nwgraph`
+in `fixtures/graphs/channels15/` are ordinary editable consumers. The source
+consumer retains Cube81 through Multiply577: six placements, 72 triangles,
+authored UV0, Material310/pass0 and the exact BWSquare recipe. Its fixed camera
+and light are inspection settings. Transform585/589, the complete animated
+Generation 2 scene and full-film fidelity remain outside this increment.
+
+The complete design and independent dispositions are in [#186](https://github.com/Bateriusz/nodewerk/issues/186).
+The [existing channels15 native caller](ci/channels15-native.md) retains four
+Stage A captures and adds neutral original/hot-edit, cold-edit and source
+Stage B captures within its unchanged shared deadline. Portable registry,
+source, export, wire and scalar controls do not establish native pixels;
+qualification and any later physical/fidelity acceptance retain their own evidence.

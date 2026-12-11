@@ -405,7 +405,7 @@ linked-film contract. A raster-only cue film has no unused SDF prepared
 workspace. Legacy all-SDF and old NW-06 rules are unchanged when no new raster
 record or instruction is supplied.
 
-Retained RDL1 and RDL2 camera color and depth attachments obey the same exact master
+Retained RDL1, RDL2 and RDL3 camera color and depth attachments obey the same exact master
 extent rule. Their producer-image and shadow attachments retain their separate
 512×512 roles; equal byte area does not substitute for matching camera width
 and height. The retained ownership proof exposes its checked camera extent to
@@ -556,6 +556,81 @@ one bank and exactly the same local body. The compiler's source replay also
 binds canonical curve, geometry, material and motion inputs to each generated
 shader; structural package ownership does not establish shader source or
 native pixel parity by itself.
+
+### Static procedural image ownership (RDL3)
+
+Renderer `nw.render.retained_passes@3.0.0` has distinct families
+`compute.nw06.retained_init.v3`, `graphics.nw06.retained_surface.v3` and
+`compute.nw06.retained_output.v3`. Root serialization remains version 1
+(`<exact-family>.v1`). Its parameter type is `retained_draws_v3`; old table,
+shader, root, mip and admission contracts retain their meanings.
+
+RDL3 is exactly 2,080 bytes: eight little-endian uint32 header words and
+sixteen 32-word draw rows. Header words are magic `0x334c4452`, version 3,
+count 16, nonzero owning table resource ID, image width, image height,
+branch/work-plane count, and reserved zero. Width and height are powers of
+two in 2..1024; branches is 1 or 2; `width*height*branches <= 1024²`.
+Derive every mip extent and prefix offset by halving both axes until the
+first axis reaches one. No redundant offset/count fields or trailing bytes
+are admitted. Only header word 3 relocates.
+
+Rows retain positions 0..26 from RDL1/RDL2. Word 27 is receiver ordinal
+(UINT_MAX for shadows, zero for camera rows); word 28 is source pass (zero
+for shadows, the sole source range's value for camera rows); 29..31 are zero.
+Material and source-pass IDs are scalar values 0..65535. All rows use FRAME,
+one static vertex/index pair, first index/vertex zero, `N=3*T` indices and
+vertices (`1 <= T <= 16384`), no pose, first instance zero and one instance.
+Rows 0..11 are ordered shadows, six faces per light; 12..15 are ambient,
+light0, light1 and post. Image ordinal is zero only for post, UINT_MAX
+otherwise; only post has an image resource reference. Each draw owns its
+unique 20-byte argument buffer and distinct shader pair. Resource words
+5,6,7,12,18,19,22,25,26, shader words 15/16 and root word 17 relocate exactly
+as typed references; zero optional references remain zero.
+
+The 38 private resources (plus shared clock/output) use these v3 slots:
+
+| Family / slot | Name, access, format | Exact bytes |
+| --- | --- | --- |
+| INIT 0 | draw_table, srv, R32_UINT | 2080 |
+| INIT 1 | attenuation, uav_srv, R32_UINT | 32³×4 |
+| INIT 2 / 3 | receiver_vertices uav RGBA32_FLOAT / receiver_indices uav R32_UINT | N×32 / N×4 |
+| INIT 4 | image, uav_srv, R32_UINT | 4×sum(mip texels) |
+| INIT 5 / 6 | image_work_a / image_work_b, uav, R32_UINT | each 8×width×height×branches |
+| INIT 7 | arguments, uav, R32_UINT | 20 each, sixteen buffers |
+| SURFACE 0 / 1 | color rtv_srv RGBA8 / depth dsv D32 | each 4×output width×height |
+| SURFACE 2 / 3 | shadow_color rtv RGBA8 / shadow_depth dsv_srv D32 | each 4×512²; one color, twelve depths |
+
+Buffers have zero dimensions; array/mip counts are one, flags/space zero.
+Camera extent must match output and, in a film, the master canvas. Resource
+identity is learned injectively from actual rows, descriptors and execution;
+canonical local IDs or matching dimensions do not authorize aliasing.
+
+Ten roots bind arguments(table t0, owned argument u0), attenuation(u0),
+static geometry(vertices u0, indices u1), image(work_a u6, work_b u7, image u8),
+shadow(time b0), ambient(time b0), two lights(time b0, attenuation t1, owned
+shadow faces t2..t7), post(time b0, image t1), and output(time b0, color t0,
+presented u0). Graphics roots have flags 1 and time is one DWORD. The image
+root owns all three distinct buffers throughout every image stage.
+
+INIT creates resources/roots/pipelines, uploads only the table, initializes
+sixteen arguments, attenuation, static geometry and the finite source15
+image sequence. This sequence is one work stage plus 0..4 branch affines
+per branch, one merge iff two branches (matching affine parity), optional
+X and Y blur pairs in that order, 0..4 global transforms, one Store15 and
+one Mip15 per remaining level. At most 29 image stages are admitted. All
+image-prefix work counts are width×height; each mip count is its exact
+halved extent. Existing 64×1×1 compute groups and INIT UAV ordering apply.
+Arguments use one thread and begin at table word 8. No INIT graphics or
+FRAME pose operation exists in this bank.
+
+FRAME sets the local timeline, executes twelve shadow draws and transitions
+their depths, then one camera target bind and four camera draws, followed by
+the existing grade/output dispatch and outer Present. Readers validate the
+entire owned sequence, creation before use, roots, shader roles, exact work,
+barriers and resource capacities. A mixed v1/v2/v3 package requires the union
+of its actual bank instructions: v3's absence of INIT graphics does not
+remove that requirement from an older bank. Re-entry and independent saved
+source/shader replay retain the same existing authorities.
 
 ## Whole-film CFA1 title mask storage
 

@@ -1,0 +1,36 @@
+nwgraph 1
+profile nw.common.d3d12.fl12_0.sm6_0.v1 sha256:v1:d2c53aeaebb76024b3ec89f59814a00e84aaa5131e190a802ede0a956302e17a
+setting optimization O2
+setting deterministic true
+setting api d3d12
+setting feature_level 12_0
+setting shader_model 6_0
+setting frequency_policy strict
+setting shader_blob_policy stable
+setting quantization_policy none
+setting quantization_bits 0
+setting quantization_step 0
+setting nw06_ticks_per_second 48000
+setting nw06_output_width 256
+setting nw06_output_height 192
+setting nw06_frames_in_flight 2
+setting nw06_frame_step_numerator 800
+setting nw06_frame_step_denominator 1
+
+node pattern nw.texture.channels15@2.0.0 frequency=initialization residency=logical
+  param recipe "{\"width\":1024,\"height\":1024,\"branches\":[{\"base_rgba8\":[0,0,0,255],\"rectangles\":[{\"center\":[0.5,0.5],\"radius\":[0.0,0.0],\"half_size\":[0.5,0.5],\"rgba8\":[255,255,255,255],\"alpha\":1.0,\"power\":0.0020000007934868336},{\"center\":[0.5,0.5],\"radius\":[0.0,0.0],\"half_size\":[0.44999998807907104,0.44999998807907104],\"rgba8\":[0,0,0,255],\"alpha\":1.0,\"power\":0.0020000007934868336},{\"center\":[0.5,0.5],\"radius\":[0.0,0.0],\"half_size\":[0.4000000059604645,0.4000000059604645],\"rgba8\":[255,255,255,255],\"alpha\":1.0,\"power\":0.0020000007934868336},{\"center\":[0.5,0.5],\"radius\":[0.0,0.0],\"half_size\":[0.3499999940395355,0.3499999940395355],\"rgba8\":[0,0,0,255],\"alpha\":1.0,\"power\":0.0020000007934868336},{\"center\":[0.5,0.5],\"radius\":[0.0,0.0],\"half_size\":[0.30000001192092896,0.30000001192092896],\"rgba8\":[255,255,255,255],\"alpha\":1.0,\"power\":0.0020000007934868336},{\"center\":[0.5,0.5],\"radius\":[0.0,0.0],\"half_size\":[0.25,0.25],\"rgba8\":[0,0,0,255],\"alpha\":1.0,\"power\":0.0020000007934868336},{\"center\":[0.5,0.5],\"radius\":[0.0,0.0],\"half_size\":[0.20000000298023224,0.20000000298023224],\"rgba8\":[255,255,255,255],\"alpha\":1.0,\"power\":0.0020000007934868336},{\"center\":[0.5,0.5],\"radius\":[0.0,0.0],\"half_size\":[0.15000000596046448,0.15000000596046448],\"rgba8\":[0,0,0,255],\"alpha\":1.0,\"power\":0.0020000007934868336},{\"center\":[0.5,0.5],\"radius\":[0.0,0.0],\"half_size\":[0.10000000149011612,0.10000000149011612],\"rgba8\":[255,255,255,255],\"alpha\":1.0,\"power\":0.0020000007934868336},{\"center\":[0.5,0.5],\"radius\":[0.0,0.0],\"half_size\":[0.05000000074505806,0.05000000074505806],\"rgba8\":[0,0,0,255],\"alpha\":1.0,\"power\":0.0020000007934868336}],\"transforms\":[]}],\"blur\":[0,0],\"transforms\":[[0.0,1.0449999570846558,1.0449999570846558,0.5,0.5,0]]}"
+node mesh nw.mesh.assembly@2.0.0 frequency=initialization residency=logical
+  param recipe "{\"version\":2,\"prototypes\":[{\"id\":81,\"kind\":\"box\",\"tessellation\":[1,1,1],\"flags\":15,\"srt\":[1,1,1,0,0,0,0,0,0]}],\"placements\":[{\"prototype\":81,\"material\":310,\"source_pass\":0,\"steps\":[{\"op\":\"position_srt\",\"mask\":0,\"srt\":[1,1,1,0,0,0,4.625,0,0]}]},{\"prototype\":81,\"material\":310,\"source_pass\":0,\"steps\":[{\"op\":\"position_srt\",\"mask\":0,\"srt\":[1,1,1,0,0,0,4.625,0,0]},{\"op\":\"position_srt\",\"mask\":0,\"srt\":[1,1,1,0,0.16599999368190765,0,0,0,0]}]},{\"prototype\":81,\"material\":310,\"source_pass\":0,\"steps\":[{\"op\":\"position_srt\",\"mask\":0,\"srt\":[1,1,1,0,0,0,4.625,0,0]},{\"op\":\"position_srt\",\"mask\":0,\"srt\":[1,1,1,0,0.16599999368190765,0,0,0,0]},{\"op\":\"position_srt\",\"mask\":0,\"srt\":[1,1,1,0,0.16599999368190765,0,0,0,0]}]},{\"prototype\":81,\"material\":310,\"source_pass\":0,\"steps\":[{\"op\":\"position_srt\",\"mask\":0,\"srt\":[1,1,1,0,0,0,4.625,0,0]},{\"op\":\"position_srt\",\"mask\":0,\"srt\":[1,1,1,0,0.16599999368190765,0,0,0,0]},{\"op\":\"position_srt\",\"mask\":0,\"srt\":[1,1,1,0,0.16599999368190765,0,0,0,0]},{\"op\":\"position_srt\",\"mask\":0,\"srt\":[1,1,1,0,0.16599999368190765,0,0,0,0]}]},{\"prototype\":81,\"material\":310,\"source_pass\":0,\"steps\":[{\"op\":\"position_srt\",\"mask\":0,\"srt\":[1,1,1,0,0,0,4.625,0,0]},{\"op\":\"position_srt\",\"mask\":0,\"srt\":[1,1,1,0,0.16599999368190765,0,0,0,0]},{\"op\":\"position_srt\",\"mask\":0,\"srt\":[1,1,1,0,0.16599999368190765,0,0,0,0]},{\"op\":\"position_srt\",\"mask\":0,\"srt\":[1,1,1,0,0.16599999368190765,0,0,0,0]},{\"op\":\"position_srt\",\"mask\":0,\"srt\":[1,1,1,0,0.16599999368190765,0,0,0,0]}]},{\"prototype\":81,\"material\":310,\"source_pass\":0,\"steps\":[{\"op\":\"position_srt\",\"mask\":0,\"srt\":[1,1,1,0,0,0,4.625,0,0]},{\"op\":\"position_srt\",\"mask\":0,\"srt\":[1,1,1,0,0.16599999368190765,0,0,0,0]},{\"op\":\"position_srt\",\"mask\":0,\"srt\":[1,1,1,0,0.16599999368190765,0,0,0,0]},{\"op\":\"position_srt\",\"mask\":0,\"srt\":[1,1,1,0,0.16599999368190765,0,0,0,0]},{\"op\":\"position_srt\",\"mask\":0,\"srt\":[1,1,1,0,0.16599999368190765,0,0,0,0]},{\"op\":\"position_srt\",\"mask\":0,\"srt\":[1,1,1,0,0.16599999368190765,0,0,0,0]}]}],\"transform\":[1,1,1,0,0,0,0,0,0]}"
+node render nw.render.retained_passes@3.0.0 frequency=frame residency=gpu
+  param duration_ticks 1
+  param content_aspect 4 3
+  param camera "{\"near\":0.125,\"far\":64,\"interpolation\":\"hermite_time\",\"time_scale\":1,\"keys\":[{\"time\":0,\"position\":[8,10,-14],\"rotation_turns\":[0.0833333358168602,-0.0833333358168602,0],\"zoom\":3},{\"time\":1,\"position\":[8,10,-14],\"rotation_turns\":[0.0833333358168602,-0.0833333358168602,0],\"zoom\":3}]}"
+  param lights "{\"rows\":[{\"id\":1,\"kind\":\"directional\",\"position\":[8,10,-14],\"rotation_turns\":[0,0.5,0],\"rgb\":[1,1,1],\"gain\":0,\"range\":64},{\"id\":2,\"kind\":\"point\",\"position\":[8,10,-14],\"rotation_turns\":[0,0.5,0],\"rgb\":[1,1,1],\"gain\":1,\"range\":64}],\"shadow_size\":512,\"shadow_near\":0.125,\"shadow_bias\":0.001}"
+  param grade "{\"c0\":[1,1,1],\"c1\":[1,1,1],\"gain\":1}"
+  param receiver_materials "{\"version\":1,\"rows\":[{\"id\":310,\"ambient\":[0,0,0],\"mesh_input\":\"mesh\",\"texture_input\":\"texture\"}]}"
+  param sampling uv0_wrap_aniso4_v1
+  param output_view receiver
+  input texture pattern.out
+  input mesh mesh.out
+node present nw.render.present@1.0.0 frequency=frame residency=gpu
+  input image render.image

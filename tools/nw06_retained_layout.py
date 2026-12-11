@@ -13,10 +13,13 @@ OUTPUT = "compute.nw06.retained_output"
 FAMILIES = frozenset((INIT, SURFACE, OUTPUT))
 V2_INIT, V2_SURFACE, V2_OUTPUT = (name + ".v2" for name in (INIT, SURFACE, OUTPUT))
 V2_FAMILIES = frozenset((V2_INIT, V2_SURFACE, V2_OUTPUT))
-ALL_FAMILIES = FAMILIES | V2_FAMILIES
+V3_INIT, V3_SURFACE, V3_OUTPUT = (name + ".v3" for name in (INIT, SURFACE, OUTPUT))
+V3_FAMILIES = frozenset((V3_INIT, V3_SURFACE, V3_OUTPUT))
+ALL_FAMILIES = FAMILIES | V2_FAMILIES | V3_FAMILIES
 TABLE_TYPE = "retained_draws_v1"
 V2_TABLE_TYPE = "retained_draws_v2"
-TABLE_TYPES = frozenset((TABLE_TYPE, V2_TABLE_TYPE))
+V3_TABLE_TYPE = "retained_draws_v3"
+TABLE_TYPES = frozenset((TABLE_TYPE, V2_TABLE_TYPE, V3_TABLE_TYPE))
 DRAW_MAGIC = 0x314C4452
 DRAW_VERSION = 1
 DRAW_WORDS = 32
@@ -308,4 +311,97 @@ def compute_roles(producer_vertex_counts, fragment_count, rows, extent, observed
     w,h = extent
     result.append(ComputeRole(603, OUTPUT_ROOT, "RetainedOutputCS", "frame", (8,8,1), ((w+7)//8,(h+7)//8,1),
                               (CLOCK,COLOR,producer_resources(observed_image)[4],PRESENTED), "output"))
+    return tuple(result)
+
+
+# RDL3 has a distinct header and static receiver resources. RDL1/2 functions
+# above remain byte-for-byte lowering authorities for their existing consumers.
+V3_DRAW_MAGIC = 0x334c4452
+V3_HEADER_WORDS = 8
+V3_IMAGE, V3_WORK_A, V3_WORK_B = 14, 15, 16
+V3_IMAGE_ROOT = 53
+V3_BUFFER_ROLES = (
+    ("draw_table", "srv", UINT), ("attenuation", "uav_srv", UINT),
+    ("receiver_vertices", "uav", FLOAT4), ("receiver_indices", "uav", UINT),
+    ("image", "uav_srv", UINT), ("image_work_a", "uav", UINT),
+    ("image_work_b", "uav", UINT), ("arguments", "uav", UINT),
+)
+V3_TARGET_ROLES = (("color", "rtv_srv", RGBA8), ("depth", "dsv", D32),
+                   ("shadow_color", "rtv", RGBA8), ("shadow_depth", "dsv_srv", D32))
+SOURCE_PASS = 28
+
+
+def static_mip_layout(width, height):
+    levels = []
+    offset = 0
+    while True:
+        levels.append((offset, width, height))
+        offset += width * height
+        if min(width, height) == 1:
+            return tuple(levels)
+        width //= 2
+        height //= 2
+
+
+def static_draw_rows(vertices, material, source_pass):
+    rows = []
+    for light in range(2):
+        for face in range(6):
+            order = light*6+face
+            _append_row(rows, 1, SHADOW_ROLE, order, UINT_MAX, VERTICES, INDICES,
+                        0, vertices, 0, vertices, 0, SHADOW_ROOT, SHADOW_COLOR,
+                        SHADOW_DEPTHS[order], SHADOW, light=light+1, face=face,
+                        receiver=UINT_MAX)
+    for role, state, root, light in ((AMBIENT_ROLE, AMBIENT, AMBIENT_ROOT, 0),
+                                    (LIGHT_ROLE, LIGHT, LIGHT0_ROOT, 1),
+                                    (LIGHT_ROLE, LIGHT, LIGHT1_ROOT, 2),
+                                    (POST_ROLE, POST, POST_ROOT, 0)):
+        post = role == POST_ROLE
+        _append_row(rows, 1, role, light-1 if light else 0, 0 if post else UINT_MAX,
+                    VERTICES, INDICES, 0, vertices, 0, vertices, 0, root,
+                    COLOR, DEPTH, state, material, image=V3_IMAGE if post else 0, light=light)
+        row = list(rows[-1]); row[SOURCE_PASS] = source_pass; rows[-1] = tuple(row)
+    return tuple(rows)
+
+
+def static_draw_blob(rows, width, height, branches, table=TABLE):
+    return struct.pack("<8I", V3_DRAW_MAGIC, 3, 16, table, width, height, branches, 0) + b"".join(
+        struct.pack("<32I", *row) for row in rows)
+
+
+def static_roots():
+    roots = [
+        RootRole(ARGS_ROOT, V3_INIT, (("draw_table", "srv", 0, TABLE), ("arguments", "uav", 0, 0))),
+        RootRole(RECEIVER_ROOT, V3_INIT, (("vertices", "uav", 0, VERTICES), ("indices", "uav", 1, INDICES))),
+        RootRole(ATTEN_ROOT, V3_INIT, (("attenuation", "uav", 0, ATTENUATION),)),
+        RootRole(V3_IMAGE_ROOT, V3_INIT, (("image_work_a", "uav", 6, V3_WORK_A),
+                                        ("image_work_b", "uav", 7, V3_WORK_B), ("image", "uav", 8, V3_IMAGE))),
+        RootRole(SHADOW_ROOT, V3_SURFACE, (("time", "cbv", 0, CLOCK),), True),
+        RootRole(AMBIENT_ROOT, V3_SURFACE, (("time", "cbv", 0, CLOCK),), True),
+    ]
+    for light, root in enumerate((LIGHT0_ROOT, LIGHT1_ROOT)):
+        bindings = (("time", "cbv", 0, CLOCK), ("attenuation", "srv", 1, ATTENUATION))
+        bindings += tuple((f"shadow{face}", "srv", 2+face, SHADOW_DEPTHS[light*6+face]) for face in range(6))
+        roots.append(RootRole(root, V3_SURFACE, bindings, True))
+    roots.extend((
+        RootRole(POST_ROOT, V3_SURFACE, (("time", "cbv", 0, CLOCK), ("image", "srv", 1, V3_IMAGE)), True),
+        RootRole(OUTPUT_ROOT, V3_OUTPUT, (("time", "cbv", 0, CLOCK), ("color", "srv", 0, COLOR),
+                                        ("output", "uav", 0, PRESENTED))),
+    ))
+    return tuple(roots)
+
+
+def static_computes(rows, vertices, image_stages, extent):
+    result = [ComputeRole(500+r[DRAW_ID], ARGS_ROOT, "RetainedArgsCS", "init", (1,1,1), (1,1,1),
+                          (TABLE, r[ARGUMENT]), "arguments", r[DRAW_ID]) for r in rows]
+    result.append(ComputeRole(600, ATTEN_ROOT, "RetainedAttenuationCS", "init", (64,1,1), (512,1,1),
+                              (ATTENUATION,), "attenuation"))
+    result.append(ComputeRole(601, RECEIVER_ROOT, "RetainedStaticCS", "init", (64,1,1), ((vertices+63)//64,1,1),
+                              (VERTICES, INDICES), "static"))
+    for index, (entry, threads) in enumerate(image_stages):
+        result.append(ComputeRole(100+index, V3_IMAGE_ROOT, entry, "init", (64,1,1), ((threads+63)//64,1,1),
+                                  (V3_WORK_A,V3_WORK_B,V3_IMAGE), "image", index))
+    w,h = extent
+    result.append(ComputeRole(603, OUTPUT_ROOT, "RetainedOutputCS", "frame", (8,8,1), ((w+7)//8,(h+7)//8,1),
+                              (CLOCK,COLOR,PRESENTED), "output"))
     return tuple(result)

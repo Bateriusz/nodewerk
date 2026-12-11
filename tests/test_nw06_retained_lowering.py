@@ -320,3 +320,52 @@ def test_v2_ordinary_export_rejects_stale_curve_material_motion_and_geometry_rol
             originals.parameters,originals.initialization,originals.frame_body)
         with pytest.raises(ValueError,match="compiled role does not match the saved graph"):
             retained.build_package(changed,rows,(1920,1080),semantic_digest=optimized.ir_sha256(),allow_test_payloads=True)
+
+
+@pytest.mark.parametrize("name,vertices,image_bytes,work_bytes,stages,total", [
+    ("neutral-static-lit",72,87380,131072,9,14338324),
+    ("bwsquare-static-source",216,5592404,8388608,13,37322068),
+])
+def test_static_lowering_has_only_gpu_init_and_the_owned_frame_bank(name, vertices, image_bytes, work_bytes, stages, total):
+    document=compiler.load_graph(ROOT/"fixtures/graphs/channels15"/(name+".nwgraph"))
+    leaf=retained.lower_program(document)
+    resources={r.resource_id:r for r in leaf.resources}
+    assert len(resources)==40 and len(leaf.roots)==10 and sum(r.size_bytes for r in resources.values())==total
+    assert [resources[i].size_bytes for i in (10,12,13,14,15,16)]==[2080,vertices*32,vertices*4,image_bytes,work_bytes,work_bytes]
+    table=next(p for p in leaf.parameters if p.type==abi.V3_TABLE_TYPE)
+    assert struct.unpack_from("<4I",table.value)==(abi.V3_DRAW_MAGIC,3,16,10)
+    assert sum(o.opcode=="init.dispatch" for o in leaf.initialization)==18+stages
+    assert not any(o.opcode.startswith("init.set_graphics") or o.opcode=="init.execute_indirect" for o in leaf.initialization)
+    assert sum(o.opcode=="frame.execute_indirect" for o in leaf.frame_body)==16
+    assert sum(o.opcode=="frame.dispatch" for o in leaf.frame_body)==1
+    assert [i.operands[0].value for i in leaf.initialization if i.opcode=="init.upload_resource"]==[10]
+    images=[r for r in leaf.shaders if r.generated.entry_point.startswith("RetainedImage")]
+    assert len(images)==stages
+    image_root=next(r for r in leaf.roots if r.root_signature_id==abi.V3_IMAGE_ROOT)
+    assert [(b.name,b.usage,b.slot) for b in image_root.bindings]==[
+        ("image_work_a","uav",6),("image_work_b","uav",7),("image","uav",8)]
+    for r in leaf.shaders:
+        text=r.generated.hlsl
+        if r.generated.entry_point in ("RetainedCameraVS","RetainedShadowVS"):
+            assert "Poses" not in text and "Pose(" not in text and "input.position" in text
+        if r.generated.entry_point=="RetainedArgsCS": assert "uint row=8u+" in text
+    post=next(r.generated.hlsl for r in leaf.shaders if r.generated.entry_point=="RetainedPostPS")
+    assert "ddx_fine(i.uv)" in post and "ddy_fine(i.uv)" in post and "abs(x.x*y.y-x.y*y.x)/a" in post
+    assert "max(b,a/4.0)" in post and "ceil(a/rho),1.0,4.0" in post
+
+
+def test_static_color_edit_rebuilds_init_without_changing_geometry_or_frame():
+    folder=ROOT/"fixtures/graphs/channels15"
+    original=retained.lower_program(compiler.load_graph(folder/"neutral-static-lit.nwgraph"))
+    edited=retained.lower_program(compiler.load_graph(folder/"neutral-static-lit-edited.nwgraph"))
+    assert (original.resources,original.parameters,original.roots,original.initialization,original.frame_body)==(
+        edited.resources,edited.parameters,edited.roots,edited.initialization,edited.frame_body)
+    changed=[a.generated.entry_point for a,b in zip(original.shaders,edited.shaders,strict=True) if a.generated.hlsl!=b.generated.hlsl]
+    assert changed==["RetainedImageWorkCS"]
+    sys.path.insert(0,str(ROOT/"tools/ci"))
+    from raster_shader_verify import role_contract
+    for role in original.shaders:
+        s=role.generated
+        role_contract(s.entry_point,s.target,s.thread_group,s.family)
+    with pytest.raises(ValueError,match="unsupported"):
+        role_contract("RetainedPoseCS","cs_6_0",(64,1,1),abi.V3_OUTPUT)
