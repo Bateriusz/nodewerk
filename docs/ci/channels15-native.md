@@ -87,7 +87,18 @@ Bunt, Theta and Debris keep their own steps, artifacts and failure states.
 Ordinary PR updates retain PR Build; the explicit Ready-for-review transition
 requests integration on the current synthetic merge.
 
-The fixture-only selection amendment is tracked in the existing issue and
-Draft PR, using the bounded lesson from NW44. It must preserve the shipping
-Theta input set and the current planner schema. Actual Windows/DXC execution
-and its exact run/attempt evidence remain the pre-merge gate.
+The caller and workflow require `groups.core` plus either the existing Theta
+target or an exact changed input under `fixtures/graphs/channels15/`:
+`neutral-colors.nwgraph`, `neutral-colors-edited.nwgraph`,
+`bwsquare-producer-source.nwgraph`, `legacy-route-control.nwgraph`, or
+`source-spec.json`. These inputs already select the native owner. The rule
+preserves the shipping Theta input set and planner schema; unrelated fixtures,
+documentation, and explicit historical profiles do not add these captures.
+
+Planned-source verification and pinned setup must succeed before the step can
+start. `!cancelled()` permits use of an eligible reader after a later Bunt
+diagnostic failure, while that earlier failure remains red. The step records
+selected and attempted outputs before preparing its invocation. Its `always()`
+upload runs only for selected, attempted work and treats missing evidence as an
+error. Actual Windows/DXC execution and its exact run/attempt evidence remain
+the pre-merge gate.

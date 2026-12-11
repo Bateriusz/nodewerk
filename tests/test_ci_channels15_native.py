@@ -4,6 +4,7 @@ from dataclasses import replace
 import hashlib
 import json
 from pathlib import Path
+import re
 import struct
 import sys
 from types import SimpleNamespace
@@ -20,6 +21,35 @@ import nw06_raster as raster
 import nwp_package as nwp
 
 SPEC = json.loads((native.FIXTURES / "source-spec.json").read_bytes())
+
+
+def native_workflow_steps():
+    workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    job = workflow.split("\n  windows-native-proofs:\n", 1)[1].split("\n  generated-runtime:\n", 1)[0]
+    def step(name):
+        rows = [row for row in job.split("\n    - ") if f"\n      id: {name}\n" in row]
+        assert len(rows) == 1
+        return rows[0]
+    return job, step("channels15_native"), step("channels15_native_evidence")
+
+
+def workflow_if(step, plan, *, source="success", setup="success", cancelled=False, selected="", attempted=""):
+    """Evaluate this step's actual bounded Boolean condition against a real plan."""
+    expression = re.split(r"\n      [a-z][a-z-]*:", step.split("      if: >-\n", 1)[1], maxsplit=1)[0]
+    expression = " ".join(expression.split()).removeprefix("${{").removesuffix("}}").strip()
+    for key, value in {
+        "fromJSON(needs.plan.outputs.plan).groups.core": plan["groups"]["core"],
+        "fromJSON(needs.plan.outputs.plan).release_samples.theta": bool(plan["release_samples"].get("theta")),
+        "fromJSON(needs.plan.outputs.plan).paths": plan["paths"],
+        "steps.planned_native_source.outcome": source,
+        "steps.pinned_native_setup.outcome": setup,
+        "steps.channels15_native.outputs.selected": selected,
+        "steps.channels15_native.outputs.attempted": attempted,
+    }.items():
+        expression = expression.replace(key, repr(value))
+    expression = expression.replace("!cancelled()", "not cancelled()").replace("&&", " and ").replace("||", " or ")
+    return bool(eval(expression, {"__builtins__": {}},
+                     {"contains": lambda paths, path: path in paths, "cancelled": lambda: cancelled, "always": lambda: True}))
 
 
 def reference_frame(recipe, *, probe=False, matrix=None):
@@ -297,15 +327,91 @@ def test_native_preflight_checks_real_plan_shape_and_exact_source_before_reader(
     monkeypatch.setattr(native, "eligible_reader", qualified)
     args = SimpleNamespace(revision="a" * 40, reader_receipt=tmp_path / "reader.json", dxc=tmp_path / "dxc.exe")
     receipt = {"run_id": "123", "run_attempt": "1"}
-    monkeypatch.setenv("PLAN", json.dumps(selected))
-    with pytest.raises(ValueError, match="exact-source reader eligibility reached"):
-        native.run(args, receipt, native.time.monotonic() + 10)
+    for path in ("tools/nw06_multipart.py", *sorted(native.PROOF_INPUTS)):
+        monkeypatch.setenv("PLAN", json.dumps(plan([path])))
+        with pytest.raises(ValueError, match="exact-source reader eligibility reached"):
+            native.run(args, receipt, native.time.monotonic() + 10)
     for changed in ({**selected, "tree": "c" * 40}, {**selected, "revision": "c" * 40},
                     {**selected, "release_samples": {}},
-                    {**selected, "groups": {**selected["groups"], "core": False}}):
+                    {**selected, "groups": {**selected["groups"], "core": False}},
+                    {**selected, "jobs": {**selected["jobs"], "windows-native-proofs": False}}):
         monkeypatch.setenv("PLAN", json.dumps(changed))
         with pytest.raises(ValueError, match="checked plan does not select"):
             native.run(args, receipt, native.time.monotonic() + 10)
     monkeypatch.setenv("PLAN", json.dumps(selected))
     with pytest.raises(ValueError, match="run/attempt identity"):
         native.run(args, {"run_id": "123", "run_attempt": None}, native.time.monotonic() + 10)
+
+
+def test_workflow_and_caller_select_exact_fixture_shared_and_mixed_plans():
+    from test_ci_product_plan import plan, pp
+    _, observe, _ = native_workflow_steps()
+    fixtures = {"fixtures/graphs/channels15/" + name for name in (
+        "neutral-colors.nwgraph", "neutral-colors-edited.nwgraph", "bwsquare-producer-source.nwgraph",
+        "legacy-route-control.nwgraph", "source-spec.json")}
+    assert native.PROOF_INPUTS == fixtures
+    cases = [([path], True, False, True, True) for path in sorted(fixtures)] + [
+        (["tools/nw06_multipart.py"], True, True, True, True),
+        (["tools/ci/channels15_native.py"], True, True, True, True),
+        (["tools/nw06_multipart.py", *sorted(fixtures)], True, True, True, True),
+        (["fixtures/graphs/valid_cache.nwgraph"], True, False, True, False),
+        (["docs/nw06-colored-channels15.md"], False, False, False, False),
+        (["samples/theta/README.md"], False, True, False, False),
+    ]
+    for paths, core, theta, job, expected in cases:
+        actual = plan(paths)
+        assert (actual["groups"]["core"], bool(actual["release_samples"].get("theta")),
+                actual["jobs"]["windows-native-proofs"]) == (core, theta, job), paths
+        if theta:
+            assert isinstance(actual["release_samples"]["theta"], dict)
+        assert native.selected(actual) is expected and workflow_if(observe, actual) is expected, paths
+    for profile in pp.PROFILES:
+        if profile == "none":
+            continue
+        actual = plan([], event="workflow_dispatch", profile=profile)
+        assert not actual["paths"] and not actual["release_samples"], profile
+        assert not native.selected(actual) and not workflow_if(observe, actual), profile
+    catalog = pp.release_samples.catalog(ROOT)
+    assert not fixtures.intersection(pp.release_samples.owned(catalog))
+
+
+def test_workflow_requires_source_setup_and_retains_only_selected_attempted_evidence():
+    from test_ci_product_plan import plan
+    actual = plan(["fixtures/graphs/channels15/source-spec.json"])
+    job, observe, upload = native_workflow_steps()
+    assert workflow_if(observe, actual)
+    for state in ("failure", "skipped", "cancelled"):
+        assert not workflow_if(observe, actual, source=state)
+        assert not workflow_if(observe, actual, setup=state)
+    assert not workflow_if(observe, actual, cancelled=True)
+    assert "!cancelled()" in observe and "success()" not in observe
+    assert job.index("id: planned_native_source") < job.index("id: pinned_native_setup") < job.index("Run sixteen bounded Bunt")
+    assert job.index("Run sixteen bounded Bunt") < job.index("id: channels15_native\n") < job.index("id: channels15_native_evidence")
+    assert job.index("id: channels15_native_evidence") < job.index("Observe the retained Debris")
+    assert '"selected=true" >> $env:GITHUB_OUTPUT' in observe and '"attempted=true" >> $env:GITHUB_OUTPUT' in observe
+    assert observe.index('"attempted=true"') < observe.index("$dxc =") < observe.index("python tools/ci/channels15_native.py")
+    assert 'bunt-raster-native/receipt.json' in observe and "timeout-minutes: 7" in observe and "exit $LASTEXITCODE" in observe
+    for selected, attempted in (("", ""), ("true", ""), ("", "true"), ("false", "true")):
+        assert not workflow_if(upload, actual, selected=selected, attempted=attempted)
+    # An attempted failure or cancellation keeps its partial evidence; no file
+    # existence guard can skip the upload and missing evidence is an error.
+    assert workflow_if(upload, actual, selected="true", attempted="true", cancelled=True)
+    assert "always()" in upload and "hashFiles" not in upload and "if-no-files-found: error" in upload
+    assert "github.run_attempt" in upload and "fromJSON(needs.plan.outputs.plan).revision" in upload
+    assert "continue-on-error" not in observe + upload
+    complete = job.split("    - name: Record exact-source completion", 1)[1]
+    assert "if:" not in complete and "product_plan.py receipt --job windows-native-proofs" in complete
+
+
+def test_caller_or_missing_evidence_failure_keeps_existing_native_verdict_failed():
+    from test_ci_product_plan import plan, pp, states
+    actual = plan(["fixtures/graphs/channels15/neutral-colors.nwgraph"])
+    assert native.selected(actual) and actual["jobs"]["windows-native-proofs"]
+    peer = states(actual)
+    pp.verdict(actual, peer)
+    # Caller failure and an attempted upload with missing files both fail this
+    # same owner. Neither skipped nor cancelled execution can qualify it.
+    for outcome in ("failure", "skipped", "cancelled"):
+        peer["windows-native-proofs"]["result"] = outcome
+        with pytest.raises(ValueError, match=f"windows-native-proofs: required=True, actual={outcome}"):
+            pp.verdict(actual, peer)

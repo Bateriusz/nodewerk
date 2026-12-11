@@ -35,6 +35,13 @@ FRAME_BUDGET = 4
 COMMAND_SECONDS = 360
 CLEANUP_SECONDS = host.CLEANUP_SECONDS
 SOURCES = ("neutral-colors", "neutral-colors-edited", "bwsquare-producer-source")
+PROOF_INPUTS = frozenset({
+    "fixtures/graphs/channels15/neutral-colors.nwgraph",
+    "fixtures/graphs/channels15/neutral-colors-edited.nwgraph",
+    "fixtures/graphs/channels15/bwsquare-producer-source.nwgraph",
+    "fixtures/graphs/channels15/legacy-route-control.nwgraph",
+    "fixtures/graphs/channels15/source-spec.json",
+})
 
 
 def need(condition, message):
@@ -44,6 +51,11 @@ def need(condition, message):
 
 def sha(raw):
     return hashlib.sha256(raw).hexdigest()
+
+
+def selected(plan):
+    return plan["groups"]["core"] is True and (
+        bool(plan["release_samples"].get("theta")) or bool(PROOF_INPUTS.intersection(plan["paths"])))
 
 
 def remaining(deadline, limit=COMMAND_SECONDS):
@@ -243,8 +255,8 @@ def run(args, receipt, deadline):
     need(re.fullmatch(r"[0-9a-f]{40}", args.revision) and args.revision == revision,
          "requested revision differs from checkout")
     plan = json.loads(os.environ["PLAN"])
-    need(plan["revision"] == revision and plan["tree"] == tree and plan["groups"]["core"] is True and
-         bool(plan["release_samples"].get("theta")) and plan["jobs"]["windows-native-proofs"] is True,
+    need(plan["revision"] == revision and plan["tree"] == tree and selected(plan) and
+         plan["jobs"]["windows-native-proofs"] is True,
          "checked plan does not select this exact source and native owner")
     need(all(re.fullmatch(r"[1-9][0-9]*", str(receipt[key])) for key in ("run_id", "run_attempt")),
          "missing run/attempt identity")

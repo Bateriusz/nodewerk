@@ -3187,6 +3187,36 @@ jobs:
         if-no-files-found: warn
         retention-days: 7
       if: always() && fromJSON(needs.plan.outputs.plan).groups.core && fromJSON(needs.plan.outputs.plan).release_samples.theta
+    - name: Observe channels15 colors, reload and BWSquare level zero
+      id: channels15_native
+      if: >-
+        ${{ !cancelled() && fromJSON(needs.plan.outputs.plan).groups.core &&
+            (fromJSON(needs.plan.outputs.plan).release_samples.theta ||
+             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/neutral-colors.nwgraph') ||
+             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/neutral-colors-edited.nwgraph') ||
+             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/bwsquare-producer-source.nwgraph') ||
+             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/legacy-route-control.nwgraph') ||
+             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/source-spec.json')) &&
+            steps.planned_native_source.outcome == 'success' && steps.pinned_native_setup.outcome == 'success' }}
+      shell: pwsh
+      timeout-minutes: 7
+      run: |
+        "selected=true" >> $env:GITHUB_OUTPUT
+        "attempted=true" >> $env:GITHUB_OUTPUT
+        $dxc = (Get-Command dxc -ErrorAction Stop).Source
+        python tools/ci/channels15_native.py --reader-receipt "$env:RUNNER_TEMP/bunt-raster-native/receipt.json" --revision $env:CI_REVISION --dxc $dxc --out "$env:RUNNER_TEMP/channels15-native"
+        exit $LASTEXITCODE
+    - name: Upload channels15 color and level-zero evidence
+      id: channels15_native_evidence
+      if: >-
+        ${{ always() && steps.channels15_native.outputs.selected == 'true' &&
+            steps.channels15_native.outputs.attempted == 'true' }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: channels15-native-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/channels15-native/
+        if-no-files-found: error
+        retention-days: 7
     - name: Observe the retained Debris house and fragment receiver
       shell: pwsh
       timeout-minutes: 12
