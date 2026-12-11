@@ -192,3 +192,96 @@ functional inputs, not the complete authored facade product. Portable source,
 ownership and arithmetic checks do not claim native pixels, physical image
 parity, playback performance or the original material appearance. Those
 observations retain their separate approved evidence and acceptance scope.
+
+## Bounded R3 native observation
+
+[`debris_clothing_native.py`](../tools/ci/debris_clothing_native.py) implements
+the [approved R3 witness](https://github.com/Bateriusz/nodewerk/issues/111#issuecomment-7590576909)
+inside the existing Debris native role. It reuses the qualified stock Studio
+reader through `theta_raster_witness.eligible_reader` and the existing Bunt
+session helper. The complete facade product is compiled and independently
+verified through its existing export route; it is not the hosted raster workload
+of this witness. The existing v1 red observation remains a separate check.
+
+| Session | Ordinary fixture | Output | Absolute ticks |
+| --- | --- | --- | --- |
+| S0 | `dual-image0.nwgraph` | 512×512, retained image 0 | 0 |
+| S1 | `dual-image1.nwgraph` | 512×512, retained image 1 | 0 |
+| S2 | `mixed-return-fhd.nwgraph` | 1920×1080, ordinary linked receiver film | 0, 634587, 705096, 705097, 705098 |
+| S3 | `wrong-clothing-clock-fhd.nwgraph` | 1920×1080, receiver clock control | 634587 |
+
+These are exactly four sessions and eight readbacks, totaling 207,454,208 raw
+bytes. The two selected producers contain 108 triangles; the receivers contain
+two source-selected fragments. S2 enters the gold v2 bank, overwrites the output
+with the separate v1 red receiver for one tick, then returns to the same v2 bank
+at local tick zero. The first and returning FHD buffers must be byte-identical.
+All ticks are unique within each session, so each occurrence retains one raw
+file without a second copy.
+
+Preparation calls ordinary `compile_package` for the four unchanged tracked
+sources with the pinned Windows DXC. It uses no source, generated shader,
+digest, admission or output-extent override. The ordinary compiler retains its
+existing cache behavior; this caller does not introduce a shared standalone
+shader cache. Preparation belongs to the existing build role and its deadline,
+and the receipt records its elapsed time and each package's compilation time
+separately from native execution.
+
+Before compilation, the caller checks the actual current revision/tree, clean
+tracked native and authored inputs, every tracked file in the clothing fixture
+directory, the independently reconstructed `PLAN`, and the workflow run and
+attempt. The plan must select core, `windows-native-proofs` and Debris. The
+qualified reader receipt, toolchain record, bootstrap provenance and DXC bytes
+are checked and retained. The source checks reopen all six graphs, preserve the
+zero-light/identity-grade controls and frozen camera, material, placement and
+clock inputs, and lower each source at its own extent. Typed package records,
+each shader's entry/stage/family/root, image-observer non-output equality,
+linked bank reuse and the wrong-clock-only pose change are checked against
+those programs. Equal generated HLSL roles must have equal compiled DXIL bytes.
+The recorded HLSL and DXIL hashes are binding evidence; independent shader replay
+and portable heterogeneous mip arithmetic retain their separate responsibilities.
+
+A fresh 300-second native budget starts before input authentication, package
+extraction or process launch. Setup has 20 seconds; each startup/ready has 30;
+each render, readback and callback comparison has 10; each normal shutdown has
+10. The shared helper reserves 15 seconds for failure cleanup, including at most
+5 seconds for graceful quit before termination. The aggregate budget includes
+logging and cleanup. The reader receives `--validation`, its explicit session
+extent and the stock `--allow-software-adapter` path. GPU fence waits remain
+5000 ms: no offline-wait argument or custom observation map is supplied. Optional
+operation caps leave the helper's existing defaults and other callers unchanged.
+
+Every RGBA32F channel must be finite, in `[0,1]`, and within `2^-23` of its nearest
+UNORM8 value. All FHD alpha values must recover 255. Frozen producer interiors,
+receiver color samples, centroid and bounding-box tolerances, occupancy ranges,
+the complete pillarboxes and both disjoint receiver windows are checked. The
+entire clothing-window raw bytes must remain unchanged from tick 0 to 634587.
+The wrong-clock frame must pass its own frozen geometry, fail the gold clothing
+centroid and separate from the observed gold centroid by at least 30 pixels in
+Y while preserving red. An execution error or black frame never satisfies the
+negative control. These uniform color interiors do not prove general mip order;
+the portable `[0,0,0,255]` test and exact source-program checks cover that claim.
+
+The callback completes all checks and retains its raw file and derived PNG
+before another render command is submitted. The first failed ready, render,
+identity, pixel comparison, timeout or retirement stops later frames and
+sessions. Original events, stderr, statistics, the first pending raw file and
+already accepted captures remain in the output directory. Cleanup or evidence
+write errors cannot replace the original failure.
+
+The existing owned Windows role supplies `PLAN`, `GITHUB_RUN_ID` and
+`GITHUB_RUN_ATTEMPT`, then invokes:
+
+```powershell
+python tools/ci/debris_clothing_native.py `
+  --reader-receipt "$env:RUNNER_TEMP/bunt-raster-native/receipt.json" `
+  --revision $env:CI_REVISION --dxc $dxc `
+  --out "$env:RUNNER_TEMP/debris-clothing-native"
+```
+
+The destination must be fresh. It contains four ordinary packages and build
+reports, copied reader/toolchain/bootstrap provenance, `receipt.json`, and the
+four session directories with raw captures, PNGs, statistics, events and stderr.
+The command fails on non-Windows before compilation or launching a reader.
+Portable tests use explicitly synthetic comparator images, non-DXIL structural
+models and protocol-only pipes; they do not establish native pixels, physical
+parity, product appearance or GPU performance.

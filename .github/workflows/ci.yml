@@ -3207,6 +3207,30 @@ jobs:
       if: >-
         always() && fromJSON(needs.plan.outputs.plan).groups.core &&
         fromJSON(needs.plan.outputs.plan).release_samples['debris-village-study']
+    - name: Observe two retained Debris images and their independent fragment clocks
+      id: debris_clothing_observation
+      if: >-
+        ${{ !cancelled() && steps.planned_native_source.outcome == 'success' &&
+            steps.pinned_native_setup.outcome == 'success' && fromJSON(needs.plan.outputs.plan).groups.core &&
+            fromJSON(needs.plan.outputs.plan).release_samples['debris-village-study'] }}
+      shell: pwsh
+      timeout-minutes: 12
+      run: |
+        "selected=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+        $dxc = (Get-Command dxc -ErrorAction Stop).Source
+        "attempted=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+        python tools/ci/debris_clothing_native.py --reader-receipt "$env:RUNNER_TEMP/bunt-raster-native/receipt.json" --revision $env:CI_REVISION --dxc $dxc --out "$env:RUNNER_TEMP/debris-clothing-native"
+        exit $LASTEXITCODE
+    - name: Retain the two-image Debris observations and their first failure
+      if: >-
+        ${{ always() && steps.debris_clothing_observation.outputs.selected == 'true' &&
+            steps.debris_clothing_observation.outputs.attempted == 'true' }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: debris-clothing-native-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/debris-clothing-native/
+        if-no-files-found: error
+        retention-days: 7
     - name: Prepare pristine exact checkout for Work Graphs
       shell: pwsh
       run: python tools/ci/checked_worktree.py "$env:RUNNER_TEMP/wg-source"
