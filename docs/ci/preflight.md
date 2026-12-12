@@ -3,8 +3,20 @@
 Read the [design contract and lessons](design-contract.md) before proposing a
 job graph. Record the following in the PR before hosted qualification:
 
-- [ ] Responsibility matrix, exact event/plan/paths and selected jobs, true
-  dependencies, deadlines/workloads and clear fail/skip semantics.
+- [ ] Audit the actual workflow graph, prior failures and job/step timing; map
+  every selected job, command, test and artifact to its distinct reusable
+  claim, owner, event/plan/paths and consumers. Identify duplicate setup,
+  builds/links, execution and transfers across all affected routes. Reuse
+  existing shared definitions and verified outputs; justify any additional
+  job/runner with true dependencies, cost and retained independent evidence.
+  No per-task or demo workflow, copied diagnostic lane, or permanent benchmark
+  matrix. Use the existing explicit dispatches and timing report.
+- [ ] Record distinct justified job, phase, command and transfer budgets;
+  start phase clocks at the actual operation, bound cleanup and child
+  retirement, and preserve the first failing command and exit code. Verify
+  live console start/end/elapsed/failure markers and useful long-command
+  progress, not just a final artifact or global timeout. No shipping timeout
+  extension, hidden failure, or unqualified partial receipt.
 - [ ] Check the [separated cadence](workflow-separation.md): normal PR updates
   create only `pr-build`; explicit `ready_for_review` creates required
   integration; unrelated labels create no `ci.yml` check, including after a
@@ -134,6 +146,13 @@ See [AGENTS.md](../../AGENTS.md) and [Product CI](../architecture/0011-product-c
   failed selected transfer. Compare actual hosted phase
   times, including slower runners, without weakening qualification.
 - [ ] Audit disjoint portable shards, 23 + 12 + residual 10 Windows harness nodes, authenticated reusable-workflow job identities, and exact-source receipts.
-- [ ] Check the explicit start004 qualifier's same-host reader, source and archive inventory, independent timing receipt, exclusive cutoff, per-frame fences and Windows process-tree retirement.
+- [ ] If an explicit historical or reproduction qualification is affected,
+  verify its original same-host reader, source/archive inventory, timing,
+  per-frame fences, declared cutoff and process-tree retirement as applicable.
+  Do not restore the retired experimental start004 gate/workflow or its
+  production-specific timing machinery to ordinary CI.
 - [ ] Validate historical delivery with its authenticated source and original contract; only genuinely skipped absent owners may be omitted.
-- [ ] Record queue, setup, critical path and runner-minutes on real hosted runs. Offline controls are not hosted qualification.
+- [ ] Record queue, setup, phase durations, critical path, runner-minutes and
+  observed resource allocation on comparable real hosted runs. Verify new
+  split owners do not repeat proof execution or add an unnecessary global
+  barrier. Offline controls are not hosted qualification or measured speedup.

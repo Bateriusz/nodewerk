@@ -1,41 +1,50 @@
 # Nodewerk engineering instructions
 
-Before designing or changing a workflow, test routing, artifact handoff, or CI
-smoke, read the [CI design contract](docs/ci/design-contract.md) and complete the
-[CI preflight checklist](docs/ci/preflight.md). Preserve independent exact-source
-receipts, existing relevant coverage, and the boundaries between hosted and
-physical proof. Do not retry an unchanged failing full run to diagnose a known
-failure. Do not merge a PR without the owner's explicit authorization.
-
-See [product CI routing](docs/ci-routing.md) for executable ownership and the
-[product CI ADR](docs/architecture/0011-product-ci.md) for existing job context.
+Before changing or reviewing CI, read the [CI design contract](docs/ci/design-contract.md),
+the [responsibility matrix](docs/ci-routing.md), and complete the
+[CI preflight](docs/ci/preflight.md). The engineering process governs
+authorization, review and adoption.
 
 ## Demo validation ownership
 
-Follow the [demo validation lifecycle](docs/ci/design-contract.md#demo-validation-lifecycle--owner-policy). Mandatory hosted CI tests reusable engine contracts and independently verifies exported production artifacts; demo-specific source/scene/pixel/playback fidelity tests belong to explicit reproduction and physical validation, not ordinary integration. Do not treat a hosted build as a physical PASS.
+Ordinary CI qualifies reusable engine contracts, not individual productions.
+Do not add mandatory demo-specific tests, original-source reference
+comparisons, full-film or production-resolution captures or authored-demo
+verification jobs. Reproduction and requalification use existing explicit
+test and qualification routes; physical RTX acceptance stays separate.
+Main Production builds the complete shipping catalog and independently
+verifies each unmodified FHD/QHD/UHD artifact. No hosted export or WARP
+result is physical acceptance.
 
 ## CI cadence
 
-Use the [separated workflow responsibilities](docs/ci/workflow-separation.md).
-Ordinary PR updates run **PR Build** (`pr-build`): real compiler, player and
-Studio compilation using the existing verified toolchain cache. Request focused
-tests or diagnostic, qualification and RTX artifacts through their dedicated
-manual workflows when the work needs them. Manual candidate execution must use
-the selected PR branch at its exact current SHA, with read-only permissions;
-never dispatch on main and then execute an unreviewed PR checkout.
+Audit the existing graph, actual command timings, coverage, historical
+failures and duplicated operations before changing CI. Reuse shared
+definitions and authenticated immutable outputs; preserve independent proof
+arms. Schedule independent work in parallel, detect effective CPU/RAM on
+each runner, bound nested workers, Ninja and linker threads, and serialize
+contentious WARP/shared-state operations. Do not hard-code ordinary runner
+capacity or introduce redundant workflows, jobs, builds or test execution.
+Use scoped phase/job/command deadlines and live console start/end/failure
+markers, not a single opaque timeout, larger shipping timeouts or unchanged
+red-run loops. Use existing diagnostics and non-gating timing reports; do not
+create permanent experiment workflows or per-task CI machinery.
 
-Request full PR integration by the explicit **Ready for review** transition.
-Only its exact synthetic-merge **ci-verdict** supplies the required PR
-qualification; a fast build or a manual/scheduled regression does not replace
-it. After a relevant head/base change, qualify the new candidate explicitly.
-Labels select compatible legacy delivery profiles only at that transition and
-never trigger work themselves. Keep existing independent integration coverage
-and physical acceptance obligations. For the unified CI candidate, consult
-[the current job ownership](docs/ci-routing.md#unified-adaptive-ci-candidate-222)
-and its [qualification boundary](docs/ci/design-contract.md#explicit-qualification-and-windows-harness-isolation).
-These candidate instructions do not self-adopt or replace exact-head review. Main updates own the separate production
-downloads, with FHD, QHD and UHD in each demo package. Apply the adoption rule
-below; this amendment does not qualify itself or alter historical results.
+Use the [separated workflow responsibilities](docs/ci/workflow-separation.md).
+Ordinary PR updates run **PR Build**; focused tests and diagnostic,
+qualification and RTX artifacts are explicit exact-source dispatches.
+Never dispatch on main and substitute a PR checkout. Required PR integration
+is requested by **Ready for review**; only its exact synthetic-merge
+**ci-verdict** qualifies the PR. Labels do not trigger integration.
+A relevant head/base change requires fresh qualification. Manual/scheduled
+regressions and timing reports cannot substitute for required green CI.
+Maintain complete collected test ownership, the exact mandatory engine
+complement, independently verified attempt-bound receipts and applicable
+physical obligations. See [current routing](docs/ci-routing.md).
+
+Do not merge without explicit owner authorization. An authorized exception
+to engineering stages for a named task does not waive technical invariants,
+final review, required CI or adoption, and is not a standing exception.
 
 ## Engineering process
 

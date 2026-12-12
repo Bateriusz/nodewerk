@@ -1,6 +1,6 @@
-# Unified adaptive CI candidate
+# Unified adaptive CI architecture (PR #222)
 
-Owner-requested one-PR CI optimization; no new issue or process-stage dependency. Baseline #221 (e3552881e5ffd788e9cca524d0e57fef42e1f48b) includes #214. The #219 preview and additional full qualification experiment are retained outside this candidate; their earlier evidence does not qualify the new tree. #217 informs partition boundaries; its dormant experimental manifests are not copied as if they were a verified Actions graph.
+Implementation record for the owner-requested one-PR CI optimization, not a standing exception to the engineering process. Normative admission, deadlines, prohibitions and evidence rules are in the [CI design contract](design-contract.md); current ownership is in [routing](../ci-routing.md). Baseline #221 (e3552881e5ffd788e9cca524d0e57fef42e1f48b) includes #214. The #219 preview and additional full qualification experiment are retained outside this candidate; their earlier evidence does not qualify the new tree. #217 informs partition boundaries; its dormant experimental manifests are not copied as if they were a verified Actions graph.
 
 ## Executable graph
 
@@ -10,7 +10,7 @@ No claim of a measured optimum or new hosted qualification. New lanes add runner
 
 ## Release sample parallel execution
 
-The full plan retains the original selected sample inventory and identity. Two static Windows owners overlap only if there are at least two independent groups. Bunt and Theta retain the existing build grouping; mandatory native-image companions are removed. The structural cost weights are conservative initial estimates, not measured optimums. Each owner builds its selected subset through the original commands, seals a distinct run/attempt-bound role, and exposes immutable artifact IDs. The verdict authenticates both roles, rejects aliased IDs, duplicates, omissions and wrong bytes, reconstructs the complete inventory, runs the unchanged full Linux verifier, then publishes the ordinary complete release artifact. Explicit/historical and one-group plans keep the original route. No additional issue.
+The ordinary plan retains selected neutral engine fixture samples and their identity; authored shipping samples are independently verified in Production. Explicit historical delivery retains its original inventory. Two static Windows owners overlap only if there are at least two independent groups. Bunt and Theta retain the existing build grouping; mandatory native-image companions are removed. The structural cost weights are conservative initial estimates, not measured optimums. Each owner builds its selected subset through the original commands, seals a distinct run/attempt-bound role, and exposes immutable artifact IDs. The verdict authenticates both roles, rejects aliased IDs, duplicates, omissions and wrong bytes, reconstructs the complete inventory, runs the unchanged full Linux verifier, then publishes the ordinary complete release artifact. Explicit/historical and one-group plans keep the original route. No additional issue.
 
 ## Reproduction and diagnostic experiments
 

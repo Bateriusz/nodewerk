@@ -59,7 +59,9 @@ and [reviewed node inventory](../ci/required-portable-nodes.txt) for executable 
 
 ## Unified adaptive CI candidate (#222)
 
-This candidate combines the preceding portable/native improvements and adds
+This section describes the unified adaptive target routing, subject to the
+engineering process adoption rule. The architecture combines portable/native
+improvements and adds
 independent compact, Work Graphs and balanced release-sample owners when
 the plan has independent responsibilities. The native-production split is
 retained only for explicitly selected historical delivery. Single-group or
@@ -79,8 +81,8 @@ four neutral 64x48 filter captures (off, A→B hot, B cold), with an independent
 scalar oracle, stale-A rejection and exact-source/run/attempt evidence. It does
 not execute the authored Bunt scenes or claim their full qualification.
 Release samples produce and verify
-ordinary archives; Bunt/Theta native-image companion archives are not required
-in the current hosted plan. Historical exact-source redelivery keeps its
+neutral fixture archives; public authored samples and Bunt/Theta native-image
+companion archives are not required in the ordinary current hosted plan. Historical exact-source redelivery keeps its
 original receipt and validation rules.
 
 The current NW-11 `gpu-runtime` job retains both independent native builds
@@ -112,9 +114,11 @@ comprehensive dispatch defaults to paired auto; numeric pairs are explicit
 benchmarks. Historical source routes retain their compatibility defaults.
 
 Use the non-gating attempt report and explicit numeric pairs in an
-ordinary authorized CI dispatch for comparable measurements. The temporary
-five-pair benchmark workflow is not part of this candidate. No measurement
-automatically changes policy.
+ordinary authorized CI dispatch for comparable measurements. No permanent
+benchmark matrix, per-task workflow or duplicated diagnostic lane is admitted.
+New owners must have a distinct claim, an audited nonduplicate workload,
+true dependencies, an appropriate phase/job budget and live console timing.
+No measurement automatically changes policy.
 
 The non-gating `ci-performance` owner records actual elapsed time through
 the final verdict, initial queue, aggregate runner-minutes, last upstream
@@ -159,7 +163,7 @@ only. Main Production Demos continues independent complete shipping validation.
 
 ### Shipping targets versus engine fixtures
 
-For the ordinary current-source plan (PR integration, push, schedule and
+For the ordinary current-source plan (explicit PR integration, schedule and
 direct comprehensive dispatch), native targets under `fixtures/` and
 neutral release fixtures remain engine checks. Registered authored
 production targets, the complete Cube player, public editable samples and

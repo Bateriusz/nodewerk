@@ -1,7 +1,9 @@
 # Nodewerk CI design contract and lessons
 
 This contract applies before designing, changing, or reviewing any nodewerk CI
-workflow. Follow the [preflight checklist](preflight.md), the
+workflow. The unified adaptive policy supersedes conflicting historical
+scheduling and demo-gate examples; historical evidence is not rewritten.
+Follow the [preflight checklist](preflight.md), the
 [impact map](../../ci/impact-map.v1.json), the
 [test ownership catalog](../../ci/test-ownership.v1.json), and
 [ADR 0011](../architecture/0011-product-ci.md). A green software or WARP result
@@ -38,10 +40,11 @@ source, workflow, run, attempt and role. Historical `qualified_run` redelivery
 keeps its existing exact synthetic-merge/attempt verifier and is not broadened
 to generic dispatch results.
 
-Main updates own production distribution. Each selected registered native
+Main updates own production distribution. Each registered shipping native
 demo, Cube and non-fixture editable sample has one independently verified
-download containing FHD 1920x1080, QHD 2560x1440 and UHD 3840x2160. Fixture-only
-samples remain in integration and qualification. A demo's three profiles share
+download containing FHD 1920x1080, QHD 2560x1440 and UHD 3840x2160. Neutral fixture-only
+samples remain in engine integration when their claims are selected; authored
+fixtures remain explicit qualification only. A demo's three profiles share
 its build owner and reusable configuration; independent native A/B obligations
 still require separate builds. Independently regenerate derived inputs and
 the explicit extent projection, reopen and re-lower every delivered profile,
@@ -57,12 +60,73 @@ Preserve the current hash-verified portable tool cache and exact preinstalled
 MSVC/LLVM selection. Each current hosted runner detects its own effective CPU
 allocation before native builds. Export the detected count as
 `CMAKE_BUILD_PARALLEL_LEVEL`, `CTEST_PARALLEL_LEVEL` and `NW_CI_CPU_SLOTS`.
-PR Build and serial production-profile work receive that budget; explicit
-benchmark pairs alone use numeric worker/inner-job overrides. Keep WARP
-serial. Bound the total nested build slots by detected CPUs and observed RAM;
-worker children receive one slot. Avoid nested export pools and redundant
-setup; measure queue, work, critical path and runner-minutes. Runner count is
-an independent scheduling decision, never the number of vCPUs on one VM.
+Ordinary PR Build, production, native export and film builds are adaptive;
+numeric worker/inner-job pairs are explicit benchmarks or authenticated
+historical compatibility only. Bound nested build and linker work by effective
+CPU and observed RAM. Nested pytest children receive one build slot. Keep
+contentious WARP and shared-state captures serial per host. Runner count is a
+separate scheduling decision, never the number of vCPUs on one VM.
+
+### CI design and change admission
+
+CI is shared infrastructure and must minimize time to trustworthy evidence,
+not maximize the number of jobs or checks. Follow the engineering process
+high-risk route for changes to workflows, coverage, ownership, resource
+policy, deadlines or evidence; the explicit owner exception for PR #222
+does not generalize to future work.
+
+Before adding or changing any job, step, test or transfer, audit all affected
+automatic and explicit routes and actual first-failure/phase timings. Identify
+its distinct reusable engine or shipping-integrity claim, inputs, output,
+owner and downstream consumers. Reuse existing owners, scripts, reusable
+workflows and shared command definitions instead of copying logic. Perform
+the same checkout, setup, compiler/link, test or proof only once where the
+inputs, semantics and evidence role are identical. A deliberate independent
+build, negative control or separately authenticated role is not redundant.
+Reuse immutable verified artifacts, not foreign CMake state, object trees,
+mutable build caches, previous-head or previous-attempt proof.
+
+Parallelize independent work at the earliest safe point; do not serialize
+unrelated jobs through a broad barrier. Split an owner only when its work
+is independent and the expected critical-path benefit justifies provisioning,
+queue and transfer cost. Every selected mandatory test executes exactly once,
+apart from explicitly distinct predicates/arms; collection is not execution.
+Do not add per-demo or per-task workflows, a permanent benchmark matrix,
+duplicate diagnostic lanes, or broad new tests merely to debug a failure.
+Use the existing focused/diagnostic/qualification interfaces and attempt
+report. Where analysis justifies the target solution, implement a coherent
+design rather than accumulating overlapping experimental workflows; record
+unproved assumptions and verify them on the actual hosted graph.
+
+### Deadlines, observability and failure handling
+
+Specify independent, workload-appropriate budgets for expensive jobs, phases
+and child commands, including artifact waits, setup and cleanup where those
+belong to the operation. Record the budget and its basis, measured work and
+remaining outer allowance; an outer job timeout is a containment backstop,
+not the only deadline. A stage budget starts at that stage, not while an
+unrelated predecessor is running. Distinguish provisioning/queue latency,
+CPU-bound build/link, transfer, process startup, capture/readback and cleanup.
+Do not impose a universal per-demo timeout or infer a shipping deadline from
+shared-host WARP speed. Keep runtime fence/lifecycle semantics separate from
+CI containment.
+
+Emit live console markers for start, finish, elapsed time, failure and timeout
+of expensive phases and the actual failing command/exit code. Stream useful
+progress of long-running child commands; a post-run summary or artifact alone
+is insufficient. On timeout, identify and retire the owned child process tree
+where applicable, preserve bounded evidence and the first causal failure, and
+do not certify partial work. Do not increase a shipping timeout, suppress a
+required failure, silently skip coverage, or retry unchanged CI to obtain
+green. Retry only an evidenced transient with the same exact authenticated
+inputs within its declared budget, or rerun after a targeted correction.
+
+Use the non-gating `ci-performance` attempt report and existing job/step
+logs to compare equivalent source/plan/runner/toolchain/cache conditions.
+Record queue-inclusive wall time, critical path, setup, actual stage duration,
+runner-minutes and observed CPU/RAM/worker counts. A timing target is an
+optimization objective, not permission to weaken correctness. Do not claim
+speedup from offline inspection, fewer YAML lines or an unobserved run.
 
 ## Portable pytest capacity and qualification
 
@@ -461,7 +525,7 @@ retroactive PASS, or waiver of a supported failure follows.
 | PR Build | Exact PR synthetic merge; pinned cached tools; real compiler, player and Studio outputs; syntax/entry checks and failure propagation | No full test suite, integration verdict, rendering or physical result |
 | Focused tests | Authenticated current PR branch/head, selected existing tests, nonempty collection and actual outcomes | No whole-repository coverage or integration approval |
 | Planner / portable | Trusted event and exact checkout/merge/tree, dependency roles, complete selected job/test ownership, malformed/unknown inputs; actual schema/compiler/decoder/export tests | No Windows execution or physical result |
-| Integration Windows production | Pinned flags and toolchain, shared launchers and one authored Cube graph, three actual native profiles, exact compiled data and hashes, separately staged ordinary product artifacts | No mandatory full-UHD WARP raster, physical PSO or hardware image result |
+| Integration Windows native build | Pinned flags and toolchain, neutral engine fixtures, selected independent reproducibility, native package/PE and runtime predicates. Authored Cube and registered production builds are not ordinary integration gates; compatible explicit historical delivery keeps its original contract. | No demo fidelity, shipping catalog completion or physical result |
 | Postmerge production distribution | Exact current-main plan and inputs, all three profiles for each shipping demo, applicable independent builds, independent semantic/package/PE verification and immutable artifact identity | No physical acceptance, PR integration approval or full-resolution hosted raster |
 | Windows bounded comparison proof | Reverify exact UHD Common/NWD2/root; on real WARP require forced capability-only Auto fallback, one known small Common dispatch, complete checked readback, fence/lifecycle, real Windows PowerShell 5.1 process regression and bundle verification | Not full-film/production-UHD pixels, actual DXR hardware or performance qualification |
 | Other selected Windows roles | Existing authoring, geometry, release closure, Work Graphs, legacy Common/fallback and small film CPU/WARP/feature evidence according to their respective plans | No new proxy for RTX |
@@ -472,8 +536,8 @@ retroactive PASS, or waiver of a supported failure follows.
 The workflow must state jobs, dependencies, expected workload, toolchain,
 runner caps, artifact/receipt ownership and fail/skip semantics before code.
 Cheap negative and preflight checks precede dependent expensive build work.
-Parallel lanes that are truly independent must remain independent; do not make
-one authored target erase other affected products. Unknown scope fails closed
+Parallel lanes that are truly independent must remain independent; an authored
+target must neither add a mandatory demo gate nor erase affected engine contracts. Unknown scope fails closed
 or selects conservative coverage. A test and its input have named owners; a
 docs-only or isolated reference edit does not force unrelated Windows jobs.
 
@@ -489,8 +553,8 @@ artifact pairs, not total lines/steps or a global frozen target count.
 Share one pinned configuration/build wherever possible within each owner. Send exact
 source/tree/plan/toolchain/profile/input receipts with immutable payloads.
 Independently verify them before execution or use. Do not build separately for
-each scene or backend when they can share the configuration; preserve required
-independent builds. Separate demo shards may run in parallel within the stated
+each fixture or backend when they can share the configuration; preserve required
+independent builds. Do not repeat production export in ordinary integration. Separate demo shards may run in parallel within the stated
 runner cap. Ordinary production and comparison are separate release
 roles; a later optional-proof failure cannot suppress already qualified
 ordinary outputs. If the comparison is selected, a smoke failure is required
@@ -506,8 +570,8 @@ a shipping timeout to turn the same result green, or fake receipts.
 
 Record wall/step and critical-path time, runner-minutes, cache outcomes and
 resource peaks where measured; distinguish functional deadlines from
-performance goals. The observed roughly 20-minute production/film two-worker
-reference guides engineering, not a hard budget. Compare exact SHA, plan,
+performance goals. The historical production/film two-worker observation is evidence for its
+old scope, not a current default or a hard budget. Compare exact SHA, plan,
 runner, toolchain, worker and Ninja policy; report confounders. Bound worker
 times inner Ninja with actual linker threads and memory, avoid concurrent
 contentious WARP work on one host. Never set mandatory performance targets for
