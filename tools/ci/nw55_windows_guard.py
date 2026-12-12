@@ -6,7 +6,8 @@ import hashlib
 from ctypes import wintypes as W
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
+import re
 import subprocess
 import sys
 import tempfile
@@ -19,6 +20,8 @@ CEILINGS = {"bunt": 1560, "start004": 1140, "channels15": 1140}
 EVIDENCE_FOLDERS = {"bunt": "bunt-raster-native", "start004": "start004-projection-native",
                     "channels15": "channels15-native"}
 RESERVE = 10
+SNAPSHOT_MAX_MEMBERS = 16
+SNAPSHOT_SECONDS = 0.1  # best effort; never borrow the retirement reserve
 GATE = """import subprocess, sys
 if sys.stdin.buffer.read(1) != b'G':
     raise SystemExit(125)
@@ -44,6 +47,11 @@ class Accounting(C.Structure):
                 ("total", W.DWORD), ("active", W.DWORD), ("terminated", W.DWORD)]
 
 
+class ProcessIdList(C.Structure):
+    _fields_ = [("assigned", W.DWORD), ("listed", W.DWORD),
+                ("pids", C.c_size_t * SNAPSHOT_MAX_MEMBERS)]
+
+
 class WindowsJob:
     """Non-inheritable Job Object; breakaway is not permitted."""
 
@@ -56,6 +64,9 @@ class WindowsJob:
                 ("SetInformationJobObject", W.BOOL, [W.HANDLE, C.c_int, C.c_void_p, W.DWORD]),
                 ("QueryInformationJobObject", W.BOOL, [W.HANDLE, C.c_int, C.c_void_p, W.DWORD, C.c_void_p]),
                 ("OpenProcess", W.HANDLE, [W.DWORD, W.BOOL, W.DWORD]),
+                ("IsProcessInJob", W.BOOL, [W.HANDLE, W.HANDLE, C.POINTER(W.BOOL)]),
+                ("WaitForSingleObject", W.DWORD, [W.HANDLE, W.DWORD]),
+                ("QueryFullProcessImageNameW", W.BOOL, [W.HANDLE, W.DWORD, W.LPWSTR, C.POINTER(W.DWORD)]),
                 ("AssignProcessToJobObject", W.BOOL, [W.HANDLE, W.HANDLE]),
                 ("TerminateJobObject", W.BOOL, [W.HANDLE, W.UINT]),
                 ("CloseHandle", W.BOOL, [W.HANDLE])):
@@ -89,6 +100,50 @@ class WindowsJob:
         self.checked(self.api.QueryInformationJobObject(self.handle, 1, C.byref(info), C.sizeof(info), None))
         return info.active
 
+    def member_ids(self):
+        # JobObjectBasicProcessIdList. A failed/truncated query is not empty.
+        info = ProcessIdList()
+        if not self.api.QueryInformationJobObject(self.handle, 3, C.byref(info), C.sizeof(info), None):
+            return None
+        if not 0 <= info.listed == info.assigned <= SNAPSHOT_MAX_MEMBERS:
+            return None
+        pids = tuple(int(pid) for pid in info.pids[:info.listed])
+        if len(set(pids)) != len(pids) or any(not 0 < pid <= 0xffffffff for pid in pids):
+            return None
+        return pids
+
+    def member_observation(self, pid, deadline):
+        row = dict(pid=pid, wait="unknown", image=None)
+        if time.monotonic() >= deadline:
+            return row
+        # SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, never terminate access.
+        handle = self.api.OpenProcess(0x101000, False, pid)
+        if not handle:
+            return row
+        try:
+            member = W.BOOL()
+            if (time.monotonic() >= deadline or
+                    not self.api.IsProcessInJob(handle, self.handle, C.byref(member)) or not member.value):
+                return row
+            if time.monotonic() >= deadline:
+                return row
+            state = self.api.WaitForSingleObject(handle, 0)
+            row["wait"] = {0: "signaled", 0x102: "non-signaled"}.get(state, "unknown")
+            if time.monotonic() < deadline:
+                name = C.create_unicode_buffer(1024)
+                size = W.DWORD(len(name))
+                if self.api.QueryFullProcessImageNameW(handle, 0, name, C.byref(size)):
+                    base = PureWindowsPath(name.value).name
+                    if re.fullmatch(r"[A-Za-z0-9_.-]{1,64}\.exe", base, re.IGNORECASE):
+                        row["image"] = base
+            # A member may retire between the PID list and the observations.
+            if (time.monotonic() >= deadline or
+                    not self.api.IsProcessInJob(handle, self.handle, C.byref(member)) or not member.value):
+                row.update(wait="unknown", image=None)
+            return row
+        finally:
+            self.checked(self.api.CloseHandle(handle))
+
     def terminate(self):
         self.checked(self.api.TerminateJobObject(self.handle, 1))
 
@@ -102,6 +157,29 @@ def wait_empty(job, deadline):
         time.sleep(min(.05, max(0., deadline - time.monotonic())))
         count = job.active()
     return count
+
+
+def snapshot_after_exit(job, bootstrap_pid, active, work_deadline):
+    """Best-effort diagnostic only: never changes guard success or cleanup."""
+    row = dict(bootstrap_pid=bootstrap_pid, accounting_active=active,
+               status="unknown", members=[])
+    deadline = min(work_deadline, time.monotonic() + SNAPSHOT_SECONDS)
+    if time.monotonic() >= deadline or not 0 < active <= SNAPSHOT_MAX_MEMBERS:
+        return row
+    try:
+        pids = job.member_ids()
+        if pids is None or len(pids) != active:
+            return row
+        for pid in pids:
+            if time.monotonic() >= deadline:
+                return row
+            row["members"].append(job.member_observation(pid, deadline))
+        if (time.monotonic() < deadline and all(m["wait"] != "unknown" for m in row["members"]) and
+                job.member_ids() == pids and time.monotonic() < deadline):
+            row["status"] = "observed"  # not atomic or proof of continued execution
+    except Exception:
+        pass  # diagnostic uncertainty never replaces the primary or cleanup outcome
+    return row
 
 
 def guarded(command, seconds, *, reserve=RESERVE, job_factory=WindowsJob):
@@ -149,6 +227,8 @@ def guarded(command, seconds, *, reserve=RESERVE, job_factory=WindowsJob):
             fail("guard-work-deadline")
         if active:
             fail("descendants-after-exit")
+            if row["primary"] == "descendants-after-exit":
+                row["post_exit_snapshot"] = snapshot_after_exit(job, proc.pid, active, work)
     except subprocess.TimeoutExpired:
         fail("guard-work-deadline")
     except Exception as exc:
@@ -202,6 +282,9 @@ def self_test():
     """Real Windows smoke: prove a leaked and a timed-out descendant are retired."""
     ok = guarded([sys.executable, "-c", "pass"], 12, reserve=4)
     failed = guarded([sys.executable, "-c", "raise SystemExit(7)"], 12, reserve=4)
+    nested = guarded([sys.executable, "-c",
+                      "import subprocess,sys; subprocess.run([sys.executable,'-c','pass'],check=True)"],
+                     12, reserve=4)
     with tempfile.TemporaryDirectory() as temp:
         marker = Path(temp) / "spawned"
         code = ("import pathlib,subprocess,sys,time; "
@@ -218,9 +301,11 @@ def self_test():
               timeout_spawned and expired["primary"] == "guard-work-deadline" and
               (expired["active_before_termination"] or 0) >= 3,
               all(r["assigned"] and r["active_after_cleanup"] == 0 and r["cleanup_fault"] is None
-                  for r in (ok, failed, leaked, expired)))
+                  for r in (ok, failed, leaked, expired, nested)),
+              nested["status"] == "passed" and "post_exit_snapshot" not in nested,
+              leaked.get("post_exit_snapshot", {}).get("accounting_active", 0) >= 1)
     return dict(status="passed" if all(checks) else "stopped", success=ok, child_failure=failed,
-                leaked_descendant=leaked, timed_out_tree=expired, checks=checks)
+                leaked_descendant=leaked, timed_out_tree=expired, normal_nested_tree=nested, checks=checks)
 
 
 def evidence_hashes(root, role):

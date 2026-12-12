@@ -26,7 +26,10 @@ qualification; a fast build or a manual/scheduled regression does not replace
 it. After a relevant head/base change, qualify the new candidate explicitly.
 Labels select compatible legacy delivery profiles only at that transition and
 never trigger work themselves. Keep existing independent integration coverage
-and physical acceptance obligations. Main updates own the separate production
+and physical acceptance obligations. For the NW-55 candidate, also consult
+[the current job ownership and deadline amendment](docs/ci-routing.md#nw-55-parallel-native-and-windows-harness-candidate)
+and its [qualification boundary](docs/ci/design-contract.md#nw-55-parallel-native-candidate).
+These candidate instructions do not self-adopt or replace exact-head review. Main updates own the separate production
 downloads, with FHD, QHD and UHD in each demo package. Apply the adoption rule
 below; this amendment does not qualify itself or alter historical results.
 

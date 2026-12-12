@@ -1,5 +1,13 @@
 # NW-55 parent phase observations (diagnostic Draft)
 
+The first sections below preserve the historical serial/opt-in experiment;
+they are superseded for the current candidate by **Parallel candidate** and
+**CI #1494 repair and Windows Python concurrency candidate** below. For current
+job ownership and the proposed contract, use the
+[routing table](../ci-routing.md#nw-55-parallel-native-and-windows-harness-candidate),
+[CI contract](design-contract.md#nw-55-parallel-native-candidate), and
+[preflight](preflight.md#nw-55-candidate-specific-preflight). None self-adopts.
+
 This is the additive [NW-55 phase-A observation slice](https://github.com/Bateriusz/nodewerk/issues/220), not a
 workflow, new timeout policy, or Windows qualification. Its parent is the
 published NW-53 commit agreed in #220. The current stock command stays off;
@@ -281,3 +289,43 @@ continues using its existing allocated CPU-sized pytest worker pools.
 This is a candidate routing change for review and hosted qualification,
 not activation of Windows allocated-N or physical proof concurrency.
 No duration or runner-minutes improvement is claimed until measured.
+
+## #1494 containment follow-up and next evidence
+
+The exact run [48965028109/1](https://github.com/Bateriusz/nodewerk/actions/runs/48965028109)
+on 447ddc6/tree 42aaa9e3b43bb1766438b80475adc5f25dd083db confirmed both native
+lanes start independently after raster-base. [start004](https://github.com/Bateriusz/nodewerk/actions/runs/48965028109/job/150607537583)
+reported 23/23, exit 0, guard 387.422 s;
+[channels15](https://github.com/Bateriusz/nodewerk/actions/runs/48965028109/job/150607537509)
+reported 16/16, exit 0, guard 337.172 s. Both guards recorded
+`descendants-after-exit`, one active member before termination, zero after
+cleanup, no cleanup fault. Both selected jobs are red. The account count does
+not establish which process remained or whether it was still executing.
+The run did not exhaust the global work or outer guard deadline. Retain
+the raw failed evidence and sealed red receipts; do not promote the child
+PASS into qualification. The earlier focused run retired channels15 with
+the same one-second normal-exit observation window, so no window extension
+is justified by these data.
+
+The owner authorized follow-up; the [coordinator's precision note](https://github.com/Bateriusz/nodewerk/pull/221#issuecomment-7650678425)
+proposes a minimal diagnostic snapshot. Add a failure-only, bounded,
+non-authoritative observation of bootstrap PID, job member PIDs and zero-wait
+process states, with optional safe image basename. Truncation, unavailable or
+racy lookup remains unknown. No raw paths or argv. No additional blocking
+wait, no extension to the existing one-second observation window, no change
+to the proof/guard pass condition or retirement reserve. The normal short
+nested process tree joins the existing real Windows guard controls; the
+deliberate leak and timed-out tree still must fail and retire. A focused
+real Windows fixture after applicable exact-source authorization and review
+is needed before proposing a lifecycle fix. The member observation is a
+diagnostic spike, not a confirmed root cause or qualified implementation.
+A synchronous OS API can still stall; the outer Actions cancellation
+fallback remains unchanged.
+
+[Run #1495](https://github.com/Bateriusz/nodewerk/actions/runs/48968616607)
+was owner-dispatched on f82df2c before this follow-up. At the observed
+checkpoint both new Python fixture shards passed; residual native proofs
+and other lanes were outstanding. The two original portable regression
+nodes passed on the full detached f82df2c checkout in 4.77 s as
+[reported by the author](https://github.com/Bateriusz/nodewerk/pull/221#issuecomment-7650520257).
+Do not conflate this evidence with later commits or with final integration.

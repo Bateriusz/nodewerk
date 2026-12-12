@@ -364,3 +364,48 @@ newly introduced comparison row when it truly was not planned and skipped.
 For changes in flight, reviewers check both exact code and this contract.
 Reviews, measured runtime and any proposed exceptions belong in the PR and
 exact artifact evidence; chat history alone is not a persistent instruction.
+
+## NW-55 parallel native candidate
+
+This amendment describes the executable candidate in Draft #221, not an
+adopted timeout policy. Apply the existing adoption and preflight requirements.
+See [routing](../ci-routing.md#nw-55-parallel-native-and-windows-harness-candidate)
+and the [measurement record](native-phase-progress-draft.md).
+
+Share only a sealed, attempt-bound raster reader and digest helper. Each
+selected start004/channels15 consumer authenticates the producer and exact
+artifact ID/archive digest, source/tree/plan/run/attempt, file digests and
+pinned local toolchain. Each runner owns its actual adapter/session identity;
+LUID is local to the host. Preserve independent proof predicates, frame
+inventories (23/16), per-frame fences, failure retention and negative controls.
+The final verifier requires selected jobs and sealed valid proof receipts;
+diagnostics additionally requires complete causal phase traces. Neither a
+sealed failed receipt nor a successful child exit substitutes for a passing
+guard or integration. Historical authenticated plans retain their old route.
+
+For the candidate only, both witnesses have separate preparation, verification
+and capture allocations of 360 s each and an absolute 1080 s global work
+ceiling. start004 consumes ordered one-shot phases; channels15 charges
+cumulative active time across interleaved phase re-entry. Cutoffs are
+exclusive. Retain the existing per-witness cleanup allowances (30 s/20 s),
+the 1140 s outer guard including 10 s retirement reserve, the 20-minute
+witness step and 40-minute consumer job as distinct outer envelopes.
+These are initial bounded qualification values, not measured optimums,
+shipping fence changes, or a full-CI duration target. Budget attribution and
+actual enforcement at platform boundaries still require hosted evidence.
+Do not reset a consumed allowance or use retirement reserve for successful
+work. A guard-reported surviving member remains a failure; diagnostics may
+record a bounded nonauthoritative member snapshot without relaxing cleanup
+or proof criteria. Do not equate accounting count with live execution.
+
+Windows harness isolation is cross-runner, not within-runner allocated-N:
+23 + 12 fixture-control nodes run separately and the residual 10 with
+native proofs. Verify exact collection, outcomes, existing permitted skip,
+negative controls, and JUnit/audit on each owner. New unclassified nodes stay
+with the residual owner; no nested export/pytest process pool or concurrent
+same-host WARP is authorized by this change. Preserve the Linux NW-53
+CPU-sized portable execution contract. Measure critical path, queue,
+provisioning, actual allocation and aggregate runner-minutes before claiming
+a gain. Preserve original red runs; use the smallest real Windows control
+to identify containment failure rather than extending a deadline or rerunning
+an unchanged comprehensive failure.

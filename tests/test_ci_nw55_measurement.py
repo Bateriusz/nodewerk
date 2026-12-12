@@ -38,6 +38,11 @@ def test_guard_admission_and_retirement(monkeypatch, mode, primary):
             if mode in ("tie-empty", "late-empty") and self.count == 0:
                 now[0] = 8. if mode == "tie-empty" else 8.5
             return self.count
+        def member_ids(self):
+            return (456,) if self.count else ()
+        def member_observation(self, pid, deadline):
+            assert pid == 456 and now[0] < deadline
+            return dict(pid=pid, wait="non-signaled", image="python.exe")
         def terminate(self):
             actions.append("terminate")
             self.count = 0
@@ -93,6 +98,24 @@ def test_guard_admission_and_retirement(monkeypatch, mode, primary):
     else:
         assert "release" in actions
     assert ("terminate" in actions) == (mode in ("leak", "timeout"))
+    if mode == "leak":
+        assert row["post_exit_snapshot"] == dict(bootstrap_pid=123, accounting_active=1,
+            status="observed", members=[dict(pid=456, wait="non-signaled", image="python.exe")])
+        # Failure/truncation, inconsistent counts and unknown handle status are not evidence of empty.
+        for ids in (None, (), (456, 789)):
+            incomplete = SimpleNamespace(member_ids=lambda: ids)
+            assert guard.snapshot_after_exit(incomplete, 123, 1, now[0]+1)["status"] == "unknown"
+        unknown = SimpleNamespace(member_ids=lambda: (456,), member_observation=lambda *_:
+                                  dict(pid=456, wait="unknown", image=None))
+        assert guard.snapshot_after_exit(unknown, 123, 1, now[0]+1)["status"] == "unknown"
+        assert guard.snapshot_after_exit(job, 123, 1, now[0])["status"] == "unknown"
+        # Racy list after opening the member handle is not complete.
+        snapshots = iter(((456,), ()))
+        racy = SimpleNamespace(member_ids=lambda: next(snapshots), member_observation=lambda *_:
+                               dict(pid=456, wait="signaled", image="python.exe"))
+        assert guard.snapshot_after_exit(racy, 123, 1, now[0]+1)["status"] == "unknown"
+    else:
+        assert "post_exit_snapshot" not in row
 
 
 def identity_and_plan(monkeypatch):
