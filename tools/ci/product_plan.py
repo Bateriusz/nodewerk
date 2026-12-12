@@ -290,6 +290,7 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
     jobs["windows-authoring-compact"] = profile == "none" and groups["compact"] and any(groups[k] for k in ("studio", "geometry", "reconstruction"))
     jobs["windows-production-native"] = profile == "none" and groups["native"] and (groups["canonical"] or cube_player or groups["inspection"])
     jobs["windows-native-work-graphs"] = profile == "none" and groups["work_graphs"] and (groups["core"] or groups["gpu"] or nw45_rounded_rect)
+    jobs[release_samples.SHARD_JOB] = profile == "none" and bool(release_samples.partition(film_samples)[1])
     record["id"]=digest(record)
     return record
 
@@ -434,7 +435,7 @@ def require_job(plan,needs,name):
     elif name==WHOLE_FILM_JOB:
         payloads.extend((("signal","signal_id"), ("rings","rings_id")))
         if plan.get("section_loft_proof") is True:payloads.append(("loft","loft_id"))
-    elif name==release_samples.JOB:
+    elif name in (release_samples.JOB, release_samples.SHARD_JOB):
         payloads.append(("samples","samples_id"))
     elif name=="windows-native-proofs" and plan.get("nw45_rounded_rect_proof") is True:
         payloads.append(("isolated_wall","isolated_wall_id"))

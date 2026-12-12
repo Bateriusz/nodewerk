@@ -24,6 +24,10 @@ def states(p):
     if p.get("nw45_rounded_rect_proof"):
         needs["windows-native-proofs"]["outputs"].update(isolated_wall="7"*64,isolated_wall_id="107")
     needs[pp.release_samples.JOB]["outputs"].update(samples="4"*64,samples_id="104")
+    if "windows-production-native" in needs:
+        needs["windows-production-native"]["outputs"]["product"]="1"*64
+    if pp.release_samples.SHARD_JOB in needs:
+        needs[pp.release_samples.SHARD_JOB]["outputs"].update(samples="c"*64,samples_id="120")
     if pp.NATIVE_RASTER_BASE in needs:
         needs[pp.NATIVE_RASTER_BASE]["outputs"].update(reader_sha="8"*64, reader_id="108", reader_archive="9"*64)
         for index, name in enumerate(pp.NATIVE_WITNESSES.values(), 109):
@@ -1803,3 +1807,40 @@ def test_nw55_siblings_are_independent_and_share_the_guarded_lane():
         assert name in block(ci, "ci-verdict")
     assert "--phase-budgets" in lane and "nw55_windows_guard.py" in lane
     assert "continue-on-error: true" not in lane
+
+def test_unified_release_shards_preserve_affinity_and_all_selected_targets():
+    rs = pp.release_samples
+    targets = {slug: {"id": slug} for slug in ("theta", rs.BUNT_FIXTURE, rs.JOINT_FIXTURE, "ordinary")}
+    a, b = rs.partition(targets)
+    assert a and b and not (set(a) & set(b)) and a | b == targets
+    assert ("theta" in a) == (rs.BUNT_FIXTURE in a)
+    assert rs.partition(dict(reversed(list(targets.items())))) == (a, b)
+    assert not rs.partition({"theta": {}, rs.BUNT_FIXTURE: {}})[1]
+
+def test_unified_release_rollup_rejects_bad_identity_or_missing_peer(tmp_path, monkeypatch):
+    import release_sample_rollup as rollup
+    rs = pp.release_samples
+    monkeypatch.setenv("GITHUB_RUN_ID","42")
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT","1")
+    targets = {"alpha": {}, "beta": {}}
+    p = {"revision":"a"*40,"tree":"b"*40,"id":"c"*64,"jobs":{rs.JOB:True,rs.SHARD_JOB:True},"release_samples":targets}
+    needs = {}
+    for key, job in (("a", rs.JOB), ("b", rs.SHARD_JOB)):
+        root = tmp_path / key
+        root.mkdir()
+        for name in rollup.expected_names(rs.selected_shard(p,key)):
+            (root/name).write_bytes(name.encode())
+        record=payload.bind(root,p,rs.SHARD_ROLES[key])
+        (root/payload.FILE).write_text(json.dumps(record),encoding="utf-8")
+        needs[job]={"result":"success","outputs":{"receipt":pp.digest([p["id"],job,p["revision"],p["tree"]]),
+                      "samples":pp.digest(record),"samples_id":"1" if key=="a" else "2"}}
+    rollup.merge(p,needs,tmp_path/"a",tmp_path/"b",tmp_path/"good")
+    assert set(payload.inventory(tmp_path/"good")) == {"alpha-fhd.zip","beta-fhd.zip"}
+    needs[rs.SHARD_JOB]["outputs"]["samples_id"]="1"
+    with pytest.raises(ValueError,match="aliased"):
+        rollup.merge(p,needs,tmp_path/"a",tmp_path/"b",tmp_path/"bad")
+    needs[rs.SHARD_JOB]["outputs"]["samples_id"]="2"
+    next((tmp_path/"b").glob("*.zip")).write_bytes(b"corrupt")
+    with pytest.raises(ValueError,match="identity or content"):
+        rollup.merge(p,needs,tmp_path/"a",tmp_path/"b",tmp_path/"bad")
+    assert not (tmp_path/"bad").exists()

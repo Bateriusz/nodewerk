@@ -2480,6 +2480,8 @@ jobs:
       PLAN: ${{ needs.plan.outputs.plan }}
       CI_REVISION: ${{ fromJSON(needs.plan.outputs.plan).revision }}
       NODEWERK_STRICT_NATIVE: '1'
+      NW_RELEASE_SHARD: ${{ fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples-extra'] && 'a' || '' }}
+      NW_RELEASE_PAYLOAD: ${{ fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples-extra'] && 'editable-release-samples.v1.a' || 'editable-release-samples.v1' }}
     outputs:
       receipt: ${{ steps.receipt.outputs.receipt }}
       samples: ${{ steps.sealed.outputs.digest }}
@@ -2506,11 +2508,11 @@ jobs:
         python tools/ci/release_sample_delivery.py build --out build/release-samples --dxc $dxc
         exit $LASTEXITCODE
     - id: sealed
-      run: python tools/ci/payload.py seal editable-release-samples.v1 build/release-samples
+      run: python tools/ci/payload.py seal ${{ env.NW_RELEASE_PAYLOAD }} build/release-samples
     - uses: actions/upload-artifact@v4
       id: uploaded
       with:
-        name: editable-release-samples-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_attempt }}
+        name: ${{ fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples-extra'] && 'editable-release-samples-a' || 'editable-release-samples' }}-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_attempt }}
         path: build/release-samples/
         if-no-files-found: error
         retention-days: 7
@@ -4634,6 +4636,7 @@ jobs:
     - windows-nw23-proof
     - windows-whole-film-proof
     - windows-release-samples
+    - windows-release-samples-extra
     - windows-authoring
     - windows-film
     - windows-native-proofs
@@ -4706,6 +4709,10 @@ jobs:
             for role in native_roles:
                 if needs.pop(role, {}).get("result") != "skipped":
                     sys.exit("historical native job unexpectedly executed: " + role)
+        release_extra = "windows-release-samples-extra"
+        if release_extra not in plan["jobs"]:
+            if os.environ["HISTORICAL_RELEASE_SHARD_SKIP"] != "true" or needs.pop(release_extra, {}).get("result") != "skipped":
+                sys.exit("missing current release shard topology")
         adaptive_roles = ["windows-authoring-compact","windows-production-native","windows-native-work-graphs"]
         if not any(role in plan["jobs"] for role in adaptive_roles):
             if os.environ["HISTORICAL_ADAPTIVE_SKIP"] != "true":
@@ -4743,6 +4750,7 @@ jobs:
         HISTORICAL_ADAPTIVE_SKIP: ${{ inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-authoring-compact":') }}
         HISTORICAL_HARNESS_SKIP: ${{ inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-python-harness-a":') }}
         HISTORICAL_NW23_SKIP: ${{ inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-nw23-proof":') && needs.windows-nw23-proof.result == 'skipped' }}
+        HISTORICAL_RELEASE_SHARD_SKIP: ${{ inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-release-samples-extra":') }}
         HISTORICAL_RELEASE_SAMPLES_SKIP: ${{ inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-release-samples":') && needs.windows-release-samples.result == 'skipped' }}
         HISTORICAL_WHOLE_FILM_SKIP: ${{ inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-whole-film-proof":') && needs.windows-whole-film-proof.result == 'skipped' }}
     - name: Independently authenticate selected parallel native witness receipts
@@ -4901,19 +4909,48 @@ jobs:
         python tools/ci/payload.py verify whole-film-closed-sections.v1 build/delivered-section-loft --expected "$EXPECTED"
         python tools/section_loft_delivery.py verify build/delivered-section-loft
     - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-      if: fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples']
+      if: fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples'] && !fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples-extra']
       with:
         artifact-ids: ${{ needs.windows-release-samples.outputs.samples_id }}
         path: build/delivered-release-samples
         merge-multiple: true
     - name: Independently verify all selected editable sample ZIPs and native resource identities
-      if: fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples']
+      if: fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples'] && !fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples-extra']
       shell: bash
       env:
         EXPECTED: ${{ needs.windows-release-samples.outputs.samples }}
       run: |
         python tools/ci/payload.py verify editable-release-samples.v1 build/delivered-release-samples --expected "$EXPECTED"
         python tools/ci/release_sample_delivery.py verify --out build/delivered-release-samples
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      if: fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples-extra']
+      with:
+        artifact-ids: ${{ needs.windows-release-samples.outputs.samples_id }}
+        path: build/release-samples-a
+        merge-multiple: true
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      if: fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples-extra']
+      with:
+        artifact-ids: ${{ needs.windows-release-samples-extra.outputs.samples_id }}
+        path: build/release-samples-b
+        merge-multiple: true
+    - name: Authenticate both release shards and reconstruct the exact full inventory
+      if: fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples-extra']
+      shell: bash
+      env:
+        RELEASE_NEEDS: ${{ toJSON(needs) }}
+      run: python tools/ci/release_sample_rollup.py --a build/release-samples-a --b build/release-samples-b --out build/delivered-release-samples
+    - name: Independently verify all sharded editable sample ZIPs and native resource identities
+      if: fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples-extra']
+      run: python tools/ci/release_sample_delivery.py verify --out build/delivered-release-samples
+    - name: Publish independently verified complete release sample inventory
+      if: fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples-extra']
+      uses: actions/upload-artifact@v4
+      with:
+        name: editable-release-samples-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_attempt }}
+        path: build/delivered-release-samples/
+        if-no-files-found: error
+        retention-days: 7
     - name: Require immutable native UHD transfer outputs
       if: inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).groups.film
       shell: bash
@@ -5952,3 +5989,52 @@ jobs:
     - name: Record exact-source completion
       id: receipt
       run: python tools/ci/product_plan.py receipt --job windows-native-work-graphs
+
+  windows-release-samples-extra:
+    needs: plan
+    if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples-extra']
+    runs-on: windows-2025
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      PLAN: ${{ needs.plan.outputs.plan }}
+      CI_REVISION: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+      NODEWERK_STRICT_NATIVE: '1'
+      NW_RELEASE_SHARD: b
+    outputs:
+      receipt: ${{ steps.receipt.outputs.receipt }}
+      samples: ${{ steps.sealed.outputs.digest }}
+      samples_id: ${{ steps.uploaded.outputs.artifact-id }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Validate selected source closures before toolchain setup
+      run: python tools/ci/release_sample_delivery.py preflight --out build/release-samples
+    - uses: ./.github/actions/windows-build
+    - name: Build each exact-head FHD player once and inspect its offline archive
+      shell: powershell
+      run: |
+        if ($PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne 1) {
+          throw "Expected Windows PowerShell 5.1 for release sample delivery"
+        }
+        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        python tools/ci/release_sample_delivery.py build --out build/release-samples --dxc $dxc
+        exit $LASTEXITCODE
+    - id: sealed
+      run: python tools/ci/payload.py seal editable-release-samples.v1.b build/release-samples
+    - uses: actions/upload-artifact@v4
+      id: uploaded
+      with:
+        name: editable-release-samples-b-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_attempt }}
+        path: build/release-samples/
+        if-no-files-found: error
+        retention-days: 7
+    - id: receipt
+      run: python tools/ci/product_plan.py receipt --job windows-release-samples-extra

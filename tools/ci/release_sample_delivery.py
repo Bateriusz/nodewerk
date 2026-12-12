@@ -830,12 +830,18 @@ def toolchain(root,revision):
     need(set(setup)==set(rs.PINNED_SETUP_INPUTS),"pinned setup input missing")
     return {"cache_values":CONFIG,"toolchain_manifest_sha256":rs.sha(rs.git(root,"show",revision+":"+TOOLCHAIN.as_posix())),
             "setup_inputs":setup,"windows_powershell":"5.1"}
-def run(command,plan,root,output,dxc=None,*,layered_native=False):
+def run(command,plan,root,output,dxc=None,*,layered_native=False,shard=None):
     need(type(layered_native) is bool,"layered native request must be boolean")
     need(not layered_native or command in ("build","verify"),
          "layered native qualification requires build or verify")
     need(not output.is_symlink(),"linked release output")
     ident=identity(plan,root); targets=plan["release_samples"]; rev=ident["source"]
+    # Preserve the full authenticated plan ID and exact shipping source.
+    # Only the local build/preflight loop receives the derived subset.
+    if shard is not None:
+        need(command in ("build","preflight") and not layered_native,
+             "release shard is a build/preflight view, not a separate qualification plan")
+        targets=rs.selected_shard(plan,shard)
     need(not layered_native or rs.POSTLIGHT_FIXTURE in targets,
          "layered native qualification requires the selected layered-solid-material fixture")
     cfg=toolchain(root,rev)
@@ -980,5 +986,6 @@ def main():
     parser.add_argument("--layered-native",action="store_true",
                         help="explicitly request the selected layered-material native qualification (build/verify only)")
     args=parser.parse_args();plan=rs.load(os.environ["PLAN"]);check(plan)
-    run(args.command,plan,ROOT,args.out.resolve(),args.dxc,layered_native=args.layered_native)
+    shard=os.environ.get("NW_RELEASE_SHARD") or None
+    run(args.command,plan,ROOT,args.out.resolve(),args.dxc,layered_native=args.layered_native,shard=shard)
 if __name__=="__main__":main()
