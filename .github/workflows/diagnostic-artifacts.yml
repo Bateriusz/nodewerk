@@ -18,6 +18,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   diagnostic-build:
+    if: github.ref != 'refs/heads/nw-55/native-deadline-progress' || inputs.pr != '221'
     runs-on: windows-2025
     timeout-minutes: 20
     steps:
@@ -85,5 +86,220 @@ jobs:
       with:
         name: diagnostic-failure-${{ github.sha }}-${{ github.run_attempt }}
         path: build/diagnostics/build-receipt.json
+        if-no-files-found: warn
+        retention-days: 7
+  nw55-native-measurement:
+    # Explicit stacked-Draft diagnostic exception, not an integration gate.
+    if: github.ref == 'refs/heads/nw-55/native-deadline-progress' && inputs.pr == '221'
+    runs-on: windows-2025
+    timeout-minutes: 75
+    env:
+      CI_REVISION: ${{ github.sha }}
+      NODEWERK_STRICT_NATIVE: '1'
+    steps:
+    - name: Authenticate exact NW-55 stacked Draft before candidate checkout
+      id: nw55_authorize
+      uses: actions/github-script@v7
+      env:
+        EXPECTED_SOURCE: ${{ inputs.source }}
+        EXPECTED_PR: ${{ inputs.pr }}
+      with:
+        script: |
+          const source = process.env.EXPECTED_SOURCE;
+          const repository = context.repo.owner + '/' + context.repo.repo;
+          const ref = 'refs/heads/nw-55/native-deadline-progress';
+          const base = '93b36b3e6b726152b1cb25b2f9ca9c9966b851dc';
+          const attempt = process.env.GITHUB_RUN_ATTEMPT;
+          if (context.eventName !== 'workflow_dispatch' || context.ref !== ref ||
+              process.env.EXPECTED_PR !== '221' || !/^[0-9a-f]{40}$/.test(source) ||
+              source !== context.sha || !/^[1-9][0-9]*$/.test(String(context.runId)) ||
+              !/^[1-9][0-9]*$/.test(attempt || '')) {
+            throw new Error('Require explicit exact-source NW-55 draft dispatch');
+          }
+          const [{data: pr}, {data: parent}] = await Promise.all([
+            github.rest.pulls.get({...context.repo, pull_number: 221}),
+            github.rest.pulls.get({...context.repo, pull_number: 214})
+          ]);
+          if (pr.number !== 221 || pr.state !== 'open' || pr.draft !== true ||
+              pr.head.repo?.full_name !== repository || pr.head.sha !== source ||
+              'refs/heads/' + pr.head.ref !== ref ||
+              pr.base.repo?.full_name !== repository || pr.base.sha !== base ||
+              parent.number !== 214 || parent.state !== 'open' ||
+              parent.head.repo?.full_name !== repository || parent.head.sha !== base ||
+              parent.head.ref !== 'nw-53/portable-ci' || pr.base.ref !== parent.head.ref ||
+              parent.base.repo?.full_name !== repository || parent.base.ref !== 'main') {
+            throw new Error('Closed, foreign, stale or changed NW-55 stack');
+          }
+          const {data: commit} = await github.rest.repos.getCommit({...context.repo, ref: source});
+          const tree = commit.commit?.tree?.sha;
+          if (commit.sha !== source || !/^[0-9a-f]{40}$/.test(tree || '')) {
+            throw new Error('Unable to bind exact source tree');
+          }
+          core.setOutput('identity', JSON.stringify({role: 'nw55-diagnostic-measurement',
+            repository, source, ref, pr: 221, parent_pr: 214, base, tree,
+            run_id: String(context.runId), run_attempt: attempt}));
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ github.sha }}
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Verify the authenticated checkout before candidate code or cache access
+      shell: pwsh
+      env:
+        NW55_IDENTITY: ${{ steps.nw55_authorize.outputs.identity }}
+      run: |
+        $identity = $env:NW55_IDENTITY | ConvertFrom-Json
+        $head = git rev-parse HEAD
+        if ($LASTEXITCODE -ne 0 -or $head -ne $identity.source) { throw 'Source mismatch' }
+        $tree = git rev-parse 'HEAD^{tree}'
+        if ($LASTEXITCODE -ne 0 -or $tree -ne $identity.tree) { throw 'Tree mismatch' }
+        git merge-base --is-ancestor $identity.base $identity.source
+        if ($LASTEXITCODE -ne 0) { throw 'Pinned parent is not an ancestor' }
+        git diff --exit-code HEAD
+        if ($LASTEXITCODE -ne 0) { throw 'Checkout is dirty' }
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Derive the stock comprehensive plan without scheduling its jobs
+      id: nw55_plan
+      run: python tools/ci/product_plan.py plan
+    - name: Independently check the plan and retain measurement identity
+      id: nw55_prepare
+      shell: pwsh
+      env:
+        NW55_IDENTITY: ${{ steps.nw55_authorize.outputs.identity }}
+        PLAN: ${{ steps.nw55_plan.outputs.plan }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $root = Join-Path $env:RUNNER_TEMP 'nw55-measurement'
+        python tools/ci/product_plan.py check
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        python tools/ci/nw55_measurement.py prepare --root $root
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $cpus = @(Get-CimInstance Win32_Processor | Select-Object DeviceID,NumberOfCores,NumberOfLogicalProcessors)
+        if ($cpus.Count -eq 0 -or @($cpus | Where-Object { $_.NumberOfLogicalProcessors -le 0 }).Count -ne 0) {
+          throw 'Windows logical CPU inventory unavailable'
+        }
+        [ordered]@{
+          processors = $cpus
+          logical_cpu_cim = ($cpus | Measure-Object -Property NumberOfLogicalProcessors -Sum).Sum
+          logical_cpu_environment = [Environment]::ProcessorCount
+        } | ConvertTo-Json -Depth 4 | Out-File "$root/cpus.json" -Encoding utf8
+        "NW55_ROOT=$root" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+    - name: Prove real Windows job containment before native setup
+      id: nw55_guard_test
+      shell: pwsh
+      timeout-minutes: 2
+      run: |
+        python tools/ci/nw55_windows_guard.py --self-test --report "$env:NW55_ROOT/guard-selftest.json"
+        exit $LASTEXITCODE
+    - uses: ./.github/actions/windows-build
+      id: nw55_toolchain
+    - name: Enable the D3D12 debug layer for hosted validation
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $capability = Get-WindowsCapability -Online |
+          Where-Object { $_.Name -like 'Tools.Graphics.DirectX*' } |
+          Select-Object -First 1
+        if ($null -eq $capability) { throw 'Windows Graphics Tools capability unavailable' }
+        if ($capability.State -ne 'Installed') {
+          Add-WindowsCapability -Online -Name $capability.Name -ErrorAction Stop
+        }
+    - name: Build exact NW-04 reader prerequisites with the pinned toolchain
+      id: nw55_fixture
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        cmake --preset clang-cl-dev
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        cmake --build build/clang-cl-dev --target nw_package_player_fixture nodewerkc nw_graph_cli
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $graphCli = Get-ChildItem "build/clang-cl-dev" -Filter "nw_graph_cli.exe" -Recurse |
+          Select-Object -First 1
+        if ($null -eq $graphCli) { throw 'Pinned nw_graph_cli.exe was not built' }
+        $env:NW03_PREBUILT_DIGEST_CLI = $graphCli.FullName
+        python -c "import hashlib, os, shutil, tempfile; from pathlib import Path; sources=[Path('src/graph/nw_graph.cpp'), Path('src/graph/nw_graph_cli.cpp')]; digest=hashlib.sha256(); [digest.update(source.read_bytes()) for source in sources]; target=Path(tempfile.gettempdir()) / ('nw03-nw02-digest-' + digest.hexdigest()[:16]) / 'nw_graph_cli.exe'; target.parent.mkdir(parents=True, exist_ok=True); shutil.copy2(Path(os.environ['NW03_PREBUILT_DIGEST_CLI']), target); print(f'Prepared canonical NW-02 digest helper: {target}')"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $fixture = Join-Path $PWD "build/clang-cl-dev/staging/package_player/nw_package_player_fixture.exe"
+        if (-not (Test-Path $fixture -PathType Leaf)) { throw 'NW-04 player fixture was not built' }
+        "NW04_FIXTURE=$fixture" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+    - name: Demonstrate the eligible reader with the full stock Bunt witness
+      id: nw55_bunt
+      shell: pwsh
+      timeout-minutes: 27
+      run: |
+        $dxc = (Get-Command dxc -ErrorAction Stop).Source
+        python tools/ci/nw55_windows_guard.py --role bunt --report "$env:NW55_ROOT/bunt-guard.json" -- tools/ci/bunt_raster_native.py --repo . --runtime-build build/clang-cl-dev --fixture "$env:NW04_FIXTURE" --dxc $dxc --bootstrap-provenance "$env:RUNNER_TEMP/nw01-bootstrap-provenance.json" --expected-revision $env:CI_REVISION --output "$env:NW55_ROOT/bunt-raster-native"
+        exit $LASTEXITCODE
+    - name: Retain diagnostic Bunt evidence
+      if: always() && (steps.nw55_bunt.outcome == 'success' || steps.nw55_bunt.outcome == 'failure' || steps.nw55_bunt.outcome == 'cancelled')
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw55-diagnostic-bunt-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+        path: |
+          ${{ runner.temp }}/nw55-measurement/bunt-raster-native/
+          ${{ runner.temp }}/nw55-measurement/bunt-guard.json
+        if-no-files-found: warn
+        retention-days: 7
+    - name: Measure all 23 stock start004 captures and preparation
+      id: nw55_start004
+      if: '!cancelled() && steps.nw55_bunt.outcome == ''success'''
+      shell: pwsh
+      timeout-minutes: 8
+      run: |
+        $dxc = (Get-Command dxc -ErrorAction Stop).Source
+        python tools/ci/nw55_windows_guard.py --role start004 --report "$env:NW55_ROOT/start004-guard.json" -- tools/ci/start004_projection_native.py --reader-receipt "$env:NW55_ROOT/bunt-raster-native/receipt.json" --revision $env:CI_REVISION --dxc $dxc --out "$env:NW55_ROOT/start004-projection-native" --native-phase-progress
+        exit $LASTEXITCODE
+    - name: Retain start004 diagnostic evidence even when stopped
+      if: always() && (steps.nw55_start004.outcome == 'success' || steps.nw55_start004.outcome == 'failure' || steps.nw55_start004.outcome == 'cancelled')
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw55-diagnostic-start004-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+        path: |
+          ${{ runner.temp }}/nw55-measurement/start004-projection-native/
+          ${{ runner.temp }}/nw55-measurement/start004-guard.json
+        if-no-files-found: warn
+        retention-days: 7
+    - name: Measure all 16 stock channels15 captures and preparation
+      id: nw55_channels15
+      # start004 failure must not suppress the other independent measurement,
+      # but do not launch another reader if guard retirement was not proven.
+      if: '!cancelled() && steps.nw55_bunt.outcome == ''success'''
+      env:
+        PLAN: ${{ steps.nw55_plan.outputs.plan }}
+      shell: pwsh
+      timeout-minutes: 8
+      run: |
+        $guard = Get-Content "$env:NW55_ROOT/start004-guard.json" -Raw | ConvertFrom-Json
+        if ($guard.role -ne 'start004' -or $guard.assigned -ne $true -or
+            $null -eq $guard.active_after_cleanup -or $guard.active_after_cleanup -ne 0 -or $null -ne $guard.cleanup_fault -or
+            $guard.source -ne $env:CI_REVISION -or $guard.run_id -ne $env:GITHUB_RUN_ID -or
+            $guard.run_attempt -ne $env:GITHUB_RUN_ATTEMPT) { throw 'start004 retirement is not established' }
+        $dxc = (Get-Command dxc -ErrorAction Stop).Source
+        python tools/ci/nw55_windows_guard.py --role channels15 --report "$env:NW55_ROOT/channels15-guard.json" -- tools/ci/channels15_native.py --reader-receipt "$env:NW55_ROOT/bunt-raster-native/receipt.json" --revision $env:CI_REVISION --dxc $dxc --out "$env:NW55_ROOT/channels15-native" --native-phase-progress
+        exit $LASTEXITCODE
+    - name: Retain channels15 diagnostic evidence even when stopped
+      if: always() && (steps.nw55_channels15.outcome == 'success' || steps.nw55_channels15.outcome == 'failure' || steps.nw55_channels15.outcome == 'cancelled')
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw55-diagnostic-channels15-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+        path: |
+          ${{ runner.temp }}/nw55-measurement/channels15-native/
+          ${{ runner.temp }}/nw55-measurement/channels15-guard.json
+        if-no-files-found: warn
+        retention-days: 7
+    - name: Report complete versus censored diagnostic measurements
+      if: always() && steps.nw55_prepare.outcome == 'success'
+      shell: pwsh
+      run: |
+        python tools/ci/nw55_measurement.py summarize --root "$env:NW55_ROOT"
+        exit $LASTEXITCODE
+    - name: Retain measurement identity, CPU inventory, guard controls and summary
+      if: always() && steps.nw55_authorize.outcome == 'success'
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw55-diagnostic-summary-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/nw55-measurement/*.json
         if-no-files-found: warn
         retention-days: 7

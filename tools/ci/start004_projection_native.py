@@ -893,16 +893,18 @@ def run(args, receipt, *, observer=None):
         packages, models, leaves = {}, {}, {}
         for role, source in sources.items():
             receipt["phase"] = "ordinary compile " + role
-            with progress.span(observer, "package-compile", role=role, deadline=deadline):
+            with progress.span(observer, "package-build", role=role, deadline=deadline):
                 output = args.out / (role + ".nwp")
-                host.command([sys.executable, ROOT / "tools/nodewerkc.py", "compile-package", source, output,
-                              "--dxc", args.dxc, "--report", args.out / (role + "-compile.json"),
-                              "--cache-dir", args.out / "shader-cache"], cwd=ROOT, log=args.out / (role + "-compile.log"),
-                             **({} if observer is None else {"observer": observer}))
-                packages[role] = output
-                models[role] = nwp.decode_package(output.read_bytes(), allow_dev=False)
-                if role not in ("linked", "legacy-color-linked", "actual-color-linked"):
-                    leaves[role] = direct_model(actual if role == "actual-color" else compiler.load_graph(source), models[role])
+                with progress.span(observer, "package-compile", role=role, deadline=deadline):
+                    host.command([sys.executable, ROOT / "tools/nodewerkc.py", "compile-package", source, output,
+                                  "--dxc", args.dxc, "--report", args.out / (role + "-compile.json"),
+                                  "--cache-dir", args.out / "shader-cache"], cwd=ROOT, log=args.out / (role + "-compile.log"),
+                                 **({} if observer is None else {"observer": observer}))
+                with progress.span(observer, "package-verify", role=role, deadline=deadline):
+                    packages[role] = output
+                    models[role] = nwp.decode_package(output.read_bytes(), allow_dev=False)
+                    if role not in ("linked", "legacy-color-linked", "actual-color-linked"):
+                        leaves[role] = direct_model(actual if role == "actual-color" else compiler.load_graph(source), models[role])
         with progress.span(observer, "shader-inspection", deadline=deadline):
             only_changed_role(models["legacy-color"], models["direct"], "RasterOutputCS", compiled=True)
             only_changed_role(models["direct"], models["disabled"], "RasterVS", compiled=True)

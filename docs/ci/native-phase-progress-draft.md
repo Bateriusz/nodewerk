@@ -106,3 +106,63 @@ the exact-source reader acquisition, unchanged acceptance inventory,
 watchdog/stop condition, failure retention and runner eligibility; the
 existing full integration is not a diagnostic retry loop. R2 production
 budget values and actual Windows process-tree cancellation remain separate.
+
+## Focused stock-budget measurement route (NW-55 candidate)
+
+Use the already registered Diagnostic Artifacts workflow, selecting branch
+nw-55/native-deadline-progress, its full current source SHA, and PR 221.
+This exact combination selects the separate nw55-native-measurement job;
+all other combinations keep the existing diagnostic-build route and its
+ordinary base-main authorization. The exception requires the open Draft
+and open parent #214 at the pinned base, exact same-repository head and tree,
+read-only permissions, full history, clean checkout and independently checked
+canonical manual plan before tool/cache setup. The plan is evidence of
+selection, not a request to execute or seal the canonical integration graph.
+
+Single windows-2025 runner, pinned toolchain/download-cache action and
+ordinary digest helper, fresh NW-04 build prerequisites and full Bunt 30-frame
+witness establish the reader on the same runner. The existing start004 and
+channels15 commands run serially, with opt-in sidecars, all 23/16 frames and
+the original predicates. A failed Bunt prerequisite blocks both. A stopped
+start004 does not block channels15 if its guard established retirement;
+missing/failed retirement does. No NW-01 unrelated tests, shipping builds,
+other demo witnesses or integration verdict are run by this diagnostic job.
+No change to the required job graph, canonical proof predicates or policy.
+
+Containment: before toolchain setup, the real Windows Job Object self-test
+checks success, nonzero child exit, leaked descendant and timeout of a
+running child/grandchild. The isolated Python bootstrap is assigned before
+its gate releases the actual stock command; breakaway is not permitted.
+The non-inherited Job Object handle kills remaining members on closure.
+Explicit retirement and zero active-process readback are required before
+starting another witness. Assignment failure is fail-closed. The parent
+reports first failure separately from cleanup failure. Candidate guard
+ceilings are 1560 s Bunt (1500 stock + 60), 420 s start004 (360 work + 30
+cleanup + 30), and 420 s channels15 (360 total + 60), each including a 10 s
+guard retirement reserve. Outer Actions step limits are 27/8/8 minutes,
+with a 75-minute job emergency ceiling for provisioning and all steps.
+These are bounded diagnostic containment envelopes, not predicted runtimes
+or proposed production budgets. A blocking OS call can still require the
+outer Actions cancellation fallback; no arithmetic-only Windows claim.
+
+The summary records exact identity, plan, measured Windows CIM logical CPU
+inventory, Python-visible count, package outer width one and linked inner
+shader width two, cache mode and unknown OS cache state. start004 now also
+separates package-build, compile subprocess and decode/reconstruction
+(package-verify); compare only matching categories, not the historical
+mixed package-compile duration. Per-invocation shader hit/miss counts remain
+unknown where the compiler does not retain them. The diagnostic summary
+requires all expected named package spans and captures, drained contiguous
+trace, exact receipts, reader/toolchain/adapter hashes and guard success.
+Stopped/missing/invalid evidence never becomes a complete measurement.
+Raw trace and stock receipt are kept separately per witness; artifacts
+include source SHA, run ID and attempt. No production budget qualification
+or integration success is asserted by a diagnostic result.
+
+This is a stock-budget baseline. It may still censor a stage at the
+existing deadline; a focused run reduces unrelated work, not the witness
+cost by itself. A further diagnostic-only bounded measurement policy (if
+needed to obtain completed durations), any numerical production budget or
+R2 runtime wiring still needs separate measured justification and review.
+Review the exact candidate route and complete the applicable CI preflight
+before dispatch. Do not retry the unchanged comprehensive CI.
