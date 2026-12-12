@@ -14,8 +14,8 @@ import time
 
 # Diagnostic start004 has three separate 360 s work windows, plus the
 # existing cleanup allowance and wrapper headroom. The canonical witness
-# still uses its single stock work window. Other guard ceilings are unchanged.
-CEILINGS = {"bunt": 1560, "start004": 1140, "channels15": 420}
+# still uses its single stock work window. channels15 uses the same three cumulative windows in the parallel lane.
+CEILINGS = {"bunt": 1560, "start004": 1140, "channels15": 1140}
 EVIDENCE_FOLDERS = {"bunt": "bunt-raster-native", "start004": "start004-projection-native",
                     "channels15": "channels15-native"}
 RESERVE = 10

@@ -35,7 +35,7 @@ import nwp_raster
 import bunt_film_native as capture
 import bunt_raster_native as host
 import native_phase_progress as progress
-from nw55_phase_budget import PhaseBudget
+from nw55_phase_budget import PhaseBudget, lane_mode, window
 from release_sample_delivery import raster_program_rows
 from theta_raster_witness import eligible_reader
 
@@ -839,13 +839,8 @@ def collect(reader, packages, folder, receipt, deadline, *, observer=None):
 
 @contextmanager
 def measurement_window(budget, name, stock_deadline, observer):
-    if budget is None:
-        yield stock_deadline
-        return
-    with progress.span(observer, name):
-        with budget.phase(name) as deadline:
-            host._command_deadline = deadline
-            yield deadline
+    with window(budget, name, stock_deadline, observer, host, progress) as deadline:
+        yield deadline
 
 
 def run(args, receipt, *, observer=None):
@@ -853,7 +848,8 @@ def run(args, receipt, *, observer=None):
     started = time.monotonic()
     stock_deadline = started + WORK_SECONDS
     budget = (PhaseBudget(started, WORK_SECONDS, clock=time.monotonic)
-              if getattr(args, "measurement_phase_budgets", False) else None)
+              if (getattr(args, "measurement_phase_budgets", False) or
+                  getattr(args, "phase_budgets", False)) else None)
     if observer is not None:
         observer.begin_work(started, budget.deadline if budget is not None else stock_deadline,
                             native_fence_ms=FENCE_MS)
@@ -868,7 +864,13 @@ def run(args, receipt, *, observer=None):
                                   "fixtures/nw06/raster-lighting/source-room-linked.nwgraph",
                                   "fixtures/nw06/raster-spatial/source-filter.nwgraph"),
                      "worktree differs from the qualified source")
-                reader, info = eligible_reader(args.reader_receipt, revision, tree, args.dxc)
+                if getattr(args, "phase_budgets", False):
+                    from nw55_parallel import transferred_reader
+                    reader, info = transferred_reader(args.reader_receipt, revision, tree, args.dxc)
+                    receipt["producer_adapter"] = info.get("producer_adapter")
+                    receipt["reader_bundle_sha256"] = os.environ["NW55_READER_DIGEST"]
+                else:
+                    reader, info = eligible_reader(args.reader_receipt, revision, tree, args.dxc)
                 receipt.update(revision=revision, tree=tree, reader_sha256=host.digest(reader), dxc_sha256=host.digest(args.dxc),
                                shared_reader_receipt_sha256=host.digest(args.reader_receipt), shared_raster_status=info["status"])
                 if "adapter" in info:
@@ -1032,6 +1034,10 @@ def run(args, receipt, *, observer=None):
             collect(reader, {role: packages[role] for role in ROLES}, args.out, receipt, deadline,
                     **({} if observer is None else {"observer": observer}))
             host.remaining(1)
+            if getattr(args, "phase_budgets", False):
+                from nw55_parallel import same_adapter_class
+                need(same_adapter_class(receipt.get("producer_adapter"), receipt["adapter"]),
+                     "consumer adapter class differs from reader producer")
         receipt["phase"] = "complete"
     finally:
         receipt["elapsed_work_seconds"] = round(time.monotonic() - started, 6)
@@ -1048,7 +1054,12 @@ def main():
                         help="opt in to parent-only NW-55 console and sidecar observations")
     parser.add_argument("--measurement-phase-budgets", action="store_true",
                         help="scoped NW-55 diagnostic only; not a production proof budget")
+    parser.add_argument("--phase-budgets", action="store_true",
+                        help="selected parallel integration or diagnostic lane")
     args = parser.parse_args()
+    if args.phase_budgets and args.measurement_phase_budgets:
+        parser.error("choose one phase-budget protocol")
+    mode = lane_mode("start004", args) if args.phase_budgets else None
     if args.measurement_phase_budgets and not (
             args.native_phase_progress and os.environ.get("NW55_PHASE_MEASUREMENT") == "1"
             and os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
@@ -1066,6 +1077,12 @@ def main():
                        measurement_phase_seconds=WORK_SECONDS,
                        integration_qualification=False, run_id=os.environ.get("GITHUB_RUN_ID"),
                        run_attempt=os.environ.get("GITHUB_RUN_ATTEMPT"))
+    if mode is not None:
+        receipt.update(format="nodewerk.start004-projection-native.phase-budgets.v2",
+                       lane_mode=mode, integration_qualification=False,
+                       work_seconds=3 * WORK_SECONDS, measurement_phase_seconds=WORK_SECONDS,
+                       plan_id=json.loads(os.environ["PLAN"])["id"],
+                       run_id=os.environ.get("GITHUB_RUN_ID"), run_attempt=os.environ.get("GITHUB_RUN_ATTEMPT"))
     observer = None
     if args.native_phase_progress:
         sink = None

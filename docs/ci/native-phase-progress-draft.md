@@ -221,3 +221,34 @@ uncensored measurements of the new route, guard Windows evidence, CI
 preflight, independent exact-head review and numerical production policy
 remain outstanding. Do not dispatch while #221 is stacked. Canonical
 integration must still verify the original proof contract.
+
+## Parallel candidate (supersedes the serial measurement route above)
+
+Owner requested the complete cross-runner architecture in one change.
+Both integration and Diagnostic Artifacts now use the same guarded reusable
+witness workflow. A single raster-base producer prepares and attests the
+reader, pinned toolchain and digest helper. Integration keeps the existing
+NW04, NW09, Bunt, Theta and Debris proofs on that base; the residual native
+job remains independent. Diagnostic producer requires passing Bunt first.
+The two selected witness jobs depend on the producer, never on each other.
+Each receives an immutable, attempt-bound reader bundle and runs on its own
+Windows runner. The final verifier independently checks the selected jobs,
+artifact identities and complete receipts. Diagnostic summary additionally
+requires complete phase traces. Historical delivery retains the old graph
+only when its authenticated plan does not contain the new roles.
+
+Both witnesses use 360 s prepare, 360 s verify, 360 s capture and 1080 s
+global work limits; channels15 charges cumulative active phase time across
+re-entry. Existing frame counts, predicates and per-frame fences are
+unchanged. Cleanup allowances remain 30 s start004 and 20 s channels15;
+the guard ceiling is 1140 s including 10 s retirement reserve. These are
+bounded initial numerical limits for qualification, not measured optimums.
+The witness step is bounded to 20 min and its runner job to 40 min.
+Native package compilation within a runner remains serial; do not infer
+safe inner parallelism from runner-level isolation. The base still includes
+its original raster proofs, so children wait for base completion. Actual
+critical path and runner capacity must be measured on the hosted platform.
+The previous main-based authorization, exact attempt custody and no
+integration qualification from diagnostics remain mandatory. No dispatch
+or merge while stacked; independent review and hosted qualification of the
+new graph remain required.

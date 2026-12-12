@@ -3142,6 +3142,244 @@ jobs:
     permissions:
       contents: read
       actions: read
+  windows-native-raster-base:
+    needs: [plan]
+    if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['windows-native-raster-base']
+    runs-on: windows-2025
+    timeout-minutes: 75
+    env:
+      PLAN: ${{ needs.plan.outputs.plan }}
+      CI_REVISION: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+      NODEWERK_STRICT_NATIVE: '1'
+    outputs:
+      reader_sha: ${{ steps.nw55_reader_seal.outputs.digest }}
+      reader_id: ${{ steps.nw55_reader_upload.outputs.artifact-id }}
+      reader_archive: ${{ steps.nw55_reader_upload.outputs.artifact-digest }}
+      receipt: ${{ steps.receipt.outputs.receipt }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Verify planned revision and tree
+      id: planned_native_source
+      run: python tools/ci/product_plan.py check
+    - name: Install test runner
+      run: python -m pip install pytest
+    - uses: ./.github/actions/windows-build
+      id: pinned_native_setup
+    - name: Enable the D3D12 debug layer for hosted validation
+      shell: pwsh
+      run: |
+        $capability = Get-WindowsCapability -Online |
+          Where-Object { $_.Name -like 'Tools.Graphics.DirectX*' } |
+          Select-Object -First 1
+        if ($null -eq $capability) {
+          Write-Error "The Windows Graphics Tools capability is unavailable; D3D12 validation cannot run."
+          exit 1
+        }
+        if ($capability.State -ne 'Installed') {
+          Add-WindowsCapability -Online -Name $capability.Name
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        }
+      if: fromJSON(needs.plan.outputs.plan).groups.core
+    - name: Build explicit NW-04 player/package artifacts
+      shell: pwsh
+      run: |
+        cmake --preset clang-cl-dev
+        cmake --build build/clang-cl-dev --target nw_package_player_fixture nodewerkc nw_graph_cli
+
+        # nw03_compiler.py intentionally keeps its frozen NW-07 compiler
+        # discovery contract. On GitHub's Windows image, generic "c++" maps
+        # to MinGW and can take longer than the helper's 120 s timeout.
+        # Prebuild the exact canonical digest CLI with the pinned clang-cl
+        # CMake toolchain and stage it at the cache path that nw03_compiler
+        # already recognizes. This avoids changing any frozen NW-07 input.
+        $graphCli = Get-ChildItem "build/clang-cl-dev" -Filter "nw_graph_cli.exe" -Recurse |
+          Select-Object -First 1
+        if ($null -eq $graphCli) {
+          Write-Error "Pinned nw_graph_cli.exe was not built."
+          exit 1
+        }
+        $env:NW03_PREBUILT_DIGEST_CLI = $graphCli.FullName
+        python -c "import hashlib, os, shutil, tempfile; from pathlib import Path; sources=[Path('src/graph/nw_graph.cpp'), Path('src/graph/nw_graph_cli.cpp')]; digest=hashlib.sha256(); [digest.update(source.read_bytes()) for source in sources]; target=Path(tempfile.gettempdir()) / ('nw03-nw02-digest-' + digest.hexdigest()[:16]) / 'nw_graph_cli.exe'; target.parent.mkdir(parents=True, exist_ok=True); shutil.copy2(Path(os.environ['NW03_PREBUILT_DIGEST_CLI']), target); print(f'Prepared canonical NW-02 digest helper: {target}')"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+        $fixture = Join-Path $PWD "build/clang-cl-dev/staging/package_player/nw_package_player_fixture.exe"
+        if (-not (Test-Path $fixture -PathType Leaf)) {
+          Write-Error "NW-04 player fixture was not built."
+          exit 1
+        }
+        $dxc = (Get-Command dxc -ErrorAction Stop).Source
+        $computePackage = Join-Path $env:RUNNER_TEMP "nw04-compute.nwp"
+        $displayPackage = Join-Path $env:RUNNER_TEMP "nw04-compute-display.nwp"
+        python tools/nodewerkc.py compile-package fixtures/graphs/nw03_math_noise.nwgraph $computePackage --dxc $dxc
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        python tools/nw04_fixture.py --from-package $computePackage --output $displayPackage
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        "NW04_FIXTURE=$fixture" | Out-File -FilePath $env:GITHUB_ENV -Append
+        "NW04_PACKAGE=$displayPackage" | Out-File -FilePath $env:GITHUB_ENV -Append
+      if: fromJSON(needs.plan.outputs.plan).groups.core
+    - name: Run required NW-09 native scheduler, post-chain presentation and real-DXC contracts
+      env:
+        NW04_ALLOW_SOFTWARE_ADAPTER: '1'
+        NW09_REQUIRE_NATIVE: '1'
+        NW09_REQUIRE_REAL_DXC: '1'
+      run: python -m pytest -v tests/test_nw09_export_and_package.py::test_history_hlsl_compiles_with_real_dxc_when_available tests/test_nw09_export_and_package.py::test_native_player_stateful_schedule_and_presentation_when_available tests/test_nw09_review_fixes.py::test_native_tonemap_chain_validation_when_available tests/test_nw09_review_fixes.py::test_native_bloom_tonemap_chain_validation_when_available
+      if: fromJSON(needs.plan.outputs.plan).groups.core
+    - name: Run required NW-04 native lifecycle and D3D12 validation
+      env:
+        NW04_ALLOW_SOFTWARE_ADAPTER: '1'
+      shell: pwsh
+      run: |
+        python tools/verify_nw04.py --mode Full --fixture "$env:NW04_FIXTURE" --package "$env:NW04_PACKAGE" --summary-json "$env:RUNNER_TEMP\nw04-full.json"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      if: fromJSON(needs.plan.outputs.plan).groups.core
+    - name: Run 30 bounded Bunt raster captures with the existing PackagePlayer reader
+      shell: pwsh
+      run: |
+        $dxc = (Get-Command dxc -ErrorAction Stop).Source
+        python tools/ci/bunt_raster_native.py --repo . --runtime-build build/clang-cl-dev --fixture "$env:NW04_FIXTURE" --dxc $dxc --bootstrap-provenance "$env:RUNNER_TEMP/nw01-bootstrap-provenance.json" --expected-revision $env:CI_REVISION --output "$env:RUNNER_TEMP/bunt-raster-native"
+        exit $LASTEXITCODE
+      if: fromJSON(needs.plan.outputs.plan).groups.core
+    - name: Upload bounded Bunt raster execution evidence
+      uses: actions/upload-artifact@v4
+      with:
+        name: bunt-raster-native-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: ${{ runner.temp }}/bunt-raster-native/
+        if-no-files-found: warn
+        retention-days: 7
+      if: always() && fromJSON(needs.plan.outputs.plan).groups.core
+    - name: Seal eligible reader and pinned digest helper for independent runners
+      id: nw55_reader_seal
+      if: >-
+        !cancelled() && steps.planned_native_source.outcome == 'success' && steps.pinned_native_setup.outcome == 'success' &&
+        (fromJSON(needs.plan.outputs.plan).jobs['windows-native-start004'] || fromJSON(needs.plan.outputs.plan).jobs['windows-native-channels15'])
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $cli = @(Get-ChildItem "build/clang-cl-dev" -Filter "nw_graph_cli.exe" -Recurse)
+        if ($cli.Count -ne 1) { throw 'Expected one pinned graph digest helper' }
+        python tools/ci/nw55_parallel.py stage-reader --mode integration --root "$env:RUNNER_TEMP/nw55-reader" --bunt "$env:RUNNER_TEMP/bunt-raster-native" --cli $cli[0].FullName
+        exit $LASTEXITCODE
+    - name: Upload immutable NW55 reader
+      id: nw55_reader_upload
+      if: always() && steps.nw55_reader_seal.outcome == 'success'
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw55-integration-reader-${{ env.CI_REVISION }}-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/nw55-reader/
+        if-no-files-found: error
+        retention-days: 7
+    - name: Attest NW55 reader ${{ github.run_id }} ${{ github.run_attempt }} ${{ steps.nw55_reader_upload.outputs.artifact-id }} ${{ steps.nw55_reader_upload.outputs.artifact-digest }} ${{ steps.nw55_reader_seal.outputs.digest }}
+      if: always() && steps.nw55_reader_upload.outcome == 'success' && steps.nw55_reader_seal.outcome == 'success'
+      shell: pwsh
+      env:
+        NW55_ID: ${{ steps.nw55_reader_upload.outputs.artifact-id }}
+        NW55_ARCHIVE: ${{ steps.nw55_reader_upload.outputs.artifact-digest }}
+        NW55_DIGEST: ${{ steps.nw55_reader_seal.outputs.digest }}
+      run: |
+        if ($env:NW55_ID -notmatch '^[1-9][0-9]*$' -or
+            $env:NW55_ARCHIVE -cnotmatch '^[0-9a-f]{64}$' -or
+            $env:NW55_DIGEST -cnotmatch '^[0-9a-f]{64}$') { throw 'Missing immutable NW55 upload identity' }
+    - name: Observe Theta source, reload and raster controls with the existing PackagePlayer reader
+      shell: pwsh
+      timeout-minutes: 12
+      run: |
+        $dxc = (Get-Command dxc -ErrorAction Stop).Source
+        python tools/ci/theta_raster_witness.py --reader-receipt "$env:RUNNER_TEMP/bunt-raster-native/receipt.json" --revision $env:CI_REVISION --dxc $dxc --out "$env:RUNNER_TEMP/theta-raster-native"
+        exit $LASTEXITCODE
+      if: >-
+        !cancelled() && fromJSON(needs.plan.outputs.plan).groups.core && fromJSON(needs.plan.outputs.plan).release_samples.theta
+    - name: Upload Theta raster image and measured attributes
+      uses: actions/upload-artifact@v4
+      with:
+        name: theta-raster-native-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: ${{ runner.temp }}/theta-raster-native/
+        if-no-files-found: warn
+        retention-days: 7
+      if: always() && fromJSON(needs.plan.outputs.plan).groups.core && fromJSON(needs.plan.outputs.plan).release_samples.theta
+    - name: Observe the retained Debris house and fragment receiver
+      shell: pwsh
+      timeout-minutes: 12
+      run: |
+        $dxc = (Get-Command dxc -ErrorAction Stop).Source
+        python tools/ci/debris_retained_native.py --reader "$env:RUNNER_TEMP/bunt-raster-native-reader-build/nodewerk-studio-preview.exe" --reader-receipt "$env:RUNNER_TEMP/bunt-raster-native/receipt.json" --bootstrap-provenance "$env:RUNNER_TEMP/nw01-bootstrap-provenance.json" --expected-revision $env:CI_REVISION --dxc $dxc --output "$env:RUNNER_TEMP/debris-retained-native"
+        exit $LASTEXITCODE
+      if: >-
+        !cancelled() && fromJSON(needs.plan.outputs.plan).groups.core &&
+        fromJSON(needs.plan.outputs.plan).release_samples['debris-village-study']
+    - name: Upload retained Debris native images and source binding
+      uses: actions/upload-artifact@v4
+      with:
+        name: debris-retained-native-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: ${{ runner.temp }}/debris-retained-native/
+        if-no-files-found: warn
+        retention-days: 7
+      if: >-
+        always() && fromJSON(needs.plan.outputs.plan).groups.core &&
+        fromJSON(needs.plan.outputs.plan).release_samples['debris-village-study']
+    - name: Observe two retained Debris images and their independent fragment clocks
+      id: debris_clothing_observation
+      if: >-
+        ${{ !cancelled() && steps.planned_native_source.outcome == 'success' &&
+            steps.pinned_native_setup.outcome == 'success' && fromJSON(needs.plan.outputs.plan).groups.core &&
+            fromJSON(needs.plan.outputs.plan).release_samples['debris-village-study'] }}
+      shell: pwsh
+      timeout-minutes: 12
+      run: |
+        "selected=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+        $dxc = (Get-Command dxc -ErrorAction Stop).Source
+        "attempted=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+        python tools/ci/debris_clothing_native.py --reader-receipt "$env:RUNNER_TEMP/bunt-raster-native/receipt.json" --revision $env:CI_REVISION --dxc $dxc --out "$env:RUNNER_TEMP/debris-clothing-native"
+        exit $LASTEXITCODE
+    - name: Retain the two-image Debris observations and their first failure
+      if: >-
+        ${{ always() && steps.debris_clothing_observation.outputs.selected == 'true' &&
+            steps.debris_clothing_observation.outputs.attempted == 'true' }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: debris-clothing-native-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/debris-clothing-native/
+        if-no-files-found: error
+        retention-days: 7
+    - name: Record exact-source completion
+      id: receipt
+      run: python tools/ci/product_plan.py receipt --job windows-native-raster-base
+  windows-native-start004:
+    needs: [plan, windows-native-raster-base]
+    if: always() && !cancelled() && needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['windows-native-start004'] && needs.windows-native-raster-base.outputs.reader_sha != ''
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/nw55-native-lane.yml
+    with:
+      role: start004
+      mode: integration
+      plan: ${{ needs.plan.outputs.plan }}
+      reader_owner: windows-native-raster-base
+      reader_id: ${{ needs.windows-native-raster-base.outputs.reader_id }}
+      reader_archive: ${{ needs.windows-native-raster-base.outputs.reader_archive }}
+      reader_sha: ${{ needs.windows-native-raster-base.outputs.reader_sha }}
+  windows-native-channels15:
+    needs: [plan, windows-native-raster-base]
+    if: always() && !cancelled() && needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['windows-native-channels15'] && needs.windows-native-raster-base.outputs.reader_sha != ''
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/nw55-native-lane.yml
+    with:
+      role: channels15
+      mode: integration
+      plan: ${{ needs.plan.outputs.plan }}
+      reader_owner: windows-native-raster-base
+      reader_id: ${{ needs.windows-native-raster-base.outputs.reader_id }}
+      reader_archive: ${{ needs.windows-native-raster-base.outputs.reader_archive }}
+      reader_sha: ${{ needs.windows-native-raster-base.outputs.reader_sha }}
   windows-native-proofs:
     needs:
     - plan
@@ -3533,7 +3771,8 @@ jobs:
           Add-WindowsCapability -Online -Name $capability.Name
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         }
-      if: fromJSON(needs.plan.outputs.plan).groups.core
+      if: >-
+        inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-native-raster-base":') && (fromJSON(needs.plan.outputs.plan).groups.core)
     - name: Build explicit NW-04 player/package artifacts
       shell: pwsh
       run: |
@@ -3570,14 +3809,16 @@ jobs:
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         "NW04_FIXTURE=$fixture" | Out-File -FilePath $env:GITHUB_ENV -Append
         "NW04_PACKAGE=$displayPackage" | Out-File -FilePath $env:GITHUB_ENV -Append
-      if: fromJSON(needs.plan.outputs.plan).groups.core
+      if: >-
+        inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-native-raster-base":') && (fromJSON(needs.plan.outputs.plan).groups.core)
     - name: Run required NW-09 native scheduler, post-chain presentation and real-DXC contracts
       env:
         NW04_ALLOW_SOFTWARE_ADAPTER: '1'
         NW09_REQUIRE_NATIVE: '1'
         NW09_REQUIRE_REAL_DXC: '1'
       run: python -m pytest -v tests/test_nw09_export_and_package.py::test_history_hlsl_compiles_with_real_dxc_when_available tests/test_nw09_export_and_package.py::test_native_player_stateful_schedule_and_presentation_when_available tests/test_nw09_review_fixes.py::test_native_tonemap_chain_validation_when_available tests/test_nw09_review_fixes.py::test_native_bloom_tonemap_chain_validation_when_available
-      if: fromJSON(needs.plan.outputs.plan).groups.core
+      if: >-
+        inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-native-raster-base":') && (fromJSON(needs.plan.outputs.plan).groups.core)
     - name: Run required NW-04 native lifecycle and D3D12 validation
       env:
         NW04_ALLOW_SOFTWARE_ADAPTER: '1'
@@ -3585,14 +3826,16 @@ jobs:
       run: |
         python tools/verify_nw04.py --mode Full --fixture "$env:NW04_FIXTURE" --package "$env:NW04_PACKAGE" --summary-json "$env:RUNNER_TEMP\nw04-full.json"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      if: fromJSON(needs.plan.outputs.plan).groups.core
+      if: >-
+        inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-native-raster-base":') && (fromJSON(needs.plan.outputs.plan).groups.core)
     - name: Run 30 bounded Bunt raster captures with the existing PackagePlayer reader
       shell: pwsh
       run: |
         $dxc = (Get-Command dxc -ErrorAction Stop).Source
         python tools/ci/bunt_raster_native.py --repo . --runtime-build build/clang-cl-dev --fixture "$env:NW04_FIXTURE" --dxc $dxc --bootstrap-provenance "$env:RUNNER_TEMP/nw01-bootstrap-provenance.json" --expected-revision $env:CI_REVISION --output "$env:RUNNER_TEMP/bunt-raster-native"
         exit $LASTEXITCODE
-      if: fromJSON(needs.plan.outputs.plan).groups.core
+      if: >-
+        inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-native-raster-base":') && (fromJSON(needs.plan.outputs.plan).groups.core)
     - name: Upload bounded Bunt raster execution evidence
       uses: actions/upload-artifact@v4
       with:
@@ -3600,18 +3843,12 @@ jobs:
         path: ${{ runner.temp }}/bunt-raster-native/
         if-no-files-found: warn
         retention-days: 7
-      if: always() && fromJSON(needs.plan.outputs.plan).groups.core
+      if: >-
+        inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-native-raster-base":') && (always() && fromJSON(needs.plan.outputs.plan).groups.core)
     - name: Observe start004 projection and neutral controls with the existing PackagePlayer reader
       id: start004_projection_observation
       if: >-
-        ${{ !cancelled() && steps.planned_native_source.outcome == 'success' &&
-            steps.pinned_native_setup.outcome == 'success' && fromJSON(needs.plan.outputs.plan).groups.core &&
-            (fromJSON(needs.plan.outputs.plan).release_samples.candytron ||
-             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/whole_film/candytron-start004-raster/start004-projection.nwgraph') ||
-             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/whole_film/candytron-start004-raster/source-authority.json') ||
-             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/whole_film/projection-translation/neutral.nwgraph') ||
-             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/whole_film/projection-translation/neutral-film.nwgraph') ||
-             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/whole_film/projection-translation/neutral-clock.song.json')) }}
+        inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-native-raster-base":') && (!cancelled() && steps.planned_native_source.outcome == 'success' && steps.pinned_native_setup.outcome == 'success' && fromJSON(needs.plan.outputs.plan).groups.core && (fromJSON(needs.plan.outputs.plan).release_samples.candytron || contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/whole_film/candytron-start004-raster/start004-projection.nwgraph') || contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/whole_film/candytron-start004-raster/source-authority.json') || contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/whole_film/projection-translation/neutral.nwgraph') || contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/whole_film/projection-translation/neutral-film.nwgraph') || contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/whole_film/projection-translation/neutral-clock.song.json')))
       shell: pwsh
       run: |
         "selected=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
@@ -3626,8 +3863,7 @@ jobs:
         exit $LASTEXITCODE
     - name: Retain start004 projection observations and their first failure
       if: >-
-        ${{ always() && steps.start004_projection_observation.outputs.selected == 'true' &&
-            steps.start004_projection_observation.outputs.attempted == 'true' }}
+        inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-native-raster-base":') && (always() && steps.start004_projection_observation.outputs.selected == 'true' && steps.start004_projection_observation.outputs.attempted == 'true')
       uses: actions/upload-artifact@v4
       with:
         name: start004-projection-native-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_attempt }}
@@ -3642,7 +3878,7 @@ jobs:
         python tools/ci/theta_raster_witness.py --reader-receipt "$env:RUNNER_TEMP/bunt-raster-native/receipt.json" --revision $env:CI_REVISION --dxc $dxc --out "$env:RUNNER_TEMP/theta-raster-native"
         exit $LASTEXITCODE
       if: >-
-        !cancelled() && fromJSON(needs.plan.outputs.plan).groups.core && fromJSON(needs.plan.outputs.plan).release_samples.theta
+        inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-native-raster-base":') && (!cancelled() && fromJSON(needs.plan.outputs.plan).groups.core && fromJSON(needs.plan.outputs.plan).release_samples.theta)
     - name: Upload Theta raster image and measured attributes
       uses: actions/upload-artifact@v4
       with:
@@ -3650,29 +3886,12 @@ jobs:
         path: ${{ runner.temp }}/theta-raster-native/
         if-no-files-found: warn
         retention-days: 7
-      if: always() && fromJSON(needs.plan.outputs.plan).groups.core && fromJSON(needs.plan.outputs.plan).release_samples.theta
+      if: >-
+        inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-native-raster-base":') && (always() && fromJSON(needs.plan.outputs.plan).groups.core && fromJSON(needs.plan.outputs.plan).release_samples.theta)
     - name: Observe channels15 colors, static lit consumers and BWSquare
       id: channels15_native
       if: >-
-        ${{ !cancelled() && fromJSON(needs.plan.outputs.plan).groups.core &&
-            (fromJSON(needs.plan.outputs.plan).release_samples.theta ||
-             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/neutral-colors.nwgraph') ||
-             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/neutral-colors-edited.nwgraph') ||
-             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/bwsquare-producer-source.nwgraph') ||
-             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/legacy-route-control.nwgraph') ||
-             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/source-spec.json') ||
-             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/neutral-static-lit.nwgraph') ||
-             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/neutral-static-lit-edited.nwgraph') ||
-             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/bwsquare-static-source.nwgraph') ||
-             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/static-lit-spec.json') ||
-             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/neutral-motion-lit.nwgraph') ||
-             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/bwsquare-motion-source.nwgraph') ||
-             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/motion-lit-spec.json') ||
-             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/neutral-two-point.nwgraph') ||
-             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/neutral-two-point-edited.nwgraph') ||
-             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/bwsquare-two-point-source.nwgraph') ||
-             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/two-light-spec.json')) &&
-            steps.planned_native_source.outcome == 'success' && steps.pinned_native_setup.outcome == 'success' }}
+        inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-native-raster-base":') && (!cancelled() && fromJSON(needs.plan.outputs.plan).groups.core && (fromJSON(needs.plan.outputs.plan).release_samples.theta || contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/neutral-colors.nwgraph') || contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/neutral-colors-edited.nwgraph') || contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/bwsquare-producer-source.nwgraph') || contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/legacy-route-control.nwgraph') || contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/source-spec.json') || contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/neutral-static-lit.nwgraph') || contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/neutral-static-lit-edited.nwgraph') || contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/bwsquare-static-source.nwgraph') || contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/static-lit-spec.json') || contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/neutral-motion-lit.nwgraph') || contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/bwsquare-motion-source.nwgraph') || contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/motion-lit-spec.json') || contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/neutral-two-point.nwgraph') || contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/neutral-two-point-edited.nwgraph') || contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/bwsquare-two-point-source.nwgraph') || contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/two-light-spec.json')) && steps.planned_native_source.outcome == 'success' && steps.pinned_native_setup.outcome == 'success')
       shell: pwsh
       timeout-minutes: 7
       run: |
@@ -3689,8 +3908,7 @@ jobs:
     - name: Upload channels15 color and static consumer evidence
       id: channels15_native_evidence
       if: >-
-        ${{ always() && steps.channels15_native.outputs.selected == 'true' &&
-            steps.channels15_native.outputs.attempted == 'true' }}
+        inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-native-raster-base":') && (always() && steps.channels15_native.outputs.selected == 'true' && steps.channels15_native.outputs.attempted == 'true')
       uses: actions/upload-artifact@v4
       with:
         name: channels15-native-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_attempt }}
@@ -3705,8 +3923,7 @@ jobs:
         python tools/ci/debris_retained_native.py --reader "$env:RUNNER_TEMP/bunt-raster-native-reader-build/nodewerk-studio-preview.exe" --reader-receipt "$env:RUNNER_TEMP/bunt-raster-native/receipt.json" --bootstrap-provenance "$env:RUNNER_TEMP/nw01-bootstrap-provenance.json" --expected-revision $env:CI_REVISION --dxc $dxc --output "$env:RUNNER_TEMP/debris-retained-native"
         exit $LASTEXITCODE
       if: >-
-        !cancelled() && fromJSON(needs.plan.outputs.plan).groups.core &&
-        fromJSON(needs.plan.outputs.plan).release_samples['debris-village-study']
+        inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-native-raster-base":') && (!cancelled() && fromJSON(needs.plan.outputs.plan).groups.core && fromJSON(needs.plan.outputs.plan).release_samples['debris-village-study'])
     - name: Upload retained Debris native images and source binding
       uses: actions/upload-artifact@v4
       with:
@@ -3715,14 +3932,11 @@ jobs:
         if-no-files-found: warn
         retention-days: 7
       if: >-
-        always() && fromJSON(needs.plan.outputs.plan).groups.core &&
-        fromJSON(needs.plan.outputs.plan).release_samples['debris-village-study']
+        inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-native-raster-base":') && (always() && fromJSON(needs.plan.outputs.plan).groups.core && fromJSON(needs.plan.outputs.plan).release_samples['debris-village-study'])
     - name: Observe two retained Debris images and their independent fragment clocks
       id: debris_clothing_observation
       if: >-
-        ${{ !cancelled() && steps.planned_native_source.outcome == 'success' &&
-            steps.pinned_native_setup.outcome == 'success' && fromJSON(needs.plan.outputs.plan).groups.core &&
-            fromJSON(needs.plan.outputs.plan).release_samples['debris-village-study'] }}
+        inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-native-raster-base":') && (!cancelled() && steps.planned_native_source.outcome == 'success' && steps.pinned_native_setup.outcome == 'success' && fromJSON(needs.plan.outputs.plan).groups.core && fromJSON(needs.plan.outputs.plan).release_samples['debris-village-study'])
       shell: pwsh
       timeout-minutes: 12
       run: |
@@ -3733,8 +3947,7 @@ jobs:
         exit $LASTEXITCODE
     - name: Retain the two-image Debris observations and their first failure
       if: >-
-        ${{ always() && steps.debris_clothing_observation.outputs.selected == 'true' &&
-            steps.debris_clothing_observation.outputs.attempted == 'true' }}
+        inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-native-raster-base":') && (always() && steps.debris_clothing_observation.outputs.selected == 'true' && steps.debris_clothing_observation.outputs.attempted == 'true')
       uses: actions/upload-artifact@v4
       with:
         name: debris-clothing-native-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_attempt }}
@@ -4323,6 +4536,9 @@ jobs:
     - windows-authoring
     - windows-film
     - windows-native-proofs
+    - windows-native-raster-base
+    - windows-native-start004
+    - windows-native-channels15
     - generated-runtime
     - gpu-runtime
     - gpu-bundles
@@ -4376,6 +4592,13 @@ jobs:
         needs = json.loads(os.environ["NEEDS"])
         plan = json.loads(os.environ["PLAN"])
         mode = os.environ["PORTABLE_MODE"]
+        native_roles = ("windows-native-raster-base", "windows-native-start004", "windows-native-channels15")
+        if not any(role in plan["jobs"] for role in native_roles):
+            if os.environ["HISTORICAL_NATIVE_SKIP"] != "true":
+                sys.exit("missing current native topology")
+            for role in native_roles:
+                if needs.pop(role, {}).get("result") != "skipped":
+                    sys.exit("historical native job unexpectedly executed: " + role)
         if mode not in {"v1", "v2"}:
             sys.exit("unknown portable execution protocol")
         required = "success" if mode == "v2" and plan["jobs"]["portable-contracts"] else "skipped"
@@ -4395,9 +4618,24 @@ jobs:
         NEEDS: ${{ toJSON(needs) }}
         GH_TOKEN: ${{ github.token }}
         PORTABLE_MODE: ${{ needs.plan.outputs.portable-mode }}
+        HISTORICAL_NATIVE_SKIP: ${{ inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-native-raster-base":') }}
         HISTORICAL_NW23_SKIP: ${{ inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-nw23-proof":') && needs.windows-nw23-proof.result == 'skipped' }}
         HISTORICAL_RELEASE_SAMPLES_SKIP: ${{ inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-release-samples":') && needs.windows-release-samples.result == 'skipped' }}
         HISTORICAL_WHOLE_FILM_SKIP: ${{ inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-whole-film-proof":') && needs.windows-whole-film-proof.result == 'skipped' }}
+    - name: Independently authenticate selected parallel native witness receipts
+      if: fromJSON(needs.plan.outputs.plan).jobs['windows-native-start004'] || fromJSON(needs.plan.outputs.plan).jobs['windows-native-channels15']
+      env:
+        NW55_NEEDS: ${{ toJSON(needs) }}
+        GH_TOKEN: ${{ github.token }}
+      run: python tools/ci/nw55_parallel.py rollup --mode integration --root build/nw55-final
+    - name: Retain parallel native rollup
+      if: always() && (fromJSON(needs.plan.outputs.plan).jobs['windows-native-start004'] || fromJSON(needs.plan.outputs.plan).jobs['windows-native-channels15'])
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw55-integration-rollup-${{ github.run_id }}-${{ github.run_attempt }}
+        path: build/nw55-final/summary.json
+        if-no-files-found: warn
+        retention-days: 7
     - name: Verify attempt-bound portable aggregate before downstream proof
       if: needs.plan.outputs.portable-mode == 'v2' && fromJSON(needs.plan.outputs.plan).jobs['portable-contracts']
       run: |

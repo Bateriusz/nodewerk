@@ -210,18 +210,29 @@ def expected_events(role, *, split=False):
                 start_verify()
                 sessions(SESSIONS[role])
         else:
-            need(role == "channels15" and not split, "unknown measurement role/mode")
-            leaf("reader-eligibility")
-            leaf("source-staging")
+            need(role == "channels15", "unknown measurement role")
+            from contextlib import nullcontext
+            def phase(name):
+                return span("measurement-" + name) if split else nullcontext()
             for stage, group in enumerate(CHANNEL_PACKAGES):
-                if stage:
-                    leaf("source-authority", group[0])
-                packages(group)
-                if stage == 0:
-                    leaf("dxc-probe-compile", "level0")
-                    leaf("package-verify", "level0")
+                with phase("prepare"):
+                    if stage:
+                        leaf("source-authority", group[0])
+                    else:
+                        leaf("reader-eligibility")
+                        leaf("source-staging")
+                    packages(group)
+                if stage != 2:
+                    with phase("verify"):
+                        if stage == 0:
+                            leaf("dxc-probe-compile", "level0")
+                            leaf("package-verify", "level0")
                 lo, hi = ((0, 3), (3, 6), (6, 8), (8, 10))[stage]
-                sessions(SESSIONS[role][lo:hi])
+                with phase("capture"):
+                    sessions(SESSIONS[role][lo:hi])
+            if split:
+                with phase("verify"):
+                    pass
     return events
 
 

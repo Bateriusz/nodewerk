@@ -181,7 +181,7 @@ def remove_leaf(rows, phase):
     rows[-1]["attempted_records"] = len(rows) - 1
 
 
-@pytest.mark.parametrize("role,split", [("start004", False), ("start004", True), ("channels15", False)])
+@pytest.mark.parametrize("role,split", [("start004", False), ("start004", True), ("channels15", False), ("channels15", True)])
 def test_complete_actual_observer_trace(tmp_path, role, split):
     path = tmp_path / "trace.jsonl"
     rows = trace_fixture(role, split=split)
@@ -199,7 +199,7 @@ def test_complete_actual_observer_trace(tmp_path, role, split):
         assert [r["tick"] for r in submits[8:13]] == [6000, 21000, 6000, 85434, 114782]
 
 
-@pytest.mark.parametrize("role,split", [("start004", True), ("channels15", False)])
+@pytest.mark.parametrize("role,split", [("start004", True), ("channels15", False), ("channels15", True)])
 @pytest.mark.parametrize("defect", ["missing-lifecycle", "missing-command", "missing-package",
                                    "wrong-tick", "wrong-ordinal", "reordered-frame", "displaced-frame"])
 def test_well_formed_but_wrong_inventory(tmp_path, role, split, defect):
@@ -227,7 +227,7 @@ def test_well_formed_but_wrong_inventory(tmp_path, role, split, defect):
     assert not measurement.trace_summary(path, role, split=split)["complete_inventory"]
 
 
-@pytest.mark.parametrize("role,split", [("start004", True), ("channels15", False)])
+@pytest.mark.parametrize("role,split", [("start004", True), ("channels15", False), ("channels15", True)])
 @pytest.mark.parametrize("defect", ["trailer", "sequence", "parent", "unfinished", "missing-elapsed",
                                    "reverse-elapsed", "duration", "work-origin", "work-remaining"])
 def test_trace_rejects_impossible_timing(tmp_path, role, split, defect):
@@ -420,3 +420,26 @@ def test_missing_receipts_cannot_pass(tmp_path, monkeypatch):
     summary = measurement.read(tmp_path / "summary.json")
     assert summary["bunt"] == "missing-or-invalid" and not summary["complete_witness_traces"]
     assert summary["integration_qualification"] is False and summary["production_budget_policy"] is False
+
+
+def test_cumulative_phase_budget_does_not_reset_and_preserves_first_fault():
+    from nw55_phase_budget import CumulativePhaseBudget, PHASES
+    now = [0.]
+    budget = CumulativePhaseBudget(0., 360., clock=lambda: now[0])
+    with budget.phase(PHASES[0]) as cutoff:
+        assert cutoff == 360.
+        now[0] = 330.
+    with budget.phase(PHASES[1]) as cutoff:
+        assert cutoff == 690.
+        now[0] = 350.
+    with budget.phase(PHASES[0]) as cutoff:
+        assert cutoff == 380.
+        now[0] = 379.
+    with pytest.raises(TimeoutError):
+        with budget.phase(PHASES[0]) as cutoff:
+            assert cutoff == 380.
+            now[0] = 380.
+    assert budget.first_fault == PHASES[0]
+    with pytest.raises(TimeoutError, match=PHASES[0]):
+        with budget.phase(PHASES[2]):
+            pytest.fail("fault allowed another phase")
