@@ -120,3 +120,10 @@ Bound available Windows concurrency and cost; record wall/runner-minutes,
 queue/provisioning/cache/CPU/RAM and complete qualified control.
 No full implementation PROCEED or MEASURE activation follows from this
 offline module. See existing NW54 issue #216 and Draft #217.
+
+The review fixture is also byte-pinned. The #1495 dispatch does not select
+the PR-only ray diagnostic; it remains a conditional responsibility for
+future PR routing. The logical graph includes both generated/GPU readiness
+owners and all unchanged selected portable/CPU/raster gates. These are
+logical availability edges, not permission to change Actions `needs` or
+eliminate the existing independent readiness and receipt checks.

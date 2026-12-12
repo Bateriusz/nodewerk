@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT / "ci/windows-parallel-topology-fixture.v1.json"
 STOCK_BLOB = "2113199089bc6eb8ec44f3d73d9b297fa30104c2"
 ACTION_BLOB = "cfa9c7c32898a539d730d81d64154ebf0f33d5e4"
+FIXTURE_BLOB = "e17b9b785ec0cbaa704c3b168a737eb6bcae88b4"
 OWNER_COUNTS = {"windows-production": 63, "windows-authoring": 55,
                 "windows-release-samples": 8, "windows-native-proofs": 63}
 NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,127}")
@@ -35,7 +36,9 @@ def git_blob(data):
 
 
 def read_fixture(path=FIXTURE):
-    data = json.loads(path.read_text(encoding="utf-8"))
+    raw = path.read_bytes()
+    require(git_blob(raw) == FIXTURE_BLOB, "review fixture changed")
+    data = json.loads(raw)
     require(data["schema"] == "nodewerk-windows-parallel-topology-review-v1",
             "unknown fixture")
     require(data["baseline"]["workflow_blob"] == STOCK_BLOB and
@@ -113,7 +116,6 @@ def layout(fixture, production_shards=3, sample_shards=4, *, production_weights=
         "production-readback": ["production-template"],
         "production-cube": ["plan"],
         "production-inspection": ["production-template"],
-        "production-ray-diagnostic": ["production-template"],
         "authoring-raster": ["production-template"],
         "authoring-studio": ["production-template"],
         "authoring-reconstruction": ["production-template"],
@@ -124,8 +126,10 @@ def layout(fixture, production_shards=3, sample_shards=4, *, production_weights=
         "native-buildchecks": ["plan"],
         "native-work-graphs": ["plan"],
         "native-isolated-wall": ["plan"],
-        "generated-runtime": ["native-generated"],
-        "gpu-runtime": ["native-gpu", "production-canonical"],
+        "generated-ready": ["native-generated"],
+        "generated-runtime": ["generated-ready"],
+        "gpu-ready": ["native-gpu", "production-canonical"],
+        "gpu-runtime": ["gpu-ready"],
         "windows-film": ["production-template", "native-gpu", "cpu-reference"],
     }
     prod_nodes = [f"production-native-{i+1}" for i in range(production["effective"])]
@@ -138,7 +142,8 @@ def layout(fixture, production_shards=3, sample_shards=4, *, production_weights=
     # This model represents logical artifact availability; it does not demand
     # a full producer-job dependency when an existing early authenticated marker works.
     deps["ci-verdict"] = [*sorted(set(deps) - set(prod_nodes) - set(sample_nodes)),
-        "portable-contracts", "portable-ancillary", "windows-whole-film-proof",
+        "plan", "cpu-reference", "portable-prep", "portable-debris", "portable-theta",
+        "portable-stairwell", "portable-contracts", "portable-ancillary", "windows-whole-film-proof",
         "windows-native-raster-base", "windows-native-start004", "windows-native-channels15",
         "windows-python-harness-a", "windows-python-harness-b"]
     for owner, requirements in deps.items():
@@ -148,6 +153,7 @@ def layout(fixture, production_shards=3, sample_shards=4, *, production_weights=
             "scope":scope, "baseline":fixture["baseline"], "execution_authorized":False,
             "production":production,"samples":samples,"dependencies":deps,
             "step_ownership":fixture["jobs"],
+            "conditional_pr_only_roles":["production-ray-diagnostic"],
             "retained_stock_routes":["historical-delivery","historical-pr70","nw23",
                                       "historical-audio","historical-raster"],
             "shared_inputs":["release-template (existing hash-bound payload)",

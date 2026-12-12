@@ -23,8 +23,12 @@ def test_comprehensive_partitions(p,s):
     assert any({"candytron-bunt-mixed","theta"}<=set(shard) for shard in result["samples"]["shards"])
     assert result["dependencies"]["production-readback"]==["production-template"]
     assert result["dependencies"]["authoring-compact"]==["production-template","production-canonical"]
-    assert "native-generated" in result["dependencies"]["generated-runtime"]
-    assert "native-gpu" in result["dependencies"]["gpu-runtime"]
+    assert result["dependencies"]["generated-ready"]==["native-generated"]
+    assert result["dependencies"]["generated-runtime"]==["generated-ready"]
+    assert "native-gpu" in result["dependencies"]["gpu-ready"]
+    assert result["dependencies"]["gpu-runtime"]==["gpu-ready"]
+    assert "production-ray-diagnostic" not in result["dependencies"]["ci-verdict"]
+    assert result["conditional_pr_only_roles"]==["production-ray-diagnostic"]
 
 
 @pytest.mark.parametrize("units,workers,weights", [
@@ -54,3 +58,10 @@ def test_historical_routes_are_not_silently_removed():
         f["scope"][key]=False
     with pytest.raises(ValueError):
         topology.verify_stock(b"foreign",b"foreign",f)
+
+
+def test_mutated_fixture_rejected(tmp_path):
+    f=tmp_path/"fixture.json"
+    f.write_bytes(topology.FIXTURE.read_bytes()+b"\n")
+    with pytest.raises(ValueError,match="fixture changed"):
+        topology.read_fixture(f)
