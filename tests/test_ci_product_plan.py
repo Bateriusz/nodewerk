@@ -1906,3 +1906,26 @@ def test_ordinary_integration_never_builds_shipping_demos_even_on_fallback():
     assert any(t["id"] == "nw14.hotel_corridor.native" for t in fallback["targets"])
     assert plan([], "workflow_dispatch", "production")["cube_player"]
     assert legacy_plan([], "schedule")["cube_player"]
+
+
+def test_split_windows_share_exact_command_bodies_without_changing_role_ownership():
+    ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    anchors = re.findall(r"(?m)^      run: &(ci_[a-z0-9_]+) \\|[-+]?\\s*$", ci)
+    aliases = re.findall(r"(?m)^      run: \\*(ci_[a-z0-9_]+)\\s*$", ci)
+    assert len(anchors) == len(set(anchors)) >= 20
+    assert set(anchors) == set(aliases)
+    for name in aliases:
+        assert ci.index("&" + name) < ci.index("*" + name)
+    for primary, split, prefix in (
+        ("windows-authoring", "windows-authoring-compact", "compact"),
+        ("windows-native-proofs", "windows-native-work-graphs", "work_graphs"),
+        ("windows-native-raster-base", "windows-native-proofs", "neutral_raster"),
+        ("windows-release-samples", "windows-release-samples-extra", "release_samples"),
+    ):
+        def block(role):
+            return re.split(r"(?m)^  [a-z][a-z0-9-]+:\\s*$",
+                            ci.split("\\n  " + role + ":\\n", 1)[1], maxsplit=1)[0]
+        assert "&ci_" + prefix + "_" in block(primary)
+        assert "*ci_" + prefix + "_" in block(split)
+        assert "receipt --job " + split in block(split)
+        assert "continue-on-error: true" not in block(split)

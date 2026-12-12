@@ -23,7 +23,7 @@ BIND = {"upload_id": "91", "archive_sha": "e" * 64, "payload_sha": "f" * 64}
 
 def role_job(role, bindings=BIND, *, attempt=2):
     marker = f"Attest portable upload {role} 12 {attempt} " + " ".join(bindings.values())
-    return {"name": role, "run_id": 12, "run_attempt": attempt, "status": "completed",
+    return {"name": transfer.job_name(role, ""), "run_id": 12, "run_attempt": attempt, "status": "completed",
             "conclusion": "success", "steps": [
                 {"name": "Upload immutable portable " + role, "number": 4,
                  "status": "completed", "conclusion": "success"},
@@ -179,7 +179,7 @@ def test_windows_authoring_restores_stock_diagnostic_and_native_commands():
     stock = ("    - name: Install test runner\n"
              "      run: python -m pip install pytest\n"
              "    - name: Check real Windows diagnostic and historical command behavior\n"
-             "      if: inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).groups.compact\n"
+             "      if: ${{ !fromJSON(needs.plan.outputs.plan).jobs['windows-authoring-compact'] && (inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).groups.compact) }}\n"
              "      run: python -m pytest -q tests/test_ci_diagnostic_command.py "
              "tests/test_ci_workflow_separation.py::test_historical_diagnostic_prefix_runs_the_original_command\n")
     assert stock in windows
@@ -200,3 +200,36 @@ def test_linux_controls_only_and_historical_source_remains_serial():
             "      if: needs.plan.outputs.portable-mode == 'v1'\n"
             "      run: python tools/ci/portable_tests.py") in portable
     assert "receipt --job portable-contracts" in portable
+
+
+def test_reusable_shard_identity_remains_exact_and_rejects_foreign_caller():
+    for role in transfer.partition.ROLES:
+        job = role_job(role)
+        assert transfer.attestation(role, BIND, IDENTITY, [job], "") == BIND
+        nested = {**job, "name": "candidate / " + job["name"]}
+        assert transfer.attestation(role, BIND, IDENTITY, [nested], "candidate / ") == BIND
+        for wrong in (role, "foreign / " + role, role + " / foreign"):
+            with pytest.raises(ValueError, match="successful producer"):
+                transfer.attestation(role, BIND, IDENTITY, [{**job, "name": wrong}], "")
+
+
+def test_portable_and_harness_callers_share_closed_workflows():
+    ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    portable = (ROOT / ".github/workflows/ci-portable-shard.yml").read_text(encoding="utf-8")
+    harness = (ROOT / ".github/workflows/ci-windows-harness.yml").read_text(encoding="utf-8")
+    for role in transfer.partition.ROLES:
+        caller = ci.split("\n  " + role + ":\n", 1)[1].split("\n  ", 1)[0]
+        assert "uses: ./.github/workflows/ci-portable-shard.yml" in caller
+        assert "role: " + role in caller and "needs: [plan, portable-prep]" in caller
+        assert "producers: ${{ toJSON(needs) }}" in caller
+        assert "runs-on:" not in caller
+    assert "name: ${{ inputs.role }}" in portable
+    assert "Attest portable upload ${{ inputs.role }}" in portable
+    assert "if: inputs.role == 'portable-debris'" in portable
+    assert 'portable_lane shard --role "$SHARD_ROLE"' in portable
+    for role in ("windows-python-harness-a", "windows-python-harness-b"):
+        caller = ci.split("\n  " + role + ":\n", 1)[1].split("\n  ", 1)[0]
+        assert "uses: ./.github/workflows/ci-windows-harness.yml" in caller
+        assert "role: " + role in caller and "needs: [plan]" in caller
+    assert "receipt --job $env:HARNESS_ROLE" in harness
+    assert "name: ${{ inputs.role }}" in harness

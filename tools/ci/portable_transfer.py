@@ -46,8 +46,16 @@ def prefix(identity):
     raise ValueError("unrecognized portable orchestration workflow")
 
 
+def job_name(role, prefix_name):
+    # A reusable shard adds one caller-job component. The direct producer,
+    # ancillary and aggregate names remain unchanged. Bind the complete name,
+    # not a loose suffix that could admit another job's evidence.
+    suffix = role + " / " + role if role in partition.ROLES else role
+    return prefix_name + suffix
+
+
 def current_job(role, identity, jobs, prefix_name):
-    owners = [job for job in jobs if job.get("name") == prefix_name + role]
+    owners = [job for job in jobs if job.get("name") == job_name(role, prefix_name)]
     job = owners[0] if len(owners) == 1 else {}
     if (job.get("run_id") != int(identity["run"])
             or job.get("run_attempt") != int(identity["attempt"])

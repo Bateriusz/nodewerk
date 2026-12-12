@@ -23,3 +23,7 @@ Neither the three-frame nor the full start004 scene proof is mandatory in curren
 ## Engine-only consolidation
 
 The three retired integration demo owners, their reader transfer and final reuse gate are removed, not disabled copies of the qualification workflows. The raster-base owner retains its neutral NW-04/NW-09 engine controls. Explicit historical redelivery retains its stock same-host commands; standalone diagnostic/qualification evidence is not part of ci-verdict. The compatibility adapter accepts absent new owners only for the authenticated v1 source route and genuinely skipped jobs.
+
+## Shared execution definitions
+
+The three Linux shards use one reusable workflow and the two independent Windows harness jobs use another. Callers preserve the required role IDs, immutable artifact outputs, permissions and exact source plan; the independently verified API job name includes the reusable caller component. The checker remains only on its original Linux owner. Repeated Windows PowerShell command bodies are exact YAML anchors/aliases, sharing 24 command definitions without changing job identities, step markers, guards, setup or the actual commands. This preserves per-step timing and explicit failure attribution without introducing extra checkout or provisioning work.
