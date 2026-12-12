@@ -630,6 +630,8 @@ def verify_build_facts(facts, plan, repo, *, native=False):
     # the verified digest helper. Their independent generated-player links
     # enable NW_GENERATED_PLAYER_AUDIO for the actual embedded score.
     audio = "OFF" if native else "ON"
+    need(facts["effective"].get("NW_CI_FAST_BUILD", "OFF") == "OFF",
+         "nonshipping fast template is not production evidence")
     need(all(facts["effective"].get(k) == v for k, v in {**release_inputs.EXPECTED, "NW_BUILD_AUDIO": audio}.items()),
          "build is not the pinned release configuration")
     keys = {"CMAKE_TOOLCHAIN_FILE", "CMAKE_CXX_COMPILER", "CMAKE_LINKER", "NW_DXC_EXECUTABLE", "CMAKE_MAKE_PROGRAM"}

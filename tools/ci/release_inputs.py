@@ -40,6 +40,8 @@ def cache_entries(root: Path) -> dict[str, tuple[str, str]]:
 
 def configuration(root: Path) -> dict:
     entries = cache_entries(root)
+    if entries.get("NW_CI_FAST_BUILD", ("BOOL", "OFF"))[1] != "OFF":
+        raise ValueError("nonshipping CI fast template cannot be admitted as a release input")
     for key, value in EXPECTED.items():
         if entries.get(key, (None, None))[1] != value:
             raise ValueError(f"release template configuration mismatch: {key}")

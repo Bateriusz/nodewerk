@@ -172,6 +172,36 @@ separate:
    A hosted pass does not satisfy an outstanding hardware gate; do not create
    a hardware gate for unrelated changes.
 
+### Native linking — owner policy
+
+Use one native link per generated executable specialization. Discover the
+actual PE imports from that image, finish the canonical manifest, then seal
+only its uniquely identified, read-only manifest-binding word. Validate the
+exact unchanged PE structure, import closure, hash and ordinary/frozen
+embedding contract; reject ambiguous, already sealed, signed or checksummed
+images and any change to generated executable semantics after import discovery.
+The unbound image rejects startup. Keep the final generated source and package
+checks, independent clean-build reproducibility and all dependency/hardening
+requirements. Identical deferred source in one private build tree is not
+rewritten; Ninja may reuse an unchanged link. Never reuse an independent proof
+arm's build directory or substitute a predicted import list.
+
+Ordinary neutral bounded film readbacks use the separate `nw07-ci-fast` preset:
+release semantics and security flags, but no link-time optimization. The
+specialized exporter only admits that template inside the nonshipping
+functional proof scope; release-input transfer refuses it. Real production
+exports, native UHD inspection, PE-size/elimination evidence, explicit
+qualification and shipping retain the pinned release toolchain and LTCG.
+MSVC /TIME is visible in hosted build logs; single-target generated links
+receive the parent-assigned build CPU budget (MSVC /CGTHREADS max 8), whereas
+independent Ninja link targets use one internal backend slot. Existing Clang
+ThinLTO builds use bounded backend threads and a private build-tree cache;
+never transfer a warm cache between independent proof arms. Do not select
+MSVC incremental LTCG for shipping or replace the pinned toolchain based on
+an unverified speed assumption; preserve cold production link determinism.
+No new benchmark matrix is necessary for these defaults. Compare ordinary CI attempt timing
+and actual correctness results before claiming measured acceleration.
+
 ### Hosted raster budget — owner policy
 
 Ordinary current-source integration selects the source-bound `bounded-v1`

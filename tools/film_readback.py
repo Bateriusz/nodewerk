@@ -12,6 +12,7 @@ import subprocess
 import time
 import film_fragments as fragments
 import nw03_compiler
+import nw05_export
 import nw13_artifact_measure as measure
 import nw13_film as film
 import nw13_physical_film as evidence
@@ -343,7 +344,17 @@ def run_hit_order(root,template,dxc):
 
 
 def run(root,template,dxc,revision,*,bounded=False):
+    if bounded:
+        with nw05_export.ci_functional_build():
+            return _run(root,template,dxc,revision,bounded=True)
+    return _run(root,template,dxc,revision,bounded=False)
+
+
+def _run(root,template,dxc,revision,*,bounded):
     if os.name!="nt":raise RuntimeError("requires real Windows D3D12")
+    config=nw05_export._template_build_configuration(template)
+    fast=config["NW_CI_FAST_BUILD"].upper()=="ON"
+    if fast and not bounded:raise ValueError("full raster qualification requires the production template")
     if revision!=subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip():raise ValueError("readback revision mismatch")
     width,height=HOSTED_EXTENT if bounded else (2560,1440)
     root.mkdir(parents=True,exist_ok=False)
@@ -393,6 +404,7 @@ def run(root,template,dxc,revision,*,bounded=False):
               "executable_sha256":evidence.sha(root/"export"/a.executable_name),"package_sha256":hashlib.sha256(a.package_bytes).hexdigest()}
     if bounded:
         verified["scope"]="bounded-engine"
+        verified["build_profile"]="ci-fast-no-lto" if fast else "release"
     verified["history_sample_reuse"]=run_history_cache(root/"history-cache",template,dxc)
     verified["stable_hit_order"]=run_hit_order(root/"hit-order",template,dxc)
     from film_media_proof import native as native_media

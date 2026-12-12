@@ -380,7 +380,8 @@ def test_same_source_manual_selector_preserves_plan_identity_and_records_actual_
     workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     dispatch = workflow.split("  workflow_dispatch:\n", 1)[1].split("  workflow_call:\n", 1)[0]
     assert "native_production_workers" in dispatch
-    assert "type: choice" in dispatch and "options: ['1', '2']" in dispatch
+    assert "type: choice" in dispatch and "options: ['auto', '1', '2']" in dispatch
+    assert "default: auto" in dispatch.split("native_production_workers:", 1)[1].split("film_build_workers:", 1)[0]
     assert "github.event_name == 'workflow_dispatch' && inputs.delivery == ''" in workflow
     assert "delivery != 'none' && '1'" in workflow
     import product_plan as pp

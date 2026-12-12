@@ -2925,10 +2925,18 @@ jobs:
         if-no-files-found: error
         include-hidden-files: true
         retention-days: 7
+    - name: Build nonshipping fast template for bounded functional readbacks
+      if: ${{ fromJSON(needs.plan.outputs.plan).groups.film && fromJSON(needs.plan.outputs.plan).hosted_render_policy == 'bounded-v1' }}
+      shell: pwsh
+      run: |
+        python tools/ci/profile_command.py --exec fast.configure cmake --preset nw07-ci-fast
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        python tools/ci/profile_command.py --exec fast.template cmake --build --preset nw07-ci-fast --target nw_procedural_image_player
+        exit $LASTEXITCODE
     - name: Execute bounded engine ray, particle, history, hit-order and media readbacks
       if: ${{ fromJSON(needs.plan.outputs.plan).groups.film && fromJSON(needs.plan.outputs.plan).hosted_render_policy == 'bounded-v1' }}
       shell: pwsh
-      run: python tools/ci/profile_command.py tools/film_readback.py --bounded --out build/bounded-engine-readback --template build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe --dxc (Get-Command dxc.exe).Source --revision $env:CI_REVISION
+      run: python tools/ci/profile_command.py tools/film_readback.py --bounded --out build/bounded-engine-readback --template build/nw07-ci-fast/staging/procedural_image_player/nw_procedural_image_player.exe --dxc (Get-Command dxc.exe).Source --revision $env:CI_REVISION
     - uses: actions/upload-artifact@v4
       if: ${{ fromJSON(needs.plan.outputs.plan).groups.film && fromJSON(needs.plan.outputs.plan).hosted_render_policy == 'bounded-v1' }}
       with:

@@ -424,7 +424,8 @@ def test_nw20_ci_builds_one_package_and_authenticates_the_same_executable():
     assert "export $selected.graph" in current and "--render-profile $renderProfile --cache-dir build/cube-profile-cache" in current
     assert current.count("--build --preset nw07-release")==1
     assert "$cubeTargets = @('nw_cube_player','nw_cube_player_1440p','nw_cube_player_2160p')" in current
-    assert "--target @cubeTargets --parallel 2" in current
+    assert "--target @cubeTargets" in current and "--parallel 2" not in current
+    assert windows.index("uses: ./.github/actions/windows-build") < windows.index("--target @cubeTargets")
     assert "foreach ($renderProfile in $selected.profiles)" in current and " --verify-assets" in current
     for role in ("1080p","1440p","2160p"):
         name=f"name: the-cube-{role}-"+"${{ fromJSON(needs.plan.outputs.plan).revision }}"
@@ -464,7 +465,7 @@ def test_nw21_whole_uhd_build_is_separate_and_restricted_to_its_approved_pr():
     for step in (build,upload):
         assert [line.strip() for line in step.splitlines() if line.strip().startswith("if:")]==[f"if: {condition}"]
     assert [line.strip() for line in build.splitlines() if "--build" in line]==[
-        "cmake --build --preset nw07-release --target nw_cube_probe_2160p --parallel 2"]
+        "cmake --build --preset nw07-release --target nw_cube_probe_2160p"]
     assert "prepare --assets build/cube-assets-2160p --output $assets --dxc $dxc" in build
     assert '-DNW_ENFORCE_PINNED_TOOLCHAIN=ON -DNW_BUILD_AUDIO=ON "-DNW21_PROBE_2160P=$assets"' in build
     assert "seal --assets $assets --exe build/nw07-release/nw_cube_probe_2160p.exe --bundle $bundle" in build

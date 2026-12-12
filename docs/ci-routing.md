@@ -41,7 +41,8 @@ is requested; it does not turn every edit into a full run. Reusable engine and i
 integration. Demo-specific hosted fidelity gates retire under the owner policy,
 without requiring an equivalent hosted rendering substitute.
 Ordinary current-source integration uses `hosted_render_policy=bounded-v1`:
-256x144 native ray/particle controls and existing small history/media witnesses,
+256x144 native ray/particle controls and existing small history/media witnesses
+using the nonshipping no-LTO nw07-ci-fast template,
 320x180 neutral Studio previews, and offline closed-section checks. Full QHD/FHD
 readbacks and repeated historical film qualification are not mandatory; explicit
 and historical delivery retain their original scope. See the hosted raster

@@ -41,6 +41,11 @@ job graph. Record the following in the PR before hosted qualification:
   Check that a new demo cannot add a mandatory hosted fidelity gate. Verify the
   complete collected ownership, exact explicit on-demand selector inventory and
   disjoint mandatory engine complement; no new tests are silently excluded.
+- [ ] Generated native artifacts link once, discover actual PE imports and
+  seal the unique read-only manifest binding; verify deterministic clean
+  builds, runtime rejection and dependency/security invariants. Nonshipping
+  fast functional templates cannot enter release inputs or production export.
+  Inspect linker timings and child CPU budget; no shared independent-arm cache.
 - [ ] For each mandatory capture, identify the reusable predicate, minimum
   raster, ticks, independent oracle/negative control and measured cost; verify
   actual captured dimensions. Keep full-raster, demo parity and physical
