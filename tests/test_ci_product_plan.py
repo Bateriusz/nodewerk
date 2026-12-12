@@ -866,7 +866,9 @@ def test_native_cpu_crops_only_route_through_manual_delivery():
     assert "native_cpu_reference" not in direct
     assert "native_cpu_reference:\n        type: boolean\n        default: false" in ci
     guard="inputs.native_cpu_reference && github.event_name == 'workflow_dispatch' && inputs.delivery == 'film-native'"
-    assert ci.count("NATIVE_CPU_REFERENCE: ${{ "+guard+" }}")==2
+    # The current native production split has its own guarded worker; the
+    # historical owner and independent verifier retain the same explicit guard.
+    assert ci.count("NATIVE_CPU_REFERENCE: ${{ "+guard+" }}")==3
     assert "@('--build-only')" in ci and "mode=(--build-only)" in ci
     assert 'test "$SOURCE" = "$GITHUB_SHA"' in ci
     assert "pull_request:" not in delivery and "workflow_dispatch:" in delivery
