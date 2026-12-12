@@ -82,6 +82,67 @@ def select(workers, jobs=None, *, independent_tasks):
     return ExportPolicy(workers, jobs, min(workers, independent_tasks), jobs, host)
 
 
+def windows_cpu_slots():
+    """Conservative budget from process affinity and the visible job CPU limit."""
+    if os.name != "nt":
+        return 1
+    try:
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.GetCurrentProcess.restype = wintypes.HANDLE
+        kernel.GetActiveProcessorGroupCount.restype = wintypes.WORD
+        if kernel.GetActiveProcessorGroupCount() != 1:
+            return 1
+        process = kernel.GetCurrentProcess()
+        mask, system = ctypes.c_size_t(), ctypes.c_size_t()
+        kernel.GetProcessAffinityMask.argtypes = [
+            wintypes.HANDLE, ctypes.POINTER(ctypes.c_size_t), ctypes.POINTER(ctypes.c_size_t)]
+        if not kernel.GetProcessAffinityMask(process, ctypes.byref(mask), ctypes.byref(system)):
+            return 1
+        slots = min(mask.value.bit_count(), os.cpu_count() or 1)
+        in_job = wintypes.BOOL()
+        kernel.IsProcessInJob.argtypes = [wintypes.HANDLE, wintypes.HANDLE, ctypes.POINTER(wintypes.BOOL)]
+        if not kernel.IsProcessInJob(process, None, ctypes.byref(in_job)):
+            return 1
+        if in_job.value:
+            # JOBOBJECT_CPU_RATE_CONTROL_INFORMATION (class 15).
+            rate = (wintypes.DWORD * 2)()
+            kernel.QueryInformationJobObject.argtypes = [
+                wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD,
+                ctypes.POINTER(wintypes.DWORD)]
+            if not kernel.QueryInformationJobObject(None, 15, ctypes.byref(rate), ctypes.sizeof(rate), None):
+                return 1
+            flags, value = rate
+            if flags & 1:
+                if flags & 4:
+                    cap = value
+                elif flags & 16:
+                    cap = value >> 16
+                else:
+                    return 1
+                if not 0 < cap <= 10000:
+                    return 1
+                slots = slots * cap // 10000
+        return max(1, min(4, slots))
+    except (AttributeError, OSError, ValueError):
+        return 1
+
+
+def select_auto(*, independent_tasks):
+    if independent_tasks < 1:
+        raise ValueError("controlled builds require independent work")
+    host = host_sample()
+    slots = min(windows_cpu_slots(), host.logical_cpus or 1)
+    total = host.ram_total_bytes or 0
+    available = host.ram_available_bytes or 0
+    if slots >= 4 and total >= 14 * GIB and available >= 8 * GIB:
+        workers, jobs = (2, 2) if independent_tasks >= 2 else (1, 4)
+    elif slots >= 2 and total >= 7 * GIB and available >= 4 * GIB:
+        workers, jobs = (2, 1) if independent_tasks >= 2 else (1, 2)
+    else:
+        workers, jobs = 1, 1
+    return ExportPolicy(workers, jobs, workers, jobs, host)
+
+
 def busy_percent(old, new):
     if old is None or new is None:
         return None

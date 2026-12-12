@@ -113,3 +113,19 @@ def test_real_cli_rejects_oversubscription_before_outputs(tmp_path, monkeypatch,
                        "--output-dir", str(tmp_path / "proof")])
         assert exc.value.code == 1 and "four nominal Ninja slots" in capsys.readouterr().err
     assert not (tmp_path / "build").exists() and not (tmp_path / "proof").exists()
+
+
+@pytest.mark.parametrize("slots,total,free,tasks,expected", [
+    (4, 16, 10, 4, (2, 2)),
+    (4, 16, 10, 1, (1, 4)),
+    (3, 16, 10, 4, (2, 1)),
+    (2, 8, 4, 1, (1, 2)),
+    (4, 16, 3, 4, (1, 1)),
+    (1, 16, 10, 4, (1, 1)),
+])
+def test_auto_build_policy_uses_visible_capacity(monkeypatch, slots, total, free, tasks, expected):
+    from ci import native_budget as budget
+    monkeypatch.setattr(budget, "windows_cpu_slots", lambda: slots)
+    monkeypatch.setattr(budget, "host_sample", lambda: budget.HostSample(4, total * budget.GIB, free * budget.GIB))
+    policy = budget.select_auto(independent_tasks=tasks)
+    assert (policy.workers, policy.jobs) == expected

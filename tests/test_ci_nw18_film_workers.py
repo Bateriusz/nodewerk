@@ -303,12 +303,12 @@ def test_explicit_delivery_policy_does_not_opt_in_film_and_manual_policy_does_no
     assert "default: '1'" in film_choice and "default: '2'" in native_choice
     assert film.count("NW18_FILM_BUILD_WORKERS:") == 1
     assert "delivery != 'none' && 'legacy'" in film
-    assert "github.event_name == 'workflow_dispatch' && inputs.delivery == '' && inputs.film_build_workers) || '1'" in film
-    assert "inputs.native_production_workers) || '2'" in workflow
+    assert "github.event_name == 'workflow_dispatch' && inputs.delivery == '' && inputs.film_build_workers) || 'auto'" in film
+    assert "inputs.native_production_workers) || 'auto'" in workflow
     assert "film_build_jobs:" in dispatcher and "native_build_jobs:" in dispatcher
     assert "options: ['1', '2', '4']" in dispatcher
-    assert "NW18_FILM_BUILD_JOBS:" in film and "inputs.film_build_jobs) || '2'" in film
-    assert "NW18_NATIVE_BUILD_JOBS:" in workflow and "inputs.native_build_jobs) || '2'" in workflow
+    assert "NW18_FILM_BUILD_JOBS:" in film and "inputs.film_build_jobs) || 'auto'" in film
+    assert "NW18_NATIVE_BUILD_JOBS:" in workflow and "inputs.native_build_jobs) || 'auto'" in workflow
     sys.path.insert(0, str(ROOT / "tools/ci"))
     import product_plan as pp
     event = tmp_path / "event.json"
