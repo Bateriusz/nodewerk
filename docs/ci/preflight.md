@@ -112,6 +112,13 @@ See [AGENTS.md](../../AGENTS.md) and [Product CI](../architecture/0011-product-c
 - [ ] Check the shared NW-02 helper is authenticated against the current source, exact producer payload, local pinned tools and golden vectors before use. No foreign CMake state or independent clean-build arm reuse.
 - [ ] Route NW-01 independent build qualification by build inputs; comprehensive and unknown-diff runs retain it.
 - [ ] Keep the four-frame neutral spatial runtime witness in the current core raster owner; verify source/tool/reader hashes, scalar positive and stale-A negative, exact hot/cold bytes, INIT counts, bounded phase/command and first-failure evidence. Historical authored Bunt qualification remains separate.
+- [ ] Verify current NW-11 integration and GPU delivery select the physical-only
+  Mesh/Ray allocation, retain both exact independent artifact builds/bindings
+  and all four supported Common/fallback command smokes, and require both
+  explicit dispositions at verdict. Verify older source plans retain their
+  original optional route; no PASS or unsupported classification for unrun
+  specialized hardware operations. Check both GPU bundle owners and record
+  pending applicable physical evidence separately.
 - [ ] Audit disjoint portable shards, 23 + 12 + residual 10 Windows harness nodes, authenticated reusable-workflow job identities, and exact-source receipts.
 - [ ] Check the explicit start004 qualifier's same-host reader, source and archive inventory, independent timing receipt, exclusive cutoff, per-frame fences and Windows process-tree retirement.
 - [ ] Validate historical delivery with its authenticated source and original contract; only genuinely skipped absent owners may be omitted.

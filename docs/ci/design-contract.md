@@ -172,6 +172,39 @@ separate:
    A hosted pass does not satisfy an outstanding hardware gate; do not create
    a hardware gate for unrelated changes.
 
+### NW-11 specialized execution — owner-approved allocation
+
+For current integration and current GPU artifact delivery, select the
+source-bound `physical-required-v1` NW-11 policy when `gpu-runtime` is
+required. Preserve both independent native builds, the real complete
+canonical package, specialized DXIL, PE and dependency verification,
+capability/unsupported/negative contracts and the four serial Common/fallback
+command smoke launches. These existing smoke launches establish bounded
+command retirement, not image fidelity or a physical result. A failed
+required Common/fallback launch remains red. The legacy optional loop
+remains only for authenticated older sources whose plans predate this
+allocation.
+
+Do not execute the full FHD NW-11 Mesh Shader or inline DXR production
+paths on hosted CPU CI. Record both roles explicitly as
+`NOT_RUN/PHYSICAL_REQUIRED`, never PASS or UNSUPPORTED. Both independently
+built and inspected specialized executables must exist before disposition;
+the final verdict requires both job outputs as well as the ordinary
+exact-source completion receipt. Preserve original full-size packages,
+both independent GPU validation bundles, their offline verification and
+existing physical collection/verification tools. Actual optional capability,
+specialized command execution, image correctness and applicable performance
+remain physical obligations on eligible RTX hardware when claimed. A green
+hosted verdict does not close an applicable hardware gate.
+
+This is the narrow role transfer authorized by the owner in #222, applying
+the earlier NW-48/NW-49 rules and NW-52 (#177) allocation. The retained
+Common/fallback smoke is not the independent selected-adapter/image
+qualification proposed in #179; do not claim that broader work complete.
+Preserve the first failure in CI #1502 (run 49031958693, gpu-runtime
+150819694498, ExecutionFenceTimeout) without claiming the driver-level
+cause is known. No runtime timeout change, new workflow, or physical dispatch.
+
 ### Native linking — owner policy
 
 Use one native link per generated executable specialization. Discover the

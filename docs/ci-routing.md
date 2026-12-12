@@ -83,6 +83,15 @@ ordinary archives; Bunt/Theta native-image companion archives are not required
 in the current hosted plan. Historical exact-source redelivery keeps its
 original receipt and validation rules.
 
+The current NW-11 `gpu-runtime` job retains both independent native builds
+and verified canonical/specialized PE/NWP/DXIL binding, four Common/fallback
+command smokes and the existing capability/negative contracts. Its two
+specialized execution outputs are `NOT_RUN/PHYSICAL_REQUIRED`; the
+source-bound `physical-required-v1` plan and final verdict require both.
+The old FHD Mesh/Ray WARP loop is historical-source compatibility only.
+Both current `gpu` artifact bundles remain independently built and
+verified for physical RTX; no hardware acceptance is inferred from delivery.
+
 Ordinary native and film export, PR Build, production and direct CI CMake
 builds use the runner's detected budget; memory may reduce concurrent native
 build slots. The two independent Windows harness jobs use audited allocated-N

@@ -55,6 +55,8 @@ CHANNELS15_INPUTS = frozenset({
 NATIVE_HARNESS_JOBS = ('windows-python-harness-a', 'windows-python-harness-b')
 NATIVE_RASTER_BASE = 'windows-native-raster-base'
 HOSTED_VERIFICATION_POLICY = 'engine-only-v1'
+NW11_SPECIALIZED_POLICY = "physical-required-v1"
+NW11_PHYSICAL_REQUIRED = "NOT_RUN/PHYSICAL_REQUIRED"
 NATIVE_WITNESSES = {'start004': 'windows-native-start004', 'channels15': 'windows-native-channels15'}
 
 
@@ -307,6 +309,10 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
               "routing_error":bad_diff or ("impact map unavailable; comprehensive safety fallback" if result.error else None)}
     if not legacy_demo:
         record["verification_policy"] = HOSTED_VERIFICATION_POLICY
+        if jobs["gpu-runtime"]:
+            # Applies equally to current integration and explicit GPU artifact
+            # delivery; older source planners retain their original contract.
+            record["nw11_specialized_policy"] = NW11_SPECIALIZED_POLICY
     if engine_only:
         # Explicit, source-bound policy; historical plans keep their evidence requirements.
         record["hosted_render_policy"] = "bounded-v1"
@@ -469,6 +475,10 @@ def require_job(plan,needs,name):
     outputs=needs[name].get("outputs",{})
     if outputs.get("receipt")!=digest([plan["id"],name,plan["revision"],plan["tree"]]):
         raise ValueError(f"{name}: missing or stale completion receipt")
+    if name=="gpu-runtime" and plan.get("nw11_specialized_policy") == NW11_SPECIALIZED_POLICY:
+        for role in ("mesh", "ray"):
+            if outputs.get(role + "_execution") != NW11_PHYSICAL_REQUIRED:
+                raise ValueError(f"{name}: missing or invalid {role} physical-only allocation")
     payloads=[]
     if name=="windows-production":
         if plan["groups"]["native"] and not plan["jobs"].get("windows-production-native"):
@@ -577,6 +587,8 @@ def main():
                       f'score `{target["score_sha256"]}` / {target["end"]} frames. Hosted offline checks only.',file=f)
             if plan["jobs"][WHOLE_FILM_JOB]:
                 print(f'- Whole-film proof: native exports of `{WHOLE_FILM_GRAPH}` ({WHOLE_FILM_ROLE}) and Rings ({FILM_DXR_ROLE}); hosted software only',file=f)
+            if plan.get("nw11_specialized_policy") == NW11_SPECIALIZED_POLICY:
+                print('- NW-11 Mesh/Ray: offline build/binding on hosted CI; specialized execution assigned to physical RTX.',file=f)
             if plan["nw45_rounded_rect_proof"]:
                 print('- NW-45 Common observation: sixteen rounded-rectangle swatches and both isolated north-wall ray views at 160×90.',file=f)
             if plan["cube_player"]:

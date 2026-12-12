@@ -3997,6 +3997,8 @@ jobs:
       CI_REVISION: ${{ fromJSON(needs.plan.outputs.plan).revision }}
     outputs:
       receipt: ${{ steps.receipt.outputs.receipt }}
+      mesh_execution: ${{ steps.nw11_allocation.outputs.mesh }}
+      ray_execution: ${{ steps.nw11_allocation.outputs.ray }}
     steps:
     - uses: actions/checkout@v4
       with:
@@ -4046,7 +4048,30 @@ jobs:
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     - name: Exercise headless common and fallback D3D12 commands on WARP
       run: python tools/nw11_warp_smoke.py --executables build/nw11-artifacts --output build/nw11-warp
+    - name: Record NW-11 specialized execution assigned to physical RTX
+      id: nw11_allocation
+      if: fromJSON(needs.plan.outputs.plan).nw11_specialized_policy == 'physical-required-v1'
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        "### NW-11 specialized execution allocation" >> $env:GITHUB_STEP_SUMMARY
+        foreach ($role in @("mesh", "ray")) {
+          # Both independent builds have already passed canonical package
+          # binding and specialization inspection. Do not execute these
+          # hardware-dependent production paths on a hosted CPU runner.
+          foreach ($dir in @("build/nw11-artifacts", "build/nw11-artifacts/independent")) {
+            if (-not (Test-Path "$dir/nw11_optional_$role.exe" -PathType Leaf)) {
+              throw "Missing independently built and bound NW-11 $role executable in $dir"
+            }
+          }
+          Write-Host "NW-11 ${role}: NOT_RUN/PHYSICAL_REQUIRED"
+          "${role}=NOT_RUN/PHYSICAL_REQUIRED" >> $env:GITHUB_OUTPUT
+          "- ${role}: NOT_RUN/PHYSICAL_REQUIRED; physical evidence remains pending when applicable." >> $env:GITHUB_STEP_SUMMARY
+        }
     - name: Exercise headless advanced paths on WARP and check absent features
+      # Compatibility for exact older source plans only. Current selected
+      # plans independently declare the physical allocation in product_plan.
+      if: fromJSON(needs.plan.outputs.plan).nw11_specialized_policy != 'physical-required-v1'
       shell: pwsh
       run: |
         foreach ($name in @("nw11_optional_mesh", "nw11_optional_ray")) {

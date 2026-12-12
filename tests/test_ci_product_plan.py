@@ -31,6 +31,9 @@ def states(p):
         needs["windows-production-native"]["outputs"]["product"]="1"*64
     if pp.release_samples.SHARD_JOB in needs:
         needs[pp.release_samples.SHARD_JOB]["outputs"].update(samples="c"*64,samples_id="120")
+    if p.get("nw11_specialized_policy") == pp.NW11_SPECIALIZED_POLICY:
+        needs["gpu-runtime"]["outputs"].update(mesh_execution=pp.NW11_PHYSICAL_REQUIRED,
+                                               ray_execution=pp.NW11_PHYSICAL_REQUIRED)
     return needs
 
 START004_INPUTS = (
@@ -1323,6 +1326,65 @@ def test_generated_and_gpu_runtime_wait_only_for_qualified_early_uploads():
         assert "    - "+short+"-ready" in block("ci-verdict") and "    - "+host in block("ci-verdict")
     assert "Ready generated " in block("windows-native-proofs") and "Ready canonical " in block("windows-production")
     assert block("windows-production").split("runs-on:")[0].count("    - ")==1  # only plan; no all-producer barrier
+
+def test_nw11_specialized_execution_is_physical_only_on_current_sources():
+    current = (plan(["src/nw11/render/nw11_scene_harness.cpp"]),
+               plan([], "workflow_dispatch"), plan([], "workflow_dispatch", "gpu"),
+               plan(["src/player/package_player.cpp"], profile="gpu"))
+    for p in current:
+        assert p["jobs"]["gpu-runtime"] and p["jobs"]["gpu-ready"]
+        assert p["jobs"]["windows-native-proofs"] and p["jobs"]["windows-production"]
+        assert p["nw11_specialized_policy"] == pp.NW11_SPECIALIZED_POLICY
+        assert p["jobs"]["gpu-bundles"] == (p["delivery"] == "gpu")
+        assert p["jobs"]["verify-delivered-gpu"] == (p["delivery"] == "gpu")
+        pp.verdict(p, states(p))
+        for role in ("mesh", "ray"):
+            key = role + "_execution"
+            for invalid in (None, "", "PASS", "UNSUPPORTED", "NOT_RUN"):
+                bad = states(p)
+                if invalid is None:
+                    del bad["gpu-runtime"]["outputs"][key]
+                else:
+                    bad["gpu-runtime"]["outputs"][key] = invalid
+                with pytest.raises(ValueError, match=f"{role} physical-only allocation"):
+                    pp.verdict(p, bad)
+        bad = states(p)
+        bad["gpu-runtime"]["result"] = "failure"
+        with pytest.raises(ValueError, match="gpu-runtime: required=True, actual=failure"):
+            pp.verdict(p, bad)
+    assert "nw11_specialized_policy" not in plan(["README.md"])
+    historical = legacy_plan([], "workflow_dispatch", "gpu")
+    assert historical["jobs"]["gpu-runtime"] and "nw11_specialized_policy" not in historical
+    pp.verdict(historical, states(historical))
+
+    workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+    runtime = workflow.split("\n  gpu-runtime:\n", 1)[1].split("\n  gpu-bundles:\n", 1)[0]
+    steps = runtime.split("\n    - name: ")
+    physical = next(s for s in steps if s.startswith("Record NW-11 specialized execution"))
+    legacy = next(s for s in steps if s.startswith("Exercise headless advanced paths"))
+    selector = "fromJSON(needs.plan.outputs.plan).nw11_specialized_policy"
+    assert f"if: {selector} == '{pp.NW11_SPECIALIZED_POLICY}'" in physical
+    assert f"if: {selector} != '{pp.NW11_SPECIALIZED_POLICY}'" in legacy
+    for p in (*current, historical):
+        matches = p.get("nw11_specialized_policy") == pp.NW11_SPECIALIZED_POLICY
+        assert matches == (p is not historical)
+    assert "--headless" not in physical and "--benchmark-json" not in physical
+    assert 'foreach ($role in @("mesh", "ray"))' in physical
+    assert "build/nw11-artifacts/independent" in physical and "-PathType Leaf" in physical
+    assert pp.NW11_PHYSICAL_REQUIRED in physical
+    assert "steps.nw11_allocation.outputs.mesh" in runtime
+    assert "steps.nw11_allocation.outputs.ray" in runtime
+    assert runtime.count("python tools/nw11_embed_production.py") == 2
+    assert runtime.index("python tools/nw11_warp_smoke.py") < runtime.index("id: nw11_allocation")
+    assert runtime.index("id: nw11_allocation") < runtime.index("Upload the production-package-bound executables")
+    assert runtime.index("Upload the production-package-bound executables") < runtime.index("receipt --job gpu-runtime")
+    assert "--allow-software --headless" in legacy
+    bundles = workflow.split("\n  gpu-bundles:\n", 1)[1].split("\n  verify-delivered-gpu:\n", 1)[0]
+    assert "    - gpu-runtime" in bundles
+    assert "variant: nw11_optional_mesh.exe" in bundles and "variant: nw11_optional_ray.exe" in bundles
+    assert "Build and compare validation bundles from both independent native builds" in bundles
+    assert "python tools/nw11_verify.py bundle" in bundles
+
 
 def test_gpu_readiness_entry_requires_both_original_exact_artifact_ids(tmp_path,monkeypatch):
     import io
