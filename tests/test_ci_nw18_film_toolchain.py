@@ -4,6 +4,7 @@ import copy
 import hashlib
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -236,7 +237,9 @@ def test_audited_film_preparation_and_selected_shader_lowering_do_not_invoke_amb
 
 def test_workflow_opt_in_targets_only_film_and_leaves_existing_proofs_and_lanes():
     text = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-    film = text.split("\n  windows-film:\n", 1)[1].split("\n  windows-native-proofs:\n", 1)[0]
+    # End at the next sibling YAML job, not a historically adjacent job.
+    film = re.split(r"(?m)^  [a-z][a-z0-9-]+:[ \t]*$",
+                    text.split("\n  windows-film:\n", 1)[1], maxsplit=1)[0]
     assert film.count("uses: ./.github/actions/windows-build") == 1
     assert "inputs.source == '' && inputs.delivery == ''" in film
     assert "fromJSON(needs.plan.outputs.plan).delivery == 'none'" in film

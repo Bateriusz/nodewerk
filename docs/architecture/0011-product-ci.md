@@ -547,3 +547,32 @@ and nested CLI timings together with the whole Studio step; compare actual
 proof checks, output hashes, both links per export, and total job/runner-minutes.
 No improvement is established by removing a compiler line from one span
 or by an offline fixture.
+
+## NW-55 proposed refinement of native proof ownership
+
+Draft PR #221 changes the current-source native execution graph, not the
+historical observations in this ADR. See the [candidate routing table](../ci-routing.md#nw-55-parallel-native-and-windows-harness-candidate)
+and [CI contract](../ci/design-contract.md#nw-55-parallel-native-candidate).
+The retained raster-base owns the reader build and other raster proofs;
+start004 and channels15 each run on a separate Windows runner against the
+same immutable authenticated reader/toolchain input. The residual native
+owner remains independent. Two additional Windows runner jobs execute 23
+and 12 of the previous 45 Python harness nodes; 10 remain with the native
+owner, including real platform operations and the existing skip control.
+The exact inventory, proof predicates and historical delivery contracts
+remain required; this is not an increase in supported same-host workers.
+
+Initial candidate preparation/verification/capture allocations were 360 s
+each. The #1495 channels15 repair proposes 540/180/360 s instead, with
+unchanged 1080 s work and separate 1140 s containment envelope. start004
+remains 360/360/360. See the measurement record; this is not adopted policy.
+Do not infer a production deadline, physical performance or a matched CI
+speedup from those values. #1494 (447ddc6, attempt 1) showed concurrent
+witness execution and 23/23, 16/16 child frame acceptance; both selected
+jobs nevertheless failed the outer guard with descendants-after-exit.
+The final verdict must preserve this failure. #1495 (f82df2c, attempt 1)
+is a different manually dispatched regression; observe its actual complete
+outcome before drawing comparisons. Independent exact-head design/review,
+applicable preflight, hosted qualification, and owner integration/adoption
+remain required. The [measurement record](../ci/native-phase-progress-draft.md)
+retains the original evidence and open investigation.

@@ -48,3 +48,33 @@ owns the capacity, evidence and historical compatibility rules.
 The shared portable payload cache is never a build result.
 See the current [impact map](../ci/impact-map.v1.json), [test ownership](../ci/test-ownership.v1.json)
 and [reviewed node inventory](../ci/required-portable-nodes.txt) for executable details.
+
+## NW-55 parallel native and Windows harness candidate
+
+Status: Draft PR #221 on top of NW-53 #214; pending exact-head reviews,
+preflight, hosted qualification and owner integration/adoption. The executable
+candidate routing is described here; the effective main contract is unchanged
+until the adoption rule in AGENTS.md is satisfied.
+
+| Owner (current-source plan) | Dependency and responsibility |
+| --- | --- |
+| `windows-native-raster-base` | Selected core raster owner. Runs retained NW04/NW09/Bunt/Theta/Debris obligations; publishes an immutable reader, digest CLI and toolchain provenance for selected consumers. |
+| `windows-native-start004` | After successful selected raster-base; own Windows runner, independently verified reader, 23 existing frames and all original source/negative controls. |
+| `windows-native-channels15` | Same producer dependency, not start004; own Windows runner, 16 existing frames and original controls. |
+| `windows-python-harness-a` and `windows-python-harness-b` | After plan, independent Windows runners; 23 and 12 exact Python nodes respectively from `ci/native-harness-parallel.v1.json`. |
+| `windows-native-proofs` | After plan, independent residual native proof owner; remaining 10 original Python nodes including real toolchain/DXC/reader and existing skip control. |
+| `ci-verdict` | Requires all selected producers/consumers, exact source/tree/plan/run/attempt and independent immutable proof validation. A passed child receipt with a failed containment guard is not a pass. |
+
+The reusable `nw55-native-lane.yml` implements both witness consumers.
+Diagnostic Artifacts uses `nw55-native-measurement` (successful Bunt required),
+`nw55-start004` and `nw55-channels15` in parallel, and
+`nw55-measurement-summary`; its additional trace-completeness check is not
+integration or physical qualification. Current-source selector ownership is
+in `tools/ci/product_plan.py`; exact historical authenticated delivery plans
+without the new roles retain the prior job graph and full serial Windows
+harness invocation. Linux NW-53 portable pools stay unchanged. No change to
+PR Build cadence, production publication, physical obligations, or the
+same-repository main-based candidate authorization boundary.
+
+See [deadline and evidence contract](ci/design-contract.md#nw-55-parallel-native-candidate),
+[observations and open gates](ci/native-phase-progress-draft.md).

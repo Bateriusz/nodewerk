@@ -34,6 +34,43 @@ START004_PROJECTION_INPUTS = frozenset({
     "fixtures/whole_film/projection-translation/neutral-film.nwgraph",
     "fixtures/whole_film/projection-translation/neutral-clock.song.json",
 })
+CHANNELS15_INPUTS = frozenset({
+    "fixtures/graphs/channels15/neutral-colors.nwgraph",
+    "fixtures/graphs/channels15/neutral-colors-edited.nwgraph",
+    "fixtures/graphs/channels15/bwsquare-producer-source.nwgraph",
+    "fixtures/graphs/channels15/legacy-route-control.nwgraph",
+    "fixtures/graphs/channels15/source-spec.json",
+    "fixtures/graphs/channels15/neutral-static-lit.nwgraph",
+    "fixtures/graphs/channels15/neutral-static-lit-edited.nwgraph",
+    "fixtures/graphs/channels15/bwsquare-static-source.nwgraph",
+    "fixtures/graphs/channels15/static-lit-spec.json",
+    "fixtures/graphs/channels15/neutral-motion-lit.nwgraph",
+    "fixtures/graphs/channels15/bwsquare-motion-source.nwgraph",
+    "fixtures/graphs/channels15/motion-lit-spec.json",
+    "fixtures/graphs/channels15/neutral-two-point.nwgraph",
+    "fixtures/graphs/channels15/neutral-two-point-edited.nwgraph",
+    "fixtures/graphs/channels15/bwsquare-two-point-source.nwgraph",
+    "fixtures/graphs/channels15/two-light-spec.json",
+})
+NATIVE_HARNESS_JOBS = ('windows-python-harness-a', 'windows-python-harness-b')
+NATIVE_RASTER_BASE = 'windows-native-raster-base'
+NATIVE_WITNESSES = {'start004': 'windows-native-start004', 'channels15': 'windows-native-channels15'}
+
+
+def native_witness_selected(plan, role):
+    if role == 'start004':
+        sample, paths = 'candytron', START004_PROJECTION_INPUTS
+    elif role == 'channels15':
+        sample, paths = 'theta', CHANNELS15_INPUTS
+    else:
+        raise ValueError('unknown native witness')
+    if plan['event'] == 'workflow_dispatch' and plan['delivery'] != 'none':
+        # Explicit historical delivery profiles do not select raster witnesses
+        # through paths. Only the ordinary comprehensive dispatch does.
+        return False
+    return plan['groups']['core'] is True and (bool(plan['release_samples'].get(sample)) or bool(paths.intersection(plan['paths'])))
+
+
 NW45_ROUNDED_RECT_SOURCE = "samples/nw45-stairwell/end-gallery.nwgraph"
 NW45_OBSERVER_INPUTS = (NW45_ROUNDED_RECT_SOURCE, "tools/ci/nw45_rounded_rect_native.py",
                         "tests/test_ci_nw45_rounded_rect_native.py", "fixtures/nw13/nw45-isolated-wall-roi.json",
@@ -244,6 +281,10 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
               "nw45_rounded_rect_proof":nw45_rounded_rect,
               "nw23_comparison":comparison,"release_samples":film_samples,
               "routing_error":bad_diff or ("impact map unavailable; comprehensive safety fallback" if result.error else None)}
+    jobs[NATIVE_RASTER_BASE] = groups["core"]
+    jobs.update(dict.fromkeys(NATIVE_HARNESS_JOBS, groups["core"]))
+    for role, name in NATIVE_WITNESSES.items():
+        jobs[name] = native_witness_selected(record, role)
     record["id"]=digest(record)
     return record
 
@@ -390,6 +431,16 @@ def require_job(plan,needs,name):
         payloads.append(("samples","samples_id"))
     elif name=="windows-native-proofs" and plan.get("nw45_rounded_rect_proof") is True:
         payloads.append(("isolated_wall","isolated_wall_id"))
+    elif name in NATIVE_WITNESSES.values():
+        payloads.append(("proof_sha","proof_id"))
+        archive = outputs.get("proof_archive")
+        if not isinstance(archive, str) or not re.fullmatch(r"[a-f0-9]{64}", archive):
+            raise ValueError(f"{name}: missing immutable proof archive digest")
+    elif name == NATIVE_RASTER_BASE and any(plan["jobs"][job] for job in NATIVE_WITNESSES.values()):
+        payloads.append(("reader_sha","reader_id"))
+        archive = outputs.get("reader_archive")
+        if not isinstance(archive, str) or not re.fullmatch(r"[a-f0-9]{64}", archive):
+            raise ValueError(f"{name}: missing immutable reader archive digest")
     for binding,identifier in payloads:
         sha=outputs.get(binding)
         exact_id=outputs.get(identifier) if identifier else None

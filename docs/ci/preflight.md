@@ -85,3 +85,59 @@ job graph. Record the following in the PR before hosted qualification:
   promote without the owner's explicit decision.
 
 See [AGENTS.md](../../AGENTS.md) and [Product CI](../architecture/0011-product-ci.md).
+
+## NW-55 candidate-specific preflight
+
+For the proposed [parallel raster and Windows harness route](../ci-routing.md#nw-55-parallel-native-and-windows-harness-candidate),
+record the following additional evidence in PR #221. This is a checklist,
+not an assertion that the candidate has passed it.
+
+- [ ] Verify actual plan selectors, both independent consumer dependencies,
+  retained raster/residual proof responsibilities, and legacy authenticated
+  delivery routing (including explicit profile invariance).
+- [ ] Verify immutable reader/CLI/receipt custody, same source/tree/plan and
+  run/attempt, actual toolchain and local adapter, both selected consumer
+  results and exact proof rollup. Reject a missing, stale, malformed or
+  failed peer, including a positive witness with failed containment.
+- [ ] Exercise ordered and cumulative phase boundaries, exclusive cutoff,
+  original per-frame fences and cleanup, real Windows gated short process
+  tree, deliberate leak and timeout; keep the first failure and do not
+  treat accounting-only or unavailable member observations as a pass.
+- [ ] Audit 23 + 12 + residual 10 original Windows harness nodes; no duplicates,
+  missing nodes, unauthorized skip, hidden failure, or stale JUnit/audit.
+  Retain Linux capacity and historical serial Windows behavior.
+- [ ] Record real same-scope lane timings, queue/setup/transfer costs, runner
+  allocations and aggregate runner-minutes. Separate measured outcomes from
+  initial qualification envelopes. Preserve #1494 and #1495 exact identities;
+  neither manual regression substitutes for the final PR integration.
+- [ ] Resolve #214 dependency, current main and #221 base; verify authorized
+  main-based focused/diagnostic route and actual exact-head preflight before
+  another broad qualification. Obtain independent final reviews and explicit
+  owner integration/adoption as applicable.
+
+For the #1495 repair additionally verify the owning bootstrap handle closure
+before job accounting (normal exit and cleanup), explicit close failure,
+and the deliberate live-descendant negative. Verify channels15's proposed
+540/180/360 cumulative allocations, 360 s command cap, v3 receipt and
+independent verifier against the unchanged 1080 s work ceiling.
+Do not mark these complete on offline simulation alone.
+
+Review repairs P2-08/P2-09: before qualification verify that a failed
+required job does not suppress the selected native rollup after authenticated
+plan/checkout verification, while cancellation or a failed plan check does.
+Retain valid peers and authenticated stopped evidence without changing the
+required final failure. Exercise typed phase/global/local cap selection,
+parent ties, directly observed prelaunch expiry versus unknown subprocess
+expiry, final work cutoff and independently rejected missing or inconsistent
+timing receipts. The timing receipt is required even if diagnostic trace is
+unavailable. Publication is separately bounded; do not extend any budget.
+
+P2-08b follow-up: exercise malformed first-peer JSON (top level, toolchain
+files and individual digest records), malformed reader objects, and actual
+invalid ZIP/CRC/compression bytes with a valid second peer and an unrelated
+required-job failure. Check that the summary retains the independently
+verified second proof, identifies the invalid first proof, and remains red.
+Decode into a temporary directory; publish only verified payloads. Normalize
+known decoder failures at the transfer boundary, not arbitrary internal
+exceptions or a failed plan. Do not mark the hosted controls complete on
+offline artifact fixtures alone.

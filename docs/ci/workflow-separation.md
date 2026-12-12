@@ -344,3 +344,22 @@ CI instructions together. Update `AGENTS.md`, the design contract, preflight,
 routing and ADR entry points to describe the actual behavior. Adoption occurs
 with the owner's final acceptance and integration, not while this proposal is
 still a draft. Until then, main's existing CI remains authoritative.
+
+## NW-55 current-source parallel refinement (candidate)
+
+The cadence, source authorization, physical/production boundaries and exact
+historical delivery identities above remain unchanged. The earlier serial
+native witness/harness arrangement describes the prior route. Draft #221
+proposes the [job split](../ci-routing.md#nw-55-parallel-native-and-windows-harness-candidate):
+one raster-base producer, independent start004/channels15 Windows consumers,
+and two separate Windows Python control runners with the residual native
+owner. The two native consumers wait for the base job to finish, not for each
+other; this is not step-completion readiness or parallelism inside a host.
+Diagnostic Artifacts uses the same reusable witness jobs and a separate
+strict timing summary, with an independently passing Bunt prerequisite.
+Current-source integration requires each selected owner and proof in
+ci-verdict. Historical authenticated plans without these roles keep their
+original route. See [candidate evidence and limits](native-phase-progress-draft.md)
+and [preflight](preflight.md#nw-55-candidate-specific-preflight).
+No new dispatch trigger, production/physical claim, policy adoption, or
+measured latency target follows from this refinement.

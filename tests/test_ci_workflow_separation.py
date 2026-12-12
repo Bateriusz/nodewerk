@@ -133,7 +133,7 @@ def test_separate_delivery_routes_preserve_historical_verification_and_no_hardwa
 
 def test_native_uhd_qualification_reuses_integration_and_is_required_before_verdict():
     integration = workflow("ci.yml")
-    film = integration.split("\n  windows-film:\n", 1)[1].split("\n  windows-native-proofs:\n", 1)[0]
+    film = integration.split("\n  windows-film:\n", 1)[1].split("\n  windows-native-raster-base:\n", 1)[0]
     verdict = integration.split("\n  ci-verdict:\n", 1)[1].split("\n  candidate-delivery-receipt:\n", 1)[0]
     assert "native_uhd_smoke.py build" in film and "--template build/nw07-release/staging/" in film
     assert film.index("Install authenticated release inputs") < film.index("native_uhd_smoke.py build")

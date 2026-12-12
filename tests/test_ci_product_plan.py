@@ -24,6 +24,10 @@ def states(p):
     if p.get("nw45_rounded_rect_proof"):
         needs["windows-native-proofs"]["outputs"].update(isolated_wall="7"*64,isolated_wall_id="107")
     needs[pp.release_samples.JOB]["outputs"].update(samples="4"*64,samples_id="104")
+    if pp.NATIVE_RASTER_BASE in needs:
+        needs[pp.NATIVE_RASTER_BASE]["outputs"].update(reader_sha="8"*64, reader_id="108", reader_archive="9"*64)
+        for index, name in enumerate(pp.NATIVE_WITNESSES.values(), 109):
+            needs[name]["outputs"].update(proof_sha="a"*64, proof_id=str(index), proof_archive="b"*64)
     return needs
 
 START004_INPUTS = (
@@ -109,6 +113,9 @@ def _start004_condition(step, p, *, source="success", setup="success", cancelled
     # and only the plan/status values used by this bounded caller.
     expression = re.search(r"(?m)^      if: >-\n((?:        .*\n)+)", step)[1].strip()
     expression = expression.removeprefix("${{").removesuffix("}}")
+    historical = """inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-native-raster-base":') && """
+    assert expression.startswith(historical)
+    expression = expression.removeprefix(historical)
     for field, local in (("groups.core", "core"), ("release_samples.candytron", "candytron"), ("paths", "paths")):
         expression = expression.replace("fromJSON(needs.plan.outputs.plan)." + field, local)
     for field, local in (("planned_native_source.outcome", "source"), ("pinned_native_setup.outcome", "setup"),
@@ -177,7 +184,11 @@ def test_raster_spatial_inputs_keep_the_bounded_core_owner_and_nonshipping_autho
     assert "COMMAND_SECONDS = 1500" in driver and "NATIVE_SECONDS = 360" in driver
     assert "CLEANUP_SECONDS = 20" in driver
     workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-    assert workflow.count("python tools/ci/bunt_raster_native.py") == 1
+    current = workflow.split("\n  windows-native-raster-base:\n", 1)[1].split("\n  windows-native-start004:\n", 1)[0]
+    historical = workflow.split("\n  windows-native-proofs:\n", 1)[1].split("\n  generated-runtime:\n", 1)[0]
+    assert current.count("python tools/ci/bunt_raster_native.py") == 1
+    assert historical.count("python tools/ci/bunt_raster_native.py") == 1
+    assert "inputs.source != '' && !contains(toJSON" in historical
     authoring = workflow.split("\n  windows-authoring:\n", 1)[1].split("\n  windows-release-samples:\n", 1)[0]
     pe_test = "tests/test_nw06_raster_spatial_source.py::test_real_windows_spatial_studio_export_and_native_reader"
     assert authoring.count(pe_test) == 1
@@ -211,9 +222,11 @@ def test_start004_routing_preserves_shared_mixed_and_dispatch_responsibilities()
         assert _start004_condition(observe, plan([], event=event))
     for profile in pp.PROFILES[1:]:
         explicit = plan([], event="workflow_dispatch", profile=profile)
-        with_fixture = plan(list(START004_INPUTS), event="workflow_dispatch", profile=profile)
+        with_fixture = plan(list(START004_INPUTS) + sorted(pp.CHANNELS15_INPUTS),
+                            event="workflow_dispatch", profile=profile)
         assert explicit["groups"] == with_fixture["groups"] and explicit["jobs"] == with_fixture["jobs"]
         assert not _start004_condition(observe, explicit)
+        assert all(not with_fixture["jobs"][job] for job in pp.NATIVE_WITNESSES.values())
 
 def test_start004_workflow_gates_order_and_preserves_normal_failure():
     job, steps, observe, upload = _start004_steps()
@@ -228,7 +241,7 @@ def test_start004_workflow_gates_order_and_preserves_normal_failure():
     run = observe.split("      run: |\n", 1)[1].strip().splitlines()
     assert '"selected=true"' in run[0]
     invocation, = [i for i, line in enumerate(run) if "python tools/ci/start004_projection_native.py " in line]
-    assert '"attempted=true"' in run[invocation-1]
+    assert '"attempted=true"' in "\n".join(run[:invocation])
     assert run[-1].strip() == "exit $LASTEXITCODE"
     for argument in ('--reader-receipt "$env:RUNNER_TEMP/bunt-raster-native/receipt.json"',
                      '--revision $env:CI_REVISION', '--dxc $dxc', '--out "$env:RUNNER_TEMP/start004-projection-native"'):
@@ -258,10 +271,10 @@ def test_start004_evidence_requires_selection_and_attempt_without_masking_failed
     for outcome in ("failure", "cancelled", "skipped", "missing"):
         needs = states(p)
         if outcome == "missing":
-            del needs["windows-native-proofs"]
+            del needs[pp.NATIVE_WITNESSES["start004"]]
         else:
-            needs["windows-native-proofs"]["result"] = outcome
-        with pytest.raises(ValueError, match="windows-native-proofs: required=True, actual=" + outcome):
+            needs[pp.NATIVE_WITNESSES["start004"]]["result"] = outcome
+        with pytest.raises(ValueError, match="windows-native-start004: required=True, actual=" + outcome):
             pp.verdict(p, needs)
 
 def test_nw45_proof_routes_source_only_and_requires_its_artifact():
@@ -1753,3 +1766,40 @@ def test_cpu_transfer_slow_metadata_and_cleanup_cannot_emit_a_successful_receipt
     with pytest.raises(ValueError,match="retry exceeds the transfer deadline"):
         f["fetch"](env,service)
     assert len(service.calls)==1 and clock.delays==[]
+
+
+@pytest.mark.parametrize("event", ["pull_request", "workflow_dispatch", "push", "schedule"])
+def test_nw55_parallel_plan_preserves_exact_witness_routing_and_required_evidence(event):
+    p = plan(["tools/nw06_multipart.py", START004_INPUTS[0]], event=event)
+    assert p["jobs"][pp.NATIVE_RASTER_BASE] == p["groups"]["core"]
+    for role, name in pp.NATIVE_WITNESSES.items():
+        assert p["jobs"][name] == pp.native_witness_selected(p, role)
+        if p["jobs"][name]:
+            bad = states(p)
+            bad[name]["result"] = "skipped"
+            with pytest.raises(ValueError, match=name):
+                pp.verdict(p, bad)
+            bad = states(p)
+            del bad[name]["outputs"]["proof_archive"]
+            with pytest.raises(ValueError, match=name):
+                pp.verdict(p, bad)
+    pp.verdict(p, states(p))
+
+
+def test_nw55_siblings_are_independent_and_share_the_guarded_lane():
+    ci = (ROOT / ".github/workflows/ci.yml").read_text()
+    diagnostic = (ROOT / ".github/workflows/diagnostic-artifacts.yml").read_text()
+    lane = (ROOT / ".github/workflows/nw55-native-lane.yml").read_text()
+    def block(workflow, name):
+        return re.split(r"(?m)^  [a-z][a-z0-9-]+:\s*$", workflow.split("\n  " + name + ":\n", 1)[1], maxsplit=1)[0]
+    for role, name in pp.NATIVE_WITNESSES.items():
+        job = block(ci, name)
+        assert "needs: [plan, windows-native-raster-base]" in job
+        assert "uses: ./.github/workflows/nw55-native-lane.yml" in job
+        assert "role: " + role in job
+        other = block(diagnostic, "nw55-" + role)
+        assert "needs: [nw55-native-measurement]" in other
+        assert "uses: ./.github/workflows/nw55-native-lane.yml" in other
+        assert name in block(ci, "ci-verdict")
+    assert "--phase-budgets" in lane and "nw55_windows_guard.py" in lane
+    assert "continue-on-error: true" not in lane
