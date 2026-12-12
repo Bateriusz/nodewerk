@@ -849,8 +849,8 @@ def run(args, receipt, *, observer=None):
     stock_deadline = started + WORK_SECONDS
     budget = (PhaseBudget(started, WORK_SECONDS, clock=time.monotonic)
               if (getattr(args, "measurement_phase_budgets", False) or
-                  getattr(args, "phase_budgets", False)) else None)
-    if getattr(args, "phase_budgets", False):
+                  getattr(args, "phase_budgets", False) or getattr(args, "qualification_phase_budgets", False)) else None)
+    if getattr(args, "phase_budgets", False) or getattr(args, "qualification_phase_budgets", False):
         args._phase_budget = budget
     if observer is not None:
         observer.begin_work(started, budget.deadline if budget is not None else stock_deadline,
@@ -1061,9 +1061,17 @@ def main():
                         help="scoped NW-55 diagnostic only; not a production proof budget")
     parser.add_argument("--phase-budgets", action="store_true",
                         help="selected parallel integration or diagnostic lane")
+    parser.add_argument("--qualification-phase-budgets", action="store_true",
+                        help="explicit same-host full qualification; distinct from ordinary integration")
     args = parser.parse_args()
-    if args.phase_budgets and args.measurement_phase_budgets:
+    if sum((args.phase_budgets, args.measurement_phase_budgets, args.qualification_phase_budgets)) > 1:
         parser.error("choose one phase-budget protocol")
+    qualification = None
+    if args.qualification_phase_budgets:
+        from start004_full_qualification import scope_from_environment
+        qualification = scope_from_environment()
+        if qualification["head"] != args.revision or not args.native_phase_progress:
+            parser.error("require exact authenticated full qualification source and progress")
     mode = lane_mode("start004", args) if args.phase_budgets else None
     if args.measurement_phase_budgets and not (
             args.native_phase_progress and os.environ.get("NW55_PHASE_MEASUREMENT") == "1"
@@ -1088,6 +1096,11 @@ def main():
                        work_seconds=3 * WORK_SECONDS, measurement_phase_seconds=WORK_SECONDS,
                        plan_id=json.loads(os.environ["PLAN"])["id"],
                        run_id=os.environ.get("GITHUB_RUN_ID"), run_attempt=os.environ.get("GITHUB_RUN_ATTEMPT"))
+    if qualification is not None:
+        receipt.update(format="nodewerk.start004-projection-native.full-qualification.v1",
+                       work_seconds=3 * WORK_SECONDS, measurement_phase_seconds=WORK_SECONDS,
+                       integration_qualification=False, qualification_scope=qualification,
+                       run_id=qualification["run"], run_attempt=qualification["attempt"])
     observer = None
     if args.native_phase_progress:
         sink = None
@@ -1110,7 +1123,7 @@ def main():
                 receipt["phase"] = "final work completion"
                 completed = budget.complete()
                 receipt["elapsed_work_seconds"] = completed["elapsed_work_seconds"]
-                if mode is not None:
+                if mode is not None or qualification is not None:
                     receipt.update(completed)
                 receipt["phase"] = "complete"
             receipt["status"] = "passed"
@@ -1120,7 +1133,7 @@ def main():
         def write_receipt():
             (args.out / "receipt.json").write_text(json.dumps(receipt, indent=2, sort_keys=True, default=str) + "\n",
                                                    encoding="utf-8")
-        if mode is not None and getattr(args, "_phase_budget", None) is not None:
+        if (mode is not None or qualification is not None) and getattr(args, "_phase_budget", None) is not None:
             publish_candidate_receipt(args._phase_budget, receipt, 30, write_receipt)
         else:
             write_receipt()

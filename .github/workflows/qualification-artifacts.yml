@@ -13,7 +13,7 @@ name: Qualification Artifacts
       profile:
         description: Explicit offline qualification scope; does not execute physical validation
         type: choice
-        options: [production, film-small, film-inspection, audio, examples, clean-system, start004-small-preview]
+        options: [production, film-small, film-inspection, audio, examples, clean-system, start004-small-preview, start004-full-qualification]
         required: true
       qualified_run:
         description: Optional exact original qualified run; dispatch on main to verify existing ZIPs
@@ -37,7 +37,7 @@ permissions:
   pull-requests: read
 jobs:
   candidate:
-    if: inputs.profile != 'start004-small-preview' && inputs.preview_base == '' && inputs.preview_merge == '' && inputs.preview_tree == '' && (inputs.qualified_run == '' && inputs.profile != 'clean-system')
+    if: inputs.profile != 'start004-small-preview' && inputs.profile != 'start004-full-qualification' && inputs.preview_base == '' && inputs.preview_merge == '' && inputs.preview_tree == '' && (inputs.qualified_run == '' && inputs.profile != 'clean-system')
     uses: ./.github/workflows/ci.yml
     with:
       source: ${{ inputs.source }}
@@ -45,14 +45,14 @@ jobs:
       candidate_delivery: true
       candidate_pr: ${{ inputs.pr }}
   historical-redelivery:
-    if: inputs.profile != 'start004-small-preview' && inputs.preview_base == '' && inputs.preview_merge == '' && inputs.preview_tree == '' && (inputs.qualified_run != '' || inputs.profile == 'clean-system')
+    if: inputs.profile != 'start004-small-preview' && inputs.profile != 'start004-full-qualification' && inputs.preview_base == '' && inputs.preview_merge == '' && inputs.preview_tree == '' && (inputs.qualified_run != '' || inputs.profile == 'clean-system')
     uses: ./.github/workflows/artifact-delivery.yml
     with:
       source: ${{ inputs.source }}
       profile: ${{ inputs.profile }}
       qualified_run: ${{ inputs.qualified_run }}
   reject-preview-fields-on-stock-route:
-    if: inputs.profile != 'start004-small-preview' && (inputs.preview_base != '' || inputs.preview_merge != '' || inputs.preview_tree != '')
+    if: inputs.profile != 'start004-small-preview' && inputs.profile != 'start004-full-qualification' && (inputs.preview_base != '' || inputs.preview_merge != '' || inputs.preview_tree != '')
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
@@ -62,6 +62,17 @@ jobs:
   start004-small-preview:
     if: inputs.profile == 'start004-small-preview'
     uses: ./.github/workflows/start004-small-preview.yml
+    with:
+      source: ${{ inputs.source }}
+      pr: ${{ inputs.pr }}
+      qualified_run: ${{ inputs.qualified_run }}
+      base: ${{ inputs.preview_base }}
+      merge: ${{ inputs.preview_merge }}
+      tree: ${{ inputs.preview_tree }}
+
+  start004-full-qualification:
+    if: inputs.profile == 'start004-full-qualification'
+    uses: ./.github/workflows/start004-full-qualification.yml
     with:
       source: ${{ inputs.source }}
       pr: ${{ inputs.pr }}
