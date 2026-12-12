@@ -35,7 +35,7 @@ import nwp_raster
 import bunt_film_native as capture
 import bunt_raster_native as host
 import native_phase_progress as progress
-from nw55_phase_budget import PhaseBudget, lane_mode, window
+from nw55_phase_budget import PhaseBudget, publish_candidate_receipt, lane_mode, window
 from release_sample_delivery import raster_program_rows
 from theta_raster_witness import eligible_reader
 
@@ -850,6 +850,8 @@ def run(args, receipt, *, observer=None):
     budget = (PhaseBudget(started, WORK_SECONDS, clock=time.monotonic)
               if (getattr(args, "measurement_phase_budgets", False) or
                   getattr(args, "phase_budgets", False)) else None)
+    if getattr(args, "phase_budgets", False):
+        args._phase_budget = budget
     if observer is not None:
         observer.begin_work(started, budget.deadline if budget is not None else stock_deadline,
                             native_fence_ms=FENCE_MS)
@@ -1041,7 +1043,10 @@ def run(args, receipt, *, observer=None):
         receipt["phase"] = "complete"
     finally:
         receipt["elapsed_work_seconds"] = round(time.monotonic() - started, 6)
+        if getattr(args, "phase_budgets", False):
+            receipt["phase_elapsed_seconds"] = dict(budget.spent)
         host._command_deadline = old_deadline
+    return budget
 
 
 def main():
@@ -1100,13 +1105,25 @@ def main():
             pass
     try:
         with progress.span(observer, "work"):
-            run(args, receipt, **({} if observer is None else {"observer": observer}))
+            budget = run(args, receipt, **({} if observer is None else {"observer": observer}))
+            if budget is not None:
+                receipt["phase"] = "final work completion"
+                completed = budget.complete()
+                receipt["elapsed_work_seconds"] = completed["elapsed_work_seconds"]
+                if mode is not None:
+                    receipt.update(completed)
+                receipt["phase"] = "complete"
             receipt["status"] = "passed"
     except Exception as exc:
         receipt.update(reason=str(exc), failure_type=type(exc).__name__)
     finally:
-        (args.out / "receipt.json").write_text(json.dumps(receipt, indent=2, sort_keys=True, default=str) + "\n",
-                                               encoding="utf-8")
+        def write_receipt():
+            (args.out / "receipt.json").write_text(json.dumps(receipt, indent=2, sort_keys=True, default=str) + "\n",
+                                                   encoding="utf-8")
+        if mode is not None and getattr(args, "_phase_budget", None) is not None:
+            publish_candidate_receipt(args._phase_budget, receipt, 30, write_receipt)
+        else:
+            write_receipt()
     print(json.dumps({key: receipt.get(key) for key in ("status", "phase", "reason", "frames_submitted", "frames_captured")}))
     if observer is not None:
         observer.finish()

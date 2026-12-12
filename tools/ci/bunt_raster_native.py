@@ -26,6 +26,7 @@ import threading
 import time
 import native_wait_observation as wait_observation
 import native_phase_progress as progress
+from nw55_phase_budget import command_limit, require_command_time
 
 ROOT = Path(__file__).resolve().parents[2]
 WIDTH, HEIGHT = 64, 48
@@ -71,10 +72,14 @@ def phase(receipt, name):
 
 def remaining(limit, *, selected=None):
     deadline = _command_deadline
-    work_left = deadline - time.monotonic()
+    now = time.monotonic()
+    work_left = deadline - now
     seconds = min(limit, work_left)
+    typed = command_limit(limit, deadline, now)
     if selected is not None:
-        selected.append((limit, work_left, deadline))
+        selected.append((limit, work_left, deadline, typed))
+    if typed is not None:
+        require_command_time(typed)
     need(seconds > 0, "full native command work budget exhausted; cleanup reserve retained")
     return seconds
 
@@ -86,18 +91,21 @@ def command(args, *, cwd, log, timeout=360, observer=None):
         out.flush()
         selected = [] if observer is not None else None
         try:
-            result = subprocess.run([str(a) for a in args], cwd=cwd, stdout=out,
-                                    stderr=subprocess.STDOUT,
-                                    timeout=(remaining(timeout) if selected is None else
-                                             remaining(timeout, selected=selected)), check=False)
+            argv = [str(a) for a in args]
+            admitted = remaining(timeout) if selected is None else remaining(timeout, selected=selected)
+            if selected and selected[0][3] is not None:
+                observer.note_selected_limit(selected[0][3])
+            result = subprocess.run(argv, cwd=cwd, stdout=out, stderr=subprocess.STDOUT,
+                                    timeout=admitted, check=False)
         except (ValueError, subprocess.TimeoutExpired) as error:
             if selected:
-                local, work_left, deadline = selected[0]
+                local, work_left, deadline, typed = selected[0]
                 known_work_budget = deadline == observer.work_deadline
                 if isinstance(error, subprocess.TimeoutExpired):
-                    owner = ("global-work" if work_left < local and known_work_budget else
+                    owner = (typed.owner if typed is not None else
+                             "global-work" if work_left < local and known_work_budget else
                              "subprocess-local" if local < work_left else "unknown")
-                    observer.note_command_limit(error, "subprocess-timeout", cap_owner=owner)
+                    observer.note_command_limit(error, "subprocess-timeout", cap_owner=owner, selection=typed)
                 elif known_work_budget and work_left <= 0 < local:
                     observer.note_command_limit(error, "global-work-exhausted-before-start",
                                                 cap_owner="global-work")

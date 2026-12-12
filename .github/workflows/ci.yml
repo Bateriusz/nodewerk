@@ -4675,6 +4675,7 @@ jobs:
       with:
         python-version: '3.12'
     - name: Verify planned revision and tree
+      id: nw55_final_plan_check
       run: python tools/ci/product_plan.py check
     - name: Reject failed, cancelled, missing, unexpectedly skipped or foreign results
       shell: bash
@@ -4734,13 +4735,14 @@ jobs:
         HISTORICAL_RELEASE_SAMPLES_SKIP: ${{ inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-release-samples":') && needs.windows-release-samples.result == 'skipped' }}
         HISTORICAL_WHOLE_FILM_SKIP: ${{ inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-whole-film-proof":') && needs.windows-whole-film-proof.result == 'skipped' }}
     - name: Independently authenticate selected parallel native witness receipts
-      if: fromJSON(needs.plan.outputs.plan).jobs['windows-native-start004'] || fromJSON(needs.plan.outputs.plan).jobs['windows-native-channels15']
+      id: nw55_final_rollup
+      if: ${{ !cancelled() && steps.nw55_final_plan_check.outcome == 'success' && (fromJSON(needs.plan.outputs.plan).jobs['windows-native-start004'] || fromJSON(needs.plan.outputs.plan).jobs['windows-native-channels15']) }}
       env:
         NW55_NEEDS: ${{ toJSON(needs) }}
         GH_TOKEN: ${{ github.token }}
       run: python tools/ci/nw55_parallel.py rollup --mode integration --root build/nw55-final
     - name: Retain parallel native rollup
-      if: always() && (fromJSON(needs.plan.outputs.plan).jobs['windows-native-start004'] || fromJSON(needs.plan.outputs.plan).jobs['windows-native-channels15'])
+      if: ${{ !cancelled() && steps.nw55_final_plan_check.outcome == 'success' && (steps.nw55_final_rollup.outcome == 'success' || steps.nw55_final_rollup.outcome == 'failure') }}
       uses: actions/upload-artifact@v4
       with:
         name: nw55-integration-rollup-${{ github.run_id }}-${{ github.run_attempt }}

@@ -679,3 +679,52 @@ def test_channels15_capture_trace_keeps_stock_session_and_first_fault(tmp_path, 
     else:
         assert ("END", "frame-accept") in pairs and ("END", "reader-retire") in pairs
     assert not any("private semantic rejection" in row or "private cleanup rejection" in row for row in rows)
+
+@pytest.mark.parametrize("role", ["start004", "channels15"])
+@pytest.mark.parametrize("admitted,delay,local,owner,prelaunch", [
+    (0., 0., 5., "subprocess-local", False),
+    (0., 350., 360., "phase-work", False),
+    (0., 360., 360., "phase-work", True),
+    (720., 350., 360., "global-work", False),
+    (900., 180., 360., "global-work", True),
+])
+def test_parallel_command_limit_provenance(tmp_path, monkeypatch, role, admitted, delay, local, owner, prelaunch):
+    from nw55_phase_budget import PhaseBudget, CumulativePhaseBudget, PHASES, window, BudgetExpired
+    import channels15_native as channels
+    now = [admitted]
+    rows, calls = [], []
+    budget = (PhaseBudget if role == "start004" else CumulativePhaseBudget)(0., 360., clock=lambda: now[0])
+    observer = progress.Observer(rows.append, clock=lambda: now[0])
+    observer.begin_work(0., budget.deadline)
+    monkeypatch.setattr(host, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    monkeypatch.setattr(channels, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    error = subprocess.TimeoutExpired(["private-dxc"], 1.)
+    def child(argv, **kwargs):
+        calls.append(kwargs["timeout"])
+        raise error
+    monkeypatch.setattr(host.subprocess, "run", child)
+    # channels15's actual command limit is COMMAND_SECONDS; exercise a small
+    # local cap by temporarily reducing that caller's test default via host
+    # directly, and use the real two-check path for the phase/global cases.
+    with pytest.raises(BudgetExpired if prelaunch else subprocess.TimeoutExpired):
+        with window(budget, PHASES[0], budget.deadline, observer, host, progress) as deadline:
+            now[0] += delay
+            if role == "channels15" and local == 360.:
+                channels.observed_command(["private-dxc"], cwd=tmp_path, log=tmp_path/"compile.log",
+                                          deadline=deadline, observer=observer, role="neutral-two-point-edited")
+            else:
+                with observer.span("package-compile", role="direct"):
+                    host.command(["private-dxc"], cwd=tmp_path, log=tmp_path/"compile.log",
+                                 timeout=local, observer=observer)
+    assert observer.finish()
+    failures = [r for r in events(rows) if r["event"] == "FAIL" and r["phase"] == "package-compile"]
+    assert len(failures) == 1
+    record = failures[0]
+    expected = max(0., min(local, min(admitted+360.,1080.)-now[0]))
+    assert calls == ([] if prelaunch else [expected])
+    assert record["selected_timeout_cap_owner"] == owner
+    assert record["timeout_owner"] == (owner if prelaunch else "unknown")
+    assert record["selected_timeout_ms"] == round(expected*1000)
+    assert record["selected_phase"] == PHASES[0]
+    assert record["phase_remaining_at_selection_ms"] == round(max(0., admitted+360.-now[0])*1000)
+    assert not any("private-dxc" in row for row in rows)

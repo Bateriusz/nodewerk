@@ -372,3 +372,22 @@ the guard's own handle retirement. The trace summary uses role-specific
 caps; legacy non-split channel traces are unchanged. Require exact-head
 design/implementation review, real Windows and applicable preflight before
 activation/qualification or adoption. No physical or performance claim.
+
+## Exact-head review follow-up: P2-08/P2-09
+
+[Astra](https://github.com/Bateriusz/nodewerk/pull/221#pullrequestreview-6312790723)
+and [Sol](https://github.com/Bateriusz/nodewerk/pull/221#pullrequestreview-6312789904)
+reviewed 6d334f0: three distinct defects. The repair preserves allocations,
+stock-off receipts and existing predicates. Typed phase provenance survives
+both command admission checks (global wins ties); observed monotonic
+expiry is distinct from a subprocess timeout with unknown causal owner.
+Both parallel witnesses explicitly latch the final work cutoff and record
+actual phase/work/publication timing. The independent proof checker validates
+finite durations, exclusive limits and consistency with the outer guard,
+even without a complete trace. A late publication fails without reclassifying
+a prior fault. In integration, the non-cancelled rollup now runs after
+authenticated plan/checkout even if the primary verdict step failed, and
+retains separately verified peers, observed stopped receipts and other
+required failures. This never changes the red verdict or authorizes a run.
+Offline boundary/receipt/mixed-peer tests are required; hosted Windows and
+exact-head reviews remain outstanding.

@@ -35,7 +35,8 @@ import nw06_retained as retained
 import nwp_package as nwp
 import bunt_raster_native as host
 import native_phase_progress as progress
-from nw55_phase_budget import CumulativePhaseBudget, CHANNELS15_PHASE_SECONDS, lane_mode, window
+from nw55_phase_budget import (CumulativePhaseBudget, CHANNELS15_PHASE_SECONDS, command_limit,
+                               require_command_time, publish_candidate_receipt, lane_mode, window)
 from theta_raster_witness import eligible_reader
 
 FIXTURES = ROOT / "fixtures/graphs/channels15"
@@ -100,10 +101,14 @@ def selected(plan):
 
 
 def remaining(deadline, limit=COMMAND_SECONDS, *, selected=None):
-    work_left = deadline - time.monotonic()
+    now = time.monotonic()
+    work_left = deadline - now
     seconds = min(limit, work_left)
+    typed = command_limit(limit, deadline, now)
     if selected is not None:
-        selected.append((limit, work_left))
+        selected.append((limit, work_left, typed))
+    if typed is not None:
+        require_command_time(typed)
     need(seconds > 0, "shared work deadline exhausted; cleanup reserve retained")
     return seconds
 
@@ -130,7 +135,10 @@ def observed_command(args, *, cwd, log, deadline, observer=None, role, phase="pa
             # When the caller's cap and the host's cap both come from the
             # same absolute work deadline, even a numeric tie has that source.
             # This identifies the selected cap, never the cause of expiry.
-            if selected[0][1] <= selected[0][0] and deadline == host._command_deadline == observer.work_deadline:
+            # The actual inner host admission owns typed phase provenance.
+            # Do not overwrite that selection with the earlier numeric cap.
+            if (selected[0][2] is None and selected[0][1] <= selected[0][0] and
+                    deadline == host._command_deadline == observer.work_deadline):
                 observer.note_command_limit(exc, "subprocess-timeout", cap_owner="global-work")
             raise
 
@@ -836,7 +844,12 @@ def main(argv=None):
             observer.begin_work(started, deadline)
         with progress.span(observer, "work"):
             run(args, receipt, deadline, **observation_kwargs(observer))
-            remaining(deadline)
+            if args._phase_budget is not None:
+                receipt["phase"] = "final work completion"
+                receipt.update(args._phase_budget.complete())
+                receipt["phase"] = "complete"
+            else:
+                remaining(deadline)
             receipt["status"] = "passed"
     except Exception as exc:
         receipt["reason"] = str(exc)
@@ -845,13 +858,16 @@ def main(argv=None):
                                     "frames_captured": receipt["frames_captured"]}
     finally:
         host._command_deadline = old_deadline
-        receipt["elapsed_seconds"] = round(time.monotonic() - started, 6)
         if args._phase_budget is not None:
             receipt["phase_elapsed_seconds"] = dict(args._phase_budget.spent)
-        if receipt["elapsed_seconds"] > total_seconds:
-            receipt["status"] = "stopped"
-            receipt.setdefault("reason", "shared command deadline exceeded including cleanup")
-        host.save(args.out / "receipt.json", receipt)
+            publish_candidate_receipt(args._phase_budget, receipt, CLEANUP_SECONDS,
+                                      lambda: host.save(args.out / "receipt.json", receipt))
+        else:
+            receipt["elapsed_seconds"] = round(time.monotonic() - started, 6)
+            if receipt["elapsed_seconds"] > total_seconds:
+                receipt["status"] = "stopped"
+                receipt.setdefault("reason", "shared command deadline exceeded including cleanup")
+            host.save(args.out / "receipt.json", receipt)
     print(json.dumps({key: receipt.get(key) for key in ("status", "phase", "reason", "frames_submitted", "frames_captured")}))
     if observer is not None:
         observer.finish()

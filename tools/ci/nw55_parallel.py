@@ -8,6 +8,7 @@ resolved from the verified bundle. Adapter LUID is machine-local.
 import argparse
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -233,10 +234,35 @@ def stage_proof(root, work, p, role, mode):
     return seal(root, p, role, mode)
 
 
+def check_completed_timing(receipt, guard, role):
+    """Independent receipt predicate; no dependency on optional trace availability."""
+    from nw55_phase_budget import CHANNELS15_PHASE_SECONDS, PHASES
+    need(role in FRAMES, "unknown timing role")
+    caps = dict.fromkeys(PHASES, 360) if role == "start004" else CHANNELS15_PHASE_SECONDS
+    cleanup = 30 if role == "start004" else 20
+    spent = receipt.get("phase_elapsed_seconds")
+    work = receipt.get("elapsed_work_seconds")
+    elapsed = receipt.get("elapsed_seconds")
+    outer = guard.get("elapsed_seconds")
+
+    def finite(value):
+        return type(value) in (int, float) and math.isfinite(value)
+
+    need(type(spent) is dict and set(spent) == set(caps) and
+         all(finite(spent[k]) and 0 <= spent[k] < cap for k, cap in caps.items()),
+         "missing, invalid or exhausted actual phase timing")
+    need(finite(work) and 0 <= work < 1080 and math.fsum(spent.values()) <= work + 1e-6,
+         "inconsistent or exhausted actual work timing")
+    # Guard elapsed is rounded to microseconds. Tolerance is for clock/rounding
+    # consistency only, never for admission at an exclusive cutoff.
+    need(finite(elapsed) and work <= elapsed < 1080 + cleanup and
+         finite(outer) and elapsed <= outer + 1e-6 and 0 <= outer < 1140,
+         "inconsistent or exhausted publication/containment timing")
+
+
 def check_proof(root, reader, p, role, mode, reader_digest):
     import nw55_measurement as measurement
     from nw55_phase_budget import CHANNELS15_PHASE_SECONDS
-    import math
     info, tools = validate_reader(reader, p, mode)
     r, guard = read(root / "receipt.json"), read(root / "guard.json")
     i = identity(p, role, mode)
@@ -259,11 +285,7 @@ def check_proof(root, reader, p, role, mode, reader_digest):
         need(r["budget_seconds"] == {"total": 1100, "work": 1080,
                                       "phase_seconds": CHANNELS15_PHASE_SECONDS, "cleanup_reserve": 20} and
              r["toolchain_sha256"] == info["toolchain_sha256"], "channels15 budget or toolchain differs")
-        spent = r["phase_elapsed_seconds"]
-        need(type(spent) is dict and set(spent) == set(CHANNELS15_PHASE_SECONDS) and
-             all(type(spent[k]) in (int, float) and math.isfinite(spent[k]) and
-                 0 <= spent[k] < cap for k, cap in CHANNELS15_PHASE_SECONDS.items()),
-             "channels15 cumulative allocation exceeded or missing")
+    check_completed_timing(r, guard, role)
     need(guard["role"] == role and guard["status"] == "passed" and guard["primary"] is None and
          guard["cleanup_fault"] is None and guard["assigned"] is True and
          guard["bootstrap_handle_closed"] is True and guard["child_exit_code"] == 0 and
@@ -318,7 +340,12 @@ def rollup(root, p, mode):
     base = "windows-native-raster-base" if mode == "integration" else "nw55-native-measurement"
     selected = [role for role in FRAMES if p["jobs"]["windows-native-" + role]]
     report = dict(mode=mode, source=p["revision"], tree=p["tree"], plan=p["id"],
-                  integration_qualification=False, witnesses={})
+                  integration_qualification=False, witnesses={},
+                  other_required_failures={name: needs.get(name, {}).get("result", "missing")
+                      for name, required in p["jobs"].items()
+                      if mode == "integration" and required is True and
+                      name not in {"windows-native-" + role for role in selected} and
+                      needs.get(name, {}).get("result") != "success"})
     root.mkdir(parents=True, exist_ok=False)
     reader = root / "reader"
     outputs = needs.get(base, {}).get("outputs", {})
@@ -326,7 +353,8 @@ def rollup(root, p, mode):
     try:
         fetch(reader, p, "reader", mode, base, outputs.get("reader_id", ""),
               outputs.get("reader_archive", ""), reader_digest)
-        report["reader"] = "verified"
+        report["reader"] = ("verified" if needs.get(base, {}).get("result") == "success"
+                            else "producer-not-success")
     except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError) as error:
         report["reader"] = "missing-or-invalid"
         report["reader_error"] = str(error)
@@ -339,13 +367,20 @@ def rollup(root, p, mode):
             path = root / role
             fetch(path, p, role, mode, owner, out.get("proof_id", ""), out.get("proof_archive", ""),
                   out.get("proof_sha", ""))
+            # Authenticate the archive before retaining even a stopped receipt.
+            observed, guard = read(path / "receipt.json"), read(path / "guard.json")
+            result["observed"] = dict(status=observed.get("status"), phase=observed.get("phase"),
+                                      frames=observed.get("frames_captured"), guard=guard.get("status"),
+                                      guard_primary=guard.get("primary"))
             try:
                 result["trace"] = measurement.trace_summary(path / "native-phase-progress.jsonl", role, split=True)
                 result["trace_complete"] = result["trace"]["complete_inventory"]
             except (OSError, KeyError, TypeError, ValueError):
-                result["trace"] = {"drained": False}
+                result["trace"] = {"drained": False, "reason": "missing-or-invalid"}
             check_proof(path, reader, p, role, mode, reader_digest)
-            result["proof"] = entry.get("result") == "success"
+            result["proof"] = entry.get("result") == "success" and report["reader"] == "verified"
+            if not result["proof"]:
+                result["error"] = "required producer or witness did not succeed"
         except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError) as error:
             result["error"] = str(error)
     report["complete"] = (report.get("reader") == "verified" and

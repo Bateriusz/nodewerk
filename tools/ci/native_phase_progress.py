@@ -12,6 +12,8 @@ import subprocess
 import threading
 import time
 
+from nw55_phase_budget import BudgetExpired
+
 
 SCHEMA = "nodewerk.native-phase-progress.v1"
 ROLES = frozenset({
@@ -37,7 +39,7 @@ PHASES = frozenset({
     "measurement-prepare", "measurement-verify", "measurement-capture",
 })
 MAX_RECORDS = 768
-MAX_RECORD_BYTES = 640
+MAX_RECORD_BYTES = 960
 MAX_BUFFER = 128
 NO_PROGRESS = nullcontext()
 
@@ -97,6 +99,7 @@ class Observer:
         self._work_deadline = None
         self._native_fence_ms = None
         self._command_limit = None
+        self._selected_limits = {}
         self._worker = threading.Thread(target=self._drain, daemon=True)
         self._worker.start()
 
@@ -109,13 +112,27 @@ class Observer:
         self._work_deadline = deadline
         self._native_fence_ms = native_fence_ms
 
-    def note_command_limit(self, error, failure, *, cap_owner):
+    def note_selected_limit(self, selection):
+        """Attach measured command admission to the current span, not its parent."""
+        if self._stack:
+            self._selected_limits[self._stack[-1].seq] = selection
+
+    def note_command_limit(self, error, failure, *, cap_owner, selection=None):
         """Keep typed provenance for this exact exception, without rendering it."""
         if failure not in ("global-work-exhausted-before-start", "subprocess-timeout") or cap_owner not in (
-                "global-work", "subprocess-local", "unknown"):
+                "global-work", "phase-work", "subprocess-local", "unknown"):
             self._invalid.set()
             return
-        self._command_limit = error, failure, cap_owner
+        self._command_limit = error, failure, cap_owner, selection
+
+    def _limit_fields(self, selection):
+        if selection is None:
+            return {}
+        return dict(selected_timeout_cap_owner=selection.owner,
+                    selected_timeout_ms=self._number(selection.seconds),
+                    selected_phase=selection.phase,
+                    phase_remaining_at_selection_ms=(None if selection.phase_remaining_seconds is None else
+                                                     self._number(selection.phase_remaining_seconds)))
 
     def _emit(self, row):
         if self._closed.is_set():
@@ -157,14 +174,23 @@ class Observer:
                    global_work_remaining_ms=(None if self._work_deadline is None else
                                              self._number(self._work_deadline - now)),
                    effective_remaining_ms=None)
+        selection = self._selected_limits.pop(event.seq, None) if kind != "START" else None
         if error is not None:
             failure, cap_owner, expiry = category(error), "unknown", "unknown"
-            if self._command_limit is not None and error is self._command_limit[0]:
-                _, failure, cap_owner = self._command_limit
+            if isinstance(error, BudgetExpired):
+                selection = error.selection
+                cap_owner = expiry = selection.owner
+                failure = cap_owner + ("-exhausted-before-start" if error.before_start else "-exhausted")
+            elif self._command_limit is not None and error is self._command_limit[0]:
+                _, failure, cap_owner, typed = self._command_limit
+                if typed is not None:
+                    selection = typed
                 if failure == "global-work-exhausted-before-start":
                     expiry = "global-work"
             row.update(failure=failure, first_fault=self._first_fault, secondary=secondary,
                        selected_timeout_cap_owner=cap_owner, timeout_owner=expiry)
+        if selection is not None:
+            row.update(self._limit_fields(selection))
         self._emit(row)
 
     def _make(self, phase, role, frame, tick, unit, deadline, effective):

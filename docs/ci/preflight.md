@@ -121,3 +121,13 @@ and the deliberate live-descendant negative. Verify channels15's proposed
 540/180/360 cumulative allocations, 360 s command cap, v3 receipt and
 independent verifier against the unchanged 1080 s work ceiling.
 Do not mark these complete on offline simulation alone.
+
+Review repairs P2-08/P2-09: before qualification verify that a failed
+required job does not suppress the selected native rollup after authenticated
+plan/checkout verification, while cancellation or a failed plan check does.
+Retain valid peers and authenticated stopped evidence without changing the
+required final failure. Exercise typed phase/global/local cap selection,
+parent ties, directly observed prelaunch expiry versus unknown subprocess
+expiry, final work cutoff and independently rejected missing or inconsistent
+timing receipts. The timing receipt is required even if diagnostic trace is
+unavailable. Publication is separately bounded; do not extend any budget.

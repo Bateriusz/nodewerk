@@ -410,3 +410,17 @@ provisioning, actual allocation and aggregate runner-minutes before claiming
 a gain. Preserve original red runs; use the smallest real Windows control
 to identify containment failure rather than extending a deadline or rerunning
 an unchanged comprehensive failure.
+
+The NW-55 candidate must carry typed selected phase/global/local limits to
+actual command admission; the global parent wins ties. A selected cap is
+not proof of subprocess expiry causality. Report the measured phase remaining
+and selected cap, and identify an observed monotonic expiry only when
+actually checked. Both parallel witnesses must explicitly complete work
+before the exclusive 1080 s boundary and record finite actual work and
+phase consumption in the receipt. Independent receipt validation must reject
+inconsistent, absent or exhausted observations without relying on optional
+telemetry. Publication remains separately bounded by the existing cleanup
+allowance and outer containment. A non-cancelled integration rollup must
+retain individually authenticated selected peers after a required job fails,
+but only after the plan and checkout are independently verified; it cannot
+override the original failing verdict.

@@ -511,3 +511,182 @@ def test_asymmetric_channels15_budget_reallocates_without_extending_global_or_re
                     dict(zip(PHASES, (float("nan"), 180, 360)))):
         with pytest.raises(ValueError):
             CumulativePhaseBudget(0., 360., allocations=invalid)
+
+@pytest.mark.parametrize("kind", ["ordered", "cumulative"])
+@pytest.mark.parametrize("completion,passed", [(1079.9999, True), (1080., False), (1080.1, False)])
+def test_final_work_boundary_is_exclusive_and_latched(kind, completion, passed):
+    from nw55_phase_budget import CumulativePhaseBudget, BudgetExpired
+    now = [0.]
+    cls = PhaseBudget if kind == "ordered" else CumulativePhaseBudget
+    budget = cls(0., 360., clock=lambda: now[0])
+    for phase in PHASES:
+        with budget.phase(phase):
+            now[0] += 350.
+    now[0] = completion
+    if passed:
+        assert budget.complete() == dict(elapsed_work_seconds=completion,
+                                         phase_elapsed_seconds=dict.fromkeys(PHASES, 350.))
+    else:
+        with pytest.raises(BudgetExpired, match="global-work"):
+            budget.complete()
+        assert budget.first_fault == budget.first_fault_owner == "global-work"
+    with pytest.raises((TimeoutError, RuntimeError)):
+        with budget.phase(PHASES[-1]):
+            pytest.fail("completion allowed new work")
+
+
+@pytest.mark.parametrize("kind", ["ordered", "cumulative"])
+@pytest.mark.parametrize("now_at_entry,local,expected,cap", [
+    (0., 10., "subprocess-local", 10.),
+    (0., 360., "phase-work", 360.),
+    (900., 360., "global-work", 180.),
+    (720., 360., "global-work", 360.),
+])
+def test_phase_limit_selection_preserves_parent_ties(kind, now_at_entry, local, expected, cap):
+    from nw55_phase_budget import CumulativePhaseBudget, command_limit
+    now = [now_at_entry]
+    cls = PhaseBudget if kind == "ordered" else CumulativePhaseBudget
+    budget = cls(0., 360., clock=lambda: now[0])
+    with budget.phase(PHASES[0]) as cutoff:
+        selected = command_limit(local, cutoff, now[0])
+        assert (selected.owner, selected.seconds, selected.phase) == (expected, cap, PHASES[0])
+        assert selected.phase_remaining_seconds == 360.
+        assert command_limit(local, cutoff+1, now[0]) is None
+    assert command_limit(local, cutoff, now[0]) is None
+
+
+@pytest.mark.parametrize("kind", ["ordered", "cumulative"])
+@pytest.mark.parametrize("admitted,expiry,owner", [(0.,360.,"phase-work"), (720.,1080.,"global-work"),
+                                                 (900.,1080.,"global-work")])
+def test_direct_observed_expiry_records_limiting_parent(kind, admitted, expiry, owner):
+    from nw55_phase_budget import CumulativePhaseBudget, BudgetExpired, command_limit, require_command_time
+    now = [admitted]
+    cls = PhaseBudget if kind == "ordered" else CumulativePhaseBudget
+    budget = cls(0., 360., clock=lambda: now[0])
+    with pytest.raises(BudgetExpired) as caught:
+        with budget.phase(PHASES[0]) as cutoff:
+            now[0] = expiry
+            require_command_time(command_limit(360., cutoff, now[0]))
+    assert caught.value.before_start and caught.value.selection.owner == owner
+    assert budget.first_fault_owner == owner
+
+
+@pytest.mark.parametrize("role", ["start004", "channels15"])
+@pytest.mark.parametrize("defect", [None, "missing-phase", "phase-cap", "negative", "nan", "bool",
+    "missing-work", "global-tie", "late-global", "sum", "publication-tie", "publication-before-work",
+    "missing-outer", "guard-tie", "guard-before-receipt"])
+def test_independent_completed_timing_rejects_contradictory_receipts(role, defect):
+    from nw55_parallel import check_completed_timing
+    from nw55_phase_budget import CHANNELS15_PHASE_SECONDS
+    caps = dict.fromkeys(PHASES, 360) if role == "start004" else CHANNELS15_PHASE_SECONDS
+    receipt = dict(phase_elapsed_seconds=dict.fromkeys(PHASES, 10.),
+                   elapsed_work_seconds=31., elapsed_seconds=32.)
+    guard = dict(elapsed_seconds=33.)
+    if defect == "missing-phase": receipt["phase_elapsed_seconds"].pop(PHASES[0])
+    if defect == "phase-cap": receipt["phase_elapsed_seconds"][PHASES[0]] = caps[PHASES[0]]
+    if defect == "negative": receipt["phase_elapsed_seconds"][PHASES[0]] = -1.
+    if defect == "nan": receipt["phase_elapsed_seconds"][PHASES[0]] = float("nan")
+    if defect == "bool": receipt["phase_elapsed_seconds"][PHASES[0]] = True
+    if defect == "missing-work": receipt.pop("elapsed_work_seconds")
+    if defect == "global-tie": receipt["elapsed_work_seconds"] = 1080.
+    if defect == "late-global": receipt["elapsed_work_seconds"] = 1080.1
+    if defect == "sum": receipt["elapsed_work_seconds"] = 29.
+    if defect == "publication-tie": receipt["elapsed_seconds"] = 1080 + (30 if role == "start004" else 20)
+    if defect == "publication-before-work": receipt["elapsed_seconds"] = 30.
+    if defect == "missing-outer": guard.pop("elapsed_seconds")
+    if defect == "guard-tie": guard["elapsed_seconds"] = 1140.
+    if defect == "guard-before-receipt": guard["elapsed_seconds"] = 31.
+    if defect is None:
+        check_completed_timing(receipt, guard, role)
+    else:
+        with pytest.raises(ValueError):
+            check_completed_timing(receipt, guard, role)
+
+
+@pytest.mark.parametrize("cleanup", [20, 30])
+@pytest.mark.parametrize("late_at", ["none", "before", "after"])
+def test_publication_bound_is_separate_and_retains_late_failure(cleanup, late_at):
+    from nw55_phase_budget import publish_candidate_receipt
+    now = [0.]
+    budget = PhaseBudget(0., 360., clock=lambda: now[0])
+    for phase in PHASES:
+        with budget.phase(phase):
+            now[0] += 350.
+    receipt = dict(status="passed", **budget.complete())
+    if late_at == "before":
+        now[0] = budget.deadline + cleanup
+    writes = []
+    def write():
+        writes.append(dict(receipt))
+        if late_at == "after":
+            now[0] = budget.deadline + cleanup
+    publish_candidate_receipt(budget, receipt, cleanup, write)
+    assert receipt["status"] == ("passed" if late_at == "none" else "stopped")
+    assert writes[-1]["status"] == receipt["status"]
+    assert len(writes) == (2 if late_at == "after" else 1)
+    assert receipt["elapsed_work_seconds"] == 1050.
+
+
+@pytest.mark.parametrize("peer", ["failed", "missing", "foreign", "valid"])
+def test_mixed_rollup_retains_valid_peer_after_unrelated_failure(tmp_path, monkeypatch, peer):
+    import nw55_parallel as parallel
+    base = "windows-native-raster-base"
+    roles = ("start004", "channels15")
+    jobs = {base: True, "windows-authoring": True,
+            **{"windows-native-" + role: True for role in roles}}
+    plan = dict(revision="a"*40, tree="b"*40, id="fixture", jobs=jobs)
+    needs = {base: dict(result="success", outputs={}),
+             "windows-authoring": dict(result="failure"),
+             "windows-native-start004": dict(result="success", outputs={})}
+    if peer != "missing":
+        needs["windows-native-channels15"] = dict(result="success" if peer == "valid" else "failure", outputs={})
+    monkeypatch.setenv("NW55_NEEDS", json.dumps(needs))
+
+    def fake_fetch(path, _plan, role, *_args):
+        if role == "channels15" and peer in ("missing", "foreign"):
+            raise ValueError("wrong attempt" if peer == "foreign" else "missing immutable producer outputs")
+        path.mkdir()
+        if role != "reader":
+            failed = role == "channels15" and peer == "failed"
+            parallel.write(path/"receipt.json", dict(status="stopped" if failed else "passed",
+                                                    phase="prepare" if failed else "complete", frames_captured=13 if failed else 23))
+            parallel.write(path/"guard.json", dict(status="stopped" if failed else "passed",
+                                                  primary="child-failed" if failed else None))
+
+    def fake_check(path, *_args):
+        if parallel.read(path/"receipt.json")["status"] != "passed":
+            raise ValueError("witness receipt does not establish exact-source complete proof")
+
+    monkeypatch.setattr(parallel, "fetch", fake_fetch)
+    monkeypatch.setattr(parallel, "check_proof", fake_check)
+    monkeypatch.setattr(measurement, "trace_summary", lambda *a, **k: dict(complete_inventory=True))
+    out = tmp_path/"rollup"
+    if peer == "valid":
+        parallel.rollup(out, plan, "integration")
+    else:
+        with pytest.raises(ValueError, match="missing, failed or incomplete"):
+            parallel.rollup(out, plan, "integration")
+    summary = parallel.read(out/"summary.json")
+    assert summary["witnesses"]["start004"]["proof"] is True
+    assert summary["witnesses"]["channels15"]["proof"] is (peer == "valid")
+    assert summary["other_required_failures"] == {"windows-authoring": "failure"}
+    assert summary["integration_qualification"] is False
+    if peer == "failed":
+        assert summary["witnesses"]["channels15"]["observed"]["guard_primary"] == "child-failed"
+    if peer in ("missing", "foreign"):
+        assert "observed" not in summary["witnesses"]["channels15"]
+
+
+def test_rollup_workflow_requires_authenticated_plan_but_runs_on_prior_failure():
+    text = (Path(__file__).resolve().parents[1]/".github/workflows/ci.yml").read_text(encoding="utf-8")
+    verdict = text.split("\n  ci-verdict:\n", 1)[1]
+    check = verdict.index("id: nw55_final_plan_check")
+    reject = verdict.index("Reject failed, cancelled, missing, unexpectedly skipped or foreign results")
+    rollup = verdict.index("id: nw55_final_rollup")
+    assert check < reject < rollup
+    condition = verdict[rollup:].splitlines()[1]
+    assert "!cancelled()" in condition and "steps.nw55_final_plan_check.outcome == 'success'" in condition
+    assert "success()" not in condition and "continue-on-error" not in verdict[reject:rollup]
+    retain = verdict.split("    - name: Retain parallel native rollup\n", 1)[1].splitlines()[0]
+    assert "!cancelled()" in retain and "steps.nw55_final_plan_check.outcome == 'success'" in retain
+    assert "steps.nw55_final_rollup.outcome == 'failure'" in retain
