@@ -864,7 +864,7 @@ def _clean_release_pair(repo_root, directories, cmake_bin, toolchain_file, toolc
     """
     from ci import runner_budget
     parallel = os.environ.get("NW_CI_NW01_PARALLEL_CLEAN") == "1"
-    budgets = runner_budget.partition_slots(runner_budget.build_slots(), 2) if parallel else ()
+    budgets = runner_budget.partition_slots(runner_budget.hosted_build_slots(), 2) if parallel else ()
     dirs = tuple(Path(d).resolve() for d in directories)
     if len(dirs) != 2 or dirs[0] == dirs[1] or any(a.is_relative_to(b) for a,b in (dirs, dirs[::-1])):
         raise ValueError("independent release build directories must be disjoint")

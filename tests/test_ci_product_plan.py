@@ -1506,10 +1506,16 @@ def test_neutral_common_reader_transfer_is_exact_attempt_and_required_when_selec
         "source_files_sha256":reader.native.digest(folder/"source-files.json")}
     (folder/"receipt.json").write_text(json.dumps(receipt))
     original=reader.validate_receipt
-    monkeypatch.setattr(reader,"validate_receipt",lambda a,b,c:original(a,b,c,verify_sources=False))
+    monkeypatch.setattr(reader,"validate_receipt",lambda a,b,c,**kwargs:original(a,b,c,verify_sources=False))
+    objects={name:"4"*40 for name in source}
+    monkeypatch.setattr(reader,"source_objects",lambda sources:objects)
+    (folder/reader.OBJECTS).write_text(json.dumps(objects))
     (folder/payload.FILE).write_text(json.dumps(payload.bind(folder,p,pp.COMMON_READER_ROLE)))
     loft=tmp_path/"loft.json";loft.write_text(json.dumps({"reader_sha256":receipt["reader"]["sha256"]}))
     assert reader.verify(folder,p,expected_loft=loft)[0]==receipt
+    monkeypatch.setattr(reader,"source_objects",lambda sources:{**objects,"foreign":"5"*40})
+    with pytest.raises(ValueError,match="source Git object"):reader.verify(folder,p)
+    monkeypatch.setattr(reader,"source_objects",lambda sources:objects)
     loft.write_text(json.dumps({"reader_sha256":"0"*64}))
     with pytest.raises(ValueError,match="loft did not use"):reader.verify(folder,p,expected_loft=loft)
     monkeypatch.setenv("GITHUB_RUN_ATTEMPT","2")

@@ -147,9 +147,13 @@ def compile_cases(work, out, dxc, remaining, slots):
     """
     budgets = runner_budget.partition_slots(slots, len(CASES))
     ordered = list(CASES)
+    # Graph editing and CPU-oracle construction stay in the coordinator.
+    # Only external compiler processes run concurrently; no shared Python
+    # graph/digest global state is mutated by workers.
+    staged = {case:stage_case(work/case,case) for case in ordered}
     def compile_one(case, budget):
         print(f"START closed-section compile {case} slots={budget}", flush=True)
-        full, projected, graph = stage_case(work/case, case)
+        full, projected, graph = staged[case]
         package = out/f"{case}.nwp"
         log = work/case/"compile.log"
         with log.open("w", encoding="utf-8") as stream:
@@ -193,7 +197,7 @@ def build(out,reader,dxc,plan):
     receipt={**ctx,"reader_sha256":sha(reader.read_bytes()),"dxc_sha256":sha(dxc.read_bytes()),"cases":{}}
     with tempfile.TemporaryDirectory(prefix="loft-crop-") as raw_work:
         work=Path(raw_work).resolve()
-        slots=runner_budget.build_slots()
+        slots=runner_budget.hosted_build_slots()
         receipt["compile_cpu_slots"]=slots
         receipt["compile_workers"]=len(runner_budget.partition_slots(slots,len(CASES)))
         started=time.monotonic()

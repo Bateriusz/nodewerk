@@ -335,6 +335,10 @@ def test_runtime_split_helpers_preserve_build_and_launch_phases():
             child=runner_budget.child_environment(slots)
             assert all(child[key]==str(slots) for key in
                        (runner_budget.ENV,"CMAKE_BUILD_PARALLEL_LEVEL","CTEST_PARALLEL_LEVEL"))
+    gib=1024**3
+    assert runner_budget.memory_limited_slots(4,16*gib,10*gib)==4
+    assert runner_budget.memory_limited_slots(4,16*gib,3*gib)==1
+    assert runner_budget.memory_limited_slots(4,None,None)==1
     for slots in (1, 4):
         with patch.dict("os.environ", {runner_budget.ENV: str(slots)}):
             command = spatial_native.reader_build_command("reader", runner_budget.build_slots())
@@ -352,6 +356,7 @@ def test_runtime_split_helpers_preserve_build_and_launch_phases():
     assert "ThreadPoolExecutor(max_workers=2)" in nw01
     assert "runner_budget.child_environment(slots)" in nw01
     assert "NW_CI_NW01_PARALLEL_CLEAN" in workflow
+    assert "runner_budget.hosted_build_slots()" in nw01
     nw05 = (ROOT / "tests" / "test_nw05_real_export.py").read_text(encoding="utf-8")
     nw09 = (ROOT / "tests" / "test_nw09_review_fixes.py").read_text(encoding="utf-8")
     examples = (ROOT / "tools" / "nw09_ci_examples.py").read_text(encoding="utf-8")

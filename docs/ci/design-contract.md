@@ -224,7 +224,8 @@ release-template inputs. Do not execute exports, package comparisons or
 linker controls until the required immutable inputs have been verified.
 Current ordinary NW-01 BuildChecks keep the existing qualification routing
 and run independent clean A/B builds concurrently, at most two per runner
-with a partition of the detected CPU budget; compare and write evidence
+with a partition of the detected CPU budget, reduced when measured available
+RAM requires it; compare and write evidence
 serially after both builds succeed. Explicit historical and physical checks
 retain the serial route. Do not share independent arm caches or build trees.
 The four bounded closed-section package compilations use disjoint caches,
@@ -239,7 +240,9 @@ not reusable CMake state, via its exact same-run/attempt upload ID and
 sealed source/tree/plan digest. Before executing, validate the successful
 spatial receipt, reader SHA-256, Common-only debug configuration, source
 closure and locally pinned tool hashes. The independent final verifier
-binds the loft receipt to the transferred binary. A selected transfer
+binds the loft receipt to the transferred binary and rechecks the exact
+Git blob inventory rather than assuming raw checkout line endings on
+Windows and Linux are identical. A selected transfer
 failure is fatal, not an implicit rebuild or retry. A narrow loft plan
 without the spatial owner builds the original local Release reader;
 explicit historical/full Release qualification always uses its original

@@ -42,6 +42,27 @@ def partition_slots(total, tasks):
     return tuple(each + (i < remainder) for i in range(count))
 
 
+def memory_limited_slots(cpu_slots, total_bytes, available_bytes):
+    """Same conservative memory envelope as ordinary native export workers."""
+    if type(cpu_slots) is not int or cpu_slots < 1:
+        raise ValueError("invalid CPU budget")
+    gib = 1024**3
+    return max(1,min(cpu_slots,2*(total_bytes or 0)//(7*gib),(available_bytes or 0)//(2*gib)))
+
+
+def hosted_build_slots():
+    """Limit new concurrent Windows compile pools to measured available RAM."""
+    slots=build_slots()
+    if sys.platform!="win32":
+        return slots
+    from ci.native_budget import host_sample
+    host=host_sample()
+    effective=memory_limited_slots(slots,host.ram_total_bytes,host.ram_available_bytes)
+    print(f"CI concurrent build allocation: CPU={slots} slots={effective} "
+          f"RAM_total={host.ram_total_bytes} RAM_available={host.ram_available_bytes}",flush=True)
+    return effective
+
+
 def child_environment(slots):
     if type(slots) is not int or slots < 1:
         raise ValueError("invalid child CPU budget")

@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import sys
 
 import bunt_raster_native as native
 import payload
@@ -21,6 +22,7 @@ READER = "nodewerk-studio-preview.exe"
 FILES = ("receipt.json", "toolchain.json", "source-files.json", "reader-CMakeCache.txt",
          "reader-CMakeCXXCompiler.cmake")
 PROFILE = {"CMAKE_BUILD_TYPE": "Debug", "NW_BUILD_PROFILE": "dev", "NW_ENABLE_DLSS": "OFF"}
+OBJECTS = "source-objects.json"
 
 
 def need(ok, message):
@@ -78,6 +80,24 @@ def validate_receipt(folder, reader, plan, *, verify_sources=True):
     return receipt,tools
 
 
+def source_objects(sources):
+    """Bind the Windows raw-byte source receipt to platform-neutral Git blobs."""
+    tracked = {}
+    for line in native.git(native.ROOT, "ls-tree", "-r", "HEAD").splitlines():
+        header, name = line.split("\t", 1)
+        mode, kind, oid = header.split()
+        if name in sources:
+            need(kind == "blob" and mode in ("100644", "100755"), "nonordinary reader source: "+name)
+            tracked[name] = oid
+    need(set(tracked)==set(sources), "reader source objects are not the exact tracked inventory")
+    # The current checkout was independently authenticated by pp.check().
+    # Reject local edits even if Git's line-ending conversion differs from
+    # the producer. Do not equate unrelated raw Windows and Linux bytes.
+    need(not native.git(native.ROOT, "diff", "--name-only", "HEAD", "--"),
+         "reader verification requires clean tracked checkout")
+    return tracked
+
+
 def comparable_tools(tools):
     return {"files":{key:value["sha256"] for key,value in tools["files"].items()},
             **{key:tools[key] for key in ("dxc_banner","windows_sdk_version","identity_rules_sha256")}}
@@ -95,18 +115,22 @@ def stage(evidence, dest, plan):
     for name in FILES:
         shutil.copyfile(evidence/name,dest/name)
     shutil.copyfile(reader,dest/READER)
+    (dest/OBJECTS).write_text(json.dumps(source_objects(read(dest/"source-files.json")),sort_keys=True),
+                             encoding="utf-8")
     validate_receipt(dest,dest/READER,plan)
 
 
 def verify(folder, plan, *, expected_loft=None):
     need(folder.resolve()==folder.absolute() and
-         {p.name for p in folder.iterdir()}=={*FILES,READER,payload.FILE},
+         {p.name for p in folder.iterdir()}=={*FILES,READER,OBJECTS,payload.FILE},
          "invalid transfer member inventory")
     # The caller independently authenticates the immutable artifact ID and
     # sealed digest. Recompute the exact file inventory again before use.
     need(read(folder/payload.FILE)==payload.bind(folder,plan,pp.COMMON_READER_ROLE),
          "source/attempt/payload receipt differs")
-    receipt,tools=validate_receipt(folder,folder/READER,plan)
+    receipt,tools=validate_receipt(folder,folder/READER,plan,verify_sources=sys.platform=="win32")
+    need(read(folder/OBJECTS)==source_objects(read(folder/"source-files.json")),
+         "source Git object identity differs")
     if expected_loft is not None:
         loft=read(expected_loft)
         need(loft.get("reader_sha256")==receipt["reader"]["sha256"],"loft did not use the transferred reader")

@@ -91,6 +91,8 @@ SECTION_LOFT_INPUTS = ("fixtures/section_loft/**","tools/section_loft*.py","test
                        "tools/nw03_compiler.py","tools/nw05_*.py","tools/nw08_*.py","tools/nw13_*.py",
                        "tools/geometry_dag.py","tools/film_*.py","tools/scene_table*.py","tools/nwp_package.py",
                        "tools/nodewerkc.py","tools/nw20_whole_film.py","tools/nw20_composition.py","tools/nw23_dxr.py",
+                       "tools/ci/common_reader_transfer.py","tools/ci/neutral_spatial_native.py",
+                       "tools/ci/bunt_raster_native.py","tools/ci/runner_budget.py","tools/ci/wait_oracle.py",
                        "tools/audio_*.py","tools/nw02_*.py","tools/nw20_film_assembly.py","tools/ci/cube_delivery.py",
                        "src/core/**","src/platform/**","shaders/display_fixture.hlsl","tools/ci/payload.py","tools/ci/product_plan.py","src/graph/**","src/studio/**",
                        "src/player/**","src/package/**","src/cube/**","src/audio/**","shaders/nw13/**",
@@ -323,7 +325,10 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
         # planner cannot establish a narrow diff.
         record["toolchain_qualification"] = fallback or any(_matches(path, (
             "CMakeLists.txt", "CMakePresets.json", "cmake/**", "src/**", "include/**",
-            "shaders/**", "tools/nw01/**", "tools/verify_nw01.py", "tools/build_attestation.py",
+            "shaders/**", "fixtures/empty_player/**", "fixtures/clear_present/**", "fixtures/compute_shader/**",
+            "tools/nw01/**", "tools/verify_nw01.py", "tools/build_attestation.py",
+            "tools/evidence_checks.py", "tools/dependency_check.py", "tools/offline_shader_pack.py",
+            "tools/size_ledger.py", "tools/schema_validator.py", "schemas/**",
             "benchmarks/toolchain-manifest.v1.json", "benchmarks/ledgers/**",
             ".github/actions/windows-build/**", ".github/workflows/**", "tools/ci/**", "ci/**",
             "tests/test_nw01_*", "tests/test_ci_*",

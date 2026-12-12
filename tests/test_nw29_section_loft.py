@@ -505,6 +505,7 @@ def test_live_decimal_rotation_keeps_certifiable_signed_curves_through_studio_an
 
 def test_bounded_closed_section_crop_preserves_precision_rays(tmp_path):
     import struct
+    import tempfile
     import section_loft_bounded as bounded
     import section_loft_delivery as d
 
@@ -512,6 +513,32 @@ def test_bounded_closed_section_crop_preserves_precision_rays(tmp_path):
     from ci import runner_budget
     assert runner_budget.partition_slots(1,len(bounded.CASES)) == (1,)
     assert runner_budget.partition_slots(4,len(bounded.CASES)) == (1,1,1,1)
+    # Exercise real scheduling with mocked compiler work (not a DXC claim).
+    import threading
+    from unittest.mock import patch
+    with tempfile.TemporaryDirectory() as work:
+        work=Path(work)
+        out=work/"out";out.mkdir()
+        roots=work/"graphs";roots.mkdir()
+        barrier=threading.Barrier(4,timeout=10)
+        launched=[]
+        def compile_fixture(command,**kwargs):
+            package=Path(command[4])
+            assert kwargs["env"][runner_budget.ENV]=="1"
+            assert str(package.stem) in command[-1]
+            launched.append(package.stem)
+            barrier.wait()
+            package.write_bytes(b"fixture")
+        with patch.object(bounded.subprocess,"run",side_effect=compile_fixture):
+            # Real stage_case may use subprocess for the CPU graph digest.
+            # Stage fixture graphs independently to isolate the worker test.
+            def stage_fixture(folder,case):
+                folder.mkdir()
+                graph=folder/"crop.nwgraph";graph.write_text(case)
+                return None,None,graph
+            with patch.object(bounded,"stage_case",side_effect=stage_fixture):
+                result=bounded.compile_cases(roots,out,Path("dxc.exe"),lambda limit:limit,4)
+        assert list(result)==list(bounded.CASES) and set(launched)==set(bounded.CASES)
     assert bounded.PIXELS == tuple((x-912,y-513) for x,y in d.EDGE_PIXELS)
     for case,ticks in d.EDGE_TICKS.items():
         full, projected, graph = bounded.stage_case(tmp_path/case, case)
