@@ -6177,3 +6177,33 @@ jobs:
     - name: Record exact-source completion
       id: receipt
       run: python tools/ci/product_plan.py receipt --job windows-native-start004-short
+
+  ci-performance:
+    needs: [plan, ci-verdict]
+    if: always() && !cancelled() && inputs.source == '' && needs.plan.result == 'success'
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: read
+    env:
+      PLAN: ${{ needs.plan.outputs.plan }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Record actual CI wall clock, last dependency and runner minutes
+      run: python tools/ci/ci_attempt_report.py --output build/ci-attempt-report.json
+    - uses: actions/upload-artifact@v4
+      with:
+        name: ci-attempt-performance-${{ github.run_id }}-${{ github.run_attempt }}
+        path: build/ci-attempt-report.json
+        if-no-files-found: error
+        retention-days: 14

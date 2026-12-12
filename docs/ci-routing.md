@@ -78,3 +78,42 @@ same-repository main-based candidate authorization boundary.
 
 See [deadline and evidence contract](ci/design-contract.md#nw-55-parallel-native-candidate),
 [observations and open gates](ci/native-phase-progress-draft.md).
+
+## Unified adaptive CI candidate (#222)
+
+This candidate combines the preceding portable/native improvements and adds
+independent compact, native-production, Work Graphs and balanced release-sample
+owners when the plan has independent responsibilities. Single-group or
+historical delivery retains the original compatible route. Release-sample
+shards share the exact plan; the final verifier reassembles the complete
+inventory and runs the existing full independent verification.
+
+The three-frame start004 integration witness shares the authenticated raster
+reader. Full qualification remains required. A separate exact-source run of
+Qualification Artifacts with profile `start004-full-qualification` may be
+referenced using `start004-qualified:<run-id>` on a same-repository PR before
+its explicit integration event. The independent final verifier admits only a
+successful qualification of the identical head/base/merge/tree and retained
+immutable evidence. An absent label selects the original full proof; an
+invalid reference fails closed. No unrelated revision or physical claim is
+qualified by the short witness.
+
+Ordinary native and film export uses observed Windows affinity, visible CPU
+rate constraints and physical/available RAM for conservative local admission
+(up to four nominal Ninja slots). Unknown constraints use a single slot.
+Explicit dispatch retains the existing numeric choices. This is a conservative
+initial policy, not an experimentally selected optimum.
+
+To compare budgets, dispatch Diagnostic Artifacts with the exact selected
+branch SHA, its PR number (0 for current main) and `windows_benchmark=true`.
+Five worker/Ninja pairs are tested twice on isolated windows-2025 jobs, using
+the stock complete native export verifier. Nonadmitted pairs are recorded,
+not oversubscribed. A recommendation is emitted only for complete comparable
+successful evidence, and does not automatically alter production policy.
+The experiment measures native offline exports, not the whole CI topology.
+
+The non-gating `ci-performance` owner records actual elapsed time through
+the final verdict, initial queue, aggregate runner-minutes, last upstream
+completion and the longest jobs/stages for the same attempt. It cannot
+turn a failed proof green. Review actual hosted evidence before claiming
+a latency improvement.
