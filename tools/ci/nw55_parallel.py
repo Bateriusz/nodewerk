@@ -8,16 +8,19 @@ resolved from the verified bundle. Adapter LUID is machine-local.
 import argparse
 import hashlib
 import json
+import lzma
 import math
 import os
 from pathlib import Path
 import re
 import shutil
 import stat
+import struct
 import subprocess
 import tempfile
 import time
-from zipfile import ZipFile
+from zipfile import BadZipFile, ZipFile
+import zlib
 
 import product_plan as pp
 
@@ -43,8 +46,30 @@ def need(condition, reason):
         raise ValueError(reason)
 
 
+def object_value(value, label):
+    need(type(value) is dict, "malformed " + label + ": expected JSON object")
+    return value
+
+
 def read(path):
-    return json.loads(path.read_bytes())
+    try:
+        value = json.loads(path.read_bytes())
+    except RecursionError as error:
+        raise ValueError("JSON nesting exceeds decoder limit: " + path.name) from error
+    return object_value(value, path.name)
+
+
+def toolchain_digests(record):
+    """Validate untrusted JSON shape before comparing exact tool identities."""
+    files = object_value(object_value(record, "toolchain").get("files"), "toolchain files")
+    need("dxc.exe" in files, "toolchain files missing dxc.exe")
+    digests = {}
+    for name, entry in files.items():
+        need(isinstance(name, str) and bool(name), "invalid toolchain file name")
+        digest = object_value(entry, "toolchain file").get("sha256")
+        need(isinstance(digest, str) and HEX.fullmatch(digest), "invalid toolchain file digest")
+        digests[name] = digest
+    return digests
 
 
 def sha(path):
@@ -122,8 +147,10 @@ def validate_reader(root, p, mode):
     if mode == "diagnostic":
         need(info["status"] == "passed" and info["phase"] == "complete" and
              info["frames_submitted"] == info["frames_captured"] == 30, "diagnostic Bunt prerequisite did not pass")
-    need(info["reader"]["sha256"] == sha(root / "nodewerk-studio-preview.exe") and
-         info["reader"]["observer"] == "PackagePlayer.readbackPresentedOutput" and
+    reader = object_value(info.get("reader"), "reader executable receipt")
+    toolchain_digests(tools)
+    need(reader.get("sha256") == sha(root / "nodewerk-studio-preview.exe") and
+         reader.get("observer") == "PackagePlayer.readbackPresentedOutput" and
          info["toolchain_sha256"] == sha(root / "toolchain.json") and
          tools["bootstrap_sha256"] == sha(root / "bootstrap-provenance.json"), "reader provenance differs")
     return info, tools
@@ -131,7 +158,7 @@ def validate_reader(root, p, mode):
 
 def stage_reader(root, bunt, cli, p, mode):
     info = read(bunt / "receipt.json")
-    reader = Path(info["reader"]["path"])
+    reader = Path(object_value(info.get("reader"), "reader executable receipt")["path"])
     need(reader.resolve() == (bunt.parent / (bunt.name + "-reader-build") /
          "nodewerk-studio-preview.exe").resolve(), "foreign reader path")
     need(cli.is_file(), "missing exact digest CLI")
@@ -166,8 +193,7 @@ def transferred_reader(receipt_path, revision, tree, dxc):
     info, tools = validate_reader(root, p, mode)
     local = host.toolchain(host.ROOT, Path(os.environ["RUNNER_TEMP"]) / "nw01-bootstrap-provenance.json",
                            dxc.resolve(), revision)
-    need({k: v["sha256"] for k, v in local["files"].items()} ==
-         {k: v["sha256"] for k, v in tools["files"].items()}, "local pinned toolchain differs from producer")
+    need(toolchain_digests(local) == toolchain_digests(tools), "local pinned toolchain differs from producer")
     info = dict(info)
     info["producer_adapter"] = info.pop("adapter", None)
     return root / "nodewerk-studio-preview.exe", info
@@ -177,33 +203,13 @@ def api_json(endpoint):
     return json.loads(subprocess.check_output(["gh", "api", endpoint], timeout=30))
 
 
-def fetch(root, p, role, mode, owner, identifier, archive, digest):
-    from wait_oracle import Api
-    i = identity(p, role, mode)
-    need(ID.fullmatch(identifier or "") and HEX.fullmatch(archive or "") and HEX.fullmatch(digest or ""),
-         "missing immutable producer outputs")
-    # Verify an exact current-attempt named upload, not a mutable artifact name.
-    jobs = Api(i["repository"], os.environ["GH_TOKEN"], time.monotonic() + 45).jobs(int(i["run"]), int(i["attempt"]))
-    owners = [j for j in jobs if j.get("name", "").split(" / ")[-1] == owner and
-              j.get("run_id") == int(i["run"]) and j.get("run_attempt") == int(i["attempt"])]
-    need(len(owners) == 1 and owners[0].get("status") == "completed", "missing exact-attempt producer")
-    marker = "Attest NW55 " + role + " " + " ".join((i["run"], i["attempt"], identifier, archive, digest))
-    steps = owners[0].get("steps", [])
-    need(sum(s.get("name") == marker and s.get("conclusion") == "success" for s in steps) == 1,
-         "producer upload attestation absent")
-    meta = api_json(f"repos/{i['repository']}/actions/artifacts/{identifier}")
-    need(meta.get("id") == int(identifier) and meta.get("name") == artifact_name(i) and
-         meta.get("expired") is False and meta.get("digest") == "sha256:" + archive and
-         meta.get("workflow_run", {}).get("id") == int(i["run"]) and
-         type(meta.get("size_in_bytes")) is int and 0 < meta["size_in_bytes"] <= LIMIT,
-         "foreign, expired or modified archive")
-    root.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=root.parent) as temp:
-        path = Path(temp) / "payload.zip"
-        with path.open("xb") as out:
-            subprocess.run(["gh", "api", f"repos/{i['repository']}/actions/artifacts/{identifier}/zip"],
-                           stdout=out, check=True, timeout=90)
-        need(path.stat().st_size <= LIMIT and sha(path) == archive, "archive digest differs")
+def unpack_archive(path, root, role):
+    """Decode only authenticated bytes; normalize expected ZIP parser failures.
+
+    Do not swallow arbitrary AttributeError/RuntimeError from proof code.
+    The caller publishes this temporary directory only after verification.
+    """
+    try:
         with ZipFile(path) as z:
             members = z.infolist()
             names = {m.filename for m in members}
@@ -215,9 +221,47 @@ def fetch(root, p, role, mode, owner, identifier, archive, digest):
             for m in members:
                 with z.open(m) as src, (root / m.filename).open("xb") as dst:
                     shutil.copyfileobj(src, dst)
-    verify(root, p, role, mode, digest)
-    if role == "reader":
-        validate_reader(root, p, mode)
+    except (BadZipFile, NotImplementedError, zlib.error, lzma.LZMAError, EOFError, struct.error) as error:
+        raise ValueError("invalid or unsupported ZIP archive: " + type(error).__name__) from error
+
+
+def fetch(root, p, role, mode, owner, identifier, archive, digest):
+    from wait_oracle import Api
+    i = identity(p, role, mode)
+    need(ID.fullmatch(identifier or "") and HEX.fullmatch(archive or "") and HEX.fullmatch(digest or ""),
+         "missing immutable producer outputs")
+    # Verify an exact current-attempt named upload, not a mutable artifact name.
+    jobs = Api(i["repository"], os.environ["GH_TOKEN"], time.monotonic() + 45).jobs(int(i["run"]), int(i["attempt"]))
+    need(type(jobs) is list and all(type(j) is dict and isinstance(j.get("name"), str) for j in jobs),
+         "malformed attempt job inventory")
+    owners = [j for j in jobs if j["name"].split(" / ")[-1] == owner and
+              j.get("run_id") == int(i["run"]) and j.get("run_attempt") == int(i["attempt"])]
+    need(len(owners) == 1 and owners[0].get("status") == "completed", "missing exact-attempt producer")
+    marker = "Attest NW55 " + role + " " + " ".join((i["run"], i["attempt"], identifier, archive, digest))
+    steps = owners[0].get("steps", [])
+    need(type(steps) is list and all(type(s) is dict for s in steps), "malformed producer steps")
+    need(sum(s.get("name") == marker and s.get("conclusion") == "success" for s in steps) == 1,
+         "producer upload attestation absent")
+    meta = object_value(api_json(f"repos/{i['repository']}/actions/artifacts/{identifier}"), "artifact metadata")
+    need(meta.get("id") == int(identifier) and meta.get("name") == artifact_name(i) and
+         meta.get("expired") is False and meta.get("digest") == "sha256:" + archive and
+         object_value(meta.get("workflow_run"), "artifact run identity").get("id") == int(i["run"]) and
+         type(meta.get("size_in_bytes")) is int and 0 < meta["size_in_bytes"] <= LIMIT,
+         "foreign, expired or modified archive")
+    root.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=root.parent) as temp:
+        path = Path(temp) / "payload.zip"
+        with path.open("xb") as out:
+            subprocess.run(["gh", "api", f"repos/{i['repository']}/actions/artifacts/{identifier}/zip"],
+                           stdout=out, check=True, timeout=90)
+        need(path.stat().st_size <= LIMIT and sha(path) == archive, "archive digest differs")
+        staged = Path(temp) / "decoded"
+        unpack_archive(path, staged, role)
+        verify(staged, p, role, mode, digest)
+        if role == "reader":
+            validate_reader(staged, p, mode)
+        need(not root.exists() and not root.is_symlink(), "payload destination already exists")
+        staged.rename(root)
 
 
 def stage_proof(root, work, p, role, mode):
@@ -267,6 +311,7 @@ def check_proof(root, reader, p, role, mode, reader_digest):
     from nw55_phase_budget import CHANNELS15_PHASE_SECONDS
     info, tools = validate_reader(reader, p, mode)
     r, guard = read(root / "receipt.json"), read(root / "guard.json")
+    producer_digests = toolchain_digests(tools)
     i = identity(p, role, mode)
     expected_format = ("nodewerk.start004-projection-native.phase-budgets.v2" if role == "start004"
                        else "nodewerk.multipart-raster-witness.phase-budgets.v3")
@@ -275,7 +320,7 @@ def check_proof(root, reader, p, role, mode, reader_digest):
          (r["revision"], r["tree"], r["plan_id"], r["run_id"], r["run_attempt"]) ==
          (i["source"], i["tree"], i["plan"], i["run"], i["attempt"]) and
          r["reader_bundle_sha256"] == reader_digest and r[receipt_key] == sha(reader / "receipt.json") and
-         r["reader_sha256"] == info["reader"]["sha256"] and r["dxc_sha256"] == tools["files"]["dxc.exe"]["sha256"] and
+         r["reader_sha256"] == info["reader"]["sha256"] and r["dxc_sha256"] == producer_digests["dxc.exe"] and
          r["status"] == "passed" and r["phase"] == "complete" and
          r["frames_submitted"] == r["frames_captured"] == FRAMES[role] and len(r["sessions"]) == SESSIONS[role] and
          r.get("producer_adapter") == info.get("adapter") and same_adapter_class(info.get("adapter"), r["adapter"]),
@@ -299,8 +344,7 @@ def check_proof(root, reader, p, role, mode, reader_digest):
          (sha(root / "native-phase-progress.jsonl") if (root / "native-phase-progress.jsonl").exists() else None),
          "guard did not establish bounded proof and retirement")
     consumer = read(root / "consumer-toolchain.json")
-    need({k: v["sha256"] for k, v in consumer["files"].items()} ==
-         {k: v["sha256"] for k, v in tools["files"].items()}, "consumer toolchain proof differs from producer")
+    need(toolchain_digests(consumer) == producer_digests, "consumer toolchain proof differs from producer")
     selftest = read(root / "guard-selftest.json")
     need(selftest["status"] == "passed" and selftest["role"] == "guard-self-test" and
          (selftest["source"], selftest["run_id"], selftest["run_attempt"]) ==
@@ -377,7 +421,6 @@ def rollup(root, p, mode):
             # Authenticate the archive before retaining even a stopped receipt;
             # a malformed receipt must not suppress the independent trace.
             observed, guard = read(path / "receipt.json"), read(path / "guard.json")
-            need(type(observed) is dict and type(guard) is dict, "malformed witness or guard receipt")
             result["observed"] = dict(status=observed.get("status"), phase=observed.get("phase"),
                                       frames=observed.get("frames_captured"), guard=guard.get("status"),
                                       guard_primary=guard.get("primary"))

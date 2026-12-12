@@ -246,7 +246,11 @@ def trace_summary(path, role, *, split=False):
     lines = path.read_bytes().splitlines()
     need(1 < len(lines) <= progress.MAX_RECORDS + 1 and all(len(line) <= progress.MAX_RECORD_BYTES for line in lines),
          "empty or oversized trace records")
-    rows = [json.loads(line) for line in lines]
+    try:
+        rows = [json.loads(line) for line in lines]
+    except RecursionError as error:
+        raise ValueError("trace JSON nesting exceeds decoder limit") from error
+    need(all(type(row) is dict for row in rows), "malformed trace record")
     trailer = rows.pop()
     need(trailer == dict(schema=progress.SCHEMA, event="TRACE", status="drained", attempted_records=len(rows)),
          "missing or incomplete trace trailer")
@@ -327,7 +331,7 @@ def receipt_inventory(receipt, role):
     """Match the trace's frozen sequence to actual stock receipt sessions."""
     if role == "start004":
         packages = receipt["package_sha256"]
-        need(set(packages) == set(START_PACKAGES), "start004 package inventory differs")
+        need(type(packages) is dict and set(packages) == set(START_PACKAGES), "start004 package inventory differs")
         need([(row["role"], row["shader_id"]) for row in receipt["windows_roles"]] == list(MATERIAL) and
              [(row["role"], row["shader_id"]) for row in receipt["windows_spatial_roles"]] == list(SPATIAL) and
              set(receipt["windows_output_roles"]) == {label for label, _ in OUTPUT},

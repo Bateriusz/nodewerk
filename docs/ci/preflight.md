@@ -131,3 +131,13 @@ parent ties, directly observed prelaunch expiry versus unknown subprocess
 expiry, final work cutoff and independently rejected missing or inconsistent
 timing receipts. The timing receipt is required even if diagnostic trace is
 unavailable. Publication is separately bounded; do not extend any budget.
+
+P2-08b follow-up: exercise malformed first-peer JSON (top level, toolchain
+files and individual digest records), malformed reader objects, and actual
+invalid ZIP/CRC/compression bytes with a valid second peer and an unrelated
+required-job failure. Check that the summary retains the independently
+verified second proof, identifies the invalid first proof, and remains red.
+Decode into a temporary directory; publish only verified payloads. Normalize
+known decoder failures at the transfer boundary, not arbitrary internal
+exceptions or a failed plan. Do not mark the hosted controls complete on
+offline artifact fixtures alone.

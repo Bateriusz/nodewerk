@@ -391,3 +391,19 @@ retains separately verified peers, observed stopped receipts and other
 required failures. This never changes the red verdict or authorizes a run.
 Offline boundary/receipt/mixed-peer tests are required; hosted Windows and
 exact-head reviews remain outstanding.
+
+## P2-08b follow-up to 05ca0e4
+
+[Astra approved the scoped repairs](https://github.com/Bateriusz/nodewerk/pull/221#pullrequestreview-6312867106).
+[Sol retained P2-08b](https://github.com/Bateriusz/nodewerk/pull/221#pullrequestreview-6312867929):
+a hash-bound malformed first peer can raise AttributeError on toolchain
+files, or BadZipFile on ZIP decoding, before the intact second peer is
+visited. The follow-up validates reader/consumer toolchain object and
+digest shapes, normalizes known ZIP decoder errors only at archive decode,
+and stages extraction and verification before publishing the local payload.
+It rejects malformed JSON/trace/package inventory shapes explicitly. An
+invalid peer cannot pass or suppress the independent valid peer; an
+unexpected internal defect is not converted into a successful rollup.
+Regression fixtures use real ZIP and manifest bytes, receipt and guard
+checks, with simulated exact-attempt API/download. No timing, workflow
+authorization, proof inventory or merge gate is relaxed.

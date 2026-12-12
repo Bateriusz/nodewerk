@@ -742,3 +742,191 @@ def test_check_proof_rejects_hash_bound_over_budget_receipt(tmp_path, monkeypatc
         with pytest.raises(ValueError, match="actual work timing"):
             parallel.check_proof(proof, reader, plan, role, "integration", "c"*64)
         assert not checked
+
+@pytest.mark.parametrize("defect", ["toolchain-list", "files-list", "file-list", "file-digest",
+                                   "bad-json", "deep-json", "package-list", "bad-zip", "bad-crc",
+                                   "unsupported-compression", "bad-deflate", "valid"])
+def test_authenticated_malformed_first_peer_does_not_hide_second(tmp_path, monkeypatch, defect):
+    """Real ZIP, manifest, reader/proof/timing predicates; mock only API/download."""
+    import io
+    import struct
+    from zipfile import ZipFile, ZIP_STORED, ZIP_DEFLATED
+    import wait_oracle
+    import nw55_parallel as parallel
+    from nw55_phase_budget import CHANNELS15_PHASE_SECONDS
+
+    for key, value in {"GITHUB_RUN_ID":"12", "GITHUB_RUN_ATTEMPT":"2", "GITHUB_REPOSITORY":"Bateriusz/nodewerk",
+                       "GITHUB_WORKFLOW_REF":"fixture", "GH_TOKEN":"fixture"}.items():
+        monkeypatch.setenv(key, value)
+    roles = ("start004", "channels15")
+    base = "windows-native-raster-base"
+    owners = {"reader":base, **{r:"windows-native-"+r for r in roles}}
+    plan = dict(revision="a"*40, tree="b"*40, id="fixture",
+                jobs={**dict.fromkeys(owners.values(), True), "windows-authoring":True})
+    mode = "integration"
+    adapter = dict.fromkeys(parallel.ADAPTER, 1)
+    adapter.update(adapter_is_software=True, adapter_luid_low=1, adapter_luid_high=2)
+    reader = tmp_path/"source-reader"
+    reader.mkdir()
+    for name in ("nodewerk-studio-preview.exe", "nw_graph_cli.exe", "bootstrap-provenance.json"):
+        (reader/name).write_bytes(name.encode())
+    tools = dict(bootstrap_sha256=parallel.sha(reader/"bootstrap-provenance.json"),
+                 files={"dxc.exe":{"sha256":"d"*64}, "clang-cl.exe":{"sha256":"e"*64}})
+    parallel.write(reader/"toolchain.json", tools)
+    info = dict(format="nodewerk.bunt-raster-native", version=1, revision=plan["revision"], tree=plan["tree"],
+                phase="complete", status="passed", frames_submitted=30, frames_captured=30, adapter=adapter,
+                reader={"sha256":parallel.sha(reader/"nodewerk-studio-preview.exe"),
+                        "observer":"PackagePlayer.readbackPresentedOutput"},
+                toolchain_sha256=parallel.sha(reader/"toolchain.json"))
+    parallel.write(reader/"receipt.json", info)
+    sources = {"reader":reader}
+    reader_digest = parallel.seal(reader, plan, "reader", mode)
+    for role in roles:
+        path = sources[role] = tmp_path/("source-"+role)
+        path.mkdir()
+        packages = {name: format(i+1, "064x") for i, name in enumerate(
+            sorted(measurement.PACKAGE_ROLES[role] | ({"level0"} if role == "channels15" else set())))}
+        receipt = dict(format=("nodewerk.start004-projection-native.phase-budgets.v2" if role == "start004"
+                               else "nodewerk.multipart-raster-witness.phase-budgets.v3"),
+                       lane_mode=mode, integration_qualification=False, revision=plan["revision"], tree=plan["tree"],
+                       plan_id=plan["id"], run_id="12", run_attempt="2", reader_bundle_sha256=reader_digest,
+                       reader_sha256=info["reader"]["sha256"], dxc_sha256="d"*64, producer_adapter=adapter,
+                       adapter=adapter, status="passed", phase="complete", frames_submitted=parallel.FRAMES[role],
+                       frames_captured=parallel.FRAMES[role], sessions=stock_sessions(role, packages),
+                       elapsed_work_seconds=31., elapsed_seconds=32., phase_elapsed_seconds=dict.fromkeys(PHASES,10.))
+        if role == "start004":
+            receipt.update(shared_reader_receipt_sha256=parallel.sha(reader/"receipt.json"), work_seconds=1080,
+                           measurement_phase_seconds=360, offline_frame_wait_ms=5000, cleanup_seconds=30,
+                           package_sha256=packages, windows_roles=[dict(role=r,shader_id=u) for r,u in measurement.MATERIAL],
+                           windows_spatial_roles=[dict(role=r,shader_id=u) for r,u in measurement.SPATIAL],
+                           windows_output_roles={r:{} for r,_ in measurement.OUTPUT})
+            if defect == "package-list":
+                receipt["package_sha256"] = list(packages)
+        else:
+            receipt.update(reader_receipt_sha256=parallel.sha(reader/"receipt.json"),
+                           toolchain_sha256=info["toolchain_sha256"],
+                           budget_seconds=dict(total=1100,work=1080,phase_seconds=CHANNELS15_PHASE_SECONDS,cleanup_reserve=20),
+                           ordinary_sources=[dict(source=name+".nwgraph",package_sha256=packages[name])
+                                             for group in measurement.CHANNEL_PACKAGES for name in group],
+                           diagnostic_delta={"probe_package_sha256":packages["level0"]})
+        parallel.write(path/"receipt.json", receipt)
+        parallel.write(path/"guard.json", dict(role=role,status="passed",primary=None,cleanup_fault=None,assigned=True,
+            bootstrap_handle_closed=True,child_exit_code=0,active_after_cleanup=0,source=plan["revision"],
+            run_id="12",run_attempt="2",hard_seconds=1140,cleanup_reserve_seconds=10,elapsed_seconds=33.,
+            evidence_sha256={"receipt.json":parallel.sha(path/"receipt.json"),"native-phase-progress.jsonl":None}))
+        consumer = tools
+        if role == "start004":
+            consumer = {"toolchain-list":[], "files-list":{"files":[]}, "file-list":{"files":{"dxc.exe":[]}},
+                        "file-digest":{"files":{"dxc.exe":{"sha256":[]}}}}.get(defect, tools)
+        if role == "start004" and defect in ("bad-json", "deep-json"):
+            (path/"consumer-toolchain.json").write_text("{" if defect == "bad-json" else "["*2000+"0"+"]"*2000)
+        else:
+            parallel.write(path/"consumer-toolchain.json", consumer)
+        parallel.write(path/"guard-selftest.json", dict(status="passed", role="guard-self-test",
+                       source=plan["revision"], run_id="12", run_attempt="2"))
+
+    archives, metadata, jobs = {}, {}, []
+    needs = {"windows-authoring":dict(result="failure")}
+    for idx, (role, path) in enumerate(sources.items(), 1):
+        digest = reader_digest if role == "reader" else parallel.seal(path, plan, role, mode)
+        buf = io.BytesIO()
+        with ZipFile(buf, "w", compression=ZIP_DEFLATED if defect == "bad-deflate" else ZIP_STORED) as z:
+            for file in sorted(path.iterdir()):
+                z.writestr(file.name, file.read_bytes())
+        raw = bytearray(buf.getvalue())
+        if role == "start004":
+            if defect == "bad-zip":
+                raw = bytearray(b"not a zip")
+            elif defect in ("bad-crc","unsupported-compression","bad-deflate"):
+                with ZipFile(io.BytesIO(raw)) as z:
+                    member = z.getinfo("consumer-toolchain.json")
+                    offset = member.header_offset
+                if defect == "unsupported-compression":
+                    # Local and central headers carry the same unknown method.
+                    struct.pack_into("<H",raw,offset+8,99)
+                    central = raw.index(b"PK\x01\x02")
+                    while raw[central:central+4] == b"PK\x01\x02":
+                        size, extra, comment = struct.unpack_from("<HHH",raw,central+28)
+                        if raw[central+46:central+46+size] == b"consumer-toolchain.json":
+                            struct.pack_into("<H",raw,central+10,99)
+                            break
+                        central += 46+size+extra+comment
+                    else:
+                        pytest.fail("fixture central member missing")
+                else:
+                    name_size, extra_size = struct.unpack_from("<HH",raw,offset+26)
+                    data_offset = offset+30+name_size+extra_size
+                    if defect == "bad-deflate":
+                        raw[data_offset] = 7  # reserved DEFLATE block type
+                    else:
+                        raw[data_offset] ^= 1  # valid inventory; CRC must reject
+        identifier = str(idx)
+        archives[identifier] = bytes(raw)
+        archive = parallel.hashlib.sha256(raw).hexdigest()
+        i = parallel.identity(plan,role,mode)
+        metadata[identifier] = dict(id=idx,name=parallel.artifact_name(i),expired=False,digest="sha256:"+archive,
+                                    workflow_run={"id":12},size_in_bytes=len(raw))
+        jobs.append(dict(name=owners[role],run_id=12,run_attempt=2,status="completed",
+                         steps=[dict(name="Attest NW55 "+role+" 12 2 "+identifier+" "+archive+" "+digest,
+                                     conclusion="success")]))
+        prefix = "reader" if role == "reader" else "proof"
+        needs[owners[role]] = dict(result="success",outputs={prefix+"_id":identifier,prefix+"_archive":archive,prefix+"_sha":digest})
+
+    monkeypatch.setattr(wait_oracle, "Api", lambda *a, **k: SimpleNamespace(jobs=lambda *_: jobs))
+    monkeypatch.setattr(parallel, "api_json", lambda endpoint: metadata[endpoint.split("/")[-1]])
+    def download(argv, *, stdout, check, timeout):
+        stdout.write(archives[argv[-1].split("/")[-2]])
+    monkeypatch.setattr(parallel.subprocess, "run", download)
+    monkeypatch.setenv("NW55_NEEDS", json.dumps(needs))
+    out = tmp_path/"rollup"
+    if defect == "valid":
+        parallel.rollup(out,plan,mode)
+    else:
+        with pytest.raises(ValueError,match="missing, failed or incomplete"):
+            parallel.rollup(out,plan,mode)
+    summary = parallel.read(out/"summary.json")
+    assert summary["reader"] == "verified"
+    assert summary["witnesses"]["channels15"]["proof"] is True
+    assert summary["witnesses"]["start004"]["proof"] is (defect == "valid")
+    assert summary["complete"] is (defect == "valid")
+    assert summary["other_required_failures"] == {"windows-authoring":"failure"}
+    assert summary["integration_qualification"] is False
+    if defect != "valid":
+        assert summary["witnesses"]["start004"]["error"]
+    if defect in ("bad-zip","bad-crc","unsupported-compression","bad-deflate"):
+        assert "ZIP archive" in summary["witnesses"]["start004"]["error"]
+        assert not (out/"start004").exists()
+        assert "observed" not in summary["witnesses"]["start004"]
+
+
+@pytest.mark.parametrize("defect", ["reader-list", "reader-member", "toolchain-list", "files-list", "file-list", "file-digest", None])
+def test_reader_rejects_malformed_toolchain_objects(tmp_path, defect):
+    import nw55_parallel as parallel
+    plan = dict(revision="a"*40,tree="b"*40)
+    for name in ("nodewerk-studio-preview.exe","bootstrap-provenance.json"):
+        (tmp_path/name).write_bytes(b"fixture")
+    tools = dict(bootstrap_sha256=parallel.sha(tmp_path/"bootstrap-provenance.json"),
+                 files={"dxc.exe":{"sha256":"d"*64}})
+    malformed = {"toolchain-list":[], "files-list":{"files":[]}, "file-list":{"files":{"dxc.exe":[]}},
+                 "file-digest":{"files":{"dxc.exe":{"sha256":"bad"}}}}
+    parallel.write(tmp_path/"toolchain.json", malformed.get(defect,tools))
+    info = dict(format="nodewerk.bunt-raster-native",version=1,revision=plan["revision"],tree=plan["tree"],
+                phase="complete",status="passed",reader={"sha256":parallel.sha(tmp_path/"nodewerk-studio-preview.exe"),
+                "observer":"PackagePlayer.readbackPresentedOutput"},toolchain_sha256=parallel.sha(tmp_path/"toolchain.json"))
+    if defect == "reader-member":
+        info["reader"] = []
+    parallel.write(tmp_path/"receipt.json", [] if defect == "reader-list" else info)
+    if defect is None:
+        assert parallel.validate_reader(tmp_path,plan,"integration") == (info,tools)
+    else:
+        with pytest.raises(ValueError):
+            parallel.validate_reader(tmp_path,plan,"integration")
+
+
+def test_zip_normalization_does_not_swallow_unexpected_internal_failure(tmp_path, monkeypatch):
+    import nw55_parallel as parallel
+    def broken(*args, **kwargs):
+        raise AttributeError("unexpected programmer defect")
+    monkeypatch.setattr(parallel,"ZipFile",broken)
+    with pytest.raises(AttributeError,match="unexpected programmer defect"):
+        parallel.unpack_archive(tmp_path/"archive.zip",tmp_path/"decoded","start004")
