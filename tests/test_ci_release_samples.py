@@ -177,7 +177,8 @@ def test_independent_lanes_and_mixed_union(monkeypatch):
     assert all(v==mixed["jobs"][k] for k,v in old["jobs"].items() if k!=rs.JOB)
     assert mixed["release_samples"]=={left:c[left]}
     engine=plan([historical,graph])
-    assert not engine["release_samples"] and engine["groups"]["native"]
+    assert not engine["release_samples"] and not engine["groups"]["native"] and not engine["targets"]
+    assert not engine["jobs"]["windows-production-native"]
     with pytest.raises(ValueError):plan(["samples/unowned/extra.nwgraph"])
 def test_exact_windows_setup_and_consumer_paths_select_all_enrolled_only(monkeypatch):
     first=rs.catalog(ROOT)[FIX]

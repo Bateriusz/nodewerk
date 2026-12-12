@@ -104,3 +104,33 @@ def test_nw09a_sha256_manifest_covers_staged_executables(tmp_path: Path) -> None
     feedback.write_bytes(b"changed")
     with pytest.raises(ci_examples.ExampleBuildError):
         ci_examples._verify_sha256_manifest(tmp_path, manifest)
+
+
+def test_engine_only_cli_build_and_smoke_omit_asteroid(tmp_path, monkeypatch, capsys):
+    """Check both CLI entrypoints with a deliberately absent showcase EXE."""
+    out = tmp_path / "engine"
+    def build(**kwargs):
+        assert kwargs["include_asteroid"] is False
+        assert kwargs["smoke_launch"] is False
+        files = []
+        for name, _, filename in ci_examples.EXAMPLES:
+            member = out / name / filename
+            member.parent.mkdir(parents=True)
+            member.write_bytes(b"MZ-" + name.encode())
+            files.append(member)
+        ci_examples._write_sha256_manifest(out, files)
+    monkeypatch.setattr(ci_examples, "build_examples", build)
+    base = ["nw09_ci_examples.py", "--player-template", str(tmp_path / "template.exe"),
+            "--output-dir", str(out), "--engine-only"]
+    monkeypatch.setattr(sys, "argv", [*base, "--dxc", str(tmp_path / "dxc.exe"), "--skip-smoke-launch"])
+    assert ci_examples.main() == 0
+    assert "asteroid-tunnel" not in capsys.readouterr().out
+    assert not (out / ci_examples.ASTEROID_TUNNEL_NAME).exists()
+    visited = []
+    def launch(path, *, example, require_history):
+        assert path.is_file() and require_history
+        visited.append(example)
+    monkeypatch.setattr(ci_examples, "_smoke_launch", launch)
+    monkeypatch.setattr(sys, "argv", [*base, "--smoke-only"])
+    assert ci_examples.main() == 0
+    assert visited == [name for name, _, _ in ci_examples.EXAMPLES]

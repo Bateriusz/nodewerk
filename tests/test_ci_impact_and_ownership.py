@@ -271,8 +271,18 @@ def test_workflows_route_heavy_pr_jobs_and_cache_portable_payloads():
     cases=json.loads(case_path.read_text(encoding="utf-8"))["planned_cases"]
     assert set(cases)=={"docs","native-production","shared-core","isolated-feature","comprehensive"}
     for name,case in cases.items():
-        actual=product_plan.make(case["event"],case["paths"],"a"*40,"b"*40,
-                                 "c"*40 if case["event"]=="pull_request" else None)
+        # The recorded benchmark is for the original topology. Reproduce its
+        # historical route and separately verify the current engine-only plan.
+        args=(case["event"],case["paths"],"a"*40,"b"*40,
+              "c"*40 if case["event"]=="pull_request" else None)
+        actual=product_plan.make(*args,legacy_demo=True)
+        current=product_plan.make(*args)
+        assert not current["targets"]
+        assert not any(current["groups"][g] for g in ("native","inspection","cpu"))
+        assert not current["jobs"]["windows-production-native"]
+        assert current["jobs"]["windows-native-raster-base"] == current["groups"]["core"]
+        if name=="native-production":
+            assert not current["jobs"]["windows-production"]
         assert actual["jobs"]["windows-native-raster-base"] == actual["groups"]["core"]
         for role, job in product_plan.NATIVE_WITNESSES.items():
             assert job not in actual["jobs"] and not product_plan.native_witness_selected(actual, role)

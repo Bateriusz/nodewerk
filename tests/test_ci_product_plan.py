@@ -1239,7 +1239,8 @@ def test_all_selected_native_roles_checked_at_download(tmp_path,monkeypatch):
 def test_native_verify_set_cli_accepts_relative_download_path_without_following_links(tmp_path,monkeypatch):
     import os
     import native_production as production
-    target=pp.make("push",[],"a"*40,"b"*40,None)["targets"][0]
+    # The retained explicit/historical production verifier still owns this path contract.
+    target=legacy_plan([],event="push")["targets"][0]
     p={"revision":"a"*40,"tree":"b"*40,"targets":[target]}
     delivered=tmp_path/"build/delivered"
     role=delivered/"targets"/target["id"]
@@ -1853,7 +1854,7 @@ def test_nw55_parallel_plan_preserves_exact_witness_routing_and_required_evidenc
     pp.verdict(p, states(p))
 
 
-def test_nw55_siblings_are_independent_and_share_the_guarded_lane():
+def test_experimental_qualification_and_benchmark_are_outside_unified_integration():
     ci = (ROOT / ".github/workflows/ci.yml").read_text()
     diagnostic = (ROOT / ".github/workflows/diagnostic-artifacts.yml").read_text()
     qualification = (ROOT / ".github/workflows/qualification-artifacts.yml").read_text()
@@ -1861,9 +1862,13 @@ def test_nw55_siblings_are_independent_and_share_the_guarded_lane():
         assert "\n  " + name + ":\n" not in ci
         assert "\n    - " + name + "\n" not in ci
     assert "nw55-native-measurement" not in diagnostic
-    assert "windows-benchmark" in diagnostic
-    assert "start004-full-qualification" in qualification
-    assert "start004-small-preview" in qualification
+    assert "windows-benchmark" not in diagnostic
+    assert "start004-full-qualification" not in qualification
+    assert "start004-small-preview" not in qualification
+    assert "ci-windows-benchmark.yml" not in ci
+    for workflow in ("ci-windows-benchmark.yml", "start004-full-qualification.yml", "start004-small-preview.yml"):
+        assert not (ROOT / ".github/workflows" / workflow).exists()
+    assert "--native-phase-progress" not in ci
 
 def test_unified_release_shards_preserve_affinity_and_all_selected_targets():
     rs = pp.release_samples

@@ -1,5 +1,6 @@
 """Offline qualification receipt tests; all PE/DXIL here are explicit fixtures."""
 from copy import deepcopy
+from pathlib import Path
 
 import pytest
 
@@ -255,7 +256,11 @@ def test_qualification_rejects_resealed_memory_ceiling(delivery, context):
 
 def test_neutral_uhd_source_and_independent_artifact_contract(tmp_path, codec_dxc, monkeypatch):
     from ci import engine_film as engine
-    graph, song = engine.stage(tmp_path / "input", *nwp.NATIVE_UHD_EXTENT, native_uhd=True)
+    monkeypatch.chdir(tmp_path)
+    graph, song = engine.stage(Path("relative/input"),
+                               *nwp.NATIVE_UHD_EXTENT, native_uhd=True)
+    assert graph.is_absolute() and graph.parent == tmp_path / "relative/input"
+    assert song.is_file()
     audio = exporter.read_audio_song(str(song), film_document=exporter.nw03.load_graph(graph))
     image = build_synthetic_pe64(["kernel32.dll", "d3d12.dll"],
                                  rdata_tail=exporter.MANIFEST_BINDING_PLACEHOLDER)

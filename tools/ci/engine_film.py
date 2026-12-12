@@ -67,7 +67,11 @@ def fixture_bytes(width, height, *, native_uhd=False):
 
 
 def stage(root, width, height, *, native_uhd=False):
+    # CLI destinations are commonly relative to the exact checkout.
+    # Convert to an absolute path without following a symlink/junction.
+    root = Path(root).absolute()
     root.mkdir(parents=True, exist_ok=False)
+    root = shipping.ordinary_root(root)
     graph, song = fixture_bytes(width, height, native_uhd=native_uhd)
     shipping.write_new(root, GRAPH, graph)
     shipping.write_new(root, SONG, song)
@@ -167,6 +171,7 @@ def uhd_build(source, out, template, dxc):
     need(checker.is_file() and not checker.is_symlink() and
          release_inputs.configuration(root) == facts, "invalid neutral native decoder or build drift")
     graph, song = stage(out, *nwp.NATIVE_UHD_EXTENT, native_uhd=True)
+    out = graph.parent
     audio = exporter.read_audio_song(str(song), film_document=compiler.load_graph(graph))
     with tempfile.TemporaryDirectory(prefix="engine-uhd-") as raw:
         work = Path(raw).resolve()
@@ -221,7 +226,7 @@ def verify_reconstruction(root, preview, dxc):
     import nw17_common_witness as witness
     # Standalone output is genuinely linked for each distinct optional ABI.
     with tempfile.TemporaryDirectory(prefix="engine-reconstruction-") as raw:
-        work = Path(raw)
+        work = shipping.owned_scratch_root(raw)
         graph, song = stage(work / "source", 1920, 1080)
         package_hashes = set()
         for mode in MODES:

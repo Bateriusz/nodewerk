@@ -60,17 +60,20 @@ and [reviewed node inventory](../ci/required-portable-nodes.txt) for executable 
 ## Unified adaptive CI candidate (#222)
 
 This candidate combines the preceding portable/native improvements and adds
-independent compact, native-production, Work Graphs and balanced release-sample
-owners when the plan has independent responsibilities. Single-group or
+independent compact, Work Graphs and balanced release-sample owners when
+the plan has independent responsibilities. The native-production split is
+retained only for explicitly selected historical delivery. Single-group or
 historical delivery retains the original compatible route. Release-sample
 shards share the exact plan; the final verifier reassembles the complete
 inventory and runs the existing full independent verification.
 
 Current-source integration does not select full or short start004, channels15,
 Theta, Debris, Bunt or Stairwell production-scene observations. The previous
-mandatory start004 qualification label is not a gate. The standalone
-Qualification Artifacts profile and diagnostic scripts remain explicit tools,
-not automatic integration or physical evidence. Generic NW-04/NW-09 runtime
+mandatory start004 qualification label is not a gate. Experimental start004
+qualification profiles and the budget-comparison matrix are outside this
+candidate; their exact implementations remain in the original draft PRs
+and prior #222 history. The stock explicit qualification/redelivery and
+generic diagnostic tools remain available. Generic NW-04/NW-09 runtime
 contracts remain selected independently. Release samples produce and verify
 ordinary archives; Bunt/Theta native-image companion archives are not required
 in the current hosted plan. Historical exact-source redelivery keeps its
@@ -84,13 +87,10 @@ their serial routes. Nested worker children have one build slot. Manual
 comprehensive dispatch defaults to paired auto; numeric pairs are explicit
 benchmarks. Historical source routes retain their compatibility defaults.
 
-To compare budgets, dispatch Diagnostic Artifacts with the exact selected
-branch SHA, its PR number (0 for current main) and `windows_benchmark=true`.
-Five worker/Ninja pairs are tested twice on isolated windows-2025 jobs, using
-the stock complete native export verifier. Nonadmitted pairs are recorded,
-not oversubscribed. A recommendation is emitted only for complete comparable
-successful evidence, and does not automatically alter production policy.
-The experiment measures native offline exports, not the whole CI topology.
+Use the non-gating attempt report and explicit numeric pairs in an
+ordinary authorized CI dispatch for comparable measurements. The temporary
+five-pair benchmark workflow is not part of this candidate. No measurement
+automatically changes policy.
 
 The non-gating `ci-performance` owner records actual elapsed time through
 the final verdict, initial queue, aggregate runner-minutes, last upstream

@@ -10,20 +10,14 @@ name: Diagnostic Artifacts
         description: Open same-repository PR number; use 0 only for current main
         type: string
         default: '0'
-      windows_benchmark:
-        description: Compare qualified native export worker and Ninja budgets (10 isolated Windows runs)
-        type: boolean
-        default: false
 permissions:
   contents: read
   pull-requests: read
-  actions: read
 concurrency:
   group: nodewerk-diagnostics-${{ github.run_id }}
   cancel-in-progress: false
 jobs:
   diagnostic-build:
-    if: inputs.windows_benchmark != true
     runs-on: windows-2025
     timeout-minutes: 20
     steps:
@@ -93,13 +87,3 @@ jobs:
         path: build/diagnostics/build-receipt.json
         if-no-files-found: warn
         retention-days: 7
-  windows-benchmark:
-    if: inputs.windows_benchmark == true
-    permissions:
-      contents: read
-      actions: read
-      pull-requests: read
-    uses: ./.github/workflows/ci-windows-benchmark.yml
-    with:
-      source: ${{ inputs.source }}
-      pr: ${{ inputs.pr }}
