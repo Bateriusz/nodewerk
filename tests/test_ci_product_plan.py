@@ -32,6 +32,8 @@ def states(p):
         needs[pp.NATIVE_RASTER_BASE]["outputs"].update(reader_sha="8"*64, reader_id="108", reader_archive="9"*64)
         for index, name in enumerate(pp.NATIVE_WITNESSES.values(), 109):
             needs[name]["outputs"].update(proof_sha="a"*64, proof_id=str(index), proof_archive="b"*64)
+    if pp.START004_SHORT in needs:
+        needs[pp.START004_SHORT]["outputs"].update(proof_sha="a"*64,proof_id="130",proof_archive="b"*64)
     return needs
 
 START004_INPUTS = (
@@ -1844,3 +1846,20 @@ def test_unified_release_rollup_rejects_bad_identity_or_missing_peer(tmp_path, m
     with pytest.raises(ValueError,match="identity or content"):
         rollup.merge(p,needs,tmp_path/"a",tmp_path/"b",tmp_path/"bad")
     assert not (tmp_path/"bad").exists()
+
+def test_unified_short_start004_requires_full_or_explicit_verified_reference():
+    paths=["src/player/package_player.cpp"]
+    full=plan(paths)
+    assert full["jobs"][pp.START004_SHORT] and full["jobs"][pp.NATIVE_WITNESSES["start004"]]
+    selected=pp.make("pull_request",paths,"a"*40,"b"*40,"c"*40,start004_qualification_run="42")
+    assert selected["jobs"][pp.START004_SHORT] and not selected["jobs"][pp.NATIVE_WITNESSES["start004"]]
+    assert selected["start004_qualification_run"]=="42" and selected["id"]!=full["id"]
+    missing=states(selected)
+    missing[pp.START004_SHORT]["result"]="skipped"
+    with pytest.raises(ValueError,match=pp.START004_SHORT):
+        pp.verdict(selected,missing)
+    with pytest.raises(ValueError,match="invalid or unselected"):
+        pp.make("pull_request",paths,"a"*40,"b"*40,"c"*40,start004_qualification_run="bad")
+    workflow=(ROOT/".github/workflows/ci.yml").read_text()
+    assert "start004_full_qualification.py reuse" in workflow
+    assert "start004_small_ci verify" in workflow

@@ -179,7 +179,7 @@ jobs:
         name: start004-full-evidence-${{ needs.authorize.outputs.head }}-${{ github.run_id }}-${{ github.run_attempt }}
         path: ${{ runner.temp }}/start004-full-evidence/
         if-no-files-found: error
-        retention-days: 7
+        retention-days: 14
     - name: Retain stopped proof and first-failure journal
       if: failure()
       uses: actions/upload-artifact@v4

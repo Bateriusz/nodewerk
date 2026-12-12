@@ -16,9 +16,9 @@ import time
 # Diagnostic start004 has three separate 360 s work windows, plus the
 # existing cleanup allowance and wrapper headroom. The canonical witness
 # still uses its single stock work window. channels15 uses the same three cumulative windows in the parallel lane.
-CEILINGS = {"bunt": 1560, "start004": 1140, "channels15": 1140}
+CEILINGS = {"bunt": 1560, "start004": 1140, "channels15": 1140, "start004-short": 850}
 EVIDENCE_FOLDERS = {"bunt": "bunt-raster-native", "start004": "start004-projection-native",
-                    "channels15": "channels15-native"}
+                    "channels15": "channels15-native", "start004-short": "start004-short"}
 RESERVE = 10
 SNAPSHOT_MAX_MEMBERS = 16
 SNAPSHOT_SECONDS = 0.1  # best effort; never borrow the retirement reserve

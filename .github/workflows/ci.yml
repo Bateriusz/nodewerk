@@ -3346,7 +3346,7 @@ jobs:
       id: nw55_reader_seal
       if: >-
         !cancelled() && steps.planned_native_source.outcome == 'success' && steps.pinned_native_setup.outcome == 'success' &&
-        (fromJSON(needs.plan.outputs.plan).jobs['windows-native-start004'] || fromJSON(needs.plan.outputs.plan).jobs['windows-native-channels15'])
+        (fromJSON(needs.plan.outputs.plan).jobs['windows-native-start004'] || fromJSON(needs.plan.outputs.plan).jobs['windows-native-channels15'] || fromJSON(needs.plan.outputs.plan).jobs['windows-native-start004-short'])
       shell: pwsh
       run: |
         $ErrorActionPreference = 'Stop'
@@ -4642,6 +4642,7 @@ jobs:
     - windows-native-proofs
     - windows-native-raster-base
     - windows-native-start004
+    - windows-native-start004-short
     - windows-native-channels15
     - windows-python-harness-a
     - windows-python-harness-b
@@ -4709,6 +4710,10 @@ jobs:
             for role in native_roles:
                 if needs.pop(role, {}).get("result") != "skipped":
                     sys.exit("historical native job unexpectedly executed: " + role)
+        short = "windows-native-start004-short"
+        if short not in plan["jobs"]:
+            if os.environ["HISTORICAL_SHORT_SKIP"] != "true" or needs.pop(short, {}).get("result") != "skipped":
+                sys.exit("missing current start004 short topology")
         release_extra = "windows-release-samples-extra"
         if release_extra not in plan["jobs"]:
             if os.environ["HISTORICAL_RELEASE_SHARD_SKIP"] != "true" or needs.pop(release_extra, {}).get("result") != "skipped":
@@ -4750,6 +4755,7 @@ jobs:
         HISTORICAL_ADAPTIVE_SKIP: ${{ inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-authoring-compact":') }}
         HISTORICAL_HARNESS_SKIP: ${{ inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-python-harness-a":') }}
         HISTORICAL_NW23_SKIP: ${{ inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-nw23-proof":') && needs.windows-nw23-proof.result == 'skipped' }}
+        HISTORICAL_SHORT_SKIP: ${{ inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-native-start004-short":') }}
         HISTORICAL_RELEASE_SHARD_SKIP: ${{ inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-release-samples-extra":') }}
         HISTORICAL_RELEASE_SAMPLES_SKIP: ${{ inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-release-samples":') && needs.windows-release-samples.result == 'skipped' }}
         HISTORICAL_WHOLE_FILM_SKIP: ${{ inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-whole-film-proof":') && needs.windows-whole-film-proof.result == 'skipped' }}
@@ -4768,6 +4774,17 @@ jobs:
         path: build/nw55-final/summary.json
         if-no-files-found: warn
         retention-days: 7
+    - name: Independently verify the three-frame integration witness
+      if: fromJSON(needs.plan.outputs.plan).jobs['windows-native-start004-short']
+      env:
+        NW55_NEEDS: ${{ toJSON(needs) }}
+        GH_TOKEN: ${{ github.token }}
+      run: python -m tools.ci.start004_small_ci verify
+    - name: Require the separate exact-source full qualification when selected
+      if: fromJSON(needs.plan.outputs.plan).start004_qualification_run != null
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: python tools/ci/start004_full_qualification.py reuse
     - name: Verify attempt-bound portable aggregate before downstream proof
       if: needs.plan.outputs.portable-mode == 'v2' && fromJSON(needs.plan.outputs.plan).jobs['portable-contracts']
       run: |
@@ -6038,3 +6055,125 @@ jobs:
         retention-days: 7
     - id: receipt
       run: python tools/ci/product_plan.py receipt --job windows-release-samples-extra
+
+  windows-native-start004-short:
+    needs: [plan, windows-native-raster-base]
+    if: needs.plan.result == 'success' && needs.windows-native-raster-base.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['windows-native-start004-short']
+    runs-on: windows-2025
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    env:
+      PLAN: ${{ needs.plan.outputs.plan }}
+      CI_REVISION: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+      NODEWERK_STRICT_NATIVE: '1'
+      NW55_LANE_MODE: integration
+      NW55_ROLE: start004-short
+      NW55_READER_OWNER: windows-native-raster-base
+      NW55_READER_DIGEST: ${{ needs.windows-native-raster-base.outputs.reader_sha }}
+      NW55_READER_ID: ${{ needs.windows-native-raster-base.outputs.reader_id }}
+      NW55_READER_ARCHIVE: ${{ needs.windows-native-raster-base.outputs.reader_archive }}
+    outputs:
+      receipt: ${{ steps.receipt.outputs.receipt }}
+      proof_sha: ${{ steps.seal.outputs.digest }}
+      proof_id: ${{ steps.upload.outputs.artifact-id }}
+      proof_archive: ${{ steps.upload.outputs.artifact-digest }}
+    steps:
+    - name: Require closed lane and producer roles
+      shell: pwsh
+      run: |
+        if ($env:NW55_ROLE -notin @('start004-short') -or $env:NW55_LANE_MODE -notin @('integration','diagnostic')) { throw 'Unknown native lane' }
+        $owner = if ($env:NW55_LANE_MODE -eq 'integration') { 'windows-native-raster-base' } else { 'nw55-native-measurement' }
+        if ($env:NW55_READER_OWNER -ne $owner) { throw 'Wrong reader owner' }
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ env.CI_REVISION }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Independently check selected exact-source plan
+      run: python tools/ci/product_plan.py check
+    - name: Authenticate immutable shared reader before extraction
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        python tools/ci/nw55_parallel.py fetch --role reader --mode $env:NW55_LANE_MODE --owner $env:NW55_READER_OWNER --root "$env:RUNNER_TEMP/nw55-reader" --id $env:NW55_READER_ID --archive $env:NW55_READER_ARCHIVE --digest $env:NW55_READER_DIGEST
+        exit $LASTEXITCODE
+    - name: Record actual runner capacity and prepare isolated evidence
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $root = Join-Path $env:RUNNER_TEMP 'nw55-work'
+        New-Item -ItemType Directory -Path $root | Out-Null
+        $cpus = @(Get-CimInstance Win32_Processor | Select-Object DeviceID,NumberOfCores,NumberOfLogicalProcessors)
+        if ($cpus.Count -eq 0 -or @($cpus | Where-Object { $_.NumberOfLogicalProcessors -le 0 }).Count -ne 0) { throw 'Windows logical CPU inventory unavailable' }
+        [ordered]@{
+          processors = $cpus
+          logical_cpu_cim = ($cpus | Measure-Object -Property NumberOfLogicalProcessors -Sum).Sum
+          logical_cpu_environment = [Environment]::ProcessorCount
+          package_outer_width = 1
+        } | ConvertTo-Json -Depth 4 | Out-File "$root/cpus.json" -Encoding utf8
+    - name: Prove actual Windows job containment on this runner
+      shell: pwsh
+      timeout-minutes: 2
+      run: |
+        python tools/ci/nw55_windows_guard.py --self-test --report "$env:RUNNER_TEMP/nw55-work/guard-selftest.json"
+        exit $LASTEXITCODE
+    - uses: ./.github/actions/windows-build
+    - name: Verify active toolchain and install authenticated digest helper
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $dxc = (Get-Command dxc -ErrorAction Stop).Source
+        python -c "import sys,os; from pathlib import Path; sys.path.insert(0,'tools/ci'); import nw55_parallel as p,bunt_raster_native as h; r=Path(os.environ['RUNNER_TEMP']); exe,info=p.transferred_reader(r/'nw55-reader/receipt.json',os.environ['CI_REVISION'],p.plan()['tree'],Path(sys.argv[1])); p.write(r/'nw55-work/consumer-toolchain.json',h.toolchain(h.ROOT,r/'nw01-bootstrap-provenance.json',Path(sys.argv[1]),os.environ['CI_REVISION']))" $dxc
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $env:NW03_PREBUILT_DIGEST_CLI = "$env:RUNNER_TEMP/nw55-reader/nw_graph_cli.exe"
+        python -c "import hashlib, os, shutil, tempfile; from pathlib import Path; sources=[Path('src/graph/nw_graph.cpp'), Path('src/graph/nw_graph_cli.cpp')]; digest=hashlib.sha256(); [digest.update(source.read_bytes()) for source in sources]; target=Path(tempfile.gettempdir()) / ('nw03-nw02-digest-' + digest.hexdigest()[:16]) / 'nw_graph_cli.exe'; target.parent.mkdir(parents=True, exist_ok=True); shutil.copy2(Path(os.environ['NW03_PREBUILT_DIGEST_CLI']), target)"
+        exit $LASTEXITCODE
+    - name: Enable the D3D12 debug layer for hosted validation
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $capability = Get-WindowsCapability -Online | Where-Object { $_.Name -like 'Tools.Graphics.DirectX*' } | Select-Object -First 1
+        if ($null -eq $capability) { throw 'Windows Graphics Tools capability unavailable' }
+        if ($capability.State -ne 'Installed') { Add-WindowsCapability -Online -Name $capability.Name -ErrorAction Stop }
+    - name: Run three bounded neutral and wrong-clock observations
+      shell: pwsh
+      timeout-minutes: 15
+      run: |
+        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        python tools/ci/nw55_windows_guard.py --role start004-short --report "$env:RUNNER_TEMP/nw55-work/start004-short-guard.json" -- -m tools.ci.start004_small_ci build --dxc $dxc
+        exit $LASTEXITCODE
+    - name: Seal the independent short integration evidence
+      id: seal
+      run: python -m tools.ci.start004_small_ci seal
+    - name: Upload the short integration evidence
+      id: upload
+      uses: actions/upload-artifact@v4
+      with:
+        name: start004-short-${{ env.CI_REVISION }}-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/nw55-work/start004-short/
+        if-no-files-found: error
+        retention-days: 7
+    - name: Attest start004 short ${{ github.run_id }} ${{ github.run_attempt }} ${{ steps.upload.outputs.artifact-id }} ${{ steps.upload.outputs.artifact-digest }} ${{ steps.seal.outputs.digest }}
+      shell: pwsh
+      run: |
+        python tools/ci/product_plan.py check
+        exit $LASTEXITCODE
+    - name: Retain failed short capture evidence
+      if: failure()
+      uses: actions/upload-artifact@v4
+      with:
+        name: start004-short-stopped-${{ env.CI_REVISION }}-${{ github.run_id }}-${{ github.run_attempt }}
+        path: |
+          ${{ runner.temp }}/nw55-work/start004-short/
+          ${{ runner.temp }}/nw55-work/start004-short-guard.json
+        if-no-files-found: warn
+        retention-days: 7
+    - name: Record exact-source completion
+      id: receipt
+      run: python tools/ci/product_plan.py receipt --job windows-native-start004-short

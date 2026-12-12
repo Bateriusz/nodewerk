@@ -390,6 +390,13 @@ def verify_capture_payload(scope, sealed_content):
             and reader["runtime_headers"] == {k: small.sha(data[k]) for k in (
                 "compute_fixture_dxil.h", "display_fixture_dxil.h")},
             "wrong reader-only toolchain/runtime/source proof")
+    observed = verify_observations(data, receipt, source_bytes)
+    return {"scope": scope, "status": "verified-preview-only", **observed,
+            "claim": "only three neutral direct Windows observations; not integration, full-suite, or physical proof"}
+
+
+def verify_observations(data, receipt, source_bytes):
+    """Shared stock raw-byte, package, negative and lifecycle verifier."""
     models = []
     findings = {}
     adapter = None
@@ -437,8 +444,7 @@ def verify_capture_payload(scope, sealed_content):
             findings[role] = proof
     for left, right in zip(models, models[1:]):
         stock.only_changed_role(left, right, "RasterVS", compiled=True)
-    return {"scope": scope, "status": "verified-preview-only", "adapter": adapter, "captures": findings,
-            "claim": "only three neutral direct Windows observations; not integration, full-suite, or physical proof"}
+    return {"adapter": adapter, "captures": findings}
 
 
 def artifact_metadata(scope, identifier, reported_digest, data):

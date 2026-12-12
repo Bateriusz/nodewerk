@@ -20,15 +20,15 @@ name: Qualification Artifacts
         type: string
         default: ''
       preview_base:
-        description: Preview only; full actual main parent SHA
+        description: start004 only; full actual main parent SHA
         type: string
         default: ''
       preview_merge:
-        description: Preview only; exact current PR synthetic merge SHA
+        description: start004 only; exact current PR synthetic merge SHA
         type: string
         default: ''
       preview_tree:
-        description: Preview only; exact tree shared by candidate head and tested merge
+        description: start004 only; exact tree shared by candidate head and tested merge
         type: string
         default: ''
 permissions:

@@ -26,7 +26,7 @@ BASE = "a875904884f52fc455e301bd6efb0287c161e6c7"
 BASE_TREE = "8c6c2a58087449bfd4ba14c2bd76e252d3381fb5"
 PINNED = {
     "fixtures/whole_film/projection-translation/neutral.nwgraph": "e5eb089101d50649b63f051bb912be81ebeb218d",
-    "tools/ci/start004_projection_native.py": "b73faf023b68584434fca973e210cdfe64765a60",
+    "tools/ci/start004_projection_native.py": "0159ba4d737c62b391b431858816b26488aba86a",
     "tools/ci/bunt_film_native.py": "fad5b2d676f9a9a814fd79b3b5cb7374c45c15ca",
 }
 ROLES = ("neutral", "neutral-edited", "neutral-wrong-clock")
