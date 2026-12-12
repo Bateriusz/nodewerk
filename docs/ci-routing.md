@@ -97,6 +97,11 @@ authenticated artifact waits; canonical-dependent operations remain after
 verification. Current ordinary NW-01 clean A/B pairs and bounded Section
 Loft package compilation partition the detected CPU slots; reports,
 comparisons and actual native readbacks remain ordered and serial.
+If both neutral spatial and bounded loft are selected, the latter uses
+the already observed Clang Debug Common reader via an authenticated
+same-attempt immutable payload. The final verifier binds the reader bytes
+to the loft evidence. Narrow loft and historical Release qualification
+retain the local reader build; no build-tree or independent-arm sharing.
 
 Ordinary native and film export, PR Build, production and direct CI CMake
 builds use the runner's detected budget; memory may reduce concurrent native

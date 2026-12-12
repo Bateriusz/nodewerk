@@ -2444,6 +2444,7 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+      actions: read
     env:
       PLAN: ${{ needs.plan.outputs.plan }}
       CI_REVISION: ${{ fromJSON(needs.plan.outputs.plan).revision }}
@@ -2529,8 +2530,32 @@ jobs:
         path: build/section-loft-contract/
         if-no-files-found: error
         retention-days: 7
+    - name: Locate authenticated neutral Common reader
+      if: fromJSON(needs.plan.outputs.plan).share_common_reader
+      id: reader_ready
+      run: python tools/ci/wait_oracle.py neutral-common-reader
+      env:
+        GH_TOKEN: ${{ github.token }}
+    - name: Download observed Common reader by immutable artifact ID
+      if: fromJSON(needs.plan.outputs.plan).share_common_reader
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        artifact-ids: ${{ steps.reader_ready.outputs.id }}
+        path: build/shared-common-reader
+        merge-multiple: true
+    - name: Verify the Common reader source, attempt, profile and local pinned tool identity
+      if: fromJSON(needs.plan.outputs.plan).share_common_reader
+      shell: pwsh
+      env:
+        EXPECTED: ${{ steps.reader_ready.outputs.digest }}
+      run: |
+        python tools/ci/payload.py verify neutral-common-reader build/shared-common-reader --expected $env:EXPECTED
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        python tools/ci/common_reader_transfer.py admit build/shared-common-reader --dxc $dxc --bootstrap "$env:RUNNER_TEMP/nw01-bootstrap-provenance.json"
+        exit $LASTEXITCODE
     - name: Build the shared closed-section Common reader from the existing Signal runtime
-      if: fromJSON(needs.plan.outputs.plan).section_loft_contract || fromJSON(needs.plan.outputs.plan).section_loft_proof
+      if: (fromJSON(needs.plan.outputs.plan).section_loft_contract && !fromJSON(needs.plan.outputs.plan).share_common_reader) || fromJSON(needs.plan.outputs.plan).section_loft_proof
       shell: pwsh
       run: |
         $runtime = (Resolve-Path build/signal-ninja).Path
@@ -2546,7 +2571,9 @@ jobs:
       shell: pwsh
       run: |
         $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
-        $hostExe = (Resolve-Path build/section-control-host/nodewerk-studio-preview.exe).Path
+        $plan = $env:PLAN | ConvertFrom-Json
+        $readerPath = if ($plan.share_common_reader) { 'build/shared-common-reader/nodewerk-studio-preview.exe' } else { 'build/section-control-host/nodewerk-studio-preview.exe' }
+        $hostExe = (Resolve-Path $readerPath).Path
         python tools/section_loft_bounded.py build build/section-loft-bounded --dxc $dxc --reader $hostExe
         exit $LASTEXITCODE
     - name: Bind bounded closed-section evidence to exact plan and attempt
@@ -3163,6 +3190,8 @@ jobs:
       NODEWERK_STRICT_NATIVE: '1'
     outputs:
       receipt: ${{ steps.receipt.outputs.receipt }}
+      common_reader: ${{ steps.reader_seal.outputs.digest }}
+      common_reader_id: ${{ steps.reader_upload.outputs.artifact-id }}
     steps:
     - uses: actions/checkout@v4
       with:
@@ -3261,6 +3290,28 @@ jobs:
         path: ${{ runner.temp }}/neutral-spatial-native/
         if-no-files-found: error
         retention-days: 7
+    - name: Stage the observed neutral Common reader
+      if: fromJSON(needs.plan.outputs.plan).share_common_reader
+      shell: pwsh
+      run: |
+        python tools/ci/common_reader_transfer.py stage "$env:RUNNER_TEMP/neutral-spatial-native" "$env:RUNNER_TEMP/shared-common-reader"
+        exit $LASTEXITCODE
+    - name: Bind the neutral Common reader to this source and attempt
+      if: fromJSON(needs.plan.outputs.plan).share_common_reader
+      id: reader_seal
+      run: python tools/ci/payload.py seal neutral-common-reader "${{ runner.temp }}/shared-common-reader"
+    - name: Publish the exact observed Common reader
+      if: fromJSON(needs.plan.outputs.plan).share_common_reader
+      id: reader_upload
+      uses: actions/upload-artifact@v4
+      with:
+        name: neutral-common-reader-${{ github.run_attempt }}-${{ fromJSON(needs.plan.outputs.plan).id }}-${{ steps.reader_seal.outputs.digest }}
+        path: ${{ runner.temp }}/shared-common-reader/
+        if-no-files-found: error
+        retention-days: 7
+    - name: Ready neutral-common-reader ${{ fromJSON(needs.plan.outputs.plan).id }} ${{ steps.reader_upload.outputs.artifact-id }} ${{ steps.reader_seal.outputs.digest }}
+      if: fromJSON(needs.plan.outputs.plan).share_common_reader
+      run: echo "Neutral Common reader ready"
     - name: Record exact-source completion
       id: receipt
       run: python tools/ci/product_plan.py receipt --job windows-native-raster-base
@@ -4627,6 +4678,21 @@ jobs:
         artifact-ids: ${{ needs.windows-whole-film-proof.outputs.bounded_loft_id }}
         path: build/delivered-bounded-loft
         merge-multiple: true
+    - name: Download the observed neutral Common reader for independent receipt binding
+      if: fromJSON(needs.plan.outputs.plan).share_common_reader
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        artifact-ids: ${{ needs.windows-native-raster-base.outputs.common_reader_id }}
+        path: build/delivered-common-reader
+        merge-multiple: true
+    - name: Independently authenticate the Common reader and bind its exact bytes to the loft evidence
+      if: fromJSON(needs.plan.outputs.plan).share_common_reader
+      shell: bash
+      env:
+        EXPECTED: ${{ needs.windows-native-raster-base.outputs.common_reader }}
+      run: |
+        python tools/ci/payload.py verify neutral-common-reader build/delivered-common-reader --expected "$EXPECTED"
+        python tools/ci/common_reader_transfer.py verify build/delivered-common-reader --loft build/delivered-bounded-loft/receipt.json
     - name: Independently re-lower and verify bounded closed-section source and pixels
       if: fromJSON(needs.plan.outputs.plan).section_loft_contract
       shell: bash

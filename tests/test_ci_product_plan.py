@@ -25,6 +25,7 @@ def states(p):
     needs[pp.WHOLE_FILM_JOB]["outputs"].update(signal="3"*64,signal_id="103",rings="5"*64,rings_id="105")
     if p.get("section_loft_proof"):needs[pp.WHOLE_FILM_JOB]["outputs"].update(loft="6"*64,loft_id="106")
     if p.get("section_loft_contract"):needs[pp.WHOLE_FILM_JOB]["outputs"].update(bounded_loft="8"*64,bounded_loft_id="108")
+    if p.get("share_common_reader"):needs[pp.NATIVE_RASTER_BASE]["outputs"].update(common_reader="9"*64,common_reader_id="109")
     if p.get("nw45_rounded_rect_proof"):
         needs["windows-native-proofs"]["outputs"].update(isolated_wall="7"*64,isolated_wall_id="107")
     needs[pp.release_samples.JOB]["outputs"].update(samples="4"*64,samples_id="104")
@@ -1472,6 +1473,54 @@ def test_parallel_production_lanes_have_unique_owners_and_required_receipts():
     for lane in ("windows-authoring","windows-film"):
         n=states(full);n[lane]["result"]="skipped"
         with pytest.raises(ValueError):pp.verdict(full,n)
+
+
+def test_neutral_common_reader_transfer_is_exact_attempt_and_required_when_selected(tmp_path,monkeypatch):
+    import common_reader_transfer as reader
+    import payload
+    import wait_oracle as wait
+    p=plan([], "workflow_dispatch")
+    assert p["share_common_reader"] and p["section_loft_contract"] and not p["section_loft_proof"]
+    assert not legacy_plan([], "workflow_dispatch").get("share_common_reader")
+    assert not plan([], "workflow_dispatch", "film-small").get("share_common_reader")
+    for key in ("common_reader","common_reader_id"):
+        bad=states(p);bad[pp.NATIVE_RASTER_BASE]["outputs"].pop(key)
+        with pytest.raises(ValueError,match="common_reader payload"):pp.verdict(p,bad)
+    assert wait.PRODUCER[pp.COMMON_READER_ROLE]==pp.NATIVE_RASTER_BASE
+    for key,value in {"GITHUB_RUN_ID":"42","GITHUB_RUN_ATTEMPT":"1","GITHUB_REPOSITORY":"fixture/nodewerk"}.items():
+        monkeypatch.setenv(key,value)
+    folder=tmp_path/"reader";folder.mkdir()
+    exe=folder/reader.READER;exe.write_bytes(b"synthetic reader bytes")
+    tools={"files":{"clang-cl.exe":{"path":"C:/clang-cl.exe","sha256":"1"*64}},
+           "dxc_banner":"pinned","windows_sdk_version":"pinned","identity_rules_sha256":"2"*64}
+    (folder/"toolchain.json").write_text(json.dumps(tools))
+    source={name:"3"*64 for name in ("src/studio/CMakeLists.txt","src/studio/nw_studio_preview_host.cpp",
+        "src/player/package_player.cpp","src/package/nwp_format.cpp")}
+    (folder/"source-files.json").write_text(json.dumps(source))
+    (folder/"reader-CMakeCache.txt").write_text("\n".join(f"{key}:STRING={value}" for key,value in reader.PROFILE.items())+"\n")
+    (folder/"reader-CMakeCXXCompiler.cmake").write_text('set(CMAKE_CXX_COMPILER "C:/clang-cl.exe")\n')
+    receipt={**reader.identity(p),"format":"nodewerk.neutral-spatial-native","role":"neutral-spatial-native.v1",
+        "status":"passed","phase":"complete","frames_submitted":4,"frames_captured":4,"sessions":[{},{},{}],
+        "reader":{"sha256":reader.native.digest(exe),"observer":"PackagePlayer.readbackPresentedOutput"},
+        "toolchain_sha256":reader.native.digest(folder/"toolchain.json"),
+        "source_files_sha256":reader.native.digest(folder/"source-files.json")}
+    (folder/"receipt.json").write_text(json.dumps(receipt))
+    original=reader.validate_receipt
+    monkeypatch.setattr(reader,"validate_receipt",lambda a,b,c:original(a,b,c,verify_sources=False))
+    (folder/payload.FILE).write_text(json.dumps(payload.bind(folder,p,pp.COMMON_READER_ROLE)))
+    loft=tmp_path/"loft.json";loft.write_text(json.dumps({"reader_sha256":receipt["reader"]["sha256"]}))
+    assert reader.verify(folder,p,expected_loft=loft)[0]==receipt
+    loft.write_text(json.dumps({"reader_sha256":"0"*64}))
+    with pytest.raises(ValueError,match="loft did not use"):reader.verify(folder,p,expected_loft=loft)
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT","2")
+    with pytest.raises(ValueError,match="receipt differs"):reader.verify(folder,p)
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT","1")
+    exe.write_bytes(b"changed")
+    with pytest.raises(ValueError,match="receipt differs"):reader.verify(folder,p)
+    ci=(ROOT/".github/workflows/ci.yml").read_text()
+    assert "wait_oracle.py neutral-common-reader" in ci
+    assert "common_reader_transfer.py admit" in ci
+    assert "needs.windows-native-raster-base.outputs.common_reader_id" in ci
 
 
 def test_release_inputs_transfer_checks_configuration_without_copying_build_tree(tmp_path,monkeypatch):

@@ -85,6 +85,7 @@ NW45_OBSERVER_INPUTS = (NW45_ROUNDED_RECT_SOURCE, "tools/ci/nw45_rounded_rect_na
                         "tools/nw11_toolchain_identity.py", ".github/workflows/ci.yml", *release_samples.SHARED)
 SECTION_LOFT_ROLE = "whole-film-closed-sections.v1"
 BOUNDED_LOFT_ROLE = "neutral-closed-sections-crop.v1"
+COMMON_READER_ROLE = "neutral-common-reader"
 SECTION_LOFT_INPUTS = ("fixtures/section_loft/**","tools/section_loft*.py","tests/test_nw29_section_loft*.py",
                        WHOLE_FILM_GRAPH,"fixtures/whole_film/signal.song.json","fixtures/whole_film/sopho-b-control-00.json",
                        "tools/nw03_compiler.py","tools/nw05_*.py","tools/nw08_*.py","tools/nw13_*.py",
@@ -330,6 +331,8 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
         record["section_loft_contract"] = whole_film and (fallback or any(
             _matches(p, SECTION_LOFT_INPUTS + NW20_CUBE_SHARED) for p in paths))
     jobs[NATIVE_RASTER_BASE] = groups["core"]
+    if engine_only:
+        record["share_common_reader"] = record["section_loft_contract"] and jobs[NATIVE_RASTER_BASE]
     jobs.update(dict.fromkeys(NATIVE_HARNESS_JOBS, groups["core"]))
     # Partition only when another expensive owner can overlap. Explicit
     # delivery and historical plans retain their original same-host route.
@@ -496,6 +499,8 @@ def require_job(plan,needs,name):
         payloads.append(("product",None))
     elif name=="windows-nw23-proof":
         payloads.append(("comparison","comparison_id"))
+    elif name==NATIVE_RASTER_BASE and plan.get("share_common_reader") is True:
+        payloads.append(("common_reader","common_reader_id"))
     elif name==WHOLE_FILM_JOB:
         payloads.extend((("signal","signal_id"), ("rings","rings_id")))
         if plan.get("section_loft_proof") is True:payloads.append(("loft","loft_id"))

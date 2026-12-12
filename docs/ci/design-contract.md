@@ -232,6 +232,20 @@ CPU-partitioned workers and deterministic case order. The six native
 readbacks remain sequential, and compilation and capture timing is recorded
 separately. No native timeout or physical obligation is relaxed.
 
+When both neutral spatial and bounded closed-section owners are selected,
+the plan explicitly selects the observed Clang Debug Common reader from
+the spatial owner. Transfer only the executable and evidence metadata,
+not reusable CMake state, via its exact same-run/attempt upload ID and
+sealed source/tree/plan digest. Before executing, validate the successful
+spatial receipt, reader SHA-256, Common-only debug configuration, source
+closure and locally pinned tool hashes. The independent final verifier
+binds the loft receipt to the transferred binary. A selected transfer
+failure is fatal, not an implicit rebuild or retry. A narrow loft plan
+without the spatial owner builds the original local Release reader;
+explicit historical/full Release qualification always uses its original
+independent build. Neutral Common observations do not constitute a Release
+or physical qualification.
+
 ### Native linking — owner policy
 
 Use one native link per generated executable specialization. Discover the

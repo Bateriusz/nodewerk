@@ -127,7 +127,11 @@ See [AGENTS.md](../../AGENTS.md) and [Product CI](../architecture/0011-product-c
 - [ ] Verify the compact build precedes artifact waits, exports follow
   immutable verification, NW-01 independent A/B arms have disjoint clean
   roots and partitioned CPU slots, and bounded Section Loft package workers
-  have separate caches with serialized captures. Compare actual hosted phase
+  have separate caches with serialized captures. For the selected shared Common
+  reader, check exact source, configuration, local tool hashes, successful
+  spatial observation, immutable attempt-specific transfer and independent
+  loft reader binding; never import a foreign CMake build tree or retry a
+  failed selected transfer. Compare actual hosted phase
   times, including slower runners, without weakening qualification.
 - [ ] Audit disjoint portable shards, 23 + 12 + residual 10 Windows harness nodes, authenticated reusable-workflow job identities, and exact-source receipts.
 - [ ] Check the explicit start004 qualifier's same-host reader, source and archive inventory, independent timing receipt, exclusive cutoff, per-frame fences and Windows process-tree retirement.
