@@ -1,0 +1,512 @@
+{
+  "schema": "nodewerk-windows-parallel-topology-review-v1",
+  "baseline": {
+    "run": "48968616607",
+    "attempt": "1",
+    "revision": "f82df2c8ac24cfd581d1d02e4551d19e59ea3c69",
+    "tree": "b2913d699c7206e09dcb226b3d8cedfbad619026",
+    "plan": "1e69b59ce2211a075960f3573d1e9ab99cecfa00bb8591af185810041e10b509",
+    "workflow_blob": "2113199089bc6eb8ec44f3d73d9b297fa30104c2",
+    "action_blob": "cfa9c7c32898a539d730d81d64154ebf0f33d5e4"
+  },
+  "scope": {
+    "targets": [
+      "nw14.hotel_corridor.native",
+      "detail.latchkey",
+      "detail.umbra",
+      "nw15.latchkey",
+      "nw15.umbra",
+      "scale.latchkey",
+      "scale.umbra"
+    ],
+    "samples": [
+      "chromatic-media",
+      "chromatic-transit",
+      "joint-material-layers",
+      "layered-solid-material",
+      "projected-material",
+      "screen-layers",
+      "solid-surface",
+      "candytron",
+      "candytron-bunt-mixed",
+      "candytron-opening",
+      "debris-village-study",
+      "nw45-stairwell",
+      "theta"
+    ],
+    "historical_delivery": false,
+    "nw23": false
+  },
+  "jobs": {
+    "windows-production": {
+      "setup": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "template": [
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "fallback-probe": [
+        12,
+        13,
+        14,
+        15,
+        16
+      ],
+      "canonical": [
+        17,
+        18,
+        19,
+        20,
+        57,
+        58
+      ],
+      "native-targets": [
+        21
+      ],
+      "readback": [
+        22,
+        23
+      ],
+      "cube": [
+        24,
+        25,
+        26,
+        27,
+        28,
+        29,
+        31,
+        32,
+        33,
+        34,
+        35,
+        36
+      ],
+      "historical-pr70": [
+        30,
+        37,
+        38,
+        39,
+        40,
+        43,
+        44
+      ],
+      "native-aggregate": [
+        41,
+        42
+      ],
+      "ray-diagnostic": [
+        45,
+        46
+      ],
+      "inspection": [
+        47
+      ],
+      "historical-delivery": [
+        48,
+        49,
+        50,
+        51,
+        52,
+        53,
+        54,
+        55,
+        56
+      ],
+      "profile-retention": [
+        59
+      ],
+      "nw23": [
+        60,
+        61,
+        62
+      ],
+      "aggregate": [
+        63
+      ]
+    },
+    "windows-authoring": {
+      "setup": [
+        1,
+        2,
+        3,
+        4,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12
+      ],
+      "raster": [
+        13
+      ],
+      "studio": [
+        14,
+        18,
+        19,
+        20,
+        21
+      ],
+      "reconstruction": [
+        15,
+        16,
+        17
+      ],
+      "geometry": [
+        22,
+        23,
+        24,
+        25
+      ],
+      "compact": [
+        5,
+        26,
+        27,
+        28,
+        29,
+        30,
+        31,
+        32,
+        33,
+        34,
+        35,
+        36,
+        37,
+        38,
+        39,
+        40,
+        41,
+        42,
+        43,
+        44,
+        45,
+        46,
+        47,
+        48,
+        49,
+        50,
+        51,
+        52,
+        53
+      ],
+      "profile-retention": [
+        54
+      ],
+      "aggregate": [
+        55
+      ]
+    },
+    "windows-release-samples": {
+      "setup": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "sample-shards": [
+        5
+      ],
+      "seal-shards": [
+        6,
+        7
+      ],
+      "aggregate": [
+        8
+      ]
+    },
+    "windows-native-proofs": {
+      "setup": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "gpu": [
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20
+      ],
+      "generated": [
+        21,
+        22,
+        23,
+        24
+      ],
+      "buildchecks": [
+        25,
+        26,
+        27,
+        28,
+        29,
+        30,
+        31,
+        32,
+        33,
+        34
+      ],
+      "historical-audio": [
+        35
+      ],
+      "historical-raster": [
+        36,
+        37,
+        38,
+        39,
+        40,
+        41,
+        42,
+        43,
+        44,
+        45,
+        46,
+        47,
+        48,
+        49,
+        50,
+        51
+      ],
+      "work-graphs": [
+        52,
+        53,
+        54,
+        55,
+        56,
+        57,
+        58,
+        59
+      ],
+      "isolated-wall": [
+        60,
+        61
+      ],
+      "profile-retention": [
+        62
+      ],
+      "aggregate": [
+        63
+      ]
+    }
+  },
+  "step_inventory": {
+    "windows-production": [
+      "- uses: actions/checkout@v4",
+      "- uses: actions/setup-python@v5",
+      "- name: Verify planned revision and tree",
+      "- name: Install test runner",
+      "- uses: ./.github/actions/windows-build",
+      "- name: Configure NW-07 release build",
+      "- name: Build canonical NW-07 release player template",
+      "- name: Stage shared release template and generated shader headers",
+      "- name: Seal release-template payload",
+      "- uses: actions/upload-artifact@v4",
+      "- name: Ready release-template ${{ fromJSON(needs.plan.outputs.plan).id }} ${{ steps.uploaded_release_input.outputs.artifact-id }} ${{ steps.release_input.outputs.digest }}",
+      "- name: Configure NW-11 command paths and build the capability probe",
+      "- name: Stage shared local capability probe for film consumer",
+      "- name: Seal local-capability-probe payload",
+      "- uses: actions/upload-artifact@v4",
+      "- name: Ready local-capability-probe ${{ fromJSON(needs.plan.outputs.plan).id }} ${{ steps.uploaded_local_probe.outputs.artifact-id }} ${{ steps.local_probe.outputs.digest }}",
+      "- name: Export both real production artifacts and compare SHA-256 and dependencies",
+      "- name: Seal canonical payload",
+      "- uses: actions/upload-artifact@v4",
+      "- name: Ready canonical ${{ fromJSON(needs.plan.outputs.plan).id }} ${{ steps.uploaded_canonical.outputs.artifact-id }} ${{ steps.canonical.outputs.digest }}",
+      "- name: Export native production, verify independent arms",
+      "- name: Prove native 1440p headless readback against independent ray controls",
+      "- uses: actions/upload-artifact@v4",
+      "- name: Export one editable Cube production through the ordinary compiler CLI",
+      "- name: Link one whole-film Cube player and verify the embedded program",
+      "- name: Seal whole-film Cube payload",
+      "- uses: actions/upload-artifact@v4",
+      "- name: Export three native profiles from the one editable Cube graph",
+      "- name: Link the three whole-film players with one shared build",
+      "- name: Verify linked NW-21 production players against qualified UHD and unchanged controls",
+      "- name: Seal 1080p Cube payload",
+      "- uses: actions/upload-artifact@v4",
+      "- name: Seal 1440p Cube payload",
+      "- uses: actions/upload-artifact@v4",
+      "- name: Seal 2160p Cube payload",
+      "- uses: actions/upload-artifact@v4",
+      "- name: Build and verify the opt-in NW-21 whole-demo UHD diagnostic",
+      "- uses: actions/upload-artifact@v4",
+      "- name: Stage NW-21 ordinary UHD playback capture from the sealed player",
+      "- uses: actions/upload-artifact@v4",
+      "- name: Seal native-common payload",
+      "- uses: actions/upload-artifact@v4",
+      "- name: Validate and stage the one optional NW-21 six-cue native UHD batch",
+      "- uses: actions/upload-artifact@v4",
+      "- name: Export targeted native ray diagnostic (not a production qualification)",
+      "- uses: actions/upload-artifact@v4",
+      "- name: Export inspection production, verify independent arms",
+      "- name: Locate authenticated capability-probe",
+      "- uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093",
+      "- name: Verify capability-probe source, configuration and binary hash",
+      "- name: Prepare pinned offline film handoff tools",
+      "- name: Build and seal native-raster handoffs (no hosted renderer)",
+      "- name: Upload the sealed physical inspection handoff",
+      "- name: Prepare pinned offline film handoff tools",
+      "- name: Build and seal native-raster handoffs (no hosted renderer)",
+      "- name: Upload native Full HD physical bundle",
+      "- name: Configure NW-07 diagnostic sibling build",
+      "- name: Build diagnostic capture sibling",
+      "- uses: actions/upload-artifact@v4",
+      "- name: Stage verified ordinary NW-23 comparison inputs",
+      "- name: Bind NW-23 input to the exact production plan",
+      "- name: Publish immutable NW-23 comparison inputs",
+      "- name: Record exact-source completion"
+    ],
+    "windows-authoring": [
+      "- uses: actions/checkout@v4",
+      "- uses: actions/setup-python@v5",
+      "- name: Verify planned revision and tree",
+      "- name: Install test runner",
+      "- name: Check real Windows diagnostic and historical command behavior",
+      "- uses: ./.github/actions/windows-build",
+      "- name: Configure NW-07 release build",
+      "- name: Locate authenticated release-template",
+      "- uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093",
+      "- name: Verify release-template source, configuration and binary hash",
+      "- name: Install authenticated release inputs into locally configured build root",
+      "- name: Locate imported release template and exact local DXC",
+      "- name: Export and natively validate public Bunt profiles and spatial raster source",
+      "- name: Build the frozen runtime inputs and native authoring host",
+      "- name: Check out pinned public Streamline headers",
+      "- name: Build optional NW-17 Windows reconstruction artifacts",
+      "- name: Upload optional NW-17 Windows players (hardware not run)",
+      "- name: Locate native runtime inputs",
+      "- name: Create deterministic contract-test toolchain",
+      "- name: Run Windows integration validation (real export path)",
+      "- name: Upload NW-08 integration report",
+      "- name: Build generic and frozen package-player fixtures",
+      "- name: Export and decode presentation packages through the release path",
+      "- name: Exercise generic and frozen frame-plan geometry across window sizes",
+      "- uses: actions/upload-artifact@v4",
+      "- name: Locate authenticated canonical",
+      "- uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093",
+      "- name: Verify canonical source, configuration and binary hash",
+      "- name: Configure release player template",
+      "- name: Build release player template and clean-system fixture",
+      "- name: Export canonical NW-07 proof and compact candidate",
+      "- name: Measure single-file sizes",
+      "- name: Diagnose SDF package through generic PackagePlayer fixture",
+      "- name: Validate compact candidate, preserve canonical fallback, and check closure",
+      "- name: Measure exact PE linker elimination and compact-decoder closure",
+      "- name: Retain the exact NW-10 command failure and available reports",
+      "- name: Fuzz and parity-test the shipped compact decoder",
+      "- name: Package clean-system transfer bundle",
+      "- name: Upload NW-10 clean-system transfer",
+      "- name: Package Blackwell correctness transfer bundle",
+      "- name: Upload Blackwell correctness transfer bundle",
+      "- name: Package Ada correctness transfer bundle",
+      "- name: Upload Ada correctness transfer bundle",
+      "- name: Package Blackwell packed correctness transfer bundle",
+      "- name: Upload Blackwell packed correctness transfer bundle",
+      "- name: Package Ada packed correctness transfer bundle",
+      "- name: Upload Ada packed correctness transfer bundle",
+      "- name: Upload Windows NW-10 evidence",
+      "- name: Bind PE ledger to the uploaded artifact identity",
+      "- name: Build two tier-independent diagnostics without constructing four physical transfers",
+      "- name: Select exact packed/unpacked diagnostic inputs",
+      "- name: Bind feasibility record to the uploaded artifact identity",
+      "- name: Upload artifact-bound feasibility record",
+      "- uses: actions/upload-artifact@v4",
+      "- name: Record exact-source completion"
+    ],
+    "windows-release-samples": [
+      "- uses: actions/checkout@v4",
+      "- uses: actions/setup-python@v5",
+      "- name: Validate selected source closures before toolchain setup",
+      "- uses: ./.github/actions/windows-build",
+      "- name: Build each exact-head FHD player once and inspect its offline archive",
+      "- id: sealed",
+      "- uses: actions/upload-artifact@v4",
+      "- id: receipt"
+    ],
+    "windows-native-proofs": [
+      "- uses: actions/checkout@v4",
+      "- uses: actions/setup-python@v5",
+      "- name: Verify planned revision and tree",
+      "- name: Install test runner",
+      "- uses: ./.github/actions/windows-build",
+      "- name: Confirm pinned offline DXC is available",
+      "- name: Configure optional-profile experiment tools",
+      "- name: Build capability probe and experiment executables",
+      "- name: Independently rebuild native artifacts with the pinned toolchain",
+      "- name: Launch every artifact in self-check mode",
+      "- name: Stage same-revision executables",
+      "- name: Record measured toolchain, DXIL payloads, and PE dependencies",
+      "- name: Compare and stage independent native rebuild",
+      "- name: Stage reproducible capability probe for film consumer",
+      "- name: Seal capability-probe payload",
+      "- uses: actions/upload-artifact@v4",
+      "- name: Ready capability-probe ${{ fromJSON(needs.plan.outputs.plan).id }} ${{ steps.uploaded_film_probe.outputs.artifact-id }} ${{ steps.film_probe.outputs.digest }}",
+      "- name: Seal gpu-independent payload",
+      "- name: Upload same-revision build artifacts",
+      "- name: Ready gpu ${{ fromJSON(needs.plan.outputs.plan).id }} ${{ steps.uploaded_gpu.outputs.artifact-id }} ${{ steps.gpu.outputs.digest }}",
+      "- name: Build current-head runtime-smoke inputs without launching",
+      "- name: Seal generated payload",
+      "- name: Upload current-head runtime-smoke inputs",
+      "- name: Ready generated ${{ fromJSON(needs.plan.outputs.plan).id }} ${{ steps.uploaded_generated.outputs.artifact-id }} ${{ steps.generated.outputs.digest }}",
+      "- name: Parse CleanSystem runner with Windows PowerShell 5.1",
+      "- name: Verify bootstrap idempotence on an already-correct host",
+      "- name: Run NW-01 Windows harness behaviour tests (required)",
+      "- name: Retain residual native harness collection and outcomes",
+      "- name: Test NW-51 launcher on Windows PowerShell 5.1",
+      "- name: Verify NW-01 concrete build, reproducibility, dependency, and failure-recovery checks",
+      "- name: Upload NW-01 build-check evidence",
+      "- name: Stage exact NW-51 measured physical inputs",
+      "- name: Verify sealed NW-51 bundle with its Python runtime and PS5.1 launcher",
+      "- name: Upload NW-51 exact-source physical qualification bundle",
+      "- name: Upload exact production audio inputs for desktop validation",
+      "- name: Enable the D3D12 debug layer for hosted validation",
+      "- name: Build explicit NW-04 player/package artifacts",
+      "- name: Run required NW-09 native scheduler, post-chain presentation and real-DXC contracts",
+      "- name: Run required NW-04 native lifecycle and D3D12 validation",
+      "- name: Run 30 bounded Bunt raster captures with the existing PackagePlayer reader",
+      "- name: Upload bounded Bunt raster execution evidence",
+      "- name: Observe start004 projection and neutral controls with the existing PackagePlayer reader",
+      "- name: Retain start004 projection observations and their first failure",
+      "- name: Observe Theta source, reload and raster controls with the existing PackagePlayer reader",
+      "- name: Upload Theta raster image and measured attributes",
+      "- name: Observe channels15 colors, static lit consumers and BWSquare",
+      "- name: Upload channels15 color and static consumer evidence",
+      "- name: Observe the retained Debris house and fragment receiver",
+      "- name: Upload retained Debris native images and source binding",
+      "- name: Observe two retained Debris images and their independent fragment clocks",
+      "- name: Retain the two-image Debris observations and their first failure",
+      "- name: Prepare pristine exact checkout for Work Graphs",
+      "- name: Build and run the bounded Work Graphs experiment",
+      "- uses: actions/upload-artifact@v4",
+      "- name: Configure NW-11 command paths and build the capability probe",
+      "- name: Stage the same-revision offline Work Graphs validation bundle",
+      "- name: Upload immutable Work Graphs physical handoff",
+      "- name: Anchor Work Graphs delivery digest outside its archive",
+      "- uses: actions/upload-artifact@v4",
+      "- name: Observe the NW-45 swatches and isolated north-wall ray path",
+      "- name: Retain the NW-45 isolated-wall observation and its first failure",
+      "- uses: actions/upload-artifact@v4",
+      "- name: Record exact-source completion"
+    ]
+  }
+}
