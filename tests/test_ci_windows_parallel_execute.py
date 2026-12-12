@@ -300,3 +300,201 @@ def test_hosted_launch_cannot_use_unverified_resource_fixture(local,tmp_path,mon
     monkeypatch.setenv("GITHUB_ACTIONS","true")
     with pytest.raises(ValueError,match="measurement remains HOLD"):
         exe.build_shard(local,config(local),"native",0,tmp_path,tmp_path/"out",None,shared=shared("native"))
+
+# P2-03b: exercise the stock verifier and decoder call paths, not a mock
+# that merely compares target directory names. Expensive PE/shader checks
+# and trusted event/checkout authority are fixture dependencies here.
+@pytest.fixture
+def stock_local(monkeypatch):
+    import native_production as native
+    import nw13_physical_film as handoff
+    import nw13_evidence as evidence
+    import release_sample_delivery as delivery
+    import release_samples as rs
+    import product_plan as pp
+    p=plan()
+    monkeypatch.setenv("GITHUB_RUN_ID","12")
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT","2")
+    monkeypatch.delenv("GITHUB_ACTIONS",raising=False)
+    monkeypatch.setattr(pp,"check",lambda value:None)
+    monkeypatch.setattr(pp,"facts",lambda:("pull_request",p["revision"],p["base"],"f"*40,"none"))
+    return p,native,handoff,evidence,delivery,rs
+
+
+def excessive_json():
+    # 2,000 levels can parse on some Python versions. Use enough levels
+    # to exercise the actual stdlib decoder limit, not a fabricated error.
+    return b'{"value":'+b'['*10000+b'0'+b']'*10000+b'}'
+
+
+def native_fixture_role(root,target,p,native,handoff,evidence,defect=None):
+    """Synthetic build-only role: real JSON sealing, source and registry hashes."""
+    root.mkdir(parents=True)
+    names={"production":"production.json","graph":"graph.nwgraph","song":"score.song.json"}
+    source={"production":json.dumps(dict(id=target["id"],graph=names["graph"],song=names["song"],
+                     fixed_ticks=[1])).encode(),"graph":b'{}',"song":b'{}'}
+    source_dir=root/"source"
+    source_dir.mkdir()
+    target.update(manifest=names["production"],graph_authority="authored-graph-with-reference-only-scene-and-geometry",
+                  inputs={names[k]:native.blob_id(v) for k,v in source.items()})
+    for k,data in source.items():
+        (source_dir/names[k]).write_bytes(data)
+    sources={k:dict(path=names[k],sha256=handoff.digest(data)) for k,data in source.items()}
+    sources["song"]["nwas_sha256"]="9"*64
+    player=b"fixture executable "+target["id"].encode()
+    (root/"nodewerk-player.exe").write_bytes(player)
+    arms={arm:dict(manifest_sha256="1"*64,executable_sha256=handoff.digest(player),
+                   package_sha256="2"*64,manifest_file_sha256="3"*64) for arm in handoff.ARMS}
+    report=dict(revision=p["revision"],tree=p["tree"],image_reference=handoff.BUILD_ONLY,
+                render_size=[1920,1080],measured_sources=sources,arms=arms,ticks=[1])
+    if defect=="arms-array":
+        report["arms"]=list(handoff.ARMS)
+    elif defect=="arm-entry-array":
+        arms["common"]=[]
+    elif defect=="sources-array":
+        report["measured_sources"]=list(sources)
+    elif defect=="source-entry-array":
+        sources["production"]=[]
+    # Seal after the mutation: a stale seal must not accidentally mask the
+    # structural defect. The shard/registry hashes are also refreshed below.
+    sealed=evidence.seal_bundle(report)
+    handoff.write_json(root/"build.json",sealed)
+    assert handoff.json_object((root/"build.json").read_bytes())==sealed
+
+
+@pytest.mark.parametrize("defect",[None,"arms-array","arm-entry-array","sources-array","source-entry-array",
+                                  "roles-object","role-entry-array","deep-index"])
+def test_stock_native_malformed_first_shard_retains_later_peers(stock_local,tmp_path,monkeypatch,defect):
+    p,native,handoff,evidence,_,_=stock_local
+    # Keep the actual verify_set and verify_role. Only replace PE/package
+    # replay; all source/hash/default/inventory predicates still execute.
+    checked=[]
+    monkeypatch.setattr(handoff,"arm_bytes",lambda root,arm,*a,**kw:checked.append((root.name,arm)))
+    c=config(p,n=3)
+    roots=[]
+    for i,units in enumerate(c["native"]):
+        root=tmp_path/f"stock-native-{i}"
+        for j,unit in enumerate(units):
+            target=next(t for t in p["targets"] if t["id"]==unit)
+            native_fixture_role(root/"targets"/unit,target,p,native,handoff,evidence,
+                                defect if i==0 and j==0 else None)
+        roots.append(root)
+    # Configuration binds target identity, not a mutated parent plan.
+    # Derive it once more from the finished fixture before sealing any shard.
+    c=config(p,n=3)
+    rows={}
+    for i,root in enumerate(roots):
+        view=exe.shard_view(p,c,"native",i)
+        native.assemble(view,root)
+        index=root/"production-index.json"
+        if i==0 and defect=="deep-index":
+            index.write_bytes(excessive_json())
+        elif i==0 and defect in ("roles-object","role-entry-array"):
+            data=handoff.json_object(index.read_bytes())
+            if defect=="roles-object":data["roles"]={}
+            else:data["roles"][0]=[]
+            handoff.write_json(index,data)
+        sha=exe.seal(root,p,c,"native",i,shared("native"))
+        rows[i]=dict(root=root,binding=binding(c,"native",i,sha),result="success")
+        exe.verify_shard(root,p,c,"native",i,sha,shared("native"))
+    out=tmp_path/"out";summary=tmp_path/"summary.json"
+    if defect is None:
+        exe.assemble(p,c,"native",rows,shared("native"),out,tmp_path,summary)
+        assert out.is_dir()
+    else:
+        with pytest.raises(ValueError,match="missing, failed or invalid selected shard"):
+            exe.assemble(p,c,"native",rows,shared("native"),out,tmp_path,summary,
+                         other_required={"windows-authoring":"failure"})
+        assert not out.exists()
+    result=exe.read(summary)
+    assert result["complete"] is (defect is None)
+    assert result["status"]==("passed" if defect is None else "failed")
+    assert result["qualification"] is False
+    assert result["peers"]["0"]["proof"] is (defect is None)
+    if defect is not None:
+        assert result["peers"]["0"]["stage"]=="stock-verifier"
+        assert result["peers"]["0"]["error"]==("HandoffError" if defect=="deep-index" else "ValueError")
+        assert result["other_required_failures"]=={"windows-authoring":"failure"}
+    for i in (1,2):
+        assert result["peers"][str(i)]["proof"] is True
+        assert {(unit,arm) for unit in c["native"][i] for arm in handoff.ARMS}<=set(checked)
+
+
+@pytest.mark.parametrize("defect",[None,"composition.json","receipt.json"])
+def test_stock_sample_deep_json_retains_later_peers(stock_local,tmp_path,monkeypatch,defect):
+    from contextlib import nullcontext
+    import solid_surface_shader_verify as shader
+    p,_,_,_,delivery,_=stock_local
+    # No special native proof or real shader replay in this parser fixture.
+    # Keep stock run, verify_one, ZIP inventory, load and observer intact.
+    p["release_samples"]={name:dict(inputs={}) for name in ("a","b","c","d","e","f")}
+    c=config(p,s=3)
+    monkeypatch.setattr(delivery,"identity",lambda plan,root:dict(source=p["revision"],qualified_merge=p["revision"]))
+    monkeypatch.setattr(delivery,"toolchain",lambda *a:{})
+    monkeypatch.setattr(delivery,"composition",lambda *a:None)
+    monkeypatch.setattr(delivery,"describe",lambda slug,target,film,image,report:report)
+    monkeypatch.setattr(delivery,"receipt",lambda *a:{"ok":True})
+    monkeypatch.setattr(delivery,"windows_imports",lambda *a:[])
+    monkeypatch.setattr(delivery,"declares_pattern",lambda *a:False)
+    monkeypatch.setattr(shader,"SolidSurfaceReplay",lambda:nullcontext(None))
+    rows={}
+    first=c["samples"][0][0]
+    for i,units in enumerate(c["samples"]):
+        root=tmp_path/f"stock-samples-{i}";root.mkdir()
+        for slug in units:
+            with ZipFile(root/(slug+"-fhd.zip"),"w") as archive:
+                archive.writestr(slug+".exe",b"fixture")
+                archive.writestr("OPEN.md",delivery.GUIDE.format(slug).encode())
+                for name in ("composition.json","receipt.json"):
+                    archive.writestr(name,excessive_json() if slug==first and name==defect else b'{"ok":true}')
+        sha=exe.seal(root,p,c,"samples",i,shared("samples"))
+        rows[i]=dict(root=root,binding=binding(c,"samples",i,sha),result="success")
+        exe.verify_shard(root,p,c,"samples",i,sha,shared("samples"))
+    out=tmp_path/"out";summary=tmp_path/"summary.json"
+    if defect is None:
+        exe.assemble(p,c,"samples",rows,shared("samples"),out,tmp_path,summary)
+        assert out.is_dir()
+    else:
+        with pytest.raises(ValueError,match="missing, failed or invalid selected shard"):
+            exe.assemble(p,c,"samples",rows,shared("samples"),out,tmp_path,summary)
+        assert not out.exists()
+    result=exe.read(summary)
+    assert result["complete"] is (defect is None)
+    assert result["status"]==("passed" if defect is None else "failed")
+    first_peer=result["peers"]["0"]
+    assert first_peer["proof"] is (defect is None)
+    assert first_peer["samples"][first]["ordinary"] is (defect is None)
+    if defect is not None:
+        assert first_peer["samples"][first]["error"]=="ValueError"
+        assert first_peer["stage"]=="stock-verifier"
+    for slug in c["samples"][0]:
+        if slug!=first:assert first_peer["samples"][slug]["proof"] is True
+    for i in (1,2):
+        assert result["peers"][str(i)]["proof"] is True
+
+
+def test_stock_json_decoders_normalize_only_excessive_nesting(stock_local):
+    _,_,handoff,_,_,rs=stock_local
+    with pytest.raises(handoff.HandoffError,match="JSON nesting exceeds decoder limit"):
+        handoff.json_object(excessive_json())
+    with pytest.raises(ValueError,match="JSON nesting exceeds decoder limit"):
+        rs.load(excessive_json())
+    assert handoff.json_object(b'{"a":[1,2]}')=={"a":[1,2]}
+    assert rs.load(b'[1,2]')==[1,2]
+    with pytest.raises(handoff.HandoffError,match="duplicate JSON key"):
+        handoff.json_object(b'{"a":1,"a":2}')
+    with pytest.raises(ValueError,match="duplicate JSON field"):
+        rs.load(b'{"a":1,"a":2}')
+
+
+@pytest.mark.parametrize("failure",[AttributeError,RecursionError])
+def test_unexpected_verifier_errors_are_not_blanket_caught(local,tmp_path,monkeypatch,failure):
+    p=local;c=config(p)
+    rows=sample_peers(p,c,tmp_path)
+    def broken(*args,**kwargs):
+        raise failure("unexpected internal verifier defect")
+    monkeypatch.setitem(sys.modules,"release_sample_delivery",types.SimpleNamespace(run=broken))
+    out=tmp_path/"out";summary=tmp_path/"summary.json"
+    with pytest.raises(failure,match="unexpected internal verifier defect"):
+        exe.assemble(p,c,"samples",rows,shared("samples"),out,tmp_path,summary)
+    assert not out.exists() and exe.read(summary)["status"]=="failed"

@@ -125,6 +125,7 @@ def composition(folder,slug,target):
          and rs.sha(film.score)==target["score_sha256"],"wrong native raster, soundtrack or endpoint")
     return film
 def describe(slug,target,film,image,report):
+    need(type(report) is dict,"expected compiler composition JSON object")
     raw=embedded_package(image)
     package=nwp_package.decode_package(raw,allow_dev=False)
     need(package.audio_song==film.score,"embedded native score disagrees with editable source")
@@ -744,7 +745,8 @@ def verify_one(root,slug,target,ident,archive,work,config,*,replay=None):
         film=composition(folder,slug,target)
         image=z.read(slug+".exe"); player=work/(slug+".exe");write_new(player,image)
         fields=describe(slug,target,film,image,rs.load(z.read("composition.json")))
-        need(same(rs.load(z.read("receipt.json")),receipt(slug,target,ident,fields,config,windows_imports(player))),
+        observed=rs.load(z.read("receipt.json"))
+        need(type(observed) is dict and same(observed,receipt(slug,target,ident,fields,config,windows_imports(player))),
              "release archive identity/embedded evidence mismatch")
         replay_fixtures={rs.SOLID_SURFACE_FIXTURE,rs.SCREEN_LAYERS_FIXTURE,rs.PROJECTED_FIXTURE,rs.JOINT_FIXTURE,rs.POSTLIGHT_FIXTURE}
         if replay is not None and (slug in replay_fixtures or declares_pattern(film)):

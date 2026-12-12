@@ -21,9 +21,25 @@ def require_no_reference(root):
         raise ValueError("build-only production must not contain CPU references")
 
 
+def validate_receipt_maps(report):
+    """Reject malformed sealed records before any mapping operations.
+
+    A JSON array of the exact arm names passes a set comparison but is
+    not an arm map. Sealing the bytes does not establish semantic shape.
+    Apply the same boundary to producer admission and independent replay.
+    """
+    for field, names in (("arms", set(handoff.ARMS)),
+                         ("measured_sources", {"production","graph","song"})):
+        records = report.get(field)
+        if (type(records) is not dict or set(records) != names
+                or any(type(record) is not dict for record in records.values())):
+            raise ValueError("invalid native receipt "+field+" object inventory")
+
+
 def qualify(repo, revision, source, out, dest, *, derived_graph=False, build_only=False):
     """Admit only the native profile, never a small peer/inspection stand-in."""
     record=handoff.json_object((out/handoff.INSPECTION_INPUT).read_bytes())
+    validate_receipt_maps(record)
     tree=subprocess.check_output(["git","rev-parse",revision+"^{tree}"],cwd=repo,text=True).strip()
     if (record!=evidence.seal_bundle(record) or record.get("format")!="nw13.inspection-build"
             or record.get("revision")!=revision or record.get("tree")!=tree
@@ -125,6 +141,7 @@ def verify_authorship(root,t):
 
 def verify_role(role,t,plan,*,build_only=False):
     report=handoff.json_object((role/"build.json").read_bytes())
+    validate_receipt_maps(report)
     if (report!=evidence.seal_bundle(report) or report["revision"]!=plan["revision"] or report["tree"]!=plan["tree"]
             or report.get("image_reference")!=(handoff.BUILD_ONLY if build_only else handoff.CROPS)
             or report.get("render_size")!=[1920,1080]
@@ -184,6 +201,9 @@ def verify_set(plan,root,*,build_only=False):
     targets=ordinary_directory(root/"targets")
     index=handoff.json_object(handoff.member(root,"production-index.json").read_bytes())
     roles=index["roles"]
+    if (type(roles) is not list or any(type(row) is not dict
+            or type(row.get("target")) is not dict for row in roles)):
+        raise ValueError("invalid native production index role inventory")
     if (index["revision"]!=plan["revision"] or index["tree"]!=plan["tree"]
             or [r["target"] for r in roles]!=plan["targets"] or not roles
             or {p.name for p in targets.iterdir()}!={r["target"]["id"] for r in roles}):

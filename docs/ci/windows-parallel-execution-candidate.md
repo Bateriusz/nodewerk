@@ -94,3 +94,29 @@ same anchored digest qualify. Both assembly and independent local verify
 have CLI entry points. Local producer checks the exact input identity before
 and after execution. Tests use actual ZIP parsing and CRC corruption within
 simulated sample verifier boundaries; this is not native shader replay.
+
+## P2-03b — actual stock malformed-data boundary
+
+[Sol](https://github.com/Bateriusz/nodewerk/pull/217#pullrequestreview-6313203862)
+and [Astra](https://github.com/Bateriusz/nodewerk/pull/217#pullrequestreview-6313207924)
+closed the other local R2 repairs on b8f2fd1 but reproduced two remaining
+cases where malformed sealed data could abort the later-peer loop.
+The native receipt now validates exact object inventories and nested
+object records for arms and measured sources before using their maps;
+the native registry validates the list and object shapes of its roles.
+Producer admission and independent native replay share the receipt
+boundary. The stock handoff and release-sample JSON decoders convert
+only decoder recursion into their existing typed invalid-data errors.
+The sample composition/receipt consumers require objects. Do not add a
+blanket AttributeError or RecursionError catch to the aggregation loop:
+unexpected implementation errors must still propagate.
+
+The regression uses the actual stock verify_set/verify_role and
+run/verify_one/JSON parser paths with freshly sealed synthetic native
+receipts, registry/shard hashes, actual ZIP archives, 10,000 nested
+arrays and intact later peers. Expensive PE/shader replay and external
+checkout/event authority are fixture dependencies, not new proof claims.
+Require positive controls, invalid first-peer disposition, later verified
+peers, failed summary and no partial union. No workflow activation,
+resource admission, budget increase, proof removal or R2 DESIGN/MEASURE
+authorization follows from this repair.

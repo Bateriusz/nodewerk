@@ -129,7 +129,10 @@ def pairs(values):
         result[key]=value
     return result
 def load(raw):
-    return json.loads(raw,object_pairs_hook=pairs)
+    try:
+        return json.loads(raw,object_pairs_hook=pairs)
+    except RecursionError as error:
+        raise ValueError("JSON nesting exceeds decoder limit") from error
 def folder(slug):
     return ("fixtures/release-samples/" if slug in FIXTURES else "samples/")+slug+"/"
 def name_ok(name):
