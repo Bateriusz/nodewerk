@@ -84,6 +84,7 @@ NW45_OBSERVER_INPUTS = (NW45_ROUNDED_RECT_SOURCE, "tools/ci/nw45_rounded_rect_na
                         release_samples.JOINT_NATIVE_HELPER,
                         "tools/nw11_toolchain_identity.py", ".github/workflows/ci.yml", *release_samples.SHARED)
 SECTION_LOFT_ROLE = "whole-film-closed-sections.v1"
+BOUNDED_LOFT_ROLE = "neutral-closed-sections-crop.v1"
 SECTION_LOFT_INPUTS = ("fixtures/section_loft/**","tools/section_loft*.py","tests/test_nw29_section_loft*.py",
                        WHOLE_FILM_GRAPH,"fixtures/whole_film/signal.song.json","fixtures/whole_film/sopho-b-control-00.json",
                        "tools/nw03_compiler.py","tools/nw05_*.py","tools/nw08_*.py","tools/nw13_*.py",
@@ -498,6 +499,7 @@ def require_job(plan,needs,name):
     elif name==WHOLE_FILM_JOB:
         payloads.extend((("signal","signal_id"), ("rings","rings_id")))
         if plan.get("section_loft_proof") is True:payloads.append(("loft","loft_id"))
+        if plan.get("section_loft_contract") is True:payloads.append(("bounded_loft","bounded_loft_id"))
     elif name in (release_samples.JOB, release_samples.SHARD_JOB):
         payloads.append(("samples","samples_id"))
     elif name=="windows-native-proofs" and plan.get("nw45_rounded_rect_proof") is True:

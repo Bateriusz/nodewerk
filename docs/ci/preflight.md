@@ -119,6 +119,11 @@ See [AGENTS.md](../../AGENTS.md) and [Product CI](../architecture/0011-product-c
   original optional route; no PASS or unsupported classification for unrun
   specialized hardware operations. Check both GPU bundle owners and record
   pending applicable physical evidence separately.
+- [ ] Check independent neutral NW-17 re-lowering for all three modes, foreign
+  scene/schedule/shader/cue negatives, actual adapter and retired Common command
+  stream. Check the six 96x54 closed-section precision captures retain the
+  original selected FHD rays, pass independent numeric expectations and
+  precision rejection, and require the exact bounded payload at verdict.
 - [ ] Audit disjoint portable shards, 23 + 12 + residual 10 Windows harness nodes, authenticated reusable-workflow job identities, and exact-source receipts.
 - [ ] Check the explicit start004 qualifier's same-host reader, source and archive inventory, independent timing receipt, exclusive cutoff, per-frame fences and Windows process-tree retirement.
 - [ ] Validate historical delivery with its authenticated source and original contract; only genuinely skipped absent owners may be omitted.

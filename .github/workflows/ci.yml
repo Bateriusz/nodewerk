@@ -2456,6 +2456,8 @@ jobs:
       rings_id: ${{ steps.uploaded_rings.outputs.artifact-id }}
       loft: ${{ steps.loft.outputs.digest }}
       loft_id: ${{ steps.uploaded_loft.outputs.artifact-id }}
+      bounded_loft: ${{ steps.bounded_loft.outputs.digest }}
+      bounded_loft_id: ${{ steps.uploaded_bounded_loft.outputs.artifact-id }}
     steps:
     - uses: actions/checkout@v4
       with:
@@ -2527,11 +2529,10 @@ jobs:
         path: build/section-loft-contract/
         if-no-files-found: error
         retention-days: 7
-    - name: Export, edit, restore and capture the closed-section control on actual Common
-      if: fromJSON(needs.plan.outputs.plan).section_loft_proof
+    - name: Build the shared closed-section Common reader from the existing Signal runtime
+      if: fromJSON(needs.plan.outputs.plan).section_loft_contract || fromJSON(needs.plan.outputs.plan).section_loft_proof
       shell: pwsh
       run: |
-        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
         $runtime = (Resolve-Path build/signal-ninja).Path
         $toolchain = (Resolve-Path cmake/toolchains/msvc-x64.cmake).Path
         cmake --build "$runtime" --target nw_offline_shaders nw_offline_display_shader
@@ -2539,7 +2540,33 @@ jobs:
         cmake -S src/studio -B build/section-control-host -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel -DNW_BUILD_PROFILE=release "-DCMAKE_TOOLCHAIN_FILE=$toolchain" "-DNW_STUDIO_ROOT=$PWD" "-DNW_STUDIO_RUNTIME_BUILD_DIR=$runtime"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         cmake --build build/section-control-host --target nodewerk-studio-preview
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        exit $LASTEXITCODE
+    - name: Execute bounded neutral closed-section precision cases on Common
+      if: fromJSON(needs.plan.outputs.plan).section_loft_contract
+      shell: pwsh
+      run: |
+        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        $hostExe = (Resolve-Path build/section-control-host/nodewerk-studio-preview.exe).Path
+        python tools/section_loft_bounded.py build build/section-loft-bounded --dxc $dxc --reader $hostExe
+        exit $LASTEXITCODE
+    - name: Bind bounded closed-section evidence to exact plan and attempt
+      if: fromJSON(needs.plan.outputs.plan).section_loft_contract
+      id: bounded_loft
+      run: python tools/ci/payload.py seal neutral-closed-sections-crop.v1 build/section-loft-bounded
+    - name: Publish bounded closed-section evidence
+      if: fromJSON(needs.plan.outputs.plan).section_loft_contract
+      uses: actions/upload-artifact@v4
+      id: uploaded_bounded_loft
+      with:
+        name: section-loft-bounded-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_attempt }}
+        path: build/section-loft-bounded/
+        if-no-files-found: error
+        retention-days: 7
+    - name: Export, edit, restore and capture the closed-section control on actual Common
+      if: fromJSON(needs.plan.outputs.plan).section_loft_proof
+      shell: pwsh
+      run: |
+        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
         $hostExe = (Resolve-Path build/section-control-host/nodewerk-studio-preview.exe).Path
         python tools/section_loft_proof.py build/section-loft-proof --windows --dxc $dxc --film-build-dir build/section-loft-ninja --common-reader "$hostExe"
         exit $LASTEXITCODE
@@ -4592,6 +4619,20 @@ jobs:
       run: |
         python tools/ci/payload.py verify whole-film-rings-inline-dxr.v1 build/delivered-rings --expected "$EXPECTED"
         python tools/ci/film_dxr_proof.py verify --directory build/delivered-rings
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      if: fromJSON(needs.plan.outputs.plan).section_loft_contract
+      with:
+        artifact-ids: ${{ needs.windows-whole-film-proof.outputs.bounded_loft_id }}
+        path: build/delivered-bounded-loft
+        merge-multiple: true
+    - name: Independently re-lower and verify bounded closed-section source and pixels
+      if: fromJSON(needs.plan.outputs.plan).section_loft_contract
+      shell: bash
+      env:
+        EXPECTED: ${{ needs.windows-whole-film-proof.outputs.bounded_loft }}
+      run: |
+        python tools/ci/payload.py verify neutral-closed-sections-crop.v1 build/delivered-bounded-loft --expected "$EXPECTED"
+        python tools/section_loft_bounded.py verify build/delivered-bounded-loft
     - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       if: fromJSON(needs.plan.outputs.plan).section_loft_proof
       with:

@@ -184,6 +184,9 @@ def test_selected_delivery_and_missing_receipts_are_mandatory(monkeypatch,tmp_pa
         current=pp.make('pull_request',[changes],'a'*40,'b'*40,'c'*40)
         assert current['section_loft_contract'] and not current['section_loft_proof']
         pp.verdict(current,states(current))
+        for key in ('bounded_loft','bounded_loft_id'):
+            incomplete=states(current);incomplete[pp.WHOLE_FILM_JOB]['outputs'].pop(key)
+            with pytest.raises(ValueError,match='bounded_loft payload'):pp.verdict(current,incomplete)
         plan=pp.make('pull_request',[changes],'a'*40,'b'*40,'c'*40,legacy_demo=True)
         assert plan['section_loft_proof'] and plan['jobs'][pp.WHOLE_FILM_JOB]
         ok=states(plan);pp.verdict(plan,ok)
@@ -497,3 +500,33 @@ def test_live_decimal_rotation_keeps_certifiable_signed_curves_through_studio_an
         'live angular phase' in e['message'] for e in result.diagnostics)
     editor.save(child)
     assert child.read_bytes()==saved
+
+
+
+def test_bounded_closed_section_crop_preserves_precision_rays(tmp_path):
+    import struct
+    import section_loft_bounded as bounded
+    import section_loft_delivery as d
+
+    assert bounded.EXTENT == (96, 54)
+    assert bounded.PIXELS == tuple((x-912,y-513) for x,y in d.EDGE_PIXELS)
+    for case,ticks in d.EDGE_TICKS.items():
+        full, projected, graph = bounded.stage_case(tmp_path/case, case)
+        assert compiler.load_graph(graph).settings['nw05_output_width'] == '96'
+        for tick in ticks:
+            expected = bounded.reference_pixels(full, projected, case, tick)
+            frame = bytearray(struct.pack('<4f',0,0,0,1) * (96*54))
+            for (x,y),rgba in zip(bounded.PIXELS,expected,strict=True):
+                struct.pack_into('<4f',frame,16*(96*y+x),*rgba)
+            bounded.check_frame(bytes(frame),full,projected,case,tick)
+            x,y=bounded.PIXELS[0]
+            struct.pack_into('<f',frame,16*(96*y+x),expected[0][0]+.1)
+            with pytest.raises(ValueError,match='Common edge mismatch'):
+                bounded.check_frame(bytes(frame),full,projected,case,tick)
+    p = d.product_plan.make('workflow_dispatch',[],'a'*40,'b'*40,None)
+    assert p['section_loft_contract'] and not p['section_loft_proof']
+    ci=(ROOT/'.github/workflows/ci.yml').read_text(encoding='utf-8')
+    owner=ci.split('\n  windows-whole-film-proof:\n',1)[1]
+    assert owner.index('tools/section_loft_bounded.py build') < owner.index('receipt --job windows-whole-film-proof')
+    assert 'tools/section_loft_bounded.py verify' in ci
+    assert 'needs.windows-whole-film-proof.outputs.bounded_loft_id' in ci

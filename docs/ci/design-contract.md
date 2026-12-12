@@ -269,15 +269,15 @@ path; never shrink a production package in order to call it qualified.
 | Native history, stable hit order and media | Existing 96x64 history/hit fixtures and bounded media controls, exact lifecycle/precision ticks and independent oracles; retain distinct negative and numeric predicates | Full production temporal/visual parity |
 | Neutral raster spatial filter | Four 64x48 tick-0 captures across off, A→B hot, and B cold sessions; independent RGB8 oracle, unchanged INIT bank, stale-A negative, exact hot/cold bytes. Mandatory in the current core raster owner. 120 s total capture phase, 600 s command including cleanup; measure actual cost on hosted CI | Thirty Bunt source/diagnostic/lighting/spatial captures, full source-role replay and twelve-mutant authored proof |
 | Studio package-host | Neutral NW07 graph projected to 320x180; start and final legal tick 0/959999; device recreation, stale result rejection, shader recovery, fence/cache reuse and actual GUI readback remain. Shader-edit fixture retains 256x256 | Repeated full-HD neutral preview; no reduction of original export equivalence or production dimensions |
-| Closed-section geometry | Real pinned DXC Studio/CLI edit, reopen, restore, byte equivalence and portable geometry/precision/negative checks | Eight FHD captures at fixed pixel coordinates, full native edge/loft qualification; preserve the explicit section_loft_proof.py Windows route and its receipt contract |
+| Closed-section geometry | Real pinned DXC Studio/CLI edit, reopen, restore and byte equivalence; six neutral 96x54 Common captures (taper, offset, thin-offset and live-phase), retaining the original central FHD rays by narrowing camera FOV; independent source/pixel/precision checks, actual adapter and retired schedule, attempt-bound verifier | Eight FHD captures and full whole-film edge/loft qualification; preserve the explicit section_loft_proof.py Windows route and its receipt contract |
 | NW13 historical small film | Ordinary integration retains CPU oracle, DXC shader admission, native C++ geometry/audio, independent offline UHD source/package/PE verification and the bounded native engine witness above | Repeated 48x27 hotel-scene fixed-tick, independent-build image parity, scene/history/edit/fallback measurement; preserve the explicit film-small qualification route |
 
 The hosted 256x144 particle controls use the same parameters as the existing
 independent portable oracle test. Studio checks the actual captured dimensions;
 changing only a UI width/height is not sufficient. The bounded readback is
 published as `bounded-engine-readback`, never the historical scalable-raster
-qualification role. Offline closed-section evidence is a separate artifact;
-no full native receipt is manufactured. Explicit/historical delivery retains
+qualification role. Offline closed-section and bounded native crop evidence
+are separate artifacts; no full native qualification receipt is manufactured. Explicit/historical delivery retains
 its original checks. Full-raster evidence remains available for on-demand
 requalification, and actual product visual acceptance remains physical RTX.
 Any new mandatory capture must document dimensions, tick count, reason for

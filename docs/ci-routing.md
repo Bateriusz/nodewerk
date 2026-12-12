@@ -118,7 +118,11 @@ Current-source ordinary integration excludes registered native production
 exports, historical production inspection and CPU image regeneration.
 Windows film uses one neutral native UHD package/PE with the CPU-only
 decoder, independent Linux reassembly and bounded self-contained pixel
-oracles. NW-17 and NW-09 use neutral fixtures; authored reconstruction and
+oracles. NW-17 and NW-09 use neutral fixtures. The existing whole-film owner retains
+the offline closed-section edit/reopen/restore contract and six 96x54 neutral
+precision captures, with a central FHD-ray crop, independent reference and
+attempt-bound source/pixel verifier; the old FHD proof remains explicit.
+Authored reconstruction and
 Asteroid Tunnel showcase verification remain explicit. The release-template
 producer publishes the pinned graph digest CLI together with immutable inputs;
 consumers authenticate it, verify local tool identity and run golden vectors
