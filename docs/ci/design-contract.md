@@ -199,6 +199,14 @@ ThinLTO builds use bounded backend threads and a private build-tree cache;
 never transfer a warm cache between independent proof arms. Do not select
 MSVC incremental LTCG for shipping or replace the pinned toolchain based on
 an unverified speed assumption; preserve cold production link determinism.
+Studio package-host preview compiles the edited graph with the same package
+compiler and native admission path, but must not link or embed a standalone
+player per edit. Its report explicitly identifies the package-host preview
+purpose; inferred package dependencies are not production PE evidence.
+Keep the memory budget and runtime checks. Shipping byte ceilings and exact
+PE closure remain the responsibility of real standalone exports, including
+both GUI/CLI equivalence pairs; embedded-player compatibility still links.
+
 No new benchmark matrix is necessary for these defaults. Compare ordinary CI attempt timing
 and actual correctness results before claiming measured acceleration.
 

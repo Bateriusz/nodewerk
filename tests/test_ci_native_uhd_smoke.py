@@ -143,7 +143,8 @@ def reseal(root, receipt):
 def delivery(context, tmp_path, codec_dxc, monkeypatch):
     out = tmp_path / "delivery"
     out.mkdir()
-    image = build_synthetic_pe64(["kernel32.dll", "d3d12.dll"])
+    image = build_synthetic_pe64(["kernel32.dll", "d3d12.dll"],
+                                 rdata_tail=exporter.MANIFEST_BINDING_PLACEHOLDER)
     template = tmp_path / "synthetic-link-boundary.exe"
     template.write_bytes(image)
     monkeypatch.setattr(exporter, "_build_specialized_player", lambda *_, **__: image)

@@ -3720,9 +3720,20 @@ def export_graph(
     film_optional_provenance: Mapping[str, Any] | None = None,
     composition_render_profile: str | None = None,
     composition_generic_assets: bool = False,
+    _package_host_preview: bool = False,
 ) -> ExportResult:
-    """Export one artifact per capability profile with transactional publication."""
+    """Export one artifact per capability profile with transactional publication.
+
+    The private package-host preview route uses the real graph compiler and
+    runtime package validation but never builds a standalone player. It is
+    not a production export or evidence of its PE dependency closure.
+    """
     settings = settings or ExportSettings()
+    if _package_host_preview:
+        if film_optional_provenance or settings.film_inline_ray_payload_dir:
+            raise ExportError("inline ray export requires a standalone specialized player")
+        settings = replace(settings, player_template="", specialized_build_root="",
+                           byte_ceiling=None)
     if bool(settings.film_inline_ray_payload_dir) != bool(film_optional_provenance):
         raise ExportError("NW-13 inline ray exports require both an offline payload and capability provenance")
     if film_optional_provenance and (
@@ -3805,7 +3816,7 @@ def export_graph(
                 presentation_cues = audio_presentation_cues.from_film(document, audio_payload)
         except (ValueError, OSError) as exc:
             raise ExportError(f"invalid audio song: {exc}") from exc
-        if not settings.player_template and not allow_test_payloads:
+        if not settings.player_template and not allow_test_payloads and not _package_host_preview:
             raise ExportError("audio export requires a configured Windows player template")
         if settings.player_template and allow_test_payloads:
             raise ExportError("audio executable cannot use a test player template")
@@ -3995,7 +4006,7 @@ def export_graph(
             if template_path is not None and template_path.is_file()
             else b""
         )
-        if not allow_test_payloads and not template_bytes:
+        if not allow_test_payloads and not template_bytes and not _package_host_preview:
             raise ExportError(
                 "production NW-09 stateful export requires a configured "
                 "Windows player template so the generated specialized main "
@@ -4240,6 +4251,8 @@ def export_graph(
             raise _byte_ceiling_error(nwp.COMMON_PROFILE_ID, size_report, executable_bytes,
                                       ["budget", "stateful_extension", "byte_ceiling"],
                                       accounting_phase="stateful-prepublication", label="common")
+        if _package_host_preview:
+            stateful_report["artifact_purpose"] = "package-host-preview"
         stateful_report.update(
             {
                 "success": True,
@@ -4433,7 +4446,7 @@ def export_graph(
                 if template_path is not None and template_path.is_file()
                 else b""
             )
-            if not allow_test_payloads and not template_bytes:
+            if not allow_test_payloads and not template_bytes and not _package_host_preview:
                 raise ExportError(
                     "production NW-05 export requires a configured Windows player template "
                     "so the generated specialized main can be compiled and linked",
@@ -4859,6 +4872,8 @@ def export_graph(
             },
             "success": True,
             }
+            if _package_host_preview:
+                payload["artifact_purpose"] = "package-host-preview"
             instrumentation = compile_reports.get(
                 nwp.COMMON_PROFILE_ID, {}
             ).get("instrumentation", {})

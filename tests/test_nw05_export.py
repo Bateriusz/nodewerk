@@ -153,6 +153,33 @@ def test_generated_player_uses_export_dimensions_and_reports_failures() -> None:
     assert "expected_manifest_hash == 0" in source and "const volatile" in source
 
 
+    # A package-host preview must compile the real graph path, not link or
+    # embed an independent executable. Keep this in the existing reviewed
+    # inventory node; synthetic DXIL is only a portable regression fixture.
+    import tempfile
+    from nw08_preview import RuntimePackageExporter
+    from unittest.mock import patch
+    with tempfile.TemporaryDirectory() as raw:
+        root = Path(raw)
+        template = root / "template.exe"
+        template.write_bytes(image)
+        dxc = _make_dxc(root / "toolchain")
+        document = nw03.load_graph(PROCEDURAL)
+        with patch.object(nw05_export, "_build_specialized_player",
+                          side_effect=AssertionError("package-host reached linker")):
+            bundle = RuntimePackageExporter(
+                mode="package-host", player_template=str(template),
+                dxc_executable=str(dxc), allow_test_payloads=True,
+            ).export(document, root / "preview", width=96, height=48)
+        assert bundle.package_path.is_file()
+        assert bundle.executable_path is None
+        assert bundle.export_report["artifact_purpose"] == "package-host-preview"
+        assert not list((root / "preview").rglob("*.exe"))
+        ordinary = _export(root, dxc=dxc)
+        assert ordinary.artifacts[nwp.COMMON_PROFILE_ID].executable_bytes is not None
+        assert "artifact_purpose" not in ordinary.report
+
+
 def test_specialized_runtime_flags_follow_reachable_texture_implementation() -> None:
     shader_only = {
         "retained": {"code": ["nw.shader.expr"]},

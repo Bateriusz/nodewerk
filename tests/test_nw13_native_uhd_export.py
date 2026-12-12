@@ -153,7 +153,7 @@ def test_ordinary_uhd_link_rejects_compact_reader_before_linking(tmp_path, monke
     from types import SimpleNamespace
     monkeypatch.setattr(exporter, "os", SimpleNamespace(name="nt"))
     monkeypatch.setattr(exporter, "_cmake_build_root_from_template", lambda _: tmp_path)
-    monkeypatch.setattr(exporter, "_template_build_configuration", lambda _: {"NW10_COMPACT_PACKAGE": "ON"})
+    monkeypatch.setattr(exporter, "_template_build_configuration", lambda _: {"NW10_COMPACT_PACKAGE": "ON", "NW_CI_FAST_BUILD": "OFF"})
     def forbidden(*_, **__):
         raise AssertionError("compact UHD reached a linker")
     monkeypatch.setattr(exporter, "_specialized_tool_hashes", forbidden)
@@ -169,7 +169,8 @@ def test_ordinary_uhd_link_rejects_disabled_native_reader_before_linking(tmp_pat
     monkeypatch.setattr(exporter, "os", SimpleNamespace(name="nt"))
     monkeypatch.setattr(exporter, "_cmake_build_root_from_template", lambda _: tmp_path)
     monkeypatch.setattr(exporter, "_template_build_configuration", lambda _: {
-        "NW10_COMPACT_PACKAGE": "OFF", "NW13_NATIVE_UHD_READER": disabled})
+        "NW10_COMPACT_PACKAGE": "OFF", "NW13_NATIVE_UHD_READER": disabled,
+        "NW_CI_FAST_BUILD": "OFF"})
     def forbidden(*_, **__):
         raise AssertionError("disabled native UHD reader reached a linker")
     monkeypatch.setattr(exporter, "_specialized_tool_hashes", forbidden)
