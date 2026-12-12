@@ -13,6 +13,7 @@ import subprocess
 import sys
 
 import native_phase_progress as progress
+from nw55_phase_budget import CHANNELS15_PHASE_SECONDS, PHASES
 
 BRANCH = "refs/heads/nw-55/native-deadline-progress"
 PACKAGE_ROLES = {
@@ -315,8 +316,8 @@ def trace_summary(path, role, *, split=False):
     complete = (not faults and signature == expected_events(role, split=split) and
                 rows[-1]["work_elapsed_ms"] < configured)
     if split:
-        complete = complete and all(totals[name] <= 360000 for name in
-                                    ("measurement-prepare", "measurement-verify", "measurement-capture"))
+        caps = CHANNELS15_PHASE_SECONDS if role == "channels15" else dict.fromkeys(PHASES, 360)
+        complete = complete and all(totals[name] <= cap * 1000 for name, cap in caps.items())
     return dict(drained=True, complete_inventory=bool(complete), records=len(rows), faults=faults,
                 completed_roles=inventory, completed_span_ms=dict(totals),
                 note="Nested totals overlap; failed/censored durations excluded, not zero.")

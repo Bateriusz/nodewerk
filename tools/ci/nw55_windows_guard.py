@@ -190,8 +190,10 @@ def guarded(command, seconds, *, reserve=RESERVE, job_factory=WindowsJob):
     hard, work = started + seconds, started + seconds - reserve
     row = dict(status="stopped", primary=None, cleanup_fault=None, child_exit_code=None,
                assigned=False, active_before_termination=None, active_after_cleanup=None,
-               hard_seconds=seconds, cleanup_reserve_seconds=reserve)
+               hard_seconds=seconds, cleanup_reserve_seconds=reserve,
+               bootstrap_handle_closed=False, exit_after_cleanup=None)
     job = proc = None
+    close_attempted = False
 
     def fail(reason):
         if row["primary"] is None:
@@ -204,6 +206,29 @@ def guarded(command, seconds, *, reserve=RESERVE, job_factory=WindowsJob):
 
     def left(deadline):
         return max(0., deadline - time.monotonic())
+
+    def retire_bootstrap(deadline):
+        # CPython Windows Popen retains its own process handle after wait().
+        # Release only after observing exit, before asking Job accounting to
+        # report zero. Handle.Close is the CPython 3.12 owning wrapper; raw
+        # CloseHandle would leave its destructor owning a stale handle.
+        nonlocal close_attempted
+        if proc is None or close_attempted:
+            return
+        if row["exit_after_cleanup"] is None:
+            try:
+                row["exit_after_cleanup"] = proc.wait(timeout=left(deadline))
+            except Exception:
+                cleanup_failed("bootstrap-not-retired")
+                return
+        close_attempted = True
+        try:
+            if proc.returncode is None:
+                raise RuntimeError("bootstrap exit not observed")
+            proc._handle.Close()
+            row["bootstrap_handle_closed"] = True
+        except Exception:
+            cleanup_failed("bootstrap-handle-close")
 
     try:
         job = job_factory()
@@ -220,6 +245,10 @@ def guarded(command, seconds, *, reserve=RESERVE, job_factory=WindowsJob):
         row["child_exit_code"] = proc.wait(timeout=left(work))
         if row["child_exit_code"] != 0:
             fail("child-failed")
+        if not left(work):
+            fail("guard-work-deadline")
+        row["exit_after_cleanup"] = row["child_exit_code"]
+        retire_bootstrap(work)
         if not left(work):
             fail("guard-work-deadline")
         active = wait_empty(job, min(work, time.monotonic() + 1))
@@ -250,6 +279,7 @@ def guarded(command, seconds, *, reserve=RESERVE, job_factory=WindowsJob):
                 if count:
                     row["active_before_termination"] = count
                     job.terminate()
+                retire_bootstrap(hard)
                 row["active_after_cleanup"] = wait_empty(job, hard)
                 if row["active_after_cleanup"]:
                     cleanup_failed("job-not-empty")
@@ -264,16 +294,13 @@ def guarded(command, seconds, *, reserve=RESERVE, job_factory=WindowsJob):
                     job.close()
                 except Exception:
                     cleanup_failed("job-close-error")
-        if proc is not None:
-            try:
-                row["exit_after_cleanup"] = proc.wait(timeout=left(hard))
-            except Exception:
-                cleanup_failed("bootstrap-not-retired")
+        retire_bootstrap(hard)
         if not left(hard):
             fail("guard-hard-deadline")
         row["elapsed_seconds"] = round(time.monotonic() - started, 6)
     if (row["primary"] is None and row["cleanup_fault"] is None and row["assigned"] and
-            row["child_exit_code"] == 0 and row["active_after_cleanup"] == 0):
+            row["child_exit_code"] == 0 and row["bootstrap_handle_closed"] and
+            row["active_after_cleanup"] == 0):
         row["status"] = "passed"
     return row
 
@@ -300,7 +327,8 @@ def self_test():
               (leaked["active_before_termination"] or 0) >= 1,
               timeout_spawned and expired["primary"] == "guard-work-deadline" and
               (expired["active_before_termination"] or 0) >= 3,
-              all(r["assigned"] and r["active_after_cleanup"] == 0 and r["cleanup_fault"] is None
+              all(r["assigned"] and r["bootstrap_handle_closed"] and
+                  r["active_after_cleanup"] == 0 and r["cleanup_fault"] is None
                   for r in (ok, failed, leaked, expired, nested)),
               nested["status"] == "passed" and "post_exit_snapshot" not in nested,
               leaked.get("post_exit_snapshot", {}).get("accounting_active", 0) >= 1)

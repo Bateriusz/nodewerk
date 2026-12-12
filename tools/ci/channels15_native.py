@@ -35,7 +35,7 @@ import nw06_retained as retained
 import nwp_package as nwp
 import bunt_raster_native as host
 import native_phase_progress as progress
-from nw55_phase_budget import CumulativePhaseBudget, lane_mode, window
+from nw55_phase_budget import CumulativePhaseBudget, CHANNELS15_PHASE_SECONDS, lane_mode, window
 from theta_raster_witness import eligible_reader
 
 FIXTURES = ROOT / "fixtures/graphs/channels15"
@@ -812,7 +812,8 @@ def main(argv=None):
                 except OSError:
                     pass
     started = time.monotonic()
-    args._phase_budget = (CumulativePhaseBudget(started, COMMAND_SECONDS, clock=time.monotonic)
+    args._phase_budget = (CumulativePhaseBudget(started, COMMAND_SECONDS, clock=time.monotonic,
+                                               allocations=CHANNELS15_PHASE_SECONDS)
                           if mode is not None else None)
     deadline = (args._phase_budget.deadline if args._phase_budget is not None
                 else started + COMMAND_SECONDS - CLEANUP_SECONDS)
@@ -826,10 +827,10 @@ def main(argv=None):
                "requested_revision": args.revision, "status": "stopped",
                "budget_seconds": {"total": COMMAND_SECONDS, "cleanup_reserve": CLEANUP_SECONDS}}
     if mode is not None:
-        receipt.update(format="nodewerk.multipart-raster-witness.phase-budgets.v2",
+        receipt.update(format="nodewerk.multipart-raster-witness.phase-budgets.v3",
                        lane_mode=mode, integration_qualification=False,
                        budget_seconds={"total": total_seconds, "cleanup_reserve": CLEANUP_SECONDS,
-                                       "per_phase": COMMAND_SECONDS, "work": 3 * COMMAND_SECONDS})
+                                       "phase_seconds": dict(CHANNELS15_PHASE_SECONDS), "work": 3 * COMMAND_SECONDS})
     try:
         if observer is not None:
             observer.begin_work(started, deadline)

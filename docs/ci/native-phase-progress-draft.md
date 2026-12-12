@@ -329,3 +329,46 @@ and other lanes were outstanding. The two original portable regression
 nodes passed on the full detached f82df2c checkout in 4.77 s as
 [reported by the author](https://github.com/Bateriusz/nodewerk/pull/221#issuecomment-7650520257).
 Do not conflate this evidence with later commits or with final integration.
+
+## CI #1495: current repair candidate and evidence
+
+[Run 48968616607/1](https://github.com/Bateriusz/nodewerk/actions/runs/48968616607)
+on f82df2c completed red; all other current-source required producers passed.
+start004 again accepted 23/23, child exit 0, 232.968 s work and 234.641 s
+guard time; the same one-member accounting failure stopped the lane.
+channels15 accepted 13/16 and its final ordinary package command
+neutral-two-point-edited expired after 22.156 s of remaining preparation.
+Cumulative preparation was 360.141 s including the failed span (censored);
+the earlier #1494 complete trace measured 330.360 s prepare, 0.047 s
+verify and 5.202 s capture. On #1495, nine complete package-command spans
+took about 336 s; the tenth was incomplete. No complete duration can be
+inferred for it. Preserve both original red runs.
+
+The guard held its own CPython Windows Popen process handle after observing
+exit. Windows Job accounting can retain references to an exited process;
+see Microsoft's JOBOBJECT_BASIC_ACCOUNTING_INFORMATION documentation and
+CPython 3.12.10 Lib/subprocess.py Handle.Close and _cleanup. The candidate
+explicitly retires that owning handle after wait and before zero-member
+accounting, including timeout cleanup. The report requires successful
+handle closure and zero remaining members. Deliberate leaked descendants
+still fail; failures and unavailable observations are not promoted to PASS.
+The PID snapshot remains failure-only. This repairs a concrete local
+resource-ownership defect, not proof that the old accounting member was
+the bootstrap. Real Windows normal/nested/leak/timeout controls are still
+required. Do not retry the same unmodified run.
+
+For the current channels15 parallel candidate only, reallocate the existing
+1080 s total work budget to preparation 540 s, verification 180 s and
+capture 360 s (receipt phase-budgets.v3). This shifts 180 s of the unused
+verification allocation, motivated by the censored preparation observation;
+it is an initial reviewed-candidate proposal, not measured optimum or proof
+of sufficiency. Preserve the 360 s individual command cap, the absolute
+global ceiling, 20 s witness cleanup allowance, 1140 s containment ceiling,
+frame inventory, order, original per-frame limits and legacy stock path.
+start004 remains 360/360/360. Repeated phase admission consumes its
+cumulative allocation; no borrowing or reset after exhaustion. The
+independent verifier rejects missing/over-budget allocations and requires
+the guard's own handle retirement. The trace summary uses role-specific
+caps; legacy non-split channel traces are unchanged. Require exact-head
+design/implementation review, real Windows and applicable preflight before
+activation/qualification or adoption. No physical or performance claim.

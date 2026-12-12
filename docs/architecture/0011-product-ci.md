@@ -562,8 +562,10 @@ owner, including real platform operations and the existing skip control.
 The exact inventory, proof predicates and historical delivery contracts
 remain required; this is not an increase in supported same-host workers.
 
-Initial candidate preparation/verification/capture allocations are 360 s
-each, with absolute 1080 s work and the separate 1140 s containment envelope.
+Initial candidate preparation/verification/capture allocations were 360 s
+each. The #1495 channels15 repair proposes 540/180/360 s instead, with
+unchanged 1080 s work and separate 1140 s containment envelope. start004
+remains 360/360/360. See the measurement record; this is not adopted policy.
 Do not infer a production deadline, physical performance or a matched CI
 speedup from those values. #1494 (447ddc6, attempt 1) showed concurrent
 witness execution and 23/23, 16/16 child frame acceptance; both selected

@@ -383,9 +383,10 @@ diagnostics additionally requires complete causal phase traces. Neither a
 sealed failed receipt nor a successful child exit substitutes for a passing
 guard or integration. Historical authenticated plans retain their old route.
 
-For the candidate only, both witnesses have separate preparation, verification
-and capture allocations of 360 s each and an absolute 1080 s global work
-ceiling. start004 consumes ordered one-shot phases; channels15 charges
+For the candidate only, start004 has preparation, verification and capture
+allocations of 360 s each; the proposed #1495 channels15 repair reallocates
+those windows to 540/180/360 s. Both retain an absolute 1080 s global work
+ceiling. The 360 s per-command cap is unchanged. start004 consumes ordered one-shot phases; channels15 charges
 cumulative active time across interleaved phase re-entry. Cutoffs are
 exclusive. Retain the existing per-witness cleanup allowances (30 s/20 s),
 the 1140 s outer guard including 10 s retirement reserve, the 20-minute

@@ -5,6 +5,9 @@ import math
 import time
 
 PHASES = ("measurement-prepare", "measurement-verify", "measurement-capture")
+# Proposed #1495 repair: redistribute the existing 1080 s work ceiling;
+# no change to the stock command cap or start004 policy.
+CHANNELS15_PHASE_SECONDS = dict(zip(PHASES, (540, 180, 360)))
 
 
 class PhaseBudget:
@@ -45,11 +48,18 @@ class PhaseBudget:
 
 class CumulativePhaseBudget:
     """Charge active phase time across re-entry; never reset an exhausted phase."""
-    def __init__(self, started, seconds, *, clock=time.monotonic):
+    def __init__(self, started, seconds, *, clock=time.monotonic, allocations=None):
         if not math.isfinite(started) or not math.isfinite(seconds) or seconds <= 0:
             raise ValueError("invalid phase budget")
+        if allocations is None:
+            allocations = dict.fromkeys(PHASES, seconds)
+        if (type(allocations) is not dict or set(allocations) != set(PHASES) or
+                any(type(value) not in (int, float) or not math.isfinite(value) or value <= 0
+                    for value in allocations.values()) or sum(allocations.values()) != len(PHASES) * seconds):
+            raise ValueError("phase allocations must preserve the exact global ceiling")
         self.clock = clock
         self.seconds = seconds
+        self.allocations = dict(allocations)
         self.deadline = started + len(PHASES) * seconds
         self.spent = dict.fromkeys(PHASES, 0.)
         self.active = None
@@ -62,7 +72,7 @@ class CumulativePhaseBudget:
         if self.active is not None or name not in self.spent:
             raise RuntimeError("invalid phase admission")
         now = self.clock()
-        limit = min(self.deadline, now + self.seconds - self.spent[name])
+        limit = min(self.deadline, now + self.allocations[name] - self.spent[name])
         if now >= limit:
             self.first_fault = name
             raise TimeoutError(name)

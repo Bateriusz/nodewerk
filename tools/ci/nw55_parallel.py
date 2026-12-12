@@ -235,11 +235,13 @@ def stage_proof(root, work, p, role, mode):
 
 def check_proof(root, reader, p, role, mode, reader_digest):
     import nw55_measurement as measurement
+    from nw55_phase_budget import CHANNELS15_PHASE_SECONDS
+    import math
     info, tools = validate_reader(reader, p, mode)
     r, guard = read(root / "receipt.json"), read(root / "guard.json")
     i = identity(p, role, mode)
     expected_format = ("nodewerk.start004-projection-native.phase-budgets.v2" if role == "start004"
-                       else "nodewerk.multipart-raster-witness.phase-budgets.v2")
+                       else "nodewerk.multipart-raster-witness.phase-budgets.v3")
     receipt_key = "shared_reader_receipt_sha256" if role == "start004" else "reader_receipt_sha256"
     need(r["format"] == expected_format and r["lane_mode"] == mode and r["integration_qualification"] is False and
          (r["revision"], r["tree"], r["plan_id"], r["run_id"], r["run_attempt"]) ==
@@ -254,10 +256,17 @@ def check_proof(root, reader, p, role, mode, reader_digest):
         need(r["work_seconds"] == 1080 and r["measurement_phase_seconds"] == 360 and
              r["offline_frame_wait_ms"] == 5000 and r["cleanup_seconds"] == 30, "start004 budget differs")
     else:
-        need(r["budget_seconds"] == {"total": 1100, "work": 1080, "per_phase": 360, "cleanup_reserve": 20} and
+        need(r["budget_seconds"] == {"total": 1100, "work": 1080,
+                                      "phase_seconds": CHANNELS15_PHASE_SECONDS, "cleanup_reserve": 20} and
              r["toolchain_sha256"] == info["toolchain_sha256"], "channels15 budget or toolchain differs")
+        spent = r["phase_elapsed_seconds"]
+        need(type(spent) is dict and set(spent) == set(CHANNELS15_PHASE_SECONDS) and
+             all(type(spent[k]) in (int, float) and math.isfinite(spent[k]) and
+                 0 <= spent[k] < cap for k, cap in CHANNELS15_PHASE_SECONDS.items()),
+             "channels15 cumulative allocation exceeded or missing")
     need(guard["role"] == role and guard["status"] == "passed" and guard["primary"] is None and
          guard["cleanup_fault"] is None and guard["assigned"] is True and
+         guard["bootstrap_handle_closed"] is True and guard["child_exit_code"] == 0 and
          type(guard["active_after_cleanup"]) is int and guard["active_after_cleanup"] == 0 and
          (guard["source"], guard["run_id"], guard["run_attempt"]) == (i["source"], i["run"], i["attempt"]) and
          guard["hard_seconds"] == 1140 and guard["cleanup_reserve_seconds"] == 10 and

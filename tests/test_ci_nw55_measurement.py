@@ -20,7 +20,8 @@ from nw55_phase_budget import PhaseBudget, PHASES
     ("leak", "descendants-after-exit"), ("timeout", "guard-work-deadline"), ("assign", "guard-error"),
     ("early-wait", None), ("tie-wait", "guard-work-deadline"), ("late-wait", "guard-work-deadline"),
     ("tie-empty", "guard-work-deadline"), ("late-empty", "guard-work-deadline"),
-    ("late-failure", "child-failed")])
+    ("late-failure", "child-failed"), ("retained-handle", None),
+    ("close-failed", "bootstrap-handle-close")])
 def test_guard_admission_and_retirement(monkeypatch, mode, primary):
     now = [0.]
     actions = []
@@ -63,6 +64,14 @@ def test_guard_admission_and_retirement(monkeypatch, mode, primary):
         pid = 123
         stdin = Gate()
         returncode = None
+        class Handle:
+            def Close(self):
+                actions.append("close-bootstrap-handle")
+                if mode == "close-failed":
+                    raise OSError("close failed")
+                if mode == "retained-handle":
+                    job.count = 0
+        _handle = Handle()
         def poll(self):
             return self.returncode
         def kill(self):
@@ -78,7 +87,7 @@ def test_guard_admission_and_retirement(monkeypatch, mode, primary):
             if mode in ("early-wait", "tie-wait", "late-wait", "late-failure"):
                 now[0] = {"early-wait": 7.999, "tie-wait": 8., "late-wait": 8.5, "late-failure": 8.5}[mode]
             self.returncode = 7 if mode in ("failure", "late-failure") else 0
-            job.count = 1 if mode == "leak" and "terminate" not in actions else 0
+            job.count = 1 if mode in ("leak", "retained-handle") and "terminate" not in actions else 0
             return self.returncode
 
     def launch(argv, **kwargs):
@@ -89,7 +98,10 @@ def test_guard_admission_and_retirement(monkeypatch, mode, primary):
 
     monkeypatch.setattr(guard.subprocess, "Popen", launch)
     row = guard.guarded(["fixture"], 10, reserve=2, job_factory=lambda: job)
-    assert row["primary"] == primary and row["cleanup_fault"] is None
+    assert row["primary"] == primary
+    assert row["cleanup_fault"] == ("bootstrap-handle-close" if mode == "close-failed" else None)
+    assert row["bootstrap_handle_closed"] is (mode != "close-failed")
+    assert actions.count("close-bootstrap-handle") == 1
     assert row["active_after_cleanup"] == 0
     assert row["status"] == ("passed" if primary is None else "stopped")
     assert actions[:2] == ["launch", "assign"] and "close-job" in actions
@@ -466,3 +478,36 @@ def test_cumulative_phase_budget_does_not_reset_and_preserves_first_fault():
     with pytest.raises(TimeoutError, match=PHASES[0]):
         with budget.phase(PHASES[2]):
             pytest.fail("fault allowed another phase")
+
+def test_asymmetric_channels15_budget_reallocates_without_extending_global_or_resetting():
+    from nw55_phase_budget import CumulativePhaseBudget, CHANNELS15_PHASE_SECONDS, PHASES
+    now = [0.]
+    budget = CumulativePhaseBudget(0., 360., clock=lambda: now[0],
+                                   allocations=CHANNELS15_PHASE_SECONDS)
+    assert budget.deadline == 1080.
+    with budget.phase(PHASES[0]) as cutoff:
+        assert cutoff == 540.
+        now[0] = 360.
+    with budget.phase(PHASES[1]) as cutoff:
+        assert cutoff == 540.
+        now[0] = 361.
+    with budget.phase(PHASES[0]) as cutoff:
+        assert cutoff == 541.
+        now[0] = 401.
+    assert budget.spent[PHASES[0]] == 400.
+    with budget.phase(PHASES[2]) as cutoff:
+        assert cutoff == 761.
+        now[0] = 406.
+    with pytest.raises(TimeoutError):
+        with budget.phase(PHASES[0]) as cutoff:
+            assert cutoff == 546.
+            now[0] = 546.
+    assert budget.first_fault == PHASES[0]
+    with pytest.raises(TimeoutError, match=PHASES[0]):
+        with budget.phase(PHASES[1]):
+            pytest.fail("fault allowed another phase")
+    for invalid in ({**CHANNELS15_PHASE_SECONDS, PHASES[0]: 541},
+                    {PHASES[0]: 1080}, dict(zip(PHASES, (1080, 0, 0))),
+                    dict(zip(PHASES, (float("nan"), 180, 360)))):
+        with pytest.raises(ValueError):
+            CumulativePhaseBudget(0., 360., allocations=invalid)

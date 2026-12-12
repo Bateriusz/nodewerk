@@ -114,3 +114,10 @@ not an assertion that the candidate has passed it.
   main-based focused/diagnostic route and actual exact-head preflight before
   another broad qualification. Obtain independent final reviews and explicit
   owner integration/adoption as applicable.
+
+For the #1495 repair additionally verify the owning bootstrap handle closure
+before job accounting (normal exit and cleanup), explicit close failure,
+and the deliberate live-descendant negative. Verify channels15's proposed
+540/180/360 cumulative allocations, 360 s command cap, v3 receipt and
+independent verifier against the unchanged 1080 s work ceiling.
+Do not mark these complete on offline simulation alone.
