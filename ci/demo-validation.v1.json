@@ -62,7 +62,9 @@
     "tests/test_ci_nw45_rounded_rect_native.py::test_isolated_wall_filter_preserves_actual_context_and_rejects_source_drift": "Stairwell exact authored gallery and isolated-wall source/CPU ray reference.",
     "tests/test_ci_nw45_rounded_rect_native.py::test_isolated_wall_actual_cpu_rays_and_stale_v2_and_zero_rows": "Stairwell exact authored gallery and isolated-wall source/CPU ray reference.",
     "tests/test_nw06_raster_spatial_source.py::test_real_windows_spatial_studio_export_and_native_reader": "Full Candytron start004 and current authored master FHD/QHD/UHD export. Extracted neutral engine checks remain mandatory.",
-    "tests/test_nw06_raster_spatial_source.py::test_real_dxc_current_candytron_profiles_bind_actual_source": "Full Candytron start004 and current authored master FHD/QHD/UHD export. Extracted neutral engine checks remain mandatory."
+    "tests/test_nw06_raster_spatial_source.py::test_real_dxc_current_candytron_profiles_bind_actual_source": "Full Candytron start004 and current authored master FHD/QHD/UHD export. Extracted neutral engine checks remain mandatory.",
+    "tests/test_ci_production_distribution.py::test_shipping_native_projection_preserves_authored_content_and_score": "Authored native production projection across shipping profiles; the same engine predicates run on neutral native fixtures.",
+    "tests/test_ci_production_distribution.py::test_shipping_native_relowering_rejects_resealed_scene_and_extent": "Authored Latchkey replay/corruption investigation; identical engine predicates remain mandatory on the hotel corridor fixture."
   },
   "nodes": {
     "tests/test_nw06_raster_lighting.py::test_native_legacy_point_and_instanced_directional_digests_are_unchanged[samples/candytron-opening/bunt.nwgraph-7277003fe7d16384644ac964ee58d3d2320d85c445b050b2eab2b8350e5f7be9]": "Frozen actual Candytron/Bunt source digests; preserve the neutral procedural_scene case.",
@@ -83,6 +85,14 @@
     "tests/test_ci_production_distribution.py::test_public_retained_and_multipart_films_three_profiles_reopen_source[theta]",
     "tests/test_ci_production_distribution.py::test_public_stairwell_three_profiles_reopen_source",
     "tests/test_ci_production_distribution.py::test_real_windows_bunt_three_profile_export_and_native_reader",
+    "tests/test_ci_production_distribution.py::test_shipping_native_projection_preserves_authored_content_and_score[FHD-nw15.latchkey]",
+    "tests/test_ci_production_distribution.py::test_shipping_native_projection_preserves_authored_content_and_score[FHD-nw15.umbra]",
+    "tests/test_ci_production_distribution.py::test_shipping_native_projection_preserves_authored_content_and_score[QHD-nw15.latchkey]",
+    "tests/test_ci_production_distribution.py::test_shipping_native_projection_preserves_authored_content_and_score[QHD-nw15.umbra]",
+    "tests/test_ci_production_distribution.py::test_shipping_native_projection_preserves_authored_content_and_score[UHD-nw15.latchkey]",
+    "tests/test_ci_production_distribution.py::test_shipping_native_projection_preserves_authored_content_and_score[UHD-nw15.umbra]",
+    "tests/test_ci_production_distribution.py::test_shipping_native_relowering_rejects_resealed_scene_and_extent[QHD-nw15.latchkey]",
+    "tests/test_ci_production_distribution.py::test_shipping_native_relowering_rejects_resealed_scene_and_extent[UHD-nw15.latchkey]",
     "tests/test_ci_projection_native.py::test_actual_raster_step_table_preserves_every_source_tick",
     "tests/test_ci_projection_native.py::test_authenticated_full_companion_retains_peers_and_exact_three_local_origins",
     "tests/test_ci_projection_native.py::test_current_companion_stages_real_names_and_preserves_historical_authority",
