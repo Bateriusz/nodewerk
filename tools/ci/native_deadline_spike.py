@@ -61,7 +61,7 @@ class Ledger:
         return self._cleanup_fault
 
     def record_failure(self, owner):
-        """Latch an observed work fault before unwinding; never replace it."""
+        """Latch an observed invocation fault; never replace the first one."""
         if self._first_fault is None:
             self._first_fault = owner
         return self._first_fault
@@ -158,7 +158,9 @@ class Ledger:
         if not self._cleanup_finished:
             raise RuntimeError("cleanup not finished")
         if self.clock() >= self.hard.at:
-            self._record_cleanup_failure(self.hard.owner)
+            # Publication is outside the completed cleanup interval. Do not
+            # retroactively change its recorded outcome.
+            self.record_failure(self.hard.owner)
         if self._first_fault is not None:
             raise TimeoutError(self._first_fault)
 
@@ -251,14 +253,38 @@ def self_test():
     rejects(l.begin_cleanup, "global-watchdog")
     assert l.first_fault == "global-work" and l.cleanup_fault == "global-watchdog"
     rejects(l.require_success, "global-work")
+    # Publication-time expiry must not manufacture a retirement failure.
     l = ledger()
-    now[0] = 20
-    assert l.begin_cleanup() == Limit(30, "cleanup")
-    now[0] = 21
+    l.enter("compile")
+    now[0] = 10
+    assert l.leave() is None
+    assert l.begin_cleanup() == Limit(20, "cleanup")
+    now[0] = 11
     assert l.finish_cleanup() is None
+    now[0] = 99.999
     l.require_success()
-    now[0] = 100
-    rejects(l.require_success, "global-watchdog")
+    for instant in (100, 101):
+        now[0] = instant
+        rejects(l.require_success, "global-watchdog")
+        assert l.first_fault == "global-watchdog" and l.cleanup_fault is None
+
+    # Neither a prior primary failure nor genuine cleanup evidence may be
+    # overwritten by subsequent publication-time expiry.
+    for primary, cleanup_error in (("compile", None),
+                                   ("compile", "cleanup-error"),
+                                   (None, "cleanup-error")):
+        l = ledger(compile=5 if primary else 50)
+        l.enter("compile")
+        now[0] = 5
+        assert l.leave() == primary
+        l.begin_cleanup()
+        now[0] = 6
+        expected = primary or cleanup_error
+        assert l.finish_cleanup(cleanup_error) == expected
+        for instant in (6, 100, 101):
+            now[0] = instant
+            rejects(l.require_success, expected)
+            assert l.first_fault == expected and l.cleanup_fault == cleanup_error
     for invalid in (0, -1, float("nan"), float("inf")):
         try:
             Ledger(watchdog=100, cleanup=invalid, phases={"compile": 5}, clock=clock)
