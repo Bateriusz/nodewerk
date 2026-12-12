@@ -33,7 +33,13 @@ job graph. Record the following in the PR before hosted qualification:
   changing routing. For an owner-approved historical STOP/NARROW, link the
   original result, uncertainty, surviving gates, successor and reopening
   criterion; do not reclassify failure or missing physical evidence as PASS.
-- [ ] For an exceptional mandatory production-scale hosted workload, link
+- [ ] Apply the demo validation lifecycle: inventory all automatic test and
+  artifact producer/verifier entry points, remove product-specific rendering,
+  source-reference and visual acceptance from hosted integration, keep
+  reusable engine contracts and independently verified production artifacts.
+  Document on-demand reproduction and exact physical evidence ownership.
+  Check that a new demo cannot add a mandatory hosted fidelity gate.
+- [ ] For an exceptional mandatory production-scale **synthetic engine** workload, link
   the smaller-witness insufficiency, demonstrated bound/deadline and stop
   condition, independent design reviews and scoped coordinator decision.
   On recurrence, link the prior evidence and record what the coordinator and

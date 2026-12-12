@@ -25,7 +25,7 @@ import nwp_package
 from film_pe import embedded_package
 from cube_delivery import _render_facts
 from whole_film_proof import _build_facts, windows_imports
-from product_plan import check, facts, runner_event
+from product_plan import check, facts, runner_event, HOSTED_VERIFICATION_POLICY
 import release_samples as rs
 
 ROOT=Path(__file__).resolve().parents[2]
@@ -830,12 +830,15 @@ def toolchain(root,revision):
     need(set(setup)==set(rs.PINNED_SETUP_INPUTS),"pinned setup input missing")
     return {"cache_values":CONFIG,"toolchain_manifest_sha256":rs.sha(rs.git(root,"show",revision+":"+TOOLCHAIN.as_posix())),
             "setup_inputs":setup,"windows_powershell":"5.1"}
-def run(command,plan,root,output,dxc=None,*,layered_native=False,shard=None):
+def run(command,plan,root,output,dxc=None,*,layered_native=False,shard=None,demo_native=False):
     need(type(layered_native) is bool,"layered native request must be boolean")
     need(not layered_native or command in ("build","verify"),
          "layered native qualification requires build or verify")
     need(not output.is_symlink(),"linked release output")
     ident=identity(plan,root); targets=plan["release_samples"]; rev=ident["source"]
+    # Historical exact-source plans retain their original contract; current
+    # hosted integration verifies ordinary archives without demo image proofs.
+    demo_native = demo_native or plan.get("verification_policy") != HOSTED_VERIFICATION_POLICY
     # Preserve the full authenticated plan ID and exact shipping source.
     # Only the local build/preflight loop receives the derived subset.
     if shard is not None:
@@ -866,7 +869,7 @@ def run(command,plan,root,output,dxc=None,*,layered_native=False,shard=None):
                                   dxc=dxc)
                 reader_cache={}
                 for slug in (rs.BUNT_FIXTURE,"theta"):
-                    if slug in targets:
+                    if demo_native and slug in targets:
                         import bunt_film_native as bunt
                         archive=output/(slug+"-fhd.zip")
                         bunt.produce(root,sdk,ident,cfg,output,work,
@@ -891,7 +894,7 @@ def run(command,plan,root,output,dxc=None,*,layered_native=False,shard=None):
             proof_name=rs.JOINT_FIXTURE+"-native.zip"
             if (output/proof_name).exists():inventory.add(proof_name)
         for slug in (rs.BUNT_FIXTURE,"theta"):
-            if slug in targets:
+            if demo_native and slug in targets:
                 import bunt_film_native as bunt
                 proof_name=bunt.proof_for(slug).archive
                 if (output/proof_name).exists():inventory.add(proof_name)
@@ -917,7 +920,7 @@ def run(command,plan,root,output,dxc=None,*,layered_native=False,shard=None):
                     verified=verify_one(root,slug,target,ident,archive,Path(temp),cfg,replay=replay)
                     if slug==rs.JOINT_FIXTURE and command=="verify":
                         joint_input=(archive,verified)
-                    if slug in (rs.BUNT_FIXTURE,"theta") and command=="verify":
+                    if demo_native and slug in (rs.BUNT_FIXTURE,"theta") and command=="verify":
                         raster_inputs[slug]=(archive,verified)
                     if layered_native and slug==rs.POSTLIGHT_FIXTURE and command=="verify":
                         layered_input=verified
@@ -952,13 +955,13 @@ def run(command,plan,root,output,dxc=None,*,layered_native=False,shard=None):
             if replay is not None and replay.compile_count:
                 print("Patterned primary verifier:",json.dumps(replay.metrics(),sort_keys=True),flush=True)
     else:
-        if "theta" in targets:
+        if demo_native and "theta" in targets:
             import theta_film_native as theta
             theta.trust(root,ident["source"])
         if rs.JOINT_FIXTURE in targets:
             import joint_material_native as joint
             joint.require_trusted_helper(root,ident["source"])
-        if rs.BUNT_FIXTURE in targets:
+        if demo_native and rs.BUNT_FIXTURE in targets:
             import bunt_film_native as bunt
             bunt.require_trusted_helper(root,ident["source"])
         if rs.POSTLIGHT_FIXTURE in targets:
@@ -985,7 +988,8 @@ def main():
     parser.add_argument("--out",type=Path,required=True);parser.add_argument("--dxc",type=Path)
     parser.add_argument("--layered-native",action="store_true",
                         help="explicitly request the selected layered-material native qualification (build/verify only)")
+    parser.add_argument("--demo-native",action="store_true",help="explicit Bunt/Theta image investigation; not hosted integration or physical PASS")
     args=parser.parse_args();plan=rs.load(os.environ["PLAN"]);check(plan)
     shard=os.environ.get("NW_RELEASE_SHARD") or None
-    run(args.command,plan,ROOT,args.out.resolve(),args.dxc,layered_native=args.layered_native,shard=shard)
+    run(args.command,plan,ROOT,args.out.resolve(),args.dxc,layered_native=args.layered_native,shard=shard,demo_native=args.demo_native)
 if __name__=="__main__":main()

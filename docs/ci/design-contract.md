@@ -13,9 +13,9 @@ Follow the [workflow responsibility matrix](../ci-routing.md) and
 [separation decision](workflow-separation.md). Ordinary PR updates run one
 cached Windows **PR Build** for the real compiler, player and Studio. Keep
 its `pr-build` result distinct from **ci-verdict**. Full portable collection,
-selected native/negative/runtime checks and existing production readbacks
-belong to explicitly requested integration. Changing the trigger does not
-remove a check or resolve an outstanding hosted-to-physical transfer.
+selected reusable native/negative/runtime checks belong to explicitly
+requested integration. Demo-specific production readbacks are explicit
+validation only under the demo validation lifecycle below.
 
 Only the PR `ready_for_review` event starts required PR integration. Ordinary
 open/synchronize and unrelated labels must not create even a skipped
@@ -162,6 +162,37 @@ separate:
    A hosted pass does not satisfy an outstanding hardware gate; do not create
    a hardware gate for unrelated changes.
 
+### Demo validation lifecycle — owner policy
+
+Mandatory hosted CI qualifies the **reusable engine**, not the visual fidelity
+of each production. During reproduction, run demo-specific source-reference,
+scene, motion, pixel, full-film and performance investigations on demand; use
+the eligible physical RTX path for final visual/audio/performance acceptance.
+After reproduction is accepted, keep the scripts and exact evidence available
+for explicit requalification, but retire their mandatory hosted execution.
+This applies to incomplete as well as accepted demos: content investigations
+do not block unrelated engine integration.
+
+Keep generic positive/negative operator, compiler, package, lifecycle and
+small synthetic runtime contracts, including those discovered while reproducing
+a demo. Extract generic predicates from mixed demo tests rather than making
+every new production a permanent regression workload. Hosted production must
+still export the complete unmodified authored FHD/QHD/UHD artifacts with
+independent source, package, PE, configuration and inventory verification.
+A build or hosted PASS never constitutes physical acceptance. Require fresh
+physical evidence when an affected source, renderer/operator, player, shader,
+device/driver or delivery change invalidates the accepted claim; do not make
+unrelated engine changes wait for hardware. Preserve historical failed results,
+original comparators and evidence; never infer or manufacture a physical PASS.
+
+The owner authorizes retirement from mandatory hosted CI of demo-specific
+qualification, without requiring another hosted rendering substitute for
+the same product-fidelity claim. This policy supersedes earlier instructions
+to keep demo-specific hosted proof gates until an equivalent hosted replacement
+is admitted. Generic engine coverage and exact-source production integrity
+remain mandatory; explicit historical redelivery retains its original
+verification contract. A new demo-specific mandatory gate is not admissible.
+
 ### Decide by claim, not by fixture size
 
 For each claim, identify the operation, comparator (including its failure
@@ -205,10 +236,10 @@ A shared-runner timing is not a production performance target. Do not extend
 shipping fence timeouts, reduce production quality, remove coverage or retry
 an unchanged failure to force a pass.
 
-These rules govern future designs and changes; they do not reclassify an
-existing gate or turn a previous failure green. A transfer of verification
-responsibility needs its own reviewed change that names the replacement proof
-and preserves acceptance obligations. When a CI limitation recurs, the
+These rules do not turn a previous failure green. The owner-approved demo
+validation lifecycle governs retirement of demo-specific hosted gates.
+Transfers of reusable engine verification responsibility still require a
+reviewed replacement proof preserving acceptance obligations. When a CI limitation recurs, the
 coordinator and reviewers must consider analogous affected consumers and
 prior evidence under the [recurrence rules](../engineering-process.md#stop-narrow-or-escalate);
 a similar symptom alone does not establish a shared cause.

@@ -1434,7 +1434,7 @@ jobs:
         "NW08A_PLAYER_TEMPLATE=$template" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
         "NW08A_DXC_EXE=$((Get-Command dxc.exe -ErrorAction Stop).Source)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
     - name: Export and natively validate public Bunt profiles and spatial raster source
-      if: inputs.delivery == ''
+      if: fromJSON(needs.plan.outputs.plan).verification_policy != 'engine-only-v1' && (inputs.delivery == '')
       run: python -m pytest -q tests/test_ci_production_distribution.py::test_real_windows_bunt_three_profile_export_and_native_reader tests/test_nw06_raster_spatial_source.py::test_real_windows_spatial_studio_export_and_native_reader
     - name: Build the frozen runtime inputs and native authoring host
       shell: pwsh
@@ -3333,7 +3333,7 @@ jobs:
         $dxc = (Get-Command dxc -ErrorAction Stop).Source
         python tools/ci/bunt_raster_native.py --repo . --runtime-build build/clang-cl-dev --fixture "$env:NW04_FIXTURE" --dxc $dxc --bootstrap-provenance "$env:RUNNER_TEMP/nw01-bootstrap-provenance.json" --expected-revision $env:CI_REVISION --output "$env:RUNNER_TEMP/bunt-raster-native"
         exit $LASTEXITCODE
-      if: fromJSON(needs.plan.outputs.plan).groups.core
+      if: fromJSON(needs.plan.outputs.plan).verification_policy != 'engine-only-v1' && (fromJSON(needs.plan.outputs.plan).groups.core)
     - name: Upload bounded Bunt raster execution evidence
       uses: actions/upload-artifact@v4
       with:
@@ -3341,7 +3341,7 @@ jobs:
         path: ${{ runner.temp }}/bunt-raster-native/
         if-no-files-found: warn
         retention-days: 7
-      if: always() && fromJSON(needs.plan.outputs.plan).groups.core
+      if: fromJSON(needs.plan.outputs.plan).verification_policy != 'engine-only-v1' && (always() && fromJSON(needs.plan.outputs.plan).groups.core)
     - name: Seal eligible reader and pinned digest helper for independent runners
       id: nw55_reader_seal
       if: >-
@@ -3382,7 +3382,7 @@ jobs:
         python tools/ci/theta_raster_witness.py --reader-receipt "$env:RUNNER_TEMP/bunt-raster-native/receipt.json" --revision $env:CI_REVISION --dxc $dxc --out "$env:RUNNER_TEMP/theta-raster-native"
         exit $LASTEXITCODE
       if: >-
-        !cancelled() && fromJSON(needs.plan.outputs.plan).groups.core && fromJSON(needs.plan.outputs.plan).release_samples.theta
+        fromJSON(needs.plan.outputs.plan).verification_policy != 'engine-only-v1' && !cancelled() && fromJSON(needs.plan.outputs.plan).groups.core && fromJSON(needs.plan.outputs.plan).release_samples.theta
     - name: Upload Theta raster image and measured attributes
       uses: actions/upload-artifact@v4
       with:
@@ -3390,7 +3390,7 @@ jobs:
         path: ${{ runner.temp }}/theta-raster-native/
         if-no-files-found: warn
         retention-days: 7
-      if: always() && fromJSON(needs.plan.outputs.plan).groups.core && fromJSON(needs.plan.outputs.plan).release_samples.theta
+      if: fromJSON(needs.plan.outputs.plan).verification_policy != 'engine-only-v1' && (always() && fromJSON(needs.plan.outputs.plan).groups.core && fromJSON(needs.plan.outputs.plan).release_samples.theta)
     - name: Observe the retained Debris house and fragment receiver
       shell: pwsh
       timeout-minutes: 12
@@ -3399,7 +3399,7 @@ jobs:
         python tools/ci/debris_retained_native.py --reader "$env:RUNNER_TEMP/bunt-raster-native-reader-build/nodewerk-studio-preview.exe" --reader-receipt "$env:RUNNER_TEMP/bunt-raster-native/receipt.json" --bootstrap-provenance "$env:RUNNER_TEMP/nw01-bootstrap-provenance.json" --expected-revision $env:CI_REVISION --dxc $dxc --output "$env:RUNNER_TEMP/debris-retained-native"
         exit $LASTEXITCODE
       if: >-
-        !cancelled() && fromJSON(needs.plan.outputs.plan).groups.core &&
+        fromJSON(needs.plan.outputs.plan).verification_policy != 'engine-only-v1' && !cancelled() && fromJSON(needs.plan.outputs.plan).groups.core &&
         fromJSON(needs.plan.outputs.plan).release_samples['debris-village-study']
     - name: Upload retained Debris native images and source binding
       uses: actions/upload-artifact@v4
@@ -3409,12 +3409,12 @@ jobs:
         if-no-files-found: warn
         retention-days: 7
       if: >-
-        always() && fromJSON(needs.plan.outputs.plan).groups.core &&
+        fromJSON(needs.plan.outputs.plan).verification_policy != 'engine-only-v1' && always() && fromJSON(needs.plan.outputs.plan).groups.core &&
         fromJSON(needs.plan.outputs.plan).release_samples['debris-village-study']
     - name: Observe two retained Debris images and their independent fragment clocks
       id: debris_clothing_observation
       if: >-
-        ${{ !cancelled() && steps.planned_native_source.outcome == 'success' &&
+        ${{ fromJSON(needs.plan.outputs.plan).verification_policy != 'engine-only-v1' && !cancelled() && steps.planned_native_source.outcome == 'success' &&
             steps.pinned_native_setup.outcome == 'success' && fromJSON(needs.plan.outputs.plan).groups.core &&
             fromJSON(needs.plan.outputs.plan).release_samples['debris-village-study'] }}
       shell: pwsh
@@ -3427,7 +3427,7 @@ jobs:
         exit $LASTEXITCODE
     - name: Retain the two-image Debris observations and their first failure
       if: >-
-        ${{ always() && steps.debris_clothing_observation.outputs.selected == 'true' &&
+        ${{ fromJSON(needs.plan.outputs.plan).verification_policy != 'engine-only-v1' && always() && steps.debris_clothing_observation.outputs.selected == 'true' &&
             steps.debris_clothing_observation.outputs.attempted == 'true' }}
       uses: actions/upload-artifact@v4
       with:

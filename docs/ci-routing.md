@@ -88,15 +88,15 @@ historical delivery retains the original compatible route. Release-sample
 shards share the exact plan; the final verifier reassembles the complete
 inventory and runs the existing full independent verification.
 
-The three-frame start004 integration witness shares the authenticated raster
-reader. Full qualification remains required. A separate exact-source run of
-Qualification Artifacts with profile `start004-full-qualification` may be
-referenced using `start004-qualified:<run-id>` on a same-repository PR before
-its explicit integration event. The independent final verifier admits only a
-successful qualification of the identical head/base/merge/tree and retained
-immutable evidence. An absent label selects the original full proof; an
-invalid reference fails closed. No unrelated revision or physical claim is
-qualified by the short witness.
+Current-source integration does not select full or short start004, channels15,
+Theta, Debris, Bunt or Stairwell production-scene observations. The previous
+mandatory start004 qualification label is not a gate. The standalone
+Qualification Artifacts profile and diagnostic scripts remain explicit tools,
+not automatic integration or physical evidence. Generic NW-04/NW-09 runtime
+contracts remain selected independently. Release samples produce and verify
+ordinary archives; Bunt/Theta native-image companion archives are not required
+in the current hosted plan. Historical exact-source redelivery keeps its
+original receipt and validation rules.
 
 Ordinary native and film export uses observed Windows affinity, visible CPU
 rate constraints and physical/available RAM for conservative local admission

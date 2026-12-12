@@ -12,6 +12,9 @@ import payload
 
 def plan(files,event="pull_request",profile="none"):
     return pp.make(event,files,'a'*40,'b'*40,'c'*40,profile)
+def legacy_plan(files,event="pull_request",profile="none"):
+    # Model retained historical proof ownership only, never the observed current plan.
+    return pp.make(event,files,'a'*40,'b'*40,'c'*40,profile,legacy_demo=True)
 def states(p):
     needs={"plan":{"result":"success"}, **{k:{"result":"success" if v else "skipped",
         "outputs":{"receipt":pp.digest([p["id"],k,p["revision"],p["tree"]])}} for k,v in p["jobs"].items()}}
@@ -58,6 +61,7 @@ def _debris_condition(p, *, source="success", setup="success", cancelled=False):
     step = next(s for s in ci.split("\n    - ") if "id: debris_clothing_observation\n" in s)
     expression = re.search(r"(?m)^      if: >-\n((?:        .*\n)+)", step)[1].strip()
     expression = expression.removeprefix("${{").removesuffix("}}")
+    expression = expression.replace("fromJSON(needs.plan.outputs.plan).verification_policy", "policy")
     expression = expression.replace("fromJSON(needs.plan.outputs.plan).groups.core", "core")
     expression = expression.replace("fromJSON(needs.plan.outputs.plan).release_samples['debris-village-study']", "debris")
     expression = expression.replace("steps.planned_native_source.outcome", "source")
@@ -65,14 +69,14 @@ def _debris_condition(p, *, source="success", setup="success", cancelled=False):
     expression = expression.replace("&&", " and ").replace("||", " or ").replace("!", " not ")
     assert "timeout-minutes: 12\n" in step and "--offline-frame-wait-ms" not in step
     return bool(eval(" ".join(expression.split()), {"__builtins__": {}}, dict(
-        core=p["groups"]["core"], debris="debris-village-study" in p["release_samples"],
+        policy=p.get("verification_policy"), core=p["groups"]["core"], debris="debris-village-study" in p["release_samples"],
         source=source, setup=setup, cancelled=lambda: cancelled)))
 
 
 @pytest.mark.parametrize("path", DEBRIS_SAMPLED_INPUTS)
 def test_debris_sampled_isolated_inputs_select_existing_native_and_portable_owners(path):
     assert set(DEBRIS_SAMPLED_INPUTS) == pp.release_samples.DEBRIS_NATIVE_INPUTS
-    p = plan([path])
+    p = legacy_plan([path])
     assert p["groups"]["core"] and p["jobs"]["windows-native-proofs"] and p["jobs"]["portable-contracts"]
     assert _debris_condition(p), path
     if path.startswith("fixtures/"):
@@ -85,8 +89,8 @@ def test_debris_sampled_isolated_inputs_select_existing_native_and_portable_owne
 def test_debris_sampled_mixed_shared_changes_preserve_existing_scope():
     for path in ("src/player/package_player.cpp", "tools/nwp_retained_v4.py", "tools/nw06_sampled_retained.py",
                  "tools/ci/debris_retained_native.py", "tools/ci/debris_clothing_native.py"):
-        shared = plan([path])
-        mixed = plan([path, DEBRIS_SAMPLED_INPUTS[-1]])
+        shared = legacy_plan([path])
+        mixed = legacy_plan([path, DEBRIS_SAMPLED_INPUTS[-1]])
         assert _debris_condition(shared) and _debris_condition(mixed), path
         assert all(mixed["jobs"][name] for name, needed in shared["jobs"].items() if needed)
         assert set(shared["release_samples"]) <= set(mixed["release_samples"])
@@ -94,8 +98,8 @@ def test_debris_sampled_mixed_shared_changes_preserve_existing_scope():
 
 def test_debris_sampled_docs_unrelated_and_failing_prerequisites_do_not_execute():
     for paths in (["docs/nw06-retained-sampled-init.md"], ["README.md"], ["samples/theta/theta.nwgraph"]):
-        assert not _debris_condition(plan(paths)), paths
-    p = plan([DEBRIS_SAMPLED_INPUTS[-1]])
+        assert not _debris_condition(legacy_plan(paths)), paths
+    p = legacy_plan([DEBRIS_SAMPLED_INPUTS[-1]])
     for outcome in ("failure", "cancelled", "skipped"):
         assert not _debris_condition(p, source=outcome)
         assert not _debris_condition(p, setup=outcome)
@@ -143,7 +147,7 @@ def test_start004_runtime_fixtures_keep_whole_film_and_add_native_owner():
     referenced = re.findall(r"contains\(fromJSON\(needs.plan.outputs.plan\).paths, '([^']+)'\)", observe)
     assert set(referenced) == set(START004_INPUTS) and len(referenced) == len(START004_INPUTS)
     for path in START004_INPUTS:
-        p = plan([path])
+        p = legacy_plan([path])
         assert path in registered
         assert p["groups"]["core"] and p["jobs"]["windows-native-proofs"]
         assert p["jobs"][pp.WHOLE_FILM_JOB] and p["jobs"]["portable-contracts"]
@@ -161,13 +165,13 @@ def test_raster_lighting_fixtures_keep_existing_core_owner_without_shipping_enro
     registry = json.loads((ROOT / "ci/production-targets.v1.json").read_bytes())
     assert set(paths) <= set(registry["reference_sources"])
     for path in paths:
-        selected = plan([path])
+        selected = legacy_plan([path])
         assert selected["groups"]["core"] and selected["jobs"]["windows-native-proofs"]
         assert selected["jobs"]["portable-contracts"] and selected["release_samples"] == {}
         assert selected["routing_error"] is None
         assert not any("unclassified" in reason for reason in selected["reasons"].values())
     with pytest.raises(ValueError, match="unregistered authored input"):
-        plan([folder + "unreviewed.nwgraph"])
+        legacy_plan([folder + "unreviewed.nwgraph"])
 
 def test_raster_spatial_inputs_keep_the_bounded_core_owner_and_nonshipping_authority():
     folder = "fixtures/nw06/raster-spatial/"
@@ -177,13 +181,13 @@ def test_raster_spatial_inputs_keep_the_bounded_core_owner_and_nonshipping_autho
     assert set(graphs) <= set(registry["reference_sources"])
     for path in graphs + [folder + name for name in (
             "neutral-recipe.json", "source-recipe.json", "r2-controls.json", "provenance.json")]:
-        selected = plan([path])
+        selected = legacy_plan([path])
         assert selected["groups"]["core"] and selected["jobs"]["windows-native-proofs"]
         assert selected["jobs"]["portable-contracts"] and selected["release_samples"] == {}
         assert selected["routing_error"] is None
         assert not any("unclassified" in reason for reason in selected["reasons"].values())
     with pytest.raises(ValueError, match="unregistered authored input"):
-        plan([folder + "unreviewed.nwgraph"])
+        legacy_plan([folder + "unreviewed.nwgraph"])
     driver = (ROOT / "tools/ci/bunt_raster_native.py").read_text()
     assert '"fixtures/nw06/raster-spatial"' in driver
     assert "spatial.compile_packages(" in driver and "spatial.verify_sources(" in driver
@@ -206,12 +210,12 @@ def test_start004_routing_rejects_near_misses_and_unrelated_inputs():
                  "fixtures/whole_film/projection-translation/readme.md",
                  START004_INPUTS[0] + ".backup", START004_INPUTS[2].replace("neutral.", "neutral-copy."),
                  "samples/theta/theta.nwgraph", "tests/test_nw06_projection_consumer.py"):
-        p = plan([path])
+        p = legacy_plan([path])
         assert not _start004_condition(observe, p), path
     # Core-only source tests keep their existing native obligations without
     # acquiring this sample witness; Candytron content alone keeps its owner.
-    assert plan(["tests/test_nw06_projection_consumer.py"])["jobs"]["windows-native-proofs"]
-    candytron = plan(["samples/candytron/candytron.nwgraph"])
+    assert legacy_plan(["tests/test_nw06_projection_consumer.py"])["jobs"]["windows-native-proofs"]
+    candytron = legacy_plan(["samples/candytron/candytron.nwgraph"])
     assert "candytron" in candytron["release_samples"] and not candytron["groups"]["core"]
     assert not _start004_condition(observe, candytron)
 
@@ -219,16 +223,16 @@ def test_start004_routing_preserves_shared_mixed_and_dispatch_responsibilities()
     observe = _start004_steps()[2]
     for path in ("src/player/package_player.cpp", "tools/nw06_raster_projection.py",
                  "tools/ci/start004_projection_native.py"):
-        shared = plan([path])
-        mixed = plan([path, START004_INPUTS[0]])
+        shared = legacy_plan([path])
+        mixed = legacy_plan([path, START004_INPUTS[0]])
         assert _start004_condition(observe, shared) and _start004_condition(observe, mixed)
         assert all(mixed["jobs"][name] for name, needed in shared["jobs"].items() if needed)
         assert set(shared["release_samples"]) <= set(mixed["release_samples"])
     for event in ("push", "schedule", "workflow_dispatch"):
-        assert _start004_condition(observe, plan([], event=event))
+        assert _start004_condition(observe, legacy_plan([], event=event))
     for profile in pp.PROFILES[1:]:
-        explicit = plan([], event="workflow_dispatch", profile=profile)
-        with_fixture = plan(list(START004_INPUTS) + sorted(pp.CHANNELS15_INPUTS),
+        explicit = legacy_plan([], event="workflow_dispatch", profile=profile)
+        with_fixture = legacy_plan(list(START004_INPUTS) + sorted(pp.CHANNELS15_INPUTS),
                             event="workflow_dispatch", profile=profile)
         assert explicit["groups"] == with_fixture["groups"] and explicit["jobs"] == with_fixture["jobs"]
         assert not _start004_condition(observe, explicit)
@@ -253,7 +257,7 @@ def test_start004_workflow_gates_order_and_preserves_normal_failure():
                      '--revision $env:CI_REVISION', '--dxc $dxc', '--out "$env:RUNNER_TEMP/start004-projection-native"'):
         assert argument in run[invocation]
     assert "(Get-Command dxc -ErrorAction Stop).Source" in observe
-    p = plan([START004_INPUTS[0]])
+    p = legacy_plan([START004_INPUTS[0]])
     assert _start004_condition(observe, p)  # Independent of a later Bunt draw failure.
     for outcome in ("failure", "cancelled", "skipped", ""):
         assert not _start004_condition(observe, p, source=outcome)
@@ -265,7 +269,7 @@ def test_start004_evidence_requires_selection_and_attempt_without_masking_failed
     assert "if-no-files-found: error" in upload and "always()" in upload
     assert "start004-projection-native-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_attempt }}" in upload
     assert "path: ${{ runner.temp }}/start004-projection-native/" in upload
-    p = plan([START004_INPUTS[0]])
+    p = legacy_plan([START004_INPUTS[0]])
     for cancelled in (False, True):
         for selected in ("", "false", "true"):
             for attempted in ("", "false", "true"):
@@ -285,19 +289,19 @@ def test_start004_evidence_requires_selection_and_attempt_without_masking_failed
 
 def test_nw45_proof_routes_source_only_and_requires_its_artifact():
     job = "windows-native-proofs"
-    source = plan([pp.NW45_ROUNDED_RECT_SOURCE])
+    source = legacy_plan([pp.NW45_ROUNDED_RECT_SOURCE])
     assert source["nw45_rounded_rect_proof"] and source["jobs"][job]
     assert not source["groups"]["core"] and not source["jobs"]["generated-runtime"]
     assert source["release_samples"].keys() == {"nw45-stairwell"}
     for path in ("tools/film_solid_postlight.py", "tools/nw03_compiler.py", "src/studio/nw_studio_preview_host.cpp",
                  "tools/ci/nw45_rounded_rect_native.py", "fixtures/nw13/nw45-isolated-wall-roi.json",
                  "src/package/nwp_format.cpp"):
-        assert plan([path])["nw45_rounded_rect_proof"], path
+        assert legacy_plan([path])["nw45_rounded_rect_proof"], path
     for path in ("docs/architecture/contract.md", "samples/nw45-stairwell/README.md",
                  "fixtures/nw14/hotel_corridor.production.json"):
-        assert not plan([path])["nw45_rounded_rect_proof"], path
-    assert plan([], event="schedule")["nw45_rounded_rect_proof"]
-    assert not plan([], event="workflow_dispatch", profile="audio")["nw45_rounded_rect_proof"]
+        assert not legacy_plan([path])["nw45_rounded_rect_proof"], path
+    assert legacy_plan([], event="schedule")["nw45_rounded_rect_proof"]
+    assert not legacy_plan([], event="workflow_dispatch", profile="audio")["nw45_rounded_rect_proof"]
 
     peer = states(source)
     pp.verdict(source, peer)
@@ -314,7 +318,7 @@ def test_nw45_proof_routes_source_only_and_requires_its_artifact():
         pp.verdict(source, peer)
     output["receipt"] = complete
     pp.verdict(source,peer)
-    mixed = plan([pp.NW45_ROUNDED_RECT_SOURCE,"src/player/package_player.cpp"])
+    mixed = legacy_plan([pp.NW45_ROUNDED_RECT_SOURCE,"src/player/package_player.cpp"])
     assert mixed["jobs"][job] and mixed["jobs"]["generated-runtime"]
     assert mixed["jobs"][pp.release_samples.JOB] and mixed["nw45_rounded_rect_proof"]
     peer[job]["result"] = "failure"
@@ -1849,19 +1853,28 @@ def test_unified_release_rollup_rejects_bad_identity_or_missing_peer(tmp_path, m
         rollup.merge(p,needs,tmp_path/"a",tmp_path/"b",tmp_path/"bad")
     assert not (tmp_path/"bad").exists()
 
-def test_unified_short_start004_requires_full_or_explicit_verified_reference():
-    paths=["src/player/package_player.cpp"]
-    full=plan(paths)
-    assert full["jobs"][pp.START004_SHORT] and full["jobs"][pp.NATIVE_WITNESSES["start004"]]
-    selected=pp.make("pull_request",paths,"a"*40,"b"*40,"c"*40,start004_qualification_run="42")
-    assert selected["jobs"][pp.START004_SHORT] and not selected["jobs"][pp.NATIVE_WITNESSES["start004"]]
-    assert selected["start004_qualification_run"]=="42" and selected["id"]!=full["id"]
-    missing=states(selected)
-    missing[pp.START004_SHORT]["result"]="skipped"
-    with pytest.raises(ValueError,match=pp.START004_SHORT):
-        pp.verdict(selected,missing)
+def test_current_hosted_plan_retires_demo_scene_gates():
+    for event in ("pull_request", "schedule", "workflow_dispatch", "push"):
+        for paths in (["src/player/package_player.cpp"], [pp.NW45_ROUNDED_RECT_SOURCE],
+                      list(START004_INPUTS), list(DEBRIS_SAMPLED_INPUTS), []):
+            p = plan(paths, event=event)
+            assert p["verification_policy"] == pp.HOSTED_VERIFICATION_POLICY
+            assert not p["nw45_rounded_rect_proof"]
+            assert not p["jobs"][pp.START004_SHORT]
+            assert not any(p["jobs"][job] for job in pp.NATIVE_WITNESSES.values())
+            assert p["start004_qualification_run"] is None
+            if p["groups"]["core"]:
+                assert p["jobs"][pp.NATIVE_RASTER_BASE]
+            pp.verdict(p, states(p))
     with pytest.raises(ValueError,match="invalid or unselected"):
-        pp.make("pull_request",paths,"a"*40,"b"*40,"c"*40,start004_qualification_run="bad")
-    workflow=(ROOT/".github/workflows/ci.yml").read_text()
-    assert "start004_full_qualification.py reuse" in workflow
-    assert "start004_small_ci verify" in workflow
+        pp.make("pull_request",["src/player/package_player.cpp"],"a"*40,"b"*40,"c"*40,
+                start004_qualification_run="42")
+
+
+def test_current_release_rollup_requires_ordinary_demo_archives_only():
+    import release_sample_rollup as rollup
+    rs = pp.release_samples
+    targets = {"theta": {}, rs.BUNT_FIXTURE: {}, rs.JOINT_FIXTURE: {}}
+    ordinary = {slug + "-fhd.zip" for slug in targets}
+    assert rollup.expected_names(targets, demo_native=False) == ordinary | {rs.JOINT_FIXTURE + "-native.zip"}
+    assert rollup.expected_names(targets, demo_native=True) > ordinary

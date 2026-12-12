@@ -176,7 +176,7 @@ claim an unobserved manual or postmerge event has been exercised.
 
 ## Test and evidence transfer
 
-This changes *when* work runs. It does not erase existing obligations:
+The demo validation lifecycle in the design contract supersedes earlier mandatory demo-specific hosted proof ownership. Generic engine and production artifact obligations remain:
 
 | Current obligation | New owner |
 | --- | --- |
@@ -185,7 +185,7 @@ This changes *when* work runs. It does not erase existing obligations:
 | Core reproducibility, native lifecycle, Studio/geometry/compact/GPU contracts | Existing integration jobs and independent receipts |
 | Whole-film source and selected editable sample archive verification | Integration; production also authenticates its own delivered outputs |
 | Actual native UHD lowering, pinned DXC, ordinary Windows linking and C++ package admission | Existing `windows-film` integration owner builds stateless and sampled-History UHD without graphics execution; `ci-verdict` independently reopens its immutable current-attempt inputs on Linux |
-| Production-scale historical hosted readback | Retained in integration until its separately reviewed replacement is adopted |
+| Demo-specific production-scale or scene readback | Explicit reproduction/qualification and physical validation; not mandatory hosted integration on current source. Authenticated historical redelivery retains its original contract. |
 | Optional diagnostic probes and qualification packages | Explicit corresponding artifact workflow |
 | Device/driver image, RTX dispatch, display/audio and performance | Existing physical claims and exact artifact/role, never a build-only substitute |
 

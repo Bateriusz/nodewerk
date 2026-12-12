@@ -56,10 +56,15 @@ NATIVE_HARNESS_JOBS = ('windows-python-harness-a', 'windows-python-harness-b')
 NATIVE_RASTER_BASE = 'windows-native-raster-base'
 START004_SHORT = 'windows-native-start004-short'
 START004_QUALIFIED_LABEL = 'start004-qualified:'
+HOSTED_VERIFICATION_POLICY = 'engine-only-v1'
 NATIVE_WITNESSES = {'start004': 'windows-native-start004', 'channels15': 'windows-native-channels15'}
 
 
 def native_witness_selected(plan, role):
+    if role not in NATIVE_WITNESSES:
+        raise ValueError('unknown native witness')
+    if plan.get('verification_policy') == HOSTED_VERIFICATION_POLICY:
+        return False
     if role == 'start004':
         if plan.get('start004_qualification_run'):
             return False  # independent full receipt is mandatory in the final verdict
@@ -156,7 +161,7 @@ def nw23_policy(event,raw):
             and (pr.get("base") or {}).get("ref")=="main")
 
 
-def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, nw23_head=None, start004_qualification_run=None):
+def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, nw23_head=None, start004_qualification_run=None, legacy_demo=False):
     if (event not in EVENTS or not isinstance(paths,(list,tuple)) or not all(type(p) is str for p in paths)
             or not isinstance(revision,str) or not isinstance(tree,str) or not SHA.fullmatch(revision)
             or not SHA.fullmatch(tree) or profile not in PROFILES or base is not None and (not isinstance(base,str) or not SHA.fullmatch(base))):
@@ -266,7 +271,7 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
     release_template=any(groups[k] for k in ("canonical","studio","geometry","compact","film","inspection","native","reconstruction"))
     groups["release"] = release_template or cube_player
     jobs = {j:any(groups[k] for k in keys) for j,keys in JOBS.items()}
-    nw45_rounded_rect = (not (event=="workflow_dispatch" and profile!="none") and
+    nw45_rounded_rect = (legacy_demo and not (event=="workflow_dispatch" and profile!="none") and
         NW45_ROUNDED_RECT_SOURCE in release_catalog.get("nw45-stairwell", {}).get("inputs", {}) and
         (all_samples or any(_matches(path,NW45_OBSERVER_INPUTS) for path in paths)))
     jobs["windows-native-proofs"] |= nw45_rounded_rect
@@ -285,6 +290,8 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
               "nw45_rounded_rect_proof":nw45_rounded_rect,
               "nw23_comparison":comparison,"release_samples":film_samples,
               "routing_error":bad_diff or ("impact map unavailable; comprehensive safety fallback" if result.error else None)}
+    if not legacy_demo:
+        record["verification_policy"] = HOSTED_VERIFICATION_POLICY
     jobs[NATIVE_RASTER_BASE] = groups["core"]
     jobs.update(dict.fromkeys(NATIVE_HARNESS_JOBS, groups["core"]))
     short_selected = native_witness_selected(record, "start004")
@@ -379,14 +386,8 @@ def observed(context, *, conservative=False):
         raw=runner_event()
         if raw is not None:
             pr=raw["pull_request"]
-            labels=[row.get("name","") for row in pr.get("labels",[]) if isinstance(row,dict)]
-            selected=[label.removeprefix(START004_QUALIFIED_LABEL) for label in labels
-                      if isinstance(label,str) and label.startswith(START004_QUALIFIED_LABEL)]
-            if selected:
-                if (len(selected)!=1 or pr.get("head",{}).get("repo",{}).get("full_name")!=os.environ["GITHUB_REPOSITORY"]
-                        or pr.get("base",{}).get("ref")!="main"):
-                    raise ValueError("separate start004 qualification requires one same-repository main-based PR reference")
-                start004_qualification_run=selected[0]
+            # Old start004 labels are no longer integration gate inputs.
+            # Explicit qualification remains a separate workflow.
             if nw23_policy(event,raw):
                 # The mandatory comparison may not disappear when we cannot
                 # authenticate the merge (including in a shallow checkout).

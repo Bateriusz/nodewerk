@@ -10,6 +10,10 @@ failure. Do not merge a PR without the owner's explicit authorization.
 See [product CI routing](docs/ci-routing.md) for executable ownership and the
 [product CI ADR](docs/architecture/0011-product-ci.md) for existing job context.
 
+## Demo validation ownership
+
+Follow the [demo validation lifecycle](docs/ci/design-contract.md#demo-validation-lifecycle--owner-policy). Mandatory hosted CI tests reusable engine contracts and independently verifies exported production artifacts; demo-specific source/scene/pixel/playback fidelity tests belong to explicit reproduction and physical validation, not ordinary integration. Do not treat a hosted build as a physical PASS.
+
 ## CI cadence
 
 Use the [separated workflow responsibilities](docs/ci/workflow-separation.md).
