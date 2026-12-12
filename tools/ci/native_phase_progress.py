@@ -17,6 +17,11 @@ SCHEMA = "nodewerk.native-phase-progress.v1"
 ROLES = frozenset({
     "direct", "disabled", "linked", "neutral", "neutral-edited",
     "legacy-color", "legacy-color-linked", "actual-color", "actual-color-linked",
+    "neutral-colors", "neutral-colors-edited", "bwsquare-producer-source",
+    "neutral-static-lit", "neutral-static-lit-edited", "bwsquare-static-source",
+    "neutral-motion-lit", "bwsquare-motion-source", "neutral-two-point", "neutral-two-point-edited",
+    "source", "cold-edit", "level0", "static-source", "static-cold-edit", "static-bwsquare",
+    "motion-neutral", "motion-source", "two-light-source", "two-light-cold-edit",
 })
 PHASES = frozenset({
     "work", "reader-eligibility", "source-authority", "source-staging",
@@ -28,6 +33,7 @@ PHASES = frozenset({
     "dxc-negative-period-compile", "dxc-negative-clock-compile", "dxc-negative-compile",
     "reader-launch", "reader-startup", "frame-submit", "frame-ack", "frame-accept",
     "reader-retire", "reader-cleanup", "capture-failure", "cleanup-failure",
+    "reader-reload", "package-build", "package-verify", "dxc-probe-compile",
 })
 MAX_RECORDS = 768
 MAX_RECORD_BYTES = 640

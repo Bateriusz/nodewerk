@@ -3679,7 +3679,12 @@ jobs:
         "selected=true" >> $env:GITHUB_OUTPUT
         "attempted=true" >> $env:GITHUB_OUTPUT
         $dxc = (Get-Command dxc -ErrorAction Stop).Source
-        python tools/ci/channels15_native.py --reader-receipt "$env:RUNNER_TEMP/bunt-raster-native/receipt.json" --revision $env:CI_REVISION --dxc $dxc --out "$env:RUNNER_TEMP/channels15-native"
+        # NW-55 draft diagnostic experiment, not adopted integration policy.
+        $progressArgs = @()
+        if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch' -and $env:GITHUB_REF -eq 'refs/heads/nw-55/native-deadline-progress') {
+          $progressArgs = @('--native-phase-progress')
+        }
+        python tools/ci/channels15_native.py --reader-receipt "$env:RUNNER_TEMP/bunt-raster-native/receipt.json" --revision $env:CI_REVISION --dxc $dxc --out "$env:RUNNER_TEMP/channels15-native" @progressArgs
         exit $LASTEXITCODE
     - name: Upload channels15 color and static consumer evidence
       id: channels15_native_evidence

@@ -538,3 +538,144 @@ def test_dxc_replay_callbacks_off_and_on():
 def test_offline_deadline_model_regressions():
     import native_deadline_spike
     native_deadline_spike.self_test()
+
+
+@pytest.mark.parametrize("now,prelaunch", [(339.75, False), (340., True)])
+def test_channels15_observes_global_cap_without_changing_stock_command(tmp_path, monkeypatch, now, prelaunch):
+    import channels15_native as witness
+
+    deadline = 340.
+    rows, calls = [], []
+    observer = progress.Observer(rows.append, clock=lambda: now)
+    observer.begin_work(0., deadline)
+    monkeypatch.setattr(witness, "time", SimpleNamespace(monotonic=lambda: now))
+    monkeypatch.setattr(host, "time", SimpleNamespace(monotonic=lambda: now))
+    monkeypatch.setattr(host, "_command_deadline", deadline)
+    error = subprocess.TimeoutExpired(["private-dxc"], .25)
+
+    def child(argv, **kwargs):
+        calls.append((argv, kwargs["timeout"], kwargs["check"], kwargs["stderr"]))
+        raise error
+
+    monkeypatch.setattr(host.subprocess, "run", child)
+    for diagnostic in (None, observer):
+        log = tmp_path / ("stock.log" if diagnostic is None else "observed.log")
+        with pytest.raises(ValueError if prelaunch else subprocess.TimeoutExpired) as failed:
+            witness.observed_command(["private-dxc"], cwd=tmp_path, log=log, deadline=deadline,
+                                     observer=diagnostic, role="neutral-two-point-edited")
+        if not prelaunch:
+            assert failed.value is error
+    assert calls == ([] if prelaunch else [(["private-dxc"], .25, False, subprocess.STDOUT)] * 2)
+    if not prelaunch:
+        assert (tmp_path / "stock.log").read_bytes() == (tmp_path / "observed.log").read_bytes()
+    assert observer.finish()
+    data = events(rows)
+    assert [r["event"] for r in data] == ["START", "FAIL", "TRACE"]
+    failure = data[1]
+    assert failure["role"] == "neutral-two-point-edited" and failure["configured_work_ms"] == 340000
+    assert failure["selected_timeout_cap_owner"] == "global-work"
+    assert failure["timeout_owner"] == ("global-work" if prelaunch else "unknown")
+    assert not any("private-dxc" in row for row in rows)
+
+
+@pytest.mark.parametrize("reject,cleanup_fail", [(False, False), (True, False), (False, True), (True, True)])
+def test_channels15_capture_trace_keeps_stock_session_and_first_fault(tmp_path, monkeypatch, reject, cleanup_fail):
+    import io
+    import channels15_native as witness
+
+    reader = tmp_path / "reader.exe"
+    package = tmp_path / "package.nwp"
+    reader.write_bytes(b"reader")
+    package.write_bytes(b"package")
+    adapter = dict.fromkeys(host.ADAPTER_KEYS, 1)
+    commands = []
+    error = ValueError("private semantic rejection")
+    cleanup_error = OSError("private cleanup rejection")
+
+    class Input:
+        def __init__(self, folder):
+            self.folder = folder
+        def write(self, text):
+            commands.append(text.strip())
+            if text.startswith("render "):
+                (self.folder / "tick_0.rgba32f").write_bytes(b"fixture")
+        def flush(self):
+            pass
+        def close(self):
+            if cleanup_fail:
+                raise cleanup_error
+
+    class Process:
+        def __init__(self, argv):
+            folder = Path(argv[argv.index("--capture-dir") + 1])
+            self.stdin = Input(folder)
+            self.stdout = io.StringIO("\n".join(json.dumps(row) for row in (
+                {"event": "ready"}, {"event": "rendered"},
+                {"event": "shutdown", "ok": True, "fence_retired": True, "session_renders": 1})) + "\n")
+            self.returncode = None
+            stats = dict(adapter, package_sha256=host.digest(package), fence_retired=True,
+                         session_renders=1, frames_rendered=1, width=64, height=64,
+                         post_initialization_allocation_violation=False)
+            (folder / "stats.json").write_text(json.dumps(stats))
+        def wait(self, timeout):
+            self.returncode = 0
+            return 0
+        def poll(self):
+            return self.returncode
+        def kill(self):
+            self.returncode = 1
+
+    monkeypatch.setattr(host.subprocess, "Popen", lambda argv, **kwargs: Process(argv))
+    monkeypatch.setattr(host, "check_ready", lambda row, digest: adapter)
+    monkeypatch.setattr(host, "check_rendered", lambda row, tick: None)
+    monkeypatch.setattr(host, "scan_capture", lambda *args, **kwargs: {"sha256": "fixture"})
+
+    def semantic(tick, path):
+        if reject:
+            raise error
+
+    rows = []
+    observer = progress.Observer(rows.append)
+    started = time.monotonic()
+    deadline = started + 30
+    observer.begin_work(started, deadline)
+    results = []
+    for diagnostic in (None, observer):
+        receipt = {"sessions": [], "frames_submitted": 0, "frames_captured": 0}
+        folder = tmp_path / ("stock" if diagnostic is None else "observed")
+        def run():
+            return witness.observed_capture(reader, package, (0,), folder, receipt, deadline,
+                                            role="source", observer=diagnostic, extent=(64, 64), on_frame=semantic)
+        if reject:
+            with pytest.raises(ValueError) as failed:
+                run()
+            assert failed.value is error
+        elif cleanup_fail:
+            with pytest.raises(OSError) as failed:
+                run()
+            assert failed.value is cleanup_error
+        else:
+            assert run()["return_code"] == 0
+        results.append((receipt["frames_submitted"], receipt["frames_captured"],
+                        receipt["sessions"][0]["captures"], receipt["sessions"][0]["return_code"]))
+    assert results[0] == results[1]
+    assert commands == ["render 0", "quit"] * 2
+    assert observer.finish()
+    data = events(rows)
+    pairs = [(r["event"], r.get("phase")) for r in data]
+    assert pairs.index(("END", "frame-ack")) < pairs.index(("START", "frame-accept"))
+    assert (("FAIL" if cleanup_fail and not reject else "END"), "reader-cleanup") in pairs
+    if cleanup_fail:
+        cleanup = next(r for r in data if r.get("phase") == "cleanup-failure")
+        assert cleanup["event"] == "FAIL" and cleanup["secondary"] is reject
+        if not reject:
+            assert cleanup["id"] == cleanup["first_fault"]
+        else:
+            assert cleanup["id"] != cleanup["first_fault"]
+    if reject:
+        first = next(r for r in data if r["event"] == "FAIL")
+        assert first["phase"] == "frame-accept" and first["first_fault"] == first["id"]
+        assert ("END", "frame-accept") not in pairs and ("START", "reader-retire") not in pairs
+    else:
+        assert ("END", "frame-accept") in pairs and ("END", "reader-retire") in pairs
+    assert not any("private semantic rejection" in row or "private cleanup rejection" in row for row in rows)

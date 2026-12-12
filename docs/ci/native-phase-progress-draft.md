@@ -11,7 +11,7 @@ The owner authorized enabling logging for the #221 diagnostic run in the
 project conversation; [ba6ff29](https://github.com/Bateriusz/nodewerk/commit/ba6ff29bedffac9677d7490270195db593c4b1ae)
 first enabled it, and [manual run #1493](https://github.com/Bateriusz/nodewerk/actions/runs/48904354906)
 observed a drained trace on that older head, with the original proof still red.
-The candidate workflow now supplies the opt-in only for workflow_dispatch on
+The candidate workflow supplies the opt-in for start004 and channels15 only for workflow_dispatch on
 refs/heads/nw-55/native-deadline-progress. All other events/branches retain
 stock-off behavior. This branch-scoped experiment is not final adoption,
 not PR integration qualification, and does not change workflow triggers.
@@ -71,3 +71,38 @@ owns a terminal first-failure latch including nested child faults, allows
 only bounded one-shot cleanup after failure, and requires a separate success
 check after cleanup. It does not enforce Windows process termination or
 choose production durations. No broad repeat of the known failure is requested.
+
+## channels15 observation increment (candidate only)
+
+The second opt-in entry uses the same flag with
+`tools/ci/channels15_native.py`. The current 360 s command budget still
+includes its existing 20 s cleanup reserve; its work deadline is 340 s,
+unlike start004's 360 s work window. No fence option is added to the
+channels15 reader invocation. The parent records each named ordinary
+package (10 packages), separating whole package-build, compile subprocess,
+and decode/source verification, plus the single diagnostic DXC probe.
+Reader preparation, source authentication and 10 capture sessions (16 frames,
+including reload and A/B/A seek) remain in their original interleaved order.
+Each frame's ACK is distinct from scan and semantic acceptance; the stock
+receipt counters and validators are unchanged. Cleanup-failure records
+identify errors in the existing retirement path, including suppressed
+secondary errors; END of that path means the routine returned, not that
+every cleanup operation succeeded. Trace completeness is not proof success.
+
+The existing channels15 command cap is itself bounded by the work deadline
+before the shared command helper checks it again. When both caps derive from
+the same absolute deadline, report their selected provenance as global-work
+even on a numeric tie; the actual subprocess expiry cause remains unknown.
+A pre-launch budget rejection can establish global exhaustion directly.
+The observation does not add a positive minimum cap or change either check.
+
+Use separate sidecars for each witness. Compare only complete bounded traces
+with the exact revision, tree, plan, reader/toolchain hashes, adapter and
+run/attempt receipts. Sum disjoint child spans, not parents plus children;
+identify censored stages and report missing timing instead of treating them
+as zero. A historical completed whole-step duration is not a matched phase
+measurement. Before authorizing a focused hosted measurement route, review
+the exact-source reader acquisition, unchanged acceptance inventory,
+watchdog/stop condition, failure retention and runner eligibility; the
+existing full integration is not a diagnostic retry loop. R2 production
+budget values and actual Windows process-tree cancellation remain separate.

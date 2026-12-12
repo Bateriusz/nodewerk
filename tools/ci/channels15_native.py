@@ -23,6 +23,7 @@ from pathlib import Path
 import re
 import shutil
 import struct
+import subprocess
 import sys
 import time
 
@@ -33,6 +34,7 @@ import nw06_raster as raster
 import nw06_retained as retained
 import nwp_package as nwp
 import bunt_raster_native as host
+import native_phase_progress as progress
 from theta_raster_witness import eligible_reader
 
 FIXTURES = ROOT / "fixtures/graphs/channels15"
@@ -96,10 +98,46 @@ def selected(plan):
         bool(plan["release_samples"].get("theta")) or bool(PROOF_INPUTS.intersection(plan["paths"])))
 
 
-def remaining(deadline, limit=COMMAND_SECONDS):
-    seconds = min(limit, deadline - time.monotonic())
+def remaining(deadline, limit=COMMAND_SECONDS, *, selected=None):
+    work_left = deadline - time.monotonic()
+    seconds = min(limit, work_left)
+    if selected is not None:
+        selected.append((limit, work_left))
     need(seconds > 0, "shared work deadline exhausted; cleanup reserve retained")
     return seconds
+
+
+def observation_kwargs(observer):
+    return {} if observer is None else {"observer": observer}
+
+
+def observed_command(args, *, cwd, log, deadline, observer=None, role, phase="package-compile"):
+    """Observe the two existing budget checks without introducing a new cap."""
+    with progress.span(observer, phase, role=role, deadline=deadline):
+        if observer is None:
+            return host.command(args, cwd=cwd, log=log, timeout=remaining(deadline))
+        selected = []
+        try:
+            timeout = remaining(deadline, selected=selected)
+        except ValueError as exc:
+            if selected and selected[0][1] <= 0 and deadline == observer.work_deadline:
+                observer.note_command_limit(exc, "global-work-exhausted-before-start", cap_owner="global-work")
+            raise
+        try:
+            return host.command(args, cwd=cwd, log=log, timeout=timeout, observer=observer)
+        except subprocess.TimeoutExpired as exc:
+            # When the caller's cap and the host's cap both come from the
+            # same absolute work deadline, even a numeric tie has that source.
+            # This identifies the selected cap, never the cause of expiry.
+            if selected[0][1] <= selected[0][0] and deadline == host._command_deadline == observer.work_deadline:
+                observer.note_command_limit(exc, "subprocess-timeout", cap_owner="global-work")
+            raise
+
+
+def observed_capture(reader, package, ticks, folder, receipt, deadline, *, role, observer=None, **kwargs):
+    with progress.span(observer, "capture-role", role=role, deadline=deadline):
+        return host.capture_session(reader, package, ticks, folder, receipt, deadline, **kwargs,
+                                    **({} if observer is None else {"observer": observer, "progress_role": role}))
 
 
 def codes(raw):
@@ -237,28 +275,30 @@ def replace_output(original, program, blob, hlsl):
     return result, delta
 
 
-def build_probe(original, program, spec, out, dxc, deadline):
+def build_probe(original, program, spec, out, dxc, deadline, *, observer=None):
     text = probe_source(spec)
     source, binary = out / "bwsquare-level0-probe.hlsl", out / "bwsquare-level0-probe.dxil"
     source.write_bytes(text.encode("utf-8"))
     # Same pinned compiler and ordinary flags; invoke through the existing
     # bounded command runner so compilation consumes the shared deadline.
-    host.command([dxc, "-T", "cs_6_0", "-E", "RasterOutputCS", "-HV", "2021", "-O2",
-                  "-Qstrip_reflect", "-Qstrip_debug", "-Fo", binary.name, source.name],
-                 cwd=out, log=out / "probe-compile.log", timeout=remaining(deadline))
-    blob = binary.read_bytes()
-    validation = compiler.validate_dxil_container(blob, allow_test_container=False, reject_debug_reflection=True)
-    need(validation["shader_model"] == "cs_6_0" and not validation.get("is_test_container"), "invalid real probe DXIL")
-    model, delta = replace_output(original, program, blob, text)
-    payload = nwp.encode_package(model)
-    nwp.decode_package(payload, allow_dev=False)
-    path = out / "bwsquare-level0-probe.nwp"
-    path.write_bytes(payload)
-    delta["probe_package_sha256"] = sha(payload)
+    observed_command([dxc, "-T", "cs_6_0", "-E", "RasterOutputCS", "-HV", "2021", "-O2",
+                      "-Qstrip_reflect", "-Qstrip_debug", "-Fo", binary.name, source.name],
+                     cwd=out, log=out / "probe-compile.log", deadline=deadline,
+                     observer=observer, role="level0", phase="dxc-probe-compile")
+    with progress.span(observer, "package-verify", role="level0", deadline=deadline):
+        blob = binary.read_bytes()
+        validation = compiler.validate_dxil_container(blob, allow_test_container=False, reject_debug_reflection=True)
+        need(validation["shader_model"] == "cs_6_0" and not validation.get("is_test_container"), "invalid real probe DXIL")
+        model, delta = replace_output(original, program, blob, text)
+        payload = nwp.encode_package(model)
+        nwp.decode_package(payload, allow_dev=False)
+        path = out / "bwsquare-level0-probe.nwp"
+        path.write_bytes(payload)
+        delta["probe_package_sha256"] = sha(payload)
     return path, delta
 
 
-def observe(reader, original, edited, probe, dispatches, out, receipt, deadline, spec):
+def observe(reader, original, edited, probe, dispatches, out, receipt, deadline, spec, *, observer=None):
     receipt["phase"] = "ordinary source and in-place color edit"
     def semantic_frame(tick, path):
         need(tick == TICK, "unexpected capture tick")
@@ -271,7 +311,8 @@ def observe(reader, original, edited, probe, dispatches, out, receipt, deadline,
     def capture(package, name, reload=None):
         remaining(deadline)
         folder = out / name
-        host.capture_session(reader, package, (TICK, TICK) if reload else (TICK,), folder, receipt, deadline,
+        observed_capture(reader, package, (TICK, TICK) if reload else (TICK,), folder, receipt, deadline,
+                         role=name, observer=observer,
                              extent=(WIDTH, HEIGHT), frame_budget=FRAME_BUDGET, reload_after_first=reload,
                              validation=True, observe_native_failure=True, on_frame=semantic_frame)
         remaining(deadline)
@@ -339,7 +380,7 @@ def check_static_source(raw, spec):
     return observed
 
 
-def observe_static(reader, original, edited, source, dispatches, out, receipt, deadline, spec):
+def observe_static(reader, original, edited, source, dispatches, out, receipt, deadline, spec, *, observer=None):
     need(receipt["frames_submitted"] == receipt["frames_captured"] == 4 and len(receipt["sessions"]) == 3,
          "static captures require the complete Stage A prefix")
     def semantic_frame(tick, path):
@@ -351,7 +392,8 @@ def observe_static(reader, original, edited, source, dispatches, out, receipt, d
     def capture(package, name, extent, reload=None):
         remaining(deadline)
         folder = out / name
-        host.capture_session(reader, package, (TICK, TICK) if reload else (TICK,), folder, receipt, deadline,
+        observed_capture(reader, package, (TICK, TICK) if reload else (TICK,), folder, receipt, deadline,
+                         role=name, observer=observer,
                              extent=extent, frame_budget=FRAME_BUDGET, reload_after_first=reload,
                              validation=True, observe_native_failure=True, on_frame=semantic_frame)
         remaining(deadline)
@@ -369,41 +411,45 @@ def observe_static(reader, original, edited, source, dispatches, out, receipt, d
          "incomplete eight-capture, six-session witness")
 
 
-def run_static(args, reader, receipt, deadline):
-    spec_path = FIXTURES / "static-lit-spec.json"
-    spec = json.loads(spec_path.read_bytes())
-    need(tuple(spec["neutral_extent"]) == STATIC_NEUTRAL_EXTENT and
-         tuple(spec["source_extent"]) == STATIC_SOURCE_EXTENT, "static control extents differ")
-    shutil.copyfile(spec_path, args.out / spec_path.name)
-    receipt["static_spec_sha256"] = host.digest(spec_path)
+def run_static(args, reader, receipt, deadline, *, observer=None):
+    with progress.span(observer, "source-authority", role="neutral-static-lit", deadline=deadline):
+        spec_path = FIXTURES / "static-lit-spec.json"
+        spec = json.loads(spec_path.read_bytes())
+        need(tuple(spec["neutral_extent"]) == STATIC_NEUTRAL_EXTENT and
+             tuple(spec["source_extent"]) == STATIC_SOURCE_EXTENT, "static control extents differ")
+        shutil.copyfile(spec_path, args.out / spec_path.name)
+        receipt["static_spec_sha256"] = host.digest(spec_path)
     receipt["phase"] = "static ordinary compile and source reconstruction"
     compiled = []
     for name in STATIC_SOURCES:
-        remaining(deadline)
-        source = args.out / (name + ".nwgraph")
-        tracked = FIXTURES / source.name
-        expected = spec["provenance"]["fixtures"][tracked.relative_to(ROOT).as_posix()]
-        need(host.digest(tracked) == expected, "static fixture differs from frozen R1 bytes")
-        shutil.copyfile(tracked, source)
-        need(host.digest(source) == expected, "static source copy changed")
-        document = compiler.load_graph(source)
-        extent = STATIC_SOURCE_EXTENT if name == "bwsquare-static-source" else STATIC_NEUTRAL_EXTENT
-        package, report = source.with_suffix(".nwp"), args.out / (name + "-compile.json")
-        host.command([sys.executable, ROOT / "tools/nodewerkc.py", "compile-package", source, package,
-                      "--dxc", args.dxc, "--report", report], cwd=ROOT, log=args.out / (name + "-compile.log"),
-                     timeout=remaining(deadline))
-        model = nwp.decode_package(package.read_bytes(), allow_dev=False)
-        build = json.loads(report.read_bytes())
-        program = check_source_package(document, model, build, static=True, extent=extent)
-        receipt["ordinary_sources"].append({"source": source.name, "source_sha256": host.digest(source),
-                                            "package": package.name, "package_sha256": host.digest(package),
-                                            "report_sha256": host.digest(report),
-                                            "canonical_semantic_digest": build["source_graph"]["canonical_semantic_digest"]})
-        compiled.append((package, model, program))
+        with progress.span(observer, "package-build", role=name, deadline=deadline):
+            remaining(deadline)
+            source = args.out / (name + ".nwgraph")
+            tracked = FIXTURES / source.name
+            expected = spec["provenance"]["fixtures"][tracked.relative_to(ROOT).as_posix()]
+            need(host.digest(tracked) == expected, "static fixture differs from frozen R1 bytes")
+            shutil.copyfile(tracked, source)
+            need(host.digest(source) == expected, "static source copy changed")
+            document = compiler.load_graph(source)
+            extent = STATIC_SOURCE_EXTENT if name == "bwsquare-static-source" else STATIC_NEUTRAL_EXTENT
+            package, report = source.with_suffix(".nwp"), args.out / (name + "-compile.json")
+            observed_command([sys.executable, ROOT / "tools/nodewerkc.py", "compile-package", source, package,
+                              "--dxc", args.dxc, "--report", report], cwd=ROOT, log=args.out / (name + "-compile.log"),
+                             deadline=deadline, role=name, observer=observer)
+            with progress.span(observer, "package-verify", role=name, deadline=deadline):
+                model = nwp.decode_package(package.read_bytes(), allow_dev=False)
+                build = json.loads(report.read_bytes())
+                program = check_source_package(document, model, build, static=True, extent=extent)
+                receipt["ordinary_sources"].append({"source": source.name, "source_sha256": host.digest(source),
+                                                    "package": package.name, "package_sha256": host.digest(package),
+                                                    "report_sha256": host.digest(report),
+                                                    "canonical_semantic_digest": build["source_graph"]["canonical_semantic_digest"]})
+                compiled.append((package, model, program))
     (original, initial_model, initial_program), (edited, edited_model, edited_program), (source, _, _) = compiled
     dispatches = check_edit(initial_model, edited_model, initial_program, edited_program, entry="RetainedImageWorkCS")
     receipt["static_expected_reload_dispatches"] = dispatches
-    observe_static(reader, original, edited, source, dispatches, args.out, receipt, deadline, spec)
+    observe_static(reader, original, edited, source, dispatches, args.out, receipt, deadline, spec,
+                   **observation_kwargs(observer))
     need(host.digest(spec_path) == receipt["static_spec_sha256"], "static specification changed")
 
 
@@ -427,7 +473,7 @@ def check_motion(raw, spec, source, tick):
     return observed
 
 
-def observe_motion(reader, neutral, source, out, receipt, deadline, spec):
+def observe_motion(reader, neutral, source, out, receipt, deadline, spec, *, observer=None):
     need(receipt["frames_submitted"] == receipt["frames_captured"] == 8 and len(receipt["sessions"]) == 6,
          "motion captures require the complete eight-frame prefix")
     for label, package, ticks, extent in zip(("neutral", "source"), (neutral, source), MOTION_TICKS,
@@ -461,7 +507,8 @@ def observe_motion(reader, neutral, source, out, receipt, deadline, spec):
                         "first_sha256": sha(original), "seek_sha256": sha(raw), "middle_sha256": seen[1]}
             seen.append(sha(raw))
         remaining(deadline)
-        body = host.capture_session(reader, package, ticks, folder, receipt, deadline,
+        body = observed_capture(reader, package, ticks, folder, receipt, deadline,
+                                role="motion-" + label, observer=observer,
                                     extent=extent, frame_budget=FRAME_BUDGET, reload_after_first=None,
                                     validation=True, observe_native_failure=True, on_frame=semantic_frame)
         remaining(deadline)
@@ -473,41 +520,44 @@ def observe_motion(reader, neutral, source, out, receipt, deadline, spec):
     receipt["motion_seek_evidence"] = spec["neutral_seek_equality"]
 
 
-def run_motion(args, reader, receipt, deadline):
-    spec_path = FIXTURES / "motion-lit-spec.json"
-    need(host.digest(spec_path) == MOTION_HASHES[spec_path.name], "motion specification differs from approved R2")
-    spec = json.loads(spec_path.read_bytes())
-    shutil.copyfile(spec_path, args.out / spec_path.name)
-    receipt["motion_spec_sha256"] = host.digest(spec_path)
+def run_motion(args, reader, receipt, deadline, *, observer=None):
+    with progress.span(observer, "source-authority", role="neutral-motion-lit", deadline=deadline):
+        spec_path = FIXTURES / "motion-lit-spec.json"
+        need(host.digest(spec_path) == MOTION_HASHES[spec_path.name], "motion specification differs from approved R2")
+        spec = json.loads(spec_path.read_bytes())
+        shutil.copyfile(spec_path, args.out / spec_path.name)
+        receipt["motion_spec_sha256"] = host.digest(spec_path)
     receipt["phase"] = "motion ordinary compile and source reconstruction"
     packages = []
     for name, extent in zip(MOTION_SOURCES, (STATIC_NEUTRAL_EXTENT, STATIC_SOURCE_EXTENT), strict=True):
-        remaining(deadline)
-        source = args.out / (name + ".nwgraph")
-        tracked = FIXTURES / source.name
-        need(host.digest(tracked) == MOTION_HASHES[source.name], "motion fixture differs from frozen R2 bytes")
-        shutil.copyfile(tracked, source)
-        need(host.digest(source) == MOTION_HASHES[source.name], "motion source copy changed")
-        document = compiler.load_graph(source)
-        need(retained.read(document).version == 5, "motion source has the wrong consumer version")
-        package, report = source.with_suffix(".nwp"), args.out / (name + "-compile.json")
-        host.command([sys.executable, ROOT / "tools/nodewerkc.py", "compile-package", source, package,
-                      "--dxc", args.dxc, "--report", report], cwd=ROOT, log=args.out / (name + "-compile.log"),
-                     timeout=remaining(deadline))
-        model = nwp.decode_package(package.read_bytes(), allow_dev=False)
-        build = json.loads(report.read_bytes())
-        program = check_source_package(document, model, build, static=True, extent=extent)
-        need(len(model.resources) == 40 and len(model.root_signatures) == 10,
-             "motion changed the fixed static allocation")
-        receipt["ordinary_sources"].append({"source": source.name, "source_sha256": host.digest(source),
-                                            "package": package.name, "package_sha256": host.digest(package),
-                                            "report_sha256": host.digest(report),
-                                            "canonical_semantic_digest": build["source_graph"]["canonical_semantic_digest"],
-                                            "retained_version": 5, "resources": 40, "roots": 10,
-                                            "initialization_instructions": len(program.initialization),
-                                            "frame_instructions": len(program.frame_body)})
-        packages.append(package)
-    observe_motion(reader, *packages, args.out, receipt, deadline, spec)
+        with progress.span(observer, "package-build", role=name, deadline=deadline):
+            remaining(deadline)
+            source = args.out / (name + ".nwgraph")
+            tracked = FIXTURES / source.name
+            need(host.digest(tracked) == MOTION_HASHES[source.name], "motion fixture differs from frozen R2 bytes")
+            shutil.copyfile(tracked, source)
+            need(host.digest(source) == MOTION_HASHES[source.name], "motion source copy changed")
+            document = compiler.load_graph(source)
+            need(retained.read(document).version == 5, "motion source has the wrong consumer version")
+            package, report = source.with_suffix(".nwp"), args.out / (name + "-compile.json")
+            observed_command([sys.executable, ROOT / "tools/nodewerkc.py", "compile-package", source, package,
+                              "--dxc", args.dxc, "--report", report], cwd=ROOT, log=args.out / (name + "-compile.log"),
+                             deadline=deadline, role=name, observer=observer)
+            with progress.span(observer, "package-verify", role=name, deadline=deadline):
+                model = nwp.decode_package(package.read_bytes(), allow_dev=False)
+                build = json.loads(report.read_bytes())
+                program = check_source_package(document, model, build, static=True, extent=extent)
+                need(len(model.resources) == 40 and len(model.root_signatures) == 10,
+                     "motion changed the fixed static allocation")
+                receipt["ordinary_sources"].append({"source": source.name, "source_sha256": host.digest(source),
+                                                    "package": package.name, "package_sha256": host.digest(package),
+                                                    "report_sha256": host.digest(report),
+                                                    "canonical_semantic_digest": build["source_graph"]["canonical_semantic_digest"],
+                                                    "retained_version": 5, "resources": 40, "roots": 10,
+                                                    "initialization_instructions": len(program.initialization),
+                                                    "frame_instructions": len(program.frame_body)})
+                packages.append(package)
+    observe_motion(reader, *packages, args.out, receipt, deadline, spec, **observation_kwargs(observer))
     need(host.digest(spec_path) == receipt["motion_spec_sha256"], "motion specification changed")
 
 
@@ -549,7 +599,7 @@ def check_two_light_edit(original, edited, before_program, after_program):
     return dispatches
 
 
-def observe_two_light(reader, original, edited, dispatches, out, receipt, deadline, spec):
+def observe_two_light(reader, original, edited, dispatches, out, receipt, deadline, spec, *, observer=None):
     need(receipt["frames_submitted"] == receipt["frames_captured"] == FRAME_BUDGET and len(receipt["sessions"]) == 8,
          "two-light captures require the complete thirteen-frame prefix")
     need(dispatches == 25, "two-light reload requires the full 25-dispatch INIT bank")
@@ -562,7 +612,8 @@ def observe_two_light(reader, original, edited, dispatches, out, receipt, deadli
     def capture(package, name, reload=None):
         remaining(deadline)
         folder = out / name
-        host.capture_session(reader, package, (6000, 6000) if reload else (6000,), folder, receipt, deadline,
+        observed_capture(reader, package, (6000, 6000) if reload else (6000,), folder, receipt, deadline,
+                         role=name, observer=observer,
                              extent=STATIC_NEUTRAL_EXTENT, frame_budget=TOTAL_FRAME_BUDGET,
                              reload_after_first=reload, validation=True, observe_native_failure=True,
                              on_frame=semantic_frame)
@@ -578,114 +629,124 @@ def observe_two_light(reader, original, edited, dispatches, out, receipt, deadli
          len(receipt["sessions"]) == 10, "incomplete sixteen-capture, ten-session witness")
 
 
-def run_two_light(args, reader, receipt, deadline):
-    receipt["phase"] = "two-light frozen source authentication"
-    for name, expected in TWO_LIGHT_HASHES.items():
-        remaining(deadline)
-        tracked, copied = FIXTURES / name, args.out / name
-        need(host.digest(tracked) == expected, "two-light fixture differs from approved R2")
-        shutil.copyfile(tracked, copied)
-        need(host.digest(copied) == expected, "two-light source copy changed")
-    spec = json.loads((args.out / "two-light-spec.json").read_bytes())
-    need(spec["native_total_frames"] == TOTAL_FRAME_BUDGET and spec["native_total_sessions"] == 10 and
-         len(spec["native_captures"]) == 3, "two-light capture selection differs from R2")
-    receipt["two_light_inputs"] = TWO_LIGHT_HASHES
-    receipt["two_light_source_native"] = "deferred-to-source-adoption; no third observer package"
+def run_two_light(args, reader, receipt, deadline, *, observer=None):
+    with progress.span(observer, "source-authority", role="neutral-two-point", deadline=deadline):
+        receipt["phase"] = "two-light frozen source authentication"
+        for name, expected in TWO_LIGHT_HASHES.items():
+            remaining(deadline)
+            tracked, copied = FIXTURES / name, args.out / name
+            need(host.digest(tracked) == expected, "two-light fixture differs from approved R2")
+            shutil.copyfile(tracked, copied)
+            need(host.digest(copied) == expected, "two-light source copy changed")
+        spec = json.loads((args.out / "two-light-spec.json").read_bytes())
+        need(spec["native_total_frames"] == TOTAL_FRAME_BUDGET and spec["native_total_sessions"] == 10 and
+             len(spec["native_captures"]) == 3, "two-light capture selection differs from R2")
+        receipt["two_light_inputs"] = TWO_LIGHT_HASHES
+        receipt["two_light_source_native"] = "deferred-to-source-adoption; no third observer package"
     receipt["phase"] = "two-light ordinary compile and source reconstruction"
     compiled = []
     for name in TWO_LIGHT_SOURCES:
-        remaining(deadline)
-        source = args.out / (name + ".nwgraph")
-        document = compiler.load_graph(source)
-        need(document.nodes["render"].version == "6.0.0" and retained.read(document).version == 5,
-             "two-light source6 must map explicitly to wire5")
-        package, report = source.with_suffix(".nwp"), args.out / (name + "-compile.json")
-        host.command([sys.executable, ROOT / "tools/nodewerkc.py", "compile-package", source, package,
-                      "--dxc", args.dxc, "--report", report], cwd=ROOT, log=args.out / (name + "-compile.log"),
-                     timeout=remaining(deadline))
-        model = nwp.decode_package(package.read_bytes(), allow_dev=False)
-        build = json.loads(report.read_bytes())
-        program = check_source_package(document, model, build, static=True, extent=STATIC_NEUTRAL_EXTENT)
-        need(len(model.resources) == 40 and len(model.root_signatures) == 10,
-             "two-light source changed the existing allocation")
-        receipt["ordinary_sources"].append({"source": source.name, "source_sha256": host.digest(source),
-            "package": package.name, "package_sha256": host.digest(package), "report_sha256": host.digest(report),
-            "canonical_semantic_digest": build["source_graph"]["canonical_semantic_digest"],
-            "source_renderer_version": 6, "retained_version": 5, "resources": 40, "roots": 10,
-            "initialization_instructions": len(program.initialization), "frame_instructions": len(program.frame_body)})
-        compiled.append((package, model, program))
+        with progress.span(observer, "package-build", role=name, deadline=deadline):
+            remaining(deadline)
+            source = args.out / (name + ".nwgraph")
+            document = compiler.load_graph(source)
+            need(document.nodes["render"].version == "6.0.0" and retained.read(document).version == 5,
+                 "two-light source6 must map explicitly to wire5")
+            package, report = source.with_suffix(".nwp"), args.out / (name + "-compile.json")
+            observed_command([sys.executable, ROOT / "tools/nodewerkc.py", "compile-package", source, package,
+                              "--dxc", args.dxc, "--report", report], cwd=ROOT, log=args.out / (name + "-compile.log"),
+                             deadline=deadline, role=name, observer=observer)
+            with progress.span(observer, "package-verify", role=name, deadline=deadline):
+                model = nwp.decode_package(package.read_bytes(), allow_dev=False)
+                build = json.loads(report.read_bytes())
+                program = check_source_package(document, model, build, static=True, extent=STATIC_NEUTRAL_EXTENT)
+                need(len(model.resources) == 40 and len(model.root_signatures) == 10,
+                     "two-light source changed the existing allocation")
+                receipt["ordinary_sources"].append({"source": source.name, "source_sha256": host.digest(source),
+                    "package": package.name, "package_sha256": host.digest(package), "report_sha256": host.digest(report),
+                    "canonical_semantic_digest": build["source_graph"]["canonical_semantic_digest"],
+                    "source_renderer_version": 6, "retained_version": 5, "resources": 40, "roots": 10,
+                    "initialization_instructions": len(program.initialization), "frame_instructions": len(program.frame_body)})
+                compiled.append((package, model, program))
     (original, first_model, first_program), (edited, edited_model, edited_program) = compiled
     dispatches = check_two_light_edit(first_model, edited_model, first_program, edited_program)
     receipt["two_light_expected_reload_dispatches"] = dispatches
-    observe_two_light(reader, original, edited, dispatches, args.out, receipt, deadline, spec)
+    observe_two_light(reader, original, edited, dispatches, args.out, receipt, deadline, spec,
+                      **observation_kwargs(observer))
     need(all(host.digest(FIXTURES / name) == expected for name, expected in TWO_LIGHT_HASHES.items()),
          "two-light frozen inputs changed during observation")
 
 
-def run(args, receipt, deadline):
-    need(sys.platform == "win32", "requires the Windows D3D12 presented-output reader")
-    revision = host.git(ROOT, "rev-parse", "HEAD")
-    tree = host.git(ROOT, "rev-parse", "HEAD^{tree}")
-    need(re.fullmatch(r"[0-9a-f]{40}", args.revision) and args.revision == revision,
-         "requested revision differs from checkout")
-    plan = json.loads(os.environ["PLAN"])
-    need(plan["revision"] == revision and plan["tree"] == tree and selected(plan) and
-         plan["jobs"]["windows-native-proofs"] is True,
-         "checked plan does not select this exact source and native owner")
-    need(all(re.fullmatch(r"[1-9][0-9]*", str(receipt[key])) for key in ("run_id", "run_attempt")),
-         "missing run/attempt identity")
-    need(not host.git(ROOT, "diff", "--name-only", "HEAD", "--", "src", "tools", "schemas", "cmake", "shaders",
-                      "CMakeLists.txt", "CMakePresets.json", "fixtures/graphs/channels15"),
-         "tracked engine or source inputs differ from the qualified checkout")
-    reader, info = eligible_reader(args.reader_receipt, revision, tree, args.dxc)
-    receipt.update(revision=revision, tree=tree, plan_id=plan["id"], shared_raster_status=info["status"],
-                   reader_sha256=host.digest(reader), dxc_sha256=host.digest(args.dxc),
-                   reader_receipt_sha256=host.digest(args.reader_receipt), toolchain_sha256=info["toolchain_sha256"])
-    for name in ("toolchain.json", "bootstrap-provenance.json"):
-        shutil.copyfile(args.reader_receipt.parent / name, args.out / name)
-    shutil.copyfile(args.reader_receipt, args.out / "reader-build-receipt.json")
-    spec_path = FIXTURES / "source-spec.json"
-    spec = json.loads(spec_path.read_bytes())
-    shutil.copyfile(spec_path, args.out / spec_path.name)
-    receipt["source_spec_sha256"] = host.digest(spec_path)
-    if "adapter" in info:
-        receipt["adapter"] = info["adapter"]
+def run(args, receipt, deadline, *, observer=None):
+    with progress.span(observer, "reader-eligibility", deadline=deadline):
+        need(sys.platform == "win32", "requires the Windows D3D12 presented-output reader")
+        revision = host.git(ROOT, "rev-parse", "HEAD")
+        tree = host.git(ROOT, "rev-parse", "HEAD^{tree}")
+        need(re.fullmatch(r"[0-9a-f]{40}", args.revision) and args.revision == revision,
+             "requested revision differs from checkout")
+        plan = json.loads(os.environ["PLAN"])
+        need(plan["revision"] == revision and plan["tree"] == tree and selected(plan) and
+             plan["jobs"]["windows-native-proofs"] is True,
+             "checked plan does not select this exact source and native owner")
+        need(all(re.fullmatch(r"[1-9][0-9]*", str(receipt[key])) for key in ("run_id", "run_attempt")),
+             "missing run/attempt identity")
+        need(not host.git(ROOT, "diff", "--name-only", "HEAD", "--", "src", "tools", "schemas", "cmake", "shaders",
+                          "CMakeLists.txt", "CMakePresets.json", "fixtures/graphs/channels15"),
+             "tracked engine or source inputs differ from the qualified checkout")
+        reader, info = eligible_reader(args.reader_receipt, revision, tree, args.dxc)
+        receipt.update(revision=revision, tree=tree, plan_id=plan["id"], shared_raster_status=info["status"],
+                       reader_sha256=host.digest(reader), dxc_sha256=host.digest(args.dxc),
+                       reader_receipt_sha256=host.digest(args.reader_receipt), toolchain_sha256=info["toolchain_sha256"])
+    with progress.span(observer, "source-staging", deadline=deadline):
+        for name in ("toolchain.json", "bootstrap-provenance.json"):
+            shutil.copyfile(args.reader_receipt.parent / name, args.out / name)
+        shutil.copyfile(args.reader_receipt, args.out / "reader-build-receipt.json")
+        spec_path = FIXTURES / "source-spec.json"
+        spec = json.loads(spec_path.read_bytes())
+        shutil.copyfile(spec_path, args.out / spec_path.name)
+        receipt["source_spec_sha256"] = host.digest(spec_path)
+        if "adapter" in info:
+            receipt["adapter"] = info["adapter"]
     receipt["phase"] = "ordinary compile and source reconstruction"
     compiled = []
     receipt["ordinary_sources"] = []
     for name in SOURCES:
-        remaining(deadline)
-        source = args.out / (name + ".nwgraph")
-        shutil.copyfile(FIXTURES / source.name, source)
-        document = compiler.load_graph(source)
-        expected = spec["bitmap" if name == "bwsquare-producer-source" else "neutral"]["recipe"]
-        authored = json.loads(document.nodes["pattern"].params["recipe"][0])
-        if name == "neutral-colors-edited":
-            expected = json.loads(json.dumps(expected))
-            expected["branches"][0]["rectangles"][0]["rgba8"] = spec["neutral"]["edited_first_rgba8"]
-        need(authored == expected and document.nodes["pattern"].version == "2.0.0",
-             "ordinary source differs from the frozen recipe")
-        package, report = source.with_suffix(".nwp"), args.out / (name + "-compile.json")
-        host.command([sys.executable, ROOT / "tools/nodewerkc.py", "compile-package", source, package,
-                      "--dxc", args.dxc, "--report", report], cwd=ROOT, log=args.out / (name + "-compile.log"),
-                     timeout=remaining(deadline))
-        model = nwp.decode_package(package.read_bytes(), allow_dev=False)
-        build = json.loads(report.read_bytes())
-        program = check_source_package(document, model, build)
-        receipt["ordinary_sources"].append({"source": source.name, "source_sha256": host.digest(source),
-                                            "package": package.name, "package_sha256": host.digest(package),
-                                            "report_sha256": host.digest(report),
-                                            "canonical_semantic_digest": build["source_graph"]["canonical_semantic_digest"]})
-        compiled.append((package, model, program))
+        with progress.span(observer, "package-build", role=name, deadline=deadline):
+            remaining(deadline)
+            source = args.out / (name + ".nwgraph")
+            shutil.copyfile(FIXTURES / source.name, source)
+            document = compiler.load_graph(source)
+            expected = spec["bitmap" if name == "bwsquare-producer-source" else "neutral"]["recipe"]
+            authored = json.loads(document.nodes["pattern"].params["recipe"][0])
+            if name == "neutral-colors-edited":
+                expected = json.loads(json.dumps(expected))
+                expected["branches"][0]["rectangles"][0]["rgba8"] = spec["neutral"]["edited_first_rgba8"]
+            need(authored == expected and document.nodes["pattern"].version == "2.0.0",
+                 "ordinary source differs from the frozen recipe")
+            package, report = source.with_suffix(".nwp"), args.out / (name + "-compile.json")
+            observed_command([sys.executable, ROOT / "tools/nodewerkc.py", "compile-package", source, package,
+                              "--dxc", args.dxc, "--report", report], cwd=ROOT, log=args.out / (name + "-compile.log"),
+                             deadline=deadline, role=name, observer=observer)
+            with progress.span(observer, "package-verify", role=name, deadline=deadline):
+                model = nwp.decode_package(package.read_bytes(), allow_dev=False)
+                build = json.loads(report.read_bytes())
+                program = check_source_package(document, model, build)
+                receipt["ordinary_sources"].append({"source": source.name, "source_sha256": host.digest(source),
+                                                    "package": package.name, "package_sha256": host.digest(package),
+                                                    "report_sha256": host.digest(report),
+                                                    "canonical_semantic_digest": build["source_graph"]["canonical_semantic_digest"]})
+                compiled.append((package, model, program))
     (original, initial_model, initial_program), (edited, edited_model, edited_program), (_, bw_model, bw_program) = compiled
     dispatches = check_edit(initial_model, edited_model, initial_program, edited_program)
     receipt["expected_reload_dispatches"] = dispatches
     receipt["phase"] = "bounded final-output probe compile"
-    probe, receipt["diagnostic_delta"] = build_probe(bw_model, bw_program, spec, args.out, args.dxc, deadline)
-    observe(reader, original, edited, probe, dispatches, args.out, receipt, deadline, spec)
-    run_static(args, reader, receipt, deadline)
-    run_motion(args, reader, receipt, deadline)
-    run_two_light(args, reader, receipt, deadline)
+    probe, receipt["diagnostic_delta"] = build_probe(bw_model, bw_program, spec, args.out, args.dxc, deadline,
+                                                     **observation_kwargs(observer))
+    observe(reader, original, edited, probe, dispatches, args.out, receipt, deadline, spec,
+            **observation_kwargs(observer))
+    run_static(args, reader, receipt, deadline, **observation_kwargs(observer))
+    run_motion(args, reader, receipt, deadline, **observation_kwargs(observer))
+    run_two_light(args, reader, receipt, deadline, **observation_kwargs(observer))
     need(host.digest(args.dxc) == receipt["dxc_sha256"] and host.digest(spec_path) == receipt["source_spec_sha256"],
          "compiler or independent source specification changed")
     receipt["capture_bytes"] = TOTAL_CAPTURE_BYTES
@@ -701,11 +762,25 @@ def main(argv=None):
     parser.add_argument("--revision", required=True)
     parser.add_argument("--dxc", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--native-phase-progress", action="store_true",
+                        help="opt in to parent-only NW-55 console and sidecar observations")
     args = parser.parse_args(argv)
     args.out = args.out.resolve()
     args.dxc = args.dxc.resolve()
     args.reader_receipt = args.reader_receipt.resolve()
     args.out.mkdir(parents=True, exist_ok=False)
+    observer = None
+    if args.native_phase_progress:
+        sink = None
+        try:
+            sink = progress.ConsoleSidecar(sys.stderr, args.out / "native-phase-progress.jsonl")
+            observer = progress.Observer(sink)
+        except (OSError, RuntimeError):
+            if sink is not None:
+                try:
+                    sink.close()
+                except OSError:
+                    pass
     started = time.monotonic()
     deadline = started + COMMAND_SECONDS - CLEANUP_SECONDS
     old_deadline, host._command_deadline = host._command_deadline, deadline
@@ -717,9 +792,12 @@ def main(argv=None):
                "requested_revision": args.revision, "status": "stopped",
                "budget_seconds": {"total": COMMAND_SECONDS, "cleanup_reserve": CLEANUP_SECONDS}}
     try:
-        run(args, receipt, deadline)
-        remaining(deadline)
-        receipt["status"] = "passed"
+        if observer is not None:
+            observer.begin_work(started, deadline)
+        with progress.span(observer, "work"):
+            run(args, receipt, deadline, **observation_kwargs(observer))
+            remaining(deadline)
+            receipt["status"] = "passed"
     except Exception as exc:
         receipt["reason"] = str(exc)
         receipt["first_failure"] = {"phase": receipt["phase"], "reason": str(exc),
@@ -733,6 +811,8 @@ def main(argv=None):
             receipt.setdefault("reason", "shared command deadline exceeded including cleanup")
         host.save(args.out / "receipt.json", receipt)
     print(json.dumps({key: receipt.get(key) for key in ("status", "phase", "reason", "frames_submitted", "frames_captured")}))
+    if observer is not None:
+        observer.finish()
     return int(receipt["status"] != "passed")
 
 
