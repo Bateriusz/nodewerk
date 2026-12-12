@@ -3142,6 +3142,92 @@ jobs:
     permissions:
       contents: read
       actions: read
+  windows-python-harness-a:
+    needs: [plan]
+    if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['windows-python-harness-a']
+    runs-on: windows-2025
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      PLAN: ${{ needs.plan.outputs.plan }}
+      CI_REVISION: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+      NODEWERK_STRICT_NATIVE: '1'
+      NW_HARNESS_BEHAVIOR_TESTS: '1'
+    outputs:
+      receipt: ${{ steps.receipt.outputs.receipt }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ env.CI_REVISION }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Verify planned revision and tree
+      run: python tools/ci/product_plan.py check
+    - name: Install pinned pytest runner
+      run: python -m pip install -r ci/portable-pytest-requirements.txt
+    - name: Run isolated required Windows Python harness shard
+      shell: pwsh
+      run: |
+        python tools/ci/native_harness_partition.py --role windows-python-harness-a --out "$env:RUNNER_TEMP/nw55-python-harness"
+        exit $LASTEXITCODE
+    - name: Retain harness collection and outcomes
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: windows-python-harness-a-${{ env.CI_REVISION }}-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/nw55-python-harness/
+        if-no-files-found: error
+        retention-days: 7
+    - name: Record exact-source completion
+      id: receipt
+      run: python tools/ci/product_plan.py receipt --job windows-python-harness-a
+  windows-python-harness-b:
+    needs: [plan]
+    if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['windows-python-harness-b']
+    runs-on: windows-2025
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      PLAN: ${{ needs.plan.outputs.plan }}
+      CI_REVISION: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+      NODEWERK_STRICT_NATIVE: '1'
+      NW_HARNESS_BEHAVIOR_TESTS: '1'
+    outputs:
+      receipt: ${{ steps.receipt.outputs.receipt }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ env.CI_REVISION }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Verify planned revision and tree
+      run: python tools/ci/product_plan.py check
+    - name: Install pinned pytest runner
+      run: python -m pip install -r ci/portable-pytest-requirements.txt
+    - name: Run isolated required Windows Python harness shard
+      shell: pwsh
+      run: |
+        python tools/ci/native_harness_partition.py --role windows-python-harness-b --out "$env:RUNNER_TEMP/nw55-python-harness"
+        exit $LASTEXITCODE
+    - name: Retain harness collection and outcomes
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: windows-python-harness-b-${{ env.CI_REVISION }}-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/nw55-python-harness/
+        if-no-files-found: error
+        retention-days: 7
+    - name: Record exact-source completion
+      id: receipt
+      run: python tools/ci/product_plan.py receipt --job windows-python-harness-b
   windows-native-raster-base:
     needs: [plan]
     if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['windows-native-raster-base']
@@ -3676,9 +3762,24 @@ jobs:
         NW_HARNESS_BEHAVIOR_TESTS: '1'
       shell: pwsh
       run: |-
-        $nodes = @(Get-Content ci/native-harness-nodes.txt)
-        python -m pytest -v @nodes
+        $plan = $env:PLAN | ConvertFrom-Json
+        if ($plan.jobs.PSObject.Properties.Name -contains 'windows-python-harness-a') {
+          python tools/ci/native_harness_partition.py --role windows-native-proofs --out "$env:RUNNER_TEMP/nw55-python-harness"
+        } else {
+          # Authenticated historical source retains its entire stock inventory.
+          $nodes = @(Get-Content ci/native-harness-nodes.txt)
+          python -m pytest -v @nodes
+        }
+        exit $LASTEXITCODE
       if: fromJSON(needs.plan.outputs.plan).groups.core
+    - name: Retain residual native harness collection and outcomes
+      if: always() && fromJSON(needs.plan.outputs.plan).jobs['windows-python-harness-a']
+      uses: actions/upload-artifact@v4
+      with:
+        name: windows-python-harness-residual-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/nw55-python-harness/
+        if-no-files-found: error
+        retention-days: 7
     - name: Test NW-51 launcher on Windows PowerShell 5.1
       shell: pwsh
       run: |
@@ -4539,6 +4640,8 @@ jobs:
     - windows-native-raster-base
     - windows-native-start004
     - windows-native-channels15
+    - windows-python-harness-a
+    - windows-python-harness-b
     - generated-runtime
     - gpu-runtime
     - gpu-bundles
@@ -4599,6 +4702,13 @@ jobs:
             for role in native_roles:
                 if needs.pop(role, {}).get("result") != "skipped":
                     sys.exit("historical native job unexpectedly executed: " + role)
+        harness_roles = ("windows-python-harness-a", "windows-python-harness-b")
+        if not any(role in plan["jobs"] for role in harness_roles):
+            if os.environ["HISTORICAL_HARNESS_SKIP"] != "true":
+                sys.exit("missing current Windows harness topology")
+            for role in harness_roles:
+                if needs.pop(role, {}).get("result") != "skipped":
+                    sys.exit("historical harness job unexpectedly executed: " + role)
         if mode not in {"v1", "v2"}:
             sys.exit("unknown portable execution protocol")
         required = "success" if mode == "v2" and plan["jobs"]["portable-contracts"] else "skipped"
@@ -4619,6 +4729,7 @@ jobs:
         GH_TOKEN: ${{ github.token }}
         PORTABLE_MODE: ${{ needs.plan.outputs.portable-mode }}
         HISTORICAL_NATIVE_SKIP: ${{ inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-native-raster-base":') }}
+        HISTORICAL_HARNESS_SKIP: ${{ inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-python-harness-a":') }}
         HISTORICAL_NW23_SKIP: ${{ inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-nw23-proof":') && needs.windows-nw23-proof.result == 'skipped' }}
         HISTORICAL_RELEASE_SAMPLES_SKIP: ${{ inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-release-samples":') && needs.windows-release-samples.result == 'skipped' }}
         HISTORICAL_WHOLE_FILM_SKIP: ${{ inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-whole-film-proof":') && needs.windows-whole-film-proof.result == 'skipped' }}

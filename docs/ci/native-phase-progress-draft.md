@@ -252,3 +252,32 @@ The previous main-based authorization, exact attempt custody and no
 integration qualification from diagnostics remain mandatory. No dispatch
 or merge while stacked; independent review and hosted qualification of the
 new graph remain required.
+
+## CI #1494 repair and Windows Python concurrency candidate
+
+[Run 48965028109](https://github.com/Bateriusz/nodewerk/actions/runs/48965028109)
+on 447ddc6 failed the Debris and Stairwell portable shards: a film test
+used an obsolete adjacent-job string boundary and the new witness selector
+let explicit dispatch profile paths change the job plan. Corrected the
+test to scope the actual film job and restored explicit-profile invariance.
+The portable aggregate rejected both failed producers as designed.
+
+The owner also requested parallel Python tests. The previous native harness
+step ran 45 nodes (44 passed, 1 skipped) in 135.95 s. Two independent Windows
+jobs now execute 23 and 12 isolated fixture controls from the same
+required inventory; the remaining 10 nodes (including real toolchain/bootstrap,
+real DXC/reader and existing skip control) remain with windows-native-proofs.
+Every selected current-source job is required by the independently validated
+plan and ci-verdict. Both shards have fresh checkout, distinct runner-local
+state and no shared WARP or nested build pool. Verify collection and outcomes
+against the exact node list, retain JUnit/audit on failures, and keep newly
+added unclassified nodes in the original owner. Historical delivery retains
+the original full serial invocation and must skip the new jobs.
+
+The two new jobs each use one serial pytest process, but run concurrently
+with one another and the native proof job. This avoids repeating the
+unresolved Windows nested-Job CPU allocation failure in NW-53 R4. Linux
+continues using its existing allocated CPU-sized pytest worker pools.
+This is a candidate routing change for review and hosted qualification,
+not activation of Windows allocated-N or physical proof concurrency.
+No duration or runner-minutes improvement is claimed until measured.

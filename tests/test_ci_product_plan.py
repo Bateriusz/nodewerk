@@ -222,9 +222,11 @@ def test_start004_routing_preserves_shared_mixed_and_dispatch_responsibilities()
         assert _start004_condition(observe, plan([], event=event))
     for profile in pp.PROFILES[1:]:
         explicit = plan([], event="workflow_dispatch", profile=profile)
-        with_fixture = plan(list(START004_INPUTS), event="workflow_dispatch", profile=profile)
+        with_fixture = plan(list(START004_INPUTS) + sorted(pp.CHANNELS15_INPUTS),
+                            event="workflow_dispatch", profile=profile)
         assert explicit["groups"] == with_fixture["groups"] and explicit["jobs"] == with_fixture["jobs"]
         assert not _start004_condition(observe, explicit)
+        assert all(not with_fixture["jobs"][job] for job in pp.NATIVE_WITNESSES.values())
 
 def test_start004_workflow_gates_order_and_preserves_normal_failure():
     job, steps, observe, upload = _start004_steps()

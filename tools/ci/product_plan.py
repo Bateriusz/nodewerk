@@ -52,6 +52,7 @@ CHANNELS15_INPUTS = frozenset({
     "fixtures/graphs/channels15/bwsquare-two-point-source.nwgraph",
     "fixtures/graphs/channels15/two-light-spec.json",
 })
+NATIVE_HARNESS_JOBS = ('windows-python-harness-a', 'windows-python-harness-b')
 NATIVE_RASTER_BASE = 'windows-native-raster-base'
 NATIVE_WITNESSES = {'start004': 'windows-native-start004', 'channels15': 'windows-native-channels15'}
 
@@ -63,6 +64,10 @@ def native_witness_selected(plan, role):
         sample, paths = 'theta', CHANNELS15_INPUTS
     else:
         raise ValueError('unknown native witness')
+    if plan['event'] == 'workflow_dispatch' and plan['delivery'] != 'none':
+        # Explicit historical delivery profiles do not select raster witnesses
+        # through paths. Only the ordinary comprehensive dispatch does.
+        return False
     return plan['groups']['core'] is True and (bool(plan['release_samples'].get(sample)) or bool(paths.intersection(plan['paths'])))
 
 
@@ -277,6 +282,7 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
               "nw23_comparison":comparison,"release_samples":film_samples,
               "routing_error":bad_diff or ("impact map unavailable; comprehensive safety fallback" if result.error else None)}
     jobs[NATIVE_RASTER_BASE] = groups["core"]
+    jobs.update(dict.fromkeys(NATIVE_HARNESS_JOBS, groups["core"]))
     for role, name in NATIVE_WITNESSES.items():
         jobs[name] = native_witness_selected(record, role)
     record["id"]=digest(record)
