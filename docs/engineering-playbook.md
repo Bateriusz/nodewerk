@@ -163,8 +163,7 @@ and non-gating attempt timing. Hold source, scope, runner/toolchain/cache
 and coverage comparable; measure queue-inclusive latency, critical path,
 runner-minutes and stage costs. Reject wrong-role or stale receipts and keep
 intact peer evidence without turning the overall failure green. Preserve
-inconclusive results. Follow the [CI preflight](ci/preflight.md); a named
-owner exception to the preparatory process does not apply to subsequent work.
+inconclusive results. Follow the [CI preflight](ci/preflight.md).
 
 ### D — Same source, different Windows/Linux bytes (high)
 

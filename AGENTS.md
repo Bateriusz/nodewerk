@@ -42,9 +42,7 @@ Maintain complete collected test ownership, the exact mandatory engine
 complement, independently verified attempt-bound receipts and applicable
 physical obligations. See [current routing](docs/ci-routing.md).
 
-Do not merge without explicit owner authorization. An authorized exception
-to engineering stages for a named task does not waive technical invariants,
-final review, required CI or adoption, and is not a standing exception.
+Do not merge without explicit owner authorization.
 
 ## Engineering process
 

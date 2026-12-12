@@ -72,8 +72,7 @@ separate scheduling decision, never the number of vCPUs on one VM.
 CI is shared infrastructure and must minimize time to trustworthy evidence,
 not maximize the number of jobs or checks. Follow the engineering process
 high-risk route for changes to workflows, coverage, ownership, resource
-policy, deadlines or evidence; the explicit owner exception for PR #222
-does not generalize to future work.
+policy, deadlines or evidence.
 
 Before adding or changing any job, step, test or transfer, audit all affected
 automatic and explicit routes and actual first-failure/phase timings. Identify

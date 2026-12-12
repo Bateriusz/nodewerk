@@ -74,12 +74,6 @@ risk mentioned in the issue.
 | **Standard** | A localized fix, ordinary authored scene, or bounded enhancement using existing interfaces, with understood failure and compatibility boundaries. | One focused repro/baseline or representative scene plus positive and negative checks as applicable; one small design/acceptance note, existing route, exact-head review. Escalate if reproduction exposes shared behavior or a reliable fix changes a contract. |
 | **High** | Engine architecture or operators, shared source authority, cross-platform numeric/serialization behavior, concurrency or resource or clock policy, security, CI/release/ownership changes, systemic repeated failures, or governance. | Before full implementation: a reproducible representative trace (or explicitly incomplete investigation), alternatives, affected consumers, independent Astra and Sol design review, and a recorded coordinator readiness decision. Resolve material findings. A minimal isolated repro, measurement or reversible design spike may precede the review, but is not the implementation. |
 
-An owner-directed exception to preparatory engineering stages must identify
-its named scope and what is waived. The one-off consolidated CI redesign in
-PR #222 is such an exception, not the normal high-risk route for later CI work.
-No exception to preparation implies permission to change technical acceptance,
-self-adopt governance, waive exact-head final review or merge.
-
 All merge routes retain two independent designated model approvals for the
 same exact final published revision and green applicable CI. Design approval
 does not count as final code/document approval. Separate physical or owner
@@ -235,8 +229,7 @@ independently verified FHD/QHD/UHD artifacts, not demo visual qualification.
 An exported artifact or prepared hardware bundle does not establish hardware
 acceptance. Preserve historical redelivery contracts and exact receipt identity.
 
-CI and workflow changes follow the high-risk route unless the owner explicitly
-authorizes a narrower exception for that specific work. Before implementation,
+CI and workflow changes follow the high-risk route. Before implementation,
 the author and coordinator audit the existing graph, affected ownership,
 recurrent failure classes, actual phase timings, redundant setup/build/link/
 test/transfer work and the critical path. Prefer existing generic workflow,

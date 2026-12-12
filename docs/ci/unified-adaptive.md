@@ -1,6 +1,6 @@
 # Unified adaptive CI architecture (PR #222)
 
-Implementation record for the owner-requested one-PR CI optimization, not a standing exception to the engineering process. Normative admission, deadlines, prohibitions and evidence rules are in the [CI design contract](design-contract.md); current ownership is in [routing](../ci-routing.md). Baseline #221 (e3552881e5ffd788e9cca524d0e57fef42e1f48b) includes #214. The #219 preview and additional full qualification experiment are retained outside this candidate; their earlier evidence does not qualify the new tree. #217 informs partition boundaries; its dormant experimental manifests are not copied as if they were a verified Actions graph.
+Implementation record for the unified adaptive CI architecture. Normative admission, deadlines, prohibitions and evidence rules are in the [CI design contract](design-contract.md); current ownership is in [routing](../ci-routing.md). Baseline #221 (e3552881e5ffd788e9cca524d0e57fef42e1f48b) includes #214. The #219 preview and additional full qualification experiment are retained outside this candidate; their earlier evidence does not qualify the new tree. #217 informs partition boundaries; its dormant experimental manifests are not copied as if they were a verified Actions graph.
 
 ## Executable graph
 
