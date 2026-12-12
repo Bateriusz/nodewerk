@@ -1,4 +1,5 @@
 import json
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -218,7 +219,7 @@ def test_portable_and_harness_callers_share_closed_workflows():
     portable = (ROOT / ".github/workflows/ci-portable-shard.yml").read_text(encoding="utf-8")
     harness = (ROOT / ".github/workflows/ci-windows-harness.yml").read_text(encoding="utf-8")
     for role in transfer.partition.ROLES:
-        caller = ci.split("\n  " + role + ":\n", 1)[1].split("\n  ", 1)[0]
+        caller = re.split(r"(?m)^  [a-z][a-z0-9-]+:\s*$", ci.split("\n  " + role + ":\n", 1)[1], maxsplit=1)[0]
         assert "uses: ./.github/workflows/ci-portable-shard.yml" in caller
         assert "role: " + role in caller and "needs: [plan, portable-prep]" in caller
         assert "producers: ${{ toJSON(needs) }}" in caller
@@ -228,7 +229,7 @@ def test_portable_and_harness_callers_share_closed_workflows():
     assert "if: inputs.role == 'portable-debris'" in portable
     assert 'portable_lane shard --role "$SHARD_ROLE"' in portable
     for role in ("windows-python-harness-a", "windows-python-harness-b"):
-        caller = ci.split("\n  " + role + ":\n", 1)[1].split("\n  ", 1)[0]
+        caller = re.split(r"(?m)^  [a-z][a-z0-9-]+:\s*$", ci.split("\n  " + role + ":\n", 1)[1], maxsplit=1)[0]
         assert "uses: ./.github/workflows/ci-windows-harness.yml" in caller
         assert "role: " + role in caller and "needs: [plan]" in caller
     assert "receipt --job $env:HARNESS_ROLE" in harness

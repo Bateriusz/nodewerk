@@ -277,7 +277,7 @@ def test_workflows_route_heavy_pr_jobs_and_cache_portable_payloads():
         for role, job in product_plan.NATIVE_WITNESSES.items():
             assert job not in actual["jobs"] and not product_plan.native_witness_selected(actual, role)
         # Compare the original benchmark inventory without the new lanes.
-        provisioned=[lane for lane in ordinary if actual["jobs"][lane]]
+        provisioned=[lane for lane in ("windows-production", "windows-authoring", "windows-film", "windows-native-proofs") if actual["jobs"][lane]]
         assert provisioned==case["provisioned_windows_jobs"]
         assert len(provisioned)==case["provisioned_windows_lanes"]
         assert {g for g,enabled in actual["groups"].items() if enabled}==set(case["groups"])

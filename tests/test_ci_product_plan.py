@@ -507,7 +507,9 @@ def test_nw23_comparison_is_one_shared_link_and_one_scoped_bundle(tmp_path):
     assert subprocess.run(["bash","-c",command],env={**env,"PLAN_RESULT":"success"}).returncode==0
     assert verdict.index("product_plan.py verdict") < verdict.index("actions/download-artifact")
     assert verdict.index("cube_delivery.py verify-set") < verdict.index("nw23_dxr.py bundle-receipt")
-    assert "HISTORICAL_NW23_SKIP" in verdict and 'value.pop("windows-nw23-proof")["result"]=="skipped"' in verdict
+    assert '"windows-nw23-proof", "windows-whole-film-proof"' in verdict
+    assert 'mode != "v1" or os.environ["EXPLICIT_SOURCE"] != "true"' in verdict
+    assert 'needs.pop(role, {}).get("result") != "skipped"' in verdict
     assert legacy_plan(["tools/nw23_ray_sources.py"])["cube_player"]
     assert legacy_plan(["tools/nw23_warp_fixture.py"])["cube_player"]
     assert not plan(["tools/nw23_ray_sources.py"])["cube_player"]
@@ -1910,8 +1912,8 @@ def test_ordinary_integration_never_builds_shipping_demos_even_on_fallback():
 
 def test_split_windows_share_exact_command_bodies_without_changing_role_ownership():
     ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-    anchors = re.findall(r"(?m)^      run: &(ci_[a-z0-9_]+) \\|[-+]?\\s*$", ci)
-    aliases = re.findall(r"(?m)^      run: \\*(ci_[a-z0-9_]+)\\s*$", ci)
+    anchors = re.findall(r"(?m)^      run: &(ci_[a-z0-9_]+) \|[-+]?\s*$", ci)
+    aliases = re.findall(r"(?m)^      run: \*(ci_[a-z0-9_]+)\s*$", ci)
     assert len(anchors) == len(set(anchors)) >= 20
     assert set(anchors) == set(aliases)
     for name in aliases:
@@ -1923,8 +1925,8 @@ def test_split_windows_share_exact_command_bodies_without_changing_role_ownershi
         ("windows-release-samples", "windows-release-samples-extra", "release_samples"),
     ):
         def block(role):
-            return re.split(r"(?m)^  [a-z][a-z0-9-]+:\\s*$",
-                            ci.split("\\n  " + role + ":\\n", 1)[1], maxsplit=1)[0]
+            return re.split(r"(?m)^  [a-z][a-z0-9-]+:\s*$",
+                            ci.split("\n  " + role + ":\n", 1)[1], maxsplit=1)[0]
         assert "&ci_" + prefix + "_" in block(primary)
         assert "*ci_" + prefix + "_" in block(split)
         assert "receipt --job " + split in block(split)

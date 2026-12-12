@@ -4333,7 +4333,6 @@ jobs:
         GH_TOKEN: ${{ github.token }}
         PORTABLE_MODE: ${{ needs.plan.outputs.portable-mode }}
         EXPLICIT_SOURCE: ${{ inputs.source != '' }}
-        HISTORICAL_NW23_SKIP: ${{ inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-nw23-proof":') && needs.windows-nw23-proof.result == 'skipped' }}
     - name: Verify attempt-bound portable aggregate before downstream proof
       if: needs.plan.outputs.portable-mode == 'v2' && fromJSON(needs.plan.outputs.plan).jobs['portable-contracts']
       run: |
