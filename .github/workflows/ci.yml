@@ -3617,7 +3617,7 @@ jobs:
         "selected=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
         $dxc = (Get-Command dxc -ErrorAction Stop).Source
         "attempted=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
-        python tools/ci/start004_projection_native.py --reader-receipt "$env:RUNNER_TEMP/bunt-raster-native/receipt.json" --revision $env:CI_REVISION --dxc $dxc --out "$env:RUNNER_TEMP/start004-projection-native"
+        python tools/ci/start004_projection_native.py --reader-receipt "$env:RUNNER_TEMP/bunt-raster-native/receipt.json" --revision $env:CI_REVISION --dxc $dxc --out "$env:RUNNER_TEMP/start004-projection-native" --native-phase-progress
         exit $LASTEXITCODE
     - name: Retain start004 projection observations and their first failure
       if: >-
