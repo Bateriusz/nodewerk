@@ -477,6 +477,25 @@ def reject_compiled_donor(actual, target, donor, verify, *, allow_dev=False):
                 actual_sha256=sha(stale.shaders[target - 1].blob), expected_sha256=sha(actual.shaders[target - 1].blob))
 
 
+def observed_dxc(observer, phase, *, role, unit):
+    """Use the original command and deadline; observe a closed child identity."""
+    def run(args, **kwargs):
+        with progress.span(observer, phase, role=role, unit=unit):
+            return host.command(args, observer=observer, **kwargs)
+    return run
+
+
+def dxc_kwargs(observer, phase, *, role, unit):
+    return {} if observer is None else {
+        "run": observed_dxc(observer, phase, role=role, unit=unit)}
+
+
+def dxc_replay_kwargs(observer, compile_phase, dump_phase, *, role, unit):
+    return {} if observer is None else {
+        "run": observed_dxc(observer, compile_phase, role=role, unit=unit),
+        "dump_run": observed_dxc(observer, dump_phase, role=role, unit=unit)}
+
+
 def compile_windows_source(shader, stem, folder, dxc, *, measurement=None, run=None):
     folder.mkdir()
     source, expected = folder / (stem + ".hlsl"), folder / (stem + ".dxil")
@@ -506,12 +525,12 @@ def dumped_role(shader, blob, folder, dxc, *, run=None):
                    group=shader.thread_group, family=shader.family)
 
 
-def windows_role(shader, blob, stem, folder, dxc, *, run=None):
+def windows_role(shader, blob, stem, folder, dxc, *, run=None, dump_run=None):
     """Same pinned Windows compiler, fresh source replay; no Linux tool setup."""
     expected = compile_windows_source(shader, stem, folder, dxc, run=run)
     (folder / "actual.dxil").write_bytes(blob)
     require_role_bytes(expected, blob)
-    ir = dumped_role(shader, blob, folder, dxc, run=run)
+    ir = dumped_role(shader, blob, folder, dxc, run=run if dump_run is None else dump_run)
     return dict(hlsl_sha256=shader.hlsl_sha256, windows_dxil_sha256=sha(blob), checked_ir_sha256=sha(ir),
                 entry=shader.entry_point, target=shader.target)
 
@@ -632,7 +651,7 @@ def output_ir(ir, layer=None):
     return dict(metrics, table_keys=count, table_bytes=8 * count, max_probes=12)
 
 
-def windows_output_role(shader, record, shader_id, scene, folder, dxc):
+def windows_output_role(shader, record, shader_id, scene, folder, dxc, *, observer=None, role=None):
     """Bind the ordinary-package output to exact fresh pinned-source replay."""
     from film_screen_layers_hlsl import shader_source
 
@@ -640,10 +659,12 @@ def windows_output_role(shader, record, shader_id, scene, folder, dxc):
          and record.target == shader.target == "cs_6_0" and shader.thread_group == (8, 8, 1),
          "actual-color output role identity differs")
     compact_timing = {}
-    replay = compile_windows_source(shader, "compact", folder, dxc, measurement=compact_timing)
+    replay = compile_windows_source(shader, "compact", folder, dxc, measurement=compact_timing,
+                                    **dxc_kwargs(observer, "dxc-compact-compile", role=role, unit=shader_id))
     (folder / "actual.dxil").write_bytes(record.blob)
     need(replay == record.blob, "ordinary actual-color output differs from pinned source replay")
-    current = dumped_role(shader, record.blob, folder, dxc)
+    current = dumped_role(shader, record.blob, folder, dxc,
+                          **dxc_kwargs(observer, "dxc-compact-dump", role=role, unit=shader_id))
     layer, = scene.layers
     compact = output_ir(current, layer)
     w, h = scene.viewport[-2:]
@@ -654,8 +675,10 @@ def windows_output_role(shader, record, shader_id, scene, folder, dxc):
     before = replace(shader, hlsl=shader.hlsl.replace(selected, legacy, 1))
     before_dir = folder / "tree-reference"
     tree_timing = {}
-    before_blob = compile_windows_source(before, "tree", before_dir, dxc, measurement=tree_timing)
-    before_ir = dumped_role(before, before_blob, before_dir, dxc)
+    before_blob = compile_windows_source(before, "tree", before_dir, dxc, measurement=tree_timing,
+                                         **dxc_kwargs(observer, "dxc-tree-compile", role=role, unit=shader_id))
+    before_ir = dumped_role(before, before_blob, before_dir, dxc,
+                            **dxc_kwargs(observer, "dxc-tree-dump", role=role, unit=shader_id))
     tree = output_ir(before_ir)
 
     def measured(metrics, source, blob, ir):
@@ -913,7 +936,8 @@ def run(args, receipt, *, observer=None):
             with progress.span(observer, "dxc-output-role", role=role, unit=shader_id, deadline=deadline):
                 receipt["windows_output_roles"][role] = windows_output_role(
                     source[shader_id - 1], models[role].shaders[shader_id - 1], shader_id, scene,
-                    args.out / (role + "-output-role-" + str(shader_id)), args.dxc)
+                    args.out / (role + "-output-role-" + str(shader_id)), args.dxc,
+                    **({} if observer is None else {"observer": observer, "role": role}))
         receipt["phase"] = "Windows generated material role inspection"
         with progress.span(observer, "source-negatives", deadline=deadline):
             negatives, mutations = source_role_negatives(legacy, originals, generated[direct_ids[0] - 1].hlsl)
@@ -924,12 +948,17 @@ def run(args, receipt, *, observer=None):
             for i in ids:
                 with progress.span(observer, "dxc-material-replay", role=role, unit=i, deadline=deadline):
                     result = windows_role(shaders[i - 1], models[role].shaders[i - 1].blob, stems[i],
-                                          args.out / (role + "-role-" + str(i)), args.dxc)
+                                          args.out / (role + "-role-" + str(i)), args.dxc,
+                                          **dxc_replay_kwargs(observer, "dxc-material-compile", "dxc-material-dump",
+                                                              role=role, unit=i))
                     receipt["windows_roles"].append(dict(role=role, shader_id=i, **result))
         tracked = models["direct"].shaders[direct_ids[0] - 1].blob
         for control, (name, shader) in zip(negatives, mutations, strict=True):
             with progress.span(observer, "dxc-negative-replay", role="direct", deadline=deadline):
-                mutated = compile_windows_source(shader, "raster-" + str(direct_ids[0]), args.out / ("negative-" + name), args.dxc)
+                operation = {"whole-period": "dxc-negative-period-compile",
+                             "clock": "dxc-negative-clock-compile"}.get(name, "dxc-negative-compile")
+                mutated = compile_windows_source(shader, "raster-" + str(direct_ids[0]), args.out / ("negative-" + name),
+                                                 args.dxc, **dxc_kwargs(observer, operation, role="direct", unit=direct_ids[0]))
                 reject_role_mutation(tracked, mutated)
                 control.update(windows_dxil_sha256=sha(mutated), compiled_role_rejected=True)
         # Select the actual pass-0 role independently of its bytes, then use
@@ -964,7 +993,9 @@ def run(args, receipt, *, observer=None):
             for slot in ids:
                 with progress.span(observer, "dxc-spatial-replay", role=role, unit=slot, deadline=deadline):
                     result = windows_role(shaders[slot - 1], model.shaders[slot - 1].blob, stems[slot],
-                                          args.out / (role + "-spatial-role-" + str(slot)), args.dxc)
+                                          args.out / (role + "-spatial-role-" + str(slot)), args.dxc,
+                                          **dxc_replay_kwargs(observer, "dxc-spatial-compile", "dxc-spatial-dump",
+                                                              role=role, unit=slot))
                     replayed[slot] = model.shaders[slot - 1].blob
                     receipt["windows_spatial_roles"].append(dict(role=role, shader_id=slot, stem=stems[slot], **result))
             with progress.span(observer, "source-negatives", role=role, deadline=deadline):
