@@ -9,6 +9,12 @@ job graph. Record the following in the PR before hosted qualification:
   builds/links, execution and transfers across all affected routes. Reuse
   existing shared definitions and verified outputs; justify any additional
   job/runner with true dependencies, cost and retained independent evidence.
+  Check the actual target closure of each CMake build against the subsequent
+  predicates, including all independent A/B and Debug arms. For same-tree
+  work combine compatible Ninja targets; for disjoint roots check their
+  shared CPU/RAM pool, nested child budgets and exact success results.
+  Verify whole-film/single-target linker budgets and multi-target link caps
+  without changing shipping LTO, hardening or independent proof semantics.
   No per-task or demo workflow, copied diagnostic lane, or permanent benchmark
   matrix. Use the existing explicit dispatches and timing report.
 - [ ] Record distinct justified job, phase, command and transfer budgets;

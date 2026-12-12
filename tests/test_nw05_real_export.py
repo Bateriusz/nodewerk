@@ -286,6 +286,7 @@ def test_unused_nw06_runtime_is_absent_from_legacy_real_pe(
         byte_ceiling=64 * 1024 * 1024,
         memory_budget=512 * 1024 * 1024,
         player_template=str(template),
+        specialized_build_root=str(tmp_path / "legacy-link"),
     )
     result = nw05_export.export_graph(
         PROCEDURAL,
@@ -351,6 +352,7 @@ def test_unused_nw06_runtime_is_absent_from_legacy_real_pe(
         enabled_source,
         enabled_manifest,
         nwp.COMMON_PROFILE_ID,
+        build_root_override=Path(settings.specialized_build_root),
     )
     for marker in runtime_markers:
         assert marker in enabled_pe

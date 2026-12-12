@@ -738,7 +738,12 @@ jobs:
       if: fromJSON(needs.plan.outputs.plan).release_template || !fromJSON(needs.plan.outputs.plan).cube_player
       shell: pwsh
       run: |
-        cmake --build --preset nw07-release --target nw_procedural_image_player
+        $targets = @("nw_procedural_image_player")
+        $plan = $env:PLAN | ConvertFrom-Json
+        if ($plan.hosted_render_policy -eq 'bounded-v1' -and ($plan.groups.studio -or $plan.groups.geometry -or $plan.groups.compact -or $plan.groups.film -or $plan.groups.reconstruction)) {
+          $targets += "nw_graph_cli"
+        }
+        cmake --build --preset nw07-release --target @targets
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         $template = Join-Path $PWD "build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe"
         if (-not (Test-Path $template -PathType Leaf)) {
@@ -750,7 +755,11 @@ jobs:
           Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
     - name: Build shared canonical graph digest CLI once
       if: fromJSON(needs.plan.outputs.plan).hosted_render_policy == 'bounded-v1' && (fromJSON(needs.plan.outputs.plan).groups.studio || fromJSON(needs.plan.outputs.plan).groups.geometry || fromJSON(needs.plan.outputs.plan).groups.compact || fromJSON(needs.plan.outputs.plan).groups.film || fromJSON(needs.plan.outputs.plan).groups.reconstruction)
-      run: cmake --build --preset nw07-release --target nw_graph_cli
+      shell: pwsh
+      run: |
+        if (-not (Test-Path "build/nw07-release/nw_graph_cli.exe" -PathType Leaf)) {
+          throw "Shared canonical graph digest CLI missing from release build"
+        }
     - name: Stage shared release template and generated shader headers
       run: python tools/ci/release_inputs.py stage build/nw07-release build/ci-release-template
       env:
@@ -1569,6 +1578,10 @@ jobs:
     - name: Build generic and frozen package-player fixtures
       shell: pwsh
       run: |
+        if ("${{ inputs.source }}" -eq "" -and ($env:PLAN | ConvertFrom-Json).hosted_render_policy -eq 'bounded-v1') {
+          python tools/ci/independent_builds.py package-fixtures
+          exit $LASTEXITCODE
+        }
         # Mirror the nw07-release preset's pinned MSVC toolchain and release
         # cache settings; without the toolchain file the bootstrapped runner
         # selects clang++ and links forbidden dynamic MSVC runtime imports.
@@ -1723,8 +1736,8 @@ jobs:
       if: ${{ !fromJSON(needs.plan.outputs.plan).jobs['windows-authoring-compact'] && (fromJSON(needs.plan.outputs.plan).groups.compact) }}
     - name: Build release player template and clean-system fixture
       run: |-
-        cmake --build build/compact-on --target nw_procedural_image_player
-        cmake --build build/compact-on --target nw_package_player_fixture
+        cmake --build build/compact-on --target nw_procedural_image_player nw_package_player_fixture
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       if: ${{ !fromJSON(needs.plan.outputs.plan).jobs['windows-authoring-compact'] && (fromJSON(needs.plan.outputs.plan).groups.compact) }}
     - name: Export canonical NW-07 proof and compact candidate
       shell: pwsh
@@ -3227,7 +3240,7 @@ jobs:
       shell: pwsh
       run: &ci_neutral_raster_23 |
         cmake --preset clang-cl-dev
-        cmake --build build/clang-cl-dev --target nw_package_player_fixture nodewerkc nw_graph_cli
+        cmake --build build/clang-cl-dev --target nw_package_player_fixture nodewerkc nw_graph_cli nw06_capability_check
 
         # nw03_compiler.py intentionally keeps its frozen NW-07 compiler
         # discovery contract. On GitHub's Windows image, generic "c++" maps
@@ -3360,10 +3373,10 @@ jobs:
         $ninja = (Get-Command ninja.exe -ErrorAction Stop).Source
         cmake -S src/nw11 -B build/nw11-experiments -G Ninja "-DCMAKE_BUILD_TYPE=Release" "-DCMAKE_CXX_COMPILER=$cl" "-DCMAKE_MAKE_PROGRAM=$ninja" "-DNW11_DXC_EXECUTABLE=$dxc"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      if: fromJSON(needs.plan.outputs.plan).groups.gpu
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu && (inputs.source != '' || fromJSON(needs.plan.outputs.plan).hosted_render_policy != 'bounded-v1')
     - name: Build capability probe and experiment executables
       run: cmake --build build/nw11-experiments --target nw11_capability_probe nw11_common_baseline nw11_common_analytic nw11_fallback_common nw11_fallback_analytic nw11_optional_mesh nw11_optional_ray
-      if: fromJSON(needs.plan.outputs.plan).groups.gpu
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu && (inputs.source != '' || fromJSON(needs.plan.outputs.plan).hosted_render_policy != 'bounded-v1')
     - name: Independently rebuild native artifacts with the pinned toolchain
       shell: pwsh
       run: |
@@ -3374,7 +3387,10 @@ jobs:
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         cmake --build build/nw11-rebuild --target nw11_capability_probe nw11_common_baseline nw11_common_analytic nw11_fallback_common nw11_fallback_analytic nw11_optional_mesh nw11_optional_ray
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      if: fromJSON(needs.plan.outputs.plan).groups.gpu
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu && (inputs.source != '' || fromJSON(needs.plan.outputs.plan).hosted_render_policy != 'bounded-v1')
+    - name: Build both independent NW-11 arms under the shared runner budget
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu && inputs.source == '' && fromJSON(needs.plan.outputs.plan).hosted_render_policy == 'bounded-v1'
+      run: python tools/ci/independent_builds.py nw11
     - name: Launch every artifact in self-check mode
       shell: pwsh
       run: |
@@ -3547,18 +3563,26 @@ jobs:
         Copy-Item (Join-Path (Split-Path $dxc -Parent) "*") $dxcDir -Recurse -Force
 
         $env:NW05_RUNTIME_BUNDLE_OUTPUT = $nw05Dir
-        python "$proofLauncher" --exec generated.nw05-real-pe python -m pytest tests/test_nw05_real_export.py -v
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
         $env:NW09_REQUIRE_REAL_PLAYER = "1"
         $env:NW09_REAL_PLAYER_BUILD_OUTPUT = (Join-Path $nw09Dir "stateful.exe")
-        python "$proofLauncher" --exec generated.nw09-real-pe python -m pytest -v tests/test_nw09_review_fixes.py::test_real_generated_stateful_player_launches_with_link_metadata
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-        $exampleScope = @()
-        if (($env:PLAN | ConvertFrom-Json).hosted_render_policy -eq 'bounded-v1') { $exampleScope += '--engine-only' }
-        python "$proofLauncher" tools/nw09_ci_examples.py --player-template $env:NW05_REAL_PLAYER_TEMPLATE --output-dir $examplesDir --dxc $dxc --skip-smoke-launch @exampleScope
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        if ("${{ inputs.source }}" -eq "" -and ($env:PLAN | ConvertFrom-Json).hosted_render_policy -eq 'bounded-v1') {
+          python tools/ci/independent_builds.py runtime-smoke --examples $examplesDir --dxc $dxc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        } else {
+          $env:NW05_RUNTIME_BUNDLE_OUTPUT = $nw05Dir
+          python "$proofLauncher" --exec generated.nw05-real-pe python -m pytest tests/test_nw05_real_export.py -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  
+          $env:NW09_REQUIRE_REAL_PLAYER = "1"
+          $env:NW09_REAL_PLAYER_BUILD_OUTPUT = (Join-Path $nw09Dir "stateful.exe")
+          python "$proofLauncher" --exec generated.nw09-real-pe python -m pytest -v tests/test_nw09_review_fixes.py::test_real_generated_stateful_player_launches_with_link_metadata
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  
+          $exampleScope = @()
+          if (($env:PLAN | ConvertFrom-Json).hosted_render_policy -eq 'bounded-v1') { $exampleScope += '--engine-only' }
+          python "$proofLauncher" tools/nw09_ci_examples.py --player-template $env:NW05_REAL_PLAYER_TEMPLATE --output-dir $examplesDir --dxc $dxc --skip-smoke-launch @exampleScope
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        }
 
         $manifestFiles = @()
         foreach ($file in @(Get-ChildItem $root -File -Recurse | Sort-Object FullName)) {
@@ -4863,8 +4887,8 @@ jobs:
       if: fromJSON(needs.plan.outputs.plan).groups.compact
     - name: Build release player template and clean-system fixture
       run: |-
-        cmake --build build/compact-on --target nw_procedural_image_player
-        cmake --build build/compact-on --target nw_package_player_fixture
+        cmake --build build/compact-on --target nw_procedural_image_player nw_package_player_fixture
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       if: fromJSON(needs.plan.outputs.plan).groups.compact
     - name: Locate authenticated release-template
       run: python tools/ci/wait_oracle.py release-template

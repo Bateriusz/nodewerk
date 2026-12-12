@@ -91,10 +91,16 @@ def build_one(revision: str, worktree: Path, destination: Path, dxc: str, *,
                                            cwd=worktree, text=True).strip()
         if observed != revision:
             raise ValueError("worktree revision mismatch")
+        jobs, link_budget = 2, []
+        if os.name == "nt" and os.environ.get("GITHUB_ACTIONS") == "true" and revision == git_sha("HEAD"):
+            from ci.runner_budget import hosted_build_slots
+            jobs = hosted_build_slots()
+            link_budget = ["-DNW_CI_SINGLE_LINK_TARGET=nw_procedural_image_player",
+                           f"-DNW_CI_SINGLE_LINK_THREADS={jobs}"]
         run(["cmake", "--preset", "nw07-release",
-             "-DNW10_COMPACT_PACKAGE=OFF", "-DNW_ENFORCE_PINNED_TOOLCHAIN=ON"], worktree)
+             "-DNW10_COMPACT_PACKAGE=OFF", "-DNW_ENFORCE_PINNED_TOOLCHAIN=ON", *link_budget], worktree)
         run(["cmake", "--build", "--preset", "nw07-release",
-             "--target", "nw_procedural_image_player", "--parallel", "2"], worktree)
+             "--target", "nw_procedural_image_player", "--parallel", str(jobs)], worktree)
         template = worktree / "build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe"
         artifact = worktree / "build/nw11-common-proof/export"
         report_path = worktree / "build/nw11-common-proof/export-report.json"

@@ -366,6 +366,39 @@ def test_runtime_split_helpers_preserve_build_and_launch_phases():
     assert "NW09_REAL_PLAYER_RUNTIME_INPUT" in nw09
     assert "--skip-smoke-launch" in examples
     assert "--smoke-only" in examples
+    # Exercise the actual shared scheduler, not just worker-count arithmetic.
+    from threading import Barrier, Lock
+    both = Barrier(2, timeout=5)
+    lock = Lock()
+    active = 0
+    peak = 0
+
+    def work(slots):
+        nonlocal active, peak
+        with lock:
+            active += slots
+            peak = max(peak, active)
+        both.wait()
+        with lock:
+            active -= slots
+        return slots
+
+    assert runner_budget.run_independent([("a", work), ("b", work)], total=4) == [2, 2]
+    assert peak == 4 and active == 0
+    assert runner_budget.run_independent([("a", lambda slots: slots), ("b", lambda slots: slots)],
+                                         total=1) == [1, 1]
+    with pytest.raises(ValueError, match="duplicate independent"):
+        runner_budget.run_independent([("a", work), ("a", work)], total=4)
+    def failed(slots):
+        raise RuntimeError("real build failure")
+    with pytest.raises(RuntimeError, match="real build failure"):
+        runner_budget.run_independent([("bad", failed)], total=1)
+
+    assert "NW01_FIXTURE_TARGETS" in nw01 and "_prepare_hosted_fixture_builds" in nw01
+    assert '"--target",\n                            *NW01_FIXTURE_TARGETS' in nw01
+    assert "independent_builds.py nw11" in workflow
+    assert "independent_builds.py package-fixtures" in workflow
+    assert "independent_builds.py runtime-smoke" in workflow
 
 
 def test_windows_full_pytest_is_not_duplicated():

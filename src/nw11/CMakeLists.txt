@@ -241,6 +241,11 @@ function(nw11_add_renderer target_name variant baseline_kind)
     if(MSVC)
         target_compile_options(${target_name} PRIVATE /W4 /permissive- /EHsc /Gy /Gw /Zc:inline /guard:cf /Brepro /O1 /Os /GL)
         target_link_options(${target_name} PRIVATE /OPT:REF /OPT:ICF /Brepro /INCREMENTAL:NO /DYNAMICBASE /HIGHENTROPYVA /NXCOMPAT /guard:cf /LTCG)
+        # Each independent NW-11 arm has its own Ninja allocation. Multiple
+        # executable targets may link concurrently within that allocation.
+        if(NW_CI_NW11_BOUNDED_LINKS AND "$ENV{GITHUB_ACTIONS}" STREQUAL "true")
+            target_link_options(${target_name} PRIVATE /CGTHREADS:1 /TIME)
+        endif()
     endif()
 endfunction()
 

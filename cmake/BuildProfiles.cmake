@@ -198,9 +198,9 @@ function(nw_apply_player_profile target_name)
                 )
             endif()
         endif()
-        # Ninja already schedules independent link targets. A single target
-        # export is the only lane admitted to consume its whole child budget;
-        # other links use one backend slot to avoid nested CPU multiplication.
+        # Ninja already schedules independent link targets. Only an explicitly
+        # isolated single-target owner may consume its whole child budget;
+        # multi-target builds use one backend slot to avoid nested CPU multiplication.
         if("$ENV{GITHUB_ACTIONS}" STREQUAL "true")
             set(_nw_link_threads 1)
             if(target_name STREQUAL "nw05_generated_player" AND DEFINED NW_CI_SPECIALIZED_LINK_THREADS)
@@ -208,6 +208,17 @@ function(nw_apply_player_profile target_name)
                     message(FATAL_ERROR "invalid specialized link CPU budget")
                 endif()
                 set(_nw_link_threads "${NW_CI_SPECIALIZED_LINK_THREADS}")
+            endif()
+            if(DEFINED NW_CI_SINGLE_LINK_TARGET AND target_name STREQUAL NW_CI_SINGLE_LINK_TARGET)
+                if(NOT target_name MATCHES "^(nw_film_player|nw_procedural_image_player|nw_package_player_fixture)$"
+                   OR NOT DEFINED NW_CI_SINGLE_LINK_THREADS
+                   OR NOT NW_CI_SINGLE_LINK_THREADS MATCHES "^[1-9][0-9]*$")
+                    message(FATAL_ERROR "invalid isolated single-target link budget")
+                endif()
+                set(_nw_link_threads "${NW_CI_SINGLE_LINK_THREADS}")
+            endif()
+            if(DEFINED ENV{NW_CI_CPU_SLOTS} AND _nw_link_threads GREATER "$ENV{NW_CI_CPU_SLOTS}")
+                message(FATAL_ERROR "link budget exceeds assigned child CPU slots")
             endif()
             if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
                 target_link_options(${target_name} PRIVATE /TIME)

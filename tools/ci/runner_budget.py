@@ -7,6 +7,10 @@ import os
 from pathlib import Path
 import re
 import sys
+import time
+from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
+from queue import Queue
+from threading import Event
 
 try:
     from . import portable_cpu
@@ -61,6 +65,63 @@ def hosted_build_slots():
     print(f"CI concurrent build allocation: CPU={slots} slots={effective} "
           f"RAM_total={host.ram_total_bytes} RAM_available={host.ram_available_bytes}",flush=True)
     return effective
+
+
+def run_independent(tasks, *, max_workers=None, total=None):
+    """Schedule disjoint build owners with positive, non-overlapping CPU budgets.
+
+    Each (label, callable) receives its child slot count. The callable must
+    use private mutable state and pass child_environment(slots) to subprocesses
+    (or an equivalent scoped explicit budget). No global environment changes.
+    Drain active work before releasing directories, including on failure.
+    """
+    tasks = tuple(tasks)
+    if not tasks:
+        raise ValueError("independent build batch is empty")
+    if len({name for name, _ in tasks}) != len(tasks):
+        raise ValueError("duplicate independent build owner")
+    limit = len(tasks) if max_workers is None else max_workers
+    if type(limit) is not int or limit < 1:
+        raise ValueError("invalid independent build worker limit")
+    total = hosted_build_slots() if total is None else total
+    budgets = partition_slots(total, min(limit, len(tasks)))
+    available = Queue()
+    for slots in budgets:
+        available.put(slots)
+    stop = Event()
+
+    def invoke(task):
+        name, action = task
+        if stop.is_set():
+            return None
+        slots = available.get()
+        began = time.monotonic()
+        print(f"START CI build {name} slots={slots}", flush=True)
+        try:
+            result = action(slots)
+        except BaseException:
+            stop.set()
+            print(f"FAIL CI build {name} elapsed={time.monotonic()-began:.3f}s", flush=True)
+            raise
+        else:
+            print(f"END CI build {name} elapsed={time.monotonic()-began:.3f}s", flush=True)
+            return result
+        finally:
+            available.put(slots)
+
+    print(f"CI independent build allocation: total={total} workers={len(budgets)} budgets={budgets}", flush=True)
+    with ThreadPoolExecutor(max_workers=len(budgets), thread_name_prefix="ci-build") as pool:
+        futures = [pool.submit(invoke, task) for task in tasks]
+        try:
+            done, _ = wait(futures, return_when=FIRST_EXCEPTION)
+            for future in futures:
+                if future in done:
+                    future.result()
+            return [future.result() for future in futures]
+        finally:
+            stop.set()
+            for future in futures:
+                future.cancel()
 
 
 def child_environment(slots):

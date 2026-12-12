@@ -285,12 +285,29 @@ On the split compact owner, configure and build its independent decoder-on
 template and package fixture before waiting for authenticated canonical and
 release-template inputs. Do not execute exports, package comparisons or
 linker controls until the required immutable inputs have been verified.
-Current ordinary NW-01 BuildChecks keep the existing qualification routing
-and run independent clean A/B builds concurrently, at most two per runner
-with a partition of the detected CPU budget, reduced when measured available
-RAM requires it; compare and write evidence
-serially after both builds succeed. Explicit historical and physical checks
-retain the serial route. Do not share independent arm caches or build trees.
+Current ordinary NW-01 BuildChecks keep qualification routing but schedule all
+six independent Clang/MSVC Release A/B and Debug fixture builds in one
+CPU/RAM-bounded pool. Build only the three actual NW-01 proof targets:
+empty player, clear/present and compute shader. Preserve both independent
+release arms, both debug-symbol checks, shader/PE/ledger and failure-recovery
+predicates. The current native raster, runtime-smoke, release and authoring
+owners compile their actual engine targets; the native raster owner also
+builds the capability checker. Do not infer procedural-player reproducibility
+from a default build whose comparator never included that binary.
+Compare and write evidence serially from the completed current-attempt
+arms; a failed/missing arm cannot be replaced. Historical and physical checks
+retain the original default-target route. Do not share independent arm caches
+or build trees.
+
+The same measured pool schedules independent NW-11 build roots, the generic
+and frozen package fixtures, and private build-only NW-05/NW-09 runtime
+inputs. The runtime pool requires all four exact pytest results and stages
+the existing complete payload before native runtime execution. Keep WARP
+and runtime checks serial in their existing owners. Combine independent
+targets in one Ninja invocation when they use the same configuration, rather
+than configuring a second build or serializing their target graphs. Keep
+release-sample exports serial within their reused resource/configuration tree;
+do not duplicate the whole runtime per sample merely to parallelize the loop.
 The four bounded closed-section package compilations use disjoint caches,
 CPU-partitioned workers and deterministic case order. The six native
 readbacks remain sequential, and compilation and capture timing is recorded
@@ -332,9 +349,11 @@ specialized exporter only admits that template inside the nonshipping
 functional proof scope; release-input transfer refuses it. Real production
 exports, native UHD inspection, PE-size/elimination evidence, explicit
 qualification and shipping retain the pinned release toolchain and LTCG.
-MSVC /TIME is visible in hosted build logs; single-target generated links
-receive the parent-assigned build CPU budget (MSVC /CGTHREADS max 8), whereas
-independent Ninja link targets use one internal backend slot. Existing Clang
+MSVC /TIME is visible in hosted build logs; single-target generated, whole-film and explicitly isolated template/fixture
+links receive the parent-assigned build CPU/RAM budget (MSVC /CGTHREADS max 8),
+whereas independent multi-target Ninja links (including NW-11) use one
+internal backend slot. Whole-film and native audio builds use detected
+child allocations rather than hard-coded two-job limits. Existing Clang
 ThinLTO builds use bounded backend threads and a private build-tree cache;
 never transfer a warm cache between independent proof arms. Do not select
 MSVC incremental LTCG for shipping or replace the pinned toolchain based on
