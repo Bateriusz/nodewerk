@@ -88,7 +88,10 @@ def json_object(payload: bytes) -> dict:
         return result
     def reject(constant):
         raise HandoffError(f"nonfinite JSON number: {constant}")
-    value = json.loads(payload, object_pairs_hook=unique, parse_constant=reject)
+    try:
+        value = json.loads(payload, object_pairs_hook=unique, parse_constant=reject)
+    except RecursionError as error:
+        raise HandoffError("JSON nesting exceeds decoder limit") from error
     if not isinstance(value, dict):
         raise HandoffError("expected a JSON object")
     return value
