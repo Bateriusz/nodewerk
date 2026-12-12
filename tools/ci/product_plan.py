@@ -259,6 +259,19 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
                                        explicit=(event=="workflow_dispatch" and profile!="none"))
     if not (event=="workflow_dispatch" and profile!="none"):
         film_samples.update((slug,release_catalog[slug]) for slug in removed.values())
+    # Owner policy: ordinary integration qualifies the reusable engine. The
+    # Production Demos workflow independently enumerates every registered
+    # shipping target after integration. Keep catalog/ancestry validation above,
+    # explicit artifact delivery and the exact historic NW23 comparison route.
+    # Do not let an authored-only edit select the expensive full demo build.
+    engine_only = not legacy_demo and profile == "none" and nw23_head is None
+    if engine_only:
+        cube_player = False
+        targets = [target for target in targets if target["manifest"].startswith("fixtures/")]
+        if groups["native"] and not targets:
+            groups["native"] = False
+        film_samples = {slug: target for slug, target in film_samples.items()
+                        if release_samples.engine_fixture(slug, target)}
     if film_samples:
         groups["portable"]=True
         docs=False

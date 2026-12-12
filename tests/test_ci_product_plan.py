@@ -362,7 +362,9 @@ def test_nw20_graph_and_data_select_one_whole_film_without_standalone_roles():
     for path in (registered["graph"],registered["score"],registered["titles"],registered["outro_glyphs"],
                  "productions/nw20/c_pre_d.geometry.json","productions/nw20/c_pre_f.scene.json",
                  "productions/nw20/c_break.production.json","docs/nw20/playback.md"):
-        p=plan([path])
+        p=legacy_plan([path])
+        current=plan([path])
+        assert not current["cube_player"] and current["cube_target"] is None,path
         assert p["cube_player"] and p["jobs"]["portable-contracts"] and p["jobs"]["windows-production"],path
         assert p["targets"]==[] and not p["groups"]["native"] and not p["release_template"],path
         assert not any(p["groups"][group] for group in ("cpu","film","inspection","work_graphs")),path
@@ -382,16 +384,21 @@ def test_nw20_shared_dependencies_add_only_one_target_and_keep_other_coverage():
                  "src/audio/wasapi_output.cpp","src/graph/nw_graph.cpp","tools/nw03_compiler.py",
                  "tools/nw05_export.py","tools/film_partition.py","shaders/nw13/film_heightfield.hlsl",
                  "CMakeLists.txt"):
-        p=plan([path]);assert p["cube_player"] and p["cube_target"]["id"]=="nw20.the_cube",path
+        p=legacy_plan([path]);assert p["cube_player"] and p["cube_target"]["id"]=="nw20.the_cube",path
+        current=plan([path]);assert not current["cube_player"] and current["jobs"]["portable-contracts"],path
+        assert all(target["manifest"].startswith("fixtures/") for target in current["targets"])
         assert p["jobs"]["windows-production"] and p["release_template"],path
         assert any(t["id"]=="nw14.hotel_corridor.native" for t in p["targets"])
         assert all(not t["id"].startswith("nw20.") for t in p["targets"])
-    p=plan(["src/cube/main.cpp"])
+    p=legacy_plan(["src/cube/main.cpp"])
     assert p["targets"]==[] and p["cube_player"] and not p["nw20_reference"]
+    current=plan(["src/cube/main.cpp"])
+    assert not current["cube_player"] and current["jobs"][pp.WHOLE_FILM_JOB]
     assert not plan(["fixtures/nw14/hotel_corridor.production.json"])["cube_player"]
     assert not plan([],event="workflow_dispatch",profile="audio")["cube_player"]
     assert plan([],event="workflow_dispatch",profile="film-native")["cube_player"]
-    assert plan([],event="schedule")["cube_player"]
+    assert legacy_plan([],event="schedule")["cube_player"]
+    assert not plan([],event="schedule")["cube_player"]
 
 
 def test_nw20_ci_builds_one_package_and_authenticates_the_same_executable():
@@ -505,8 +512,10 @@ def test_nw23_comparison_is_one_shared_link_and_one_scoped_bundle(tmp_path):
     assert verdict.index("product_plan.py verdict") < verdict.index("actions/download-artifact")
     assert verdict.index("cube_delivery.py verify-set") < verdict.index("nw23_dxr.py bundle-receipt")
     assert "HISTORICAL_NW23_SKIP" in verdict and 'value.pop("windows-nw23-proof")["result"]=="skipped"' in verdict
-    assert plan(["tools/nw23_ray_sources.py"])["cube_player"]
-    assert plan(["tools/nw23_warp_fixture.py"])["cube_player"]
+    assert legacy_plan(["tools/nw23_ray_sources.py"])["cube_player"]
+    assert legacy_plan(["tools/nw23_warp_fixture.py"])["cube_player"]
+    assert not plan(["tools/nw23_ray_sources.py"])["cube_player"]
+    assert not plan(["tools/nw23_warp_fixture.py"])["cube_player"]
     assert not plan(["tools/nw23_ray_sources.py"])["jobs"]["windows-nw23-proof"]
 
     repo="Bateriusz/nodewerk"
@@ -1154,11 +1163,14 @@ def test_fresh_native_target_is_bound_to_its_own_tracked_inputs(tmp_path,monkeyp
     monkeypatch.setattr(pp.production_targets,"select",lambda paths:select(paths,tmp_path))
     monkeypatch.setattr(pp.production_targets,"resolve",lambda paths,root=tmp_path,rev="HEAD":resolve(paths,root,rev))
     rev=git("rev-parse","HEAD");paths=pp.impact.git_changed_paths(base,rev)
-    mixed=pp.make("pull_request",paths,rev,git("rev-parse","HEAD^{tree}"),base)
+    mixed=pp.make("pull_request",paths,rev,git("rev-parse","HEAD^{tree}"),base,legacy_demo=True)
     assert mixed["groups"]["native"] and [t["id"] for t in mixed["targets"]]==["old","new"]
-    pure=pp.make("pull_request",["productions/new.nwgraph","README.md"],rev,git("rev-parse","HEAD^{tree}"),base)
+    engine=pp.make("pull_request",paths,rev,git("rev-parse","HEAD^{tree}"),base)
+    assert engine["groups"]["core"] and engine["jobs"]["portable-contracts"] and not engine["targets"]
+    assert not engine["groups"]["native"]
+    pure=pp.make("pull_request",["productions/new.nwgraph","README.md"],rev,git("rev-parse","HEAD^{tree}"),base,legacy_demo=True)
     assert [t["id"] for t in pure["targets"]]==["new"] and not pure["groups"]["film"]
-    owned=pp.make("pull_request",["docs/new-input.md"],rev,git("rev-parse","HEAD^{tree}"),base)
+    owned=pp.make("pull_request",["docs/new-input.md"],rev,git("rev-parse","HEAD^{tree}"),base,legacy_demo=True)
     assert not owned["docs_only"] and owned["groups"]["portable"] and owned["groups"]["native"]
     assert owned["targets"][0]["input_roles"]["docs/new-input.md"]=="reference-metadata"
 
@@ -1883,3 +1895,27 @@ def test_current_release_rollup_requires_ordinary_demo_archives_only():
     ordinary = {slug + "-fhd.zip" for slug in targets}
     assert rollup.expected_names(targets, demo_native=False) == ordinary | {rs.JOINT_FIXTURE + "-native.zip"}
     assert rollup.expected_names(targets, demo_native=True) > ordinary
+
+
+def test_ordinary_integration_never_builds_shipping_demos_even_on_fallback():
+    rs = pp.release_samples
+    for event in ("pull_request", "schedule", "push", "workflow_dispatch"):
+        for paths in (["src/player/package_player.cpp"], [], ["tools/ci/product_plan.py"],
+                      ["samples/theta/theta.nwgraph"], ["productions/nw20/the_cube.nwgraph"],
+                      ["productions/nw15/latchkey.nwgraph"], [pp.NW45_ROUNDED_RECT_SOURCE]):
+            current = plan(paths, event=event)
+            assert not current["cube_player"] and current["cube_target"] is None
+            assert not current["nw20_reference"] and not current["nw23_comparison"]
+            assert all(target["manifest"].startswith("fixtures/") for target in current["targets"])
+            assert all(rs.engine_fixture(slug, target) for slug, target in current["release_samples"].items())
+            assert not current["jobs"][pp.START004_SHORT] and not any(
+                current["jobs"][job] for job in pp.NATIVE_WITNESSES.values())
+            pp.verdict(current, states(current))
+    fallback = pp.make("pull_request", ["README.md"], "a"*40, "b"*40, "c"*40,
+                       bad_diff=pp.DIFF_FALLBACK)
+    assert fallback["groups"]["core"] and fallback["groups"]["native"]
+    assert fallback["jobs"]["windows-native-raster-base"] and fallback["jobs"][pp.WHOLE_FILM_JOB]
+    assert not fallback["cube_player"] and all(rs.engine_fixture(s,t) for s,t in fallback["release_samples"].items())
+    assert any(t["id"] == "nw14.hotel_corridor.native" for t in fallback["targets"])
+    assert plan([], "workflow_dispatch", "production")["cube_player"]
+    assert legacy_plan([], "schedule")["cube_player"]

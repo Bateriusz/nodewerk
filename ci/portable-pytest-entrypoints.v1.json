@@ -11,7 +11,7 @@
       "workflow": "ci.yml",
       "owner": "portable-debris, portable-theta, portable-stairwell",
       "mode": "allocated-n",
-      "scope": "Current full Linux node partition; exact primary worker allocation."
+      "scope": "Current mandatory engine complement of the full authenticated collection; reviewed demo validation is deferred."
     },
     {
       "workflow": "ci.yml",
@@ -29,7 +29,7 @@
       "workflow": "ci.yml",
       "owner": "windows-authoring (actual Bunt and spatial export delivery)",
       "mode": "owned-serial",
-      "scope": "Consumes exact imported release template and real Windows native build and readback."
+      "scope": "Current neutral spatial Studio/PE export and native package admission. Actual Bunt/Candytron source qualification only on the historical route or explicit manual selection."
     },
     {
       "workflow": "ci.yml",

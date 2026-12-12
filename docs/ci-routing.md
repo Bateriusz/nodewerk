@@ -136,3 +136,17 @@ reviewed selectors with `python tools/ci/demo_validation.py`. Optional tests
 under `samples/` retain local/project execution. The Cube original Node.js
 reference tests (`node --test tools/nw20/*.test.mjs`) are explicit validation
 only. Main Production Demos continues independent complete shipping validation.
+
+### Shipping targets versus engine fixtures
+
+For the ordinary current-source plan (PR integration, push, schedule and
+direct comprehensive dispatch), native targets under `fixtures/` and
+neutral release fixtures remain engine checks. Registered authored
+production targets, the complete Cube player, public editable samples and
+the copied actual Bunt fixture do not enter the ordinary integration build.
+Source enrollment, Git closure and continuity still fail closed before
+selection. Main Production Demos independently enumerates the unfiltered
+shipping catalog and verifies every complete FHD/QHD/UHD artifact. No
+physical claim is inferred. Explicit legacy delivery profiles and the
+existing exact authenticated historical NW-23 comparison retain their
+original named contract. Reproduction investigations remain opt-in.

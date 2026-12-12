@@ -295,6 +295,11 @@ def select(catalog,paths,*,comprehensive=False,explicit=False):
 SHARD_JOB = "windows-release-samples-extra"
 SHARD_ROLES = {key: ROLE + "." + key for key in ("a", "b")}
 
+def engine_fixture(slug, target):
+    """Only integration fixtures, never a public demo or actual Bunt source replay."""
+    return slug != BUNT_FIXTURE and (slug in FIXTURES or target.get("fixture_only") is True)
+
+
 def partition(targets):
     native = sorted(set(targets) & {BUNT_FIXTURE, "theta"})
     units = [(2 * len(native), native)] if native else []

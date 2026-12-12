@@ -181,10 +181,14 @@ do not block unrelated engine integration.
 Keep generic positive/negative operator, compiler, package, lifecycle and
 small synthetic runtime contracts, including those discovered while reproducing
 a demo. Extract generic predicates from mixed demo tests rather than making
-every new production a permanent regression workload. Hosted production must
+every new production a permanent regression workload. Postmerge hosted Production Demos must
 still export the complete unmodified authored FHD/QHD/UHD artifacts with
 independent source, package, PE, configuration and inventory verification.
-A build or hosted PASS never constitutes physical acceptance. Require fresh
+Ordinary current-source integration builds neutral engine fixtures only;
+shipping targets remain in the independently verified Production Demos
+catalog. Explicit legacy delivery profiles and exact historical NW-23
+comparison keep their prior contracts. A build or hosted PASS never
+constitutes physical acceptance. Require fresh
 physical evidence when an affected source, renderer/operator, player, shader,
 device/driver or delivery change invalidates the accepted claim; do not make
 unrelated engine changes wait for hardware. Preserve historical failed results,
