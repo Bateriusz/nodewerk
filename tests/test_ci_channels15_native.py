@@ -372,7 +372,7 @@ def test_workflow_and_caller_select_exact_fixture_shared_and_mixed_plans():
                 actual["jobs"]["windows-native-proofs"]) == (core, theta, job), paths
         if theta:
             assert isinstance(actual["release_samples"]["theta"], dict)
-        assert actual["jobs"]["windows-native-channels15"] is expected, paths
+        assert "windows-native-channels15" not in actual["jobs"], paths
         assert native.selected(actual) is expected and workflow_if(observe, actual) is expected, paths
     for profile in pp.PROFILES:
         if profile == "none":
@@ -421,8 +421,8 @@ def test_caller_or_missing_evidence_failure_keeps_existing_native_verdict_failed
     # Caller failure and an attempted upload with missing files both fail this
     # same owner. Neither skipped nor cancelled execution can qualify it.
     for outcome in ("failure", "skipped", "cancelled"):
-        peer["windows-native-channels15"]["result"] = outcome
-        with pytest.raises(ValueError, match=f"windows-native-channels15: required=True, actual={outcome}"):
+        peer["windows-native-proofs"]["result"] = outcome
+        with pytest.raises(ValueError, match=f"windows-native-proofs: required=True, actual={outcome}"):
             pp.verdict(actual, peer)
 
 

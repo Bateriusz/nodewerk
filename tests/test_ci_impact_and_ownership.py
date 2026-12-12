@@ -180,7 +180,7 @@ def test_workflows_route_heavy_pr_jobs_and_cache_portable_payloads():
     assert ordinary.pop("windows-native-raster-base") == 1
     assert ordinary==dict.fromkeys(("windows-production","windows-authoring","windows-film","windows-native-proofs",
                                    "windows-authoring-compact","windows-production-native","windows-native-work-graphs",
-                                   "windows-release-samples-extra","windows-native-start004-short"),1)
+                                   "windows-release-samples-extra"),1)
     assert owners["windows-nw23-proof"]==owners[product_plan.WHOLE_FILM_JOB]==owners[product_plan.release_samples.JOB]==1
     optional=product_plan.make("pull_request",["tools/nw23_warp_fixture.py"],"a"*40,"b"*40,"c"*40,
                                nw23_head="d"*40)
@@ -275,7 +275,7 @@ def test_workflows_route_heavy_pr_jobs_and_cache_portable_payloads():
                                  "c"*40 if case["event"]=="pull_request" else None)
         assert actual["jobs"]["windows-native-raster-base"] == actual["groups"]["core"]
         for role, job in product_plan.NATIVE_WITNESSES.items():
-            assert actual["jobs"][job] == product_plan.native_witness_selected(actual, role)
+            assert job not in actual["jobs"] and not product_plan.native_witness_selected(actual, role)
         # Compare the original benchmark inventory without the new lanes.
         provisioned=[lane for lane in ordinary if actual["jobs"][lane]]
         assert provisioned==case["provisioned_windows_jobs"]

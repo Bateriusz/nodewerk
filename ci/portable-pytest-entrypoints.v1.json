@@ -47,7 +47,7 @@
       "workflow": "ci.yml",
       "owner": "windows-native-proofs",
       "mode": "owned-serial",
-      "scope": "Native PE proof launcher, residual authenticated harness nodes, exact toolchain and WARP; one serial pytest process on this runner. Historical source retains all original nodes."
+      "scope": "Native PE, residual harness, exact toolchain and generic runtime checks. Only authenticated historical sources retain their original same-host demo steps."
     },
     {
       "workflow": "ci.yml",

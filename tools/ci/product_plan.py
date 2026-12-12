@@ -54,8 +54,6 @@ CHANNELS15_INPUTS = frozenset({
 })
 NATIVE_HARNESS_JOBS = ('windows-python-harness-a', 'windows-python-harness-b')
 NATIVE_RASTER_BASE = 'windows-native-raster-base'
-START004_SHORT = 'windows-native-start004-short'
-START004_QUALIFIED_LABEL = 'start004-qualified:'
 HOSTED_VERIFICATION_POLICY = 'engine-only-v1'
 NATIVE_WITNESSES = {'start004': 'windows-native-start004', 'channels15': 'windows-native-channels15'}
 
@@ -66,8 +64,6 @@ def native_witness_selected(plan, role):
     if plan.get('verification_policy') == HOSTED_VERIFICATION_POLICY:
         return False
     if role == 'start004':
-        if plan.get('start004_qualification_run'):
-            return False  # independent full receipt is mandatory in the final verdict
         sample, paths = 'candytron', START004_PROJECTION_INPUTS
     elif role == 'channels15':
         sample, paths = 'theta', CHANNELS15_INPUTS
@@ -161,7 +157,7 @@ def nw23_policy(event,raw):
             and (pr.get("base") or {}).get("ref")=="main")
 
 
-def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, nw23_head=None, start004_qualification_run=None, legacy_demo=False):
+def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, nw23_head=None, legacy_demo=False):
     if (event not in EVENTS or not isinstance(paths,(list,tuple)) or not all(type(p) is str for p in paths)
             or not isinstance(revision,str) or not isinstance(tree,str) or not SHA.fullmatch(revision)
             or not SHA.fullmatch(tree) or profile not in PROFILES or base is not None and (not isinstance(base,str) or not SHA.fullmatch(base))):
@@ -307,15 +303,6 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
         record["verification_policy"] = HOSTED_VERIFICATION_POLICY
     jobs[NATIVE_RASTER_BASE] = groups["core"]
     jobs.update(dict.fromkeys(NATIVE_HARNESS_JOBS, groups["core"]))
-    short_selected = native_witness_selected(record, "start004")
-    if start004_qualification_run is not None:
-        if (event != "pull_request" or not short_selected or type(start004_qualification_run) is not str
-                or not re.fullmatch(r"[1-9][0-9]{0,19}", start004_qualification_run)):
-            raise ValueError("invalid or unselected explicit start004 full qualification reference")
-    record["start004_qualification_run"] = start004_qualification_run
-    jobs[START004_SHORT] = short_selected
-    for role, name in NATIVE_WITNESSES.items():
-        jobs[name] = native_witness_selected(record, role)
     # Partition only when another expensive owner can overlap. Explicit
     # delivery and historical plans retain their original same-host route.
     jobs["windows-authoring-compact"] = profile == "none" and groups["compact"] and any(groups[k] for k in ("studio", "geometry", "reconstruction"))
@@ -394,13 +381,11 @@ def observed(context, *, conservative=False):
     event,expected,base,head,profile=context
     rev=git("rev-parse","HEAD");tree=git("rev-parse","HEAD^{tree}")
     if rev!=expected:raise ValueError("checkout does not match the independently requested source")
-    paths=[];err=None;observed_nw23=None;start004_qualification_run=None
+    paths=[];err=None;observed_nw23=None
     if event=="pull_request":
         raw=runner_event()
         if raw is not None:
             pr=raw["pull_request"]
-            # Old start004 labels are no longer integration gate inputs.
-            # Explicit qualification remains a separate workflow.
             if nw23_policy(event,raw):
                 # The mandatory comparison may not disappear when we cannot
                 # authenticate the merge (including in a shallow checkout).
@@ -426,7 +411,7 @@ def observed(context, *, conservative=False):
             # Only a diff failure after authentication/continuity keeps the required proof.
             err=DIFF_FALLBACK
     return make(event,paths,rev,tree,base if base and SHA.fullmatch(base) else None,profile,
-                bad_diff=err,nw23_head=observed_nw23,start004_qualification_run=start004_qualification_run)
+                bad_diff=err,nw23_head=observed_nw23)
 
 def check(plan):
     context=facts();expected=observed(context)
@@ -473,16 +458,6 @@ def require_job(plan,needs,name):
         payloads.append(("samples","samples_id"))
     elif name=="windows-native-proofs" and plan.get("nw45_rounded_rect_proof") is True:
         payloads.append(("isolated_wall","isolated_wall_id"))
-    elif name in (*NATIVE_WITNESSES.values(), START004_SHORT):
-        payloads.append(("proof_sha","proof_id"))
-        archive = outputs.get("proof_archive")
-        if not isinstance(archive, str) or not re.fullmatch(r"[a-f0-9]{64}", archive):
-            raise ValueError(f"{name}: missing immutable proof archive digest")
-    elif name == NATIVE_RASTER_BASE and any(plan["jobs"].get(job) for job in (*NATIVE_WITNESSES.values(), START004_SHORT)):
-        payloads.append(("reader_sha","reader_id"))
-        archive = outputs.get("reader_archive")
-        if not isinstance(archive, str) or not re.fullmatch(r"[a-f0-9]{64}", archive):
-            raise ValueError(f"{name}: missing immutable reader archive digest")
     for binding,identifier in payloads:
         sha=outputs.get(binding)
         exact_id=outputs.get(identifier) if identifier else None

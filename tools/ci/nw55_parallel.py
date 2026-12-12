@@ -384,7 +384,7 @@ def rollup(root, p, mode):
     import nw55_measurement as measurement
     needs = json.loads(os.environ["NW55_NEEDS"])
     base = "windows-native-raster-base" if mode == "integration" else "nw55-native-measurement"
-    selected = [role for role in FRAMES if p["jobs"]["windows-native-" + role]]
+    selected = list(FRAMES) if mode == "diagnostic" else [role for role in FRAMES if p["jobs"]["windows-native-" + role]]
     report = dict(mode=mode, source=p["revision"], tree=p["tree"], plan=p["id"],
                   integration_qualification=False, witnesses={},
                   other_required_failures={name: needs.get(name, {}).get("result", "missing")

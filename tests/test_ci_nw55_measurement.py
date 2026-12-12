@@ -679,18 +679,17 @@ def test_mixed_rollup_retains_valid_peer_after_unrelated_failure(tmp_path, monke
 
 
 def test_rollup_workflow_requires_authenticated_plan_but_runs_on_prior_failure():
-    text = (Path(__file__).resolve().parents[1]/".github/workflows/ci.yml").read_text(encoding="utf-8")
-    verdict = text.split("\n  ci-verdict:\n", 1)[1]
-    check = verdict.index("id: nw55_final_plan_check")
-    reject = verdict.index("Reject failed, cancelled, missing, unexpectedly skipped or foreign results")
-    rollup = verdict.index("id: nw55_final_rollup")
-    assert check < reject < rollup
-    condition = verdict[rollup:].splitlines()[1]
-    assert "!cancelled()" in condition and "steps.nw55_final_plan_check.outcome == 'success'" in condition
-    assert "success()" not in condition and "continue-on-error" not in verdict[reject:rollup]
-    retain = verdict.split("    - name: Retain parallel native rollup\n", 1)[1].splitlines()[0]
-    assert "!cancelled()" in retain and "steps.nw55_final_plan_check.outcome == 'success'" in retain
-    assert "steps.nw55_final_rollup.outcome == 'failure'" in retain
+    root = Path(__file__).resolve().parents[1]
+    ci = (root/".github/workflows/ci.yml").read_text(encoding="utf-8")
+    assert "nw55_parallel.py rollup" not in ci
+    assert "start004_small_ci" not in ci
+    diagnostic = (root/".github/workflows/diagnostic-artifacts.yml").read_text(encoding="utf-8")
+    summary = diagnostic.split("\n  nw55-measurement-summary:\n", 1)[1].split("\n  windows-benchmark:\n", 1)[0]
+    assert "needs: [nw55-native-measurement, nw55-start004, nw55-channels15]" in summary
+    assert "always() && !cancelled()" in summary
+    assert "nw55_parallel.py rollup --mode diagnostic" in summary
+    assert "continue-on-error" not in summary
+
 
 @pytest.mark.parametrize("role", ["start004", "channels15"])
 @pytest.mark.parametrize("work,passed", [(1079.9999, True), (1080., False), (1080.1, False)])

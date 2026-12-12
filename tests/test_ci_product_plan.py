@@ -31,12 +31,6 @@ def states(p):
         needs["windows-production-native"]["outputs"]["product"]="1"*64
     if pp.release_samples.SHARD_JOB in needs:
         needs[pp.release_samples.SHARD_JOB]["outputs"].update(samples="c"*64,samples_id="120")
-    if pp.NATIVE_RASTER_BASE in needs:
-        needs[pp.NATIVE_RASTER_BASE]["outputs"].update(reader_sha="8"*64, reader_id="108", reader_archive="9"*64)
-        for index, name in enumerate(pp.NATIVE_WITNESSES.values(), 109):
-            needs[name]["outputs"].update(proof_sha="a"*64, proof_id=str(index), proof_archive="b"*64)
-    if pp.START004_SHORT in needs:
-        needs[pp.START004_SHORT]["outputs"].update(proof_sha="a"*64,proof_id="130",proof_archive="b"*64)
     return needs
 
 START004_INPUTS = (
@@ -194,9 +188,11 @@ def test_raster_spatial_inputs_keep_the_bounded_core_owner_and_nonshipping_autho
     assert "COMMAND_SECONDS = 1500" in driver and "NATIVE_SECONDS = 360" in driver
     assert "CLEANUP_SECONDS = 20" in driver
     workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-    current = workflow.split("\n  windows-native-raster-base:\n", 1)[1].split("\n  windows-native-start004:\n", 1)[0]
+    current = workflow.split("\n  windows-native-raster-base:\n", 1)[1].split("\n  windows-native-proofs:\n", 1)[0]
     historical = workflow.split("\n  windows-native-proofs:\n", 1)[1].split("\n  generated-runtime:\n", 1)[0]
-    assert current.count("python tools/ci/bunt_raster_native.py") == 1
+    assert "python tools/ci/bunt_raster_native.py" not in current
+    assert "python tools/verify_nw04.py --mode Full" in current
+    assert "test_native_player_stateful_schedule_and_presentation_when_available" in current
     assert historical.count("python tools/ci/bunt_raster_native.py") == 1
     assert "inputs.source != '' && !contains(toJSON" in historical
     authoring = workflow.split("\n  windows-authoring:\n", 1)[1].split("\n  windows-release-samples:\n", 1)[0]
@@ -236,7 +232,7 @@ def test_start004_routing_preserves_shared_mixed_and_dispatch_responsibilities()
                             event="workflow_dispatch", profile=profile)
         assert explicit["groups"] == with_fixture["groups"] and explicit["jobs"] == with_fixture["jobs"]
         assert not _start004_condition(observe, explicit)
-        assert all(not with_fixture["jobs"][job] for job in pp.NATIVE_WITNESSES.values())
+        assert not any(job in with_fixture["jobs"] for job in pp.NATIVE_WITNESSES.values())
 
 def test_start004_workflow_gates_order_and_preserves_normal_failure():
     job, steps, observe, upload = _start004_steps()
@@ -281,10 +277,10 @@ def test_start004_evidence_requires_selection_and_attempt_without_masking_failed
     for outcome in ("failure", "cancelled", "skipped", "missing"):
         needs = states(p)
         if outcome == "missing":
-            del needs[pp.NATIVE_WITNESSES["start004"]]
+            del needs["windows-native-proofs"]
         else:
-            needs[pp.NATIVE_WITNESSES["start004"]]["result"] = outcome
-        with pytest.raises(ValueError, match="windows-native-start004: required=True, actual=" + outcome):
+            needs["windows-native-proofs"]["result"] = outcome
+        with pytest.raises(ValueError, match="windows-native-proofs: required=True, actual=" + outcome):
             pp.verdict(p, needs)
 
 def test_nw45_proof_routes_source_only_and_requires_its_artifact():
@@ -1802,16 +1798,13 @@ def test_nw55_parallel_plan_preserves_exact_witness_routing_and_required_evidenc
     p = plan(["tools/nw06_multipart.py", START004_INPUTS[0]], event=event)
     assert p["jobs"][pp.NATIVE_RASTER_BASE] == p["groups"]["core"]
     for role, name in pp.NATIVE_WITNESSES.items():
-        assert p["jobs"][name] == pp.native_witness_selected(p, role)
-        if p["jobs"][name]:
-            bad = states(p)
-            bad[name]["result"] = "skipped"
-            with pytest.raises(ValueError, match=name):
-                pp.verdict(p, bad)
-            bad = states(p)
-            del bad[name]["outputs"]["proof_archive"]
-            with pytest.raises(ValueError, match=name):
-                pp.verdict(p, bad)
+        assert name not in p["jobs"]
+        assert not pp.native_witness_selected(p, role)
+    if p["groups"]["core"]:
+        bad = states(p)
+        bad[pp.NATIVE_RASTER_BASE]["result"] = "skipped"
+        with pytest.raises(ValueError, match=pp.NATIVE_RASTER_BASE):
+            pp.verdict(p, bad)
     pp.verdict(p, states(p))
 
 
@@ -1822,14 +1815,11 @@ def test_nw55_siblings_are_independent_and_share_the_guarded_lane():
     def block(workflow, name):
         return re.split(r"(?m)^  [a-z][a-z0-9-]+:\s*$", workflow.split("\n  " + name + ":\n", 1)[1], maxsplit=1)[0]
     for role, name in pp.NATIVE_WITNESSES.items():
-        job = block(ci, name)
-        assert "needs: [plan, windows-native-raster-base]" in job
-        assert "uses: ./.github/workflows/nw55-native-lane.yml" in job
-        assert "role: " + role in job
+        assert "\n  " + name + ":\n" not in ci
         other = block(diagnostic, "nw55-" + role)
         assert "needs: [nw55-native-measurement]" in other
         assert "uses: ./.github/workflows/nw55-native-lane.yml" in other
-        assert name in block(ci, "ci-verdict")
+        assert "\n    - " + name + "\n" not in block(ci, "ci-verdict")
     assert "--phase-budgets" in lane and "nw55_windows_guard.py" in lane
     assert "continue-on-error: true" not in lane
 
@@ -1877,15 +1867,12 @@ def test_current_hosted_plan_retires_demo_scene_gates():
             p = plan(paths, event=event)
             assert p["verification_policy"] == pp.HOSTED_VERIFICATION_POLICY
             assert not p["nw45_rounded_rect_proof"]
-            assert not p["jobs"][pp.START004_SHORT]
-            assert not any(p["jobs"][job] for job in pp.NATIVE_WITNESSES.values())
-            assert p["start004_qualification_run"] is None
+            assert "windows-native-start004-short" not in p["jobs"]
+            assert not any(job in p["jobs"] for job in pp.NATIVE_WITNESSES.values())
+            assert "start004_qualification_run" not in p
             if p["groups"]["core"]:
                 assert p["jobs"][pp.NATIVE_RASTER_BASE]
             pp.verdict(p, states(p))
-    with pytest.raises(ValueError,match="invalid or unselected"):
-        pp.make("pull_request",["src/player/package_player.cpp"],"a"*40,"b"*40,"c"*40,
-                start004_qualification_run="42")
 
 
 def test_current_release_rollup_requires_ordinary_demo_archives_only():
@@ -1908,8 +1895,8 @@ def test_ordinary_integration_never_builds_shipping_demos_even_on_fallback():
             assert not current["nw20_reference"] and not current["nw23_comparison"]
             assert all(target["manifest"].startswith("fixtures/") for target in current["targets"])
             assert all(rs.engine_fixture(slug, target) for slug, target in current["release_samples"].items())
-            assert not current["jobs"][pp.START004_SHORT] and not any(
-                current["jobs"][job] for job in pp.NATIVE_WITNESSES.values())
+            assert "windows-native-start004-short" not in current["jobs"] and not any(
+                job in current["jobs"] for job in pp.NATIVE_WITNESSES.values())
             pp.verdict(current, states(current))
     fallback = pp.make("pull_request", ["README.md"], "a"*40, "b"*40, "c"*40,
                        bad_diff=pp.DIFF_FALLBACK)

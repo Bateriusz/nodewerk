@@ -60,8 +60,8 @@ until the adoption rule in AGENTS.md is satisfied.
 | Owner (current-source plan) | Dependency and responsibility |
 | --- | --- |
 | `windows-native-raster-base` | Selected core raster owner. Runs retained NW04/NW09/Bunt/Theta/Debris obligations; publishes an immutable reader, digest CLI and toolchain provenance for selected consumers. |
-| `windows-native-start004` | After successful selected raster-base; own Windows runner, independently verified reader, 23 existing frames and all original source/negative controls. |
-| `windows-native-channels15` | Same producer dependency, not start004; own Windows runner, 16 existing frames and original controls. |
+| `windows-native-start004` | Retired integration owner; explicit start004 qualification remains separate. |
+| `windows-native-channels15` | Retired integration owner; explicit diagnostic evidence remains separate. |
 | `windows-python-harness-a` and `windows-python-harness-b` | After plan, independent Windows runners; 23 and 12 exact Python nodes respectively from `ci/native-harness-parallel.v1.json`. |
 | `windows-native-proofs` | After plan, independent residual native proof owner; remaining 10 original Python nodes including real toolchain/DXC/reader and existing skip control. |
 | `ci-verdict` | Requires all selected producers/consumers, exact source/tree/plan/run/attempt and independent immutable proof validation. A passed child receipt with a failed containment guard is not a pass. |

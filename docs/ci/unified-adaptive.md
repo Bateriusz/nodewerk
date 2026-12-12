@@ -19,3 +19,7 @@ The explicit Qualification Artifacts profile start004-full-qualification authent
 ## Short and full demo qualification (explicit only)
 
 Neither the three-frame nor the full start004 scene proof is mandatory in current-source hosted integration. The standalone Qualification Artifacts profiles, diagnostics and historical evidence are retained for explicitly requested reproduction investigations. A hosted result is not physical validation; actual production fidelity must be established by the eligible RTX route when required. No branch protection changes or retroactive PASS.
+
+## Engine-only consolidation
+
+The three retired integration demo owners, their reader transfer and final reuse gate are removed, not disabled copies of the qualification workflows. The raster-base owner retains its neutral NW-04/NW-09 engine controls. Explicit historical redelivery retains its stock same-host commands; standalone diagnostic/qualification evidence is not part of ci-verdict. The compatibility adapter accepts absent new owners only for the authenticated v1 source route and genuinely skipped jobs.

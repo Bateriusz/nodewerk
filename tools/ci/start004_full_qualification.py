@@ -348,61 +348,10 @@ def verify(scope, root):
             "raw_evidence_id":os.environ["FULL_ID"],"raw_archive_sha256":os.environ["FULL_ARCHIVE"].removeprefix("sha256:"),
             "physical_qualification":False}
 
-def require_reused(plan):
-    """Authenticate the completed independent verifier, not just a user label."""
-    import product_plan as pp
-    from wait_oracle import Api
-    import time
-    pp.check(plan)
-    pr=pp.runner_event()["pull_request"]
-    identifier=plan["start004_qualification_run"]
-    need(type(identifier) is str and ID.fullmatch(identifier), "missing separate qualification run")
-    run=api_json(f"repos/{REPO}/actions/runs/{identifier}")
-    attempt=run.get("run_attempt")
-    need(type(attempt) is int and attempt>0 and run.get("id")==int(identifier)
-         and run.get("event")=="workflow_dispatch" and run.get("status")=="completed" and run.get("conclusion")=="success"
-         and run.get("workflow_id")==448685262 and str(run.get("path","")).split("@",1)[0]==".github/workflows/qualification-artifacts.yml"
-         and run.get("head_sha")==pr["head"]["sha"] and run.get("head_branch")==pr["head"]["ref"]
-         and (run.get("repository") or {}).get("id")==1451966100
-         and (run.get("head_repository") or {}).get("id")==1451966100,
-         "referenced run is not successful exact-source Qualification Artifacts")
-    scope={"repository":REPO,"ref":"refs/heads/"+pr["head"]["ref"],"head":pr["head"]["sha"],
-           "base":plan["base"],"merge":plan["revision"],"tree":plan["tree"],"pr":pr["number"],
-           "run":identifier,"attempt":str(attempt)}
-    jobs=Api(REPO,os.environ["GH_TOKEN"],time.monotonic()+60).jobs(int(identifier),attempt)
-    owners=[j for j in jobs if j["name"].split(" / ")[-1]=="verify-full"
-            and j.get("run_id")==int(identifier) and j.get("run_attempt")==attempt and j.get("conclusion")=="success"]
-    need(len(owners)==1,"missing unique independent full qualification verifier")
-    marker=re.compile(r"Attest start004 full "+identifier+" "+str(attempt)+r" ([1-9][0-9]{0,19}) (?:sha256:)?([a-f0-9]{64})")
-    matches=[m.groups() for step in owners[0]["steps"] if step.get("conclusion")=="success"
-             and (m:=marker.fullmatch(step["name"]))]
-    need(len(matches)==1,"full qualification verifier did not attest immutable summary")
-    summary_id,summary_digest=matches[0]
-    with tempfile.TemporaryDirectory() as temp:
-        dest=Path(temp)/"summary"
-        authenticated_download(scope,summary_id,summary_digest,"start004-full-qualification",dest,
-                               transfer_limit=1024*1024,decoded_limit=1024*1024,expected={"qualification.json"})
-        result=read(dest/"qualification.json")
-        need(result.get("format")==FORMAT and result.get("scope")==scope and result.get("status")=="verified-full-start004"
-             and result.get("frames")==23 and result.get("sessions")==7 and result.get("bunt_frames")==30
-             and result.get("physical_qualification") is False
-             and HEX.fullmatch(result.get("manifest_sha256","")) and ID.fullmatch(result.get("raw_evidence_id",""))
-             and HEX.fullmatch(result.get("raw_archive_sha256","")),
-             "missing, stale or foreign full qualification receipt")
-        raw=api_json(f"repos/{REPO}/actions/artifacts/{result['raw_evidence_id']}")
-        need(raw.get("id")==int(result["raw_evidence_id"]) and raw.get("expired") is False
-             and raw.get("name")==f"start004-full-evidence-{scope['head']}-{identifier}-{attempt}"
-             and raw.get("digest")=="sha256:"+result["raw_archive_sha256"]
-             and (raw.get("workflow_run") or {}).get("id")==int(identifier),"full raw evidence no longer retained")
-        print("Reused independently verified full start004:",json.dumps(result,sort_keys=True),flush=True)
-
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command",choices=("check","stage","verify","reuse"))
+    parser.add_argument("command",choices=("check","stage","verify"))
     args=parser.parse_args()
-    if args.command=="reuse":
-        require_reused(json.loads(os.environ["PLAN"]))
-        return
     scope=scope_from_environment()
     scratch=Path(os.environ["RUNNER_TEMP"])
     if args.command=="stage":
