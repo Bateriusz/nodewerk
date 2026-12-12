@@ -12,10 +12,10 @@ is not physical evidence. Do not use CI as an unbounded diagnostic loop.
 Follow the [workflow responsibility matrix](../ci-routing.md) and
 [separation decision](workflow-separation.md). Ordinary PR updates run one
 cached Windows **PR Build** for the real compiler, player and Studio. Keep
-its `pr-build` result distinct from **ci-verdict**. Full portable collection,
-selected native/negative/runtime checks and existing production readbacks
-belong to explicitly requested integration. Changing the trigger does not
-remove a check or resolve an outstanding hosted-to-physical transfer.
+its `pr-build` result distinct from **ci-verdict**. Full portable engine collection,
+selected reusable native/negative/runtime checks belong to explicitly
+requested integration. Demo-specific production readbacks are explicit
+validation only under the demo validation lifecycle below.
 
 Only the PR `ready_for_review` event starts required PR integration. Ordinary
 open/synchronize and unrelated labels must not create even a skipped
@@ -61,6 +61,78 @@ and serial WARP. Avoid nested export pools and redundant toolchain setup;
 measure queue, setup, work, critical path and runner-minutes before changing
 capacity. These are starting resource policies, not guaranteed elapsed times.
 
+## Portable pytest capacity and qualification
+
+This policy takes effect after independent final review, applicable green CI,
+explicit owner acceptance of the final revision, and integration into `main`
+under the [engineering process](../engineering-process.md#adoption-and-applicability).
+
+- **Size the eligible Linux pools to the runner allocation.** The current
+  Linux portable shards, PR Focused Tests and docs-only planner checks each
+  start exactly one worker per available CPU core; the controller does not
+  count. Use reliable physical-core topology only for CPUs actually allocated
+  to the process. If physical topology is opaque, use and label assigned
+  vCPU capacity. Intersect process affinity and effective quota limits,
+  including Linux cgroup ancestry. Round positive fractional capacity down
+  to whole slots, with a minimum of one. Record the detected limit, method,
+  topology or its limitations, CPU model where available, selected worker
+  count and observed workers. Do not hard-code a count or silently substitute
+  host capacity or serial execution when reliable allocation cannot be
+  established. Only authenticated top-level hosted entry points enable the
+  full pool; local helpers and nested probes remain bounded.
+- **Windows stays on its existing serial routes.** Windows PR Focused Tests
+  and authoring diagnostics retain their original authenticated selection,
+  tests and outcome checks. This is an explicit platform route before pytest,
+  never an allocation-failure fallback. Do not claim a Windows worker-count
+  measurement. Native/WARP and physical proof owners, selection and gates
+  do not change. Linux Focused Tests cannot replace Windows-specific proof.
+  See the [pytest entry-point inventory](../../ci/portable-pytest-entrypoints.v1.json).
+  Reopen Windows allocation only after the CI owner has authoritative evidence
+  of effective process capacity, including any governing nested job limits,
+  a representative exact-source hosted worker-count and isolation proof,
+  and independent review. Keep the original failed Windows observation in
+  [NW-53 R4](https://github.com/Bateriusz/nodewerk/pull/214#issuecomment-7632366053).
+- **Shard the work, not the engine coverage.** Collect and assign a functional
+  owner to every node, including new and parameterized nodes. The explicit
+  [demo validation policy](../../ci/demo-validation.v1.json) records exact
+  on-demand functions/nodes, optional sample test modules and retired reviewed
+  node identities with reasons. The required engine inventory must be disjoint;
+  every retired required node must still collect. New tests default to mandatory.
+  Recompute the complete ownership, deferred inventory and the exact complement
+  partition independently using the source and reviewed balancing inputs;
+  duration hints never select or exclude tests. Only the neutral capability
+  checker is anchored. Existing portable role names are compatibility identities,
+  not demo ownership. Workers may repeat collection, but every mandatory engine
+  node must execute exactly once, with complete parent reports
+  and separately audited subtests. Reject empty, missing, duplicate,
+  unexpected, retried and partial results, worker crashes and any skip
+  outside the reviewed platform allowance. Preserve JUnit and independently
+  checked collection/outcome evidence. Isolate mutable state and nested tool
+  pools; share only authenticated immutable data. A required hosted binary
+  must be built and verified by its declared owner. For NW-06, run the fresh
+  C++ capability checker on the owning shard and verify its actual output;
+  a passing Python fallback is not the selected native result.
+- **Keep the portable receipt source- and attempt-bound.** Verify required
+  producer states before artifact retrieval and report the causal producer
+  failure. Authenticate named roles with immutable IDs from their direct
+  producer, current attempt job evidence, exact repository, workflow,
+  run/attempt, source/tree/plan, partition and payload digests. Reject
+  missing, stale, wrong-role, wrong-attempt or modified evidence even when
+  siblings pass. The independent rollup checks a disjoint and complete
+  union of results and emits completion only after all portable roles pass.
+  The final `ci-verdict` independently checks the attempt-bound portable
+  receipt for current topology. An older authorized delivery source uses
+  its original portable command and verifier only under the explicit
+  compatibility rule; a missing marker is not a fallback for new sources.
+  The separate historical `qualified_run` route retains its original contract.
+- **Measure portable and integration separately.** Compare serial, a
+  CPU-sized single job and balanced CPU-sized shards on equivalent source,
+  toolchain, runner allocation and coverage. Record worker use, setup,
+  queueing, critical paths, runner-minutes, cache outcomes and CPU/memory
+  where measurable. Keep the 10–15 minute portable target an optimization
+  target, not a qualification gate. Do not claim a whole-workflow speedup
+  from portable timing alone.
+
 ## Hosted and physical verification policy
 
 These rules apply to every product, renderer and output size. Assign each
@@ -94,6 +166,41 @@ separate:
    Preserve RTX 40xx/50xx compatibility and existing owner acceptance gates.
    A hosted pass does not satisfy an outstanding hardware gate; do not create
    a hardware gate for unrelated changes.
+
+### Demo validation lifecycle — owner policy
+
+Mandatory hosted CI qualifies the **reusable engine**, not the visual fidelity
+of each production. During reproduction, run demo-specific source-reference,
+scene, motion, pixel, full-film and performance investigations on demand; use
+the eligible physical RTX path for final visual/audio/performance acceptance.
+After reproduction is accepted, keep the scripts and exact evidence available
+for explicit requalification, but retire their mandatory hosted execution.
+This applies to incomplete as well as accepted demos: content investigations
+do not block unrelated engine integration.
+
+Keep generic positive/negative operator, compiler, package, lifecycle and
+small synthetic runtime contracts, including those discovered while reproducing
+a demo. Extract generic predicates from mixed demo tests rather than making
+every new production a permanent regression workload. Postmerge hosted Production Demos must
+still export the complete unmodified authored FHD/QHD/UHD artifacts with
+independent source, package, PE, configuration and inventory verification.
+Ordinary current-source integration builds neutral engine fixtures only;
+shipping targets remain in the independently verified Production Demos
+catalog. Explicit legacy delivery profiles and exact historical NW-23
+comparison keep their prior contracts. A build or hosted PASS never
+constitutes physical acceptance. Require fresh
+physical evidence when an affected source, renderer/operator, player, shader,
+device/driver or delivery change invalidates the accepted claim; do not make
+unrelated engine changes wait for hardware. Preserve historical failed results,
+original comparators and evidence; never infer or manufacture a physical PASS.
+
+The owner authorizes retirement from mandatory hosted CI of demo-specific
+qualification, without requiring another hosted rendering substitute for
+the same product-fidelity claim. This policy supersedes earlier instructions
+to keep demo-specific hosted proof gates until an equivalent hosted replacement
+is admitted. Generic engine coverage and exact-source production integrity
+remain mandatory; explicit historical redelivery retains its original
+verification contract. A new demo-specific mandatory gate is not admissible.
 
 ### Decide by claim, not by fixture size
 
@@ -138,10 +245,10 @@ A shared-runner timing is not a production performance target. Do not extend
 shipping fence timeouts, reduce production quality, remove coverage or retry
 an unchanged failure to force a pass.
 
-These rules govern future designs and changes; they do not reclassify an
-existing gate or turn a previous failure green. A transfer of verification
-responsibility needs its own reviewed change that names the replacement proof
-and preserves acceptance obligations. When a CI limitation recurs, the
+These rules do not turn a previous failure green. The owner-approved demo
+validation lifecycle governs retirement of demo-specific hosted gates.
+Transfers of reusable engine verification responsibility still require a
+reviewed replacement proof preserving acceptance obligations. When a CI limitation recurs, the
 coordinator and reviewers must consider analogous affected consumers and
 prior evidence under the [recurrence rules](../engineering-process.md#stop-narrow-or-escalate);
 a similar symptom alone does not establish a shared cause.
@@ -297,3 +404,63 @@ newly introduced comparison row when it truly was not planned and skipped.
 For changes in flight, reviewers check both exact code and this contract.
 Reviews, measured runtime and any proposed exceptions belong in the PR and
 exact artifact evidence; chat history alone is not a persistent instruction.
+
+## NW-55 parallel native candidate
+
+This amendment describes the executable candidate in Draft #221, not an
+adopted timeout policy. Apply the existing adoption and preflight requirements.
+See [routing](../ci-routing.md#nw-55-parallel-native-and-windows-harness-candidate)
+and the [measurement record](native-phase-progress-draft.md).
+
+Share only a sealed, attempt-bound raster reader and digest helper. Each
+selected start004/channels15 consumer authenticates the producer and exact
+artifact ID/archive digest, source/tree/plan/run/attempt, file digests and
+pinned local toolchain. Each runner owns its actual adapter/session identity;
+LUID is local to the host. Preserve independent proof predicates, frame
+inventories (23/16), per-frame fences, failure retention and negative controls.
+The final verifier requires selected jobs and sealed valid proof receipts;
+diagnostics additionally requires complete causal phase traces. Neither a
+sealed failed receipt nor a successful child exit substitutes for a passing
+guard or integration. Historical authenticated plans retain their old route.
+
+For the candidate only, start004 has preparation, verification and capture
+allocations of 360 s each; the proposed #1495 channels15 repair reallocates
+those windows to 540/180/360 s. Both retain an absolute 1080 s global work
+ceiling. The 360 s per-command cap is unchanged. start004 consumes ordered one-shot phases; channels15 charges
+cumulative active time across interleaved phase re-entry. Cutoffs are
+exclusive. Retain the existing per-witness cleanup allowances (30 s/20 s),
+the 1140 s outer guard including 10 s retirement reserve, the 20-minute
+witness step and 40-minute consumer job as distinct outer envelopes.
+These are initial bounded qualification values, not measured optimums,
+shipping fence changes, or a full-CI duration target. Budget attribution and
+actual enforcement at platform boundaries still require hosted evidence.
+Do not reset a consumed allowance or use retirement reserve for successful
+work. A guard-reported surviving member remains a failure; diagnostics may
+record a bounded nonauthoritative member snapshot without relaxing cleanup
+or proof criteria. Do not equate accounting count with live execution.
+
+Windows harness isolation is cross-runner, not within-runner allocated-N:
+23 + 12 fixture-control nodes run separately and the residual 10 with
+native proofs. Verify exact collection, outcomes, existing permitted skip,
+negative controls, and JUnit/audit on each owner. New unclassified nodes stay
+with the residual owner; no nested export/pytest process pool or concurrent
+same-host WARP is authorized by this change. Preserve the Linux NW-53
+CPU-sized portable execution contract. Measure critical path, queue,
+provisioning, actual allocation and aggregate runner-minutes before claiming
+a gain. Preserve original red runs; use the smallest real Windows control
+to identify containment failure rather than extending a deadline or rerunning
+an unchanged comprehensive failure.
+
+The NW-55 candidate must carry typed selected phase/global/local limits to
+actual command admission; the global parent wins ties. A selected cap is
+not proof of subprocess expiry causality. Report the measured phase remaining
+and selected cap, and identify an observed monotonic expiry only when
+actually checked. Both parallel witnesses must explicitly complete work
+before the exclusive 1080 s boundary and record finite actual work and
+phase consumption in the receipt. Independent receipt validation must reject
+inconsistent, absent or exhausted observations without relying on optional
+telemetry. Publication remains separately bounded by the existing cleanup
+allowance and outer containment. A non-cancelled integration rollup must
+retain individually authenticated selected peers after a required job fails,
+but only after the plan and checkout are independently verified; it cannot
+override the original failing verdict.

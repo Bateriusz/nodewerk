@@ -19,7 +19,7 @@ import payload
 import release_sample_delivery as delivery
 import release_samples as rs
 import nodewerkc
-from test_ci_product_plan import plan, states
+from test_ci_product_plan import plan, legacy_plan, states
 from test_nw20_cube_delivery import pe
 from test_nw29_whole_film import portable_dxc
 
@@ -162,17 +162,22 @@ def test_independent_lanes_and_mixed_union(monkeypatch):
         c[s]={"inputs":{graph:{"role":"graph"},score:{"role":"score"}},"graph":graph,"score":score,"score_sha256":sha,"end":end}
     monkeypatch.setattr(rs,"catalog",lambda *a,**kw:c)
     left,right=list(c)[1:];graph=c[left]["graph"]
-    assert set(plan([graph])["release_samples"])=={left}
-    assert set(plan([c[left]["score"],"README.md"])["release_samples"])=={left}
-    assert set(plan([graph,c[right]["graph"]])["release_samples"])=={left,right}
-    assert set(plan(["src/player/other.cpp"])["release_samples"])==set(c)
+    assert set(legacy_plan([graph])["release_samples"])=={left}
+    assert set(legacy_plan([c[left]["score"],"README.md"])["release_samples"])=={left}
+    assert set(legacy_plan([graph,c[right]["graph"]])["release_samples"])=={left,right}
+    assert set(legacy_plan(["src/player/other.cpp"])["release_samples"])==set(c)
     assert plan(["src/nw11/capability_probe.cpp"])["release_samples"]=={}
-    assert {k for k,v in plan([graph,"README.md"])["jobs"].items() if v}=={"portable-contracts",rs.JOB}
+    for paths in ([graph], [c[left]["score"],"README.md"], [graph,c[right]["graph"]]):
+        assert not plan(paths)["release_samples"] and not plan(paths)["jobs"][rs.JOB]
+    assert set(plan(["src/player/other.cpp"])["release_samples"])=={FIX}
+    assert {k for k,v in legacy_plan([graph,"README.md"])["jobs"].items() if v}=={"portable-contracts",rs.JOB}
     historical="fixtures/nw14/hotel_corridor.production.json"
-    old=plan([historical]);mixed=plan([historical,graph])
+    old=legacy_plan([historical]);mixed=legacy_plan([historical,graph])
     assert mixed["groups"]==old["groups"] and mixed["targets"]==old["targets"] and mixed["cube_target"]==old["cube_target"]
     assert all(v==mixed["jobs"][k] for k,v in old["jobs"].items() if k!=rs.JOB)
     assert mixed["release_samples"]=={left:c[left]}
+    engine=plan([historical,graph])
+    assert not engine["release_samples"] and engine["groups"]["native"]
     with pytest.raises(ValueError):plan(["samples/unowned/extra.nwgraph"])
 def test_exact_windows_setup_and_consumer_paths_select_all_enrolled_only(monkeypatch):
     first=rs.catalog(ROOT)[FIX]
@@ -191,7 +196,8 @@ def test_exact_windows_setup_and_consumer_paths_select_all_enrolled_only(monkeyp
     for path in paths:
         assert (ROOT/path).is_file()
         current=plan([path]); assert current["jobs"][rs.JOB],path
-        assert set(current["release_samples"])==set(pair),path
+        assert set(current["release_samples"])=={FIX},path
+        assert set(legacy_plan([path])["release_samples"])==set(pair),path
         historical=plan([path],event="workflow_dispatch",profile="examples")
         assert not historical["jobs"][rs.JOB] and not historical["release_samples"],path
     for path in ("tools/nw01/capture-hardware.ps1","tools/nw01/evidence-summary.ps1",
@@ -570,9 +576,11 @@ def test_local_score_actual_merge_continuity_and_conservative_check(tmp_path,mon
     # Legitimate addition from an absent root.
     rs.git(root,"update-ref","refs/remotes/origin/main",initial)
     ctx=merge(base,initial,initial)
-    record=pp.observed(ctx);assert set(record["release_samples"])=={LOCAL}
+    record=pp.observed(ctx);assert not record["release_samples"]
     pp.check(record)
-    assert delivery.identity(record,root)["source"]==base
+    explicit=pp.make(ctx[0],record["paths"],record["revision"],record["tree"],record["base"],legacy_demo=True)
+    assert set(explicit["release_samples"])=={LOCAL}
+    assert delivery.identity(explicit,root)["source"]==base
     rs.git(root,"update-ref","refs/remotes/origin/main",base)
     # A surviving enrollment with a peer addition/removal and a score edit.
     rs.git(root,"checkout","-q","--detach",base)
@@ -583,11 +591,14 @@ def test_local_score_actual_merge_continuity_and_conservative_check(tmp_path,mon
     modify(folder/"delivery.json",lambda d:d["docs"].remove("old.md"))
     song=folder/"local.song.json";song.write_bytes(song.read_bytes()+b"\n")
     surviving=commit(root);ctx=merge(surviving,base,prior)
-    record=pp.observed(ctx);assert record["base"]==prior and set(record["release_samples"])=={LOCAL}
+    record=pp.observed(ctx);assert record["base"]==prior and not record["release_samples"]
     assert record["paths"] and LOCAL_FOLDER+"old.md" in record["paths"]
-    pp.check(record);assert delivery.identity(record,root)["source"]==surviving
+    pp.check(record)
+    explicit=pp.make(ctx[0],record["paths"],record["revision"],record["tree"],record["base"],legacy_demo=True)
+    assert set(explicit["release_samples"])=={LOCAL}
+    assert delivery.identity(explicit,root)["source"]==surviving
     fallback=pp.observed(ctx,conservative=True);pp.check(fallback)
-    assert fallback["routing_error"]==pp.DIFF_FALLBACK and LOCAL in fallback["release_samples"]
+    assert fallback["routing_error"]==pp.DIFF_FALLBACK and LOCAL not in fallback["release_samples"]
     # Delete the last v2 root; the advertised base predates enrollment.
     rs.git(root,"checkout","-q","--detach",prior)
     shutil.rmtree(folder);removed=commit(root)

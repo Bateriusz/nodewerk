@@ -1,0 +1,227 @@
+name: Exact-source full start004 qualification
+'on':
+  workflow_call:
+    inputs:
+      source:
+        type: string
+        required: true
+      pr:
+        type: string
+        required: true
+      qualified_run:
+        type: string
+        required: true
+      base:
+        type: string
+        required: true
+      merge:
+        type: string
+        required: true
+      tree:
+        type: string
+        required: true
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+
+jobs:
+  authorize:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      head: ${{ steps.check.outputs.head }}
+      scope: ${{ steps.check.outputs.scope }}
+    steps:
+    - name: Authenticate explicit full source before checkout
+      id: check
+      uses: actions/github-script@v7
+      env:
+        SOURCE: ${{ inputs.source }}
+        PR: ${{ inputs.pr }}
+        QUALIFIED_RUN: ${{ inputs.qualified_run }}
+        BASE: ${{ inputs.base }}
+        MERGE: ${{ inputs.merge }}
+        TREE: ${{ inputs.tree }}
+      with:
+        script: |
+          const repo = context.repo.owner + '/' + context.repo.repo;
+          const ref = context.ref;
+          const {SOURCE: head, PR: number, BASE: base, MERGE: merge, TREE: tree, QUALIFIED_RUN: legacy} = process.env;
+          if (context.eventName !== 'workflow_dispatch' || context.payload.inputs?.profile !== 'start004-full-qualification' ||
+              repo !== 'Bateriusz/nodewerk' || !ref.startsWith('refs/heads/') ||
+              process.env.GITHUB_WORKFLOW_REF !== repo + '/.github/workflows/qualification-artifacts.yml@' + ref ||
+              !/^(0|[1-9][0-9]{0,9})$/.test(number) || legacy !== '' || head !== context.sha ||
+              ![head, base, merge, tree].every(x => /^[0-9a-f]{40}$/.test(x)) ||
+              !/^[1-9][0-9]*$/.test(String(context.runId)) || !/^[1-9][0-9]*$/.test(process.env.GITHUB_RUN_ATTEMPT)) {
+            throw new Error('Require an exact explicit current-source full qualification dispatch');
+          }
+          const get = sha => github.rest.git.getCommit({...context.repo, commit_sha: sha});
+          const {data: main} = await github.rest.git.getRef({...context.repo, ref: 'heads/main'});
+          if (main.object.type !== 'commit' || main.object.sha !== base) throw new Error('Main moved');
+          const {data: candidate} = await get(head);
+          if (candidate.sha !== head || candidate.tree.sha !== tree) throw new Error('Candidate tree changed');
+          if (number === '0') {
+            if (ref !== 'refs/heads/main' || head !== base || head !== merge) throw new Error('Current main requires identical head/base/merge');
+          } else {
+            const {data: pr} = await github.rest.pulls.get({...context.repo, pull_number: Number(number)});
+            if (new Set([head,base,merge]).size !== 3 || pr.state !== 'open' || pr.number !== Number(number) ||
+                pr.base.ref !== 'main' || pr.base.repo.full_name !== repo || pr.head.repo?.full_name !== repo ||
+                ref !== 'refs/heads/' + pr.head.ref || pr.head.sha !== head || pr.base.sha !== base ||
+                pr.mergeable !== true || pr.merge_commit_sha !== merge) throw new Error('PR source/base/merge changed');
+            const {data: tested} = await get(merge);
+            if (tested.sha !== merge || tested.tree.sha !== tree ||
+                JSON.stringify(tested.parents.map(p=>p.sha)) !== JSON.stringify([base,head]))
+              throw new Error('Require the exact ordered merge and identical tree');
+          }
+          core.setOutput('head', head);
+          core.setOutput('scope', JSON.stringify({repository:repo,ref,head,base,merge,tree,pr:Number(number),
+            run:String(context.runId),attempt:process.env.GITHUB_RUN_ATTEMPT}));
+
+  capture:
+    needs: authorize
+    runs-on: windows-2025
+    timeout-minutes: 75
+    env:
+      NW_START004_FULL_SCOPE: ${{ needs.authorize.outputs.scope }}
+      CI_REVISION: ${{ needs.authorize.outputs.head }}
+      NODEWERK_STRICT_NATIVE: '1'
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      archive-digest: ${{ steps.upload.outputs.artifact-digest }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ needs.authorize.outputs.head }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Verify the exact clean checked-out source before setup
+      run: python tools/ci/start004_full_qualification.py check
+    - uses: ./.github/actions/windows-build
+      timeout-minutes: 5
+    - name: Prove actual Windows Job Object containment
+      timeout-minutes: 2
+      run: python tools/ci/nw55_windows_guard.py --self-test --report "${{ runner.temp }}/guard-selftest.json"
+    - name: Enable the D3D12 debug layer for hosted validation
+      shell: pwsh
+      run: |
+        $capability = Get-WindowsCapability -Online |
+          Where-Object { $_.Name -like 'Tools.Graphics.DirectX*' } |
+          Select-Object -First 1
+        if ($null -eq $capability) {
+          Write-Error "The Windows Graphics Tools capability is unavailable; D3D12 validation cannot run."
+          exit 1
+        }
+        if ($capability.State -ne 'Installed') {
+          Add-WindowsCapability -Online -Name $capability.Name
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        }
+    - name: Build explicit NW-04 player/package artifacts
+      shell: pwsh
+      run: |
+        cmake --preset clang-cl-dev
+        cmake --build build/clang-cl-dev --target nw_package_player_fixture nodewerkc nw_graph_cli
+
+        # nw03_compiler.py intentionally keeps its frozen NW-07 compiler
+        # discovery contract. On GitHub's Windows image, generic "c++" maps
+        # to MinGW and can take longer than the helper's 120 s timeout.
+        # Prebuild the exact canonical digest CLI with the pinned clang-cl
+        # CMake toolchain and stage it at the cache path that nw03_compiler
+        # already recognizes. This avoids changing any frozen NW-07 input.
+        $graphCli = Get-ChildItem "build/clang-cl-dev" -Filter "nw_graph_cli.exe" -Recurse |
+          Select-Object -First 1
+        if ($null -eq $graphCli) {
+          Write-Error "Pinned nw_graph_cli.exe was not built."
+          exit 1
+        }
+        $env:NW03_PREBUILT_DIGEST_CLI = $graphCli.FullName
+        python -c "import hashlib, os, shutil, tempfile; from pathlib import Path; sources=[Path('src/graph/nw_graph.cpp'), Path('src/graph/nw_graph_cli.cpp')]; digest=hashlib.sha256(); [digest.update(source.read_bytes()) for source in sources]; target=Path(tempfile.gettempdir()) / ('nw03-nw02-digest-' + digest.hexdigest()[:16]) / 'nw_graph_cli.exe'; target.parent.mkdir(parents=True, exist_ok=True); shutil.copy2(Path(os.environ['NW03_PREBUILT_DIGEST_CLI']), target); print(f'Prepared canonical NW-02 digest helper: {target}')"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+        $fixture = Join-Path $PWD "build/clang-cl-dev/staging/package_player/nw_package_player_fixture.exe"
+        if (-not (Test-Path $fixture -PathType Leaf)) {
+          Write-Error "NW-04 player fixture was not built."
+          exit 1
+        }
+        $dxc = (Get-Command dxc -ErrorAction Stop).Source
+        $computePackage = Join-Path $env:RUNNER_TEMP "nw04-compute.nwp"
+        $displayPackage = Join-Path $env:RUNNER_TEMP "nw04-compute-display.nwp"
+        python tools/nodewerkc.py compile-package fixtures/graphs/nw03_math_noise.nwgraph $computePackage --dxc $dxc
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        python tools/nw04_fixture.py --from-package $computePackage --output $displayPackage
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        "NW04_FIXTURE=$fixture" | Out-File -FilePath $env:GITHUB_ENV -Append
+        "NW04_PACKAGE=$displayPackage" | Out-File -FilePath $env:GITHUB_ENV -Append
+    - name: Run 30 bounded Bunt raster captures with the existing PackagePlayer reader
+      shell: pwsh
+      timeout-minutes: 27
+      run: |
+        $dxc = (Get-Command dxc -ErrorAction Stop).Source
+        python tools/ci/nw55_windows_guard.py --role bunt --report "$env:RUNNER_TEMP/bunt-guard.json" -- tools/ci/bunt_raster_native.py --repo . --runtime-build build/clang-cl-dev --fixture "$env:NW04_FIXTURE" --dxc $dxc --bootstrap-provenance "$env:RUNNER_TEMP/nw01-bootstrap-provenance.json" --expected-revision $env:CI_REVISION --output "$env:RUNNER_TEMP/bunt-raster-native"
+        exit $LASTEXITCODE
+    - name: Execute the complete same-host start004 witness with separate phase ceilings
+      id: observe
+      shell: pwsh
+      timeout-minutes: 20
+      run: |
+        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        python tools/ci/nw55_windows_guard.py --role start004 --report "$env:RUNNER_TEMP/start004-guard.json" -- tools/ci/start004_projection_native.py --reader-receipt "$env:RUNNER_TEMP/bunt-raster-native/receipt.json" --revision $env:CI_REVISION --dxc $dxc --out "$env:RUNNER_TEMP/start004-projection-native" --native-phase-progress --qualification-phase-budgets
+        exit $LASTEXITCODE
+    - name: Seal exact 23-frame and seven-session full evidence
+      run: python tools/ci/start004_full_qualification.py stage
+    - name: Upload bounded full evidence by immutable artifact ID
+      id: upload
+      uses: actions/upload-artifact@v4
+      with:
+        name: start004-full-evidence-${{ needs.authorize.outputs.head }}-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/start004-full-evidence/
+        if-no-files-found: error
+        retention-days: 14
+    - name: Retain stopped proof and first-failure journal
+      if: failure()
+      uses: actions/upload-artifact@v4
+      with:
+        name: start004-full-stopped-${{ needs.authorize.outputs.head }}-${{ github.run_id }}-${{ github.run_attempt }}
+        path: |
+          ${{ runner.temp }}/bunt-guard.json
+          ${{ runner.temp }}/bunt-raster-native/receipt.json
+          ${{ runner.temp }}/start004-guard.json
+          ${{ runner.temp }}/start004-projection-native/receipt.json
+          ${{ runner.temp }}/start004-projection-native/native-phase-progress.jsonl
+          ${{ runner.temp }}/start004-projection-native/*/commands.jsonl
+          ${{ runner.temp }}/start004-projection-native/*/stderr.log
+        if-no-files-found: warn
+        retention-days: 7
+  verify-full:
+    needs: [authorize, capture]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      NW_START004_FULL_SCOPE: ${{ needs.authorize.outputs.scope }}
+      FULL_ID: ${{ needs.capture.outputs.artifact-id }}
+      FULL_ARCHIVE: ${{ needs.capture.outputs.archive-digest }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ needs.authorize.outputs.head }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Authenticate archive and independently verify full source, package, lifecycle and raw bytes
+      run: python tools/ci/start004_full_qualification.py verify
+    - name: Publish separate full qualification receipt
+      id: summary
+      uses: actions/upload-artifact@v4
+      with:
+        name: start004-full-qualification-${{ needs.authorize.outputs.head }}-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/start004-full-qualified/qualification.json
+        if-no-files-found: error
+        retention-days: 14
+    - name: Attest start004 full ${{ github.run_id }} ${{ github.run_attempt }} ${{ steps.summary.outputs.artifact-id }} ${{ steps.summary.outputs.artifact-digest }}
+      run: python tools/ci/start004_full_qualification.py check

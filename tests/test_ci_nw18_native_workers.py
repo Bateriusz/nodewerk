@@ -396,7 +396,7 @@ def test_same_source_manual_selector_preserves_plan_identity_and_records_actual_
         event.write_text(json.dumps({"inputs": {"native_production_workers": value}}), encoding="utf-8")
         contexts.append(pp.facts())
     assert contexts[0] == contexts[1] == ("workflow_dispatch", revision, None, None, "none")
-    p = pp.make("workflow_dispatch", [], revision, tree, None)
+    p = pp.make("workflow_dispatch", [], revision, tree, None, legacy_demo=True)
     assert_full_target_set(p)
     assert all(p["groups"].values())
 

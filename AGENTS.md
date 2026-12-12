@@ -10,6 +10,10 @@ failure. Do not merge a PR without the owner's explicit authorization.
 See [product CI routing](docs/ci-routing.md) for executable ownership and the
 [product CI ADR](docs/architecture/0011-product-ci.md) for existing job context.
 
+## Demo validation ownership
+
+Follow the [demo validation lifecycle](docs/ci/design-contract.md#demo-validation-lifecycle--owner-policy). Mandatory hosted CI tests reusable engine contracts and independently verifies exported production artifacts; demo-specific source/scene/pixel/playback fidelity tests belong to explicit reproduction and physical validation, not ordinary integration. Do not treat a hosted build as a physical PASS.
+
 ## CI cadence
 
 Use the [separated workflow responsibilities](docs/ci/workflow-separation.md).
@@ -26,7 +30,10 @@ qualification; a fast build or a manual/scheduled regression does not replace
 it. After a relevant head/base change, qualify the new candidate explicitly.
 Labels select compatible legacy delivery profiles only at that transition and
 never trigger work themselves. Keep existing independent integration coverage
-and physical acceptance obligations. Main updates own the separate production
+and physical acceptance obligations. For the NW-55 candidate, also consult
+[the current job ownership and deadline amendment](docs/ci-routing.md#nw-55-parallel-native-and-windows-harness-candidate)
+and its [qualification boundary](docs/ci/design-contract.md#nw-55-parallel-native-candidate).
+These candidate instructions do not self-adopt or replace exact-head review. Main updates own the separate production
 downloads, with FHD, QHD and UHD in each demo package. Apply the adoption rule
 below; this amendment does not qualify itself or alter historical results.
 

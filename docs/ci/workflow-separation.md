@@ -176,7 +176,7 @@ claim an unobserved manual or postmerge event has been exercised.
 
 ## Test and evidence transfer
 
-This changes *when* work runs. It does not erase existing obligations:
+The demo validation lifecycle in the design contract supersedes earlier mandatory demo-specific hosted proof ownership. Generic engine and production artifact obligations remain:
 
 | Current obligation | New owner |
 | --- | --- |
@@ -185,7 +185,7 @@ This changes *when* work runs. It does not erase existing obligations:
 | Core reproducibility, native lifecycle, Studio/geometry/compact/GPU contracts | Existing integration jobs and independent receipts |
 | Whole-film source and selected editable sample archive verification | Integration; production also authenticates its own delivered outputs |
 | Actual native UHD lowering, pinned DXC, ordinary Windows linking and C++ package admission | Existing `windows-film` integration owner builds stateless and sampled-History UHD without graphics execution; `ci-verdict` independently reopens its immutable current-attempt inputs on Linux |
-| Production-scale historical hosted readback | Retained in integration until its separately reviewed replacement is adopted |
+| Demo-specific production-scale or scene readback | Explicit reproduction/qualification and physical validation; not mandatory hosted integration on current source. Authenticated historical redelivery retains its original contract. |
 | Optional diagnostic probes and qualification packages | Explicit corresponding artifact workflow |
 | Device/driver image, RTX dispatch, display/audio and performance | Existing physical claims and exact artifact/role, never a build-only substitute |
 
@@ -344,3 +344,22 @@ CI instructions together. Update `AGENTS.md`, the design contract, preflight,
 routing and ADR entry points to describe the actual behavior. Adoption occurs
 with the owner's final acceptance and integration, not while this proposal is
 still a draft. Until then, main's existing CI remains authoritative.
+
+## NW-55 current-source parallel refinement (candidate)
+
+The cadence, source authorization, physical/production boundaries and exact
+historical delivery identities above remain unchanged. The earlier serial
+native witness/harness arrangement describes the prior route. Draft #221
+proposes the [job split](../ci-routing.md#nw-55-parallel-native-and-windows-harness-candidate):
+one raster-base producer, independent start004/channels15 Windows consumers,
+and two separate Windows Python control runners with the residual native
+owner. The two native consumers wait for the base job to finish, not for each
+other; this is not step-completion readiness or parallelism inside a host.
+Diagnostic Artifacts uses the same reusable witness jobs and a separate
+strict timing summary, with an independently passing Bunt prerequisite.
+Current-source integration requires each selected owner and proof in
+ci-verdict. Historical authenticated plans without these roles keep their
+original route. See [candidate evidence and limits](native-phase-progress-draft.md)
+and [preflight](preflight.md#nw-55-candidate-specific-preflight).
+No new dispatch trigger, production/physical claim, policy adoption, or
+measured latency target follows from this refinement.

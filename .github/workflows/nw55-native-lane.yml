@@ -1,0 +1,175 @@
+name: NW55 isolated native witness
+'on':
+  workflow_call:
+    inputs:
+      role:
+        required: true
+        type: string
+      mode:
+        required: true
+        type: string
+      plan:
+        required: true
+        type: string
+      reader_owner:
+        required: true
+        type: string
+      reader_id:
+        required: true
+        type: string
+      reader_archive:
+        required: true
+        type: string
+      reader_sha:
+        required: true
+        type: string
+    outputs:
+      receipt:
+        value: ${{ jobs.witness.outputs.receipt }}
+      proof_sha:
+        value: ${{ jobs.witness.outputs.proof_sha }}
+      proof_id:
+        value: ${{ jobs.witness.outputs.proof_id }}
+      proof_archive:
+        value: ${{ jobs.witness.outputs.proof_archive }}
+permissions:
+  contents: read
+  actions: read
+jobs:
+  witness:
+    name: ${{ format('{0}{1}', inputs.mode == 'integration' && 'windows-native-' || 'nw55-', inputs.role) }}
+    runs-on: windows-2025
+    timeout-minutes: 40
+    env:
+      PLAN: ${{ inputs.plan }}
+      CI_REVISION: ${{ fromJSON(inputs.plan).revision }}
+      NODEWERK_STRICT_NATIVE: '1'
+      NW55_LANE_MODE: ${{ inputs.mode }}
+      NW55_ROLE: ${{ inputs.role }}
+      NW55_READER_DIGEST: ${{ inputs.reader_sha }}
+      NW55_READER_OWNER: ${{ inputs.reader_owner }}
+      NW55_READER_ID: ${{ inputs.reader_id }}
+      NW55_READER_ARCHIVE: ${{ inputs.reader_archive }}
+    outputs:
+      receipt: ${{ steps.receipt.outputs.receipt }}
+      proof_sha: ${{ steps.seal.outputs.digest }}
+      proof_id: ${{ steps.upload.outputs.artifact-id }}
+      proof_archive: ${{ steps.upload.outputs.artifact-digest }}
+    steps:
+    - name: Require closed lane and producer roles
+      shell: pwsh
+      run: |
+        if ($env:NW55_ROLE -notin @('start004','channels15') -or $env:NW55_LANE_MODE -notin @('integration','diagnostic')) { throw 'Unknown native lane' }
+        $owner = if ($env:NW55_LANE_MODE -eq 'integration') { 'windows-native-raster-base' } else { 'nw55-native-measurement' }
+        if ($env:NW55_READER_OWNER -ne $owner) { throw 'Wrong reader owner' }
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ env.CI_REVISION }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Independently check selected exact-source plan
+      run: python tools/ci/product_plan.py check
+    - name: Authenticate immutable shared reader before extraction
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        python tools/ci/nw55_parallel.py fetch --role reader --mode $env:NW55_LANE_MODE --owner $env:NW55_READER_OWNER --root "$env:RUNNER_TEMP/nw55-reader" --id $env:NW55_READER_ID --archive $env:NW55_READER_ARCHIVE --digest $env:NW55_READER_DIGEST
+        exit $LASTEXITCODE
+    - name: Record actual runner capacity and prepare isolated evidence
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $root = Join-Path $env:RUNNER_TEMP 'nw55-work'
+        New-Item -ItemType Directory -Path $root | Out-Null
+        $cpus = @(Get-CimInstance Win32_Processor | Select-Object DeviceID,NumberOfCores,NumberOfLogicalProcessors)
+        if ($cpus.Count -eq 0 -or @($cpus | Where-Object { $_.NumberOfLogicalProcessors -le 0 }).Count -ne 0) { throw 'Windows logical CPU inventory unavailable' }
+        [ordered]@{
+          processors = $cpus
+          logical_cpu_cim = ($cpus | Measure-Object -Property NumberOfLogicalProcessors -Sum).Sum
+          logical_cpu_environment = [Environment]::ProcessorCount
+          package_outer_width = 1
+        } | ConvertTo-Json -Depth 4 | Out-File "$root/cpus.json" -Encoding utf8
+    - name: Prove actual Windows job containment on this runner
+      shell: pwsh
+      timeout-minutes: 2
+      run: |
+        python tools/ci/nw55_windows_guard.py --self-test --report "$env:RUNNER_TEMP/nw55-work/guard-selftest.json"
+        exit $LASTEXITCODE
+    - uses: ./.github/actions/windows-build
+    - name: Verify active toolchain and install authenticated digest helper
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $dxc = (Get-Command dxc -ErrorAction Stop).Source
+        python -c "import sys,os; from pathlib import Path; sys.path.insert(0,'tools/ci'); import nw55_parallel as p,bunt_raster_native as h; r=Path(os.environ['RUNNER_TEMP']); exe,info=p.transferred_reader(r/'nw55-reader/receipt.json',os.environ['CI_REVISION'],p.plan()['tree'],Path(sys.argv[1])); p.write(r/'nw55-work/consumer-toolchain.json',h.toolchain(h.ROOT,r/'nw01-bootstrap-provenance.json',Path(sys.argv[1]),os.environ['CI_REVISION']))" $dxc
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $env:NW03_PREBUILT_DIGEST_CLI = "$env:RUNNER_TEMP/nw55-reader/nw_graph_cli.exe"
+        python -c "import hashlib, os, shutil, tempfile; from pathlib import Path; sources=[Path('src/graph/nw_graph.cpp'), Path('src/graph/nw_graph_cli.cpp')]; digest=hashlib.sha256(); [digest.update(source.read_bytes()) for source in sources]; target=Path(tempfile.gettempdir()) / ('nw03-nw02-digest-' + digest.hexdigest()[:16]) / 'nw_graph_cli.exe'; target.parent.mkdir(parents=True, exist_ok=True); shutil.copy2(Path(os.environ['NW03_PREBUILT_DIGEST_CLI']), target)"
+        exit $LASTEXITCODE
+    - name: Enable the D3D12 debug layer for hosted validation
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $capability = Get-WindowsCapability -Online | Where-Object { $_.Name -like 'Tools.Graphics.DirectX*' } | Select-Object -First 1
+        if ($null -eq $capability) { throw 'Windows Graphics Tools capability unavailable' }
+        if ($capability.State -ne 'Installed') { Add-WindowsCapability -Online -Name $capability.Name -ErrorAction Stop }
+    - name: Observe selected witness with independent phase budgets
+      id: observe
+      shell: pwsh
+      timeout-minutes: 20
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $script = if ($env:NW55_ROLE -eq 'start004') { 'start004_projection_native' } else { 'channels15_native' }
+        $folder = $script.Replace('_','-')
+        "attempted=true" >> $env:GITHUB_OUTPUT
+        $dxc = (Get-Command dxc -ErrorAction Stop).Source
+        python tools/ci/nw55_windows_guard.py --role $env:NW55_ROLE --report "$env:RUNNER_TEMP/nw55-work/$env:NW55_ROLE-guard.json" -- "tools/ci/$script.py" --reader-receipt "$env:RUNNER_TEMP/nw55-reader/receipt.json" --revision $env:CI_REVISION --dxc $dxc --out "$env:RUNNER_TEMP/nw55-work/$folder" --native-phase-progress --phase-budgets
+        exit $LASTEXITCODE
+    - name: Retain native evidence and its first failure
+      if: always() && steps.observe.outputs.attempted == 'true'
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ inputs.role == 'start004' && 'start004-projection-native' || 'channels15-native' }}-${{ env.CI_REVISION }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/nw55-work/
+        if-no-files-found: error
+        retention-days: 7
+    - name: Seal independent proof and timing evidence
+      id: seal
+      if: always() && steps.observe.outputs.attempted == 'true'
+      shell: pwsh
+      run: |
+        python tools/ci/nw55_parallel.py stage-proof --mode $env:NW55_LANE_MODE --role $env:NW55_ROLE --root "$env:RUNNER_TEMP/nw55-proof" --work "$env:RUNNER_TEMP/nw55-work"
+        exit $LASTEXITCODE
+    - name: Upload immutable NW55 proof
+      id: upload
+      if: always() && steps.seal.outcome == 'success'
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw55-${{ inputs.mode }}-${{ inputs.role }}-${{ env.CI_REVISION }}-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/nw55-proof/
+        if-no-files-found: error
+        retention-days: 7
+    - name: Attest NW55 ${{ inputs.role }} ${{ github.run_id }} ${{ github.run_attempt }} ${{ steps.upload.outputs.artifact-id }} ${{ steps.upload.outputs.artifact-digest }} ${{ steps.seal.outputs.digest }}
+      if: always() && steps.upload.outcome == 'success' && steps.seal.outcome == 'success'
+      env:
+        NW55_ID: ${{ steps.upload.outputs.artifact-id }}
+        NW55_ARCHIVE: ${{ steps.upload.outputs.artifact-digest }}
+        NW55_DIGEST: ${{ steps.seal.outputs.digest }}
+      shell: pwsh
+      run: |
+        if ($env:NW55_ID -notmatch '^[1-9][0-9]*$' -or
+            $env:NW55_ARCHIVE -cnotmatch '^[0-9a-f]{64}$' -or
+            $env:NW55_DIGEST -cnotmatch '^[0-9a-f]{64}$') { throw 'Missing immutable NW55 upload identity' }
+    - name: Independently check selected receipt and guard
+      shell: pwsh
+      run: |
+        python tools/ci/nw55_parallel.py check-proof --mode $env:NW55_LANE_MODE --role $env:NW55_ROLE --root "$env:RUNNER_TEMP/nw55-proof" --reader "$env:RUNNER_TEMP/nw55-reader"
+        exit $LASTEXITCODE
+    - name: Record exact-source completion
+      id: receipt
+      if: inputs.mode == 'integration'
+      run: python tools/ci/product_plan.py receipt --job windows-native-${{ inputs.role }}

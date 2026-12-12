@@ -12,6 +12,9 @@ import payload
 
 def plan(files,event="pull_request",profile="none"):
     return pp.make(event,files,'a'*40,'b'*40,'c'*40,profile)
+def legacy_plan(files,event="pull_request",profile="none"):
+    # Model retained historical proof ownership only, never the observed current plan.
+    return pp.make(event,files,'a'*40,'b'*40,'c'*40,profile,legacy_demo=True)
 def states(p):
     needs={"plan":{"result":"success"}, **{k:{"result":"success" if v else "skipped",
         "outputs":{"receipt":pp.digest([p["id"],k,p["revision"],p["tree"]])}} for k,v in p["jobs"].items()}}
@@ -24,6 +27,10 @@ def states(p):
     if p.get("nw45_rounded_rect_proof"):
         needs["windows-native-proofs"]["outputs"].update(isolated_wall="7"*64,isolated_wall_id="107")
     needs[pp.release_samples.JOB]["outputs"].update(samples="4"*64,samples_id="104")
+    if "windows-production-native" in needs:
+        needs["windows-production-native"]["outputs"]["product"]="1"*64
+    if pp.release_samples.SHARD_JOB in needs:
+        needs[pp.release_samples.SHARD_JOB]["outputs"].update(samples="c"*64,samples_id="120")
     return needs
 
 START004_INPUTS = (
@@ -48,6 +55,7 @@ def _debris_condition(p, *, source="success", setup="success", cancelled=False):
     step = next(s for s in ci.split("\n    - ") if "id: debris_clothing_observation\n" in s)
     expression = re.search(r"(?m)^      if: >-\n((?:        .*\n)+)", step)[1].strip()
     expression = expression.removeprefix("${{").removesuffix("}}")
+    expression = expression.replace("fromJSON(needs.plan.outputs.plan).verification_policy", "policy")
     expression = expression.replace("fromJSON(needs.plan.outputs.plan).groups.core", "core")
     expression = expression.replace("fromJSON(needs.plan.outputs.plan).release_samples['debris-village-study']", "debris")
     expression = expression.replace("steps.planned_native_source.outcome", "source")
@@ -55,14 +63,14 @@ def _debris_condition(p, *, source="success", setup="success", cancelled=False):
     expression = expression.replace("&&", " and ").replace("||", " or ").replace("!", " not ")
     assert "timeout-minutes: 12\n" in step and "--offline-frame-wait-ms" not in step
     return bool(eval(" ".join(expression.split()), {"__builtins__": {}}, dict(
-        core=p["groups"]["core"], debris="debris-village-study" in p["release_samples"],
+        policy=p.get("verification_policy"), core=p["groups"]["core"], debris="debris-village-study" in p["release_samples"],
         source=source, setup=setup, cancelled=lambda: cancelled)))
 
 
 @pytest.mark.parametrize("path", DEBRIS_SAMPLED_INPUTS)
 def test_debris_sampled_isolated_inputs_select_existing_native_and_portable_owners(path):
     assert set(DEBRIS_SAMPLED_INPUTS) == pp.release_samples.DEBRIS_NATIVE_INPUTS
-    p = plan([path])
+    p = legacy_plan([path])
     assert p["groups"]["core"] and p["jobs"]["windows-native-proofs"] and p["jobs"]["portable-contracts"]
     assert _debris_condition(p), path
     if path.startswith("fixtures/"):
@@ -75,8 +83,8 @@ def test_debris_sampled_isolated_inputs_select_existing_native_and_portable_owne
 def test_debris_sampled_mixed_shared_changes_preserve_existing_scope():
     for path in ("src/player/package_player.cpp", "tools/nwp_retained_v4.py", "tools/nw06_sampled_retained.py",
                  "tools/ci/debris_retained_native.py", "tools/ci/debris_clothing_native.py"):
-        shared = plan([path])
-        mixed = plan([path, DEBRIS_SAMPLED_INPUTS[-1]])
+        shared = legacy_plan([path])
+        mixed = legacy_plan([path, DEBRIS_SAMPLED_INPUTS[-1]])
         assert _debris_condition(shared) and _debris_condition(mixed), path
         assert all(mixed["jobs"][name] for name, needed in shared["jobs"].items() if needed)
         assert set(shared["release_samples"]) <= set(mixed["release_samples"])
@@ -84,8 +92,8 @@ def test_debris_sampled_mixed_shared_changes_preserve_existing_scope():
 
 def test_debris_sampled_docs_unrelated_and_failing_prerequisites_do_not_execute():
     for paths in (["docs/nw06-retained-sampled-init.md"], ["README.md"], ["samples/theta/theta.nwgraph"]):
-        assert not _debris_condition(plan(paths)), paths
-    p = plan([DEBRIS_SAMPLED_INPUTS[-1]])
+        assert not _debris_condition(legacy_plan(paths)), paths
+    p = legacy_plan([DEBRIS_SAMPLED_INPUTS[-1]])
     for outcome in ("failure", "cancelled", "skipped"):
         assert not _debris_condition(p, source=outcome)
         assert not _debris_condition(p, setup=outcome)
@@ -109,6 +117,9 @@ def _start004_condition(step, p, *, source="success", setup="success", cancelled
     # and only the plan/status values used by this bounded caller.
     expression = re.search(r"(?m)^      if: >-\n((?:        .*\n)+)", step)[1].strip()
     expression = expression.removeprefix("${{").removesuffix("}}")
+    historical = """inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-native-raster-base":') && """
+    assert expression.startswith(historical)
+    expression = expression.removeprefix(historical)
     for field, local in (("groups.core", "core"), ("release_samples.candytron", "candytron"), ("paths", "paths")):
         expression = expression.replace("fromJSON(needs.plan.outputs.plan)." + field, local)
     for field, local in (("planned_native_source.outcome", "source"), ("pinned_native_setup.outcome", "setup"),
@@ -130,7 +141,7 @@ def test_start004_runtime_fixtures_keep_whole_film_and_add_native_owner():
     referenced = re.findall(r"contains\(fromJSON\(needs.plan.outputs.plan\).paths, '([^']+)'\)", observe)
     assert set(referenced) == set(START004_INPUTS) and len(referenced) == len(START004_INPUTS)
     for path in START004_INPUTS:
-        p = plan([path])
+        p = legacy_plan([path])
         assert path in registered
         assert p["groups"]["core"] and p["jobs"]["windows-native-proofs"]
         assert p["jobs"][pp.WHOLE_FILM_JOB] and p["jobs"]["portable-contracts"]
@@ -148,13 +159,13 @@ def test_raster_lighting_fixtures_keep_existing_core_owner_without_shipping_enro
     registry = json.loads((ROOT / "ci/production-targets.v1.json").read_bytes())
     assert set(paths) <= set(registry["reference_sources"])
     for path in paths:
-        selected = plan([path])
+        selected = legacy_plan([path])
         assert selected["groups"]["core"] and selected["jobs"]["windows-native-proofs"]
         assert selected["jobs"]["portable-contracts"] and selected["release_samples"] == {}
         assert selected["routing_error"] is None
         assert not any("unclassified" in reason for reason in selected["reasons"].values())
     with pytest.raises(ValueError, match="unregistered authored input"):
-        plan([folder + "unreviewed.nwgraph"])
+        legacy_plan([folder + "unreviewed.nwgraph"])
 
 def test_raster_spatial_inputs_keep_the_bounded_core_owner_and_nonshipping_authority():
     folder = "fixtures/nw06/raster-spatial/"
@@ -164,20 +175,26 @@ def test_raster_spatial_inputs_keep_the_bounded_core_owner_and_nonshipping_autho
     assert set(graphs) <= set(registry["reference_sources"])
     for path in graphs + [folder + name for name in (
             "neutral-recipe.json", "source-recipe.json", "r2-controls.json", "provenance.json")]:
-        selected = plan([path])
+        selected = legacy_plan([path])
         assert selected["groups"]["core"] and selected["jobs"]["windows-native-proofs"]
         assert selected["jobs"]["portable-contracts"] and selected["release_samples"] == {}
         assert selected["routing_error"] is None
         assert not any("unclassified" in reason for reason in selected["reasons"].values())
     with pytest.raises(ValueError, match="unregistered authored input"):
-        plan([folder + "unreviewed.nwgraph"])
+        legacy_plan([folder + "unreviewed.nwgraph"])
     driver = (ROOT / "tools/ci/bunt_raster_native.py").read_text()
     assert '"fixtures/nw06/raster-spatial"' in driver
     assert "spatial.compile_packages(" in driver and "spatial.verify_sources(" in driver
     assert "COMMAND_SECONDS = 1500" in driver and "NATIVE_SECONDS = 360" in driver
     assert "CLEANUP_SECONDS = 20" in driver
     workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-    assert workflow.count("python tools/ci/bunt_raster_native.py") == 1
+    current = workflow.split("\n  windows-native-raster-base:\n", 1)[1].split("\n  windows-native-proofs:\n", 1)[0]
+    historical = workflow.split("\n  windows-native-proofs:\n", 1)[1].split("\n  generated-runtime:\n", 1)[0]
+    assert "python tools/ci/bunt_raster_native.py" not in current
+    assert "python tools/verify_nw04.py --mode Full" in current
+    assert "test_native_player_stateful_schedule_and_presentation_when_available" in current
+    assert historical.count("python tools/ci/bunt_raster_native.py") == 1
+    assert "inputs.source != '' && !contains(toJSON" in historical
     authoring = workflow.split("\n  windows-authoring:\n", 1)[1].split("\n  windows-release-samples:\n", 1)[0]
     pe_test = "tests/test_nw06_raster_spatial_source.py::test_real_windows_spatial_studio_export_and_native_reader"
     assert authoring.count(pe_test) == 1
@@ -189,12 +206,12 @@ def test_start004_routing_rejects_near_misses_and_unrelated_inputs():
                  "fixtures/whole_film/projection-translation/readme.md",
                  START004_INPUTS[0] + ".backup", START004_INPUTS[2].replace("neutral.", "neutral-copy."),
                  "samples/theta/theta.nwgraph", "tests/test_nw06_projection_consumer.py"):
-        p = plan([path])
+        p = legacy_plan([path])
         assert not _start004_condition(observe, p), path
     # Core-only source tests keep their existing native obligations without
     # acquiring this sample witness; Candytron content alone keeps its owner.
-    assert plan(["tests/test_nw06_projection_consumer.py"])["jobs"]["windows-native-proofs"]
-    candytron = plan(["samples/candytron/candytron.nwgraph"])
+    assert legacy_plan(["tests/test_nw06_projection_consumer.py"])["jobs"]["windows-native-proofs"]
+    candytron = legacy_plan(["samples/candytron/candytron.nwgraph"])
     assert "candytron" in candytron["release_samples"] and not candytron["groups"]["core"]
     assert not _start004_condition(observe, candytron)
 
@@ -202,18 +219,20 @@ def test_start004_routing_preserves_shared_mixed_and_dispatch_responsibilities()
     observe = _start004_steps()[2]
     for path in ("src/player/package_player.cpp", "tools/nw06_raster_projection.py",
                  "tools/ci/start004_projection_native.py"):
-        shared = plan([path])
-        mixed = plan([path, START004_INPUTS[0]])
+        shared = legacy_plan([path])
+        mixed = legacy_plan([path, START004_INPUTS[0]])
         assert _start004_condition(observe, shared) and _start004_condition(observe, mixed)
         assert all(mixed["jobs"][name] for name, needed in shared["jobs"].items() if needed)
         assert set(shared["release_samples"]) <= set(mixed["release_samples"])
     for event in ("push", "schedule", "workflow_dispatch"):
-        assert _start004_condition(observe, plan([], event=event))
+        assert _start004_condition(observe, legacy_plan([], event=event))
     for profile in pp.PROFILES[1:]:
-        explicit = plan([], event="workflow_dispatch", profile=profile)
-        with_fixture = plan(list(START004_INPUTS), event="workflow_dispatch", profile=profile)
+        explicit = legacy_plan([], event="workflow_dispatch", profile=profile)
+        with_fixture = legacy_plan(list(START004_INPUTS) + sorted(pp.CHANNELS15_INPUTS),
+                            event="workflow_dispatch", profile=profile)
         assert explicit["groups"] == with_fixture["groups"] and explicit["jobs"] == with_fixture["jobs"]
         assert not _start004_condition(observe, explicit)
+        assert not any(job in with_fixture["jobs"] for job in pp.NATIVE_WITNESSES.values())
 
 def test_start004_workflow_gates_order_and_preserves_normal_failure():
     job, steps, observe, upload = _start004_steps()
@@ -228,13 +247,13 @@ def test_start004_workflow_gates_order_and_preserves_normal_failure():
     run = observe.split("      run: |\n", 1)[1].strip().splitlines()
     assert '"selected=true"' in run[0]
     invocation, = [i for i, line in enumerate(run) if "python tools/ci/start004_projection_native.py " in line]
-    assert '"attempted=true"' in run[invocation-1]
+    assert '"attempted=true"' in "\n".join(run[:invocation])
     assert run[-1].strip() == "exit $LASTEXITCODE"
     for argument in ('--reader-receipt "$env:RUNNER_TEMP/bunt-raster-native/receipt.json"',
                      '--revision $env:CI_REVISION', '--dxc $dxc', '--out "$env:RUNNER_TEMP/start004-projection-native"'):
         assert argument in run[invocation]
     assert "(Get-Command dxc -ErrorAction Stop).Source" in observe
-    p = plan([START004_INPUTS[0]])
+    p = legacy_plan([START004_INPUTS[0]])
     assert _start004_condition(observe, p)  # Independent of a later Bunt draw failure.
     for outcome in ("failure", "cancelled", "skipped", ""):
         assert not _start004_condition(observe, p, source=outcome)
@@ -246,7 +265,7 @@ def test_start004_evidence_requires_selection_and_attempt_without_masking_failed
     assert "if-no-files-found: error" in upload and "always()" in upload
     assert "start004-projection-native-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_attempt }}" in upload
     assert "path: ${{ runner.temp }}/start004-projection-native/" in upload
-    p = plan([START004_INPUTS[0]])
+    p = legacy_plan([START004_INPUTS[0]])
     for cancelled in (False, True):
         for selected in ("", "false", "true"):
             for attempted in ("", "false", "true"):
@@ -266,19 +285,19 @@ def test_start004_evidence_requires_selection_and_attempt_without_masking_failed
 
 def test_nw45_proof_routes_source_only_and_requires_its_artifact():
     job = "windows-native-proofs"
-    source = plan([pp.NW45_ROUNDED_RECT_SOURCE])
+    source = legacy_plan([pp.NW45_ROUNDED_RECT_SOURCE])
     assert source["nw45_rounded_rect_proof"] and source["jobs"][job]
     assert not source["groups"]["core"] and not source["jobs"]["generated-runtime"]
     assert source["release_samples"].keys() == {"nw45-stairwell"}
     for path in ("tools/film_solid_postlight.py", "tools/nw03_compiler.py", "src/studio/nw_studio_preview_host.cpp",
                  "tools/ci/nw45_rounded_rect_native.py", "fixtures/nw13/nw45-isolated-wall-roi.json",
                  "src/package/nwp_format.cpp"):
-        assert plan([path])["nw45_rounded_rect_proof"], path
+        assert legacy_plan([path])["nw45_rounded_rect_proof"], path
     for path in ("docs/architecture/contract.md", "samples/nw45-stairwell/README.md",
                  "fixtures/nw14/hotel_corridor.production.json"):
-        assert not plan([path])["nw45_rounded_rect_proof"], path
-    assert plan([], event="schedule")["nw45_rounded_rect_proof"]
-    assert not plan([], event="workflow_dispatch", profile="audio")["nw45_rounded_rect_proof"]
+        assert not legacy_plan([path])["nw45_rounded_rect_proof"], path
+    assert legacy_plan([], event="schedule")["nw45_rounded_rect_proof"]
+    assert not legacy_plan([], event="workflow_dispatch", profile="audio")["nw45_rounded_rect_proof"]
 
     peer = states(source)
     pp.verdict(source, peer)
@@ -295,7 +314,7 @@ def test_nw45_proof_routes_source_only_and_requires_its_artifact():
         pp.verdict(source, peer)
     output["receipt"] = complete
     pp.verdict(source,peer)
-    mixed = plan([pp.NW45_ROUNDED_RECT_SOURCE,"src/player/package_player.cpp"])
+    mixed = legacy_plan([pp.NW45_ROUNDED_RECT_SOURCE,"src/player/package_player.cpp"])
     assert mixed["jobs"][job] and mixed["jobs"]["generated-runtime"]
     assert mixed["jobs"][pp.release_samples.JOB] and mixed["nw45_rounded_rect_proof"]
     peer[job]["result"] = "failure"
@@ -339,7 +358,9 @@ def test_nw20_graph_and_data_select_one_whole_film_without_standalone_roles():
     for path in (registered["graph"],registered["score"],registered["titles"],registered["outro_glyphs"],
                  "productions/nw20/c_pre_d.geometry.json","productions/nw20/c_pre_f.scene.json",
                  "productions/nw20/c_break.production.json","docs/nw20/playback.md"):
-        p=plan([path])
+        p=legacy_plan([path])
+        current=plan([path])
+        assert not current["cube_player"] and current["cube_target"] is None,path
         assert p["cube_player"] and p["jobs"]["portable-contracts"] and p["jobs"]["windows-production"],path
         assert p["targets"]==[] and not p["groups"]["native"] and not p["release_template"],path
         assert not any(p["groups"][group] for group in ("cpu","film","inspection","work_graphs")),path
@@ -348,7 +369,8 @@ def test_nw20_graph_and_data_select_one_whole_film_without_standalone_roles():
         assert p["cube_target"]["inputs"][path]==actual_oid
         assert not any(k.endswith(".song.json") and k!=registered["score"] for k in p["cube_target"]["inputs"])
     for path in ("productions/nw20/the_cube.assembly.json","productions/nw20/c_intro.song.json","tools/nw20/timeline.mjs"):
-        reference=plan([path]);assert reference["nw20_reference"] and not reference["cube_player"],path
+        reference=legacy_plan([path]);assert reference["nw20_reference"] and not reference["cube_player"],path
+        assert not plan([path])["nw20_reference"]
     with pytest.raises(ValueError,match="unregistered authored input"):
         plan(["productions/nw20/unknown.song.json"])
 
@@ -358,16 +380,21 @@ def test_nw20_shared_dependencies_add_only_one_target_and_keep_other_coverage():
                  "src/audio/wasapi_output.cpp","src/graph/nw_graph.cpp","tools/nw03_compiler.py",
                  "tools/nw05_export.py","tools/film_partition.py","shaders/nw13/film_heightfield.hlsl",
                  "CMakeLists.txt"):
-        p=plan([path]);assert p["cube_player"] and p["cube_target"]["id"]=="nw20.the_cube",path
+        p=legacy_plan([path]);assert p["cube_player"] and p["cube_target"]["id"]=="nw20.the_cube",path
+        current=plan([path]);assert not current["cube_player"] and current["jobs"]["portable-contracts"],path
+        assert all(target["manifest"].startswith("fixtures/") for target in current["targets"])
         assert p["jobs"]["windows-production"] and p["release_template"],path
         assert any(t["id"]=="nw14.hotel_corridor.native" for t in p["targets"])
         assert all(not t["id"].startswith("nw20.") for t in p["targets"])
-    p=plan(["src/cube/main.cpp"])
+    p=legacy_plan(["src/cube/main.cpp"])
     assert p["targets"]==[] and p["cube_player"] and not p["nw20_reference"]
+    current=plan(["src/cube/main.cpp"])
+    assert not current["cube_player"] and current["jobs"][pp.WHOLE_FILM_JOB]
     assert not plan(["fixtures/nw14/hotel_corridor.production.json"])["cube_player"]
     assert not plan([],event="workflow_dispatch",profile="audio")["cube_player"]
     assert plan([],event="workflow_dispatch",profile="film-native")["cube_player"]
-    assert plan([],event="schedule")["cube_player"]
+    assert legacy_plan([],event="schedule")["cube_player"]
+    assert not plan([],event="schedule")["cube_player"]
 
 
 def test_nw20_ci_builds_one_package_and_authenticates_the_same_executable():
@@ -481,8 +508,10 @@ def test_nw23_comparison_is_one_shared_link_and_one_scoped_bundle(tmp_path):
     assert verdict.index("product_plan.py verdict") < verdict.index("actions/download-artifact")
     assert verdict.index("cube_delivery.py verify-set") < verdict.index("nw23_dxr.py bundle-receipt")
     assert "HISTORICAL_NW23_SKIP" in verdict and 'value.pop("windows-nw23-proof")["result"]=="skipped"' in verdict
-    assert plan(["tools/nw23_ray_sources.py"])["cube_player"]
-    assert plan(["tools/nw23_warp_fixture.py"])["cube_player"]
+    assert legacy_plan(["tools/nw23_ray_sources.py"])["cube_player"]
+    assert legacy_plan(["tools/nw23_warp_fixture.py"])["cube_player"]
+    assert not plan(["tools/nw23_ray_sources.py"])["cube_player"]
+    assert not plan(["tools/nw23_warp_fixture.py"])["cube_player"]
     assert not plan(["tools/nw23_ray_sources.py"])["jobs"]["windows-nw23-proof"]
 
     repo="Bateriusz/nodewerk"
@@ -743,21 +772,32 @@ def test_nw20_reference_gate_uses_existing_portable_checkout_and_runs_before_rec
                  "references/operator_catalog/werkkzeug4.json", "references/farbrausch/fr_public",
                  "schemas/nw13-scene.v1.json", "tools/nw13_scene.py", "tests/test_nw13_nw20_camera.py",
                  ".gitattributes", ".github/workflows/ci.yml", "unclassified-input"):
-        p=plan([path])
+        p=legacy_plan([path])
         assert p["nw20_reference"] and p["jobs"]["portable-contracts"], path
+        assert not plan([path])["nw20_reference"], path
     for unrelated in ("docs/nw20/README.md", "fixtures/nw14/hotel_corridor.production.json"):
         assert not plan([unrelated])["nw20_reference"], unrelated
     for event in ("push", "schedule", "workflow_dispatch", "pull_request"):
-        assert plan([],event)["nw20_reference"]
+        assert legacy_plan([],event)["nw20_reference"]
+        assert not plan([],event)["nw20_reference"]
     assert pp.make("pull_request", ["README.md"], "a"*40, "b"*40, "c"*40,
-                   bad_diff=pp.DIFF_FALLBACK)["nw20_reference"]
+                   bad_diff=pp.DIFF_FALLBACK,legacy_demo=True)["nw20_reference"]
+    assert not pp.make("pull_request", ["README.md"], "a"*40, "b"*40, "c"*40,
+                       bad_diff=pp.DIFF_FALLBACK)["nw20_reference"]
     ci=(ROOT/".github/workflows/ci.yml").read_text(encoding="utf-8")
-    portable=ci.split("\n  portable-contracts:\n",1)[1].split("\n  cpu-reference:\n",1)[0]
-    assert portable.count("if: fromJSON(needs.plan.outputs.plan).nw20_reference")==2
-    assert (portable.index("Verify pinned catalog regeneration") <
-            portable.index("Verify NW-20 reference evidence") <
-            portable.index("node --test tools/nw20/*.test.mjs") <
-            portable.index("receipt --job portable-contracts"))
+    legacy=ci.split("\n  portable-contracts:\n",1)[1].split("\n  cpu-reference:\n",1)[0]
+    modern=ci.split("\n  portable-ancillary:\n",1)[1].split("\n  portable-contracts:\n",1)[0]
+    for body, finished in ((legacy, "receipt --job portable-contracts"),
+                           (modern, "Attest portable ancillary")):
+        assert sum(line.lstrip().startswith("if:") and
+                   "fromJSON(needs.plan.outputs.plan).nw20_reference" in line
+                   for line in body.splitlines()) == 2
+        assert (body.index("Verify pinned catalog regeneration") <
+                body.index("Verify NW-20 reference evidence") <
+                body.index("node --test tools/nw20/*.test.mjs") < body.index(finished))
+    assert "- portable-ancillary" in legacy
+    assert legacy.index("portable_transfer --mode shards") < legacy.index("receipt --job portable-contracts")
+
 
 @pytest.mark.parametrize("path", [
     "shaders/nw13/nw17_film_guides.hlsl", "tools/nw13_film.py",
@@ -840,7 +880,9 @@ def test_native_cpu_crops_only_route_through_manual_delivery():
     assert "native_cpu_reference" not in direct
     assert "native_cpu_reference:\n        type: boolean\n        default: false" in ci
     guard="inputs.native_cpu_reference && github.event_name == 'workflow_dispatch' && inputs.delivery == 'film-native'"
-    assert ci.count("NATIVE_CPU_REFERENCE: ${{ "+guard+" }}")==2
+    # The current native production split has its own guarded worker; the
+    # historical owner and independent verifier retain the same explicit guard.
+    assert ci.count("NATIVE_CPU_REFERENCE: ${{ "+guard+" }}")==3
     assert "@('--build-only')" in ci and "mode=(--build-only)" in ci
     assert 'test "$SOURCE" = "$GITHUB_SHA"' in ci
     assert "pull_request:" not in delivery and "workflow_dispatch:" in delivery
@@ -1117,11 +1159,14 @@ def test_fresh_native_target_is_bound_to_its_own_tracked_inputs(tmp_path,monkeyp
     monkeypatch.setattr(pp.production_targets,"select",lambda paths:select(paths,tmp_path))
     monkeypatch.setattr(pp.production_targets,"resolve",lambda paths,root=tmp_path,rev="HEAD":resolve(paths,root,rev))
     rev=git("rev-parse","HEAD");paths=pp.impact.git_changed_paths(base,rev)
-    mixed=pp.make("pull_request",paths,rev,git("rev-parse","HEAD^{tree}"),base)
+    mixed=pp.make("pull_request",paths,rev,git("rev-parse","HEAD^{tree}"),base,legacy_demo=True)
     assert mixed["groups"]["native"] and [t["id"] for t in mixed["targets"]]==["old","new"]
-    pure=pp.make("pull_request",["productions/new.nwgraph","README.md"],rev,git("rev-parse","HEAD^{tree}"),base)
+    engine=pp.make("pull_request",paths,rev,git("rev-parse","HEAD^{tree}"),base)
+    assert engine["groups"]["core"] and engine["jobs"]["portable-contracts"] and not engine["targets"]
+    assert not engine["groups"]["native"]
+    pure=pp.make("pull_request",["productions/new.nwgraph","README.md"],rev,git("rev-parse","HEAD^{tree}"),base,legacy_demo=True)
     assert [t["id"] for t in pure["targets"]]==["new"] and not pure["groups"]["film"]
-    owned=pp.make("pull_request",["docs/new-input.md"],rev,git("rev-parse","HEAD^{tree}"),base)
+    owned=pp.make("pull_request",["docs/new-input.md"],rev,git("rev-parse","HEAD^{tree}"),base,legacy_demo=True)
     assert not owned["docs_only"] and owned["groups"]["portable"] and owned["groups"]["native"]
     assert owned["targets"][0]["input_roles"]["docs/new-input.md"]=="reference-metadata"
 
@@ -1746,3 +1791,118 @@ def test_cpu_transfer_slow_metadata_and_cleanup_cannot_emit_a_successful_receipt
     with pytest.raises(ValueError,match="retry exceeds the transfer deadline"):
         f["fetch"](env,service)
     assert len(service.calls)==1 and clock.delays==[]
+
+
+@pytest.mark.parametrize("event", ["pull_request", "workflow_dispatch", "push", "schedule"])
+def test_nw55_parallel_plan_preserves_exact_witness_routing_and_required_evidence(event):
+    p = plan(["tools/nw06_multipart.py", START004_INPUTS[0]], event=event)
+    assert p["jobs"][pp.NATIVE_RASTER_BASE] == p["groups"]["core"]
+    for role, name in pp.NATIVE_WITNESSES.items():
+        assert name not in p["jobs"]
+        assert not pp.native_witness_selected(p, role)
+    if p["groups"]["core"]:
+        bad = states(p)
+        bad[pp.NATIVE_RASTER_BASE]["result"] = "skipped"
+        with pytest.raises(ValueError, match=pp.NATIVE_RASTER_BASE):
+            pp.verdict(p, bad)
+    pp.verdict(p, states(p))
+
+
+def test_nw55_siblings_are_independent_and_share_the_guarded_lane():
+    ci = (ROOT / ".github/workflows/ci.yml").read_text()
+    diagnostic = (ROOT / ".github/workflows/diagnostic-artifacts.yml").read_text()
+    lane = (ROOT / ".github/workflows/nw55-native-lane.yml").read_text()
+    def block(workflow, name):
+        return re.split(r"(?m)^  [a-z][a-z0-9-]+:\s*$", workflow.split("\n  " + name + ":\n", 1)[1], maxsplit=1)[0]
+    for role, name in pp.NATIVE_WITNESSES.items():
+        assert "\n  " + name + ":\n" not in ci
+        other = block(diagnostic, "nw55-" + role)
+        assert "needs: [nw55-native-measurement]" in other
+        assert "uses: ./.github/workflows/nw55-native-lane.yml" in other
+        assert "\n    - " + name + "\n" not in block(ci, "ci-verdict")
+    assert "--phase-budgets" in lane and "nw55_windows_guard.py" in lane
+    assert "continue-on-error: true" not in lane
+
+def test_unified_release_shards_preserve_affinity_and_all_selected_targets():
+    rs = pp.release_samples
+    targets = {slug: {"id": slug} for slug in ("theta", rs.BUNT_FIXTURE, rs.JOINT_FIXTURE, "ordinary")}
+    a, b = rs.partition(targets)
+    assert a and b and not (set(a) & set(b)) and a | b == targets
+    assert ("theta" in a) == (rs.BUNT_FIXTURE in a)
+    assert rs.partition(dict(reversed(list(targets.items())))) == (a, b)
+    assert not rs.partition({"theta": {}, rs.BUNT_FIXTURE: {}})[1]
+
+def test_unified_release_rollup_rejects_bad_identity_or_missing_peer(tmp_path, monkeypatch):
+    import release_sample_rollup as rollup
+    rs = pp.release_samples
+    monkeypatch.setenv("GITHUB_RUN_ID","42")
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT","1")
+    targets = {"alpha": {}, "beta": {}}
+    p = {"revision":"a"*40,"tree":"b"*40,"id":"c"*64,"jobs":{rs.JOB:True,rs.SHARD_JOB:True},"release_samples":targets}
+    needs = {}
+    for key, job in (("a", rs.JOB), ("b", rs.SHARD_JOB)):
+        root = tmp_path / key
+        root.mkdir()
+        for name in rollup.expected_names(rs.selected_shard(p,key)):
+            (root/name).write_bytes(name.encode())
+        record=payload.bind(root,p,rs.SHARD_ROLES[key])
+        (root/payload.FILE).write_text(json.dumps(record),encoding="utf-8")
+        needs[job]={"result":"success","outputs":{"receipt":pp.digest([p["id"],job,p["revision"],p["tree"]]),
+                      "samples":pp.digest(record),"samples_id":"1" if key=="a" else "2"}}
+    rollup.merge(p,needs,tmp_path/"a",tmp_path/"b",tmp_path/"good")
+    assert set(payload.inventory(tmp_path/"good")) == {"alpha-fhd.zip","beta-fhd.zip"}
+    needs[rs.SHARD_JOB]["outputs"]["samples_id"]="1"
+    with pytest.raises(ValueError,match="aliased"):
+        rollup.merge(p,needs,tmp_path/"a",tmp_path/"b",tmp_path/"bad")
+    needs[rs.SHARD_JOB]["outputs"]["samples_id"]="2"
+    next((tmp_path/"b").glob("*.zip")).write_bytes(b"corrupt")
+    with pytest.raises(ValueError,match="identity or content"):
+        rollup.merge(p,needs,tmp_path/"a",tmp_path/"b",tmp_path/"bad")
+    assert not (tmp_path/"bad").exists()
+
+def test_current_hosted_plan_retires_demo_scene_gates():
+    for event in ("pull_request", "schedule", "workflow_dispatch", "push"):
+        for paths in (["src/player/package_player.cpp"], [pp.NW45_ROUNDED_RECT_SOURCE],
+                      list(START004_INPUTS), list(DEBRIS_SAMPLED_INPUTS), []):
+            p = plan(paths, event=event)
+            assert p["verification_policy"] == pp.HOSTED_VERIFICATION_POLICY
+            assert not p["nw45_rounded_rect_proof"]
+            assert "windows-native-start004-short" not in p["jobs"]
+            assert not any(job in p["jobs"] for job in pp.NATIVE_WITNESSES.values())
+            assert "start004_qualification_run" not in p
+            if p["groups"]["core"]:
+                assert p["jobs"][pp.NATIVE_RASTER_BASE]
+            pp.verdict(p, states(p))
+
+
+def test_current_release_rollup_requires_ordinary_demo_archives_only():
+    import release_sample_rollup as rollup
+    rs = pp.release_samples
+    targets = {"theta": {}, rs.BUNT_FIXTURE: {}, rs.JOINT_FIXTURE: {}}
+    ordinary = {slug + "-fhd.zip" for slug in targets}
+    assert rollup.expected_names(targets, demo_native=False) == ordinary | {rs.JOINT_FIXTURE + "-native.zip"}
+    assert rollup.expected_names(targets, demo_native=True) > ordinary
+
+
+def test_ordinary_integration_never_builds_shipping_demos_even_on_fallback():
+    rs = pp.release_samples
+    for event in ("pull_request", "schedule", "push", "workflow_dispatch"):
+        for paths in (["src/player/package_player.cpp"], [], ["tools/ci/product_plan.py"],
+                      ["samples/theta/theta.nwgraph"], ["productions/nw20/the_cube.nwgraph"],
+                      ["productions/nw15/latchkey.nwgraph"], [pp.NW45_ROUNDED_RECT_SOURCE]):
+            current = plan(paths, event=event)
+            assert not current["cube_player"] and current["cube_target"] is None
+            assert not current["nw20_reference"] and not current["nw23_comparison"]
+            assert all(target["manifest"].startswith("fixtures/") for target in current["targets"])
+            assert all(rs.engine_fixture(slug, target) for slug, target in current["release_samples"].items())
+            assert "windows-native-start004-short" not in current["jobs"] and not any(
+                job in current["jobs"] for job in pp.NATIVE_WITNESSES.values())
+            pp.verdict(current, states(current))
+    fallback = pp.make("pull_request", ["README.md"], "a"*40, "b"*40, "c"*40,
+                       bad_diff=pp.DIFF_FALLBACK)
+    assert fallback["groups"]["core"] and fallback["groups"]["native"]
+    assert fallback["jobs"]["windows-native-raster-base"] and fallback["jobs"][pp.WHOLE_FILM_JOB]
+    assert not fallback["cube_player"] and all(rs.engine_fixture(s,t) for s,t in fallback["release_samples"].items())
+    assert any(t["id"] == "nw14.hotel_corridor.native" for t in fallback["targets"])
+    assert plan([], "workflow_dispatch", "production")["cube_player"]
+    assert legacy_plan([], "schedule")["cube_player"]

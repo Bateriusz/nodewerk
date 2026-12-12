@@ -213,8 +213,8 @@ def build_native_target(repo, root, target, template, dxc, revision, *, build_on
 
 
 def build_native_set(repo, plan, template, dxc, revision, *, requested_workers=None, requested_jobs=None, build_only=False):
-    if requested_workers not in (None, "1", "2"):
-        raise ValueError("NW18_NATIVE_PRODUCTION_WORKERS must be 1 or 2")
+    if requested_workers not in (None, "1", "2", "auto"):
+        raise ValueError("NW18_NATIVE_PRODUCTION_WORKERS must be 1, 2, or auto")
     targets = plan["targets"]
     ids = {item["id"].casefold() for item in targets}
     if not targets or len(ids) != len(targets):
@@ -222,14 +222,19 @@ def build_native_set(repo, plan, template, dxc, revision, *, requested_workers=N
     # Explicit delivery receives the original serial value understood by
     # historical source, with no controlled build cap or host instrumentation.
     controlled = requested_workers is not None and plan["delivery"] == "none"
-    if requested_jobs is not None and requested_jobs not in ("legacy", "1", "2", "4"):
-        raise ValueError("NW18_NATIVE_BUILD_JOBS must be legacy, 1, 2, or 4")
+    if requested_jobs is not None and requested_jobs not in ("legacy", "1", "2", "4", "auto"):
+        raise ValueError("NW18_NATIVE_BUILD_JOBS must be legacy, 1, 2, 4, or auto")
     if not controlled and requested_jobs not in (None, "legacy"):
         raise ValueError("NW18_NATIVE_BUILD_JOBS requires a controlled ordinary native build")
     if controlled and requested_jobs == "legacy":
         raise ValueError("controlled ordinary native build cannot use legacy CMake jobs")
-    policy = (native_budget.select(int(requested_workers), int(requested_jobs) if requested_jobs else None,
-                                   independent_tasks=len(targets)) if controlled else None)
+    if requested_workers == "auto" or requested_jobs == "auto":
+        if not controlled or requested_workers != "auto" or requested_jobs not in (None, "auto"):
+            raise ValueError("auto requires a paired ordinary native build policy")
+        policy = native_budget.select_auto(independent_tasks=len(targets))
+    else:
+        policy = (native_budget.select(int(requested_workers), int(requested_jobs) if requested_jobs else None,
+                                       independent_tasks=len(targets)) if controlled else None)
 
     root = repo / "build/current-production"
     (root / "targets").mkdir(parents=True)
