@@ -70,6 +70,8 @@ def stage(root, width, height, *, native_uhd=False):
     # CLI destinations are commonly relative to the exact checkout.
     # Convert to an absolute path without following a symlink/junction.
     root = Path(root).absolute()
+    # Reject a linked ancestor before creating anything through that link.
+    need(root.resolve() == root and not root.is_symlink(), "missing or linked production directory")
     root.mkdir(parents=True, exist_ok=False)
     root = shipping.ordinary_root(root)
     graph, song = fixture_bytes(width, height, native_uhd=native_uhd)

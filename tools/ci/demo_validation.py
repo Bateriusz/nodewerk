@@ -15,9 +15,13 @@ SCHEMA = "nodewerk-demo-validation-v1"
 def reason_for(node, policy):
     path = node.split("::", 1)[0]
     function = node.split("[", 1)[0]
-    matches = [table[key] for table, key in (
-        (policy["modules"], path), (policy["functions"], function),
-        (policy["nodes"], node)) if key in table]
+    # Optional sample modules are intentionally open-ended. A reviewed
+    # required test function is not: new parameter IDs must remain mandatory
+    # until that exact collected node is explicitly enrolled.
+    selectors = [(policy["modules"], path)]
+    if node in policy["required_nodes"]:
+        selectors.extend(((policy["functions"], function), (policy["nodes"], node)))
+    matches = [table[key] for table, key in selectors if key in table]
     if len(matches) > 1:
         raise ValueError(f"overlapping demo selectors: {node}")
     return matches[0] if matches else None

@@ -261,6 +261,22 @@ def test_neutral_uhd_source_and_independent_artifact_contract(tmp_path, codec_dx
                                *nwp.NATIVE_UHD_EXTENT, native_uhd=True)
     assert graph.is_absolute() and graph.parent == tmp_path / "relative/input"
     assert song.is_file()
+    # Do not let absolute-path normalization follow a linked parent. On
+    # Windows a runner without symlink privileges may deny creating the link;
+    # the portable Linux owner exercises the real filesystem negative.
+    import os
+    target = tmp_path / "link-target"
+    target.mkdir()
+    alias = tmp_path / "linked-parent"
+    try:
+        alias.symlink_to(target, target_is_directory=True)
+    except OSError as exc:
+        if os.name != "nt" or getattr(exc, "winerror", None) != 1314:
+            raise
+    else:
+        with pytest.raises(ValueError, match="missing or linked production directory"):
+            engine.stage(Path("linked-parent/forbidden"), 64, 48)
+        assert not (target / "forbidden").exists()
     audio = exporter.read_audio_song(str(song), film_document=exporter.nw03.load_graph(graph))
     image = build_synthetic_pe64(["kernel32.dll", "d3d12.dll"],
                                  rdata_tail=exporter.MANIFEST_BINDING_PLACEHOLDER)

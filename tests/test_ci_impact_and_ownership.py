@@ -285,7 +285,12 @@ def test_workflows_route_heavy_pr_jobs_and_cache_portable_payloads():
             assert not current["jobs"]["windows-production"]
         assert actual["jobs"]["windows-native-raster-base"] == actual["groups"]["core"]
         for role, job in product_plan.NATIVE_WITNESSES.items():
-            assert job not in actual["jobs"] and not product_plan.native_witness_selected(actual, role)
+            assert job not in current["jobs"] and not product_plan.native_witness_selected(current, role)
+            assert job not in actual["jobs"]
+            # The historical same-host route retains both native witnesses on
+            # shared-core and comprehensive changes; the other pinned cases
+            # do not select them. Do not change the historical selector.
+            assert product_plan.native_witness_selected(actual, role) is (name in {"shared-core", "comprehensive"})
         # Compare the original benchmark inventory without the new lanes.
         provisioned=[lane for lane in ("windows-production", "windows-authoring", "windows-film", "windows-native-proofs") if actual["jobs"][lane]]
         assert provisioned==case["provisioned_windows_jobs"]

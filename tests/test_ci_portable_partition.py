@@ -96,16 +96,29 @@ def test_demo_policy_partitions_reviewed_inventory_without_silently_dropping_eng
     assert "tests/test_ci_bunt_film_native.py::test_command_journal_is_bounded_and_rejects_invalid_transitions" in emitted
 
 
-def test_demo_policy_keeps_new_engine_nodes_and_classifies_optional_sample_nodes():
+def test_demo_policy_keeps_new_engine_nodes_and_classifies_optional_sample_nodes(tmp_path):
     policy = demo.load()
     engine = reviewed_nodes()
     optional = "samples/candytron/test_candytron_start004_controls.py::ClockControls::test_future_reference"
     generic = "tests/test_nw06_projection_track.py::test_future_engine_operator"
-    inventory = engine + policy["required_nodes"] + [optional, generic]
+    function = "tests/test_nw06_raster_spatial_source.py::test_real_dxc_current_candytron_profiles_bind_actual_source"
+    future = function + "[future-case]"
+    assert function in policy["functions"] and future not in policy["required_nodes"]
+    inventory = engine + policy["required_nodes"] + [optional, generic, future]
     deferred = demo.classify(inventory, engine, policy)
     data = pp.plan_partition(inventory, owned(inventory), deferred=deferred)
     assert optional in deferred and generic not in deferred
     assert sum(generic in shard for shard in data["shards"].values()) == 1
+    assert future not in deferred
+    assert sum(future in shard for shard in data["shards"].values()) == 1
+    enrolled = copy.deepcopy(policy)
+    enrolled["required_nodes"] = sorted([*enrolled["required_nodes"], future])
+    path = tmp_path / "reviewed-policy.json"
+    path.write_text(json.dumps(enrolled), encoding="utf-8")
+    reviewed = demo.classify(inventory, engine, demo.load(path))
+    assert reviewed[future] == policy["functions"][function]
+    reviewed_plan = pp.plan_partition(inventory, owned(inventory), deferred=reviewed)
+    assert all(future not in shard for shard in reviewed_plan["shards"].values())
     assert all(optional not in shard for shard in data["shards"].values())
     retired = policy["required_nodes"][0]
     with pytest.raises(ValueError, match="missing reviewed"):
