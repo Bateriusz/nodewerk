@@ -216,6 +216,22 @@ DXIL executes correctly on physical RTX. The existing bounded Common
 readback must identify the actual selected adapter and retire the exact
 loaded package's command stream; it remains distinct from the FHD delivery.
 
+### Scheduling independent CI work
+
+On the split compact owner, configure and build its independent decoder-on
+template and package fixture before waiting for authenticated canonical and
+release-template inputs. Do not execute exports, package comparisons or
+linker controls until the required immutable inputs have been verified.
+Current ordinary NW-01 BuildChecks keep the existing qualification routing
+and run independent clean A/B builds concurrently, at most two per runner
+with a partition of the detected CPU budget; compare and write evidence
+serially after both builds succeed. Explicit historical and physical checks
+retain the serial route. Do not share independent arm caches or build trees.
+The four bounded closed-section package compilations use disjoint caches,
+CPU-partitioned workers and deterministic case order. The six native
+readbacks remain sequential, and compilation and capture timing is recorded
+separately. No native timeout or physical obligation is relaxed.
+
 ### Native linking — owner policy
 
 Use one native link per generated executable specialization. Discover the

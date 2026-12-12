@@ -33,6 +33,24 @@ def build_slots(*, local_default=2):
     return local_default
 
 
+def partition_slots(total, tasks):
+    """Balanced positive per-child allocations; never exceed the parent."""
+    if type(total) is not int or total < 1 or type(tasks) is not int or tasks < 1:
+        raise ValueError("invalid CPU partition")
+    count = min(total, tasks)
+    each, remainder = divmod(total, count)
+    return tuple(each + (i < remainder) for i in range(count))
+
+
+def child_environment(slots):
+    if type(slots) is not int or slots < 1:
+        raise ValueError("invalid child CPU budget")
+    env = os.environ.copy()
+    for name in (ENV, "CMAKE_BUILD_PARALLEL_LEVEL", "CTEST_PARALLEL_LEVEL"):
+        env[name] = str(slots)
+    return env
+
+
 def allocation():
     record = portable_cpu.capacity()
     portable_cpu.validate_record(record, platform="windows" if sys.platform == "win32" else "linux")

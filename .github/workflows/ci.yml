@@ -3594,6 +3594,8 @@ jobs:
         github.event.pull_request.base.ref == 'main' && github.ref == 'refs/pull/169/merge'
     - name: Verify NW-01 concrete build, reproducibility, dependency, and failure-recovery checks
       shell: pwsh
+      env:
+        NW_CI_NW01_PARALLEL_CLEAN: ${{ fromJSON(needs.plan.outputs.plan).hosted_render_policy == 'bounded-v1' && '1' || '0' }}
       run: |
         $proofLauncher = Join-Path $env:RUNNER_TEMP "nw18-native-proof.py"
         python "$proofLauncher" --exec native.build-checks pwsh ./tools/nw01/run-build-checks.ps1 -SummaryPath "$env:RUNNER_TEMP\nw01-build-checks.json"
@@ -4789,6 +4791,15 @@ jobs:
     - uses: ./.github/actions/windows-build
     - name: Configure NW-07 release build
       run: cmake --preset nw07-release -DNW_ENFORCE_PINNED_TOOLCHAIN=ON
+    - name: Configure release player template
+      shell: pwsh
+      run: *ci_compact_2
+      if: fromJSON(needs.plan.outputs.plan).groups.compact
+    - name: Build release player template and clean-system fixture
+      run: |-
+        cmake --build build/compact-on --target nw_procedural_image_player
+        cmake --build build/compact-on --target nw_package_player_fixture
+      if: fromJSON(needs.plan.outputs.plan).groups.compact
     - name: Locate authenticated release-template
       run: python tools/ci/wait_oracle.py release-template
       id: release_ready
@@ -4830,15 +4841,6 @@ jobs:
       run: python tools/ci/payload.py verify canonical "build/nw11-common-proof" --expected "$EXPECTED"
       env:
         EXPECTED: ${{ steps.canonical_ready.outputs.digest }}
-      if: fromJSON(needs.plan.outputs.plan).groups.compact
-    - name: Configure release player template
-      shell: pwsh
-      run: *ci_compact_2
-      if: fromJSON(needs.plan.outputs.plan).groups.compact
-    - name: Build release player template and clean-system fixture
-      run: |-
-        cmake --build build/compact-on --target nw_procedural_image_player
-        cmake --build build/compact-on --target nw_package_player_fixture
       if: fromJSON(needs.plan.outputs.plan).groups.compact
     - name: Export canonical NW-07 proof and compact candidate
       shell: pwsh

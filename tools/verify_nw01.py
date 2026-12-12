@@ -27,6 +27,7 @@ import shutil
 import struct
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PureWindowsPath
 from typing import Any, Callable
 
@@ -854,6 +855,49 @@ def _bind_release_report(repo_root, report, report_path, revision, identities):
     return report
 
 
+def _clean_release_pair(repo_root, directories, cmake_bin, toolchain_file, toolchain_id,
+                        enforce_pinned_toolchain, revision):
+    """Keep A/B clean and independent, including their CMake/link CPU budgets.
+
+    Only the current bounded hosted BuildChecks owner requests concurrency.
+    Do not mutate process-global environment or record ledgers from workers.
+    """
+    from ci import runner_budget
+    parallel = os.environ.get("NW_CI_NW01_PARALLEL_CLEAN") == "1"
+    budgets = runner_budget.partition_slots(runner_budget.build_slots(), 2) if parallel else ()
+    dirs = tuple(Path(d).resolve() for d in directories)
+    if len(dirs) != 2 or dirs[0] == dirs[1] or any(a.is_relative_to(b) for a,b in (dirs, dirs[::-1])):
+        raise ValueError("independent release build directories must be disjoint")
+    # Keep deletion/configuration local to each arm; no shared writable build
+    # state or CMake cache. Each arm retains its original flags and real build.
+    def arm(d, slots=None):
+        if d.exists():
+            shutil.rmtree(d)
+        kwargs = {"env": runner_budget.child_environment(slots)} if slots is not None else {}
+        print(f"START NW01 {toolchain_id} {d.name} slots={slots or 'inherited'}", flush=True)
+        subprocess.run(
+            [cmake_bin, "-S", str(repo_root), "-B", str(d), "-G", "Ninja",
+             f"-DCMAKE_TOOLCHAIN_FILE={repo_root / toolchain_file}",
+             "-DCMAKE_BUILD_TYPE=MinSizeRel", "-DNW_BUILD_PROFILE=release",
+             f"-DNW_ENFORCE_PINNED_TOOLCHAIN={'ON' if enforce_pinned_toolchain else 'OFF'}"],
+            check=True, **kwargs)
+        subprocess.run([cmake_bin, "--build", str(d)], check=True, **kwargs)
+        print(f"END NW01 {toolchain_id} {d.name}", flush=True)
+
+    if len(budgets) == 2:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(arm, d, slots) for d,slots in zip(dirs,budgets,strict=True)]
+            # Observe all child outcomes before any compare/record operation.
+            for future in futures:
+                future.result()
+    else:
+        for d in dirs:
+            arm(d, budgets[0] if budgets else None)
+    # Attestation and report mutations remain serial in deterministic A/B order.
+    return [_observe_release_build_identity(repo_root,d,toolchain_id,revision)
+            for d in dirs] if revision is not None else []
+
+
 def build_and_compare_two_clean_directories(
     repo_root: Path,
     dir_a: Path | None = None,
@@ -902,28 +946,9 @@ def build_and_compare_two_clean_directories(
     identities = []
     if revision is not None:
         assert_checkout_inputs(repo_root, revision)
-    for d in (out_dir_a, out_dir_b):
-        if d.exists():
-            shutil.rmtree(d)
-        subprocess.run(
-            [
-                cmake_bin,
-                "-S",
-                str(repo_root),
-                "-B",
-                str(d),
-                "-G",
-                "Ninja",
-                f"-DCMAKE_TOOLCHAIN_FILE={repo_root / 'cmake/toolchains/clang-cl-x64.cmake'}",
-                "-DCMAKE_BUILD_TYPE=MinSizeRel",
-                "-DNW_BUILD_PROFILE=release",
-                f"-DNW_ENFORCE_PINNED_TOOLCHAIN={'ON' if enforce_pinned_toolchain else 'OFF'}",
-            ],
-            check=True,
-        )
-        subprocess.run([cmake_bin, "--build", str(d)], check=True)
-        if revision is not None:
-            identities.append(_observe_release_build_identity(repo_root, d, "clang-cl-lld", revision))
+    identities = _clean_release_pair(repo_root, (out_dir_a, out_dir_b), cmake_bin,
+                                     "cmake/toolchains/clang-cl-x64.cmake", "clang-cl-lld",
+                                     enforce_pinned_toolchain, revision)
 
     report = compare_two_build_directories(out_dir_a, out_dir_b, output_report_path=repro_path)
     if revision is not None:
@@ -1062,28 +1087,9 @@ def build_and_compare_two_msvc_clean_directories(
     identities = []
     if revision is not None:
         assert_checkout_inputs(repo_root, revision)
-    for d in (out_dir_a, out_dir_b):
-        if d.exists():
-            shutil.rmtree(d)
-        subprocess.run(
-            [
-                cmake_bin,
-                "-S",
-                str(repo_root),
-                "-B",
-                str(d),
-                "-G",
-                "Ninja",
-                f"-DCMAKE_TOOLCHAIN_FILE={repo_root / 'cmake/toolchains/msvc-x64.cmake'}",
-                "-DCMAKE_BUILD_TYPE=MinSizeRel",
-                "-DNW_BUILD_PROFILE=release",
-                f"-DNW_ENFORCE_PINNED_TOOLCHAIN={'ON' if enforce_pinned_toolchain else 'OFF'}",
-            ],
-            check=True,
-        )
-        subprocess.run([cmake_bin, "--build", str(d)], check=True)
-        if revision is not None:
-            identities.append(_observe_release_build_identity(repo_root, d, "msvc-ltcg", revision))
+    identities = _clean_release_pair(repo_root, (out_dir_a, out_dir_b), cmake_bin,
+                                     "cmake/toolchains/msvc-x64.cmake", "msvc-ltcg",
+                                     enforce_pinned_toolchain, revision)
 
     report = compare_two_build_directories(
         out_dir_a,

@@ -509,6 +509,9 @@ def test_bounded_closed_section_crop_preserves_precision_rays(tmp_path):
     import section_loft_delivery as d
 
     assert bounded.EXTENT == (96, 54)
+    from ci import runner_budget
+    assert runner_budget.partition_slots(1,len(bounded.CASES)) == (1,)
+    assert runner_budget.partition_slots(4,len(bounded.CASES)) == (1,1,1,1)
     assert bounded.PIXELS == tuple((x-912,y-513) for x,y in d.EDGE_PIXELS)
     for case,ticks in d.EDGE_TICKS.items():
         full, projected, graph = bounded.stage_case(tmp_path/case, case)

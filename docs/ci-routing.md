@@ -92,6 +92,12 @@ The old FHD Mesh/Ray WARP loop is historical-source compatibility only.
 Both current `gpu` artifact bundles remain independently built and
 verified for physical RTX; no hardware acceptance is inferred from delivery.
 
+The split compact owner starts its independent local build before the two
+authenticated artifact waits; canonical-dependent operations remain after
+verification. Current ordinary NW-01 clean A/B pairs and bounded Section
+Loft package compilation partition the detected CPU slots; reports,
+comparisons and actual native readbacks remain ordered and serial.
+
 Ordinary native and film export, PR Build, production and direct CI CMake
 builds use the runner's detected budget; memory may reduce concurrent native
 build slots. The two independent Windows harness jobs use audited allocated-N

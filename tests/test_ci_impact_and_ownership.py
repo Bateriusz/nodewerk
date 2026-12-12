@@ -328,6 +328,13 @@ def test_runtime_split_helpers_preserve_build_and_launch_phases():
     from ci import runner_budget
     from unittest.mock import patch
 
+    for total, tasks, expected in ((1,4,(1,)),(2,4,(1,1)),(3,2,(2,1)),(4,2,(2,2)),(4,4,(1,1,1,1))):
+        assert runner_budget.partition_slots(total,tasks)==expected
+        assert sum(expected)==total
+        for slots in expected:
+            child=runner_budget.child_environment(slots)
+            assert all(child[key]==str(slots) for key in
+                       (runner_budget.ENV,"CMAKE_BUILD_PARALLEL_LEVEL","CTEST_PARALLEL_LEVEL"))
     for slots in (1, 4):
         with patch.dict("os.environ", {runner_budget.ENV: str(slots)}):
             command = spatial_native.reader_build_command("reader", runner_budget.build_slots())
@@ -337,6 +344,14 @@ def test_runtime_split_helpers_preserve_build_and_launch_phases():
     caller = (ROOT / "tools/ci/neutral_spatial_native.py").read_text(encoding="utf-8")
     assert "slots = runner_budget.build_slots()" in caller
     assert "build_reader(repo, runtime, out, identity, build_slots=slots)" in caller
+    workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    compact = workflow.split("\n  windows-authoring-compact:\n",1)[1].split("\n  windows-release-samples-extra:\n",1)[0]
+    assert compact.index("Build release player template and clean-system fixture") < compact.index("Locate authenticated release-template")
+    assert compact.index("Verify canonical source, configuration and binary hash") < compact.index("Export canonical NW-07 proof and compact candidate")
+    nw01 = (ROOT / "tools/verify_nw01.py").read_text(encoding="utf-8")
+    assert "ThreadPoolExecutor(max_workers=2)" in nw01
+    assert "runner_budget.child_environment(slots)" in nw01
+    assert "NW_CI_NW01_PARALLEL_CLEAN" in workflow
     nw05 = (ROOT / "tests" / "test_nw05_real_export.py").read_text(encoding="utf-8")
     nw09 = (ROOT / "tests" / "test_nw09_review_fixes.py").read_text(encoding="utf-8")
     examples = (ROOT / "tools" / "nw09_ci_examples.py").read_text(encoding="utf-8")

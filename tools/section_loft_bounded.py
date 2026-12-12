@@ -8,6 +8,7 @@ whole-film FHD qualification remains separate.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import math
@@ -25,7 +26,7 @@ import section_loft_delivery as legacy
 import nw08_editor
 import nw03_compiler as compiler
 import nwp_package as nwp
-from ci import engine_film
+from ci import engine_film, runner_budget
 import production_distribution as shipping
 import product_plan
 
@@ -137,6 +138,45 @@ def rebind(graph, raw, work):
             "bounded package differs from independently lowered source")
 
 
+def compile_cases(work, out, dxc, remaining, slots):
+    """Compile the four distinct source cases concurrently in private roots.
+
+    No native reader/rendering runs until every package has been built.
+    Each compiler subprocess gets only its assigned CPU slots and its own
+    writable cache. Preserve deterministic case order and fail closed.
+    """
+    budgets = runner_budget.partition_slots(slots, len(CASES))
+    ordered = list(CASES)
+    def compile_one(case, budget):
+        print(f"START closed-section compile {case} slots={budget}", flush=True)
+        full, projected, graph = stage_case(work/case, case)
+        package = out/f"{case}.nwp"
+        log = work/case/"compile.log"
+        with log.open("w", encoding="utf-8") as stream:
+            try:
+                subprocess.run([sys.executable,str(ROOT/"tools/nodewerkc.py"),"compile-package",str(graph),str(package),
+                                "--dxc",str(dxc),"--cache-dir",str(work/case/"cache")],
+                               cwd=ROOT,check=True,timeout=remaining(COMPILE_SECONDS),
+                               env=runner_budget.child_environment(budget),stdout=stream,stderr=subprocess.STDOUT)
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                stream.flush()
+                print(log.read_text(encoding="utf-8",errors="replace"),flush=True)
+                raise
+        require(package.is_file() and package.stat().st_size>0,"missing compiled closed-section package")
+        print(f"END closed-section compile {case}", flush=True)
+        return full,projected,graph,package
+    results = {}
+    # At most one case per allocated partition in a wave; no oversubscription
+    # even when the runner reports only 1, 2 or 3 slots.
+    with ThreadPoolExecutor(max_workers=len(budgets)) as pool:
+        for i in range(0,len(ordered),len(budgets)):
+            wave = ordered[i:i+len(budgets)]
+            futures = {case:pool.submit(compile_one,case,budget) for case,budget in zip(wave,budgets)}
+            for case in wave:
+                results[case] = futures[case].result()
+    return results
+
+
 def build(out,reader,dxc,plan):
     ctx=identity(plan)
     require(sys.platform=="win32","bounded native closed sections require Windows")
@@ -153,13 +193,16 @@ def build(out,reader,dxc,plan):
     receipt={**ctx,"reader_sha256":sha(reader.read_bytes()),"dxc_sha256":sha(dxc.read_bytes()),"cases":{}}
     with tempfile.TemporaryDirectory(prefix="loft-crop-") as raw_work:
         work=Path(raw_work).resolve()
+        slots=runner_budget.build_slots()
+        receipt["compile_cpu_slots"]=slots
+        receipt["compile_workers"]=len(runner_budget.partition_slots(slots,len(CASES)))
+        started=time.monotonic()
+        compiled=compile_cases(work,out,dxc,remaining,slots)
+        receipt["compile_seconds"]=round(time.monotonic()-started,6)
+        started=time.monotonic()
         for case,ticks in CASES.items():
-            print(f"START closed-section {case}",flush=True)
-            full,projected,graph=stage_case(work/case,case)
-            package=out/f"{case}.nwp"
-            subprocess.run([sys.executable,str(ROOT/"tools/nodewerkc.py"),"compile-package",str(graph),str(package),
-                            "--dxc",str(dxc),"--cache-dir",str(work/"cache")],
-                           cwd=ROOT,check=True,timeout=remaining(COMPILE_SECONDS))
+            print(f"START closed-section capture {case}",flush=True)
+            full,projected,graph,package=compiled[case]
             package_raw=package.read_bytes()
             rows=[]
             for tick in ticks:
@@ -173,6 +216,7 @@ def build(out,reader,dxc,plan):
                 rows.append({**info,"observation":observed})
                 print(f"END closed-section {case}/{tick}",flush=True)
             receipt["cases"][case]={"source_sha256":sha(graph.read_bytes()),"package_sha256":sha(package_raw),"frames":rows}
+        receipt["capture_seconds"]=round(time.monotonic()-started,6)
         # Actual compiler negative: reject an unrepresentable station before
         # publishing any package. The full historic negative suite remains.
         parent,rejected=legacy.rejected_source(work,"long-slope")

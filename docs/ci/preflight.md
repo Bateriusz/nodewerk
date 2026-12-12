@@ -124,6 +124,11 @@ See [AGENTS.md](../../AGENTS.md) and [Product CI](../architecture/0011-product-c
   stream. Check the six 96x54 closed-section precision captures retain the
   original selected FHD rays, pass independent numeric expectations and
   precision rejection, and require the exact bounded payload at verdict.
+- [ ] Verify the compact build precedes artifact waits, exports follow
+  immutable verification, NW-01 independent A/B arms have disjoint clean
+  roots and partitioned CPU slots, and bounded Section Loft package workers
+  have separate caches with serialized captures. Compare actual hosted phase
+  times, including slower runners, without weakening qualification.
 - [ ] Audit disjoint portable shards, 23 + 12 + residual 10 Windows harness nodes, authenticated reusable-workflow job identities, and exact-source receipts.
 - [ ] Check the explicit start004 qualifier's same-host reader, source and archive inventory, independent timing receipt, exclusive cutoff, per-frame fences and Windows process-tree retirement.
 - [ ] Validate historical delivery with its authenticated source and original contract; only genuinely skipped absent owners may be omitted.
