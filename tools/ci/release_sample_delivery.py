@@ -830,8 +830,9 @@ def toolchain(root,revision):
     need(set(setup)==set(rs.PINNED_SETUP_INPUTS),"pinned setup input missing")
     return {"cache_values":CONFIG,"toolchain_manifest_sha256":rs.sha(rs.git(root,"show",revision+":"+TOOLCHAIN.as_posix())),
             "setup_inputs":setup,"windows_powershell":"5.1"}
-def run(command,plan,root,output,dxc=None,*,layered_native=False):
+def run(command,plan,root,output,dxc=None,*,layered_native=False,observe=None):
     need(type(layered_native) is bool,"layered native request must be boolean")
+    need(observe is None or (command=="verify" and callable(observe)), "invalid verifier observer")
     need(not layered_native or command in ("build","verify"),
          "layered native qualification requires build or verify")
     need(not output.is_symlink(),"linked release output")
@@ -909,6 +910,7 @@ def run(command,plan,root,output,dxc=None,*,layered_native=False):
                 with tempfile.TemporaryDirectory(prefix="nw32-verify-") as temp:
                     archive=output/(slug+"-fhd.zip")
                     verified=verify_one(root,slug,target,ident,archive,Path(temp),cfg,replay=replay)
+                    if observe is not None:observe(slug,"ordinary")
                     if slug==rs.JOINT_FIXTURE and command=="verify":
                         joint_input=(archive,verified)
                     if slug in (rs.BUNT_FIXTURE,"theta") and command=="verify":
@@ -925,6 +927,7 @@ def run(command,plan,root,output,dxc=None,*,layered_native=False):
                     archive,verified=joint_input
                     frozen,raw,anchor=freeze_joint(root,targets[rs.JOINT_FIXTURE],ident,archive,p,cfg,verified=verified)
                     result=joint.verify(root,ident,cfg,output/joint.PROOF_FILE,frozen,raw,anchor,p)
+                    if observe is not None:observe(rs.JOINT_FIXTURE,"native")
                     print("Joint Windows headless RGBA:",json.dumps(result,sort_keys=True),flush=True)
             for slug,(archive,verified) in raster_inputs.items():
                 import bunt_film_native as bunt
@@ -933,6 +936,7 @@ def run(command,plan,root,output,dxc=None,*,layered_native=False):
                     p=Path(temp)
                     frozen,raw=freeze_bunt(root,targets[slug],ident,archive,p,cfg,verified=verified,slug=slug)
                     result=bunt.verify(root,ident,cfg,output/bunt.proof_for(slug).archive,frozen,raw,p/"editable",p,replay,slug)
+                    if observe is not None:observe(slug,"native")
                     print(slug+" Windows direct/linked RGBA:",json.dumps(result,sort_keys=True),flush=True)
             if layered_input is not None:
                 slug=rs.POSTLIGHT_FIXTURE
@@ -942,6 +946,7 @@ def run(command,plan,root,output,dxc=None,*,layered_native=False):
                     stage_sources(root,targets[slug],p/"editable")
                     result=layered.verify(root,ident,cfg,output/layered.PROOF_FILE,layered_input,
                                           p/"editable"/(slug+".nwgraph"),p,replay)
+                    if observe is not None:observe(slug,"native")
                     print("Layered Windows Common readback:",json.dumps(result,sort_keys=True),flush=True)
             if replay is not None and replay.compile_count:
                 print("Patterned primary verifier:",json.dumps(replay.metrics(),sort_keys=True),flush=True)

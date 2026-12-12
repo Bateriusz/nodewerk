@@ -39,3 +39,58 @@ The local shard manifest rejects Windows path aliases, reserved device names,
 and malformed JSON. The native aggregate rebuilds the registry in the full
 plan's original order and verifies each shard before the complete verifier.
 The candidate's local tests do not establish native or hosted behavior.
+
+## Exact-head review repairs
+
+The [Astra](https://github.com/Bateriusz/nodewerk/pull/217#pullrequestreview-6313027256)
+and [Sol](https://github.com/Bateriusz/nodewerk/pull/217#pullrequestreview-6313025942)
+reviews of 97f9362 recorded four distinct P2 findings. The revised local R2
+execution interface uses the same stock dimension validator at configuration
+and build boundaries, binds independent PR head/base/tested merge/tree and
+separately expected exact shared input digests, and distinguishes requested
+policy/work-inventory cap from admitted/observed workers (the latter are
+unknown until real reviewed admission). 2x4 and 4x1 are excluded by the
+stock policy; 1x4 remains a candidate only, not a verified allocation.
+Hosted build remains explicitly rejected until the R1 resource fixture is
+replaced by independently reviewed real collection and cohort admission.
+
+The independently pinned recipe validator binds the whole exact recipe
+blob 17afa1da45a29b6762c69b640f992d69c153b222 after direct comparison with all 189 original bodies
+from e355288/workflow a83fff18b49db567478354383a3a292f946775ce and action cfa9c7c32898a539d730d81d64154ebf0f33d5e4.
+Changing both recipe copies cannot pass its immutable reference check.
+This is source-step identity, not equivalent runtime graph proof.
+
+The v2 shard scope binds actual separately checked template, DXC and
+toolchain identity. The local aggregate envelope binds variant, config,
+head/base/merge/tree/full plan, run/attempt, role, ordered independently
+supplied fixed-site/check-run/upload/archive/payload bindings and unchanged
+ordinary payload digest. Like the R1 producer-binding fixture, these
+bindings are local expected records; they do not prove actual Actions
+output provenance. A separate aggregate verifier rejects an otherwise
+valid stock-payload swap. The summary is outside the stock payload and
+cannot change the stock verifier's inventory.
+
+Each peer is visited even after missing, cancelled, failed, aliased or
+invalid evidence. Each intact sample's ordinary and required native proof
+is verified through the original stock verifier, using an optional
+success-only observer; ordinary ZIP success survives a missing native
+proof. A complete union is independently verified again after exact
+copy/rehash; no partial union is published. Unrelated failed required jobs
+remain recorded and keep the result red. Receiver, copy/hash and final
+union checks remain distinct and require measured cost before any reuse.
+No stock workflow/timeout/required proof policy is changed. The new
+observer is optional and ordinary calls retain their behavior.
+
+The latest R2 design verdict is still REVISE, not PROCEED. The separate
+#214 and #221 prerequisites remain unmerged; the exact #217 planner
+cannot supply the NW55 roles. Full real static producer output custody,
+conditional job DAG and matched runnable variant graph require the
+reconciled source and recorded independent design readiness. This local
+repair neither enables MEASURE nor asserts a hosted speedup.
+
+The separate v2 aggregate digest also binds all supplied unrelated required
+job observations, so editing the summary's failed status cannot make the
+same anchored digest qualify. Both assembly and independent local verify
+have CLI entry points. Local producer checks the exact input identity before
+and after execution. Tests use actual ZIP parsing and CRC corruption within
+simulated sample verifier boundaries; this is not native shader replay.
