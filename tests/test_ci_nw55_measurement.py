@@ -572,7 +572,7 @@ def test_direct_observed_expiry_records_limiting_parent(kind, admitted, expiry, 
 
 
 @pytest.mark.parametrize("role", ["start004", "channels15"])
-@pytest.mark.parametrize("defect", [None, "missing-phase", "phase-cap", "negative", "nan", "bool",
+@pytest.mark.parametrize("defect", [None, "missing-phase", "phase-cap", "negative", "nan", "bool", "huge-int",
     "missing-work", "global-tie", "late-global", "sum", "publication-tie", "publication-before-work",
     "missing-outer", "guard-tie", "guard-before-receipt"])
 def test_independent_completed_timing_rejects_contradictory_receipts(role, defect):
@@ -587,6 +587,7 @@ def test_independent_completed_timing_rejects_contradictory_receipts(role, defec
     if defect == "negative": receipt["phase_elapsed_seconds"][PHASES[0]] = -1.
     if defect == "nan": receipt["phase_elapsed_seconds"][PHASES[0]] = float("nan")
     if defect == "bool": receipt["phase_elapsed_seconds"][PHASES[0]] = True
+    if defect == "huge-int": receipt["phase_elapsed_seconds"][PHASES[0]] = 10**400
     if defect == "missing-work": receipt.pop("elapsed_work_seconds")
     if defect == "global-tie": receipt["elapsed_work_seconds"] = 1080.
     if defect == "late-global": receipt["elapsed_work_seconds"] = 1080.1
@@ -690,3 +691,54 @@ def test_rollup_workflow_requires_authenticated_plan_but_runs_on_prior_failure()
     retain = verdict.split("    - name: Retain parallel native rollup\n", 1)[1].splitlines()[0]
     assert "!cancelled()" in retain and "steps.nw55_final_plan_check.outcome == 'success'" in retain
     assert "steps.nw55_final_rollup.outcome == 'failure'" in retain
+
+@pytest.mark.parametrize("role", ["start004", "channels15"])
+@pytest.mark.parametrize("work,passed", [(1079.9999, True), (1080., False), (1080.1, False)])
+def test_check_proof_rejects_hash_bound_over_budget_receipt(tmp_path, monkeypatch, role, work, passed):
+    import nw55_parallel as parallel
+    from nw55_phase_budget import CHANNELS15_PHASE_SECONDS
+    reader, proof = tmp_path/"reader", tmp_path/"proof"
+    reader.mkdir()
+    proof.mkdir()
+    parallel.write(reader/"receipt.json", {"reader": "fixture"})
+    for key, value in {"GITHUB_RUN_ID":"12", "GITHUB_RUN_ATTEMPT":"2", "GITHUB_REPOSITORY":"Bateriusz/nodewerk",
+                       "GITHUB_WORKFLOW_REF":"fixture"}.items():
+        monkeypatch.setenv(key, value)
+    plan = dict(revision="a"*40, tree="b"*40, id="fixture")
+    adapter = dict.fromkeys(parallel.ADAPTER, 1)
+    adapter.update(adapter_is_software=True, adapter_luid_low=1, adapter_luid_high=2)
+    tools = dict(files={"dxc.exe": {"sha256":"d"*64}})
+    info = dict(reader={"sha256":"e"*64}, adapter=adapter, toolchain_sha256="f"*64)
+    monkeypatch.setattr(parallel, "validate_reader", lambda *_: (info, tools))
+    checked = []
+    monkeypatch.setattr(measurement, "receipt_inventory", lambda r, k: checked.append(k))
+    r = dict(format=("nodewerk.start004-projection-native.phase-budgets.v2" if role == "start004"
+                     else "nodewerk.multipart-raster-witness.phase-budgets.v3"),
+             lane_mode="integration", integration_qualification=False, revision=plan["revision"], tree=plan["tree"],
+             plan_id=plan["id"], run_id="12", run_attempt="2", reader_bundle_sha256="c"*64,
+             reader_sha256="e"*64, dxc_sha256="d"*64, producer_adapter=adapter, adapter=adapter,
+             status="passed", phase="complete", frames_submitted=parallel.FRAMES[role],
+             frames_captured=parallel.FRAMES[role], sessions=[{}]*parallel.SESSIONS[role],
+             elapsed_work_seconds=work, elapsed_seconds=1081., phase_elapsed_seconds=dict.fromkeys(PHASES, 10.))
+    if role == "start004":
+        r.update(shared_reader_receipt_sha256=parallel.sha(reader/"receipt.json"), work_seconds=1080,
+                 measurement_phase_seconds=360, offline_frame_wait_ms=5000, cleanup_seconds=30)
+    else:
+        r.update(reader_receipt_sha256=parallel.sha(reader/"receipt.json"), toolchain_sha256="f"*64,
+                 budget_seconds=dict(total=1100, work=1080, phase_seconds=CHANNELS15_PHASE_SECONDS, cleanup_reserve=20))
+    parallel.write(proof/"receipt.json", r)
+    guard = dict(role=role, status="passed", primary=None, cleanup_fault=None, assigned=True,
+                 bootstrap_handle_closed=True, child_exit_code=0, active_after_cleanup=0, source=plan["revision"],
+                 run_id="12", run_attempt="2", hard_seconds=1140, cleanup_reserve_seconds=10, elapsed_seconds=1082.,
+                 evidence_sha256={"receipt.json":parallel.sha(proof/"receipt.json"), "native-phase-progress.jsonl":None})
+    parallel.write(proof/"guard.json", guard)
+    parallel.write(proof/"consumer-toolchain.json", tools)
+    parallel.write(proof/"guard-selftest.json", dict(status="passed", role="guard-self-test", source=plan["revision"],
+                                                     run_id="12", run_attempt="2"))
+    if passed:
+        parallel.check_proof(proof, reader, plan, role, "integration", "c"*64)
+        assert checked == [role]
+    else:
+        with pytest.raises(ValueError, match="actual work timing"):
+            parallel.check_proof(proof, reader, plan, role, "integration", "c"*64)
+        assert not checked

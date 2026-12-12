@@ -130,7 +130,9 @@ class _Budget:
         """Exclusive final work boundary; receipt uses this same clock sample."""
         self._ready()
         if self.finished != set(PHASES):
-            raise RuntimeError("incomplete phase inventory")
+            error = RuntimeError("incomplete phase inventory")
+            self._latch(error, "final work completion")
+            raise error
         now = self.clock()
         if now >= self.deadline:
             error = BudgetExpired(SelectedLimit("global-work", 0., None, None))
@@ -140,7 +142,9 @@ class _Budget:
         if not (math.isfinite(elapsed) and elapsed >= 0 and
                 all(math.isfinite(self.spent[k]) and 0 <= self.spent[k] < cap
                     for k, cap in self.allocations.items()) and math.fsum(self.spent.values()) <= elapsed + 1e-6):
-            raise ValueError("inconsistent completed phase timing")
+            error = ValueError("inconsistent completed phase timing")
+            self._latch(error, "final work completion")
+            raise error
         self.completed = True
         return dict(elapsed_work_seconds=elapsed, phase_elapsed_seconds=dict(self.spent))
 
@@ -192,11 +196,13 @@ def publish_candidate_receipt(budget, receipt, cleanup_seconds, writer):
 
     now = budget.clock()
     receipt["elapsed_seconds"] = now - budget.started
-    if receipt["status"] == "passed" and (not budget.completed or now >= cutoff):
+    if receipt["status"] == "passed" and (not budget.completed or not math.isfinite(now) or
+            not budget.started + receipt["elapsed_work_seconds"] <= now < cutoff):
         reject_late()
     writer()
-    if receipt["status"] == "passed" and budget.clock() >= cutoff:
-        receipt["elapsed_seconds"] = budget.clock() - budget.started
+    after = budget.clock()
+    if receipt["status"] == "passed" and (not math.isfinite(after) or not now <= after < cutoff):
+        receipt["elapsed_seconds"] = after - budget.started
         reject_late()
         writer()
 

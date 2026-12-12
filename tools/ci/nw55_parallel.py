@@ -246,7 +246,9 @@ def check_completed_timing(receipt, guard, role):
     outer = guard.get("elapsed_seconds")
 
     def finite(value):
-        return type(value) in (int, float) and math.isfinite(value)
+        # Check the numeric range before float conversion (untrusted JSON may
+        # contain an integer too large for math.isfinite).
+        return type(value) in (int, float) and 0 <= value <= 1140 and math.isfinite(value)
 
     need(type(spent) is dict and set(spent) == set(caps) and
          all(finite(spent[k]) and 0 <= spent[k] < cap for k, cap in caps.items()),
@@ -367,16 +369,18 @@ def rollup(root, p, mode):
             path = root / role
             fetch(path, p, role, mode, owner, out.get("proof_id", ""), out.get("proof_archive", ""),
                   out.get("proof_sha", ""))
-            # Authenticate the archive before retaining even a stopped receipt.
-            observed, guard = read(path / "receipt.json"), read(path / "guard.json")
-            result["observed"] = dict(status=observed.get("status"), phase=observed.get("phase"),
-                                      frames=observed.get("frames_captured"), guard=guard.get("status"),
-                                      guard_primary=guard.get("primary"))
             try:
                 result["trace"] = measurement.trace_summary(path / "native-phase-progress.jsonl", role, split=True)
                 result["trace_complete"] = result["trace"]["complete_inventory"]
             except (OSError, KeyError, TypeError, ValueError):
                 result["trace"] = {"drained": False, "reason": "missing-or-invalid"}
+            # Authenticate the archive before retaining even a stopped receipt;
+            # a malformed receipt must not suppress the independent trace.
+            observed, guard = read(path / "receipt.json"), read(path / "guard.json")
+            need(type(observed) is dict and type(guard) is dict, "malformed witness or guard receipt")
+            result["observed"] = dict(status=observed.get("status"), phase=observed.get("phase"),
+                                      frames=observed.get("frames_captured"), guard=guard.get("status"),
+                                      guard_primary=guard.get("primary"))
             check_proof(path, reader, p, role, mode, reader_digest)
             result["proof"] = entry.get("result") == "success" and report["reader"] == "verified"
             if not result["proof"]:

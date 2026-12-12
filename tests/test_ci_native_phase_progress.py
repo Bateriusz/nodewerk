@@ -728,3 +728,41 @@ def test_parallel_command_limit_provenance(tmp_path, monkeypatch, role, admitted
     assert record["selected_phase"] == PHASES[0]
     assert record["phase_remaining_at_selection_ms"] == round(max(0., admitted+360.-now[0])*1000)
     assert not any("private-dxc" in row for row in rows)
+
+@pytest.mark.parametrize("admitted,first_delay,second_delay,expected_owner,expected_seconds", [
+    (0., 0., 0., "subprocess-local", 360.),
+    (0., 180., 0., "phase-work", 360.),
+    (0., 517.844, .001, "phase-work", 22.155),
+    (720., 0., 0., "global-work", 360.),
+    (900., 0., .001, "global-work", 179.999),
+])
+def test_channels15_actual_allocations_and_inner_admission(tmp_path, monkeypatch, admitted, first_delay,
+                                                          second_delay, expected_owner, expected_seconds):
+    from nw55_phase_budget import CumulativePhaseBudget, CHANNELS15_PHASE_SECONDS, PHASES, window
+    import channels15_native as channels
+    now = [admitted]
+    rows, calls = [], []
+    budget = CumulativePhaseBudget(0., 360., clock=lambda: now[0], allocations=CHANNELS15_PHASE_SECONDS)
+    observer = progress.Observer(rows.append, clock=lambda: now[0])
+    observer.begin_work(0., budget.deadline)
+    monkeypatch.setattr(channels, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    def inner_clock():
+        now[0] += second_delay
+        return now[0]
+    monkeypatch.setattr(host, "time", SimpleNamespace(monotonic=inner_clock))
+    error = subprocess.TimeoutExpired(["private-dxc"], expected_seconds)
+    def child(argv, **kwargs):
+        calls.append(kwargs["timeout"])
+        raise error
+    monkeypatch.setattr(host.subprocess, "run", child)
+    with pytest.raises(subprocess.TimeoutExpired):
+        with window(budget, PHASES[0], budget.deadline, observer, host, progress) as deadline:
+            now[0] += first_delay
+            channels.observed_command(["private-dxc"], cwd=tmp_path, log=tmp_path/"compile.log",
+                                      deadline=deadline, observer=observer, role="neutral-two-point-edited")
+    assert observer.finish()
+    failure = next(row for row in events(rows) if row["event"] == "FAIL" and row["phase"] == "package-compile")
+    assert calls == pytest.approx([expected_seconds])
+    assert failure["selected_timeout_cap_owner"] == expected_owner
+    assert failure["timeout_owner"] == "unknown"
+    assert failure["selected_timeout_ms"] == round(expected_seconds*1000)
