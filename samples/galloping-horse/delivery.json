@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "children": [
+    "prairie-cloudburst-final.nwgraph",
+    "prairie-cloudburst.nwgraph",
+    "prairie-grass-sea.nwgraph",
+    "prairie-moon-run.nwgraph",
+    "prairie.nwgraph"
+  ],
+  "titles": [],
+  "docs": [
+    "PROMPT.md",
+    "README.md",
+    "VERIFICATION.md"
+  ],
+  "tools": [
+    "build.ps1",
+    "evidence.py",
+    "horse_motion.py",
+    "proofs_test.py",
+    "sample.py",
+    "verify-build-root.ps1",
+    "verify_edit.py"
+  ],
+  "evidence": [
+    "contacts.json",
+    "evidence/capture-receipt.json",
+    "evidence/five-gaits.gif",
+    "evidence/locomotion.json",
+    "evidence/studio-edit.json",
+    "evidence/transition-receipt.json",
+    "evidence/transitions.gif",
+    "evidence/views.png",
+    "storyboard.json"
+  ]
+}
