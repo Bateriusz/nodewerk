@@ -167,6 +167,36 @@ separate:
    A hosted pass does not satisfy an outstanding hardware gate; do not create
    a hardware gate for unrelated changes.
 
+### Hosted raster budget — owner policy
+
+Ordinary current-source integration selects the source-bound `bounded-v1`
+render policy. A readback is justified only by a reusable functional
+predicate; a full authored image, arbitrary timeline sampling, repeated
+visual parity, or a physical performance claim is not such a predicate.
+Keep the independent positive/negative controls and actual executed native
+path; never shrink a production package in order to call it qualified.
+
+| Hosted witness | Required parameters and purpose | Not an ordinary hosted gate |
+| --- | --- | --- |
+| Native ray/particle readback | 256x144, tick 800, two reflection bounces, 160 steps, two samples, 65+ leaves, particle overlap/depth/order and one-pixel halo; independent reference pixels, exact bytes and stage profile | 2560x1440 full raster (explicit film_readback.py without --bounded) |
+| Native history, stable hit order and media | Existing 96x64 history/hit fixtures and bounded media controls, exact lifecycle/precision ticks and independent oracles; retain distinct negative and numeric predicates | Full production temporal/visual parity |
+| Studio package-host | Neutral NW07 graph projected to 320x180; start and final legal tick 0/959999; device recreation, stale result rejection, shader recovery, fence/cache reuse and actual GUI readback remain. Shader-edit fixture retains 256x256 | Repeated full-HD neutral preview; no reduction of original export equivalence or production dimensions |
+| Closed-section geometry | Real pinned DXC Studio/CLI edit, reopen, restore, byte equivalence and portable geometry/precision/negative checks | Eight FHD captures at fixed pixel coordinates, full native edge/loft qualification; preserve the explicit section_loft_proof.py Windows route and its receipt contract |
+| NW13 historical small film | Ordinary integration retains CPU oracle, DXC shader admission, native C++ geometry/audio, independent offline UHD source/package/PE verification and the bounded native engine witness above | Repeated 48x27 hotel-scene fixed-tick, independent-build image parity, scene/history/edit/fallback measurement; preserve the explicit film-small qualification route |
+
+The hosted 256x144 particle controls use the same parameters as the existing
+independent portable oracle test. Studio checks the actual captured dimensions;
+changing only a UI width/height is not sufficient. The bounded readback is
+published as `bounded-engine-readback`, never the historical scalable-raster
+qualification role. Offline closed-section evidence is a separate artifact;
+no full native receipt is manufactured. Explicit/historical delivery retains
+its original checks. Full-raster evidence remains available for on-demand
+requalification, and actual product visual acceptance remains physical RTX.
+Any new mandatory capture must document dimensions, tick count, reason for
+those parameters and its measured cost; absent a smaller-witness insufficiency
+it must not run at a shipping resolution. Measure the new hosted attempt before
+claiming a speedup or closing any previously open native/physical predicate.
+
 ### Demo validation lifecycle — owner policy
 
 Mandatory hosted CI qualifies the **reusable engine**, not the visual fidelity

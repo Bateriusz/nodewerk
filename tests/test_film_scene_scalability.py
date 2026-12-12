@@ -694,10 +694,11 @@ def test_particle_bin_membership_and_independent_layout(tmp_path):
 def test_particle_readback_controls_exercise_gate_order_depth_and_last_id(tmp_path):
     import film_readback
     import nw03_compiler
-    p=tmp_path/"particles.nwgraph";p.write_text(film_readback.make_graph(256,144,particles=True,particle_halo=1))
+    p=tmp_path/"particles.nwgraph";p.write_text(film_readback.make_graph(*film_readback.HOSTED_EXTENT,particles=True,particle_halo=film_readback.HOSTED_PARTICLE_HALO))
     g=nw03_compiler.load_graph(p);r=nw03_compiler._reachable_shader_roots(g)[0]
     oracle=film.FrameOracle(g,r)
-    controls=film_readback.controls(256,144,particles=True)
+    assert film_readback.HOSTED_EXTENT==(256,144) and film_readback.HOSTED_PARTICLE_HALO==1
+    controls=film_readback.controls(*film_readback.HOSTED_EXTENT,particles=True)
     def pixel(label,t):
         x,y=controls[label];return oracle.render_crop(t,(x,y,x+1,y+1))
     assert pixel("red-bin",800)[0]>.7

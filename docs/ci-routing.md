@@ -40,6 +40,12 @@ non-executable allowlist. This conservative selection applies when integration
 is requested; it does not turn every edit into a full run. Reusable engine and independently verified artifact integrity gates remain in
 integration. Demo-specific hosted fidelity gates retire under the owner policy,
 without requiring an equivalent hosted rendering substitute.
+Ordinary current-source integration uses `hosted_render_policy=bounded-v1`:
+256x144 native ray/particle controls and existing small history/media witnesses,
+320x180 neutral Studio previews, and offline closed-section checks. Full QHD/FHD
+readbacks and repeated historical film qualification are not mandatory; explicit
+and historical delivery retain their original scope. See the hosted raster
+budget in the CI design contract. Production profiles remain unchanged.
 Current portable integration authenticates the complete collection, separates
 explicit reviewed on-demand demo nodes, and divides its exact mandatory engine
 complement among audited CPU-sized shards. The partition binds both inventories

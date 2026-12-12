@@ -1,4 +1,6 @@
-"""An exact 2560x1440 generated-player readback. No desktop, Present, performance claim or GPU requirement."""
+"""Generated-player readback: bounded engine witness or explicit 2560x1440 qualification.
+No desktop, Present, performance claim or GPU requirement.
+"""
 from pathlib import Path
 import argparse
 import array
@@ -14,6 +16,10 @@ import nw13_artifact_measure as measure
 import nw13_film as film
 import nw13_physical_film as evidence
 import nwp_package as nwp
+
+
+HOSTED_EXTENT = (256, 144)
+HOSTED_PARTICLE_HALO = 1
 
 
 def make_graph(width=2560,height=1440,*,particles=False,particle_halo=0,history=False):
@@ -336,11 +342,13 @@ def run_hit_order(root,template,dxc):
             "cases":observed}
 
 
-def run(root,template,dxc,revision):
+def run(root,template,dxc,revision,*,bounded=False):
     if os.name!="nt":raise RuntimeError("requires real Windows D3D12")
     if revision!=subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip():raise ValueError("readback revision mismatch")
-    width,height=2560,1440;root.mkdir(parents=True,exist_ok=False)
-    graph=root/"shard-reflection.nwgraph";graph.write_text(make_graph(width,height,particles=True),encoding="utf-8")
+    width,height=HOSTED_EXTENT if bounded else (2560,1440)
+    root.mkdir(parents=True,exist_ok=False)
+    graph=root/"shard-reflection.nwgraph"
+    graph.write_text(make_graph(width,height,particles=True,particle_halo=HOSTED_PARTICLE_HALO if bounded else 0),encoding="utf-8")
     t=time.perf_counter();result=measure._export(graph,root/"export",root/"build",template,dxc)
     elapsed=time.perf_counter()-t;a=result.artifacts[nwp.COMMON_PROFILE_ID]
     parsed=nw03_compiler.load_graph(graph);oracle=film.FrameOracle(parsed,nw03_compiler._reachable_shader_roots(parsed)[0])
@@ -366,7 +374,7 @@ def run(root,template,dxc,revision):
     import struct
     observations={}
     with output.open("rb") as f:
-        for label,(x,y) in controls(particles=True).items():
+        for label,(x,y) in controls(width,height,particles=True).items():
             rect=(x,y,x+1,y+1);expected=oracle.render_crop(800,rect)
             f.seek((width*y+x)*16);actual=struct.unpack("<4f",f.read(16))
             if not all(math.isfinite(c) for c in actual) or max(abs(a-b) for a,b in zip(actual,expected))>.02:
@@ -383,6 +391,8 @@ def run(root,template,dxc,revision):
               "manifest_sha256":a.manifest["manifest_sha256"],"capture_sha256":evidence.sha(output),"observed":observations,
               "gpu_stage_profile_schema":"NW_GPU_STAGE_V1","gpu_stage_sequence":expected_sequence,
               "executable_sha256":evidence.sha(root/"export"/a.executable_name),"package_sha256":hashlib.sha256(a.package_bytes).hexdigest()}
+    if bounded:
+        verified["scope"]="bounded-engine"
     verified["history_sample_reuse"]=run_history_cache(root/"history-cache",template,dxc)
     verified["stable_hit_order"]=run_hit_order(root/"hit-order",template,dxc)
     from film_media_proof import native as native_media
@@ -392,5 +402,7 @@ def run(root,template,dxc,revision):
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser();parser.add_argument("--out",type=Path,required=True);parser.add_argument("--template",type=Path,required=True)
-    parser.add_argument("--dxc",type=Path,required=True);parser.add_argument("--revision",required=True);args=parser.parse_args()
-    run(args.out,args.template,args.dxc,args.revision)
+    parser.add_argument("--dxc",type=Path,required=True);parser.add_argument("--revision",required=True)
+    parser.add_argument("--bounded",action="store_true",help="256x144 neutral engine witness, not full-raster qualification")
+    args=parser.parse_args()
+    run(args.out,args.template,args.dxc,args.revision,bounded=args.bounded)

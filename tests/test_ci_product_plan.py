@@ -1865,6 +1865,8 @@ def test_current_hosted_plan_retires_demo_scene_gates():
                       list(START004_INPUTS), list(DEBRIS_SAMPLED_INPUTS), []):
             p = plan(paths, event=event)
             assert p["verification_policy"] == pp.HOSTED_VERIFICATION_POLICY
+            assert p["hosted_render_policy"] == "bounded-v1"
+            assert not p["section_loft_proof"]
             assert not p["nw45_rounded_rect_proof"]
             assert "windows-native-start004-short" not in p["jobs"]
             assert not any(job in p["jobs"] for job in pp.NATIVE_WITNESSES.values())
@@ -1905,6 +1907,9 @@ def test_ordinary_integration_never_builds_shipping_demos_even_on_fallback():
     assert any(t["id"] == "nw14.hotel_corridor.native" for t in fallback["targets"])
     assert plan([], "workflow_dispatch", "production")["cube_player"]
     assert legacy_plan([], "schedule")["cube_player"]
+    assert "hosted_render_policy" not in legacy_plan([], "schedule")
+    assert "hosted_render_policy" not in plan([], "workflow_dispatch", "film-small")
+    assert fallback["section_loft_contract"] and not fallback["section_loft_proof"]
 
 
 def test_split_windows_share_exact_command_bodies_without_changing_role_ownership():

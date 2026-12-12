@@ -115,9 +115,11 @@ def test_planner_runs_the_windows_control_only_when_affected_or_comprehensive():
     sys.path.insert(0,str(ROOT/'tools/ci'));import product_plan as pp
     def plan(paths):return pp.make('pull_request',paths,'a'*40,'b'*40,'c'*40)
     for path in ('tools/section_loft.py','fixtures/section_loft/vessel.nwgraph','tools/section_loft_proof.py','tools/nw13_film.py'):
-        p=plan([path]);assert p['section_loft_proof'] and p['jobs'][pp.WHOLE_FILM_JOB]
-    assert plan([pp.WHOLE_FILM_GRAPH])['section_loft_proof']
-    assert not plan(['docs/section-loft.md'])['section_loft_proof']
+        p=plan([path]);assert p['section_loft_contract'] and not p['section_loft_proof'] and p['jobs'][pp.WHOLE_FILM_JOB]
+        legacy=pp.make('pull_request',[path],'a'*40,'b'*40,'c'*40,legacy_demo=True)
+        assert legacy['section_loft_proof'] and 'section_loft_contract' not in legacy
+    assert plan([pp.WHOLE_FILM_GRAPH])['section_loft_contract']
+    assert not plan(['docs/section-loft.md'])['section_loft_contract']
 
 def test_skinny_station_stock_film_cpu_hits_and_misses_at_unmodified_epsilon():
     rows=[[-.82,0,0,.0004,.3],[-.3,0,0,.0004,.3],[.2,0,0,.7,.3],[.8,0,0,.7,.3]]
@@ -179,7 +181,10 @@ def test_selected_delivery_and_missing_receipts_are_mandatory(monkeypatch,tmp_pa
     pp=d.product_plan
     for changes in (pp.WHOLE_FILM_GRAPH,'tools/nw03_compiler.py','tools/nw05_optimizer.py','src/graph/nw_graph.cpp','tools/nw08_editor.py',
                     'shaders/nw13/film.hlsl','tools/film_resources.py','tools/film_pe.py','fixtures/whole_film/sopho-b-control-00.json'):
-        plan=pp.make('pull_request',[changes],'a'*40,'b'*40,'c'*40)
+        current=pp.make('pull_request',[changes],'a'*40,'b'*40,'c'*40)
+        assert current['section_loft_contract'] and not current['section_loft_proof']
+        pp.verdict(current,states(current))
+        plan=pp.make('pull_request',[changes],'a'*40,'b'*40,'c'*40,legacy_demo=True)
         assert plan['section_loft_proof'] and plan['jobs'][pp.WHOLE_FILM_JOB]
         ok=states(plan);pp.verdict(plan,ok)
         for key in ('loft','loft_id'):

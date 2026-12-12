@@ -41,6 +41,11 @@ job graph. Record the following in the PR before hosted qualification:
   Check that a new demo cannot add a mandatory hosted fidelity gate. Verify the
   complete collected ownership, exact explicit on-demand selector inventory and
   disjoint mandatory engine complement; no new tests are silently excluded.
+- [ ] For each mandatory capture, identify the reusable predicate, minimum
+  raster, ticks, independent oracle/negative control and measured cost; verify
+  actual captured dimensions. Keep full-raster, demo parity and physical
+  qualification separate and use distinct evidence roles. Check ordinary,
+  explicit and historical source-bound routing before adoption.
 - [ ] For an exceptional mandatory production-scale **synthetic engine** workload, link
   the smaller-witness insufficiency, demonstrated bound/deadline and stop
   condition, independent design reviews and scoped coordinator decision.

@@ -295,12 +295,17 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
               "targets":targets,"groups":groups,"jobs":jobs,"paths":list(paths),"reasons":result.reasons,"docs_only":docs,
               "nw20_reference":nw20_reference,"cube_player":cube_player,
               "cube_target":cube if cube_player else None,"release_template":release_template,
-              "section_loft_proof":whole_film and (fallback or any(_matches(p,SECTION_LOFT_INPUTS + NW20_CUBE_SHARED) for p in paths)),
+              "section_loft_proof":not engine_only and whole_film and (fallback or any(_matches(p,SECTION_LOFT_INPUTS + NW20_CUBE_SHARED) for p in paths)),
               "nw45_rounded_rect_proof":nw45_rounded_rect,
               "nw23_comparison":comparison,"release_samples":film_samples,
               "routing_error":bad_diff or ("impact map unavailable; comprehensive safety fallback" if result.error else None)}
     if not legacy_demo:
         record["verification_policy"] = HOSTED_VERIFICATION_POLICY
+    if engine_only:
+        # Explicit, source-bound policy; historical plans keep their evidence requirements.
+        record["hosted_render_policy"] = "bounded-v1"
+        record["section_loft_contract"] = whole_film and (fallback or any(
+            _matches(p, SECTION_LOFT_INPUTS + NW20_CUBE_SHARED) for p in paths))
     jobs[NATIVE_RASTER_BASE] = groups["core"]
     jobs.update(dict.fromkeys(NATIVE_HARNESS_JOBS, groups["core"]))
     # Partition only when another expensive owner can overlap. Explicit
