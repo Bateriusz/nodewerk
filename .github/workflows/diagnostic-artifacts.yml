@@ -10,6 +10,10 @@ name: Diagnostic Artifacts
         description: Open same-repository PR number; use 0 only for current main
         type: string
         default: '0'
+      windows_benchmark:
+        description: Compare qualified native export worker and Ninja budgets (10 isolated Windows runs)
+        type: boolean
+        default: false
 permissions:
   contents: read
   pull-requests: read
@@ -19,7 +23,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   diagnostic-build:
-    if: github.ref != 'refs/heads/nw-55/native-deadline-progress' || inputs.pr != '221'
+    if: inputs.windows_benchmark != true && (github.ref != 'refs/heads/nw-55/native-deadline-progress' || inputs.pr != '221')
     runs-on: windows-2025
     timeout-minutes: 20
     steps:
@@ -91,7 +95,7 @@ jobs:
         retention-days: 7
   nw55-native-measurement:
     # Scoped diagnostic only; the candidate must target main.
-    if: github.ref == 'refs/heads/nw-55/native-deadline-progress' && inputs.pr == '221'
+    if: inputs.windows_benchmark != true && github.ref == 'refs/heads/nw-55/native-deadline-progress' && inputs.pr == '221'
     runs-on: windows-2025
     timeout-minutes: 55
     outputs:
@@ -358,3 +362,14 @@ jobs:
         path: build/nw55-measurement/summary.json
         if-no-files-found: warn
         retention-days: 7
+
+  windows-benchmark:
+    if: inputs.windows_benchmark == true
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    uses: ./.github/workflows/ci-windows-benchmark.yml
+    with:
+      source: ${{ inputs.source }}
+      pr: ${{ inputs.pr }}

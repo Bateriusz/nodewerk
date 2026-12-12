@@ -1,0 +1,155 @@
+name: Windows native export budget comparison
+'on':
+  workflow_call:
+    inputs:
+      source:
+        type: string
+        required: true
+      pr:
+        type: string
+        required: true
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+jobs:
+  benchmark-plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      plan: ${{ steps.plan.outputs.plan }}
+    steps:
+    - name: Authenticate exact selected branch before candidate code or cache access
+      id: authorize
+      uses: actions/github-script@v7
+      env:
+        EXPECTED_SOURCE: ${{ inputs.source }}
+        EXPECTED_PR: ${{ inputs.pr }}
+      with:
+        script: |
+          const source = process.env.EXPECTED_SOURCE;
+          const number = process.env.EXPECTED_PR;
+          const repository = `${context.repo.owner}/${context.repo.repo}`;
+          if (context.eventName !== 'workflow_dispatch' || !/^[0-9a-f]{40}$/.test(source) ||
+              source !== context.sha || !context.ref.startsWith('refs/heads/') || !/^(0|[1-9][0-9]*)$/.test(number)) {
+            throw new Error('Select the source branch and its full SHA; provide its PR number or 0 for main');
+          }
+          let pr;
+          if (number === '0') {
+            const {data: main} = await github.rest.repos.getCommit({...context.repo, ref: 'main'});
+            if (context.ref !== 'refs/heads/main' || main.sha !== source) {
+              throw new Error('Main moved or a candidate branch was dispatched without its PR');
+            }
+          } else {
+            ({data: pr} = await github.rest.pulls.get({...context.repo, pull_number: Number(number)}));
+            if (pr.state !== 'open' || pr.head.repo?.full_name !== repository || pr.base.ref !== 'main' ||
+                pr.head.sha !== source || context.ref !== `refs/heads/${pr.head.ref}`) {
+              throw new Error('Closed, foreign, stale or mismatched PR source');
+            }
+          }
+          core.setOutput('identity', JSON.stringify({role: 'diagnostic', repository,
+            source_sha: source, source_ref: context.ref, pr_number: pr?.number ?? 0,
+            head_sha: source, base_sha: pr?.base.sha ?? source,
+            run_id: String(context.runId), run_attempt: process.env.GITHUB_RUN_ATTEMPT}));
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ inputs.source }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Check authenticated source
+      env:
+        NW_CI_CONTEXT: ${{ steps.authorize.outputs.identity }}
+      run: python tools/ci/development.py check
+    - name: Select complete native target inventory
+      id: plan
+      run: python tools/ci/product_plan.py plan
+  sample:
+    needs: [benchmark-plan]
+    name: native-budget-${{ matrix.pair.label }}-r${{ matrix.repeat }}
+    runs-on: windows-2025
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        pair:
+          - {label: '1x1', workers: '1', jobs: '1'}
+          - {label: '1x2', workers: '1', jobs: '2'}
+          - {label: '1x4', workers: '1', jobs: '4'}
+          - {label: '2x1', workers: '2', jobs: '1'}
+          - {label: '2x2', workers: '2', jobs: '2'}
+        repeat: [1, 2]
+    env:
+      PLAN: ${{ needs.benchmark-plan.outputs.plan }}
+      CI_REVISION: ${{ inputs.source }}
+      NODEWERK_STRICT_NATIVE: '1'
+      NW18_NATIVE_PRODUCTION_WORKERS: ${{ matrix.pair.workers }}
+      NW18_NATIVE_BUILD_JOBS: ${{ matrix.pair.jobs }}
+      NW_BENCH_PAIR: ${{ matrix.pair.label }}
+      NW_BENCH_REPEAT: ${{ matrix.repeat }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ inputs.source }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - run: python tools/ci/product_plan.py check
+    - uses: ./.github/actions/windows-build
+    - name: Prepare identical pinned release template
+      shell: pwsh
+      run: |
+        cmake --preset nw07-release -DNW_ENFORCE_PINNED_TOOLCHAIN=ON
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        cmake --build --preset nw07-release --target nw_procedural_image_player --parallel 2
+        exit $LASTEXITCODE
+    - name: Measure complete offline native export with stock verification
+      shell: pwsh
+      run: |
+        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        python tools/ci/windows_ci_benchmark.py sample --dxc $dxc --output build/benchmark/result.json
+        exit $LASTEXITCODE
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: native-budget-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.pair.label }}-r${{ matrix.repeat }}
+        path: |
+          build/benchmark/result.json
+          ${{ runner.temp }}/ci-profile/
+        if-no-files-found: warn
+        retention-days: 7
+  compare:
+    needs: [benchmark-plan, sample]
+    if: always() && !cancelled() && needs.benchmark-plan.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PLAN: ${{ needs.benchmark-plan.outputs.plan }}
+      MATRIX_RESULT: ${{ needs.sample.result }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ inputs.source }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - uses: actions/download-artifact@v4
+      with:
+        pattern: native-budget-${{ github.run_id }}-${{ github.run_attempt }}-*
+        path: build/benchmark-samples
+    - name: Compare exact-plan, same-capacity repeated successful samples
+      run: python tools/ci/windows_ci_benchmark.py compare --root build/benchmark-samples --output build/benchmark-report.json
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: native-budget-report-${{ github.run_id }}-${{ github.run_attempt }}
+        path: build/benchmark-report.json
+        if-no-files-found: warn
+        retention-days: 14
