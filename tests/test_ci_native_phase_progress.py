@@ -445,3 +445,96 @@ def test_start_reaches_sink_before_blocking_operation_finishes():
         assert [row["event"] for row in events(lines)] == ["START"]
     assert observer.finish()
     assert [row["event"] for row in events(lines)] == ["START", "END", "TRACE"]
+
+
+@pytest.mark.parametrize("near_global", [True, False])
+def test_dxc_output_child_attribution(tmp_path, monkeypatch, near_global):
+    """The actual output-role replay reaches the observed stock command."""
+    from dataclasses import dataclass
+    import film_screen_layers_hlsl as layers
+    import raster_shader_verify as verify
+    import start004_projection_native as witness
+
+    @dataclass(frozen=True)
+    class Shader:
+        target: str = "cs_6_0"
+        entry_point: str = "RasterOutputCS"
+        thread_group: tuple = (8, 8, 1)
+        family: str = "fixture"
+        hlsl: str = "selected"
+
+    shader = Shader()
+    record = SimpleNamespace(shader_id=56, entry_point=shader.entry_point,
+                             target=shader.target, blob=b"fixture")
+    scene = SimpleNamespace(layers=(object(),), viewport=(0, 0, 1, 1))
+    monkeypatch.setattr(layers, "shader_source",
+                        lambda *a, raster_step_tables=False: "selected" if raster_step_tables else "legacy")
+    monkeypatch.setattr(verify, "layout", lambda *a: (None, "digest"))
+    monkeypatch.setattr(verify, "program", lambda *a, **k: b"ir")
+    monkeypatch.setattr(witness, "output_ir", lambda *a: {})
+    deadline = 400.
+    now = [0.]
+    monkeypatch.setattr(host, "_command_deadline", deadline)
+    monkeypatch.setattr(host, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    calls = []
+    error = subprocess.TimeoutExpired(["private-dxc"], .25 if near_global else 360.)
+
+    def child(argv, **kwargs):
+        normalized = [Path(arg).name if arg.endswith(".dxil") else arg for arg in argv]
+        calls.append((normalized, kwargs["timeout"], kwargs["check"], kwargs["stderr"]))
+        if argv[1] == "-dumpbin":
+            kwargs["stdout"].write("fixture dump\n")
+            if near_global:
+                now[0] = 399.75
+        elif argv[-1] == "tree.hlsl":
+            raise error
+        else:
+            (Path(kwargs["cwd"]) / argv[-2]).write_bytes(record.blob)
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(host.subprocess, "run", child)
+    rows = []
+    observer = progress.Observer(rows.append, clock=lambda: now[0])
+    observer.begin_work(0., deadline)
+    for diagnostic in (None, observer):
+        now[0] = 0.
+        folder = tmp_path / ("stock" if diagnostic is None else "observed")
+        with pytest.raises(subprocess.TimeoutExpired) as failed:
+            with progress.span(diagnostic, "dxc-output-role", role="legacy-color-linked", unit=56):
+                witness.windows_output_role(shader, record, 56, scene, folder, "private-dxc",
+                                            **({} if diagnostic is None else
+                                               {"observer": diagnostic, "role": "legacy-color-linked"}))
+        assert failed.value is error
+    assert calls[:3] == calls[3:] and len(calls) == 6
+    assert calls[2][1] == (.25 if near_global else 360.)
+    assert observer.finish()
+    data = events(rows)
+    starts = [r for r in data if r["event"] == "START"]
+    assert [r["phase"] for r in starts] == [
+        "dxc-output-role", "dxc-compact-compile", "dxc-compact-dump", "dxc-tree-compile"]
+    failure = next(r for r in data if r["event"] == "FAIL")
+    assert failure["phase"] == "dxc-tree-compile"
+    assert failure["role"] == "legacy-color-linked" and failure["unit"] == 56
+    assert failure["selected_timeout_cap_owner"] == ("global-work" if near_global else "subprocess-local")
+    assert failure["timeout_owner"] == "unknown"
+    assert failure["first_fault"] == starts[-1]["id"]
+    assert not any("private-dxc" in row or "tree.hlsl" in row for row in rows)
+
+
+def test_dxc_replay_callbacks_off_and_on():
+    import start004_projection_native as witness
+
+    assert witness.dxc_kwargs(None, "dxc-tree-compile", role="direct", unit=1) == {}
+    assert witness.dxc_replay_kwargs(None, "dxc-material-compile", "dxc-material-dump",
+                                     role="direct", unit=1) == {}
+    rows = []
+    observer = progress.Observer(rows.append)
+    callbacks = witness.dxc_replay_kwargs(observer, "dxc-spatial-compile", "dxc-spatial-dump",
+                                          role="actual-color", unit=1)
+    assert set(callbacks) == {"run", "dump_run"}
+    assert observer.finish()
+
+
+def test_offline_deadline_model_regressions():
+    import native_deadline_spike
+    native_deadline_spike.self_test()
