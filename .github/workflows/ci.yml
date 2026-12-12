@@ -3219,6 +3219,21 @@ jobs:
         python tools/verify_nw04.py --mode Full --fixture "$env:NW04_FIXTURE" --package "$env:NW04_PACKAGE" --summary-json "$env:RUNNER_TEMP\nw04-full.json"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       if: fromJSON(needs.plan.outputs.plan).groups.core
+    - name: Verify neutral spatial filtering and native hot reload (four 64x48 frames)
+      if: fromJSON(needs.plan.outputs.plan).verification_policy == 'engine-only-v1' && fromJSON(needs.plan.outputs.plan).delivery == 'none'
+      shell: pwsh
+      run: |
+        $dxc = (Get-Command dxc -ErrorAction Stop).Source
+        python tools/ci/neutral_spatial_native.py --runtime-build build/clang-cl-dev --dxc $dxc --bootstrap-provenance "$env:RUNNER_TEMP/nw01-bootstrap-provenance.json" --expected-revision $env:CI_REVISION --output "$env:RUNNER_TEMP/neutral-spatial-native"
+        exit $LASTEXITCODE
+    - name: Retain neutral spatial execution evidence
+      if: always() && fromJSON(needs.plan.outputs.plan).verification_policy == 'engine-only-v1' && fromJSON(needs.plan.outputs.plan).delivery == 'none'
+      uses: actions/upload-artifact@v4
+      with:
+        name: neutral-spatial-native-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/neutral-spatial-native/
+        if-no-files-found: error
+        retention-days: 7
     - name: Record exact-source completion
       id: receipt
       run: python tools/ci/product_plan.py receipt --job windows-native-raster-base

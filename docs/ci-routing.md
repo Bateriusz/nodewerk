@@ -74,7 +74,11 @@ qualification profiles and the budget-comparison matrix are outside this
 candidate; their exact implementations remain in the original draft PRs
 and prior #222 history. The stock explicit qualification/redelivery and
 generic diagnostic tools remain available. Generic NW-04/NW-09 runtime
-contracts remain selected independently. Release samples produce and verify
+contracts remain selected independently. The current core raster owner also runs
+four neutral 64x48 filter captures (off, A→B hot, B cold), with an independent
+scalar oracle, stale-A rejection and exact-source/run/attempt evidence. It does
+not execute the authored Bunt scenes or claim their full qualification.
+Release samples produce and verify
 ordinary archives; Bunt/Theta native-image companion archives are not required
 in the current hosted plan. Historical exact-source redelivery keeps its
 original receipt and validation rules.

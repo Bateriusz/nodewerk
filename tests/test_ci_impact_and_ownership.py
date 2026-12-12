@@ -178,6 +178,11 @@ def test_workflows_route_heavy_pr_jobs_and_cache_portable_payloads():
             owners[start.group(1)]=count
     ordinary={k:v for k,v in owners.items() if k not in ("windows-nw23-proof", product_plan.WHOLE_FILM_JOB, product_plan.release_samples.JOB)}
     assert ordinary.pop("windows-native-raster-base") == 1
+    raster_owner = ci.split("\n  windows-native-raster-base:\n", 1)[1].split("\n  windows-native-proofs:\n", 1)[0]
+    assert "tools/ci/neutral_spatial_native.py" in raster_owner
+    assert "verification_policy == 'engine-only-v1'" in raster_owner
+    assert raster_owner.index("tools/ci/neutral_spatial_native.py") < raster_owner.index("receipt --job windows-native-raster-base")
+    assert "tools/ci/bunt_raster_native.py" not in raster_owner
     assert ordinary==dict.fromkeys(("windows-production","windows-authoring","windows-film","windows-native-proofs",
                                    "windows-authoring-compact","windows-production-native","windows-native-work-graphs",
                                    "windows-release-samples-extra"),1)
