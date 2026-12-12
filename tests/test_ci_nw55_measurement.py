@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -12,10 +13,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/ci"))
 import native_phase_progress as progress
 import nw55_measurement as measurement
 import nw55_windows_guard as guard
+from nw55_phase_budget import PhaseBudget, PHASES
 
 
 @pytest.mark.parametrize("mode,primary", [("ok", None), ("failure", "child-failed"),
-    ("leak", "descendants-after-exit"), ("timeout", "guard-work-deadline"), ("assign", "guard-error")])
+    ("leak", "descendants-after-exit"), ("timeout", "guard-work-deadline"), ("assign", "guard-error"),
+    ("early-wait", None), ("tie-wait", "guard-work-deadline"), ("late-wait", "guard-work-deadline"),
+    ("tie-empty", "guard-work-deadline"), ("late-empty", "guard-work-deadline"),
+    ("late-failure", "child-failed")])
 def test_guard_admission_and_retirement(monkeypatch, mode, primary):
     now = [0.]
     actions = []
@@ -30,6 +35,8 @@ def test_guard_admission_and_retirement(monkeypatch, mode, primary):
                 raise OSError("assignment rejected")
             self.count = 1
         def active(self):
+            if mode in ("tie-empty", "late-empty") and self.count == 0:
+                now[0] = 8. if mode == "tie-empty" else 8.5
             return self.count
         def terminate(self):
             actions.append("terminate")
@@ -63,7 +70,9 @@ def test_guard_admission_and_retirement(monkeypatch, mode, primary):
                 now[0] += timeout
                 job.count = 3
                 raise subprocess.TimeoutExpired("fixture", timeout)
-            self.returncode = 7 if mode == "failure" else 0
+            if mode in ("early-wait", "tie-wait", "late-wait", "late-failure"):
+                now[0] = {"early-wait": 7.999, "tie-wait": 8., "late-wait": 8.5, "late-failure": 8.5}[mode]
+            self.returncode = 7 if mode in ("failure", "late-failure") else 0
             job.count = 1 if mode == "leak" and "terminate" not in actions else 0
             return self.returncode
 
@@ -77,7 +86,7 @@ def test_guard_admission_and_retirement(monkeypatch, mode, primary):
     row = guard.guarded(["fixture"], 10, reserve=2, job_factory=lambda: job)
     assert row["primary"] == primary and row["cleanup_fault"] is None
     assert row["active_after_cleanup"] == 0
-    assert row["status"] == ("passed" if mode == "ok" else "stopped")
+    assert row["status"] == ("passed" if primary is None else "stopped")
     assert actions[:2] == ["launch", "assign"] and "close-job" in actions
     if mode == "assign":
         assert "release" not in actions and "kill-bootstrap" in actions
@@ -94,15 +103,17 @@ def identity_and_plan(monkeypatch):
         monkeypatch.setenv(key, value)
     identity = dict(role="nw55-diagnostic-measurement", repository=env["GITHUB_REPOSITORY"],
                     source=env["GITHUB_SHA"], ref=measurement.BRANCH, pr=221, parent_pr=214,
-                    base=measurement.BASE, run_id="123", run_attempt="2", tree="b" * 40)
+                    base="c" * 40, parent_merge="d" * 40, run_id="123", run_attempt="2", tree="b" * 40)
     plan = dict(revision=identity["source"], tree=identity["tree"], event="workflow_dispatch",
                 delivery="none", jobs={"windows-native-proofs": True}, groups={"core": True},
                 release_samples={"candytron": {}, "theta": {}}, id="fixture")
+    monkeypatch.setenv("NW55_IDENTITY", json.dumps(identity))
+    monkeypatch.setenv("PLAN", json.dumps(plan))
     return identity, plan
 
 
-@pytest.mark.parametrize("field,value", [("source", "c" * 40), ("base", "c" * 40),
-    ("run_attempt", "1"), ("pr", 222), ("ref", "refs/heads/main")])
+@pytest.mark.parametrize("field,value", [("source", "c" * 40), ("base", "e" * 40),
+    ("parent_merge", "e" * 40), ("run_attempt", "1"), ("pr", 222), ("ref", "refs/heads/main")])
 def test_identity_rejects_stale_and_foreign(monkeypatch, field, value):
     identity, plan = identity_and_plan(monkeypatch)
     measurement.check_identity(identity, plan)
@@ -114,77 +125,291 @@ def test_identity_rejects_stale_and_foreign(monkeypatch, field, value):
 def test_plan_rejects_missing_witness(monkeypatch):
     identity, plan = identity_and_plan(monkeypatch)
     plan["release_samples"].pop("theta")
+    monkeypatch.setenv("PLAN", json.dumps(plan))
     with pytest.raises(ValueError, match="both witnesses"):
         measurement.check_identity(identity, plan)
 
 
-def trace_fixture(role, *, omit=None):
+
+def trace_fixture(role, *, split=False):
+    """Emit real Observer records with an ordered fake-clock workload."""
+    now = [0.]
     rows = []
-    stack = []
-    def start(phase, label=None):
-        row = dict(schema=progress.SCHEMA, event="START", seq=len(rows)+1, id=len(rows)+1,
-                   parent=stack[-1]["id"] if stack else None, phase=phase, role=label,
-                   frame=None, tick=None, unit=None, duration_ms=0)
-        rows.append(row)
-        stack.append(row)
-    def end():
-        rows.append(dict(stack.pop(), event="END", seq=len(rows)+1, duration_ms=10))
-    def span(phase, label):
-        if (phase, label) != omit:
-            start(phase, label)
-            end()
-    start("work")
-    for label in sorted(measurement.PACKAGE_ROLES[role]):
-        start("package-build", label)
-        span("package-compile", label)
-        span("package-verify", label)
-        end()
+    written = threading.Event()
+
+    def sink(wire):
+        rows.append(json.loads(wire))
+        written.set()
+
+    observer = progress.Observer(sink, clock=lambda: now[0], utc_clock=lambda: 0.)
+    configured = 1080 if split else (360 if role == "start004" else 340)
     if role == "channels15":
-        span("package-verify", "level0")
-    captures = sorted(measurement.CAPTURE_ROLES[role])
-    for i, label in enumerate(captures):
-        start("capture-role", label)
-        count = measurement.FRAMES[role] - len(captures) + 1 if i == 0 else 1
-        for _ in range(count):
-            for phase in ("frame-submit", "frame-ack", "frame-accept"):
-                span(phase, label)
-        end()
-    end()
-    rows.append(dict(schema=progress.SCHEMA, event="TRACE", status="drained", attempted_records=len(rows)))
+        observer.begin_work(0., configured)
+    stack = []
+    for event, phase, label, frame, tick, unit, depth in measurement.expected_events(role, split=split):
+        written.clear()
+        if event == "START":
+            assert depth == len(stack)
+            current = observer.span(phase, role=label, frame=frame, tick=tick, unit=unit)
+            current.__enter__()
+            stack.append(current)
+            if role == "start004" and phase == "work":
+                observer.begin_work(now[0], now[0] + configured, native_fence_ms=5000)
+        else:
+            assert depth == len(stack) - 1
+            stack.pop().__exit__(None, None, None)
+        assert written.wait(1), "Observer sink did not drain"
+        now[0] += .010
+    assert not stack and observer.finish()
     return rows
 
 
 def save_trace(path, rows):
-    path.write_text("\n".join(json.dumps(row) for row in rows) + "\n")
+    path.write_text("\n".join(json.dumps(row, separators=(",", ":")) for row in rows) + "\n")
 
 
-@pytest.mark.parametrize("role", measurement.FRAMES)
-def test_trace_complete_and_missing_package(tmp_path, role):
+def remove_leaf(rows, phase):
+    index = next(i for i, row in enumerate(rows) if row.get("phase") == phase and row["event"] == "START")
+    assert rows[index + 1]["event"] == "END" and rows[index + 1]["id"] == rows[index]["id"]
+    del rows[index:index + 2]
+    remap = {row["id"]: i for i, row in enumerate(rows[:-1], 1) if row["event"] == "START"}
+    for i, row in enumerate(rows[:-1], 1):
+        row["seq"] = i
+        row["id"] = remap[row["id"]]
+        if row["parent"] is not None:
+            row["parent"] = remap[row["parent"]]
+    rows[-1]["attempted_records"] = len(rows) - 1
+
+
+@pytest.mark.parametrize("role,split", [("start004", False), ("start004", True), ("channels15", False)])
+def test_complete_actual_observer_trace(tmp_path, role, split):
     path = tmp_path / "trace.jsonl"
-    save_trace(path, trace_fixture(role))
-    result = measurement.trace_summary(path, role)
-    assert result["complete_inventory"] and result["completed_span_ms"]["package-compile"] == 10 * len(measurement.PACKAGE_ROLES[role])
-    label = sorted(measurement.PACKAGE_ROLES[role])[0]
-    save_trace(path, trace_fixture(role, omit=("package-compile", label)))
-    assert not measurement.trace_summary(path, role)["complete_inventory"]
+    rows = trace_fixture(role, split=split)
+    save_trace(path, rows)
+    result = measurement.trace_summary(path, role, split=split)
+    assert result["complete_inventory"]
+    assert sum(result["completed_roles"]["capture-role"].values()) == (7 if role == "start004" else 10)
+    submits = [r for r in rows if r.get("phase") == "frame-submit" and r["event"] == "START"]
+    assert len(submits) == (23 if role == "start004" else 16)
+    if role == "start004":
+        assert submits[:6][-1]["tick"] == 372946 and submits[6]["frame"] == 1
+        assert submits[18]["tick"] == 261812
+    else:
+        assert [r["frame"] for r in submits] == list(range(1, 17))
+        assert [r["tick"] for r in submits[8:13]] == [6000, 21000, 6000, 85434, 114782]
 
 
-@pytest.mark.parametrize("defect", ["trailer", "sequence", "parent", "unfinished"])
-def test_trace_rejects_incomplete_or_discontinuous(tmp_path, defect):
-    rows = trace_fixture("start004")
+@pytest.mark.parametrize("role,split", [("start004", True), ("channels15", False)])
+@pytest.mark.parametrize("defect", ["missing-lifecycle", "missing-command", "missing-package",
+                                   "wrong-tick", "wrong-ordinal", "reordered-frame", "displaced-frame"])
+def test_well_formed_but_wrong_inventory(tmp_path, role, split, defect):
+    rows = trace_fixture(role, split=split)
+    if defect == "missing-lifecycle":
+        remove_leaf(rows, "reader-retire")
+    elif defect == "missing-command":
+        remove_leaf(rows, "dxc-tree-dump" if role == "start004" else "dxc-probe-compile")
+    elif defect == "missing-package":
+        remove_leaf(rows, "package-compile")
+    else:
+        i = next(i for i, r in enumerate(rows) if r.get("phase") == "frame-submit" and r["event"] == "START")
+        if defect == "reordered-frame":
+            for row in rows[i:i + 2]:
+                row["phase"] = "frame-ack"
+            for row in rows[i + 2:i + 4]:
+                row["phase"] = "frame-submit"
+        else:
+            key, value = {"wrong-tick": ("tick", 999), "wrong-ordinal": ("frame", 23),
+                          "displaced-frame": ("role", "actual-color" if role == "start004" else "cold-edit")}[defect]
+            for row in rows[i:i + 2]:
+                row[key] = value
+    path = tmp_path / "trace.jsonl"
+    save_trace(path, rows)
+    assert not measurement.trace_summary(path, role, split=split)["complete_inventory"]
+
+
+@pytest.mark.parametrize("role,split", [("start004", True), ("channels15", False)])
+@pytest.mark.parametrize("defect", ["trailer", "sequence", "parent", "unfinished", "missing-elapsed",
+                                   "reverse-elapsed", "duration", "work-origin", "work-remaining"])
+def test_trace_rejects_impossible_timing(tmp_path, role, split, defect):
+    rows = trace_fixture(role, split=split)
     if defect == "trailer":
         rows[-1]["status"] = "incomplete"
     elif defect == "sequence":
         rows[1]["seq"] += 1
     elif defect == "parent":
         rows[1]["parent"] = None
-    else:
+    elif defect == "unfinished":
         del rows[-2]
         rows[-1]["attempted_records"] -= 1
+    elif defect == "missing-elapsed":
+        rows[2]["elapsed_ms"] = None
+    elif defect == "reverse-elapsed":
+        rows[2]["elapsed_ms"] = 0
+    elif defect == "duration":
+        rows[-2]["duration_ms"] = 10
+    elif defect == "work-origin":
+        rows[3]["work_elapsed_ms"] += 10
+    else:
+        rows[3]["global_work_remaining_ms"] = 0
     path = tmp_path / "trace.jsonl"
     save_trace(path, rows)
     with pytest.raises(ValueError):
-        measurement.trace_summary(path, "start004")
+        measurement.trace_summary(path, role, split=split)
+
+
+def test_separate_diagnostic_budget_never_resets_or_extends_global():
+    now = [0.]
+    budget = PhaseBudget(0., 360, clock=lambda: now[0])
+    with budget.phase(PHASES[0]) as limit:
+        assert limit == 360
+        now[0] = 310
+    with budget.phase(PHASES[1]) as limit:
+        assert limit == 670
+        now[0] = 360
+    with budget.phase(PHASES[2]) as limit:
+        assert limit == 720
+        now[0] = 410
+    with pytest.raises(RuntimeError):
+        with budget.phase(PHASES[2]):
+            pass
+
+
+@pytest.mark.parametrize("late", [360., 360.001])
+def test_phase_expiry_blocks_all_later_work(late):
+    now = [0.]
+    budget = PhaseBudget(0., 360, clock=lambda: now[0])
+    with pytest.raises(TimeoutError, match=PHASES[0]):
+        with budget.phase(PHASES[0]):
+            now[0] = late
+    with pytest.raises(TimeoutError, match=PHASES[0]):
+        with budget.phase(PHASES[1]):
+            pass
+
+
+def test_phase_budget_caps_at_global_bound():
+    now = [0.]
+    budget = PhaseBudget(0., 360, clock=lambda: now[0])
+    with budget.phase(PHASES[0]):
+        now[0] = 350
+    with budget.phase(PHASES[1]):
+        now[0] = 700
+    now[0] = 900
+    with pytest.raises(TimeoutError):
+        with budget.phase(PHASES[2]) as limit:
+            assert limit == 1080
+            now[0] = 1080
+
+
+def stock_sessions(role, packages):
+    names = ([name for name, _ in measurement.SESSIONS[role]] if role == "start004"
+             else measurement.CHANNEL_SESSION_PACKAGES)
+    result = []
+    for (label, ticks), name in zip(measurement.SESSIONS[role], names, strict=True):
+        events = [{"event": "ready"}]
+        for i, tick in enumerate(ticks):
+            if label in measurement.RELOADS and i == 1:
+                events.append({"event": "reload"})
+            events.append({"event": "rendered", "tick": tick})
+        events.append({"event": "shutdown"})
+        result.append(dict(package_sha256=packages[name], events=events,
+                           captures=[{"tick": tick, "ordinal": i} for i, tick in enumerate(ticks)]))
+    return result
+
+
+def complete_summary_fixture(root, monkeypatch):
+    identity, plan = identity_and_plan(monkeypatch)
+    measurement.write(root / "identity.json", identity)
+    measurement.write(root / "plan.json", plan)
+    reader = root / "bunt-raster-native-reader-build" / "nodewerk-studio-preview.exe"
+    reader.parent.mkdir()
+    reader.write_bytes(b"fixture reader")
+    bunt_dir = root / "bunt-raster-native"
+    bunt_dir.mkdir()
+    (bunt_dir / "bootstrap-provenance.json").write_bytes(b"fixture bootstrap")
+    dxc = "f" * 64
+    tooling = {"bootstrap_sha256": measurement.sha(bunt_dir / "bootstrap-provenance.json"),
+               "files": {"dxc.exe": {"sha256": dxc}}}
+    measurement.write(bunt_dir / "toolchain.json", tooling)
+    shared = dict(status="passed", phase="complete", revision=identity["source"], tree=identity["tree"],
+                  adapter={"software": True}, toolchain_sha256=measurement.sha(bunt_dir / "toolchain.json"))
+    bunt = dict(shared, frames_submitted=30, frames_captured=30,
+                reader={"path": str(reader), "sha256": measurement.sha(reader)})
+    measurement.write(bunt_dir / "receipt.json", bunt)
+    measurement.write(root / "guard-selftest.json", dict(status="passed", role="guard-self-test",
+                      **{k: identity[k] for k in ("source", "run_id", "run_attempt")}))
+
+    def guard_receipt(role):
+        measurement.write(root / (role + "-guard.json"), dict(role=role, status="passed",
+                          primary=None, cleanup_fault=None, assigned=True, active_after_cleanup=0,
+                          evidence_sha256=guard.evidence_hashes(root, role),
+                          **{k: identity[k] for k in ("source", "run_id", "run_attempt")}))
+
+    guard_receipt("bunt")
+    for role, folder in measurement.FOLDERS.items():
+        target = root / folder
+        target.mkdir()
+        packages = {name: format(i + 1, "064x") for i, name in enumerate(
+                    sorted(measurement.PACKAGE_ROLES[role] | ({"level0"} if role == "channels15" else set())))}
+        receipt = dict(shared, reader_sha256=bunt["reader"]["sha256"], dxc_sha256=dxc,
+                       run_id=identity["run_id"], run_attempt=identity["run_attempt"],
+                       frames_submitted=measurement.FRAMES[role], frames_captured=measurement.FRAMES[role],
+                       sessions=stock_sessions(role, packages))
+        if role == "start004":
+            receipt.update(format="nodewerk.start004-projection-native.measurement.v1",
+                           integration_qualification=False, work_seconds=1080, measurement_phase_seconds=360,
+                           offline_frame_wait_ms=5000, shared_reader_receipt_sha256=measurement.sha(bunt_dir / "receipt.json"),
+                           package_sha256=packages, windows_roles=[dict(role=r, shader_id=u) for r,u in measurement.MATERIAL],
+                           windows_spatial_roles=[dict(role=r, shader_id=u) for r,u in measurement.SPATIAL],
+                           windows_output_roles={r: {} for r,_ in measurement.OUTPUT})
+        else:
+            receipt.update(format="nodewerk.multipart-raster-witness.v1",
+                           reader_receipt_sha256=measurement.sha(bunt_dir / "receipt.json"), plan_id=plan["id"],
+                           ordinary_sources=[dict(source=name + ".nwgraph", package_sha256=packages[name])
+                                             for group in measurement.CHANNEL_PACKAGES for name in group],
+                           diagnostic_delta={"probe_package_sha256": packages["level0"]})
+        measurement.write(target / "receipt.json", receipt)
+        save_trace(target / "native-phase-progress.jsonl", trace_fixture(role, split=role == "start004"))
+        guard_receipt(role)
+    return identity, plan
+
+
+@pytest.mark.parametrize("defect", [None, "foreign-run", "stale-attempt", "missing-run", "missing-attempt",
+                                   "wrong-frame", "wrong-package", "changed-trace"])
+def test_summary_authenticates_actual_attempt_and_receipt_inventory(tmp_path, monkeypatch, defect):
+    complete_summary_fixture(tmp_path, monkeypatch)
+    target = tmp_path / measurement.FOLDERS["channels15"]
+    receipt_path = target / "receipt.json"
+    if defect == "changed-trace":
+        trace = target / "native-phase-progress.jsonl"
+        # Preserve a valid trace while changing its bytes after guard custody.
+        trace.write_bytes(trace.read_bytes().replace(b"\n", b"\r\n"))
+    elif defect is not None:
+        receipt = measurement.read(receipt_path)
+        if defect == "foreign-run":
+            receipt["run_id"] = "999"
+        elif defect == "stale-attempt":
+            receipt["run_attempt"] = "1"
+        elif defect == "missing-run":
+            del receipt["run_id"]
+        elif defect == "missing-attempt":
+            del receipt["run_attempt"]
+        elif defect == "wrong-frame":
+            receipt["sessions"][0]["captures"][0]["tick"] = 99
+        else:
+            receipt["sessions"][0]["package_sha256"] = "0" * 64
+        receipt_path.unlink()
+        measurement.write(receipt_path, receipt)
+        # Rebind bytes to exercise receipt checks rather than just hash rejection.
+        guard_path = tmp_path / "channels15-guard.json"
+        record = measurement.read(guard_path)
+        record["evidence_sha256"] = guard.evidence_hashes(tmp_path, "channels15")
+        guard_path.unlink()
+        measurement.write(guard_path, record)
+    assert measurement.summarize(tmp_path) is (defect is None)
+    summary = measurement.read(tmp_path / "summary.json")
+    assert summary["witnesses"]["start004"]["complete"]
+    assert summary["witnesses"]["channels15"]["complete"] is (defect is None)
+    assert summary["integration_qualification"] is False and summary["production_budget_policy"] is False
 
 
 def test_missing_receipts_cannot_pass(tmp_path, monkeypatch):

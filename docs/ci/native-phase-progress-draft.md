@@ -107,62 +107,117 @@ watchdog/stop condition, failure retention and runner eligibility; the
 existing full integration is not a diagnostic retry loop. R2 production
 budget values and actual Windows process-tree cancellation remain separate.
 
-## Focused stock-budget measurement route (NW-55 candidate)
 
-Use the already registered Diagnostic Artifacts workflow, selecting branch
+## Focused phase-budget measurement route (NW-55 candidate)
+
+### Historical stock-budget baseline
+
+[Diagnostic run 48958831344, attempt 1](https://github.com/Bateriusz/nodewerk/actions/runs/48958831344)
+on f9bab2b completed in 23m33s and was red. Actual Windows guard smoke
+passed (including termination of a leaked descendant and a running
+three-member tree); Bunt passed 30/30 in 568.25 s. Both witness sidecars
+reported drained. start004 stopped on direct frame acceptance after 5
+submissions / 4 accepted frames: 301.829 s package subprocess time,
+303.969 s whole package-build time (includes 2.140 s reconstruction),
+40.078 s shader inspection, first capture-role admission at 352.265 s
+with 7.735 s of global work remaining. The failing fifth frame's ACK had
+already returned; its acceptance ended at 360.687 s. The guard observed
+child exit 1 and zero active members, with no cleanup error (361.016 s).
+channels15 completed 16/16 in 337.203 s guard wall time: 331.422 s
+package commands, 4.235 s capture roles, work 336.969 s with 3.031 s
+remaining. A successful channels15 sample does not establish a stable
+340-second margin. No completed start004 capture duration or production
+performance claim can be inferred. Retain all four artifacts and the
+original red run; the old summary is not qualified R2 timing.
+
+### Authorization and separation
+
+Use the registered Diagnostic Artifacts workflow, exact branch
 nw-55/native-deadline-progress, its full current source SHA, and PR 221.
-This exact combination selects the separate nw55-native-measurement job;
-all other combinations keep the existing diagnostic-build route and its
-ordinary base-main authorization. The exception requires the open Draft
-and open parent #214 at the pinned base, exact same-repository head and tree,
-read-only permissions, full history, clean checkout and independently checked
-canonical manual plan before tool/cache setup. The plan is evidence of
-selection, not a request to execute or seal the canonical integration graph.
+Only this combination selects nw55-native-measurement. The previous
+stacked-Draft authorization exception is removed: the effective main
+CI design contract/preflight requires a same-repository open PR targeting
+main. The next measurement must reject the still-stacked #221 before
+checkout/cache access. Require #214 actually merged into main, exact
+current main base, same-repository open Draft head matching the dispatch
+source/ref, API tree, and full clean checkout. Independently verify the
+parent merge is an ancestor of the base and the base an ancestor of the
+candidate. Do not silently retarget, rebase or merge either PR to enable
+this route. Reconcile #221 after #214 integration and review the resulting
+exact head. The observed historical dispatch is not retroactive authority
+or integration qualification. All other ordinary diagnostic jobs and
+canonical ci.yml behavior are unchanged.
 
-Single windows-2025 runner, pinned toolchain/download-cache action and
-ordinary digest helper, fresh NW-04 build prerequisites and full Bunt 30-frame
-witness establish the reader on the same runner. The existing start004 and
-channels15 commands run serially, with opt-in sidecars, all 23/16 frames and
-the original predicates. A failed Bunt prerequisite blocks both. A stopped
-start004 does not block channels15 if its guard established retirement;
-missing/failed retirement does. No NW-01 unrelated tests, shipping builds,
-other demo witnesses or integration verdict are run by this diagnostic job.
-No change to the required job graph, canonical proof predicates or policy.
+Single windows-2025 runner, pinned toolchain and digest helper, fresh
+NW-04 build prerequisites and full Bunt 30-frame witness establish the
+reader on the same runner. The two measured witnesses run serially.
+Failed Bunt blocks both; stopped start004 permits channels15 only after
+the guard proves retirement for the same attempt. No unrelated tests,
+shipping builds, other demo witnesses or integration verdict are run.
 
-Containment: before toolchain setup, the real Windows Job Object self-test
-checks success, nonzero child exit, leaked descendant and timeout of a
-running child/grandchild. The isolated Python bootstrap is assigned before
-its gate releases the actual stock command; breakaway is not permitted.
-The non-inherited Job Object handle kills remaining members on closure.
-Explicit retirement and zero active-process readback are required before
-starting another witness. Assignment failure is fail-closed. The parent
-reports first failure separately from cleanup failure. Candidate guard
-ceilings are 1560 s Bunt (1500 stock + 60), 420 s start004 (360 work + 30
-cleanup + 30), and 420 s channels15 (360 total + 60), each including a 10 s
-guard retirement reserve. Outer Actions step limits are 27/8/8 minutes,
-with a 75-minute job emergency ceiling for provisioning and all steps.
-These are bounded diagnostic containment envelopes, not predicted runtimes
-or proposed production budgets. A blocking OS call can still require the
-outer Actions cancellation fallback; no arithmetic-only Windows claim.
+### Experimental phase separation (start004 only)
 
-The summary records exact identity, plan, measured Windows CIM logical CPU
-inventory, Python-visible count, package outer width one and linked inner
-shader width two, cache mode and unknown OS cache state. start004 now also
-separates package-build, compile subprocess and decode/reconstruction
-(package-verify); compare only matching categories, not the historical
-mixed package-compile duration. Per-invocation shader hit/miss counts remain
-unknown where the compiler does not retain them. The diagnostic summary
-requires all expected named package spans and captures, drained contiguous
-trace, exact receipts, reader/toolchain/adapter hashes and guard success.
-Stopped/missing/invalid evidence never becomes a complete measurement.
-Raw trace and stock receipt are kept separately per witness; artifacts
-include source SHA, run ID and attempt. No production budget qualification
-or integration success is asserted by a diagnostic result.
+The stock 360 s shared deadline censored all four historical failures
+despite completed package builds on the latest run. Instead of replaying
+that baseline, the explicit diagnostic flag --measurement-phase-budgets
+uses three ordered, non-resettable windows. Preparation includes reader
+eligibility, source staging and all nine package builds; verification
+includes shader inspection, DXC replay and negative/source checks;
+capture includes all existing 23 frames and session retirement.
+Each phase is admitted with the existing 360 s work window capped by
+one absolute 1080 s global work ceiling. Expiry is exclusive, terminal
+and blocks later phase admission. The current stock command caps,
+5000 ms native fence, reader path, semantic/negative predicates and
+frame inventory are retained. The measurement flag is restricted to the
+explicit manual diagnostic context and opt-in observation. The distinct
+start004 measurement receipt names its mode, 1080 s ceiling, per-phase
+window, run and attempt, and integration_qualification=false. Without
+the flag, the original receipt format and single 360 s work deadline
+remain. These intentionally generous but bounded experimental windows
+reuse the stock work limit per phase to obtain uncensored phase data;
+they are not proposed production budgets or duration targets.
+channels15 remains a stock-budget comparator (360 total / 340 work /
+20 cleanup, 16 frames). Its near-exhausted successful sample does not
+resolve the need for future measured cumulative phase budgets.
 
-This is a stock-budget baseline. It may still censor a stage at the
-existing deadline; a focused run reduces unrelated work, not the witness
-cost by itself. A further diagnostic-only bounded measurement policy (if
-needed to obtain completed durations), any numerical production budget or
-R2 runtime wiring still needs separate measured justification and review.
-Review the exact candidate route and complete the applicable CI preflight
-before dispatch. Do not retry the unchanged comprehensive CI.
+Containment: require the actual Windows Job Object self-test before
+toolchain setup, with isolated gated bootstrap, no breakaway and
+kill-on-close. The outer guard rechecks its exclusive work cutoff after
+both normal child exit and normal zero-member readback, retaining an
+earlier nonzero exit as first fault. Cleanup remains separate and bounded.
+Diagnostic guard ceilings are 1560 s Bunt (1500 stock + 60), 1140 s
+start004 (1080 work + existing 30 cleanup allowance + 30 wrapper headroom),
+and 420 s channels15 (360 total + 60), including a 10 s guard retirement
+reserve. Outer step limits are 27/20/8 minutes; the 75-minute emergency
+job limit remains. These do not replace the per-phase cutoff or authorize
+an unbounded retry. An unreturning OS call still has the outer Actions
+cancellation fallback. Historical real Windows self-test success does
+not certify a modified guard on a new head.
+
+### Measurement completeness and custody
+
+The summary checks ordered, nested START/END signatures for every named
+package build/command/reconstruction, exact start004 material, compact,
+tree, spatial and negative replay units, channels15 probe, reader launch,
+startup, reload, retire and cleanup; submit/ACK/accept triples, exact
+ordered role/tick inventories, repeated seek ticks and the witnesses'
+different local/global frame ordinals. All elapsed/work values must be
+monotone with consistent work origin/remaining and durations equal to
+endpoint differences within 1 ms rounding tolerance. Missing, extra,
+reordered, misattributed, faulted or impossible traces cannot qualify.
+Each completed trace is compared against actual receipt package hashes,
+session event/capture ticks, start004 ordinal and replay inventories,
+and bound to the exact source/tree/plan/run-attempt. Both receipts'
+run/attempt fields must match the authenticated workflow inputs. Guard
+reports hash exact receipt/sidecar bytes after retirement; the summary
+independently checks the hashes. Preserve valid censored traces as partial
+evidence (do not sum overlapping parent/child spans or treat missing
+durations as zero), including the original receipts and guard reports.
+
+Retain measured Windows CIM CPU inventory, Python count, package outer
+width one, linked inner shader width two, explicit cache modes; unknown
+per-invocation cache hit/miss and OS-cache state remain unknown. Full
+uncensored measurements of the new route, guard Windows evidence, CI
+preflight, independent exact-head review and numerical production policy
+remain outstanding. Do not dispatch while #221 is stacked. Canonical
+integration must still verify the original proof contract.

@@ -2,6 +2,7 @@
 
 import argparse
 import ctypes as C
+import hashlib
 from ctypes import wintypes as W
 import json
 import os
@@ -11,10 +12,12 @@ import sys
 import tempfile
 import time
 
-# Stock Bunt total 1500 s; start004 work 360 s plus cleanup 30 s;
-# channels15 total 360 s. These outer ceilings include guard overhead and
-# retirement reserve. They do not change any witness or native fence limit.
-CEILINGS = {"bunt": 1560, "start004": 420, "channels15": 420}
+# Diagnostic start004 has three separate 360 s work windows, plus the
+# existing cleanup allowance and wrapper headroom. The canonical witness
+# still uses its single stock work window. Other guard ceilings are unchanged.
+CEILINGS = {"bunt": 1560, "start004": 1140, "channels15": 420}
+EVIDENCE_FOLDERS = {"bunt": "bunt-raster-native", "start004": "start004-projection-native",
+                    "channels15": "channels15-native"}
 RESERVE = 10
 GATE = """import subprocess, sys
 if sys.stdin.buffer.read(1) != b'G':
@@ -139,7 +142,12 @@ def guarded(command, seconds, *, reserve=RESERVE, job_factory=WindowsJob):
         row["child_exit_code"] = proc.wait(timeout=left(work))
         if row["child_exit_code"] != 0:
             fail("child-failed")
-        if wait_empty(job, min(work, time.monotonic() + 1)):
+        if not left(work):
+            fail("guard-work-deadline")
+        active = wait_empty(job, min(work, time.monotonic() + 1))
+        if not left(work):
+            fail("guard-work-deadline")
+        if active:
             fail("descendants-after-exit")
     except subprocess.TimeoutExpired:
         fail("guard-work-deadline")
@@ -215,6 +223,20 @@ def self_test():
                 leaked_descendant=leaked, timed_out_tree=expired, checks=checks)
 
 
+def evidence_hashes(root, role):
+    """Bind the files observed after the guarded tree retired, not caller claims."""
+    folder = root / EVIDENCE_FOLDERS[role]
+    names = ("receipt.json",) if role == "bunt" else ("receipt.json", "native-phase-progress.jsonl")
+    result = {}
+    for name in names:
+        try:
+            with (folder / name).open("rb") as src:
+                result[name] = hashlib.file_digest(src, "sha256").hexdigest()
+        except OSError:
+            result[name] = None
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -233,6 +255,7 @@ def main():
         if len(args.command) < 2 or args.command[0] != "--":
             parser.error("provide the stock Python witness script and args after --")
         row = guarded([sys.executable, *args.command[1:]], CEILINGS[args.role])
+        row["evidence_sha256"] = evidence_hashes(args.report.parent, args.role)
     row.update(role=args.role or "guard-self-test", source=os.environ.get("GITHUB_SHA"),
                run_id=os.environ.get("GITHUB_RUN_ID"), run_attempt=os.environ.get("GITHUB_RUN_ATTEMPT"))
     with args.report.open("x", encoding="utf-8") as out:

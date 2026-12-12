@@ -89,7 +89,7 @@ jobs:
         if-no-files-found: warn
         retention-days: 7
   nw55-native-measurement:
-    # Explicit stacked-Draft diagnostic exception, not an integration gate.
+    # Scoped diagnostic only; the candidate must target main.
     if: github.ref == 'refs/heads/nw-55/native-deadline-progress' && inputs.pr == '221'
     runs-on: windows-2025
     timeout-minutes: 75
@@ -97,7 +97,7 @@ jobs:
       CI_REVISION: ${{ github.sha }}
       NODEWERK_STRICT_NATIVE: '1'
     steps:
-    - name: Authenticate exact NW-55 stacked Draft before candidate checkout
+    - name: Authenticate exact main-based NW-55 Draft before candidate checkout
       id: nw55_authorize
       uses: actions/github-script@v7
       env:
@@ -108,7 +108,6 @@ jobs:
           const source = process.env.EXPECTED_SOURCE;
           const repository = context.repo.owner + '/' + context.repo.repo;
           const ref = 'refs/heads/nw-55/native-deadline-progress';
-          const base = '93b36b3e6b726152b1cb25b2f9ca9c9966b851dc';
           const attempt = process.env.GITHUB_RUN_ATTEMPT;
           if (context.eventName !== 'workflow_dispatch' || context.ref !== ref ||
               process.env.EXPECTED_PR !== '221' || !/^[0-9a-f]{40}$/.test(source) ||
@@ -120,15 +119,22 @@ jobs:
             github.rest.pulls.get({...context.repo, pull_number: 221}),
             github.rest.pulls.get({...context.repo, pull_number: 214})
           ]);
+          const base = pr.base?.sha;
+          const parentMerge = parent.merge_commit_sha;
           if (pr.number !== 221 || pr.state !== 'open' || pr.draft !== true ||
               pr.head.repo?.full_name !== repository || pr.head.sha !== source ||
               'refs/heads/' + pr.head.ref !== ref ||
-              pr.base.repo?.full_name !== repository || pr.base.sha !== base ||
-              parent.number !== 214 || parent.state !== 'open' ||
-              parent.head.repo?.full_name !== repository || parent.head.sha !== base ||
-              parent.head.ref !== 'nw-53/portable-ci' || pr.base.ref !== parent.head.ref ||
-              parent.base.repo?.full_name !== repository || parent.base.ref !== 'main') {
-            throw new Error('Closed, foreign, stale or changed NW-55 stack');
+              pr.base.repo?.full_name !== repository || pr.base.ref !== 'main' ||
+              !/^[0-9a-f]{40}$/.test(base || '') ||
+              parent.number !== 214 || parent.merged !== true ||
+              parent.head.repo?.full_name !== repository ||
+              parent.base.repo?.full_name !== repository || parent.base.ref !== 'main' ||
+              !/^[0-9a-f]{40}$/.test(parentMerge || '')) {
+            throw new Error('NW-55 requires open main-based Draft after #214 integration');
+          }
+          const {data: main} = await github.rest.repos.getCommit({...context.repo, ref: 'main'});
+          if (main.sha !== base) {
+            throw new Error('Main moved; reconcile candidate base before measurement');
           }
           const {data: commit} = await github.rest.repos.getCommit({...context.repo, ref: source});
           const tree = commit.commit?.tree?.sha;
@@ -136,7 +142,7 @@ jobs:
             throw new Error('Unable to bind exact source tree');
           }
           core.setOutput('identity', JSON.stringify({role: 'nw55-diagnostic-measurement',
-            repository, source, ref, pr: 221, parent_pr: 214, base, tree,
+            repository, source, ref, pr: 221, parent_pr: 214, base, parent_merge: parentMerge, tree,
             run_id: String(context.runId), run_attempt: attempt}));
     - uses: actions/checkout@v4
       with:
@@ -153,8 +159,10 @@ jobs:
         if ($LASTEXITCODE -ne 0 -or $head -ne $identity.source) { throw 'Source mismatch' }
         $tree = git rev-parse 'HEAD^{tree}'
         if ($LASTEXITCODE -ne 0 -or $tree -ne $identity.tree) { throw 'Tree mismatch' }
+        git merge-base --is-ancestor $identity.parent_merge $identity.base
+        if ($LASTEXITCODE -ne 0) { throw 'Integrated #214 is not in authenticated main' }
         git merge-base --is-ancestor $identity.base $identity.source
-        if ($LASTEXITCODE -ne 0) { throw 'Pinned parent is not an ancestor' }
+        if ($LASTEXITCODE -ne 0) { throw 'Reconcile candidate with authenticated main' }
         git diff --exit-code HEAD
         if ($LASTEXITCODE -ne 0) { throw 'Checkout is dirty' }
     - uses: actions/setup-python@v5
@@ -242,14 +250,16 @@ jobs:
           ${{ runner.temp }}/nw55-measurement/bunt-guard.json
         if-no-files-found: warn
         retention-days: 7
-    - name: Measure all 23 stock start004 captures and preparation
+    - name: Measure all 23 start004 captures with separate diagnostic phase windows
       id: nw55_start004
       if: '!cancelled() && steps.nw55_bunt.outcome == ''success'''
+      env:
+        NW55_PHASE_MEASUREMENT: '1'
       shell: pwsh
-      timeout-minutes: 8
+      timeout-minutes: 20
       run: |
         $dxc = (Get-Command dxc -ErrorAction Stop).Source
-        python tools/ci/nw55_windows_guard.py --role start004 --report "$env:NW55_ROOT/start004-guard.json" -- tools/ci/start004_projection_native.py --reader-receipt "$env:NW55_ROOT/bunt-raster-native/receipt.json" --revision $env:CI_REVISION --dxc $dxc --out "$env:NW55_ROOT/start004-projection-native" --native-phase-progress
+        python tools/ci/nw55_windows_guard.py --role start004 --report "$env:NW55_ROOT/start004-guard.json" -- tools/ci/start004_projection_native.py --reader-receipt "$env:NW55_ROOT/bunt-raster-native/receipt.json" --revision $env:CI_REVISION --dxc $dxc --out "$env:NW55_ROOT/start004-projection-native" --native-phase-progress --measurement-phase-budgets
         exit $LASTEXITCODE
     - name: Retain start004 diagnostic evidence even when stopped
       if: always() && (steps.nw55_start004.outcome == 'success' || steps.nw55_start004.outcome == 'failure' || steps.nw55_start004.outcome == 'cancelled')
@@ -271,6 +281,7 @@ jobs:
       shell: pwsh
       timeout-minutes: 8
       run: |
+        $ErrorActionPreference = 'Stop'
         $guard = Get-Content "$env:NW55_ROOT/start004-guard.json" -Raw | ConvertFrom-Json
         if ($guard.role -ne 'start004' -or $guard.assigned -ne $true -or
             $null -eq $guard.active_after_cleanup -or $guard.active_after_cleanup -ne 0 -or $null -ne $guard.cleanup_fault -or
@@ -291,6 +302,9 @@ jobs:
         retention-days: 7
     - name: Report complete versus censored diagnostic measurements
       if: always() && steps.nw55_prepare.outcome == 'success'
+      env:
+        NW55_IDENTITY: ${{ steps.nw55_authorize.outputs.identity }}
+        PLAN: ${{ steps.nw55_plan.outputs.plan }}
       shell: pwsh
       run: |
         python tools/ci/nw55_measurement.py summarize --root "$env:NW55_ROOT"

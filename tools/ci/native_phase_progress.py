@@ -34,6 +34,7 @@ PHASES = frozenset({
     "reader-launch", "reader-startup", "frame-submit", "frame-ack", "frame-accept",
     "reader-retire", "reader-cleanup", "capture-failure", "cleanup-failure",
     "reader-reload", "package-build", "package-verify", "dxc-probe-compile",
+    "measurement-prepare", "measurement-verify", "measurement-capture",
 })
 MAX_RECORDS = 768
 MAX_RECORD_BYTES = 640
