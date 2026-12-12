@@ -251,3 +251,35 @@ def test_qualification_rejects_resealed_memory_ceiling(delivery, context):
     digest = reseal(root, receipt)
     with pytest.raises(ValueError, match="memory ceiling"):
         smoke.verify(context["source"], root, digest)
+
+
+def test_neutral_uhd_source_and_independent_artifact_contract(tmp_path, codec_dxc, monkeypatch):
+    from ci import engine_film as engine
+    graph, song = engine.stage(tmp_path / "input", *nwp.NATIVE_UHD_EXTENT, native_uhd=True)
+    audio = exporter.read_audio_song(str(song), film_document=exporter.nw03.load_graph(graph))
+    image = build_synthetic_pe64(["kernel32.dll", "d3d12.dll"],
+                                 rdata_tail=exporter.MANIFEST_BINDING_PLACEHOLDER)
+    template = tmp_path / "template.exe"
+    template.write_bytes(image)
+    monkeypatch.setattr(exporter, "_build_specialized_player", lambda *_, **__: image)
+    result = exporter.export_graph(graph, tmp_path / "export",
+        settings=exporter.ExportSettings(byte_ceiling=None, player_template=str(template)),
+        dxc_executable="synthetic-codec-test", audio_song_payload=audio)
+    artifact = result.artifacts[nwp.COMMON_PROFILE_ID]
+    raw = (tmp_path / "export" / engine.MANIFEST).read_bytes()
+    model, score = engine.package_contract(graph, song, artifact.executable_bytes,
+        artifact.package_bytes, raw, extent=nwp.NATIVE_UHD_EXTENT)
+    assert score == audio
+    shipping._reassemble_native(graph, audio, model, tmp_path)
+    bad = deepcopy(artifact.manifest)
+    bad["link_metadata"]["memory_budget_bytes"] = 512 * 1024**2
+    exporter._refresh_manifest_sha256(bad)
+    wrong = exporter.optimizer.manifest_bytes(bad)
+    with pytest.raises(ValueError, match="standalone player differs"):
+        engine.package_contract(graph, song, artifact.executable_bytes, artifact.package_bytes,
+            wrong, extent=nwp.NATIVE_UHD_EXTENT)
+    from nw11_production_binding import embedded_payloads
+    pe, package, _ = embedded_payloads(artifact.executable_bytes)
+    with pytest.raises(ValueError, match="memory ceiling"):
+        engine.package_contract(graph, song, exporter.embed_package(pe, package, wrong), package,
+            wrong, extent=nwp.NATIVE_UHD_EXTENT)

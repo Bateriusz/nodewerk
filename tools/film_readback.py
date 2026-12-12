@@ -201,9 +201,10 @@ def run_history_cache(root,template,dxc):
 
 
 
-def make_tie_graph():
+def make_tie_graph(width=96, height=64, *, native_uhd=False):
     """Two genuinely coincident faces with distinct materials and stable IDs."""
-    width,height=96,64
+    if native_uhd and (width, height) != nwp.NATIVE_UHD_EXTENT:
+        raise ValueError("the engine UHD fixture requires the exact admitted extent")
     scene={"format":"nw13.scene","version":1,"tick_rate_hz":48000,"duration_ticks":48000,
            "bounds":{"minimum":[-8,-8,-8],"maximum":[8,8,8]},
            "objects":[fragments.obj("first","sheet","red",[0,0,0],[1,1,1]),
@@ -220,6 +221,8 @@ def make_tie_graph():
                            "max_distance":4,"epsilon":.0004,"max_steps":32,"samples":1,
                            "reflection_bounces":0,"shadows":False,"miss_radiance":[.025,.027,.042]},
               "effects":{}}
+    if native_uhd:
+        settings["rendering"]["resource_budget"] = {"max_surface_bytes": nwp.NATIVE_UHD_SURFACE_BYTES}
     return film.import_graph(geo,scene,settings,source_name="stable-hit-order.nwgraph")
 
 

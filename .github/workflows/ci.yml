@@ -748,13 +748,18 @@ jobs:
         "NW08A_PLAYER_TEMPLATE=$template" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
         "NW08A_DXC_EXE=$((Get-Command dxc.exe -ErrorAction Stop).Source)" |
           Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+    - name: Build shared canonical graph digest CLI once
+      if: fromJSON(needs.plan.outputs.plan).hosted_render_policy == 'bounded-v1' && (fromJSON(needs.plan.outputs.plan).groups.studio || fromJSON(needs.plan.outputs.plan).groups.geometry || fromJSON(needs.plan.outputs.plan).groups.compact || fromJSON(needs.plan.outputs.plan).groups.film || fromJSON(needs.plan.outputs.plan).groups.reconstruction)
+      run: cmake --build --preset nw07-release --target nw_graph_cli
     - name: Stage shared release template and generated shader headers
       run: python tools/ci/release_inputs.py stage build/nw07-release build/ci-release-template
-      if: (fromJSON(needs.plan.outputs.plan).groups.studio || fromJSON(needs.plan.outputs.plan).groups.geometry || fromJSON(needs.plan.outputs.plan).groups.compact || fromJSON(needs.plan.outputs.plan).groups.film)
+      env:
+        NW_CI_SHARED_DIGEST_REQUIRED: ${{ fromJSON(needs.plan.outputs.plan).hosted_render_policy == 'bounded-v1' }}
+      if: (fromJSON(needs.plan.outputs.plan).groups.studio || fromJSON(needs.plan.outputs.plan).groups.geometry || fromJSON(needs.plan.outputs.plan).groups.compact || fromJSON(needs.plan.outputs.plan).groups.film || fromJSON(needs.plan.outputs.plan).groups.reconstruction)
     - name: Seal release-template payload
       run: python tools/ci/payload.py seal release-template "build/ci-release-template"
       id: release_input
-      if: (fromJSON(needs.plan.outputs.plan).groups.studio || fromJSON(needs.plan.outputs.plan).groups.geometry || fromJSON(needs.plan.outputs.plan).groups.compact || fromJSON(needs.plan.outputs.plan).groups.film)
+      if: (fromJSON(needs.plan.outputs.plan).groups.studio || fromJSON(needs.plan.outputs.plan).groups.geometry || fromJSON(needs.plan.outputs.plan).groups.compact || fromJSON(needs.plan.outputs.plan).groups.film || fromJSON(needs.plan.outputs.plan).groups.reconstruction)
     - uses: actions/upload-artifact@v4
       with:
         name: ${{ format('release-template-{0}-{1}-{2}', github.run_attempt, fromJSON(needs.plan.outputs.plan).id, steps.release_input.outputs.digest) }}
@@ -762,10 +767,10 @@ jobs:
         if-no-files-found: error
         retention-days: 7
       id: uploaded_release_input
-      if: (fromJSON(needs.plan.outputs.plan).groups.studio || fromJSON(needs.plan.outputs.plan).groups.geometry || fromJSON(needs.plan.outputs.plan).groups.compact || fromJSON(needs.plan.outputs.plan).groups.film)
+      if: (fromJSON(needs.plan.outputs.plan).groups.studio || fromJSON(needs.plan.outputs.plan).groups.geometry || fromJSON(needs.plan.outputs.plan).groups.compact || fromJSON(needs.plan.outputs.plan).groups.film || fromJSON(needs.plan.outputs.plan).groups.reconstruction)
     - name: Ready release-template ${{ fromJSON(needs.plan.outputs.plan).id }} ${{ steps.uploaded_release_input.outputs.artifact-id }} ${{ steps.release_input.outputs.digest }}
       run: python tools/ci/product_plan.py check
-      if: (fromJSON(needs.plan.outputs.plan).groups.studio || fromJSON(needs.plan.outputs.plan).groups.geometry || fromJSON(needs.plan.outputs.plan).groups.compact || fromJSON(needs.plan.outputs.plan).groups.film)
+      if: (fromJSON(needs.plan.outputs.plan).groups.studio || fromJSON(needs.plan.outputs.plan).groups.geometry || fromJSON(needs.plan.outputs.plan).groups.compact || fromJSON(needs.plan.outputs.plan).groups.film || fromJSON(needs.plan.outputs.plan).groups.reconstruction)
     - name: Configure NW-11 command paths and build the capability probe
       shell: pwsh
       run: |
@@ -774,7 +779,7 @@ jobs:
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         cmake --build build/nw13-probe --target nw11_capability_probe
         exit $LASTEXITCODE
-      if: fromJSON(needs.plan.outputs.plan).groups.gpu == false && (fromJSON(needs.plan.outputs.plan).groups.film || fromJSON(needs.plan.outputs.plan).delivery == 'film-native' || fromJSON(needs.plan.outputs.plan).delivery == 'film-inspection')
+      if: fromJSON(needs.plan.outputs.plan).hosted_render_policy != 'bounded-v1' && (fromJSON(needs.plan.outputs.plan).groups.gpu == false && (fromJSON(needs.plan.outputs.plan).groups.film || fromJSON(needs.plan.outputs.plan).delivery == 'film-native' || fromJSON(needs.plan.outputs.plan).delivery == 'film-inspection'))
     - name: Stage shared local capability probe for film consumer
       shell: pwsh
       run: |
@@ -782,11 +787,11 @@ jobs:
         if ($probes.Count -ne 1) { throw "Expected one local capability probe" }
         New-Item -ItemType Directory -Force build/ci-local-capability-probe | Out-Null
         Copy-Item $probes[0].FullName build/ci-local-capability-probe/nw11_capability_probe.exe
-      if: fromJSON(needs.plan.outputs.plan).groups.gpu == false && fromJSON(needs.plan.outputs.plan).groups.film
+      if: fromJSON(needs.plan.outputs.plan).hosted_render_policy != 'bounded-v1' && fromJSON(needs.plan.outputs.plan).groups.gpu == false && fromJSON(needs.plan.outputs.plan).groups.film
     - name: Seal local-capability-probe payload
       run: python tools/ci/payload.py seal local-capability-probe "build/ci-local-capability-probe"
       id: local_probe
-      if: fromJSON(needs.plan.outputs.plan).groups.gpu == false && fromJSON(needs.plan.outputs.plan).groups.film
+      if: fromJSON(needs.plan.outputs.plan).hosted_render_policy != 'bounded-v1' && fromJSON(needs.plan.outputs.plan).groups.gpu == false && fromJSON(needs.plan.outputs.plan).groups.film
     - uses: actions/upload-artifact@v4
       with:
         name: ${{ format('local-capability-probe-{0}-{1}-{2}', github.run_attempt, fromJSON(needs.plan.outputs.plan).id, steps.local_probe.outputs.digest) }}
@@ -794,10 +799,10 @@ jobs:
         if-no-files-found: error
         retention-days: 7
       id: uploaded_local_probe
-      if: fromJSON(needs.plan.outputs.plan).groups.gpu == false && fromJSON(needs.plan.outputs.plan).groups.film
+      if: fromJSON(needs.plan.outputs.plan).hosted_render_policy != 'bounded-v1' && fromJSON(needs.plan.outputs.plan).groups.gpu == false && fromJSON(needs.plan.outputs.plan).groups.film
     - name: Ready local-capability-probe ${{ fromJSON(needs.plan.outputs.plan).id }} ${{ steps.uploaded_local_probe.outputs.artifact-id }} ${{ steps.local_probe.outputs.digest }}
       run: python tools/ci/product_plan.py check
-      if: fromJSON(needs.plan.outputs.plan).groups.gpu == false && fromJSON(needs.plan.outputs.plan).groups.film
+      if: fromJSON(needs.plan.outputs.plan).hosted_render_policy != 'bounded-v1' && fromJSON(needs.plan.outputs.plan).groups.gpu == false && fromJSON(needs.plan.outputs.plan).groups.film
     - name: Export both real production artifacts and compare SHA-256 and dependencies
       shell: pwsh
       run: |
@@ -1319,6 +1324,8 @@ jobs:
         EXPECTED: ${{ steps.release_ready.outputs.digest }}
     - name: Install authenticated release inputs into locally configured build root
       run: python tools/ci/release_inputs.py install build/nw07-release build/ci-release-template
+      env:
+        NW_CI_SHARED_DIGEST_REQUIRED: ${{ fromJSON(needs.plan.outputs.plan).hosted_render_policy == 'bounded-v1' }}
     - name: Locate imported release template and exact local DXC
       shell: pwsh
       run: &ci_compact_1 |
@@ -1385,10 +1392,19 @@ jobs:
         $delivery = "$build/delivery"
         New-Item -ItemType Directory -Force "$delivery/diagnostics" | Out-Null
         Copy-Item $preview,tools/nw17_capture.py "$delivery/diagnostics/"
+        $sourceGraph = 'productions/nw15/latchkey.nwgraph'
+        $sourceSong = 'productions/nw15/latchkey.song.json'
+        $engineOnly = $env:HOSTED_POLICY -eq 'bounded-v1'
+        if ($engineOnly) {
+          python tools/ci/engine_film.py stage-reconstruction --out "$build/engine-fixture"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $sourceGraph = "$build/engine-fixture/engine.nwgraph"
+          $sourceSong = "$build/engine-fixture/engine.song.json"
+        }
         $optionalAudio = @{}
         foreach ($mode in @('dlss-quality','dlaa')) {
           $out = "$build/delivery/$mode"
-          python tools/nodewerkc.py export productions/nw15/latchkey.nwgraph $out --audio-song productions/nw15/latchkey.song.json --reconstruction $mode --streamline-include-dir $sdkInclude --player-template $env:NW08A_PLAYER_TEMPLATE --dxc $env:NW08A_DXC_EXE
+          python tools/nodewerkc.py export $sourceGraph $out --audio-song $sourceSong --reconstruction $mode --streamline-include-dir $sdkInclude --player-template $env:NW08A_PLAYER_TEMPLATE --dxc $env:NW08A_DXC_EXE
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $players = @(Get-ChildItem $out -Filter '*.exe' -File)
           if ($players.Count -ne 1) { throw "Expected one linked executable for $mode" }
@@ -1414,7 +1430,7 @@ jobs:
           }
         }
         $common = "$delivery/native"
-        python tools/nodewerkc.py export productions/nw15/latchkey.nwgraph $common --audio-song productions/nw15/latchkey.song.json --player-template $env:NW08A_PLAYER_TEMPLATE --dxc $env:NW08A_DXC_EXE
+        python tools/nodewerkc.py export $sourceGraph $common --audio-song $sourceSong --player-template $env:NW08A_PLAYER_TEMPLATE --dxc $env:NW08A_DXC_EXE
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         $native = @(Get-ChildItem $common -Filter '*.nwp' -File)
         if ($native.Count -ne 1) { throw "Expected one independent Native package" }
@@ -1428,13 +1444,18 @@ jobs:
         }
         # Bind the full-size standalone PE, exact exterior files and decoded mode without rendering it.
         $global:LASTEXITCODE = $null
-        python tools/nw17_common_witness.py --verify-delivery $delivery
-        if ($global:LASTEXITCODE -ne 0) { throw 'Required NW-17 full-size export binding failed.' }
-        # Same vendor-absent Studio host; separate, source-bound 48x27 graph with an independent image check.
-        # The helper stages its package/readback in a fresh temporary directory outside the delivery.
-        $global:LASTEXITCODE = $null
-        python tools/nw17_common_witness.py --preview $preview --dxc $env:NW08A_DXC_EXE
-        if ($global:LASTEXITCODE -ne 0) { throw 'Required NW-17 bounded Common witness failed.' }
+        if ($engineOnly) {
+          python tools/ci/engine_film.py verify-reconstruction --root $delivery --preview $preview --dxc $env:NW08A_DXC_EXE
+          if ($global:LASTEXITCODE -ne 0) { throw 'Required neutral NW-17 export/preview contract failed.' }
+        } else {
+          python tools/nw17_common_witness.py --verify-delivery $delivery
+          if ($global:LASTEXITCODE -ne 0) { throw 'Required NW-17 full-size export binding failed.' }
+          $global:LASTEXITCODE = $null
+          python tools/nw17_common_witness.py --preview $preview --dxc $env:NW08A_DXC_EXE
+          if ($global:LASTEXITCODE -ne 0) { throw 'Required NW-17 bounded Common witness failed.' }
+        }
+      env:
+        HOSTED_POLICY: ${{ fromJSON(needs.plan.outputs.plan).hosted_render_policy }}
       if: fromJSON(needs.plan.outputs.plan).groups.reconstruction
     - name: Upload optional NW-17 Windows players (hardware not run)
       uses: actions/upload-artifact@v4
@@ -2542,7 +2563,7 @@ jobs:
     needs:
     - plan
     - cpu-reference
-    if: needs.plan.result == 'success' && needs.cpu-reference.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['windows-film']
+    if: always() && !cancelled() && needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['windows-film'] && (needs.cpu-reference.result == 'success' || (fromJSON(needs.plan.outputs.plan).hosted_render_policy == 'bounded-v1' && needs.cpu-reference.result == 'skipped'))
     runs-on: windows-2025
     env:
       PLAN: ${{ needs.plan.outputs.plan }}
@@ -2566,6 +2587,7 @@ jobs:
     # Keep this verifier in the workflow implementation: an authorized
     # historical checkout still provides its own source-specific payload.py.
     - name: Authenticate exact same-attempt CPU oracle archive by ID
+      if: fromJSON(needs.plan.outputs.plan).hosted_render_policy != 'bounded-v1'
       id: cpu_oracle
       # Outer watchdog includes redirects, reads, local extraction and cleanup,
       # which a socket's per-operation timeout cannot bound.
@@ -2852,6 +2874,7 @@ jobs:
                   .format(**transfer))
         PY
     - name: Verify independent CPU payload before Windows film setup
+      if: fromJSON(needs.plan.outputs.plan).hosted_render_policy != 'bounded-v1'
       shell: bash
       run: python tools/ci/payload.py verify cpu-oracle build/cpu-oracle --expected "$EXPECTED"
       env:
@@ -2882,6 +2905,8 @@ jobs:
         EXPECTED: ${{ steps.release_ready.outputs.digest }}
     - name: Install authenticated release inputs into locally configured build root
       run: python tools/ci/release_inputs.py install build/nw07-release build/ci-release-template
+      env:
+        NW_CI_SHARED_DIGEST_REQUIRED: ${{ fromJSON(needs.plan.outputs.plan).hosted_render_policy == 'bounded-v1' }}
     - name: Locate imported release template and exact local DXC
       shell: pwsh
       run: |
@@ -2897,11 +2922,17 @@ jobs:
       env:
         CXX: cl.exe
       if: fromJSON(needs.plan.outputs.plan).groups.film
-    - name: Export and inspect real native UHD without graphics execution
+    - name: Export and inspect native UHD without graphics execution
       if: inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).groups.film
       shell: pwsh
+      env:
+        HOSTED_POLICY: ${{ fromJSON(needs.plan.outputs.plan).hosted_render_policy }}
       run: |
-        python tools/ci/native_uhd_smoke.py build --source $env:CI_REVISION --out build/native-uhd-input --template build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe --dxc (Get-Command dxc.exe).Source
+        if ($env:HOSTED_POLICY -eq 'bounded-v1') {
+          python tools/ci/profile_command.py tools/ci/engine_film.py uhd-build --source $env:CI_REVISION --out build/native-uhd-input --template build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe --dxc (Get-Command dxc.exe).Source
+        } else {
+          python tools/ci/native_uhd_smoke.py build --source $env:CI_REVISION --out build/native-uhd-input --template build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe --dxc (Get-Command dxc.exe).Source
+        }
         exit $LASTEXITCODE
     - name: Bind the exact native UHD producer inventory
       if: inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).groups.film
@@ -3431,7 +3462,9 @@ jobs:
         python "$proofLauncher" --exec generated.nw09-real-pe python -m pytest -v tests/test_nw09_review_fixes.py::test_real_generated_stateful_player_launches_with_link_metadata
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-        python "$proofLauncher" tools/nw09_ci_examples.py --player-template $env:NW05_REAL_PLAYER_TEMPLATE --output-dir $examplesDir --dxc $dxc --skip-smoke-launch
+        $exampleScope = @()
+        if (($env:PLAN | ConvertFrom-Json).hosted_render_policy -eq 'bounded-v1') { $exampleScope += '--engine-only' }
+        python "$proofLauncher" tools/nw09_ci_examples.py --player-template $env:NW05_REAL_PLAYER_TEMPLATE --output-dir $examplesDir --dxc $dxc --skip-smoke-launch @exampleScope
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
         $manifestFiles = @()
@@ -3481,7 +3514,7 @@ jobs:
     - name: Verify bootstrap idempotence on an already-correct host
       shell: pwsh
       run: pwsh ./tools/nw01/bootstrap-windows.ps1 -Ci -ProvenancePath "$env:RUNNER_TEMP\nw01-bootstrap-idempotence.json"
-      if: fromJSON(needs.plan.outputs.plan).groups.core
+      if: fromJSON(needs.plan.outputs.plan).groups.core && (fromJSON(needs.plan.outputs.plan).hosted_render_policy != 'bounded-v1' || fromJSON(needs.plan.outputs.plan).toolchain_qualification)
     - name: Run NW-01 Windows harness behaviour tests (required)
       env:
         NW_HARNESS_BEHAVIOR_TESTS: '1'
@@ -3523,7 +3556,7 @@ jobs:
         $proofLauncher = Join-Path $env:RUNNER_TEMP "nw18-native-proof.py"
         python "$proofLauncher" --exec native.build-checks pwsh ./tools/nw01/run-build-checks.ps1 -SummaryPath "$env:RUNNER_TEMP\nw01-build-checks.json"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      if: fromJSON(needs.plan.outputs.plan).groups.core
+      if: fromJSON(needs.plan.outputs.plan).groups.core && (fromJSON(needs.plan.outputs.plan).hosted_render_policy != 'bounded-v1' || fromJSON(needs.plan.outputs.plan).toolchain_qualification)
     - name: Upload NW-01 build-check evidence
       uses: actions/upload-artifact@v4
       with:
@@ -3536,7 +3569,7 @@ jobs:
           benchmarks/ledgers/*.json
           benchmarks/toolchain-manifest.v1.json
         if-no-files-found: warn
-      if: fromJSON(needs.plan.outputs.plan).groups.core
+      if: fromJSON(needs.plan.outputs.plan).groups.core && (fromJSON(needs.plan.outputs.plan).hosted_render_policy != 'bounded-v1' || fromJSON(needs.plan.outputs.plan).toolchain_qualification)
     - name: Stage exact NW-51 measured physical inputs
       shell: pwsh
       run: |
@@ -3933,7 +3966,9 @@ jobs:
         python -m pytest -v tests/test_nw09_review_fixes.py::test_real_generated_stateful_player_launches_with_link_metadata
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-        python tools/nw09_ci_examples.py --player-template (Join-Path $root "player/nw_procedural_image_player.exe") --output-dir (Join-Path $root "examples") --smoke-only
+        $exampleScope = @()
+        if (($env:PLAN | ConvertFrom-Json).hosted_render_policy -eq 'bounded-v1') { $exampleScope += '--engine-only' }
+        python tools/nw09_ci_examples.py --player-template (Join-Path $root "player/nw_procedural_image_player.exe") --output-dir (Join-Path $root "examples") --smoke-only @exampleScope
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     - name: Upload runnable NW-09 examples and Asteroid Tunnel
       uses: actions/upload-artifact@v4
@@ -4611,7 +4646,13 @@ jobs:
       env:
         SOURCE: ${{ fromJSON(needs.plan.outputs.plan).revision }}
         EXPECTED_RECEIPT: ${{ needs.windows-film.outputs.native_uhd }}
-      run: python tools/ci/native_uhd_smoke.py verify --source "$SOURCE" --root build/delivered-native-uhd --receipt-sha256 "$EXPECTED_RECEIPT"
+        HOSTED_POLICY: ${{ fromJSON(needs.plan.outputs.plan).hosted_render_policy }}
+      run: |
+        if [[ "$HOSTED_POLICY" == "bounded-v1" ]]; then
+          python tools/ci/engine_film.py uhd-verify --source "$SOURCE" --root build/delivered-native-uhd --receipt-sha256 "$EXPECTED_RECEIPT"
+        else
+          python tools/ci/native_uhd_smoke.py verify --source "$SOURCE" --root build/delivered-native-uhd --receipt-sha256 "$EXPECTED_RECEIPT"
+        fi
     - name: Qualified ${{ fromJSON(needs.plan.outputs.plan).revision }} tree ${{ fromJSON(needs.plan.outputs.plan).tree }}
       run: python tools/ci/product_plan.py check
   candidate-delivery-receipt:
@@ -4695,6 +4736,8 @@ jobs:
         EXPECTED: ${{ steps.release_ready.outputs.digest }}
     - name: Install authenticated release inputs into locally configured build root
       run: python tools/ci/release_inputs.py install build/nw07-release build/ci-release-template
+      env:
+        NW_CI_SHARED_DIGEST_REQUIRED: ${{ fromJSON(needs.plan.outputs.plan).hosted_render_policy == 'bounded-v1' }}
     - name: Locate imported release template and exact local DXC
       shell: pwsh
       run: *ci_compact_1
@@ -4920,6 +4963,8 @@ jobs:
         EXPECTED: ${{ steps.release_ready.outputs.digest }}
     - name: Install authenticated release inputs into locally configured build root
       run: python tools/ci/release_inputs.py install build/nw07-release build/ci-release-template
+      env:
+        NW_CI_SHARED_DIGEST_REQUIRED: ${{ fromJSON(needs.plan.outputs.plan).hosted_render_policy == 'bounded-v1' }}
     - name: Locate imported release template and exact local DXC
       shell: pwsh
       run: |

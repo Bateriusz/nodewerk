@@ -99,6 +99,19 @@ turn a failed proof green. Review actual hosted evidence before claiming
 a latency improvement.
 
 
+### Native engine-only integration
+
+Current-source ordinary integration excludes registered native production
+exports, historical production inspection and CPU image regeneration.
+Windows film uses one neutral native UHD package/PE with the CPU-only
+decoder, independent Linux reassembly and bounded self-contained pixel
+oracles. NW-17 and NW-09 use neutral fixtures; authored reconstruction and
+Asteroid Tunnel showcase verification remain explicit. The release-template
+producer publishes the pinned graph digest CLI together with immutable inputs;
+consumers authenticate it, verify local tool identity and run golden vectors
+without recompiling it per Python process. Independent production shipping
+and clean-build reproducibility contracts are unchanged.
+
 ### On-demand portable demo checks
 
 The explicit [demo-validation inventory](../ci/demo-validation.v1.json) is

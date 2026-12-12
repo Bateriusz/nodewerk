@@ -259,7 +259,28 @@ still export the complete unmodified authored FHD/QHD/UHD artifacts with
 independent source, package, PE, configuration and inventory verification.
 Ordinary current-source integration builds neutral engine fixtures only;
 shipping targets remain in the independently verified Production Demos
-catalog. Explicit legacy delivery profiles and exact historical NW-23
+catalog. No registered native production (including a historical fixture
+manifest), Hotel Corridor CPU/inspection oracle, authored Latchkey
+reconstruction or Asteroid Tunnel showcase is an ordinary integration
+workload. Historical delivery remains opt-in. The bounded film lane builds
+one tiny synthetic UHD program with an exact native surface budget, pinned
+DXC and ordinary PE link; the native CPU-only checker and independent
+source-derived Linux reassembly remain required. Bounded film readbacks
+derive their own CPU oracles, so no separate production frame producer or
+oracle download is needed. NW-17 uses a neutral FHD graph and synthetic
+score, verifies both optional ABI links and the Common fallback, then runs
+one small independent Common witness. Neutral sample and lifecycle fixtures
+retain their distinct engine claims.
+
+The canonical NW-02 graph digest CLI is built once in the release-template
+producer and transferred with its authenticated same-attempt payload. Each
+consumer compares local pinned tool facts, verifies the source and helper
+SHA-256, copies into its private execution root, runs golden vectors and
+checks the executable again; do not share generated player binaries or build
+trees between independent clean-build arms. Toolchain qualification (NW-01
+clean builds, symbol/closure and recovery checks) runs when its build inputs
+change, or on comprehensive/unknown-diff runs; ordinary native and portable
+functional checks are still required for their own scopes. Explicit legacy delivery profiles and exact historical NW-23
 comparison keep their prior contracts. A build or hosted PASS never
 constitutes physical acceptance. Require fresh
 physical evidence when an affected source, renderer/operator, player, shader,

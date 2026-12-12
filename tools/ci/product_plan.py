@@ -263,9 +263,15 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
     engine_only = not legacy_demo and profile == "none" and nw23_head is None
     if engine_only:
         cube_player = False
-        targets = [target for target in targets if target["manifest"].startswith("fixtures/")]
-        if groups["native"] and not targets:
-            groups["native"] = False
+        # Registered native productions (including old fixture/study manifests)
+        # and the historic hotel inspection/CPU image oracle are delivery or
+        # reproduction work, not generic engine integration. The bounded
+        # film lane owns neutral UHD admission and independent pixel controls.
+        targets = []
+        groups.update(native=False, inspection=False, cpu=False)
+        groups["reconstruction"] = groups["reconstruction"] and (
+            fallback or any(not path.startswith("productions/") and
+                            _matches(path, RECONSTRUCTION_INPUTS) for path in paths))
         film_samples = {slug: target for slug, target in film_samples.items()
                         if release_samples.engine_fixture(slug, target)}
     if film_samples:
@@ -304,6 +310,16 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
     if engine_only:
         # Explicit, source-bound policy; historical plans keep their evidence requirements.
         record["hosted_render_policy"] = "bounded-v1"
+        # Independent clean toolchain qualification is not a second ordinary
+        # package/runtime test. Keep it when build inputs changed or the
+        # planner cannot establish a narrow diff.
+        record["toolchain_qualification"] = fallback or any(_matches(path, (
+            "CMakeLists.txt", "CMakePresets.json", "cmake/**", "src/**", "include/**",
+            "shaders/**", "tools/nw01/**", "tools/verify_nw01.py", "tools/build_attestation.py",
+            "benchmarks/toolchain-manifest.v1.json", "benchmarks/ledgers/**",
+            ".github/actions/windows-build/**", ".github/workflows/**", "tools/ci/**", "ci/**",
+            "tests/test_nw01_*", "tests/test_ci_*",
+        )) for path in paths)
         record["section_loft_contract"] = whole_film and (fallback or any(
             _matches(p, SECTION_LOFT_INPUTS + NW20_CUBE_SHARED) for p in paths))
     jobs[NATIVE_RASTER_BASE] = groups["core"]

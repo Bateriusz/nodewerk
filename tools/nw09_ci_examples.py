@@ -214,6 +214,7 @@ def build_examples(
     output_directory: Path,
     dxc_executable: Path,
     smoke_launch: bool = True,
+    include_asteroid: bool = True,
 ) -> None:
     if os.name != "nt":
         raise ExampleBuildError("downloadable showcase examples require Windows")
@@ -277,21 +278,22 @@ def build_examples(
                 _smoke_launch(staged, example=name, require_history=True)
             staged_executables.append(staged)
 
-        staged_executables.append(
-            _stage_asteroid_tunnel(
-                temporary_root=temporary_root,
-                staged_root=staged_root,
-                player_template=player_template,
-                dxc_executable=dxc_executable,
-                smoke_launch=smoke_launch,
+        if include_asteroid:
+            staged_executables.append(
+                _stage_asteroid_tunnel(
+                    temporary_root=temporary_root,
+                    staged_root=staged_root,
+                    player_template=player_template,
+                    dxc_executable=dxc_executable,
+                    smoke_launch=smoke_launch,
+                )
             )
-        )
 
         manifest = _write_sha256_manifest(staged_root, staged_executables)
         _verify_sha256_manifest(staged_root, manifest)
 
         # Never expose a partial bundle. Publication occurs only after both
-        # History examples and Asteroid Tunnel have built and smoke-launched.
+        # Selected History fixtures and opt-in showcase have built and smoke-launched.
         if output_directory.exists():
             shutil.rmtree(output_directory)
         shutil.copytree(staged_root, output_directory)
@@ -300,7 +302,8 @@ def build_examples(
         )
 
     expected = [filename for _, _, filename in EXAMPLES]
-    expected.append(ASTEROID_TUNNEL_FILENAME)
+    if include_asteroid:
+        expected.append(ASTEROID_TUNNEL_FILENAME)
     for filename in expected:
         matches = list(output_directory.rglob(filename))
         if len(matches) != 1 or matches[0].stat().st_size == 0:
@@ -318,6 +321,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--dxc", type=Path)
     parser.add_argument("--skip-smoke-launch", action="store_true")
     parser.add_argument("--smoke-only", action="store_true")
+    parser.add_argument("--engine-only", action="store_true",
+                        help="build or exercise neutral History fixtures, not the Asteroid Tunnel showcase")
     return parser
 
 
@@ -329,11 +334,12 @@ def main() -> int:
             _verify_sha256_manifest(root, root / "SHA256SUMS.txt")
             for name, _, filename in EXAMPLES:
                 _smoke_launch(root / name / filename, example=name, require_history=True)
-            _smoke_launch(
-                root / ASTEROID_TUNNEL_NAME / ASTEROID_TUNNEL_FILENAME,
-                example=ASTEROID_TUNNEL_NAME,
-                require_history=False,
-            )
+            if not args.engine_only:
+                _smoke_launch(
+                    root / ASTEROID_TUNNEL_NAME / ASTEROID_TUNNEL_FILENAME,
+                    example=ASTEROID_TUNNEL_NAME,
+                    require_history=False,
+                )
             print(f"showcase bundle smoke validation passed at {root}")
             return 0
         if args.dxc is None:
@@ -343,6 +349,7 @@ def main() -> int:
             output_directory=args.output_dir,
             dxc_executable=args.dxc,
             smoke_launch=not args.skip_smoke_launch,
+            include_asteroid=not args.engine_only,
         )
     except (
         ExampleBuildError,

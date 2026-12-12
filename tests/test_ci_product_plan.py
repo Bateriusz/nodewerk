@@ -336,11 +336,16 @@ def test_nw45_proof_routes_source_only_and_requires_its_artifact():
 
 def test_owned_plans():
     d=plan(["docs/architecture/contract.md"]); assert d["docs_only"] and not any(d["jobs"].values())
-    assert all(plan(["docs/inputs.py"])["groups"].values())
-    f=plan(["fixtures/nw14/hotel_corridor.production.json"]);assert f["groups"]["native"] and f["groups"]["portable"] and not f["groups"]["core"]
+    assert all(legacy_plan(["docs/inputs.py"])["groups"].values())
+    assert not any(plan(["docs/inputs.py"])["groups"][key] for key in ("native", "inspection", "cpu"))
+    f=plan(["fixtures/nw14/hotel_corridor.production.json"]);assert not f["groups"]["native"] and f["groups"]["portable"] and not f["groups"]["core"]
     assert plan(["tools/nw07_export.py"])["groups"]["film"]
     assert plan(["src/studio/preview.cpp"])["groups"]["studio"]
-    for event in ("push","schedule","workflow_dispatch"): assert all(plan([],event)["groups"].values())
+    for event in ("push","schedule","workflow_dispatch"):
+        assert all(legacy_plan([],event)["groups"].values())
+        current=plan([],event)
+        assert not any(current["groups"][key] for key in ("native", "inspection", "cpu"))
+        assert current["toolchain_qualification"]
 
 def test_nw20_graph_and_data_select_one_whole_film_without_standalone_roles():
     data=json.loads((ROOT/"ci/production-targets.v1.json").read_bytes())
@@ -825,6 +830,9 @@ def test_nw20_reference_gate_uses_existing_portable_checkout_and_runs_before_rec
 ])
 def test_reconstruction_changes_select_windows_link_and_template(path):
     p = plan([path])
+    if path.startswith("productions/"):
+        assert not p["groups"]["reconstruction"]
+        p = legacy_plan([path])
     assert p["groups"]["reconstruction"]
     assert p["jobs"]["windows-authoring"] and p["jobs"]["windows-production"]
     assert not plan(["README.md"])["groups"]["reconstruction"]
@@ -1004,7 +1012,8 @@ def test_duplicate_portable_owner_or_missing_namespace_fails():
 def test_missing_impact_map_never_narrows_native_fallback(tmp_path,monkeypatch):
     monkeypatch.setattr(pp.impact,"DEFAULT_MAP",tmp_path/"missing")
     p=plan(["fixtures/nw14/hotel_corridor.nwgraph"])
-    assert all(p["groups"].values()) and p["routing_error"]
+    assert all(value for key,value in p["groups"].items() if key not in ("native","inspection","cpu"))
+    assert not any(p["groups"][key] for key in ("native","inspection","cpu")) and p["routing_error"]
 
 def test_canonical_changes_reach_all_consumers():
     p=plan(["tools/canonical_export_reproducibility.py"])
@@ -1411,7 +1420,9 @@ def test_release_inputs_transfer_checks_configuration_without_copying_build_tree
         f=producer/name;f.parent.mkdir(parents=True,exist_ok=True);f.write_bytes(name.encode())
     (producer/"CMakeCache.txt").write_text("producer absolute paths")
     (consumer/"CMakeCache.txt").write_text("consumer absolute paths")
-    release.stage(producer,archive)
+    (producer/release.SHARED_DIGEST).write_bytes(b"synthetic graph helper")
+    release.stage(producer,archive,shared_digest=True)
+    assert (archive/release.SHARED_DIGEST).read_bytes() == b"synthetic graph helper"
     assert not (archive/"CMakeCache.txt").exists()
     monkeypatch.setattr(release,"configuration",lambda root:{"wrong":True})
     with pytest.raises(ValueError,match="configuration differs"):release.install(consumer,archive)
@@ -1421,6 +1432,20 @@ def test_release_inputs_transfer_checks_configuration_without_copying_build_tree
     assert all((consumer/name).read_bytes()==(producer/name).read_bytes() for name in release.MEMBERS)
     assert (consumer/"CMakeCache.txt").read_text()=="consumer absolute paths"
     with pytest.raises(ValueError,match="pre-existing"):release.install(consumer,archive)
+    import hashlib
+    plan={"revision":"a"*40, "tree":"b"*40, "id":"c"*64}
+    receipt={"configuration":"release-template", "source":plan["revision"], "tree":plan["tree"],
+             "plan":plan["id"], "files":{release.SHARED_DIGEST:hashlib.sha256(
+                 (archive/release.SHARED_DIGEST).read_bytes()).hexdigest()}}
+    (archive/"ci-payload.json").write_text(json.dumps(receipt),encoding="utf-8")
+    env=tmp_path/"github-env"
+    monkeypatch.setenv("PLAN",json.dumps(plan))
+    monkeypatch.setenv("GITHUB_ENV",str(env))
+    release.export_shared_digest_environment(archive)
+    assert "NW_CI_SHARED_DIGEST_SHA256="+receipt["files"][release.SHARED_DIGEST] in env.read_text()
+    (archive/release.SHARED_DIGEST).write_bytes(b"changed")
+    with pytest.raises(ValueError,match="differs from the verified release payload"):
+        release.export_shared_digest_environment(archive)
 
 
 def test_derived_studies_are_native_targets_with_tracked_authority():
@@ -1502,7 +1527,7 @@ def _cpu_transfer_fixture(tmp_path,monkeypatch,trigger="pull_request"):
     head_repo=84 if trigger=="pull_request" else 42
     p=pp.make(trigger,[".github/workflows/ci.yml"] if trigger=="pull_request" else [],
               source,tree,"e"*40 if trigger=="pull_request" else None,
-              "film-small" if trigger=="workflow_dispatch" else "none")
+              "film-small" if trigger=="workflow_dispatch" else "none", legacy_demo=True)
     event={"repository":{"id":42}}
     if trigger=="pull_request":
         event["pull_request"]={"head":{"sha":head_sha,"repo":{"id":head_repo}}}
@@ -1663,7 +1688,10 @@ def test_cpu_transfer_adds_only_the_existing_film_dependency_and_keeps_verdict()
               plan(["fixtures/nw14/hotel_corridor.production.json"]),
               plan([],event="workflow_dispatch",profile="film-inspection"),
               plan(["src/player/package_player.cpp","fixtures/nw14/hotel_corridor.production.json"])):
-        assert p["jobs"]["cpu-reference"]==p["jobs"]["windows-film"]
+        if p.get("hosted_render_policy") == "bounded-v1":
+            assert not p["jobs"]["cpu-reference"]
+        else:
+            assert p["jobs"]["cpu-reference"]==p["jobs"]["windows-film"]
         if p["jobs"]["cpu-reference"]:
             needs=states(p)
             needs["cpu-reference"]["result"]="failure"
@@ -1909,17 +1937,21 @@ def test_ordinary_integration_never_builds_shipping_demos_even_on_fallback():
             current = plan(paths, event=event)
             assert not current["cube_player"] and current["cube_target"] is None
             assert not current["nw20_reference"] and not current["nw23_comparison"]
-            assert all(target["manifest"].startswith("fixtures/") for target in current["targets"])
+            assert not current["targets"]
+            assert not any(current["groups"][key] for key in ("native", "inspection", "cpu"))
+            assert not current["jobs"]["windows-production-native"]
             assert all(rs.engine_fixture(slug, target) for slug, target in current["release_samples"].items())
             assert "windows-native-start004-short" not in current["jobs"] and not any(
                 job in current["jobs"] for job in pp.NATIVE_WITNESSES.values())
             pp.verdict(current, states(current))
     fallback = pp.make("pull_request", ["README.md"], "a"*40, "b"*40, "c"*40,
                        bad_diff=pp.DIFF_FALLBACK)
-    assert fallback["groups"]["core"] and fallback["groups"]["native"]
+    assert fallback["groups"]["core"] and not fallback["groups"]["native"]
     assert fallback["jobs"]["windows-native-raster-base"] and fallback["jobs"][pp.WHOLE_FILM_JOB]
     assert not fallback["cube_player"] and all(rs.engine_fixture(s,t) for s,t in fallback["release_samples"].items())
-    assert any(t["id"] == "nw14.hotel_corridor.native" for t in fallback["targets"])
+    assert not fallback["targets"] and fallback["toolchain_qualification"]
+    assert not plan(["tools/nw08_gui.py"])["toolchain_qualification"]
+    assert plan(["CMakeLists.txt"])["toolchain_qualification"]
     assert plan([], "workflow_dispatch", "production")["cube_player"]
     assert legacy_plan([], "schedule")["cube_player"]
     assert "hosted_render_policy" not in legacy_plan([], "schedule")

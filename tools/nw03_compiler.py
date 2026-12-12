@@ -1753,6 +1753,24 @@ def _active_windows_digest_tools():
             sdk_version, os.environ.get("INCLUDE"), os.environ.get("LIB"))
 
 
+def _ci_shared_digest_binary() -> Path | None:
+    """Only admit the exact current-attempt helper transferred by release_inputs."""
+    raw, expected, source = (os.environ.get(name) for name in (
+        "NW_CI_SHARED_DIGEST_HELPER", "NW_CI_SHARED_DIGEST_SHA256", "NW_CI_SHARED_DIGEST_SOURCE"))
+    if not any((raw, expected, source)):
+        return None
+    if not raw or not expected or not source or not re.fullmatch(r"[a-f0-9]{64}", expected):
+        raise CompilerError("incomplete shared graph digest receipt")
+    path = Path(raw)
+    if (not path.is_absolute() or path.is_symlink() or not path.is_file() or
+            hashlib.sha256(path.read_bytes()).hexdigest() != expected):
+        raise CompilerError("shared graph digest helper SHA-256 mismatch")
+    if (not re.fullmatch(r"[a-f0-9]{40}", source) or
+            subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO_ROOT, text=True).strip() != source):
+        raise CompilerError("shared graph digest helper has foreign source")
+    return path
+
+
 def _ensure_windows_nw02_digest_binary() -> Path | None:
     global _NW02_DIGEST_BINARY, _NW02_WINDOWS_ROOT, _NW02_WINDOWS_IDENTITY, _NW02_WINDOWS_SHA256
     if os.environ.get("NODEWERK_NW03_TEST_DIGEST") == "1" or _NW02_DIGEST_BINARY is False:
@@ -1780,20 +1798,26 @@ def _ensure_windows_nw02_digest_binary() -> Path | None:
         root = Path(private.name).resolve()
         executable = root / "nw_graph_cli.exe"
         try:
-            # Compile in a fresh private root; invoke the admitted linker
-            # explicitly rather than allowing a driver to resolve ambient link.exe.
-            compile_result = subprocess.run(
-                [str(cl), "/nologo", "/c", "/std:c++20", "/EHsc", "/O2", "/MT",
-                 "/I", str(sources[0].parent), *map(str, sources)],
-                cwd=root, capture_output=True, text=True, errors="replace", timeout=120)
-            if compile_result.returncode:
-                raise CompilerError("pinned MSVC could not compile NW-02 helper: " + compile_result.stderr)
-            link_result = subprocess.run(
-                [str(link), "/NOLOGO", "/MACHINE:X64", f"/OUT:{executable}",
-                 *[str(root / (source.stem + ".obj")) for source in sources]],
-                cwd=root, capture_output=True, text=True, errors="replace", timeout=120)
-            if link_result.returncode or not executable.is_file():
-                raise CompilerError("pinned MSVC could not link NW-02 helper: " + link_result.stderr)
+            shared = _ci_shared_digest_binary()
+            if shared is not None:
+                shutil.copyfile(shared, executable)
+                if hashlib.sha256(executable.read_bytes()).hexdigest() != os.environ["NW_CI_SHARED_DIGEST_SHA256"]:
+                    raise CompilerError("shared graph digest copy changed")
+            else:
+                # Compile in a fresh private root; invoke the admitted linker
+                # explicitly rather than allowing a driver to resolve ambient link.exe.
+                compile_result = subprocess.run(
+                    [str(cl), "/nologo", "/c", "/std:c++20", "/EHsc", "/O2", "/MT",
+                     "/I", str(sources[0].parent), *map(str, sources)],
+                    cwd=root, capture_output=True, text=True, errors="replace", timeout=120)
+                if compile_result.returncode:
+                    raise CompilerError("pinned MSVC could not compile NW-02 helper: " + compile_result.stderr)
+                link_result = subprocess.run(
+                    [str(link), "/NOLOGO", "/MACHINE:X64", f"/OUT:{executable}",
+                     *[str(root / (source.stem + ".obj")) for source in sources]],
+                    cwd=root, capture_output=True, text=True, errors="replace", timeout=120)
+                if link_result.returncode or not executable.is_file():
+                    raise CompilerError("pinned MSVC could not link NW-02 helper: " + link_result.stderr)
             with _verified_nw02_executable(executable, root) as (_, digest):
                 pass
         except BaseException:

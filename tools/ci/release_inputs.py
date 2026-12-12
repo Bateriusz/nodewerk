@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 
@@ -12,6 +13,7 @@ MEMBERS = (
     "shaders/generated/compute_fixture_dxil.h",
     "shaders/generated/display_fixture_dxil.h",
 )
+SHARED_DIGEST = "nw_graph_cli.exe"
 EXPECTED = {
     "CMAKE_GENERATOR": "Ninja",
     "CMAKE_BUILD_TYPE": "MinSizeRel",
@@ -68,10 +70,11 @@ def configuration(root: Path) -> dict:
     return {"effective": effective, "tools": tools}
 
 
-def stage(build: Path, payload: Path) -> None:
+def stage(build: Path, payload: Path, *, shared_digest=False) -> None:
     signature = configuration(build)
     payload.mkdir(parents=True, exist_ok=False)
-    for name in MEMBERS:
+    members = (*MEMBERS, SHARED_DIGEST) if shared_digest else MEMBERS
+    for name in members:
         source = build / name
         if not source.is_file() or source.is_symlink() or source.stat().st_size == 0:
             raise ValueError(f"missing release input: {name}")
@@ -94,10 +97,35 @@ def install(build: Path, payload: Path) -> None:
         shutil.copy2(payload / name, target)
 
 
+def export_shared_digest_environment(payload: Path) -> None:
+    # Called only after wait_oracle and payload.py verified the immutable
+    # producer and install() compared the actual local pinned build facts.
+    path = (payload / SHARED_DIGEST).resolve(strict=True)
+    if (payload / SHARED_DIGEST).is_symlink() or not path.is_file():
+        raise ValueError("invalid shared graph digest helper")
+    plan = json.loads(os.environ["PLAN"])
+    receipt = json.loads((payload / "ci-payload.json").read_text(encoding="utf-8"))
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    if (receipt.get("configuration") != "release-template" or
+            receipt.get("source") != plan["revision"] or receipt.get("tree") != plan["tree"] or
+            receipt.get("plan") != plan["id"] or receipt.get("files", {}).get(SHARED_DIGEST) != digest):
+        raise ValueError("shared graph digest helper differs from the verified release payload")
+    with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as output:
+        print("NW_CI_SHARED_DIGEST_HELPER=" + str(path), file=output)
+        print("NW_CI_SHARED_DIGEST_SHA256=" + digest, file=output)
+        print("NW_CI_SHARED_DIGEST_SOURCE=" + plan["revision"], file=output)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("mode", choices=("stage", "install"))
     parser.add_argument("build", type=Path)
     parser.add_argument("payload", type=Path)
     args = parser.parse_args()
-    (stage if args.mode == "stage" else install)(args.build, args.payload)
+    shared = os.environ.get("NW_CI_SHARED_DIGEST_REQUIRED") == "true"
+    if args.mode == "stage":
+        stage(args.build, args.payload, shared_digest=shared)
+    else:
+        install(args.build, args.payload)
+        if shared:
+            export_shared_digest_environment(args.payload)

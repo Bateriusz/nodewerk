@@ -108,7 +108,9 @@ See [AGENTS.md](../../AGENTS.md) and [Product CI](../architecture/0011-product-c
 
 ## Unified CI preflight
 
-- [ ] Verify ordinary current plans contain only engine proofs; authored demo qualification is explicit and independent.
+- [ ] Verify ordinary current plans contain only engine proofs; authored demo qualification is explicit and independent. No registered native production, historic production CPU/inspection oracle, NW-17 authored film or Asteroid Tunnel showcase in mandatory current integration. Neutral UHD package admission, independently bound PE/decoder and reconstruction ABI remain.
+- [ ] Check the shared NW-02 helper is authenticated against the current source, exact producer payload, local pinned tools and golden vectors before use. No foreign CMake state or independent clean-build arm reuse.
+- [ ] Route NW-01 independent build qualification by build inputs; comprehensive and unknown-diff runs retain it.
 - [ ] Audit disjoint portable shards, 23 + 12 + residual 10 Windows harness nodes, authenticated reusable-workflow job identities, and exact-source receipts.
 - [ ] Check the explicit start004 qualifier's same-host reader, source and archive inventory, independent timing receipt, exclusive cutoff, per-frame fences and Windows process-tree retirement.
 - [ ] Validate historical delivery with its authenticated source and original contract; only genuinely skipped absent owners may be omitted.
