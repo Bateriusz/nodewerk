@@ -23,6 +23,9 @@ PHASES = frozenset({
     "package-compile", "shader-inspection", "dxc-output-role",
     "dxc-material-replay", "source-negatives", "dxc-negative-replay",
     "source-correspondence", "dxc-spatial-replay", "capture-role",
+    "dxc-compact-compile", "dxc-compact-dump", "dxc-tree-compile", "dxc-tree-dump",
+    "dxc-material-compile", "dxc-material-dump", "dxc-spatial-compile", "dxc-spatial-dump",
+    "dxc-negative-period-compile", "dxc-negative-clock-compile", "dxc-negative-compile",
     "reader-launch", "reader-startup", "frame-submit", "frame-ack", "frame-accept",
     "reader-retire", "reader-cleanup", "capture-failure", "cleanup-failure",
 })
