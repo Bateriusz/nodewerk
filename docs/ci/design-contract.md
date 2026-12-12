@@ -54,12 +54,15 @@ different demo fails, and leave the overall failed run red. Offline shipping
 does not claim visual fidelity, audible synchronization or hardware performance.
 
 Preserve the current hash-verified portable tool cache and exact preinstalled
-MSVC/LLVM selection. Start PR Build with one Windows owner and two Ninja jobs;
-production with at most four demo shards, serial profile work and two Ninja
-jobs per runner. Keep integration's measured native 2x2 and film 1x2 policy
-and serial WARP. Avoid nested export pools and redundant toolchain setup;
-measure queue, setup, work, critical path and runner-minutes before changing
-capacity. These are starting resource policies, not guaranteed elapsed times.
+MSVC/LLVM selection. Each current hosted runner detects its own effective CPU
+allocation before native builds. Export the detected count as
+`CMAKE_BUILD_PARALLEL_LEVEL`, `CTEST_PARALLEL_LEVEL` and `NW_CI_CPU_SLOTS`.
+PR Build and serial production-profile work receive that budget; explicit
+benchmark pairs alone use numeric worker/inner-job overrides. Keep WARP
+serial. Bound the total nested build slots by detected CPUs and observed RAM;
+worker children receive one slot. Avoid nested export pools and redundant
+setup; measure queue, work, critical path and runner-minutes. Runner count is
+an independent scheduling decision, never the number of vCPUs on one VM.
 
 ## Portable pytest capacity and qualification
 
@@ -80,18 +83,20 @@ under the [engineering process](../engineering-process.md#adoption-and-applicabi
   host capacity or serial execution when reliable allocation cannot be
   established. Only authenticated top-level hosted entry points enable the
   full pool; local helpers and nested probes remain bounded.
-- **Windows stays on its existing serial routes.** Windows PR Focused Tests
-  and authoring diagnostics retain their original authenticated selection,
-  tests and outcome checks. This is an explicit platform route before pytest,
-  never an allocation-failure fallback. Do not claim a Windows worker-count
-  measurement. Native/WARP and physical proof owners, selection and gates
-  do not change. Linux Focused Tests cannot replace Windows-specific proof.
-  See the [pytest entry-point inventory](../../ci/portable-pytest-entrypoints.v1.json).
-  Reopen Windows allocation only after the CI owner has authoritative evidence
-  of effective process capacity, including any governing nested job limits,
-  a representative exact-source hosted worker-count and isolation proof,
-  and independent review. Keep the original failed Windows observation in
-  [NW-53 R4](https://github.com/Bateriusz/nodewerk/pull/214#issuecomment-7632366053).
+- **Use the same effective capacity on Windows.** The current single-group
+  hosted detector observes the process affinity mask and visible Job Object
+  CPU rate twice, intersects hard quota with assigned logical CPUs, and
+  rejects unsupported or changing observations instead of guessing one slot.
+  Windows CPU rate and topology visibility are limited to the reported
+  process/group and visible job; arbitrary nested parent jobs, CPU-set and
+  multi-group configurations require separate qualification before claiming
+  effective allocation. Two reviewed independent harness shards use exactly
+  the detected worker count and the same strict xdist collection/result audit
+  as Linux. Arbitrary focused Windows selectors, unclassified residual native
+  tests and shared-toolchain/WARP tests retain their serial owner until proven
+  isolated; build subprocesses within those serial owners can use the runner
+  budget. Keep the failed NW-53 Windows observation and obtain a fresh hosted
+  worker-count/isolation receipt before acceptance.
 - **Shard the work, not the engine coverage.** Collect and assign a functional
   owner to every node, including new and parameterized nodes. The explicit
   [demo validation policy](../../ci/demo-validation.v1.json) records exact

@@ -40,8 +40,8 @@
     {
       "workflow": "ci.yml",
       "owner": "windows-python-harness-a, windows-python-harness-b",
-      "mode": "owned-serial",
-      "scope": "Candidate NW-55: independent Windows runners execute disjoint fixed fixture-control nodes in parallel, one pytest process per runner. No Windows allocated-N claim; original real-toolchain/WARP owner retains all residual nodes."
+      "mode": "allocated-n",
+      "scope": "Candidate: detected Windows allocation drives the audited pytest pool over exactly the reviewed independent fixture nodes. Original real-toolchain/WARP owner retains all residual nodes. Windows hosted worker/isolation evidence remains required."
     },
     {
       "workflow": "ci.yml",

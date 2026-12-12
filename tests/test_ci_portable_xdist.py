@@ -31,6 +31,7 @@ def isolated(tmp_path):
     worker = os.environ["PYTEST_XDIST_WORKER"]
     assert Path(tempfile.gettempdir()).name == f"popen-{worker}-process"
     assert os.environ["CMAKE_BUILD_PARALLEL_LEVEL"] == "1"
+    assert os.environ["NW_CI_CPU_SLOTS"] == os.environ["CTEST_PARALLEL_LEVEL"] == "1"
     probe.write_text(worker, encoding="utf-8")
     return probe
 

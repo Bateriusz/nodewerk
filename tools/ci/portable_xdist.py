@@ -222,6 +222,8 @@ def pytest_configure(config):
         tempfile.tempdir = None
         # These defaults only govern eligible portable/focused worker children.
         # Explicit native CI proof commands are not driven by this launcher.
+        os.environ["NW_CI_CPU_SLOTS"] = "1"
+        os.environ["CTEST_PARALLEL_LEVEL"] = "1"
         os.environ["CMAKE_BUILD_PARALLEL_LEVEL"] = "1"
         os.environ["OMP_NUM_THREADS"] = "1"
         config.pluginmanager.register(WorkerSelection(data))

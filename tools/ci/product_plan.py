@@ -325,8 +325,10 @@ def validate_dispatch_budgets(inputs):
         value = inputs.get(name)
         if value is None or value == "":
             return default
+        if value == "auto":
+            return value
         if type(value) is not str or not re.fullmatch(r"[0-9]", value):
-            raise ValueError(f"{name} must be a single decimal choice")
+            raise ValueError(f"{name} must be auto or a single decimal choice")
         return int(value)
 
     for workers_key, jobs_key, workers_default in (
@@ -334,7 +336,18 @@ def validate_dispatch_budgets(inputs):
         ("film_build_workers", "film_build_jobs", 1),
     ):
         try:
-            validate_dimensions(choice(workers_key, workers_default), choice(jobs_key, DEFAULT_JOBS))
+            # Missing inputs are auto together. Old programmatic numeric
+            # dispatches which supplied only one dimension keep their prior
+            # default; an explicit mixed auto/numeric pair is rejected.
+            if not inputs.get(workers_key) and not inputs.get(jobs_key):
+                continue
+            workers = choice(workers_key, "auto" if inputs.get(jobs_key) == "auto" else workers_default)
+            jobs = choice(jobs_key, "auto" if inputs.get(workers_key) == "auto" else DEFAULT_JOBS)
+            if workers == jobs == "auto":
+                continue
+            if workers == "auto" or jobs == "auto":
+                raise ValueError("use auto for both dimensions or an explicit numeric benchmark pair")
+            validate_dimensions(workers, jobs)
         except ValueError as error:
             raise ValueError(f"{workers_key} / {jobs_key}: {error}") from None
 

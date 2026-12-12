@@ -58,8 +58,10 @@ job graph. Record the following in the PR before hosted qualification:
 - [ ] For portable pytest changes, apply the
   [capacity and qualification rules](design-contract.md#portable-pytest-capacity-and-qualification).
   Observe the actual Linux hosted allocation and launch count and verify that
-  the prior Windows serial commands, selector surface and proof owners do
-  not change. Exercise restricted,
+  Windows allocation, worker count and exact reviewed independent harness
+  selection; retain the serial shared/native owners and selector surface.
+  Verify the detected build budget in every current runner, including nested
+  pytest children and explicit benchmark pairs. Exercise restricted,
   unsupported and nested-process cases, deterministic complete partitioning,
   exact execution counts, parent/subtest boundaries, worker loss, reviewed
   skips and mandatory checker execution. Reject missing or mismatched

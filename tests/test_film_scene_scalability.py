@@ -706,6 +706,12 @@ def test_particle_readback_controls_exercise_gate_order_depth_and_last_id(tmp_pa
     assert pixel("green-bin",0)[1]<.2 and pixel("green-bin",1600)[1]<.2
     assert pixel("final-sprite",800)[2]>.7
     assert pixel("two-bounce-red",800)[0]>1
+    # The native capture stores opaque RGBA: bloom must not add another alpha.
+    assert all(pixel(label,800)[3]==1.0 for label in controls)
+    import nw13_particles
+    translucent=[2.0,1.0,.5,.25]
+    result=nw13_particles.bloom(translucent,1,1,threshold=.1,intensity=.2,radius=1)
+    assert result[0]>translucent[0] and result[3]==.25
     overlap=pixel("overlap-right",800)
     assert overlap[0]>.1 and overlap[1]>.1
 

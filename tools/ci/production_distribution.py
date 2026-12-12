@@ -290,6 +290,9 @@ def pinned_dxc_version(capability):
 
 
 def build_native(repo, plan, target, out, work, dxc):
+    from ci.runner_budget import build_slots
+    jobs = build_slots()
+    print(f"Production CMake/Ninja slots: {jobs}", flush=True)
     import nw13_artifact_measure as measurement
     import nw13_physical_inspection as inspection
     from ci import native_build, release_inputs
@@ -301,11 +304,11 @@ def build_native(repo, plan, target, out, work, dxc):
                     "-DNW_BUILD_AUDIO=OFF", "-DNW_ENFORCE_PINNED_TOOLCHAIN=ON",
                     "-DNW_DXC_EXECUTABLE=" + dxc.as_posix()], cwd=repo, check=True)
     subprocess.run(["cmake", "--build", str(build), "--target", "nw_procedural_image_player",
-                    "--parallel", "2"], cwd=repo, check=True)
+                    "--parallel", str(jobs)], cwd=repo, check=True)
     template = build / "staging/procedural_image_player/nw_procedural_image_player.exe"
     build_facts = release_inputs.configuration(build)
     profiles = {}
-    with native_build.controlled_exports(repo, template, dxc, "production.shared-digest-helper", build_jobs=2):
+    with native_build.controlled_exports(repo, template, dxc, "production.shared-digest-helper", build_jobs=jobs):
         for profile in PROFILES:
             local = work / profile["name"]
             local.mkdir()

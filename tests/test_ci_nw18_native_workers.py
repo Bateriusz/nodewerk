@@ -158,7 +158,7 @@ def test_serial_default_and_explicit_delivery_remain_legacy(tmp_path, monkeypatc
 @pytest.mark.parametrize("workers", ["0", "3", "100", "", "2.0"])
 def test_worker_limits_fail_before_touching_outputs(tmp_path, workers):
     p = plan()
-    with pytest.raises(ValueError, match="must be 1 or 2"):
+    with pytest.raises(ValueError, match="must be 1, 2, or auto"):
         prod.build_native_set(*args(tmp_path, p), requested_workers=workers)
     assert not (tmp_path / "build").exists()
 
@@ -360,7 +360,7 @@ def test_worker_helper_build_uses_only_exact_release_tool_identity(tmp_path, mon
                 private_cache["CMAKE_CXX_COMPILER"] = wrong
             write_cache(build, private_cache)
         else:
-            assert command[1:] == ["--build", str(build), "--target", "nw_graph_cli", "--parallel", "2"]
+            assert command[1:] == ["--build", str(build), "--target", "nw_graph_cli", "--parallel", str(native_build.runner_budget.build_slots())]
             (build / "nw_graph_cli.exe").touch()
         return subprocess.CompletedProcess(command, 0)
 

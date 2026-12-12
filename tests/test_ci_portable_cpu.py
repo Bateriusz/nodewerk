@@ -118,7 +118,20 @@ def test_missing_child_quota_requires_proven_absent_delegation():
 def test_platform_not_activated_fails_without_inspecting_linux_capacity(monkeypatch):
     from types import SimpleNamespace
 
-    monkeypatch.setattr(cpu, "sys", SimpleNamespace(platform="win32"))
-    monkeypatch.setattr(cpu, "linux_capacity", lambda: pytest.fail("Windows reached Linux detector"))
-    with pytest.raises(cpu.UnsupportedCPU, match="no reviewed allocation detector for win32"):
+    monkeypatch.setattr(cpu, "sys", SimpleNamespace(platform="darwin"))
+    monkeypatch.setattr(cpu, "linux_capacity", lambda: pytest.fail("unsupported platform reached Linux detector"))
+    with pytest.raises(cpu.UnsupportedCPU, match="no reviewed allocation detector for darwin"):
         cpu.capacity()
+    windows = cpu.windows_record(0xff, 0xff, (0, 0), model="Windows VM")
+    assert windows["workers"] == windows["vcpu_count"] == 8
+    cpu.validate_record(windows, platform="windows")
+    limited = cpu.windows_record(0xf, 0xff, (5, 2500), model="Windows VM")
+    assert limited["workers"] == 2 and limited["vcpu_count"] == 4
+    assert limited["quota"] == ["2"]
+    cpu.validate_record(limited, platform="windows")
+    assert cpu.windows_record(0xff, 0xff, (17, (7500 << 16) | 1000), model="VM")["workers"] == 6
+    with pytest.raises(cpu.UnsupportedCPU, match="not a hard bound"):
+        cpu.windows_record(0xf, 0xf, (3, 5), model="VM")
+    monkeypatch.setattr(cpu, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(cpu, "windows_capacity", lambda: windows)
+    assert cpu.capacity() == windows

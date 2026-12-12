@@ -50,20 +50,29 @@ DEBRIS_SAMPLED_INPUTS = (
     "fixtures/nw06/retained-sampled/sampled-controls.json",
 )
 
-def _debris_condition(p, *, source="success", setup="success", cancelled=False):
+def _debris_condition(p, *, source="success", setup="success", cancelled=False, historical=True, explicit_source=None):
     ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     step = next(s for s in ci.split("\n    - ") if "id: debris_clothing_observation\n" in s)
     expression = re.search(r"(?m)^      if: >-\n((?:        .*\n)+)", step)[1].strip()
     expression = expression.removeprefix("${{").removesuffix("}}")
+    # The retained observer is now reachable only for an explicitly selected
+    # historical checkout which predates the new native raster owner.
+    expression = expression.replace("inputs.source != ''", "explicit_source")
+    expression = expression.replace('contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), \'"windows-native-raster-base":\')', "current_owner")
     expression = expression.replace("fromJSON(needs.plan.outputs.plan).verification_policy", "policy")
     expression = expression.replace("fromJSON(needs.plan.outputs.plan).groups.core", "core")
     expression = expression.replace("fromJSON(needs.plan.outputs.plan).release_samples['debris-village-study']", "debris")
     expression = expression.replace("steps.planned_native_source.outcome", "source")
     expression = expression.replace("steps.pinned_native_setup.outcome", "setup")
-    expression = expression.replace("&&", " and ").replace("||", " or ").replace("!", " not ")
+    expression = re.sub(r"!(?!=)", " not ", expression.replace("&&", " and ").replace("||", " or "))
     assert "timeout-minutes: 12\n" in step and "--offline-frame-wait-ms" not in step
+    jobs = dict(p["jobs"])
+    if historical:
+        jobs.pop(pp.NATIVE_RASTER_BASE, None)
     return bool(eval(" ".join(expression.split()), {"__builtins__": {}}, dict(
         policy=p.get("verification_policy"), core=p["groups"]["core"], debris="debris-village-study" in p["release_samples"],
+        explicit_source=historical if explicit_source is None else explicit_source,
+        current_owner=pp.NATIVE_RASTER_BASE in jobs,
         source=source, setup=setup, cancelled=lambda: cancelled)))
 
 
@@ -73,6 +82,10 @@ def test_debris_sampled_isolated_inputs_select_existing_native_and_portable_owne
     p = legacy_plan([path])
     assert p["groups"]["core"] and p["jobs"]["windows-native-proofs"] and p["jobs"]["portable-contracts"]
     assert _debris_condition(p), path
+    assert not _debris_condition(p, historical=False)
+    assert not _debris_condition(p, historical=False, explicit_source=True)
+    assert not _debris_condition(p, historical=True, explicit_source=False)
+    assert not _debris_condition(plan([path]), historical=False, explicit_source=True)
     if path.startswith("fixtures/"):
         registry = json.loads((ROOT / "ci/production-targets.v1.json").read_bytes())
         assert path in registry["reference_sources"]
@@ -720,7 +733,8 @@ def test_nw23_real_planner_fails_bad_merge_but_retains_proof_on_diff_only_failur
     assert rejected.returncode and "authenticated PR" in rejected.stderr and not output.exists()
     git("-c","core.autocrlf=false","checkout","-q","--detach",merge)
     record=plan_output(merge,fork)
-    assert record["routing_error"] is None and record["cube_player"]
+    assert record["routing_error"] is None and not record["cube_player"]
+    assert record["cube_target"] is None and record["hosted_render_policy"]=="bounded-v1"
     assert record["nw23_comparison"] is None and not record["jobs"]["windows-nw23-proof"]
     assert invoke("verdict",merge,fork,record=record,needs=states(record)).returncode==0
     for bad_sha in ("a"*40,"not-a-sha"):

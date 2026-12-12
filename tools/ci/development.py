@@ -209,7 +209,9 @@ def focused_hosted(selected: list[str], output: Path, identity: dict, root: Path
         _write(output / "focused-receipt.json", receipt)
     return receipt["exit_code"]
 
-def build_commands(output: Path, root: Path = ROOT, *, diagnostic: bool = False) -> list[tuple[str, list[str]]]:
+def build_commands(output: Path, root: Path = ROOT, *, diagnostic: bool = False, jobs: int = 2) -> list[tuple[str, list[str]]]:
+    if type(jobs) is not int or jobs < 1:
+        raise ValueError("invalid build CPU budget")
     runtime = output / "runtime"
     studio = output / "studio"
     commands = [
@@ -218,7 +220,7 @@ def build_commands(output: Path, root: Path = ROOT, *, diagnostic: bool = False)
         ("studio-cli", [sys.executable, "tools/nw08_studio.py", "--help"]),
         ("configure-release", ["cmake", "--preset", "nw07-release", "-B", str(runtime)]),
         ("build-compiler-player", ["cmake", "--build", str(runtime), "--target", "nodewerkc",
-                                   "nw_procedural_image_player", "--parallel", "2"]),
+                                   "nw_procedural_image_player", "--parallel", str(jobs)]),
         ("configure-studio", ["cmake", "-S", "src/studio", "-B", str(studio), "-G", "Ninja",
                               "-DCMAKE_BUILD_TYPE=Debug", "-DNW_BUILD_PROFILE=dev",
                               "-DNW_ENFORCE_PINNED_TOOLCHAIN=ON",
@@ -226,7 +228,7 @@ def build_commands(output: Path, root: Path = ROOT, *, diagnostic: bool = False)
                               f"-DNW_STUDIO_ROOT={root}",
                               f"-DNW_STUDIO_RUNTIME_BUILD_DIR={runtime.resolve()}"]),
         ("build-studio", ["cmake", "--build", str(studio), "--target",
-                          "nodewerk-studio-preview", "--parallel", "2"]),
+                          "nodewerk-studio-preview", "--parallel", str(jobs)]),
         ("native-compiler-entry", [str((runtime / "nodewerkc.exe").resolve()), "validate",
                                    "fixtures/nw03/math_noise.nwgraph"]),
     ]
@@ -236,7 +238,7 @@ def build_commands(output: Path, root: Path = ROOT, *, diagnostic: bool = False)
             ("configure-diagnostics", ["cmake", "--preset", "nw07-diagnostics", "-B", str(sibling)]),
             ("build-diagnostics", ["cmake", "--build", str(sibling), "--target",
                                    "nw_procedural_image_player", "nw_package_player_fixture",
-                                   "nw_clear_present_fixture", "nw_compute_shader_fixture", "--parallel", "2"]),
+                                   "nw_clear_present_fixture", "nw_compute_shader_fixture", "--parallel", str(jobs)]),
         ]
     return commands
 
@@ -297,17 +299,20 @@ def build(output: Path, identity: dict, root: Path = ROOT, *, diagnostic: bool =
     output = output if output.is_absolute() else root / output
     if output.exists():
         raise ValueError("build output must be fresh; old executables cannot satisfy buildability")
+    from runner_budget import build_slots
+    jobs = build_slots()
+    print(f"[development] CMake/Ninja slots: {jobs}", flush=True)
     output.mkdir(parents=True)
     record = {"schema": "nodewerk-development-build-v1", "identity": identity,
               "claim": "diagnostic-build-only" if diagnostic else "buildability-only",
               "configuration": {"runtime": "nw07-release", "studio": "Debug/dev",
-                                "diagnostics": diagnostic, "outer_workers": 1, "ninja_jobs": 2},
+                                "diagnostics": diagnostic, "outer_workers": 1, "ninja_jobs": jobs},
               "toolchain_manifest_sha256": hashlib.sha256(
                   (root / "benchmarks/toolchain-manifest.v1.json").read_bytes()).hexdigest(),
               "commands": [], "outputs": {}, "status": "failure"}
     code = 1
     try:
-        for label, command in build_commands(output, root, diagnostic=diagnostic):
+        for label, command in build_commands(output, root, diagnostic=diagnostic, jobs=jobs):
             print(f"[development] {label}", flush=True)
             start = time.monotonic()
             result = subprocess.run(command, cwd=root, check=False)

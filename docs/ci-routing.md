@@ -75,11 +75,13 @@ ordinary archives; Bunt/Theta native-image companion archives are not required
 in the current hosted plan. Historical exact-source redelivery keeps its
 original receipt and validation rules.
 
-Ordinary native and film export uses observed Windows affinity, visible CPU
-rate constraints and physical/available RAM for conservative local admission
-(up to four nominal Ninja slots). Unknown constraints use a single slot.
-Explicit dispatch retains the existing numeric choices. This is a conservative
-initial policy, not an experimentally selected optimum.
+Ordinary native and film export, PR Build, production and direct CI CMake
+builds use the runner's detected budget; memory may reduce concurrent native
+build slots. The two independent Windows harness jobs use audited allocated-N
+pytest; unclassified/shared-native and arbitrary Windows focused tests retain
+their serial routes. Nested worker children have one build slot. Manual
+comprehensive dispatch defaults to paired auto; numeric pairs are explicit
+benchmarks. Historical source routes retain their compatibility defaults.
 
 To compare budgets, dispatch Diagnostic Artifacts with the exact selected
 branch SHA, its PR number (0 for current main) and `windows_benchmark=true`.

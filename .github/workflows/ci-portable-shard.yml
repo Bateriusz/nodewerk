@@ -11,6 +11,9 @@ name: Reusable portable engine shard
       producers:
         type: string
         required: true
+      historical_source:
+        type: boolean
+        default: false
     outputs:
       upload_id:
         value: ${{ jobs.shard.outputs.upload_id }}
@@ -55,6 +58,20 @@ jobs:
         python-version: '3.12'
     - name: Verify planned revision and tree
       run: python tools/ci/product_plan.py check
+    - name: Detect effective Linux build CPU allocation
+      shell: bash
+      env:
+        HISTORICAL_SOURCE: ${{ inputs.historical_source }}
+      run: |
+        if [[ -f tools/ci/runner_budget.py ]]; then
+          python tools/ci/runner_budget.py --github-env
+        elif [[ "$HISTORICAL_SOURCE" == "true" ]]; then
+          printf 'CMAKE_BUILD_PARALLEL_LEVEL=2\n' >> "$GITHUB_ENV"
+          echo "Historical exact-source checker build budget: 2 slots"
+        else
+          echo "::error::Missing current runner allocation helper"
+          exit 1
+        fi
     - name: Install pinned portable pytest runner
       run: python -m pip install -r ci/portable-pytest-requirements.txt
     - name: Authenticate exact current-attempt portable producers before downloads
@@ -68,7 +85,7 @@ jobs:
       run: |
         test ! -e build/nw53-host-checker
         cmake -S . -B build/nw53-host-checker -DCMAKE_BUILD_TYPE=Release -DNW_ENFORCE_PINNED_TOOLCHAIN=OFF
-        cmake --build build/nw53-host-checker --target nw06_capability_check --parallel 2
+        cmake --build build/nw53-host-checker --target nw06_capability_check
     - name: Run CPU-sized pytest shard ${{ inputs.role }}
       id: nw53-seal
       run: python -m tools.ci.portable_lane shard --role "$SHARD_ROLE" --input build/nw53-input/portable-prep --output build/nw53-shard

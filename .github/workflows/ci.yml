@@ -10,25 +10,25 @@ name: Continuous Integration
   workflow_dispatch:
     inputs:
       native_production_workers:
-        description: Offline native export worker count for matched comprehensive benchmarks
+        description: Offline native export worker count (auto detects runner allocation; numeric choices are explicit benchmarks)
         type: choice
-        options: ['1', '2']
-        default: '2'
+        options: ['auto', '1', '2']
+        default: auto
       film_build_workers:
-        description: Offline hosted film build worker count for matched comprehensive benchmarks
+        description: Offline hosted film build worker count (auto detects runner allocation; numeric choices are explicit benchmarks)
         type: choice
-        options: ['1', '2']
-        default: '1'
+        options: ['auto', '1', '2']
+        default: auto
       native_build_jobs:
-        description: Ninja jobs per native player build (1, 2, or 4; 4 requires one worker)
+        description: Ninja jobs per native player build (auto or numeric benchmark; pair both choices)
         type: choice
-        options: ['1', '2', '4']
-        default: '2'
+        options: ['auto', '1', '2', '4']
+        default: auto
       film_build_jobs:
-        description: Ninja jobs per film player build (1, 2, or 4; 4 requires one worker)
+        description: Ninja jobs per film player build (auto or numeric benchmark; pair both choices)
         type: choice
-        options: ['1', '2', '4']
-        default: '2'
+        options: ['auto', '1', '2', '4']
+        default: auto
       film_toolchain_setup:
         description: Opt-in matched Windows film provisioning trial (default keeps full setup)
         type: choice
@@ -61,6 +61,10 @@ permissions:
 concurrency:
   group: ${{ format('nodewerk-integration-{0}-{1}', inputs.delivery || github.event_name, github.event.pull_request.number || github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+# Historical explicit checkouts may predate the runner-budget helper. Current
+# sources establish their own measured budget before building.
+env:
+  CMAKE_BUILD_PARALLEL_LEVEL: ${{ inputs.source != '' && '2' || '' }}
 jobs:
   plan:
     runs-on: ubuntu-latest
@@ -231,6 +235,7 @@ jobs:
       role: portable-debris
       plan: ${{ needs.plan.outputs.plan }}
       producers: ${{ toJSON(needs) }}
+      historical_source: ${{ inputs.source != '' }}
 
   portable-theta:
     needs: [plan, portable-prep]
@@ -243,6 +248,7 @@ jobs:
       role: portable-theta
       plan: ${{ needs.plan.outputs.plan }}
       producers: ${{ toJSON(needs) }}
+      historical_source: ${{ inputs.source != '' }}
 
   portable-stairwell:
     needs: [plan, portable-prep]
@@ -255,6 +261,7 @@ jobs:
       role: portable-stairwell
       plan: ${{ needs.plan.outputs.plan }}
       producers: ${{ toJSON(needs) }}
+      historical_source: ${{ inputs.source != '' }}
 
   portable-ancillary:
     needs: [plan]
@@ -275,12 +282,25 @@ jobs:
         python-version: '3.12'
     - name: Verify planned revision and tree
       run: python tools/ci/product_plan.py check
+    - name: Detect effective Linux build CPU allocation
+      shell: bash
+      env:
+        LEGACY_SOURCE: ${{ inputs.source != '' }}
+      run: |
+        if [[ -f tools/ci/runner_budget.py ]]; then
+          python tools/ci/runner_budget.py --github-env
+        elif [[ "$LEGACY_SOURCE" != "true" ]]; then
+          echo "::error::Missing current runner allocation helper"
+          exit 1
+        else
+          echo "Historical exact-source build budget: 2 slots"
+        fi
     - name: Install pinned portable pytest runner
       run: python -m pip install -r ci/portable-pytest-requirements.txt
     - name: Compile PackagePlayer portability target
       run: |
         cmake -S . -B build/host-player -DCMAKE_BUILD_TYPE=Release -DNW_ENFORCE_PINNED_TOOLCHAIN=OFF
-        cmake --build build/host-player --target nw_package_player_host_compile --parallel 2
+        cmake --build build/host-player --target nw_package_player_host_compile
     - name: Run NW-03 package/oracle/lowering contract checks
       run: python tools/verify_nw03.py --mode ContractsOnly --summary-json "$RUNNER_TEMP/nw03-contracts.json"
     - name: Run NW-04 package-player contract checks
@@ -292,7 +312,7 @@ jobs:
     - name: Configure NW-07 frozen host compile gate
       run: cmake -S . -B build/nw07-frozen-host -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel -DNW_BUILD_PROFILE=release -DNW_ENFORCE_PINNED_TOOLCHAIN=OFF
     - name: Compile exact NW-07 frozen host path
-      run: cmake --build build/nw07-frozen-host --target nw07_frozen_host_compile --parallel 2
+      run: cmake --build build/nw07-frozen-host --target nw07_frozen_host_compile
     - name: Run NW-07 ContractsOnly verification
       run: python tools/verify_nw07.py --mode ContractsOnly --summary-json "$RUNNER_TEMP/nw07-contracts.json"
     - name: Run NW-08 ContractsOnly verification
@@ -415,6 +435,19 @@ jobs:
         python-version: '3.12'
     - name: Verify planned revision and tree
       run: python tools/ci/product_plan.py check
+    - name: Detect effective Linux build CPU allocation
+      shell: bash
+      env:
+        LEGACY_SOURCE: ${{ inputs.source != '' }}
+      run: |
+        if [[ -f tools/ci/runner_budget.py ]]; then
+          python tools/ci/runner_budget.py --github-env
+        elif [[ "$LEGACY_SOURCE" != "true" ]]; then
+          echo "::error::Missing current runner allocation helper"
+          exit 1
+        else
+          echo "Historical exact-source build budget: 2 slots"
+        fi
     - name: Install test runner
       if: needs.plan.outputs.portable-mode == 'v1'
       run: python -m pip install pytest
@@ -422,11 +455,11 @@ jobs:
       if: needs.plan.outputs.portable-mode == 'v1'
       run: |
         cmake -S . -B build/host-player -DCMAKE_BUILD_TYPE=Release -DNW_ENFORCE_PINNED_TOOLCHAIN=OFF
-        cmake --build build/host-player --target nw_package_player_host_compile --parallel 2
+        cmake --build build/host-player --target nw_package_player_host_compile
     - name: Build NW-06 native capability checker
       if: needs.plan.outputs.portable-mode == 'v1'
       run: |
-        cmake --build build/host-player --target nw06_capability_check --parallel 2
+        cmake --build build/host-player --target nw06_capability_check
     - name: Run full portable collection exactly once
       if: needs.plan.outputs.portable-mode == 'v1'
       run: python tools/ci/portable_tests.py
@@ -447,7 +480,7 @@ jobs:
       run: cmake -S . -B build/nw07-frozen-host -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel -DNW_BUILD_PROFILE=release -DNW_ENFORCE_PINNED_TOOLCHAIN=OFF
     - name: Compile exact NW-07 frozen host path
       if: needs.plan.outputs.portable-mode == 'v1'
-      run: cmake --build build/nw07-frozen-host --target nw07_frozen_host_compile --parallel 2
+      run: cmake --build build/nw07-frozen-host --target nw07_frozen_host_compile
     - name: Run NW-07 ContractsOnly verification
       if: needs.plan.outputs.portable-mode == 'v1'
       run: python tools/verify_nw07.py --mode ContractsOnly --summary-json "$RUNNER_TEMP/nw07-contracts.json"
@@ -705,7 +738,7 @@ jobs:
       if: fromJSON(needs.plan.outputs.plan).release_template || !fromJSON(needs.plan.outputs.plan).cube_player
       shell: pwsh
       run: |
-        cmake --build --preset nw07-release --target nw_procedural_image_player --parallel 2
+        cmake --build --preset nw07-release --target nw_procedural_image_player
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         $template = Join-Path $PWD "build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe"
         if (-not (Test-Path $template -PathType Leaf)) {
@@ -739,7 +772,7 @@ jobs:
         $cl = (Get-Command cl.exe -ErrorAction Stop).Source
         cmake -S src/nw11 -B build/nw13-probe -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_CXX_COMPILER=$cl"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        cmake --build build/nw13-probe --target nw11_capability_probe --parallel 2
+        cmake --build build/nw13-probe --target nw11_capability_probe
         exit $LASTEXITCODE
       if: fromJSON(needs.plan.outputs.plan).groups.gpu == false && (fromJSON(needs.plan.outputs.plan).groups.film || fromJSON(needs.plan.outputs.plan).delivery == 'film-native' || fromJSON(needs.plan.outputs.plan).delivery == 'film-inspection')
     - name: Stage shared local capability probe for film consumer
@@ -831,7 +864,7 @@ jobs:
         $assets = Join-Path $PWD 'build/cube-assets'
         cmake --preset nw07-release -DNW_ENFORCE_PINNED_TOOLCHAIN=ON -DNW_BUILD_AUDIO=ON "-DNW_CUBE_ASSETS=$assets"
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
-        cmake --build --preset nw07-release --target nw_cube_player --parallel 2
+        cmake --build --preset nw07-release --target nw_cube_player
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
         $player = Join-Path $PWD 'build/nw07-release/nw_cube_player.exe'
         & $player --verify-assets
@@ -868,7 +901,7 @@ jobs:
         $cubeTargets = @('nw_cube_player','nw_cube_player_1440p','nw_cube_player_2160p')
         python tools/ci/profile_command.py --exec cube-configure cmake --preset nw07-release -DNW_ENFORCE_PINNED_TOOLCHAIN=ON -DNW_BUILD_AUDIO=ON @argsForAssets
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
-        python tools/ci/profile_command.py --exec cube-shared-build cmake --build --preset nw07-release --target @cubeTargets --parallel 2
+        python tools/ci/profile_command.py --exec cube-shared-build cmake --build --preset nw07-release --target @cubeTargets
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
         foreach ($renderProfile in ($env:PLAN | ConvertFrom-Json).cube_target.profiles) {
           $suffix = if ($renderProfile -eq '1080p') { '' } else { "_$renderProfile" }
@@ -925,7 +958,7 @@ jobs:
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
         cmake --preset nw07-release -DNW_ENFORCE_PINNED_TOOLCHAIN=ON -DNW_BUILD_AUDIO=ON "-DNW21_PROBE_2160P=$assets"
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
-        cmake --build --preset nw07-release --target nw_cube_probe_2160p --parallel 2
+        cmake --build --preset nw07-release --target nw_cube_probe_2160p
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
         python tools/nw21_whole_uhd_batch.py seal --assets $assets --exe build/nw07-release/nw_cube_probe_2160p.exe --bundle $bundle --revision $env:CI_REVISION
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -1107,7 +1140,7 @@ jobs:
       run: cmake --preset nw07-diagnostics -DNW_ENFORCE_PINNED_TOOLCHAIN=ON
       if: fromJSON(needs.plan.outputs.plan).groups.canonical
     - name: Build diagnostic capture sibling
-      run: cmake --build --preset nw07-diagnostics --target nw_procedural_image_player --parallel 2
+      run: cmake --build --preset nw07-diagnostics --target nw_procedural_image_player
       if: fromJSON(needs.plan.outputs.plan).groups.canonical
     - uses: actions/upload-artifact@v4
       with:
@@ -1191,7 +1224,7 @@ jobs:
       run: |
         python tools/ci/profile_command.py --exec nw23-configure cmake --preset nw07-release -DNW_ENFORCE_PINNED_TOOLCHAIN=ON -DNW_BUILD_AUDIO=ON "-DNW23_CUBE_DXR_ASSETS=$PWD/build/cube-nw23-dxr-assets"
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
-        python tools/ci/profile_command.py --exec nw23-link cmake --build --preset nw07-release --target nw_cube_dxr_compare_2160p --parallel 2
+        python tools/ci/profile_command.py --exec nw23-link cmake --build --preset nw07-release --target nw_cube_dxr_compare_2160p
         exit $LASTEXITCODE
     - name: Require exact UHD assets and the bounded native WARP Auto fallback
       shell: pwsh
@@ -1314,7 +1347,7 @@ jobs:
           "-DNW_STUDIO_ROOT=$repoRoot" `
           "-DNW_STUDIO_RUNTIME_BUILD_DIR=$runtimeBuild"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        cmake --build build/nw08-studio --target nodewerk-studio-preview --parallel 2
+        cmake --build build/nw08-studio --target nodewerk-studio-preview
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       if: fromJSON(needs.plan.outputs.plan).groups.studio
     - name: Check out pinned public Streamline headers
@@ -1341,12 +1374,12 @@ jobs:
         $repoRoot = (Resolve-Path .).Path
         cmake -S . -B "$build/root" -G Ninja -DCMAKE_BUILD_TYPE=Debug -DNW_BUILD_PROFILE=dev "-DCMAKE_TOOLCHAIN_FILE=$toolchain" -DNW_ENFORCE_PINNED_TOOLCHAIN=ON -DNW_ENABLE_DLSS=ON "-DNW_STREAMLINE_INCLUDE_DIR=$sdkInclude"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        cmake --build "$build/root" --target nw_offline_shaders nw_offline_display_shader nw17_dlss_inputs nw17_dlss_output --parallel 2
+        cmake --build "$build/root" --target nw_offline_shaders nw_offline_display_shader nw17_dlss_inputs nw17_dlss_output
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         $runtimeBuild = (Resolve-Path "$build/root").Path
         cmake -S src/studio -B "$build/studio" -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel -DNW_BUILD_PROFILE=release "-DCMAKE_TOOLCHAIN_FILE=$toolchain" "-DNW_STUDIO_ROOT=$repoRoot" "-DNW_STUDIO_RUNTIME_BUILD_DIR=$runtimeBuild" -DNW_ENABLE_DLSS=ON "-DNW_STREAMLINE_INCLUDE_DIR=$sdkInclude"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        cmake --build "$build/studio" --target nodewerk-studio-preview --parallel 2
+        cmake --build "$build/studio" --target nodewerk-studio-preview
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         $preview = (Resolve-Path "$build/studio/nodewerk-studio-preview.exe").Path
         $delivery = "$build/delivery"
@@ -1531,7 +1564,7 @@ jobs:
             -DNW07_CAPTURE_CONTROLS=OFF `
             "-DNW05_FROZEN_EMBEDDED_SPECIALIZATION=$frozen"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake --build "build/nw08a-$mode" --target nw_package_player_fixture --parallel 2
+          cmake --build "build/nw08a-$mode" --target nw_package_player_fixture
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $player = "build/nw08a-$mode/staging/package_player/nw_package_player_fixture.exe"
           if (-not (Test-Path $player -PathType Leaf)) {
@@ -1669,8 +1702,8 @@ jobs:
       if: ${{ !fromJSON(needs.plan.outputs.plan).jobs['windows-authoring-compact'] && (fromJSON(needs.plan.outputs.plan).groups.compact) }}
     - name: Build release player template and clean-system fixture
       run: |-
-        cmake --build build/compact-on --target nw_procedural_image_player --parallel 2
-        cmake --build build/compact-on --target nw_package_player_fixture --parallel 2
+        cmake --build build/compact-on --target nw_procedural_image_player
+        cmake --build build/compact-on --target nw_package_player_fixture
       if: ${{ !fromJSON(needs.plan.outputs.plan).jobs['windows-authoring-compact'] && (fromJSON(needs.plan.outputs.plan).groups.compact) }}
     - name: Export canonical NW-07 proof and compact candidate
       shell: pwsh
@@ -1962,7 +1995,7 @@ jobs:
           cmake --preset nw07-release -B build/nw10-decoder-cost-off `
             -DNW_ENFORCE_PINNED_TOOLCHAIN=ON -DNW10_COMPACT_PACKAGE=OFF -DNW13_NATIVE_UHD_READER=OFF
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake --build build/nw10-decoder-cost-off --target nw_procedural_image_player --parallel 2
+          cmake --build build/nw10-decoder-cost-off --target nw_procedural_image_player
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $decoderOffTemplate = Join-Path $PWD "build/nw10-decoder-cost-off/staging/procedural_image_player/nw_procedural_image_player.exe"
         }
@@ -2044,7 +2077,7 @@ jobs:
           -DNW10_BUILD_DECODER_TESTS=ON `
           -DNW_ENFORCE_PINNED_TOOLCHAIN=ON
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        cmake --build "$PWD/build/nw10-decoder-tests" --target nw10_compact_decoder_fuzz --parallel 2
+        cmake --build "$PWD/build/nw10-decoder-tests" --target nw10_compact_decoder_fuzz
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         python tools/nw10_decoder_fixture.py --output "$PWD/build/nw10-decoder-tests"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -2480,11 +2513,11 @@ jobs:
         $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
         $runtime = (Resolve-Path build/signal-ninja).Path
         $toolchain = (Resolve-Path cmake/toolchains/msvc-x64.cmake).Path
-        cmake --build "$runtime" --target nw_offline_shaders nw_offline_display_shader --parallel 2
+        cmake --build "$runtime" --target nw_offline_shaders nw_offline_display_shader
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         cmake -S src/studio -B build/section-control-host -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel -DNW_BUILD_PROFILE=release "-DCMAKE_TOOLCHAIN_FILE=$toolchain" "-DNW_STUDIO_ROOT=$PWD" "-DNW_STUDIO_RUNTIME_BUILD_DIR=$runtime"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        cmake --build build/section-control-host --target nodewerk-studio-preview --parallel 2
+        cmake --build build/section-control-host --target nodewerk-studio-preview
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         $hostExe = (Resolve-Path build/section-control-host/nodewerk-studio-preview.exe).Path
         python tools/section_loft_proof.py build/section-loft-proof --windows --dxc $dxc --film-build-dir build/section-loft-ninja --common-reader "$hostExe"
@@ -3197,7 +3230,7 @@ jobs:
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       if: fromJSON(needs.plan.outputs.plan).groups.gpu
     - name: Build capability probe and experiment executables
-      run: cmake --build build/nw11-experiments --parallel 2 --target nw11_capability_probe nw11_common_baseline nw11_common_analytic nw11_fallback_common nw11_fallback_analytic nw11_optional_mesh nw11_optional_ray
+      run: cmake --build build/nw11-experiments --target nw11_capability_probe nw11_common_baseline nw11_common_analytic nw11_fallback_common nw11_fallback_analytic nw11_optional_mesh nw11_optional_ray
       if: fromJSON(needs.plan.outputs.plan).groups.gpu
     - name: Independently rebuild native artifacts with the pinned toolchain
       shell: pwsh
@@ -3207,7 +3240,7 @@ jobs:
         $ninja = (Get-Command ninja.exe -ErrorAction Stop).Source
         cmake -S src/nw11 -B build/nw11-rebuild -G Ninja "-DCMAKE_BUILD_TYPE=Release" "-DCMAKE_CXX_COMPILER=$cl" "-DCMAKE_MAKE_PROGRAM=$ninja" "-DNW11_DXC_EXECUTABLE=$dxc"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        cmake --build build/nw11-rebuild --parallel 2 --target nw11_capability_probe nw11_common_baseline nw11_common_analytic nw11_fallback_common nw11_fallback_analytic nw11_optional_mesh nw11_optional_ray
+        cmake --build build/nw11-rebuild --target nw11_capability_probe nw11_common_baseline nw11_common_analytic nw11_fallback_common nw11_fallback_analytic nw11_optional_mesh nw11_optional_ray
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       if: fromJSON(needs.plan.outputs.plan).groups.gpu
     - name: Launch every artifact in self-check mode
@@ -3363,7 +3396,7 @@ jobs:
         if (Test-Path -LiteralPath $generatedBuild) { throw "Generated build root was not fresh" }
         python "$proofLauncher" --exec generated.configure cmake --preset clang-cl-release -B "$generatedBuild"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        python "$proofLauncher" --exec generated.player-build cmake --build "$generatedBuild" --target nw_procedural_image_player --parallel 2
+        python "$proofLauncher" --exec generated.player-build cmake --build "$generatedBuild" --target nw_procedural_image_player
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
         $root = Join-Path $env:RUNNER_TEMP "nw01-runtime-smoke-inputs"
@@ -3705,7 +3738,7 @@ jobs:
         $cl = (Get-Command cl.exe -ErrorAction Stop).Source
         cmake -S src/nw13 -B "$env:RUNNER_TEMP/wg-output/native" -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_CXX_COMPILER=$cl"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        cmake --build "$env:RUNNER_TEMP/wg-output/native" --target nw13_work_graph --parallel 2
+        cmake --build "$env:RUNNER_TEMP/wg-output/native" --target nw13_work_graph
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         python tools/nw13_work_graph.py warp --executable "$env:RUNNER_TEMP/wg-output/native/nw13_work_graph.exe" --revision $env:CI_REVISION --output "$env:RUNNER_TEMP/wg-output/work-graph-warp.json"
         exit $LASTEXITCODE
@@ -3724,7 +3757,7 @@ jobs:
         $cl = (Get-Command cl.exe -ErrorAction Stop).Source
         cmake -S src/nw11 -B "$env:RUNNER_TEMP/wg-output/probe" -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_CXX_COMPILER=$cl"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        cmake --build "$env:RUNNER_TEMP/wg-output/probe" --target nw11_capability_probe --parallel 2
+        cmake --build "$env:RUNNER_TEMP/wg-output/probe" --target nw11_capability_probe
         exit $LASTEXITCODE
       working-directory: ${{ runner.temp }}/wg-source
       if: ${{ !fromJSON(needs.plan.outputs.plan).jobs['windows-native-work-graphs'] && (fromJSON(needs.plan.outputs.plan).delivery == 'work-graphs') }}
@@ -4682,8 +4715,8 @@ jobs:
       if: fromJSON(needs.plan.outputs.plan).groups.compact
     - name: Build release player template and clean-system fixture
       run: |-
-        cmake --build build/compact-on --target nw_procedural_image_player --parallel 2
-        cmake --build build/compact-on --target nw_package_player_fixture --parallel 2
+        cmake --build build/compact-on --target nw_procedural_image_player
+        cmake --build build/compact-on --target nw_package_player_fixture
       if: fromJSON(needs.plan.outputs.plan).groups.compact
     - name: Export canonical NW-07 proof and compact candidate
       shell: pwsh

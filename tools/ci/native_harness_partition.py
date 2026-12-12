@@ -1,8 +1,8 @@
 """Fixed cross-runner partition of the existing required Windows harness.
 
-Only audited independent fixture controls move to isolated hosted runners.
-No CPU allocation is inferred from host counts or nested Windows jobs.
-Any new, unclassified node stays in the original native owner.
+Only audited independent fixture controls move to allocated-worker pools on
+isolated hosted runners. Any new, unclassified or real-native node stays in
+the original serial native owner; no WARP workload is fanned out.
 """
 from collections import Counter, defaultdict
 import argparse
@@ -95,12 +95,32 @@ def main():
          "required parallel harness siblings are absent from the plan")
     expected = selection()[args.role]
     args.out.mkdir(parents=True, exist_ok=False)
+    if args.role in SHARDS:
+        sys.path.insert(0, str(ROOT))
+        from tools.ci import portable_xdist, runner_budget
+        allocation = runner_budget.allocation()
+        need(allocation["platform"] == "windows", "wrong Windows allocation receipt")
+        workers = allocation["workers"]
+        print("Windows harness allocated CPUs: " + json.dumps(allocation, sort_keys=True), flush=True)
+        print(f"NW55 harness {args.role}: {workers} pytest workers; {len(expected)} exact independent nodes", flush=True)
+        (args.out / "allocation.json").write_text(json.dumps(allocation, indent=2)+"\n", encoding="utf-8")
+        audit = portable_xdist.run(root=ROOT, selectors=expected, owned_nodes=expected,
+                                   selected=expected, output=args.out / "workers",
+                                   workers=workers, allowed_skips={})
+        with (args.out / "audit.json").open("x", encoding="utf-8") as out:
+            json.dump({"role": args.role, "source": plan["revision"], "tree": plan["tree"],
+                       "plan": plan["id"], "run": os.environ.get("GITHUB_RUN_ID"),
+                       "attempt": os.environ.get("GITHUB_RUN_ATTEMPT"), "selected": expected,
+                       "allocation": allocation, "actual_workers": sorted(audit["workers"]),
+                       "pytest_exit": 0, "audit_error": None}, out, indent=2)
+            out.write("\n")
+        return 0
     audit = Audit()
     print("NW55 harness:", json.dumps({"role": args.role, "nodes": expected,
                                       "runner": os.environ.get("RUNNER_NAME"),
                                       "workers_per_runner": 1}), flush=True)
-    # No nested worker pool. Each job has a fresh checkout and runner; retain
-    # the stock per-node pytest behavior and all explicit node IDs.
+    # Residual tests may mutate shared native build inputs or use real tools;
+    # retain their stock behavior until their isolation is independently proved.
     code = int(pytest.main(["-v", "--junitxml", str(args.out / "junit.xml"), *expected],
                            plugins=[audit]))
     error = None

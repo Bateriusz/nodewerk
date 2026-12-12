@@ -79,67 +79,34 @@ def select(workers, jobs=None, *, independent_tasks):
         raise ValueError("1x4 needs measured 4 logical CPUs, 14 GiB physical and 8 GiB available RAM "
                          f"(observed CPU={host.logical_cpus}, total={host.ram_total_bytes}, "
                          f"available={host.ram_available_bytes} bytes); select 1x2 or 2x1 on this runner")
+    if os.name == "nt" and os.environ.get("GITHUB_ACTIONS") == "true" and workers * jobs > windows_cpu_slots():
+        raise ValueError("explicit benchmark exceeds the detected runner CPU allocation")
     return ExportPolicy(workers, jobs, min(workers, independent_tasks), jobs, host)
 
 
 def windows_cpu_slots():
-    """Conservative budget from process affinity and the visible job CPU limit."""
-    if os.name != "nt":
-        return 1
-    try:
-        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-        kernel.GetCurrentProcess.restype = wintypes.HANDLE
-        kernel.GetActiveProcessorGroupCount.restype = wintypes.WORD
-        if kernel.GetActiveProcessorGroupCount() != 1:
-            return 1
-        process = kernel.GetCurrentProcess()
-        mask, system = ctypes.c_size_t(), ctypes.c_size_t()
-        kernel.GetProcessAffinityMask.argtypes = [
-            wintypes.HANDLE, ctypes.POINTER(ctypes.c_size_t), ctypes.POINTER(ctypes.c_size_t)]
-        if not kernel.GetProcessAffinityMask(process, ctypes.byref(mask), ctypes.byref(system)):
-            return 1
-        slots = min(mask.value.bit_count(), os.cpu_count() or 1)
-        in_job = wintypes.BOOL()
-        kernel.IsProcessInJob.argtypes = [wintypes.HANDLE, wintypes.HANDLE, ctypes.POINTER(wintypes.BOOL)]
-        if not kernel.IsProcessInJob(process, None, ctypes.byref(in_job)):
-            return 1
-        if in_job.value:
-            # JOBOBJECT_CPU_RATE_CONTROL_INFORMATION (class 15).
-            rate = (wintypes.DWORD * 2)()
-            kernel.QueryInformationJobObject.argtypes = [
-                wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD,
-                ctypes.POINTER(wintypes.DWORD)]
-            if not kernel.QueryInformationJobObject(None, 15, ctypes.byref(rate), ctypes.sizeof(rate), None):
-                return 1
-            flags, value = rate
-            if flags & 1:
-                if flags & 4:
-                    cap = value
-                elif flags & 16:
-                    cap = value >> 16
-                else:
-                    return 1
-                if not 0 < cap <= 10000:
-                    return 1
-                slots = slots * cap // 10000
-        return max(1, min(4, slots))
-    except (AttributeError, OSError, ValueError):
-        return 1
+    """Use the same effective allocation as the hosted pytest/build entry points."""
+    from ci import runner_budget
+    measured = runner_budget.allocation()["workers"]
+    if os.environ.get(runner_budget.ENV) is not None:
+        measured = min(measured, runner_budget.build_slots())
+    return measured
 
 
 def select_auto(*, independent_tasks):
     if independent_tasks < 1:
         raise ValueError("controlled builds require independent work")
     host = host_sample()
-    slots = min(windows_cpu_slots(), host.logical_cpus or 1)
+    slots = windows_cpu_slots()
+    # Reserve observed memory per concurrent compiler/linker slot; this is a
+    # workload-specific memory bound, not a hard-coded vCPU maximum.
     total = host.ram_total_bytes or 0
     available = host.ram_available_bytes or 0
-    if slots >= 4 and total >= 14 * GIB and available >= 8 * GIB:
-        workers, jobs = (2, 2) if independent_tasks >= 2 else (1, 4)
-    elif slots >= 2 and total >= 7 * GIB and available >= 4 * GIB:
-        workers, jobs = (2, 1) if independent_tasks >= 2 else (1, 2)
-    else:
-        workers, jobs = 1, 1
+    slots = max(1, min(slots, 2 * total // (7 * GIB), available // (2 * GIB)))
+    # These export arms have at most two independently reviewed build contexts.
+    # An odd budget goes to one build rather than leaving a CPU idle.
+    workers = 2 if independent_tasks >= 2 and slots % 2 == 0 else 1
+    jobs = slots // workers
     return ExportPolicy(workers, jobs, workers, jobs, host)
 
 

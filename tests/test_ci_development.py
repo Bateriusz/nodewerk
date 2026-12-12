@@ -121,6 +121,10 @@ def test_build_commands_cover_native_tools_and_reuse_local_headers(tmp_path):
     assert "-DCMAKE_BUILD_TYPE=Debug" in commands["configure-studio"]
     assert f"-DNW_STUDIO_RUNTIME_BUILD_DIR={tmp_path / 'out/runtime'}" in commands["configure-studio"]
     assert commands["build-studio"][-4:] == ["--target", "nodewerk-studio-preview", "--parallel", "2"]
+    for count in (1, 4, 8):
+        dynamic = dict(dev.build_commands(tmp_path / "out", tmp_path, diagnostic=True, jobs=count))
+        for name in ("build-compiler-player", "build-studio", "build-diagnostics"):
+            assert dynamic[name][-2:] == ["--parallel", str(count)]
     assert not any(part in ("pytest", "--film-capture") for command in commands.values() for part in command)
 
 

@@ -205,10 +205,85 @@ def linux_capacity():
                   model=model[1].strip() if model else "unknown")
 
 
+def windows_record(mask: int, system_mask: int, rate: tuple[int, int] | None, *, model: str):
+    """Interpret one processor group's process affinity and visible Job CPU cap.
+
+    A Job Object's hard rate is a fraction of total system capacity, not
+    the already affinity-restricted subset. Intersect the two constraints.
+    Do not infer the effective allocation from the processor model.
+    """
+    if mask <= 0 or system_mask <= 0 or mask & ~system_mask:
+        raise UnsupportedCPU("invalid Windows process/system affinity masks")
+    allowed = {i for i in range(mask.bit_length()) if mask & (1 << i)}
+    bounds = []
+    method = "GetProcessAffinityMask"
+    if rate is not None:
+        flags, value = rate
+        method += "+JobObjectCpuRate"
+        if flags & 1:
+            if flags & 4 and not flags & 16:  # ENABLE | HARD_CAP
+                cap = value
+            elif flags & 16 and not flags & 4:  # ENABLE | MIN_MAX_RATE
+                cap = value >> 16
+            else:
+                raise UnsupportedCPU("Windows Job Object CPU allocation is not a hard bound")
+            if not 0 < cap <= 10000:
+                raise UnsupportedCPU("invalid Windows Job Object CPU rate")
+            bounds.append(Fraction(system_mask.bit_count() * cap, 10000))
+    return result(allowed, None, bounds, platform="windows", method=method+"+vcpu", model=model)
+
+
+def windows_capacity():
+    import ctypes
+    from ctypes import wintypes
+    import platform as host_platform
+
+    try:
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.GetCurrentProcess.restype = wintypes.HANDLE
+        kernel.GetActiveProcessorGroupCount.restype = wintypes.WORD
+        kernel.GetProcessAffinityMask.argtypes = [
+            wintypes.HANDLE, ctypes.POINTER(ctypes.c_size_t), ctypes.POINTER(ctypes.c_size_t)]
+        kernel.GetProcessAffinityMask.restype = wintypes.BOOL
+        kernel.IsProcessInJob.argtypes = [wintypes.HANDLE, wintypes.HANDLE, ctypes.POINTER(wintypes.BOOL)]
+        kernel.IsProcessInJob.restype = wintypes.BOOL
+        kernel.QueryInformationJobObject.argtypes = [
+            wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
+        kernel.QueryInformationJobObject.restype = wintypes.BOOL
+        if kernel.GetActiveProcessorGroupCount() != 1:
+            raise UnsupportedCPU("Windows multiple processor groups require an explicit allocation detector")
+        process = kernel.GetCurrentProcess()
+
+        def observe():
+            mask, system = ctypes.c_size_t(), ctypes.c_size_t()
+            if not kernel.GetProcessAffinityMask(process, ctypes.byref(mask), ctypes.byref(system)):
+                raise UnsupportedCPU("cannot query Windows process affinity")
+            member = wintypes.BOOL()
+            if not kernel.IsProcessInJob(process, None, ctypes.byref(member)):
+                raise UnsupportedCPU("cannot query Windows Job Object membership")
+            rate = None
+            if member.value:
+                data = (wintypes.DWORD * 2)()
+                if not kernel.QueryInformationJobObject(None, 15, ctypes.byref(data), ctypes.sizeof(data), None):
+                    raise UnsupportedCPU("cannot query visible Windows Job Object CPU rate")
+                rate = tuple(data)
+            return mask.value, system.value, rate
+
+        first = observe()
+        if first != observe():
+            raise UnsupportedCPU("Windows CPU allocation changed during observation")
+        return windows_record(*first, model=os.environ.get("PROCESSOR_IDENTIFIER") or
+                              host_platform.processor() or "unknown")
+    except (AttributeError, OSError) as exc:
+        raise UnsupportedCPU(f"Windows CPU allocation is not observable: {exc}") from exc
+
+
 def capacity():
     try:
         if sys.platform == "linux":
             return linux_capacity()
+        if sys.platform == "win32":
+            return windows_capacity()
         raise UnsupportedCPU(f"no reviewed allocation detector for {sys.platform}")
     except OSError as err:
         raise UnsupportedCPU(f"unable to inspect allocated CPU capacity: {err}") from err

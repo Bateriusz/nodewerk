@@ -1790,8 +1790,8 @@ _CI_BUILD_PARALLELISM = ContextVar("ci-native-export-build-parallelism", default
 @contextmanager
 def bounded_ci_native_build(jobs=CI_NATIVE_BUILD_JOBS):
     """Apply the validated per-build Ninja cap only inside a controlled CI proof."""
-    if type(jobs) is not int or jobs not in (1, 2, 4):
-        raise ValueError("controlled CMake jobs must be 1, 2, or 4")
+    if type(jobs) is not int or jobs < 1:
+        raise ValueError("controlled CMake jobs must be a positive integer")
     token = _CI_BUILD_PARALLELISM.set(jobs)
     try:
         yield
