@@ -1,0 +1,9 @@
+# Unified adaptive CI candidate
+
+Owner-requested one-PR CI optimization; no new issue or process-stage dependency. Baseline #221 (e3552881e5ffd788e9cca524d0e57fef42e1f48b) includes #214. The #219 preview code is integrated, preserving independent full qualification; its successful historical preview does not qualify the new tree. #217 informs partition boundaries; its dormant experimental manifests are not copied as if they were a verified Actions graph.
+
+## Executable graph
+
+For ordinary current-source plans, run independent compact authoring, native production and Work Graphs lanes when another expensive responsibility overlaps. The former lanes keep their original commands only for non-split plans, including historical deliveries; each selected new lane is a mandatory exact-plan receipt owner. Native production consumes the authenticated release-template through the existing early readiness interface, not a mutable build cache. Its payload is independently verified by the stock verifier. No proof predicates or numeric timeouts are weakened. Existing NW-55 raster and Python shards and NW-53 Linux worker admission are retained. The isolated small start004 preview remains diagnostic until full proof ownership is actually transferred and verified.
+
+No claim of a measured optimum or new hosted qualification. New lanes add runner provisioning and transfers; evaluate queue-inclusive wall time, runner seconds and full proof parity on comparable attempts before adoption. The original source-qualification and physical-validation claims remain distinct.

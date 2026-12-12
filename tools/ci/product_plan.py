@@ -285,6 +285,11 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
     jobs.update(dict.fromkeys(NATIVE_HARNESS_JOBS, groups["core"]))
     for role, name in NATIVE_WITNESSES.items():
         jobs[name] = native_witness_selected(record, role)
+    # Partition only when another expensive owner can overlap. Explicit
+    # delivery and historical plans retain their original same-host route.
+    jobs["windows-authoring-compact"] = profile == "none" and groups["compact"] and any(groups[k] for k in ("studio", "geometry", "reconstruction"))
+    jobs["windows-production-native"] = profile == "none" and groups["native"] and (groups["canonical"] or cube_player or groups["inspection"])
+    jobs["windows-native-work-graphs"] = profile == "none" and groups["work_graphs"] and (groups["core"] or groups["gpu"] or nw45_rounded_rect)
     record["id"]=digest(record)
     return record
 
@@ -412,7 +417,7 @@ def require_job(plan,needs,name):
         raise ValueError(f"{name}: missing or stale completion receipt")
     payloads=[]
     if name=="windows-production":
-        if plan["groups"]["native"]:
+        if plan["groups"]["native"] and not plan["jobs"].get("windows-production-native"):
             payloads.append(("product",None))
         if plan["cube_player"]:
             profiles=plan["cube_target"].get("profiles")
@@ -422,6 +427,8 @@ def require_job(plan,needs,name):
                 payloads.append(("cube",None))
         if plan["jobs"]["windows-nw23-proof"]:
             payloads.append(("nw23_input","nw23_input_id"))
+    elif name=="windows-production-native":
+        payloads.append(("product",None))
     elif name=="windows-nw23-proof":
         payloads.append(("comparison","comparison_id"))
     elif name==WHOLE_FILM_JOB:
