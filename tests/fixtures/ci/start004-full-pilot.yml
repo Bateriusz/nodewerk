@@ -96,7 +96,7 @@ jobs:
           const {data: attempt} = await github.rest.actions.getWorkflowRunAttempt({
             ...context.repo, run_id: context.runId, attempt_number: 1
           });
-          const expected = repo + '/' + worker + '@' + ref;
+          const expected = repo + '/' + worker + '@' + head;
           const links = attempt.referenced_workflows;
           const matched = Array.isArray(links) && links.length <= 5 ? links.filter(w => w.path === expected) : [];
           if (attempt.id !== context.runId || attempt.run_attempt !== 1 || attempt.event !== 'workflow_dispatch' ||
@@ -124,6 +124,7 @@ jobs:
       bunt_sha: ${{ steps.bunt_upload.outputs.artifact-digest }}
       start004_id: ${{ steps.start004_upload.outputs.artifact-id }}
       start004_sha: ${{ steps.start004_upload.outputs.artifact-digest }}
+      publication_ms: ${{ steps.upload_finish.outputs.elapsed_ms }}
     steps:
     - name: Record setup start before checkout or tooling
       shell: pwsh
@@ -179,10 +180,15 @@ jobs:
       if: always() && !cancelled() && steps.prepare.outcome == 'success'
       timeout-minutes: 4
       run: python -m tools.ci.start004_full_pilot seal
+    - name: Admit Bunt upload within the shared seal budget
+      id: admit_bunt
+      if: always() && !cancelled() && steps.seal.outcome != 'skipped'
+      timeout-minutes: 1
+      run: python -m tools.ci.start004_full_pilot admit-upload --owner bunt
     - name: Upload Bunt evidence
       id: bunt_upload
-      if: always() && !cancelled() && steps.seal.outcome != 'skipped'
-      timeout-minutes: 2
+      if: always() && !cancelled() && steps.admit_bunt.outcome == 'success'
+      timeout-minutes: ${{ fromJSON(steps.admit_bunt.outputs.minutes || '1') }}
       uses: actions/upload-artifact@v4
       with:
         name: bunt-start004-full-pilot-${{ github.run_id }}-${{ github.run_attempt }}
@@ -191,10 +197,15 @@ jobs:
         overwrite: false
         retention-days: 7
         compression-level: 0
+    - name: Admit start004 upload within the remaining shared seal budget
+      id: admit_start004
+      if: always() && !cancelled() && steps.seal.outcome != 'skipped'
+      timeout-minutes: 1
+      run: python -m tools.ci.start004_full_pilot admit-upload --owner start004
     - name: Upload start004 evidence
       id: start004_upload
-      if: always() && !cancelled() && steps.seal.outcome != 'skipped'
-      timeout-minutes: 2
+      if: always() && !cancelled() && steps.admit_start004.outcome == 'success'
+      timeout-minutes: ${{ fromJSON(steps.admit_start004.outputs.minutes || '1') }}
       uses: actions/upload-artifact@v4
       with:
         name: start004-start004-full-pilot-${{ github.run_id }}-${{ github.run_attempt }}
@@ -203,6 +214,14 @@ jobs:
         overwrite: false
         retention-days: 7
         compression-level: 0
+    - name: Attest elapsed seal and both upload actions
+      id: upload_finish
+      if: always() && !cancelled() && steps.seal.outcome != 'skipped'
+      timeout-minutes: 1
+      env:
+        BUNT_UPLOAD_RESULT: ${{ steps.bunt_upload.outcome }}
+        START004_UPLOAD_RESULT: ${{ steps.start004_upload.outcome }}
+      run: python -m tools.ci.start004_full_pilot finish-upload
 
   receive:
     name: Independently receive full evidence
@@ -210,12 +229,14 @@ jobs:
     if: >-
       ${{ !cancelled() && needs.authorize.result == 'success' &&
           (needs.produce.result == 'success' || needs.produce.result == 'failure') &&
-          needs.produce.outputs.bunt_id != '' && needs.produce.outputs.start004_id != '' }}
+          needs.produce.outputs.bunt_id != '' && needs.produce.outputs.start004_id != '' &&
+          needs.produce.outputs.publication_ms != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
       NW_START004_FULL_SCOPE: ${{ needs.authorize.outputs.scope }}
       FULL_PRODUCER_RESULT: ${{ needs.produce.result }}
+      FULL_PUBLICATION_MS: ${{ needs.produce.outputs.publication_ms }}
       BUNT_FULL_ID: ${{ needs.produce.outputs.bunt_id }}
       BUNT_FULL_SHA: ${{ needs.produce.outputs.bunt_sha }}
       START004_FULL_ID: ${{ needs.produce.outputs.start004_id }}

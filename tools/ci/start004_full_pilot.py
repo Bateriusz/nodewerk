@@ -285,6 +285,13 @@ def public_stages(state):
 
 
 def priority_failure(directory):
+    if directory.name == "bunt":
+        from tools.ci import start004_full_bunt as bunt
+
+        # A Bunt failure after native capture (e.g. independent-witness) may
+        # have no pending operand pointer. Keep every available stock raw,
+        # inside the role whitelist and Bunt's original archive limits.
+        return tuple(sorted(bunt.raw_inventory()))
     receipt = directory / "receipt.json"
     if not receipt.exists():
         return ()
@@ -302,21 +309,61 @@ def priority_failure(directory):
     return tuple(chosen)
 
 
+def start_publication(state, area, started):
+    check("seal" not in state["stages"], "a publication attempt cannot resume")
+    state["stages"]["seal"] = {"start": started, "state": "running"}
+    ar.write_json(state_path(area), state)
+
+
 def collect_failure(state, area):
     for stage in STAGES[:3]:
         if state["stages"].get(stage, {}).get("state") != "completed":
             note_failure(state, area, stage,
                          "incomplete-stage" if stage in state["stages"] else "previous-stage-missing")
             break
-    if state["first_failure"] is None:
-        # Seal is separately timed. Its failure is never promoted by later upload.
-        begin(state, area, "seal")
-    else:
-        state["stages"]["seal"] = {"start": time.monotonic(), "state": "running"}
-        ar.write_json(state_path(area), state)
 
 
-def seal(scope, area, state):
+def publication_elapsed(state, *, clock=time.monotonic):
+    started = state["stages"]["seal"]["start"]
+    elapsed = clock() - started
+    check(0 <= elapsed <= CAP["seal"], "shared seal/upload deadline exceeded")
+    return elapsed
+
+
+def admit_upload(state, area, owner, *, clock=time.monotonic):
+    check(owner in ar.ENVELOPES and (area/"sealed"/(owner+".zip")).is_file(),
+          "cannot upload missing pilot evidence")
+    remain = CAP["seal"] - publication_elapsed(state, clock=clock)
+    # Actions accepts whole minutes. Round down, leave five seconds for
+    # crossing the step boundary, and never raise the original per-upload cap.
+    minutes = min(2, int((remain - 5) // 60))
+    check(minutes >= 1, "too little of the shared seal/upload budget remains")
+    return minutes
+
+
+def finish_upload(state, results, *, clock=time.monotonic):
+    # This span starts before collecting any stop-data and includes guards,
+    # both actions, GitHub handoff overhead and the check itself.
+    elapsed = publication_elapsed(state, clock=clock)
+    check(tuple(results) == ("success", "success"), "both immutable upload actions did not succeed")
+    return int(elapsed * 1000)
+
+
+def emit_output(name, value):
+    with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as stream:
+        stream.write(f"{name}={value}\n")
+
+
+def upload_attestation(raw):
+    check(type(raw) is str and re.fullmatch(r"(?:0|[1-9][0-9]{0,5})", raw) and
+          int(raw) <= CAP["seal"] * 1000, "missing or late shared seal/upload attestation")
+    return int(raw)
+
+
+def seal(scope, area, state, *, started=None):
+    if started is None:
+        started = time.monotonic()
+    start_publication(state, area, started)
     collect_failure(state, area)
     output = area/"sealed"
     output.mkdir(exist_ok=False)
@@ -409,7 +456,7 @@ def verified_workflow_refs(scope, attempt):
     # preflight binds that exact recorded commit to the caller/worker blobs.
     links = attempt.get("referenced_workflows")
     check(type(links) is list and 0 < len(links) <= 5, "attempt lacks reusable-workflow provenance")
-    expected = f"{REPO}/{WORKER}@{REF}"
+    expected = f"{REPO}/{WORKER}@{scope['head']}"
     found = [row for row in links if row.get("path") == expected]
     check(len(found) == 1 and found[0].get("sha") == scope["head"] and found[0].get("ref") == REF,
           "provider did not bind the intended reusable worker at exact source")
@@ -540,18 +587,26 @@ def receive(scope, root, result):
     rb = complete_receipt(b/"receipt.json", scope, "nodewerk.bunt-raster-native")
     rs = complete_receipt(s/"receipt.json", scope, "nodewerk.start004-projection-native.v1")
     expected = ar.read_json(b/"pilot-custody.json")
+    dxc_entry = ar.read_json(b/"toolchain.json")["files"]["dxc.exe"]
     check(ar.closed(expected, ("bootstrap", "bunt_receipt", "toolchain", "reader", "fixture", "dxc")) and
           all(ar.match(ar.HEX, v) for v in expected.values()) and expected == ar.read_json(s/"pilot-custody.json") and
           expected["bunt_receipt"] == rs["shared_reader_receipt_sha256"] ==
           ar.file_digest(b/"receipt.json", ar.METADATA)["sha256"] and
           expected["bootstrap"] == ar.file_digest(b/"bootstrap-provenance.json", ar.METADATA)["sha256"] and
           expected["toolchain"] == rb["toolchain_sha256"] == ar.file_digest(b/"toolchain.json", ar.METADATA)["sha256"] and
-          expected["dxc"] == rs["dxc_sha256"] == ar.read_json(b/"toolchain.json")["files"]["dxc.exe"]["sha256"] and
+          expected["dxc"] == rs["dxc_sha256"] == dxc_entry["sha256"] and
           expected["reader"] == rs["reader_sha256"] == rb["reader"]["sha256"] and
           expected["fixture"] == rb["fixture"]["sha256"] and rs["shared_raster_status"] == "passed" and
           rb["adapter"] == rs["adapter"], "Bunt and start004 exact Windows custody split")
-    return {"outcome": "verified-provider-content-only", "bunt": bunt.verify(b, rb), "start004": start004.verify(s, rs),
-            "custody": expected}
+    middle = bunt.verify(b, rb)  # independently verifies pinned toolchain and exact safe Windows executable.
+    pilot_root = bunt.anchored(rb["reader"]["path"], "bunt-reader-build/nodewerk-studio-preview.exe")
+    nw04_root = bunt.anchored(rb["fixture"]["path"],
+                            "clang-cl-dev/staging/package_player/nw_package_player_fixture.exe")
+    check(pilot_root.name == "start004-full-pilot" and nw04_root == pilot_root,
+          "Bunt reader and fixture paths do not bind the same Windows pilot root")
+    final = start004.verify(s, rs, dxc_executable=dxc_entry["path"],
+                            windows_output=str(pilot_root/"start004"))
+    return {"outcome": "verified-provider-content-only", "bunt": middle, "start004": final, "custody": expected}
 
 
 def verify(scope, area):
@@ -561,6 +616,7 @@ def verify(scope, area):
     preflight(scope)
     result = os.environ["FULL_PRODUCER_RESULT"]
     check(result in ("success", "failure"), "failed/cancelled producer without verifiable archives")
+    publication_ms = upload_attestation(os.environ.get("FULL_PUBLICATION_MS"))
     transfer_left = 300 - observed_elapsed("FULL_RECEIVE_STARTED", 300)
     jobs, artifacts = provider_download(scope, area, result, time.monotonic() + transfer_left)
     began = time.monotonic()
@@ -574,7 +630,7 @@ def verify(scope, area):
           "source/job identity or artifact freshness moved during verification")
     ar.write_json(area/"verifier.json", {"format": "nodewerk.start004-full-pilot-receiver.v1",
                    "scope": scope, "producer_job": jobs[0], "receiver_job": jobs[1],
-                   "source_artifacts": artifacts, **value})
+                   "source_artifacts": artifacts, "publication_ms": publication_ms, **value})
     check((area/"verifier.json").stat().st_size <= ar.MIB, "verifier receipt exceeds bound")
     return value["outcome"] == "verified-provider-content-only"
 
@@ -582,11 +638,14 @@ def verify(scope, area):
 def main(argv=None):
     cli = argparse.ArgumentParser(description=__doc__)
     commands = cli.add_subparsers(dest="command", required=True)
-    for name in ("prepare", "setup", "bunt", "start004", "seal", "verify"):
+    for name in ("prepare", "setup", "bunt", "start004", "seal", "admit-upload", "finish-upload", "verify"):
         command = commands.add_parser(name)
         if name in ("setup", "bunt", "start004"):
             command.add_argument("--dxc", required=True, type=Path)
+        elif name == "admit-upload":
+            command.add_argument("--owner", choices=tuple(ar.ENVELOPES), required=True)
     args = cli.parse_args(argv)
+    entered = time.monotonic()
     scope, area = scope_from_environment(), scratch()
     if args.command == "verify":
         return 0 if verify(scope, area) else 1
@@ -596,7 +655,14 @@ def main(argv=None):
     check(sys.platform == "win32", "actual Windows producer required")
     state = state_for(scope, area)
     if args.command == "seal":
-        return 0 if seal(scope, area, state) else 1
+        return 0 if seal(scope, area, state, started=entered) else 1
+    if args.command == "admit-upload":
+        emit_output("minutes", admit_upload(state, area, args.owner))
+        return 0
+    if args.command == "finish-upload":
+        elapsed = finish_upload(state, (os.environ["BUNT_UPLOAD_RESULT"], os.environ["START004_UPLOAD_RESULT"]))
+        emit_output("elapsed_ms", elapsed)
+        return 0
     stage = args.command
     if stage != "setup":
         begin(state, area, stage)

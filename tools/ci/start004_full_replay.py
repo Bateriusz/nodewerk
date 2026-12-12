@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import replace
-from io import BytesIO
 import math
 from pathlib import Path, PureWindowsPath
 import tempfile
@@ -152,7 +151,55 @@ def _sources_and_packages(root, receipt):
     return originals, legacy, models, shaders, ids, stems, inventories
 
 
-def _shader_bytes(folder, shader, stem, dxc_path, *, expected=None):
+def _bind_dxc_commands(root, dxc_executable, windows_output):
+    """Bind retained command tools and full dump operands to their Windows owner."""
+    from tools.ci.start004_full_bunt import safe_windows
+
+    trusted = safe_windows(dxc_executable, "dxc.exe")
+    output = safe_windows(windows_output)
+    role_folders = {"direct-role-26", "direct-role-27", "linked-role-54", "linked-role-55",
+                    *(f"actual-color-spatial-role-{slot}" for slot in range(28, 35)),
+                    *(f"actual-color-linked-spatial-role-{slot}" for slot in range(56, 63)),
+                    *(f"{role}-output-role-{slot}{suffix}"
+                      for role, slot in (("legacy-color", 28), ("legacy-color-linked", 56))
+                      for suffix in ("", "/tree-reference"))}
+    mutations = {"negative-clock", "negative-whole-period"}
+    expected = {f"{role}-compile.log": 6 for role in SOURCES}
+    expected.update({f"{folder}/compile.log": 0 for folder in role_folders | mutations})
+    expected.update({f"{folder}/dump.txt": 0 for folder in role_folders})
+    found = {path.relative_to(root).as_posix() for path in root.rglob("*")
+             if path.name in ("compile.log", "dump.txt") or path.name.endswith("-compile.log")}
+    require(found == set(expected), "Windows compiler/dump command inventory differs")
+    for filename, executable_index in expected.items():
+        lines = read(root / filename).splitlines()
+        require(bool(lines), "missing Windows compiler/dump command header")
+        cmd = journal._json(lines[0])
+        require(type(cmd) is list and executable_index < len(cmd), "invalid Windows compiler/dump command header")
+        if executable_index:
+            role = filename.removesuffix("-compile.log")
+            source_tail = ("source", role, stock.MASTER) if role.endswith("linked") else (
+                "source", role + ".nwgraph")
+            require(len(cmd) == 11 and cmd[2] == "compile-package" and
+                    cmd[5:6] == ["--dxc"] and cmd[7] == "--report" and cmd[9] == "--cache-dir" and
+                    safe_windows(cmd[1]).parts[-2:] == ("tools", "nodewerkc.py") and
+                    safe_windows(cmd[3]).parts[-len(source_tail):] == source_tail and
+                    safe_windows(cmd[4]).name == role + ".nwp" and
+                    safe_windows(cmd[8]).name == role + "-compile.json" and
+                    safe_windows(cmd[10]).name == "shader-cache",
+                    "ordinary package command differs from its fixed stock role")
+        # Case folding is normal for Windows path identity; no traversal,
+        # slash/UNC, relative, or ADS aliases pass safe_windows.
+        require(safe_windows(cmd[executable_index], "dxc.exe") == trusted,
+                "start004 DXC executable differs from independently verified Bunt toolchain")
+        if filename.endswith("/dump.txt"):
+            relative = filename.removesuffix("/dump.txt").split("/")
+            expected_operand = output.joinpath(*relative, "actual.dxil")
+            require(len(cmd) == 3 and cmd[1] == "-dumpbin" and
+                    safe_windows(cmd[2], "actual.dxil") == expected_operand,
+                    "start004 dump operand is outside its authenticated exact Windows role path")
+
+
+def _shader_bytes(folder, shader, stem, *, expected=None):
     from raster_shader_verify import layout
 
     require(windows_text(read(folder / (stem + ".hlsl")), shader.hlsl.encode()),
@@ -169,11 +216,10 @@ def _shader_bytes(folder, shader, stem, dxc_path, *, expected=None):
     same(command[1:], ["-T", shader.target, "-E", shader.entry_point, "-HV", "2021", "-O2",
                         "-Qstrip_reflect", "-Qstrip_debug", "-Fo", stem + ".dxil", stem + ".hlsl"],
          "Windows replay command does not bind source/target")
-    dxc_path.add(command[0])
     return blob
 
 
-def _verified_ir(folder, shader, blob, dxc_path):
+def _verified_ir(folder, shader, blob):
     from raster_shader_verify import layout, program
 
     stock.require_role_bytes(blob, read(folder / "actual.dxil"))
@@ -185,19 +231,18 @@ def _verified_ir(folder, shader, blob, dxc_path):
             command[1] == "-dumpbin" and PureWindowsPath(command[0]).name.lower() == "dxc.exe" and
             type(command[2]) is str and PureWindowsPath(command[2]).parts[-2:] ==
             (folder.name, "actual.dxil"), "Windows dump command is not for the replayed role")
-    dxc_path.add(command[0])
     return program(lines[1], "windows", digest, entry=shader.entry_point, target=shader.target,
                    group=shader.thread_group, family=shader.family)
 
 
-def _windows_role(folder, shader, stem, blob, dxc_path):
-    _shader_bytes(folder, shader, stem, dxc_path, expected=blob)
-    ir = _verified_ir(folder, shader, blob, dxc_path)
+def _windows_role(folder, shader, stem, blob):
+    _shader_bytes(folder, shader, stem, expected=blob)
+    ir = _verified_ir(folder, shader, blob)
     return dict(hlsl_sha256=shader.hlsl_sha256, windows_dxil_sha256=stock.sha(blob),
                 checked_ir_sha256=stock.sha(ir), entry=shader.entry_point, target=shader.target)
 
 
-def _output_roles(root, receipt, legacy, models, shaders, dxc_path):
+def _output_roles(root, receipt, legacy, models, shaders):
     from film_screen_layers_hlsl import shader_source
 
     measured = receipt["windows_output_roles"]
@@ -225,8 +270,8 @@ def _output_roles(root, receipt, legacy, models, shaders, dxc_path):
             ("compact", folder, shader, "compact", record.blob, layer),
             ("tree_reference", folder / "tree-reference", baseline, "tree", None, None),
         ):
-            blob = _shader_bytes(where, source, stem, dxc_path, expected=expected)
-            ir = _verified_ir(where, source, blob, dxc_path)
+            blob = _shader_bytes(where, source, stem, expected=expected)
+            ir = _verified_ir(where, source, blob)
             timing = row[field].get("dxc_compile_wall_ms")
             require(type(timing) in (float, int) and math.isfinite(timing) and
                     0 <= timing <= stock.WORK_SECONDS * 1000, "invalid Windows-only compiler duration")
@@ -237,19 +282,18 @@ def _output_roles(root, receipt, legacy, models, shaders, dxc_path):
 
 
 def _role_replays(root, receipt, originals, legacy, models, shaders, ids, stems, inventories):
-    dxc_path = set()
-    _output_roles(root, receipt, legacy, models, shaders, dxc_path)
+    _output_roles(root, receipt, legacy, models, shaders)
     controls, mutations = stock.source_role_negatives(legacy, originals, shaders["direct"][ids["direct"][0] - 1].hlsl)
     roles = []
     for role in ("direct", "linked"):
         for slot in ids[role]:
             result = _windows_role(root / f"{role}-role-{slot}", shaders[role][slot - 1], stems[role][slot],
-                                   models[role].shaders[slot - 1].blob, dxc_path)
+                                   models[role].shaders[slot - 1].blob)
             roles.append(dict(role=role, shader_id=slot, **result))
     same(receipt["windows_roles"], roles, "replayed material role ledger differs")
     tracked = models["direct"].shaders[ids["direct"][0] - 1].blob
     for control, (name, shader) in zip(controls, mutations, strict=True):
-        mutated = _shader_bytes(root / f"negative-{name}", shader, stems["direct"][ids["direct"][0]], dxc_path)
+        mutated = _shader_bytes(root / f"negative-{name}", shader, stems["direct"][ids["direct"][0]])
         stock.reject_role_mutation(tracked, mutated)
         control.update(windows_dxil_sha256=stock.sha(mutated), compiled_role_rejected=True)
     static_id = next(i for i, shader in enumerate(shaders["direct"], 1)
@@ -275,7 +319,7 @@ def _role_replays(root, receipt, originals, legacy, models, shaders, ids, stems,
         for slot in slots:
             stem = stems[role][slot]
             result = _windows_role(root / f"{role}-spatial-role-{slot}", shaders[role][slot - 1], stem,
-                                   model.shaders[slot - 1].blob, dxc_path)
+                                   model.shaders[slot - 1].blob)
             spatial.append(dict(role=role, shader_id=slot, stem=stem, **result))
         target, donor = slots[1:3]
         left, right = model.shaders[target - 1], model.shaders[donor - 1]
@@ -286,8 +330,76 @@ def _role_replays(root, receipt, originals, legacy, models, shaders, ids, stems,
                                  stock.require_role_bytes(left.blob, candidate.shaders[target - 1].blob))))
     same(receipt["unchanged_source_roles"], correspondence, "live source correspondence ledger differs")
     same(receipt["windows_spatial_roles"], spatial, "replayed Windows spatial ledger differs")
-    require(len(dxc_path) == 1, "multiple DXC attestations in the same Windows proof")
     return controls
+
+
+def _wait_pairs(raw):
+    """Parse every numeric observation in order; an earlier failure cannot vanish."""
+    require(not raw or raw.endswith(b"\n"), "incomplete Windows fence diagnostic")
+    pending, pairs = None, []
+    for line in raw.splitlines():
+        require(len(line) <= journal.MAX_LINE, "oversized Windows fence diagnostic")
+        require(not line.startswith((b"NW_NATIVE_DEVICE_REMOVAL=", journal.TRUNCATED)),
+                "device removal or truncated Windows fence diagnostic")
+        if not line.startswith(b"NW_NATIVE_FENCE"):
+            continue
+        begin = line.startswith(journal.BEGIN.encode("ascii"))
+        row = journal.parse_record(line.decode("ascii"), begin=begin)
+        require(row is not None, "malformed Windows fence diagnostic")
+        if begin:
+            require(pending is None, "nested Windows fence wait")
+            pending = row
+            continue
+        require(pending is not None and
+                all(row[key] == pending[key] for key in ("stage", "target", "timeout_ms")),
+                "Windows fence wait return differs from its start")
+        pairs.append((pending, row))
+        pending = None
+    require(pending is None, "unreturned Windows fence wait")
+    return pairs
+
+
+def _check_successful_wait(begin, result):
+    u64max, hresult_failure = (1 << 64) - 1, 1 << 31
+    require(result["exit"] == 0 and result["timeout_ms"] == stock.FENCE_MS and
+            0 <= result["reason"] < hresult_failure and
+            result["pre_known"] == result["post_known"] == 1 and
+            0 < result["target"] < u64max and
+            result["pre"] < u64max and max(result["pre"], result["target"]) <= result["post"] < u64max,
+            "Windows fence attestation failed or reports device removal")
+    needs_wait = int(result["pre"] < result["target"])
+    require(result["event_called"] == result["wait_called"] == needs_wait and
+            0 <= result["event_hr"] < hresult_failure and (needs_wait or result["event_hr"] == 0) and
+            result["wait"] == result["wait_error"] == 0,
+            "Windows fence registration or return contradicts stock successful retirement")
+    require(begin["qpc_known"] == begin["frequency_known"] == 1 and
+            0 < begin["qpc_frequency"] == result["qpc_frequency"] and
+            0 < begin["qpc"] == result["qpc_before"] <= result["qpc_after"] < (1 << 63),
+            "inconsistent Windows fence QPC observations")
+
+
+def _check_fence_windows(stderr, offsets):
+    """Bind exactly one successful frame wait to each submit; parse shutdown separately."""
+    require(bool(offsets) and not _wait_pairs(stderr[:offsets[0]]),
+            "Windows fence wait appeared before the first render")
+    previous, frequency = 0, None
+    for ordinal, (start, stop) in enumerate(zip(offsets, (*offsets[1:], len(stderr)), strict=True)):
+        pairs = _wait_pairs(stderr[start:stop])
+        frame = [pair for pair in pairs if pair[0]["stage"] == "frame_wait"]
+        cleanup = pairs[1:]
+        require(len(frame) == 1 and pairs[0] == frame[0] and
+                (ordinal == len(offsets) - 1 or not cleanup),
+                "expected exactly one Windows frame fence pair per render")
+        # A stock shutdown/release may wait multiple live frame slots. These
+        # records must follow the final frame and cannot substitute for it.
+        order = ["shutdown_wait", "release_platform_wait"]
+        stages = [order.index(begin["stage"]) for begin, _ in cleanup]
+        require(stages == sorted(stages), "Windows shutdown/release wait order differs")
+        for begin, result in pairs:
+            _check_successful_wait(begin, result)
+            require(begin["qpc"] >= previous and frequency in (None, begin["qpc_frequency"]),
+                    "Windows fence QPC differs across session records")
+            previous, frequency = result["qpc_after"], begin["qpc_frequency"]
 
 
 def _journal(root, role, ticks, package):
@@ -299,17 +411,7 @@ def _journal(root, role, ticks, package):
     require(len(entries) == 2 * len(ticks) + 2 and pending is None and acks == list(ticks)
             and submitted == len(ticks), "stock command journal is not a complete session")
     same(entries[-1], {"event": "quit", "kind": "normal"}, "session did not issue exactly one normal quit")
-    for ordinal, row in enumerate(entries[1:-1:2]):
-        begin = row["stderr_start"]
-        stop = entries[3 + ordinal * 2]["stderr_start"] if ordinal + 1 < len(ticks) else len(stderr)
-        first, returned, incomplete = journal._render_wait_records(
-            BytesIO(stderr[begin:stop]))
-        require(not incomplete and first is not None and returned is not None,
-                "missing or incomplete Windows fence attestation")
-        result = journal.parse_record(returned, begin=False)
-        require(result["exit"] == 0 and result["timeout_ms"] == stock.FENCE_MS
-                and result["post_known"] == 1 and result["post"] >= result["target"],
-                "Windows fence attestation did not retire the stock capture")
+    _check_fence_windows(stderr, tuple(row["stderr_start"] for row in entries[1:-1:2]))
 
 
 def _frames(root, receipt, controls):
@@ -390,11 +492,12 @@ def _frames(root, receipt, controls):
     same(receipt["negative_controls"], controls, "source/role/Tick negative ledger differs")
 
 
-def verify(root: Path, receipt: dict):
+def verify(root: Path, receipt: dict, *, dxc_executable: str, windows_output: str):
     """Raise for any mismatched evidence; return facts for separate attempt binding.
 
     The caller must bind the supplied *closed* receipt to the authorized job,
-    exact source and same-host Bunt proof. Successful offline replay alone is
+    exact source and same-host Bunt proof, and supply its independently verified
+    DXC executable path. Successful offline replay alone is
     never evidence that a Windows attempt or a physical validation occurred.
     """
     require(root.is_absolute() and root.is_dir() and root == root.resolve(),
@@ -415,6 +518,7 @@ def verify(root: Path, receipt: dict):
     same(receipt["actual_color"], dict(direct_tick=stock.DIRECT[0], linked_tick=stock.LINKED[0],
          rgb8=[248, 248, 249], rgb8_meaning="inherited late source multiplier after the v3 filter"),
          "current product color controls differ")
+    _bind_dxc_commands(root, dxc_executable, windows_output)
     controls = _role_replays(root, receipt, *_sources_and_packages(root, receipt))
     _frames(root, receipt, controls)
     return dict(frames=stock.FRAME_LIMIT, sessions=len(stock.ROLES), packages=len(SOURCES),

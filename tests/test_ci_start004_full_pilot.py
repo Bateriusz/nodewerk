@@ -36,7 +36,7 @@ def fixtures():
                    display_title=worker.expected_run_name(SCOPE), actor={"login": "Bateriusz"},
                    triggering_actor={"login": "Bateriusz"}, repository={"id": worker.REPO_ID},
                    head_repository={"id": worker.REPO_ID}, status="in_progress", conclusion=None,
-                   referenced_workflows=[dict(path=f"{worker.REPO}/{worker.WORKER}@{worker.REF}",
+                   referenced_workflows=[dict(path=f"{worker.REPO}/{worker.WORKER}@{SCOPE['head']}",
                                               ref=worker.REF, sha=SCOPE["head"])])
     job = dict(run_id=123, run_attempt=1, head_sha=SCOPE["head"])
     jobs = {"total_count": 2, "jobs": [
@@ -81,7 +81,7 @@ def test_closed_scope(role, value):
 
 
 @pytest.mark.parametrize("mutation", ["moved-base", "ready", "rerun", "missing-link", "wrong-worker",
-                                      "duplicate", "too-many", "cancelled", "mixed-prior-jobs", "wrong-job-conclusion"])
+                                      "branch-suffix", "wrong-ref", "duplicate", "too-many", "cancelled", "mixed-prior-jobs", "wrong-job-conclusion"])
 def test_provider_requires_current_exact_attempt_and_two_expected_jobs(mutation):
     original = fixtures()
     assert worker.admitted_attempt(SCOPE, original, "success") == (1, 2)
@@ -96,6 +96,10 @@ def test_provider_requires_current_exact_attempt_and_two_expected_jobs(mutation)
         del a["referenced_workflows"]
     elif mutation == "wrong-worker":
         a["referenced_workflows"][0]["sha"] = SCOPE["base"]
+    elif mutation == "branch-suffix":
+        a["referenced_workflows"][0]["path"] = f"{worker.REPO}/{worker.WORKER}@{worker.REF}"
+    elif mutation == "wrong-ref":
+        a["referenced_workflows"][0]["ref"] = "refs/heads/main"
     elif mutation == "duplicate":
         j["jobs"].append(j["jobs"][0])
         j["total_count"] += 1
@@ -259,6 +263,9 @@ def test_fixture_authorizer_uses_exact_mock_provider_contract():
       console.log(JSON.stringify(await run({{}})));
       try {{ await run({{preview_merge:scope.merge}}); process.exitCode = 2; }}
       catch (error) {{ if (!/Unapproved/.test(error.message)) throw error; }}
+      attemptResult.referenced_workflows[0].path = scope.repository + '/{worker.WORKER}@' + scope.ref;
+      try {{ await run({{}}); process.exitCode = 4; }}
+      catch (error) {{ if (!/Unbound/.test(error.message)) throw error; }}
     }})().catch(err => {{ console.error(err); process.exitCode = 3; }});
     """
     child = subprocess.run([node, "-e", script], capture_output=True, timeout=15, check=True)
@@ -275,8 +282,154 @@ def test_receiving_entry_does_not_seal_if_provider_context_drifts(tmp_path, monk
     monkeypatch.setattr(worker, "receive", lambda *args: {"outcome": "verified-provider-content-only"})
     monkeypatch.setattr(worker, "provider_context", lambda *args: (1, 3))
     monkeypatch.setenv("FULL_PRODUCER_RESULT", "success")
+    monkeypatch.setenv("FULL_PUBLICATION_MS", "450000")
     monkeypatch.setenv("FULL_RECEIVE_STARTED", str(int(time.time()*1000)))
     area = tmp_path / "receive"
     with pytest.raises(ValueError, match="identity or artifact freshness moved"):
         worker.verify(SCOPE, area)
     assert not (area/"verifier.json").exists()
+
+
+def test_shared_seal_window_includes_late_second_upload(tmp_path):
+    sealed = tmp_path/"sealed"
+    sealed.mkdir()
+    for owner in ar.ENVELOPES:
+        (sealed/(owner+".zip")).touch()
+    state = {"scope": SCOPE, "stages": {}, "first_failure": None}
+    worker.start_publication(state, tmp_path, 200.)
+    assert worker.admit_upload(state, tmp_path, "bunt", clock=lambda: 445.) == 2
+    # Setup, first upload and handoff do not renew the second upload.
+    assert worker.admit_upload(state, tmp_path, "start004", clock=lambda: 570.) == 1
+    with pytest.raises(ValueError, match="too little"):
+        worker.admit_upload(state, tmp_path, "start004", clock=lambda: 590.)
+    assert worker.finish_upload(state, ("success", "success"), clock=lambda: 649.5) == 449500
+    with pytest.raises(ValueError, match="shared seal/upload deadline"):
+        worker.finish_upload(state, ("success", "success"), clock=lambda: 650.001)
+    with pytest.raises(ValueError, match="did not succeed"):
+        worker.finish_upload(state, ("success", "failure"), clock=lambda: 645.)
+    assert worker.upload_attestation("450000") == 450000
+    with pytest.raises(ValueError, match="late"):
+        worker.upload_attestation("450001")
+
+
+def test_stopped_bunt_independent_witness_keeps_all_confined_raws(tmp_path):
+    b, start = tmp_path/"bunt", tmp_path/"start004"
+    b.mkdir()
+    start.mkdir()
+    for name in bunt.raw_inventory():
+        file = b/name
+        file.parent.mkdir(exist_ok=True, parents=True)
+        file.write_bytes(bytes(ar.SMALL))
+    (b/"foreign.rgba32f").write_bytes(b"not a stock member")
+    ar.write_json(b/"receipt.json", {"phase": "independent-witness", "status": "stopped",
+                                   "frames_submitted": 30, "frames_captured": 30})
+    observed = {"setup": STAGES["setup"], "bunt": {"state": "stopped", "duration_ms": None}}
+    failure = dict(stage="bunt", kind="stock-nonzero")
+    for role, src in (("bunt", b), ("start004", start)):
+        ar.seal(src, tmp_path/(role+".zip"), role, scope=SCOPE, stages=observed,
+                first_failure=failure, priority=worker.priority_failure(src))
+    assert worker.receive(SCOPE, tmp_path, "failure")["first_failure"] == failure
+    decoded = tmp_path/"bunt-decoded"
+    assert {p.relative_to(decoded).as_posix() for p in decoded.rglob("*.rgba32f")} == bunt.raw_inventory()
+    for role in ar.ENVELOPES:
+        (tmp_path/(role+"-decoded")).rename(tmp_path/(role+"-checked"))
+    with pytest.raises(ValueError, match="stopped"):
+        worker.receive(SCOPE, tmp_path, "success")
+
+
+def test_replay_checks_dxc_path_on_ordinary_shader_and_dump_commands(tmp_path):
+    import json
+    from pathlib import PureWindowsPath
+
+    trusted = r"C:\Tools\DXC\dxc.exe"
+    windows_output = PureWindowsPath(r"D:\staged")
+    reports = {}
+    folders = {"direct-role-26", "direct-role-27", "linked-role-54", "linked-role-55",
+               *(f"actual-color-spatial-role-{slot}" for slot in range(28, 35)),
+               *(f"actual-color-linked-spatial-role-{slot}" for slot in range(56, 63)),
+               *(f"{role}-output-role-{slot}{suffix}"
+                 for role, slot in (("legacy-color", 28), ("legacy-color-linked", 56))
+                 for suffix in ("", "/tree-reference"))}
+    for role in full.SOURCES:
+        source = windows_output/"source"
+        source = source/role/full.stock.MASTER if role.endswith("linked") else source/(role+".nwgraph")
+        reports[f"{role}-compile.log"] = [r"C:\Python\python.exe", r"D:\repo\tools\nodewerkc.py",
+                                          "compile-package", str(source), fr"D:\staged\{role}.nwp",
+                                          "--dxc", trusted.lower(), "--report", fr"D:\staged\{role}-compile.json",
+                                          "--cache-dir", r"D:\staged\shader-cache"]
+    for folder in folders | {"negative-clock", "negative-whole-period"}:
+        reports[f"{folder}/compile.log"] = [trusted, "-T"]
+    for folder in folders:
+        reports[f"{folder}/dump.txt"] = [trusted, "-dumpbin",
+                                           str(windows_output.joinpath(*folder.split("/"), "actual.dxil"))]
+    for name, args in reports.items():
+        dest = tmp_path/name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(json.dumps(args)+"\n")
+    full._bind_dxc_commands(tmp_path, trusted, str(windows_output))
+    for name, index in (("direct-compile.log", 6), ("direct-role-26/compile.log", 0),
+                        ("direct-role-26/dump.txt", 0)):
+        args = reports[name].copy()
+        args[index] = r"C:\Other\DXC\dxc.exe"  # same name, everything except the executable path unchanged
+        (tmp_path/name).write_text(json.dumps(args)+"\n")
+        with pytest.raises(ValueError, match="differs from independently verified Bunt toolchain"):
+            full._bind_dxc_commands(tmp_path, trusted, str(windows_output))
+        (tmp_path/name).write_text(json.dumps(reports[name])+"\n")
+
+    # Uniform foreign tool substitution must also fail; agreeing on a
+    # foreign dxc.exe does not become an independently verified path.
+    foreign = r"C:\Other\DXC\dxc.exe"
+    for name, args in reports.items():
+        replaced = [foreign if item.lower() == trusted.lower() else item for item in args]
+        (tmp_path/name).write_text(json.dumps(replaced)+"\n")
+    with pytest.raises(ValueError, match="differs from independently verified Bunt toolchain"):
+        full._bind_dxc_commands(tmp_path, trusted, str(windows_output))
+    for name, args in reports.items():
+        (tmp_path/name).write_text(json.dumps(args)+"\n")
+
+    # An identical role suffix under foreign scratch cannot be accepted.
+    for folder in ("direct-role-26", "legacy-color-output-role-28/tree-reference",
+                   "legacy-color-linked-output-role-56/tree-reference"):
+        name = f"{folder}/dump.txt"
+        args = reports[name].copy()
+        args[-1] = str(PureWindowsPath(r"X:\foreign").joinpath(*folder.split("/"), "actual.dxil"))
+        (tmp_path/name).write_text(json.dumps(args)+"\n")
+        with pytest.raises(ValueError, match="outside its authenticated exact Windows role path"):
+            full._bind_dxc_commands(tmp_path, trusted, str(windows_output))
+        (tmp_path/name).write_text(json.dumps(reports[name])+"\n")
+
+
+def _stock_numeric_wait(stage="frame_wait", target=12, qpc=90, **mutations):
+    before = dict(stage=stage, target=target, timeout_ms=5000, qpc=qpc, qpc_known=1,
+                  qpc_frequency=10000000, frequency_known=1)
+    waited = int(stage == "frame_wait")
+    after = dict(stage=stage, target=target, exit=0, timeout_ms=5000, pre=target-waited, pre_known=1,
+                 post=target, post_known=1, event_called=waited, event_hr=0, wait_called=waited,
+                 wait=0, wait_error=0, qpc_before=qpc, qpc_after=qpc+20, qpc_frequency=10000000, reason=0)
+    after.update(mutations)
+    encode = lambda label, row: (label + " ".join(f"{k}:{v}" for k, v in row.items()) + "\n").encode()
+    return encode("NW_NATIVE_FENCE_BEGIN=", before) + encode("NW_NATIVE_FENCE=", after)
+
+
+def test_one_exact_successful_frame_wait_with_separate_normal_shutdown():
+    setup = b"NW_NATIVE_DRED_SETUP=hr:0x00000000\n"
+    first = _stock_numeric_wait(qpc=90)
+    second = _stock_numeric_wait(target=13, qpc=111)
+    last = _stock_numeric_wait("shutdown_wait", target=14, qpc=135)
+    full._check_fence_windows(setup+first+second+last, (len(setup), len(setup+first)))
+
+
+@pytest.mark.parametrize("mutations", [
+    {"post": 2**64-1}, {"reason": "0x887A0005"}, {"qpc_after": 89},
+    {"qpc_before": 91}, {"qpc_frequency": 10000001}, {"wait": "0x00000102"},
+])
+def test_replay_rejects_malformed_or_failed_stock_frame_wait(mutations):
+    with pytest.raises(ValueError):
+        full._check_fence_windows(_stock_numeric_wait(**mutations), (0,))
+
+
+def test_later_success_cannot_replace_earlier_failed_frame_wait():
+    earlier = _stock_numeric_wait(exit=2, wait="0x00000102")
+    latter = _stock_numeric_wait(target=13, qpc=120)
+    with pytest.raises(ValueError, match="exactly one"):
+        full._check_fence_windows(earlier+latter, (0,))
