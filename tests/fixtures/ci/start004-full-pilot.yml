@@ -1,0 +1,253 @@
+# Non-activating actionlint fixture. Do not copy/register without separate adoption.
+name: exact Draft 219 start004 full pilot fixture
+'on':
+  workflow_call:
+    inputs:
+      pr:
+        type: string
+        required: true
+      head:
+        type: string
+        required: true
+      base:
+        type: string
+        required: true
+      merge:
+        type: string
+        required: true
+      tree:
+        type: string
+        required: true
+      qualified_run:
+        type: string
+        required: true
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+env:
+  GIT_CONFIG_COUNT: 1
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  authorize:
+    name: Authorize exact Draft pilot before candidate code
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      scope: ${{ steps.check.outputs.scope }}
+      merge: ${{ steps.check.outputs.merge }}
+    steps:
+    - name: Authenticate immutable caller and checkout identity
+      id: check
+      uses: actions/github-script@v7
+      env:
+        PR_NUMBER: ${{ inputs.pr }}
+        CANDIDATE_HEAD: ${{ inputs.head }}
+        BASE_SHA: ${{ inputs.base }}
+        MERGE_SHA: ${{ inputs.merge }}
+        TREE_SHA: ${{ inputs.tree }}
+        LEGACY: ${{ inputs.qualified_run }}
+        TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+      with:
+        script: |
+          const repo = 'Bateriusz/nodewerk', repository_id = 1451966100;
+          const ref = 'refs/heads/nw-44/start004-small-witness';
+          const caller = '.github/workflows/qualification-artifacts.yml';
+          const worker = '.github/workflows/start004-full-pilot.yml';
+          const input = context.payload.inputs;
+          const {PR_NUMBER: number, CANDIDATE_HEAD: head, BASE_SHA: base, MERGE_SHA: merge, TREE_SHA: tree, LEGACY: legacy} = process.env;
+          const sha = x => typeof x === 'string' && /^[0-9a-f]{40}$/.test(x);
+          const id = x => typeof x === 'number' && Number.isSafeInteger(x) && x > 0;
+          if (context.eventName !== 'workflow_dispatch' || context.payload.repository?.id !== repository_id ||
+              context.payload.repository?.full_name !== repo ||
+              context.actor !== 'Bateriusz' || process.env.TRIGGERING_ACTOR !== context.actor ||
+              process.env.GITHUB_WORKFLOW_REF !== repo + '/' + caller + '@' + ref ||
+              process.env.GITHUB_WORKFLOW_SHA !== context.sha ||
+              context.ref !== ref || context.sha !== head ||
+              number !== '219' || legacy !== '' || input?.profile !== 'start004-full-pilot' ||
+              input?.pr !== number || input?.source !== head || input?.full_base !== base ||
+              input?.full_merge !== merge || input?.full_tree !== tree || input?.qualified_run !== '' ||
+              input?.preview_base !== '' || input?.preview_merge !== '' || input?.preview_tree !== '' ||
+              ![head, base, merge, tree].every(sha) || new Set([head, base, merge]).size !== 3 ||
+              !id(context.runId) || process.env.GITHUB_RUN_ATTEMPT !== '1') {
+            throw new Error('Unapproved first-attempt Draft pilot inputs or workflow authority');
+          }
+          const get = commit_sha => github.rest.git.getCommit({...context.repo, commit_sha});
+          const [{data: pr}, {data: main}, {data: candidate}, {data: tested}] = await Promise.all([
+            github.rest.pulls.get({...context.repo, pull_number: 219}),
+            github.rest.git.getRef({...context.repo, ref: 'heads/main'}),
+            get(head), get(merge)
+          ]);
+          if (pr.state !== 'open' || pr.draft !== true || pr.number !== 219 || pr.mergeable !== true ||
+              pr.merge_commit_sha !== merge || pr.head.repo?.id !== repository_id || pr.head.sha !== head ||
+              'refs/heads/' + pr.head.ref !== ref || pr.base.repo?.id !== repository_id ||
+              pr.base.ref !== 'main' || pr.base.sha !== base || main.object.type !== 'commit' || main.object.sha !== base ||
+              candidate.sha !== head || candidate.tree.sha !== tree || tested.sha !== merge || tested.tree.sha !== tree ||
+              JSON.stringify(tested.parents.map(p => p.sha)) !== JSON.stringify([base, head])) {
+            throw new Error('Candidate or tested merge moved');
+          }
+          const blob = async path => {
+            const {data} = await github.rest.repos.getContent({...context.repo, ref: head, path});
+            if (data.path !== path || data.type !== 'file' || !sha(data.sha)) throw new Error('Workflow spec absent');
+            return data.sha;
+          };
+          const {data: attempt} = await github.rest.actions.getWorkflowRunAttempt({
+            ...context.repo, run_id: context.runId, attempt_number: 1
+          });
+          const expected = repo + '/' + worker + '@' + ref;
+          const links = attempt.referenced_workflows;
+          const matched = Array.isArray(links) && links.length <= 5 ? links.filter(w => w.path === expected) : [];
+          if (attempt.id !== context.runId || attempt.run_attempt !== 1 || attempt.event !== 'workflow_dispatch' ||
+              attempt.head_sha !== head || attempt.path !== caller || attempt.actor?.login !== context.actor ||
+              attempt.triggering_actor?.login !== context.actor || matched.length !== 1 ||
+              matched[0].sha !== head || matched[0].ref !== ref) {
+            throw new Error('Unbound run/attempt or called workflow revision');
+          }
+          const [caller_blob, worker_blob] = await Promise.all([blob(caller), blob(worker)]);
+          core.setOutput('merge', merge);
+          core.setOutput('scope', JSON.stringify({
+            repository: repo, repository_id, ref, head, base, merge, tree, pr: 219, run: String(context.runId),
+            attempt: '1', actor: context.actor, caller_blob, worker_blob
+          }));
+
+  produce:
+    name: Produce stock Windows full evidence
+    needs: authorize
+    runs-on: windows-2025
+    timeout-minutes: 60
+    env:
+      NW_START004_FULL_SCOPE: ${{ needs.authorize.outputs.scope }}
+    outputs:
+      bunt_id: ${{ steps.bunt_upload.outputs.artifact-id }}
+      bunt_sha: ${{ steps.bunt_upload.outputs.artifact-digest }}
+      start004_id: ${{ steps.start004_upload.outputs.artifact-id }}
+      start004_sha: ${{ steps.start004_upload.outputs.artifact-digest }}
+    steps:
+    - name: Record setup start before checkout or tooling
+      shell: pwsh
+      run: '"FULL_SETUP_STARTED=$([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())" | Out-File -FilePath $env:GITHUB_ENV -Append'
+    - uses: actions/checkout@v4
+      timeout-minutes: 3
+      with:
+        ref: ${{ needs.authorize.outputs.merge }}
+        persist-credentials: false
+        fetch-depth: 0
+    - uses: actions/setup-python@v5
+      timeout-minutes: 2
+      with:
+        python-version: '3.12'
+    - name: Recheck tested history and reserve scratch
+      id: prepare
+      timeout-minutes: 1
+      run: python -m tools.ci.start004_full_pilot prepare
+    - uses: ./.github/actions/windows-build
+      timeout-minutes: 5
+    - name: Enable the stock Windows Graphics Tools capability
+      timeout-minutes: 4
+      shell: pwsh
+      run: |
+        $cap = Get-WindowsCapability -Online -ErrorAction Stop |
+          Where-Object { $_.Name -like 'Tools.Graphics.DirectX*' } |
+          Select-Object -First 1
+        if ($null -eq $cap) { throw 'No Windows Graphics Tools capability' }
+        if ($cap.State -ne 'Installed') { Add-WindowsCapability -Online -Name $cap.Name -ErrorAction Stop }
+        if ((Get-WindowsCapability -Online -Name $cap.Name -ErrorAction Stop).State -ne 'Installed') {
+          throw 'Stock D3D12 debug layer not installed'
+        }
+    - name: Build exact stock prerequisites
+      timeout-minutes: 5
+      shell: pwsh
+      run: |
+        python -m tools.ci.start004_full_pilot setup --dxc (Get-Command dxc.exe -ErrorAction Stop).Source
+        exit $LASTEXITCODE
+    - name: Run stock full Bunt on this Windows job
+      timeout-minutes: 25
+      shell: pwsh
+      run: |
+        python -m tools.ci.start004_full_pilot bunt --dxc (Get-Command dxc.exe -ErrorAction Stop).Source
+        exit $LASTEXITCODE
+    - name: Run stock start004 with same-host Bunt reader
+      timeout-minutes: 7
+      shell: pwsh
+      run: |
+        python -m tools.ci.start004_full_pilot start004 --dxc (Get-Command dxc.exe -ErrorAction Stop).Source
+        exit $LASTEXITCODE
+    - name: Seal bounded attempt evidence or retain first failure
+      id: seal
+      if: always() && !cancelled() && steps.prepare.outcome == 'success'
+      timeout-minutes: 4
+      run: python -m tools.ci.start004_full_pilot seal
+    - name: Upload Bunt evidence
+      id: bunt_upload
+      if: always() && !cancelled() && steps.seal.outcome != 'skipped'
+      timeout-minutes: 2
+      uses: actions/upload-artifact@v4
+      with:
+        name: bunt-start004-full-pilot-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/start004-full-pilot/sealed/bunt.zip
+        if-no-files-found: error
+        overwrite: false
+        retention-days: 7
+        compression-level: 0
+    - name: Upload start004 evidence
+      id: start004_upload
+      if: always() && !cancelled() && steps.seal.outcome != 'skipped'
+      timeout-minutes: 2
+      uses: actions/upload-artifact@v4
+      with:
+        name: start004-start004-full-pilot-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/start004-full-pilot/sealed/start004.zip
+        if-no-files-found: error
+        overwrite: false
+        retention-days: 7
+        compression-level: 0
+
+  receive:
+    name: Independently receive full evidence
+    needs: [authorize, produce]
+    if: >-
+      ${{ !cancelled() && needs.authorize.result == 'success' &&
+          (needs.produce.result == 'success' || needs.produce.result == 'failure') &&
+          needs.produce.outputs.bunt_id != '' && needs.produce.outputs.start004_id != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      NW_START004_FULL_SCOPE: ${{ needs.authorize.outputs.scope }}
+      FULL_PRODUCER_RESULT: ${{ needs.produce.result }}
+      BUNT_FULL_ID: ${{ needs.produce.outputs.bunt_id }}
+      BUNT_FULL_SHA: ${{ needs.produce.outputs.bunt_sha }}
+      START004_FULL_ID: ${{ needs.produce.outputs.start004_id }}
+      START004_FULL_SHA: ${{ needs.produce.outputs.start004_sha }}
+    steps:
+    - name: Record receiving transfer start before checkout
+      shell: bash
+      run: echo "FULL_RECEIVE_STARTED=$(date +%s%3N)" >> "$GITHUB_ENV"
+    - uses: actions/checkout@v4
+      timeout-minutes: 2
+      with:
+        ref: ${{ needs.authorize.outputs.merge }}
+        persist-credentials: false
+        fetch-depth: 0
+    - uses: actions/setup-python@v5
+      timeout-minutes: 1
+      with:
+        python-version: '3.12'
+    - name: Independently receive provider-bound artifacts
+      id: verify
+      timeout-minutes: 13
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: python -m tools.ci.start004_full_pilot verify
+    - name: Archive independent receiver result (not ci-verdict)
+      if: always() && !cancelled() && steps.verify.outcome != 'skipped'
+      timeout-minutes: 1
+      uses: actions/upload-artifact@v4
+      with:
+        name: start004-full-pilot-verifier-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/start004-full-pilot/verifier.json
+        if-no-files-found: error
+        overwrite: false
+        retention-days: 7
+        compression-level: 0
