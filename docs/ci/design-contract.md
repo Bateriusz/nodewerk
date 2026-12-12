@@ -12,7 +12,7 @@ is not physical evidence. Do not use CI as an unbounded diagnostic loop.
 Follow the [workflow responsibility matrix](../ci-routing.md) and
 [separation decision](workflow-separation.md). Ordinary PR updates run one
 cached Windows **PR Build** for the real compiler, player and Studio. Keep
-its `pr-build` result distinct from **ci-verdict**. Full portable collection,
+its `pr-build` result distinct from **ci-verdict**. Full portable engine collection,
 selected reusable native/negative/runtime checks belong to explicitly
 requested integration. Demo-specific production readbacks are explicit
 validation only under the demo validation lifecycle below.
@@ -92,13 +92,18 @@ under the [engineering process](../engineering-process.md#adoption-and-applicabi
   a representative exact-source hosted worker-count and isolation proof,
   and independent review. Keep the original failed Windows observation in
   [NW-53 R4](https://github.com/Bateriusz/nodewerk/pull/214#issuecomment-7632366053).
-- **Shard the work, not the coverage.** The current portable topology assigns
-  each exact collected node to one shard and one functional owner, including
-  new and parameterized nodes. Recompute the partition independently using
-  the exact source, required inventory and reviewed balancing inputs; duration
-  hints never select or exclude tests. Keep Debris, Theta and Stairwell
-  witnesses independently scheduled. Workers may repeat collection, but
-  every assigned test must execute exactly once, with complete parent reports
+- **Shard the work, not the engine coverage.** Collect and assign a functional
+  owner to every node, including new and parameterized nodes. The explicit
+  [demo validation policy](../../ci/demo-validation.v1.json) records exact
+  on-demand functions/nodes, optional sample test modules and retired reviewed
+  node identities with reasons. The required engine inventory must be disjoint;
+  every retired required node must still collect. New tests default to mandatory.
+  Recompute the complete ownership, deferred inventory and the exact complement
+  partition independently using the source and reviewed balancing inputs;
+  duration hints never select or exclude tests. Only the neutral capability
+  checker is anchored. Existing portable role names are compatibility identities,
+  not demo ownership. Workers may repeat collection, but every mandatory engine
+  node must execute exactly once, with complete parent reports
   and separately audited subtests. Reject empty, missing, duplicate,
   unexpected, retried and partial results, worker crashes and any skip
   outside the reviewed platform allowance. Preserve JUnit and independently

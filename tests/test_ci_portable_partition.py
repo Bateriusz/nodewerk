@@ -10,6 +10,7 @@ sys.path.insert(0, str(ROOT / "tools" / "ci"))
 
 import portable_partition as pp
 from portable_tests import check_collection
+import demo_validation as demo
 
 
 def reviewed_nodes():
@@ -74,3 +75,57 @@ def test_timing_rejects_bad_provenance_weights_and_duplicate_keys(tmp_path):
     timing.write_text('{"portable": 1, "portable": 2}', encoding="utf-8")
     with pytest.raises(ValueError, match="duplicate JSON key"):
         pp.read_weights(timing)
+
+
+def test_demo_policy_partitions_reviewed_inventory_without_silently_dropping_engine_nodes():
+    policy = demo.load()
+    engine = reviewed_nodes()
+    inventory = engine + policy["required_nodes"]
+    deferred = demo.classify(inventory, engine, policy)
+    owners = owned(inventory)
+    data = pp.plan_partition(inventory, owners, deferred=deferred)
+    emitted = [n for shard in data["shards"].values() for n in shard]
+    assert set(deferred) == set(policy["required_nodes"])
+    assert len(emitted) == len(set(emitted)) == len(engine)
+    assert set(emitted) == set(engine)
+    assert set(data["owners"]) == set(inventory)
+    assert data["deferred"] == deferred
+    assert pp.CHECKER_NODE in data["shards"][pp.ROLES[0]]
+    assert "tests/test_nw20_composition.py::test_cube_composition_matches_locked_clock_and_score" in deferred
+    assert "tests/test_nw06_raster_spatial_source.py::test_real_windows_neutral_spatial_studio_export_and_native_reader" in emitted
+    assert "tests/test_ci_bunt_film_native.py::test_command_journal_is_bounded_and_rejects_invalid_transitions" in emitted
+
+
+def test_demo_policy_keeps_new_engine_nodes_and_classifies_optional_sample_nodes():
+    policy = demo.load()
+    engine = reviewed_nodes()
+    optional = "samples/candytron/test_candytron_start004_controls.py::ClockControls::test_future_reference"
+    generic = "tests/test_nw06_projection_track.py::test_future_engine_operator"
+    inventory = engine + policy["required_nodes"] + [optional, generic]
+    deferred = demo.classify(inventory, engine, policy)
+    data = pp.plan_partition(inventory, owned(inventory), deferred=deferred)
+    assert optional in deferred and generic not in deferred
+    assert sum(generic in shard for shard in data["shards"].values()) == 1
+    assert all(optional not in shard for shard in data["shards"].values())
+    retired = policy["required_nodes"][0]
+    with pytest.raises(ValueError, match="missing reviewed"):
+        demo.classify([n for n in inventory if n != retired], engine, policy)
+    with pytest.raises(ValueError, match="overlap"):
+        demo.classify(inventory, engine + [retired], policy)
+    with pytest.raises(ValueError, match="placements missing"):
+        pp.plan_partition(inventory, owned(inventory), deferred={**deferred, pp.CHECKER_NODE: "illegal"})
+
+
+def test_demo_policy_rejects_broad_modules_and_unaccounted_selectors(tmp_path):
+    policy = demo.load()
+    path = tmp_path / "policy.json"
+    changed = copy.deepcopy(policy)
+    changed["modules"]["tests/test_nw06_projection_track.py"] = "illegal broad exclusion"
+    path.write_text(json.dumps(changed), encoding="utf-8")
+    with pytest.raises(ValueError, match="exact sample"):
+        demo.load(path)
+    changed = copy.deepcopy(policy)
+    changed["functions"]["tests/test_nw06_projection_track.py::test_unreviewed"] = "not accounted"
+    path.write_text(json.dumps(changed), encoding="utf-8")
+    with pytest.raises(ValueError, match="unaccounted"):
+        demo.load(path)

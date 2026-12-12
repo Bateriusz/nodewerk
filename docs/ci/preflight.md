@@ -38,7 +38,9 @@ job graph. Record the following in the PR before hosted qualification:
   source-reference and visual acceptance from hosted integration, keep
   reusable engine contracts and independently verified production artifacts.
   Document on-demand reproduction and exact physical evidence ownership.
-  Check that a new demo cannot add a mandatory hosted fidelity gate.
+  Check that a new demo cannot add a mandatory hosted fidelity gate. Verify the
+  complete collected ownership, exact explicit on-demand selector inventory and
+  disjoint mandatory engine complement; no new tests are silently excluded.
 - [ ] For an exceptional mandatory production-scale **synthetic engine** workload, link
   the smaller-witness insufficiency, demonstrated bound/deadline and stop
   condition, independent design reviews and scoped coordinator decision.

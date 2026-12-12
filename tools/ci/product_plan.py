@@ -200,9 +200,9 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
     elif ordinary_hits and (fallback or not only_authored_or_docs):
         targets,_=production_targets.select([])
     scopes = set(result.scopes)
-    nw20_reference = bool(bad_diff or result.full_regression or result.fail_safe) or any(
+    nw20_reference = legacy_demo and (bool(bad_diff or result.full_regression or result.fail_safe) or any(
         fnmatchcase(path, pattern) for path in paths for pattern in NW20_REFERENCE_INPUTS
-    )
+    ))
     docs = result.docs_only and not bad_diff and not nw20_reference
     if bad_diff or not docs and not scopes and not neutral_paths: scopes = set(impact.SCOPES)
     groups = {"portable": not docs, "cpu": "nw13" in scopes,

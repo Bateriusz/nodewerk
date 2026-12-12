@@ -1,7 +1,8 @@
 """Deterministic, reviewed partition for one complete portable pytest pass.
 
-Timing data advises placement; the independently collected and owned node
-inventory alone determines coverage. No timing input can select or drop tests.
+Timing data advises placement; the complete independently collected ownership
+inventory and explicit reviewed demo deferrals determine coverage. No timing
+input can select or drop tests.
 """
 from __future__ import annotations
 
@@ -15,14 +16,9 @@ from typing import Any, Iterable, Mapping
 ROOT = Path(__file__).resolve().parents[2]
 TIMING = ROOT / "ci" / "portable-timing.v1.json"
 ROLES = ("portable-debris", "portable-theta", "portable-stairwell")
-_DISTRIBUTION = "tests/test_ci_production_distribution.py::"
 CHECKER_NODE = "tests/test_nw06_export.py::test_exported_package_passes_native_capability_check"
-ANCHORS = {
-    _DISTRIBUTION + "test_public_retained_and_multipart_films_three_profiles_reopen_source[debris-village-study]": ROLES[0],
-    CHECKER_NODE: ROLES[0],
-    _DISTRIBUTION + "test_public_retained_and_multipart_films_three_profiles_reopen_source[theta]": ROLES[1],
-    _DISTRIBUTION + "test_public_stairwell_three_profiles_reopen_source": ROLES[2],
-}
+# Existing role IDs are compatibility identities, not demo owners.
+ANCHORS = {CHECKER_NODE: ROLES[0]}
 PARTITION_SCHEMA = "nodewerk-portable-partition-v1"
 
 
@@ -78,14 +74,20 @@ def read_weights(path: Path = TIMING) -> tuple[dict, str]:
     return record, digest(record)
 
 
-def plan_partition(nodes: Iterable[str], owners: Mapping[str, str], timing: Path = TIMING) -> dict:
+def plan_partition(nodes: Iterable[str], owners: Mapping[str, str], timing: Path = TIMING, *,
+                   deferred: Mapping[str, str] | None = None) -> dict:
     collected = list(nodes)
     if (not collected or not all(valid_node(node) for node in collected)
             or len(set(collected)) != len(collected)):
         raise ValueError("empty, malformed, or duplicate portable collection")
     if set(collected) != set(owners) or any(not isinstance(v, str) or not v for v in owners.values()):
         raise ValueError("portable ownership does not match collection")
-    if missing := set(ANCHORS) - set(collected):
+    deferred = {} if deferred is None else dict(deferred)
+    if (not set(deferred) <= set(collected) or
+            any(not isinstance(reason, str) or not reason.strip() for reason in deferred.values())):
+        raise ValueError("invalid explicit demo deferral inventory")
+    active = set(collected) - set(deferred)
+    if missing := set(ANCHORS) - active:
         raise ValueError(f"reviewed portable placements missing: {sorted(missing)}")
 
     weights, timing_sha = read_weights(timing)
@@ -96,7 +98,7 @@ def plan_partition(nodes: Iterable[str], owners: Mapping[str, str], timing: Path
     for node, role in sorted(ANCHORS.items()):
         shards[role].append(node)
         loads[role] += node_weights.get(node, default)
-    for node in sorted(set(collected) - ANCHORS.keys(),
+    for node in sorted(active - ANCHORS.keys(),
                        key=lambda n: (-node_weights.get(n, default), n)):
         role = min(ROLES, key=lambda r: (loads[r], r))
         shards[role].append(node)
@@ -106,6 +108,10 @@ def plan_partition(nodes: Iterable[str], owners: Mapping[str, str], timing: Path
     for nodes_in_role in shards.values():
         nodes_in_role.sort(key=lambda n: (-node_weights.get(n, default), n))
 
+    emitted = [node for shard in shards.values() for node in shard]
+    if len(emitted) != len(set(emitted)) or set(emitted) != active or not all(shards.values()):
+        raise ValueError("engine shards must be the exact nonempty complement of explicit demo deferrals")
     value = {"schema": PARTITION_SCHEMA, "timing_sha256": timing_sha,
-             "owners": dict(sorted(owners.items())), "shards": shards, "predicted_ms": loads}
+             "owners": dict(sorted(owners.items())), "deferred": dict(sorted(deferred.items())),
+             "shards": shards, "predicted_ms": loads}
     return {**value, "partition_sha256": digest(value)}

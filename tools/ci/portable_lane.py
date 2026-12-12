@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT / "tools" / "ci"))
 import portable_cpu
 import portable_partition as partition
 import portable_tests
+import demo_validation
 import product_plan
 from tools.ci import portable_xdist
 
@@ -110,12 +111,20 @@ def collect(selectors=TEST_ROOTS, *, root=ROOT):
     return audit.nodes
 
 
-def live_partition():
-    nodes = collect()
+def reviewed_partition(nodes):
+    # The full inventory remains authenticated on every runner. Deferral is a
+    # source policy, not a worker skip, timing choice, or omission in collection.
+    policy = demo_validation.load()
+    required = demo_validation.required_engine(ROOT)
+    deferred = demo_validation.classify(nodes, required, policy)
     owners = portable_tests.check_collection(
         nodes, partition.read_json(ROOT / "ci/test-ownership.v1.json"),
-        (ROOT / "ci/required-portable-nodes.txt").read_text(encoding="utf-8").splitlines())
-    return partition.plan_partition(nodes, owners)
+        required + policy["required_nodes"])
+    return partition.plan_partition(nodes, owners, deferred=deferred)
+
+
+def live_partition():
+    return reviewed_partition(collect())
 
 
 def seal(folder: Path, role: str, identity: dict, value: dict):
@@ -177,6 +186,10 @@ def verify_checker(mark, identity):
 
 def summary(value, audits):
     with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as stream:
+        print(f"Engine nodes: {len(value['owners']) - len(value['deferred'])}; "
+              f"on-demand demo nodes: {len(value['deferred'])}; "
+              f"complete collected inventory: {len(value['owners'])}.", file=stream)
+        print("Deferred demo selectors and reasons are bound into the authenticated partition.json.", file=stream)
         print("| Portable lane | Allocated workers | Nodes | Pytest wall | Peak worker KiB |", file=stream)
         print("| --- | ---: | ---: | ---: | ---: |", file=stream)
         for role, facts in audits.items():
@@ -265,7 +278,7 @@ def main(argv=None):
         data = partition.read_json(args.input / "partition.json")
         artifact = json.loads(os.environ["PORTABLE_PRODUCERS"])[PREP]
         envelope = authenticate_folder(args.input, PREP, identity, artifact["payload_sha"])
-        value = partition.plan_partition(data["owners"], data["owners"])
+        value = reviewed_partition(list(data["owners"]))
         if data != value or envelope["partition"] != data["partition_sha256"]:
             raise ValueError("portable partition has changed")
         allocation = portable_cpu.capacity()

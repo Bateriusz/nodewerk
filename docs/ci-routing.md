@@ -37,12 +37,13 @@ Use the source-bound integration product plan and **ci-verdict**, not superseded
 NW-10A job names or the fast result, for integration ownership.
 Unknown paths or map failures select the full active set; docs must match the explicit
 non-executable allowlist. This conservative selection applies when integration
-is requested; it does not turn every edit into a full run. Full portable,
-native production/readback and other existing selected gates remain in
-integration until a separately reviewed equivalent transfer is adopted.
-Current portable integration divides the complete collection among audited
-shards, sized to each runner's CPU allocation, and requires one exact-source,
-same-attempt aggregate. The
+is requested; it does not turn every edit into a full run. Reusable engine and independently verified artifact integrity gates remain in
+integration. Demo-specific hosted fidelity gates retire under the owner policy,
+without requiring an equivalent hosted rendering substitute.
+Current portable integration authenticates the complete collection, separates
+explicit reviewed on-demand demo nodes, and divides its exact mandatory engine
+complement among audited CPU-sized shards. The partition binds both inventories
+and reasons, and requires one exact-source, same-attempt aggregate. The
 [portable pytest contract](ci/design-contract.md#portable-pytest-capacity-and-qualification)
 owns the capacity, evidence and historical compatibility rules.
 The shared portable payload cache is never a build result.
@@ -117,3 +118,21 @@ the final verdict, initial queue, aggregate runner-minutes, last upstream
 completion and the longest jobs/stages for the same attempt. It cannot
 turn a failed proof green. Review actual hosted evidence before claiming
 a latency improvement.
+
+
+### On-demand portable demo checks
+
+The explicit [demo-validation inventory](../ci/demo-validation.v1.json) is
+not a skip allowance. Current hosted portable preparation collects all nodes,
+requires their functional owners and both reviewed inventories, excludes only
+the recorded demo selectors, and independently recomputes the exact mandatory
+complement in the workers and verifier. Unlisted new tests are mandatory. The
+same original test code is retained, with the mixed Windows spatial and
+real-DXC Candytron tests split at the neutral/actual-source boundary.
+
+Run the on-demand tests locally with `python -m pytest <exact-node-or-file>`,
+or use PR Focused Tests for an existing `tests/...` selector. Inspect the
+reviewed selectors with `python tools/ci/demo_validation.py`. Optional tests
+under `samples/` retain local/project execution. The Cube original Node.js
+reference tests (`node --test tools/nw20/*.test.mjs`) are explicit validation
+only. Main Production Demos continues independent complete shipping validation.

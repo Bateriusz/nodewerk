@@ -308,5 +308,6 @@
   "tests/test_nw06_raster_spatial_source.py::test_real_dxc_mixed_v3_v2_v3_reentry_projects_and_binds_source[2160p-extent2]": "real DXC and C++20 are required for spatial source export",
   "tests/test_nw06_raster_spatial_source.py::test_real_dxc_ordinary_source_roles_reject_valid_foreign_shader_donors": "real DXC and C++20 are required for spatial source export",
   "tests/test_nw06_raster_spatial_source.py::test_real_studio_recipe_edit_reopen_compile_and_restore": "real DXC and C++20 are required for spatial source export",
-  "tests/test_nw06_raster_spatial_source.py::test_real_windows_spatial_studio_export_and_native_reader": "pinned Windows spatial export and CPU-only package checker required"
+  "tests/test_nw06_raster_spatial_source.py::test_real_windows_spatial_studio_export_and_native_reader": "pinned Windows spatial export and CPU-only package checker required",
+  "tests/test_nw06_raster_spatial_source.py::test_real_windows_neutral_spatial_studio_export_and_native_reader": "pinned Windows spatial export and CPU-only package checker required"
 }

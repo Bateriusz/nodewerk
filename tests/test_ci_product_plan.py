@@ -371,7 +371,8 @@ def test_nw20_graph_and_data_select_one_whole_film_without_standalone_roles():
         assert p["cube_target"]["inputs"][path]==actual_oid
         assert not any(k.endswith(".song.json") and k!=registered["score"] for k in p["cube_target"]["inputs"])
     for path in ("productions/nw20/the_cube.assembly.json","productions/nw20/c_intro.song.json","tools/nw20/timeline.mjs"):
-        reference=plan([path]);assert reference["nw20_reference"] and not reference["cube_player"],path
+        reference=legacy_plan([path]);assert reference["nw20_reference"] and not reference["cube_player"],path
+        assert not plan([path])["nw20_reference"]
     with pytest.raises(ValueError,match="unregistered authored input"):
         plan(["productions/nw20/unknown.song.json"])
 
@@ -766,14 +767,18 @@ def test_nw20_reference_gate_uses_existing_portable_checkout_and_runs_before_rec
                  "references/operator_catalog/werkkzeug4.json", "references/farbrausch/fr_public",
                  "schemas/nw13-scene.v1.json", "tools/nw13_scene.py", "tests/test_nw13_nw20_camera.py",
                  ".gitattributes", ".github/workflows/ci.yml", "unclassified-input"):
-        p=plan([path])
+        p=legacy_plan([path])
         assert p["nw20_reference"] and p["jobs"]["portable-contracts"], path
+        assert not plan([path])["nw20_reference"], path
     for unrelated in ("docs/nw20/README.md", "fixtures/nw14/hotel_corridor.production.json"):
         assert not plan([unrelated])["nw20_reference"], unrelated
     for event in ("push", "schedule", "workflow_dispatch", "pull_request"):
-        assert plan([],event)["nw20_reference"]
+        assert legacy_plan([],event)["nw20_reference"]
+        assert not plan([],event)["nw20_reference"]
     assert pp.make("pull_request", ["README.md"], "a"*40, "b"*40, "c"*40,
-                   bad_diff=pp.DIFF_FALLBACK)["nw20_reference"]
+                   bad_diff=pp.DIFF_FALLBACK,legacy_demo=True)["nw20_reference"]
+    assert not pp.make("pull_request", ["README.md"], "a"*40, "b"*40, "c"*40,
+                       bad_diff=pp.DIFF_FALLBACK)["nw20_reference"]
     ci=(ROOT/".github/workflows/ci.yml").read_text(encoding="utf-8")
     legacy=ci.split("\n  portable-contracts:\n",1)[1].split("\n  cpu-reference:\n",1)[0]
     modern=ci.split("\n  portable-ancillary:\n",1)[1].split("\n  portable-contracts:\n",1)[0]
