@@ -107,7 +107,11 @@ retain the local reader build; no build-tree or independent-arm sharing.
 
 Ordinary native and film export, PR Build, production and direct CI CMake
 builds use the runner's detected budget; memory may reduce concurrent native
-build slots. The two independent Windows harness jobs use audited allocated-N
+build slots. The current native-proofs owner schedules six scoped NW-01
+fixture arms, independent NW-11 builds and isolated runtime-input builds
+without adding runner jobs. Generic/frozen package fixtures run independently;
+the whole-film single-target linker uses its measured child allocation.
+Runtime input workers share one verified NW-02 digest helper. The two independent Windows harness jobs use audited allocated-N
 pytest; unclassified/shared-native and arbitrary Windows focused tests retain
 their serial routes. Nested worker children have one build slot. Manual
 comprehensive dispatch defaults to paired auto; numeric pairs are explicit

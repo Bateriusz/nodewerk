@@ -399,6 +399,10 @@ def test_runtime_split_helpers_preserve_build_and_launch_phases():
     assert "independent_builds.py nw11" in workflow
     assert "independent_builds.py package-fixtures" in workflow
     assert "independent_builds.py runtime-smoke" in workflow
+    recipes = (ROOT / "tools/ci/independent_builds.py").read_text(encoding="utf-8")
+    assert "shared_digest_environment()" in recipes
+    assert "publish_engine_examples(staged, examples)" in recipes
+    assert "independent_builds.py runtime-template" in workflow
 
 
 def test_windows_full_pytest_is_not_duplicated():

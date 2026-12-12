@@ -1577,8 +1577,10 @@ jobs:
       if: fromJSON(needs.plan.outputs.plan).groups.studio
     - name: Build generic and frozen package-player fixtures
       shell: pwsh
+      env:
+        NW_CI_CURRENT_BUILD_SCHEDULE: ${{ inputs.source == '' && fromJSON(needs.plan.outputs.plan).hosted_render_policy == 'bounded-v1' }}
       run: |
-        if ("${{ inputs.source }}" -eq "" -and ($env:PLAN | ConvertFrom-Json).hosted_render_policy -eq 'bounded-v1') {
+        if ($env:NW_CI_CURRENT_BUILD_SCHEDULE -eq "true") {
           python tools/ci/independent_builds.py package-fixtures
           exit $LASTEXITCODE
         }
@@ -3520,6 +3522,8 @@ jobs:
     # An early handoff cannot satisfy the native-proofs receipt or final verdict.
     - name: Build current-head runtime-smoke inputs without launching
       shell: pwsh
+      env:
+        NW_CI_CURRENT_BUILD_SCHEDULE: ${{ inputs.source == '' && fromJSON(needs.plan.outputs.plan).hosted_render_policy == 'bounded-v1' }}
       run: |
         # This bridge belongs to the workflow, not the optional source profiler.
         # Existing delivery targets can be exact reachable revisions without it.
@@ -3542,10 +3546,15 @@ jobs:
 
         $generatedBuild = Join-Path $env:RUNNER_TEMP "nw01-generated-clang-release"
         if (Test-Path -LiteralPath $generatedBuild) { throw "Generated build root was not fresh" }
-        python "$proofLauncher" --exec generated.configure cmake --preset clang-cl-release -B "$generatedBuild"
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        python "$proofLauncher" --exec generated.player-build cmake --build "$generatedBuild" --target nw_procedural_image_player
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        if ($env:NW_CI_CURRENT_BUILD_SCHEDULE -eq "true") {
+          python tools/ci/independent_builds.py runtime-template --build-root "$generatedBuild"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        } else {
+          python "$proofLauncher" --exec generated.configure cmake --preset clang-cl-release -B "$generatedBuild"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python "$proofLauncher" --exec generated.player-build cmake --build "$generatedBuild" --target nw_procedural_image_player
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        }
 
         $root = Join-Path $env:RUNNER_TEMP "nw01-runtime-smoke-inputs"
         $playerDir = Join-Path $root "player"
@@ -3565,19 +3574,19 @@ jobs:
         $env:NW05_RUNTIME_BUNDLE_OUTPUT = $nw05Dir
         $env:NW09_REQUIRE_REAL_PLAYER = "1"
         $env:NW09_REAL_PLAYER_BUILD_OUTPUT = (Join-Path $nw09Dir "stateful.exe")
-        if ("${{ inputs.source }}" -eq "" -and ($env:PLAN | ConvertFrom-Json).hosted_render_policy -eq 'bounded-v1') {
+        if ($env:NW_CI_CURRENT_BUILD_SCHEDULE -eq "true") {
           python tools/ci/independent_builds.py runtime-smoke --examples $examplesDir --dxc $dxc
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         } else {
           $env:NW05_RUNTIME_BUNDLE_OUTPUT = $nw05Dir
           python "$proofLauncher" --exec generated.nw05-real-pe python -m pytest tests/test_nw05_real_export.py -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-  
+
           $env:NW09_REQUIRE_REAL_PLAYER = "1"
           $env:NW09_REAL_PLAYER_BUILD_OUTPUT = (Join-Path $nw09Dir "stateful.exe")
           python "$proofLauncher" --exec generated.nw09-real-pe python -m pytest -v tests/test_nw09_review_fixes.py::test_real_generated_stateful_player_launches_with_link_metadata
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-  
+
           $exampleScope = @()
           if (($env:PLAN | ConvertFrom-Json).hosted_render_policy -eq 'bounded-v1') { $exampleScope += '--engine-only' }
           python "$proofLauncher" tools/nw09_ci_examples.py --player-template $env:NW05_REAL_PLAYER_TEMPLATE --output-dir $examplesDir --dxc $dxc --skip-smoke-launch @exampleScope
@@ -3670,7 +3679,7 @@ jobs:
     - name: Verify NW-01 concrete build, reproducibility, dependency, and failure-recovery checks
       shell: pwsh
       env:
-        NW_CI_NW01_PARALLEL_CLEAN: ${{ fromJSON(needs.plan.outputs.plan).hosted_render_policy == 'bounded-v1' && '1' || '0' }}
+        NW_CI_NW01_PARALLEL_CLEAN: ${{ inputs.source == '' && fromJSON(needs.plan.outputs.plan).hosted_render_policy == 'bounded-v1' && '1' || '0' }}
       run: |
         $proofLauncher = Join-Path $env:RUNNER_TEMP "nw18-native-proof.py"
         python "$proofLauncher" --exec native.build-checks pwsh ./tools/nw01/run-build-checks.ps1 -SummaryPath "$env:RUNNER_TEMP\nw01-build-checks.json"

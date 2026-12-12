@@ -301,8 +301,11 @@ or build trees.
 
 The same measured pool schedules independent NW-11 build roots, the generic
 and frozen package fixtures, and private build-only NW-05/NW-09 runtime
-inputs. The runtime pool requires all four exact pytest results and stages
-the existing complete payload before native runtime execution. Keep WARP
+inputs. The runtime pool requires all four exact pytest results and both
+independent neutral NW-09 example builds. Build one verified NW-02 digest
+helper for the isolated processes; admit it by exact source/hash and the
+existing golden checks. Publish the complete unchanged payload before
+native runtime execution. Keep WARP
 and runtime checks serial in their existing owners. Combine independent
 targets in one Ninja invocation when they use the same configuration, rather
 than configuring a second build or serializing their target graphs. Keep

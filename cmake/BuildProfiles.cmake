@@ -209,7 +209,7 @@ function(nw_apply_player_profile target_name)
                 endif()
                 set(_nw_link_threads "${NW_CI_SPECIALIZED_LINK_THREADS}")
             endif()
-            if(DEFINED NW_CI_SINGLE_LINK_TARGET AND target_name STREQUAL NW_CI_SINGLE_LINK_TARGET)
+            if(DEFINED NW_CI_SINGLE_LINK_TARGET AND "${target_name}" STREQUAL "${NW_CI_SINGLE_LINK_TARGET}")
                 if(NOT target_name MATCHES "^(nw_film_player|nw_procedural_image_player|nw_package_player_fixture)$"
                    OR NOT DEFINED NW_CI_SINGLE_LINK_THREADS
                    OR NOT NW_CI_SINGLE_LINK_THREADS MATCHES "^[1-9][0-9]*$")
