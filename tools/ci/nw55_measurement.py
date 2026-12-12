@@ -1,21 +1,13 @@
-"""Exact-source diagnostic custody and timing readback; never integration evidence."""
+"""Independent inventory and timing-trace checks for explicit native qualification."""
 
-import argparse
 from collections import Counter, defaultdict
 from contextlib import contextmanager
-import hashlib
 import json
-import os
-from pathlib import Path
-import platform
 import re
-import subprocess
-import sys
 
 import native_phase_progress as progress
 from nw55_phase_budget import CHANNELS15_PHASE_SECONDS, PHASES
 
-BRANCH = "refs/heads/nw-55/native-deadline-progress"
 PACKAGE_ROLES = {
     "start004": {"direct", "disabled", "linked", "neutral", "neutral-edited", "legacy-color",
                  "legacy-color-linked", "actual-color", "actual-color-linked"},
@@ -35,65 +27,6 @@ FOLDERS = {"start004": "start004-projection-native", "channels15": "channels15-n
 def need(ok, message):
     if not ok:
         raise ValueError(message)
-
-
-def git(*args):
-    return subprocess.check_output(["git", *args], text=True, timeout=20).strip()
-
-
-def read(path):
-    return json.loads(path.read_bytes())
-
-
-def write(path, value):
-    with path.open("x", encoding="utf-8") as out:
-        json.dump(value, out, sort_keys=True, indent=2)
-        out.write("\n")
-
-
-def sha(path):
-    with path.open("rb") as src:
-        return hashlib.file_digest(src, "sha256").hexdigest()
-
-
-def check_identity(identity, plan):
-    expected = {"role": "nw55-diagnostic-measurement", "repository": os.environ["GITHUB_REPOSITORY"],
-                "source": os.environ["GITHUB_SHA"], "ref": BRANCH, "pr": 221,
-                "parent_pr": 214, "run_id": os.environ["GITHUB_RUN_ID"],
-                "run_attempt": os.environ["GITHUB_RUN_ATTEMPT"]}
-    need(os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch" and os.environ["GITHUB_REF"] == BRANCH,
-         "not the scoped manual draft route")
-    need(set(identity) == set(expected) | {"tree", "base", "parent_merge"} and
-         all(identity[k] == v for k, v in expected.items()), "foreign source, PR or attempt")
-    need(all(isinstance(identity[k], str) and re.fullmatch(r"[0-9a-f]{40}", identity[k])
-             for k in ("source", "tree", "base", "parent_merge")), "invalid SHA")
-    need(identity == json.loads(os.environ["NW55_IDENTITY"]) and
-         plan == json.loads(os.environ["PLAN"]), "stored identity or plan differs from authorized job inputs")
-    need(plan["revision"] == identity["source"] and plan["tree"] == identity["tree"] and
-         plan["event"] == "workflow_dispatch" and plan["delivery"] == "none" and
-         plan["jobs"]["windows-native-proofs"] is True and plan["groups"]["core"] is True and
-         {"candytron", "theta"} <= set(plan["release_samples"]), "plan does not select both witnesses")
-
-
-def prepare(root):
-    identity = json.loads(os.environ["NW55_IDENTITY"])
-    plan = json.loads(os.environ["PLAN"])
-    check_identity(identity, plan)
-    need(git("rev-parse", "HEAD") == identity["source"] and git("rev-parse", "HEAD^{tree}") == identity["tree"] and
-         not git("diff", "--name-only", "HEAD"), "checkout differs from authenticated tree")
-    for ancestor, descendant in (("parent_merge", "base"), ("base", "source")):
-        subprocess.run(["git", "merge-base", "--is-ancestor", identity[ancestor], identity[descendant]],
-                       check=True, timeout=20)
-    root.mkdir(parents=True, exist_ok=False)
-    write(root / "identity.json", identity)
-    write(root / "plan.json", plan)
-    write(root / "machine.json", dict(python=sys.version.split()[0], system=platform.system(),
-          version=platform.version(), logical_cpu_python=os.cpu_count(), image_os=os.environ.get("ImageOS"),
-          image_version=os.environ.get("ImageVersion"), runner_arch=os.environ.get("RUNNER_ARCH"),
-          package_outer_width=1, linked_shader_inner_width=2,
-          start004_cache="fresh witness-local DXIL directory; shared across package invocations",
-          channels15_cache="no explicit DXIL cache directory", os_cache_state="unknown",
-          shader_cache_hit_miss_counts="unknown unless independently retained"))
 
 
 # Frozen sequence of the existing witness controls. These are diagnostic
@@ -362,92 +295,3 @@ def receipt_inventory(receipt, role):
         if role == "start004":
             need([frame["ordinal"] for frame in session["captures"]] == list(range(len(ticks))),
                  "start004 receipt frame ordinal differs")
-
-
-def guard_ok(root, role, identity):
-    guard = read(root / (role + "-guard.json"))
-    folder = root / ("bunt-raster-native" if role == "bunt" else FOLDERS[role])
-    names = ("receipt.json",) if role == "bunt" else ("receipt.json", "native-phase-progress.jsonl")
-    return (guard["role"] == role and guard["status"] == "passed" and guard["primary"] is None and
-            guard["cleanup_fault"] is None and guard["assigned"] is True and
-            type(guard["active_after_cleanup"]) is int and guard["active_after_cleanup"] == 0 and
-            all(guard[k] == identity[k] for k in ("source", "run_id", "run_attempt")) and
-            guard["evidence_sha256"] == {name: sha(folder / name) for name in names})
-
-
-def summarize(root):
-    identity, plan = read(root / "identity.json"), read(root / "plan.json")
-    check_identity(identity, plan)
-    report = dict(role="nw55-diagnostic-measurement", identity=identity, plan_id=plan["id"],
-                  integration_qualification=False, production_budget_policy=False, witnesses={})
-    bunt_dir = root / "bunt-raster-native"
-    try:
-        bunt = read(bunt_dir / "receipt.json")
-        tooling = read(bunt_dir / "toolchain.json")
-        reader = root / "bunt-raster-native-reader-build" / "nodewerk-studio-preview.exe"
-        selftest = read(root / "guard-selftest.json")
-        need(selftest["status"] == "passed" and selftest["role"] == "guard-self-test" and
-             all(selftest[k] == identity[k] for k in ("source", "run_id", "run_attempt")), "guard control not passed")
-        need(guard_ok(root, "bunt", identity) and bunt["status"] == "passed" and bunt["phase"] == "complete" and
-             bunt["revision"] == identity["source"] and bunt["tree"] == identity["tree"] and
-             bunt["frames_submitted"] == bunt["frames_captured"] == 30 and
-             sha(bunt_dir / "toolchain.json") == bunt["toolchain_sha256"] and
-             sha(bunt_dir / "bootstrap-provenance.json") == tooling["bootstrap_sha256"] and
-             Path(bunt["reader"]["path"]).resolve() == reader.resolve() and sha(reader) == bunt["reader"]["sha256"],
-             "Bunt reader or prerequisite proof not qualified")
-        report["bunt"] = "passed"
-    except (OSError, KeyError, TypeError, ValueError):
-        report["bunt"] = "missing-or-invalid"
-        bunt = tooling = None
-    for role, folder in FOLDERS.items():
-        result = report["witnesses"][role] = dict(complete=False)
-        try:
-            result["trace"] = trace_summary(root / folder / "native-phase-progress.jsonl", role,
-                                            split=role == "start004")
-        except (OSError, KeyError, TypeError, ValueError):
-            result["trace"] = {"drained": False, "reason": "missing-or-invalid"}
-        try:
-            receipt = read(root / folder / "receipt.json")
-            result.update(status=receipt["status"], phase=receipt["phase"], frames=receipt["frames_captured"])
-            receipt_key = "shared_reader_receipt_sha256" if role == "start004" else "reader_receipt_sha256"
-            need(bunt is not None and guard_ok(root, role, identity) and receipt["status"] == "passed" and
-                 receipt["phase"] == "complete" and receipt["revision"] == identity["source"] and
-                 receipt["tree"] == identity["tree"] and receipt[receipt_key] == sha(bunt_dir / "receipt.json") and
-                 receipt["reader_sha256"] == bunt["reader"]["sha256"] and receipt["adapter"] == bunt["adapter"] and
-                 receipt["dxc_sha256"] == tooling["files"]["dxc.exe"]["sha256"] and
-                 receipt["frames_submitted"] == receipt["frames_captured"] == FRAMES[role] and
-                 len(receipt["sessions"]) == len(CAPTURE_ROLES[role]), "witness receipt or guard differs")
-            need(receipt["run_id"] == identity["run_id"] and receipt["run_attempt"] == identity["run_attempt"],
-                 "witness run/attempt differs")
-            if role == "channels15":
-                need(receipt["format"] == "nodewerk.multipart-raster-witness.v1" and
-                     receipt["plan_id"] == plan["id"] and receipt["toolchain_sha256"] == bunt["toolchain_sha256"],
-                     "channels15 plan or toolchain differs")
-            else:
-                need(receipt["format"] == "nodewerk.start004-projection-native.measurement.v1" and
-                     receipt["integration_qualification"] is False and receipt["work_seconds"] == 1080 and
-                     receipt["measurement_phase_seconds"] == 360 and receipt["offline_frame_wait_ms"] == 5000,
-                     "start004 diagnostic budget identity differs")
-            receipt_inventory(receipt, role)
-            result["complete"] = result["trace"].get("complete_inventory") is True
-        except (OSError, KeyError, TypeError, ValueError):
-            result["receipt_or_guard"] = "missing-stopped-or-invalid"
-    report["complete_witness_traces"] = all(r["complete"] for r in report["witnesses"].values())
-    write(root / "summary.json", report)
-    print("NW55 diagnostic summary:", json.dumps(report, sort_keys=True), flush=True)
-    return report["complete_witness_traces"]
-
-
-def main():
-    p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("command", choices=("prepare", "summarize"))
-    p.add_argument("--root", type=Path, required=True)
-    args = p.parse_args()
-    if args.command == "prepare":
-        prepare(args.root)
-        return 0
-    return int(not summarize(args.root))
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

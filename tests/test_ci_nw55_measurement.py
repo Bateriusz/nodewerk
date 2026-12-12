@@ -130,42 +130,6 @@ def test_guard_admission_and_retirement(monkeypatch, mode, primary):
         assert "post_exit_snapshot" not in row
 
 
-def identity_and_plan(monkeypatch):
-    env = dict(GITHUB_REPOSITORY="Bateriusz/nodewerk", GITHUB_SHA="a" * 40,
-               GITHUB_REF=measurement.BRANCH, GITHUB_EVENT_NAME="workflow_dispatch",
-               GITHUB_RUN_ID="123", GITHUB_RUN_ATTEMPT="2")
-    for key, value in env.items():
-        monkeypatch.setenv(key, value)
-    identity = dict(role="nw55-diagnostic-measurement", repository=env["GITHUB_REPOSITORY"],
-                    source=env["GITHUB_SHA"], ref=measurement.BRANCH, pr=221, parent_pr=214,
-                    base="c" * 40, parent_merge="d" * 40, run_id="123", run_attempt="2", tree="b" * 40)
-    plan = dict(revision=identity["source"], tree=identity["tree"], event="workflow_dispatch",
-                delivery="none", jobs={"windows-native-proofs": True}, groups={"core": True},
-                release_samples={"candytron": {}, "theta": {}}, id="fixture")
-    monkeypatch.setenv("NW55_IDENTITY", json.dumps(identity))
-    monkeypatch.setenv("PLAN", json.dumps(plan))
-    return identity, plan
-
-
-@pytest.mark.parametrize("field,value", [("source", "c" * 40), ("base", "e" * 40),
-    ("parent_merge", "e" * 40), ("run_attempt", "1"), ("pr", 222), ("ref", "refs/heads/main")])
-def test_identity_rejects_stale_and_foreign(monkeypatch, field, value):
-    identity, plan = identity_and_plan(monkeypatch)
-    measurement.check_identity(identity, plan)
-    identity[field] = value
-    with pytest.raises(ValueError):
-        measurement.check_identity(identity, plan)
-
-
-def test_plan_rejects_missing_witness(monkeypatch):
-    identity, plan = identity_and_plan(monkeypatch)
-    plan["release_samples"].pop("theta")
-    monkeypatch.setenv("PLAN", json.dumps(plan))
-    with pytest.raises(ValueError, match="both witnesses"):
-        measurement.check_identity(identity, plan)
-
-
-
 def trace_fixture(role, *, split=False):
     """Emit real Observer records with an ordered fake-clock workload."""
     now = [0.]
@@ -351,112 +315,6 @@ def stock_sessions(role, packages):
     return result
 
 
-def complete_summary_fixture(root, monkeypatch):
-    identity, plan = identity_and_plan(monkeypatch)
-    measurement.write(root / "identity.json", identity)
-    measurement.write(root / "plan.json", plan)
-    reader = root / "bunt-raster-native-reader-build" / "nodewerk-studio-preview.exe"
-    reader.parent.mkdir()
-    reader.write_bytes(b"fixture reader")
-    bunt_dir = root / "bunt-raster-native"
-    bunt_dir.mkdir()
-    (bunt_dir / "bootstrap-provenance.json").write_bytes(b"fixture bootstrap")
-    dxc = "f" * 64
-    tooling = {"bootstrap_sha256": measurement.sha(bunt_dir / "bootstrap-provenance.json"),
-               "files": {"dxc.exe": {"sha256": dxc}}}
-    measurement.write(bunt_dir / "toolchain.json", tooling)
-    shared = dict(status="passed", phase="complete", revision=identity["source"], tree=identity["tree"],
-                  adapter={"software": True}, toolchain_sha256=measurement.sha(bunt_dir / "toolchain.json"))
-    bunt = dict(shared, frames_submitted=30, frames_captured=30,
-                reader={"path": str(reader), "sha256": measurement.sha(reader)})
-    measurement.write(bunt_dir / "receipt.json", bunt)
-    measurement.write(root / "guard-selftest.json", dict(status="passed", role="guard-self-test",
-                      **{k: identity[k] for k in ("source", "run_id", "run_attempt")}))
-
-    def guard_receipt(role):
-        measurement.write(root / (role + "-guard.json"), dict(role=role, status="passed",
-                          primary=None, cleanup_fault=None, assigned=True, active_after_cleanup=0,
-                          evidence_sha256=guard.evidence_hashes(root, role),
-                          **{k: identity[k] for k in ("source", "run_id", "run_attempt")}))
-
-    guard_receipt("bunt")
-    for role, folder in measurement.FOLDERS.items():
-        target = root / folder
-        target.mkdir()
-        packages = {name: format(i + 1, "064x") for i, name in enumerate(
-                    sorted(measurement.PACKAGE_ROLES[role] | ({"level0"} if role == "channels15" else set())))}
-        receipt = dict(shared, reader_sha256=bunt["reader"]["sha256"], dxc_sha256=dxc,
-                       run_id=identity["run_id"], run_attempt=identity["run_attempt"],
-                       frames_submitted=measurement.FRAMES[role], frames_captured=measurement.FRAMES[role],
-                       sessions=stock_sessions(role, packages))
-        if role == "start004":
-            receipt.update(format="nodewerk.start004-projection-native.measurement.v1",
-                           integration_qualification=False, work_seconds=1080, measurement_phase_seconds=360,
-                           offline_frame_wait_ms=5000, shared_reader_receipt_sha256=measurement.sha(bunt_dir / "receipt.json"),
-                           package_sha256=packages, windows_roles=[dict(role=r, shader_id=u) for r,u in measurement.MATERIAL],
-                           windows_spatial_roles=[dict(role=r, shader_id=u) for r,u in measurement.SPATIAL],
-                           windows_output_roles={r: {} for r,_ in measurement.OUTPUT})
-        else:
-            receipt.update(format="nodewerk.multipart-raster-witness.v1",
-                           reader_receipt_sha256=measurement.sha(bunt_dir / "receipt.json"), plan_id=plan["id"],
-                           ordinary_sources=[dict(source=name + ".nwgraph", package_sha256=packages[name])
-                                             for group in measurement.CHANNEL_PACKAGES for name in group],
-                           diagnostic_delta={"probe_package_sha256": packages["level0"]})
-        measurement.write(target / "receipt.json", receipt)
-        save_trace(target / "native-phase-progress.jsonl", trace_fixture(role, split=role == "start004"))
-        guard_receipt(role)
-    return identity, plan
-
-
-@pytest.mark.parametrize("defect", [None, "foreign-run", "stale-attempt", "missing-run", "missing-attempt",
-                                   "wrong-frame", "wrong-package", "changed-trace"])
-def test_summary_authenticates_actual_attempt_and_receipt_inventory(tmp_path, monkeypatch, defect):
-    complete_summary_fixture(tmp_path, monkeypatch)
-    target = tmp_path / measurement.FOLDERS["channels15"]
-    receipt_path = target / "receipt.json"
-    if defect == "changed-trace":
-        trace = target / "native-phase-progress.jsonl"
-        # Preserve a valid trace while changing its bytes after guard custody.
-        trace.write_bytes(trace.read_bytes().replace(b"\n", b"\r\n"))
-    elif defect is not None:
-        receipt = measurement.read(receipt_path)
-        if defect == "foreign-run":
-            receipt["run_id"] = "999"
-        elif defect == "stale-attempt":
-            receipt["run_attempt"] = "1"
-        elif defect == "missing-run":
-            del receipt["run_id"]
-        elif defect == "missing-attempt":
-            del receipt["run_attempt"]
-        elif defect == "wrong-frame":
-            receipt["sessions"][0]["captures"][0]["tick"] = 99
-        else:
-            receipt["sessions"][0]["package_sha256"] = "0" * 64
-        receipt_path.unlink()
-        measurement.write(receipt_path, receipt)
-        # Rebind bytes to exercise receipt checks rather than just hash rejection.
-        guard_path = tmp_path / "channels15-guard.json"
-        record = measurement.read(guard_path)
-        record["evidence_sha256"] = guard.evidence_hashes(tmp_path, "channels15")
-        guard_path.unlink()
-        measurement.write(guard_path, record)
-    assert measurement.summarize(tmp_path) is (defect is None)
-    summary = measurement.read(tmp_path / "summary.json")
-    assert summary["witnesses"]["start004"]["complete"]
-    assert summary["witnesses"]["channels15"]["complete"] is (defect is None)
-    assert summary["integration_qualification"] is False and summary["production_budget_policy"] is False
-
-
-def test_missing_receipts_cannot_pass(tmp_path, monkeypatch):
-    identity, plan = identity_and_plan(monkeypatch)
-    measurement.write(tmp_path / "identity.json", identity)
-    measurement.write(tmp_path / "plan.json", plan)
-    assert not measurement.summarize(tmp_path)
-    summary = measurement.read(tmp_path / "summary.json")
-    assert summary["bunt"] == "missing-or-invalid" and not summary["complete_witness_traces"]
-    assert summary["integration_qualification"] is False and summary["production_budget_policy"] is False
-
-
 def test_cumulative_phase_budget_does_not_reset_and_preserves_first_fault():
     from nw55_phase_budget import CumulativePhaseBudget, PHASES
     now = [0.]
@@ -576,7 +434,7 @@ def test_direct_observed_expiry_records_limiting_parent(kind, admitted, expiry, 
     "missing-work", "global-tie", "late-global", "sum", "publication-tie", "publication-before-work",
     "missing-outer", "guard-tie", "guard-before-receipt"])
 def test_independent_completed_timing_rejects_contradictory_receipts(role, defect):
-    from nw55_parallel import check_completed_timing
+    from nw55_phase_budget import check_completed_timing
     from nw55_phase_budget import CHANNELS15_PHASE_SECONDS
     caps = dict.fromkeys(PHASES, 360) if role == "start004" else CHANNELS15_PHASE_SECONDS
     receipt = dict(phase_elapsed_seconds=dict.fromkeys(PHASES, 10.),
@@ -628,304 +486,26 @@ def test_publication_bound_is_separate_and_retains_late_failure(cleanup, late_at
     assert receipt["elapsed_work_seconds"] == 1050.
 
 
-@pytest.mark.parametrize("peer", ["failed", "missing", "foreign", "valid"])
-def test_mixed_rollup_retains_valid_peer_after_unrelated_failure(tmp_path, monkeypatch, peer):
-    import nw55_parallel as parallel
-    base = "windows-native-raster-base"
-    roles = ("start004", "channels15")
-    jobs = {base: True, "windows-authoring": True,
-            **{"windows-native-" + role: True for role in roles}}
-    plan = dict(revision="a"*40, tree="b"*40, id="fixture", jobs=jobs)
-    needs = {base: dict(result="success", outputs={}),
-             "windows-authoring": dict(result="failure"),
-             "windows-native-start004": dict(result="success", outputs={})}
-    if peer != "missing":
-        needs["windows-native-channels15"] = dict(result="success" if peer == "valid" else "failure", outputs={})
-    monkeypatch.setenv("NW55_NEEDS", json.dumps(needs))
-
-    def fake_fetch(path, _plan, role, *_args):
-        if role == "channels15" and peer in ("missing", "foreign"):
-            raise ValueError("wrong attempt" if peer == "foreign" else "missing immutable producer outputs")
-        path.mkdir()
-        if role != "reader":
-            failed = role == "channels15" and peer == "failed"
-            parallel.write(path/"receipt.json", dict(status="stopped" if failed else "passed",
-                                                    phase="prepare" if failed else "complete", frames_captured=13 if failed else 23))
-            parallel.write(path/"guard.json", dict(status="stopped" if failed else "passed",
-                                                  primary="child-failed" if failed else None))
-
-    def fake_check(path, *_args):
-        if parallel.read(path/"receipt.json")["status"] != "passed":
-            raise ValueError("witness receipt does not establish exact-source complete proof")
-
-    monkeypatch.setattr(parallel, "fetch", fake_fetch)
-    monkeypatch.setattr(parallel, "check_proof", fake_check)
-    monkeypatch.setattr(measurement, "trace_summary", lambda *a, **k: dict(complete_inventory=True))
-    out = tmp_path/"rollup"
-    if peer == "valid":
-        parallel.rollup(out, plan, "integration")
-    else:
-        with pytest.raises(ValueError, match="missing, failed or incomplete"):
-            parallel.rollup(out, plan, "integration")
-    summary = parallel.read(out/"summary.json")
-    assert summary["witnesses"]["start004"]["proof"] is True
-    assert summary["witnesses"]["channels15"]["proof"] is (peer == "valid")
-    assert summary["other_required_failures"] == {"windows-authoring": "failure"}
-    assert summary["integration_qualification"] is False
-    if peer == "failed":
-        assert summary["witnesses"]["channels15"]["observed"]["guard_primary"] == "child-failed"
-    if peer in ("missing", "foreign"):
-        assert "observed" not in summary["witnesses"]["channels15"]
-
-
-def test_rollup_workflow_requires_authenticated_plan_but_runs_on_prior_failure():
-    root = Path(__file__).resolve().parents[1]
-    ci = (root/".github/workflows/ci.yml").read_text(encoding="utf-8")
-    assert "nw55_parallel.py rollup" not in ci
-    assert "start004_small_ci" not in ci
-    diagnostic = (root/".github/workflows/diagnostic-artifacts.yml").read_text(encoding="utf-8")
-    summary = diagnostic.split("\n  nw55-measurement-summary:\n", 1)[1].split("\n  windows-benchmark:\n", 1)[0]
-    assert "needs: [nw55-native-measurement, nw55-start004, nw55-channels15]" in summary
-    assert "always() && !cancelled()" in summary
-    assert "nw55_parallel.py rollup --mode diagnostic" in summary
-    assert "continue-on-error" not in summary
-
-
-@pytest.mark.parametrize("role", ["start004", "channels15"])
-@pytest.mark.parametrize("work,passed", [(1079.9999, True), (1080., False), (1080.1, False)])
-def test_check_proof_rejects_hash_bound_over_budget_receipt(tmp_path, monkeypatch, role, work, passed):
-    import nw55_parallel as parallel
-    from nw55_phase_budget import CHANNELS15_PHASE_SECONDS
-    reader, proof = tmp_path/"reader", tmp_path/"proof"
-    reader.mkdir()
-    proof.mkdir()
-    parallel.write(reader/"receipt.json", {"reader": "fixture"})
-    for key, value in {"GITHUB_RUN_ID":"12", "GITHUB_RUN_ATTEMPT":"2", "GITHUB_REPOSITORY":"Bateriusz/nodewerk",
-                       "GITHUB_WORKFLOW_REF":"fixture"}.items():
-        monkeypatch.setenv(key, value)
-    plan = dict(revision="a"*40, tree="b"*40, id="fixture")
-    adapter = dict.fromkeys(parallel.ADAPTER, 1)
-    adapter.update(adapter_is_software=True, adapter_luid_low=1, adapter_luid_high=2)
-    tools = dict(files={"dxc.exe": {"sha256":"d"*64}})
-    info = dict(reader={"sha256":"e"*64}, adapter=adapter, toolchain_sha256="f"*64)
-    monkeypatch.setattr(parallel, "validate_reader", lambda *_: (info, tools))
-    checked = []
-    monkeypatch.setattr(measurement, "receipt_inventory", lambda r, k: checked.append(k))
-    r = dict(format=("nodewerk.start004-projection-native.phase-budgets.v2" if role == "start004"
-                     else "nodewerk.multipart-raster-witness.phase-budgets.v3"),
-             lane_mode="integration", integration_qualification=False, revision=plan["revision"], tree=plan["tree"],
-             plan_id=plan["id"], run_id="12", run_attempt="2", reader_bundle_sha256="c"*64,
-             reader_sha256="e"*64, dxc_sha256="d"*64, producer_adapter=adapter, adapter=adapter,
-             status="passed", phase="complete", frames_submitted=parallel.FRAMES[role],
-             frames_captured=parallel.FRAMES[role], sessions=[{}]*parallel.SESSIONS[role],
-             elapsed_work_seconds=work, elapsed_seconds=1081., phase_elapsed_seconds=dict.fromkeys(PHASES, 10.))
-    if role == "start004":
-        r.update(shared_reader_receipt_sha256=parallel.sha(reader/"receipt.json"), work_seconds=1080,
-                 measurement_phase_seconds=360, offline_frame_wait_ms=5000, cleanup_seconds=30)
-    else:
-        r.update(reader_receipt_sha256=parallel.sha(reader/"receipt.json"), toolchain_sha256="f"*64,
-                 budget_seconds=dict(total=1100, work=1080, phase_seconds=CHANNELS15_PHASE_SECONDS, cleanup_reserve=20))
-    parallel.write(proof/"receipt.json", r)
-    guard = dict(role=role, status="passed", primary=None, cleanup_fault=None, assigned=True,
-                 bootstrap_handle_closed=True, child_exit_code=0, active_after_cleanup=0, source=plan["revision"],
-                 run_id="12", run_attempt="2", hard_seconds=1140, cleanup_reserve_seconds=10, elapsed_seconds=1082.,
-                 evidence_sha256={"receipt.json":parallel.sha(proof/"receipt.json"), "native-phase-progress.jsonl":None})
-    parallel.write(proof/"guard.json", guard)
-    parallel.write(proof/"consumer-toolchain.json", tools)
-    parallel.write(proof/"guard-selftest.json", dict(status="passed", role="guard-self-test", source=plan["revision"],
-                                                     run_id="12", run_attempt="2"))
-    if passed:
-        parallel.check_proof(proof, reader, plan, role, "integration", "c"*64)
-        assert checked == [role]
-    else:
-        with pytest.raises(ValueError, match="actual work timing"):
-            parallel.check_proof(proof, reader, plan, role, "integration", "c"*64)
-        assert not checked
-
-@pytest.mark.parametrize("defect", ["toolchain-list", "files-list", "file-list", "file-digest",
-                                   "bad-json", "deep-json", "package-list", "bad-zip", "bad-crc",
-                                   "unsupported-compression", "bad-deflate", "valid"])
-def test_authenticated_malformed_first_peer_does_not_hide_second(tmp_path, monkeypatch, defect):
-    """Real ZIP, manifest, reader/proof/timing predicates; mock only API/download."""
-    import io
-    import struct
-    from zipfile import ZipFile, ZIP_STORED, ZIP_DEFLATED
-    import wait_oracle
-    import nw55_parallel as parallel
-    from nw55_phase_budget import CHANNELS15_PHASE_SECONDS
-
-    for key, value in {"GITHUB_RUN_ID":"12", "GITHUB_RUN_ATTEMPT":"2", "GITHUB_REPOSITORY":"Bateriusz/nodewerk",
-                       "GITHUB_WORKFLOW_REF":"fixture", "GH_TOKEN":"fixture"}.items():
-        monkeypatch.setenv(key, value)
-    roles = ("start004", "channels15")
-    base = "windows-native-raster-base"
-    owners = {"reader":base, **{r:"windows-native-"+r for r in roles}}
-    plan = dict(revision="a"*40, tree="b"*40, id="fixture",
-                jobs={**dict.fromkeys(owners.values(), True), "windows-authoring":True})
-    mode = "integration"
-    adapter = dict.fromkeys(parallel.ADAPTER, 1)
-    adapter.update(adapter_is_software=True, adapter_luid_low=1, adapter_luid_high=2)
-    reader = tmp_path/"source-reader"
-    reader.mkdir()
-    for name in ("nodewerk-studio-preview.exe", "nw_graph_cli.exe", "bootstrap-provenance.json"):
-        (reader/name).write_bytes(name.encode())
-    tools = dict(bootstrap_sha256=parallel.sha(reader/"bootstrap-provenance.json"),
-                 files={"dxc.exe":{"sha256":"d"*64}, "clang-cl.exe":{"sha256":"e"*64}})
-    parallel.write(reader/"toolchain.json", tools)
-    info = dict(format="nodewerk.bunt-raster-native", version=1, revision=plan["revision"], tree=plan["tree"],
-                phase="complete", status="passed", frames_submitted=30, frames_captured=30, adapter=adapter,
-                reader={"sha256":parallel.sha(reader/"nodewerk-studio-preview.exe"),
-                        "observer":"PackagePlayer.readbackPresentedOutput"},
-                toolchain_sha256=parallel.sha(reader/"toolchain.json"))
-    parallel.write(reader/"receipt.json", info)
-    sources = {"reader":reader}
-    reader_digest = parallel.seal(reader, plan, "reader", mode)
-    for role in roles:
-        path = sources[role] = tmp_path/("source-"+role)
-        path.mkdir()
-        packages = {name: format(i+1, "064x") for i, name in enumerate(
-            sorted(measurement.PACKAGE_ROLES[role] | ({"level0"} if role == "channels15" else set())))}
-        receipt = dict(format=("nodewerk.start004-projection-native.phase-budgets.v2" if role == "start004"
-                               else "nodewerk.multipart-raster-witness.phase-budgets.v3"),
-                       lane_mode=mode, integration_qualification=False, revision=plan["revision"], tree=plan["tree"],
-                       plan_id=plan["id"], run_id="12", run_attempt="2", reader_bundle_sha256=reader_digest,
-                       reader_sha256=info["reader"]["sha256"], dxc_sha256="d"*64, producer_adapter=adapter,
-                       adapter=adapter, status="passed", phase="complete", frames_submitted=parallel.FRAMES[role],
-                       frames_captured=parallel.FRAMES[role], sessions=stock_sessions(role, packages),
-                       elapsed_work_seconds=31., elapsed_seconds=32., phase_elapsed_seconds=dict.fromkeys(PHASES,10.))
-        if role == "start004":
-            receipt.update(shared_reader_receipt_sha256=parallel.sha(reader/"receipt.json"), work_seconds=1080,
-                           measurement_phase_seconds=360, offline_frame_wait_ms=5000, cleanup_seconds=30,
-                           package_sha256=packages, windows_roles=[dict(role=r,shader_id=u) for r,u in measurement.MATERIAL],
-                           windows_spatial_roles=[dict(role=r,shader_id=u) for r,u in measurement.SPATIAL],
-                           windows_output_roles={r:{} for r,_ in measurement.OUTPUT})
-            if defect == "package-list":
-                receipt["package_sha256"] = list(packages)
-        else:
-            receipt.update(reader_receipt_sha256=parallel.sha(reader/"receipt.json"),
-                           toolchain_sha256=info["toolchain_sha256"],
-                           budget_seconds=dict(total=1100,work=1080,phase_seconds=CHANNELS15_PHASE_SECONDS,cleanup_reserve=20),
-                           ordinary_sources=[dict(source=name+".nwgraph",package_sha256=packages[name])
-                                             for group in measurement.CHANNEL_PACKAGES for name in group],
-                           diagnostic_delta={"probe_package_sha256":packages["level0"]})
-        parallel.write(path/"receipt.json", receipt)
-        parallel.write(path/"guard.json", dict(role=role,status="passed",primary=None,cleanup_fault=None,assigned=True,
-            bootstrap_handle_closed=True,child_exit_code=0,active_after_cleanup=0,source=plan["revision"],
-            run_id="12",run_attempt="2",hard_seconds=1140,cleanup_reserve_seconds=10,elapsed_seconds=33.,
-            evidence_sha256={"receipt.json":parallel.sha(path/"receipt.json"),"native-phase-progress.jsonl":None}))
-        consumer = tools
-        if role == "start004":
-            consumer = {"toolchain-list":[], "files-list":{"files":[]}, "file-list":{"files":{"dxc.exe":[]}},
-                        "file-digest":{"files":{"dxc.exe":{"sha256":[]}}}}.get(defect, tools)
-        if role == "start004" and defect in ("bad-json", "deep-json"):
-            (path/"consumer-toolchain.json").write_text("{" if defect == "bad-json" else "["*2000+"0"+"]"*2000)
-        else:
-            parallel.write(path/"consumer-toolchain.json", consumer)
-        parallel.write(path/"guard-selftest.json", dict(status="passed", role="guard-self-test",
-                       source=plan["revision"], run_id="12", run_attempt="2"))
-
-    archives, metadata, jobs = {}, {}, []
-    needs = {"windows-authoring":dict(result="failure")}
-    for idx, (role, path) in enumerate(sources.items(), 1):
-        digest = reader_digest if role == "reader" else parallel.seal(path, plan, role, mode)
-        buf = io.BytesIO()
-        with ZipFile(buf, "w", compression=ZIP_DEFLATED if defect == "bad-deflate" else ZIP_STORED) as z:
-            for file in sorted(path.iterdir()):
-                z.writestr(file.name, file.read_bytes())
-        raw = bytearray(buf.getvalue())
-        if role == "start004":
-            if defect == "bad-zip":
-                raw = bytearray(b"not a zip")
-            elif defect in ("bad-crc","unsupported-compression","bad-deflate"):
-                with ZipFile(io.BytesIO(raw)) as z:
-                    member = z.getinfo("consumer-toolchain.json")
-                    offset = member.header_offset
-                if defect == "unsupported-compression":
-                    # Local and central headers carry the same unknown method.
-                    struct.pack_into("<H",raw,offset+8,99)
-                    central = raw.index(b"PK\x01\x02")
-                    while raw[central:central+4] == b"PK\x01\x02":
-                        size, extra, comment = struct.unpack_from("<HHH",raw,central+28)
-                        if raw[central+46:central+46+size] == b"consumer-toolchain.json":
-                            struct.pack_into("<H",raw,central+10,99)
-                            break
-                        central += 46+size+extra+comment
-                    else:
-                        pytest.fail("fixture central member missing")
-                else:
-                    name_size, extra_size = struct.unpack_from("<HH",raw,offset+26)
-                    data_offset = offset+30+name_size+extra_size
-                    if defect == "bad-deflate":
-                        raw[data_offset] = 7  # reserved DEFLATE block type
-                    else:
-                        raw[data_offset] ^= 1  # valid inventory; CRC must reject
-        identifier = str(idx)
-        archives[identifier] = bytes(raw)
-        archive = parallel.hashlib.sha256(raw).hexdigest()
-        i = parallel.identity(plan,role,mode)
-        metadata[identifier] = dict(id=idx,name=parallel.artifact_name(i),expired=False,digest="sha256:"+archive,
-                                    workflow_run={"id":12},size_in_bytes=len(raw))
-        jobs.append(dict(name=owners[role],run_id=12,run_attempt=2,status="completed",
-                         steps=[dict(name="Attest NW55 "+role+" 12 2 "+identifier+" "+archive+" "+digest,
-                                     conclusion="success")]))
-        prefix = "reader" if role == "reader" else "proof"
-        needs[owners[role]] = dict(result="success",outputs={prefix+"_id":identifier,prefix+"_archive":archive,prefix+"_sha":digest})
-
-    monkeypatch.setattr(wait_oracle, "Api", lambda *a, **k: SimpleNamespace(jobs=lambda *_: jobs))
-    monkeypatch.setattr(parallel, "api_json", lambda endpoint: metadata[endpoint.split("/")[-1]])
-    def download(argv, *, stdout, check, timeout):
-        stdout.write(archives[argv[-1].split("/")[-2]])
-    monkeypatch.setattr(parallel.subprocess, "run", download)
-    monkeypatch.setenv("NW55_NEEDS", json.dumps(needs))
-    out = tmp_path/"rollup"
-    if defect == "valid":
-        parallel.rollup(out,plan,mode)
-    else:
-        with pytest.raises(ValueError,match="missing, failed or incomplete"):
-            parallel.rollup(out,plan,mode)
-    summary = parallel.read(out/"summary.json")
-    assert summary["reader"] == "verified"
-    assert summary["witnesses"]["channels15"]["proof"] is True
-    assert summary["witnesses"]["start004"]["proof"] is (defect == "valid")
-    assert summary["complete"] is (defect == "valid")
-    assert summary["other_required_failures"] == {"windows-authoring":"failure"}
-    assert summary["integration_qualification"] is False
-    if defect != "valid":
-        assert summary["witnesses"]["start004"]["error"]
-    if defect in ("bad-zip","bad-crc","unsupported-compression","bad-deflate"):
-        assert "ZIP archive" in summary["witnesses"]["start004"]["error"]
-        assert not (out/"start004").exists()
-        assert "observed" not in summary["witnesses"]["start004"]
-
-
-@pytest.mark.parametrize("defect", ["reader-list", "reader-member", "toolchain-list", "files-list", "file-list", "file-digest", None])
-def test_reader_rejects_malformed_toolchain_objects(tmp_path, defect):
-    import nw55_parallel as parallel
-    plan = dict(revision="a"*40,tree="b"*40)
-    for name in ("nodewerk-studio-preview.exe","bootstrap-provenance.json"):
-        (tmp_path/name).write_bytes(b"fixture")
-    tools = dict(bootstrap_sha256=parallel.sha(tmp_path/"bootstrap-provenance.json"),
-                 files={"dxc.exe":{"sha256":"d"*64}})
-    malformed = {"toolchain-list":[], "files-list":{"files":[]}, "file-list":{"files":{"dxc.exe":[]}},
-                 "file-digest":{"files":{"dxc.exe":{"sha256":"bad"}}}}
-    parallel.write(tmp_path/"toolchain.json", malformed.get(defect,tools))
-    info = dict(format="nodewerk.bunt-raster-native",version=1,revision=plan["revision"],tree=plan["tree"],
-                phase="complete",status="passed",reader={"sha256":parallel.sha(tmp_path/"nodewerk-studio-preview.exe"),
-                "observer":"PackagePlayer.readbackPresentedOutput"},toolchain_sha256=parallel.sha(tmp_path/"toolchain.json"))
-    if defect == "reader-member":
-        info["reader"] = []
-    parallel.write(tmp_path/"receipt.json", [] if defect == "reader-list" else info)
+@pytest.mark.parametrize("defect", [None, "package", "tick", "event", "shader", "ordinal"])
+def test_full_qualification_receipt_inventory(defect):
+    packages = {name: "a" * 64 for name in measurement.START_PACKAGES}
+    receipt = dict(package_sha256=packages,
+                   windows_roles=[dict(role=r, shader_id=i) for r, i in measurement.MATERIAL],
+                   windows_spatial_roles=[dict(role=r, shader_id=i) for r, i in measurement.SPATIAL],
+                   windows_output_roles={label: {} for label, _ in measurement.OUTPUT},
+                   sessions=stock_sessions("start004", packages))
+    if defect == "package":
+        packages.pop(next(iter(packages)))
+    elif defect == "tick":
+        receipt["sessions"][0]["captures"][0]["tick"] += 1
+    elif defect == "event":
+        receipt["sessions"][0]["events"][0]["event"] = "shutdown"
+    elif defect == "shader":
+        receipt["windows_roles"][0]["shader_id"] += 1
+    elif defect == "ordinal":
+        receipt["sessions"][0]["captures"][0]["ordinal"] += 1
     if defect is None:
-        assert parallel.validate_reader(tmp_path,plan,"integration") == (info,tools)
+        measurement.receipt_inventory(receipt, "start004")
     else:
         with pytest.raises(ValueError):
-            parallel.validate_reader(tmp_path,plan,"integration")
-
-
-def test_zip_normalization_does_not_swallow_unexpected_internal_failure(tmp_path, monkeypatch):
-    import nw55_parallel as parallel
-    def broken(*args, **kwargs):
-        raise AttributeError("unexpected programmer defect")
-    monkeypatch.setattr(parallel,"ZipFile",broken)
-    with pytest.raises(AttributeError,match="unexpected programmer defect"):
-        parallel.unpack_archive(tmp_path/"archive.zip",tmp_path/"decoded","start004")
+            measurement.receipt_inventory(receipt, "start004")

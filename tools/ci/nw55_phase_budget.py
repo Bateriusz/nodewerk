@@ -222,16 +222,31 @@ def window(budget, name, stock_deadline, observer, host, progress):
         host._command_deadline = previous
 
 
-def lane_mode(role, args):
-    """Only explicit new workflow lanes use the candidate budget contract."""
-    import json
-    import os
-    mode = os.environ.get("NW55_LANE_MODE")
-    plan = json.loads(os.environ["PLAN"])
-    if (mode not in ("integration", "diagnostic") or
-            plan["revision"] != args.revision or
-            plan["jobs"].get("windows-native-" + role) is not True or
-            not os.environ.get("NW55_READER_DIGEST") or
-            not args.native_phase_progress):
-        raise ValueError("phase budgets require the selected parallel lane and verified reader")
-    return mode
+def check_completed_timing(receipt, guard, role):
+    """Independent receipt predicate; no dependency on optional trace availability."""
+    def need(ok, message):
+        if not ok:
+            raise ValueError(message)
+    need(role in ("start004", "channels15"), "unknown timing role")
+    caps = dict.fromkeys(PHASES, 360) if role == "start004" else CHANNELS15_PHASE_SECONDS
+    cleanup = 30 if role == "start004" else 20
+    spent = receipt.get("phase_elapsed_seconds")
+    work = receipt.get("elapsed_work_seconds")
+    elapsed = receipt.get("elapsed_seconds")
+    outer = guard.get("elapsed_seconds")
+
+    def finite(value):
+        # Check the numeric range before float conversion (untrusted JSON may
+        # contain an integer too large for math.isfinite).
+        return type(value) in (int, float) and 0 <= value <= 1140 and math.isfinite(value)
+
+    need(type(spent) is dict and set(spent) == set(caps) and
+         all(finite(spent[k]) and 0 <= spent[k] < cap for k, cap in caps.items()),
+         "missing, invalid or exhausted actual phase timing")
+    need(finite(work) and 0 <= work < 1080 and math.fsum(spent.values()) <= work + 1e-6,
+         "inconsistent or exhausted actual work timing")
+    # Guard elapsed is rounded to microseconds. Tolerance is for clock/rounding
+    # consistency only, never for admission at an exclusive cutoff.
+    need(finite(elapsed) and work <= elapsed < 1080 + cleanup and
+         finite(outer) and elapsed <= outer + 1e-6 and 0 <= outer < 1140,
+         "inconsistent or exhausted publication/containment timing")

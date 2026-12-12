@@ -1813,17 +1813,14 @@ def test_nw55_parallel_plan_preserves_exact_witness_routing_and_required_evidenc
 def test_nw55_siblings_are_independent_and_share_the_guarded_lane():
     ci = (ROOT / ".github/workflows/ci.yml").read_text()
     diagnostic = (ROOT / ".github/workflows/diagnostic-artifacts.yml").read_text()
-    lane = (ROOT / ".github/workflows/nw55-native-lane.yml").read_text()
-    def block(workflow, name):
-        return re.split(r"(?m)^  [a-z][a-z0-9-]+:\s*$", workflow.split("\n  " + name + ":\n", 1)[1], maxsplit=1)[0]
-    for role, name in pp.NATIVE_WITNESSES.items():
+    qualification = (ROOT / ".github/workflows/qualification-artifacts.yml").read_text()
+    for name in pp.NATIVE_WITNESSES.values():
         assert "\n  " + name + ":\n" not in ci
-        other = block(diagnostic, "nw55-" + role)
-        assert "needs: [nw55-native-measurement]" in other
-        assert "uses: ./.github/workflows/nw55-native-lane.yml" in other
-        assert "\n    - " + name + "\n" not in block(ci, "ci-verdict")
-    assert "--phase-budgets" in lane and "nw55_windows_guard.py" in lane
-    assert "continue-on-error: true" not in lane
+        assert "\n    - " + name + "\n" not in ci
+    assert "nw55-native-measurement" not in diagnostic
+    assert "windows-benchmark" in diagnostic
+    assert "start004-full-qualification" in qualification
+    assert "start004-small-preview" in qualification
 
 def test_unified_release_shards_preserve_affinity_and_all_selected_targets():
     rs = pp.release_samples

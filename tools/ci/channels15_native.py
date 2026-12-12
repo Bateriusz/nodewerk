@@ -35,8 +35,7 @@ import nw06_retained as retained
 import nwp_package as nwp
 import bunt_raster_native as host
 import native_phase_progress as progress
-from nw55_phase_budget import (CumulativePhaseBudget, CHANNELS15_PHASE_SECONDS, command_limit,
-                               require_command_time, publish_candidate_receipt, lane_mode, window)
+from nw55_phase_budget import command_limit, require_command_time, window
 from theta_raster_witness import eligible_reader
 
 FIXTURES = ROOT / "fixtures/graphs/channels15"
@@ -715,13 +714,7 @@ def run(args, receipt, deadline, *, observer=None):
             need(not host.git(ROOT, "diff", "--name-only", "HEAD", "--", "src", "tools", "schemas", "cmake", "shaders",
                               "CMakeLists.txt", "CMakePresets.json", "fixtures/graphs/channels15"),
                  "tracked engine or source inputs differ from the qualified checkout")
-            if getattr(args, "_phase_budget", None) is not None:
-                from nw55_parallel import transferred_reader
-                reader, info = transferred_reader(args.reader_receipt, revision, tree, args.dxc)
-                receipt["producer_adapter"] = info.get("producer_adapter")
-                receipt["reader_bundle_sha256"] = os.environ["NW55_READER_DIGEST"]
-            else:
-                reader, info = eligible_reader(args.reader_receipt, revision, tree, args.dxc)
+            reader, info = eligible_reader(args.reader_receipt, revision, tree, args.dxc)
             receipt.update(revision=revision, tree=tree, plan_id=plan["id"], shared_raster_status=info["status"],
                            reader_sha256=host.digest(reader), dxc_sha256=host.digest(args.dxc),
                            reader_receipt_sha256=host.digest(args.reader_receipt), toolchain_sha256=info["toolchain_sha256"])
@@ -784,10 +777,6 @@ def run(args, receipt, deadline, *, observer=None):
         receipt["adapter_meaning"] = ("Windows D3D12 software raster semantics; no physical/performance claim"
                                       if receipt["adapter"]["adapter_is_software"] else
                                       "Observed Windows D3D12 adapter; no performance claim")
-    if getattr(args, "_phase_budget", None) is not None:
-        from nw55_parallel import same_adapter_class
-        need(same_adapter_class(receipt.get("producer_adapter"), receipt["adapter"]),
-             "consumer adapter class differs from reader producer")
     receipt["phase"] = "complete"
 
 
@@ -799,10 +788,7 @@ def main(argv=None):
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--native-phase-progress", action="store_true",
                         help="opt in to parent-only NW-55 console and sidecar observations")
-    parser.add_argument("--phase-budgets", action="store_true",
-                        help="selected parallel integration or diagnostic lane")
     args = parser.parse_args(argv)
-    mode = lane_mode("channels15", args) if args.phase_budgets else None
     args.out = args.out.resolve()
     args.dxc = args.dxc.resolve()
     args.reader_receipt = args.reader_receipt.resolve()
@@ -820,12 +806,8 @@ def main(argv=None):
                 except OSError:
                     pass
     started = time.monotonic()
-    args._phase_budget = (CumulativePhaseBudget(started, COMMAND_SECONDS, clock=time.monotonic,
-                                               allocations=CHANNELS15_PHASE_SECONDS)
-                          if mode is not None else None)
-    deadline = (args._phase_budget.deadline if args._phase_budget is not None
-                else started + COMMAND_SECONDS - CLEANUP_SECONDS)
-    total_seconds = (3 * COMMAND_SECONDS + CLEANUP_SECONDS if mode is not None else COMMAND_SECONDS)
+    args._phase_budget = None
+    deadline = started + COMMAND_SECONDS - CLEANUP_SECONDS
     old_deadline, host._command_deadline = host._command_deadline, deadline
     receipt = {"format": "nodewerk.multipart-raster-witness.v1", "scope": "channels15-v2-static-v3-affine-v5-and-independent-light-source6",
                "extent": [WIDTH, HEIGHT], "tick": TICK, "frame_budget": TOTAL_FRAME_BUDGET,
@@ -834,22 +816,12 @@ def main(argv=None):
                "run_id": os.environ.get("GITHUB_RUN_ID"), "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT"),
                "requested_revision": args.revision, "status": "stopped",
                "budget_seconds": {"total": COMMAND_SECONDS, "cleanup_reserve": CLEANUP_SECONDS}}
-    if mode is not None:
-        receipt.update(format="nodewerk.multipart-raster-witness.phase-budgets.v3",
-                       lane_mode=mode, integration_qualification=False,
-                       budget_seconds={"total": total_seconds, "cleanup_reserve": CLEANUP_SECONDS,
-                                       "phase_seconds": dict(CHANNELS15_PHASE_SECONDS), "work": 3 * COMMAND_SECONDS})
     try:
         if observer is not None:
             observer.begin_work(started, deadline)
         with progress.span(observer, "work"):
             run(args, receipt, deadline, **observation_kwargs(observer))
-            if args._phase_budget is not None:
-                receipt["phase"] = "final work completion"
-                receipt.update(args._phase_budget.complete())
-                receipt["phase"] = "complete"
-            else:
-                remaining(deadline)
+            remaining(deadline)
             receipt["status"] = "passed"
     except Exception as exc:
         receipt["reason"] = str(exc)
@@ -858,16 +830,11 @@ def main(argv=None):
                                     "frames_captured": receipt["frames_captured"]}
     finally:
         host._command_deadline = old_deadline
-        if args._phase_budget is not None:
-            receipt["phase_elapsed_seconds"] = dict(args._phase_budget.spent)
-            publish_candidate_receipt(args._phase_budget, receipt, CLEANUP_SECONDS,
-                                      lambda: host.save(args.out / "receipt.json", receipt))
-        else:
-            receipt["elapsed_seconds"] = round(time.monotonic() - started, 6)
-            if receipt["elapsed_seconds"] > total_seconds:
-                receipt["status"] = "stopped"
-                receipt.setdefault("reason", "shared command deadline exceeded including cleanup")
-            host.save(args.out / "receipt.json", receipt)
+        receipt["elapsed_seconds"] = round(time.monotonic() - started, 6)
+        if receipt["elapsed_seconds"] > COMMAND_SECONDS:
+            receipt["status"] = "stopped"
+            receipt.setdefault("reason", "shared command deadline exceeded including cleanup")
+        host.save(args.out / "receipt.json", receipt)
     print(json.dumps({key: receipt.get(key) for key in ("status", "phase", "reason", "frames_submitted", "frames_captured")}))
     if observer is not None:
         observer.finish()

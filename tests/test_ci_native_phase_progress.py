@@ -535,11 +535,6 @@ def test_dxc_replay_callbacks_off_and_on():
     assert observer.finish()
 
 
-def test_offline_deadline_model_regressions():
-    import native_deadline_spike
-    native_deadline_spike.self_test()
-
-
 @pytest.mark.parametrize("now,prelaunch", [(339.75, False), (340., True)])
 def test_channels15_observes_global_cap_without_changing_stock_command(tmp_path, monkeypatch, now, prelaunch):
     import channels15_native as witness

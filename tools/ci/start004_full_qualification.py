@@ -309,7 +309,7 @@ def verify_frames(root, receipt):
 
 def verify(scope, root):
     import nw55_measurement as measurement
-    import nw55_parallel as parallel
+    from nw55_phase_budget import check_completed_timing
     manifest=read(root/"manifest.json")
     need(manifest=={"format":RAW_FORMAT,"scope":scope,"files":file_inventory(root,names())},"full evidence manifest differs")
     r,br=read(root/"receipt.json"),read(root/"bunt-receipt.json")
@@ -336,7 +336,7 @@ def verify(scope, root):
          and tools["files"]["dxc.exe"]["sha256"]==r["dxc_sha256"],"full toolchain binding differs")
     verify_guard(root,scope,"bunt",root/"bunt-receipt.json")
     guard=verify_guard(root,scope,"start004",root/"receipt.json")
-    parallel.check_completed_timing(r,guard,"start004")
+    check_completed_timing(r,guard,"start004")
     selftest=read(root/"guard-selftest.json")
     need(selftest["status"]=="passed" and selftest["role"]=="guard-self-test" and
          (selftest["source"],selftest["run_id"],selftest["run_attempt"])==(scope["head"],scope["run"],scope["attempt"]),"missing local containment control")
