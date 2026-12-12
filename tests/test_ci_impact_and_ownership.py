@@ -324,6 +324,19 @@ def test_runtime_sensitive_workflows_use_windows_2025():
 
 
 def test_runtime_split_helpers_preserve_build_and_launch_phases():
+    from ci import bunt_raster_native as spatial_native
+    from ci import runner_budget
+    from unittest.mock import patch
+
+    for slots in (1, 4):
+        with patch.dict("os.environ", {runner_budget.ENV: str(slots)}):
+            command = spatial_native.reader_build_command("reader", runner_budget.build_slots())
+        assert command == ["cmake", "--build", "reader", "--target", "nodewerk-studio-preview", "--parallel", str(slots)]
+    with pytest.raises(ValueError, match="reader build CPU budget"):
+        spatial_native.reader_build_command("reader", 0)
+    caller = (ROOT / "tools/ci/neutral_spatial_native.py").read_text(encoding="utf-8")
+    assert "slots = runner_budget.build_slots()" in caller
+    assert "build_reader(repo, runtime, out, identity, build_slots=slots)" in caller
     nw05 = (ROOT / "tests" / "test_nw05_real_export.py").read_text(encoding="utf-8")
     nw09 = (ROOT / "tests" / "test_nw09_review_fixes.py").read_text(encoding="utf-8")
     examples = (ROOT / "tools" / "nw09_ci_examples.py").read_text(encoding="utf-8")

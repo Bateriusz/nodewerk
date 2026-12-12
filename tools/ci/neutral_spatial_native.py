@@ -12,6 +12,7 @@ import time
 
 import bunt_raster_native as native
 import bunt_raster_spatial as spatial
+import runner_budget
 
 ROOT = native.ROOT
 COMMAND_SECONDS = 600
@@ -57,7 +58,9 @@ def execute(args, receipt):
     receipt["bootstrap_sha256"] = native.digest(out / "bootstrap-provenance.json")
     native.phase(receipt, "reader-build")
     runtime = args.runtime_build.resolve()
-    reader = native.build_reader(repo, runtime, out, identity)
+    slots = runner_budget.build_slots()
+    reader = native.build_reader(repo, runtime, out, identity, build_slots=slots)
+    receipt["reader_build_slots"] = slots
     receipt["reader"] = {"path": str(reader), "sha256": native.digest(reader),
                          "observer": "PackagePlayer.readbackPresentedOutput",
                          "runtime_headers": {name: native.digest(runtime / "shaders/generated" / name)
