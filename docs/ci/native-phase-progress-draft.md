@@ -1,4 +1,4 @@
-# NW-55 parent phase observations (offline Draft)
+# NW-55 parent phase observations (diagnostic Draft)
 
 This is the additive [NW-55 phase-A observation slice](https://github.com/Bateriusz/nodewerk/issues/220), not a
 workflow, new timeout policy, or Windows qualification. Its parent is the
@@ -7,9 +7,15 @@ explicit opt-in is the final extra flag:
 
     python tools/ci/start004_projection_native.py --reader-receipt READER --revision EXACT_HEAD_SHA --dxc DXC --out NEW_OUTPUT --native-phase-progress
 
-Nothing invokes that opt-in in the current workflow. On an independently
-authorized exact Windows run, the parent can report flushed stderr lines
-prefixed with NW55 and keep matching JSONL observations in
+The owner authorized enabling logging for the #221 diagnostic run in the
+project conversation; [ba6ff29](https://github.com/Bateriusz/nodewerk/commit/ba6ff29bedffac9677d7490270195db593c4b1ae)
+first enabled it, and [manual run #1493](https://github.com/Bateriusz/nodewerk/actions/runs/48904354906)
+observed a drained trace on that older head, with the original proof still red.
+The candidate workflow now supplies the opt-in only for workflow_dispatch on
+refs/heads/nw-55/native-deadline-progress. All other events/branches retain
+stock-off behavior. This branch-scoped experiment is not final adoption,
+not PR integration qualification, and does not change workflow triggers.
+The parent reports flushed stderr lines prefixed with NW55 and keeps matching JSONL observations in
 NEW_OUTPUT/native-phase-progress.jsonl. Child JSON, command journal, raw
 frames, and the original proof receipt remain separate and unchanged. In
 particular, START and a successful protocol ACK do not mean a frame passed
@@ -25,13 +31,14 @@ separate work elapsed time (unset before stock work starts). They also show the 
 work/fence configuration and work remainder. Mixed phases (including
 synchronous pipe writes or legacy shutdown waits) are not claimed to have
 a single enforced cap. The trace describes global work remainder, not a
-verified effective deadline for a phase. For start004 package compilation
-only, `selected_timeout_cap_owner` identifies the observed stock subprocess
-timeout input (global work budget or per-command limit; a tie is unknown).
-A subprocess timeout's cause remains unknown. If the stock budget check
-rejects compilation before spawning, it identifies global exhaustion only
-when established by that check. Other preparation, replay and native expiry
-ownership remain unknown. Records do not infer ownership from a caller hint
+verified effective deadline for a phase. For start004 package compilation and the observed DXC child calls,
+`selected_timeout_cap_owner` identifies the observed stock subprocess timeout
+input (global work budget or per-command limit; a tie is unknown). Closed
+child phase identifiers distinguish compact/tree compile and dump, material
+and spatial compile and dump, and the negative compile controls. A subprocess
+timeout's cause remains unknown. If the stock budget check rejects an observed
+command before spawning, it identifies global exhaustion only when established
+by that check. Other preparation and native expiry ownership remain unknown. Records do not infer ownership from a caller hint
 or exception message. No
 commands, paths, output streams, environment, exceptions or raw proof bytes
 are copied into the new records. Nested phase durations are not additive to
@@ -49,13 +56,18 @@ and summary. Queue overrun produces an incomplete trace when the sink can
 still publish it; a broken sink or hard cancellation may produce no terminal
 TRACE marker at all. Neither can qualify a timing measurement or change
 the stock proof. The worker reports immediately by raw writes when healthy;
-heartbeat, live Runner visibility, and any change to process watchdog or
-cleanup reservation are intentionally excluded from this Draft.
+heartbeat and any change to the actual process watchdog or cleanup reservation
+are intentionally excluded from this Draft. The historical #1493 console
+visibility observation does not qualify this repaired head.
 
 Local controlled subprocess/clock, saturated sink, source and legacy
-capture/coordinator tests are not Windows timings. Before any activation,
-verify exact-source on an authorized supported runner, record actual
-toolchain/reader/adapter/cache context, controlled failures, observed
-overhead, unchanged proof schema and the original failure. The later
-measured deadline hierarchy and any update to normative CI policy are
-separately reviewed. No broad repeat of the known failure is requested.
+capture/coordinator tests are not Windows timings. Before any permanent
+activation, complete the [CI preflight](preflight.md), verify exact-source
+on an authorized supported runner, record actual toolchain/reader/adapter/cache
+context, controlled failures, observed overhead, unchanged proof schema and
+the original failure. The later measured deadline hierarchy and any update
+to normative CI policy are separately reviewed. The disconnected R2 model
+owns a terminal first-failure latch including nested child faults, allows
+only bounded one-shot cleanup after failure, and requires a separate success
+check after cleanup. It does not enforce Windows process termination or
+choose production durations. No broad repeat of the known failure is requested.
