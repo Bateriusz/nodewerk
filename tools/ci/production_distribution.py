@@ -427,7 +427,7 @@ def build(plan, identifier, out, dxc, repo=ROOT):
     return receipt
 
 
-def _reassemble_native(graph, audio, actual, temporary):
+def _reassemble_native(graph, audio, actual, temporary, *, reconstruction_mode="native"):
     """Independently lower the complete typed program around validated DXIL.
 
     No executable, HLSL, compiler report or command stream from the artifact is
@@ -439,8 +439,10 @@ def _reassemble_native(graph, audio, actual, temporary):
     import nw05_export as exporter
     import nw13_history as history
     import nwp_package as nwp
-    document = compiler.load_graph(graph)
+    import nw17_reconstruction as reconstruction
+    document, spec = reconstruction.prepare(compiler.load_graph(graph), reconstruction_mode)
     optimized = exporter.optimizer.optimize_graph(document)
+    report = None
     version = pinned_dxc_version(actual.capability)
     used = []
     def retain_shader(shader, destination, **_):
@@ -467,15 +469,21 @@ def _reassemble_native(graph, audio, actual, temporary):
                 frames_in_flight=2, packaged_checkpoint_ticks=(), dxc_executable="retained-validated-dxil",
                 optimization="O2", allow_unpinned_dxc=False, cache_dir=None)
         else:
-            _, expected, _ = exporter._compile_profile_package(optimized, temporary / "reopened.nwp",
+            _, expected, report = exporter._compile_profile_package(optimized, temporary / "reopened.nwp",
                 profile_id=nwp.COMMON_PROFILE_ID, requirements_digest=nwp.COMMON_REQUIREMENTS_DIGEST,
                 generation_modes=exporter._generation_mode_map(optimized, exporter.ExportSettings(byte_ceiling=None)),
                 dxc_executable="retained-validated-dxil", optimization="O2", cache_dir=None,
+                allow_unpinned_dxc=False, allow_test_payloads=False, film_reconstruction=spec is not None)
+        if spec is not None:
+            need(report is not None, "optional reconstruction requires an ordinary stateless film")
+            expected, _ = reconstruction.attach(expected, document, spec,
+                dxc_executable="retained-validated-dxil", optimization="O2",
                 allow_unpinned_dxc=False, allow_test_payloads=False)
     need(sorted(used) == sorted(s.shader_id for s in actual.shaders), "native shader inventory differs from source")
     expected = replace(expected, audio_song=audio, flags=expected.flags | nwp.AUDIO_EXTENSION_FLAG)
     need(nwp.encode_package(expected) == nwp.encode_package(actual),
          "native program/resources/History/shader-source identity differ from independent lowering")
+    return report
 
 
 def verify_native(repo, plan, target, root, profile, row, work, *, expected_arms=NATIVE_ARMS):

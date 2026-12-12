@@ -205,6 +205,17 @@ Preserve the first failure in CI #1502 (run 49031958693, gpu-runtime
 150819694498, ExecutionFenceTimeout) without claiming the driver-level
 cause is known. No runtime timeout change, new workflow, or physical dispatch.
 
+### Neutral NW-17 source binding
+
+Each of the three ordinary reconstruction delivery modes is independently
+re-lowered from the neutral source around the already validated DXIL, including
+the optional guide. Compare complete typed package bytes, ordinary shader
+source/role metadata and source-derived cue semantics. This is offline
+verification, not another native executable build or a proof that retained
+DXIL executes correctly on physical RTX. The existing bounded Common
+readback must identify the actual selected adapter and retire the exact
+loaded package's command stream; it remains distinct from the FHD delivery.
+
 ### Native linking — owner policy
 
 Use one native link per generated executable specialization. Discover the

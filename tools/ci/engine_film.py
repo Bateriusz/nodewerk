@@ -29,6 +29,7 @@ import nw13_film as film
 import nwp_package as nwp
 import nw17_reconstruction as reconstruction
 import dependency_check
+import audio_presentation_cues
 
 ROOT = shipping.ROOT
 ROLE = "neutral-engine-uhd.v1"
@@ -224,6 +225,49 @@ def uhd_verify(source, root, receipt_sha256):
     print("Independently verified neutral UHD source, package, PE and attempt.", flush=True)
 
 
+def reconstruction_program(graph, audio, model, manifest, mode, work):
+    """Independently lower source around validated DXIL; no additional PE link."""
+    document, _ = reconstruction.prepare(compiler.load_graph(graph), mode)
+    cues = audio_presentation_cues.from_film(document, audio)
+    recorded = manifest["audio"]
+    need(recorded["song_bytes"] == len(audio) and
+         (recorded.get("presentation_cues") == cues if cues is not None
+          else "presentation_cues" not in recorded), "neutral source-derived cue binding differs")
+    report = shipping._reassemble_native(graph, audio, model, work, reconstruction_mode=mode)
+    need(report is not None, "neutral reconstruction must use stateless source lowering")
+    rows = report["fixture"]["shaders"]
+    fields = ("specialization_id", "target", "hlsl_sha256", "blob_sha256")
+    need(len(manifest["shaders"]) == len(rows) and
+         [tuple(row[k] for k in fields) for row in manifest["shaders"]] ==
+         [tuple(row[k] for k in fields) for row in rows] and
+         [row["blob_bytes"] for row in manifest["shaders"]] ==
+         [row["blob_size"] for row in rows], "neutral ordinary shader source/role binding differs")
+
+
+def common_capture_contract(stats, package_raw, extent, exit_code=0):
+    """Identify the actual device and retired command stream of the loaded NWP."""
+    model = nwp.decode_package(package_raw, allow_dev=False)
+    need(type(exit_code) is int and exit_code == 0 and
+         stats.get("package_sha256") == sha(package_raw) and
+         stats.get("width") == extent[0] and stats.get("height") == extent[1] and
+         stats.get("frames_rendered") == 1 and stats.get("frames_presented") == 0 and
+         stats.get("session_renders") == 1 and stats.get("fence_retired") is True and
+         stats.get("adapter_identity_queried") is True and
+         type(stats.get("adapter_is_software")) is bool and
+         all(type(stats.get(key)) is int for key in
+             ("adapter_vendor_id", "adapter_device_id", "adapter_luid_low", "adapter_luid_high")) and
+         stats.get("adapter_vendor_id", 0) > 0 and
+         stats.get("frame_instructions") == [ins.opcode for ins in model.frame],
+         "neutral native Common adapter/schedule/readback/retirement differs")
+    need(model.capability.profile_id == nwp.COMMON_PROFILE_ID and
+         not model.capability.optional_profile_id and
+         not any(s.entry_point == reconstruction.GUIDE for s in model.shaders),
+         "neutral Common capture unexpectedly uses an optional path")
+    return {key: stats[key] for key in ("adapter_vendor_id", "adapter_device_id", "adapter_luid_low",
+                                        "adapter_luid_high", "adapter_is_software",
+                                        "frame_instructions", "fence_retired", "package_sha256")}
+
+
 def verify_reconstruction(root, preview, dxc):
     import nw17_common_witness as witness
     # Standalone output is genuinely linked for each distinct optional ABI.
@@ -236,7 +280,8 @@ def verify_reconstruction(root, preview, dxc):
             players, packages = list(directory.glob("*.exe")), list(directory.glob("*.nwp"))
             need(len(players) == len(packages) == 1, "expected one neutral executable and package")
             image, raw, manifest = players[0].read_bytes(), packages[0].read_bytes(), (directory / MANIFEST).read_bytes()
-            package_contract(graph, song, image, raw, manifest, extent=(1920, 1080), mode=mode)
+            model, audio = package_contract(graph, song, image, raw, manifest, extent=(1920, 1080), mode=mode)
+            reconstruction_program(graph, audio, model, shipping.object_json(manifest), mode, work)
             need(shipping.object_json((directory / "size-report.json").read_bytes())["export_file_binding"]
                  == exporter._export_file_binding(raw, manifest, image), "neutral export report file binding differs")
             package_hashes.add(sha(raw))
@@ -249,10 +294,8 @@ def verify_reconstruction(root, preview, dxc):
         nwp_file = work / "preview.nwp"
         compiler.compile_package(graph, nwp_file, dxc_executable=str(dxc), optimization="O2")
         captured, stats, code = witness._fresh_capture(preview.resolve(strict=True), nwp_file, work, 30)
-        need(code == 0 and stats.get("package_sha256") == sha(nwp_file.read_bytes()) and
-             stats.get("width") == witness.EXTENT[0] and stats.get("height") == witness.EXTENT[1] and
-             stats.get("frames_rendered") == 1 and stats.get("frames_presented") == 0 and
-             stats.get("fence_retired") is True, "neutral native Common readback/retirement differs")
+        observed = common_capture_contract(stats, nwp_file.read_bytes(), witness.EXTENT, code)
+        print("NW17_NEUTRAL_COMMON=" + json.dumps(observed, sort_keys=True), flush=True)
         document = compiler.load_graph(graph)
         shader, = compiler._reachable_shader_roots(document)
         oracle = film.FrameOracle(document, shader)
