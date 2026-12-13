@@ -54,6 +54,26 @@ def test_retained_geometry_payload_rejects_foreign_or_resealed_bytes(tmp_path, m
         payload.main()
 
 
+def test_retained_geometry_accepts_zero_tick_stages_and_checks_elapsed_bounds():
+    stages = [
+        ("setup and source admission", 30, 4.734),
+        ("ready and INIT readback", 60, 0.328),
+        ("frame 0 tick 0", 10, 0.031),
+        ("frame 1 tick 634587", 10, 0.0),
+        ("frame 2 tick 705096", 10, 0.0),
+        ("frame 3 tick 0", 10, 0.016),
+        ("normal shutdown", 10, 0.031),
+    ]
+    record = {"elapsed_before_seal_seconds": 5.2, "stages": [
+        {"name": name, "limit_seconds": limit, "elapsed_seconds": elapsed} for name, limit, elapsed in stages]}
+    native.verify_stages(record)
+    assert not native.elapsed(0.0, 10)
+    for bad in (-0.001, float("nan"), float("inf"), 10.001, 0.5):
+        record["stages"][3]["elapsed_seconds"] = bad
+        with pytest.raises(ValueError, match="stage deadlines"):
+            native.verify_stages(record)
+
+
 def synthetic_frames(folder, oracle):
     adapter = {"adapter_vendor_id": 0x1414, "adapter_device_id": 0x8c, "adapter_subsystem_id": 0,
                "adapter_luid_low": 7, "adapter_luid_high": 0, "adapter_is_software": True,

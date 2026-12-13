@@ -1412,7 +1412,7 @@ jobs:
       run: python -m pytest -q tests/test_ci_production_distribution.py::test_real_windows_bunt_three_profile_export_and_native_reader tests/test_nw06_raster_spatial_source.py::test_real_windows_spatial_studio_export_and_native_reader
     - name: Validate neutral spatial Studio export and native package admission
       if: fromJSON(needs.plan.outputs.plan).verification_policy == 'engine-only-v1' && inputs.delivery == ''
-      run: python -m pytest -q tests/test_nw06_raster_spatial_source.py::test_real_windows_neutral_spatial_studio_export_and_native_reader
+      run: python -m pytest -q tests/test_nw06_raster_spatial_source.py::test_real_windows_neutral_spatial_studio_export_and_native_reader tests/test_nw06_groups_delivery.py::test_real_windows_two_group_studio_export_and_native_reader
     - name: Build the frozen runtime inputs and native authoring host
       shell: pwsh
       run: |
@@ -3221,6 +3221,8 @@ jobs:
       common_reader_id: ${{ steps.reader_upload.outputs.artifact-id }}
       retained_geometry: ${{ steps.retained_geometry_seal.outputs.digest }}
       retained_geometry_id: ${{ steps.retained_geometry_upload.outputs.artifact-id }}
+      retained_groups: ${{ steps.retained_groups_seal.outputs.digest }}
+      retained_groups_id: ${{ steps.retained_groups_upload.outputs.artifact-id }}
     steps:
     - uses: actions/checkout@v4
       with:
@@ -3305,6 +3307,7 @@ jobs:
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       if: fromJSON(needs.plan.outputs.plan).groups.core
     - name: Verify neutral spatial filtering and native hot reload (four 64x48 frames)
+      id: neutral_spatial
       if: fromJSON(needs.plan.outputs.plan).verification_policy == 'engine-only-v1' && fromJSON(needs.plan.outputs.plan).delivery == 'none'
       shell: pwsh
       run: |
@@ -3372,6 +3375,37 @@ jobs:
       with:
         name: neutral-retained-geometry-${{ github.run_attempt }}-${{ fromJSON(needs.plan.outputs.plan).id }}-${{ steps.retained_geometry_seal.outputs.digest }}
         path: ${{ runner.temp }}/neutral-retained-geometry/evidence/
+        if-no-files-found: error
+        retention-days: 7
+    - name: Observe neutral two-group geometry, material and hot reload (six 96x96 frames)
+      id: retained_groups
+      if: '!cancelled() && steps.neutral_spatial.outcome == ''success'' && fromJSON(needs.plan.outputs.plan).retained_groups_pair'
+      shell: pwsh
+      timeout-minutes: 7
+      run: |
+        python tools/ci/channels15_groups_native.py hosted "$env:RUNNER_TEMP/neutral-retained-groups" --spatial "$env:RUNNER_TEMP/neutral-spatial-native"
+        exit $LASTEXITCODE
+    - name: Retain the first failed neutral two-group operation
+      if: failure() && steps.retained_groups.outcome == 'failure'
+      timeout-minutes: 2
+      uses: actions/upload-artifact@v4
+      with:
+        name: failed-retained-two-groups-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/neutral-retained-groups/
+        if-no-files-found: warn
+        retention-days: 7
+    - name: Bind neutral two-group evidence to this source and attempt
+      id: retained_groups_seal
+      if: '!cancelled() && steps.retained_groups.outcome == ''success'''
+      run: python tools/ci/payload.py seal neutral-retained-two-groups.v1 "${{ runner.temp }}/neutral-retained-groups"
+    - name: Publish exact neutral two-group evidence
+      id: retained_groups_upload
+      if: '!cancelled() && steps.retained_groups_seal.outcome == ''success'''
+      timeout-minutes: 2
+      uses: actions/upload-artifact@v4
+      with:
+        name: neutral-retained-two-groups-${{ github.run_attempt }}-${{ fromJSON(needs.plan.outputs.plan).id }}-${{ steps.retained_groups_seal.outputs.digest }}
+        path: ${{ runner.temp }}/neutral-retained-groups/
         if-no-files-found: error
         retention-days: 7
     - name: Record exact-source completion
@@ -4797,6 +4831,22 @@ jobs:
         set -e
         python tools/ci/payload.py verify neutral-retained-geometry.v1 build/delivered-retained-geometry --expected "$EXPECTED"
         python tools/ci/retained_geometry_native.py verify build/delivered-retained-geometry
+    - name: Download the immutable neutral two-group evidence
+      if: fromJSON(needs.plan.outputs.plan).retained_groups_pair
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        artifact-ids: ${{ needs.windows-native-raster-base.outputs.retained_groups_id }}
+        path: build/delivered-retained-groups
+        merge-multiple: true
+    - name: Authenticate and independently verify neutral two-group geometry and shader slots
+      if: fromJSON(needs.plan.outputs.plan).retained_groups_pair
+      shell: bash
+      env:
+        EXPECTED: ${{ needs.windows-native-raster-base.outputs.retained_groups }}
+      run: |
+        set -e
+        python tools/ci/payload.py verify neutral-retained-two-groups.v1 build/delivered-retained-groups --expected "$EXPECTED"
+        python tools/ci/channels15_groups_native.py verify-hosted build/delivered-retained-groups
     - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       if: fromJSON(needs.plan.outputs.plan).section_loft_proof
       with:

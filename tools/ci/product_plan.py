@@ -87,17 +87,29 @@ SECTION_LOFT_ROLE = "whole-film-closed-sections.v1"
 BOUNDED_LOFT_ROLE = "neutral-closed-sections-crop.v1"
 COMMON_READER_ROLE = "neutral-common-reader"
 RETAINED_GEOMETRY_ROLE = "neutral-retained-geometry.v1"
-RETAINED_GEOMETRY_INPUTS = (
-    "fixtures/nw06/retained-clothing/dual-receiver-fhd.nwgraph",
-    "tools/ci/*retained_geometry*.py", "tools/ci/neutral_spatial_native.py",
-    "tools/ci/common_reader_transfer.py", "tools/ci/bunt_raster_native.py",
-    "tools/ci/payload.py", "tools/ci/product_plan.py", "tools/ci/rebind_package.py",
+RETAINED_GROUPS_ROLE = "neutral-retained-two-groups.v1"
+RETAINED_NATIVE_INPUTS = (
+    "tools/ci/neutral_spatial_native.py", "tools/ci/common_reader_transfer.py",
+    "tools/ci/bunt_raster_native.py", "tools/ci/payload.py", "tools/ci/product_plan.py",
     "tools/nodewerkc.py", "tools/nw03_compiler.py", "tools/nw06_*.py",
-    "tools/nwp*.py", "tools/nw05_optimizer.py", "tests/test_nw06_retained*.py",
-    "schemas/nw06*", "src/graph/**", "src/package/**", "src/player/**", "src/core/**",
+    "tools/nwp*.py", "tools/nw05_optimizer.py", "schemas/nw06*",
+    "src/graph/**", "src/package/**", "src/player/**", "src/core/**",
     "src/common/**", "src/studio/**", "src/platform/**", "shaders/*fixture*.hlsl",
     "CMakeLists.txt", "CMakePresets.json", "cmake/**", "benchmarks/toolchain-manifest.v1.json",
     ".github/workflows/ci.yml", ".github/actions/windows-build/**",
+)
+RETAINED_GROUPS_INPUTS = (
+    "fixtures/graphs/channels15/neutral-two-group*.nwgraph",
+    "fixtures/graphs/channels15/two-group-lit-spec.json",
+    "tools/ci/channels15_group*.py", "tools/ci/start004_projection_native.py",
+    "tools/ci/raster_shader_verify.py", "tools/ci/retained_geometry_native.py",
+    "tools/ci/debris_retained_geometry.py", "tests/test_nw06_groups_wire.py",
+    "tests/test_nw06_groups_delivery.py", "tests/test_ci_channels15_groups.py", *RETAINED_NATIVE_INPUTS,
+)
+RETAINED_GEOMETRY_INPUTS = (
+    "fixtures/nw06/retained-clothing/dual-receiver-fhd.nwgraph",
+    "tools/ci/*retained_geometry*.py", "tools/ci/rebind_package.py",
+    "tests/test_nw06_retained*.py", *RETAINED_NATIVE_INPUTS,
 )
 SECTION_LOFT_INPUTS = ("fixtures/section_loft/**","tools/section_loft*.py","tests/test_nw29_section_loft*.py",
                        WHOLE_FILM_GRAPH,"fixtures/whole_film/signal.song.json","fixtures/whole_film/sopho-b-control-00.json",
@@ -353,6 +365,8 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
         record["share_common_reader"] = record["section_loft_contract"] and jobs[NATIVE_RASTER_BASE]
         record["retained_geometry_pair"] = jobs[NATIVE_RASTER_BASE] and (
             fallback or any(_matches(p, RETAINED_GEOMETRY_INPUTS) for p in paths))
+        record["retained_groups_pair"] = jobs[NATIVE_RASTER_BASE] and (
+            fallback or any(_matches(p, RETAINED_GROUPS_INPUTS) for p in paths))
     jobs.update(dict.fromkeys(NATIVE_HARNESS_JOBS, groups["core"]))
     # Partition only when another expensive owner can overlap. Explicit
     # delivery and historical plans retain their original same-host route.
@@ -524,6 +538,8 @@ def require_job(plan,needs,name):
             payloads.append(("common_reader","common_reader_id"))
         if plan.get("retained_geometry_pair") is True:
             payloads.append(("retained_geometry","retained_geometry_id"))
+        if plan.get("retained_groups_pair") is True:
+            payloads.append(("retained_groups","retained_groups_id"))
     elif name==WHOLE_FILM_JOB:
         payloads.extend((("signal","signal_id"), ("rings","rings_id")))
         if plan.get("section_loft_proof") is True:payloads.append(("loft","loft_id"))

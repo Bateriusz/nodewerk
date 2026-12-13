@@ -90,7 +90,8 @@
     "tests/test_nw06_retained_geometry_recipe.py::test_source_recipe_shares_producer_kernel_while_preserving_literal_hlsl": "Authored Debris exact reversible source bytes, original HLSL digests and complete source-derived geometry counts. The neutral compiler, recipe wire, and native pair still run in engine qualification.",
     "tests/test_nw06_retained_geometry_recipe.py::test_receiver_primitive_swap_and_malformed_recipe_reject_in_public_readers[debris-master]": "Authored Debris complete receiver geometry corruption control. The same-tessellation receiver primitive swap and other malformed bytes stay required on neutral source in both readers.",
     "tests/test_ci_production_distribution.py::test_recipe_release_rejects_resealed_source_bytes_and_wrong_fingerprint[debris-master]": "Authored Debris 17-cue release re-export and source-specific resealing. Neutral linked-package resealing and independent source fingerprint checks remain required.",
-    "tests/test_nw06_retained_wire.py::test_authored_debris_retained_packages_round_trip_public_reader": "Authored Debris complete retained geometry and linked master public-reader round trips. Neutral mixed-bank, bounded recipe and malformed portable reader controls remain mandatory."
+    "tests/test_nw06_retained_wire.py::test_authored_debris_retained_packages_round_trip_public_reader": "Authored Debris complete retained geometry and linked master public-reader round trips. Neutral mixed-bank, bounded recipe and malformed portable reader controls remain mandatory.",
+    "tests/test_ci_channels15_groups.py::test_two_group_source_and_neutral_windows": "Explicit exact-source Windows qualification adds the two authored 256×192 source frames with forty controls. Ordinary integration retains the six-frame neutral two-group proof."
   },
   "required_nodes": [
     "tests/test_ci_bunt_film_native.py::test_bunt_direct_stock_replay_matches_ordinary_graph_derived_export[1.8.2407.12]",
@@ -99,6 +100,7 @@
     "tests/test_ci_bunt_film_native.py::test_theta_direct_programs_match_ordinary_export_for_both_real_children",
     "tests/test_ci_bunt_film_native.py::test_theta_release_compares_both_cut_sides_and_overlay_with_first_failure",
     "tests/test_ci_bunt_film_native.py::test_theta_release_cut_sources_and_exact_overlay",
+    "tests/test_ci_channels15_groups.py::test_two_group_source_and_neutral_windows",
     "tests/test_ci_native_uhd_smoke.py::test_independent_smoke_reopens_both_ordinary_exported_packages",
     "tests/test_ci_native_uhd_smoke.py::test_qualification_checks_external_digest_and_exact_members",
     "tests/test_ci_native_uhd_smoke.py::test_qualification_rejects_resealed_memory_ceiling",

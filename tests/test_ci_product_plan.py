@@ -28,6 +28,8 @@ def states(p):
     if p.get("share_common_reader"):needs[pp.NATIVE_RASTER_BASE]["outputs"].update(common_reader="9"*64,common_reader_id="109")
     if p.get("retained_geometry_pair"):
         needs[pp.NATIVE_RASTER_BASE]["outputs"].update(retained_geometry="0"*64,retained_geometry_id="110")
+    if p.get("retained_groups_pair"):
+        needs[pp.NATIVE_RASTER_BASE]["outputs"].update(retained_groups="1"*64,retained_groups_id="111")
     if p.get("nw45_rounded_rect_proof"):
         needs["windows-native-proofs"]["outputs"].update(isolated_wall="7"*64,isolated_wall_id="107")
     needs[pp.release_samples.JOB]["outputs"].update(samples="4"*64,samples_id="104")

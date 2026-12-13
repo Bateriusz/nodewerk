@@ -1,0 +1,179 @@
+"""Portable controls and the explicitly selected Windows two-group proof."""
+
+from dataclasses import replace
+import json
+import os
+from pathlib import Path
+import struct
+import sys
+from types import SimpleNamespace
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tools/ci")]
+import channels15_groups_native as native
+import payload
+import product_plan as pp
+from test_ci_product_plan import legacy_plan, plan, states
+
+
+def test_two_group_workflow_keeps_exact_owner_and_orthogonal_loft(monkeypatch, tmp_path):
+    p = plan(["tests/test_nw06_groups_wire.py"])
+    assert p["retained_groups_pair"] and not p["share_common_reader"] and not p["targets"]
+    assert not plan(["README.md"]).get("retained_groups_pair")
+    assert not plan(["fixtures/graphs/channels15/source-two-group.nwgraph"]).get("retained_groups_pair")
+    assert not legacy_plan([], "workflow_dispatch").get("retained_groups_pair")
+    assert not plan([], "workflow_dispatch", "film-small").get("retained_groups_pair")
+    comprehensive = plan([], "workflow_dispatch")
+    assert comprehensive["retained_groups_pair"] and comprehensive["share_common_reader"]
+    for candidate in (p, comprehensive):
+        pp.verdict(candidate, states(candidate))
+        for key in ("retained_groups", "retained_groups_id"):
+            bad = states(candidate)
+            bad[pp.NATIVE_RASTER_BASE]["outputs"].pop(key)
+            with pytest.raises(ValueError, match="retained_groups payload"):
+                pp.verdict(candidate, bad)
+    for name, value in {"GITHUB_RUN_ID": "42", "GITHUB_RUN_ATTEMPT": "1",
+                        "GITHUB_REPOSITORY": "example/nodewerk"}.items():
+        monkeypatch.setenv(name, value)
+    assert native.hosted_context(p)["owner"] == pp.NATIVE_RASTER_BASE
+    (tmp_path / "receipt.json").write_text("bounded synthetic receipt")
+    original = payload.bind(tmp_path, p, pp.RETAINED_GROUPS_ROLE)
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "2")
+    assert payload.bind(tmp_path, p, pp.RETAINED_GROUPS_ROLE) != original
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "1")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "foreign/nodewerk")
+    assert payload.bind(tmp_path, p, pp.RETAINED_GROUPS_ROLE) != original
+    source = (ROOT / ".github/workflows/ci.yml").read_text()
+    assert "steps.neutral_spatial.outcome == ''success''" in source
+    assert "tests/test_nw06_groups_delivery.py::test_real_windows_two_group_studio_export_and_native_reader" in source
+    assert "needs.windows-native-raster-base.outputs.retained_groups_id" in source
+    assert "verify-hosted build/delivered-retained-groups" in source
+    focused = (ROOT / ".github/workflows/pr-focused-tests.yml").read_text()
+    windows = focused.split("Retain selected Windows collection and outcomes")[1].split(
+        "Retain selected Linux collection and outcomes")[0]
+    assert "timeout-minutes: 2" in windows
+    assert "build/pr-focused/focused-receipt.json" in windows and "build/pr-focused/evidence/" in windows
+
+
+def synthetic_frame(spec, mode, tick):
+    width, height = native.INPUTS[mode][2]
+    raw = bytearray(struct.pack("<4f", 0, 0, 0, 1) * (width*height))
+    expected = spec["groups"][f"{mode}:{tick}"]["controls"] if mode != "edited" else [
+        row["after"] for row in spec["hot_edit"]["controls"]]
+    for row in expected:
+        x, y = row["pixel"]
+        struct.pack_into("<4f", raw, 16*(x+width*y), *(value/255 for value in row["rgba8"]))
+    if mode == "neutral" and tick == 6000:
+        for row in spec["hot_edit"]["controls"]:
+            x, y = row["before"]["pixel"]
+            struct.pack_into("<4f", raw, 16*(x+width*y), *(value/255 for value in row["before"]["rgba8"]))
+    return bytes(raw)
+
+
+def test_two_group_replays_neutral_oracle_and_rejects_bad_hot_cold():
+    _, spec = native.inputs(False)
+    a = synthetic_frame(spec, "neutral", 6000)
+    b = synthetic_frame(spec, "neutral", 21000)
+    c = synthetic_frame(spec, "edited", 6000)
+    assert len(native.check_pixels(a, spec, "neutral", 6000)) == 15
+    assert len(native.check_pixels(b, spec, "neutral", 21000)) == 18
+    assert len(native.check_pixels(c, spec, "edited", 6000)) == 4
+    assert [row["max_rgb_delta"] for row in native.compare_edit(a, c, spec)] == [186, 174, 170, 168]
+    results = {"seek": [a, b, a], "reload": [a, c]}
+    native.check_sequence("seek", (6000, 21000, 6000), results["seek"], {}, spec)
+    native.check_sequence("reload", (6000, 6000), results["reload"], results, spec)
+    native.check_sequence("cold", (6000,), [c], results, spec)
+    with pytest.raises(ValueError, match="reentry"):
+        native.check_sequence("seek", (6000, 21000, 6000), [a, b, b], {}, spec)
+    with pytest.raises(ValueError, match="hot C and cold C"):
+        native.check_sequence("cold", (6000,), [a], results, spec)
+    with pytest.raises(ValueError, match="differs"):
+        native.check_pixels(a, spec, "edited", 6000)
+
+
+def test_two_group_verifier_rejects_a_resealed_partial_reload(tmp_path):
+    _, spec = native.inputs(False)
+    a = synthetic_frame(spec, "neutral", 6000)
+    b = synthetic_frame(spec, "neutral", 21000)
+    c = synthetic_frame(spec, "edited", 6000)
+    package_files = {}
+    for mode in ("neutral", "edited"):
+        directory = tmp_path / "packages" / mode
+        directory.mkdir(parents=True)
+        path = directory / "package.nwp"
+        path.write_text(mode)
+        package_files[mode] = native.host.digest(path)
+    adapter = {"adapter_vendor_id": 0x1414, "adapter_device_id": 0x8c, "adapter_subsystem_id": 0,
+               "adapter_luid_low": 7, "adapter_luid_high": 0, "adapter_is_software": True,
+               "driver_version": "1.2.3.4", "windows_build_number": 26100}
+    receipt = {"adapter": adapter, "frames_submitted": 6, "frames_captured": 6, "sessions": []}
+    for (name, mode, ticks), raw_frames in zip(native.SESSIONS[:-1], ([a,b,a], [a,c], [c]), strict=True):
+        directory = tmp_path / name
+        directory.mkdir()
+        start = package_files[mode]
+        end = package_files[native.frame_mode(name, mode, len(ticks)-1)]
+        ready = {"event": "ready", "package_sha256": start, "adapter_identity_queried": True, **adapter}
+        body = {"package_sha256": start, "return_code": 0, "d3d12_debug_layer_requested": True,
+                "captures": [], "events": [ready]}
+        if name == "reload":
+            body["reload"] = {"event": "reload", "ok": True, "requires_device_recreation": False, "exit_code": 0,
+                              "package_sha256": end, "reused_resources": 1,
+                              "executed_init_dispatches": 37, "skipped_init_dispatches": 0}
+        for i, (tick, raw) in enumerate(zip(ticks, raw_frames, strict=True)):
+            path = directory / f"frame-{i}.rgba32f"
+            path.write_bytes(raw)
+            measured = native.host.scan_capture(path, extent=(96, 96))
+            measured["file"] = path.relative_to(tmp_path).as_posix()
+            body["captures"].append({"tick": tick, **measured})
+            if name == "reload" and i == 1:
+                body["events"].append(body["reload"])
+            body["events"].append({"event": "rendered", "ok": True, "tick": tick,
+                                  "capture": True, "stats": True, "exit_code": 0})
+        body["events"].append({"event": "shutdown", "ok": True, "fence_retired": True, "session_renders": len(ticks)})
+        stats = {"package_sha256": end, "adapter_identity_queried": True, **adapter, "fence_retired": True,
+                 "session_renders": len(ticks), "frames_rendered": len(ticks), "width": 96, "height": 96,
+                 "post_initialization_allocation_violation": False}
+        stats_path = directory / "stats.json"
+        stats_path.write_text(json.dumps(stats))
+        body["stats_sha256"] = native.host.digest(stats_path)
+        receipt["sessions"].append(body)
+    native.verify_sessions(tmp_path, receipt, package_files, spec)
+    receipt["sessions"][1]["reload"]["skipped_init_dispatches"] = 1
+    with pytest.raises(ValueError, match="INIT replay"):
+        native.verify_sessions(tmp_path, receipt, package_files, spec)
+
+
+def test_two_group_cache_checks_a_later_repeated_slot(tmp_path, monkeypatch):
+    shader = SimpleNamespace(hlsl="ordinary expected HLSL", entry_point="CSMain", target="cs_6_0",
+                             family="tested-role", thread_group=(1, 1, 1))
+    actual = native.shaders.nwp.ShaderRecord(1, "CSMain", "cs_6_0", b"fixed DXIL", 3, "tested-role",
+                                           1, 1, 1)
+    leaf = [SimpleNamespace(generated=shader)]
+    package = lambda slot: (SimpleNamespace(shaders=[slot]), leaf, "identity")
+    both = {"neutral": package(actual), "edited": package(actual)}
+    tools = {"dxc_banner": "exact expected banner",
+             "files": {p: {"sha256": "a"*64} for p in native.shaders.DXC_FILES}}
+    monkeypatch.setattr(native.shaders, "dumped_program", lambda *args: b"typed dump")
+    monkeypatch.setattr(native.shaders, "compare_donors", lambda *args: {})
+    calls = []
+
+    def produce(src, blob, token):
+        calls.append((src.hlsl, token))
+        assert blob == actual.blob
+        (tmp_path / (token + ".dxil")).write_bytes(b"fixed DXIL")
+        (tmp_path / (token + ".ll")).write_bytes(b"typed dump")
+
+    checked = native.shaders.compare_roles(both, tmp_path, tools, produce=produce)
+    assert checked["expected_compiles"] == checked["cache_hits"] == len(calls) == 1
+    assert checked["comparisons"] == 2
+    wrong = {**both, "edited": package(replace(actual, blob=b"foreign same-stage DXIL"))}
+    with pytest.raises(ValueError, match="material role bytes differ"):
+        native.shaders.compare_roles(wrong, tmp_path, tools)
+
+
+@pytest.mark.skipif(sys.platform != "win32" or os.environ.get("GITHUB_ACTIONS") != "true",
+                    reason="explicit authenticated Windows source qualification")
+def test_two_group_source_and_neutral_windows():
+    native.focused_source((ROOT / "build/pr-focused/evidence/channels15-groups").resolve())
