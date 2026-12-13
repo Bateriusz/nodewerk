@@ -1525,7 +1525,7 @@ bool HasRetainedRecords(const Package& package) {
 }
 
 bool RetainedDescriptorShape(const ResourceDescriptor& r) {
-    if (r.pass_family == kRetainedInitV2 && r.binding_slot == kRetainedGeometryRecipeSlot)
+    if ((r.pass_family == kRetainedInitV2 || r.pass_family == kRetainedInitV6) && r.binding_slot == kRetainedGeometryRecipeSlot)
         return IsRetainedGeometryRecipeResource(r);
     if (r.binding_space || r.flags || r.array_size != 1u || r.mip_levels != 1u || r.depth) return false;
     struct Role { std::string_view name, usage, format; };
@@ -1545,7 +1545,7 @@ bool RetainedDescriptorShape(const ResourceDescriptor& r) {
     };
     const auto slot = r.binding_slot;
     auto matches = [&](const Role& role) { return std::tie(r.name, r.usage, r.format) == std::tie(role.name, role.usage, role.format); };
-    if (r.pass_family == kRetainedInitV3 || r.pass_family == kRetainedInitV5) {
+    if (r.pass_family == kRetainedInitV3 || r.pass_family == kRetainedInitV5 || r.pass_family == kRetainedInitV6) {
         constexpr Role static_buffers[]{
             {"draw_table", "srv", uint_format}, {"attenuation", "uav_srv", uint_format},
             {"receiver_vertices", "uav", float_format}, {"receiver_indices", "uav", uint_format},
@@ -1554,6 +1554,8 @@ bool RetainedDescriptorShape(const ResourceDescriptor& r) {
         };
         if (r.kind != "buffer" || r.width || r.height || slot >= std::size(static_buffers) || !matches(static_buffers[slot])) return false;
         const auto size = r.size_bytes;
+        if (slot == 0u && r.pass_family == kRetainedInitV6)
+            return size == 1088u || size == 2624u || size == 4160u;
         if (slot == 0u) return size == 2080u;
         if (slot == 1u) return size == 32u * 32u * 32u * 4u;
         if (slot == 2u || slot == 3u) {
@@ -1564,7 +1566,7 @@ bool RetainedDescriptorShape(const ResourceDescriptor& r) {
         if (slot == 5u || slot == 6u) return size >= 32u && size <= 8u * 1048576u && size % 8u == 0u;
         return size == 20u;
     }
-    if (r.pass_family == kRetainedSurfaceV3 || r.pass_family == kRetainedSurfaceV5) {
+    if (r.pass_family == kRetainedSurfaceV3 || r.pass_family == kRetainedSurfaceV5 || r.pass_family == kRetainedSurfaceV6) {
         constexpr Role static_targets[]{
             {"color", "rtv_srv", rgba}, {"depth", "dsv", d32},
             {"shadow_color", "rtv", rgba}, {"shadow_depth", "dsv_srv", d32},
@@ -4272,7 +4274,7 @@ bool ValidateCueFilm(const Package& package, bool& extended, const RasterOwnersh
     if (raster) for (const auto& r : package.resources)
         if (raster->resources.count(r.resource_id) &&
             (r.pass_family == kRasterSurface ||
-             ((r.pass_family == kRetainedSurfaceV3 || r.pass_family == kRetainedSurfaceV5) ? r.binding_slot < 2u :
+             ((r.pass_family == kRetainedSurfaceV3 || r.pass_family == kRetainedSurfaceV5 || r.pass_family == kRetainedSurfaceV6) ? r.binding_slot < 2u :
               (IsRetainedSurfaceFamily(r.pass_family) && (r.binding_slot == 2u || r.binding_slot == 3u)))) &&
             (r.width != width || r.height != height)) return false;
     if ((width > 1920u && (clock->HasCoda() || !AdvertisesCueBuffers(package.capability))) || (clock->HasCoda() && starts.size() < 2u) ||
@@ -6104,7 +6106,7 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
             const std::uint32_t value_limit = parameter.type == kRasterPartsType ? 16u + 64u * 8u :
                 parameter.type == kRetainedGeometryRecipeType ? kMaxBlobBytes :
-                parameter.type == kRetainedDrawsTypeV4 ? kMaxRetainedDrawBytesV4 :
+                (parameter.type == kRetainedDrawsTypeV4 || parameter.type == kRetainedDrawsTypeV6) ? kMaxRetainedDrawBytesV4 :
                 IsRetainedDrawsType(parameter.type) ? kMaxRetainedDrawBytes : 16u;
 #else
             constexpr std::uint32_t value_limit = 16u;
@@ -6125,7 +6127,8 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
                 RetainedRecipe recipe;
                 const auto resource = std::find_if(package.resources.begin(), package.resources.end(),
                     [&](const auto& descriptor) { return descriptor.resource_id == parameter.parameter_id; });
-                if (!ReadRetainedRecipe(parameter, recipe) || resource == package.resources.end() ||
+                if (resource == package.resources.end() ||
+                    !ReadRetainedRecipe(parameter, recipe, resource->pass_family == kRetainedInitV6) ||
                     !IsRetainedGeometryRecipeResource(*resource) || resource->size_bytes != parameter.value.size()) return false;
             }
 #endif

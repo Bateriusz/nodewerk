@@ -37,11 +37,12 @@ class Recipe:
     tables: dict
 
 
-def descriptor_shape(resource):
+def descriptor_shape(resource, *, static_group=False):
+    family = abi.V6_INIT if static_group else abi.V2_INIT
     return ((resource.pass_family, resource.binding_slot, resource.binding_space, resource.name,
              resource.kind, resource.usage, resource.format, resource.width, resource.height,
              resource.depth, resource.array_size, resource.mip_levels, resource.flags) ==
-            (abi.V2_INIT, wire.SLOT, 0, wire.RESOURCE_NAME, "buffer", "srv", abi.UINT, 0, 0, 0, 1, 1, 0)
+            (family, wire.SLOT, 0, wire.RESOURCE_NAME, "buffer", "srv", abi.UINT, 0, 0, 0, 1, 1, 0)
             and wire.HEADER.size + len(wire.SECTIONS[wire.PRODUCER])*wire.DIRECTORY_ENTRY.size <= resource.size_bytes <= wire.MAX_BYTES
             and resource.size_bytes % 4 == 0)
 
