@@ -7,6 +7,9 @@ import json
 from pathlib import Path
 import struct
 import sys
+import subprocess
+import threading
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -167,3 +170,198 @@ def test_fixed_inventory_and_ordinary_post_color_reference():
     assert proof.frame_difference(raw,raw)==dict(changed_pixels=0,maximum_difference=0.)
     assert proof.frame_reference_error(raw,struct.pack('<4f',1,1,1,1),1,title=True)==(0.,1.)
     assert proof.frame_reference_error(raw,struct.pack('<4f',0,.25,.5,1),.25)==(0.,.5)
+
+
+def preparation_receipt():
+    def row(start,elapsed,slots):
+        return dict(start_seconds=start,elapsed_seconds=elapsed,slots=slots)
+    return dict(cpu_slots=4,timing=dict(runtime=row(0,10,2),graphics=row(0,8,2),reader=row(10,5,1),
+        **{'source-preparation':row(10,15,1)},packages=row(25,30,4),capture=row(55,5,1)),
+        source_window=dict(start_seconds=10,cutoff_seconds=370,end_seconds=55,seconds_limit=360))
+
+
+def compiler_owners(receipt):
+    context=dict(source_sha='a'*40,run_id='synthetic-ownership-control')
+    names=['seed',*(name for name in proof.cases() if name not in ('direct-1080p','master-1080p','wrong-endpoint'))]
+    commands=[]
+    for i,name in enumerate(names):
+        start,end,slots=(25,35,4) if i==0 else (35+2*((i-1)//4),37+2*((i-1)//4),1)
+        commands.append(dict(case=name,slots=slots,safe_to_release=True,status='succeeded',returncode=0,
+            start_remaining_seconds=370-start,end_remaining_seconds=370-end))
+    return context,dict(identity=context,commands=commands)
+
+
+def test_phase_receipt_keeps_original_deadline_nested_budget_and_retired_compiler_children():
+    receipt=preparation_receipt();proof.check_preparation(receipt)
+    context,owners=compiler_owners(receipt)
+    assert proof.check_compile_owners(owners,context,receipt)=={row['case'] for row in owners['commands']}
+
+
+@pytest.mark.parametrize('poison',['reset','expired','early-compiler','nested-overclaim','early-capture','global-overclaim'])
+def test_phase_receipt_rejects_timeout_reset_or_reallocation_before_retirement(poison):
+    receipt=preparation_receipt()
+    if poison=='reset':receipt['source_window']['start_seconds']=25
+    elif poison=='expired':receipt['source_window']['end_seconds']=371
+    elif poison=='early-compiler':receipt['timing']['packages'].update(start_seconds=20,elapsed_seconds=35)
+    elif poison=='nested-overclaim':receipt['timing']['source-preparation']['slots']=2
+    elif poison=='early-capture':receipt['timing']['capture']['start_seconds']=54
+    elif poison=='global-overclaim':receipt['timing']['graphics']['slots']=3
+    with pytest.raises(ValueError):proof.check_preparation(receipt)
+
+
+@pytest.mark.parametrize('poison',['parent','expired','unretired','seed','overclaim','missing'])
+def test_compiler_children_need_parent_containment_seed_retirement_and_real_slots(poison):
+    receipt=preparation_receipt();context,owners=compiler_owners(receipt)
+    row=owners['commands'][1]
+    if poison=='parent':row['end_remaining_seconds']=310
+    elif poison=='expired':row['end_remaining_seconds']=-1
+    elif poison=='unretired':row['safe_to_release']=False
+    elif poison=='seed':row['start_remaining_seconds']=336
+    elif poison=='overclaim':row['slots']=2
+    elif poison=='missing':owners['commands'].pop()
+    with pytest.raises(ValueError):proof.check_compile_owners(owners,context,receipt)
+
+
+@pytest.mark.parametrize('total',[1,2,3,4])
+def test_actual_owned_phase_allocator_releases_prior_slots_without_resetting_source_cutoff(total):
+    # Real existing allocator/families, with short synthetic retiring actions.
+    # This proves phase admission, not a Windows process or graphics result.
+    owner=runner_budget.OwnedBuilds(1000,100,100,1)
+    started=time.monotonic();lock=threading.Lock();active=0;events={}
+    def run(name,slots,family,cutoff):
+        nonlocal active
+        with lock:
+            if name=='packages':
+                assert {'runtime','graphics','reader','source-preparation'}<=events.keys()
+                assert all(row['retired'] for row in events.values())
+                assert cutoff==events['source-preparation']['cutoff']
+                assert slots==total
+            active+=slots;assert active<=total
+            events[name]=dict(slots=slots,cutoff=cutoff,retired=False)
+            if 'runtime' in events:
+                nested=sum(row['slots'] for phase,row in events.items()
+                           if phase in ('reader','source-preparation') and not row['retired'])
+                assert nested<=events['runtime']['slots']
+        time.sleep(.005)
+        with lock:
+            active-=slots;events[name]['retired']=True
+    fields=proof.prepare_owned(run,owner,total,100,started)
+    assert active==0 and set(events)=={'runtime','graphics','reader','source-preparation','packages'}
+    window=fields['source_window']
+    assert window['seconds_limit']==360 and 0<window['cutoff_seconds']-window['start_seconds']<=360
+    assert window['cutoff_seconds']-window['start_seconds']==pytest.approx(360,rel=0,abs=1e-9)
+    assert all(events[name]['slots']<=events['runtime']['slots'] for name in ('reader','source-preparation'))
+
+
+def test_absolute_source_cutoff_survives_a_nonexact_relative_roundtrip(monkeypatch):
+    import math
+    # Concrete binary64 counterexample: serializing a delta then adding the
+    # origin back raises this absolute deadline by one ULP.
+    started=float.fromhex('0x1.04ba5bbfcd377p+7')
+    began=float.fromhex('0x1.17f5b7337ffe4p+7')
+    cutoff=math.nextafter(began+proof.SOURCE_SECONDS,-math.inf)
+    assert started+(cutoff-started)>cutoff
+    owner=runner_budget.OwnedBuilds(1000,100,100,1)
+    monkeypatch.setattr(proof.time,'monotonic',lambda:began)
+    seen={}
+    def run(name,slots,family,cutoff):seen[name]=cutoff
+    proof.prepare_owned(run,owner,4,100,started)
+    assert seen['source-preparation']==seen['packages']==cutoff
+
+
+@pytest.mark.parametrize('failure',['runtime','graphics','reader','source-preparation'])
+def test_failed_preparation_family_never_admits_a_compiler_phase(failure):
+    owner=runner_budget.OwnedBuilds(1000,100,100,1);seen=[];lock=threading.Lock()
+    def run(name,slots,family,cutoff):
+        with lock:seen.append(name)
+        if name==failure:
+            family.fail(name,'synthetic-retired-failure','selected preparation failed')
+            raise RuntimeError('selected preparation failed')
+        if family.first_fault is not None:
+            raise RuntimeError('family already stopped')
+    with pytest.raises(RuntimeError):proof.prepare_owned(run,owner,4,100,time.monotonic())
+    assert 'packages' not in seen
+
+
+def test_diagnostic_master_omits_only_attributes_and_passes_unchanged_artifact_guard(tmp_path):
+    import development
+    output=tmp_path/'output';folder=output/'evidence/links/source';base=folder/'base';base.mkdir(parents=True)
+    # This is real tracked source inventory custody with a deliberately
+    # different diagnostic child, not a source or native acceptance fixture.
+    original=(ROOT/'samples/theta/counterorbit.nwgraph').read_bytes()
+    (base/'counterorbit.nwgraph').write_bytes(original+b'\n# diagnostic custody control\n')
+    manifest=proof.source.stage_master(base,folder/'master')
+    proof.source.check_master(folder/'master',manifest)
+    assert [row['path'] for row in manifest['omitted']]==['.gitattributes']
+    assert not (folder/'master/.gitattributes').exists()
+    revision=subprocess.check_output(['git','-C',str(ROOT),'rev-parse','HEAD'],text=True).strip()
+    tree=subprocess.check_output(['git','-C',str(ROOT),'rev-parse','HEAD^{tree}'],text=True).strip()
+    identity=dict(role='focused-tests',source_sha=revision,head_sha=revision,tree=tree,
+                  repository='Bateriusz/nodewerk',run_id='synthetic-control',run_attempt='1')
+    def receipt(code):
+        (output/'focused-receipt.json').write_text(json.dumps(dict(schema='nodewerk-focused-tests-v1',
+            identity=identity,exit_code=code,selection_failure=None)))
+    for code in (1,0):
+        receipt(code);development.validate_focused_evidence(output,identity,ROOT)
+    # Restore the former leaked metadata. Both failed and successful adapted
+    # source kits must still be rejected by the unmodified shared guard.
+    metadata=folder/'master/.gitattributes'
+    metadata.write_bytes((ROOT/'samples/theta/.gitattributes').read_bytes())
+    receipt(1)
+    with pytest.raises(ValueError,match='foreign or failed selection'):
+        development.validate_focused_evidence(output,identity,ROOT)
+    receipt(0)
+    with pytest.raises(ValueError,match='not an exact tracked source kit'):
+        development.validate_focused_evidence(output,identity,ROOT)
+    metadata.unlink()
+    foreign=folder/'master/foreign.json';foreign.write_text('{}')
+    # Visible foreign source paths belong to the exact source inventory gate.
+    development.validate_focused_evidence(output,identity,ROOT)
+    with pytest.raises(ValueError,match='foreign diagnostic source member'):
+        proof.source.check_master(folder/'master',manifest)
+    foreign.unlink()
+    path=folder/'master/theta.nwgraph';path.write_bytes(path.read_bytes()+b'\n')
+    with pytest.raises(ValueError,match='source bytes differ'):
+        proof.source.check_master(folder/'master',manifest)
+
+
+def test_validation_receipt_cannot_be_substituted_for_another_process_role():
+    context=dict(source_sha='a'*40,run_id='synthetic-receipt-custody')
+    identity={**context,'validation_owner':'seed'}
+    with proof.validation.Reuse(ROOT,identity) as reuse:
+        pass
+    record=reuse.receipt();sources=proof.validation.files(ROOT)
+    proof.validation.check_receipt(record,identity,sources)
+    for role in ('capture','source-preparation','edit-uv'):
+        with pytest.raises(ValueError,match='foreign receipt'):
+            proof.validation.check_receipt(record,{**context,'validation_owner':role},sources)
+
+
+def test_stopped_direct_compile_keeps_hidden_ordinary_temporary_output_private(tmp_path,monkeypatch,program):
+    import development
+    import nodewerkc
+    _,tools,identity,_,_=program
+    scratch=tmp_path/'scratch';out=scratch/'evidence';(out/'packages').mkdir(parents=True)
+    graph=out/'source/base/counterorbit.nwgraph';graph.parent.mkdir(parents=True);graph.write_text('owned diagnostic input\n')
+    working=tmp_path/'compiler-owner';working.mkdir();monkeypatch.chdir(working)
+    observed=[]
+    def stopped(args):
+        # Model the ordinary CLI's actual temporary-directory placement when
+        # its process stops before TemporaryDirectory cleanup can run. This
+        # is a path/custody control, never a successful compiler witness.
+        assert args[0]=='compile-package'
+        destination=Path(args[2]);observed.append(destination)
+        temporary=destination.parent/'.nw03-raster-partial';temporary.mkdir()
+        (temporary/'unfinished.dxil').write_bytes(b'unaccepted partial output')
+        return 7
+    monkeypatch.setattr(nodewerkc,'main',stopped)
+    with pytest.raises(ValueError,match='ordinary CLI failed'):
+        proof.compile_case('direct-1080p',scratch,tmp_path/'cache',tools,identity,
+                           proof.focused.guard.Deadline(time.monotonic()+10,'stopped compile control'))
+    assert observed==[working/'direct-1080p/scene.nwp']
+    assert (working/'direct-1080p/.nw03-raster-partial/unfinished.dxil').is_file()
+    assert not (out/'packages/direct-1080p/scene.nwp').exists()
+    record=json.loads((out/'packages/direct-1080p/compile-reuse.json').read_bytes())
+    assert record['status']=='stopped' and record['compiler_calls']==0
+    assert 'ordinary CLI failed' in (out/'packages/direct-1080p/compile.log').read_text()
+    development.validate_focused_evidence(scratch,identity,ROOT)

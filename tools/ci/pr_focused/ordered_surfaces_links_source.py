@@ -78,6 +78,66 @@ def silent_sequence(folder, clips):
     return path
 
 
+def stage_master(base, master):
+    """Copy the diagnostic source kit; repository attributes are not inputs."""
+    import subprocess
+    master.mkdir()
+    tracked = subprocess.run(["git", "-C", str(ROOT), "ls-files", "--", "samples/theta"],
+        capture_output=True, text=True, timeout=20, check=True).stdout.splitlines()
+    members, omitted = {}, []
+    for name in tracked:
+        path = ROOT / name
+        relative = path.relative_to(ROOT / "samples/theta").as_posix()
+        raw = path.read_bytes()
+        record = dict(path=relative, bytes=len(raw), sha256=sha256(raw).hexdigest())
+        if relative == ".gitattributes":
+            omitted.append(dict(record, reason="repository-only attributes; diagnostic child is adapted"))
+            continue
+        need(not any(part.startswith('.') for part in Path(relative).parts),
+             "unexpected repository metadata in diagnostic source kit")
+        destination = master / relative
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(raw)
+        members[relative] = record
+    need(len(omitted) == 1 and "counterorbit.nwgraph" in members,
+         "ordinary tracked source closure or explicit metadata omission changed")
+    source = base / "counterorbit.nwgraph"
+    replacement = source.read_bytes()
+    (master / "counterorbit.nwgraph").write_bytes(replacement)
+    manifest = dict(version=1, source_root="samples/theta", omitted=omitted,
+        original_members=[members[name] for name in sorted(members)],
+        replacement=dict(path="counterorbit.nwgraph", bytes=len(replacement),
+                         sha256=sha256(replacement).hexdigest()))
+    (master.parent / "source-kit.json").write_text(json.dumps(manifest, sort_keys=True, indent=2)+"\n",
+                                                encoding="utf-8", newline="\n")
+    check_master(master, manifest)
+    return manifest
+
+
+def check_master(master, manifest):
+    """An exact diagnostic inventory, independent of the shared upload guard."""
+    need(type(manifest) is dict and set(manifest) ==
+         {"version", "source_root", "omitted", "original_members", "replacement"}
+         and manifest["version"] == 1 and manifest["source_root"] == "samples/theta",
+         "foreign source-kit manifest")
+    omitted = manifest["omitted"]
+    need(type(omitted) is list and len(omitted) == 1 and omitted[0]["path"] == ".gitattributes"
+         and omitted[0]["reason"] == "repository-only attributes; diagnostic child is adapted",
+         "diagnostic metadata omission differs")
+    expected = {row["path"]: row for row in manifest["original_members"]}
+    need(len(expected) == len(manifest["original_members"]) and
+         manifest["replacement"]["path"] == "counterorbit.nwgraph" in expected,
+         "missing or duplicate original source members")
+    expected["counterorbit.nwgraph"] = manifest["replacement"]
+    actual = {path.relative_to(master).as_posix(): path for path in master.rglob('*') if path.is_file()}
+    need(actual.keys() == expected.keys(), "missing or foreign diagnostic source member")
+    for name, row in expected.items():
+        path = actual[name]
+        need(not path.is_symlink() and set(row) == {"path", "bytes", "sha256"}
+             and path.stat().st_size == row["bytes"] and sha256(path.read_bytes()).hexdigest() == row["sha256"],
+             "diagnostic source bytes differ: " + name)
+
+
 def stage(original, folder):
     folder.mkdir()
     base = folder / "base"
@@ -117,19 +177,10 @@ def stage(original, folder):
         changed = deepcopy(document)
         changed.settings.update(nw06_output_width=str(extent[0]), nw06_output_height=str(extent[1]))
         save_graph(changed, base / ("direct-"+profile+".nwgraph"))
-    master = folder / "master"; master.mkdir()
+    master = folder / "master"
     # Copy the ordinary tracked sample closure. The authored source overrides
     # only one child; source receipts explicitly compare every other byte.
-    import subprocess
-    tracked = subprocess.run(["git", "-C", str(ROOT), "ls-files", "--", "samples/theta"],
-        capture_output=True, text=True, timeout=20, check=True).stdout.splitlines()
-    for name in tracked:
-        path = ROOT / name
-        relative = path.relative_to(ROOT / "samples/theta")
-        destination = master / relative
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(path, destination)
-    shutil.copyfile(base / "counterorbit.nwgraph", master / "counterorbit.nwgraph")
+    stage_master(base, master)
     reentry = folder / "reentry"; reentry.mkdir()
     shutil.copyfile(base / "counterorbit.nwgraph", reentry / "a.nwgraph")
     shutil.copyfile(edits / "uv.nwgraph", reentry / "b.nwgraph")

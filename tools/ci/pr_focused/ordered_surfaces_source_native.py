@@ -650,7 +650,7 @@ def retain_stopped(stage, out, record, commands, deadline):
     focused.guard.save_failure(out / "receipt.json", record)
 
 
-def produce(*, final_fields=None):
+def produce(*, final_fields=None, prepare=None):
     context = focused.focused_context(SELECTOR)
     need(focused.development.selectors(os.environ["FOCUSED_TESTS_JSON"]) == [SELECTOR], "select the exact source-order singleton")
     out = ROOT / "build/pr-focused/evidence" / EVIDENCE
@@ -668,6 +668,10 @@ def produce(*, final_fields=None):
         began = time.monotonic()
         need(cutoff > began, "expired source phase")
         window = runner_budget.OwnedBuilds(cutoff-began, cutoff-began, cutoff-began, EVIDENCE_SECONDS, hard_end=owner.hard_end)
+        if prepare is not None:
+            # Preserve the links arm's one absolute preparation/compile cutoff
+            # even across time spent constructing a new phase owner.
+            window.work_end = min(window.work_end, cutoff)
         command = dict(phase=name, safe_to_release=False)
         commands.append(command)
         try:
@@ -691,10 +695,17 @@ def produce(*, final_fields=None):
     phase = "owned source, reader and graphics preparation"
     try:
         total = runner_budget.hosted_build_slots()
-        runner_budget.run_independent_owned([
-            ("source-order/runtime-tree", ROLE, runtime_tree),
-            ("source-order/graphics", ROLE, partial(run, "graphics", cutoff=min(time.monotonic()+setup, owner.work_end-NATIVE_SECONDS))),
-        ], owner=owner, total=total).require_success()
+        preparation_fields = {}
+        if prepare is None:
+            runner_budget.run_independent_owned([
+                ("source-order/runtime-tree", ROLE, runtime_tree),
+                ("source-order/graphics", ROLE, partial(run, "graphics", cutoff=min(time.monotonic()+setup, owner.work_end-NATIVE_SECONDS))),
+            ], owner=owner, total=total).require_success()
+        else:
+            # The disposable links arm may split source preparation from
+            # compilation only through these same bounded, retiring commands.
+            # The default first-arm path and receipt remain unchanged.
+            preparation_fields = prepare(run, owner, total, setup, started)
         phase = "exclusive ordered source and D32 observation"
         run("capture", 1, owner.family(), min(time.monotonic()+NATIVE_SECONDS, owner.work_end))
         phase = "seal exact attempt evidence"
@@ -703,6 +714,7 @@ def produce(*, final_fields=None):
         receipt.update(status="observed", timing=timing, cpu_slots=total, stable_depth="pending independent interval receiving",
                        remaining_scope="valid-edited native/linked/profile/title/subtract qualification is a separate required arm")
         receipt.update(final_fields or {})
+        receipt.update(preparation_fields)
         native.save(stage / "receipt.json", receipt)
         terminal = focused.guard.Deadline(min(owner.hard_end, time.monotonic()+EVIDENCE_SECONDS), "source evidence seal")
         terminal.call("copy retired evidence", shutil.copytree, stage, out, dirs_exist_ok=True)

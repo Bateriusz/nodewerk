@@ -41,6 +41,7 @@ import ordered_surfaces_links_overlay as overlay
 import ordered_surfaces_links_source as source
 import ordered_surfaces_source_native as first
 import ordered_surfaces_native as neutral
+import ordered_surfaces_validation_memo as validation
 import payload
 import runner_budget
 from linux_owned import Command, LinuxOwner
@@ -53,6 +54,7 @@ ROLE = 'focused-full-ordered-surfaces-links.v1'
 EVIDENCE = 'ordered-surfaces-source-links'
 SOURCE_SECONDS, NATIVE_SECONDS, EVIDENCE_SECONDS, RECEIVE_SECONDS = 360, 300, 30, 900
 EXTENT = source.EXTENTS['1080p']
+ACCEPTED_DIRECT_SHA = 'aed1cc8a318f18641eb43f9ef689bbf76001dbed098f56a0c66f4738b292d2f7'
 FRAME_COUNT = 35
 # 35 FHD RGBA32F frames plus 17 complete bounded INIT inventories, packages,
 # and query/transcript metadata fit even without useful lossless compression.
@@ -458,7 +460,7 @@ def compile_case(name,scratch,cache,tools,context,work):
     graph=out/'source'/case['graph'];working=Path.cwd()/name;working.mkdir()
     args=(['export',str(graph),str(working/'export'),'--render-profile',case['profile'],
            '--cache-dir',str(working/'ordinary-cache')] if case['linked'] else
-          ['compile-package',str(graph),str(destination/'scene.nwp')])
+          ['compile-package',str(graph),str(working/'scene.nwp')])
     args += ['--dxc',tools['dxc']['path'],'--report',str(destination/'build-report.json')]
     reuse=memo.Memo(cache,context,tools,compiler.compile_generated_shader)
     began=time.monotonic();success=False
@@ -474,10 +476,18 @@ def compile_case(name,scratch,cache,tools,context,work):
         work.remaining('finish ordinary '+name)
         if case['linked']:
             report=focused.read(destination/'build-report.json')
-            shutil.copyfile(working/'export'/report['package_file'],destination/'scene.nwp')
+            package_path=working/'export'/report['package_file']
             shutil.copyfile(working/'export/composition.json',destination/'composition.json')
-        raw=(destination/'scene.nwp').read_bytes();model=nwp.decode_package(raw,allow_dev=False)
+        else:
+            package_path=working/'scene.nwp'
+        raw=package_path.read_bytes();model=nwp.decode_package(raw,allow_dev=False)
         need(nwp.encode_package(model)==raw,'ordinary exported package does not roundtrip')
+        if name == 'direct-1080p':
+            need(sha256(raw).hexdigest() == ACCEPTED_DIRECT_SHA,
+                 'same-source pinned Windows package differs from the accepted first arm')
+        # Ordinary CLI temporary directories stay in the private owner root.
+        # Only a complete, validated package enters transferable evidence.
+        shutil.copyfile(package_path,destination/'scene.nwp')
         native.save(destination/'receipt.json',dict(case=name,source_sha256=native.digest(graph),
             package_sha256=sha256(raw).hexdigest(),package_bytes=len(raw),elapsed_seconds=time.monotonic()-began,
             ordinary_cli=True,pinned_windows=True,standalone_executable=False,cold_cli_timing=False,
@@ -499,11 +509,15 @@ def package_worker(name,scratch,cutoff):
          'NW_CI_SHARED_DIGEST_SOURCE':context['source_sha']}
     cache=Path.cwd()/'program-cache'
     if name != 'seed':memo.clone(scratch/'immutable-program-cache',cache,context,tools)
-    with patch.dict(os.environ,env):
-        for case in ('direct-1080p','master-1080p') if name=='seed' else (name,):
-            compile_case(case,scratch,cache,tools,context,work)
-    focused.guard.verify_tools(tools,work)
-    if name=='seed':memo.seal(cache,context,tools)
+    reuse=validation.Reuse(ROOT,{**context,'validation_owner':name})
+    try:
+        with reuse,patch.dict(os.environ,env):
+            for case in ('direct-1080p','master-1080p') if name=='seed' else (name,):
+                compile_case(case,scratch,cache,tools,context,work)
+            focused.guard.verify_tools(tools,work)
+            if name=='seed':memo.seal(cache,context,tools)
+    finally:
+        native.save(scratch/'evidence/validation'/(name+'.json'),reuse.receipt())
 
 
 def direct_uhd_negative(document,tools,working):
@@ -534,7 +548,7 @@ def promote_seed(scratch,context,tools,result):
     return stamp
 
 
-def packages(scratch,cutoff):
+def prepare_packages(scratch,cutoff):
     out=scratch/'evidence';work=focused.guard.Deadline(cutoff,'full source package preparation')
     context=focused.focused_context(SELECTOR);prepared=focused.read(scratch/'runtime.json')
     need(prepared['identity']==context,'foreign immutable runtime preparation')
@@ -550,20 +564,33 @@ def packages(scratch,cutoff):
         compiler.load_graph(out/'source/base/direct-2160p.nwgraph'),tools,scratch/'rejected-uhd')
     native.save(out/'direct-uhd-rejection.json',negative)
     (out/'packages').mkdir()
+    focused.guard.verify_tools(tools,work)
+
+
+def packages(scratch,cutoff):
+    out=scratch/'evidence';work=focused.guard.Deadline(cutoff,'full source package compilation')
+    context=focused.focused_context(SELECTOR);prepared=focused.read(scratch/'runtime.json')
+    need(prepared['identity']==context,'foreign immutable runtime preparation')
+    tools=neutral.prepared_tools(prepared);focused.guard.verify_tools(tools,work)
+    need((out/'source-receipt.json').is_file() and (out/'direct-uhd-rejection.json').is_file()
+         and (out/'packages').is_dir(),'source preparation has not retired before compilation')
     owner=runner_budget.OwnedBuilds(cutoff-time.monotonic(),cutoff-time.monotonic(),
         cutoff-time.monotonic(),EVIDENCE_SECONDS,hard_end=cutoff+EVIDENCE_SECONDS)
     commands=[]
     def run(name,slots,family):
         directory=scratch/('export-'+name);directory.mkdir()
-        command=dict(case=name,slots=slots,safe_to_release=False);commands.append(command)
+        command=dict(case=name,slots=slots,safe_to_release=False,
+                     start_remaining_seconds=cutoff-time.monotonic());commands.append(command)
         try:
             result=owner.call('source-links/'+name,family,[sys.executable,'-B',__file__,'_package',name,
                 str(scratch),str(cutoff)],cwd=directory,env=owned_environment(directory,slots),phase='build')
-            command.update(safe_to_release=result.safe_to_release,status=result.status,returncode=result.returncode)
+            command.update(safe_to_release=result.safe_to_release,status=result.status,returncode=result.returncode,
+                           end_remaining_seconds=cutoff-time.monotonic())
             return result
         except runner_budget.BoundedCommandFailure as error:
             command.update(safe_to_release=error.result.safe_to_release,status=error.result.status,
-                           returncode=error.result.returncode,failure=str(error));raise
+                           returncode=error.result.returncode,failure=str(error),
+                           end_remaining_seconds=cutoff-time.monotonic());raise
     try:
         slots=runner_budget.build_slots()
         result=run('seed',slots,owner.family())
@@ -598,17 +625,123 @@ def windows_phase(name,scratch,cutoff):
             first.windows_phase(name,scratch,cutoff)
             return
     native._command_deadline = cutoff
-    if name == 'packages':
-        packages(scratch,cutoff)
-    else:
-        need(name == 'capture','unknown owned phase')
-        capture(scratch,cutoff)
+    need(name in ('source-preparation','packages','capture'),'unknown owned phase')
+    context=focused.focused_context(SELECTOR)
+    directory=scratch/'evidence/validation';directory.mkdir(exist_ok=True)
+    reuse=validation.Reuse(ROOT,{**context,'validation_owner':name})
+    try:
+        with reuse:
+            {'source-preparation':prepare_packages,'packages':packages,'capture':capture}[name](scratch,cutoff)
+    finally:
+        native.save(directory/(name+'.json'),reuse.receipt())
+
+
+def prepare_owned(run,owner,total,setup,started):
+    """Retire the setup/preparation owners before reassigning their real slots."""
+    source_window={}
+    source_cutoff=None
+    def runtime_tree(slots,family):
+        run('runtime',slots,family,min(time.monotonic()+setup,owner.work_end-NATIVE_SECONDS))
+        def reader(allocated,_local_family):
+            run('reader',allocated,family,min(time.monotonic()+setup,owner.work_end-NATIVE_SECONDS))
+        def prepare(allocated,_local_family):
+            nonlocal source_cutoff
+            began=time.monotonic()
+            # Round the absolute deadline inward so serialization/subtraction
+            # cannot claim even one binary64 ULP beyond the unchanged cap.
+            cutoff=min(math.nextafter(began+SOURCE_SECONDS,-math.inf),owner.work_end-NATIVE_SECONDS)
+            source_cutoff=cutoff
+            source_window.update(start_seconds=began-started,cutoff_seconds=cutoff-started,
+                                 seconds_limit=SOURCE_SECONDS)
+            run('source-preparation',allocated,family,cutoff)
+        runner_budget.run_independent_owned([
+            ('source-links/reader',ROLE,reader),('source-links/source-preparation',ROLE,prepare),
+        ],owner=owner,total=slots).require_success()
+    runner_budget.run_independent_owned([
+        ('source-links/runtime-tree',ROLE,runtime_tree),
+        ('source-links/graphics',ROLE,partial(run,'graphics',
+            cutoff=min(time.monotonic()+setup,owner.work_end-NATIVE_SECONDS))),
+    ],owner=owner,total=total).require_success()
+    need(source_window and source_cutoff is not None,'source preparation did not run')
+    # All prior commands and their families have retired. This is a new
+    # admitted phase with the genuinely free total, never an inner override.
+    run('packages',total,owner.family(),source_cutoff)
+    source_window['end_seconds']=time.monotonic()-started
+    return dict(source_window=source_window)
+
+
+def check_preparation(receipt):
+    timing,total,window=receipt['timing'],receipt['cpu_slots'],receipt['source_window']
+    need(set(timing)=={'runtime','reader','graphics','source-preparation','packages','capture'}
+         and type(total) is int and total>0,'missing bounded work ownership')
+    for name,row in timing.items():
+        limit=SOURCE_SECONDS if name in ('source-preparation','packages') else NATIVE_SECONDS if name=='capture' else focused.SETUP_SECONDS
+        need(set(row)=={'start_seconds','elapsed_seconds','slots'} and
+             all(type(row[k]) in (float,int) and math.isfinite(row[k]) and row[k]>=0
+                 for k in ('start_seconds','elapsed_seconds')) and
+             0<row['elapsed_seconds']<=limit and type(row['slots']) is int and 1<=row['slots']<=total,
+             'invalid owned phase timing '+name)
+    need(set(window)=={'start_seconds','cutoff_seconds','end_seconds','seconds_limit'} and
+         window['seconds_limit']==SOURCE_SECONDS and all(type(window[k]) in (float,int)
+             and math.isfinite(window[k]) and window[k]>=0 for k in window),
+         'missing single source deadline')
+    end=lambda name:timing[name]['start_seconds']+timing[name]['elapsed_seconds']
+    need(window['start_seconds']<=timing['source-preparation']['start_seconds'] and
+         0<window['cutoff_seconds']-window['start_seconds']<=SOURCE_SECONDS and
+         end('packages')<=window['end_seconds']<=window['cutoff_seconds'] and
+         timing['reader']['start_seconds']>=end('runtime') and
+         timing['source-preparation']['start_seconds']>=end('runtime') and
+         timing['packages']['start_seconds']>=max(end(name) for name in ('runtime','reader','graphics','source-preparation')) and
+         timing['packages']['slots']==total and timing['capture']['start_seconds']>=end('packages'),
+         'source deadline reset or compiler allocation preceded retirement')
+    check_slot_intervals(timing.values(),total,'top-level owned phases')
+    check_slot_intervals((timing[name] for name in ('reader','source-preparation')),
+                         timing['runtime']['slots'],'runtime-tree child phases')
+
+
+def check_slot_intervals(rows,total,label):
+    events=sorted((point,delta) for row in rows for point,delta in (
+        (row['start_seconds'],row['slots']),
+        (row['start_seconds']+row['elapsed_seconds'],-row['slots'])))
+    claimed=0
+    for _,delta in events:
+        claimed+=delta
+        need(0<=claimed<=total,label+' overclaim admitted CPU slots')
+    need(claimed==0,'unretired phase interval')
+
+
+def check_compile_owners(owners,context,receipt):
+    expected={'seed',*(name for name in cases() if name not in ('direct-1080p','master-1080p','wrong-endpoint'))}
+    need(set(owners)=={'identity','commands'} and owners['identity']==context and
+         len(owners['commands'])==len(expected) and {r['case'] for r in owners['commands']}==expected,
+         'missing bounded compiler-owner inventory')
+    parent=receipt['timing']['packages']; cutoff=receipt['source_window']['cutoff_seconds']
+    intervals={}
+    for row in owners['commands']:
+        need(set(row)=={'case','slots','safe_to_release','status','returncode',
+                        'start_remaining_seconds','end_remaining_seconds'} and
+             row['safe_to_release'] is True and row['status']=='succeeded' and row['returncode']==0 and
+             type(row['slots']) is int and 1<=row['slots']<=parent['slots'] and
+             all(type(row[k]) in (float,int) and math.isfinite(row[k]) for k in
+                 ('start_remaining_seconds','end_remaining_seconds')) and
+             0<row['end_remaining_seconds']<row['start_remaining_seconds']<=SOURCE_SECONDS,
+             'unsuccessful, expired or unretired compiler owner')
+        start,end=(cutoff-row[key] for key in ('start_remaining_seconds','end_remaining_seconds'))
+        need(parent['start_seconds']<=start<end<=parent['start_seconds']+parent['elapsed_seconds'],
+             'compiler child escaped its admitted parent phase')
+        intervals[row['case']]=dict(start_seconds=start,elapsed_seconds=end-start,slots=row['slots'])
+    seed=intervals['seed']; seed_end=seed['start_seconds']+seed['elapsed_seconds']
+    need(seed['slots']==parent['slots'] and all(row['start_seconds']>=seed_end
+         for name,row in intervals.items() if name!='seed'),'compiler child preceded seed retirement')
+    check_slot_intervals(intervals.values(),parent['slots'],'compiler children')
+    return expected
 
 
 def produce():
     with shared_owner():
         first.produce(final_fields=dict(stable_depth='separate first-arm receipt',
-            remaining_scope='independent links receiving; full-source adoption and exact final-head review/CI'))
+            remaining_scope='independent links receiving; full-source adoption and exact final-head review/CI'),
+            prepare=prepare_owned)
 
 
 def check_reuse(record,case,model,generated,context,tools,seed_sha,seed_records,seed_expected):
@@ -660,7 +793,7 @@ def receive_worker(evidence,focused_receipt,expected,scratch,archive,original,cu
     verify_reader_inputs(evidence/'reader-inputs',bound)
     first.verify_observer_build(evidence/'reader',bound)
     need({p.name for p in evidence.iterdir()} == {'reader','reader-inputs','observer','source','source-receipt.json',
-        'shell-overlap.json','packages','frames','direct-uhd-rejection.json','receipt.json','program-seed','compile-owners.json',payload.FILE},
+        'shell-overlap.json','packages','frames','direct-uhd-rejection.json','receipt.json','program-seed','compile-owners.json','validation',payload.FILE},
         'foreign top-level source-links evidence')
     generated = scratch/'generated'; overlay.generate(ROOT,generated)
     overlay.stage_cmake(ROOT,scratch/'cmake')
@@ -678,6 +811,7 @@ def receive_worker(evidence,focused_receipt,expected,scratch,archive,original,cu
     need(actual_files == expected_files,'source closure has missing or foreign members')
     for name in sorted(expected_files):
         need((scratch/'source'/name).read_bytes() == (evidence/'source'/name).read_bytes(),'source bytes differ: '+name)
+    source.check_master(evidence/'source/master',focused.read(evidence/'source/source-kit.json'))
     overlap = work.call('regenerate geometry-only overlap selection',geometry.preregister,
         compiler.load_graph(evidence/'source/base/counterorbit.nwgraph'),source.EDIT_TICK)
     need(overlap == focused.read(evidence/'shell-overlap.json'),'shell sample was narrowed or reselected')
@@ -685,27 +819,22 @@ def receive_worker(evidence,focused_receipt,expected,scratch,archive,original,cu
     need(receipt['status'] == 'observed' and receipt['identity'] == context and receipt['reader'] == bound['tools']['reader'] and
          receipt['source_sha256'] == source.controls.SOURCE_SHA and receipt['frames_submitted'] == receipt['frames_captured'] == FRAME_COUNT and
          len(receipt['sessions']) == len(cases()),'incomplete actual source/frame/reader identity')
-    need(set(receipt['timing']) == {'runtime','reader','graphics','packages','capture'} and
-         type(receipt['cpu_slots']) is int and receipt['cpu_slots'] > 0,'missing bounded work ownership')
-    for name,row in receipt['timing'].items():
-        limit = SOURCE_SECONDS if name == 'packages' else NATIVE_SECONDS if name == 'capture' else focused.SETUP_SECONDS
-        need(set(row) == {'start_seconds','elapsed_seconds','slots'} and
-             all(type(row[k]) in (float,int) and math.isfinite(row[k]) and row[k] >= 0 for k in ('start_seconds','elapsed_seconds')) and
-             0 < row['elapsed_seconds'] <= limit and type(row['slots']) is int and 1 <= row['slots'] <= receipt['cpu_slots'],
-             'invalid owned phase timing '+name)
+    check_preparation(receipt)
+    need(native.digest(evidence/'packages/direct-1080p/scene.nwp')==ACCEPTED_DIRECT_SHA,
+         'ordinary direct package differs from accepted first-arm bytes')
     need({p.name for p in (evidence/'packages').iterdir()} == set(cases()) and
          {p.name for p in (evidence/'frames').iterdir()} == set(cases()),'missing or foreign profile/session')
     seed_sha=work.call('authenticate closed compiler seed',memo.verify_seed,evidence/'program-seed',context,bound['tools'])
     seed_records=work.call('validate exact seed programs',memo.records,evidence/'program-seed',context,bound['tools'])
     owners=focused.read(evidence/'compile-owners.json')
-    expected_owners={'seed',*(name for name in cases() if name not in ('direct-1080p','master-1080p','wrong-endpoint'))}
-    need(set(owners)=={'identity','commands'} and owners['identity']==context and
-         len(owners['commands'])==len(expected_owners) and
-         {r['case'] for r in owners['commands']}==expected_owners and
-         all(set(r)=={'case','slots','safe_to_release','status','returncode'} and r['safe_to_release'] is True and
-             r['status']=='succeeded' and r['returncode']==0 and type(r['slots']) is int and
-             1<=r['slots']<=receipt['timing']['packages']['slots'] for r in owners['commands']),
-         'missing bounded successful compiler-owner retirement')
+    expected_owners=check_compile_owners(owners,context,receipt)
+    validation_names={'source-preparation','packages','capture',*expected_owners}
+    need({p.name for p in (evidence/'validation').iterdir()}=={name+'.json' for name in validation_names},
+         'missing or foreign process-local validation custody')
+    reader_sources=focused.read(evidence/'reader/source-files.json')
+    validation_records={name:focused.read(evidence/'validation'/(name+'.json')) for name in sorted(validation_names)}
+    for name,record in validation_records.items():
+        validation.check_receipt(record,{**context,'validation_owner':name},reader_sources)
     measured,programs,pairs,reuse,seed_expected = {},{},{},{},{}
     with shared_replay_archive(scratch/'dxc.tar.gz',owned_group=True), SolidSurfaceReplay(
             archive=Path(archive) if archive else None,expires=cutoff) as tooling:
@@ -782,7 +911,8 @@ def receive_worker(evidence,focused_receipt,expected,scratch,archive,original,cu
     native.save(scratch/'result.json',dict(identity=context,status='received',reader=receipt['reader'],adapter=receipt['adapter'],
         packages=receipt['packages'],source=source_receipt,shell_overlap=overlap,comparison=comparison,
         sessions=measured,programs=programs,distinct_program_pairs=list(pairs.values()),replay=metrics,
-        wrong_endpoint=donor,direct_uhd=negative,timing=receipt['timing'],compile_reuse=reuse,compile_owners=owners,
+        wrong_endpoint=donor,direct_uhd=negative,timing=receipt['timing'],source_window=receipt['source_window'],
+        compile_reuse=reuse,compile_owners=owners,validation_reuse=validation_records,
         seed_sha256=seed_sha,
         scope='ordinary Common WARP FHD source/edits/master; all five valid profile INIT/allocations; no standalone PE, original pixels or physical GPU claim'))
 
@@ -802,7 +932,7 @@ def receive(evidence,focused_receipt,expected,archive=None,original=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_subparsers(dest='mode',required=True)
-    windows = modes.add_parser('_windows'); windows.add_argument('phase',choices=('runtime','graphics','reader','packages','capture'))
+    windows = modes.add_parser('_windows'); windows.add_argument('phase',choices=('runtime','graphics','reader','source-preparation','packages','capture'))
     windows.add_argument('scratch',type=Path); windows.add_argument('cutoff',type=float)
     package = modes.add_parser('_package'); package.add_argument('name',choices=('seed',*cases()))
     package.add_argument('scratch',type=Path); package.add_argument('cutoff',type=float)
