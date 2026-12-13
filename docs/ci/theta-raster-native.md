@@ -20,6 +20,10 @@ The source role determines how the reader extracts the package. Generation 11 us
 
 The direct pair shares one 360-second ceiling with 20 seconds reserved for retirement. The existing runner allocator splits measured CPU and memory capacity across private Windows Jobs. Both commands use separate input copies, temporary files, CMake roots and outputs. A single slot serializes the pair. Both executables must finish and both process trees and output pipes must retire before replay or capture. Failure cancels the peer and retains private scratch outside the automatically cleaned reader directory. The explicit Windows link check uses this same owner for Generation 11 alone and needs no Wormhole template or GPU.
 
+Each observation uses one clean, detached checkout at the exact source revision outside the caller's cleanup scope. The frozen children must match its Git bytes. The two exports and source reconstruction share this checkout. The private template keeps its original executable and cached settings, with the CMake toolchain path redirected to an identical file in the retained checkout. An available Windows digest helper must match its original source and hash.
+
+The fresh reconstruction interpreter can compile and run the canonical NW-02 digest tool. A Windows Job or an independent Linux process group owns this whole operation, including the focused Windows reconstruction. The existing 120 seconds include 100 seconds for work and 20 for retirement. The verifier reads full program JSON from a private file only after retirement. A fault retains the checkout, template, images, temporary files and result through cleanup of the surrounding reader and delivery directories.
+
 | Master tick | Direct source and local tick | Master overlay |
 | --- | --- | --- |
 | 333913 | Generation 11 at 333913 | Inactive |

@@ -875,19 +875,14 @@ def proof_for(slug):
     raise ValueError("unknown direct/linked raster subject: "+slug)
 
 
-def shipping_programs(sdk,sources,images,slug=rs.BUNT_FIXTURE):
+def shipping_programs(sdk,sources,images):
+    """Historical Bunt replay. Theta owns its cold canonical compiler separately."""
     env={k:os.environ[k] for k in ("PATH","TMPDIR","TEMP","TMP","SystemRoot","LANG","LC_ALL") if k in os.environ}
-    if slug=="theta" and sys.platform=="win32":
-        # Reading the direct composition requires the canonical NW-02 digest.
-        # Forward only its pinned compiler, linker and SDK discovery inputs.
-        for key in ("VCToolsInstallDir","VCINSTALLDIR","VCToolsVersion","WindowsSdkDir",
-                    "WindowsSDKVersion","INCLUDE","LIB"):
-            env[key]=os.environ[key]
     env["PYTHONDONTWRITEBYTECODE"]="1"
     result=subprocess.run([sys.executable,"-B",str(sdk/HELPER),"_direct-program","--sources",str(sources),
-                           "--images",str(images),"--slug",slug],cwd=sdk,env=env,check=True,stdout=subprocess.PIPE,timeout=120)
+                           "--images",str(images),"--slug",rs.BUNT_FIXTURE],cwd=sdk,env=env,check=True,stdout=subprocess.PIPE,timeout=120)
     programs=rs.load(result.stdout)
-    need(type(programs) is dict and set(programs)==set(proof_for(slug).sources),"wrong independently lowered direct programs")
+    need(type(programs) is dict and set(programs)==set(SOURCE_FILES),"wrong independently lowered direct programs")
     return programs
 
 
@@ -1039,7 +1034,7 @@ def produce(root,sdk,ident,cfg,dest,work,freeze,*,dxc,slug=rs.BUNT_FIXTURE,reade
                 image_folder=private/"direct";image_folder.mkdir()
                 if slug=="theta":
                     import theta_film_native
-                    images=theta_film_native.direct_exports(shipping,sources,dxc,template=template)
+                    images,programs=theta_film_native.direct_proof(root,ident["source"],sources,dxc=dxc,template=template)
                     for role,image in images.items():(image_folder/(role+".exe")).write_bytes(image)
                 else:
                     # Bunt's three specialized exports reuse one mutable build tree.
@@ -1050,7 +1045,7 @@ def produce(root,sdk,ident,cfg,dest,work,freeze,*,dxc,slug=rs.BUNT_FIXTURE,reade
                             "--output",str(image_folder/(role+".exe")),"--template",str(template),"--build",str(private/"direct-build"),
                             "--dxc",str(dxc)],cwd=shipping,env=env,check=True,timeout=360)
                     images={role:(image_folder/(role+".exe")).read_bytes() for role in case.sources}
-                programs=shipping_programs(shipping,sources,image_folder,slug)
+                    programs=shipping_programs(shipping,sources,image_folder)
                 direct=program_receipt(programs,images,roles=case.sources)
                 need({k:v["source_sha256"] for k,v in direct.items()}==frozen["direct_source_sha256"],
                      "direct exports differ from frozen linked child sources")
@@ -1214,15 +1209,20 @@ def verify(root,ident,cfg,archive,frozen,raw,sources,work,replay,slug=rs.BUNT_FI
     measured=reader_contract._reader_record(reader_files,reader_contract.reader_sources(root,ident["source"]),cfg,
                                             record["build_elapsed_ms"],windows_imports(reader))
     need(exact(record,measured),"stock reader source, toolchain, headers, overlay or executable identity differs")
-    images=work/"direct";images.mkdir()
-    for role,name in case.executables.items():(images/(role+".exe")).write_bytes(files[name])
-    sdk=work/"shipping"
-    rs.git(root,"-c","core.autocrlf=false","worktree","add","--detach",str(sdk),ident["source"])
-    try:
-        need(rs.git(sdk,"rev-parse","HEAD").decode().strip()==ident["source"],"wrong direct replay checkout")
-        programs=shipping_programs(sdk,sources,images,slug)
-    finally:rs.git(root,"worktree","remove","--force",str(sdk))
-    direct=program_receipt(programs,{role:files[name] for role,name in case.executables.items()},roles=case.sources)
+    images={role:files[name] for role,name in case.executables.items()}
+    if slug=="theta":
+        import theta_film_native
+        _,programs=theta_film_native.direct_proof(root,ident["source"],sources,images=images)
+    else:
+        folder=work/"direct";folder.mkdir()
+        for role,image in images.items():(folder/(role+".exe")).write_bytes(image)
+        sdk=work/"shipping"
+        rs.git(root,"-c","core.autocrlf=false","worktree","add","--detach",str(sdk),ident["source"])
+        try:
+            need(rs.git(sdk,"rev-parse","HEAD").decode().strip()==ident["source"],"wrong direct replay checkout")
+            programs=shipping_programs(sdk,sources,folder)
+        finally:rs.git(root,"worktree","remove","--force",str(sdk))
+    direct=program_receipt(programs,images,roles=case.sources)
     need(exact(body["direct"],direct) and {k:v["source_sha256"] for k,v in direct.items()}==frozen["direct_source_sha256"],
          "direct exports disagree with exact linked sources or source-selected programs")
     shader_replay=RasterShaderReplay(replay)
@@ -1248,13 +1248,22 @@ def main():
     probe=sub.add_parser("_direct-program")
     probe.add_argument("--sources",type=Path,required=True);probe.add_argument("--images",type=Path,required=True)
     probe.add_argument("--slug",choices=(rs.BUNT_FIXTURE,"theta"),default=rs.BUNT_FIXTURE)
+    probe.add_argument("--result",type=Path)
+    probe.add_argument("--generation11-only",action="store_true")
     build=sub.add_parser("_export-direct")
     for name in ("source","output","dxc"):build.add_argument("--"+name,type=Path,required=True)
     for name in ("template","build"):build.add_argument("--"+name,type=Path)
     args=parser.parse_args()
     if args.command=="_direct-program":
-        print(json.dumps({role:direct_program(args.sources/source,(args.images/(role+".exe")).read_bytes())
-                          for role,source in proof_for(args.slug).sources.items()},separators=(",",":"),allow_nan=False))
+        need((args.result is not None)==(args.slug=="theta") and
+             (not args.generation11_only or args.slug=="theta"),"wrong direct replay mode")
+        sources=proof_for(args.slug).sources
+        if args.generation11_only:sources={"generation11":sources["generation11"]}
+        encoded=json.dumps({role:direct_program(args.sources/source,(args.images/(role+".exe")).read_bytes())
+                            for role,source in sources.items()},separators=(",",":"),allow_nan=False)
+        if args.result is None:print(encoded)
+        else:
+            with args.result.open("xb") as file:file.write(encoded.encode())
     else:export_direct(args.source,args.output,args.template,args.build,args.dxc)
 
 

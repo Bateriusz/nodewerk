@@ -2,6 +2,7 @@
 from functools import lru_cache, partial
 import hashlib
 import json
+import os
 import shutil
 import sys
 import tempfile
@@ -110,15 +111,52 @@ def export_generation11(source, output, dxc):
         report_path=None)
 
 
-def direct_exports(shipping,sources,dxc,*,template):
-    """Compile the two frozen children in private Jobs. Only the focused link omits Wormhole."""
+def _private_template(scratch,template):
+    """Retain the template and its exact inherited configuration, including its SDK toolchain."""
+    import nw05_export as export
+
+    original=export._template_build_configuration(template)
+    root=export._cmake_build_root_from_template(template)
+    toolchain=scratch/"sdk"/reader.TOOLCHAIN_FILE
+    need(native.filehash(toolchain)==native.filehash(Path(original["CMAKE_TOOLCHAIN_FILE"])),
+         "Wormhole toolchain differs from shipping SDK")
+    # Keep the whole cache. Only rebind the source-owned path. Pinned external
+    # tools and the inherited profile must resolve to the original values.
+    directory=scratch/"template"
+    local=directory/template.relative_to(root)
+    local.parent.mkdir(parents=True)
+    shutil.copyfile(template,local)
+    cache=(root/"CMakeCache.txt").read_bytes().splitlines(keepends=True)
+    for i,line in enumerate(cache):
+        if line.startswith(b"CMAKE_TOOLCHAIN_FILE:"):
+            cache[i]=line.split(b"=",1)[0]+b"="+toolchain.as_posix().encode()+b"\n"
+    (directory/"CMakeCache.txt").write_bytes(b"".join(cache))
+    need(export._template_build_configuration(local)=={**original,"CMAKE_TOOLCHAIN_FILE":str(toolchain)}
+         and native.filehash(local)==native.filehash(template),"private Wormhole template or profile changed")
+    return local
+
+
+def _digest_environment(scratch,revision):
+    """Keep any admitted current-attempt helper with the checkout that authenticates it."""
+    keys=("NW_CI_SHARED_DIGEST_HELPER","NW_CI_SHARED_DIGEST_SHA256","NW_CI_SHARED_DIGEST_SOURCE")
+    if sys.platform!="win32" or not any(os.environ.get(key) for key in keys):
+        return {}
+    path,digest,source=(os.environ.get(key,"") for key in keys)
+    binary=Path(path)
+    need(source==revision and binary.is_absolute() and binary.is_file() and not binary.is_symlink(),
+         "missing or foreign current-attempt digest helper")
+    local=scratch/"nw_graph_cli.exe"
+    shutil.copyfile(binary,local)
+    need(native.filehash(local)==digest,"current-attempt digest helper changed")
+    return dict(zip(keys,(str(local),digest,source),strict=True))
+
+
+def _direct_exports(scratch,sources,dxc,roles,template,shared):
     from ci import runner_budget
 
-    roles=("generation11",) if template is None else tuple(SOURCE_FILES)
+    shipping=scratch/"sdk"
     # Reserve retirement inside the existing 360-second export allowance.
     owner=runner_budget.OwnedBuilds(340,120,340,20)
-    # This root must outlive the caller's TemporaryDirectory on any fault.
-    scratch=Path(tempfile.mkdtemp(prefix="theta-export-")).resolve()
 
     def export(role,slots,family):
         stage=scratch/role
@@ -129,7 +167,7 @@ def direct_exports(shipping,sources,dxc,*,template):
         env=runner_budget.child_environment(slots)
         for key in ("PYTHONPATH","PYTHONHOME"):
             env.pop(key,None)
-        env.update(TEMP=str(stage),TMP=str(stage),TMPDIR=str(stage),PYTHONDONTWRITEBYTECODE="1")
+        env.update(shared,TEMP=str(stage),TMP=str(stage),TMPDIR=str(stage),PYTHONDONTWRITEBYTECODE="1")
         args=[sys.executable,"-B",str(shipping/native.HELPER),"_export-direct","--source",str(source),
               "--output",str(output),"--dxc",str(dxc)]
         if role=="wormhole":
@@ -137,21 +175,82 @@ def direct_exports(shipping,sources,dxc,*,template):
         owner.call("theta/"+role,family,args,cwd=shipping,env=env,phase="build")
         return role,output
 
+    tasks=[("theta/"+role,"theta",partial(export,role)) for role in roles]
+    report=runner_budget.run_independent_owned(tasks,owner=owner,total=runner_budget.hosted_build_slots())
+    paths=dict(report.require_success())
+    need(set(paths)==set(roles),"incomplete direct export pair")
+    images={role:path.read_bytes() for role,path in paths.items()}
+    need(native.direct_payload("generation11",images["generation11"])[0]==
+         (paths["generation11"].with_suffix(".export")/"film.nwp").read_bytes(),
+         "direct film differs from its ordinary package")
+    return images
+
+
+def _reconstruct(scratch,sources,images,shared):
+    """Read the complete result only after the compiler, CLI and output streams retire."""
+    from ci import runner_budget
+
+    sdk=scratch/"sdk"
+    stage=scratch/"replay"
+    stage.mkdir()
+    for role,image in images.items():
+        (stage/(role+".exe")).write_bytes(image)
+    result=stage/"programs.json"
+    argv=[sys.executable,"-B",str(sdk/native.HELPER),"_direct-program","--slug",SLUG,
+          "--sources",str(sources),"--images",str(stage),"--result",str(result)]
+    if set(images)=={"generation11"}:
+        argv.append("--generation11-only")
+    env={k:os.environ[k] for k in ("PATH","SystemRoot","LANG","LC_ALL") if k in os.environ}
+    env.update(shared,TEMP=str(stage),TMP=str(stage),TMPDIR=str(stage),PYTHONDONTWRITEBYTECODE="1")
+    if sys.platform=="win32":
+        for key in ("VCToolsInstallDir","VCINSTALLDIR","VCToolsVersion","WindowsSdkDir",
+                    "WindowsSDKVersion","INCLUDE","LIB","GITHUB_ACTIONS"):
+            if key in os.environ:
+                env[key]=os.environ[key]
+        owner=runner_budget.OwnedBuilds(100,100,100,20)
+        owner.call("theta/direct-program",owner.family(),argv,cwd=sdk,env=env,phase="build")
+    else:
+        from ci.linux_owned import Command, LinuxOwner
+        LinuxOwner(100,20).run([Command("theta/direct-program",argv,sdk,env,100)],workers=1)
+    need(result.is_file() and not result.is_symlink(),"missing direct source result")
+    programs=rs.load(result.read_bytes())
+    need(type(programs) is dict and set(programs)==set(images),"wrong independently lowered direct programs")
+    for role,image in images.items():
+        need(programs[role]["exe_sha256"]==native.sha(image) and
+             programs[role]["source_sha256"]==native.filehash(sources/SOURCE_FILES[role]),
+             "direct source or image changed during reconstruction")
+    return programs
+
+
+def direct_proof(root,revision,sources,*,images=None,dxc=None,template=None):
+    """One exact checkout outside the capture, release and receiver cleanup scopes."""
+    focused=images is None and template is None
+    roles=("generation11",) if focused else tuple(SOURCE_FILES)
+    need((images is None and dxc is not None) or
+         (images is not None and set(images)==set(roles) and dxc is None and template is None),
+         "wrong direct proof inputs")
+    scratch=Path(tempfile.mkdtemp(prefix="theta-direct-")).resolve()
+    sdk=scratch/"sdk"
     try:
-        tasks=[("theta/"+role,"theta",partial(export,role)) for role in roles]
-        report=runner_budget.run_independent_owned(tasks,owner=owner,total=runner_budget.hosted_build_slots())
-        paths=dict(report.require_success())
-        need(set(paths)==set(roles),"incomplete direct export pair")
-        images={role:path.read_bytes() for role,path in paths.items()}
-        need(native.direct_payload("generation11",images["generation11"])[0]==
-             (paths["generation11"].with_suffix(".export")/"film.nwp").read_bytes(),
-             "direct film differs from its ordinary package")
+        rs.git(root,"-c","core.autocrlf=false","worktree","add","--detach","--",str(sdk),revision)
+        need(rs.git(sdk,"rev-parse","HEAD").decode().strip()==revision,"wrong direct checkout")
+        frozen=sdk/"samples/theta"
+        for role in roles:
+            name=SOURCE_FILES[role]
+            need((sources/name).read_bytes()==(frozen/name).read_bytes()==rs.git(root,"show",revision+":samples/theta/"+name),
+                 "direct source differs from exact shipping child")
+        shared=_digest_environment(scratch,revision)
+        if images is None:
+            local=None if focused else _private_template(scratch,template)
+            images=_direct_exports(scratch,frozen,dxc,roles,local,shared)
+        programs=_reconstruct(scratch,frozen,images,shared)
     except BaseException:
-        print("Theta direct export failed, retaining private scratch",scratch,flush=True)
+        print("Theta direct proof failed, retaining private checkout and scratch",scratch,flush=True)
         raise
     else:
+        rs.git(root,"worktree","remove","--force",str(sdk))
         shutil.rmtree(scratch)
-        return images
+        return images,programs
 
 
 def generation11_program(source, model, version):

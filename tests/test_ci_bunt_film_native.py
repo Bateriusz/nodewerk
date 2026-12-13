@@ -911,82 +911,199 @@ def test_theta_release_compares_both_cut_sides_and_overlay_with_first_failure(tm
         theta.uniform_hash.cache_clear()
 
 
-def _theta_owned_pair(tmp_path,monkeypatch,images):
-    """Drive the real pair owner, then reject two unconfirmed command outcomes in produce."""
-    from contextlib import nullcontext
-    from threading import Barrier, Event
+def _fault_checkout(repo):
+    """Only simulated failures need repeat checkouts. Keep the real cold replay on HEAD."""
     import shutil
     import theta_film_native as theta
-    from ci import runner_budget
+    git=native.rs.git
+    repo.mkdir()
+    git(repo,"init","-q")
+    git(repo,"config","core.autocrlf","false")
+    for name in (native.HELPER,native.reader_contract.TOOLCHAIN_FILE,
+                 *("samples/theta/"+file for file in theta.SOURCE_FILES.values())):
+        (repo/name).parent.mkdir(parents=True,exist_ok=True)
+        shutil.copyfile(ROOT/name,repo/name)
+    git(repo,"add","-A")
+    git(repo,"-c","user.name=Test","-c","user.email=test@example.invalid","commit","-qm","fixture")
+    return repo
+
+
+def _theta_owned_pair(tmp_path,monkeypatch,images,repo):
+    """Drive the real pair owner, then reject two unconfirmed command outcomes in produce."""
+    from threading import Barrier, Event
+    from tempfile import TemporaryDirectory
+    import shutil
+    import theta_film_native as theta
+    import nw05_export as export
+    from ci import runner_budget,linux_owned
     build=runner_budget.bounded_build
-    template=tmp_path/"shared-pinned-ninja/staging/procedural_image_player/nw_procedural_image_player.exe"
-    template.parent.mkdir(parents=True)
-    template.touch()
-    ident={"source":"1"*40}
+    ident={"source":native.rs.git(repo,"rev-parse","HEAD").decode().strip()}
     reader=native.reader_contract
     cache={"reader":(ident["source"],{"outputs":{reader.READER:{"sha256":native.sha(b"reader")}}},
                      {reader.READER:b"reader"})}
-    sources=ROOT/"samples/theta"
+    sources=repo/"samples/theta"
     def freeze(work,shipping):
         (work/"editable").mkdir(parents=True)
         for name in theta.SOURCE_FILES.values():
             shutil.copyfile(sources/name,work/"editable"/name)
         return {},b"mixed"
 
+    def make_template(argv,cwd,timeout):
+        # The real export reads a template, its inherited cache and the SDK toolchain.
+        runtime=Path(argv[2])
+        template=runtime/"staging/procedural_image_player/nw_procedural_image_player.exe"
+        template.parent.mkdir(parents=True)
+        template.write_bytes(b"template")
+        tools=dict.fromkeys(export._SPECIALIZED_TOOL_KEYS,sys.executable)
+        tools.update(CMAKE_TOOLCHAIN_FILE=cwd/reader.TOOLCHAIN_FILE,NW_ENFORCE_PINNED_TOOLCHAIN="ON")
+        (runtime/"CMakeCache.txt").write_text("".join(f"{k}:STRING={v}\n" for k,v in tools.items()))
+
+    def replay(argv,cwd,env):
+        assert cwd==calls["generation11"][0].parent/"sdk" and not export_fault
+        stage=Path(argv[argv.index("--images")+1])
+        assert stage==cwd.parent/"replay" and env["TEMP"]==str(stage)
+        assert Path(argv[argv.index("--sources")+1])==cwd/"samples/theta"
+        assert not {"PYTHONPATH","PYTHONHOME"} & set(env)
+        for role,image in images.items():
+            assert (stage/(role+".exe")).read_bytes()==image
+        Path(argv[argv.index("--result")+1]).write_bytes(b"unretired invalid JSON")
+
+    def linux_failure(owner,commands,*,workers):
+        cmd,=commands
+        assert workers==1 and owner.cleanup==20 and cmd.work==100
+        replay(cmd.argv,cmd.cwd,cmd.env)
+        raise RuntimeError(fault)
+
     def command(name,argv,*,cwd,env,family,window,**kwargs):
         role=name.split("/")[-1]
-        output=Path(argv[argv.index("--output")+1])
-        stage=output.parent
-        source=Path(argv[argv.index("--source")+1])
-        assert cwd==ROOT and source==stage/theta.SOURCE_FILES[role] and source.read_bytes()==(sources/source.name).read_bytes()
-        assert {env[k] for k in ("TMP","TEMP","TMPDIR")}=={str(stage)}
-        assert ("--template" in argv)==("--build" in argv)==(role=="wormhole")
-        assert window.cleanup_reserve==20 and window.owner_hard_end<=time.monotonic()+360
-        assert window.owner_hard_end-window.work_end==pytest.approx(20)
-        calls[role]=(stage,env["NW_CI_CPU_SLOTS"],window.owner_hard_end)
-        output.write_bytes(images[role])
-        if role=="generation11":
-            assets=output.with_suffix(".export")
-            assets.mkdir()
-            (assets/"film.nwp").write_bytes(native.direct_payload(role,images[role])[0])
-        barrier.wait(timeout=5)
-        if role=="wormhole":
-            other.set()
+        assert window.cleanup_reserve==20 and window.owner_hard_end-window.work_end==pytest.approx(20)
+        if role=="direct-program":
+            assert window.owner_hard_end<=time.monotonic()+120
+            replay(argv,cwd,env)
         else:
-            assert other.wait(5)
-            if fault:
-                cause=family.fail(name,fault,fault)
-                return build.Result("failed",0 if fault=="descendants-after-exit" else None,
-                                    cause,(),False,True,b"")
-        return build.Result("succeeded",0,None,(),True,True,b"")
+            output=Path(argv[argv.index("--output")+1])
+            stage=output.parent
+            source=Path(argv[argv.index("--source")+1])
+            assert cwd==stage.parent/"sdk" and source==stage/theta.SOURCE_FILES[role]
+            assert source.read_bytes()==(sources/source.name).read_bytes()
+            assert {env[k] for k in ("TMP","TEMP","TMPDIR")}=={str(stage)}
+            assert ("--template" in argv)==("--build" in argv)==(role=="wormhole")
+            assert window.owner_hard_end<=time.monotonic()+360
+            calls[role]=(stage,env["NW_CI_CPU_SLOTS"],window.owner_hard_end)
+            if role=="wormhole":
+                assert Path(argv[argv.index("--template")+1]).is_relative_to(stage.parent/"template")
+            output.write_bytes(images[role])
+            if role=="generation11":
+                assets=output.with_suffix(".export")
+                assets.mkdir()
+                (assets/"film.nwp").write_bytes(native.direct_payload(role,images[role])[0])
+            barrier.wait(timeout=5)
+            if role=="wormhole":
+                other.set()
+            else:
+                assert other.wait(5)
+            if not export_fault or role=="wormhole":
+                return build.Result("succeeded",0,None,(),True,True,b"")
+        cause=family.fail(name,fault,fault)
+        return build.Result("failed",0 if fault=="descendants-after-exit" else None,cause,(),False,True,b"")
 
     with monkeypatch.context() as patch:
+        # No shared digest receipt belongs to the intentionally small fault repository.
+        for key in ("HELPER","SHA256","SOURCE"):
+            patch.delenv("NW_CI_SHARED_DIGEST_"+key,raising=False)
         patch.setattr(runner_budget,"hosted_build_slots",lambda:3)
         patch.setattr(build,"run_command",command)
         patch.setattr(native,"require_trusted_helper",lambda *a:None)
-        patch.setattr(reader,"exact_reader_sdk",lambda *a:nullcontext((ROOT,False)))
-        patch.setattr(reader,"_tool",lambda *a:None)
-        patch.setattr(native,"shipping_programs",lambda *a:pytest.fail("failed pair reached replay"))
-        for fault in (None,"descendants-after-exit","work-deadline"):
+        patch.setattr(reader,"reader_sources",lambda *a,**kw:{})
+        patch.setattr(reader,"configure_header_runtime",lambda *a:None)
+        patch.setattr(reader,"_tool",make_template)
+        patch.setattr(linux_owned.LinuxOwner,"run",linux_failure)
+        patch.setattr(native,"program_receipt",lambda *a,**kw:pytest.fail("unretired pair reached receipt"))
+        for index,(export_fault,separate,fault) in enumerate((
+                (True,False,"descendants-after-exit"),(True,True,"work-deadline"),
+                (False,False,"work-deadline"),(False,True,"descendants-after-exit"))):
             calls,barrier,other={},Barrier(2),Event()
-            if fault is None:
-                assert theta.direct_exports(ROOT,sources,"dxc",template=template)==images
-            else:
-                dest=tmp_path/fault
-                dest.mkdir()
-                native.produce(ROOT,ROOT,ident,{},dest,tmp_path,freeze,dxc="dxc",slug="theta",reader_cache=cache)
-                body,files=native.read_proof(dest/theta.PROOF_FILE,"theta")
-                native.check_failure(body,files,{},proof_role=theta.ROLE,frame_limit=theta.FRAME_COUNT,session_limit=3)
-                assert body["stage"]=="prepare direct exports" and body["outcome"]=="failed"
-                assert fault in body["diagnostics"]["message"] and body["direct"] is None
-                assert body["progress"]["frames_submitted"]==0 and not files
+            dest=tmp_path/str(index)
+            dest.mkdir()
+            with TemporaryDirectory() as outer:
+                work=Path(outer).resolve()
+                sdk=work/"sdk" if separate else repo
+                if separate:
+                    native.rs.git(repo,"-c","core.autocrlf=false","worktree","add","--detach",str(sdk),ident["source"])
+                try:
+                    native.produce(repo,sdk,ident,{},dest,work,freeze,dxc="dxc",slug="theta",reader_cache=cache)
+                finally:
+                    if separate:native.rs.git(repo,"worktree","remove","--force",str(sdk))
+            body,files=native.read_proof(dest/theta.PROOF_FILE,"theta")
+            native.check_failure(body,files,{},proof_role=theta.ROLE,frame_limit=theta.FRAME_COUNT,session_limit=3)
+            assert body["stage"]=="prepare direct exports" and body["outcome"]=="failed"
+            assert fault in body["diagnostics"]["message"] and body["direct"] is None
+            assert body["progress"]["frames_submitted"]==0 and not files and not work.exists()
             first,second=calls.values()
             assert first[0]!=second[0] and first[0].parent==second[0].parent
             assert {first[1],second[1]}=={"1","2"} and first[2]==second[2]
             scratch=first[0].parent
-            assert scratch.exists()==bool(fault)
-            if fault:
-                shutil.rmtree(scratch)  # Simulated children only.
+            assert native.rs.git(scratch/"sdk","rev-parse","HEAD").decode().strip()==ident["source"]
+            template=next((scratch/"template").rglob("*.exe"))
+            assert template.read_bytes()==b"template"
+            assert Path(export._template_build_configuration(template)["CMAKE_TOOLCHAIN_FILE"])==scratch/"sdk"/reader.TOOLCHAIN_FILE
+            if not export_fault:
+                assert (scratch/"replay/programs.json").read_bytes()==b"unretired invalid JSON"
+            native.rs.git(repo,"worktree","remove","--force",str(scratch/"sdk"))
+            shutil.rmtree(scratch)  # Simulated children only.
+
+
+def _theta_receiver_failure(monkeypatch,images,repo):
+    """The actual Linux owner must retire a late descendant before any result read."""
+    import os
+    import shutil
+    from tempfile import TemporaryDirectory
+    import theta_film_native as theta
+    import whole_film_proof
+    from ci import linux_owned
+    reader=native.reader_contract
+    ident={"source":native.rs.git(repo,"rev-parse","HEAD").decode().strip()}
+    case=theta.proof()
+    frozen={"package_sha256":native.sha(b"mixed")}
+    body={**native.base_receipt(ident,case.role),"outcome":"passed","ordinary":frozen,
+          "reader":{"build_elapsed_ms":1},"direct":{},"capture":{},"observations":{}}
+    files={name:b"fixture" for name in (reader.READER,*reader.DERIVED,*case.stills.values())}
+    files.update({name:images[role] for role,name in case.executables.items()})
+    run=linux_owned.LinuxOwner.run
+    retained=[]
+    def inject(owner,commands,*,workers):
+        cmd,=commands
+        stage=Path(cmd.env["TMPDIR"])
+        retained.append(stage.parent)
+        # Keep the actual owner and process group, shortening only the fault fixture.
+        code=("import pathlib,subprocess,sys,time;"
+              "p=subprocess.Popen([sys.executable,'-c','import time;time.sleep(30)']);"
+              "pathlib.Path(sys.argv[1]).write_text(str(p.pid));"+("time.sleep(30)" if stall else ""))
+        late=replace(cmd,argv=[sys.executable,"-c",code,str(stage/"programs.json")],work=1)
+        return run(owner,[late],workers=workers)
+    with monkeypatch.context() as patch:
+        patch.setattr(native,"require_trusted_helper",lambda *a:None)
+        patch.setattr(native,"read_proof",lambda *a:(body,files))
+        patch.setattr(reader,"reader_sources",lambda *a:{})
+        patch.setattr(reader,"_verify_fixed_headers",lambda *a:None)
+        patch.setattr(reader,"_verify_overlay",lambda *a:None)
+        patch.setattr(reader,"_reader_record",lambda *a:body["reader"])
+        patch.setattr(whole_film_proof,"windows_imports",lambda *a:[])
+        patch.setattr(linux_owned.LinuxOwner,"run",inject)
+        for stall in (False,True):
+            with TemporaryDirectory() as outer:
+                work=Path(outer)
+                sources=work/"editable"
+                sources.mkdir()
+                for name in theta.SOURCE_FILES.values():shutil.copyfile(repo/"samples/theta"/name,sources/name)
+                with pytest.raises(RuntimeError,match="deadline" if stall else "descendants remain"):
+                    native.verify(repo,ident,{},None,frozen,b"mixed",sources,work,None,slug="theta")
+            root=retained.pop()
+            assert not work.exists() and (root/"sdk"/native.HELPER).is_file()
+            assert (root/"replay/generation11.exe").read_bytes()==images["generation11"]
+            with pytest.raises(ProcessLookupError):os.kill(int((root/"replay/programs.json").read_text()),0)
+            native.rs.git(repo,"worktree","remove","--force",str(root/"sdk"))
+            shutil.rmtree(root)
 
 
 def _windows_generation11_export(source):
@@ -995,8 +1112,9 @@ def _windows_generation11_export(source):
     import theta_film_native as theta
     dxc=compiler.resolve_dxc(os.environ.get("NW08A_DXC_EXE"))
     assert dxc and native.filehash(Path(dxc))==native.reader_contract.FIXED_DXC_EXE
-    image=theta.direct_exports(ROOT,source.parent,dxc,template=None)["generation11"]
-    record=native.direct_program(source,image)
+    revision=native.rs.git(ROOT,"rev-parse","HEAD").decode().strip()
+    images,records=theta.direct_proof(ROOT,revision,source.parent,dxc=dxc)
+    image,record=images["generation11"],records["generation11"]
     assert record["source_sha256"]==native.filehash(source)
     assert [s["entry"] for s in record["shaders"]]==["CSMain","FilmPrepare","FilmRefit","FilmCompose"]
     assert native.program_receipt({"generation11":record},{"generation11":image},roles={"generation11"})
@@ -1013,8 +1131,9 @@ def test_theta_direct_programs_match_ordinary_export_for_both_real_children(tmp_
     version="1.8.2407.7"
     monkeypatch.setattr(compiler,"resolve_dxc",lambda _:Path(__file__))
     monkeypatch.setattr(compiler,"query_dxc_version",lambda _:version)
-    monkeypatch.setattr(compiler,"compile_generated_shader",lambda *a,**kw:{
-        "blob":make_dxil_container(),"measured_dxc_version":version})
+    monkeypatch.setattr(compiler,"compile_generated_shader",lambda shader,*a,**kw:{
+        "blob":make_dxil_container(shader_type={"cs_6_0":5,"vs_6_0":1,"ps_6_0":0}[shader.target]),
+        "measured_dxc_version":version})
     import film_executable
     import theta_film_native as theta
     from test_nw20_cube_delivery import pe
@@ -1024,7 +1143,7 @@ def test_theta_direct_programs_match_ordinary_export_for_both_real_children(tmp_
         return export._compile_profile_package(optimized,tmp_path/path.with_suffix(".nwp").name,
             profile_id=nwp.COMMON_PROFILE_ID,requirements_digest=nwp.COMMON_REQUIREMENTS_DIGEST,
             generation_modes=export._generation_mode_map(optimized,export.ExportSettings(byte_ceiling=None)),
-            dxc_executable=None,optimization="O2",cache_dir=None,allow_unpinned_dxc=False,allow_test_payloads=True)
+            dxc_executable=None,optimization="O2",cache_dir=None,allow_unpinned_dxc=False,allow_test_payloads=False)
 
     # Keep the leaf compiler boundary and use the actual composition exporter.
     # Only the Windows linker and shader bytes are structural test doubles.
@@ -1067,14 +1186,17 @@ def test_theta_direct_programs_match_ordinary_export_for_both_real_children(tmp_
         native.direct_program(path,pe(changed))
 
     path=ROOT/"samples/theta/wormhole.nwgraph"
-    _,model,_=standalone(path)
-    # The raster exporter labels its structural bytecode "test".
-    # Exercise the replay's record comparison using the pinned ID but
-    # retain the development flag and the explicitly synthetic payload.
-    cap=replace(model.capability,toolchain_dxc_version=version,toolchain_identity="dxc:"+version)
-    model=replace(model,capability=replace(cap,profile_fingerprint=cap.computed_profile_fingerprint()))
-    raw=nwp.encode_package(model)
+    # As in the structural linked arm, only DXC and PE bytes are test doubles.
+    raw,model,_=standalone(path)
     wormhole=export.embed_package(b"structural PE",raw,b"{}")
-    record=native.direct_program(path,wormhole,allow_dev=True)
+    record=native.direct_program(path,wormhole)
     assert len(record["shaders"])==101 and record["source_sha256"]==native.filehash(path)
-    _theta_owned_pair(tmp_path,monkeypatch,{"generation11":image,"wormhole":wormhole})
+    images={"generation11":image,"wormhole":wormhole}
+    repo=_fault_checkout(tmp_path/"faults")
+    if sys.platform=="linux":
+        revision=native.rs.git(ROOT,"rev-parse","HEAD").decode().strip()
+        _,programs=theta.direct_proof(ROOT,revision,path.parent,images=images)
+        assert programs["wormhole"]==record
+        assert programs["generation11"]==native.direct_program(path.with_name("generation11.nwgraph"),image)
+        _theta_receiver_failure(monkeypatch,images,repo)
+    _theta_owned_pair(tmp_path,monkeypatch,images,repo)
