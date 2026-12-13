@@ -48,6 +48,24 @@ def test_exact_fixture_preflight_and_missing_optional_projects(tmp_path):
     film=delivery.composition(folder,FIX,c[FIX]);assert film.score_end==12000 and len(film.clips)==1
     assert rs.select(c,["README.md"])=={} and rs.select(c,[FOLDER+"orb.nwgraph"])==c
     assert rs.select(c,["src/player/a.cpp"])==c and rs.select(c,[],comprehensive=True,explicit=True)=={}
+    # Bind optional operators to checked-in graph blobs, not path globs,
+    # working files or comments matching an operator's spelling.
+    route = ["tools/section_loft.py"]
+    orb = root/FOLDER/"orb.nwgraph"
+    ordinary = orb.read_text()
+    orb.write_text("# nw.geom.section_loft@1.0.0 is intentionally absent\n" + ordinary)
+    commit(root)
+    unbound = rs.catalog(root)[FIX]
+    orb.write_text(ordinary.replace("nw.geom.sphere@1.0.0", "nw.geom.section_loft@1.0.0")
+        .replace("param radius 0.06833333333333333", 'param sections "[[0,0,0,0.1,0.2],[1,0,0,0.1,0.2]]"'))
+    commit(root)
+    bound = rs.catalog(root)[FIX]
+    orb.write_text(ordinary)  # unstaged: planner must still use the enrolled blob
+    projects = {"uses-loft":bound, "mentions-only":unbound}
+    assert rs.select(projects,route,root=root) == {"uses-loft":bound}
+    assert not rs.select(projects,["tools/section_loft_delivery.py"],root=root)
+    assert not rs.select(projects,route,root=root,explicit=True)
+    assert rs.select(projects,["src/player/a.cpp"],root=root) == projects
     edited=folder/"chromatic-transit.nwgraph";edited.write_text(edited.read_text().replace("orb.nwgraph","spare.nwgraph"))
     shutil.copyfile(folder/"orb.nwgraph",folder/"spare.nwgraph")
     with pytest.raises(ValueError,match="declared roles"):delivery.preflight_sources(folder,FIX,c[FIX])

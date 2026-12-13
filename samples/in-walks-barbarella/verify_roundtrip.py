@@ -19,18 +19,21 @@ def verify(dxc, allow_unpinned):
     def decode(path):
         raw = path.read_bytes()
         model = nwp_package.decode_package(raw)
-        table, = [p.value for p in model.parameters if p.type == 'film_scene_v1']
-        project.require(film_scene_table.validate(table), 'invalid native scene table')
-        offset = film_scene_table.HEADER.unpack_from(table)[20]
-        fov = film_scene_table.SHOT.unpack_from(table, offset)[13]
-        return dict(nwp=project.SHA(raw), bytes=len(raw), scene=project.SHA(table),
-                    fov=fov, score=project.SHA(model.audio_song))
+        tables = [p.value for p in model.parameters if p.type == 'film_scene_v1']
+        project.require(len(tables)==len(project.CHAPTERS) and all(film_scene_table.validate(t) for t in tables),
+                        'invalid native scene table sequence')
+        def fov(table):
+            offset=film_scene_table.HEADER.unpack_from(table)[20]
+            return film_scene_table.SHOT.unpack_from(table,offset)[13]
+        return dict(nwp=project.SHA(raw), bytes=len(raw), scenes=[project.SHA(t) for t in tables],
+                    fov=[fov(t) for t in tables], score=project.SHA(model.audio_song))
+
 
     with tempfile.TemporaryDirectory() as work:
         work = Path(work)
         source = project.prepare(work/'source')
         parent_bytes = source.read_bytes()
-        picture = source.with_name('noctilux.nwgraph')
+        picture = source.with_name('the_violet_arcade.nwgraph')
         picture_bytes = picture.read_bytes()
         def export(tag):
             cli = work/(tag+'.nwp')
@@ -65,7 +68,8 @@ def verify(dxc, allow_unpinned):
         project.require(reopened.semantic_digest == edit.semantic_digest and source.read_bytes() == parent_bytes,
                         'child save failed to survive reopen or changed parent')
         changed = export('edited')
-        project.require(first['fov']==49 and changed['fov']==41 and first['scene']!=changed['scene'],
+        project.require(first['fov'][6]==34 and changed['fov'][6]==41 and
+                        [i for i,(a,b) in enumerate(zip(first['scenes'],changed['scenes'])) if a!=b]==[6],
                         'native scene table did not reflect the Studio edit')
         picture.write_bytes(picture_bytes)
         project.require(export('restored')==first, 'restoring source failed to reproduce the native package')

@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([string]$Dxc = 'dxc.exe', [string]$OutDir = (Join-Path $PSScriptRoot 'build'), [switch]$PrepareOnly)
+param([string]$Dxc = 'dxc.exe', [string]$OutDir = (Join-Path $PSScriptRoot 'build'), [switch]$PrepareOnly, [switch]$CompareDxr)
 $ErrorActionPreference = 'Stop'
 $root = if ($env:NODEWERK_SDK_ROOT) { $env:NODEWERK_SDK_ROOT } else { Join-Path $PSScriptRoot '..\..' }
 $tool = Join-Path $root 'tools\nodewerkc.py'
@@ -13,7 +13,10 @@ if ($LASTEXITCODE -ne 0) { throw 'Source closure, clock or continuity checks fai
 & python $tool validate $graph
 if ($LASTEXITCODE -ne 0) { throw 'Composition validation failed.' }
 $null = New-Item -ItemType Directory -Force -Path $OutDir
-$exe = Join-Path $OutDir 'in-walks-barbarella.exe'
-& python $tool export $graph $exe --dxc $Dxc
+$name = if ($CompareDxr) { 'in-walks-barbarella-compare.exe' } else { 'in-walks-barbarella.exe' }
+$exe = Join-Path $OutDir $name
+$extra = @()
+if ($CompareDxr) { $extra += '--film-dxr-comparison' }
+& python $tool export $graph $exe --dxc $Dxc @extra
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Generic Windows whole-film EXE export failed.' }
 Get-FileHash -LiteralPath $exe -Algorithm SHA256

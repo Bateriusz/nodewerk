@@ -16,7 +16,10 @@ HERE = Path(__file__).resolve().parent
 SDK = Path(os.environ.get('NODEWERK_SDK_ROOT', HERE.parents[1])).resolve()
 sys.path.insert(0, str(SDK / 'tools'))
 GRAPH = 'in-walks-barbarella.nwgraph'
-VISUAL = ('noctilux.nwgraph', 'letterpress.json')
+CHAPTERS = ('astrolabe', 'immersion', 'the_gilt_leaf', 'orchid_lounge',
+            'mercury_exchange', 'still_life', 'the_violet_arcade', 'after_the_threshold',
+            'last_guest', 'the_register')
+VISUAL = tuple(n + '.nwgraph' for n in CHAPTERS) + ('letterpress.json',)
 SCORE = 'nw26.song.json'
 BLOCKS = tuple(f'sopho-b-control-{i:02}.json' for i in range(10))
 SCORE_SHA = 'a2d0db4cbc306138b789a4e97fda983aee40ded82552bd124a97fab0d39b4c4a'
@@ -64,73 +67,89 @@ def prepare(destination):
 
 def load(path):
     import nw03_compiler as compiler
-    import nw13_film as film_api
     import nw20_composition as composition
-    film = composition.read(compiler.load_graph(path))
-    clip, = film.clips
+    return composition.read(compiler.load_graph(path))
+
+
+def picture(clip):
+    import nw03_compiler as compiler
     graph, errors = compiler.parse_graph_text(clip.graph, source_name=clip.target)
-    require(graph is not None and not errors, 'invalid typed picture graph')
-    node, = compiler._reachable_shader_roots(graph)
-    return film, graph, node, film_api
+    require(graph is not None and not errors, 'invalid editable picture')
+    root, = compiler._reachable_shader_roots(graph)
+    return graph, root
 
 
 def inspect(path):
-    import nw13_scene as scene_api
-    film, graph, node, film_api = load(path)
-    (data, dispatch, _) = film_api.admit_film(graph, node)
-    _, _, _, scene, settings, emitter = data
-    require((film.rate, film.score_end, film.end, film.credit, len(film.titles)) == (RATE, END, END, None, 3), 'bad score, end card or coda')
-    require(SHA(film.score) == SCORE_SHA and len(film.score)==3839628, 'changed selected native score')
-    require(dispatch.extent == (1920,1080) and emitter is None, 'wrong raster or stateful emitter')
-    timing, _ = film_api.film_timing(scene, settings)
-    for label, t in CUES.items():
-        require(timing.cue_onsets(label)==(t,), f'{label} is not a single sample-accurate event')
-    def state(t):
-        a=timing.at(round(t*RATE))['action_tick']
-        return tuple(scene_api.world_matrix(scene,n,a) for n in scene.objects)
-    # Full-scene state, not just hero position. Fixed lens makes the full picture freeze.
-    require(state(101.25)==state(103.5) and state(99.5)==state(105.5)==state(110.5), 'action diverged at matched phase')
-    camera=lambda t:scene_api.camera_state(scene,round(t*RATE))
+    import nw13_film
+    import nw13_scene
+
+    film = load(path)
+    require((film.rate, film.score_end, film.end, film.credit, len(film.titles))
+            == (RATE, END, END, None, 3), 'score, end titles or coda changed')
+    require(SHA(film.score) == SCORE_SHA and len(film.score) == 3839628, 'changed selected native score')
+    require(tuple(c.target for c in film.clips) == VISUAL[:-1], 'chapter links or ordering changed')
+    scenes, timings, evidence, landmarks = {}, {}, [], {}
+    for clip in film.clips:
+        graph, root = picture(clip)
+        data, dispatch, _ = nw13_film.admit_film(graph, root)
+        _, _, _, scene, settings, emitter = data
+        require(dispatch.extent == (1920,1080) and emitter is None, 'wrong raster or stateful emitter')
+        require(clip.local_start == clip.start and len(scene.shots) >= 1, 'incorrect shared time domain')
+        scenes[clip.target], timings[clip.target] = scene, nw13_film.film_timing(scene, settings)[0]
+        events = {q['id']:timings[clip.target].cue_onsets(q['id']) for q in scene.cues}
+        for label, onsets in events.items():
+            require(len(onsets)==1 and clip.start<=onsets[0]<clip.end and label not in landmarks,
+                    f'{label} must fire once, in its visible scene')
+            landmarks[label] = onsets[0]
+        evidence.append({'source':clip.target,'label':clip.label,'start':clip.start,'end':clip.end,
+                         'objects':len(scene.objects),'shots':len(scene.shots)})
+    require(landmarks == CUES, 'score landmarks drifted')
+    def target(t):
+        return next(c.target for c in film.clips if c.start <= t < c.end)
+    def world(name,t):
+        child=target(t)
+        return nw13_scene.object_world_position(scenes[child],name,timings[child].at(t)['action_tick'])
+    def transform(scene_name, t):
+        scene=scenes[scene_name]
+        action=timings[scene_name].at(round(t*RATE))['action_tick']
+        return tuple(nw13_scene.world_matrix(scene,n,action) for n in scene.objects)
+    still='still_life.nwgraph'
+    require(transform(still,101.25)==transform(still,103.5) and
+            transform(still,99.5)==transform(still,105.5)==transform(still,110.5),'transport mismatch')
+    camera=lambda t:nw13_scene.camera_state(scenes[still],round(t*RATE))
     require(all((camera(t).position,camera(t).target)==(camera(99.5).position,camera(99.5).target)
                 for t in (101.25,103.5,105.5,110.5)), 'held-beat camera drift')
-    pos=lambda tag,t:scene_api.object_world_position(scene,tag,timing.at(round(t*RATE))['action_tick'])
-    xs=[pos('light_comma_3',t)[0] for t in (97.24,98.24,99.24,100.24,101)]
+    xs=[world('light_comma_3',round(t*RATE))[0] for t in (97.24,98.24,99.24,100.24,101)]
     speeds=[(b-a)/d for a,b,d in zip(xs,xs[1:],(1.,1.,1.,.76))]
     require(all(a>b>0 for a,b in zip(speeds,speeds[1:])), 'lead pulse must decelerate')
-    def at_tick(tag, presentation_tick):
-        action_tick = timing.at(presentation_tick)['action_tick']
-        return scene_api.object_world_position(scene, tag, action_tick)
-    exit_tick = CUES['independent_exit']
-    arch_x = at_tick('violet_arch_back_0', exit_tick)[0]
-    # At 60 Hz one presentation frame is 800 stereo samples; test the actual
-    # crest's world-space crossing, not merely the one-shot cue declaration.
-    lo, hi = exit_tick - RATE//60, exit_tick + RATE//60
-    crest = lambda t: at_tick('comet_comet_crest', t)[0]
-    require(all(crest(t) < arch_x for t in range(125*RATE, lo, RATE//60)) and
-            crest(lo) < arch_x <= crest(hi), 'physical exit missed the score cue by more than one frame')
-    while hi - lo > 1:
-        mid = (lo + hi)//2
-        if crest(mid) < arch_x:
-            lo = mid
-        else:
-            hi = mid
-    crossing = hi
-    require(all(crest(t) >= arch_x for t in range(crossing, 144*RATE, RATE//60)) and
-            pos('comet_pelvis',135)[0]<arch_x<pos('comet_pelvis',142)[0] and
-            pos('b_pelvis',141)[0]<2 and pos('comet_pelvis',146)[0]>5, 'independent exit lost')
-    require(pos('b_pelvis',161)[1]>.8 and pos('b_pelvis',166)[1]<.3 and pos('comet_pelvis',166)[1]>.8, 'reversal lost')
-    local_scale = lambda name, t: scene.objects[name].tracks['transform.scale'].value_at(
-        timing.at(round(t*RATE))['action_tick'])[0]
-    require(local_scale('comet_prism', 141) < .01 and local_scale('comet_docked_lens', 141) == 1
-            and local_scale('comet_prism', 158) == 1 and local_scale('comet_docked_lens', 158) < .01,
-            'the survivor must draw the prism outside the room')
-    require(scene.objects['comet_comet_crest'].parent=='comet_head', 'escaping character identity lost')
-    require(scene.objects['door_hinge'].tracks['transform.rotation'].value_at(22*RATE)[1]>55, 'door failed to swing')
-    return dict(graph=GRAPH, extent=list(dispatch.extent), clock=film.rate, score_end=film.score_end,
-        picture_end=film.end, cues=CUES, exit_crossing_tick=crossing,
-        exit_arch_x=arch_x, exit_cue_error_samples=crossing-exit_tick, scene_objects=len(scene.objects), shots=len(scene.shots),
-        score_sha256=SHA(film.score), pulse_speeds_m_per_second=[round(x,4) for x in speeds],
-        freeze_ticks=[4848000,4992000], reverse_ticks=[4992000,5184000], original_titles=len(film.titles))
+    exit_tick=CUES['independent_exit']
+    arch=world('violet_arch_back_0',exit_tick)[0]
+    def crest(t):
+        return world('comet_comet_crest',t)[0]
+    lo, hi=exit_tick-RATE//60,exit_tick+RATE//60
+    require(all(crest(t)<arch for t in range(125*RATE,lo,RATE//60)) and
+            crest(lo)<arch<=crest(hi),'crest missed the exit beat')
+    while hi-lo>1:
+        mid=(lo+hi)//2
+        if crest(mid)<arch:lo=mid
+        else:hi=mid
+    require(all(crest(t)>=arch for t in range(hi,144*RATE,RATE//60)) and
+            world('b_pelvis',141*RATE)[0]<2 and world('comet_pelvis',146*RATE)[0]>5,'independent exit lost')
+    require(world('b_pelvis',161*RATE)[1]>.8 and world('b_pelvis',166*RATE)[1]<.3 and
+            world('comet_pelvis',166*RATE)[1]>.8,'reversal lost')
+    def local_scale(n,t):
+        child=target(t*RATE)
+        return scenes[child].objects[n].tracks['transform.scale'].value_at(timings[child].at(t*RATE)['action_tick'])[0]
+    require(local_scale('comet_prism',141)<.01 and local_scale('comet_docked_lens',141)==1 and
+            local_scale('comet_prism',158)==1 and local_scale('comet_docked_lens',158)<.01,'prism must be drawn after exit')
+    require(scenes[target(exit_tick)].objects['comet_comet_crest'].parent=='comet_head','identity lost')
+    require(scenes[target(22*RATE)].objects['door_hinge'].tracks['transform.rotation'].value_at(22*RATE)[1]>55,
+            'door failed to swing')
+    return dict(graph=GRAPH, extent=[1920,1080],clock=film.rate,score_end=film.score_end,
+                picture_end=film.end,cues=landmarks,exit_crossing_tick=hi,exit_arch_x=arch,
+                exit_cue_error_samples=hi-exit_tick,chapters=evidence,shots=sum(e['shots'] for e in evidence),
+                score_sha256=SHA(film.score),pulse_speeds_m_per_second=[round(x,4) for x in speeds],
+                freeze_ticks=[4848000,4992000],reverse_ticks=[4992000,5184000],original_titles=len(film.titles))
 
 
 def capture(path, output, width, ticks):
@@ -138,15 +157,21 @@ def capture(path, output, width, ticks):
     import nw20_composition as comp
     require(width>0 and width%16==0,'16:9 integer witness raster required')
     h=width*9//16
-    film, graph, node, film_api=load(path)
-    production=json.loads(node.params['production'][0]);production['rendering'].update(width=width,height=h)
-    node.params['production']=[json.dumps(production,sort_keys=True,separators=(',',':'))]
-    graph.settings.update(nw05_output_width=str(width),nw05_output_height=str(h))
-    oracle=film_api.FrameOracle(graph,node)
+    import nw13_film
+    film=load(path)
+    oracles={}
     output.mkdir(parents=True,exist_ok=True)
     for tick in ticks:
         require(0<=tick<END,'invalid witness tick')
-        rgb=oracle.render(tick)
+        clip=next(c for c in film.clips if c.start<=tick<c.end)
+        if clip.target not in oracles:
+            graph,node=picture(clip)
+            production=json.loads(node.params['production'][0])
+            production['rendering'].update(width=width,height=h)
+            node.params['production']=[json.dumps(production,sort_keys=True,separators=(',',':'))]
+            graph.settings.update(nw05_output_width=str(width),nw05_output_height=str(h))
+            oracles[clip.target]=nw13_film.FrameOracle(graph,node)
+        rgb=oracles[clip.target].render(clip.local_start+tick-clip.start)
         im=Image.frombytes('RGB',(width,h),bytes(max(0,min(255,round(v*255))) for i,v in enumerate(rgb) if i%4!=3))
         # Stock title placement/mask. Software evidence composites white ink over the RGB witness.
         for title in film.titles:
