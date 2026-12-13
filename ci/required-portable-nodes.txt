@@ -3316,6 +3316,7 @@ tests/test_ci_point_shadow_native.py::test_frozen_neutral_controls_reject_stale_
 tests/test_ci_point_shadow_native.py::test_frozen_oracle_is_stable_across_valid_last_bit_cpu_variations
 tests/test_ci_point_shadow_native.py::test_caster_route_requires_closed_payload_but_does_not_run_authored_source
 tests/test_ci_point_shadow_native.py::test_caster_payload_rejects_foreign_attempt_source_and_resealed_bytes
+tests/test_ci_point_shadow_native.py::test_point_shadow_receiver_reads_strict_program_and_event_arrays
 tests/test_nw13_point_shadow_delivery.py::test_original_duplicate_policy_is_rejected_before_production_import["version":0,"version":1,"exclude":["excluded"]]
 tests/test_nw13_point_shadow_delivery.py::test_original_duplicate_policy_is_rejected_before_production_import["version":1,"exclude":["bogus"],"exclude":["excluded"]]
 tests/test_nw13_point_shadow_delivery.py::test_studio_budget_edit_cannot_normalize_invalid_original_policy["version":0,"version":1,"exclude":["excluded"]]

@@ -30,6 +30,7 @@ import payload
 import rebind_package
 from retained_geometry_native import binding as retained_binding, bounded_file, SPATIAL_FILES
 from production_distribution import object_json
+from nw13_physical_film import json_record_array
 
 ROLE = "neutral-point-shadow-casters.v1"
 SOURCE_SECONDS, NATIVE_SECONDS, EVIDENCE_SECONDS = 100, 120, 20
@@ -38,6 +39,10 @@ ARMS = ("stock", "selected")
 ARM_FILES = {"source.nwgraph", "scene.nwp", "build.json", "programs.json",
              "frame.rgba32f", "stats.json", "events.json"}
 DXC_COMPONENTS = ("dxc", "dxcompiler.dll", "dxil.dll")
+
+
+def read_records(path):
+    return json_record_array(bounded_file(path))
 
 
 def binding(spatial, receipt, tools, expected):
@@ -330,10 +335,10 @@ def verify(bundle, plan, *, archive=None):
                                         entry_point=shader.entry_point)
                 programs.append(dict(slot=slot, entry=shader.entry_point, hlsl_sha256=shader.hlsl_sha256,
                                      **{k: matched[k] for k in ("windows_dxil_sha256", "canonical_ir_sha256")}))
-            need(object_json(bounded_file(folder / "programs.json")) == programs,
+            need(encoded(read_records(folder / "programs.json")) == encoded(programs),
                  "producer program records differ from the independent expected/actual replay")
-            events = object_json(bounded_file(folder / "events.json"))
-            need(session["events"] == events and len(events) == 3 and session["return_code"] == 0
+            events = read_records(folder / "events.json")
+            need(len(events) == 3 and encoded(session["events"]) == encoded(events) and session["return_code"] == 0
                  and session["d3d12_debug_layer_requested"] is True and session["package_sha256"] == digest(raw),
                  "native session did not execute the authenticated ordinary package")
             adapter = process_budget.adapter_identity(events[0], digest(raw), "ready")

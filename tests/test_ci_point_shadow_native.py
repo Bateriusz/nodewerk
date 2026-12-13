@@ -126,6 +126,28 @@ def test_caster_payload_rejects_foreign_attempt_source_and_resealed_bytes(tmp_pa
         payload.main()
 
 
+def test_point_shadow_receiver_reads_strict_program_and_event_arrays(tmp_path):
+    programs = [{"slot": 1, "entry": "CSMain", "hlsl_sha256": "a" * 64,
+                 "windows_dxil_sha256": "b" * 64, "canonical_ir_sha256": "c" * 64}]
+    events = [{"event": "ready", "adapter_is_software": True},
+              {"event": "rendered", "ok": True, "tick": 0},
+              {"event": "shutdown", "ok": True, "fence_retired": True, "session_renders": 1}]
+    for name, rows in (("programs.json", programs), ("events.json", events)):
+        path = tmp_path / name
+        path.write_bytes(ref.encoded(rows))
+        assert native.read_records(path) == rows
+        with pytest.raises(ValueError, match="expected a JSON object"):
+            native.object_json(path.read_bytes())
+        for invalid, message in ((b'{"records": []}', "JSON array of records"),
+                                 (b'[{"record": {}}, null]', "JSON array of records"),
+                                 (b'[{"nested": {"slot": 1, "slot": 2}}]', "duplicate JSON key"),
+                                 (b'[{"elapsed": NaN}]', "nonfinite JSON number"),
+                                 (b'[{"elapsed": 1e309}]', "nonfinite JSON number")):
+            path.write_bytes(invalid)
+            with pytest.raises(ValueError, match=message):
+                native.read_records(path)
+
+
 def test_observed_compiler_binding_rejects_substituted_or_relocated_libraries(tmp_path, monkeypatch):
     tools = {}
     for role, name in (("dxc", "dxc.exe"), ("reader", "reader.exe"), ("nw02", "nw02.exe"),

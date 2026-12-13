@@ -29,7 +29,7 @@ import nwp_package as nwp
 import payload
 import point_shadow_shader_verify as shaders
 import production_distribution as distribution
-from point_shadow_native import NATIVE_SECONDS, SOURCE_SECONDS, EVIDENCE_SECONDS, checked_duration
+from point_shadow_native import NATIVE_SECONDS, SOURCE_SECONDS, EVIDENCE_SECONDS, checked_duration, read_records
 from point_shadow_reference import digest, encoded, need
 from retained_geometry_native import bounded_file
 from solid_surface_shader_verify import SolidSurfaceReplay, _layout, _program
@@ -551,8 +551,9 @@ def require_session(directory, session, *, original, final, extent, ticks, filen
                     reload_counts=None, linear_rgb=False):
     need({p.name for p in directory.iterdir()} == {"events.json", "stats.json", "stderr.log", *filenames},
          "unexpected native capture members")
-    events = json.loads(bounded_file(directory / "events.json"))
-    need(events == session["events"] and session["return_code"] == 0
+    events = read_records(directory / "events.json")
+    expected_events = len(ticks) + (3 if reload_counts is not None else 2)
+    need(len(events) == expected_events and encoded(events) == encoded(session["events"]) and session["return_code"] == 0
          and session["d3d12_debug_layer_requested"] is True and session["package_sha256"] == original
          and guard.adapter_identity(events[0], original, "ready") == adapter,
          "native events are foreign or unsuccessful")
@@ -658,7 +659,7 @@ def verify_pair(out, context, bound, *, archive=None):
                 checked = (replay.verify_layered_compositor(**options) if expected.entry_point == "FilmCompose" else
                            replay.verify(**options, entry_point=expected.entry_point))
                 role_rows.append(role_record(slot, expected, actual.blob, checked["canonical_ir_sha256"]))
-            need(json.loads(bounded_file(folder / "programs.json")) == role_rows, "gallery role replay differs")
+            need(encoded(read_records(folder / "programs.json")) == encoded(role_rows), "gallery role replay differs")
             capture = folder / "capture"
             frame = f"tick_{source.TICK}.rgba32f"
             require_session(capture, session, original=digest(raw), final=digest(raw), extent=source.EXTENT,
