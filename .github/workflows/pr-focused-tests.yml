@@ -37,6 +37,7 @@ jobs:
         EXPECTED_SOURCE: ${{ inputs.source }}
         EXPECTED_PR: ${{ inputs.pr }}
         SELECTED_RUNNER: ${{ inputs.runner }}
+        FOCUSED_TESTS_JSON: ${{ inputs.tests }}
       with:
         script: |
           core.setOutput('started', String(Date.now()));
@@ -57,6 +58,16 @@ jobs:
             source_sha: source, source_ref: context.ref, pr_number: pr.number,
             head_sha: pr.head.sha, base_sha: pr.base.sha,
             run_id: String(context.runId), run_attempt: process.env.GITHUB_RUN_ATTEMPT}));
+          let selected;
+          try {
+            selected = JSON.parse(process.env.FOCUSED_TESTS_JSON);
+          } catch (error) {
+            // The selection step reports invalid JSON. Its failure keeps the upload default.
+            if (!(error instanceof SyntaxError)) throw error;
+          }
+          core.setOutput('include_hidden_files', process.env.SELECTED_RUNNER === 'windows' &&
+            Array.isArray(selected) && selected.length === 1 &&
+            selected[0] === 'tests/test_nw06_raster_spatial_source.py::test_real_windows_spatial_studio_export_and_native_reader');
     - uses: actions/checkout@v4
       with:
         ref: ${{ github.sha }}
@@ -105,7 +116,7 @@ jobs:
           !build/pr-focused/evidence/**/.git
           !build/pr-focused/evidence/**/.git/**
         # Sealed editable source can contain tracked files such as .gitattributes.
-        include-hidden-files: ${{ contains(inputs.tests, 'tests/test_nw06_raster_spatial_source.py::test_real_windows_spatial_studio_export_and_native_reader') }}
+        include-hidden-files: ${{ steps.authorize.outputs.include_hidden_files == 'true' }}
         if-no-files-found: warn
         retention-days: 7
     - name: Retain selected Linux collection and outcomes
