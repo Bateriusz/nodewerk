@@ -114,6 +114,21 @@ def test_bootstrap_is_exact_version_fail_closed_and_has_bounded_delivery_fallbac
     assert 'VcVarsVersion = $contract.MsvcToolsetVersion' in module
 
 
+def test_ci_parallel_provisioning_keeps_one_parent_and_exact_tool_checks() -> None:
+    bootstrap = read("tools/nw01/bootstrap-windows.ps1")
+    action = read(".github/actions/windows-build/action.yml")
+    module = read("tools/nw01/Nw01.Windows.psm1")
+    assert "-Ci -ParallelProvisioning -ProfileTimings" in action
+    assert "NW_CI_CPU_SLOTS" in bootstrap and "-ThrottleLimit $workers" in bootstrap
+    scoped = bootstrap.split("if ($ProvisionOnly) {", 1)[1].split('Measure-CiProvision "toolchain.msvc-sdk"', 1)[0]
+    assert "Invoke-PortableTool $ProvisionOnly" in scoped and "exit 0" in scoped
+    assert "Add-NwPathEntry" not in scoped and "Ensure-VisualStudio" not in scoped
+    assert "$row.source_commit -ne $sourceCommit" in bootstrap
+    assert "$row.record.expected_version -ne $versions[$name]" in bootstrap
+    assert "Test-ExactVersionOutput -Tool $Tool -Expected $Expected -Output $output" in module
+    assert "Export-ModuleMember -Function *-Nw*" in module
+
+
 def test_ci_consumes_shared_harness_and_exercises_idempotence() -> None:
     ci = "\n".join(read(name) for name in (".github/workflows/ci.yml",".github/actions/windows-build/action.yml",".github/workflows/hardware-validation.yml"))
 

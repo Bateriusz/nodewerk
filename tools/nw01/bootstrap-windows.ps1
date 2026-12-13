@@ -7,7 +7,10 @@ param(
     [string]$DownloadCacheRoot = $env:NW01_DOWNLOAD_CACHE,
     [switch]$SkipLlvm,
     [switch]$Ci,
-    [switch]$ProfileTimings
+    [switch]$ProfileTimings,
+    [switch]$ParallelProvisioning,
+    [ValidateSet("", "cmake", "ninja", "llvm", "dxc")][string]$ProvisionOnly = "",
+    [string]$ProvisionReceipt = ""
 )
 
 Set-StrictMode -Version Latest
@@ -210,21 +213,136 @@ function Ensure-VisualStudio {
     $provenance.tools["MSVC/Windows SDK"]["linker_executable"] = (Get-Command link.exe).Source
 }
 
+function Invoke-PortableTool([string]$Tool) {
+    switch ($Tool) {
+        "cmake" {
+            $uri = Expand-NwTemplate -Template ([string]$sources.cmake.url_template) -Version $contract.CMakeVersion
+            $root = Join-Path $ToolsRoot ("CMake-{0}" -f $contract.CMakeVersion)
+            $relative = "cmake-$($contract.CMakeVersion)-windows-x86_64\bin\cmake.exe"
+            return (Measure-CiProvision "toolchain.cmake" { Ensure-ZipTool "CMake" "cmake.exe" "cmake" $contract.CMakeVersion $uri ([string]$sources.cmake.sha256) $root $relative "cmake-$($contract.CMakeVersion)-windows-x86_64\bin" })
+        }
+        "ninja" {
+            $uri = Expand-NwTemplate -Template ([string]$sources.ninja.url_template) -Version $contract.NinjaVersion
+            $root = Join-Path $ToolsRoot ("Ninja-{0}" -f $contract.NinjaVersion)
+            return (Measure-CiProvision "toolchain.ninja" { Ensure-ZipTool "Ninja" "ninja.exe" "ninja" $contract.NinjaVersion $uri ([string]$sources.ninja.sha256) $root "ninja.exe" "." })
+        }
+        "llvm" {
+            return (Measure-CiProvision "toolchain.llvm" { Ensure-Llvm })
+        }
+        "dxc" {
+            $uri = Expand-NwTemplate -Template ([string]$sources.dxc.url_template) -Version $contract.DxcVersion
+            $root = Join-Path $ToolsRoot ("dxc-{0}" -f $contract.DxcVersion)
+            return (Measure-CiProvision "toolchain.dxc" { Ensure-ZipTool "DXC" "dxc.exe" "dxc" $contract.DxcVersion $uri ([string]$sources.dxc.sha256) $root "bin\x64\dxc.exe" "bin\x64" })
+        }
+        default { throw "Unknown portable tool '$Tool'." }
+    }
+}
+
 try {
+    $hosted = $Ci -and $env:GITHUB_ACTIONS -eq "true" -and -not [string]::IsNullOrWhiteSpace($env:RUNNER_TEMP)
+    $keys = @{ cmake = "CMake"; ninja = "Ninja"; llvm = "LLVM clang-cl/lld-link"; dxc = "DXC" }
+    $versions = @{ cmake = $contract.CMakeVersion; ninja = $contract.NinjaVersion; llvm = $contract.LlvmVersion; dxc = $contract.DxcVersion }
+    if ($ProvisionOnly) {
+        # Only the parent hosted bootstrap starts these isolated child processes.
+        # They never activate vcvars, export PATH or write the combined provenance.
+        if (-not $hosted -or $ParallelProvisioning -or -not $ProvisionReceipt -or $SkipLlvm) {
+            throw "Scoped tool provisioning requires the hosted parent bootstrap."
+        }
+        $receiptPath = [IO.Path]::GetFullPath($ProvisionReceipt)
+        $parent = Split-Path -Parent $receiptPath
+        if ((Split-Path -Parent $parent) -ne [IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\') -or
+            (Split-Path -Leaf $parent) -notmatch '^nw01-provision-[a-f0-9]{32}$' -or
+            (Split-Path -Leaf $receiptPath) -ne "$ProvisionOnly.json" -or
+            -not (Test-Path -LiteralPath $parent -PathType Container) -or
+            (Test-Path -LiteralPath $receiptPath)) {
+            throw "Invalid or occupied private provisioning receipt."
+        }
+        $bin = Invoke-PortableTool $ProvisionOnly
+        $record = $provenance.tools[$keys[$ProvisionOnly]]
+        if (-not $bin -or -not $record -or $record.expected_version -ne $versions[$ProvisionOnly]) {
+            throw "Incomplete scoped tool provenance."
+        }
+        [ordered]@{ source_commit = $sourceCommit; tool = $ProvisionOnly; bin = $bin; record = $record } |
+            ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $receiptPath -Encoding utf8
+        exit 0
+    }
+
     Measure-CiProvision "toolchain.msvc-sdk" { Ensure-VisualStudio }
 
-    $cmakeUri = Expand-NwTemplate -Template ([string]$sources.cmake.url_template) -Version $contract.CMakeVersion
-    $cmakeRoot = Join-Path $ToolsRoot ("CMake-{0}" -f $contract.CMakeVersion)
-    $cmakeRel = "cmake-$($contract.CMakeVersion)-windows-x86_64\bin\cmake.exe"
-    $cmakeBin = Measure-CiProvision "toolchain.cmake" { Ensure-ZipTool "CMake" "cmake.exe" "cmake" $contract.CMakeVersion $cmakeUri ([string]$sources.cmake.sha256) $cmakeRoot $cmakeRel "cmake-$($contract.CMakeVersion)-windows-x86_64\bin" }
-
-    $ninjaUri = Expand-NwTemplate -Template ([string]$sources.ninja.url_template) -Version $contract.NinjaVersion
-    $ninjaRoot = Join-Path $ToolsRoot ("Ninja-{0}" -f $contract.NinjaVersion)
-    $ninjaBin = Measure-CiProvision "toolchain.ninja" { Ensure-ZipTool "Ninja" "ninja.exe" "ninja" $contract.NinjaVersion $ninjaUri ([string]$sources.ninja.sha256) $ninjaRoot "ninja.exe" "." }
-
+    $toolNames = @("cmake", "ninja")
+    if (-not $SkipLlvm) { $toolNames += "llvm" }
+    $toolNames += "dxc"
+    $workers = 1
+    if ($ParallelProvisioning) {
+        if (-not $hosted -or $env:NW_CI_CPU_SLOTS -notmatch '^[1-9][0-9]*$') {
+            throw "Parallel tool provisioning requires measured hosted CPU allocation."
+        }
+        $workers = [Math]::Min([int]$env:NW_CI_CPU_SLOTS, $toolNames.Count)
+    }
+    $bins = [ordered]@{}
+    if ($workers -gt 1) {
+        # These tools have disjoint install roots and archive names. The
+        # activated MSVC environment is inherited read-only by each child.
+        # Only the parent publishes the ordered PATH/provenance after success.
+        $receiptRoot = Join-Path $env:RUNNER_TEMP ("nw01-provision-" + [guid]::NewGuid().ToString("N"))
+        New-Item -ItemType Directory -Path $receiptRoot | Out-Null
+        $scriptFile = $PSCommandPath
+        $pwshPath = (Get-Command pwsh -ErrorAction Stop).Source
+        $repoPath = $RepoRoot
+        $toolsPath = $ToolsRoot
+        $cachePath = $DownloadCacheRoot
+        $profileEnabled = [bool]$ProfileTimings
+        Write-Host "[NW-BOOTSTRAP] parallel portable provisioning workers=$workers"
+        try {
+            $results = @($toolNames | ForEach-Object -Parallel {
+                $name = $_
+                $exe = $using:pwshPath
+                $receipt = Join-Path $using:receiptRoot "$name.json"
+                $parameters = @("-NoLogo", "-NoProfile", "-File", $using:scriptFile,
+                    "-RepoRoot", $using:repoPath, "-ToolsRoot", $using:toolsPath,
+                    "-Ci", "-ProvisionOnly", $name, "-ProvisionReceipt", $receipt)
+                if (-not [string]::IsNullOrWhiteSpace($using:cachePath)) {
+                    $parameters += @("-DownloadCacheRoot", $using:cachePath)
+                }
+                if ($using:profileEnabled) { $parameters += "-ProfileTimings" }
+                Write-Host "[NW-BOOTSTRAP] START $name"
+                & $exe @parameters 2>&1 | ForEach-Object { Write-Host "[NW-PROVISION $name] $_" }
+                $code = $LASTEXITCODE
+                Write-Host "[NW-BOOTSTRAP] END $name exit=$code"
+                [pscustomobject]@{ Tool = $name; Code = $code; Receipt = $receipt }
+            } -ThrottleLimit $workers)
+            if ($results.Count -ne $toolNames.Count) { throw "Incomplete portable provisioning results." }
+            foreach ($name in $toolNames) {
+                $matches = @($results | Where-Object { $_.Tool -eq $name })
+                if ($matches.Count -ne 1 -or $matches[0].Code -ne 0 -or
+                    -not (Test-Path -LiteralPath $matches[0].Receipt -PathType Leaf)) {
+                    throw "Portable tool provisioning failed: $name"
+                }
+                $row = Get-Content -LiteralPath $matches[0].Receipt -Raw | ConvertFrom-Json -AsHashtable
+                if ($row.source_commit -ne $sourceCommit -or $row.tool -ne $name -or
+                    $row.record.expected_version -ne $versions[$name] -or
+                    -not (Test-Path -LiteralPath $row.record.executable -PathType Leaf) -or
+                    -not (Test-Path -LiteralPath $row.bin -PathType Container)) {
+                    throw "Foreign or incomplete portable tool receipt: $name"
+                }
+                $provenance.tools[$keys[$name]] = $row.record
+                $bins[$name] = [string]$row.bin
+            }
+        } finally {
+            # ForEach-Object -Parallel drains every started invocation before
+            # returning; each child has already returned its native exit code.
+            Remove-Item -LiteralPath $receiptRoot -Recurse -Force
+        }
+    } else {
+        foreach ($name in $toolNames) {
+            $bins[$name] = Invoke-PortableTool $name
+        }
+    }
+    $cmakeBin = $bins["cmake"]
+    $ninjaBin = $bins["ninja"]
     $llvmBin = $null
     if (-not $SkipLlvm) {
-        $llvmBin = Measure-CiProvision "toolchain.llvm" { Ensure-Llvm }
+        $llvmBin = $bins["llvm"]
     } else {
         Write-Host "[NW-BOOTSTRAP] LLVM provisioning skipped for MSVC-only consumer"
         $provenance.tools["LLVM clang-cl/lld-link"] = [ordered]@{
@@ -233,10 +351,7 @@ try {
             source = "not-required-msvc-only"
         }
     }
-
-    $dxcUri = Expand-NwTemplate -Template ([string]$sources.dxc.url_template) -Version $contract.DxcVersion
-    $dxcRoot = Join-Path $ToolsRoot ("dxc-{0}" -f $contract.DxcVersion)
-    $dxcBin = Measure-CiProvision "toolchain.dxc" { Ensure-ZipTool "DXC" "dxc.exe" "dxc" $contract.DxcVersion $dxcUri ([string]$sources.dxc.sha256) $dxcRoot "bin\x64\dxc.exe" "bin\x64" }
+    $dxcBin = $bins["dxc"]
 
     foreach ($path in @($cmakeBin, $ninjaBin, $llvmBin, $dxcBin)) {
         if (-not [string]::IsNullOrWhiteSpace([string]$path)) {

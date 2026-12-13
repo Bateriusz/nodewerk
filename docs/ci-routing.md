@@ -137,7 +137,14 @@ Runtime input workers share one verified NW-02 digest helper. The two independen
 pytest; unclassified/shared-native and arbitrary Windows focused tests retain
 their serial routes. Nested worker children have one build slot. Manual
 comprehensive dispatch defaults to paired auto; numeric pairs are explicit
-benchmarks. Historical source routes retain their compatibility defaults.
+benchmarks. The shared hosted Windows action activates the pinned MSVC
+environment once before disjoint CMake, Ninja, LLVM and DXC provisioning
+processes, throttled by the detected CPU allocation. Only the parent
+publishes the combined tool provenance/PATH; every archive/version check
+and final independent activation/doctor remains mandatory. Version
+resolution and doctor reuse the banner just observed from the exact
+executable instead of executing the same probe twice. Local and direct
+historical bootstrap retain the serial default.
 
 Use the non-gating attempt report and explicit numeric pairs in an
 ordinary authorized CI dispatch for comparable measurements. No permanent
