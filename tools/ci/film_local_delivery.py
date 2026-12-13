@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -18,6 +20,7 @@ import candidate_receipt as service
 import film_local as local
 from film_local import need, sha, exact, read, save, remaining, shared
 import production_distribution as production
+from ci import runner_budget
 
 REPOSITORY = "Bateriusz/nodewerk"
 WORKFLOW = ".github/workflows/rtx-artifacts.yml"
@@ -28,6 +31,8 @@ PUBLISHED = "Publish one independently verified three-resolution demo"
 PLANNED = "Plan enrolled shipping demos at all three extents"
 ATTACHMENTS = ("receipt.json", "FHD/film.nwp", "FHD/nodewerk-player.exe", "FHD/composition.json")
 PRODUCTION_PLAN = "production-plan.json"
+NATIVE_RETIRE_SECONDS = 20
+PROBE_STREAM_BYTES = 64 * 1024
 
 
 def phase(name):
@@ -40,6 +45,43 @@ def stop(name, started, end):
     elapsed = time.monotonic()-started
     print(f"END film-local {name} seconds={elapsed:.3f}",flush=True)
     return elapsed
+
+
+def native_owner(deadline, command_limit=float("inf"), *, clock=time.monotonic):
+    work = deadline - NATIVE_RETIRE_SECONDS - clock()
+    cap = min(work, command_limit)
+    return runner_budget.OwnedBuilds(work, cap, cap, NATIVE_RETIRE_SECONDS,
+                                     clock=clock, hard_end=deadline)
+
+
+def setup_probe(owner, family, label, argv, *, cwd, timeout):
+    stdout, stderr = bytearray(), bytearray()
+
+    def collect(stream, chunk):
+        need(len(stream) + len(chunk) <= PROBE_STREAM_BYTES, "setup probe output exceeds capture bound")
+        stream.extend(chunk)
+
+    args = list(map(str, argv))
+    result = owner.call(f"film-local/setup/{label}", family, args, cwd=cwd,
+                        env=runner_budget.child_environment(1), phase="source", timeout=timeout,
+                        emit=lambda chunk: collect(stdout, chunk), emit_stderr=lambda chunk: collect(stderr, chunk))
+    return subprocess.CompletedProcess(args, result.returncode, stdout.decode(), stderr.decode())
+
+
+@contextmanager
+def handoff_scratch(owns_windows_children):
+    if not owns_windows_children:
+        with tempfile.TemporaryDirectory(prefix="nw114-") as directory:
+            yield Path(directory).resolve()
+        return
+    scratch = production.owned_scratch_root(tempfile.mkdtemp(prefix="nw114-"))
+    try:
+        yield scratch
+    except BaseException:
+        print(f"Film-local producer failed; retaining scratch: {scratch}", flush=True)
+        raise
+    else:
+        shutil.rmtree(scratch)
 
 
 def context(plan):
@@ -220,9 +262,6 @@ def candidate_receipt(ctx,candidate,target,toolchain):
 
 def build_candidate_films(ctx,selection,scratch,deadline):
     """Stage exact PR inputs; reuse one ordinary FHD CMake build across films."""
-    import debris_retained_geometry as guard
-    import focused_native_setup as focused
-    import runner_budget
     from release_sample_delivery import toolchain
 
     info = read(INPUT/"inputs.json")
@@ -235,11 +274,12 @@ def build_candidate_films(ctx,selection,scratch,deadline):
     dest.mkdir()
     dxc = Path(shutil.which("dxc.exe")).resolve(strict=True)
     env = runner_budget.child_environment(runner_budget.hosted_build_slots())
+    env["PYTHONUNBUFFERED"] = "1"
     profile = production.PROFILES[0]
     cfg = toolchain(ROOT,ctx["source"])
     build = scratch/"shared-film-build"
-    work = guard.Deadline(deadline-20,"candidate FHD builds")
-    cleanup = guard.Deadline(deadline,"candidate FHD retirement")
+    owner = native_owner(deadline)
+    family = owner.family()
     demos = []
     for slug,target in zip(local.SLUGS,candidate_targets(ctx),strict=True):
         started = phase("candidate FHD "+slug)
@@ -251,8 +291,10 @@ def build_candidate_films(ctx,selection,scratch,deadline):
 
         def run_export(argv, *, cwd, check):
             need(check is True,"unchecked candidate export")
-            focused.setup_command(work,cleanup,argv,cwd=cwd,log=scratch/(slug+".log"),
-                                  timeout=work.remaining("build "+slug),env=env)
+            # Own the complete ordinary export, including every compiler and
+            # linker descendant, before another film reuses this CMake tree.
+            owner.call(f"film-local/FHD/{slug}", family, list(map(str, argv)), cwd=cwd,
+                       env=env, phase="build")
 
         rows,facts = production.build_film(ROOT,ctx,target,out,folder,dxc,
             profiles_to_build=(profile,),shared_build=build,run_export=run_export)
@@ -261,9 +303,9 @@ def build_candidate_films(ctx,selection,scratch,deadline):
                       files=production.inventory(out))
         production.write_new(out,production.RECEIPT,production.encode(record))
         demos.append(demo_row(out,slug,target))
-        stop("candidate FHD "+slug,started,work.expires)
+        stop("candidate FHD "+slug,started,owner.work_end)
     info["binding"]["demos"] = demos
-    info["files"] = local.files(dest,local.INDEX,work.expires)
+    info["files"] = local.files(dest,local.INDEX,owner.work_end)
     save(INPUT/"inputs.json",info)
 
 
@@ -304,43 +346,43 @@ def version_rule_hashes(root):
 def build_tools(scratch, revision, deadline):
     """Build only the normal Release helper, fixed headers, reader and enumeration probe."""
     import common_reader_transfer as reader
-    import debris_retained_geometry as guard
     import focused_native_setup as focused
     import nw03_compiler as compiler
     import release_inputs
-    import runner_budget
     from ci.native_budget import host_sample
+    from functools import partial
 
     start = phase("Release setup")
-    terminal = guard.Deadline(min(deadline,start+480),"Release cleanup")
-    work = guard.Deadline(terminal.expires-20,"Release setup")
+    owner = native_owner(min(deadline, start + 480), 360)
+    probe_command = partial(setup_probe, owner, owner.family())
     host = host_sample()
     slots = runner_budget.hosted_build_slots()
     bootstrap = Path(os.environ["RUNNER_TEMP"])/"nw01-bootstrap-provenance.json"
     dxc = Path(shutil.which("dxc.exe")).resolve()
-    tools = work.call("verify bootstrap",local.native.toolchain,ROOT,bootstrap,dxc,revision)
+    tools = local.native.toolchain(ROOT, bootstrap, dxc, revision, probe=probe_command)
     runtime, probe, studio = (scratch/name for name in ("runtime","probe","studio"))
     toolchain = ROOT/"cmake/toolchains/msvc-x64.cmake"
 
-    def compile_target(label, directory, configure, targets, count):
+    def compile_target(label, directory, configure, targets, count, family):
         env = runner_budget.child_environment(count)
         for step,argv in (("configure",configure),("build",["--build",directory,"--target",*targets,"--parallel",count])):
-            focused.setup_command(work,terminal,["cmake",*argv],cwd=ROOT,
-                                  log=scratch/f"{label}-{step}.log",env=env)
+            owner.call(f"{label}/{step}", family, ["cmake", *map(str, argv)], cwd=ROOT, env=env, phase=step)
 
-    def runtime_build(count):
-        compile_target("runtime",runtime,["--preset","nw07-release","-B",runtime,"-DNW_ENFORCE_PINNED_TOOLCHAIN=ON"],
-                       ["nw_graph_cli","nw_offline_shaders","nw_offline_display_shader"],count)
+    def runtime_reader_build(count, family):
+        compile_target("runtime-reader/runtime",runtime,["--preset","nw07-release","-B",runtime,"-DNW_ENFORCE_PINNED_TOOLCHAIN=ON"],
+                       ["nw_graph_cli","nw_offline_shaders","nw_offline_display_shader"],count,family)
+        # Studio only needs the already retired runtime tree, not the probe.
+        compile_target("runtime-reader/reader",studio,["-S",ROOT/"src/studio","-B",studio,"-G","Ninja",
+                       "-DCMAKE_BUILD_TYPE=Release","-DNW_BUILD_PROFILE=release","-DNW_CI_FAST_BUILD=OFF",
+                       "-DNW_ENABLE_DLSS=OFF","-DCMAKE_TOOLCHAIN_FILE="+str(toolchain),"-DNW_STUDIO_ROOT="+str(ROOT),
+                       "-DNW_STUDIO_RUNTIME_BUILD_DIR="+str(runtime)],["nodewerk-studio-preview"],count,family)
 
-    def probe_build(count):
+    def probe_build(count, family):
         compile_target("probe",probe,["-S",ROOT/"src/nw11","-B",probe,"-G","Ninja","-DCMAKE_BUILD_TYPE=Release",
-                       "-DCMAKE_CXX_COMPILER="+shutil.which("cl.exe")],["nw11_capability_probe"],count)
+                       "-DCMAKE_CXX_COMPILER="+shutil.which("cl.exe")],["nw11_capability_probe"],count,family)
 
-    runner_budget.run_independent((("runtime",runtime_build),("probe",probe_build)),total=slots)
-    compile_target("reader",studio,["-S",ROOT/"src/studio","-B",studio,"-G","Ninja",
-                   "-DCMAKE_BUILD_TYPE=Release","-DNW_BUILD_PROFILE=release","-DNW_CI_FAST_BUILD=OFF",
-                   "-DNW_ENABLE_DLSS=OFF","-DCMAKE_TOOLCHAIN_FILE="+str(toolchain),"-DNW_STUDIO_ROOT="+str(ROOT),
-                   "-DNW_STUDIO_RUNTIME_BUILD_DIR="+str(runtime)],["nodewerk-studio-preview"],slots)
+    tasks = (("runtime-reader", "runtime-reader", runtime_reader_build), ("probe", "probe", probe_build))
+    runner_budget.run_independent_owned(tasks, owner=owner, total=slots).require_success()
     release = release_inputs.configuration(runtime)
     verify_native_tools(probe,release)
     entries = verify_native_tools(studio,release)
@@ -352,31 +394,31 @@ def build_tools(scratch, revision, deadline):
           "reader":executables[local.device.READER],"nw02":helper,"dxc":dxc,
           **{n:dxc.with_name(n) for n in focused.DXC_FILES[1:]}}.items()}
     focused.recorded_tools({"tools":active},tools)
-    work.remaining("golden field-vector check")
-    with compiler._verified_nw02_executable(helper,runtime,expected_hash=active["nw02"]["sha256"]):
-        work.remaining("golden field-vector check")
+    with compiler._verified_nw02_executable(helper,runtime,expected_hash=active["nw02"]["sha256"],
+                                          command=probe_command):
+        remaining(owner.work_end)
     facts = dict(release=release,bootstrap=tools["bootstrap_sha256"],tools=reader.comparable_tools(tools),
                  helper=sha(helper),headers={n:sha(runtime/"shaders/generated"/n) for n in focused.RUNTIME_HEADERS},
                  overlay={n:sha(studio/"generated/nw08-authoring-runtime"/n) for n in ("package_player.cpp","package_player.h")},
                  slots=slots,cpus=host.logical_cpus,ram=host.ram_total_bytes,available=host.ram_available_bytes,
                  objects=reader.source_objects(focused.tracked_inputs((local.source.SOURCE,))))
-    facts["setup_seconds"] = stop("Release setup",start,work.expires)
+    facts["setup_seconds"] = stop("Release setup",start,owner.work_end)
     return executables,active,facts
 
 
 def prepare(scratch,tools,pair,deadline):
     import debris_retained_geometry as guard
-    import focused_native_setup as focused
     start = phase("prepare two ordinary packages")
-    terminal = guard.Deadline(min(deadline,start+120),"observer cleanup")
-    work = guard.Deadline(terminal.expires-20,"observer preparation")
+    owner = native_owner(min(deadline, start + 120), 100)
+    work = guard.Deadline(owner.work_end, "observer preparation")
     pair.mkdir()
     (pair/"end-gallery.nwgraph").write_bytes(production.git(ROOT,"show","HEAD:"+local.source.SOURCE))
     request = scratch/"prepare.json"
     save(request,dict(output=str(pair),tools=tools,deadline=work.expires))
-    env = dict(os.environ,PYTHONPATH=os.pathsep.join(map(str,(ROOT/"tools",ROOT/"tools/ci"))))
-    focused.setup_command(work,terminal,[sys.executable,ROOT/"tools/ci/nw45_point_shadow_native.py","prepare",request],
-                          cwd=ROOT,log=scratch/"prepare.log",timeout=100,env=env)
+    env = runner_budget.child_environment(runner_budget.hosted_build_slots())
+    env.update(PYTHONUNBUFFERED="1", PYTHONPATH=os.pathsep.join(map(str,(ROOT/"tools",ROOT/"tools/ci"))))
+    command = [sys.executable, ROOT/"tools/ci/nw45_point_shadow_native.py", "prepare", request]
+    owner.call("film-local/prepare", owner.family(), list(map(str, command)), cwd=ROOT, env=env, phase="build")
     guard.verify_tools(tools,work)
     return stop("prepare two ordinary packages",start,work.expires)
 
@@ -443,10 +485,7 @@ def powershell():
 
 
 def smoke(packet, scratch, deadline):
-    import debris_retained_geometry as guard
-    import focused_native_setup as focused
-    work = guard.Deadline(deadline-20,"isolated PS5.1 verification")
-    cleanup = guard.Deadline(deadline,"PS5.1 retirement")
+    owner = native_owner(deadline, 120)
     path = scratch/"sealed release with spaces"
     shutil.copytree(packet,path)
     anchors = {"index":sha(packet/local.INDEX),"launcher":sha(packet/"run-local.ps1")}
@@ -455,9 +494,9 @@ def smoke(packet, scratch, deadline):
     env = {k:v for k,v in os.environ.items() if k.upper() in
            ("SYSTEMROOT","WINDIR","TEMP","TMP","SYSTEMDRIVE","COMSPEC","USERPROFILE","LOCALAPPDATA","APPDATA")}
     env["PATH"] = str(powershell().parent)+os.pathsep+str(Path(os.environ["SystemRoot"])/"System32")
-    focused.setup_command(work,cleanup,command,cwd=path,log=scratch/"verify.log",timeout=120,env=env)
+    owner.call("film-local/verify-only", owner.family(), list(map(str, command)), cwd=path, env=env, phase="build")
     need(sha(path/local.INDEX)==anchors["index"] and
-         exact(local.files(path,local.INDEX,work.expires),read(packet/local.INDEX)["files"]),"smoked files changed")
+         exact(local.files(path,local.INDEX,owner.work_end),read(packet/local.INDEX)["files"]),"smoked files changed")
     return anchors
 
 
@@ -634,8 +673,7 @@ def dispatch(mode):
                  "wrong pre-upload Production binding")
         stop("pre-upload recheck",start,end)
         return
-    with tempfile.TemporaryDirectory(prefix="nw114-") as directory:
-        scratch = Path(directory).resolve()
+    with handoff_scratch(mode in {"build", "candidate-films"}) as scratch:
         if mode=="inputs":
             INPUT.mkdir(parents=True)
             if is_candidate:

@@ -91,7 +91,7 @@ def git(repo, *args):
     return result.stdout.strip()
 
 
-def toolchain(repo, bootstrap_path, dxc, revision):
+def toolchain(repo, bootstrap_path, dxc, revision, *, probe=None):
     """Bind real executable paths/hashes to the existing bootstrap receipt."""
     data = json.loads(bootstrap_path.read_text(encoding="utf-8-sig"))
     need(data.get("schema_version") == "1" and data.get("source_commit") == revision,
@@ -114,8 +114,12 @@ def toolchain(repo, bootstrap_path, dxc, revision):
     for name in ("dxcompiler.dll", "dxil.dll"):
         path = dxc.parent / name
         files[name] = {"path": str(path), "sha256": digest(path)}
-    version = subprocess.run([str(dxc), "--version"], capture_output=True, text=True,
-                             timeout=remaining(20), check=True)
+    args = [str(dxc), "--version"]
+    if probe is None:
+        version = subprocess.run(args, capture_output=True, text=True, timeout=remaining(20), check=True)
+    else:
+        version = probe("dxc-version", args, cwd=repo, timeout=20)
+        need(version.returncode == 0, "DXC version probe failed")
     banner = (version.stdout + "\n" + version.stderr).strip()
     identities = json.loads((repo / "tools/nw01/tool-version-identities.json").read_bytes())
     # The pinned distribution reports separate compiler and DXIL-validator

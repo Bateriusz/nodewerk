@@ -4,6 +4,7 @@ from io import BytesIO
 from pathlib import Path
 import json
 import sys
+from threading import Event
 import time
 from types import SimpleNamespace
 import zipfile
@@ -116,6 +117,173 @@ def test_api_secret_does_not_reach_plan_or_build_children(monkeypatch,tmp_path):
     monkeypatch.setattr(pp,"check",stop_after_git)
     with pytest.raises(RuntimeError, match="no API requests"):
         delivery.service.main(["--source",CTX["source"],"--profile","film-local"])
+
+
+def test_owned_film_local_deadline_and_retirement_scratch(tmp_path, monkeypatch):
+    # The second clock reading is later than the calculation of the allowance.
+    clock = iter((1.0, 3.0, 95.0, 96.0)).__next__
+    owner = delivery.native_owner(121.0, 360, clock=clock)
+    assert (owner.work_end, owner.hard_end) == (101.0, 121.0)
+    windows = []
+
+    def run(name, args, *, window, emit, emit_stderr, **_):
+        windows.append(window)
+        emit(b"exact stdout\r\n")
+        emit_stderr(b"separate stderr\r\n")
+        return delivery.runner_budget.bounded_build.Result("succeeded", 0, None, (), True, True, b"")
+
+    # The probe itself and retirement both use their original caps.
+    monkeypatch.setattr(delivery.runner_budget.bounded_build, "run_command", run)
+    result = delivery.setup_probe(owner, owner.family(), "golden", [tmp_path / "helper", "field-digest"],
+                                  cwd=tmp_path, timeout=30)
+    assert (windows[0].work_end, windows[0].effective_hard_end) == (101.0, 121.0)
+    assert (result.stdout, result.stderr) == ("exact stdout\r\n", "separate stderr\r\n")
+    with pytest.raises(ValueError, match="expired"):
+        delivery.native_owner(121.0, 360, clock=iter((1.0, 101.0)).__next__)
+
+    monkeypatch.setattr(delivery.tempfile, "tempdir", str(tmp_path))
+    with pytest.raises(KeyboardInterrupt):
+        with delivery.handoff_scratch(True) as retained:
+            (retained / "first-fault").write_text("unconfirmed descendants")
+            raise KeyboardInterrupt
+    assert (retained / "first-fault").is_file()
+    with delivery.handoff_scratch(True) as released:
+        (released / "complete").touch()
+    assert not released.exists()
+
+
+def test_owned_film_local_fhd_reuses_the_build_only_after_retirement(tmp_path, monkeypatch):
+    import release_sample_delivery
+    candidate_input = tmp_path / "inputs"
+    candidate_input.mkdir()
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    dxc = tmp_path / "dxc.exe"
+    dxc.touch()
+    ctx = dict(CTX, plan_id="a" * 64)
+    selection = {"pr": "228", "source_ref": "refs/heads/topic"}
+    candidate = dict(selection, role=delivery.service.LOCAL_PR_ROLE)
+    original = {"context": ctx, "binding": {"production": candidate}, "seconds": 1}
+    delivery.save(candidate_input / "inputs.json", original)
+    monkeypatch.setattr(delivery, "INPUT", candidate_input)
+    monkeypatch.setattr(delivery.shutil, "which", lambda _: str(dxc))
+    monkeypatch.setattr(delivery.runner_budget, "hosted_build_slots", lambda: 3)
+    monkeypatch.setattr(release_sample_delivery, "toolchain", lambda *_: {})
+    targets = [{"kind": "sample", "slug": slug} for slug in local.SLUGS]
+    monkeypatch.setattr(delivery, "candidate_targets", lambda _: targets)
+    for name in ("stage_sources", "read_film", "verify_build_facts"):
+        monkeypatch.setattr(delivery.production, name, lambda *_: None)
+    monkeypatch.setattr(delivery, "demo_row", lambda out, slug, target: {"slug": slug})
+    monkeypatch.setattr(delivery.production, "pe_imports", lambda _: ["kernel32.dll"])
+    from ci import release_inputs
+    monkeypatch.setattr(release_inputs, "configuration", lambda _: {"test": "same"})
+    calls = []
+    end = time.monotonic() + 120
+
+    def run(name, args, *, cwd, env, family, window):
+        index = len(calls)
+        slug = local.SLUGS[index]
+        assert name == f"film-local/FHD/{slug}" and cwd == ROOT
+        assert env["NW_CI_CPU_SLOTS"] == env["CMAKE_BUILD_PARALLEL_LEVEL"] == "3"
+        assert window.work_end == end - 20 and window.effective_hard_end == end
+        assert args[1:3] == [str(ROOT / "tools/nodewerkc.py"), "export"]
+        assert args[args.index("--film-build-dir") + 1] == str(scratch / "shared-film-build")
+        assert args[args.index("--render-profile") + 1] == "1080p"
+        calls.append(name)
+        if index:
+            # Even zero direct exit cannot advance to the next demo when the
+            # actual command owner says its descendants are still live.
+            fault = family.fail(name, "descendants-after-exit", "live descendant after exit zero")
+            return delivery.runner_budget.bounded_build.Result("failed", 0, fault, (), False, True, b"")
+        player = Path(args[4])
+        player.write_bytes(b"PE fixture")
+        exported = player.with_suffix(".export")
+        exported.mkdir()
+        (exported / "film.nwp").write_bytes(b"package fixture")
+        (exported / "composition.json").write_text("{}")
+        return delivery.runner_budget.bounded_build.Result("succeeded", 0, None, (), True, True, b"")
+
+    monkeypatch.setattr(delivery.runner_budget.bounded_build, "run_command", run)
+    with pytest.raises(delivery.runner_budget.BoundedCommandFailure, match="live descendant after exit zero"):
+        delivery.build_candidate_films(ctx, selection, scratch, end)
+    assert len(calls) == 2
+    assert delivery.read(candidate_input / "inputs.json") == original
+    assert not (candidate_input / "production" / local.SLUGS[2]).exists()
+
+
+def test_owned_film_local_reader_starts_after_runtime_while_probe_is_live(tmp_path, monkeypatch):
+    import common_reader_transfer
+    import focused_native_setup
+    import release_inputs
+    names = ("cmake.exe", "ninja.exe", "clang-cl.exe", "lld-link.exe", "cl.exe", *focused_native_setup.DXC_FILES)
+    for name in names:
+        (tmp_path / name).write_bytes(name.encode())
+    monkeypatch.setattr(delivery.shutil, "which", lambda name: str(tmp_path / name))
+    monkeypatch.setattr(delivery.runner_budget, "hosted_build_slots", lambda: 5)
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
+    sdk = "10.0.26100.0"
+    monkeypatch.setenv("WindowsSDKVersion", sdk)
+    bootstrap = {"schema_version": "1", "source_commit": CTX["source"], "visual_studio": {"windows_sdk_version": sdk},
+                 "tools": {key: {"executable": str(tmp_path / name)} for key, name in
+                           (("CMake", "cmake.exe"), ("Ninja", "ninja.exe"), ("LLVM clang-cl/lld-link", "clang-cl.exe"),
+                            ("DXC", "dxc.exe"))}}
+    bootstrap["tools"]["LLVM clang-cl/lld-link"]["linker_executable"] = str(tmp_path / "lld-link.exe")
+    delivery.save(tmp_path / "nw01-bootstrap-provenance.json", bootstrap)
+    monkeypatch.setattr(release_inputs, "configuration", lambda _: {})
+    monkeypatch.setattr(delivery, "verify_native_tools", lambda *_: {key: (None, value) for key, value in
+                        (("NW_BUILD_PROFILE", "release"), ("NW_CI_FAST_BUILD", "OFF"), ("NW_ENABLE_DLSS", "OFF"),
+                         ("NW_ACTIVE_TOOLCHAIN_ID", "msvc-ltcg"))})
+    monkeypatch.setattr(focused_native_setup, "tracked_inputs", lambda _: [])
+    monkeypatch.setattr(common_reader_transfer, "source_objects", lambda _: {})
+    version = delivery.read(ROOT / "tools/nw01/tool-version-identities.json")["dxc"]["1.8.2407"]["reported_banner"]
+    version += " (416fab6b5); dxil.dll: 1.8(101.8.2407.12)"
+    calls = []
+    probe_live, reader_started, runtime_exited = Event(), Event(), Event()
+
+    def run(name, args, *, cwd, env, family, window, emit=None, emit_stderr=None):
+        calls.append(name)
+        assert all(isinstance(arg, str) for arg in args)
+        if name == "film-local/setup/dxc-version":
+            assert args == [str(tmp_path / "dxc.exe"), "--version"]
+            assert 0 < window.work_end - time.monotonic() <= 20 and window.cleanup_reserve == 20
+            emit_stderr((version + "\r\n").encode())
+        elif name == "film-local/setup/golden":
+            assert args == [str(tmp_path / "runtime/nw_graph_cli.exe"), "field-digest"]
+            assert 0 < window.work_end - time.monotonic() <= 30 and window.cleanup_reserve == 20
+            emit((ROOT / "fixtures/graphs/golden-field-digests.json").read_bytes())
+            emit_stderr(b"test diagnostic is not structured stdout\r\n")
+        elif name == "runtime-reader/runtime/build":
+            assert args[-2:] == ["--parallel", "3"]
+            output = tmp_path / "runtime"
+            (output / "shaders/generated").mkdir(parents=True)
+            (output / "nw_graph_cli.exe").touch()
+            for header in focused_native_setup.RUNTIME_HEADERS:
+                (output / "shaders/generated" / header).touch()
+            runtime_exited.set()
+        elif name == "runtime-reader/reader/configure":
+            assert runtime_exited.is_set() and probe_live.wait(3)
+            assert env["NW_CI_CPU_SLOTS"] == "3"
+            assert "-DNW_STUDIO_RUNTIME_BUILD_DIR=" + str(tmp_path / "runtime") in args
+            reader_started.set()
+        elif name == "runtime-reader/reader/build":
+            output = tmp_path / "studio/generated/nw08-authoring-runtime"
+            output.mkdir(parents=True)
+            (tmp_path / "studio" / local.device.READER).touch()
+            for filename in ("package_player.cpp", "package_player.h"):
+                (output / filename).touch()
+        elif name == "probe/build":
+            assert args[-2:] == ["--parallel", "2"]
+            (tmp_path / "probe").mkdir()
+            (tmp_path / "probe" / local.PROBE).touch()
+            probe_live.set()
+            assert reader_started.wait(3), "reader waited for the unrelated probe to retire"
+        return delivery.runner_budget.bounded_build.Result("succeeded", 0, None, (), True, True, b"")
+
+    monkeypatch.setattr(delivery.runner_budget.bounded_build, "run_command", run)
+    start = time.monotonic()
+    _, _, facts = delivery.build_tools(tmp_path, CTX["source"], start + 480)
+    assert facts["slots"] == 5 and facts["tools"]["dxc_banner"] == version
+    assert calls[0] == "film-local/setup/dxc-version" and calls[-1] == "film-local/setup/golden"
 
 
 def test_choice_only_receiver_reopens_original_inventory_and_emits_no_private_identity(tmp_path,monkeypatch):
