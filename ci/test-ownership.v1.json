@@ -17,6 +17,8 @@
     {
       "name": "hardware-evidence",
       "patterns": [
+        "tests/test_film_local_collector.py",
+        "tests/test_film_local_device.py",
         "tests/test_hardware_evidence_host.py"
       ],
       "broad_gate": "ci.yml:portable-contracts",

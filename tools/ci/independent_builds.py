@@ -203,9 +203,16 @@ class _Nw02Predecessor:
 
 
 def _bounded_shared_digest_environment(scratch, bounds, *, parent=None):
+    source = _require_current_hosted_source("bounded NW-02 predecessor")
+    return prepare_shared_digest_for_checkout(scratch, bounds, source, parent=parent)
+
+
+def prepare_shared_digest_for_checkout(scratch, bounds, source, *, parent=None):
+    """The caller authenticates its workflow route before opening this owner."""
     import nw03_compiler
 
-    source = _require_current_hosted_source("bounded NW-02 predecessor")
+    if os.environ.get("GITHUB_ACTIONS") != "true" or not re.fullmatch(r"[a-f0-9]{40}", source):
+        raise ValueError("bounded NW-02 predecessor requires exact hosted Windows source")
     owner = _Nw02Predecessor(*bounds, parent=parent)
     root = scratch.resolve(strict=True) / "nw02-predecessor"
     began = owner.family.clock()

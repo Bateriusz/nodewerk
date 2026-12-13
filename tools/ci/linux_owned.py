@@ -26,6 +26,7 @@ class Command:
     env: dict
     work: float
     finish: object = None
+    deadline: float | None = None
 
 
 @contextmanager
@@ -68,18 +69,25 @@ def _empty(process):
 
 class LinuxOwner:
     """One absolute phase deadline, per-command caps and fault-relative cleanup."""
-    def __init__(self, work, cleanup):
+    def __init__(self, work, cleanup, *, hard_end=None):
         if not all(math.isfinite(x) and x > 0 for x in (work, cleanup)):
             raise ValueError("invalid Linux verification containment window")
-        self.work_end = time.monotonic() + work
+        start = time.monotonic()
+        self.work_end = start + work
         self.cleanup = cleanup
         self.hard_end = self.work_end + cleanup
+        if hard_end is not None:
+            if not math.isfinite(hard_end) or hard_end - cleanup <= start:
+                raise ValueError("expired or invalid absolute Linux verification cutoff")
+            self.work_end = min(self.work_end, hard_end - cleanup)
+            self.hard_end = min(self.hard_end, hard_end)
 
     def run(self, commands, *, workers, check=None):
         commands = tuple(commands)
         if (not commands or type(workers) is not int or workers < 1
                 or len({c.name for c in commands}) != len(commands)
-                or any(not math.isfinite(c.work) or c.work <= 0 for c in commands)):
+                or any(not math.isfinite(c.work) or c.work <= 0
+                       or (c.deadline is not None and not math.isfinite(c.deadline)) for c in commands)):
             raise ValueError("invalid owned Linux command batch")
         pending = deque(enumerate(commands))
         active = {}
@@ -98,7 +106,10 @@ class LinuxOwner:
                             if not _empty(process):
                                 raise RuntimeError(f"{cmd.name}: descendants remain after exit")
                             del active[index]
-                            values[index] = cmd.finish() if cmd.finish else None
+                            value = cmd.finish() if cmd.finish else None
+                            if time.monotonic() >= cutoff:
+                                raise RuntimeError(f"{cmd.name}: work deadline exceeded during result verification")
+                            values[index] = value
                             print(f"RETIRED CI {cmd.name} exit=0 elapsed={time.monotonic()-began:.3f}s", flush=True)
                     if check is not None:
                         check()
@@ -112,6 +123,10 @@ class LinuxOwner:
                         index, cmd = pending.popleft()
                         began = time.monotonic()
                         cutoff = min(self.work_end, began + cmd.work)
+                        if cmd.deadline is not None:
+                            cutoff = min(cutoff, cmd.deadline)
+                        if began >= cutoff:
+                            raise RuntimeError(f"{cmd.name}: work deadline before admission")
                         print(f"START CI {cmd.name} work={cutoff-began:.3f}s", flush=True)
                         process = subprocess.Popen(cmd.argv, cwd=cmd.cwd, env=cmd.env,
                                                    stdin=subprocess.DEVNULL, start_new_session=True)

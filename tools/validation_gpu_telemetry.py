@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
+import time
 import tempfile
 from typing import Any, Mapping
 import xml.etree.ElementTree as ET
@@ -119,14 +121,39 @@ def _run(exe: Path, *args: str, timeout: int = 10) -> str:
     ).stdout
 
 
+_SYSTEM_QUERY = """
+$ErrorActionPreference = 'Stop'
+@{
+  system = Get-CimInstance Win32_ComputerSystem | Select-Object Manufacturer,Model,HypervisorPresent,PCSystemType,TotalPhysicalMemory,NumberOfLogicalProcessors
+  processor = @(Get-CimInstance Win32_Processor | Select-Object Name,Manufacturer,NumberOfCores)
+  motherboard = @(Get-CimInstance Win32_BaseBoard | Select-Object Manufacturer,Product)
+} | ConvertTo-Json -Compress -Depth 4
+"""
+
+
+def _smi_path(system):
+    nv_locations = (system / "nvidia-smi.exe",
+                    Path(os.environ.get("ProgramW6432", "C:/Program Files")) /
+                    "NVIDIA Corporation/NVSMI/nvidia-smi.exe")
+    return next(path for path in nv_locations if path.is_file())
+
+
+def _displays(system, timeout):
+    with tempfile.TemporaryDirectory(prefix="nw11-dxdiag-") as directory:
+        xml = Path(directory) / "dxdiag.xml"
+        _run(system / "dxdiag.exe", "/whql:off", "/x", str(xml), timeout=timeout)
+        return [
+            {child.tag: child.text for child in item
+             if child.tag in {"DeviceID", "VendorID", "SubSysID", "DriverModel"}}
+            for item in ET.parse(xml).findall("./DisplayDevices/DisplayDevice")
+        ]
+
+
 def observe_operating(executables: Path, *, applications=MEASURED_APPLICATIONS) -> dict[str, Any]:
     """Read matching controls and instantaneous clock/thermal telemetry."""
     system = _system()
     try:
-        nv_locations = (system / "nvidia-smi.exe",
-                        Path(os.environ.get("ProgramW6432", "C:/Program Files")) /
-                        "NVIDIA Corporation/NVSMI/nvidia-smi.exe")
-        nv_smi = next(path for path in nv_locations if path.is_file())
+        nv_smi = _smi_path(system)
         return {
             "power_plan": _run(system / "powercfg.exe", "/getactivescheme"),
             "pcie_power": _run(system / "powercfg.exe", "/query", "SCHEME_CURRENT", "SUB_PCIEXPRESS", "ASPM"),
@@ -144,25 +171,10 @@ def observe(executables: Path, *, applications=MEASURED_APPLICATIONS) -> dict[st
     result = (observe_operating(executables) if applications == MEASURED_APPLICATIONS
               else observe_operating(executables, applications=applications))
     try:
-        query = """
-$ErrorActionPreference = 'Stop'
-@{
-  system = Get-CimInstance Win32_ComputerSystem | Select-Object Manufacturer,Model,HypervisorPresent,PCSystemType,TotalPhysicalMemory,NumberOfLogicalProcessors
-  processor = @(Get-CimInstance Win32_Processor | Select-Object Name,Manufacturer,NumberOfCores)
-  motherboard = @(Get-CimInstance Win32_BaseBoard | Select-Object Manufacturer,Product)
-} | ConvertTo-Json -Compress -Depth 4
-"""
         result["cim"] = json.loads(_run(system / "WindowsPowerShell/v1.0/powershell.exe",
-                                       "-NoProfile", "-NonInteractive", "-Command", query))
+                                       "-NoProfile", "-NonInteractive", "-Command", _SYSTEM_QUERY))
         result["virtualization_probe"] = hardware_host.windows_virtualization_probe()
-        with tempfile.TemporaryDirectory(prefix="nw11-dxdiag-") as directory:
-            xml = Path(directory) / "dxdiag.xml"
-            _run(system / "dxdiag.exe", "/whql:off", "/x", str(xml), timeout=60)
-            result["display_devices"] = [
-                {child.tag: child.text for child in item
-                 if child.tag in {"DeviceID", "VendorID", "SubSysID", "DriverModel"}}
-                for item in ET.parse(xml).findall("./DisplayDevices/DisplayDevice")
-            ]
+        result["display_devices"] = _displays(system, 60)
     except (OSError, AttributeError, ValueError, StopIteration, subprocess.SubprocessError, ET.ParseError) as exc:
         result["unavailable"] = str(exc)
     return result
@@ -209,10 +221,7 @@ def _gpu_ceiling_power_limit(gpu: ET.Element) -> float:
     raise ValueError("GPU ceiling power limit is unavailable")
 
 
-def _qualify_impl(raw: Mapping[str, Any], adapter: Mapping[str, Any], applications=MEASURED_APPLICATIONS) -> dict[str, Any]:
-    """Return stable bound provenance or raise with the exact failed predicate."""
-    if "unavailable" in raw:
-        raise ValueError(f"host observation unavailable: {raw.get('unavailable')}")
+def _physical_system(raw, *, desktop):
     probe = raw.get("virtualization_probe")
     host_evaluation = hardware_host.evaluate_physical_virtualization_probe(probe)
     if host_evaluation["valid"] is not True:
@@ -224,7 +233,7 @@ def _qualify_impl(raw: Mapping[str, Any], adapter: Mapping[str, Any], applicatio
     hypervisor_present = system["HypervisorPresent"]
     if type(hypervisor_present) is not bool:
         raise ValueError("Win32_ComputerSystem.HypervisorPresent is not a measured boolean")
-    if system["PCSystemType"] not in (1, 3):
+    if desktop and system["PCSystemType"] not in (1, 3):
         raise ValueError(f"Win32_ComputerSystem.PCSystemType={system['PCSystemType']} is not a desktop/workstation")
     if hypervisor_present is not probe.get("hypervisor_present"):
         raise ValueError("CIM and shared virtualization probe disagree on HypervisorPresent")
@@ -233,31 +242,10 @@ def _qualify_impl(raw: Mapping[str, Any], adapter: Mapping[str, Any], applicatio
     if model.casefold() != _text(probe.get("model")).casefold():
         raise ValueError("CIM and shared virtualization probe disagree on system model")
 
-    processors = [{"model": _text(item["Name"]), "physical_cores": item["NumberOfCores"]}
-                  for item in cim["processor"]]
-    board = [{"manufacturer": _text(item["Manufacturer"]), "product": _text(item["Product"])}
-             for item in cim["motherboard"]]
-    memory, logical = system["TotalPhysicalMemory"], system["NumberOfLogicalProcessors"]
-    if not processors:
-        raise ValueError("processor inventory is empty")
-    if not board:
-        raise ValueError("motherboard inventory is empty")
-    if type(memory) is not int or memory <= 0:
-        raise ValueError("physical memory inventory is unavailable")
-    if type(logical) is not int or logical <= 0:
-        raise ValueError("logical processor inventory is unavailable")
-    if any(type(item["physical_cores"]) is not int or item["physical_cores"] <= 0 for item in processors):
-        raise ValueError("physical core inventory is unavailable")
+    return host_evaluation, system, hypervisor_present, manufacturer, model
 
-    plan = re.search(r"\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b",
-                     raw["power_plan"], flags=re.IGNORECASE)
-    if plan is None:
-        raise ValueError("active Windows power-plan GUID is unavailable")
-    pcie = re.findall(r":\s*(0x[0-9a-f]{8})\s*$", raw["pcie_power"],
-                      flags=re.MULTILINE | re.IGNORECASE)
-    if len(pcie) < 2:
-        raise ValueError("PCIe AC/DC power-management values are unavailable")
 
+def _physical_gpu(raw, adapter):
     root = ET.fromstring(raw["nvidia_smi_xml"])
     device_id, vendor_id = adapter["device_id"], adapter["vendor_id"]
     query_pci = (device_id << 16) | vendor_id
@@ -306,6 +294,41 @@ def _qualify_impl(raw: Mapping[str, Any], adapter: Mapping[str, Any], applicatio
     if not re.fullmatch(r"WDDM \d+\.\d+", driver_model):
         raise ValueError(f"dxdiag driver model {driver_model!r} is not a WDDM version")
 
+    return root, gpu, virtualization, driver_model
+
+
+def _qualify_impl(raw: Mapping[str, Any], adapter: Mapping[str, Any], applications=MEASURED_APPLICATIONS) -> dict[str, Any]:
+    """Return stable bound provenance or raise with the exact failed predicate."""
+    if "unavailable" in raw:
+        raise ValueError(f"host observation unavailable: {raw.get('unavailable')}")
+    host_evaluation, system, hypervisor_present, manufacturer, model = _physical_system(raw, desktop=True)
+    cim = raw["cim"]
+    processors = [{"model": _text(item["Name"]), "physical_cores": item["NumberOfCores"]}
+                  for item in cim["processor"]]
+    board = [{"manufacturer": _text(item["Manufacturer"]), "product": _text(item["Product"])}
+             for item in cim["motherboard"]]
+    memory, logical = system["TotalPhysicalMemory"], system["NumberOfLogicalProcessors"]
+    if not processors:
+        raise ValueError("processor inventory is empty")
+    if not board:
+        raise ValueError("motherboard inventory is empty")
+    if type(memory) is not int or memory <= 0:
+        raise ValueError("physical memory inventory is unavailable")
+    if type(logical) is not int or logical <= 0:
+        raise ValueError("logical processor inventory is unavailable")
+    if any(type(item["physical_cores"]) is not int or item["physical_cores"] <= 0 for item in processors):
+        raise ValueError("physical core inventory is unavailable")
+
+    plan = re.search(r"\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b",
+                     raw["power_plan"], flags=re.IGNORECASE)
+    if plan is None:
+        raise ValueError("active Windows power-plan GUID is unavailable")
+    pcie = re.findall(r":\s*(0x[0-9a-f]{8})\s*$", raw["pcie_power"],
+                      flags=re.MULTILINE | re.IGNORECASE)
+    if len(pcie) < 2:
+        raise ValueError("PCIe AC/DC power-management values are unavailable")
+
+    root, gpu, virtualization, driver_model = _physical_gpu(raw, adapter)
     enforced_limit_w = _gpu_ceiling_power_limit(gpu)
     clocks = {}
     for kind in ("graphics_clock", "mem_clock"):
@@ -379,3 +402,80 @@ def qualify(raw: Mapping[str, Any], adapter: Mapping[str, Any]) -> dict[str, Any
     """Compatibility wrapper used by evidence reconstruction."""
     provenance, _ = qualify_with_diagnostics(raw, adapter)
     return provenance
+
+
+# Physical collection uses a stricter separation between authenticity and
+# optional performance observations. Historical qualification above retains
+# its exact all-or-nothing predicate.
+IDENTITY_FIELDS = ("virtualization_probe", "cim", "nvidia_smi_xml", "display_devices")
+OPERATING_FIELDS = ("power_plan", "pcie_power", "nvidia_power_profiles")
+
+
+def _isolated_profiles(executables, applications, timeout):
+    # A hung NVAPI driver call must never hold the collector process.
+    code = ("import sys,json; sys.path.insert(0,sys.argv[1]); "
+            "from validation_gpu_telemetry import _power_profiles,_system,Path; "
+            "print(json.dumps(_power_profiles(_system(),Path(sys.argv[2]),tuple(sys.argv[3:]))))")
+    result = subprocess.run([sys.executable, "-I", "-B", "-c", code,
+                             str(Path(__file__).resolve().parent), str(executables), *applications],
+                            capture_output=True, check=True, timeout=timeout)
+    return json.loads(result.stdout)
+
+
+def observe_physical_identity(executables: Path, *, applications, deadline, checkpoint):
+    """Save required identity before optional data, within one monotonic budget."""
+    system = _system()
+    raw, errors = {}, {}
+    record = {"raw": raw, "errors": errors}
+
+    def observe_one(key, cap, read):
+        try:
+            timeout = min(cap, deadline - time.monotonic())
+            if timeout <= 0:
+                raise TimeoutError("collection deadline expired")
+            value = read(timeout)
+            if time.monotonic() > deadline:
+                raise TimeoutError("late observation")
+            raw[key] = value
+        except (OSError, ValueError, AttributeError, StopIteration, RuntimeError,
+                TypeError, ET.ParseError, subprocess.SubprocessError) as error:
+            errors[key] = f"{type(error).__name__}: {error}"
+        checkpoint(record)
+
+    observe_one("virtualization_probe", 15, lambda t: hardware_host.windows_virtualization_probe(timeout=t))
+    observe_one("cim", 10, lambda t: json.loads(_run(
+        system / "WindowsPowerShell/v1.0/powershell.exe", "-NoProfile", "-NonInteractive",
+        "-Command", _SYSTEM_QUERY, timeout=t)))
+    observe_one("nvidia_smi_xml", 10, lambda t: _run(_smi_path(system), "-q", "-x", timeout=t))
+    observe_one("display_devices", 60, lambda t: _displays(system, t))
+    if errors:
+        return record
+    observe_one("power_plan", 10, lambda t: _run(system / "powercfg.exe", "/getactivescheme", timeout=t))
+    observe_one("pcie_power", 10, lambda t: _run(
+        system / "powercfg.exe", "/query", "SCHEME_CURRENT", "SUB_PCIEXPRESS", "ASPM", timeout=t))
+    observe_one("nvidia_power_profiles", 15, lambda t: _isolated_profiles(executables, applications, t))
+    return record
+
+
+def physical_identity(record, adapter, *, driver, applications):
+    """Independently verify retained hardware identity, even with partial operating data."""
+    raw, errors = record["raw"], record["errors"]
+    required = set(IDENTITY_FIELDS)
+    if (set(record) != {"raw", "errors"} or not required <= set(raw)
+            or set(raw) & set(errors) or set(raw) | set(errors) != required | set(OPERATING_FIELDS)
+            or any(not isinstance(value, str) or not value for value in errors.values())):
+        raise ValueError("incomplete or conflicting physical observation")
+    _physical_system(raw, desktop=False)
+    root, gpu, _, wddm = _physical_gpu(raw, adapter)
+    if "RTX" not in _text(gpu.findtext("product_name")).upper():
+        raise ValueError("NVIDIA product is not an RTX")
+    # DXGI reports the four-component Windows driver version. Check the
+    # NVIDIA release number, preserving zeroes in the last component.
+    if not re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+[.][0-9]{1,4}", driver):
+        raise ValueError("missing DXGI driver version")
+    fields = driver.split(".")
+    suffix = fields[-2][-1] + fields[-1].zfill(4)
+    if _text(root.findtext("driver_version")) != suffix[:3] + "." + suffix[3:]:
+        raise ValueError("NVIDIA and DXGI drivers disagree")
+    qualified, reasons = qualify_with_diagnostics(raw, adapter, applications=applications)
+    return {"wddm": wddm, "qualification": qualified, "reasons": reasons, "errors": errors}

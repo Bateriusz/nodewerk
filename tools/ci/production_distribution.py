@@ -608,20 +608,24 @@ def _owned_film_pipeline(repo, plan, target, out, work, dxc, owner):
     return profiles, build_facts
 
 
-def build_film(repo, plan, target, out, work, dxc, *, owner=None):
+def build_film(repo, plan, target, out, work, dxc, *, owner=None, profiles_to_build=None,
+               shared_build=None, run_export=None):
     if owner:
+        need(profiles_to_build is None and shared_build is None and run_export is None,
+             "the owned shipping pipeline requires its complete profile and build scope")
         return _owned_film_pipeline(repo, plan, target, out, work, dxc, owner)
     from ci import release_inputs
+    run_export = subprocess.run if run_export is None else run_export
     read_film(target, out)  # Reject unclosed/missing editable sources before linking.
-    build = work / "shared-film-build"
+    build = work / "shared-film-build" if shared_build is None else shared_build
     profiles = {}
     build_facts = None
-    for profile in PROFILES:
+    for profile in PROFILES if profiles_to_build is None else profiles_to_build:
         player = work / profile["name"] / "nodewerk-player.exe"
         player.parent.mkdir()
-        subprocess.run([sys.executable, str(repo / "tools/nodewerkc.py"), "export",
-                        str(film_source(target, out)), str(player), "--render-profile", profile["render_profile"],
-                        "--dxc", str(dxc), "--film-build-dir", str(build)], cwd=repo, check=True)
+        run_export([sys.executable, str(repo / "tools/nodewerkc.py"), "export",
+                    str(film_source(target, out)), str(player), "--render-profile", profile["render_profile"],
+                    "--dxc", str(dxc), "--film-build-dir", str(build)], cwd=repo, check=True)
         profiles[profile["name"]] = _retain_film_profile(out, profile, player)
         facts = release_inputs.configuration(build)
         need(build_facts is None or same(facts, build_facts), "shared film build changed pinned configuration/tools")
@@ -885,11 +889,15 @@ def _verified_retained_fingerprint(parameters, initialization, roots):
     return sorted(found.values(), key=lambda e: (e["owner_table_id"], e["role"], e["ordinal"], e["resource_id"]))
 
 
-def verify_linked_programs(document, film, model, lowered, extent, *, archive, sampled_remaining):
+def verify_linked_programs(document, film, model, lowered, extent, *, archive, sampled_remaining, expires=None):
     from point_shadow_shader_verify import verify_programs as verify_point_shadows
     from retained_sampling_shader_verify import verify_programs as verify_retained_sampling
 
-    point = verify_point_shadows(film, lowered[3], lowered[5], model, extent, archive=archive)
+    point_options = {} if expires is None else {"expires": expires}
+    point = verify_point_shadows(film, lowered[3], lowered[5], model, extent, archive=archive, **point_options)
+    if expires is not None:
+        sampled_remaining = min(sampled_remaining, expires - time.monotonic())
+        need(sampled_remaining > 0, "film replay exceeded its verification deadline")
     sampled = verify_retained_sampling(document, film, model, lowered, extent, archive=archive,
                                        remaining=sampled_remaining)
     if point is not None and sampled is not None:
@@ -897,7 +905,7 @@ def verify_linked_programs(document, film, model, lowered, extent, *, archive, s
     return point if point is not None else sampled
 
 
-def verify_film(target, root, profile, row, *, archive=None, sampled_remaining=900):
+def verify_film(target, root, profile, row, *, archive=None, sampled_remaining=900, expires=None):
     import nw20_whole_film as whole
     import nwp_package as nwp
     from film_pe import embedded_package
@@ -961,7 +969,7 @@ def verify_film(target, root, profile, row, *, archive=None, sampled_remaining=9
     # Descriptors and a source fingerprint do not authenticate actual.blob.
     lowered = resources, params, init, frame, signature, shaders, maximum
     return verify_linked_programs(document, film, model, lowered, extent, archive=archive,
-                                  sampled_remaining=sampled_remaining)
+                                  sampled_remaining=sampled_remaining, expires=expires)
 
 
 def verify_build_facts(facts, plan, repo, *, native=False):
@@ -1159,9 +1167,8 @@ def _collect_profile_replay(program_replays, profile, replay, remaining):
     return remaining
 
 
-def verify(plan, identifier, root, repo=ROOT, *, parallel=False):
-    validate_plan(plan, repo)
-    target = selected(plan, identifier)
+def verify_delivery_inventory(plan, target, root, repo):
+    """Check the original producer envelope after validating its actual push plan."""
     root = ordinary_root(root)
     receipt = object_json(members.member(root, RECEIPT).read_bytes())
     expected = {"version": 1, "role": ROLE, "state": "unqualified-build-input", "scope": SCOPE,
@@ -1182,6 +1189,14 @@ def verify(plan, identifier, root, repo=ROOT, *, parallel=False):
              "packaged derived graph differs from independent source regeneration")
     verify_build_facts(receipt["build_facts"], plan, repo, native=target["kind"] == "native")
     need(set(receipt["profiles"]) == {p["name"] for p in PROFILES}, "missing or unknown production resolution")
+    return receipt
+
+
+def verify(plan, identifier, root, repo=ROOT, *, parallel=False):
+    validate_plan(plan, repo)
+    target = selected(plan, identifier)
+    root = ordinary_root(root)
+    receipt = verify_delivery_inventory(plan, target, root, repo)
     program_replays = {}
     remaining = 900
     receipt_sha = members.sha(root / RECEIPT)
@@ -1207,7 +1222,7 @@ def verify(plan, identifier, root, repo=ROOT, *, parallel=False):
                                         receipt["profiles"][profile["name"]], work, remaining=remaining)
                 remaining = _collect_profile_replay(program_replays, profile, proof, remaining)
     need(members.sha(root / RECEIPT) == receipt_sha
-         and same(inventory(root, excluded=(RECEIPT,)), actual),
+         and same(inventory(root, excluded=(RECEIPT,)), receipt["files"]),
          "production inputs changed during verification")
     # No mutable verification flag is injected into the download: publication
     # authorization comes from this separate successful job and freshness gate.
