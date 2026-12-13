@@ -30,8 +30,10 @@ def states(p):
         needs[pp.NATIVE_RASTER_BASE]["outputs"].update(retained_geometry="0"*64,retained_geometry_id="110")
     if p.get("retained_groups_pair"):
         needs[pp.NATIVE_RASTER_BASE]["outputs"].update(retained_groups="1"*64,retained_groups_id="111")
+    if p.get("point_shadow_pair"):
+        needs[pp.NATIVE_RASTER_BASE]["outputs"].update(point_shadow="d"*64,point_shadow_id="113")
     if p.get("retained_sampling_pair"):
-        needs[pp.NATIVE_RASTER_BASE]["outputs"].update(retained_sampling="b"*64,retained_sampling_id="111",
+        needs[pp.NATIVE_RASTER_BASE]["outputs"].update(retained_sampling="b"*64,retained_sampling_id="112",
                                                     retained_sampling_archive="c"*64)
     if p.get("nw45_rounded_rect_proof"):
         needs["windows-native-proofs"]["outputs"].update(isolated_wall="7"*64,isolated_wall_id="107")

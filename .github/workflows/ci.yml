@@ -3221,6 +3221,8 @@ jobs:
       common_reader_id: ${{ steps.reader_upload.outputs.artifact-id }}
       retained_geometry: ${{ steps.retained_geometry_seal.outputs.digest }}
       retained_geometry_id: ${{ steps.retained_geometry_upload.outputs.artifact-id }}
+      point_shadow: ${{ steps.point_shadow_build.outputs.digest }}
+      point_shadow_id: ${{ steps.point_shadow_upload.outputs.artifact-id }}
       retained_groups: ${{ steps.retained_groups.outputs.digest }}
       retained_groups_id: ${{ steps.retained_groups_upload.outputs.artifact-id }}
       retained_sampling: ${{ steps.retained_sampling.outputs.digest }}
@@ -3256,7 +3258,7 @@ jobs:
           Add-WindowsCapability -Online -Name $capability.Name
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         }
-      if: fromJSON(needs.plan.outputs.plan).groups.core
+      if: fromJSON(needs.plan.outputs.plan).groups.core || fromJSON(needs.plan.outputs.plan).point_shadow_pair
     - name: Build explicit NW-04 player/package artifacts
       shell: pwsh
       run: &ci_neutral_raster_23 |
@@ -3293,7 +3295,7 @@ jobs:
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         "NW04_FIXTURE=$fixture" | Out-File -FilePath $env:GITHUB_ENV -Append
         "NW04_PACKAGE=$displayPackage" | Out-File -FilePath $env:GITHUB_ENV -Append
-      if: fromJSON(needs.plan.outputs.plan).groups.core
+      if: fromJSON(needs.plan.outputs.plan).groups.core || fromJSON(needs.plan.outputs.plan).point_shadow_pair
     - name: Run required NW-09 native scheduler, post-chain presentation and real-DXC contracts
       env:
         NW04_ALLOW_SOFTWARE_ADAPTER: '1'
@@ -3378,6 +3380,34 @@ jobs:
       with:
         name: neutral-retained-geometry-${{ github.run_attempt }}-${{ fromJSON(needs.plan.outputs.plan).id }}-${{ steps.retained_geometry_seal.outputs.digest }}
         path: ${{ runner.temp }}/neutral-retained-geometry/evidence/
+        if-no-files-found: error
+        retention-days: 7
+    - name: Verify neutral point-shadow participation (two 64x48 frames)
+      if: fromJSON(needs.plan.outputs.plan).point_shadow_pair
+      id: point_shadow_build
+      timeout-minutes: 5
+      shell: pwsh
+      run: |
+        $dxc = (Get-Command dxc -ErrorAction Stop).Source
+        python tools/ci/point_shadow_native.py build "$env:RUNNER_TEMP/neutral-point-shadow" --spatial "$env:RUNNER_TEMP/neutral-spatial-native" --dxc $dxc
+        exit $LASTEXITCODE
+    - name: Retain stopped neutral point-shadow diagnostics
+      if: failure() && fromJSON(needs.plan.outputs.plan).point_shadow_pair && steps.point_shadow_build.outcome == 'failure'
+      timeout-minutes: 2
+      uses: actions/upload-artifact@v4
+      with:
+        name: failed-point-shadow-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/neutral-point-shadow/run/
+        if-no-files-found: error
+        retention-days: 7
+    - name: Publish immutable neutral point-shadow evidence
+      if: fromJSON(needs.plan.outputs.plan).point_shadow_pair
+      id: point_shadow_upload
+      timeout-minutes: 2
+      uses: actions/upload-artifact@v4
+      with:
+        name: neutral-point-shadow-${{ github.run_attempt }}-${{ fromJSON(needs.plan.outputs.plan).id }}-${{ steps.point_shadow_build.outputs.digest }}
+        path: ${{ runner.temp }}/neutral-point-shadow/evidence/
         if-no-files-found: error
         retention-days: 7
     - name: Observe neutral two-group geometry, material and hot reload (six 96x96 frames)
@@ -4870,6 +4900,22 @@ jobs:
         set -e
         python tools/ci/payload.py verify neutral-retained-geometry.v1 build/delivered-retained-geometry --expected "$EXPECTED"
         python tools/ci/retained_geometry_native.py verify build/delivered-retained-geometry
+    - name: Download immutable neutral point-shadow evidence
+      if: fromJSON(needs.plan.outputs.plan).point_shadow_pair
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        artifact-ids: ${{ needs.windows-native-raster-base.outputs.point_shadow_id }}
+        path: build/delivered-point-shadow
+        merge-multiple: true
+    - name: Authenticate and independently verify native point-shadow participation
+      if: fromJSON(needs.plan.outputs.plan).point_shadow_pair
+      shell: bash
+      env:
+        EXPECTED: ${{ needs.windows-native-raster-base.outputs.point_shadow }}
+      run: |
+        set -e
+        python tools/ci/payload.py verify neutral-point-shadow-casters.v1 build/delivered-point-shadow --expected "$EXPECTED"
+        python tools/ci/point_shadow_native.py verify build/delivered-point-shadow
     - name: Download the immutable neutral two-group evidence
       if: fromJSON(needs.plan.outputs.plan).retained_groups_pair
       uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093

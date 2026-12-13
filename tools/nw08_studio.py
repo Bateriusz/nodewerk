@@ -252,7 +252,9 @@ class StudioApplication:
         # Check original projected decimals before rewriting the JSON
         # for an unrelated budget edit; the rewritten token is too late.
         try:
-            settings = nw13_film.film_projected_surface.authored_production(raw, settings)
+            settings = (nw13_film.parse_production(raw)
+                        if nw13_film.film_point_shadow_casters.KEY in settings else
+                        nw13_film.film_projected_surface.authored_production(raw, settings))
         except ValueError as exc:
             raise EditorError(str(exc)) from exc
         settings["geometry_budget"] = dict(geometry)

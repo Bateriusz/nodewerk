@@ -134,9 +134,12 @@ def tracked_inputs(extra_inputs):
     return native.git(ROOT, "ls-files", "--", *BASE_INPUTS, *extra_inputs).splitlines()
 
 
-def recorded_tools(bound, tools):
+def recorded_tools(bound, tools, *, reader_required=True):
     selected = bound["tools"]
-    need(set(selected) == {"reader", "nw02", "dxc", *DXC_FILES[1:]}, "incomplete checked tools")
+    expected = {"nw02", "dxc", *DXC_FILES[1:]}
+    if reader_required:
+        expected.add("reader")
+    need(set(selected) == expected, "incomplete checked tools")
     for key, name in zip(("dxc", *DXC_FILES[1:]), DXC_FILES, strict=True):
         need(selected[key] == tools["files"][name], "active compiler component differs: " + name)
     executable = PureWindowsPath(selected["dxc"]["path"])

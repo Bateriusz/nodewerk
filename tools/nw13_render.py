@@ -242,7 +242,8 @@ class Renderer:
             distance = following
         return None
 
-    def trace(self, origin: Sequence[float], direction: Sequence[float], *, ignore: str | None = None, max_distance: float | None = None) -> Hit | None:
+    def trace(self, origin: Sequence[float], direction: Sequence[float], *, ignore: str | None = None,
+              max_distance: float | None = None, point_occlusion: bool = False) -> Hit | None:
         ray = _normalize(direction)
         if ray == (0.0, 0.0, 0.0):
             return None
@@ -251,6 +252,9 @@ class Renderer:
         best_key = (limit, -1)  # Exclusive ray end; all authored IDs are nonnegative.
         for obj in self._objects_at(self.action_tick):
             if ignore is not None and obj.object_id == ignore:
+                continue
+            policy = self.scene.film_point_shadow_casters
+            if point_occlusion and policy is not None and self.object_indices[obj.object_id] in policy.ordinals:
                 continue
             sphere = self._ray_sphere(origin, ray, obj.center, obj.radius + self.epsilon)
             if sphere is None or sphere[1] <= 0.0:
@@ -322,7 +326,11 @@ class Renderer:
             point[1] + direction[1] * self.epsilon * 4.0,
             point[2] + direction[2] * self.epsilon * 4.0,
         )
-        hit = self.trace(origin, direction, ignore=ignore, max_distance=distance - self.epsilon * 2.0)
+        if self.scene.film_point_shadow_casters is None:
+            hit = self.trace(origin, direction, ignore=ignore, max_distance=distance - self.epsilon * 2.0)
+        else:
+            hit = self.trace(origin, direction, ignore=ignore, max_distance=distance - self.epsilon * 2.0,
+                             point_occlusion=True)
         return hit is not None
 
     def _direct(self,hit,view_direction,*,projection=None):

@@ -18,6 +18,9 @@ class Feature:
     binding_digest: str
     marker: str
     entries: tuple[str, ...]
+    # Historical features are emitted in every scene-role translation unit.
+    # A primary-only specialization must not leak into Prepare or Refit.
+    marker_entries: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -52,6 +55,7 @@ def authored_cues(film):
     import film_solid_surface as solid
     import film_screen_layers as screen
     import film_screen_layers_hlsl as screen_hlsl
+    import film_point_shadow_casters as casters
 
     cache={}
     for clip in film.clips:
@@ -101,6 +105,12 @@ def authored_cues(film):
                 # using its identity; never select a role by a binary marker.
                 screen.parse(binding,scene["duration_ticks"])
                 features.append(Feature(screen.KEY,1,_digest(binding),screen_hlsl.MARKER,("CSMain",)))
+            if casters.KEY in options:
+                scene=json.loads(root.params["scene"][0])
+                policy=casters.parse(options[casters.KEY],tuple(obj["id"] for obj in scene["objects"]))
+                canonical=(policy.ids,tuple(sorted(policy.ordinals)),policy.ranges)
+                features.append(Feature(casters.KEY,1,_digest(canonical),casters.MARKER,
+                                        ("CSMain","FilmPrepare","FilmRefit"),("CSMain",)))
             cache[identity]=root.node_id,tuple(features)
         root,features=cache[identity]
         yield CueDemand(clip.start,clip.end,clip.local_start,identity,root,features)
@@ -110,7 +120,8 @@ def known_material_markers():
     from film_solid_surface import MARKER as SOLID, POSTLIGHT_MARKER as POSTLIGHT, ROUNDED_RECT_MARKER as ROUNDED
     from film_projected_surface_hlsl import MARKER as PROJECTED
     from film_screen_layers_hlsl import MARKER as SCREEN
-    return frozenset((SOLID,POSTLIGHT,ROUNDED,PROJECTED,SCREEN))
+    from film_point_shadow_casters import MARKER as CASTERS
+    return frozenset((SOLID,POSTLIGHT,ROUNDED,PROJECTED,SCREEN,CASTERS))
 
 
 def require(condition,reason):
@@ -122,6 +133,59 @@ def _values(instruction,types):
     require(tuple(o.type for o in instruction.operands)==types,
             f"unexpected operands for {instruction.opcode}")
     return tuple(o.value for o in instruction.operands)
+
+
+def resolve_scene_block(i, cue, block, shaders, *, known_markers):
+    """Resolve one ordinary scene occurrence from its source and actual schedule."""
+    require(_values(block[0],("u32","u32","u32"))==(cue.begin,cue.end,cue.local_start),
+            f"cue {i} has wrong source time range")
+    overlay=None
+    used=set()
+    demands=[]
+    active={f.marker:f for f in cue.features}
+    require(len(active)==len(cue.features) and set(active)<=set(known_markers),
+            f"cue {i} has an unknown or duplicate source feature")
+    wanted={role for feature in cue.features for role in feature.entries}
+    for role in wanted:
+        entry_name(role)
+    roles=[]
+    source_bound=0
+    for ins in block:
+        if ins.opcode=="frame.set_descriptor_table":
+            bind,kind,resource=_values(ins,("u32","string","resource_ref"))
+            if bind==2 and resource!=8:  # NWP whole-film scene descriptor, not compositor atlas.
+                require(kind=="cbv_srv_uav" and resource==16+i,
+                        f"cue {i} has wrong scene resource")
+                source_bound+=1
+            continue
+        if ins.opcode!="frame.dispatch":
+            continue
+        _,_,_,slot=_values(ins,("u32","u32","u32","shader_ref"))
+        require(type(slot) is int and 1<=slot<=len(shaders),
+                f"cue {i} dispatch references an absent slot")
+        sh=shaders[slot-1]
+        role=sh.entry_point
+        roles.append(role)
+        present={mark for mark in known_markers if mark in sh.hlsl.splitlines()}
+        if role=="FilmCompose":
+            require(not present and (overlay is None or overlay==slot),
+                    "unexpected compositor program")
+            overlay=slot
+            continue
+        require(source_bound==1 and slot not in used,
+                f"cue {i} has a missing scene binding or repeated shader slot")
+        used.add(slot)
+        markers={mark for mark,feature in active.items()
+                 if feature.marker_entries is None or role in feature.marker_entries}
+        require(present==markers,f"cue {i} role {role} has wrong feature markers")
+        if role in wanted:
+            require(sh.target=="cs_6_0" and sh.thread_group==(8,8,1),
+                    f"cue {i} role {role} has wrong target or thread group")
+            demands.append(SlotDemand(i,cue,role,slot))
+    require(source_bound==1 and roles[:3]==["FilmPrepare","FilmRefit","CSMain"] and
+            roles[-1]=="FilmCompose" and len(set(roles))==len(roles) and wanted<=set(roles),
+            f"cue {i} has a missing, repeated or reordered scheduled role")
+    return demands,used,overlay
 
 
 def resolve(frame, shaders, cues, *, known_markers):
@@ -139,49 +203,12 @@ def resolve(frame, shaders, cues, *, known_markers):
     for i,cue in enumerate(cues):
         offset,finish=starts[i],starts[i+1] if i+1<len(starts) else len(frame)
         block=frame[offset:finish]
-        require(_values(block[0],("u32","u32","u32"))==(cue.begin,cue.end,cue.local_start),
-                f"cue {i} has wrong source time range")
-        active={f.marker:f for f in cue.features}
-        require(len(active)==len(cue.features) and set(active)<=set(known_markers),
-                f"cue {i} has an unknown or duplicate source feature")
-        wanted={role for feature in cue.features for role in feature.entries}
-        for role in wanted:
-            entry_name(role)
-        roles=[]
-        source_bound=0
-        for ins in block:
-            if ins.opcode=="frame.set_descriptor_table":
-                bind,kind,resource=_values(ins,("u32","string","resource_ref"))
-                if bind==2 and resource!=8:  # NWP whole-film scene descriptor, not compositor atlas.
-                    require(kind=="cbv_srv_uav" and resource==16+i,
-                            f"cue {i} has wrong scene resource")
-                    source_bound+=1
-                continue
-            if ins.opcode!="frame.dispatch":
-                continue
-            _,_,_,slot=_values(ins,("u32","u32","u32","shader_ref"))
-            require(type(slot) is int and 1<=slot<=len(shaders),
-                    f"cue {i} dispatch references an absent slot")
-            sh=shaders[slot-1]
-            role=sh.entry_point
-            roles.append(role)
-            present={mark for mark in known_markers if mark in sh.hlsl.splitlines()}
-            if role=="FilmCompose":
-                require(not present and (overlay is None or overlay==slot),
-                        "unexpected compositor program")
-                overlay=slot
-                continue
-            require(source_bound==1 and slot not in used,
-                    f"cue {i} has a missing scene binding or repeated shader slot")
-            used.add(slot)
-            require(present==set(active),f"cue {i} role {role} has wrong feature markers")
-            if role in wanted:
-                require(sh.target=="cs_6_0" and sh.thread_group==(8,8,1),
-                        f"cue {i} role {role} has wrong target or thread group")
-                demands.append(SlotDemand(i,cue,role,slot))
-        require(source_bound==1 and roles[:3]==["FilmPrepare","FilmRefit","CSMain"] and
-                roles[-1]=="FilmCompose" and len(set(roles))==len(roles) and wanted<=set(roles),
-                f"cue {i} has a missing, repeated or reordered scheduled role")
+        selected,slots,compositor=resolve_scene_block(i,cue,block,shaders,known_markers=known_markers)
+        require(not used.intersection(slots),f"cue {i} repeats another scene shader slot")
+        require(overlay is None or overlay==compositor,"unexpected compositor program")
+        overlay=compositor
+        used.update(slots)
+        demands.extend(selected)
     require(overlay is not None and overlay not in used and len(used)+1==len(shaders),
             "unassigned or overlapping shader slots")
     return demands

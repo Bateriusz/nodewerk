@@ -55,7 +55,11 @@ def load_production(repo_root: Path, path: str | Path) -> dict[str, Any]:
     if document.get("format") != FORMAT or document.get("version") != VERSION:
         raise ProductionError("production must use nw13.production version 1")
     try:
-        document = nw13_film.film_projected_surface.authored_production(raw, document)
+        # Authenticate the original opted-in token before import can normalize
+        # duplicate members or turn an invalid policy into a different source.
+        document = (nw13_film.parse_production(raw)
+                    if nw13_film.film_point_shadow_casters.KEY in document else
+                    nw13_film.film_projected_surface.authored_production(raw, document))
     except ValueError as exc:
         raise ProductionError(str(exc)) from exc
     document["_path"] = str(production_path)
