@@ -11,6 +11,7 @@ import ctypes as C
 from ctypes import wintypes as W
 from dataclasses import dataclass
 import math
+import ntpath
 import os
 from pathlib import Path
 import shutil
@@ -386,6 +387,18 @@ def run_command(name, argv, *, cwd, env, family, window, emit=_console, emit_std
                 child_factory=lambda *args: _WindowsChild(*args, separate_stderr=emit_stderr is not None))
 
 
+def _expected_exit(name, argv, code):
+    # MSVC LINK /? can print its version and return LNK1100. Admit only
+    # this read-only predecessor probe; the caller checks the pinned banner.
+    # Actual compile/link commands retain the zero-exit requirement.
+    return code == 0 or (
+        code == 1100 and name == "nw02-predecessor/link-banner"
+        and len(argv) == 2 and ntpath.isabs(str(argv[0]))
+        and ntpath.basename(str(argv[0])).casefold() == "link.exe"
+        and argv[1] == "/?"
+    )
+
+
 def _run(name, argv, cwd, env, family, window, emit, *,
          job_factory, child_factory, emit_stderr=None):
     token = object()
@@ -445,17 +458,17 @@ def _run(name, argv, cwd, env, family, window, emit, *,
             while family.first_fault is None:
                 # Check process state independently of the output pump.
                 code = child.poll()
-                if code is not None and code != 0:
+                if code is not None and not _expected_exit(name, argv, code):
                     fail("exit", f"command exited {code}")
                     break
                 if family.clock() >= window.work_end:
                     fail("work-deadline", "command exceeded work deadline")
                     break
-                if code == 0:
+                if code is not None:
                     clean("close retired bootstrap handle", close_exited_handle)
                     if not closed_handle:
                         break
-                    # A zero exit is not zero tree. Permit short job-accounting
+                    # An admitted exit is not zero tree. Permit short job-accounting
                     # convergence within the original work budget.
                     observe_end = min(window.work_end, family.clock() + 1.0)
                     helpers_retired = False

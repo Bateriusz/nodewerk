@@ -328,7 +328,8 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
             else:
                 adapter = check_ready(ready, package_sha)
             previous = receipt.setdefault("adapter", adapter)
-            need(previous == adapter, "adapter changed between diagnostic/source sessions")
+            need(previous == adapter, "adapter changed between diagnostic/source sessions: "
+                 f"expected {previous!r}, observed {adapter!r}")
             for index, tick in enumerate(ticks):
                 if index == 1 and reload_after_first is not None:
                     send("load " + str(edited_path.resolve()))

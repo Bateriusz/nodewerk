@@ -66,6 +66,7 @@ def test_subtests(subtests):
             pytest.skip("unapproved subtest skip")
 
 def test_crash():
+    assert "NW56_NEUTRAL_NATIVE_QUALIFICATION" not in os.environ
     if os.getenv("CRASH"):
         os._exit(17)
 
@@ -79,17 +80,20 @@ SKIPS = dict(zip(NODES[2:4], ["on setup", "on call"]))
 
 COMMAND = '''
 import json
+import os
 from pathlib import Path
 from tools.ci.portable_xdist import run
 run(root=Path.cwd(), selectors=["test_cases.py"], owned_nodes=json.loads(all_nodes),
     selected=json.loads(selected), output=Path("evidence"), workers=2,
     allowed_skips=json.loads(skips))
+assert os.environ["NW56_NEUTRAL_NATIVE_QUALIFICATION"] == "hosted-v1"
 '''
 
 
 def run_actual(tmp_path, mode=None, *, nested_test=False):
     (tmp_path / "test_cases.py").write_text(SOURCE, encoding="utf-8")
-    env = {**os.environ, "PYTHONPATH": str(ROOT), "PYTEST_ADDOPTS": "--collect-only"}
+    env = {**os.environ, "PYTHONPATH": str(ROOT), "PYTEST_ADDOPTS": "--collect-only",
+           "NW56_NEUTRAL_NATIVE_QUALIFICATION": "hosted-v1"}
     # The controlled runner probe has an isolated checkout and fixed two workers,
     # not the hosted CLI. Exercise inherited denial separately below.
     for k in ("PYTEST_XDIST_WORKER", "NODEWERK_XDIST_NESTED"):

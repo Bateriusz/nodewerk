@@ -144,7 +144,7 @@ def evidence(tmp_path, monkeypatch):
         record = {"command": [READER, "--package", str(OUT / "unsealed" / (role.SOURCES[index] + ".nwp")),
                               "--session", "--allow-software-adapter", "--width", "96", "--height", "96", "--stats-json",
                               str(wire_dir / "stats.json"), "--capture-dir", str(wire_dir),
-                              "--validation", "--observe-native-failure"],
+                              "--validation", "--software-adapter-only", "--observe-native-failure"],
                   "events": rendered, "return_code": 0, "package_sha256": original_sha, "captures": [],
                   "d3d12_debug_layer_requested": True, "stats_sha256": role.host.digest(dest / "stats.json")}
         if arm == "hot":

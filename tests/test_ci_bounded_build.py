@@ -257,10 +257,22 @@ def test_split_structured_stdout_never_reclassifies_stderr_as_stdout():
     assert result.status == "succeeded" and result.safe_to_release
     assert stdout == result.tail == b"golden JSON stdout"
     assert stderr == result.stderr_tail == b"stderr diagnostic"
+    for name, argv, code, accepted in (
+            ("nw02-predecessor/link-banner", [r"C:\pinned\link.exe", "/?"], 1100, True),
+            ("nw02-predecessor/link", [r"C:\pinned\link.exe", "/?"], 1100, False),
+            ("nw02-predecessor/link-banner", [r"C:\pinned\link.exe", "/OUT:bad.exe"], 1100, False),
+            ("nw02-predecessor/link-banner", [r"C:\pinned\link.exe", "/?"], 7, False),
+            ("nw02-predecessor/link-banner", ["link.exe", "/?"], 1100, False)):
+        result = build._run(name, argv, None, None, build.BuildFamily(), window(),
+                            lambda _: None, job_factory=Job,
+                            child_factory=lambda *_: Child(code=code))
+        assert (result.status == "succeeded") is accepted
+        assert result.safe_to_release
 
 
 @contextmanager
-def _mock_hosted(root, *, fail_phase=None, stderr_golden=False, wrong_checkout=False):
+def _mock_hosted(root, *, fail_phase=None, stderr_golden=False, wrong_checkout=False,
+                 wrong_link_banner=False):
     stdout = (compiler.REPO_ROOT / "fixtures/graphs/golden-field-digests.json").read_bytes()
     source = "e" * 40
     binary_bytes = b"synthetic NW-02 helper test double"
@@ -287,7 +299,8 @@ def _mock_hosted(root, *, fail_phase=None, stderr_golden=False, wrong_checkout=F
             emit_stderr(b"Microsoft (R) C/C++ Optimizing Compiler Version 19.44.35230 for x64\n")
         elif phase == "link-banner":
             assert argv == [str(linker_tool), "/?"]
-            emit(b"Microsoft (R) Incremental Linker Version 14.44.35230.0\n")
+            emit(b"Microsoft (R) Incremental Linker Version 14.44.35230.0\n"
+                 if not wrong_link_banner else b"unexpected tool 14.44.35230.0\n")
         elif phase == "compile":
             assert argv[0] == str(compiler_tool) and "/c" in argv and "/MT" in argv
             assert str(compiler.REPO_ROOT / "src/graph/nw_graph.cpp") in argv
@@ -299,7 +312,7 @@ def _mock_hosted(root, *, fail_phase=None, stderr_golden=False, wrong_checkout=F
             (emit_stderr if stderr_golden else emit)(stdout)
         else:
             raise AssertionError(f"unexpected predecessor command {phase}")
-        return build.Result("succeeded", 0, None, (), True, True, b"")
+        return build.Result("succeeded", 1100 if phase == "link-banner" else 0, None, (), True, True, b"")
 
     pool, publish = [], []
     with (patch.dict(os.environ, env, clear=True),
@@ -357,7 +370,8 @@ def test_predecessor_compile_or_link_fault_admits_no_pool_and_keeps_scratch():
 def test_runtime_smoke_rejects_stderr_only_golden_and_wrong_checkout():
     for options, final_phase, error in (
             ({"stderr_golden": True}, "golden", "did not return golden field digests"),
-            ({"wrong_checkout": True}, "source-before", "foreign exact revision")):
+            ({"wrong_checkout": True}, "source-before", "foreign exact revision"),
+            ({"wrong_link_banner": True}, "link-banner", "requires the exact pinned x64 MSVC toolchain")):
         with TemporaryDirectory() as raw:
             root = Path(raw).resolve()
             with _mock_hosted(root, **options) as (calls, pool, publish, _):

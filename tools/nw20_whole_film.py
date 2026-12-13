@@ -15,6 +15,7 @@ import json
 import os
 from pathlib import Path
 import struct
+import sys
 import tempfile
 import time
 
@@ -630,7 +631,7 @@ def compile_whole(document,film,atlas,*,dxc,cache_dir,optimization,allow_unpinne
         from ci.runner_budget import hosted_build_slots
         workers = hosted_build_slots()
     workers = min(workers, max(1, len(unique)))
-    print(f"Whole-film DXC allocation: workers={workers} unique={len(unique)}", flush=True)
+    print(f"Whole-film DXC allocation: workers={workers} unique={len(unique)}", file=sys.stderr, flush=True)
     with ThreadPoolExecutor(max_workers=workers) as pool:
         results=list(pool.map(compile_entry,enumerate(unique.items())))
     compiled={key:blob for key,blob,_hit in results}

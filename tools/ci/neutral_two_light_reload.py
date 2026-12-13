@@ -174,7 +174,7 @@ def replay(folder, receipt, packages, spatial, binding, spec):
              and session["package_sha256"] == start_sha and session["d3d12_debug_layer_requested"] is True,
              "incorrect session identity, event inventory or process retirement")
         argv = session["command"]
-        need(type(argv) is list and len(argv) == 15 and all(type(arg) is str for arg in argv),
+        need(type(argv) is list and len(argv) == 16 and all(type(arg) is str for arg in argv),
              "wrong reader command shape")
         run_dir = PureWindowsPath(argv[12]).parent
         run_dirs.append(run_dir)
@@ -186,7 +186,7 @@ def replay(folder, receipt, packages, spatial, binding, spec):
              and argv[9] == "--stats-json" and argv[11] == "--capture-dir"
              and PureWindowsPath(argv[12]).name == arm
              and path_matches(argv[10], PureWindowsPath(argv[12]) / "stats.json")
-             and argv[13:] == ["--validation", "--observe-native-failure"],
+             and argv[13:] == ["--validation", "--software-adapter-only", "--observe-native-failure"],
              "wrong reader command, extent or capture role")
         events = session["events"]
         need(ready_adapter(events[0], start_sha) == adapter, "current reader queried another adapter")
@@ -331,7 +331,7 @@ def build(out, spatial_dir, dxc, runtime, plan):
                 reader, stage / (SOURCES[index] + ".nwp"),
                 (TICK, TICK) if arm == "hot" else (TICK,), folder, receipt, work_end,
                 extent=EXTENT, frame_budget=FRAMES, reload_after_first=(edit, DISPATCHES) if arm == "hot" else None,
-                validation=True, observe_native_failure=True,
+                validation=True, warp_only=True, observe_native_failure=True,
                 on_frame=lambda tick, path: legacy.check_two_light(
                     file_bytes(path), spec, SOURCES[0 if path.name == "before-edit.rgba32f" else 1]))
             legacy.remaining(work_end)

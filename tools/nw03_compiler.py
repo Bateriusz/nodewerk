@@ -1780,11 +1780,15 @@ def _probe_windows_nw02_banners(identity, *, command=None, cwd=None) -> bool:
             # Preserve the cached local/historical protocol and its bare tools.
             probe = subprocess.run([str(tool)], capture_output=True, text=True, errors="replace", timeout=30)
         else:
-            # The hosted owner does not accept a missing-input compile/link
-            # exit as normal. Ask the same pinned binaries for their banners.
+            # LINK /? may return LNK1100 after emitting its help/version.
+            # Only that exact bounded read-only probe admits this status.
             probe = command(phase, [str(tool), help_option], cwd=cwd, timeout=30)
-            if probe.returncode:
+            if probe.returncode not in ((0, 1100) if phase == "link-banner" else (0,)):
                 raise CompilerError(f"pinned MSVC {phase} command failed")
+            if phase == "link-banner" and not re.search(
+                    r"(?i)Incremental Linker Version\s+" + re.escape(version) + r"(?![\d.])",
+                    probe.stdout + probe.stderr):
+                return False
         if not re.search(r"(?<![\d.])" + re.escape(version) + r"(?![\d.])", probe.stdout + probe.stderr):
             return False
     return True
