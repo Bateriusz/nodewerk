@@ -501,3 +501,28 @@ def test_windows_focused_cli_invalid_selector_or_role_cannot_start_pytest(test_r
     assert dev.main(["select", "--tests-json", '["tests/missing.py"]']) == 1
     monkeypatch.setattr(dev, "context", lambda: {"role": "diagnostic"})
     assert dev.main(["select", "--tests-json", '["tests/test_small.py"]']) == 1
+
+
+def test_focused_reviewed_harness_reuses_exact_shards_and_prefix_guards(tmp_path, monkeypatch):
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    registry = json.loads((root / "ci/focused-workloads.v1.json").read_text())
+    shards = json.loads((root / "ci/native-harness-parallel.v1.json").read_text())["shards"]
+    groups = [item for item in registry["workloads"] if item["mode"] == "isolated-harness"]
+    assert [group["nodes"] for group in groups] == list(shards.values())
+    first, second = [group["nodes"][0] for group in groups]
+    changes = []
+    def git_stub(root, *args):
+        if args[0] == "show":
+            return json.dumps(registry)
+        assert args[0] == "diff" and "--no-renames" in args
+        return "\0".join(changes)
+    monkeypatch.delenv("NW_CI_FOCUSED_APPROVED", raising=False)
+    monkeypatch.setattr(dev, "git", git_stub)
+    identity = {"base_sha": "a" * 40}
+    assert dev.focused_workload(tmp_path, identity, [first], "windows") == "isolated-harness"
+    assert dev.focused_workload(tmp_path, identity, [first, second], "windows") == "native-serial"
+    changes[:] = ["tools_extra/unrelated.py"]
+    assert dev.focused_workload(tmp_path, identity, [first], "windows") == "isolated-harness"
+    changes[:] = ["TOOLS/ci/native_harness_partition.py"]
+    assert dev.focused_workload(tmp_path, identity, [first], "windows") == "native-serial"

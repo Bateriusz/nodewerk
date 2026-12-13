@@ -189,17 +189,21 @@ def focused_workload(root, identity, selected, runner):
     if (not isinstance(document, dict) or set(document) != {"schema", "workloads"} or
             document["schema"] != "nodewerk-focused-workloads-v1" or not isinstance(document["workloads"], list)):
         raise ValueError("invalid reviewed focused workload registry")
-    changed = set() if approved else set(git(root, "diff", "--name-only", "-z", base, "HEAD").split("\0"))
+    changed = set() if approved else set(git(root, "diff", "--name-only", "--no-renames", "-z", base, "HEAD").split("\0"))
     for item in document["workloads"]:
         if (not isinstance(item, dict) or set(item) != {"mode", "nodes", "inputs"} or
-                item["mode"] not in {"isolated-cpu", "isolated-native"} or
+                item["mode"] not in {"isolated-cpu", "isolated-native", "isolated-harness"} or
                 not isinstance(item["nodes"], list) or not item["nodes"] or
                 not all(isinstance(n, str) and "::" in n for n in item["nodes"]) or
                 not isinstance(item["inputs"], list) or not item["inputs"] or
-                not all(isinstance(p, str) and p and not p.startswith("/") and
-                        ".." not in PurePosixPath(p).parts for p in item["inputs"])):
+                not all(isinstance(p, str) and p and "\\" not in p and not p.startswith("/") and
+                        all(part not in {"", ".", ".."} for part in p.rstrip("/").split("/"))
+                        for p in item["inputs"])):
             raise ValueError("malformed reviewed focused workload")
-        if set(selected) <= set(item["nodes"]) and not (changed & set(item["inputs"])):
+        affected = any(path.casefold() == rule.casefold() or
+                       (rule.endswith("/") and path.casefold().startswith(rule.casefold()))
+                       for path in changed for rule in item["inputs"])
+        if set(selected) <= set(item["nodes"]) and not affected:
             return item["mode"]
     return "native-serial"
 
@@ -237,7 +241,7 @@ def focused_hosted(selected: list[str], output: Path, identity: dict, root: Path
     if platform is None:
         raise ValueError("unsupported focused worker host")
     mode = focused_workload(root, identity, selected, "windows" if platform == "windows" else "ubuntu")
-    if platform == "windows" and mode not in {"isolated-cpu", "isolated-native"}:
+    if platform == "windows" and mode not in {"isolated-cpu", "isolated-native", "isolated-harness"}:
         raise ValueError("Windows parallel focused execution requires a reviewed isolated workload")
     if os.environ.get("GITHUB_ACTIONS") != "true" or identity.get("role") != "focused-tests":
         raise ValueError("hosted focused pytest requires the authenticated Actions entry point")
@@ -250,7 +254,10 @@ def focused_hosted(selected: list[str], output: Path, identity: dict, root: Path
                "requested": selected, "collected": [], "results": {},
                "collection_skips": [], "selection_failure": None, "exit_code": 1}
     started = time.monotonic()
+    previous_harness = os.environ.get("NW_HARNESS_BEHAVIOR_TESTS")
     try:
+        if mode == "isolated-harness":
+            os.environ["NW_HARNESS_BEHAVIOR_TESTS"] = "1"
         allocation = portable_cpu.capacity()
         portable_cpu.validate_record(allocation, platform=platform)
         receipt["allocation"] = allocation
@@ -281,6 +288,11 @@ def focused_hosted(selected: list[str], output: Path, identity: dict, root: Path
         receipt["selection_failure"] = str(err)
         print(f"hosted focused pytest rejected: {err}", file=sys.stderr)
     finally:
+        if mode == "isolated-harness":
+            if previous_harness is None:
+                os.environ.pop("NW_HARNESS_BEHAVIOR_TESTS", None)
+            else:
+                os.environ["NW_HARNESS_BEHAVIOR_TESTS"] = previous_harness
         receipt["elapsed_seconds"] = round(time.monotonic() - started, 3)
         _write(output / "focused-receipt.json", receipt)
     return receipt["exit_code"]

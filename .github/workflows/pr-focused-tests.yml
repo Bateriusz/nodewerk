@@ -90,7 +90,7 @@ jobs:
         SELECTED_RUNNER: ${{ inputs.runner }}
       run: python tools/ci/development.py classify --tests-json "$FOCUSED_TESTS_JSON" --runner "$SELECTED_RUNNER"
     - uses: ./.github/actions/windows-build
-      if: inputs.runner == 'windows' && steps.workload.outputs.mode != 'isolated-cpu'
+      if: inputs.runner == 'windows' && steps.workload.outputs.mode != 'isolated-cpu' && steps.workload.outputs.mode != 'isolated-harness'
     - name: Execute only the explicitly selected Windows tests
       if: inputs.runner == 'windows' && steps.workload.outputs.mode == 'native-serial'
       shell: pwsh
@@ -100,7 +100,7 @@ jobs:
         NW_CI_FOCUSED_STARTED_MS: ${{ steps.authorize.outputs.started }}
       run: python tools/ci/development.py focused --tests-json "$env:FOCUSED_TESTS_JSON" --output build/pr-focused
     - name: Execute reviewed isolated Windows workload with audited workers
-      if: inputs.runner == 'windows' && (steps.workload.outputs.mode == 'isolated-cpu' || steps.workload.outputs.mode == 'isolated-native')
+      if: inputs.runner == 'windows' && (steps.workload.outputs.mode == 'isolated-cpu' || steps.workload.outputs.mode == 'isolated-native' || steps.workload.outputs.mode == 'isolated-harness')
       shell: pwsh
       env:
         FOCUSED_TESTS_JSON: ${{ inputs.tests }}
