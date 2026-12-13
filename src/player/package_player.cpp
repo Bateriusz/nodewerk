@@ -4421,7 +4421,8 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                                     1u, BytesPerElement(
                                             placement->descriptor.format)));
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
-                            if (package::IsRetainedGeometryRecipeResource(placement->descriptor)) {
+                            if (package::IsRetainedGeometryRecipeResource(placement->descriptor) ||
+                                package::IsRetainedPrototypeRecipeResource(placement->descriptor)) {
                                 view.Format = DXGI_FORMAT_R32_TYPELESS;
                                 view.Buffer.NumElements = static_cast<UINT>(placement->descriptor.size_bytes / 4u);
                                 view.Buffer.StructureByteStride = 0u;
@@ -4877,17 +4878,20 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
             const bool sampled_retained = explicit_state && color_descriptor != nullptr &&
                 color_descriptor->pass_family == package::kRetainedSurfaceV4 &&
                 raster_state == static_cast<std::uint32_t>(package::RetainedState::SampledMultiply2);
-            if (package::ValidRetainedState(raster_state) || sampled_retained) {
+            const bool additive_retained = explicit_state && color_descriptor != nullptr &&
+                color_descriptor->pass_family == package::kRetainedSurfaceV7 &&
+                raster_state == static_cast<std::uint32_t>(package::RetainedState::Additive);
+            if (package::ValidRetainedState(raster_state) || sampled_retained || additive_retained) {
                 using State = package::RetainedState;
                 const auto kind = static_cast<State>(raster_state);
                 const bool equal = kind == State::Light || kind == State::Postlight;
                 const bool darken = kind == State::Darken;
-                desc.RasterizerState.CullMode = D3D12_CULL_MODE_BACK;
+                desc.RasterizerState.CullMode = additive_retained ? D3D12_CULL_MODE_NONE : D3D12_CULL_MODE_BACK;
                 desc.DepthStencilState.DepthEnable = TRUE;
-                desc.DepthStencilState.DepthWriteMask = equal || darken || sampled_retained ? D3D12_DEPTH_WRITE_MASK_ZERO : D3D12_DEPTH_WRITE_MASK_ALL;
+                desc.DepthStencilState.DepthWriteMask = equal || darken || sampled_retained || additive_retained ? D3D12_DEPTH_WRITE_MASK_ZERO : D3D12_DEPTH_WRITE_MASK_ALL;
                 desc.DepthStencilState.DepthFunc = equal ? D3D12_COMPARISON_FUNC_EQUAL : D3D12_COMPARISON_FUNC_LESS_EQUAL;
                 if (kind == State::Shadow) blend.RenderTargetWriteMask = 0u;
-                if (equal || darken || sampled_retained) {
+                if (equal || darken || sampled_retained || additive_retained) {
                     blend.BlendEnable = TRUE;
                     blend.SrcBlend = darken ? D3D12_BLEND_ZERO : (kind == State::Postlight || sampled_retained ? D3D12_BLEND_DEST_COLOR : D3D12_BLEND_ONE);
                     blend.DestBlend = darken || kind == State::Postlight || sampled_retained ? D3D12_BLEND_SRC_COLOR : D3D12_BLEND_ONE;
@@ -5447,6 +5451,7 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                 upload_target.binding_slot == 8u && upload_target.usage == "srv";
             const bool retained_table = package::IsRetainedInitFamily(upload_target.pass_family) && upload_target.usage == "srv";
             const bool geometry_recipe = package::IsRetainedGeometryRecipeResource(upload_target);
+            const bool prototype_recipe = package::IsRetainedPrototypeRecipeResource(upload_target);
             const auto cage_type = package::RasterCagePayloadType(upload_target);
             if (raster_table || !cage_type.empty() || retained_table
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
@@ -5457,12 +5462,14 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                 const auto found = std::find_if(package_.parameters.begin(), package_.parameters.end(),
                     [&](const auto& p) {
                         if (p.name != name) return false;
+                        if (prototype_recipe) return p.type == package::kRetainedPrototypeRecipeType && p.parameter_id == resource_id;
                         if (geometry_recipe) return p.type == package::kRetainedGeometryRecipeType &&
                             p.parameter_id == resource_id;
                         if (!cage_type.empty()) return p.type == cage_type && p.parameter_id == resource_id &&
                             p.phase == "initialization" && p.component_count == upload_bytes / 4u;
                         if (raster_table) return package::IsRasterPartsType(p.type);
-                        if (retained_table) return p.type == (upload_target.pass_family == package::kRetainedInitV6
+                        if (retained_table) return p.type == (upload_target.pass_family == package::kRetainedInitV7
+                            ? package::kRetainedDrawsTypeV7 : upload_target.pass_family == package::kRetainedInitV6
                             ? package::kRetainedDrawsTypeV6 : upload_target.pass_family == package::kRetainedInitV5
                             ? package::kRetainedDrawsTypeV5 : upload_target.pass_family == package::kRetainedInitV4
                             ? package::kRetainedDrawsTypeV4 : upload_target.pass_family == package::kRetainedInitV3
@@ -8612,7 +8619,7 @@ ExitCode PackagePlayer::initialize(const package::Package& pkg) {
         std::uint64_t upload_ring = kFrameUploadAlignment;
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
         if (std::any_of(package_.parameters.begin(), package_.parameters.end(),
-                        [](const auto& p) { return p.type == package::kRasterCagePartsType; })) {
+                        [](const auto& p) { return p.type == package::kRasterCagePartsType || p.type == package::kRetainedDrawsTypeV7; })) {
             // Charge the actual aligned ring in every frame slot. A linked
             // peer or a history reset may be larger than either IA upload.
             upload_ring = MaximumInitialUploadBytes(package_);

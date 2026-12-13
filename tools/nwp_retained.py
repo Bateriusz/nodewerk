@@ -15,6 +15,7 @@ INIT, SURFACE, OUTPUT, FAMILIES = abi.INIT, abi.SURFACE, abi.OUTPUT, abi.ALL_FAM
 TYPE = abi.TABLE_TYPE
 TYPES = abi.TABLE_TYPES
 RECIPE_TYPE = geometry.wire.TYPE
+PROTOTYPE_TYPE = "retained_prototype_v1"
 PREFIX = "nw.buffer.init."
 HEADER = struct.Struct("<4I")
 ROW = struct.Struct(f"<{abi.DRAW_WORDS}I")
@@ -64,8 +65,11 @@ class Draw:
 def decode(payload):
     require(len(payload) >= HEADER.size, "truncated retained draw table")
     magic, version, count, table = HEADER.unpack_from(payload)
-    header_size = 64 if version in (4,6) else 32 if version in (3,5) else HEADER.size
-    if version == 4:
+    header_size = 128 if version == 7 else 64 if version in (4,6) else 32 if version in (3,5) else HEADER.size
+    if version == 7:
+        import nwp_retained_v7
+        nwp_retained_v7.read_header(payload)
+    elif version == 4:
         import nwp_retained_v4
         nwp_retained_v4.read_header(payload)
     elif version == 6:
@@ -107,8 +111,8 @@ def relocate(payload, resource_ids, root_ids, shader_ids):
     rid = resource_ids[table]
     magic,version,_,_=HEADER.unpack_from(payload)
     result = bytearray(HEADER.pack(magic, version, len(rows), rid))
-    if version in (3,4,5,6):
-        result.extend(payload[16:64 if version in (4,6) else 32])
+    if version in (3,4,5,6,7):
+        result.extend(payload[16:128 if version == 7 else 64 if version in (4,6) else 32])
     for row in rows:
         words = list(astuple(row)[:27])
         for field in abi.RESOURCE_WORDS:
@@ -122,13 +126,16 @@ def relocate(payload, resource_ids, root_ids, shader_ids):
 
 
 def present(package):
-    return (any(p.type in TYPES or p.type == RECIPE_TYPE for p in package.parameters)
+    return (any(p.type in TYPES or p.type in (RECIPE_TYPE, PROTOTYPE_TYPE) for p in package.parameters)
             or any(r.pass_family in FAMILIES for r in package.resources)
             or any(r.family in FAMILIES for r in (*package.root_signatures, *package.shaders))
             or any(i.opcode in INIT_GRAPHICS for i in package.initialization))
 
 
 def descriptor_shape(r):
+    if r.pass_family in abi.V7_FAMILIES:
+        import nwp_retained_v7
+        return nwp_retained_v7.descriptor_shape(r)
     if r.pass_family == abi.V2_INIT and r.binding_slot == geometry.wire.SLOT:
         return geometry.descriptor_shape(r)
     if r.pass_family in abi.V6_FAMILIES:
@@ -206,6 +213,7 @@ class Program:
         self.resources, self.roots, self.shaders = resources, roots, shaders
         self.version=version
         self.init_family,self.surface_family,self.output_family = (
+            (abi.V7_INIT,abi.V7_SURFACE,abi.V7_OUTPUT) if version == 7 else
             (abi.V6_INIT,abi.V6_SURFACE,abi.V6_OUTPUT) if version == 6 else
             (abi.V5_INIT,abi.V5_SURFACE,abi.V5_OUTPUT) if version == 5 else
             (abi.V4_INIT,abi.V4_SURFACE,abi.V4_OUTPUT) if version == 4 else
@@ -323,7 +331,8 @@ class Program:
     def graphics_shader(self, row, stage):
         role = row[abi.ROLE]
         vs = ("RetainedProducerVS" if role == abi.PRODUCER_ROLE else "RetainedShadowVS" if role == abi.SHADOW_ROLE else "RetainedCameraVS")
-        ps = ("RetainedProducerPS", "RetainedShadowPS", "RetainedAmbientPS", "RetainedLightPS", "RetainedPostPS")[role]
+        ps = ("RetainedProducerPS", "RetainedShadowPS", "RetainedAmbientPS", "RetainedLightPS", "RetainedPostPS",
+              "RetainedOpaquePS", "RetainedAdditivePS")[role]
         if self.version == 4 and role == abi.PRODUCER_ROLE and row[abi.STATE] == abi.SAMPLED_MULTIPLY2:
             ps = "RetainedSampledProducerPS"
         root = self.ids["root_signature_ref"][row[abi.ROOT]]
@@ -445,6 +454,10 @@ def _check_creation(program, package, created, rows, begin):
 
 def _validate_bank(package, table, draw_rows, resources, roots, shaders, created, uploads, bodies,
                    version=1, dimensions=None, recipes=None):
+    if version == 7:
+        import nwp_retained_v7
+        return nwp_retained_v7.validate_bank(package, table, draw_rows, resources, roots, shaders,
+                                             created, uploads, bodies, dimensions, recipes)
     if version == 4:
         import nwp_retained_v4
         return nwp_retained_v4.validate_bank(package, table, draw_rows, resources, roots, shaders,
@@ -609,14 +622,18 @@ def parse_ownership(package):
         table, rows = decode(param.value)
         version=table_version(param.value)
         require(param.type=={1:TYPE, 2:abi.V2_TABLE_TYPE, 3:abi.V3_TABLE_TYPE, 4:abi.V4_TABLE_TYPE,
-                            5:abi.V5_TABLE_TYPE, 6:abi.V6_TABLE_TYPE}[version],"retained draw type/version mismatch")
+                            5:abi.V5_TABLE_TYPE, 6:abi.V6_TABLE_TYPE, 7:abi.V7_TABLE_TYPE}[version],"retained draw type/version mismatch")
         require(table not in tables and names.count(param.name) == 1 and param.name == PREFIX + str(table) and
                 (param.phase, param.component_count * 4, param.timeline_start_frame, param.timeline_end_frame,
                  param.timeline_step, param.timeline_interpolation) == ("initialization", len(param.value), 0, 0, 0, "none"),
                 "invalid retained draw table association or phase")
         tables[table] = rows
         versions[table]=version
-        if version == 4:
+        if version == 7:
+            import nwp_retained_v7
+            require(param.parameter_id == table, "RDL7 parameter ID differs from owning table")
+            dimensions[table] = nwp_retained_v7.read_header(param.value)
+        elif version == 4:
             import nwp_retained_v4
             dimensions[table] = nwp_retained_v4.read_header(param.value)
         elif version == 6:
@@ -628,13 +645,28 @@ def parse_ownership(package):
     require(tables, "retained schedule has no typed draw authority")
     recipes, recipe_ids = {}, set()
     for param in package.parameters:
+        if param.type == PROTOTYPE_TYPE:
+            import nwp_retained_v7
+            sidecar = nwp_retained_v7.read_prototype(param)
+            owner, ordinal = sidecar.packet.owner, sidecar.packet.ordinal
+            require(versions.get(owner) == 7 and sidecar.resource in resources
+                    and nwp_retained_v7.descriptor_shape(resources[sidecar.resource])
+                    and resources[sidecar.resource].binding_slot == nwp_retained_v7.prototype.SLOT
+                    and resources[sidecar.resource].size_bytes == sidecar.size
+                    and sidecar.resource not in recipe_ids and names.count(param.name) == 1,
+                    "invalid retained prototype owner, resource or size")
+            bank = recipes.setdefault(owner, {})
+            require((4, ordinal) not in bank, "duplicate retained prototype ordinal")
+            bank[4, ordinal] = sidecar
+            recipe_ids.add(sidecar.resource)
+            continue
         if param.type != RECIPE_TYPE:
             continue
         require(len(param.value) >= geometry.wire.HEADER.size, "truncated geometry recipe header")
         owner = geometry.wire.HEADER.unpack_from(param.value)[4]
-        paired = versions.get(owner) == 6
+        paired = versions.get(owner) in (6, 7)
         sidecar = geometry.decode(param, static_group=paired)
-        require(versions.get(sidecar.owner) in (2, 4, 6) and sidecar.resource in resources
+        require(versions.get(sidecar.owner) in (2, 4, 6, 7) and sidecar.resource in resources
                 and geometry.descriptor_shape(resources[sidecar.resource], owner_version=versions[sidecar.owner])
                 and resources[sidecar.resource].size_bytes == sidecar.size
                 and sidecar.resource not in recipe_ids and names.count(param.name) == 1,
@@ -647,7 +679,7 @@ def parse_ownership(package):
 
     association = {}
     for rid, rows in tables.items():
-        anchor = abi.AMBIENT_ROLE if versions[rid] == 6 else abi.SHADOW_ROLE
+        anchor = abi.AMBIENT_ROLE if versions[rid] in (6, 7) else abi.SHADOW_ROLE
         first_argument = next((row.arguments for row in rows if row.phase==1 and row.role==anchor),None)
         require(first_argument is not None,"retained draw bank has no anchor")
         require(first_argument not in association, "two retained banks share an argument resource")

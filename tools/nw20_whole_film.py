@@ -424,6 +424,16 @@ def _lower_raster_program(document,film,atlas,render_extent,raster):
                              for s in leaf.shaders)
             parameter_ids={leaf.parameters[0].parameter_id:1}
             for parameter in leaf.parameters[1:]:
+                if parameter.type == nwp_retained.PROTOTYPE_TYPE:
+                    import nw06_retained_prototype as prototype
+                    packet = prototype.decode(parameter.value)
+                    prototype_id = resource_ids[parameter.parameter_id]
+                    parameter_ids[parameter.parameter_id] = prototype_id
+                    payload = bytearray(parameter.value)
+                    struct.pack_into("<I", payload, 8, resource_ids[packet.owner])
+                    parameters.append(replace(parameter, parameter_id=prototype_id,
+                        name=f"{nwp_retained.PREFIX}{prototype_id}", value=bytes(payload)))
+                    continue
                 if parameter.type == recipe.TYPE:
                     recipe_id = resource_ids[parameter.parameter_id]
                     parameter_ids[parameter.parameter_id] = recipe_id
@@ -502,14 +512,14 @@ def _lower_raster_program(document,film,atlas,render_extent,raster):
             barrier(OUTPUT),dispatch(((width+7)//8,(height+7)//8,1),len(generated)),
             ins("frame.present",("resource_ref",OUTPUT))]
     frame=[op for block in blocks for op in (*block,*titles)]
-    if any(parameter.type in cage.TYPES for parameter in parameters):
+    if any(parameter.type in cage.TYPES or parameter.type == nwp_retained.abi.V7_TABLE_TYPE for parameter in parameters):
         # A re-entry reuses its bank, but adds its entire command block to FRAM.
         sections = ((nwp.SECTION_RESOURCES, resources), (nwp.SECTION_PARAMETERS, parameters),
                     (nwp.SECTION_INITIALIZATION, init), (nwp.SECTION_FRAME, frame),
                     (nwp.SECTION_ROOT_SIGNATURES, roots), (nwp.SECTION_SHADERS, generated))
         for section, records in sections:
             require(len(records) <= nwp.MAX_RECORD_COUNT,
-                    f"linked indexed cage section {section.strip()} has {len(records)} records, "
+                    f"linked indexed bank section {section.strip()} has {len(records)} records, "
                     f"exceeding {nwp.MAX_RECORD_COUNT}")
     nwp.check_geometry_recipe_parameter_budget(parameters)
     nwp.check_cage_parameter_budget(parameters)
@@ -614,6 +624,9 @@ def compile_whole(document,film,atlas,*,dxc,cache_dir,optimization,allow_unpinne
     recipes = recipe.fingerprint_entries(parameters, roots, init)
     if recipes:
         fingerprint[recipe.FINGERPRINT_KEY] = recipes
+    if any(p.type == "retained_prototype_v1" for p in parameters):
+        from nw06_retained_surface_program import fingerprint_entries
+        fingerprint["retained_prototypes_v1"] = fingerprint_entries(parameters, roots, init)
     promoted=False
     if reference and render_extent==RENDER_PROFILES["2160p"] and optimization=="O2":
         import nw21_whole_uhd_promotion as measured

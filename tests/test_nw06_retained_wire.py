@@ -575,7 +575,8 @@ def test_frozen_reader_retains_bounded_draw_metadata_only_with_indexed_feature(t
              standalone(document=maximum_rows_document()),
              standalone(document=compiler.load_graph(
                  ROOT / "fixtures/nw06/retained-sampled-recipe/neutral-raw.nwgraph")),
-             standalone(document=static_document("neutral-two-group")))
+             standalone(document=static_document("neutral-two-group")),
+             standalone(document=static_document("neutral-ordered-surfaces")))
     src = tmp_path / "frozen.cpp"
     src.write_text(r'''
 #include "package/nwp_format.h"
@@ -616,7 +617,7 @@ int main(int argc, char** argv) {
             nwp.write_bytes(wire.encode_package(model))
             bank, = nwp_retained.parse_ownership(model).banks
             # RDL6 runs both groups entirely in the frame phase.
-            first_phase = 1 if bank.version == 6 else 0
+            first_phase = 1 if bank.version in (6, 7) else 0
             subprocess.run([str(reader), str(nwp), str(len(bank.rows)), str(first_phase)], check=True, timeout=20)
 
 
