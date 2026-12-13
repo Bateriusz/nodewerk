@@ -193,7 +193,7 @@ overhead are reported without becoming new absolute gates. See
 
 ## NW-08 Authoring Editor (`nodewerk-studio`)
 
-[Nodewerk Studio downloads (Windows x64)](https://github.com/Bateriusz/nodewerk/blob/studio-downloads/README.md) is the stable download index after the first verified main publication. Before NW-57 authority setup and the first publication, the index may not exist. Extract a verified ZIP and launch `Launch Nodewerk Studio.cmd`; the portable editor/package-host preview includes its runtime. Standalone EXE generation still requires the documented developer checkout and toolchain. See [NW-57 delivery and rollout](docs/ci/nw57-delivery.md).
+**[Nodewerk Studio downloads (Windows x64)](https://github.com/Bateriusz/nodewerk/actions/workflows/production.yml):** open a Production Demos run on main with a successful `studio-verify` job. Download the `nodewerk-studio-win-x64-…` artifact (14-day retention), extract the Actions archive and then the inner Studio ZIP, and launch `Launch Nodewerk Studio.cmd`. The package includes its runtime; standalone EXE generation still requires the documented developer checkout and toolchain. The build-input artifact is not the final download. See [NW-57 delivery and rollout](docs/ci/nw57-delivery.md).
 
 NW-08 adds the separate, minimal `nodewerk-studio` authoring application. It
 creates the frozen NW-07 proof graph in memory, edits graph connections,

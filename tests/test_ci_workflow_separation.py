@@ -308,10 +308,8 @@ def test_candidate_and_retirement_use_distinct_authority_and_artifact_namespace(
     assert ": write" not in header
     admission, remaining = jobs.split("  retire-main:\n", 1)
     retirement, rest = remaining.split("  plan:\n", 1)
-    readonly, publisher = rest.split("  studio-publish:\n", 1)
-    assert ": write" not in admission and ": write" not in readonly
-    assert "permission-actions: write" not in publisher and publisher.count("permission-contents: write") == 2
-    assert "environment: studio-main-publish" in publisher
+    assert ": write" not in admission and ": write" not in rest
+    assert "studio-publish:" not in text and "permission-contents: write" not in text
     assert "github.event_name == 'push'" in retirement
     assert "environment: production-main-retirement" in retirement
     assert "permission-actions: write" in retirement and "github-token:" in retirement
@@ -331,22 +329,20 @@ def test_candidate_and_retirement_use_distinct_authority_and_artifact_namespace(
 def test_studio_main_jobs_are_independent_and_never_admit_pr_dispatch():
     production = workflow("production.yml")
     build = production.split("  studio-build:\n", 1)[1].split("  studio-verify:\n", 1)[0]
-    verify = production.split("  studio-verify:\n", 1)[1].split("  studio-publish:\n", 1)[0]
-    publish = production.split("  studio-publish:\n", 1)[1]
+    verify = production.split("  studio-verify:\n", 1)[1]
     assert "needs: admit" in build and "needs: [admit, studio-build]" in verify
-    assert "needs: [admit, retire-main, studio-verify]" in publish
-    for job in (build, verify, publish):
+    for job in (build, verify):
         assert "github.event_name == 'push'" in job
         assert "github.ref == 'refs/heads/main'" in job
         assert "github.repository == 'Bateriusz/nodewerk'" in job
         assert job.index("Require exact current merged main Studio source") < job.index("actions/checkout")
         assert "persist-credentials: false" in job
-    assert "secrets." not in build and "secrets." not in verify
-    assert "environment: studio-main-publish" in publish
-    assert "vars.NW57_STUDIO_PUBLICATION_ENABLED == 'true'" in publish
-    assert publish.index("Check reviewed authority approval") < publish.index("actions/create-github-app-token")
-    assert "repositories: nodewerk-studio-downloads" in publish
-    assert "repositories: nodewerk\n" in publish
-    assert "studio_publish.py verify" in verify and "studio_publish.py publish" in publish
+        assert "secrets." not in job and ": write" not in job
+    assert "studio-publish:" not in production
     assert "studio_distribution.py build-main" in build
-    assert "studio_publish" not in workflow("production-demo.yml")
+    assert "studio_release.py --artifact-id" in verify
+    assert verify.index("studio_release.py --artifact-id") < verify.index("Recheck main immediately before final Studio upload") < verify.index("Upload independently verified Studio download")
+    assert "nodewerk-studio-win-x64-${{ github.sha }}-run-${{ github.run_id }}-attempt-${{ github.run_attempt }}" in verify
+    assert "retention-days: 14" in verify and "overwrite:" not in verify
+    assert "steps.upload.outputs.artifact-url" in verify
+    assert "studio_release.py" not in workflow("production-demo.yml")

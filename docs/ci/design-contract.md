@@ -77,11 +77,11 @@ retirement uses a separate main-only protected credential; see the
 new retirement route before its environment and scoped App are verified.
 Main Studio delivery is an independent job chain of the same Production Demos
 workflow: one portable Windows producer, separate Linux exact-source/archive/
-upstream verification, then main-only immutable publication and atomic
-expected-main/index promotion. No candidate can enter that chain. Do not
-activate publication before reviewed owner/admin authority, real sandbox
-CAS/denial evidence and redistribution/clean-host approval; no non-atomic
-fallback. See the [NW-57 activation contract](nw57-delivery.md#main-studio-delivery-and-protected-activation).
+upstream verification, then an immutable run/attempt-bound Actions artifact.
+No candidate can enter that chain. No external storage, release credentials,
+mutable index or promotion job. Only the verified artifact is the download;
+retain redistribution/clean-host acceptance and separate physical evidence.
+See the [NW-57 delivery contract](nw57-delivery.md#main-studio-delivery).
 
 Preserve the current hash-verified portable tool cache and exact preinstalled
 MSVC/LLVM selection. Each current hosted runner detects its own effective CPU
@@ -948,3 +948,9 @@ open until that evidence is obtained. At final adoption, link the accepted
 implementation and representative run/attempt here and directly from AGENTS,
 the playbook and preflight; do not label the candidate example as fully
 qualified or claim measured speedup from the earlier partial observations.
+
+Windows-only focused modules may declare the literal module-level
+`NW_CI_REQUIRED_RUNNER = "windows"`. A Linux dispatch selecting such a module
+must fail during workload classification before pytest, with the required
+runner in the diagnostic. This does not grant parallel-workload admission
+or relax the existing rejection of unexpected skips.

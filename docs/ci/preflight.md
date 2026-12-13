@@ -144,9 +144,10 @@ Record applicable evidence before hosted qualification:
   service tests and portable Studio readiness probes are not replaced by YAML
   checks (see [delivery and rollout](nw57-delivery.md)).
   Verify the Studio producer/independent verifier role, exact same-attempt
-  transfer bytes and upstream acquisition, dedicated release-storage scope,
-  immutable asset/public readback and strict main/index CAS. The owner/admin
-  authority receipt and enable variable are gates, not service evidence.
+  transfer bytes and independent pinned upstream acquisition; final Actions
+  artifact is created only after verification and a fresh main check.
+  Verify read-only Studio jobs, unique run/attempt-bound artifact names,
+  downloadable ZIP/checksum/receipt and no external release/index mutation.
   Verify same-attempt immutable transfer IDs,
   independent peer delivery and overall failure. Observe actual postmerge
   current-main delivery; premerge simulation is a different evidence class.

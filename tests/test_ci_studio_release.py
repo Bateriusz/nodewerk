@@ -1,8 +1,7 @@
-"""NW-57 main delivery and publisher policy regressions.
+"""NW-57 main Actions artifact delivery and verifier regressions.
 
 All HTTP/service objects in these tests are synthetic. They cannot qualify
-the actual GitHub protected-ref service, immutable-release setting, hosted
-main producer, or physical GPU.
+the actual hosted main producer, independent Actions transfer, or physical GPU.
 """
 from copy import deepcopy
 import json
@@ -14,15 +13,11 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "tools/ci"), str(ROOT / "tools")]
 import studio_release as r
-import studio_publish as p
 
 SOURCE = "a" * 40
 TREE = "b" * 40
 OLD = "c" * 40
-NEXT = "d" * 40
-TAG_COMMIT = "e" * 40
-INDEX_COMMIT = "f" * 40
-ZIP = b"synthetic archive bytes for publisher policy only"
+ZIP = b"synthetic archive bytes for verifier policy only"
 
 
 def identity(source=SOURCE):
@@ -42,19 +37,6 @@ def receipt(source=SOURCE, raw=ZIP):
                              "pe_images": 3, "pe_import_edges": 4,
                              "upstream_reacquired": True, "executed_archive_code": False,
                              "physical_gpu_preview": False}}
-
-
-def assets_for(value, raw):
-    files = p.payloads(value, r.canonical(value), raw)
-    return {name: {"id": 100 + i, "name": name, "state": "uploaded",
-                   "size": len(data), "digest": "sha256:" + r.digest(data),
-                   "browser_download_url": p.expected_url(p.tag_name(value), name)}
-            for i, (name, data) in enumerate(files.items())}
-
-
-def index_for(value, raw, previous=None):
-    return p.make_index(previous, value, r.canonical(value), TAG_COMMIT,
-                        {"id": 99}, assets_for(value, raw))
 
 
 def test_main_studio_roles_never_reinterpret_candidate():
@@ -169,166 +151,6 @@ def test_artifact_transfer_checks_actual_downloaded_bytes():
         r.run_artifact(api, identity(), 42, expected, stage="build")
 
 
-def test_authority_gate_requires_complete_owner_attestation():
-    facts = {name: True for name in (
-        "main_protection_verified", "index_protection_verified", "environment_and_app_scopes_verified",
-        "storage_immutability_verified", "redistribution_approved", "clean_host_approved",
-        "local_preview_accepted", "independent_review_approved")}
-    approval = {"schema": "nw57.authority-approval.v1", "source": r.SOURCE_REPO,
-                "storage": r.STORAGE_REPO, "sandbox": "Bateriusz/example-nw57-sandbox",
-                "probe_sha256": "4" * 64, "probe_cases": sorted(p.PROBE_CASES),
-                "review_evidence": "https://github.com/" + r.SOURCE_REPO + "/issues/240", **facts}
-    assert p.authority(json.dumps(approval)) == approval
-    for field in facts:
-        with pytest.raises(ValueError, match="authority approval"):
-            p.authority(json.dumps({**approval, field: False}))
-    with pytest.raises(ValueError):
-        p.authority(json.dumps({**approval, "probe_cases": []}))
-    with pytest.raises(ValueError):
-        p.authority(None)
-
-
-def test_atomic_update_has_exact_main_noop_and_index_lease():
-    actual = p.atomic_input("repo-id", SOURCE, p.ZERO, INDEX_COMMIT)
-    assert actual["refUpdates"] == [
-        {"name": p.MAIN, "beforeOid": SOURCE, "afterOid": SOURCE, "force": False},
-        {"name": p.INDEX, "beforeOid": p.ZERO, "afterOid": INDEX_COMMIT, "force": False}]
-    with pytest.raises(ValueError):
-        p.atomic_input("repo-id", SOURCE, OLD, p.ZERO)
-    with pytest.raises(ValueError):
-        p.atomic_input("repo-id", p.ZERO, OLD, INDEX_COMMIT)
-
-
-def test_mutable_or_conflicting_release_never_qualifies():
-    value = receipt()
-    assets = assets_for(value, ZIP)
-    row = {"id": 99, "tag_name": p.tag_name(value), "prerelease": False,
-           "draft": False, "immutable": True, "assets": list(assets.values())}
-    assert p.validate_release(row, p.tag_name(value), published=True) == assets
-    with pytest.raises(ValueError, match="mutable"):
-        p.validate_release({**row, "immutable": False}, p.tag_name(value), published=True)
-    asset = assets[value["archive"]]
-    p.validate_asset(asset, p.tag_name(value), value["archive"], len(ZIP), r.digest(ZIP))
-    with pytest.raises(ValueError, match="metadata differs"):
-        p.validate_asset({**asset, "digest": "sha256:" + "0" * 64}, p.tag_name(value),
-                         value["archive"], len(ZIP), r.digest(ZIP))
-    with pytest.raises(ValueError, match="duplicate"):
-        p.validate_release({**row, "assets": [asset, asset]}, p.tag_name(value), published=True)
-
-
-class CASModel:
-    """Atomic API state-machine model; no claim about real GitHub semantics."""
-    def __init__(self, mode):
-        self.mode = mode
-        self.main, self.index = SOURCE, p.ZERO
-        self.records = {}
-        self.cas = []
-        self.created = []
-        self.published = []
-        self.public_checks = []
-        if mode == "same-source":
-            prior = receipt(raw=b"first verified build")
-            self.records[OLD] = index_for(prior, b"first verified build")
-            self.index = OLD
-        elif mode == "diverged":
-            self.records[OLD] = index_for(receipt(OLD), ZIP)
-            self.index = OLD
-
-    def json(self, path, *, method="GET", body=None, **kwargs):
-        if "/compare/" in path:
-            return {"status": "diverged", "merge_base_commit": {"sha": "7" * 40}}
-        assert path == "/graphql" and method == "POST"
-        if body["query"] == p.REF_QUERY:
-            return {"data": {"repository": {"id": "repo-id", "main": {"target": {"oid": self.main}},
-                    "index": None if self.index == p.ZERO else {"target": {"oid": self.index}}}}}
-        assert body["query"] == p.REF_MUTATION
-        transaction = body["variables"]["input"]
-        self.cas.append(transaction)
-        first, second = transaction["refUpdates"]
-        assert first["name"] == p.MAIN and second["name"] == p.INDEX
-        assert first["afterOid"] == first["beforeOid"] and not first["force"] and not second["force"]
-        if self.mode == "stale-main":
-            self.main = NEXT
-        elif self.mode == "competing-writer":
-            prior = receipt(raw=b"competing first verified")
-            self.records[OLD] = index_for(prior, b"competing first verified")
-            self.index = OLD
-        if first["beforeOid"] != self.main or second["beforeOid"] != self.index:
-            return {"errors": [{"message": "CAS rejected"}]}
-        self.index = second["afterOid"]
-        if self.mode == "lost-response":
-            raise OSError("synthetic transport loss after successful CAS")
-        return {"data": {"updateRefs": {"clientMutationId": transaction["clientMutationId"]}}}
-
-
-@pytest.mark.parametrize("mode", ["first", "lost-response", "same-source", "competing-writer", "stale-main", "diverged"])
-def test_publication_transaction_is_first_wins_and_never_promotes_stale_main(mode, monkeypatch):
-    model = CASModel(mode)
-    value = receipt()
-    def fresh(api, ident):
-        assert ident == identity()
-        if model.main != SOURCE:
-            raise ValueError("main moved")
-    def create(api, repo, files, parent, message):
-        assert repo == r.SOURCE_REPO and parent == model.index
-        new = r.runtime.read_json(files["latest.json"])
-        assert files["README.md"] == p.index_readme(new)
-        model.records[INDEX_COMMIT] = new
-        model.created.append(parent)
-        return INDEX_COMMIT
-    def read(api, oid):
-        return None if oid == p.ZERO else model.records[oid]
-    def public_index(api, oid):
-        assert model.index == oid
-        return read(api, oid)
-    def publish(api, public, actual, raw, files, commit, *, fresh):
-        fresh()
-        assert actual == value and commit == TAG_COMMIT
-        model.published.append(actual)
-        return {"id": 99}, assets_for(actual, ZIP)
-    def public_check(api, index):
-        model.public_checks.append(index)
-        return index
-    monkeypatch.setattr(r, "main_fresh", fresh)
-    monkeypatch.setattr(p, "create_commit", create)
-    monkeypatch.setattr(p, "read_index", read)
-    monkeypatch.setattr(p, "public_index", public_index)
-    monkeypatch.setattr(p, "storage_commit", lambda *args: TAG_COMMIT)
-    monkeypatch.setattr(p, "publish_release", publish)
-    monkeypatch.setattr(p, "verify_public_index", public_check)
-    if mode in {"stale-main", "diverged"}:
-        with pytest.raises(ValueError):
-            p.promote(model, model, model, model, value, r.canonical(value), ZIP)
-        assert model.index == (OLD if mode == "diverged" else p.ZERO)
-        assert not model.public_checks
-        assert len(model.cas) == (0 if mode == "diverged" else 1)
-    else:
-        winner = p.promote(model, model, model, model, value, r.canonical(value), ZIP)
-        assert winner == model.records[model.index] == model.public_checks[-1]
-        if mode in {"same-source", "competing-writer"}:
-            assert winner["archive_sha256"] != value["archive_sha256"]
-            assert model.index == OLD
-        else:
-            assert winner["archive_sha256"] == value["archive_sha256"]
-            assert model.index == INDEX_COMMIT
-        assert len(model.cas) == (0 if mode == "same-source" else 1)
-        if mode == "same-source":
-            assert not model.created and not model.published
-
-
-def test_publication_token_must_be_scoped_to_one_repository(monkeypatch):
-    api = r.GitHub("synthetic-not-a-token")
-    facts = {"total_count": 1, "repositories": [{"full_name": r.SOURCE_REPO}]}
-    monkeypatch.setattr(api, "json", lambda path: facts)
-    api.require_installation_scope(r.SOURCE_REPO)
-    with pytest.raises(ValueError, match="scope differs"):
-        api.require_installation_scope(r.STORAGE_REPO)
-    facts["total_count"] = 2
-    facts["repositories"].append({"full_name": r.STORAGE_REPO})
-    with pytest.raises(ValueError, match="scope differs"):
-        api.require_installation_scope(r.SOURCE_REPO)
-
-
 def test_independent_external_verifier_rejects_resealed_upstream_or_extra_bytes(tmp_path):
     install = tmp_path / "install"
     upstream = tmp_path / "upstream"
@@ -365,19 +187,31 @@ def test_independent_external_verifier_rejects_resealed_upstream_or_extra_bytes(
     with pytest.raises(ValueError, match="unclassified"):
         r.verify_external(install, bad, sources, upstream, acquisition)
 
+def test_main_fresh_rejects_stale_tree_or_unmerged_source():
+    class API:
+        main = {"sha": SOURCE, "commit": {"tree": {"sha": TREE}}}
+        prs = [{"merged_at": "observed", "merge_commit_sha": SOURCE,
+                "base": {"ref": "main", "repo": {"full_name": r.SOURCE_REPO}}}]
 
-def test_release_assets_require_actual_download_not_only_api_digest():
-    value = receipt()
-    files = p.payloads(value, r.canonical(value), ZIP)
-    assets = assets_for(value, ZIP)
-    row = {"id": 99, "tag_name": p.tag_name(value), "prerelease": False,
-           "draft": False, "immutable": True, "assets": list(assets.values())}
-    class Public:
-        def public_bytes(self, url, size):
-            name = url.rsplit("/", 1)[-1]
-            return files[name]
-    api = Public()
-    assert p.check_release_assets(api, row, p.tag_name(value), files, published=True) == assets
-    api.public_bytes = lambda url, size: b"bad"
-    with pytest.raises(ValueError, match="download differs"):
-        p.check_release_assets(api, row, p.tag_name(value), files, published=True)
+        def json(self, path):
+            return self.main if path.endswith("/commits/main") else self.prs
+
+    api = API()
+    r.main_fresh(api, identity())
+    api.main = {**api.main, "sha": OLD}
+    with pytest.raises(ValueError, match="no longer exact main"):
+        r.main_fresh(api, identity())
+    api.main = {"sha": SOURCE, "commit": {"tree": {"sha": TREE}}}
+    api.prs = []
+    with pytest.raises(ValueError, match="no associated merged PR"):
+        r.main_fresh(api, identity())
+
+
+def test_studio_verifier_api_has_no_mutation_or_foreign_repository_route():
+    api = r.GitHub("read-only")
+    with pytest.raises(ValueError, match="foreign GitHub endpoint"):
+        api.request("https://uploads.github.com/repos/other/repo/releases/1/assets")
+    with pytest.raises(ValueError, match="unexpected GitHub API path"):
+        api.json("/repos/other/repo/actions/runs/123")
+    with pytest.raises(TypeError):
+        api.request("https://api.github.com/repos/" + r.SOURCE_REPO, method="POST")

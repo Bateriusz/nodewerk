@@ -6,9 +6,8 @@ The independent verifier never executes binaries/scripts from the archive.
 """
 from __future__ import annotations
 
-import base64
+import argparse
 import hashlib
-import json
 import os
 from pathlib import Path
 import re
@@ -25,7 +24,6 @@ require = runtime.require
 sha = runtime.sha
 canonical = delivery.canonical_json
 SOURCE_REPO = "Bateriusz/nodewerk"
-STORAGE_REPO = "Bateriusz/nodewerk-studio-downloads"
 VERIFIED_ROLE = "nw57.studio-verified-main.v1"
 MAX_TRANSFER = 512 * 1024**2
 PRODUCER_RECEIPT = "studio-main-receipt.json"
@@ -71,66 +69,31 @@ class GitHub:
         self.token = token
         self.opener = urllib.request.build_opener(Redirect())
 
-    def request(self, url, *, method="GET", body=None, accept="application/vnd.github+json",
-                content_type="application/json", limit=8 * 1024**2, missing=False, public=False):
+    def request(self, url, *, accept="application/vnd.github+json", limit=8 * 1024**2):
         parsed = urllib.parse.urlsplit(url)
-        require(parsed.scheme == "https" and parsed.hostname in {
-            "api.github.com", "uploads.github.com", "github.com", "raw.githubusercontent.com",
-        } and not parsed.username and not parsed.password and not parsed.port, "foreign GitHub endpoint")
+        require(parsed.scheme == "https" and parsed.netloc == "api.github.com"
+                and not parsed.username and not parsed.password, "foreign GitHub endpoint")
         headers = {"Accept": accept, "User-Agent": "nodewerk-nw57-studio",
                    "X-GitHub-Api-Version": "2026-03-10"}
-        if self.token and not public:
-            require(parsed.hostname in {"api.github.com", "uploads.github.com"}, "token outside GitHub API")
+        if self.token:
             headers["Authorization"] = "Bearer " + self.token
-        if body is not None:
-            headers["Content-Type"] = content_type
-        req = urllib.request.Request(url, data=body, headers=headers, method=method)
+        req = urllib.request.Request(url, headers=headers, method="GET")
         try:
             with self.opener.open(req, timeout=60) as response:
                 raw = response.read(limit + 1)
         except urllib.error.HTTPError as error:
-            if missing and error.code == 404:
-                return None
-            # Never include request headers, tokens or signed redirect URLs.
-            raise RuntimeError(f"GitHub {method} {parsed.path}: HTTP {error.code}") from None
+            raise RuntimeError(f"GitHub GET {parsed.path}: HTTP {error.code}") from None
         require(len(raw) <= limit, "oversized GitHub response")
         return raw
 
-    def json(self, path, *, method="GET", body=None, missing=False):
-        require((path.startswith("/repos/") or path in ("/graphql", "/installation/repositories?per_page=100"))
-                and not path.startswith("//"), "unexpected GitHub API path")
-        raw = self.request("https://api.github.com" + path, method=method,
-                           body=None if body is None else canonical(body), missing=missing)
-        return None if raw is None else runtime.read_json(raw)
-
-    def require_installation_scope(self, repository):
-        require(repository in {SOURCE_REPO, STORAGE_REPO}, "foreign App scope")
-        row = self.json("/installation/repositories?per_page=100")
-        require(row["total_count"] == 1 and len(row["repositories"]) == 1
-                and row["repositories"][0]["full_name"] == repository,
-                "Studio App token installation repository scope differs")
-
-    def upload(self, release_id, name, raw):
-        require(number(release_id) and runtime.safe_name(name).name == name
-                and 0 < len(raw) <= MAX_TRANSFER, "invalid release upload")
-        path = f"https://uploads.github.com/repos/{STORAGE_REPO}/releases/{release_id}/assets?"
-        raw_response = self.request(path + urllib.parse.urlencode({"name": name}), method="POST",
-                                    body=raw, content_type="application/octet-stream")
-        return runtime.read_json(raw_response)
-
-    def asset_bytes(self, release_asset_id, expected_size):
-        require(number(release_asset_id) and type(expected_size) is int and 0 < expected_size <= MAX_TRANSFER,
-                "invalid release asset identity")
-        return self.request(f"https://api.github.com/repos/{STORAGE_REPO}/releases/assets/{release_asset_id}",
-                            accept="application/octet-stream", limit=expected_size)
-
-    def public_bytes(self, url, size):
-        return self.request(url, accept="application/octet-stream", limit=size, public=True)
+    def json(self, path):
+        require(path.startswith("/repos/" + SOURCE_REPO + "/"), "unexpected GitHub API path")
+        return runtime.read_json(self.request("https://api.github.com" + path))
 
 
 def main_fresh(api, identity):
     runtime.validate_identity(identity, runtime.MAIN_ROLE)
-    require(identity["repository"] == SOURCE_REPO, "foreign Studio release repository")
+    require(identity["repository"] == SOURCE_REPO, "foreign Studio delivery repository")
     base = f"/repos/{SOURCE_REPO}"
     source = identity["source_sha"]
     main = api.json(base + "/commits/main")
@@ -147,7 +110,7 @@ def main_fresh(api, identity):
 
 def run_artifact(api, identity, artifact_id, archive_digest, *, stage):
     """Authenticate actual producer/verify job and immutable Actions transfer."""
-    require(stage in {"build", "verify"} and number(artifact_id) and hex64(archive_digest),
+    require(stage == "build" and number(artifact_id) and hex64(archive_digest),
             "invalid Studio transfer request")
     runtime.validate_identity(identity, runtime.MAIN_ROLE)
     require(identity["repository"] == SOURCE_REPO, "foreign Studio transfer repository")
@@ -349,7 +312,7 @@ def verify_main(api, identity, artifact_id, archive_digest, work, output):
     delivery.write_new(output / archive.name, archive.read_bytes())
     delivery.write_new(output / CHECKSUM, (root / CHECKSUM).read_bytes())
     delivery.write_new(output / VERIFIED_RECEIPT, canonical(result))
-    return result
+    return verify_receipt(result, identity, output)
 
 
 def verify_receipt(receipt, identity, directory):
@@ -384,3 +347,22 @@ def verify_receipt(receipt, identity, directory):
             receipt["archive_sha256"] + "  " + receipt["archive"] + "\n").encode("ascii"),
             "verified transfer checksum differs")
     return receipt
+
+def cli():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--artifact-id", type=int, required=True)
+    parser.add_argument("--artifact-digest", required=True)
+    parser.add_argument("--work", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    require(os.environ.get("GITHUB_ACTIONS") == "true", "Studio delivery requires hosted Actions")
+    identity = delivery.main_identity()
+    token = os.environ.get("GITHUB_TOKEN")
+    require(token, "missing read-only Actions token")
+    result = verify_main(GitHub(token), identity, args.artifact_id, args.artifact_digest,
+                         args.work.resolve(), args.output.resolve())
+    print(canonical(result).decode("utf-8"), flush=True)
+
+
+if __name__ == "__main__":
+    cli()

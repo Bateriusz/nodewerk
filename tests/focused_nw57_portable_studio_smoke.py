@@ -17,6 +17,8 @@ import stat
 import subprocess
 import sys
 
+NW_CI_REQUIRED_RUNNER = "windows"
+
 ROOT = Path(__file__).resolve().parents[1]
 GOLDEN = "fixtures/graphs/golden-field-digests.json"
 GRAPH = "fixtures/nw07/production_loop.nwgraph"

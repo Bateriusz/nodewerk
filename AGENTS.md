@@ -23,9 +23,9 @@ verifies each unmodified FHD/QHD/UHD artifact. Manual premerge Production
 Demos uses the same verified export mechanism for an exact open PR and
 explicit subset; its artifacts do not imply integration or shipping approval.
 Follow [NW-57 delivery and rollout](docs/ci/nw57-delivery.md). Main Studio
-publication is a separate verified job chain within Production Demos, not a
-PR artifact promotion. Never enable protected release/index mutation before
-actual owner/admin service and authority evidence. No hosted export
+delivery is a separate read-only build/verify job chain within Production Demos.
+Only the independently verified Actions artifact is the final download.
+There is no distribution repository, release or mutable index. No hosted export
 or WARP result is physical acceptance.
 
 ## CI cadence

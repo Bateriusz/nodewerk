@@ -259,10 +259,6 @@ jobs:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Bateriusz/nodewerk' && needs.admit.outputs.eligible == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    outputs:
-      artifact_id: ${{ steps.upload.outputs.artifact-id }}
-      artifact_digest: ${{ steps.upload.outputs.artifact-digest }}
-      receipt_digest: ${{ steps.verify.outputs.receipt_digest }}
     steps:
     - name: Require exact current merged main Studio source
       uses: actions/github-script@v9
@@ -289,91 +285,37 @@ jobs:
         GITHUB_TOKEN: ${{ github.token }}
         PRODUCER_ID: ${{ needs.studio-build.outputs.artifact_id }}
         PRODUCER_DIGEST: ${{ needs.studio-build.outputs.artifact_digest }}
-        PUBLISH_ENABLED: ${{ vars.NW57_STUDIO_PUBLICATION_ENABLED }}
       run: |
-        python tools/ci/studio_publish.py verify --artifact-id "$PRODUCER_ID" --artifact-digest "$PRODUCER_DIGEST" \
+        python tools/ci/studio_release.py --artifact-id "$PRODUCER_ID" --artifact-digest "$PRODUCER_DIGEST" \
           --work "$RUNNER_TEMP/nw57-verify" --output build/studio-verified
-        python - <<'PY'
-        import hashlib, os
-        from pathlib import Path
-        raw = Path('build/studio-verified/studio-verified-receipt.json').read_bytes()
-        with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
-            print('receipt_digest=' + hashlib.sha256(raw).hexdigest(), file=output)
-        if os.environ.get('PUBLISH_ENABLED') != 'true':
-            with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as summary:
-                print('Studio verified; public promotion disabled pending NW-57 authority and service approval.', file=summary)
-        PY
-    - name: Retain independently verified Studio bytes
-      id: upload
-      uses: actions/upload-artifact@v7
-      with:
-        name: studio-verify-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-        path: build/studio-verified/
-        if-no-files-found: error
-        retention-days: 7
-        compression-level: 0
-
-  studio-publish:
-    name: studio-publish
-    needs: [admit, retire-main, studio-verify]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Bateriusz/nodewerk' && needs.admit.outputs.eligible == 'true' && vars.NW57_STUDIO_PUBLICATION_ENABLED == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    environment: studio-main-publish
-    steps:
-    - name: Require exact current merged main Studio source
+    - name: Recheck main immediately before final Studio upload
       uses: actions/github-script@v9
       with:
         script: |
-          if (context.eventName !== 'push' || context.ref !== 'refs/heads/main' ||
-              context.payload.deleted || context.payload.after !== context.sha ||
-              context.repo.owner !== 'Bateriusz' || context.repo.repo !== 'nodewerk') {
-            throw Error('Studio delivery requires the integrated source repository main push');
-          }
           const {data: main} = await github.rest.repos.getCommit({...context.repo, ref: 'main'});
-          if (main.sha !== context.sha) throw Error('Main moved before Studio delivery');
-    - uses: actions/checkout@v7
+          if (main.sha !== context.sha) throw Error('Main moved before final Studio upload');
+    - name: Upload independently verified Studio download
+      id: upload
+      uses: actions/upload-artifact@v7
       with:
-        ref: ${{ github.sha }}
-        persist-credentials: false
-    - uses: actions/setup-python@v7
-      with:
-        python-version: '3.12'
-    - name: Check reviewed authority approval before minting write credentials
+        name: nodewerk-studio-win-x64-${{ github.sha }}-run-${{ github.run_id }}-attempt-${{ github.run_attempt }}
+        path: build/studio-verified/
+        if-no-files-found: error
+        retention-days: 14
+        compression-level: 0
+    - name: Record verified Studio download
       shell: bash
       env:
-        NW57_STUDIO_AUTHORITY_RECEIPT: ${{ vars.NW57_STUDIO_AUTHORITY_RECEIPT }}
+        ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
+        ARTIFACT_DIGEST: ${{ steps.upload.outputs.artifact-digest }}
       run: |
-        PYTHONPATH=tools/ci python -B -c 'import os, studio_publish; studio_publish.authority(os.environ.get("NW57_STUDIO_AUTHORITY_RECEIPT"))'
-    - name: Obtain source-index-only installation token
-      id: index-token
-      uses: actions/create-github-app-token@v3
-      with:
-        client-id: ${{ vars.NW_STUDIO_INDEX_APP_CLIENT_ID }}
-        private-key: ${{ secrets.NW_STUDIO_INDEX_APP_PRIVATE_KEY }}
-        owner: Bateriusz
-        repositories: nodewerk
-        permission-contents: write
-    - name: Obtain release-storage-only installation token
-      id: storage-token
-      uses: actions/create-github-app-token@v3
-      with:
-        client-id: ${{ vars.NW_STUDIO_STORAGE_APP_CLIENT_ID }}
-        private-key: ${{ secrets.NW_STUDIO_STORAGE_APP_PRIVATE_KEY }}
-        owner: Bateriusz
-        repositories: nodewerk-studio-downloads
-        permission-contents: write
-    - name: Publish immutable verified Studio and atomically promote its index
-      shell: bash
-      env:
-        GITHUB_TOKEN: ${{ github.token }}
-        NW57_INDEX_TOKEN: ${{ steps.index-token.outputs.token }}
-        NW57_STORAGE_TOKEN: ${{ steps.storage-token.outputs.token }}
-        NW57_STUDIO_AUTHORITY_RECEIPT: ${{ vars.NW57_STUDIO_AUTHORITY_RECEIPT }}
-        NW57_STUDIO_PUBLICATION_ENABLED: ${{ vars.NW57_STUDIO_PUBLICATION_ENABLED }}
-        VERIFIED_ID: ${{ needs.studio-verify.outputs.artifact_id }}
-        VERIFIED_DIGEST: ${{ needs.studio-verify.outputs.artifact_digest }}
-        RECEIPT_DIGEST: ${{ needs.studio-verify.outputs.receipt_digest }}
-      run: |
-        python tools/ci/studio_publish.py publish --artifact-id "$VERIFIED_ID" --artifact-digest "$VERIFIED_DIGEST" \
-          --receipt-digest "$RECEIPT_DIGEST" --work "$RUNNER_TEMP/nw57-publish"
+        python - <<'PY'
+        import json, os
+        from pathlib import Path
+        receipt = json.loads(Path('build/studio-verified/studio-verified-receipt.json').read_text())
+        with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as summary:
+            print(f"[Download verified Nodewerk Studio (Windows x64)]({os.environ['ARTIFACT_URL']})", file=summary)
+            print(f"Source: {receipt['identity']['source_sha']}; run: {receipt['identity']['run_id']}; attempt: {receipt['identity']['run_attempt']}", file=summary)
+            print(f"Studio ZIP SHA-256: {receipt['archive_sha256']}; Actions archive SHA-256: {os.environ['ARTIFACT_DIGEST']}", file=summary)
+            print('Extract the Actions archive, then the Studio ZIP; launch Launch Nodewerk Studio.cmd. Offline verification only; no physical GPU claim.', file=summary)
+        PY
