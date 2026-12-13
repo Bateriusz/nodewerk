@@ -1,0 +1,548 @@
+{
+  "background_layers": 7,
+  "claim": "Geometry-only preregistration. Actual post-VS/clip/snap and native stable-depth <=3e-6 plus full complementary edge/order witness remain required.",
+  "coordinate_uncertainty_max": 0.0078125,
+  "design_only": true,
+  "extent": [
+    1920,
+    1080
+  ],
+  "graph_sha256": "18c9109b947e719fa214a68fc94f0e7ca20179ced9d9803fd0570ae98ebbfc74",
+  "minimum_required_samples": 54,
+  "rows": [
+    {
+      "background": [
+        {
+          "barycentric_perturbation": 0.0002621926150876421,
+          "beta": 0.00034946798288442696,
+          "geometric_depth_error": 3.3075431392659585e-08,
+          "inverse_norm": 0.011182975452301663,
+          "minimum_nominal_barycentric": 0.18225397149391134,
+          "nominal_depth": 0.9972279515044077,
+          "triangle": 459
+        },
+        {
+          "barycentric_perturbation": 0.0004391956383097383,
+          "beta": 0.0005852514645589196,
+          "geometric_depth_error": 6.383429852206713e-08,
+          "inverse_norm": 0.018728046865885428,
+          "minimum_nominal_barycentric": 0.2437879376395652,
+          "nominal_depth": 0.9972307047647697,
+          "triangle": 684
+        },
+        {
+          "barycentric_perturbation": 0.0003649938547171745,
+          "beta": 0.00048642175168934283,
+          "geometric_depth_error": 8.186554297545891e-08,
+          "inverse_norm": 0.01556549605405897,
+          "minimum_nominal_barycentric": 0.08840873012055565,
+          "nominal_depth": 0.997238004035556,
+          "triangle": 588
+        },
+        {
+          "barycentric_perturbation": 0.0003526320992468274,
+          "beta": 0.0004699551706246109,
+          "geometric_depth_error": 1.1527641761513605e-07,
+          "inverse_norm": 0.015038565459987548,
+          "minimum_nominal_barycentric": 0.07857374306292109,
+          "nominal_depth": 0.9972443331799316,
+          "triangle": 330
+        },
+        {
+          "barycentric_perturbation": 0.0004937130036641092,
+          "beta": 0.0006578509521260956,
+          "geometric_depth_error": 5.117196909308392e-08,
+          "inverse_norm": 0.02105123046803506,
+          "minimum_nominal_barycentric": 0.19621315047946863,
+          "nominal_depth": 0.9972444544422174,
+          "triangle": 344
+        },
+        {
+          "barycentric_perturbation": 0.0002869677660146497,
+          "beta": 0.00038247734312792147,
+          "geometric_depth_error": 5.2339823782371826e-08,
+          "inverse_norm": 0.012239274980093487,
+          "minimum_nominal_barycentric": 0.023941249890264915,
+          "nominal_depth": 0.9972561368289676,
+          "triangle": 627
+        },
+        {
+          "barycentric_perturbation": 0.000356459643865355,
+          "beta": 0.00047505374183696384,
+          "geometric_depth_error": 1.2177667197061669e-07,
+          "inverse_norm": 0.015201719738782843,
+          "minimum_nominal_barycentric": 0.011842694893936107,
+          "nominal_depth": 0.9972527994878077,
+          "triangle": 692
+        }
+      ],
+      "body": {
+        "barycentric_perturbation": 0.00896731811962725,
+        "beta": 0.011815157129353274,
+        "geometric_depth_error": 6.524768665968485e-07,
+        "inverse_norm": 0.3780850281393048,
+        "minimum_nominal_barycentric": 0.06239938689942798,
+        "nominal_depth": 0.9880126572916965,
+        "triangle": 368
+      },
+      "center": [
+        972,
+        310
+      ],
+      "crop": [
+        971,
+        309,
+        974,
+        312
+      ],
+      "nominal_depth_gap": 0.009215294212711167,
+      "tick": 0
+    },
+    {
+      "background": [
+        {
+          "barycentric_perturbation": 0.0002859191944940124,
+          "beta": 0.00038108031508971257,
+          "geometric_depth_error": 2.7613049979809534e-08,
+          "inverse_norm": 0.012194570082870802,
+          "minimum_nominal_barycentric": 0.020693482560070357,
+          "nominal_depth": 0.9971977090095682,
+          "triangle": 459
+        },
+        {
+          "barycentric_perturbation": 0.0004450864567472626,
+          "beta": 0.0005930966366223462,
+          "geometric_depth_error": 4.108975476773259e-08,
+          "inverse_norm": 0.018979092371915078,
+          "minimum_nominal_barycentric": 0.045578479489234214,
+          "nominal_depth": 0.9972063893677656,
+          "triangle": 684
+        },
+        {
+          "barycentric_perturbation": 0.00036837688293986934,
+          "beta": 0.0004909280485274734,
+          "geometric_depth_error": 9.028127436674871e-08,
+          "inverse_norm": 0.01570969755287915,
+          "minimum_nominal_barycentric": 0.09404203352355472,
+          "nominal_depth": 0.9972094796716536,
+          "triangle": 591
+        },
+        {
+          "barycentric_perturbation": 0.0003663509448631571,
+          "beta": 0.0004882294420609974,
+          "geometric_depth_error": 1.0013965446207749e-07,
+          "inverse_norm": 0.015623342145951917,
+          "minimum_nominal_barycentric": 0.2567879078143454,
+          "nominal_depth": 0.9972079556226849,
+          "triangle": 330
+        },
+        {
+          "barycentric_perturbation": 0.0002744587200788542,
+          "beta": 0.0003658110933791663,
+          "geometric_depth_error": 3.710354909088664e-08,
+          "inverse_norm": 0.011705954988133321,
+          "minimum_nominal_barycentric": 0.0743720386487013,
+          "nominal_depth": 0.9972171553531941,
+          "triangle": 345
+        },
+        {
+          "barycentric_perturbation": 0.00026951136495441966,
+          "beta": 0.00035921940165754775,
+          "geometric_depth_error": 3.595182998025612e-08,
+          "inverse_norm": 0.011495020853041528,
+          "minimum_nominal_barycentric": 0.18429723399719747,
+          "nominal_depth": 0.9972164230075955,
+          "triangle": 627
+        },
+        {
+          "barycentric_perturbation": 0.00036659640673207615,
+          "beta": 0.0004885564049460493,
+          "geometric_depth_error": 1.010354909871945e-07,
+          "inverse_norm": 0.015633804958273576,
+          "minimum_nominal_barycentric": 0.06535601634382324,
+          "nominal_depth": 0.997216697975476,
+          "triangle": 692
+        }
+      ],
+      "body": {
+        "barycentric_perturbation": 0.008850307506050155,
+        "beta": 0.01166278437065744,
+        "geometric_depth_error": 5.62763716272389e-07,
+        "inverse_norm": 0.37320909986103806,
+        "minimum_nominal_barycentric": 0.03000927541891743,
+        "nominal_depth": 0.9878006125578063,
+        "triangle": 566
+      },
+      "center": [
+        987,
+        289
+      ],
+      "crop": [
+        986,
+        288,
+        989,
+        291
+      ],
+      "nominal_depth_gap": 0.0093970964517619,
+      "tick": 38260
+    },
+    {
+      "background": [
+        {
+          "barycentric_perturbation": 0.00033569255223905674,
+          "beta": 0.0004473898224103014,
+          "geometric_depth_error": 4.659922734081438e-08,
+          "inverse_norm": 0.014316474317129645,
+          "minimum_nominal_barycentric": 0.0369084581994506,
+          "nominal_depth": 0.9971457930832753,
+          "triangle": 568
+        },
+        {
+          "barycentric_perturbation": 0.00029436845319526163,
+          "beta": 0.00039233728196858355,
+          "geometric_depth_error": 3.7669352351976856e-08,
+          "inverse_norm": 0.012554793022994674,
+          "minimum_nominal_barycentric": 0.11233147717460332,
+          "nominal_depth": 0.9971514771112675,
+          "triangle": 689
+        },
+        {
+          "barycentric_perturbation": 0.0003649336876022306,
+          "beta": 0.00048634160688825926,
+          "geometric_depth_error": 8.729521932892316e-08,
+          "inverse_norm": 0.015562931420424296,
+          "minimum_nominal_barycentric": 0.28064714407253605,
+          "nominal_depth": 0.997152506206424,
+          "triangle": 539
+        },
+        {
+          "barycentric_perturbation": 0.00031174974698523175,
+          "beta": 0.000415493622604681,
+          "geometric_depth_error": 5.27432915631636e-08,
+          "inverse_norm": 0.013295795923349792,
+          "minimum_nominal_barycentric": 0.27416135885467713,
+          "nominal_depth": 0.9971613138728014,
+          "triangle": 281
+        },
+        {
+          "barycentric_perturbation": 0.00034373500397976824,
+          "beta": 0.0004581033837484431,
+          "geometric_depth_error": 5.116680740800732e-08,
+          "inverse_norm": 0.014659308279950179,
+          "minimum_nominal_barycentric": 0.12186563562731043,
+          "nominal_depth": 0.9971682572912961,
+          "triangle": 403
+        },
+        {
+          "barycentric_perturbation": 0.0003942591184921052,
+          "beta": 0.0005254026316182799,
+          "geometric_depth_error": 5.327534254233909e-08,
+          "inverse_norm": 0.016812884211784958,
+          "minimum_nominal_barycentric": 0.2713004392858271,
+          "nominal_depth": 0.9971659962395029,
+          "triangle": 682
+        },
+        {
+          "barycentric_perturbation": 0.0004132438567871299,
+          "beta": 0.0005506883842604403,
+          "geometric_depth_error": 7.302030418475564e-08,
+          "inverse_norm": 0.01762202829633409,
+          "minimum_nominal_barycentric": 0.05342611407688358,
+          "nominal_depth": 0.9971792262439589,
+          "triangle": 640
+        }
+      ],
+      "body": {
+        "barycentric_perturbation": 0.004398750290887913,
+        "beta": 0.005830802727591744,
+        "geometric_depth_error": 1.5300243127014246e-07,
+        "inverse_norm": 0.1865856872829358,
+        "minimum_nominal_barycentric": 0.06385176648198598,
+        "nominal_depth": 0.9873093434580225,
+        "triangle": 683
+      },
+      "center": [
+        971,
+        262
+      ],
+      "crop": [
+        970,
+        261,
+        973,
+        264
+      ],
+      "nominal_depth_gap": 0.009836449625252874,
+      "tick": 250434
+    },
+    {
+      "background": [
+        {
+          "barycentric_perturbation": 0.0003298915210313251,
+          "beta": 0.00043966197369877595,
+          "geometric_depth_error": 4.399833840178909e-08,
+          "inverse_norm": 0.01406918315836083,
+          "minimum_nominal_barycentric": 0.180370525407071,
+          "nominal_depth": 0.9971367912041962,
+          "triangle": 568
+        },
+        {
+          "barycentric_perturbation": 0.0004361443756700212,
+          "beta": 0.0005811878584724543,
+          "geometric_depth_error": 4.9260426985491616e-08,
+          "inverse_norm": 0.018598011471118538,
+          "minimum_nominal_barycentric": 0.01823741296542669,
+          "nominal_depth": 0.9971435671495514,
+          "triangle": 688
+        },
+        {
+          "barycentric_perturbation": 0.0003917497308310652,
+          "beta": 0.0005220602851398454,
+          "geometric_depth_error": 1.3666808477256608e-07,
+          "inverse_norm": 0.016705929124475053,
+          "minimum_nominal_barycentric": 0.20523546021484212,
+          "nominal_depth": 0.9971394621003634,
+          "triangle": 538
+        },
+        {
+          "barycentric_perturbation": 0.0005000718345966791,
+          "beta": 0.0006663181701958456,
+          "geometric_depth_error": 8.770521072175607e-08,
+          "inverse_norm": 0.02132218144626706,
+          "minimum_nominal_barycentric": 0.1968827238409263,
+          "nominal_depth": 0.9971502232677293,
+          "triangle": 280
+        },
+        {
+          "barycentric_perturbation": 0.00033301281878538773,
+          "beta": 0.0004438200280357575,
+          "geometric_depth_error": 4.687766269145962e-08,
+          "inverse_norm": 0.01420224089714424,
+          "minimum_nominal_barycentric": 0.05291689014194212,
+          "nominal_depth": 0.9971530073292985,
+          "triangle": 456
+        },
+        {
+          "barycentric_perturbation": 0.0003830462709147944,
+          "beta": 0.0005104676509129195,
+          "geometric_depth_error": 5.2382123565369956e-08,
+          "inverse_norm": 0.016334964829213424,
+          "minimum_nominal_barycentric": 0.053395309012324255,
+          "nominal_depth": 0.9971637341484287,
+          "triangle": 682
+        },
+        {
+          "barycentric_perturbation": 0.0003450342556833756,
+          "beta": 0.00045983412954233487,
+          "geometric_depth_error": 9.098122860891967e-08,
+          "inverse_norm": 0.014714692145354716,
+          "minimum_nominal_barycentric": 0.12918141894196467,
+          "nominal_depth": 0.9971615207712977,
+          "triangle": 643
+        }
+      ],
+      "body": {
+        "barycentric_perturbation": 0.0053778617268808076,
+        "beta": 0.007119432537493747,
+        "geometric_depth_error": 2.9875282220254015e-07,
+        "inverse_norm": 0.2278218411997999,
+        "minimum_nominal_barycentric": 0.059903219104107674,
+        "nominal_depth": 0.9873315365507291,
+        "triangle": 693
+      },
+      "center": [
+        961,
+        252
+      ],
+      "crop": [
+        960,
+        251,
+        963,
+        254
+      ],
+      "nominal_depth_gap": 0.009805254653467044,
+      "tick": 292174
+    },
+    {
+      "background": [
+        {
+          "barycentric_perturbation": 0.0003304671798915517,
+          "beta": 0.0004404288434849365,
+          "geometric_depth_error": 4.678222268192742e-08,
+          "inverse_norm": 0.014093722991517968,
+          "minimum_nominal_barycentric": 0.17851220351264002,
+          "nominal_depth": 0.9971120631088818,
+          "triangle": 568
+        },
+        {
+          "barycentric_perturbation": 0.0002781125075169504,
+          "beta": 0.0003706792226518057,
+          "geometric_depth_error": 3.64546366918568e-08,
+          "inverse_norm": 0.011861735124857782,
+          "minimum_nominal_barycentric": 0.011267420725592753,
+          "nominal_depth": 0.9971247583620575,
+          "triangle": 689
+        },
+        {
+          "barycentric_perturbation": 0.00039125097984831555,
+          "beta": 0.0005213959775482811,
+          "geometric_depth_error": 1.3460020761062458e-07,
+          "inverse_norm": 0.016684671281544994,
+          "minimum_nominal_barycentric": 0.2294798155566493,
+          "nominal_depth": 0.9971165690041708,
+          "triangle": 538
+        },
+        {
+          "barycentric_perturbation": 0.0004984322463452854,
+          "beta": 0.0006641349600870036,
+          "geometric_depth_error": 8.337820320385035e-08,
+          "inverse_norm": 0.021252318722784116,
+          "minimum_nominal_barycentric": 0.16099900227483066,
+          "nominal_depth": 0.9971282366064941,
+          "triangle": 280
+        },
+        {
+          "barycentric_perturbation": 0.00033008641535904105,
+          "beta": 0.00043992160428485823,
+          "geometric_depth_error": 4.603921194368288e-08,
+          "inverse_norm": 0.014077491337115463,
+          "minimum_nominal_barycentric": 0.2045153352449651,
+          "nominal_depth": 0.9971267524860548,
+          "triangle": 456
+        },
+        {
+          "barycentric_perturbation": 0.000380058217915182,
+          "beta": 0.0005064876308384127,
+          "geometric_depth_error": 5.234158531202376e-08,
+          "inverse_norm": 0.016207604186829205,
+          "minimum_nominal_barycentric": 0.02374207656481442,
+          "nominal_depth": 0.9971415763744526,
+          "triangle": 682
+        },
+        {
+          "barycentric_perturbation": 0.0003425057922088191,
+          "beta": 0.0004564659333102858,
+          "geometric_depth_error": 8.990046745474743e-08,
+          "inverse_norm": 0.014606909865929146,
+          "minimum_nominal_barycentric": 0.12432663651933962,
+          "nominal_depth": 0.9971355686664787,
+          "triangle": 643
+        }
+      ],
+      "body": {
+        "barycentric_perturbation": 0.008122230035370766,
+        "beta": 0.01071361544825274,
+        "geometric_depth_error": 2.1137527694594037e-07,
+        "inverse_norm": 0.34283569434408767,
+        "minimum_nominal_barycentric": 0.03989956239677722,
+        "nominal_depth": 0.9873146403705353,
+        "triangle": 220
+      },
+      "center": [
+        963,
+        235
+      ],
+      "crop": [
+        962,
+        234,
+        965,
+        237
+      ],
+      "nominal_depth_gap": 0.009797422738346495,
+      "tick": 302608
+    },
+    {
+      "background": [
+        {
+          "barycentric_perturbation": 0.0003307305684900908,
+          "beta": 0.0004407797188841138,
+          "geometric_depth_error": 6.631191405971443e-08,
+          "inverse_norm": 0.014104951004291641,
+          "minimum_nominal_barycentric": 0.07462119240872522,
+          "nominal_depth": 0.997137724853881,
+          "triangle": 568
+        },
+        {
+          "barycentric_perturbation": 0.00042815214562652934,
+          "beta": 0.0005705438214202857,
+          "geometric_depth_error": 5.351604620459149e-08,
+          "inverse_norm": 0.018257402285449142,
+          "minimum_nominal_barycentric": 0.10007860982644678,
+          "nominal_depth": 0.9971400874437765,
+          "triangle": 688
+        },
+        {
+          "barycentric_perturbation": 0.00038788524998864776,
+          "beta": 0.0005169129960825865,
+          "geometric_depth_error": 1.2961971114671773e-07,
+          "inverse_norm": 0.01654121587464277,
+          "minimum_nominal_barycentric": 0.13350590997595768,
+          "nominal_depth": 0.9971374242993563,
+          "triangle": 538
+        },
+        {
+          "barycentric_perturbation": 0.0004919206374809918,
+          "beta": 0.0006554642681071714,
+          "geometric_depth_error": 7.238902087816701e-08,
+          "inverse_norm": 0.020974856579429484,
+          "minimum_nominal_barycentric": 0.21702878226087852,
+          "nominal_depth": 0.9971482136483265,
+          "triangle": 280
+        },
+        {
+          "barycentric_perturbation": 0.00033052272271264903,
+          "beta": 0.0004405028353548599,
+          "geometric_depth_error": 4.533976708313612e-08,
+          "inverse_norm": 0.014096090731355516,
+          "minimum_nominal_barycentric": 0.0007634778830608036,
+          "nominal_depth": 0.9971505863913529,
+          "triangle": 456
+        },
+        {
+          "barycentric_perturbation": 0.00027939581934268207,
+          "beta": 0.00037238903387126586,
+          "geometric_depth_error": 3.9961969020867203e-08,
+          "inverse_norm": 0.011916449083880508,
+          "minimum_nominal_barycentric": 0.027959627580002158,
+          "nominal_depth": 0.9971613741236895,
+          "triangle": 685
+        },
+        {
+          "barycentric_perturbation": 0.000393378563917533,
+          "beta": 0.0005242297908736484,
+          "geometric_depth_error": 1.4805688274217126e-07,
+          "inverse_norm": 0.01677535330795675,
+          "minimum_nominal_barycentric": 0.03340019049204529,
+          "nominal_depth": 0.9971578113166353,
+          "triangle": 642
+        }
+      ],
+      "body": {
+        "barycentric_perturbation": 0.00478337098844681,
+        "beta": 0.006337409079617929,
+        "geometric_depth_error": 3.9808600216924384e-07,
+        "inverse_norm": 0.20279709054777373,
+        "minimum_nominal_barycentric": 0.04868891532034669,
+        "nominal_depth": 0.9873876347552241,
+        "triangle": 251
+      },
+      "center": [
+        983,
+        247
+      ],
+      "crop": [
+        982,
+        246,
+        985,
+        249
+      ],
+      "nominal_depth_gap": 0.009749789544132192,
+      "tick": 333912
+    }
+  ],
+  "viewport": [
+    240,
+    0,
+    1440,
+    1080
+  ]
+}

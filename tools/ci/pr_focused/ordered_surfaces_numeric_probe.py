@@ -33,6 +33,13 @@ def f32(x):
     return math.copysign(0., y) if abs(y) < 2.**-126 else y
 
 
+def outward_sqrt(exact):
+    value = math.sqrt(float(exact))
+    while Fraction.from_float(value)**2 < exact:
+        value = math.nextafter(value, math.inf)
+    return value
+
+
 @lru_cache(maxsize=131072)
 def rational(x):
     return Fraction.from_float(x)
@@ -236,12 +243,14 @@ def finite_domain(root, include_normals):
         assert actual_words == tuple(bits(v) for row in expected for v in row)
         h.update(struct.pack('<' + str(len(actual_words)) + 'I', *actual_words))
         nonzero = [abs(v) for row in p for v in row if v]
+        radius_squared = max(sum(rational(v)**2 for v in row) for row in p)
         min_position = min(min_position, *nonzero)
         max_position = max(max_position, *nonzero)
         if spec.kind == 'sphere':
             min_sphere_position = min(min_sphere_position, *nonzero)
         record = dict(kind=spec.kind, levels=spec.levels, sectors=spec.sectors, stacks=spec.stacks,
                       welded=welded, aliases=len(t['Alias']), minimum_nonzero_position=min(nonzero),
+                      position_radius_upper=outward_sqrt(radius_squared),
                       position_ops=dict(audit.ops-before_ops),
                       halfway_occurrences=dict(audit.halfway-before_halfway))
         if include_normals:
@@ -267,6 +276,8 @@ def finite_domain(root, include_normals):
                   minimum_scaled_sphere_position=product_lower,
                   min_nonzero_normal_offset_cancellation=cancellation_gap,
                   maximum_position=max_position,
+                  maximum_sphere_radius_upper=max(r['position_radius_upper'] for r in records if r['kind']=='sphere'),
+                  minimum_sphere_radius_upper=min(r['position_radius_upper'] for r in records if r['kind']=='sphere'),
                   subnormal_control_rule='raw-bit branch only: zero product returns offset sign-zero; nonzero product ignores subnormal offset; ordinary signed-zero controls use native RNE add',
                   reciprocal_words=[hex(bits(1/n)) for n in range(8, 33)], records=records)
     if include_normals:
@@ -276,11 +287,60 @@ def finite_domain(root, include_normals):
     return result
 
 
+def generic_radius_bounds():
+    u = Fraction(1, 2**24)
+    e = Fraction(21, 100000000)
+    gamma5 = 5*u/(1-5*u)
+    sqrt3 = Fraction(1733, 1000)
+    p2 = (1+e)**2*(1+u)-1
+    p3 = (1+e)**3*(1+u)**2-1
+    mixed = p2+p3+u*(2+p2+p3)
+    matrix = Fraction(3, 1000000)
+    assert 4*p2*p2+e*e+4*mixed*mixed < matrix*matrix
+    step = (1+matrix)*(1+3*sqrt3*gamma5)-1
+    repeat = (1+step)**31-1
+    position = Fraction(500001, 1000000)
+    distance = Fraction(31, 100)
+    length = Fraction(1, 2**20)
+    # Two distinct operations: distance=float(j)*normal_step, then n*distance.
+    extra = distance*((1+length)*(1+u)**2-1)
+    extra += u*(position+distance*(1+length)*(1+u)**2)
+    relative = (1+extra/Fraction(49, 100))*(1+repeat)*(1+3*gamma5)*(1+u)**2-1
+    chosen = Fraction(15, 100000)
+    assert relative < chosen
+    pre_model = (position+distance)*4*96
+    assert pre_model < 312
+    # Existing admission adds 1/64 before the first scale and another 1/64
+    # after each stage. The first-stage minimum slack occurs where 312*s=128.
+    s = Fraction(128, 312)
+    model_error = Fraction(55, 100000)
+    rotation_error = matrix+3*gamma5*(1+matrix)
+    model_derived = 128*((1+u)*(1+rotation_error)-1)+128*u
+    assert model_derived < model_error
+    padding = Fraction(1, 64)*(1+s)
+    worst = chosen*128+model_error
+    assert worst < padding
+    return dict(sincos_bound=float(e), euler_norm_bound=float(matrix),
+                repeat_step_norm_bound=float(step), repeat_31_relative_error=float(repeat),
+                complete_pre_model_relative_error=float(relative),
+                chosen_pre_model_relative_error=float(chosen), pre_model_radius_upper=float(pre_model),
+                model_stage_error_bound=float(model_error), model_stage_derived_error=float(model_derived),
+                critical_first_scale=float(s), existing_padding_at_critical_scale=float(padding),
+                error_at_critical_scale=float(worst), minimum_existing_padding_margin=float(padding-worst),
+                admission_changes=False)
+
+
 def transform_bounds(root, graph, normal_error):
     sys.path.insert(0, str(root/'tools'))
     import nw03_compiler as compiler
     import nw06_retained_surfaces as surfaces
+    import nw06_retained_prototype as prototype
     scene = surfaces.read(compiler.load_graph(graph))
+    packet = scene.prototypes[1]
+    tables, _, caps = prototype._tables(packet.spec)
+    sphere_positions = prototype._positions(packet.spec, tables, caps)
+    sphere_squared = max(sum(rational(v)**2 for v in row) for row in sphere_positions)
+    sphere_radius = rational(outward_sqrt(sphere_squared))
     u = Fraction(1, 2**24)
     e = Fraction(1, 2**21)
     gamma5 = 5*u/(1-5*u)
@@ -300,13 +360,17 @@ def transform_bounds(root, graph, normal_error):
         # the ideal unit vector; dot rounding plus reciprocal-sqrt and final
         # multiply are bounded by 2^-20 for the nonzero admitted sums.
         normal = Fraction.from_float(normal_error)*sqrt3 + Fraction(1, 2**20)
-        radius = Fraction(1, 2) if batch['prototype'] == 3 else sqrt3/2
+        radius = sphere_radius if batch['prototype'] == 3 else sqrt3/2
         j = batch['count']-1
         step = rational(batch['normal_step'])
         distance = j*step
+        rounded_distance = rational(f32(float(distance)))
+        distance_error = abs(rounded_distance-distance)
         # Input position is exact canonical binary32. Bound the exact RDL7
         # prescribed normal offset, multiplication and add before repetition.
-        error = normal*distance + u*distance*(1+normal) + u*(radius+distance*(1+normal)*(1+u))
+        error = normal*distance+distance_error*(1+normal)
+        error += u*(distance+distance_error)*(1+normal)
+        error += u*(radius+(distance+distance_error)*(1+normal)*(1+u))
         radius += distance
         repeat_error = (1+matrix_multiply_error)**j-1
         error = error*(1+repeat_error) + radius*repeat_error
@@ -332,6 +396,7 @@ def transform_bounds(root, graph, normal_error):
             stage_trace.append(dict(radius=float(radius), error=float(error)))
         traces.append(dict(prototype=batch['prototype'], model=batch['model'],
                            instances=batch['count'], radius=float(radius),
+                           distance_rounding_error=float(distance_error),
                            error=float(error), stages=stage_trace))
     # Source two-key Hermite camera, phase exactly representable q/2^20.
     # Each h coefficient uses <=16u absolute error for t in [0,1].
@@ -375,6 +440,8 @@ def transform_bounds(root, graph, normal_error):
     projection_error = abs(a-a0)+abs(b-b0)/zmin+u*a+u*(a+b/zmin)
     projection_error += div*(1+projection_error)
     return dict(graph_sha256=hashlib.sha256(graph.read_bytes()).hexdigest(),
+                source_sphere_radius_upper=float(sphere_radius),
+                world_reference='Exact rotations at the actual canonical staged track inputs. This is a radial/boundary enclosure, not a pointwise original-player trajectory identity.',
                 euler_frobenius_error=float(matrix_error),
                 repeat_step_norm_error=float(matrix_multiply_error),
                 vector_rotation_norm_error=float(vector_multiply_error),
@@ -382,7 +449,8 @@ def transform_bounds(root, graph, normal_error):
                 camera=camera, full_relative_view_error=view_error,
                 all_surface_boundary_errors_below_02=maximum_world<.02 and view_error<.02,
                 perspective_vertex_depth_error=float(projection_error),
-                depth_scope='Emitted z*A-B over the same z/w, and viewport Min0/Max1. Raster barycentric/clip/edge arithmetic is a separate qualification witness; no universal raster <=3e-6 assertion.')
+                perspective_z_lower=float(zmin),
+                depth_scope='Only z>=near*(1-4u), with emitted z*A-B over the same computed z/w and viewport Min0/Max1. Separately clipped vertices and raster barycentric/edge arithmetic require their own qualification witness; no universal raster <=3e-6 assertion.')
 
 
 def polynomial_bounds():
@@ -476,7 +544,9 @@ def main():
     args = parser.parse_args()
     started = time.monotonic()
     result = dict(design_only=True, polynomial=polynomial_bounds(),
-                  finite=finite_domain(args.root, args.normals))
+                  finite=finite_domain(args.root, args.normals), generic_radius=generic_radius_bounds())
+    assert result['finite']['maximum_sphere_radius_upper'] < .500001
+    assert result['finite']['minimum_sphere_radius_upper'] > .49
     if args.graph:
         result['transforms'] = transform_bounds(args.root, args.graph,
             result['finite']['worst_normal']['normal']['max_component_error'])
