@@ -354,6 +354,26 @@ def test_selected_only_private_helpers_and_normal_policy_keep_shared_stock_body(
     assert selected.count("worldRayDistance(t,scale)>=rayEnd") == 3
 
 
+def test_mixed_loft_stencil_and_normal_share_one_selected_route():
+    source=document(single=True)
+    scene=json.loads(source.nodes["film"].params["scene"][0])
+    production=json.loads(source.nodes["film"].params["production"][0])
+    solid=node("solid","box",{"half_extents":[1,1,1]})
+    loft=node("loft","section_loft",{"sections":json.dumps([[-.3,0,0,.2,.15],[.3,0,0,.2,.15]])})
+    scene["objects"].append(dict(id="loft",geometry="loft",material="receiver",transform={"position":[3,0,0]}))
+    raw=film.import_graph(dict(schema_version=1,root=node("library","union",{},solid,loft)),
+                          scene,production,source_name="mixed-loft.nwgraph")
+    doc,errors=compiler.parse_graph_text(raw,source_name="mixed-loft.nwgraph")
+    assert doc is not None and not errors
+    shader=film.emit(doc,doc.nodes["film"],entry_point="CSMain")
+    assert shader.count("convexFieldSelected(pose.fieldId)")==1
+    selected,stock=shader.split("if(convexFieldSelected(pose.fieldId)){",1)[1].split("}else{",1)
+    assert "sampleIndex<6" in selected and "hit.normal=convexNormal(" in selected
+    assert "for(uint axis=0;axis<3;++axis)" in stock and "hit.normal=normalize(" in stock
+    hit=oracle(doc).renderer.trace((0,0,3),(0,0,-1))
+    assert hit is not None and hit.object_id=="selected" and hit.normal==(0,0,1)
+
+
 def test_source_role_demand_binds_declared_selection_and_rejects_missing_marker():
     doc = document()
     text = compiler.emit_semantic_graph_text(doc)

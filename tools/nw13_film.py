@@ -898,9 +898,15 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
         if scene.film_convex_fields:
             # A selected root keeps the approved ordinary six-point stencil;
             # unselected lofts retain their existing representable stencil.
-            new="    if(convexFieldSelected(pose.fieldId)){\n"+old+"\n    }else{\n"+new+"\n    }"
+            # Finish each normal in that same branch: a second indexed
+            # selection after the stencil would add uncharged route work.
+            normal="    hit.normal=normalize(mul(normal,(float3x3)pose.inverse));"
+            new=("    if(convexFieldSelected(pose.fieldId)){\n"+old+
+                 "\n    hit.normal=convexNormal(mul(normal,(float3x3)pose.inverse));\n    }else{\n"+
+                 new+"\n"+normal+"\n    }")
+            old+="\n"+normal
         template=_specialize_once(template,old,new)
-    if scene.film_convex_fields:
+    if scene.film_convex_fields and not has_loft:
         template=_specialize_once(template,
             "    hit.normal=normalize(mul(normal,(float3x3)pose.inverse));",
             "    if(convexFieldSelected(pose.fieldId))hit.normal=convexNormal(mul(normal,(float3x3)pose.inverse));\n"
