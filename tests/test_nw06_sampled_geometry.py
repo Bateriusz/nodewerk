@@ -284,3 +284,25 @@ def test_fresh_per_profile_replay_authenticates_both_work_programs_and_all_retur
         verifier.verify_programs(source, film, donor, lowered, extent)
     with pytest.raises(ValueError, match="budget exceeded"):
         verifier.verify_programs(source, film, model, lowered, extent, remaining=0)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Ubuntu pinned replay tools")
+def test_sampled_replay_tool_processes_share_the_remaining_absolute_deadline(tmp_path):
+    import time
+    from solid_surface_shader_verify import SolidSurfaceReplay
+
+    started = time.monotonic()
+    with SolidSurfaceReplay(expires=started + 1.5) as tools:
+        tools.root = tools.work = tmp_path
+        child = [sys.executable, "-I", "-B", "-c"]
+        assert tools._run(child + ["import time; time.sleep(.2); print('first')"]) == b"first\n"
+        with pytest.raises(ValueError, match="failed to run") as failure:
+            tools._run(child + ["import time; time.sleep(10)"])
+        assert isinstance(failure.value.__cause__, subprocess.TimeoutExpired)
+        assert 0 < failure.value.__cause__.timeout < 1.35
+        assert time.monotonic() - started < 6
+        with pytest.raises(ValueError, match="before launch"):
+            tools._run(child + ["open('late', 'wb').close()"])
+        assert not (tmp_path / "late").exists()
+        with pytest.raises(ValueError, match="before launch"):
+            tools._setup()

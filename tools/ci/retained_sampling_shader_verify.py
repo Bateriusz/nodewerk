@@ -70,17 +70,17 @@ def demands(document, film, model, lowered, extent):
 
 
 def verify_programs(document, film, model, lowered, extent, *, archive=None, remaining=900):
+    start = time.monotonic()
     from solid_surface_shader_verify import SolidSurfaceReplay
     from raster_shader_verify import RasterShaderReplay
 
-    start = time.monotonic()
     selected = demands(document, film, model, lowered, extent)
     if not selected:
         return None
     require(model.capability.toolchain_dxc_version == "1.8.2407.7"
             and model.capability.toolchain_identity == "dxc:1.8.2407.7", "unverified Windows DXC")
     cache, records = {}, []
-    with SolidSurfaceReplay(archive=archive) as tooling:
+    with SolidSurfaceReplay(archive=archive, expires=start + remaining) as tooling:
         replay = RasterShaderReplay(tooling)
         for table, occurrences, local_slot, code, row in selected:
             require(time.monotonic() - start < remaining, "three-profile verification budget exceeded")
