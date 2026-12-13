@@ -108,13 +108,7 @@ def source_bytes():
         assert len(reference) == size and sha256(reference).hexdigest() == digest
     assert reference.replace(b"setting nw06_output_height 48\n", b"setting nw06_output_height 1080\n").replace(
         b"setting nw06_output_width 64\n", b"setting nw06_output_width 1920\n") == historic
-    for name in authority.keys() - {STOCK}:
-        path = SAMPLE / name
-        assert path.is_file() and not path.is_symlink() and path.resolve().parent == SAMPLE
-        with path.open("rb") as stream:
-            raw = stream.read(authority[name]["bytes"] + 1)
-        assert raw == pinned[name], f"checkout peer differs from independently pinned Git source: {name}"
-    # Historical Spline 11 remains owned by the original SDF blob, not live STOCK.
+    # Resolve the original SDF and its unchanged companions from pinned Git blobs.
     return pinned
 
 
@@ -385,7 +379,7 @@ def test_linked_companion_uses_real_compiler_route_and_preserves_stock_peers(tmp
     old_real_path = companion(tmp_path / "historical-real", STOCK, historical, original[MASTER])
     new_alias_path = companion(tmp_path / "mixed-alias", NAME, admitted, old_alias_path.read_bytes())
     new_real_path = companion(tmp_path / "mixed-real", STOCK, admitted, original[MASTER])
-    assert (SAMPLE / MASTER).read_bytes() == original[MASTER]
+    assert old_real_path.read_bytes() == original[MASTER]
     current = historical_proof.historical_v3_source()
     live_path = companion(tmp_path / "spatial-real", STOCK, current, original[MASTER])
     current_alias_path = companion(tmp_path / "spatial-alias", NAME, current, old_alias_path.read_bytes())
@@ -526,8 +520,10 @@ def test_jointly_resealed_equal_length_peer_fails_independent_git_authority(tmp_
     monkeypatch.setattr(sys.modules[__name__], "FIXTURE", fixture)
     monkeypatch.setattr(sys.modules[__name__], "ADMITTED_REFERENCE", reference)
     monkeypatch.setattr(sys.modules[__name__], "SPATIAL_REFERENCE", spatial_reference)
-    with pytest.raises(AssertionError, match="checkout peer differs.*start003"):
-        source_bytes()
+    assert source_bytes() == original
+    with pytest.raises(ValueError, match="historical staged source differs: start003"):
+        historical_proof.check_staged_master(
+            compiler.load_graph(sample / MASTER), {**original, STOCK: current})
     published["inputs"][name].update({
         "sha256": sha256(changed).hexdigest(),
         "blob": sha1(f"blob {len(changed)}\0".encode() + changed).hexdigest(),

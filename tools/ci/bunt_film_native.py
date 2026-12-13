@@ -722,20 +722,48 @@ def check_png(raw):
          and all(decoded[i*(1+WIDTH*3)]==0 for i in range(HEIGHT)),"invalid derived PNG pixels")
 
 
+def direct_payload(role,image):
+    # The single-cue film player stores the NWP in RCDATA and has no footer
+    # manifest. The source role fixes the envelope before any artifact is read.
+    if role=="generation11":
+        from film_pe import embedded_package
+        return embedded_package(image),b""
+    import nw05_export
+    return nw05_export.extract_embedded_package(image)
+
+
 def direct_program(source,image,*,allow_dev=False):
     """Rebuild the direct packet's source-selected records without invoking DXC."""
+    import nw03_compiler as compiler
+
+    source=Path(source)
+    raw,manifest=direct_payload(source.stem,image)
+    model=nwp.decode_package(raw,allow_dev=allow_dev)
+    versions=rs.load((Path(__file__).resolve().parents[2]/"tools/nw01/tool-version-identities.json").read_bytes())
+    version=model.capability.toolchain_dxc_version
+    need(version in versions["dxc"][compiler.PINNED_DXC_VERSION]["reported_versions"]
+         and model.capability.toolchain_identity=="dxc:"+version,"direct export requires genuine pinned Windows DXIL")
+    if source.stem=="generation11":
+        import theta_film_native
+        expected,generated=theta_film_native.generation11_program(source,model,version)
+    else:
+        expected,generated=_standalone_program(source,model,version,allow_dev)
+    need(expected==model,"direct artifact records or source/compiler identity differ from ordinary lowering")
+    return {"source_sha256":sha(Path(source).read_bytes()),"exe_sha256":sha(image),"package_sha256":sha(raw),
+        "manifest_sha256":sha(manifest),"package_bytes":len(raw),"exe_bytes":len(image),
+        "compiler_fingerprint":model.capability.compiler_fingerprint,
+        "shaders":[{"slot":i,"entry":shader.entry_point,"target":shader.target,"family":shader.family,
+             "group":list(shader.thread_group),"root_id":actual.root_signature_id,"hlsl":shader.hlsl}
+             for i,(shader,actual) in enumerate(zip(generated,model.shaders,strict=True),1)]}
+
+
+def _standalone_program(source,model,version,allow_dev):
     import nw03_compiler as compiler
     import nw05_export as export
     import nw05_optimizer as optimizer
     import nw06_raster as raster
     import nw13_film
 
-    raw,manifest=export.extract_embedded_package(image)
-    model=nwp.decode_package(raw,allow_dev=allow_dev)
-    versions=rs.load((Path(__file__).resolve().parents[2]/"tools/nw01/tool-version-identities.json").read_bytes())
-    version=model.capability.toolchain_dxc_version
-    need(version in versions["dxc"][compiler.PINNED_DXC_VERSION]["reported_versions"]
-         and model.capability.toolchain_identity=="dxc:"+version,"direct export requires genuine pinned Windows DXIL")
     document=compiler.load_graph(source)
     optimized=optimizer.optimize_graph(document)
     modes=export._generation_mode_map(optimized,export.ExportSettings(byte_ceiling=None))
@@ -776,13 +804,7 @@ def direct_program(source,image,*,allow_dev=False):
         need(not optimized.quantization,"direct unchanged SDF witness has unexpected quantization")
         expected=export._build_graph_derived_package(materialized,optimized,expected,report,
                  width=WIDTH,height=HEIGHT,dispatch_groups=dispatch.groups)
-    need(expected==model,"direct artifact records or source/compiler identity differ from ordinary lowering")
-    return {"source_sha256":sha(Path(source).read_bytes()),"exe_sha256":sha(image),"package_sha256":sha(raw),
-        "manifest_sha256":sha(manifest),"package_bytes":len(raw),"exe_bytes":len(image),
-        "compiler_fingerprint":model.capability.compiler_fingerprint,
-        "shaders":[{"slot":i,"entry":shader.entry_point,"target":shader.target,"family":shader.family,
-             "group":list(shader.thread_group),"root_id":actual.root_signature_id,"hlsl":shader.hlsl}
-             for i,(shader,actual) in enumerate(zip(generated,model.shaders,strict=True),1)]}
+    return expected,generated
 
 
 def require_trusted_helper(root,revision):
@@ -815,11 +837,10 @@ def ordinary_identity(zip_sha,image,fields,source_hashes,*,roles=DIRECT):
 
 def program_receipt(programs,images,*,roles=DIRECT):
     """Keep a bounded source/role identity, while replay consumes full HLSL."""
-    import nw05_export
     result={}
     need(set(programs)==set(images)==set(roles),"wrong direct program inventory")
     for role,program in programs.items():
-        raw,_=nw05_export.extract_embedded_package(images[role])
+        raw,_=direct_payload(role,images[role])
         model=nwp.decode_package(raw,allow_dev=False)
         need(program["exe_sha256"]==sha(images[role]) and program["package_sha256"]==sha(raw)
              and len(program["shaders"])==len(model.shaders),"direct program does not bind literal artifact")
@@ -854,22 +875,31 @@ def proof_for(slug):
     raise ValueError("unknown direct/linked raster subject: "+slug)
 
 
-def shipping_programs(sdk,sources,images,slug=rs.BUNT_FIXTURE):
+def shipping_programs(sdk,sources,images):
+    """Historical Bunt replay. Theta owns its cold canonical compiler separately."""
     env={k:os.environ[k] for k in ("PATH","TMPDIR","TEMP","TMP","SystemRoot","LANG","LC_ALL") if k in os.environ}
     env["PYTHONDONTWRITEBYTECODE"]="1"
     result=subprocess.run([sys.executable,"-B",str(sdk/HELPER),"_direct-program","--sources",str(sources),
-                           "--images",str(images),"--slug",slug],cwd=sdk,env=env,check=True,stdout=subprocess.PIPE,timeout=120)
+                           "--images",str(images),"--slug",rs.BUNT_FIXTURE],cwd=sdk,env=env,check=True,stdout=subprocess.PIPE,timeout=120)
     programs=rs.load(result.stdout)
-    need(type(programs) is dict and set(programs)==set(proof_for(slug).sources),"wrong independently lowered direct programs")
+    need(type(programs) is dict and set(programs)==set(SOURCE_FILES),"wrong independently lowered direct programs")
     return programs
 
 
 def export_direct(source,output,template,build,dxc):
     """Ordinary exporter; no package assembler, test payload or shader override."""
     import nw05_export
-    need(sys.platform=="win32" and template.is_file() and dxc.is_file(),"pinned Windows direct exporter required")
+    need(sys.platform=="win32" and dxc.is_file(),"pinned Windows direct exporter required")
+    if source.stem=="generation11":
+        import theta_film_native
+        return theta_film_native.export_generation11(source,output,dxc)
+    need(template is not None and template.is_file() and build is not None,"ordinary direct template and build required")
     settings=nw05_export.ExportSettings(byte_ceiling=None,player_template=str(template),specialized_build_root=str(build))
-    with nw05_export.bounded_ci_native_build():
+    jobs=nw05_export.CI_NATIVE_BUILD_JOBS
+    if source.stem=="wormhole":
+        from ci.runner_budget import build_slots
+        jobs=min(jobs,build_slots())
+    with nw05_export.bounded_ci_native_build(jobs):
         result=nw05_export.export_graph(source,output.with_suffix(".export"),settings=settings,dxc_executable=str(dxc))
     artifact=result.artifacts[nwp.COMMON_PROFILE_ID]
     need(type(artifact.executable_bytes) is bytes and artifact.executable_bytes,"ordinary direct executable missing")
@@ -960,7 +990,6 @@ def _failure_diagnostics(private,exc,capture,*,proof_role=ROLE):
 def produce(root,sdk,ident,cfg,dest,work,freeze,*,dxc,slug=rs.BUNT_FIXTURE,reader_cache=None):
     """All ordinary ZIPs already exist; the separate proof cannot replace them."""
     from whole_film_proof import windows_imports
-    import nw05_export
     case=proof_for(slug)
     archive=dest/case.archive
     stage="freeze ordinary ZIP";frozen=None;reader_record=None;direct=None;capture={}
@@ -1003,21 +1032,27 @@ def produce(root,sdk,ident,cfg,dest,work,freeze,*,dxc,slug=rs.BUNT_FIXTURE,reade
                 template=runtime/"staging/procedural_image_player/nw_procedural_image_player.exe"
                 need(template.is_file() and not template.is_symlink(),"missing ordinary direct player template")
                 image_folder=private/"direct";image_folder.mkdir()
-                env={k:v for k,v in os.environ.items() if k not in ("PYTHONPATH","PYTHONHOME")}
-                env["PYTHONDONTWRITEBYTECODE"]="1"
-                for role,source in case.sources.items():
-                    subprocess.run([sys.executable,"-B",str(shipping/HELPER),"_export-direct","--source",str(sources/source),
-                        "--output",str(image_folder/(role+".exe")),"--template",str(template),"--build",str(private/"direct-build"),
-                        "--dxc",str(dxc)],cwd=shipping,env=env,check=True,timeout=360)
-                images={role:(image_folder/(role+".exe")).read_bytes() for role in case.sources}
-                programs=shipping_programs(shipping,sources,image_folder,slug)
+                if slug=="theta":
+                    import theta_film_native
+                    images,programs=theta_film_native.direct_proof(root,ident["source"],sources,dxc=dxc,template=template)
+                    for role,image in images.items():(image_folder/(role+".exe")).write_bytes(image)
+                else:
+                    # Bunt's three specialized exports reuse one mutable build tree.
+                    env={k:v for k,v in os.environ.items() if k not in ("PYTHONPATH","PYTHONHOME")}
+                    env["PYTHONDONTWRITEBYTECODE"]="1"
+                    for role,source in case.sources.items():
+                        subprocess.run([sys.executable,"-B",str(shipping/HELPER),"_export-direct","--source",str(sources/source),
+                            "--output",str(image_folder/(role+".exe")),"--template",str(template),"--build",str(private/"direct-build"),
+                            "--dxc",str(dxc)],cwd=shipping,env=env,check=True,timeout=360)
+                    images={role:(image_folder/(role+".exe")).read_bytes() for role in case.sources}
+                    programs=shipping_programs(shipping,sources,image_folder)
                 direct=program_receipt(programs,images,roles=case.sources)
                 need({k:v["source_sha256"] for k,v in direct.items()}==frozen["direct_source_sha256"],
                      "direct exports differ from frozen linked child sources")
                 packages={}
                 for role,image in images.items():
                     packages[role]=private/(role+".nwp")
-                    packages[role].write_bytes(nw05_export.extract_embedded_package(image)[0])
+                    packages[role].write_bytes(direct_payload(role,image)[0])
                 packages["mixed"]=private/"mixed.nwp";packages["mixed"].write_bytes(mixed)
                 need({k:filehash(v) for k,v in packages.items()}==
                      {**{k:v["package_sha256"] for k,v in direct.items()},"mixed":frozen["package_sha256"]},
@@ -1149,7 +1184,6 @@ def check_failure(body,files,frozen,*,proof_role=ROLE,frame_limit=NATIVE_FRAME_C
 def verify(root,ident,cfg,archive,frozen,raw,sources,work,replay,slug=rs.BUNT_FIXTURE):
     """Independent host: source replay and receipt checks, no delivered PE execution."""
     from whole_film_proof import windows_imports
-    import nw05_export
     from raster_shader_verify import RasterShaderReplay
     require_trusted_helper(root,ident["source"])
     case=proof_for(slug)
@@ -1175,20 +1209,25 @@ def verify(root,ident,cfg,archive,frozen,raw,sources,work,replay,slug=rs.BUNT_FI
     measured=reader_contract._reader_record(reader_files,reader_contract.reader_sources(root,ident["source"]),cfg,
                                             record["build_elapsed_ms"],windows_imports(reader))
     need(exact(record,measured),"stock reader source, toolchain, headers, overlay or executable identity differs")
-    images=work/"direct";images.mkdir()
-    for role,name in case.executables.items():(images/(role+".exe")).write_bytes(files[name])
-    sdk=work/"shipping"
-    rs.git(root,"-c","core.autocrlf=false","worktree","add","--detach",str(sdk),ident["source"])
-    try:
-        need(rs.git(sdk,"rev-parse","HEAD").decode().strip()==ident["source"],"wrong direct replay checkout")
-        programs=shipping_programs(sdk,sources,images,slug)
-    finally:rs.git(root,"worktree","remove","--force",str(sdk))
-    direct=program_receipt(programs,{role:files[name] for role,name in case.executables.items()},roles=case.sources)
+    images={role:files[name] for role,name in case.executables.items()}
+    if slug=="theta":
+        import theta_film_native
+        _,programs=theta_film_native.direct_proof(root,ident["source"],sources,images=images)
+    else:
+        folder=work/"direct";folder.mkdir()
+        for role,image in images.items():(folder/(role+".exe")).write_bytes(image)
+        sdk=work/"shipping"
+        rs.git(root,"-c","core.autocrlf=false","worktree","add","--detach",str(sdk),ident["source"])
+        try:
+            need(rs.git(sdk,"rev-parse","HEAD").decode().strip()==ident["source"],"wrong direct replay checkout")
+            programs=shipping_programs(sdk,sources,folder)
+        finally:rs.git(root,"worktree","remove","--force",str(sdk))
+    direct=program_receipt(programs,images,roles=case.sources)
     need(exact(body["direct"],direct) and {k:v["source_sha256"] for k,v in direct.items()}==frozen["direct_source_sha256"],
          "direct exports disagree with exact linked sources or source-selected programs")
     shader_replay=RasterShaderReplay(replay)
     for role,program in programs.items():
-        model=nwp.decode_package(nw05_export.extract_embedded_package(files[case.executables[role]])[0],allow_dev=False)
+        model=nwp.decode_package(direct_payload(role,files[case.executables[role]])[0],allow_dev=False)
         for row,shader in zip(program["shaders"],model.shaders,strict=True):
             shader_replay.verify(hlsl=row["hlsl"],slot=row["slot"],actual_dxil=shader.blob,entry_point=row["entry"],
                                   target=row["target"],thread_group=row["group"],family=row["family"])
@@ -1209,12 +1248,22 @@ def main():
     probe=sub.add_parser("_direct-program")
     probe.add_argument("--sources",type=Path,required=True);probe.add_argument("--images",type=Path,required=True)
     probe.add_argument("--slug",choices=(rs.BUNT_FIXTURE,"theta"),default=rs.BUNT_FIXTURE)
+    probe.add_argument("--result",type=Path)
+    probe.add_argument("--generation11-only",action="store_true")
     build=sub.add_parser("_export-direct")
-    for name in ("source","output","template","build","dxc"):build.add_argument("--"+name,type=Path,required=True)
+    for name in ("source","output","dxc"):build.add_argument("--"+name,type=Path,required=True)
+    for name in ("template","build"):build.add_argument("--"+name,type=Path)
     args=parser.parse_args()
     if args.command=="_direct-program":
-        print(json.dumps({role:direct_program(args.sources/source,(args.images/(role+".exe")).read_bytes())
-                          for role,source in proof_for(args.slug).sources.items()},separators=(",",":"),allow_nan=False))
+        need((args.result is not None)==(args.slug=="theta") and
+             (not args.generation11_only or args.slug=="theta"),"wrong direct replay mode")
+        sources=proof_for(args.slug).sources
+        if args.generation11_only:sources={"generation11":sources["generation11"]}
+        encoded=json.dumps({role:direct_program(args.sources/source,(args.images/(role+".exe")).read_bytes())
+                            for role,source in sources.items()},separators=(",",":"),allow_nan=False)
+        if args.result is None:print(encoded)
+        else:
+            with args.result.open("xb") as file:file.write(encoded.encode())
     else:export_direct(args.source,args.output,args.template,args.build,args.dxc)
 
 

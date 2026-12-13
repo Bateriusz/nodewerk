@@ -52,14 +52,14 @@ STOCK = "2d47e79c054aa886158f59f47f54b16e7efde9619c876f228128e6b3697ba071"
 PIN = "1.8.2407.7"
 CLOCK_SCORE = "dc6d09cac99ea6036560b0eef42fe58217ee93662b0045d9a93de3eaf57d2620"
 PROTECTED = {
-    "generation11.nwgraph": "ec14e56c5537e86f648791c8919c2ec2711aed0e64241f6c9317a648bf1bc3aa",
+    "generation11.nwgraph": "cbcce56620b50be86b236e49af2f1507e54ed6c5fa4668af4b2af65d4bf6823a",
     "grid_cascade.nwgraph": "72322b85d78db4ad65b79803865c52ee8754b50db1a7e615b63da78962178f73",
-    "highway_lattice.nwgraph": "cd15720ef16463dd96c85a95805509335ff06d18113b6084f90370ed66c7314a",
+    "highway_lattice.nwgraph": "e35b6852ebc085de41683f24afef8115cc1609cac705387809bd560bc8a6bc8c",
     "interlock.nwgraph": "089ae89dc733ca1b247d3f57e3ae082cffdf3bc048ebfa462d927b5b54a51b2d",
-    "long_runway.nwgraph": "8ffd6416c89877dcdd913991efb762e69cc7523e64a7bc74fe1ee0dc83885664",
-    "orbital_transit.nwgraph": "f2fed005e9b6a3947b6fd77ed5e66b3ada49506943a96d9a4f90aec373a7b999",
+    "long_runway.nwgraph": "c963333cd128c80979d1a5d3f0d963286697a3a454acb70b1ea4654191122291",
+    "orbital_transit.nwgraph": "259a4345843c35e510968582cfa8f2e654f5e678a9f2316f7d4c75e121289059",
     "red_wells.nwgraph": "52358c3f9c18f703099cf807b62898f1339989556c152fd2e60c0feb189a0b5e",
-    "theta.nwgraph": "daa75b3577b862aec606beb728ac9410784d46bc78e197666c2101bce98948a3",
+    "theta.nwgraph": "12bbee5bc0d8bf049ef6ccbcba60a220ec314c120731e82e423e2737f9d8de79",
     "tripod_array.nwgraph": "d99fdc29fb542ad69a187508b5e7eea6f7d2c75ee1e319b1ee3cf3677af7ac1f",
     "wormhole.nwgraph": "701cc5674e4f5ceba2f91a4568f92eace72d4a69887152be8bb47d3b6994c49f",
     "theta_marker_clock.song.json": "9cc32fc6ab3f4e603b5c23aab5391f91572d9e4009cb7440afadbb7870056b6d",

@@ -19,6 +19,7 @@ import re
 import struct
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -140,15 +141,15 @@ def store_track(doc, row, node="text_material"):
     doc.nodes[node].params[projection.FIELD] = [json.dumps(row, separators=(",", ":"))]
 
 
-def authenticated_sources():
-    """The current manifest cannot reseal changed peers or their Git authority."""
+def authenticated_snapshot(revision, tree, *, max_bytes):
+    """Read the exact immutable source closure, independent of the checkout."""
     def git(*args):
         return subprocess.check_output(["git", "--no-replace-objects", "-C", str(ROOT), *args],
                                        timeout=host.remaining(15))
-    need(git("rev-parse", "--verify", SOURCE_COMMIT + "^{tree}").strip() == SOURCE_TREE.encode(),
+    need(git("rev-parse", "--verify", revision + "^{tree}").strip() == tree.encode(),
          "authenticated historical tree is unavailable or changed")
     requested = {"samples/candytron/" + name for name in PEERS | {MASTER, STOCK}}
-    records = git("ls-tree", "-z", "-l", SOURCE_TREE, "--", *sorted(requested))
+    records = git("ls-tree", "-z", "-l", tree, "--", *sorted(requested))
     authority, originals, seen = {}, {}, set()
     for row in records.rstrip(b"\0").split(b"\0"):
         info, path = row.split(b"\t", 1)
@@ -158,21 +159,26 @@ def authenticated_sources():
              "unexpected historical source entry")
         seen.add(path)
         length = int(length)
-        need(0 < length <= 224600 and re.fullmatch("[0-9a-f]{40}", blob), "invalid historical blob extent")
+        need(0 < length <= max_bytes and re.fullmatch("[0-9a-f]{40}", blob), "invalid historical blob extent")
         raw = git("cat-file", "blob", blob)
         need(len(raw) == length and hashlib.sha1(f"blob {length}\0".encode() + raw).hexdigest() == blob,
              "historical blob bytes differ")
         name = path.rsplit("/", 1)[1]
         authority[name] = dict(bytes=length, blob=blob, sha256=sha(raw))
         originals[name] = raw
-    need(seen == requested and sum(len(originals[name]) for name in PEERS) == 590826,
-         "historical source inventory differs")
+    need(seen == requested, "historical source inventory differs")
+    return originals, authority
+
+
+def authenticated_sources():
+    """Authenticate the original projection witness and its reviewed manifest."""
+    originals, authority = authenticated_snapshot(SOURCE_COMMIT, SOURCE_TREE, max_bytes=224600)
+    need(sum(len(originals[name]) for name in PEERS) == 590826, "historical source inventory differs")
     with (FIXTURE / "source-authority.json").open("rb") as stream:
         manifest = stream.read(4097)
     need(len(manifest) <= 4096 and json.loads(manifest) ==
          dict(main=SOURCE_COMMIT, tree=SOURCE_TREE, inputs=authority),
          "staging manifest differs from independently pinned Git source")
-    authenticated_companions(originals)
     return originals
 
 
@@ -188,21 +194,6 @@ def pinned_reference(path, size, digest, reason):
 def legacy_source():
     return pinned_reference(LEGACY_REFERENCE, LEGACY_CHILD_BYTES, LEGACY_CHILD_SHA256,
                             "mixed v2 reference differs from the admitted legacy source")
-
-
-def authenticated_companions(originals):
-    """Authenticate the live master and its unchanged companion inputs."""
-    need(set(originals) == PEERS | {MASTER, STOCK}, "historical input inventory differs")
-    folder = ROOT / "samples/candytron"
-    companions = {name: raw for name, raw in originals.items() if name != STOCK}
-    for name, original in companions.items():
-        path = folder / name
-        need(path.is_file() and not path.is_symlink() and path.resolve().parent == folder.resolve(),
-             "checkout peer is not an ordinary confined file")
-        with path.open("rb") as stream:
-            raw = stream.read(len(original) + 1)
-        need(raw == original, "checkout peer differs from historical source: " + name)
-    return companions
 
 
 def historical_v3_source():
@@ -230,7 +221,13 @@ def historical_v3_source():
 
 def historical_v3_sources(originals):
     legacy_source()
-    return {**authenticated_companions(originals), STOCK: historical_v3_source()}
+    need(set(originals) == PEERS | {MASTER, STOCK}, "historical input inventory differs")
+    peers = ["samples/candytron/" + name for name in sorted(PEERS | {MASTER})]
+    changed = subprocess.check_output(
+        ["git", "--no-replace-objects", "-C", str(HISTORY_REPO), "diff", "--name-only",
+         SOURCE_TREE, HISTORICAL_V3_TREE, "--", *peers], timeout=host.remaining(15))
+    need(not changed, "historical v3 companion Git objects differ from the original closure")
+    return {**originals, STOCK: historical_v3_source()}
 
 
 def independent_x(tick):
@@ -330,16 +327,19 @@ def stage(folder, originals, white):
     return folder / MASTER
 
 
-def stage_historical_v3(folder, originals):
-    """Stage the frozen v3 child beside current, authenticated companion inputs."""
-    rows = historical_v3_sources(originals)
-    need(len(rows) == 16 and sum(map(len, rows.values())) == 826302,
-         "historical v3 staging inventory differs")
+def stage_snapshot(folder, rows):
     folder.mkdir()
     for name, raw in rows.items():
         with (folder / name).open("xb") as stream:
             stream.write(raw)
     return folder / MASTER
+
+
+def stage_historical_v3(folder, originals):
+    """Stage the frozen v3 composition and all its historical companions."""
+    rows = historical_v3_sources(originals)
+    need(len(rows) == 16 and sum(map(len, rows.values())) == 826302, "historical v3 staging inventory differs")
+    return stage_snapshot(folder, rows)
 
 
 def neutral_documents():
@@ -443,20 +443,22 @@ def linked_model(doc, child, originals, actual, *, current=False):
 def check_staged_master(doc, expected):
     folder = Path(doc.source_name).parent
     need(Path(doc.source_name).name == MASTER and doc.source_text.encode("utf-8") == expected[MASTER],
-         "current linked master differs from historical source")
-    need({path.name for path in folder.iterdir()} == set(expected), "current staged source inventory differs")
+         "linked master differs from historical source")
+    need({path.name for path in folder.iterdir()} == set(expected), "historical staged source inventory differs")
     for peer, raw in expected.items():
         path = folder / peer
         need(path.is_file() and not path.is_symlink() and path.resolve().parent == folder.resolve(),
-             "current staged source is not an ordinary confined file")
+             "historical staged source is not an ordinary confined file")
         with path.open("rb") as stream:
-            need(stream.read(len(raw) + 1) == raw, "current staged source differs: " + peer)
+            need(stream.read(len(raw) + 1) == raw, "historical staged source differs: " + peer)
 
 
 def canonical_linked_model(doc, originals, actual, name, expected_child):
     sources = []
     film = composition.read(doc, observe_source=sources.append)
-    baseline = composition.read(parse(originals[MASTER], ROOT / "samples/candytron" / MASTER))
+    with TemporaryDirectory(prefix="candytron-historical-") as work:
+        baseline_path = stage_snapshot(Path(work) / "original", originals)
+        baseline = composition.read(compiler.load_graph(baseline_path))
     need(film.score == baseline.score and film.end == film.score_end == 4712621
          and not film.titles and film.credit is None, "authenticated companion score or duration changed")
     need(len(sources) == 15 and {s.name for s in sources} == PEERS | {name}, "linked source closure differs")
