@@ -198,13 +198,20 @@ class BoundedCommandFailure(RuntimeError):
 class OwnedBuilds:
     """Explicit absolute owner envelope and per-phase cutoffs; no defaults."""
 
-    def __init__(self, owner_work, configure_work, build_work, cleanup, *, clock=time.monotonic):
+    def __init__(self, owner_work, configure_work, build_work, cleanup, *, clock=time.monotonic,
+                 hard_end=None):
         values = (owner_work, configure_work, build_work, cleanup)
         if not all(math.isfinite(seconds) and seconds > 0 for seconds in values):
             raise ValueError("invalid explicit owned build bounds")
         self.clock = clock
-        self.work_end = clock() + owner_work
+        start = clock()
+        self.work_end = start + owner_work
         self.hard_end = self.work_end + cleanup
+        if hard_end is not None:
+            if not math.isfinite(hard_end) or hard_end - cleanup <= start:
+                raise ValueError("expired or invalid absolute owned build cutoff")
+            self.work_end = min(self.work_end, hard_end - cleanup)
+            self.hard_end = min(self.hard_end, hard_end)
         self.configure_work, self.build_work, self.cleanup = configure_work, build_work, cleanup
         if not math.isfinite(self.hard_end) or self.hard_end <= self.work_end:
             raise ValueError("unrepresentable absolute owned build bounds")
@@ -212,15 +219,21 @@ class OwnedBuilds:
     def family(self):
         return bounded_build.BuildFamily(clock=self.clock)
 
-    def call(self, name, family, args, *, cwd, env, phase, emit=None):
+    def call(self, name, family, args, *, cwd, env, phase, emit=None, emit_stderr=None, timeout=None):
         if phase not in {"source", "configure", "build"}:
             raise ValueError("unknown owned build phase")
         cap = min(self.configure_work, 30) if phase == "source" else (
             self.configure_work if phase == "configure" else self.build_work)
+        if timeout is not None:
+            if not math.isfinite(timeout) or timeout <= 0:
+                raise ValueError("invalid owned command timeout")
+            cap = min(cap, timeout)
         start = self.clock()
         end = min(start + cap, self.work_end)
         window = bounded_build.Window(end, end + self.cleanup, self.hard_end, self.cleanup)
         options = {} if emit is None else {"emit": emit}
+        if emit_stderr is not None:
+            options["emit_stderr"] = emit_stderr
         print(f"START CI {name} work={max(0.0, end - start):.3f}s cleanup={self.cleanup:.3f}s", flush=True)
         try:
             result = bounded_build.run_command(name, args, cwd=cwd, env=env, family=family,

@@ -93,7 +93,8 @@
     "tests/test_nw06_retained_film.py::test_sampled_master_preserves_predecessors_and_owns_the_terminal_bank": "Exact Debris 15704 source identity, historical range permutation and complete authored-film adoption. Neutral RDL4 raw ownership and sampler controls stay mandatory.",
     "tests/test_nw06_retained_clothing.py::test_sampled_15704_preserves_all_ordered_material_triangles": "Exact Debris 15704 source identity, historical range permutation and complete authored-film adoption. Neutral RDL4 raw ownership and sampler controls stay mandatory.",
     "tests/test_nw06_retained_sampled_recipe_source.py::test_material_receiver_windows": "Explicit authored Debris material 15704 comparison and Windows source qualification. The neutral renderer9 proof remains mandatory.",
-    "tests/test_nw06_groups_source.py::test_exact_source_group_inputs_and_identity": "Theta final project branches 586 and 585, authenticated project inputs, ordered source transforms and source-only controls."
+    "tests/test_nw06_groups_source.py::test_exact_source_group_inputs_and_identity": "Theta final project branches 586 and 585, authenticated project inputs, ordered source transforms and source-only controls.",
+    "tests/test_ci_film_local_windows.py::test_release_and_choice_windows": "Explicit PR-only original gallery package staging and nonrendering Windows Release, PS 5.1 and selection controls. Neutral custody and device logic stay mandatory."
   },
   "nodes": {
     "tests/test_nw06_raster_lighting.py::test_native_legacy_point_and_instanced_directional_digests_are_unchanged[samples/candytron-opening/bunt.nwgraph-7277003fe7d16384644ac964ee58d3d2320d85c445b050b2eab2b8350e5f7be9]": "Frozen actual Candytron/Bunt source digests; preserve the neutral procedural_scene case.",
@@ -113,6 +114,7 @@
     "tests/test_ci_bunt_film_native.py::test_theta_release_compares_both_cut_sides_and_overlay_with_first_failure",
     "tests/test_ci_bunt_film_native.py::test_theta_release_cut_sources_and_exact_overlay",
     "tests/test_ci_channels15_groups.py::test_two_group_source_and_neutral_windows",
+    "tests/test_ci_film_local_windows.py::test_release_and_choice_windows",
     "tests/test_ci_native_uhd_smoke.py::test_independent_smoke_reopens_both_ordinary_exported_packages",
     "tests/test_ci_native_uhd_smoke.py::test_qualification_checks_external_digest_and_exact_members",
     "tests/test_ci_native_uhd_smoke.py::test_qualification_rejects_resealed_memory_ceiling",

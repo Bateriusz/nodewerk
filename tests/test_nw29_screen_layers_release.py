@@ -154,7 +154,7 @@ def test_subtract_rgb_codes_coverage_and_admission():
         row["offset_q16"] = [value * 256 for value in codes]
         layers = screen.parse(binding, 16)
         for rgb in ((Fraction(3, 5), Fraction(2, 5), Fraction(1, 4)), (-1, 2, Fraction(1, 2))):
-            expected = tuple(max(0, min(1, max(0, value)) - Fraction(factor, 255))
+            expected = tuple(max(0, min(1, value) - Fraction(factor, 255))
                              for value, factor in zip(rgb, codes, strict=True))
             assert screen.apply_pixel(layers, rgb, 1, 0, 4, 1, 0) == pytest.approx(expected, abs=1e-14)
             for x in (0, 3):
@@ -212,3 +212,34 @@ def test_subtract_edit_reopen_linked_clock_and_role_version(tmp_path):
     changed_child = compiler.load_graph(child)
     with pytest.raises(ValueError, match="screen_layers requires Common"):
         film.emit_reconstruction(changed_child, changed_child.nodes["film"], entry_point="CSMain")
+    with pytest.raises(ValueError, match="screen_layers requires Common"):
+        film.compile_inline_ray_payload(changed_child, tmp_path / "inline.nwp", None)
+    with pytest.raises(compiler.CompilerError, match="film package admission failed") as failure:
+        compiler.compile_package(child, tmp_path / "leaf.nwp", document=changed_child)
+    assert failure.value.diagnostics[0]["message"] == "screen_layers requires the ordinary linked-film export"
+
+
+def test_subtract_neutral_observer_reference(tmp_path):
+    import screen_layer_subtract_native as native
+
+    renderers = {}
+    for arm in native.ARMS:
+        graph = tmp_path / (arm + ".nwgraph")
+        graph.write_bytes(native.source_bytes(arm))
+        document, program, _, lowering = native.observer(graph)
+        assert program.end == program.score_end == 3000
+        assert [s.entry_point for s in lowering[5]] == ["CSMain", "FilmPrepare", "FilmRefit", "FilmCompose"]
+        renderers[arm] = film.FrameOracle(document, document.nodes["film"])
+
+    for tick in (0, 599, 600, 2999):
+        region = (39, 43, 41, 44)
+        base, depth, _ = renderers["off"].sample(tick, region)
+        assert base[0] > 1 and base[4] > 1
+        compared = []
+        for arm in native.ARMS[1:]:
+            after, actual_depth, _ = renderers[arm].sample(tick, region)
+            assert actual_depth == depth
+            assert after[:4] == base[:4] and after[7] == 1
+            assert after[4:7] == pytest.approx(native.rgb_reference(base[4:7], tick, arm), abs=1e-14)
+            compared.append(after[4:7])
+        assert compared[0] != compared[1]

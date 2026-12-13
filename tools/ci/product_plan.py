@@ -16,6 +16,10 @@ import release_samples
 
 SHA = re.compile(r"[0-9a-f]{40}")
 PROFILES = ("none", "production", "film-small", "film-inspection", "film-native", "compact", "gpu", "work-graphs", "audio", "examples")
+FILM_LOCAL = "film-local"
+FILM_LOCAL_CALLER = ".github/workflows/rtx-artifacts.yml"
+FILM_LOCAL_TARGETS = ("sample.nw45-stairwell", "sample.candytron", "sample.debris-village-study", "sample.theta")
+ACTION_ID = re.compile(r"[1-9][0-9]{0,19}")
 GROUPS = ("portable", "cpu", "release", "canonical", "studio", "geometry", "compact", "gpu", "work_graphs", "core", "film", "inspection", "native", "reconstruction")
 JOBS = {"portable-contracts": ("portable",), "cpu-reference": ("cpu",),
         "windows-production": ("release",), "windows-authoring": ("studio","geometry","compact","reconstruction"),
@@ -330,12 +334,37 @@ def nw23_policy(event,raw):
             and (pr.get("base") or {}).get("ref")=="main")
 
 
+def film_local_selection(production_run, production_attempt, *, pr="0", source_ref="refs/heads/main"):
+    if type(pr) is not str or type(source_ref) is not str:
+        raise ValueError("invalid film-local source selection")
+    if pr != "0":
+        if (not ACTION_ID.fullmatch(pr) or not source_ref.startswith("refs/heads/")
+                or source_ref in ("refs/heads/", "refs/heads/main")
+                or production_run != "" or production_attempt != ""):
+            raise ValueError("film-local PR requires its branch and no Production inputs")
+        return {"pr": pr, "source_ref": source_ref, "targets": list(FILM_LOCAL_TARGETS)}
+    if source_ref != "refs/heads/main" or not all(type(value) is str and ACTION_ID.fullmatch(value)
+                                                  for value in (production_run, production_attempt)):
+        raise ValueError("film-local main requires canonical Production run and attempt IDs")
+    return {"production_run": production_run, "production_attempt": production_attempt,
+            "targets": list(FILM_LOCAL_TARGETS)}
+
+
 def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, nw23_head=None, legacy_demo=False,
-         neutral_qualification=False):
+         film_local=None, neutral_qualification=False):
     if (event not in EVENTS or not isinstance(paths,(list,tuple)) or not all(type(p) is str for p in paths)
             or not isinstance(revision,str) or not isinstance(tree,str) or not SHA.fullmatch(revision)
-            or not SHA.fullmatch(tree) or profile not in PROFILES or base is not None and (not isinstance(base,str) or not SHA.fullmatch(base))):
+            or not SHA.fullmatch(tree) or profile not in (*PROFILES, FILM_LOCAL)
+            or base is not None and (not isinstance(base,str) or not SHA.fullmatch(base))):
         raise ValueError("invalid checkout identity or profile")
+    if profile == FILM_LOCAL:
+        if (event != "workflow_dispatch" or paths or base is not None or bad_diff or nw23_head or legacy_demo
+                or type(film_local) is not dict or film_local != film_local_selection(
+                    film_local.get("production_run", ""), film_local.get("production_attempt", ""),
+                    pr=film_local.get("pr", "0"), source_ref=film_local.get("source_ref", "refs/heads/main"))):
+            raise ValueError("film-local requires an exact candidate dispatch and its fixed target manifest")
+    elif film_local is not None:
+        raise ValueError("Production selection is reserved for film-local")
     # Neutral authored content does not broaden or replace historical products.
     # Shared/runtime edits keep the old matrix and independently add the proof.
     neutral_paths={p for p in paths if p!=production_targets.WHOLE_FILM_FIXTURE_DOC
@@ -414,7 +443,7 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
         groups["portable"] = True
         for k in {"production":["native"], "film-small":["film","cpu"], "film-inspection":["inspection"],
                 "film-native":["native"], "gpu":["gpu","canonical"], "work-graphs":["work_graphs"],
-                "compact":["compact","canonical"], "audio":["core"], "examples":["core"]}[profile]:
+                "compact":["compact","canonical"], "audio":["core"], "examples":["core"], FILM_LOCAL:()}[profile]:
             groups[k] = True
     whole_film = (event!="workflow_dispatch" or profile=="none") and (
         bool(fixture_neutral) or fallback or any(
@@ -431,6 +460,9 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
     all_samples=fallback and not (event=="pull_request" and isolated_sample and not bad_diff and not result.error)
     film_samples=release_samples.select(release_catalog,paths,comprehensive=all_samples,
                                        explicit=(event=="workflow_dispatch" and profile!="none"))
+    if profile == FILM_LOCAL:
+        film_samples = {}
+        targets = []
     if not (event=="workflow_dispatch" and profile!="none"):
         film_samples.update((slug,release_catalog[slug]) for slug in removed.values())
     # Owner policy: ordinary integration qualifies the reusable engine. The
@@ -471,6 +503,8 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
     release_template=any(groups[k] for k in ("canonical","studio","geometry","compact","film","inspection","native","reconstruction"))
     groups["release"] = release_template or cube_player
     jobs = {j:any(groups[k] for k in keys) for j,keys in JOBS.items()}
+    if profile == FILM_LOCAL:
+        jobs["windows-production"] = True
     nw45_rounded_rect = (legacy_demo and not (event=="workflow_dispatch" and profile!="none") and
         NW45_ROUNDED_RECT_SOURCE in release_catalog.get("nw45-stairwell", {}).get("inputs", {}) and
         (all_samples or any(_matches(path,NW45_OBSERVER_INPUTS) for path in paths)))
@@ -496,6 +530,8 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
             # Applies equally to current integration and explicit GPU artifact
             # delivery; older source planners retain their original contract.
             record["nw11_specialized_policy"] = NW11_SPECIALIZED_POLICY
+    if profile == FILM_LOCAL:
+        record["film_local"] = film_local
     if engine_only:
         # Explicit, source-bound policy; historical plans keep their evidence requirements.
         record["hosted_render_policy"] = "bounded-v1"
@@ -586,6 +622,23 @@ def runner_event():
         return json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
     return None
 
+
+def observed_film_local(event, source, raw, env):
+    inputs = raw.get("inputs") if isinstance(raw, dict) else None
+    caller_repository = raw.get("repository") if isinstance(raw, dict) else None
+    repository = env.get("GITHUB_REPOSITORY", "")
+    source_ref = env.get("GITHUB_REF", "")
+    if (event != "workflow_dispatch" or type(inputs) is not dict or inputs.get("profile") != FILM_LOCAL
+            or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository)
+            or env.get("GITHUB_WORKFLOW_REF") != f"{repository}/{FILM_LOCAL_CALLER}@{source_ref}"
+            or not source_ref.startswith("refs/heads/") or source != env.get("GITHUB_SHA")
+            or type(caller_repository) is not dict or caller_repository.get("full_name") != repository
+            or inputs.get("source") != source
+            or inputs.get("qualified_run", "") != ""):
+        raise ValueError("film-local is restricted to an exact RTX Artifacts branch dispatch")
+    return film_local_selection(inputs.get("production_run", ""), inputs.get("production_attempt", ""),
+                                pr=inputs.get("pr", "0"), source_ref=source_ref)
+
 def facts():
     """Trusted runner trigger, not a caller-provided plan or a job output."""
     if os.environ.get("GITHUB_ACTIONS")=="true":
@@ -594,6 +647,9 @@ def facts():
         base=head=None;profile="none"
         if event=="pull_request":
             pr=raw["pull_request"];base=pr["base"]["sha"];head=pr["head"]["sha"]
+            labels=[item.get("name", "") for item in pr.get("labels", []) if isinstance(item, dict)]
+            if "deliver:" + FILM_LOCAL in labels or raw.get("label", {}).get("name") == "deliver:" + FILM_LOCAL:
+                raise ValueError("film-local is not a PR label or qualification profile")
             if raw.get("action")=="ready_for_review":
                 # Selection is data on the explicit qualification event. Label
                 # changes themselves never start the integration workflow.
@@ -610,6 +666,10 @@ def facts():
             inputs=raw.get("inputs") or {}
             expected=inputs.get("source") or expected
             profile=inputs.get("profile") or "none"
+            if profile == FILM_LOCAL:
+                observed_film_local(event, expected, raw, os.environ)
+            elif any(inputs.get(name, "") != "" for name in ("production_run", "production_attempt")):
+                raise ValueError("Production selection is reserved for film-local")
             if not inputs.get("source") and profile == "none":
                 # Direct CI only: reject before the plan emits any job outputs.
                 # The exact source/coverage plan and explicit deliveries stay unchanged.
@@ -618,6 +678,8 @@ def facts():
         # Reproducible local entry point: explicitly supply the original event.
         event=os.environ["EVENT"];expected=os.environ["EXPECTED_SHA"];base=os.environ.get("BASE_SHA") or None
         head=os.environ.get("PR_HEAD_SHA") or None;profile=os.environ.get("PROFILE") or "none"
+        if profile in (FILM_LOCAL, "deliver:" + FILM_LOCAL):
+            raise ValueError("film-local requires the original exact RTX branch dispatch")
     if event not in EVENTS or not SHA.fullmatch(expected):raise ValueError("unsupported trigger or expected source")
     if event=="pull_request":
         profile=profile.removeprefix("deliver:") if profile.startswith("deliver:") else "none"
@@ -628,6 +690,7 @@ def observed(context, *, conservative=False):
     event,expected,base,head,profile=context
     rev=git("rev-parse","HEAD");tree=git("rev-parse","HEAD^{tree}")
     if rev!=expected:raise ValueError("checkout does not match the independently requested source")
+    local = observed_film_local(event, rev, runner_event(), os.environ) if profile == FILM_LOCAL else None
     paths=[];err=None;observed_nw23=None
     if event=="pull_request":
         raw=runner_event()
@@ -658,7 +721,7 @@ def observed(context, *, conservative=False):
             # Only a diff failure after authentication/continuity keeps the required proof.
             err=DIFF_FALLBACK
     return make(event,paths,rev,tree,base if base and SHA.fullmatch(base) else None,profile,
-                bad_diff=err,nw23_head=observed_nw23,neutral_qualification=nw56_qualification(context))
+                bad_diff=err,nw23_head=observed_nw23,film_local=local, neutral_qualification=nw56_qualification(context))
 
 def check(plan):
     context=facts();expected=observed(context)
@@ -713,6 +776,9 @@ def require_job(plan,needs,name):
                 raise ValueError(f"{name}: missing or invalid {role} physical-only allocation")
     payloads=[]
     if name=="windows-production":
+        if plan.get("delivery") == FILM_LOCAL:
+            payloads.extend((("film_local_archive", "film_local_id"), ("film_local_index", None),
+                             ("film_local_launcher", None)))
         if plan["groups"]["native"] and not plan["jobs"].get("windows-production-native"):
             payloads.append(("product",None))
         if plan["cube_player"]:
