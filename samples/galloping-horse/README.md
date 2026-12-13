@@ -2,7 +2,7 @@
 
 At dawn, a deep-bay horse crosses a mixed-grass prairie backed by eroded sandstone. The camera drops to hoof height, accelerates with the gait and pulls out across the draw. Coyotes work the far bank, vultures quarter the air and dry brush rolls off the trail. The later movements pass through cottonwood shade and a squall before drawing back into moonlight.
 
-**Reauthoring study:** this revision replaces the opening 73 seconds, including the main animal's torso, light, terrain dressing, camera and secondary wildlife. The other three acts and their weather remain the previous production, not final redesigned scenes. The original delivery/evidence stays pinned at [the comparison revision](https://github.com/Bateriusz/nodewerk/tree/0d9c0c10616e6987673c65b8fe811d234d894d1b/samples/galloping-horse).
+**Full-clock reauthoring study:** all four acts have new editable body contour, environment, secondary wildlife, materials, lighting and camera tracks. The proven planted motion control, clock, and original procedural NW-24 audio remain unchanged. The entire edit is technically reproducible, but this is not final photoreal likeness or Windows/RTX acceptance. The original delivery and evidence stay pinned at [the comparison revision](https://github.com/Bateriusz/nodewerk/tree/0d9c0c10616e6987673c65b8fe811d234d894d1b/samples/galloping-horse).
 
 This is one **4:04.117, 1920×1080** procedural film. The editable [master](galloping-horse.nwgraph) binds the accepted NW-24 score and five [Studio](../../tools/nodewerk_studio.py) child graphs. The children share a world-space gait across cuts; each owns its actual geometry, animation, lights and materials. The film does not switch player processes, depend on rendered clips, or play an external audio file.
 
@@ -11,9 +11,9 @@ This is one **4:04.117, 1920×1080** procedural film. The editable [master](gall
 | Film time | Editable act | Camera and environment |
 |---|---|---|
 | 0:00–1:13 | [Before the hoof](prairie.nwgraph) | Close shoulder and head, grass-level walk, front-quarter trot, a rising lead-change reveal and a sustained low-to-wide gallop past the Badlands shelf. Rolling brush, a coyote pair and banking vultures supply separate depth cues. |
-| 1:13–2:11.72 | [Grass sea](prairie-grass-sea.nwgraph) | Wide drop into the draw; a fritillary passes close; cottonwoods, thermalling vultures and the high-sun tracking shot. |
-| 2:11.72–3:38 | [Cloudburst](prairie-cloudburst.nwgraph) / [Through the cloudburst](prairie-cloudburst-final.nwgraph) | Wind front; a closer view of the wet coat; slanting rain over reflective patches of water. Foreground, rider-height air and background have different parallax. |
-| 3:38–4:04.117 | [Moon run](prairie-moon-run.nwgraph) | Last canter, trot and walk. The cool side light separates the legs against the ground, and the final take opens onto the moonlit plain. |
+| 1:13–2:11.72 | [Grass sea](prairie-grass-sea.nwgraph) | High-sun shale draw, diagonal drop and front-quarter chase. The lens passes grasses and bank wildlife at different depths before the rear-quarter reveal. |
+| 2:11.72–3:38 | [Cloudburst](prairie-cloudburst.nwgraph) / [Through the cloudburst](prairie-cloudburst-final.nwgraph) | Low near-bank approach and wet-coat tracking in continuous procedural rain. Finite, phase-continuous tiles and reflected puddles supply distinct layers. |
+| 3:38–4:04.117 | [Moon run](prairie-moon-run.nwgraph) | Copper fill and blue moonlight separate the final canter, trot and walk. Late face framing widens into a long moonlit retreat. |
 
 The two Cloudburst children meet at the existing 3:04 cut. The second keeps the authored local clock, weather and light trajectories; it is not a second player. Each [shot](storyboard.json) has a named camera position and target track, and a distinct score interval. The public NW-24 score remains unchanged: **11,717,632 stereo frames at 48 kHz**. There is no requirement to download a model, reference MP3, texture or image sequence.
 
@@ -53,7 +53,7 @@ For a reproducible view for Common/DXR comparison, use **global tick 2,304,000**
 
 ### Optional ray-tracing comparison
 
-On a Windows SDK checkout that includes the [generic inline-DXR exporter](https://github.com/Bateriusz/nodewerk/pull/103), stage this same master and build a separate comparison EXE. The normal FHD distribution uses Common; it does not silently select DXR. The experiment must be rebuilt and verified for this revision. An archive of the previous smooth-torso film is a historical control, not a result for the new opening. Use `build.ps1 -CompareDxr` in a separate new output directory to build and verify both asset paths, or call the underlying compiler directly from a release developer shell:
+On a Windows SDK checkout that includes the [generic inline-DXR exporter](https://github.com/Bateriusz/nodewerk/pull/103), stage this same master and build a separate comparison EXE. The normal FHD distribution uses Common; it does not silently select DXR. The experiment must be rebuilt and verified for this revision. An archive of the previous smooth-torso film is a historical control, not a result for the reauthored film. Use `build.ps1 -CompareDxr` in a separate new output directory to build and verify both asset paths, or call the underlying compiler directly from a release developer shell:
 
 ```powershell
 python tools/nodewerkc.py export build/horse-edit/galloping-horse.nwgraph build/horse-dxr.exe --dxc (Get-Command dxc.exe).Source --film-dxr-comparison

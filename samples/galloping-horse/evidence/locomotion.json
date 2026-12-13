@@ -76,7 +76,7 @@
         "metres_per_second": 5.0,
         "left_hind_stride_metres": 2.777812032902535,
         "fore_hind_extension_p95_metres": 1.9870795329840802,
-        "fixed_ground_pixels_per_second_1080": 1328.7676327952
+        "fixed_ground_pixels_per_second_1080": 1011.3734123575763
       },
       {
         "shot": "The fritillary",
@@ -84,7 +84,7 @@
         "metres_per_second": 1.4499999999999602,
         "left_hind_stride_metres": 1.3551458333333244,
         "fore_hind_extension_p95_metres": 1.7592330007484023,
-        "fixed_ground_pixels_per_second_1080": 210.3320757390918
+        "fixed_ground_pixels_per_second_1080": 442.777702361165
       },
       {
         "shot": "Cottonwood shadow",
@@ -92,7 +92,7 @@
         "metres_per_second": 3.400000000000034,
         "left_hind_stride_metres": 2.085899989359433,
         "fore_hind_extension_p95_metres": 1.8606514986660763,
-        "fixed_ground_pixels_per_second_1080": 1301.799935464569
+        "fixed_ground_pixels_per_second_1080": 1434.0377410474975
       },
       {
         "shot": "High kettle",
@@ -100,7 +100,7 @@
         "metres_per_second": 5.0,
         "left_hind_stride_metres": 2.7778120329025313,
         "fore_hind_extension_p95_metres": 1.9922060247497542,
-        "fixed_ground_pixels_per_second_1080": 1258.6551341061581
+        "fixed_ground_pixels_per_second_1080": 606.3916090115412
       },
       {
         "shot": "The gust front",
@@ -108,7 +108,7 @@
         "metres_per_second": 8.789999999999907,
         "left_hind_stride_metres": 4.461840970540095,
         "fore_hind_extension_p95_metres": 2.2995310667394064,
-        "fixed_ground_pixels_per_second_1080": 2727.7128197858788
+        "fixed_ground_pixels_per_second_1080": 2043.8034685817333
       },
       {
         "shot": "Water on the roan",
@@ -116,7 +116,7 @@
         "metres_per_second": 5.0,
         "left_hind_stride_metres": 2.777812054329331,
         "fore_hind_extension_p95_metres": 1.9872605066048437,
-        "fixed_ground_pixels_per_second_1080": 2185.5043638798643
+        "fixed_ground_pixels_per_second_1080": 1743.7225651668077
       },
       {
         "shot": "Through the cloudburst",
@@ -124,7 +124,7 @@
         "metres_per_second": 9.449999999999363,
         "left_hind_stride_metres": 4.796859412960146,
         "fore_hind_extension_p95_metres": 2.4026426966668,
-        "fixed_ground_pixels_per_second_1080": 3182.635092716639
+        "fixed_ground_pixels_per_second_1080": 2091.6315183211386
       },
       {
         "shot": "Under a rising moon",
@@ -132,7 +132,7 @@
         "metres_per_second": 5.0,
         "left_hind_stride_metres": 2.77781220035088,
         "fore_hind_extension_p95_metres": 1.9857693733624853,
-        "fixed_ground_pixels_per_second_1080": 1861.8064524120346
+        "fixed_ground_pixels_per_second_1080": 1453.3485753051477
       },
       {
         "shot": "The last crossing",
@@ -140,7 +140,7 @@
         "metres_per_second": 3.400000000000034,
         "left_hind_stride_metres": 2.085899890827058,
         "fore_hind_extension_p95_metres": 1.862668744454774,
-        "fixed_ground_pixels_per_second_1080": 1013.6675064986696
+        "fixed_ground_pixels_per_second_1080": 1076.63107684037
       },
       {
         "shot": "Night grass",
@@ -148,7 +148,7 @@
         "metres_per_second": 1.4497266666666064,
         "left_hind_stride_metres": 1.1342859694444485,
         "fore_hind_extension_p95_metres": 1.7418866672107867,
-        "fixed_ground_pixels_per_second_1080": 501.85236735824907
+        "fixed_ground_pixels_per_second_1080": 615.556017734418
       },
       {
         "shot": "The breathing dark",
@@ -156,7 +156,7 @@
         "metres_per_second": 1.2203058474824502e-06,
         "left_hind_stride_metres": null,
         "fore_hind_extension_p95_metres": 1.0699981091466468,
-        "fixed_ground_pixels_per_second_1080": 157.9798622559364
+        "fixed_ground_pixels_per_second_1080": 12.876088716616554
       }
     ]
   },
@@ -506,10 +506,10 @@
   ],
   "scene_objects": [
     523,
-    857,
-    2564,
-    2564,
-    563
+    410,
+    864,
+    864,
+    324
   ],
   "stances": 1614,
   "stance_samples": 14526,
