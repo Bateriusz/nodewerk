@@ -911,29 +911,101 @@ def test_theta_release_compares_both_cut_sides_and_overlay_with_first_failure(tm
         theta.uniform_hash.cache_clear()
 
 
+def _windows_generation11_export(source,work):
+    """The same explicit selector on Windows also requires the actual offline link."""
+    import os
+    from ci import runner_budget
+    dxc=compiler.resolve_dxc(os.environ.get("NW08A_DXC_EXE"))
+    assert dxc and native.filehash(Path(dxc))==native.reader_contract.FIXED_DXC_EXE
+    output=work/"generation11.exe"
+    owner=runner_budget.OwnedBuilds(360,120,360,20)
+    env=runner_budget.child_environment(runner_budget.hosted_build_slots())
+    for key in ("PYTHONPATH","PYTHONHOME"):
+        env.pop(key,None)
+    owner.call("theta/direct-export",owner.family(),
+        [sys.executable,"-B",str(ROOT/native.HELPER),"_export-direct","--source",str(source),
+         "--output",str(output),"--dxc",str(dxc)],cwd=ROOT,env=env,phase="build")
+    image=output.read_bytes()
+    record=native.direct_program(source,image)
+    assert record["source_sha256"]==native.filehash(source)
+    assert record["package_sha256"]==native.filehash(output.with_suffix(".export")/"film.nwp")
+    assert [s["entry"] for s in record["shaders"]]==["CSMain","FilmPrepare","FilmRefit","FilmCompose"]
+    assert native.program_receipt({"generation11":record},{"generation11":image},roles={"generation11"})
+
+
 def test_theta_direct_programs_match_ordinary_export_for_both_real_children(tmp_path,monkeypatch):
     import nwp_package as nwp
     import nw05_export as export
     import nw05_optimizer as optimizer
     from test_nw03_package_contract import make_dxil_container
+    path=ROOT/"samples/theta/generation11.nwgraph"
+    if sys.platform=="win32":
+        work=tmp_path/"native"
+        work.mkdir()
+        _windows_generation11_export(path,work.resolve())
     version="1.8.2407.7"
     monkeypatch.setattr(compiler,"resolve_dxc",lambda _:Path(__file__))
     monkeypatch.setattr(compiler,"query_dxc_version",lambda _:version)
     monkeypatch.setattr(compiler,"compile_generated_shader",lambda *a,**kw:{
         "blob":make_dxil_container(),"measured_dxc_version":version})
-    for name,count in (("generation11",3),("wormhole",101)):
-        path=ROOT/"samples/theta"/(name+".nwgraph")
+    import film_executable
+    import theta_film_native as theta
+    from test_nw20_cube_delivery import pe
+
+    def standalone(path):
         optimized=optimizer.optimize_graph(compiler.load_graph(path))
-        raw,model,_=export._compile_profile_package(optimized,tmp_path/(name+".nwp"),
+        return export._compile_profile_package(optimized,tmp_path/path.with_suffix(".nwp").name,
             profile_id=nwp.COMMON_PROFILE_ID,requirements_digest=nwp.COMMON_REQUIREMENTS_DIGEST,
             generation_modes=export._generation_mode_map(optimized,export.ExportSettings(byte_ceiling=None)),
             dxc_executable=None,optimization="O2",cache_dir=None,allow_unpinned_dxc=False,allow_test_payloads=True)
-        if name=="wormhole":
-            # The raster exporter labels its structural bytecode "test".
-            # Exercise the replay's record comparison using the pinned ID but
-            # retain the development flag and the explicitly synthetic payload.
-            cap=replace(model.capability,toolchain_dxc_version=version,toolchain_identity="dxc:"+version)
-            model=replace(model,capability=replace(cap,profile_fingerprint=cap.computed_profile_fingerprint()))
-            raw=nwp.encode_package(model)
-        record=native.direct_program(path,export.embed_package(b"structural PE",raw,b"{}"),allow_dev=True)
-        assert len(record["shaders"])==count and record["source_sha256"]==native.filehash(path)
+
+    # Keep the leaf compiler boundary and use the actual composition exporter.
+    # Only the Windows linker and shader bytes are structural test doubles.
+    with pytest.raises(compiler.CompilerError,match="film package admission failed") as blocked:
+        standalone(path)
+    assert blocked.value.diagnostics[0]["message"]=="screen_layers requires the ordinary linked-film export"
+
+    def structural_link(graph,output,assets,*,build_directory,export_options,report_path):
+        film=composition.read(compiler.load_graph(graph))
+        assert not film.titles and film.credit is None and film.end==film.score_end==1001740
+        clip,=film.clips
+        assert (clip.start,clip.end,clip.local_start)==(0,1001740,0)
+        assert clip.graph.encode()==path.read_bytes() and clip.start<=960000<clip.end
+        export.export_graph(graph,assets,composition_generic_assets=True,**export_options)
+        output.write_bytes(pe((assets/"film.nwp").read_bytes()))
+
+    monkeypatch.setattr(film_executable,"link",structural_link)
+    exe=tmp_path/"generation11.exe"
+    theta.export_generation11(path,exe,Path(__file__))
+    image=exe.read_bytes()
+    raw,_=native.direct_payload("generation11",image)
+    model=nwp.decode_package(raw,allow_dev=False)
+    record=native.direct_program(path,image)
+    assert record["source_sha256"]==native.filehash(path) and record["package_sha256"]==native.sha(raw)
+    assert [s["entry"] for s in record["shaders"]]==["CSMain","FilmPrepare","FilmRefit","FilmCompose"]
+    assert native.program_receipt({"generation11":record},{"generation11":image},roles={"generation11"})
+    with pytest.raises(ValueError,match="Windows executable"):
+        native.direct_program(path,export.embed_package(b"structural PE",raw,b"{}"))
+    frame=list(model.frame)
+    index=next(i for i,op in enumerate(frame) if op.opcode=="frame.select_cue")
+    args=list(frame[index].operands)
+    args[-1]=replace(args[-1],value=1)
+    frame[index]=replace(frame[index],operands=tuple(args))
+    with pytest.raises(nwp.PackageValidationError,match="cue film"):
+        nwp.encode_package(replace(model,frame=frame))
+    cap=replace(model.capability,compiler_fingerprint="sha256:v1:"+"0"*64)
+    changed=nwp.encode_package(replace(model,capability=replace(cap,profile_fingerprint=cap.computed_profile_fingerprint())))
+    nwp.decode_package(changed,allow_dev=False)
+    with pytest.raises(ValueError,match="ordinary lowering"):
+        native.direct_program(path,pe(changed))
+
+    path=ROOT/"samples/theta/wormhole.nwgraph"
+    _,model,_=standalone(path)
+    # The raster exporter labels its structural bytecode "test".
+    # Exercise the replay's record comparison using the pinned ID but
+    # retain the development flag and the explicitly synthetic payload.
+    cap=replace(model.capability,toolchain_dxc_version=version,toolchain_identity="dxc:"+version)
+    model=replace(model,capability=replace(cap,profile_fingerprint=cap.computed_profile_fingerprint()))
+    raw=nwp.encode_package(model)
+    record=native.direct_program(path,export.embed_package(b"structural PE",raw,b"{}"),allow_dev=True)
+    assert len(record["shaders"])==101 and record["source_sha256"]==native.filehash(path)

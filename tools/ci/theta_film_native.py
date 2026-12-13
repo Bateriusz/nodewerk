@@ -1,6 +1,8 @@
 """Five full-resolution comparisons at the two real Theta cuts and an interior tick."""
 from functools import lru_cache
 import hashlib
+import json
+import tempfile
 from pathlib import Path
 import struct
 import time
@@ -40,6 +42,103 @@ def trust(root,revision):
     path=root/HELPER
     need(path.is_file() and not path.is_symlink() and Path(__file__).resolve()==path.resolve() and
          path.read_bytes()==rs.git(root,"show",revision+":"+HELPER),"unexpected capture helper")
+
+
+def direct_project(source, folder):
+    """Stage the exact Generation 11 leaf on its own full local clock."""
+    import nw03_compiler as compiler
+    import nw13_audio
+    import nw13_film
+    import nwp_package as nwp
+
+    child=compiler.load_graph(source)
+    roots=compiler._reachable_shader_roots(child)
+    need(source.name==SOURCE_FILES["generation11"] and len(roots)==1 and
+         roots[0].operator_id==nw13_film.OPERATOR,"wrong direct film source")
+    admitted,dispatch,_=nw13_film.admit_film(child,roots[0])
+    scene=admitted[3]
+    end=scene.duration_ticks
+    need(dispatch.extent==EXTENT and scene.film_screen_layers and end==1001740,
+         "unexpected Generation 11 layers, extent or local clock")
+
+    # An ordinary composition requires a score of exactly the visual duration.
+    # This silent direct clock is private to the proof. Only the master owns titles.
+    score={"format":nw13_audio.FORMAT,"version":2,"tick_rate_hz":48000,"duration_ticks":end,
+           "instruments":[{"id":"clock","gain":0}],
+           "tracks":[{"id":"marker","bus":"music","notes":[{"instrument":"clock","tick":0,
+                      "duration":24,"frequency_millihz":330000,"velocity":0}]}]}
+    digest=native.sha(nw13_audio.compile_to_nwas(score))
+    (folder/source.name).write_bytes(source.read_bytes())
+    (folder/"clock.song.json").write_bytes(json.dumps(score).encode())
+    graph=folder/"direct.nwgraph"
+    graph.write_bytes(f"""nwgraph 1
+profile {nwp.COMMON_PROFILE_ID} {nwp.COMMON_REQUIREMENTS_DIGEST}
+node clock nw.film.clock@1.0.0 frequency=initialization residency=logical
+node start nw.film.clip_begin@1.0.0 frequency=initialization residency=logical
+node child nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param production {source.name}
+  param duration {end}
+  param local_start 0
+  param label "Generation 11"
+  input previous start.out
+node titles nw.film.title_begin@1.0.0 frequency=initialization residency=logical
+node score nw.film.score@1.0.0 frequency=initialization residency=logical
+  param source clock.song.json
+  param sha256 {digest}
+node direct nw.film.compose@1.0.0 frequency=initialization residency=logical
+  input clock clock.out
+  input clips child.out
+  input titles titles.out
+  input score score.out
+""".encode())
+    return graph
+
+
+def export_generation11(source, output, dxc):
+    import film_executable
+    import nw05_export
+
+    with tempfile.TemporaryDirectory(dir=output.parent) as stage:
+        graph=direct_project(source,Path(stage))
+        film_executable.link(graph,output,output.with_suffix(".export"),build_directory=None,
+            export_options={"settings":nw05_export.ExportSettings(byte_ceiling=None),"dxc_executable":str(dxc)},
+            report_path=None)
+
+
+def generation11_program(source, model, version):
+    """Independently lower the original child, including the empty compositor."""
+    import nw03_compiler as compiler
+    import nw20_composition
+    import nw20_whole_film as whole
+    import nwp_package as nwp
+    from dataclasses import replace
+
+    with tempfile.TemporaryDirectory() as stage:
+        document=compiler.load_graph(direct_project(source,Path(stage)))
+        film=nw20_composition.read(document)
+        need(len(film.clips)==1 and not film.titles and film.credit is None and
+             film.end==film.score_end==1001740 and
+             (film.clips[0].start,film.clips[0].end,film.clips[0].local_start)==(0,film.end,0)
+             and film.clips[0].graph.encode()==source.read_bytes(),"wrong isolated Generation 11 source or clock")
+        atlas=whole.overlay_atlas(film,EXTENT)
+        resources,params,init,frame,selected,generated,_=whole.lower_program(document,film,atlas,EXTENT)
+    roots=whole.program_roots(selected)
+    ids=whole.shader_root_ids(init)
+    need(len(model.shaders)==len(generated),"direct Generation 11 shader count differs from source")
+    shaders=[nwp.ShaderRecord(i,s.entry_point,s.target,actual.blob,ids[i],s.family,*s.thread_group)
+             for i,(s,actual) in enumerate(zip(generated,model.shaders,strict=True),1)]
+    fingerprint={"graph":film.digest,"dxil":version,"optimization":"O2","scenes":[film.clips[0].sources],
+                 "shaders":[(s.hlsl_sha256,s.entry_point,s.target) for s in generated],
+                 "overlay_sha256":native.sha(atlas),"score_sha256":native.sha(film.score)}
+    cap=nwp.CapabilityRecord(**nwp.derive_capability_requirements(resources,init,frame,shaders,roots),
+        toolchain_dxc_version=version,toolchain_identity="dxc:"+version,
+        compiler_fingerprint="sha256:v1:"+native.sha(nwp.canonical_json_bytes(fingerprint)),
+        emitted_shader_targets=tuple(sorted({s.target for s in generated})),
+        required_init_instructions=tuple(sorted({op.opcode for op in init})),
+        required_frame_instructions=tuple(sorted({op.opcode for op in frame})))
+    cap=replace(cap,profile_fingerprint=cap.computed_profile_fingerprint())
+    return nwp.NwpPackage(cap,resources,init,frame,params,shaders,roots,
+                          audio_song=film.score,flags=1|nwp.AUDIO_EXTENSION_FLAG),generated
 
 
 def check_sources(film):

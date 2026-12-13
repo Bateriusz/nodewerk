@@ -14,6 +14,10 @@ The image and attribute controls cover the standalone leaf. The full-format link
 
 The release-sample job freezes the ordinary Theta executable and archive before capture. The two direct executables come from ordinary offline export of that archive's exact Generation 11 and wormhole sources. The proof uses the stock presented-output reader. When Bunt and Theta run together, they reuse its bytes and source-bound build record. The first Generation 11 capture must finish, retire its fence and contain nonblack pixels before the next render is submitted. The same reader and adapter execute all three sessions.
 
+Generation 11 has authored screen layers. Its direct executable uses the ordinary whole-film linker with one byte-identical child, one cue spanning [0, 1001740) at local start zero, an empty title lane and a private silent 48 kHz score of the same duration. This preserves the return at local tick 960000. The original child SHA-256 binds both direct and linked observations. The master keeps its own score and titles. Wormhole keeps its standalone raster export.
+
+The source role determines how the reader extracts the package. Generation 11 uses the unique PE RCDATA/100 resource and records the SHA-256 of empty bytes for the absent footer manifest. Wormhole retains its package footer and manifest. Independent lowering reconstructs Generation 11's resources, silent score, complete schedule, compiler fingerprint and four shader roles including FilmCompose. The existing replay checks their literal DXIL. The on-demand `tests/test_ci_bunt_film_native.py::test_theta_direct_programs_match_ordinary_export_for_both_real_children` selector also runs the pinned offline link and reopens the PE on Windows. The portable branch exercises real composition lowering with structural shader and PE fixtures. Neither branch measures GPU output.
+
 | Master tick | Direct source and local tick | Master overlay |
 | --- | --- | --- |
 | 333913 | Generation 11 at 333913 | Inactive |
