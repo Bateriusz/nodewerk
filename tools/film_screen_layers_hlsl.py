@@ -2,6 +2,11 @@
 from film_screen_layers import Q, _code
 
 MARKER = "#define NW_SCREEN_LAYERS_V1 1"
+BLEND_RGB = {
+    "multiply": "saturate(color)*factor",
+    "add": "saturate(saturate(color)+factor)",
+    "subtract": "saturate(saturate(color)-factor)",
+}
 _STORE = "#if FILM_CAPTURE_DEPTH\n    outputImage.Store4((pixel.x+FRAME_WIDTH*pixel.y)*16,asuint(float4(color,tileDepth[local.x+local.y*TILE_WIDTH])));"
 
 
@@ -103,7 +108,7 @@ def shader_source(layers, width, height, *, raster_step_tables=False):
     rows.append("float3 nwSLApply(float3 color,uint2 pixel,uint t){")
     for i,layer in enumerate(layers):
         l,top,r,b = layer.bounds(width,height)
-        op = "saturate(color)*factor" if layer.blend == "multiply" else "saturate(saturate(color)+factor)"
+        op = BLEND_RGB[layer.blend]
         rows.extend((f"    if(pixel.x>={l}u && pixel.x<{r}u && pixel.y>={top}u && pixel.y<{b}u){{",
                      f"        float3 factor=float3(nwSLTrack{i}(t))/255.0;",
                      f"        color={op};", "    }"))

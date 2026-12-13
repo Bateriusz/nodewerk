@@ -478,7 +478,8 @@ def read(document):
                 seen.add(light_id)
         if seen != set(nodes):
             fail(render.node_id, "grouped raster closure contains unowned nodes")
-    layers=film_screen_layers.parse(strict_json(rv["screen_layers"],"screen_layers"),duration) if "screen_layers" in rv else ()
+    layers=film_screen_layers.parse(strict_json(rv["screen_layers"],"screen_layers"),duration,
+                                    max_version=1) if "screen_layers" in rv else ()
     if len(layers)>1 or any(l.blend!="multiply" for l in layers): fail("screen_layers","at most one multiply layer")
     allowed=contract.RASTER_OPERATORS|{"nw.render.present","nw.residency.generate_mesh","nw.residency.generate_texture","nw.residency.generate_instances"}
     for n in nodes.values():
