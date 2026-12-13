@@ -822,36 +822,57 @@ as the child clock. In 9097 the serialized `towards` field is a **point**
 the grid, let `q = abs(x)`. With front radius 4, the release time is
 `(8−z)/16 − sqrt(16−q²)/16` inside the radius (`q < 4`), or
 `(8−z)/16 + .125(q−4)` outside. The .125 outer distance coefficient is a
-separate source parameter and is not rescaled. With
-`tau = max(0, 2t + .25 − release)`, the flipped normal and gravity
-give `dy = −4tau + 16tau²`; compare the [directional delay and kinetic
-initializer](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genminmesh.cpp#L3802-L3877).
-This is not 11158's radial delay.
+separate source parameter and is not rescaled. Grid 9087 selects the
+negative-Y side, then deletes its complement. The half turn in 9088
+rotates the retained normal to positive Y. Mesh_ToMin preserves the face
+ring and Explode derives the face normal from the first three corners.
+With `tau = max(0, 2t + .25 − release)`, the normal speed and gravity give
+`dy = +4tau + 16tau²` for the nonrandom component. The back face is 0.375
+source units below the front. At x=2, z=6 and child clock .5, the scaled
+vertical displacement is 2.78744 Nodewerk units. The earlier negative-normal
+law gives 1.13122 at that same point. [Grid selection](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genmesh.cpp#L4412-L4494) ·
+[Ring conversion](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genmesh.cpp#L5268-L5306) ·
+[Explode normal, extrusion and kinetic motion](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genminmesh.cpp#L3719-L3801)
 
-The neutral stock study covers **one quadrant**: x from 0 to 12 and z from
-−16 to 8. Three columns and six rows of shallow, slightly separated concrete
-plates sample that whole quadrant; they are not 18 original faces. Each
-`directional9097_r*_c*` has its own editable position track. A held key at
-release and linear keys through the flight approximate the quadratic path.
-The other quadrants, source per-face random velocity/rotation and original
-material are not reproduced. The wordmark, the radial wall, the camera and
-the existing timing are unchanged. This adds neither an extra cue nor new
-engine behavior.
+The original study covered x from 0 to 12 and z from −16 to 8. The scene
+now covers **all four quadrants** of the transformed footprint with 72
+shallow concrete plates. Open `breakout-wall.nwgraph` and inspect the
+`directional9097_` position tracks. The corrected normal and plate center
+apply to all 72 plates, including the 18 inherited from the earlier study.
+The newer names use `west` for negative source X and `east` for positive X,
+with `lower` below z = 8 and `upper` above it. For column c from 0 to 2
+and row r from 0 to 5, use x = ±(2 + 4c) and z = 8 ± (2 + 4r).
+The X reflection follows the camera basis. The release time depends on
+signed z, so the two upper quadrants can already be airborne at the cut.
 
-**Local evidence on the authored study:** across 129 instants per plate
-(2,322 comparisons), maximum vertical residual against the represented
-trajectory was 0.00214 Nodewerk units. The checking calculation reads both
-serialized points, projects each plate onto their 3D difference vector, and
-computes its perpendicular distance. Feeding it the former divisor-8 tracks
-fails (maximum error 4.69987 units). At x=2, z=6 and child clock .5, the
-correct scaled vertical displacement is 1.13122, not 1.65622; the authored
-world Y after static placement is 0.62829. Unremapped cue time, a radial
-front and no motion also fail independently. At eight instants, 64 wordmark and
-40 radial-wall FHD CPU color/depth samples selected on the unchanged study
-were identical after the edit. Near the end of the shot, candidate rays also
-first hit the rising plates. These are point witnesses, not a full-frame
-comparison. The cue's modeled admission work changes from 133,181 to
-143,005 (+7.38%); that is not a GPU time or FPS measurement.
+The plates reuse `geom_034`, including its 0.065625 vertical half extent.
+Center height is `0.35 × (−11 − eyeY + dy) − 0.065625` with eyeY from
+BlobSpline 9036. Their fronts follow the source height and their thickness
+extends downward. The maximum upper face reaches 66.63728211, so the
+authored Y bound is 67. The original held and moving key times remain in
+use, with 32 linear spans where flight is sampled. The other 235 object
+records, camera, cue times, score and other children are byte-identical to
+the four-quadrant draft. This coarse sampling omits the original 640-face
+resolution, random velocities, rotations and source material.
+
+**Local checks on the full footprint.** Across integer ticks 0 through
+705097 including the endpoint control, 50,767,056 center comparisons put
+the maximum vertical residual below 0.00214 Nodewerk units in every
+quadrant. The negative-normal donor differs by up to 9.35622 units and
+the wrong extrusion side by 0.13125 units. Reversed front, divisor 8 and
+unremapped clock controls also fail. The FHD CPU reference records new
+first hits in all four quadrants, including upper west (347,775) and
+upper east (389,739) at tick 0 and lower west (220,631) and lower east
+(279,555) at tick 528823. Those four rays missed in the previous draft.
+Four sampled wordmark rays retain their color, depth and first hit. The
+modeled work is 172,557 units in both four-quadrant revisions. These are
+CPU geometry and admission observations.
+
+**Earlier one-quadrant evidence.** The previous 18-plate study tested the
+directional divisor, clock and visible hits against its negative-normal
+trajectory. Its 2,322 interpolation comparisons and other captured results
+describe that earlier approximation. The corrected source winding and
+extrusion checks above govern the current tracks.
 
 The earlier 16-cue development export retained the same program order, role count
 and audio. One-based shader slots 46 (main) and 47 (prepare) change; slot
@@ -879,7 +900,7 @@ source-driven groups, not a cut-only sequence or an implied missing shot:
 | [1020,1036) | Hund base camera/street wordmark study added; camera shake, post, original city detail and corresponding reference proof pending. |
 | [1036,1056) | Second Hund base camera, moving city and fixed transit foreground added; original optical shake, luma-dependent grade, glare and capture proof remain open. |
 | [1056,1088) | Hund breakout: base lens, intact translating wordmark and stock directional slab motion. Legacy texture, light, grade, glare and capture proof open. |
-| [1088,1136) | Source-remapped base camera, radial wall study and one quadrant of directional ground lift; the other plates/branches, original texture, post and capture proof remain open. |
+| [1088,1136) | Source-remapped base camera, radial wall study and all four quadrants of coarse directional ground lift. Original face motion, other branches, texture, post and capture proof remain open. |
 | [1136,1184) | Actual retained red and clothing producers with 1,208 fragment receivers in the terminal child with sampled material 15704; other assemblies, camera shake, original material appearance and matched native reference comparison remain open. |
 | [1184,1248) | Remaining render-to-target, bridge and tumble work. |
 | [1248,1425) | Sunset and long descent, then explicit fade [1408,1424); verify the 1424–1425 tail from actual master rather than calling it another shot. |
