@@ -29,6 +29,38 @@ def test_ordered_surfaces_source_order_windows():
     witness.produce()
 
 
+def test_full_frame_receiver_works_without_site_packages_and_rejects_nonfinite_words(tmp_path):
+    # The hosted reader needs no numerical wheel. Exercise the real receiver
+    # with site imports disabled, including values that min/max alone can miss.
+    script = r'''
+import json, math, struct, sys
+from pathlib import Path
+root, folder = map(Path, sys.argv[1:])
+sys.path[:0] = [str(root/'tools'), str(root/'tools/ci'), str(root/'tools/ci/pr_focused')]
+import ordered_surfaces_source_native as proof
+file = folder/'pixels.bin'
+pixels = (0.,0.,0.,1., .25,.5,1.,1.)
+file.write_bytes(struct.pack('<8f',*pixels))
+value = proof.scan_rgba(file,(2,1))
+assert value['pixels'] == 2 and value['nonblack_pixels'] == 1 and value['maximum_rgb'] == 1
+for replacement in (math.nan, math.inf, -.001, 1.001):
+    bad = list(pixels); bad[4] = replacement
+    file.write_bytes(struct.pack('<8f',*bad))
+    try: proof.scan_rgba(file,(2,1))
+    except ValueError: pass
+    else: raise AssertionError('malformed pixel accepted')
+bad = list(pixels); bad[7] = .5
+file.write_bytes(struct.pack('<8f',*bad))
+try: proof.scan_rgba(file,(2,1))
+except ValueError: pass
+else: raise AssertionError('invalid alpha accepted')
+print(json.dumps({'site_packages':False,'numeric_negatives':5}))
+'''
+    result = subprocess.run([sys.executable,'-I','-S','-c',script,str(witness.ROOT),str(tmp_path)],
+                            capture_output=True,text=True,timeout=20,check=True)
+    assert json.loads(result.stdout) == dict(site_packages=False,numeric_negatives=5)
+
+
 @pytest.fixture(scope="module")
 def neutral():
     document = witness.controls.front_control()

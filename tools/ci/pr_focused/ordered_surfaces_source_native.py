@@ -191,14 +191,19 @@ def check_depth_report(report, action, model, extent, package_sha):
 
 
 def scan_rgba(path, extent):
-    import numpy as np
+    from array import array
     raw = path.read_bytes()
     need(len(raw) == extent[0]*extent[1]*16, "partial full RGBA frame")
-    rgba = np.frombuffer(raw, dtype="<f4").reshape(-1, 4)
-    need(bool(np.isfinite(rgba).all()) and bool((rgba >= 0).all()) and bool((rgba <= 1).all()) and
-         bool((rgba[:, 3] == 1).all()), "invalid full RGBA capture")
-    return dict(file=str(path), sha256=sha256(raw).hexdigest(), bytes=len(raw), pixels=len(rgba),
-                nonblack_pixels=int(np.count_nonzero(np.any(rgba[:, :3] != 0, axis=1))), maximum_rgb=float(rgba[:, :3].max()))
+    rgba = array('f')
+    need(rgba.itemsize == 4, "host float array does not carry binary32")
+    rgba.frombytes(raw)
+    if sys.byteorder != 'little': rgba.byteswap()
+    need(all(math.isfinite(x) and 0 <= x <= 1 for x in rgba) and
+         all(x == 1 for x in rgba[3::4]), "invalid full RGBA capture")
+    red, green, blue = rgba[0::4], rgba[1::4], rgba[2::4]
+    return dict(file=str(path), sha256=sha256(raw).hexdigest(), bytes=len(raw), pixels=len(rgba)//4,
+                nonblack_pixels=sum(r != 0 or g != 0 or b != 0 for r,g,b in zip(red,green,blue)),
+                maximum_rgb=max(max(red),max(green),max(blue)))
 
 
 def scan_depth(path):
@@ -247,25 +252,28 @@ def observe_session(reader, package, document, model, selected, folder, receipt,
 
 
 def compare_orders(folder, *, front=False):
-    import numpy as np
     count = 1 if front else 6
     rows = []
     for index in range(count):
         first = folder / f"frame_{index:03d}.rgba32f"
         second = folder / f"frame_{index+count:03d}.rgba32f"
         width, height = FRONT_EXTENT if front else EXTENT
-        a = np.frombuffer(first.read_bytes(), dtype="<f4").reshape(height, width, 4)
-        b = np.frombuffer(second.read_bytes(), dtype="<f4").reshape(height, width, 4)
-        support = np.any(a != b, axis=2)
-        different = int(support.sum())
-        need(different > 0 if front else different == 0,
-             "foreground discriminator did not distinguish order" if front else "unaccounted complete source order discrepancy")
-        yy, xx = np.nonzero(support)
-        bbox = [int(xx.min()), int(yy.min()), int(xx.max()+1), int(yy.max()+1)] if different else None
+        a, b = first.read_bytes(), second.read_bytes()
+        need(len(a) == len(b) == width*height*16, "partial full order image")
+        if front:
+            differences = [(i, max(abs(x-y) for x,y in zip(p,q))) for i,(p,q) in
+                enumerate(zip(struct.iter_unpack('<4f',a),struct.iter_unpack('<4f',b),strict=True)) if p != q]
+            need(bool(differences), "foreground discriminator did not distinguish order")
+            xx, yy = [i%width for i,_ in differences], [i//width for i,_ in differences]
+            different, maximum = len(differences), max(d for _,d in differences)
+            bbox = [min(xx),min(yy),max(xx)+1,max(yy)+1]
+        else:
+            need(a == b, "unaccounted complete source order discrepancy")
+            different, maximum, bbox = 0, 0.0, None
         need((folder / f"frame_{index:03d}.d32").read_bytes() ==
              (folder / f"frame_{index+count:03d}.d32").read_bytes(), "ordinary full-scene depth changed across order")
         rows.append(dict(first=native.digest(first), second=native.digest(second), compared_pixels=width*height,
-                         changed_pixels=different, changed_pixel_bbox=bbox, maximum_difference=float(np.abs(a-b).max())))
+                         changed_pixels=different, changed_pixel_bbox=bbox, maximum_difference=maximum))
     if not front:
         need((folder / "frame_000.rgba32f").read_bytes() == (folder / "frame_012.rgba32f").read_bytes() and
              (folder / "frame_000.d32").read_bytes() == (folder / "frame_012.d32").read_bytes(),
