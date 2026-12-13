@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import hashlib
 import json
+import os
 from pathlib import Path
 import queue
 import shutil
@@ -508,6 +509,14 @@ def test_live_start004_actor_windows():
     from start004_focused import run_actor
 
     run_actor()
+
+
+@pytest.mark.skipif(sys.platform != "win32" or os.environ.get("GITHUB_ACTIONS") != "true",
+                    reason="requires the explicit exact-source Windows focused runner")
+def test_current_start004_cage_windows():
+    import start004_cage_native
+
+    start004_cage_native.produce()
 
 
 def test_actor_focused_selection_is_one_exact_windows_node(monkeypatch, tmp_path):
