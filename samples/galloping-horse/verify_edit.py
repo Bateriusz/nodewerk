@@ -49,7 +49,7 @@ def native(folder, name, args):
     film = nw20_composition.read(compiler.load_graph(folder/sample.GRAPH))
     scenes = {p.name: sha256(p.value).hexdigest() for p in package.parameters if p.type == "film_scene_v1"}
     cues = [[arg.value for arg in op.operands] for op in package.frame if op.opcode == "frame.select_cue"]
-    expected = [[clip.start, clip.end, 0] for clip in film.clips]
+    expected = [[clip.start, clip.end, clip.local_start] for clip in film.clips]
     names = [f"nw.buffer.init.{16+i}" for i in range(len(expected))]
     if set(scenes) != set(names) or cues != expected or expected[-1][1] != sample.FRAMES:
         raise RuntimeError("native package lost the composed whole-film timeline or scene data")

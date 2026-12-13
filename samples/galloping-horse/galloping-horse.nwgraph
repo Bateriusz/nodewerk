@@ -21,15 +21,21 @@ node stage_5 nw.film.clip@1.0.0 frequency=initialization residency=logical
 node stage_9 nw.film.clip@1.0.0 frequency=initialization residency=logical
   param label "The gust front"
   param production "prairie-cloudburst.nwgraph"
-  param duration 4141440
+  param duration 2509440
   param local_start 0
   input previous stage_5.out
+node stage_11 nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param label "Through the cloudburst"
+  param production "prairie-cloudburst-final.nwgraph"
+  param duration 1632000
+  param local_start 2509440
+  input previous stage_9.out
 node stage_12 nw.film.clip@1.0.0 frequency=initialization residency=logical
   param label "Under a rising moon"
   param production "prairie-moon-run.nwgraph"
   param duration 1253632
   param local_start 0
-  input previous stage_9.out
+  input previous stage_11.out
 node titles nw.film.title_begin@1.0.0 frequency=initialization residency=logical
 node music nw.film.score@1.0.0 frequency=initialization residency=logical
   param source "galloping_horse.song.json"
@@ -44,7 +50,8 @@ layout clips 0 150
 layout stage_0 240 150
 layout stage_5 380 150
 layout stage_9 520 150
-layout stage_12 660 150
+layout stage_11 660 150
+layout stage_12 800 150
 layout titles 0 300
 layout music 0 450
 layout compose 510 150

@@ -86,12 +86,13 @@ def sole_gap(sc, nodes, terrain, leg, tick):
 
 def verify_motion(scenes, board, contacts, field_nodes):
     starts = [c.start for c, _ in scenes]
+    origins = [c.start-c.local_start for c, _ in scenes]
     terrain = [Terrain(sc, nodes) for (_, sc), nodes in zip(scenes, field_nodes, strict=True)]
     ledgers = {leg: [c["touch"] for c in contacts[leg]] for leg in LEGS}
 
     def choose(t):
         j=bisect_right(starts,t)-1
-        return j, scenes[j][1], t-starts[j]
+        return j, scenes[j][1], t-origins[j]
 
     def declared(leg, t):
         idx=bisect_right(ledgers[leg],t)-1
@@ -137,11 +138,11 @@ def verify_motion(scenes, board, contacts, field_nodes):
         _, sc, _=choose(a)
         j=bisect_right(starts,a)-1
         def pos(t,target="ribcage"):
-            return scene.object_world_position(sc, target, t-starts[j])
+            return scene.object_world_position(sc, target, t-origins[j])
         def flow(t):
             point=pos(t); point=(point[0],0.,point[2])
             def project(q):
-                c=scene.camera_state(sc,q-starts[j])
+                c=scene.camera_state(sc,q-origins[j])
                 side=scene._normalize(scene._cross(c.up,c.forward))
                 up=scene._normalize(scene._cross(c.forward,side))
                 v=scene._sub(point,c.position)
@@ -172,3 +173,109 @@ def verify_motion(scenes, board, contacts, field_nodes):
         disputed_tick=dict(global_tick=1071422,soles={leg:dict(signed_metres=gap,
              declared_support=declared(leg,1071422)[0]) for leg,gap in sample.items()}),
         per_shot=metrics)
+
+
+def _sagittal_degrees(proximal, distal):
+    """Signed x-forward/y-up turn between two bone vectors (0 = straight)."""
+    return math.degrees(math.atan2(
+        proximal[0] * distal[1] - proximal[1] * distal[0],
+        proximal[0] * distal[0] + proximal[1] * distal[1],
+    ))
+
+
+def verify_forelimbs(sc, contacts, first, last, *, global_origin=0):
+    """Verify baseline anatomical directions, actual joints and phase timings.
+
+    Sample the editable transforms, not the workbench solver. Distances are
+    metres, angles are relative segment angles (not absolute anatomy notation).
+    A posterior carpal fold is negative on each foreleg without mirroring its
+    lateral location. This check is intentionally independent of camera or GPU.
+    """
+    parts = ("upper", "forearm", "cannon", "pastern", "hoof")
+    for leg in ("LF", "RF"):
+        for parent, child in zip(parts, parts[1:]):
+            if sc.objects[leg + "_" + child].parent != leg + "_" + parent:
+                raise ValueError(f"{leg} lacks separate authored forelimb articulation")
+        for part in parts[:4]:
+            if "transform.rotation" not in sc.objects[leg + "_" + part].tracks:
+                raise ValueError(f"{leg} {part} is missing actual authored rotation")
+
+    @lru_cache(maxsize=4096)
+    def pose(leg, tick):
+        pts = [scene.object_world_position(sc, leg + "_" + part, tick-global_origin)
+               for part in parts]
+        humerus, radius, cannon, pastern = [scene._sub(b, a) for a, b in zip(pts, pts[1:])]
+        angles = [_sagittal_degrees(humerus, radius), _sagittal_degrees(radius, cannon)]
+        return pts, angles
+
+    summary = {}
+    for leg in ("LF", "RF"):
+        strikes = contacts[leg]
+        arm = summary[leg] = {}
+        for event, after in zip(strikes, strikes[1:]):
+            if not first <= event["touch"] < event["release"] < after["touch"] < last:
+                continue
+            gait=event["gait"]
+            a, b, d = event["touch"], event["release"], after["touch"]
+            # Check every intersecting stance around an actual switch,
+            # including strides that span two different authored gait names.
+            for t in (a, b):
+                _, before = pose(leg, t-48)
+                _, after_knot = pose(leg, t+48)
+                if max(abs(x-y) for x,y in zip(before, after_knot, strict=True)) > 8:
+                    raise ValueError(f"{leg} snaps into/out of contact at {t}")
+            if gait == "stand" or gait != after["gait"]:
+                continue
+            report = arm.setdefault(gait, {"cycles":0,"loaded":[],"recovery":[],"elbow":[],"separation":[]})
+            report["cycles"] += 1
+            for t in (a, a+(b-a)//4, (a+b)//2, b-(b-a)//4, b):
+                _, (elbow, carpus) = pose(leg, t)
+                if carpus > 0.1:
+                    raise ValueError(f"{leg} bends carpus forward through weight bearing at {t}")
+                report["loaded"].append(carpus)
+            for f in (.2, .4, .55, .7, .9):
+                t = round(b + f*(d-b))
+                points, (elbow, carpus) = pose(leg, t)
+                other = "RF" if leg == "LF" else "LF"
+                other_points, _ = pose(other, t)
+                side = -1 if leg == "LF" else 1
+                separation = min(side*(own[2]-peer[2]) for own, peer in zip(points, other_points, strict=True))
+                if carpus >= 0.1 or elbow < -0.1 or separation <= 0.05:
+                    raise ValueError(f"{leg} sagittal directions or lateral separation disagree at {t}")
+                report["recovery"].append(carpus)
+                report["elbow"].append(elbow)
+                report["separation"].append(separation)
+        for gait, report in arm.items():
+            support = sorted(map(abs,report.pop("loaded")))
+            recovery = report.pop("recovery")
+            med_support = statistics.median(support)
+            flight = min(recovery)
+            if gait == "gallop" and (med_support > 24 or flight >= -55):
+                raise ValueError(f"{leg} gallop lacks near extension under load or posterior recovery")
+            report.update(weight_bearing_carpal_abs_median=med_support,
+                          weight_bearing_carpal_abs_p90=statistics.quantiles(support,n=10)[8],
+                          deepest_posterior_swing_carpal_deg=flight,
+                          recovery_elbow_deg_range=[min(report["elbow"]),max(report.pop("elbow"))],
+                          minimum_corresponding_lateral_spacing_m=min(report.pop("separation")))
+    return summary
+
+
+def verify_forelimb_act_boundaries(films):
+    """Continuity in the horse-relative coordinates of the saved graph children."""
+    records = []
+    points = ("LF_upper", "LF_forearm", "LF_cannon", "LF_pastern", "LF_hoof",
+              "RF_upper", "RF_forearm", "RF_cannon", "RF_pastern", "RF_hoof")
+    for (prev, a), (following, b) in zip(films, films[1:]):
+        if prev.end != following.start:
+            raise ValueError("the editable film has a gap between gait acts")
+        k, q = prev.local_start + prev.end - prev.start, following.local_start
+        def body_relative(sc, tick, name):
+            return scene._sub(scene.object_world_position(sc, name, tick),
+                              scene.object_world_position(sc, "ribcage", tick))
+        deltas = {name: math.dist(body_relative(a,k,name),body_relative(b,q,name)) for name in points}
+        # This is expected to be submillimetre: the act changes the lens and
+        # environment, not the saved pose. Allow small independent track fits.
+        if max(deltas.values()) > .002:
+            raise ValueError(f"forelimb pose changes at editable act boundary {following.start}")
+        records.append(dict(global_tick=following.start,max_horse_relative_difference_m=max(deltas.values())))
+    return records
