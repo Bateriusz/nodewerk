@@ -10,7 +10,7 @@ from PIL import Image, ImageChops, ImageDraw
 import project
 
 BASE = "ad4a1be72a5859d532b4b36dbf2e7948391604df"
-TICKS = (63840,)
+TICKS = (63840, 252000)
 WIDTH = 96
 
 

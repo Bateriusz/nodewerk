@@ -66,7 +66,7 @@ class BarbarellaSample(unittest.TestCase):
         self.assertEqual(row['world_space_reflection_bounces'],[0,1])
         self.assertTrue(row['cpu_reference'])
         self.assertFalse(row['gpu_dispatch'])
-        self.assertEqual([frame['tick'] for frame in row['readings']],[63840])
+        self.assertEqual([frame['tick'] for frame in row['readings']],[63840,252000])
         self.assertTrue(all(clip.start<=frame['tick']<clip.end for frame in row['readings']))
         self.assertTrue(any(frame['changed_rgb_pixels']>0 for frame in row['readings']))
         self.assertTrue(all(frame['baseline_rgb_sha256'] != frame['common_rgb_sha256']

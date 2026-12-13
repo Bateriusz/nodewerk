@@ -30,7 +30,7 @@ microvariation but is not assumed to be a drop-in for this solid film lane.
 Neither its scene-family contract nor the engine is modified here.
 
 **Scope of the checked-in evidence.** The new optical plate compares exact
-prior and current editable picture at the first film view.
+prior and current editable picture at the first film view and the portrait.
 The third column is a controlled one-bounce version of the new picture:
 its camera, geometry, material, light, clock and sample grid are identical
 to the middle column. The difference is optical, not a benchmark, GPU
