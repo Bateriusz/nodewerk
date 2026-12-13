@@ -28,7 +28,8 @@ TAIL_BYTES = 8192
 GATE = """import subprocess, sys
 if sys.stdin.buffer.read(1) != b'G':
     raise SystemExit(125)
-raise SystemExit(subprocess.run(sys.argv[1:], stdin=subprocess.DEVNULL).returncode)
+raise SystemExit(subprocess.run(sys.argv[1:], stdin=subprocess.DEVNULL,
+    creationflags=0x00000008).returncode)
 """
 
 
@@ -221,14 +222,8 @@ class _WindowsJob:
                                                         C.sizeof(info), None))
         return info.active
 
-    def retire_idle_msvc(self):
-        """After successful bootstrap exit, retire ONLY known private MSVC
-        support processes. Unknown, unreadable, racing or mixed membership
-        is not a successful retirement. Still require an empty job and EOF.
-        """
-        if not self.msvc_helpers:
-            return False
-
+    def member_snapshot(self):
+        """Record all owned members, including exited-but-referenced processes."""
         class ProcessIds(C.Structure):
             _fields_ = [("assigned", W.DWORD), ("listed", W.DWORD),
                         ("pids", C.c_size_t * 4096)]
@@ -236,34 +231,41 @@ class _WindowsJob:
         ids = ProcessIds()
         self._checked(self.api.QueryInformationJobObject(self.handle, 3, C.byref(ids),
                                                         C.sizeof(ids), None))
-        if not 0 < ids.listed == ids.assigned <= len(ids.pids):
-            return False
-        images = []
+        if not ids.listed == ids.assigned <= len(ids.pids):
+            raise RuntimeError("incomplete Windows Job member list")
+        rows = []
         for pid in ids.pids[:ids.listed]:
             handle = self.api.OpenProcess(0x1000 | 0x00100000, False, pid)
             if not handle:
-                return False
+                rows.append((pid, "unavailable", str(C.get_last_error())))
+                continue
             try:
                 member = W.BOOL()
                 self._checked(self.api.IsProcessInJob(handle, self.handle, C.byref(member)))
                 if not member.value:
-                    return False
-                status = self.api.WaitForSingleObject(handle, 0)
-                if status == 0:  # already signaled, no live process to retire
+                    rows.append((pid, "membership-changed", ""))
                     continue
-                if status != 258:  # WAIT_TIMEOUT: still running
-                    return False
+                status = self.api.WaitForSingleObject(handle, 0)
                 buffer = C.create_unicode_buffer(32768)
                 size = W.DWORD(len(buffer))
-                self._checked(self.api.QueryFullProcessImageNameW(handle, 0, buffer, C.byref(size)))
-                image = os.path.normcase(os.path.realpath(buffer.value))
-                images.append(image)
+                image = (os.path.normcase(os.path.realpath(buffer.value))
+                         if self.api.QueryFullProcessImageNameW(handle, 0, buffer, C.byref(size))
+                         else "")
+                rows.append((pid, "exited" if status == 0 else
+                             "running" if status == 258 else "unknown", image))
             finally:
                 self._checked(self.api.CloseHandle(handle))
-        if not images:
+        return rows
+
+    def retire_idle_msvc(self):
+        """Only after successful bootstrap exit; retain strict empty Job/EOF."""
+        rows = self.member_snapshot()
+        print(f"CI owned job post-exit members: {rows!r}; "
+              f"pinned MSVC support paths: {sorted(self.msvc_helpers)!r}", flush=True)
+        if any(state not in ("running", "exited") for _, state, _ in rows):
             return False
-        if not all(image in self.msvc_helpers for image in images):
-            print("CI owned job has unexpected live images: " + repr(images), flush=True)
+        images = [image for _, state, image in rows if state == "running"]
+        if not images or not all(image in self.msvc_helpers for image in images):
             return False
         print("CI retiring isolated MSVC helper job members: " + repr(images), flush=True)
         # The bootstrap already exited zero. No breakaway and no process
@@ -284,7 +286,7 @@ class _WindowsChild:
             [sys.executable, "-I", "-S", "-c", GATE, *map(os.fspath, argv)],
             cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE if separate_stderr else subprocess.STDOUT,
-            close_fds=True, bufsize=0)
+            close_fds=True, bufsize=0, creationflags=0x00000008)  # DETACHED_PROCESS
 
     @property
     def handle(self):

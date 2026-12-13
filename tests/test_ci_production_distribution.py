@@ -648,7 +648,11 @@ def test_film_build_reuses_one_root_serially(tmp_path, monkeypatch, plan):
     monkeypatch.setattr(shipping, "pe_imports", lambda *_: ["kernel32.dll"])
     monkeypatch.setattr(release_inputs, "configuration", lambda *_: {"test": "same-config"})
     calls = []
+    real_run = shipping.subprocess.run
+
     def run(command, **kwargs):
+        if len(command) < 5 or command[2] != "export":
+            return real_run(command, **kwargs)
         calls.append(command)
         player = Path(command[4])
         player.write_bytes(b"codec-only-placeholder")
