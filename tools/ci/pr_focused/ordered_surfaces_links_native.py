@@ -21,6 +21,7 @@ import shutil
 import struct
 import sys
 from tempfile import mkdtemp
+from threading import Lock
 import time
 from unittest.mock import patch
 
@@ -93,6 +94,73 @@ def cases():
     need(len(rows) == 17 and sum(len(r[-1]) for r in rows) == FRAME_COUNT, 'changed closed case inventory')
     return {name:dict(name=name, graph=graph, profile=profile, linked=linked, ticks=ticks,
                       extent=source.EXTENTS[profile]) for name, graph, profile, linked, ticks in rows}
+
+
+def post_seed_cases():
+    # These linked exports previously reached the tail with almost no work
+    # allowance. Only compile priority changes; native cases retain their order.
+    priority = ('master-1440p', 'master-2160p', 'reentry')
+    return (*priority, *(name for name in cases()
+        if name not in (*priority, 'master-1080p', 'wrong-endpoint')))
+
+
+@contextmanager
+def operation(name):
+    """Live, non-gating timing inside the existing command/deadline owner."""
+    began = time.monotonic()
+    print('START source-links operation '+name, flush=True)
+    try:
+        yield
+    except BaseException:
+        print(f'FAIL source-links operation {name} elapsed={time.monotonic()-began:.3f}s', flush=True)
+        raise
+    else:
+        print(f'END source-links operation {name} elapsed={time.monotonic()-began:.3f}s', flush=True)
+
+
+@contextmanager
+def authenticated_runtime(scratch, context, cutoff):
+    """Transfer the retired helper through the compiler's existing stock path."""
+    prepared = focused.read(scratch/'runtime.json')
+    need(prepared['identity'] == context, 'foreign immutable runtime preparation')
+    tools = neutral.prepared_tools(prepared)
+    original_tools = json.loads(json.dumps(tools))
+    work = focused.guard.Deadline(cutoff, 'authenticated runtime prerequisite')
+    with operation('verify runtime prerequisite'):
+        focused.guard.verify_tools(tools, work)
+    helper = tools['nw02']
+    environment = {'NW_CI_SHARED_DIGEST_HELPER': helper['path'],
+        'NW_CI_SHARED_DIGEST_SHA256': helper['sha256'],
+        'NW_CI_SHARED_DIGEST_SOURCE': context['source_sha']}
+    first_error = None
+    with patch.dict(os.environ, environment):
+        try:
+            yield tools
+        except BaseException as error:
+            first_error = error
+            raise
+        finally:
+            try:
+                # This is exit custody within the existing cleanup allowance,
+                # never a reset or extension of useful source work.
+                cleanup = focused.guard.Deadline(min(cutoff+EVIDENCE_SECONDS,
+                    time.monotonic()+EVIDENCE_SECONDS), 'runtime prerequisite exit custody')
+                with operation('recheck runtime prerequisite'):
+                    need(tools == original_tools and focused.read(scratch/'runtime.json') == prepared,
+                         'runtime prerequisite receipt changed')
+                    focused.guard.verify_tools(original_tools, cleanup)
+            except BaseException as error:
+                if first_error is None:
+                    raise
+                first_error.add_note('runtime prerequisite exit custody: '+str(error))
+
+
+def atomic_compile_owners(scratch, context, commands):
+    """Commit one bounded observed snapshot; callers serialize concurrent writes."""
+    need(len(commands) <= len(cases()), 'compiler progress inventory exceeds case bound')
+    temporary = scratch/'.compile-owners-next.json'
+    native.save(temporary, dict(identity=context, commands=commands))
+    os.replace(temporary, scratch/'evidence/compile-owners.json')
 
 
 def source_model(directory, case, *, bind=True):
@@ -464,15 +532,15 @@ def compile_case(name,scratch,cache,tools,context,work):
     args += ['--dxc',tools['dxc']['path'],'--report',str(destination/'build-report.json')]
     reuse=memo.Memo(cache,context,tools,compiler.compile_generated_shader)
     began=time.monotonic();success=False
-    print('START ordinary CLI '+name,flush=True)
     try:
-        with (destination/'compile.log').open('w',encoding='utf-8',newline='\n') as log:
-            log.write(json.dumps([sys.executable,'-B',str(ROOT/'tools/nodewerkc.py'),*args])+'\n');log.flush()
-            with redirect_stdout(log),redirect_stderr(log),patch.object(compiler,'compile_generated_shader',reuse):
-                try:
-                    need(nodewerkc.main(args)==0,'ordinary CLI failed: '+name)
-                except BaseException:
-                    traceback.print_exc();raise
+        with operation('ordinary CLI '+name):
+            with (destination/'compile.log').open('w',encoding='utf-8',newline='\n') as log:
+                log.write(json.dumps([sys.executable,'-B',str(ROOT/'tools/nodewerkc.py'),*args])+'\n');log.flush()
+                with redirect_stdout(log),redirect_stderr(log),patch.object(compiler,'compile_generated_shader',reuse):
+                    try:
+                        need(nodewerkc.main(args)==0,'ordinary CLI failed: '+name)
+                    except BaseException:
+                        traceback.print_exc();raise
         work.remaining('finish ordinary '+name)
         if case['linked']:
             report=focused.read(destination/'build-report.json')
@@ -480,14 +548,18 @@ def compile_case(name,scratch,cache,tools,context,work):
             shutil.copyfile(working/'export/composition.json',destination/'composition.json')
         else:
             package_path=working/'scene.nwp'
-        raw=package_path.read_bytes();model=nwp.decode_package(raw,allow_dev=False)
-        need(nwp.encode_package(model)==raw,'ordinary exported package does not roundtrip')
+        raw=package_path.read_bytes()
+        with operation('public decode '+name):
+            model=nwp.decode_package(raw,allow_dev=False)
+        with operation('public encode '+name):
+            need(nwp.encode_package(model)==raw,'ordinary exported package does not roundtrip')
         if name == 'direct-1080p':
             need(sha256(raw).hexdigest() == ACCEPTED_DIRECT_SHA,
                  'same-source pinned Windows package differs from the accepted first arm')
         # Ordinary CLI temporary directories stay in the private owner root.
         # Only a complete, validated package enters transferable evidence.
-        shutil.copyfile(package_path,destination/'scene.nwp')
+        with operation('transfer validated package '+name):
+            shutil.copyfile(package_path,destination/'scene.nwp')
         native.save(destination/'receipt.json',dict(case=name,source_sha256=native.digest(graph),
             package_sha256=sha256(raw).hexdigest(),package_bytes=len(raw),elapsed_seconds=time.monotonic()-began,
             ordinary_cli=True,pinned_windows=True,standalone_executable=False,cold_cli_timing=False,
@@ -495,26 +567,20 @@ def compile_case(name,scratch,cache,tools,context,work):
         success=True
     finally:
         native.save(destination/'compile-reuse.json',dict(status='complete' if success else 'stopped',**reuse.receipt()))
-    print('DONE ordinary CLI '+name,flush=True)
 
 
 def package_worker(name,scratch,cutoff):
-    context=focused.focused_context(SELECTOR);prepared=focused.read(scratch/'runtime.json')
-    need(prepared['identity']==context,'foreign immutable runtime preparation')
-    tools=neutral.prepared_tools(prepared)
+    context=focused.focused_context(SELECTOR)
     work=focused.guard.Deadline(cutoff,'source package '+name)
-    focused.guard.verify_tools(tools,work)
-    helper=tools['nw02']
-    env={'NW_CI_SHARED_DIGEST_HELPER':helper['path'],'NW_CI_SHARED_DIGEST_SHA256':helper['sha256'],
-         'NW_CI_SHARED_DIGEST_SOURCE':context['source_sha']}
-    cache=Path.cwd()/'program-cache'
-    if name != 'seed':memo.clone(scratch/'immutable-program-cache',cache,context,tools)
     reuse=validation.Reuse(ROOT,{**context,'validation_owner':name})
     try:
-        with reuse,patch.dict(os.environ,env):
-            for case in ('direct-1080p','master-1080p') if name=='seed' else (name,):
+        with authenticated_runtime(scratch,context,cutoff) as tools, reuse:
+            cache=Path.cwd()/'program-cache'
+            if name != 'seed':
+                with operation('clone immutable program seed '+name):
+                    memo.clone(scratch/'immutable-program-cache',cache,context,tools)
+            for case in ('master-1080p',) if name=='seed' else (name,):
                 compile_case(case,scratch,cache,tools,context,work)
-            focused.guard.verify_tools(tools,work)
             if name=='seed':memo.seal(cache,context,tools)
     finally:
         native.save(scratch/'evidence/validation'/(name+'.json'),reuse.receipt())
@@ -554,14 +620,18 @@ def prepare_packages(scratch,cutoff):
     need(prepared['identity']==context,'foreign immutable runtime preparation')
     tools=neutral.prepared_tools(prepared);focused.guard.verify_tools(tools,work)
     original=scratch/'original.k'
-    work.call('download authenticated original',first.download_original,original)
-    receipt=work.call('stage full sources and eight admitted edits',source.stage,original,out/'source')
+    with operation('download authenticated original'):
+        work.call('download authenticated original',first.download_original,original)
+    with operation('stage full sources and eight admitted edits'):
+        receipt=work.call('stage full sources and eight admitted edits',source.stage,original,out/'source')
     original.unlink();native.save(out/'source-receipt.json',receipt)
-    sample=work.call('preregister shell overlap before pixels',geometry.preregister,
-        compiler.load_graph(out/'source/base/counterorbit.nwgraph'),source.EDIT_TICK)
+    with operation('preregister shell overlap before pixels'):
+        sample=work.call('preregister shell overlap before pixels',geometry.preregister,
+            compiler.load_graph(out/'source/base/counterorbit.nwgraph'),source.EDIT_TICK)
     native.save(out/'shell-overlap.json',sample)
-    negative=work.call('reject direct UHD before compiler APIs',direct_uhd_negative,
-        compiler.load_graph(out/'source/base/direct-2160p.nwgraph'),tools,scratch/'rejected-uhd')
+    with operation('reject direct UHD before compiler APIs'):
+        negative=work.call('reject direct UHD before compiler APIs',direct_uhd_negative,
+            compiler.load_graph(out/'source/base/direct-2160p.nwgraph'),tools,scratch/'rejected-uhd')
     native.save(out/'direct-uhd-rejection.json',negative)
     (out/'packages').mkdir()
     focused.guard.verify_tools(tools,work)
@@ -576,31 +646,39 @@ def packages(scratch,cutoff):
          and (out/'packages').is_dir(),'source preparation has not retired before compilation')
     owner=runner_budget.OwnedBuilds(cutoff-time.monotonic(),cutoff-time.monotonic(),
         cutoff-time.monotonic(),EVIDENCE_SECONDS,hard_end=cutoff+EVIDENCE_SECONDS)
-    commands=[]
+    commands=[]; progress_lock=Lock()
+    atomic_compile_owners(scratch,context,commands)
     def run(name,slots,family):
         directory=scratch/('export-'+name);directory.mkdir()
-        command=dict(case=name,slots=slots,safe_to_release=False,
-                     start_remaining_seconds=cutoff-time.monotonic());commands.append(command)
+        command=dict(case=name,slots=slots,safe_to_release=False,status='running',
+                     start_remaining_seconds=cutoff-time.monotonic())
+        with progress_lock:
+            commands.append(command)
+            atomic_compile_owners(scratch,context,commands)
         try:
             result=owner.call('source-links/'+name,family,[sys.executable,'-B',__file__,'_package',name,
                 str(scratch),str(cutoff)],cwd=directory,env=owned_environment(directory,slots),phase='build')
-            command.update(safe_to_release=result.safe_to_release,status=result.status,returncode=result.returncode,
-                           end_remaining_seconds=cutoff-time.monotonic())
+            with progress_lock:
+                command.update(safe_to_release=result.safe_to_release,status=result.status,returncode=result.returncode,
+                               end_remaining_seconds=cutoff-time.monotonic())
+                atomic_compile_owners(scratch,context,commands)
             return result
         except runner_budget.BoundedCommandFailure as error:
-            command.update(safe_to_release=error.result.safe_to_release,status=error.result.status,
-                           returncode=error.result.returncode,failure=str(error),
-                           end_remaining_seconds=cutoff-time.monotonic());raise
-    try:
-        slots=runner_budget.build_slots()
-        result=run('seed',slots,owner.family())
-        stamp=work.call('promote complete retired seed',promote_seed,scratch,context,tools,result)
-        tasks=[(name,ROLE,partial(run,name)) for name in cases()
-               if name not in ('direct-1080p','master-1080p','wrong-endpoint')]
-        runner_budget.run_independent_owned(tasks,owner=owner,total=slots).require_success()
-        need(memo.verify_seed(scratch/'immutable-program-cache',context,tools)==stamp,'shared seed mutated')
-    finally:
-        native.save(out/'compile-owners.json',dict(identity=context,commands=commands))
+            with progress_lock:
+                command.update(safe_to_release=error.result.safe_to_release,status=error.result.status,
+                               returncode=error.result.returncode,failure=str(error),
+                               end_remaining_seconds=cutoff-time.monotonic())
+                try:
+                    atomic_compile_owners(scratch,context,commands)
+                except BaseException as secondary:
+                    error.add_note('compiler retirement snapshot: '+str(secondary))
+            raise
+    slots=runner_budget.build_slots()
+    result=run('seed',slots,owner.family())
+    stamp=work.call('promote complete retired seed',promote_seed,scratch,context,tools,result)
+    tasks=[(name,ROLE,partial(run,name)) for name in post_seed_cases()]
+    runner_budget.run_independent_owned(tasks,owner=owner,total=slots).require_success()
+    need(memo.verify_seed(scratch/'immutable-program-cache',context,tools)==stamp,'shared seed mutated')
     # The donor changes exactly one executable program in an otherwise valid
     # full package. It intentionally cannot inherit authored-source acceptance.
     donor=out/'packages/wrong-endpoint';donor.mkdir()
@@ -630,7 +708,7 @@ def windows_phase(name,scratch,cutoff):
     directory=scratch/'evidence/validation';directory.mkdir(exist_ok=True)
     reuse=validation.Reuse(ROOT,{**context,'validation_owner':name})
     try:
-        with reuse:
+        with authenticated_runtime(scratch,context,cutoff), reuse:
             {'source-preparation':prepare_packages,'packages':packages,'capture':capture}[name](scratch,cutoff)
     finally:
         native.save(directory/(name+'.json'),reuse.receipt())
@@ -711,7 +789,7 @@ def check_slot_intervals(rows,total,label):
 
 
 def check_compile_owners(owners,context,receipt):
-    expected={'seed',*(name for name in cases() if name not in ('direct-1080p','master-1080p','wrong-endpoint'))}
+    expected={'seed',*post_seed_cases()}
     need(set(owners)=={'identity','commands'} and owners['identity']==context and
          len(owners['commands'])==len(expected) and {r['case'] for r in owners['commands']}==expected,
          'missing bounded compiler-owner inventory')
@@ -748,7 +826,7 @@ def check_reuse(record,case,model,generated,context,tools,seed_sha,seed_records,
     fields={'status','identity','tools','seed_sha256','api_calls','hits','compiler_calls','calls','final_entries','final_bytes'}
     need(set(record)==fields and record['status']=='complete' and record['identity']==context and
          record['tools']==memo.tools_identity(tools),'foreign compiler reuse receipt')
-    expected={}
+    expected={};bindings={}
     # These are the ordinary compiler's existing per-package unique role keys.
     selected={}
     for shader,actual in zip(generated,model.shaders,strict=True):
@@ -758,10 +836,12 @@ def check_reuse(record,case,model,generated,context,tools,seed_sha,seed_records,
         key=memo.key_for(shader,tools)
         expected[key]=dict(key=key,entry=shader.entry_point,target=shader.target,hlsl_sha256=shader.hlsl_sha256,
             blob_sha256=sha256(actual.blob).hexdigest(),blob_bytes=len(actual.blob))
+        bindings[key]=memo.binding_for(shader,tools)
     name=case['name']
-    if name=='direct-1080p':available=set();stamp=None
-    elif name=='master-1080p':available=set(seed_expected);stamp=None
+    if name=='master-1080p':available=set();stamp=None
     else:available=set(seed_records);stamp=seed_sha
+    if name=='direct-1080p':
+        need(set(expected)<=available,'ordinary direct programs are not a subset of the master seed')
     need(record['seed_sha256']==stamp and type(record['calls']) is list and
          len(record['calls'])==len(expected),'foreign seed or missing compiler API entry')
     seen=set()
@@ -769,13 +849,18 @@ def check_reuse(record,case,model,generated,context,tools,seed_sha,seed_records,
         key=row.get('key');need(key in expected and key not in seen,'foreign or repeated compiler API entry')
         need(row==dict(mode='hit' if key in available else 'compile',**expected[key]),
              'compiler hit/miss/source/blob/options differ')
+        if key in available:
+            seed=seed_records[key]
+            need(seed['binding']==bindings[key] and seed['sha256']==expected[key]['blob_sha256'] and
+                 seed['bytes']==expected[key]['blob_bytes'],
+                 'reported compiler hit differs from its sealed seed program')
         seen.add(key)
     count=len(expected);hits=len(set(expected)&available)
     need(record['api_calls']==count and record['hits']==hits and record['compiler_calls']==count-hits and
          type(record['final_entries']) is int and record['final_entries']==len(available|set(expected)) and
          type(record['final_bytes']) is int and 0<record['final_bytes']<=memo.MAX_BYTES,
          'compiler reuse accounting differs')
-    if name in ('direct-1080p','master-1080p'):
+    if name=='master-1080p':
         for key,(shader,actual) in ((memo.key_for(s,tools),(s,a)) for s,a in selected.values()):
             need(key in seed_records and seed_records[key]['binding']==memo.binding_for(shader,tools) and
                  seed_records[key]['sha256']==sha256(actual.blob).hexdigest() and seed_records[key]['bytes']==len(actual.blob),

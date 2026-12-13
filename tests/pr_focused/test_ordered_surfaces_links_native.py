@@ -70,6 +70,67 @@ def test_exact_seed_reuse_keeps_disjoint_mutable_owners_and_full_options(tmp_pat
     assert len(calls)==3
 
 
+def master_seed_receipts(tmp_path,program):
+    shader,tools,identity,compile,calls=program
+    other=replace(shader,hlsl=shader.hlsl+'\n// additional whole-master role\n')
+    master_shaders=[shader,other]
+    seed=tmp_path/'master-seed';writer=memo.Memo(seed,identity,tools,compile)
+    master_results=[writer(item,tmp_path/('master-'+str(i)+'.dxil'),
+                           dxc_executable=tools['dxc']['path']) for i,item in enumerate(master_shaders)]
+    master_receipt=dict(status='complete',**writer.receipt())
+    stamp=memo.seal(seed,identity,tools);records=memo.records(seed,identity,tools)
+    private=tmp_path/'ordinary-direct';memo.clone(seed,private,identity,tools)
+    direct=memo.Memo(private,identity,tools,compile)
+    actual=direct(shader,tmp_path/'direct.dxil',dxc_executable=tools['dxc']['path'])
+    direct_receipt=dict(status='complete',**direct.receipt())
+    model=lambda results:SimpleNamespace(shaders=tuple(SimpleNamespace(blob=row['blob']) for row in results))
+    assert len(calls)==2
+    return dict(tools=tools,context=identity,seed_sha=stamp,seed_records=records,
+        master=(proof.cases()['master-1080p'],model(master_results),master_shaders,master_receipt),
+        direct=(proof.cases()['direct-1080p'],model([actual]),[shader],direct_receipt))
+
+
+def test_receiver_binds_master_only_seed_and_distinct_direct_hits_before_master_iteration(tmp_path,program):
+    values=master_seed_receipts(tmp_path,program);expected={}
+    # Native/receiver chronology stays direct then master even though their
+    # compile order changed. The direct role cannot manufacture seed custody.
+    for role in ('direct','master'):
+        case,model,generated,record=values[role]
+        proof.check_reuse(record,case,model,generated,values['context'],values['tools'],
+            values['seed_sha'],values['seed_records'],expected)
+        if role=='direct':assert expected=={}
+    assert set(expected)==set(values['seed_records'])
+    assert values['direct'][3]['hits']==1 and values['direct'][3]['compiler_calls']==0
+    assert values['master'][3]['hits']==0 and values['master'][3]['compiler_calls']==2
+
+
+@pytest.mark.parametrize('poison',['master-inherits','master-hit','old-direct-cold','foreign-direct-seed',
+                                  'direct-outside-master','substituted-master',
+                                  'seed-hit-sha','seed-hit-bytes','seed-hit-binding'])
+def test_receiver_rejects_old_seed_order_and_foreign_direct_custody(tmp_path,program,poison):
+    values=master_seed_receipts(tmp_path,program)
+    role='master' if poison.startswith('master-') else 'direct'
+    case,model,generated,record=values[role];record=deepcopy(record)
+    records=deepcopy(values['seed_records'])
+    if poison=='master-inherits':record['seed_sha256']=values['seed_sha']
+    elif poison=='master-hit':
+        record['calls'][0]['mode']='hit';record['hits']+=1;record['compiler_calls']-=1
+    elif poison=='old-direct-cold':
+        record['seed_sha256']=None;record['hits']=0;record['compiler_calls']=1
+        record['calls'][0]['mode']='compile'
+    elif poison=='foreign-direct-seed':record['seed_sha256']='f'*64
+    elif poison=='direct-outside-master':records.pop(memo.key_for(generated[0],values['tools']))
+    elif poison=='substituted-master':record=deepcopy(values['master'][3])
+    elif poison.startswith('seed-hit-'):
+        hit=records[memo.key_for(generated[0],values['tools'])]
+        if poison=='seed-hit-sha':hit['sha256']='f'*64
+        elif poison=='seed-hit-bytes':hit['bytes']+=1
+        else:hit['binding']['entry']='foreign_entry'
+    with pytest.raises(ValueError):
+        proof.check_reuse(record,case,model,generated,values['context'],values['tools'],
+            values['seed_sha'],records,{})
+
+
 @pytest.mark.parametrize('poison',['blob','length','metadata','extra','missing','identity','dll','after-clone'])
 def test_closed_seed_rejects_poison_and_foreign_tool_identity(tmp_path,program,poison):
     shader,tools,identity,compile,_=program
@@ -182,7 +243,7 @@ def preparation_receipt():
 
 def compiler_owners(receipt):
     context=dict(source_sha='a'*40,run_id='synthetic-ownership-control')
-    names=['seed',*(name for name in proof.cases() if name not in ('direct-1080p','master-1080p','wrong-endpoint'))]
+    names=['seed',*proof.post_seed_cases()]
     commands=[]
     for i,name in enumerate(names):
         start,end,slots=(25,35,4) if i==0 else (35+2*((i-1)//4),37+2*((i-1)//4),1)
@@ -332,7 +393,7 @@ def test_validation_receipt_cannot_be_substituted_for_another_process_role():
         pass
     record=reuse.receipt();sources=proof.validation.files(ROOT)
     proof.validation.check_receipt(record,identity,sources)
-    for role in ('capture','source-preparation','edit-uv'):
+    for role in ('capture','source-preparation','direct-1080p','edit-uv'):
         with pytest.raises(ValueError,match='foreign receipt'):
             proof.validation.check_receipt(record,{**context,'validation_owner':role},sources)
 
