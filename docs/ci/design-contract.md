@@ -169,7 +169,17 @@ under the [engineering process](../engineering-process.md#adoption-and-applicabi
   Recompute the complete ownership, deferred inventory and the exact complement
   partition independently using the source and reviewed balancing inputs;
   duration hints never select or exclude tests. Only the neutral capability
-  checker is anchored. Existing portable role names are compatibility identities,
+  checker is anchored to a fixed role. The four retained wire-family nodes
+  are co-located by the same weighted planner to compile their identical
+  public C++ reader once in a fresh controller-owned scratch root. Their
+  mutable package paths and pytest executions remain independent. Publication
+  is locked, fail-closed and hash-checked; no persistent cache or foreign
+  attempt reuse. Initial weights split a measured parent duration and are
+  estimates until individual hosted timings exist. Exact Debris master
+  chronology, terminal source and authored mutation tests are explicit
+  reproduction checks; neutral retained bank and source replay controls,
+  stale table header and cross-light shadow negatives remain mandatory.
+  Existing portable role names are compatibility identities,
   not demo ownership. Workers may repeat collection, but every mandatory engine
   node must execute exactly once, with complete parent reports
   and separately audited subtests. Reject empty, missing, duplicate,

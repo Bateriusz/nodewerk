@@ -99,7 +99,10 @@ authenticated artifact waits; canonical-dependent operations remain after
 verification. The authoring owner builds independent generic/frozen package
 fixtures and the NW-17 reconstruction host before waiting for release inputs;
 actual exports, source verification and native/WARP checks remain after the
-authenticated install. Current ordinary NW-01 clean A/B pairs and bounded Section
+authenticated install. The four retained wire families execute independently
+on one dynamically placed Linux shard, sharing one fresh immutable reader.
+Exact Debris master qualification is explicit; neutral mixed-bank/source replay
+and negative engine checks remain mandatory. Current ordinary NW-01 clean A/B pairs and bounded Section
 Loft package compilation partition the detected CPU slots; reports,
 comparisons and actual native readbacks remain ordered and serial.
 If both neutral spatial and bounded loft are selected, the latter uses

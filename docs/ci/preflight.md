@@ -87,7 +87,12 @@ job graph. Record the following in the PR before hosted qualification:
   pytest children and explicit benchmark pairs. Exercise restricted,
   unsupported and nested-process cases, deterministic complete partitioning,
   exact execution counts, parent/subtest boundaries, worker loss, reviewed
-  skips and mandatory checker execution. Reject missing or mismatched
+  skips and mandatory checker execution. Check every reviewed retained
+  wire-family node is collected once, assigned to the same shard, runs in a
+  private package directory and uses a single fresh immutable reader; fail
+  on a failed/interrupted build or changed reader bytes. Exact authored Debris
+  checks stay collected and explicit, with neutral mutations retained.
+  Reject missing or mismatched
   same-attempt producers before artifacts and test both current and
   authenticated historical delivery routes. Measure the portable critical
   path and the planner-to-verdict wait separately.

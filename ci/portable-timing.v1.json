@@ -11,7 +11,7 @@
     "python": "3.12.16",
     "pytest": "9.2.0",
     "cxx": "GNU 15.2.0",
-    "sample": "25 slowest measured phases; summed by node; not a full profile"
+    "sample": "25 slowest measured phases; summed by node; not a full profile; retained wire family initial weights apportion the 313410 ms parent measured in run 49042832203 attempt 1 job 150853293660, not independently measured family times"
   },
   "default_ms": 500,
   "node_ms": {
@@ -27,7 +27,10 @@
     "tests/test_nw06_retained_film.py::test_actual_master_appends_after_original_sixteen_cues_and_extends_both_score_hashes": 51620,
     "tests/test_nw06_retained_motion_wire.py::test_rdl5_native_reader_roundtrip_and_malformed_ownership": 19790,
     "tests/test_nw06_retained_wire.py::test_frozen_reader_retains_bounded_draw_metadata_only_with_indexed_feature": 22610,
-    "tests/test_nw06_retained_wire.py::test_retained_wire_ownership_requires_complete_init_frame_and_owned_views": 144070,
+    "tests/test_nw06_retained_wire.py::test_retained_wire_ownership_requires_complete_init_frame_and_owned_views[rdl1]": 85000,
+    "tests/test_nw06_retained_wire.py::test_retained_wire_ownership_requires_complete_init_frame_and_owned_views[rdl2]": 90000,
+    "tests/test_nw06_retained_wire.py::test_retained_wire_ownership_requires_complete_init_frame_and_owned_views[rdl3]": 40000,
+    "tests/test_nw06_retained_wire.py::test_retained_wire_ownership_requires_complete_init_frame_and_owned_views[rdl4]": 98410,
     "tests/test_nw13_camera_blend_semantics.py::test_blend_validates_selected_basis_but_not_unselected_gpu_basis[rounding]": 23010,
     "tests/test_nw13_film_depth_of_field.py::test_dof_binary_schedule_agrees_in_both_real_readers": 23510,
     "tests/test_nw13_film_media.py::test_media_work_and_native_independent_wire_admission": 23320,

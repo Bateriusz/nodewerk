@@ -78,7 +78,10 @@
     "tests/test_nw17_common_witness.py::test_coherent_but_wrong_export_role_is_rejected": "Exact stock Hotel Corridor/Latchkey delivery, source or pixel qualification; the neutral engine fixture owns native UHD admission and reconstruction ABI. Explicit production verification remains available.",
     "tests/test_nw17_common_witness.py::test_optional_wrong_typed_mode_is_rejected_with_right_manifest": "Exact stock Hotel Corridor/Latchkey delivery, source or pixel qualification; the neutral engine fixture owns native UHD admission and reconstruction ABI. Explicit production verification remains available.",
     "tests/test_nw17_common_witness.py::test_dev_package_and_test_shader_are_not_release_delivery": "Exact stock Hotel Corridor/Latchkey delivery, source or pixel qualification; the neutral engine fixture owns native UHD admission and reconstruction ABI. Explicit production verification remains available.",
-    "tests/test_nw17_common_witness.py::test_unchanged_audio_data_does_not_excuse_foreign_cue_table": "Exact stock Hotel Corridor/Latchkey delivery, source or pixel qualification; the neutral engine fixture owns native UHD admission and reconstruction ABI. Explicit production verification remains available."
+    "tests/test_nw17_common_witness.py::test_unchanged_audio_data_does_not_excuse_foreign_cue_table": "Exact stock Hotel Corridor/Latchkey delivery, source or pixel qualification; the neutral engine fixture owns native UHD admission and reconstruction ABI. Explicit production verification remains available.",
+    "tests/test_nw06_retained_film.py::test_actual_master_appends_after_original_sixteen_cues_and_extends_both_score_hashes": "Authored Debris exact cue chronology, original score hashes and complete master inventory; reproduction qualification only.",
+    "tests/test_nw06_retained_film.py::test_actual_master_retained_roles_are_relocated_and_owned_by_terminal_source": "Authored Debris exact terminal retained bank counts, shader occurrences and source binding; neutral mixed-bank ownership and source replay remain mandatory.",
+    "tests/test_nw06_retained_film.py::test_actual_master_rejects_stale_draw_upload_and_wrong_light_shadow_face": "Authored Debris complete master mutation controls; corresponding stale-table and cross-light shadow descriptor negatives run on neutral retained v2 fixtures in both readers."
   },
   "nodes": {
     "tests/test_nw06_raster_lighting.py::test_native_legacy_point_and_instanced_directional_digests_are_unchanged[samples/candytron-opening/bunt.nwgraph-7277003fe7d16384644ac964ee58d3d2320d85c445b050b2eab2b8350e5f7be9]": "Frozen actual Candytron/Bunt source digests; preserve the neutral procedural_scene case.",
@@ -134,6 +137,9 @@
     "tests/test_nw06_retained_clothing.py::test_full_clothing_inventory_and_frozen_source_range_order",
     "tests/test_nw06_retained_clothing.py::test_projected_source_bends_and_post_uv_receiver_transform",
     "tests/test_nw06_retained_clothing.py::test_source_window_choices_and_masked_uv_are_preserved",
+    "tests/test_nw06_retained_film.py::test_actual_master_appends_after_original_sixteen_cues_and_extends_both_score_hashes",
+    "tests/test_nw06_retained_film.py::test_actual_master_rejects_stale_draw_upload_and_wrong_light_shadow_face",
+    "tests/test_nw06_retained_film.py::test_actual_master_retained_roles_are_relocated_and_owned_by_terminal_source",
     "tests/test_nw06_start004_projection.py::test_emitted_scalar_clock_against_independent_full_lattice",
     "tests/test_nw06_start004_projection.py::test_linked_companion_uses_real_compiler_route_and_preserves_stock_peers",
     "tests/test_nw06_start004_projection.py::test_source_recipes_and_late_layer_are_exact",

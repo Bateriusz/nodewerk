@@ -19,6 +19,14 @@ ROLES = ("portable-debris", "portable-theta", "portable-stairwell")
 CHECKER_NODE = "tests/test_nw06_export.py::test_exported_package_passes_native_capability_check"
 # Existing role IDs are compatibility identities, not demo owners.
 ANCHORS = {CHECKER_NODE: ROLES[0]}
+# Co-locate cases sharing a freshly built public reader. The chosen shard is
+# still dynamic; the four node IDs remain independent xdist work items.
+RETAINED_WIRE_NODES = (
+    "tests/test_nw06_retained_wire.py::test_retained_wire_ownership_requires_complete_init_frame_and_owned_views[rdl1]",
+    "tests/test_nw06_retained_wire.py::test_retained_wire_ownership_requires_complete_init_frame_and_owned_views[rdl2]",
+    "tests/test_nw06_retained_wire.py::test_retained_wire_ownership_requires_complete_init_frame_and_owned_views[rdl3]",
+    "tests/test_nw06_retained_wire.py::test_retained_wire_ownership_requires_complete_init_frame_and_owned_views[rdl4]",
+)
 PARTITION_SCHEMA = "nodewerk-portable-partition-v1"
 
 
@@ -98,11 +106,19 @@ def plan_partition(nodes: Iterable[str], owners: Mapping[str, str], timing: Path
     for node, role in sorted(ANCHORS.items()):
         shards[role].append(node)
         loads[role] += node_weights.get(node, default)
-    for node in sorted(active - ANCHORS.keys(),
-                       key=lambda n: (-node_weights.get(n, default), n)):
+    remaining = active - ANCHORS.keys()
+    shared_reader = tuple(sorted(remaining & set(RETAINED_WIRE_NODES)))
+    batches = [(node,) for node in remaining - set(shared_reader)]
+    if shared_reader:
+        batches.append(shared_reader)
+
+    def cost(batch):
+        return sum(node_weights.get(node, default) for node in batch)
+
+    for batch in sorted(batches, key=lambda b: (-cost(b), b)):
         role = min(ROLES, key=lambda r: (loads[r], r))
-        shards[role].append(node)
-        loads[role] += node_weights.get(node, default)
+        shards[role].extend(batch)
+        loads[role] += cost(batch)
     # Keep deterministic largest-first execution inside each shard, so a short
     # tail cannot keep its longest independent workload waiting in the queue.
     for nodes_in_role in shards.values():

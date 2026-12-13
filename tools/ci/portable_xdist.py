@@ -21,6 +21,7 @@ AUDIT_SCHEMA = "nodewerk-xdist-audit-v1"
 WORKER_INPUT = "nodewerk_xdist_selection"
 WORKER_OUTPUT = "nodewerk_xdist_collection"
 NESTED = "NODEWERK_XDIST_NESTED"
+SHARED_ROOT = "NW_CI_PORTABLE_SHARED_ROOT"
 PLUGIN = "tools.ci.portable_xdist"
 OUTCOMES = {"passed", "failed", "skipped"}
 
@@ -264,9 +265,14 @@ def run(*, root: Path, selectors: list[str], owned_nodes: list[str], selected: l
     output.mkdir(parents=True, exist_ok=False)
     scratch = tempfile.TemporaryDirectory(prefix="nw53-pytest-", dir=scratch_base)
     audit = ControllerAudit(all_nodes=owned_nodes, selected=selected, workers=workers)
-    env_flags = ("PYTEST_ADDOPTS", "PYTEST_PLUGINS", "PYTEST_DISABLE_PLUGIN_AUTOLOAD", NESTED)
+    env_flags = ("PYTEST_ADDOPTS", "PYTEST_PLUGINS", "PYTEST_DISABLE_PLUGIN_AUTOLOAD", NESTED, SHARED_ROOT)
     prior = {name: os.environ.get(name) for name in env_flags}
     try:
+        # Fresh controller-owned sibling of worker basetemp trees. Reviewed
+        # immutable readers only; never a persistent or previous-run cache.
+        shared = Path(scratch.name) / "shared-readers"
+        shared.mkdir(exist_ok=False)
+        os.environ[SHARED_ROOT] = str(shared.resolve())
         os.environ.pop("PYTEST_ADDOPTS", None)
         os.environ.pop("PYTEST_PLUGINS", None)
         os.environ["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"

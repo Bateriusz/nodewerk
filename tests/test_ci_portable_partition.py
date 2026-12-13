@@ -31,6 +31,9 @@ def test_reviewed_partition_is_exact_complete_and_order_invariant():
     assert len(emitted) == len(set(emitted)) == len(nodes)
     assert set(emitted) == set(nodes)
     assert all(node in current["shards"][role] for node, role in pp.ANCHORS.items())
+    assert set(pp.RETAINED_WIRE_NODES) <= set(nodes)
+    assert sum(set(pp.RETAINED_WIRE_NODES) <= set(shard)
+               for shard in current["shards"].values()) == 1
     assert current["partition_sha256"] == pp.digest(
         {k: v for k, v in current.items() if k != "partition_sha256"})
     assert max(current["predicted_ms"].values()) - min(current["predicted_ms"].values()) <= 500
