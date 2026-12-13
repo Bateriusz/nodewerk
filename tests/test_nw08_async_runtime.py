@@ -959,13 +959,20 @@ def test_authoring_overlay_dependency_invalidates_init_dispatches(
     assert "if (!IsAuthoringRetainedResource(slot.resource_id))" in cpp
     skip_site = cpp.index("++authoring_skipped_init_dispatches_;")
     skip_block = cpp[max(0, skip_site - 2400) : skip_site + 200]
-    assert "authoring_resources_clean" in skip_block
-    assert "authoring_root_reused" in skip_block
-    assert "authoring_pipeline_reused" in skip_block
-    assert 'init_root_record->convention == "compute.nw06.raster_init.v2"' in cpp
-    assert "authoring_reload_in_progress_ && !multipart_init" in skip_block
-    assert "authoring_signature_unchanged" in skip_block
-    assert "continue;" in skip_block
+    # Multipart and grouped raster use complete INIT banks. Neither may skip
+    # an individual dispatch, even when its own signature and resources match.
+    normalized = " ".join(skip_block.split())
+    assert ('const bool complete_raster_init = init_root_record != nullptr && '
+            '(init_root_record->convention == "compute.nw06.raster_init.v2" || '
+            'init_root_record->convention == "compute.nw06.raster_init.v3");') in normalized
+    before_skip = skip_block.split("++authoring_skipped_init_dispatches_;", 1)[0]
+    condition = before_skip.rsplit("if (", 1)[1].split(") {", 1)[0]
+    assert {term.strip() for term in condition.split("&&")} == {
+        "authoring_reload_in_progress_", "!complete_raster_init", "!authoring_retained_dispatch",
+        "authoring_signature_unchanged", "authoring_root_reused", "authoring_pipeline_reused",
+        "authoring_resources_clean",
+    }
+    assert "++authoring_skipped_init_dispatches_; ++authoring_dispatch_index; continue;" in normalized
     # The skip happens before the command list is reset or the dispatch is
     # submitted, so a skipped pass executes no GPU work.
     dispatch_site = cpp.index("list->Dispatch(", skip_site)

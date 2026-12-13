@@ -78,9 +78,7 @@ class Random:
         return (self.next() & 0x3fffffff) / 0x40000000
 
 
-@lru_cache(maxsize=1)
-def permutation():
-    rng = Random()
+def perlin_permutation(rng):
     values = [rng.next() % 65536 for _ in range(256)]
     order = list(range(256))
     for i in range(255):
@@ -89,6 +87,11 @@ def permutation():
                 values[i], values[j] = values[j], values[i]
                 order[i], order[j] = order[j], order[i]
     return tuple(order * 2)
+
+
+@lru_cache(maxsize=1)
+def permutation():
+    return perlin_permutation(Random())
 
 
 GRADIENTS = (
