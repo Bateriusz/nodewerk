@@ -102,6 +102,10 @@ jobs:
         path: |
           build/pr-focused/focused-receipt.json
           build/pr-focused/evidence/
+          !build/pr-focused/evidence/**/.git
+          !build/pr-focused/evidence/**/.git/**
+        # Sealed editable source can contain tracked files such as .gitattributes.
+        include-hidden-files: ${{ contains(inputs.tests, 'tests/test_nw06_raster_spatial_source.py::test_real_windows_spatial_studio_export_and_native_reader') }}
         if-no-files-found: warn
         retention-days: 7
     - name: Retain selected Linux collection and outcomes

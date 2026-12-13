@@ -440,6 +440,14 @@ def test_windows_focused_workflow_preserves_auth_validation_and_stock_commands()
     assert "if: inputs.runner == 'ubuntu'" in parallel and "focused --hosted-workers" in parallel
     for arm in (serial, parallel):
         assert "NW_CI_CONTEXT: ${{ steps.authorize.outputs.identity }}" in arm
+    uploads = workflow.split("Retain selected Windows collection and outcomes", 1)[1]
+    windows_upload, linux_upload = uploads.split("Retain selected Linux collection and outcomes", 1)
+    assert ("include-hidden-files: ${{ contains(inputs.tests, 'tests/test_nw06_raster_spatial_source.py::"
+            "test_real_windows_spatial_studio_export_and_native_reader') }}") in windows_upload
+    assert "include-hidden-files:" not in linux_upload
+    paths = re.findall(r"^          (\S.*)$", windows_upload, re.MULTILINE)
+    assert paths == ["build/pr-focused/focused-receipt.json", "build/pr-focused/evidence/",
+                     "!build/pr-focused/evidence/**/.git", "!build/pr-focused/evidence/**/.git/**"]
     assert _guard("pr-focused-tests.yml", SELECTED_RUNNER="windows").returncode == 0
     assert _guard("pr-focused-tests.yml", SELECTED_RUNNER="windows", EXPECTED_SOURCE="c" * 40).returncode != 0
 
