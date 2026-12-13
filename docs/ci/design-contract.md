@@ -52,7 +52,7 @@ and verify source/package/PE closure before publication. Keep the new
 `production-distribution.v2` shipping role separate from historical FHD
 qualification. Check that the selected source is still current main before
 publishing, scope duplicate-attempt cancellation to the same source/demo so a
-stale rerun cannot cancel newer main work, retain independently verified peers if a
+stale rerun cannot cancel newer main work. Use source-scoped concurrency and, after current-main admission, retire only older production push run numbers (reruns retain their original number). Retain independently verified peers if a
 different demo fails, and leave the overall failed run red. Offline shipping
 does not claim visual fidelity, audible synchronization or hardware performance.
 

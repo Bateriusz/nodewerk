@@ -526,3 +526,38 @@ def test_focused_reviewed_harness_reuses_exact_shards_and_prefix_guards(tmp_path
     assert dev.focused_workload(tmp_path, identity, [first], "windows") == "isolated-harness"
     changes[:] = ["TOOLS/ci/native_harness_partition.py"]
     assert dev.focused_workload(tmp_path, identity, [first], "windows") == "native-serial"
+
+
+def test_changed_and_cross_shard_harness_serial_fallback_executes(tmp_path, monkeypatch):
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    harness = "tests/test_nw01_windows_harness.py"
+    first, second = [harness + "::test_" + name for name in ("first", "second")]
+    (tmp_path / harness).write_text(
+        "import os, pytest\n"
+        "pytestmark = pytest.mark.skipif(os.environ.get('NW_HARNESS_BEHAVIOR_TESTS') != '1', reason='flag')\n"
+        "def test_first(): assert os.environ['NW_HARNESS_BEHAVIOR_TESTS'] == '1'\n"
+        "def test_second(): assert os.environ['NW_HARNESS_BEHAVIOR_TESTS'] == '1'\n"
+        "def test_unselected(): raise AssertionError('not selected')\n", encoding="utf-8")
+    registry = json.dumps({"schema": "nodewerk-focused-workloads-v1", "workloads": [
+        {"mode": "isolated-harness", "nodes": [node], "inputs": ["tools/"]}
+        for node in (first, second)]})
+    changed = ["tools/nw01/Nw01.Windows.psm1"]
+    monkeypatch.setattr(dev, "git", lambda root, *args: registry if args[0] == "show" else "\0".join(changed))
+    monkeypatch.setattr(dev, "sys", SimpleNamespace(platform="win32", stderr=sys.stderr))
+    monkeypatch.delenv("NW_CI_FOCUSED_APPROVED", raising=False)
+    monkeypatch.delenv("NW_HARNESS_BEHAVIOR_TESTS", raising=False)
+    monkeypatch.chdir(tmp_path)
+    identity = {"role": "focused-tests", "base_sha": "a" * 40}
+    for i, selection in enumerate(([first], [first, second])):
+        if i:
+            changed.clear()
+            monkeypatch.setenv("NW_HARNESS_BEHAVIOR_TESTS", "previous")
+        assert dev.focused_workload(tmp_path, identity, selection, "windows") == "native-serial"
+        out = tmp_path / str(i)
+        assert dev.focused(selection, out, identity, tmp_path) == 0
+        result = json.loads((out / "focused-receipt.json").read_text())
+        assert sorted(result["collected"]) == sorted(selection)
+        assert all(row["call"] == "passed" for row in result["results"].values())
+        assert "actual_workers" not in result
+        assert os.environ.get("NW_HARNESS_BEHAVIOR_TESTS") == ("previous" if i else None)

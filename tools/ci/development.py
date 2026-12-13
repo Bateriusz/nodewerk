@@ -139,6 +139,12 @@ def _write(path: Path, record: dict):
     path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
+def _needs_windows_harness(selected):
+    return sys.platform == "win32" and any(
+        item.split("::", 1)[0].casefold() == "tests/test_nw01_windows_harness.py"
+        for item in selected)
+
+
 def focused(selected: list[str], output: Path, identity: dict, root: Path = ROOT) -> int:
     # No environment-provided pytest switches or automatically loaded packages
     # may widen an explicitly selected invocation. Repository conftest still runs.
@@ -149,8 +155,21 @@ def focused(selected: list[str], output: Path, identity: dict, root: Path = ROOT
     start = time.monotonic()
     # Forward flushed phase markers from selected Windows native proofs.
     capture = ["--capture=no"] if sys.platform == "win32" else []
-    code = int(pytest.main(["-q", "-p", "no:cacheprovider", "-o", "addopts=",
-                           *capture, "--rootdir", str(root), "--", *selected], plugins=[audit]))
+    harness = _needs_windows_harness(selected)
+    previous = os.environ.get("NW_HARNESS_BEHAVIOR_TESTS")
+    try:
+        # Set before collection, including changed-input and cross-shard
+        # serial selections. Never grant parallel admission via this flag.
+        if harness:
+            os.environ["NW_HARNESS_BEHAVIOR_TESTS"] = "1"
+        code = int(pytest.main(["-q", "-p", "no:cacheprovider", "-o", "addopts=",
+                               *capture, "--rootdir", str(root), "--", *selected], plugins=[audit]))
+    finally:
+        if harness:
+            if previous is None:
+                os.environ.pop("NW_HARNESS_BEHAVIOR_TESTS", None)
+            else:
+                os.environ["NW_HARNESS_BEHAVIOR_TESTS"] = previous
     failure = None
     try:
         audit.verify(selected)

@@ -874,3 +874,46 @@ def test_recipe_release_rejects_resealed_source_bytes_and_wrong_fingerprint(tmp_
     install(nwp.encode_package(replace(model, capability=cap)))
     with pytest.raises(ValueError, match="shader-source fingerprint"):
         shipping.verify_film(target, out, profile, evidence)
+
+
+def test_production_retirement_never_displaces_newer_active_or_queued_runs(tmp_path):
+    workflow = (ROOT / ".github/workflows/production.yml").read_text(encoding="utf-8")
+    assert "group: nodewerk-production-main-${{ github.sha }}" in workflow
+    assert "group: nodewerk-production-${{ github.sha }}-${{ matrix.artifact_key }}" in workflow
+    assert "fail-fast: false" in workflow
+    assert workflow.index("id: authorize") < workflow.index("name: Retire only older")
+    script = workflow.split("name: Retire only older admitted production pushes", 1)[1].split(
+        "script: |\n", 1)[1].split("\n    - uses: actions/checkout", 1)[0]
+    import textwrap
+    # Exercise the actual workflow code with mock API results; no network or publication.
+    harness = """
+const assert = require('node:assert/strict');
+const run = (id, number, sha, status) => ({
+  id, run_number:number, head_sha:sha, status, workflow_id:7, event:'push', head_branch:'main'
+});
+const a=run(10,1,'a','in_progress'), b=run(20,2,'b','in_progress'),
+      queued=run(30,3,'c','queued'), same=run(40,1,'b','queued');
+async function exercise(current, main, expected, rejects=false) {
+  const cancelled=[];
+  const context={repo:{owner:'example',repo:'repo'},runId:current.id,sha:current.head_sha};
+  const github={rest:{actions:{
+    getWorkflowRun:async()=>({data:current}),
+    listWorkflowRuns:()=>{},
+    cancelWorkflowRun:async({run_id})=>cancelled.push(run_id)
+  },repos:{getCommit:async()=>({data:{sha:main}})}},
+    paginate:async()=>[a,b,queued,same]};
+  const core={info:()=>{}};
+  const execute=async()=>{ SCRIPT };
+  if(rejects) await assert.rejects(execute,/Main moved/); else await execute();
+  assert.deepEqual(cancelled,expected);
+}
+(async()=>{
+  await exercise(a,'b',[],true);  // older rerun cannot affect B or C
+  await exercise(b,'b',[10]);     // new B retires A, not queued C or same-source
+  await exercise(queued,'c',[10,20,40]); // genuinely superseding push
+})().catch(error=>{console.error(error);process.exitCode=1;});
+"""
+    js = tmp_path / "retirement.cjs"
+    js.write_text(harness.replace("SCRIPT", textwrap.dedent(script)), encoding="utf-8")
+    result = subprocess.run(["node", str(js)], capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr
