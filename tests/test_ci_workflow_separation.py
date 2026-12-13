@@ -249,10 +249,11 @@ def test_stale_reruns_and_delayed_shards_cannot_cancel_newer_main_work():
     production = workflow("production.yml")
     header = production.split("jobs:\n", 1)[0]
     assert "concurrency:" in header
-    assert "group: nodewerk-production-main-${{ github.sha }}" in header
+    assert "github.event_name == 'push' && 'main' || format('candidate-{0}', github.run_id)" in header
     assert "cancel-in-progress: true" in header
     shard = production.split("  distribute:\n", 1)[1]
-    assert "needs: plan" in shard and "if: needs.plan.outputs.eligible == 'true'" in shard
+    assert "needs: [plan, retire-main]" in shard and "needs.plan.result == 'success'" in shard
+    assert "needs.retire-main.result == 'skipped'" in shard
     group = re.search(r"^      group: (.+)$", shard, re.MULTILINE).group(1)
     def key(sha):
         return group.replace("${{ github.sha }}", sha).replace("${{ matrix.artifact_key }}", "demo-a")
@@ -263,3 +264,62 @@ def test_stale_reruns_and_delayed_shards_cannot_cancel_newer_main_work():
                      main={"sha": "b" * 40}).returncode != 0
     build = workflow("production-demo.yml").split("  verify-and-publish:\n", 1)[0]
     assert build.index("Reject stale production") < build.index("uses: actions/checkout") < build.index("uses: ./.github/actions/windows-build")
+
+
+def test_production_candidate_guard_admits_drafts_and_rejects_stale_or_foreign_sources():
+    sha = "a" * 40
+    repository = "Bateriusz/nodewerk"
+    context = {"eventName": "workflow_dispatch", "sha": sha, "ref": "refs/heads/topic",
+               "runId": 123, "repo": {"owner": "Bateriusz", "repo": "nodewerk"},
+               "payload": {"inputs": {"pr": "234", "source": sha,
+                           "targets": '["sample.theta"]', "profiles": '["FHD"]'}}}
+    pr = {"state": "open", "draft": True, "head": {"sha": sha, "ref": "topic",
+          "repo": {"full_name": repository}}, "base": {"ref": "main", "repo": {"full_name": repository}}}
+    assert run_guard("production.yml", context=context, pr=pr).returncode == 0
+    boundary_names = ("Reject stale production before checkout and Windows setup",
+                      "Reject a superseded main before transferring inputs",
+                      "Reject a superseded main before independent verification",
+                      "Reject a superseded main before publication")
+    for step in boundary_names:
+        assert run_guard("production-demo.yml", index=step, context=context, pr=pr,
+                         PRODUCTION_SOURCE=sha, PRODUCTION_PR="234").returncode == 0
+    for change in ("closed", "stale", "foreign", "wrong-branch", "wrong-base"):
+        bad = copy.deepcopy(pr)
+        if change == "closed": bad["state"] = "closed"
+        elif change == "stale": bad["head"]["sha"] = "b" * 40
+        elif change == "foreign": bad["head"]["repo"]["full_name"] = "foreign/repo"
+        elif change == "wrong-branch": bad["head"]["ref"] = "other"
+        elif change == "wrong-base": bad["base"]["ref"] = "release"
+        assert run_guard("production.yml", context=context, pr=bad).returncode != 0
+        for step in boundary_names:
+            assert run_guard("production-demo.yml", index=step, context=context, pr=bad,
+                             PRODUCTION_SOURCE=sha, PRODUCTION_PR="234").returncode != 0
+    for key, value in (("targets", "[]"), ("profiles", '["8K"]'), ("profiles", '["FHD","FHD"]'),
+                       ("source", "b" * 40), ("pr", "0")):
+        bad = copy.deepcopy(context)
+        bad["payload"]["inputs"][key] = value
+        assert run_guard("production.yml", context=bad, pr=pr).returncode != 0
+    assert run_guard("production.yml", context={**context, "ref": "refs/heads/main"}, pr=pr).returncode != 0
+
+
+def test_candidate_and_retirement_use_distinct_authority_and_artifact_namespace():
+    text = workflow("production.yml")
+    header, jobs = text.split("jobs:\n", 1)
+    assert ": write" not in header
+    admission, remaining = jobs.split("  retire-main:\n", 1)
+    retirement, rest = remaining.split("  plan:\n", 1)
+    assert ": write" not in admission and ": write" not in rest
+    assert "github.event_name == 'push'" in retirement
+    assert "environment: production-main-retirement" in retirement
+    assert "permission-actions: write" in retirement and "github-token:" in retirement
+    assert "actions/checkout" not in retirement
+    demo = workflow("production-demo.yml")
+    assert ": write" not in demo and "secrets." not in demo
+    assert "candidate-pr-${{ inputs.pr }}-demo-" in demo
+    assert "if: inputs.pr != '0'" in demo and "if: inputs.pr == '0'" in demo
+    # All freshness boundaries share the same source-admission implementation.
+    first = script("production-demo.yml", "Reject stale production before checkout and Windows setup")
+    for step in ("Reject a superseded main before transferring inputs",
+                 "Reject a superseded main before independent verification",
+                 "Reject a superseded main before publication"):
+        assert script("production-demo.yml", step) == first
