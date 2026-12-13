@@ -16,6 +16,7 @@ from threading import Lock
 
 import nw03_compiler as compiler
 import film_point_shadow_casters
+import film_convex_fields
 
 MAX_ENTRIES, MAX_FILE, MAX_BYTES = 1024, 4*1024**2, 128*1024**2
 SEAL = 'seed.json'
@@ -139,6 +140,7 @@ class Memo:
              pinned_dxc_version==compiler.PINNED_DXC_VERSION and not allow_unpinned_dxc and not allow_test_payloads and
              qualified_shader_model in (None,shader.target),'nonordinary compiler options')
         film_point_shadow_casters.require_shader(shader,optimization)
+        film_convex_fields.require_shader(shader,optimization)
         binding=binding_for(shader,self.tools,qualified_shader_model)
         key=sha256(canonical(binding)).hexdigest()
         with self.lock:

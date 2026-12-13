@@ -56,6 +56,7 @@ def authored_cues(film):
     import film_screen_layers as screen
     import film_screen_layers_hlsl as screen_hlsl
     import film_point_shadow_casters as casters
+    import film_convex_fields as convex
 
     cache={}
     for clip in film.clips:
@@ -111,6 +112,17 @@ def authored_cues(film):
                 canonical=(policy.ids,tuple(sorted(policy.ordinals)),policy.ranges)
                 features.append(Feature(casters.KEY,1,_digest(canonical),casters.MARKER,
                                         ("CSMain","FilmPrepare","FilmRefit"),("CSMain",)))
+            if convex.KEY in options:
+                # Selection is derived from the authenticated graph, never a
+                # shader marker. The child digest also binds all stock node
+                # parameters; ordinary independent lowering reconstructs the
+                # canonical planes and caller before exact shader replay.
+                _,recipes=nw13_film.graph_geometry(child,root)
+                scene=json.loads(root.params["scene"][0])
+                canonical=convex.parse(options[convex.KEY],recipes,
+                                       {obj["geometry"] for obj in scene["objects"]})
+                features.append(Feature(convex.KEY,1,_digest(canonical),convex.MARKER,
+                                        ("CSMain","FilmPrepare","FilmRefit")))
             cache[identity]=root.node_id,tuple(features)
         root,features=cache[identity]
         yield CueDemand(clip.start,clip.end,clip.local_start,identity,root,features)
@@ -121,7 +133,8 @@ def known_material_markers():
     from film_projected_surface_hlsl import MARKER as PROJECTED
     from film_screen_layers_hlsl import MARKER as SCREEN
     from film_point_shadow_casters import MARKER as CASTERS
-    return frozenset((SOLID,POSTLIGHT,ROUNDED,PROJECTED,SCREEN,CASTERS))
+    from film_convex_fields import MARKER as CONVEX
+    return frozenset((SOLID,POSTLIGHT,ROUNDED,PROJECTED,SCREEN,CASTERS,CONVEX))
 
 
 def require(condition,reason):

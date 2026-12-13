@@ -139,7 +139,8 @@ bool PackagePlayer::selectSurfaceDiagnostic(std::uint32_t order, std::uint32_t r
     }
     if (config_.surface_diagnostic_mode != 2u || order != 0u || row >= surface_diagnostic_rows_.size()) return false;
     const auto& selected = surface_diagnostic_rows_[row];
-    if ((selected.role != 5u && !(selected.role == 6u && selected.source_pass == 0u)) ||
+    if ((selected.role != 2u && selected.role != 5u && !(selected.role == 6u && selected.source_pass == 0u)) ||
+        selected.first_instance != 0u ||
         instance >= selected.instance_count || triangle >= selected.index_count / 3u) return false;
     surface_depth_selected_ = true;
     surface_depth_row_ = row;
@@ -169,11 +170,12 @@ std::string PackagePlayer::surfaceDiagnosticJson() const {
             ",\"pixel_shader\":" + std::to_string(row.pixel) + ",\"arguments_resource\":" + std::to_string(row.arguments) +
             ",\"depth_resource\":" + std::to_string(row.depth) + ",\"original_state\":" + std::to_string(row.state) +
             ",\"instance\":" + std::to_string(surface_depth_instance_) + ",\"triangle\":" + std::to_string(surface_depth_triangle_) +
-            ",\"draw_indexed_instanced\":[3,1," + std::to_string(row.first_index+3u*surface_depth_triangle_) +
-            ",0," + std::to_string(row.first_instance+surface_depth_instance_) + "],\"crop\":[" +
+            ",\"draw_indexed_instanced\":[3," + std::to_string(surface_depth_instance_+1u) + "," +
+            std::to_string(row.first_index+3u*surface_depth_triangle_) + ",0,0],\"crop\":[" +
             std::to_string(surface_depth_crop_[0]) + "," + std::to_string(surface_depth_crop_[1]) + "," +
             std::to_string(surface_depth_crop_[2]) + "," + std::to_string(surface_depth_crop_[3]) +
-            "],\"depth_write_mask\":\"ALL\",\"peer_draws_suppressed\":true}";
+            "],\"depth_write_mask\":\"ALL\",\"peer_draws_suppressed\":true,\"earlier_same_row_instances\":" +
+            std::to_string(surface_depth_instance_) + "}";
     } else out += "null";
     return out + ",\"depth_copy\":" + surface_depth_copy_json_ + "}";
 }
@@ -224,7 +226,7 @@ def generate(repo: Path, directory: Path):
             if (config_.surface_diagnostic_mode == 2u &&
                 std::any_of(surface_diagnostic_rows_.begin(), surface_diagnostic_rows_.end(),
                     [&](const auto& row) { return row.shader == vertex_id &&
-                        (row.role == 5u || (row.role == 6u && row.source_pass == 0u)); })) {
+                        (row.role == 2u || row.role == 5u || (row.role == 6u && row.source_pass == 0u)); })) {
                 // Original VS/PS, raster, viewport and depth comparison. Only
                 // the isolated probe enables writes for a read-only surface.
                 desc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
@@ -237,10 +239,11 @@ def generate(repo: Path, directory: Path):
                     if (!surface_depth_selected_) return ExitCode::InvalidArguments;
                     const auto& selected = surface_diagnostic_rows_[surface_depth_row_];
                     if (op.shader_id == selected.shader) {
-                        // Exact indexed subrange/instance of the validated
-                        // indirect row, with the original vertex and pixel shaders.
-                        list->DrawIndexedInstanced(3u, 1u, selected.first_index+3u*surface_depth_triangle_,
-                            0, selected.first_instance+surface_depth_instance_);
+                        // Preserve the original shaders and generate IDs
+                        // 0..target. The independently bound interval proof
+                        // excludes every earlier instance from the fixed crop.
+                        list->DrawIndexedInstanced(3u, surface_depth_instance_+1u,
+                            selected.first_index+3u*surface_depth_triangle_, 0, 0u);
                     }
                 } else {
                     list->ExecuteIndirect(

@@ -24,25 +24,34 @@ The frozen six 3×3 crops are manifest
 The original project remains private temporary input; derived editable source
 and scalar record receipts enter the evidence.
 
-The single capture phase owns 63 frames:
+The single capture phase owns 66 frames. The original 63 observations remain;
+the reviewed correction adds three legacy depth-owner observations:
 
 | Observation | Frames | Predicate |
 | --- | ---: | --- |
 | Full source FHD, six fixed local ticks, both orders, tick-zero return | 13 | Every RGBA pixel matches across order; ordinary D32 and return bytes match |
 | Same full source, isolated body plus seven background instances at six ticks | 48 | All fixed 54 samples, actual D32 footprint, original shaders, exact selected triangle/instance and retired fence |
+| Same full source, legacy winners at local ticks 0, 38260 and 250434 | 3 | Rows/triangles 24/93, 25/17 and 25/30; exact ordinary/isolated D32 identity at the unchanged first three crops |
 | Neutral foreground discriminator, 96×96, both orders | 2 | At least one pixel differs, while ordinary body depth remains the same |
 
 The private build first generates the ordinary Studio overlay. Mode1 changes
 only the ordering of complete opaque/additive0 plan blocks. Mode2 preserves
 the original VS/PS, raster/viewport and depth comparison, enables depth writes
-for the selected surface, selects its exact indexed triangle/instance and
-suppresses peer draws. These explicit mode2 state changes are recorded and
+for the selected surface and suppresses other draw rows. It draws the exact
+selected triangle for instances zero through the target, with API start
+instance zero. Every earlier instance is separately excluded from the fixed
+crop by the complete prefix proof. These explicit mode2 state changes are recorded and
 are not represented as unchanged full-scene behavior. The original source
 descriptor must be D32_FLOAT40. Its compatible copy footprint may be39/40/41;
 exact row count/pitch/bytes, transitions and fence retirement are checked.
 
-The ordinary full-scene D32 values must equal the corresponding isolated body
-values. Each background remains at least .001 farther at those samples. The
+The ordinary full-scene D32 values must exactly equal the isolated legacy
+winner for the first three crops and the isolated body for the last three.
+All six depth-writing rows are included in the independent nominal owner
+enumeration. The legacy native equality gate is separate from the restricted
+new-surface interval proof: no new analytic legacy bound is asserted.
+Each background remains at least .001 farther than the selected body at the
+original samples. The
 independent interval receipt binds actual INIT positions/normals to emitted
 operations and the fixed viewport/snap predicate. Let A be its outward
 geometry/projection depth uncertainty about the canonical nominal depth and
@@ -51,6 +60,14 @@ conservative adapter-specific gate is `2*A + abs(d) <= 3e-6` at every sample
 and layer. It does not assert a universal portable raster interpolation
 algorithm. No sample removal, reselection or blanket edge tolerance is allowed.
 The separate complete both-order images include every complementary edge.
+
+The exact correction and preserved failed attempts are recorded in
+[the observation correction](ordered_surfaces_observation_correction.md),
+approved by both independent reviewers and
+[coordinator PROCEED](https://github.com/Bateriusz/nodewerk/issues/238#issuecomment-7680799056).
+One immutable package context retains the complete public ownership validation
+for all actions/reports. Foreign package objects and in-place mutations are
+rejected; redundant whole-package validation is not repeated per frame.
 
 Complete INIT evidence contains the full VB/IB, all draw arguments and all four
 packed mip chains. New prototype position and integer words are exact and
@@ -107,7 +124,7 @@ behavior. It has no first-arm order/triangle diagnostic mode.
 | --- | ---: | ---: | --- |
 | Direct source and full 11-cue master | 2 | 18 | Six fixed ticks plus three distinct boundary points; exact untitled joins, independent authored white-title blend |
 | Source with subtract disabled | 1 | 4 | Exact zero joins and source codes 63/254 against the ordinary enabled frames |
-| Source with background image RGB disabled | 1 | 1 | Preregistered pixel (752, 272) at tick 250434, outside the opaque bodies and inside two declared shell triangles, has positive additive contribution |
+| Source with background image RGB disabled | 1 | 1 | Complete-source preregistered overlap at tick 250434 has positive additive contribution; the original (752, 272) preregistration is invalid and explicitly superseded before dispatch |
 | Eight actual Studio edits | 8 | 8 | Each admitted edit changes its selected frame; declared geometry/image changes only |
 | Two distinct full-source siblings, A/B/A and return | 1 | 4 | Exact direct/linked local-clock frames; changed B and exact A return; relocated INIT equality |
 | Direct QHD, linked QHD/UHD | 3 | 0 | Actual complete INIT and queried allocations; no raster claim at these resolutions |
@@ -164,8 +181,8 @@ Exact unchanged closures may reuse accepted receipts on their original
 source/base/attempt. Broad source-inventory equality is not inferred from a
 narrow reuse decision. This second arm cannot close a failed first-arm depth
 gate. The retained first-arm attempt 49164961693 at ddf489e stopped on an
-isolated D32 sample; its fixed 54 evidence and thresholds remain unchanged
-pending diagnosis and an explicitly reviewed observer correction.
+isolated D32 sample. The approved observer correction preserves all fixed
+54 samples, original eight target layers, thresholds and containment bounds.
 
 Only after both required arms and independent receiving pass may the final
 coherent PR242 update adopt the full Counterorbit source and its source/README

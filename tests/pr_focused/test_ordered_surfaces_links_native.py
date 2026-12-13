@@ -105,6 +105,19 @@ def test_failed_compile_does_not_create_a_reusable_program_pair(tmp_path,program
     assert memo.inventory(tmp_path/'cache')==[]
 
 
+def test_current_ordinary_convex_admission_precedes_a_memo_hit(tmp_path,program,monkeypatch):
+    shader,tools,identity,compile,calls=program
+    writer=memo.Memo(tmp_path/'cache',identity,tools,compile)
+    writer(shader,tmp_path/'a.dxil',dxc_executable=tools['dxc']['path'])
+    def rejected(selected,optimization):
+        assert selected is shader and optimization=='O2'
+        raise ValueError('ordinary current-main convex admission')
+    monkeypatch.setattr(memo.film_convex_fields,'require_shader',rejected)
+    with pytest.raises(ValueError,match='ordinary current-main convex admission'):
+        writer(shader,tmp_path/'b.dxil',dxc_executable=tools['dxc']['path'])
+    assert len(calls)==1 and writer.receipt()['hits']==0 and writer.receipt()['api_calls']==2
+
+
 @pytest.mark.skipif(sys.platform!='win32',reason='actual private Job retirement is a Windows owner control')
 def test_failed_owned_writer_retires_and_cannot_promote_seed(tmp_path):
     # Exercise the actual process-family owner. Even a retired failed writer

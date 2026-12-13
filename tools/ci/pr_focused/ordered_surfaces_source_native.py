@@ -8,6 +8,7 @@ samples. No original player, universal raster precision or physical GPU claim.
 from __future__ import annotations
 
 import argparse
+from dataclasses import dataclass, fields
 from functools import partial
 from hashlib import sha256
 import json
@@ -35,7 +36,9 @@ import nwp_package as nwp
 import nwp_retained
 import ordered_surfaces_native as init_witness
 import ordered_surfaces_source_controls as controls
+import ordered_surfaces_source_geometry as geometry
 import ordered_surfaces_source_overlay as overlay
+import ordered_surfaces_source_prefix as prefix
 import ordered_surfaces_stable_interval as intervals
 import payload
 import runner_budget
@@ -50,15 +53,47 @@ EXTENT = (1920, 1080)
 FRONT_EXTENT = (96, 96)
 MANIFEST = Path(__file__).with_name("ordered_surfaces_stable_crops.json")
 SOURCE_SECONDS, NATIVE_SECONDS, EVIDENCE_SECONDS, RECEIVE_SECONDS = 180, 300, 30, 600
-FRAME_COUNT = 63  # 13 full source +48 isolated triangles +2 small negative.
+FRAME_COUNT = 66  # 13 full source +48 original targets +3 legacy owners +2 small negative.
 STOPPED_BYTES = 512*1024**2
 STOPPED_MEMBERS = 2048
 GENERATED = ("CMakeLists.txt", "package_player.h", "package_player.cpp", "nw_studio_preview_host.cpp")
+LEGACY_WINNERS = ((0, 24, 93), (38260, 25, 17), (250434, 25, 30))
 
 
 def need(condition, reason):
     if not condition:
         raise ValueError("ordered surface source observation: " + reason)
+
+
+def package_snapshot(model):
+    # NwpPackage owns mutable top-level lists of frozen records. Snapshot their
+    # contents so accidental in-place changes cannot reuse an old ownership
+    # parse merely because the package object itself still has the same ID.
+    need(type(model) is nwp.NwpPackage, "diagnostic context needs a public decoded package")
+    return tuple(tuple(value) if isinstance(value, (list, tuple)) else value
+                 for value in (getattr(model, row.name) for row in fields(model)))
+
+
+@dataclass(frozen=True)
+class DiagnosticContext:
+    package: object
+    snapshot: tuple
+    bank: object
+
+    def rows(self, model):
+        need(model is self.package and package_snapshot(model) == self.snapshot,
+             "foreign or mutated package diagnostic context")
+        return self.bank.rows
+
+
+def diagnostic_context(model):
+    bank, = nwp_retained.parse_ownership(model).banks
+    need(bank.version == 7, "diagnostic context needs the complete validated RDL7 bank")
+    return DiagnosticContext(model, package_snapshot(model), bank)
+
+
+def diagnostic_rows(model, context):
+    return (context if context is not None else diagnostic_context(model)).rows(model)
 
 
 def manifest():
@@ -130,8 +165,8 @@ def complete_init(folder, document, model, package_sha):
         image_scope="complete adapter-produced packed mip chains; exact neutral mip oracle and source-program reconstruction are separate")
 
 
-def actions(model, *, isolated=False, front=False):
-    bank, = nwp_retained.parse_ownership(model).banks
+def actions(model, *, isolated=False, front=False, context=None):
+    rows = diagnostic_rows(model, context)
     if front:
         return [dict(tick=0, mode=1, order=order, row=0, instance=0, triangle=0, crop=[47, 47, 3, 3]) for order in (0, 1)]
     fixed = manifest()["rows"]
@@ -139,20 +174,27 @@ def actions(model, *, isolated=False, front=False):
         return [dict(tick=item["tick"], mode=1, order=order, row=0, instance=0, triangle=0,
                      crop=[*item["crop"][:2], 3, 3])
                 for order, collection in ((0, fixed), (1, fixed), (0, fixed[:1])) for item in collection]
-    body = next(row for row in bank.rows if row.role == layout.OPAQUE_ROLE)
-    background, = (row for row in bank.rows if row.role == layout.ADDITIVE_ROLE and row.reserved[1] == 0)
+    body = next(row for row in rows if row.role == layout.OPAQUE_ROLE)
+    background, = (row for row in rows if row.role == layout.ADDITIVE_ROLE and row.reserved[1] == 0)
     result = []
     for item in fixed:
         selected = [(body, 0, item["body"]["triangle"])] + [
             (background, i, entry["triangle"]) for i, entry in enumerate(item["background"])]
         result.extend(dict(tick=item["tick"], mode=2, order=0, row=row.draw, instance=i, triangle=tri,
                            crop=[*item["crop"][:2], 3, 3]) for row, i, tri in selected)
+    for tick, number, triangle in LEGACY_WINNERS:
+        item, = (item for item in fixed if item["tick"] == tick)
+        row = rows[number]
+        need(row.role == abi.AMBIENT_ROLE and row.first_instance == 0 and row.instance_count == 1 and
+             triangle < row.index_count//3, "legacy owner is not its original validated ambient row")
+        result.append(dict(tick=tick, mode=2, order=0, row=number, instance=0, triangle=triangle,
+                           crop=[*item["crop"][:2], 3, 3]))
+    need(len(result) == 51, "missing original target or added legacy owner")
     return result
 
 
-def diagnostic(action, model):
-    bank, = nwp_retained.parse_ownership(model).banks
-    rows = bank.rows
+def diagnostic(action, model, context=None):
+    rows = diagnostic_rows(model, context)
     shaders = [row.vs for row in rows]
     opaque = [row for row in rows if row.role == layout.OPAQUE_ROLE]
     additive = [row for row in rows if row.role == layout.ADDITIVE_ROLE and row.reserved[1] == 0]
@@ -162,23 +204,25 @@ def diagnostic(action, model):
     selected = None
     if action["mode"] == 2:
         row = rows[action["row"]]
+        need(row.first_instance == 0, "prefix diagnostic requires original zero-based instances")
         selected = dict(row=row.draw, vertex_shader=row.vs, pixel_shader=row.ps, arguments_resource=row.arguments,
             depth_resource=row.depth, original_state=row.state, instance=action["instance"], triangle=action["triangle"],
-            draw_indexed_instanced=[3, 1, row.first_index+3*action["triangle"], 0, row.first_instance+action["instance"]],
-            crop=action["crop"], depth_write_mask="ALL", peer_draws_suppressed=True)
+            draw_indexed_instanced=[3, action["instance"]+1, row.first_index+3*action["triangle"], 0, 0],
+            crop=action["crop"], depth_write_mask="ALL", peer_draws_suppressed=True,
+            earlier_same_row_instances=action["instance"])
     return dict(mode=action["mode"], reversed=bool(action["order"]), draw_shaders=shaders,
                 crop=action["crop"], selection=selected, depth_copy=None)
 
 
-def check_depth_report(report, action, model, extent, package_sha):
+def check_depth_report(report, action, model, extent, package_sha, context=None):
     need(set(report) == {"package_sha256", "tick", "diagnostic"} and report["package_sha256"] == package_sha and
          type(report["tick"]) is int and report["tick"] == action["tick"], "foreign depth report")
     actual = dict(report["diagnostic"])
     copied = actual.get("depth_copy")
     actual["depth_copy"] = None
-    need(actual == diagnostic(action, model), "different selection, order, original shaders or isolated state delta")
-    bank, = nwp_retained.parse_ownership(model).banks
-    expected_depth = next(row.depth for row in bank.rows if row.role == layout.OPAQUE_ROLE)
+    need(actual == diagnostic(action, model, context), "different selection, order, original shaders or isolated state delta")
+    rows = diagnostic_rows(model, context)
+    expected_depth = next(row.depth for row in rows if row.role == layout.OPAQUE_ROLE)
     need(type(copied) is dict and set(copied) == {"resource", "texture_format", "footprint_format", "offset", "row_pitch",
         "row_bytes", "rows", "copy_bytes", "fence_value", "fence_completed", "restored_state"} and
         all(type(x) is int for x in copied.values()), "malformed actual copy footprint or fence")
@@ -216,8 +260,9 @@ def scan_depth(path):
     return dict(file=str(path), sha256=sha256(raw).hexdigest(), bytes=len(raw), pixels=9, depth=list(values))
 
 
-def observe_session(reader, package, document, model, selected, folder, receipt, cutoff, extent):
+def observe_session(reader, package, document, model, selected, folder, receipt, cutoff, extent, context=None):
     package_sha = native.digest(package)
+    context = diagnostic_context(model) if context is None else context
     mode, = {row["mode"] for row in selected}
     def before(index, tick, send, event):
         action = selected[index]
@@ -226,7 +271,7 @@ def observe_session(reader, package, document, model, selected, folder, receipt,
             action["triangle"], *action["crop"])))
         send(command)
         result = event()
-        need(result == {"event": "surface-select", "ok": True, "diagnostic": diagnostic(action, model)},
+        need(result == {"event": "surface-select", "ok": True, "diagnostic": diagnostic(action, model, context)},
              "native diagnostic selection did not bind the exact validated rows")
         return dict(command=command, event=result)
     def read_frame(directory, index, tick):
@@ -235,7 +280,7 @@ def observe_session(reader, package, document, model, selected, folder, receipt,
         depth = (directory / f"tick_{tick}.d32").rename(directory / (prefix+".d32"))
         report_path = (directory / f"tick_{tick}.depth.json").rename(directory / (prefix+".depth.json"))
         report = focused.read(report_path)
-        check_depth_report(report, action, model, extent, package_sha)
+        check_depth_report(report, action, model, extent, package_sha, context)
         depth_receipt = scan_depth(depth)
         shutil.copyfile(directory / "stats.json", directory / (prefix+".stats.json"))
         if mode == 2:
@@ -283,7 +328,8 @@ def compare_orders(folder, *, front=False):
     return rows
 
 
-def verify_session(folder, session, selected, document, model, extent, package_sha, reader):
+def verify_session(folder, session, selected, document, model, extent, package_sha, reader, context=None):
+    context = diagnostic_context(model) if context is None else context
     mode, = {row["mode"] for row in selected}
     initial = complete_init(folder, document, model, package_sha)
     need(session["surface_init"] == initial and session["package_sha256"] == package_sha and
@@ -320,13 +366,13 @@ def verify_session(folder, session, selected, document, model, extent, package_s
         command = "surface-select " + " ".join(map(str, (action["order"], action["row"], action["instance"],
             action["triangle"], *action["crop"])))
         expected_commands += [command, f"render {action['tick']}"]
-        event = dict(event="surface-select", ok=True, diagnostic=diagnostic(action, model))
+        event = dict(event="surface-select", ok=True, diagnostic=diagnostic(action, model, context))
         need(events[2+2*index] == event and session["observation_steps"][index] == dict(command=command, event=event),
              "native selection transcript differs")
         native.check_rendered(events[3+2*index], action["tick"])
         prefix = f"frame_{index:03d}"
         report_path = folder / (prefix+".depth.json")
-        copied = check_depth_report(focused.read(report_path), action, model, extent, package_sha)
+        copied = check_depth_report(focused.read(report_path), action, model, extent, package_sha, context)
         need(copied["fence_value"] > last_fence, "replayed readback fence")
         last_fence = copied["fence_value"]
         d32 = scan_depth(folder / (prefix+".d32"))
@@ -373,7 +419,16 @@ def bind_stable_depth(out, certificate):
     for index, fixed in enumerate(certificate["rows"]):
         full = scan_depth(out / "order" / f"frame_{index:03d}.d32")["depth"]
         body = scan_depth(out / "depth" / f"frame_{8*index:03d}.d32")["depth"]
-        need(full == body, "ordinary source winner differs from the frozen isolated body triangle")
+        if index < len(LEGACY_WINNERS):
+            tick, row, triangle = LEGACY_WINNERS[index]
+            need(fixed["tick"] == tick, "legacy owner belongs to a different frozen tick")
+            owner = scan_depth(out / "depth" / f"frame_{48+index:03d}.d32")["depth"]
+            need(full == owner and all(a <= b for a,b in zip(full,body)),
+                 "ordinary source winner differs from the separately isolated legacy owner")
+            winner = dict(row=row, triangle=triangle, exact_native_legacy_owner=True)
+        else:
+            need(full == body, "ordinary source winner differs from the frozen isolated body triangle")
+            winner = dict(row=44, triangle=fixed["triangles"][0]["triangle"], exact_native_body_owner=True)
         groups = []
         for layer, triangle in enumerate(fixed["triangles"]):
             actual = scan_depth(out / "depth" / f"frame_{8*index+layer:03d}.d32")["depth"]
@@ -395,10 +450,48 @@ def bind_stable_depth(out, certificate):
             groups.append(dict(instance=triangle["instance"], triangle=triangle["triangle"],
                 maximum_observed_nominal_error=max(errors), maximum_combined_bound=max(combined), samples=9))
         result.append(dict(tick=fixed["tick"], crop=fixed["crop"], triangles=groups,
-                           ordinary_winner="bit-identical isolated body depth"))
+                           ordinary_winner=winner))
     need(len(result) == 6 and all(len(row["triangles"]) == 8 for row in result), "stable sample set was narrowed")
     return dict(samples=54, required_layers=8, depth_ceiling=3e-6, rows=result,
         scope="Identified stable samples on the recorded adapter; isolated probes change only documented draw/depth state. Full source orders are compared separately at every pixel.")
+
+
+def bind_complete_owners(out, nominal, fixed):
+    """Keep the complete-source owner diagnosis separate from the depth bound.
+
+    Legacy curves are admitted by exact native full/isolated D32 equality, not
+    by the restricted new-surface interval model. Nominal residuals are retained
+    as diagnostics; they do not supply a portable legacy raster certificate.
+    """
+    need(nominal["observed_initialization"] is True and nominal["samples"] == 54 and
+         nominal["native_raster_acceptance"] is False and len(nominal["rows"]) == len(fixed) == 6 and
+         [row["row"] for row in nominal["depth_writer_rows"]] == [24,25,44,45,46,47],
+         "incomplete complete-source depth-owner inventory")
+    result = []
+    for index,(actual,item) in enumerate(zip(nominal["rows"],fixed,strict=True)):
+        need(actual["tick"] == item["tick"] and actual["crop"] == item["crop"],
+             "complete-source owner belongs to another frozen crop")
+        left,top,right,bottom = item["crop"]
+        pixels = [[x,y] for y in range(top,bottom) for x in range(left,right)]
+        need([row["pixel"] for row in actual["samples"]] == pixels and len(pixels) == 9,
+             "complete-source owner sample set was narrowed")
+        owner_row,triangle = ((LEGACY_WINNERS[index][1],LEGACY_WINNERS[index][2]) if index < 3
+                              else (44,item["body"]["triangle"]))
+        isolated_index = 48+index if index < 3 else 8*index
+        full = scan_depth(out / "order" / f"frame_{index:03d}.d32")["depth"]
+        isolated = scan_depth(out / "depth" / f"frame_{isolated_index:03d}.d32")["depth"]
+        need(full == isolated, "complete-source owner differs from its isolated native depth")
+        values = []
+        for sample,measured in zip(actual["samples"],full,strict=True):
+            owner = sample["nearest_nominal"]
+            need(owner is not None and (owner["row"],owner["instance"],owner["triangle"]) == (owner_row,0,triangle),
+                 "complete-source nominal owner differs from the frozen native owner")
+            values.append(dict(pixel=sample["pixel"],actual_depth=measured,
+                nominal_depth=owner["depth"],observed_nominal_error=abs(measured-owner["depth"])))
+        result.append(dict(tick=item["tick"],crop=item["crop"],row=owner_row,instance=0,triangle=triangle,
+                           isolated_frame=isolated_index,exact_native_owner=True,samples=values))
+    return dict(nominal=nominal,rows=result,samples=54,
+        scope="Complete-source nominal owner diagnosis plus exact ordinary/isolated native D32 identity; legacy nominal residuals are diagnostic only. The original eight-surface analytic/native bound is checked separately.")
 
 
 def build_diagnostic_reader(directory, scratch, context, prepared, expires):
@@ -507,6 +600,7 @@ def windows_phase(name, scratch, cutoff):
     docs = {role: compiler.load_graph(out / "source" / filename)
             for role, filename in (("source", "counterorbit.nwgraph"), ("front", "front.nwgraph"))}
     models = {role: nwp.decode_package((out / (role+".nwp")).read_bytes(), allow_dev=False) for role in docs}
+    contexts = {role: diagnostic_context(model) for role,model in models.items()}
     receipt = dict(identity=context, sessions=[], frames_submitted=0, frames_captured=0,
         reader=bound["tools"]["reader"], source_sha256=native.digest(out / "source/counterorbit.nwgraph"),
         manifest_sha256=controls.MANIFEST_SHA, packages={role: native.digest(out / (role+".nwp")) for role in docs})
@@ -514,9 +608,9 @@ def windows_phase(name, scratch, cutoff):
         for role, isolated, front in (("order", False, False), ("depth", True, False), ("front", False, True)):
             source_role = "front" if front else "source"
             model, document = models[source_role], docs[source_role]
-            selected = actions(model, isolated=isolated, front=front)
+            selected = actions(model, isolated=isolated, front=front, context=contexts[source_role])
             observe_session(Path(receipt["reader"]["path"]), out / (source_role+".nwp"), document, model, selected,
-                            out / role, receipt, cutoff, FRONT_EXTENT if front else EXTENT)
+                            out / role, receipt, cutoff, FRONT_EXTENT if front else EXTENT, contexts[source_role])
         need(receipt["frames_submitted"] == receipt["frames_captured"] == FRAME_COUNT, "wrong source frame inventory")
         receipt["orders"] = compare_orders(out / "order")
         receipt["foreground_negative"] = compare_orders(out / "front", front=True)
@@ -655,6 +749,7 @@ def receive_worker(evidence, focused_receipt, expected, scratch, archive, origin
     docs = {role: compiler.load_graph(evidence / "source" / filename)
             for role, filename in (("source", "counterorbit.nwgraph"), ("front", "front.nwgraph"))}
     models = {role: nwp.decode_package((evidence / (role+".nwp")).read_bytes(), allow_dev=False) for role in docs}
+    contexts = {role: diagnostic_context(model) for role,model in models.items()}
     receipt = focused.read(evidence / "receipt.json")
     need(receipt["identity"] == context and receipt["status"] == "observed" and receipt["reader"] == bound["tools"]["reader"]
          and receipt["frames_submitted"] == receipt["frames_captured"] == FRAME_COUNT and len(receipt["sessions"]) == 3
@@ -674,19 +769,27 @@ def receive_worker(evidence, focused_receipt, expected, scratch, archive, origin
         source_role = "front" if front else "source"
         extent = FRONT_EXTENT if front else EXTENT
         direct(docs[source_role], models[source_role], extent)
-        selected = actions(models[source_role], isolated=isolated, front=front)
+        selected = actions(models[source_role], isolated=isolated, front=front, context=contexts[source_role])
         _, adapter = verify_session(evidence / role, receipt["sessions"][index], selected, docs[source_role], models[source_role], extent,
-                       receipt["packages"][source_role], receipt["reader"])
+                       receipt["packages"][source_role], receipt["reader"], contexts[source_role])
         need(adapter == receipt["adapter"], "actual adapter differs between source sessions")
     need(receipt["sessions"][0]["surface_init"] == receipt["sessions"][1]["surface_init"], "source INIT changed across diagnostic modes")
     orders = compare_orders(evidence / "order")
     negative = compare_orders(evidence / "front", front=True)
     need(receipt["orders"] == orders and receipt["foreground_negative"] == negative, "producer order measurements differ")
-    vertices = evidence / "order" / receipt["sessions"][0]["surface_init"]["buffers"]["vertices"]["file"]
+    buffers = receipt["sessions"][0]["surface_init"]["buffers"]
+    vertices = evidence / "order" / buffers["vertices"]["file"]
+    indices = evidence / "order" / buffers["indices"]["file"]
     certificate_path = scratch / "stable-certificate.json"
     work.call("enclose integrated operations using actual observed vertices", intervals.main,
         [str(ROOT), str(evidence / "source/counterorbit.nwgraph"), str(MANIFEST), str(certificate_path), "--vertices", str(vertices)])
     certificate = json.loads(certificate_path.read_bytes())
+    frozen = manifest()
+    prefix_receipt = work.call("prove original-shader prefix noninterference",prefix.verify,
+        docs["source"],contexts["source"].bank,vertices.read_bytes(),indices.read_bytes(),frozen,certificate)
+    nearest = work.call("enumerate every complete-source depth writer",geometry.nearest,
+        docs["source"],contexts["source"].bank,vertices.read_bytes(),indices.read_bytes(),frozen["rows"])
+    owners = bind_complete_owners(evidence,nearest,frozen["rows"])
     stable = bind_stable_depth(evidence, certificate)
     with shared_replay_archive(scratch / "dxc.tar.gz", owned_group=True), SolidSurfaceReplay(
             archive=Path(archive) if archive else None, expires=cutoff) as tooling:
@@ -694,7 +797,8 @@ def receive_worker(evidence, focused_receipt, expected, scratch, archive, origin
                     docs[role], models[role], tooling, extent=FRONT_EXTENT if role == "front" else EXTENT) for role in docs}
     native.save(scratch / "result.json", dict(identity=context, status="received", reader=receipt["reader"],
         packages=receipt["packages"], source_sha256=controls.SOURCE_SHA, orders=orders, foreground_negative=negative,
-        stable=stable, certificate=certificate, programs=programs, timing=receipt["timing"],
+        stable=stable, certificate=certificate, prefix=prefix_receipt, complete_source_owners=owners,
+        programs=programs, timing=receipt["timing"],
         remaining_scope=receipt["remaining_scope"]))
 
 

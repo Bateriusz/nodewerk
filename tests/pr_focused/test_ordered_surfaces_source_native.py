@@ -4,10 +4,12 @@ Synthetic protocol/depth inputs below are not native evidence. The portable
 planner test runs the actual generated C++ plan and diagnostic selection.
 """
 from copy import deepcopy
+from dataclasses import replace
 from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import struct
 import subprocess
@@ -166,21 +168,62 @@ def test_fixed_depth_binding_requires_ordinary_winner_and_all_preregistered_samp
             (tmp_path / "depth" / f"frame_{8*index+layer:03d}.d32").write_bytes(struct.pack("<9f", *([z]*9)))
             triangles.append(dict(instance=layer, triangle=layer, nominal_projected=[[0,0,z],[10,0,z],[0,10,z]],
                                   analytic_geometry_depth_error=1e-6))
-        (tmp_path / "order" / f"frame_{index:03d}.d32").write_bytes(struct.pack("<9f", *([.5]*9)))
-        rows.append(dict(tick=index, crop=[1,1,4,4], triangles=triangles))
+        z = .4 if index < 3 else .5
+        (tmp_path / "order" / f"frame_{index:03d}.d32").write_bytes(struct.pack("<9f", *([z]*9)))
+        if index < 3:
+            (tmp_path / "depth" / f"frame_{48+index:03d}.d32").write_bytes(struct.pack("<9f", *([z]*9)))
+        tick = (0,38260,250434,292174,302608,333912)[index]
+        rows.append(dict(tick=tick, crop=[1,1,4,4], triangles=triangles))
     certificate = dict(observed_initialization=True, samples=54, manifest_sha256=witness.controls.MANIFEST_SHA, rows=rows)
     assert witness.bind_stable_depth(tmp_path, certificate)["samples"] == 54
+    fixed = [dict(tick=row["tick"],crop=row["crop"],body=dict(triangle=0)) for row in rows]
+    nominal = dict(observed_initialization=True,samples=54,native_raster_acceptance=False,
+                   depth_writer_rows=[dict(row=value) for value in (24,25,44,45,46,47)],rows=[])
+    for index,row in enumerate(fixed):
+        owner,triangle = ((24,93),(25,17),(25,30),(44,0),(44,0),(44,0))[index]
+        nominal["rows"].append(dict(**row,samples=[dict(pixel=[x,y],nearest_nominal=dict(
+            row=owner,instance=0,triangle=triangle,depth=.4 if index<3 else .5))
+            for y in range(1,4) for x in range(1,4)]))
+    assert witness.bind_complete_owners(tmp_path,nominal,fixed)["samples"] == 54
+    foreign = deepcopy(nominal)
+    foreign["rows"][0]["samples"][0]["nearest_nominal"]["row"] = 44
+    with pytest.raises(ValueError,match="nominal owner"):
+        witness.bind_complete_owners(tmp_path,foreign,fixed)
+    foreign = deepcopy(nominal);foreign["depth_writer_rows"].pop(0)
+    with pytest.raises(ValueError,match="depth-owner inventory"):
+        witness.bind_complete_owners(tmp_path,foreign,fixed)
     bad = deepcopy(certificate); bad["rows"][0]["triangles"][0]["analytic_geometry_depth_error"] = 1.6e-6
     with pytest.raises(ValueError, match="budget exceeded"):
         witness.bind_stable_depth(tmp_path, bad)
     path = tmp_path / "order/frame_000.d32"
-    path.write_bytes(struct.pack("<9f", *([.5000000596046448]*9)))
+    path.write_bytes(struct.pack("<9f", *([.40000003576278687]*9)))
     with pytest.raises(ValueError, match="ordinary source winner"):
         witness.bind_stable_depth(tmp_path, certificate)
-    path.write_bytes(struct.pack("<9f", *([.5]*9)))
+    path.write_bytes(struct.pack("<9f", *([.4]*9)))
     bad = deepcopy(certificate); bad["rows"].pop()
     with pytest.raises(ValueError, match="sample set was narrowed"):
         witness.bind_stable_depth(tmp_path, bad)
+
+
+def test_context_retains_complete_ownership_and_rejects_foreign_or_mutated_package(neutral, monkeypatch):
+    document,original_model = neutral
+    model = replace(original_model, parameters=list(original_model.parameters))
+    context = witness.diagnostic_context(model)
+    selected = witness.actions(model,front=True,context=context)
+    expected = [witness.diagnostic(row,model) for row in selected]
+    def forbidden(*args,**kwargs):raise AssertionError("repeated full ownership parse")
+    monkeypatch.setattr(witness.nwp_retained,"parse_ownership",forbidden)
+    assert [witness.diagnostic(row,model,context) for row in selected] == expected
+    with pytest.raises(ValueError,match="foreign or mutated"):
+        witness.diagnostic(selected[0],replace(model),context)
+    original = list(model.parameters)
+    try:
+        model.parameters.append(model.parameters[0])
+        with pytest.raises(ValueError,match="foreign or mutated"):
+            witness.diagnostic(selected[0],model,context)
+    finally:
+        model.parameters[:] = original
+    assert witness.diagnostic(selected[0],model,context) == expected[0]
 
 
 def test_generated_actual_plan_preserves_complete_blocks_and_rejects_bad_selection(tmp_path, neutral):
@@ -280,3 +323,45 @@ int main(int argc,char** argv) {
     action = dict(selected[0], mode=2, row=background.draw, instance=background.instance_count-1,
                   triangle=background.index_count//3-1)
     assert actual == [*expected, witness.diagnostic(action, model)]
+
+
+def test_actual_generated_draw_reaches_shader_instance_id_without_start_instance_offset(tmp_path):
+    # Execute the generated D3D draw statement against a recording command
+    # list. A metadata-only check missed the original StartInstanceLocation
+    # error; these are the arguments actually sent by the observer draw path.
+    cxx = shutil.which("c++") or shutil.which("clang++")
+    if sys.platform == "win32" or not cxx:
+        pytest.skip("portable command-argument control")
+    generated = tmp_path / "generated"
+    witness.overlay.generate(ROOT,generated)
+    source = (generated / "package_player.cpp").read_text()
+    statements = re.findall(r"list->DrawIndexedInstanced\(3u,[\s\S]*?\);",source)
+    assert len(statements) == 1
+    program = tmp_path / "draw.cpp"
+    program.write_text(r'''
+#include <array>
+#include <cassert>
+#include <cstdint>
+struct Commands {
+    std::array<std::uint32_t,5> actual{};
+    void DrawIndexedInstanced(std::uint32_t a,std::uint32_t b,std::uint32_t c,int d,std::uint32_t e) {
+        actual={a,b,c,static_cast<std::uint32_t>(d),e};
+    }
+};
+int main() {
+    Commands command;auto* list=&command;
+    struct Row {std::uint32_t first_index;} selected{17880u};
+    const std::uint32_t surface_depth_triangle_=684u;
+    for(std::uint32_t surface_depth_instance_=0;surface_depth_instance_<7;++surface_depth_instance_) {
+''' + statements[0] + r'''
+        const auto& d=command.actual;
+        assert(d[0]==3 && d[1]==surface_depth_instance_+1 && d[2]==19932 && d[3]==0 && d[4]==0);
+        // D3D SV_InstanceID starts at zero for this API draw. All IDs through
+        // the intended one exist; prefix exclusion is a separate geometry gate.
+        assert(d[1]-1==surface_depth_instance_);
+    }
+}
+''',encoding="utf-8")
+    binary = tmp_path / "draw"
+    subprocess.run([cxx,"-std=c++20",str(program),"-o",str(binary)],check=True,timeout=30)
+    subprocess.run([str(binary)],check=True,timeout=10)
