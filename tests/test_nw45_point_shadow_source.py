@@ -19,9 +19,11 @@ import point_shadow_shader_verify as programs
 
 def test_exact_gallery_adoption_reverses_one_member_and_keeps_all_content(monkeypatch):
     raw = (ROOT / authority.SOURCE).read_bytes()
-    old = authority.historical_projection(raw)
+    old = authority.stock_projection(raw)
     assert sha256(raw).hexdigest() == authority.LIVE_SHA
-    assert sha256(old).hexdigest() == authority.PREVIOUS_SHA
+    assert sha256(old).hexdigest() == authority.STOCK_SHA
+    assert raw.count(authority.MEMBER) == 1 and raw.replace(authority.MEMBER, b"") == old
+    assert sha256(authority.historical_projection(raw)).hexdigest() == authority.PREVIOUS_SHA
     actual, diagnostics = compiler.parse_graph_text(raw.decode())
     previous, old_diagnostics = compiler.parse_graph_text(old.decode())
     assert not diagnostics and not old_diagnostics
@@ -45,6 +47,16 @@ def test_exact_gallery_adoption_reverses_one_member_and_keeps_all_content(monkey
         assert "pointShadowCaster(node)" not in shader
     assert report["point_shadow_caster_pixel_work"] == 28000
     assert report["work_units"] == 286698
+    # An authenticated change to the live and shadow-only digests must
+    # still pass the independent historical material and camera boundary.
+    for original, wrong in ((b"[-0.375,0,0]", b"[0.375,0,0]"), (b"[0.09375,0.97625]", b"[0,0]")):
+        wrong_live = raw.replace(original, wrong)
+        assert wrong_live != raw
+        with monkeypatch.context() as pins:
+            pins.setattr(authority, "LIVE_SHA", sha256(wrong_live).hexdigest())
+            pins.setattr(authority, "STOCK_SHA", sha256(wrong_live.replace(authority.MEMBER, b"")).hexdigest())
+            with pytest.raises(ValueError, match="registered course source drift"):
+                authority.historical_projection(wrong_live)
     bad = raw.replace(b"\n", b"\r\n")
     with pytest.raises(ValueError, match="live source drift"):
         authority.historical_projection(bad)
@@ -59,7 +71,7 @@ def test_thirteen_cue_source_changes_only_three_scheduled_primary_programs(tmp_p
     historical = tmp_path / "historical"
     shutil.copytree(current, historical)
     child = historical / "end-gallery.nwgraph"
-    child.write_bytes(authority.historical_projection(child.read_bytes()))
+    child.write_bytes(authority.stock_projection(child.read_bytes()))
     def lower(folder):
         document = compiler.load_graph(folder / "nw45-stairwell.nwgraph")
         score = composition.read(document)
