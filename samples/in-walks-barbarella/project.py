@@ -169,7 +169,44 @@ def inspect(path):
 
 
 
-def corridor_grounding(path):
+
+def carried_poses(path):
+    """Sample every same-action join on both authored sides, not just the edited child."""
+    import math
+    import nw13_film as film
+    import nw13_scene as scene_api
+
+    children = []
+    for clip in load(path).clips:
+        doc, root = picture(clip)
+        (_, _, _, scene, settings, _), _, _ = film.admit_film(doc,root)
+        children.append((clip,scene,film.film_timing(scene,settings)[0]))
+    rows = []
+    for (a,sa,ta),(b,sb,tb) in zip(children,children[1:]):
+        tick = b.start
+        out = ta.at(a.local_start+tick-a.start)['action_tick']
+        incoming = tb.at(b.local_start)['action_tick']
+        require(out==incoming,'a neighboring chapter reset the authored action clock')
+        ids = sorted(k for k in sa.objects if k.startswith(('b_','comet_')) and
+                     k in sb.objects and sa.objects[k].geometry==sb.objects[k].geometry)
+        require(bool(ids),'missing the carried cast at a same-action cut')
+        displacements,linear = [], []
+        for k in ids:
+            x,y = scene_api.world_matrix(sa,k,out),scene_api.world_matrix(sb,k,incoming)
+            displacements.append(math.dist([r[3] for r in x[:3]],[r[3] for r in y[:3]]))
+            linear.append(max(abs(x[i][j]-y[i][j]) for i in range(3) for j in range(3)))
+        # The authored teleport deliberately restages local facial detail,
+        # including orientation; it is a position-only comparison here.
+        # All other handoffs carry the same complete authored transforms.
+        same_pose = (max(displacements)<=.003 if tick==399360 else
+                     max(displacements)<=1e-8 and max(linear)<=1e-8)
+        require(same_pose,f'carried pose jumps at the {tick} presentation cut')
+        rows.append(dict(from_child=a.target,to_child=b.target,presentation_tick=tick,
+                         shared_action_tick=out,shared_transforms=len(ids),
+                         max_position_delta=max(displacements),max_linear_delta=max(linear)))
+    return rows
+
+def corridor_grounding(path,child="after_the_threshold"):
     """Certify the visible outsole support against the original solid runner."""
     from itertools import product
     import math
@@ -178,7 +215,9 @@ def corridor_grounding(path):
     import nw13_scene as scene_api
     from nw13_render import invert_matrix
 
-    clip = next(c for c in load(path).clips if c.target == 'after_the_threshold.nwgraph')
+    require(child in ('the_violet_arcade','after_the_threshold','last_guest','the_register'),
+            'expected a child of the corridor itinerary')
+    clip = next(c for c in load(path).clips if c.target == child+'.nwgraph')
     doc, root = picture(clip)
     (_, recipes, _, scene, settings, _), _, _ = film.admit_film(doc,root)
     timeline = film.film_timing(scene,settings)[0]
@@ -215,11 +254,17 @@ def corridor_grounding(path):
             for j in range(3) if i!=j), 'runner must be a static horizontal solid')
     top = scene_api.transform_point(plane,box.maximum)[1]
     require(abs(top-.035)<1e-10, 'the original runner must not be reprofiled to hide footing')
-    feet = {k:[scene.objects[f'{k}_{side}_outsole'] for side in ('l','r')] for k in ('comet','b')}
+    feet = {k:[scene.objects[f'{k}_{side}_outsole'] for side in ('l','r')]
+            for k in ('comet','b') if f'{k}_l_outsole' in scene.objects}
     require(all(recipes[o.geometry]==outsole for shoes in feet.values() for o in shoes), 'expected the actual four outsoles')
     samples = {}
     supports = {k:float('inf') for k in feet}
-    for tick in range(clip.start,clip.end,RATE//8):
+    stride = RATE//8
+    first = clip.end-stride if child=='the_violet_arcade' else clip.start
+    # The portal approach only changed in the final stance blend; check that
+    # actual shared handoff, rather than treating earlier poses as the corridor.
+    ticks = sorted({*range(first,clip.end,stride), clip.end-1, clip.end})
+    for tick in ticks:
         action = timeline.at(clip.local_start+tick-clip.start)['action_tick']
         for who,shoes in feet.items():
             spans = []
@@ -232,13 +277,16 @@ def corridor_grounding(path):
                 require(min(signed,lower)>0, f'{shoe.id} enters the actual corridor runner at {tick}')
                 supports[who] = min(supports[who], lower)
                 spans.append([signed,lower,upper])
-            if tick in (7584000,7680000,7728000,7770000,7776000,7848000,7968000,8064000):
+            if tick in (clip.start,clip.end-1,clip.end,7584000,7680000,7728000,
+                        7770000,7776000,7848000,7968000,8064000,9264000):
                 samples.setdefault(str(tick),{})[who] = spans
-    for tick in (7584000,7680000,7728000,7770000):
-        pair = samples[str(tick)]['comet']
-        require(max(row[1] for row in pair)<.020, 'both standing outsoles need near support')
-    return {'runner_top':top,'minimum_clearance':supports,'supports_at_score_ticks':samples,
-            'probes_per_second':8,'actual_outsole_vertices':len(vertices)}
+    if child=='after_the_threshold':
+        for tick in (7584000,7680000,7728000,7770000):
+            pair = samples[str(tick)]['comet']
+            require(max(row[1] for row in pair)<.020, 'both standing outsoles need near support')
+    return {'child':child,'runner_top':top,'minimum_clearance':supports,
+            'supports_at_score_ticks':samples,'probes_per_second':8,'actual_outsole_vertices':len(vertices)}
+
 
 def capture(path, output, width, ticks):
     from PIL import Image

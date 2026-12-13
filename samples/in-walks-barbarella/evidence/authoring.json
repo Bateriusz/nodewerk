@@ -163,18 +163,18 @@
     "orchid_lounge.nwgraph": "8082fb1e1377d89dfb4cf33f1441cd264d9078c95c0efc166e581e3f08183248",
     "mercury_exchange.nwgraph": "555cc5bb5a675f9212a4767adc40c962e86a06387c8e0829969074f6b5b4f655",
     "still_life.nwgraph": "b7daf057212b5d4a0831fcf769b155a5d798bc3c81cda37421d20c53eb74501d",
-    "the_violet_arcade.nwgraph": "7b4e4acc830270389790b002c1aa5e2cd6d9522a429f98ee7bda81b7963c91dc",
+    "the_violet_arcade.nwgraph": "49ea2d75bebe9fc13d1387196bf62340d6fc29e2f2193c8c77991b32c98bdf97",
     "after_the_threshold.nwgraph": "e43d0e1448b55cec8de2d297b6b59c1f646b3487774cea80fe3bfc96cb726d10",
-    "last_guest.nwgraph": "51516f05d7ace0068829ec73ceedb5ca0d7bf1c2181d175b25d1f71f3af49d11",
-    "the_register.nwgraph": "30a9d9dabaf4e77d51c9c8c11b1945bc7d8abd36d7a81778df59fdb02b072ce6",
+    "last_guest.nwgraph": "101285ce7e5d4ce9c58ca4e1ac8d2db2e92a5586ac386548b2b3c657558eb4b1",
+    "the_register.nwgraph": "b68b2bd73a3f86a629827117d6962cfc5ed6c5b2f59f10f7ca6d99de6f9e91d0",
     "letterpress.json": "25f0f7be62d4fc0140147c5fe24d39f3df0a6e457c0896013dde4e4d48dd1004"
   },
   "roundtrip": {
     "edits": "Studio save/reopen of costume and head, material, cue and FOV in child 7; changed scene table 6 only. Separate station edit on bridge hair; original whole-film package recovered.",
     "studio_and_cli": {
       "intact": {
-        "nwp": "14a3345cf20cec3109bcbf305ade182488585b7c4f54dc4845a936d1458cfc93",
-        "bytes": 7031367,
+        "nwp": "b06c928cb3a97cc88d194ebbcf8a47d4a956e455e1dc351847b0f48511bd7b9a",
+        "bytes": 7058207,
         "scenes": [
           "72d77c828a178d26b3592a031a08c17c336ced67d54ae25af04f07296696c3a8",
           "e962d06561ee3c2fe184f845af0913b15be3d878e4718357405361731d78c509",
@@ -182,10 +182,10 @@
           "7a5773c0f3accf16bc81bd0da1acc65938044ff2d18fbad1404aae552f160e86",
           "1d69302bbeb1f1b0f687f63d4a9e42ead1616b47351f3d1fe3ff3cc77beba578",
           "974e843d7dc7bea5d3ee5d77b0d13097c06730ad055fc1339f8d2b051269d7dc",
-          "5f4fc5d48602e7cc506bdc877a6b11046784f63747ae52b7d443a40a49a4bc8c",
+          "a57dc98a0800290cfe874a7dfa34bd7b95636037e65c76bfe0cdf5a951769165",
           "b63e2759437f6ee9f6ec6f780496056d988e878130d8603df52869afd2815d5f",
-          "8a246ae99e629b8d7c366e82774b0d3af938f0bf3cae6e2bb5accc1f90b9ca48",
-          "b74fe34029b27ebf80687be1befa965aacd207bf1743097f8c7e6c18292e985a"
+          "2a13332ad71adcb0a2b0d2d8c6ab94ba3754f8d10ac9813c29d1bb9202e3a032",
+          "01f457696a9b4b9bab99bc00b4a18c191f84840dece9d64b765326f9d5bb9954"
         ],
         "fov": [
           53.0,
@@ -202,8 +202,8 @@
         "score": "a2d0db4cbc306138b789a4e97fda983aee40ded82552bd124a97fab0d39b4c4a"
       },
       "edited": {
-        "nwp": "3165a941a48fc1b56f7a2c6fa719db46bd356598fc409efbc459f4980ea98688",
-        "bytes": 7031367,
+        "nwp": "90fdf0e2be292e344d99b8f5787e26708474c0f2348aa3eae51548495354fd3e",
+        "bytes": 7058207,
         "scenes": [
           "72d77c828a178d26b3592a031a08c17c336ced67d54ae25af04f07296696c3a8",
           "e962d06561ee3c2fe184f845af0913b15be3d878e4718357405361731d78c509",
@@ -211,10 +211,10 @@
           "7a5773c0f3accf16bc81bd0da1acc65938044ff2d18fbad1404aae552f160e86",
           "1d69302bbeb1f1b0f687f63d4a9e42ead1616b47351f3d1fe3ff3cc77beba578",
           "974e843d7dc7bea5d3ee5d77b0d13097c06730ad055fc1339f8d2b051269d7dc",
-          "e32df511d539733470a4bbaaac7f1c1efb91456f584d64a638a2225b778b8083",
+          "edd99f312c054a3db21163148353c7f1c7bbfa12614fe5f4ca5035aa4f0f87a4",
           "b63e2759437f6ee9f6ec6f780496056d988e878130d8603df52869afd2815d5f",
-          "8a246ae99e629b8d7c366e82774b0d3af938f0bf3cae6e2bb5accc1f90b9ca48",
-          "b74fe34029b27ebf80687be1befa965aacd207bf1743097f8c7e6c18292e985a"
+          "2a13332ad71adcb0a2b0d2d8c6ab94ba3754f8d10ac9813c29d1bb9202e3a032",
+          "01f457696a9b4b9bab99bc00b4a18c191f84840dece9d64b765326f9d5bb9954"
         ],
         "fov": [
           53.0,
@@ -231,8 +231,8 @@
         "score": "a2d0db4cbc306138b789a4e97fda983aee40ded82552bd124a97fab0d39b4c4a"
       },
       "restored": {
-        "nwp": "14a3345cf20cec3109bcbf305ade182488585b7c4f54dc4845a936d1458cfc93",
-        "bytes": 7031367,
+        "nwp": "b06c928cb3a97cc88d194ebbcf8a47d4a956e455e1dc351847b0f48511bd7b9a",
+        "bytes": 7058207,
         "scenes": [
           "72d77c828a178d26b3592a031a08c17c336ced67d54ae25af04f07296696c3a8",
           "e962d06561ee3c2fe184f845af0913b15be3d878e4718357405361731d78c509",
@@ -240,10 +240,10 @@
           "7a5773c0f3accf16bc81bd0da1acc65938044ff2d18fbad1404aae552f160e86",
           "1d69302bbeb1f1b0f687f63d4a9e42ead1616b47351f3d1fe3ff3cc77beba578",
           "974e843d7dc7bea5d3ee5d77b0d13097c06730ad055fc1339f8d2b051269d7dc",
-          "5f4fc5d48602e7cc506bdc877a6b11046784f63747ae52b7d443a40a49a4bc8c",
+          "a57dc98a0800290cfe874a7dfa34bd7b95636037e65c76bfe0cdf5a951769165",
           "b63e2759437f6ee9f6ec6f780496056d988e878130d8603df52869afd2815d5f",
-          "8a246ae99e629b8d7c366e82774b0d3af938f0bf3cae6e2bb5accc1f90b9ca48",
-          "b74fe34029b27ebf80687be1befa965aacd207bf1743097f8c7e6c18292e985a"
+          "2a13332ad71adcb0a2b0d2d8c6ab94ba3754f8d10ac9813c29d1bb9202e3a032",
+          "01f457696a9b4b9bab99bc00b4a18c191f84840dece9d64b765326f9d5bb9954"
         ],
         "fov": [
           53.0,
@@ -260,7 +260,7 @@
         "score": "a2d0db4cbc306138b789a4e97fda983aee40ded82552bd124a97fab0d39b4c4a"
       }
     },
-    "bridge_station_edited_nwp_sha256": "de6a431bf1aed4484ff8dc1e16d5b4396d8353c57f35204dfb1cd30e66ab1f2f"
+    "bridge_station_edited_nwp_sha256": "8626fc51246d61e5d234ea5487ea8a87fa14b0108272bd90250037234cc5bbb1"
   },
   "audio_native": {
     "format": "PCM16LE 48 kHz stereo",
@@ -271,8 +271,8 @@
   "optional_inline_dxr": {
     "default_backend": "common",
     "hardware": "not_run",
-    "common_sha256": "14a3345cf20cec3109bcbf305ade182488585b7c4f54dc4845a936d1458cfc93",
-    "sidecar_sha256": "2d5519ce055ad76bd999ad0475040376353ff3c4a9818a53cac1f477fd38990d",
+    "common_sha256": "b06c928cb3a97cc88d194ebbcf8a47d4a956e455e1dc351847b0f48511bd7b9a",
+    "sidecar_sha256": "99c6de889373f905362a49077dce6fa2de6a87c2b207289e4efa06f28455de25",
     "comparison_tick": 7788000,
     "comparison_cue": {
       "index": 7,
@@ -288,10 +288,11 @@
   },
   "reference_images": {
     "before-after": "7a28cc585bd91428a750ab3d9072c6db465a38379a4f53cd3f5b04d4ce9846c7",
-    "storyboard": "b3a8435d7fb7ef1b9b121fc4e82739d008367845c76d97cc3aa0a8973f8698bc",
-    "motion": "ab5ccf5d2e58e99122c76add50b4697cb0a567fe79009394892a8af882aaf361",
+    "storyboard": "1fe6a1923deb4a768ae7adf4246c45eefacf0a6738f57d644d20fa279180acfa",
+    "motion": "b67173973797ef747c12938fde7079972f00bc7e51016fd6b98b5e811afc1ff0",
     "portrait": "921aadc565ae75f8b029e265894e66ce2d0c8b17671222e2ca61782c1973c53a",
-    "exit-cue": "1369274f44038b7ba4b5f15399b19bf1f99c94ac3b36214399b4a827fdb2f405"
+    "exit-cue": "1369274f44038b7ba4b5f15399b19bf1f99c94ac3b36214399b4a827fdb2f405",
+    "aftermath-continuity": "3f3d7367b0561575b54df7e140d74aa337e78752b4950f54b2600f6d83dbd6d0"
   },
   "motion": "Five source-bound silent 8 fps excerpts. Continuous witnesses span the Still Life hold/rewind/resume, the independent escape crossing and aftermath, and the mirror-corridor posture reversal. See motion.json for exact presentation samples and RGB frame checks; these references are never runtime inputs.",
   "tested_engine_source": {
@@ -341,5 +342,138 @@
     ],
     "columns": "SIGNED_DISTANCE_TO_RUNNER, LOWEST_VERTEX_MINUS_RUNNER_TOP, HIGHEST_VERTEX_MINUS_RUNNER_TOP",
     "clip": "evidence/after_the_threshold.mp4"
+  },
+  "continuity": {
+    "scope": "Standard: authored corridor continuity only. R5 isolated support penetration and R6 stale carry are distinct authoring mechanisms on one film, not a shared engine or CI contract.",
+    "actual_main": "4550d065589c9aa1220d1185dcea3bd97651db46",
+    "previous_review": "https://github.com/Bateriusz/nodewerk/pull/91#pullrequestreview-6212020930",
+    "prior_local_contact_review": "https://github.com/Bateriusz/nodewerk/pull/91#pullrequestreview-6211910267",
+    "joins": [
+      {
+        "from_child": "astrolabe.nwgraph",
+        "to_child": "immersion.nwgraph",
+        "presentation_tick": 399360,
+        "shared_action_tick": 399360,
+        "shared_transforms": 88,
+        "max_position_delta": 0.0024879686429092303,
+        "max_linear_delta": 0.017108551360779878
+      },
+      {
+        "from_child": "immersion.nwgraph",
+        "to_child": "the_gilt_leaf.nwgraph",
+        "presentation_tick": 768000,
+        "shared_action_tick": 768000,
+        "shared_transforms": 88,
+        "max_position_delta": 0.0,
+        "max_linear_delta": 0.0
+      },
+      {
+        "from_child": "the_gilt_leaf.nwgraph",
+        "to_child": "orchid_lounge.nwgraph",
+        "presentation_tick": 1248000,
+        "shared_action_tick": 1248000,
+        "shared_transforms": 88,
+        "max_position_delta": 0.0,
+        "max_linear_delta": 0.0
+      },
+      {
+        "from_child": "orchid_lounge.nwgraph",
+        "to_child": "mercury_exchange.nwgraph",
+        "presentation_tick": 2598720,
+        "shared_action_tick": 2598720,
+        "shared_transforms": 158,
+        "max_position_delta": 0.0,
+        "max_linear_delta": 0.0
+      },
+      {
+        "from_child": "mercury_exchange.nwgraph",
+        "to_child": "still_life.nwgraph",
+        "presentation_tick": 4667520,
+        "shared_action_tick": 4667520,
+        "shared_transforms": 158,
+        "max_position_delta": 0.0,
+        "max_linear_delta": 0.0
+      },
+      {
+        "from_child": "still_life.nwgraph",
+        "to_child": "the_violet_arcade.nwgraph",
+        "presentation_tick": 6000000,
+        "shared_action_tick": 5472000,
+        "shared_transforms": 158,
+        "max_position_delta": 0.0,
+        "max_linear_delta": 0.0
+      },
+      {
+        "from_child": "the_violet_arcade.nwgraph",
+        "to_child": "after_the_threshold.nwgraph",
+        "presentation_tick": 7344000,
+        "shared_action_tick": 6816000,
+        "shared_transforms": 158,
+        "max_position_delta": 0.0,
+        "max_linear_delta": 0.0
+      },
+      {
+        "from_child": "after_the_threshold.nwgraph",
+        "to_child": "last_guest.nwgraph",
+        "presentation_tick": 8448000,
+        "shared_action_tick": 7920000,
+        "shared_transforms": 158,
+        "max_position_delta": 0.0,
+        "max_linear_delta": 0.0
+      },
+      {
+        "from_child": "last_guest.nwgraph",
+        "to_child": "the_register.nwgraph",
+        "presentation_tick": 9984000,
+        "shared_action_tick": 9456000,
+        "shared_transforms": 70,
+        "max_position_delta": 0.0,
+        "max_linear_delta": 0.0
+      }
+    ],
+    "supported_windows": "final outgoing Violet Arcade reference samples; all Counterlight, Last Guest and Register samples at 8 Hz and both neighboring frame/tick endpoints",
+    "same_solid_runner_height": 0.035,
+    "minimum_signed_vertical_clearance": {
+      "the_violet_arcade": {
+        "comet": 0.006504148319077488,
+        "b": 0.00862228016175521
+      },
+      "after_the_threshold": {
+        "comet": 0.008622279455523213,
+        "b": 0.0077284816020488645
+      },
+      "last_guest": {
+        "comet": 0.008622279448228666,
+        "b": 0.009600028122220175
+      },
+      "the_register": {
+        "comet": 0.008622279447759576
+      }
+    },
+    "wide_left_outsole_signed_clearance": 0.00960002812222018,
+    "matched_unscaled_240x135_stock_cpu_frames": [
+      {
+        "revision": "R7",
+        "presentation_tick": 8447999,
+        "rgb24_sha256": "3bbf2ab1231ea09dfe0029919f3ad1fda5644dbeced4106697d45424b81d565e"
+      },
+      {
+        "revision": "R7",
+        "presentation_tick": 8448000,
+        "rgb24_sha256": "482e946e5a2aed11ed03e0e44d2a23b3bb462e063b3d7a0924ad85d5d688ecc0"
+      },
+      {
+        "revision": "R6",
+        "presentation_tick": 9264000,
+        "rgb24_sha256": "564e2688bf94fb28f83f55bbb8dd8a1d7e9624ec24ca686f8d9c7d2c1323ef4a"
+      },
+      {
+        "revision": "R7",
+        "presentation_tick": 9264000,
+        "rgb24_sha256": "2767c58c03ae2825e6b98326a59a482c3ee96f54d90bb4d3f4cca0f34df3d33c"
+      }
+    ],
+    "negative": "Restoring the observed R6 left-thigh pose must fail both the 176 s carry check and the original solid-runner clearance check.",
+    "unchanged": "Picture cue clock, layout, framing, solver/runtime, ordinary Common build route and exact already-approved score."
   }
 }

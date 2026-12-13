@@ -94,6 +94,43 @@ class BarbarellaSample(unittest.TestCase):
                 self.assertGreater(top,.015)
         self.assertTrue(all(v>0 for v in support['minimum_clearance'].values()))
 
+    def test_all_joins_carry_the_authored_pose_and_the_shared_runner(self):
+        joins = project.carried_poses(self.graph)
+        self.assertEqual(len(joins),9)
+        self.assertEqual(sum(row['shared_transforms'] for row in joins),1124)
+        self.assertEqual([row['shared_action_tick'] for row in joins[-3:]],
+                         [6816000,7920000,9456000])
+        for child in ('the_violet_arcade','last_guest','the_register'):
+            with self.subTest(child=child):
+                actual = project.corridor_grounding(self.graph,child)
+                self.assertAlmostEqual(actual['runner_top'],.035)
+                self.assertTrue(all(v>0 for v in actual['minimum_clearance'].values()))
+                if child=='last_guest':
+                    for tick in ('8448000','9264000'):
+                        left = actual['supports_at_score_ticks'][tick]['b'][0]
+                        self.assertGreater(left[0],0)
+                        self.assertLess(left[1],.020)
+
+    def test_wrong_settled_pose_reproduces_runner_penetration(self):
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            parent = project.prepare(folder)
+            child = folder/'last_guest.nwgraph'
+            lines = child.read_text().splitlines()
+            i = next(i for i,v in enumerate(lines) if v.startswith('  param scene '))
+            scene = json.loads(json.loads(lines[i][len('  param scene '):]))
+            leg = next(x for x in scene['objects'] if x['id']=='b_l_thigh')
+            curve = next(x for x in leg['tracks'] if x['channel']=='transform.rotation')
+            for key in curve['keys']:
+                if key['tick']>=7920000:
+                    key['value'] = [-4.,0.,2.]
+            lines[i] = '  param scene '+json.dumps(json.dumps(scene,sort_keys=True,separators=(',',':')))
+            child.write_text('\n'.join(lines)+'\n')
+            with self.assertRaisesRegex(ValueError,'carried pose jumps at the 8448000'):
+                project.carried_poses(parent)
+            with self.assertRaisesRegex(ValueError,'b_l_outsole enters the actual corridor runner at 8448000'):
+                project.corridor_grounding(parent,'last_guest')
+
     def test_preparing_again_preserves_locally_modified_visuals(self):
         with tempfile.TemporaryDirectory() as name:
             path = Path(name)
