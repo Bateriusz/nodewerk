@@ -21,7 +21,8 @@ import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 from ci import bounded_build
-from ci.runner_budget import child_environment, hosted_build_slots, run_independent
+from ci.runner_budget import (OwnedBuilds, child_environment, hosted_build_slots,
+                              run_independent, run_independent_owned)
 
 NW02_CAPTURE_LIMIT = 64 * 1024  # per structured stream; not a command lifetime
 NW11_TARGETS = (
@@ -43,26 +44,68 @@ def tool(name):
     return result
 
 
-def command(args, slots, *, extra_env=None, profile=None):
+def command(args, slots, *, extra_env=None, profile=None, owner=None, family=None,
+            name=None, phase="build"):
     env = child_environment(slots)
     if extra_env:
         env.update(extra_env)
     if profile:
         args = [sys.executable, "tools/ci/profile_command.py", "--exec", profile, *args]
     print("CI child command: " + subprocess.list2cmdline(args), flush=True)
-    subprocess.run(args, cwd=ROOT, env=env, check=True)
+    if owner is None:
+        subprocess.run(args, cwd=ROOT, env=env, check=True)
+    else:
+        owner.call(f"{name}/{phase}", family, args, cwd=ROOT, env=env, phase=phase)
 
 
-def runtime_template(build):
+def _require_current_hosted_source(label):
+    source = os.environ.get("CI_REVISION", "")
+    if (os.environ.get("GITHUB_ACTIONS") != "true" or
+            os.environ.get("NW_CI_CURRENT_BUILD_SCHEDULE") != "true" or
+            not re.fullmatch(r"[a-f0-9]{40}", source)):
+        raise ValueError(f"{label} requires the exact current hosted build route")
+    return source
+
+
+def _owned_recipe(bounds):
+    if bounds is None:
+        return None
+    source = _require_current_hosted_source("owned builds")
+    owner = OwnedBuilds(*bounds)
+    captured = bytearray()
+
+    def collect(chunk):
+        room = 256 - len(captured)
+        captured.extend(chunk[:room])
+        if len(chunk) > room:
+            raise ValueError("unexpected owned-build source response size")
+
+    owner.call("owned-build/source", owner.family(), ["git", "rev-parse", "HEAD"],
+               cwd=ROOT, env=child_environment(1), phase="source", emit=collect)
+    if captured.strip() != source.encode("ascii"):
+        raise ValueError("foreign exact revision for owned builds")
+    return owner
+
+
+def _run_recipe(tasks, label, *, owner, max_workers=None, total=None):
+    if owner is None:
+        return run_independent(tasks, max_workers=max_workers, total=total)
+    return run_independent_owned([(name, label, action) for name, action in tasks],
+                                 owner=owner, max_workers=max_workers, total=total).require_success()
+
+
+def runtime_template(build, *, owner=None):
     target = "nw_procedural_image_player"
     if build.exists():
         raise ValueError(f"expected a fresh runtime template build: {build}")
     slots = hosted_build_slots()
+    family = None if owner is None else owner.family()
     command(["cmake", "--preset", "clang-cl-release", "-B", str(build),
              f"-DNW_CI_SINGLE_LINK_TARGET={target}", f"-DNW_CI_SINGLE_LINK_THREADS={slots}"],
-            slots, profile="generated.configure")
+            slots, profile="generated.configure", owner=owner, family=family, name="runtime-template",
+            phase="configure")
     command(["cmake", "--build", str(build), "--target", target, "--parallel", str(slots)],
-            slots, profile="generated.player-build")
+            slots, profile="generated.player-build", owner=owner, family=family, name="runtime-template")
 
 
 def shared_digest_environment():
@@ -150,11 +193,7 @@ class _Nw02Predecessor:
 def _bounded_shared_digest_environment(scratch, bounds):
     import nw03_compiler
 
-    source = os.environ.get("CI_REVISION", "")
-    if (os.environ.get("GITHUB_ACTIONS") != "true" or
-            os.environ.get("NW_CI_CURRENT_BUILD_SCHEDULE") != "true" or
-            not re.fullmatch(r"[a-f0-9]{40}", source)):
-        raise ValueError("bounded NW-02 predecessor requires the exact current hosted build route")
+    source = _require_current_hosted_source("bounded NW-02 predecessor")
     owner = _Nw02Predecessor(*bounds)
     root = scratch.resolve(strict=True) / "nw02-predecessor"
     began = owner.family.clock()
@@ -178,29 +217,30 @@ def _bounded_shared_digest_environment(scratch, bounds):
     return _shared_digest_values(binary, digest, source)
 
 
-def nw11():
+def nw11(*, owner=None):
     cl, dxc, ninja = (tool(name) for name in ("cl.exe", "dxc.exe", "ninja.exe"))
 
-    def arm(name, slots):
+    def arm(name, slots, family):
         directory = ROOT / "build" / name
         if directory.exists():
             raise ValueError(f"expected a fresh NW-11 build root: {directory}")
         command(["cmake", "-S", "src/nw11", "-B", str(directory), "-G", "Ninja",
                  "-DCMAKE_BUILD_TYPE=Release", f"-DCMAKE_CXX_COMPILER={cl}",
                  f"-DCMAKE_MAKE_PROGRAM={ninja}", f"-DNW11_DXC_EXECUTABLE={dxc}",
-                 "-DNW_CI_NW11_BOUNDED_LINKS=ON"], slots)
+                 "-DNW_CI_NW11_BOUNDED_LINKS=ON"], slots, owner=owner, family=family,
+                name=name, phase="configure")
         command(["cmake", "--build", str(directory), "--target", *NW11_TARGETS,
-                 "--parallel", str(slots)], slots)
+                 "--parallel", str(slots)], slots, owner=owner, family=family, name=name)
 
-    run_independent([(name, lambda slots, name=name: arm(name, slots))
-                     for name in ("nw11-experiments", "nw11-rebuild")], max_workers=2)
+    _run_recipe([(name, lambda slots, family=None, name=name: arm(name, slots, family))
+                 for name in ("nw11-experiments", "nw11-rebuild")], "nw11", owner=owner, max_workers=2)
 
 
-def package_fixtures():
+def package_fixtures(*, owner=None):
     target = "nw_package_player_fixture"
     toolchain = ROOT / "cmake/toolchains/msvc-x64.cmake"
 
-    def arm(mode, slots):
+    def arm(mode, slots, family):
         directory = ROOT / "build" / f"nw08a-{mode}"
         if directory.exists():
             raise ValueError(f"expected a fresh package fixture build: {directory}")
@@ -210,17 +250,20 @@ def package_fixtures():
                  "-DNW_BUILD_PROFILE=release", "-DNW_ENFORCE_PINNED_TOOLCHAIN=ON",
                  "-DNW_ENABLE_CRT_ELIMINATION_EXPERIMENT=OFF", "-DNW_USE_INBOX_UCRT=ON",
                  "-DNW07_CAPTURE_CONTROLS=OFF", f"-DNW05_FROZEN_EMBEDDED_SPECIALIZATION={frozen}",
-                 f"-DNW_CI_SINGLE_LINK_TARGET={target}", f"-DNW_CI_SINGLE_LINK_THREADS={slots}"], slots)
+                 f"-DNW_CI_SINGLE_LINK_TARGET={target}", f"-DNW_CI_SINGLE_LINK_THREADS={slots}"],
+                slots, owner=owner, family=family, name=mode, phase="configure")
         command(["cmake", "--build", str(directory), "--target", target,
-                 "--parallel", str(slots)], slots)
+                 "--parallel", str(slots)], slots, owner=owner, family=family, name=mode)
         if not (directory / "staging/package_player/nw_package_player_fixture.exe").is_file():
             raise ValueError(f"missing package fixture: {mode}")
 
-    run_independent([(mode, lambda slots, mode=mode: arm(mode, slots))
-                     for mode in ("generic", "frozen")], max_workers=2)
+    _run_recipe([(mode, lambda slots, family=None, mode=mode: arm(mode, slots, family))
+                 for mode in ("generic", "frozen")], "package-fixtures", owner=owner, max_workers=2)
 
 
-def runtime_smoke(examples, dxc, *, helper_bounds=None):
+def runtime_smoke(examples, dxc, *, helper_bounds=None, owned_bounds=None):
+    if owned_bounds is not None and helper_bounds is None:
+        raise ValueError("owned runtime workers require the bounded NW-02 predecessor")
     # All four pytest nodes run build-only with private scratch/build state.
     # Their named artifact destinations are distinct; the existing manifest,
     # payload seal and runtime consumer still check the complete bundle.
@@ -236,31 +279,36 @@ def runtime_smoke(examples, dxc, *, helper_bounds=None):
     staged.mkdir()
     shared = (shared_digest_environment() if helper_bounds is None
               else _bounded_shared_digest_environment(scratch, helper_bounds))
+    # A separately bounded predecessor retires and is authenticated before
+    # opening the measured worker window or admitting any commands.
+    owner = _owned_recipe(owned_bounds)
     import nw09_ci_examples
 
-    def test(node, index, slots):
+    def test(node, index, slots, family):
         xml = scratch / f"result-{index}.xml"
         command([sys.executable, "-m", "pytest", "-v", "-s", node,
                  "--basetemp", str(scratch / f"test-{index}"), "--junitxml", str(xml)],
-                slots, extra_env=shared, profile=f"generated.pytest-{index}")
+                slots, extra_env=shared, profile=f"generated.pytest-{index}", owner=owner,
+                family=family, name=node.split("::")[-1])
         cases = ET.parse(xml).getroot().findall(".//testcase")
         if (len(cases) != 1 or any(cases[0].find(tag) is not None
                                     for tag in ("failure", "error", "skipped"))):
             raise ValueError(f"required runtime build test did not pass exactly once: {node}")
 
-    tasks = [(node.split("::")[-1], lambda slots, node=node, index=index: test(node, index, slots))
-             for index, node in enumerate(RUNTIME_NODES)]
+    tasks = [(node.split("::")[-1], lambda slots, family=None, node=node, index=index:
+              test(node, index, slots, family)) for index, node in enumerate(RUNTIME_NODES)]
     example_tasks = [
-        (f"nw09-{name}", lambda slots, name=name: command(
+        (f"nw09-{name}", lambda slots, family=None, name=name: command(
             [sys.executable, "tools/ci/independent_builds.py", "engine-example",
              "--example", name, "--examples", str(staged), "--dxc", dxc],
-            slots, extra_env=shared, profile=f"generated.nw09-{name}"))
+            slots, extra_env=shared, profile=f"generated.nw09-{name}", owner=owner,
+            family=family, name=f"nw09-{name}"))
         for name, _, _ in nw09_ci_examples.EXAMPLES
     ]
     # Start the expensive audio and export-reproducibility checks together;
     # next build the independent neutral examples rather than leaving a serial tail.
     tasks = [tasks[2], tasks[0], *example_tasks, tasks[1], tasks[3]]
-    run_independent(tasks, max_workers=2)
+    _run_recipe(tasks, "runtime-smoke", owner=owner, max_workers=2)
     nw09_ci_examples.publish_engine_examples(staged, examples)
 
 
@@ -274,24 +322,33 @@ def main():
     parser.add_argument("--dxc")
     parser.add_argument("--nw02-predecessor-window", type=float, nargs=2, metavar=("WORK_SECONDS", "CLEANUP_SECONDS"),
                         help="explicit current-route NW-02 predecessor bounds; no default activation")
+    parser.add_argument("--owned-build-window", type=float, nargs=4,
+                        metavar=("OWNER_WORK", "CONFIGURE_WORK", "BUILD_WORK", "CLEANUP"),
+                        help="explicit current-route owner/command limits in seconds; no default activation")
     args = parser.parse_args()
+    if args.owned_build_window is not None and (
+            args.recipe == "engine-example" or
+            (args.recipe == "runtime-smoke" and args.nw02_predecessor_window is None)):
+        parser.error("owned build windows support NW-11, fixtures, runtime-template or runtime-smoke with a bounded predecessor")
     if args.nw02_predecessor_window is not None and args.recipe != "runtime-smoke":
         parser.error("--nw02-predecessor-window applies to runtime-smoke only")
     if os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true":
         parser.error("independent build recipes require hosted Windows")
+    owner = None if args.recipe == "runtime-smoke" else _owned_recipe(args.owned_build_window)
     if args.recipe == "nw11":
-        nw11()
+        nw11(owner=owner)
     elif args.recipe == "package-fixtures":
-        package_fixtures()
+        package_fixtures(owner=owner)
     elif args.recipe == "runtime-template":
         if args.build_root is None:
             parser.error("runtime-template requires --build-root")
-        runtime_template(args.build_root)
+        runtime_template(args.build_root, owner=owner)
     else:
         if args.examples is None or not args.dxc:
             parser.error("runtime-smoke/engine-example require --examples and --dxc")
         if args.recipe == "runtime-smoke":
-            runtime_smoke(args.examples, args.dxc, helper_bounds=args.nw02_predecessor_window)
+            runtime_smoke(args.examples, args.dxc, helper_bounds=args.nw02_predecessor_window,
+                          owned_bounds=args.owned_build_window)
         else:
             if not args.example or not os.environ.get("NW_CI_SHARED_DIGEST_HELPER"):
                 parser.error("engine-example requires a named fixture and admitted shared digest helper")

@@ -1,6 +1,6 @@
 """Portable controls for the hosted build primitive (not Windows proof)."""
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stdout
 from hashlib import sha256
 import io
 import os
@@ -14,7 +14,7 @@ from unittest.mock import patch
 # Also allow focused execution without pytest or the portable collector.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from ci import bounded_build as build
-from ci import independent_builds
+from ci import independent_builds, runner_budget
 import nw03_compiler as compiler
 import nw09_ci_examples
 
@@ -338,6 +338,150 @@ def test_runtime_smoke_default_does_not_activate_the_explicit_hosted_bounds():
             independent_builds.runtime_smoke(root / "outputs", "dxc")
         assert legacy.call_count == len(pool) == len(publish) == 1
         assert not calls and not (root / "runtime-smoke-parallel/nw02-predecessor").exists()
+
+
+def test_owned_pool_preserves_healthy_family_and_never_ends_failure_as_data():
+    owner = runner_budget.OwnedBuilds(12, 4, 8, 0.3)
+    entered, first_failure = Event(), Event()
+    callbacks = []
+
+    def offender(slots, family):
+        assert slots == 2 and entered.wait(1)
+        callbacks.append("offender")
+        family.fail("clang-a/configure", "exit", "exact configure failure")
+        first_failure.set()
+        return ("fixture", OSError("old error-as-data path"))
+
+    def active_sibling(slots, family):
+        assert slots == 2
+        callbacks.append("active")
+        entered.set()
+        assert family.wait(1)
+        return "raw retired result cannot promote"
+
+    def healthy(slots, family):
+        assert slots == 2 and first_failure.wait(1) and family.first_fault is None
+        callbacks.append("healthy")
+        return "healthy independent evidence"
+
+    out = io.StringIO()
+    with redirect_stdout(out):
+        report = runner_budget.run_independent_owned(
+            [("clang-a", "Clang", offender), ("clang-b", "Clang", active_sibling),
+             ("clang-c", "Clang", lambda *_: callbacks.append("must-not-launch")),
+             ("msvc-a", "MSVC", healthy)], owner=owner, total=4, max_workers=2)
+    assert [arm.status for arm in report.arms] == ["failed", "cancelled", "not-started", "succeeded"]
+    assert report.arms[-1].value == "healthy independent evidence"
+    assert report.arms[0].fault == report.arms[1].fault == report.arms[2].fault
+    assert "must-not-launch" not in callbacks
+    assert "END CI build clang-" not in out.getvalue()
+    assert "FAIL CI build clang-a" in out.getvalue() and "CANCEL CI build clang-b" in out.getvalue()
+    try:
+        report.require_success()
+    except RuntimeError as exc:
+        assert "exact configure failure" in str(exc)
+    else:
+        raise AssertionError("failed family was masked by successful independent evidence")
+
+
+@contextmanager
+def _mock_owned_recipe(root, *, fail_phase=None, foreign=False):
+    revision = "d" * 40
+    env = {"GITHUB_ACTIONS": "true", "NW_CI_CURRENT_BUILD_SCHEDULE": "true", "CI_REVISION": revision}
+    calls = []
+
+    def bounded(name, argv, *, cwd, env, family, window, emit=None, **_):
+        calls.append((name, argv, family, window, env[runner_budget.ENV]))
+        if name == "owned-build/source":
+            assert argv == ["git", "rev-parse", "HEAD"]
+            emit((("f" * 40 if foreign else revision) + "\n").encode())
+        elif name == fail_phase:
+            fault = family.fail(name, "exit", f"injected {name}")
+            return build.Result("failed", 1, fault, (), True, True, b"")
+        elif name in {"generic/build", "frozen/build"}:
+            output = Path(argv[argv.index("--build") + 1]) / "staging/package_player"
+            output.mkdir(parents=True)
+            (output / "nw_package_player_fixture.exe").write_bytes(b"fixture")
+        elif "--junitxml" in argv:
+            xml = Path(argv[argv.index("--junitxml") + 1])
+            xml.write_text("<testsuite><testcase/></testsuite>", encoding="ascii")
+        return build.Result("succeeded", 0, None, (), True, True, b"")
+
+    with (patch.dict(os.environ, env),
+          patch.object(independent_builds, "ROOT", root),
+          patch.object(independent_builds, "tool", side_effect=lambda name: str(root / name)),
+          patch.object(runner_budget, "hosted_build_slots", return_value=4),
+          patch.object(independent_builds, "hosted_build_slots", return_value=4),
+          patch.object(build, "run_command", side_effect=bounded)):
+        yield calls
+
+
+def test_owned_nw11_and_fixtures_use_actual_recipe_argv_and_one_owner():
+    for method, arms, target in (
+            (independent_builds.nw11, ("nw11-experiments", "nw11-rebuild"), "nw11_capability_probe"),
+            (independent_builds.package_fixtures, ("generic", "frozen"), "nw_package_player_fixture")):
+        with TemporaryDirectory() as raw:
+            root = Path(raw).resolve()
+            with _mock_owned_recipe(root) as calls:
+                method(owner=independent_builds._owned_recipe((60, 9, 17, 3)))
+            assert calls[0][0] == "owned-build/source"
+            by_name = {row[0]: row for row in calls[1:]}
+            assert set(by_name) == {f"{arm}/{phase}" for arm in arms for phase in ("configure", "build")}
+            assert len({id(row[2]) for row in by_name.values()}) == 1
+            assert len({row[3].owner_hard_end for row in calls}) == 1
+            for arm in arms:
+                configured, built = by_name[f"{arm}/configure"], by_name[f"{arm}/build"]
+                assert "-B" in configured[1] and target in built[1]
+                assert configured[3].work_end < built[3].work_end
+                assert built[1][-2:] == ["--parallel", "2"] and built[-1] == "2"
+
+
+def test_owned_runtime_paths_preserve_template_profile_and_wait_for_predecessor():
+    with TemporaryDirectory() as raw:
+        root = Path(raw).resolve()
+        fixtures = {"RUNNER_TEMP": str(root), "NW05_REAL_PLAYER_TEMPLATE": "fixture",
+                    "NW05_RUNTIME_BUNDLE_OUTPUT": "fixture", "NW09_REAL_PLAYER_BUILD_OUTPUT": "fixture",
+                    "NW09_REQUIRE_REAL_PLAYER": "1"}
+        with (_mock_owned_recipe(root) as calls,
+              patch.dict(os.environ, fixtures),
+              patch.object(independent_builds, "_bounded_shared_digest_environment",
+                           side_effect=lambda *_: calls.append(("predecessor",)) or {"NW02_TEST": "admitted"}),
+              patch.object(nw09_ci_examples, "publish_engine_examples") as published):
+            independent_builds.runtime_template(root / "template",
+                                               owner=independent_builds._owned_recipe((60, 9, 17, 3)))
+            assert [row[0] for row in calls] == ["owned-build/source", "runtime-template/configure",
+                                                "runtime-template/build"]
+            assert "generated.configure" in calls[1][1] and "generated.player-build" in calls[2][1]
+            calls.clear()
+            independent_builds.runtime_smoke(root / "examples", "dxc", helper_bounds=(90, 2),
+                                            owned_bounds=(60, 9, 17, 3))
+            assert [row[0] for row in calls[:2]] == ["predecessor", "owned-build/source"]
+            assert len(calls[2:]) == len(independent_builds.RUNTIME_NODES) + len(nw09_ci_examples.EXAMPLES)
+            assert all(row[0].endswith("/build") for row in calls[2:])
+            assert all("tools/ci/profile_command.py" in row[1] for row in calls[2:])
+            assert all(row[4] == "2" for row in calls[2:])
+            published.assert_called_once()
+
+
+def test_owned_route_rejects_foreign_checkout_and_never_launches_failing_configure_build():
+    with TemporaryDirectory() as raw:
+        root = Path(raw).resolve()
+        with _mock_owned_recipe(root, foreign=True) as calls:
+            try:
+                independent_builds._owned_recipe((60, 9, 17, 3))
+            except ValueError as exc:
+                assert "foreign exact revision" in str(exc)
+            else:
+                raise AssertionError("foreign checkout admitted")
+            assert [row[0] for row in calls] == ["owned-build/source"]
+        with _mock_owned_recipe(root, fail_phase="nw11-experiments/configure") as calls:
+            try:
+                independent_builds.nw11(owner=independent_builds._owned_recipe((60, 9, 17, 3)))
+            except RuntimeError as exc:
+                assert "injected nw11-experiments/configure" in str(exc)
+            else:
+                raise AssertionError("failed configuration admitted")
+            assert "nw11-experiments/build" not in {row[0] for row in calls}
 
 
 if __name__ == "__main__":

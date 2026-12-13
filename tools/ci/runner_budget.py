@@ -3,18 +3,21 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 from pathlib import Path
 import re
 import sys
 import time
 from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
+from dataclasses import dataclass
 from queue import Queue
 from threading import Event
 
 try:
-    from . import portable_cpu
+    from . import bounded_build, portable_cpu
 except ImportError:
+    import bounded_build
     import portable_cpu
 
 ENV = "NW_CI_CPU_SLOTS"
@@ -67,6 +70,18 @@ def hosted_build_slots():
     return effective
 
 
+def _pool_budget(tasks, max_workers, total):
+    if not tasks:
+        raise ValueError("independent build batch is empty")
+    if len({task[0] for task in tasks}) != len(tasks):
+        raise ValueError("duplicate independent build owner")
+    limit = len(tasks) if max_workers is None else max_workers
+    if type(limit) is not int or limit < 1:
+        raise ValueError("invalid independent build worker limit")
+    total = hosted_build_slots() if total is None else total
+    return total, partition_slots(total, min(limit, len(tasks)))
+
+
 def run_independent(tasks, *, max_workers=None, total=None):
     """Schedule disjoint build owners with positive, non-overlapping CPU budgets.
 
@@ -76,15 +91,7 @@ def run_independent(tasks, *, max_workers=None, total=None):
     Drain active work before releasing directories, including on failure.
     """
     tasks = tuple(tasks)
-    if not tasks:
-        raise ValueError("independent build batch is empty")
-    if len({name for name, _ in tasks}) != len(tasks):
-        raise ValueError("duplicate independent build owner")
-    limit = len(tasks) if max_workers is None else max_workers
-    if type(limit) is not int or limit < 1:
-        raise ValueError("invalid independent build worker limit")
-    total = hosted_build_slots() if total is None else total
-    budgets = partition_slots(total, min(limit, len(tasks)))
+    total, budgets = _pool_budget(tasks, max_workers, total)
     available = Queue()
     for slots in budgets:
         available.put(slots)
@@ -122,6 +129,136 @@ def run_independent(tasks, *, max_workers=None, total=None):
             stop.set()
             for future in futures:
                 future.cancel()
+
+
+class BoundedCommandFailure(RuntimeError):
+    def __init__(self, result):
+        self.result = result
+        cause = result.primary.detail if result.primary is not None else result.status
+        secondary = "; ".join(result.cleanup_faults)
+        super().__init__(cause + (f"; secondary cleanup: {secondary}" if secondary else ""))
+
+
+class OwnedBuilds:
+    """Explicit absolute owner envelope and per-phase cutoffs; no defaults."""
+
+    def __init__(self, owner_work, configure_work, build_work, cleanup, *, clock=time.monotonic):
+        values = (owner_work, configure_work, build_work, cleanup)
+        if not all(math.isfinite(seconds) and seconds > 0 for seconds in values):
+            raise ValueError("invalid explicit owned build bounds")
+        self.clock = clock
+        self.work_end = clock() + owner_work
+        self.hard_end = self.work_end + cleanup
+        self.configure_work, self.build_work, self.cleanup = configure_work, build_work, cleanup
+        if not math.isfinite(self.hard_end) or self.hard_end <= self.work_end:
+            raise ValueError("unrepresentable absolute owned build bounds")
+
+    def family(self):
+        return bounded_build.BuildFamily(clock=self.clock)
+
+    def call(self, name, family, args, *, cwd, env, phase, emit=None):
+        if phase not in {"source", "configure", "build"}:
+            raise ValueError("unknown owned build phase")
+        cap = min(self.configure_work, 30) if phase == "source" else (
+            self.configure_work if phase == "configure" else self.build_work)
+        start = self.clock()
+        end = min(start + cap, self.work_end)
+        window = bounded_build.Window(end, end + self.cleanup, self.hard_end, self.cleanup)
+        options = {} if emit is None else {"emit": emit}
+        print(f"START CI {name} work={max(0.0, end - start):.3f}s cleanup={self.cleanup:.3f}s", flush=True)
+        try:
+            result = bounded_build.run_command(name, args, cwd=cwd, env=env, family=family,
+                                               window=window, **options)
+            if result.status != "succeeded" or not result.safe_to_release:
+                raise BoundedCommandFailure(result)
+        except Exception as exc:
+            family.fail(name, "owner-command", str(exc))
+            print(f"FAIL CI {name} elapsed={self.clock() - start:.3f}s", flush=True)
+            raise
+        print(f"RETIRED CI {name} exit={result.returncode} elapsed={self.clock() - start:.3f}s", flush=True)
+        return result
+
+
+@dataclass(frozen=True)
+class Arm:
+    name: str
+    family: str
+    status: str
+    value: object = None
+    fault: bounded_build.Fault | None = None
+    error: Exception | None = None
+
+
+@dataclass(frozen=True)
+class OwnedReport:
+    arms: tuple[Arm, ...]
+
+    def require_success(self):
+        failed = [arm for arm in self.arms if arm.status != "succeeded"]
+        if failed:
+            causal = min((arm.fault for arm in failed if arm.fault is not None),
+                         key=lambda item: item.observed_at, default=None)
+            target = next((arm for arm in failed if arm.fault is causal and arm.status == "failed"),
+                          failed[0])
+            detail = target.error or (causal.detail if causal is not None else target.status)
+            raise RuntimeError(f"owned build batch failed: {detail}") from target.error
+        return [arm.value for arm in self.arms]
+
+
+def run_independent_owned(tasks, *, owner, max_workers=None, total=None):
+    """Use the ordinary slot allocator; separately latch each named family.
+
+    Entries are (unique arm name, family name, action(slots, cancel_domain)).
+    The action performs only bounded commands and short local bookkeeping;
+    it raises on failed/unconfirmed work. No success is inferred from a
+    cancelled peer. Healthy independent family results remain inspectable.
+    """
+    tasks = tuple(tasks)
+    total, budgets = _pool_budget(tasks, max_workers, total)
+    available = Queue()
+    for slots in budgets:
+        available.put(slots)
+    families = {label: owner.family() for label in dict.fromkeys(task[1] for task in tasks)}
+
+    def invoke(task):
+        name, label, action = task
+        family = families[label]
+        cause = family.first_fault
+        if cause is not None:
+            return Arm(name, label, "not-started", fault=cause)
+        if owner.clock() >= owner.work_end:
+            family.fail(name, "batch-deadline", "owner work deadline before arm admission")
+            return Arm(name, label, "not-started", fault=family.first_fault)
+        slots = available.get()
+        began = owner.clock()
+        print(f"START CI build {name} slots={slots}", flush=True)
+        try:
+            value = action(slots, family)
+            cause = family.first_fault
+            if cause is None and owner.clock() >= owner.work_end:
+                family.fail(name, "batch-deadline", "owner work deadline before arm completion")
+                cause = family.first_fault
+            if cause is not None:
+                own = cause.command == name or cause.command.startswith(name + "/")
+                print(f"{'FAIL' if own else 'CANCEL'} CI build {name} elapsed={owner.clock() - began:.3f}s", flush=True)
+                return Arm(name, label, "failed" if own else "cancelled", fault=cause)
+            print(f"END CI build {name} elapsed={owner.clock() - began:.3f}s", flush=True)
+            return Arm(name, label, "succeeded", value=value)
+        except BaseException as exc:
+            family.fail(name, "arm", str(exc))
+            cause = family.first_fault
+            own = cause.command == name or cause.command.startswith(name + "/")
+            outcome = "failed" if own else "cancelled"
+            print(f"{'FAIL' if own else 'CANCEL'} CI build {name} elapsed={owner.clock() - began:.3f}s", flush=True)
+            if not isinstance(exc, Exception):
+                raise
+            return Arm(name, label, outcome, fault=cause, error=exc)
+        finally:
+            available.put(slots)
+
+    print(f"CI owned build allocation: total={total} workers={len(budgets)} budgets={budgets}", flush=True)
+    with ThreadPoolExecutor(max_workers=len(budgets), thread_name_prefix="ci-owned-build") as pool:
+        return OwnedReport(tuple(pool.map(invoke, tasks)))
 
 
 def child_environment(slots):
