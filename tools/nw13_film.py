@@ -13,6 +13,7 @@ import film_media
 import film_resources
 import film_surfaces
 import film_solid_surface
+import film_point_shadow_casters
 import film_projected_surface
 import film_projected_surface_hlsl
 import film_screen_layers
@@ -204,7 +205,8 @@ def graph_geometry(document, root) -> tuple[dict, dict]:
 def parse_production(raw):
     # Resolve both declarations from the same raw source before either opt-in
     # can materialize it. Each feature still admits the actual ordinary clip.
-    return film_projected_surface.strict_production(raw,extra_keys=(film_screen_layers.KEY,))
+    return film_projected_surface.strict_production(
+        raw, extra_keys=(film_screen_layers.KEY, film_point_shadow_casters.KEY))
 
 
 def section_scene_inputs(document,root):
@@ -301,6 +303,8 @@ def admit_film(document, root, *, portable_scene=False, **dispatch_options):
         raise ValueError("the selected feedback must bind this exact film root")
     if dispatch.composition_output and (feedback is not None or emitter is not None):
         raise ValueError("expanded whole-film output requires a stateless composition clip")
+    scene.film_point_shadow_casters = film_point_shadow_casters.admit(
+        settings, scene, dispatch, feedback, emitter, document.settings)
     scene.film_projected_surfaces = film_projected_surface.admit(settings, scene, dispatch, feedback, emitter)
     scene.film_solid_surfaces = film_solid_surface.admit(settings, scene, dispatch, feedback, emitter)
     scene.film_screen_layers = film_screen_layers.admit(settings, scene, dispatch, feedback, emitter)
@@ -317,6 +321,7 @@ def admit_film(document, root, *, portable_scene=False, **dispatch_options):
                                           composition_output=dispatch.composition_output)
         workload=film_solid_surface.admit_work(scene,rendering,workload,film_resources.policy(rendering))
         workload=film_screen_layers.admit_work(scene.film_screen_layers,dispatch,workload,film_resources.policy(rendering))
+        workload=film_point_shadow_casters.admit_work(scene,rendering,workload,film_resources.policy(rendering))
         import film_numeric
         # The configured scene-table envelope also bounds the offline camera
         # proof's record-sized work units; not a limit on authored shot count.
@@ -764,7 +769,7 @@ def _film_profile_source(template, *, production):
 
 
 def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None, width=None, height=None,
-         composition_extent=None, portable_scene=False):
+         composition_extent=None, portable_scene=False, point_shadow_primary=True):
     (_, recipes, bounds, scene, settings, emitter), dispatch, usage = admit_film(
         document, root, thread_group=thread_group, dispatch_groups=dispatch_groups, width=width, height=height,
         composition_extent=composition_extent, portable_scene=portable_scene,
@@ -901,6 +906,8 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
         source=film_screen_layers_hlsl.specialize(source,scene.film_screen_layers,dispatch.width,dispatch.height)
         film_resources.require("screen-layer full generated shader source bytes",len(source.encode("utf-8")),
                                nwp.MAX_BLOB_BYTES,"reuse keys or split the film")
+    if point_shadow_primary:
+        source=film_point_shadow_casters.specialize(source,scene.film_point_shadow_casters,entry_point)
     return source
 
 
@@ -923,6 +930,8 @@ def emit_reconstruction(document, root, *, entry_point, **dispatch):
     No always-on code or shader-identity changes in the independent Common
     path. The caller admits an actual internal-resolution production graph.
     """
+    if film_point_shadow_casters.KEY in parse_production(root.params["production"][0]):
+        raise ValueError("point_shadow_casters requires Common, not DLSS/DLAA reconstruction")
     if film_screen_layers.KEY in parse_production(root.params["production"][0]):
         raise ValueError("screen_layers requires Common, not DLSS/DLAA reconstruction")
     source=emit(document, root, entry_point=entry_point, **dispatch)
@@ -1151,7 +1160,7 @@ def import_graph(geometry_document, scene_document, production, *, source_name):
     for recipe in geometry_dag.postorder(raw,lambda n:n.get("children",()),id):
         materialize(recipe,*entries[id(recipe)])
     root=raw["id"]
-    settings = {key: production[key] for key in ("rendering", "particles", "effects", "transport_script", "flash", "flashes", "audio_cue_bindings", "analytic_surfaces", "media", film_solid_surface.KEY, film_projected_surface.KEY, film_screen_layers.KEY)
+    settings = {key: production[key] for key in ("rendering", "particles", "effects", "transport_script", "flash", "flashes", "audio_cue_bindings", "analytic_surfaces", "media", film_solid_surface.KEY, film_projected_surface.KEY, film_screen_layers.KEY, film_point_shadow_casters.KEY)
                 if key in production}
     temporal = settings.get("effects", {}).get("temporal_feedback")
     if temporal is not None:
@@ -1194,6 +1203,8 @@ def compile_inline_ray_payload(document, output, dxc, *, allow_unpinned_dxc=Fals
         raise ValueError("inline ray lowering requires one reachable film root")
     root = roots[0]
     (_, _, bounds, scene, settings, _), dispatch, workload = admit_film(document, root)
+    if scene.film_point_shadow_casters is not None:
+        raise ValueError("point_shadow_casters requires Common, not inline DXR")
     if scene.film_projected_surfaces:
         raise ValueError("projected_surface fields require Common, not inline DXR")
     if scene.film_solid_surfaces:

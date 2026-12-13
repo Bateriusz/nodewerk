@@ -2956,7 +2956,8 @@ def _shader_dependencies(document: GraphDocument, root: GraphNode) -> set[str]:
 
 
 def _lower_film_shader(document, root, entry_point, target, thread_group, dispatch_groups,
-                       image_width, image_height, composition_extent=None, *, portable_scene=False):
+                       image_width, image_height, composition_extent=None, *, portable_scene=False,
+                       point_shadow_primary=True):
     import nw13_film
     dependencies = tuple(sorted(_shader_dependencies(document, root)))
     try:
@@ -2964,7 +2965,11 @@ def _lower_film_shader(document, root, entry_point, target, thread_group, dispat
             document, root, entry_point=entry_point, thread_group=thread_group,
             dispatch_groups=dispatch_groups, width=image_width, height=image_height,
             composition_extent=composition_extent, portable_scene=portable_scene,
+            point_shadow_primary=point_shadow_primary,
         )
+        if nw13_film.film_point_shadow_casters.KEY in nw13_film.parse_production(root.params["production"][0]):
+            nw13_film.film_point_shadow_casters.compile_options(
+                optimization=document.settings.get("optimization", "O2"), target=target)
         if target != SHADER_TARGET and nw13_film.film_projected_surface_hlsl.MARKER in hlsl:
             raise ValueError("projected_surface fields require the Common cs_6_0 film target")
         if target != SHADER_TARGET and (
@@ -2998,6 +3003,7 @@ def lower_to_fused_hlsl(
     image_height: int | None = None,
     composition_extent: tuple[int, int] | None = None,
     portable_scene: bool = False,
+    point_shadow_primary: bool = True,
 ) -> tuple[list[GeneratedShader], list[dict[str, Any]]]:
     """Lower shader roots; whole-film export selects its bounds topology policy."""
     diagnostics: list[dict[str, Any]] = []
@@ -3021,6 +3027,7 @@ def lower_to_fused_hlsl(
                 generated.append(_lower_film_shader(
                     document, root, entry_point, target, thread_group, dispatch_groups,
                     image_width, image_height, composition_extent, portable_scene=portable_scene,
+                    point_shadow_primary=point_shadow_primary,
                 ))
             except CompilerError as error:
                 diagnostics.extend(error.diagnostics)
@@ -3644,6 +3651,8 @@ def compile_generated_shader(
     allow_test_payloads: bool = False,
     qualified_shader_model: str | None = None,
 ) -> dict[str, Any]:
+    from film_point_shadow_casters import require_shader
+    require_shader(shader, optimization)
     if qualified_shader_model and (qualified_shader_model != shader.target or allow_test_payloads):
         raise CompilerError("qualified compile must bind the exact real shader target")
     measured_version = query_dxc_version(dxc_executable)
@@ -4288,6 +4297,8 @@ def _compile_package_work(
             film_options = dict(thread_group=shader_thread_group, dispatch_groups=dispatch_groups,
                                 width=image_width, height=image_height)
             film_data, source_dispatch, film_workload = nw13_film.admit_film(document, root, **film_options)
+            if film_data[3].film_point_shadow_casters is not None:
+                nw13_film.film_point_shadow_casters.compile_options(optimization=optimization)
             if film_data[3].film_solid_surfaces:
                 raise ValueError("solid-surface fields require the ordinary linked-film export")
             if film_data[3].film_screen_layers:
@@ -4333,6 +4344,7 @@ def _compile_package_work(
             dispatch_groups=dispatch_groups,
             image_width=image_width,
             image_height=image_height,
+            point_shadow_primary=False,
         )
     else:
         generated = list(generated_shaders_override)
@@ -4356,6 +4368,13 @@ def _compile_package_work(
             raise CompilerError("production film requires one raster shader before preparation lowering")
         has_particles=film_data[-1] is not None
         sample=replace(generated[0],execution_order=2+int(has_particles))
+        caster_policy=film_data[3].film_point_shadow_casters
+        if caster_policy is not None and generated_shaders_override is not None:
+            # The supplied primary was already source-authenticated above.
+            # Derive the original translation unit for the unchanged helpers.
+            sample=replace(sample,hlsl=nw13_film.emit(
+                document,film_roots[0],entry_point=sample.entry_point,
+                point_shadow_primary=False,**film_options))
         generated=[sample,replace(sample,specialization_id=sample.specialization_id+".prepare",
                                   entry_point="FilmPrepare",execution_order=0),
                    replace(sample,specialization_id=sample.specialization_id+".refit",
@@ -4363,6 +4382,9 @@ def _compile_package_work(
         if has_particles:
             generated.append(replace(sample,specialization_id=sample.specialization_id+".sprites",
                                      entry_point="FilmParticles",execution_order=2))
+        if caster_policy is not None:
+            generated=[replace(shader,hlsl=nw13_film.film_point_shadow_casters.specialize(
+                shader.hlsl,caster_policy,shader.entry_point)) for shader in generated]
         surface=film_data[3].film_surfaces
         if surface and surface["screen"] is not None:
             from film_surface_screen import ordered_entries

@@ -213,7 +213,8 @@ def scene_program(clip,ordinal,scene_resource,first_shader,render_extent=(WIDTH,
     require(extent.extent==render_extent and extent.profile=="production-v1",
             f"composition clip has unsupported output: {clip.label}")
     require(particles is None,f"composition does not admit particle-history clips: {clip.label}")
-    generated,issues=compiler.lower_to_fused_hlsl(child,composition_extent=profile_extent,portable_scene=portable_scene)
+    generated,issues=compiler.lower_to_fused_hlsl(child,composition_extent=profile_extent,
+                                               portable_scene=portable_scene,point_shadow_primary=False)
     if len(generated)!=1 or issues:
         raise compiler.CompilerError(f"whole-film clip {clip.label} requires one stateless native raster",issues)
     main=generated[0]
@@ -227,6 +228,9 @@ def scene_program(clip,ordinal,scene_resource,first_shader,render_extent=(WIDTH,
         scratch+=film_surface_screen.scratch_bytes(*render_extent,bool(screen["depth_of_field"]))
     shaders=[replace(main,entry_point=name,specialization_id=f"cue_{ordinal:02d}.{name}")
              for name in names]
+    if scene.film_point_shadow_casters is not None:
+        shaders=[replace(shader,hlsl=nw13_film.film_point_shadow_casters.specialize(
+            shader.hlsl,scene.film_point_shadow_casters,shader.entry_point)) for shader in shaders]
     # A clip label is editable independently of its linked production.
     if (near_first and render_extent==RENDER_PROFILES["2160p"] and clip.label in PARTITION_CLIPS
             and surface is not None and surface["partition"] is not None):
@@ -546,6 +550,8 @@ def compile_whole(document,film,atlas,*,dxc,cache_dir,optimization,allow_unpinne
     width,height=render_extent
     resources,parameters,init,frame,selected,generated,maximum=lower_program(
         document,film,atlas,render_extent,observer=observer)
+    for shader in generated:
+        nw13_film.film_point_shadow_casters.require_shader(shader,optimization)
     roots=program_roots(selected)
     root_ids=shader_root_ids(init)
     binary=compiler.resolve_dxc(dxc)
