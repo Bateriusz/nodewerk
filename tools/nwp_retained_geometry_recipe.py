@@ -38,9 +38,12 @@ class Recipe:
     tables: dict
 
 
-def descriptor_shape(resource, *, static_group=False):
-    family = abi.V6_INIT if static_group else abi.V2_INIT
-    return ((resource.pass_family, resource.binding_slot, resource.binding_space, resource.name,
+def descriptor_shape(resource, *, owner_version=None):
+    # Shape can be checked early. Once an owner is known its exact INIT
+    # family is compulsory, including after whole-film relocation.
+    families = {2: abi.V2_INIT, 4: abi.V4_INIT, 6: abi.V6_INIT}
+    family = resource.pass_family if owner_version is None else families.get(owner_version)
+    return (family in families.values() and (resource.pass_family, resource.binding_slot, resource.binding_space, resource.name,
              resource.kind, resource.usage, resource.format, resource.width, resource.height,
              resource.depth, resource.array_size, resource.mip_levels, resource.flags) ==
             (family, wire.SLOT, 0, wire.RESOURCE_NAME, "buffer", "srv", abi.UINT, 0, 0, 0, 1, 1, 0)

@@ -13,13 +13,14 @@ import sys
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tools/ci")]
 
 import nw03_compiler as compiler
 import nw06_raster as raster
 import nw08_editor as editor
 import nw20_composition as composition
 import nw20_whole_film as whole
+import start004_projection_native as historical_proof
 
 
 SAMPLE = ROOT / "samples/candytron"
@@ -97,25 +98,22 @@ def source_bytes():
     authority, pinned = pinned_source()
     assert manifest == {"main": SOURCE_COMMIT, "tree": SOURCE_TREE, "inputs": authority}, (
         "staging manifest differs from independently pinned Git source")
-    for name, expected in authority.items():
+    historic = historical_proof.historical_v3_source()
+    assert len(historic) == LIVE_BYTES and sha256(historic).hexdigest() == LIVE_SHA256
+    for fixture, size, digest in ((ADMITTED_REFERENCE, ADMITTED_BYTES, ADMITTED_SHA256),
+                                   (SPATIAL_REFERENCE, SPATIAL_BYTES, SPATIAL_SHA256)):
+        assert fixture.is_file() and not fixture.is_symlink() and fixture.resolve().parent == fixture.parent.resolve()
+        with fixture.open("rb") as stream:
+            reference = stream.read(size + 1)
+        assert len(reference) == size and sha256(reference).hexdigest() == digest
+    assert reference.replace(b"setting nw06_output_height 48\n", b"setting nw06_output_height 1080\n").replace(
+        b"setting nw06_output_width 64\n", b"setting nw06_output_width 1920\n") == historic
+    for name in authority.keys() - {STOCK}:
         path = SAMPLE / name
         assert path.is_file() and not path.is_symlink() and path.resolve().parent == SAMPLE
         with path.open("rb") as stream:
-            raw = stream.read((LIVE_BYTES if name == STOCK else expected["bytes"]) + 1)
-        if name == STOCK:
-            assert len(raw) == LIVE_BYTES and sha256(raw).hexdigest() == LIVE_SHA256, (
-                "live start004 differs from the admitted raster source")
-            for fixture, size, digest in ((ADMITTED_REFERENCE, ADMITTED_BYTES, ADMITTED_SHA256),
-                                           (SPATIAL_REFERENCE, SPATIAL_BYTES, SPATIAL_SHA256)):
-                assert fixture.is_file() and not fixture.is_symlink() and fixture.resolve().parent == fixture.parent.resolve()
-                with fixture.open("rb") as stream:
-                    reference = stream.read(size + 1)
-                assert len(reference) == size and sha256(reference).hexdigest() == digest
-            assert reference.replace(b"setting nw06_output_height 48\n", b"setting nw06_output_height 1080\n").replace(
-                b"setting nw06_output_width 64\n", b"setting nw06_output_width 1920\n") == raw, (
-                    "live start004 differs from the reviewed fixture")
-        else:
-            assert raw == pinned[name], f"checkout peer differs from independently pinned Git source: {name}"
+            raw = stream.read(authority[name]["bytes"] + 1)
+        assert raw == pinned[name], f"checkout peer differs from independently pinned Git source: {name}"
     # Historical Spline 11 remains owned by the original SDF blob, not live STOCK.
     return pinned
 
@@ -201,8 +199,9 @@ def test_source_recipes_and_late_layer_are_exact():
         })
     for field in ("schema_version", "profile_id", "requirements_digest", "settings", "layout", "nodes"):
         assert getattr(mixed, field) == getattr(expected, field)
-    # The next source adoption adds only the reusable v3 recipe and version.
-    live = compiler.load_graph(SAMPLE / STOCK)
+    # Compare the separate historical v3 adoption against its frozen bytes.
+    live, diagnostics = compiler.parse_graph_text(historical_proof.historical_v3_source().decode("utf-8"))
+    assert not diagnostics
     recipe_path = ROOT / "fixtures/nw06/raster-spatial/source-recipe.json"
     recipe_bytes = recipe_path.read_bytes()
     assert (len(recipe_bytes), sha256(recipe_bytes).hexdigest()) == (
@@ -386,9 +385,9 @@ def test_linked_companion_uses_real_compiler_route_and_preserves_stock_peers(tmp
     old_real_path = companion(tmp_path / "historical-real", STOCK, historical, original[MASTER])
     new_alias_path = companion(tmp_path / "mixed-alias", NAME, admitted, old_alias_path.read_bytes())
     new_real_path = companion(tmp_path / "mixed-real", STOCK, admitted, original[MASTER])
-    live_path = SAMPLE / MASTER
-    assert live_path.read_bytes() == original[MASTER]
-    current = (SAMPLE / STOCK).read_bytes()
+    assert (SAMPLE / MASTER).read_bytes() == original[MASTER]
+    current = historical_proof.historical_v3_source()
+    live_path = companion(tmp_path / "spatial-real", STOCK, current, original[MASTER])
     current_alias_path = companion(tmp_path / "spatial-alias", NAME, current, old_alias_path.read_bytes())
     programs, films = [], []
     for alias_path, real_path, child in ((old_alias_path, old_real_path, historical),
@@ -501,7 +500,7 @@ def test_jointly_resealed_equal_length_peer_fails_independent_git_authority(tmp_
     original = source_bytes()
     published = json.loads((FIXTURE / "source-authority.json").read_bytes())
     admitted = ADMITTED_REFERENCE.read_bytes()
-    current = (SAMPLE / STOCK).read_bytes()
+    current = historical_proof.historical_v3_source()
     spatial = SPATIAL_REFERENCE.read_bytes()
     historical = (FIXTURE / NAME).read_bytes()
     sample = tmp_path / "mutable-sample"

@@ -3,6 +3,7 @@
 OPERATORS = {
     "nw.mesh.box": ("mesh", "logical", {}, {
         "tessellation": "int3", "scale": "vec3", "translation": "vec3"}),
+    "nw.mesh.section_surface": ("mesh", "logical", {}, {"recipe": "string"}),
     "nw.mesh.subdivide": ("mesh", "logical", {"mesh": ("mesh", "logical")}, {
         "iterations": "int", "alpha": "float", "normals": "enum"}),
     "nw.texture.layered": ("texture", "logical", {}, {"recipe": "string"}),
@@ -43,16 +44,19 @@ OPTIONAL_PARAMETERS = {
 }
 OPTIONAL_INPUTS = {"nw.material.raster_pass": frozenset({"previous"})}
 INITIALIZATION_ONLY = frozenset({
-    "nw.mesh.box", "nw.mesh.subdivide", "nw.texture.layered", "nw.scene.affine",
+    "nw.mesh.box", "nw.mesh.subdivide", "nw.mesh.section_surface", "nw.texture.layered", "nw.scene.affine",
     "nw.texture.channels15", "nw.mesh.displaced_pair", "nw.scene.repeated_affine"})
 RASTER_OPERATORS = frozenset(OPERATORS)
 # The image grammar is selected by the authored operator version. Other
 # operators retain their original v1 contract, including multipart/RPT2.
 OPERATOR_VERSIONS = {
-    "nw.scene.affine": frozenset({"1.0.0", "2.0.0"}),
+    "nw.scene.affine": frozenset({"1.0.0", "2.0.0", "3.0.0"}),
+    "nw.texture.layered": frozenset({"1.0.0", "2.0.0"}),
+    "nw.light.point": frozenset({"1.0.0", "2.0.0"}),
+    "nw.material.raster_pass": frozenset({"1.0.0", "2.0.0"}),
     "nw.texture.channels15": frozenset({"1.0.0", "2.0.0"}),
-    "nw.light.directional": frozenset({"1.0.0", "2.0.0"}),
-    "nw.render.raster_passes": frozenset({"1.0.0", "2.0.0", "3.0.0"}),
+    "nw.light.directional": frozenset({"1.0.0", "2.0.0", "3.0.0"}),
+    "nw.render.raster_passes": frozenset({"1.0.0", "2.0.0", "3.0.0", "4.0.0"}),
 }
 # Directional v1 is a generic instanced-renderer value. Do not put its ID in
 # RASTER_OPERATORS: doing so would select this closed route for legacy graphs.
@@ -68,6 +72,23 @@ VERSIONED_OPERATORS = {
                           "light_aux": ("light", "cpu")},
         {**OPERATORS["nw.render.raster_passes"][3], "rgb_filter": "string"}),
 }
+for _operator, _version in (("nw.scene.affine", "3.0.0"), ("nw.texture.layered", "2.0.0")):
+    VERSIONED_OPERATORS[_operator, _version] = OPERATORS[_operator]
+for _operator, _version, _fields in (
+        ("nw.light.point", "2.0.0", {"specular": "vec3"}),
+        ("nw.light.directional", "3.0.0", {"specular": "vec3"}),
+        ("nw.material.raster_pass", "2.0.0", {"specular": "vec3", "specular_power": "float", "specular_mode": "enum"})):
+    _out, _residency, _inputs, _params = (OPERATORS.get(_operator) or VERSIONED_OPERATORS[_operator, "2.0.0"])
+    VERSIONED_OPERATORS[_operator, _version] = (_out, _residency, _inputs, {**_params, **_fields})
+_out, _residency, _inputs, _params = VERSIONED_OPERATORS["nw.render.raster_passes", "3.0.0"]
+VERSIONED_OPERATORS["nw.render.raster_passes", "4.0.0"] = (
+    _out, _residency, {**_inputs, **{name + "_aux": _inputs[name] for name in ("mesh", "scene", "material")}}, _params)
+
+
+def optional_parameters(node):
+    if (node.operator_id, node.version) == ("nw.render.raster_passes", "4.0.0"):
+        return frozenset({"screen_layers", "rgb_filter"})
+    return OPTIONAL_PARAMETERS.get(node.operator_id, ())
 
 
 def operator_spec(node):
@@ -79,7 +100,7 @@ def is_raster_value(node):
 
 
 def optional_inputs(node):
-    if node.operator_id == "nw.render.raster_passes" and node.version in ("2.0.0", "3.0.0"):
+    if node.operator_id == "nw.render.raster_passes" and node.version in ("2.0.0", "3.0.0", "4.0.0"):
         return frozenset({"light_aux"})
     return OPTIONAL_INPUTS.get(node.operator_id, ())
 

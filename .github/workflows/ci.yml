@@ -3223,6 +3223,9 @@ jobs:
       retained_geometry_id: ${{ steps.retained_geometry_upload.outputs.artifact-id }}
       retained_groups: ${{ steps.retained_groups.outputs.digest }}
       retained_groups_id: ${{ steps.retained_groups_upload.outputs.artifact-id }}
+      retained_sampling: ${{ steps.retained_sampling.outputs.digest }}
+      retained_sampling_id: ${{ steps.retained_sampling_upload.outputs.artifact-id }}
+      retained_sampling_archive: ${{ steps.retained_sampling_upload.outputs.artifact-digest }}
     steps:
     - uses: actions/checkout@v4
       with:
@@ -3402,6 +3405,36 @@ jobs:
       with:
         name: neutral-retained-two-groups-${{ github.run_attempt }}-${{ fromJSON(needs.plan.outputs.plan).id }}-${{ steps.retained_groups.outputs.digest }}
         path: ${{ runner.temp }}/neutral-retained-groups/
+        if-no-files-found: error
+        retention-days: 7
+    - name: Observe neutral retained sampling and full hot reload (three 48x48 frames)
+      id: retained_sampling
+      if: >-
+        ${{ !cancelled() && steps.planned_native_source.outcome == 'success' &&
+        steps.pinned_native_setup.outcome == 'success' && steps.neutral_spatial.outcome == 'success' &&
+        fromJSON(needs.plan.outputs.plan).retained_sampling_pair }}
+      shell: pwsh
+      timeout-minutes: 5
+      run: |
+        python tools/ci/retained_sampling_native.py build "$env:RUNNER_TEMP/neutral-retained-sampling" --spatial "$env:RUNNER_TEMP/neutral-spatial-native"
+        exit $LASTEXITCODE
+    - name: Retain the first failed neutral retained sampling operation
+      if: ${{ !cancelled() && steps.retained_sampling.outcome == 'failure' }}
+      timeout-minutes: 2
+      uses: actions/upload-artifact@v4
+      with:
+        name: failed-retained-sampling-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/neutral-retained-sampling/
+        if-no-files-found: warn
+        retention-days: 7
+    - name: Publish the exact neutral retained sampling evidence
+      id: retained_sampling_upload
+      if: ${{ !cancelled() && steps.retained_sampling.outcome == 'success' }}
+      timeout-minutes: 2
+      uses: actions/upload-artifact@v4
+      with:
+        name: neutral-retained-sampling-${{ github.run_attempt }}-${{ fromJSON(needs.plan.outputs.plan).id }}-${{ steps.retained_sampling.outputs.digest }}
+        path: ${{ runner.temp }}/neutral-retained-sampling/evidence/
         if-no-files-found: error
         retention-days: 7
     - name: Record exact-source completion
@@ -4811,6 +4844,16 @@ jobs:
       run: |
         python tools/ci/payload.py verify neutral-closed-sections-crop.v1 build/delivered-bounded-loft --expected "$EXPECTED"
         python tools/section_loft_bounded.py verify build/delivered-bounded-loft
+    - name: Authenticate immutable retained sampling ZIP and independently replay its evidence
+      if: fromJSON(needs.plan.outputs.plan).retained_sampling_pair
+      shell: bash
+      timeout-minutes: 2
+      env:
+        GH_TOKEN: ${{ github.token }}
+        EXPECTED_ARTIFACT_ID: ${{ needs.windows-native-raster-base.outputs.retained_sampling_id }}
+        EXPECTED_PAYLOAD: ${{ needs.windows-native-raster-base.outputs.retained_sampling }}
+        EXPECTED_ARCHIVE: ${{ needs.windows-native-raster-base.outputs.retained_sampling_archive }}
+      run: python tools/ci/retained_sampling_native.py receive build/delivered-retained-sampling
     - name: Download the immutable neutral retained geometry evidence
       if: fromJSON(needs.plan.outputs.plan).retained_geometry_pair
       uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093

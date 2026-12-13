@@ -322,3 +322,30 @@ def test_group_and_source8_banks_relocate_in_distinct_contexts(retained_public_r
     assert entries == recipe.fingerprint_entries(model.parameters, model.root_signatures, model.initialization)
     delivery.check_raster_program(source, film, model, lowered)
     roundtrip(retained_public_reader, model, tmp_path)
+
+
+def test_group_and_sampled_recipe_owners_cannot_cross_banks(retained_public_reader, tmp_path, monkeypatch):
+    middle = compiler.load_graph(ROOT / "fixtures/nw06/retained-sampled-recipe/neutral-raw.nwgraph")
+    source, film, lowered, model = linked(tmp_path, middle, (1920, 1080))
+    proof = nwp_retained.parse_ownership(model)
+    assert [b.version for b in proof.banks] == [6, 4, 6]
+    groups, sampled, edited = proof.banks
+    assert groups.resources.isdisjoint(sampled.resources) and sampled.resources.isdisjoint(edited.resources)
+    entries = distribution._verified_retained_fingerprint(model.parameters, model.initialization, model.root_signatures)
+    assert sorted(e["role"] for e in entries) == [1, 1, 2, 3, 3, 3, 3]
+    assert entries == recipe.fingerprint_entries(model.parameters, model.root_signatures, model.initialization)
+    delivery.check_raster_program(source, film, model, lowered)
+    roundtrip(retained_public_reader, model, tmp_path)
+
+    for original, foreign in ((groups, sampled), (sampled, groups)):
+        param = next(p for p in model.parameters if p.type == recipe.TYPE and p.parameter_id in original.resources)
+        value = bytearray(param.value)
+        struct.pack_into("<I", value, 16, foreign.table)
+        bad = replace(model, parameters=[replace(p, value=bytes(value)) if p is param else p for p in model.parameters])
+        raw = encode_invalid(bad, monkeypatch)
+        assert not wire.validate_package_bytes(raw)[0]
+        path = tmp_path / "foreign.nwp"
+        path.write_bytes(raw)
+        result = subprocess.run([str(retained_public_reader), str(path), str(tmp_path / "unexpected.nwp"),
+                                 "roundtrip"], capture_output=True, timeout=20)
+        assert result.returncode == 3 and b"checksum" not in result.stderr.lower()

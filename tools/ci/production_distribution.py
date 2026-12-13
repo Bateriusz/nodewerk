@@ -629,7 +629,7 @@ def _verified_retained_fingerprint(parameters, initialization, roots):
     return sorted(found.values(), key=lambda e: (e["owner_table_id"], e["role"], e["ordinal"], e["resource_id"]))
 
 
-def verify_film(target, root, profile, row):
+def verify_film(target, root, profile, row, *, archive=None, sampled_remaining=900):
     import nw20_whole_film as whole
     import nwp_package as nwp
     from film_pe import embedded_package
@@ -690,6 +690,9 @@ def verify_film(target, root, profile, row):
          "whole-film compiler report disagrees with independent source/package/PE")
     need(same(row, {"role": FILM_ROLE, "extent": profile["extent"], "shared_build": "shared-film-build",
                     "inbox_imports": pe_imports(directory / "nodewerk-player.exe")}), "whole-film delivery role differs")
+    from retained_sampling_shader_verify import verify_programs
+    lowered = resources, params, init, frame, signature, shaders, maximum
+    return verify_programs(document, film, model, lowered, extent, archive=archive, remaining=sampled_remaining)
 
 
 def verify_build_facts(facts, plan, repo, *, native=False):
@@ -757,6 +760,8 @@ def verify(plan, identifier, root, repo=ROOT):
              "packaged derived graph differs from independent source regeneration")
     verify_build_facts(receipt["build_facts"], plan, repo, native=target["kind"] == "native")
     need(set(receipt["profiles"]) == {p["name"] for p in PROFILES}, "missing or unknown production resolution")
+    sampled_replays = {}
+    remaining = 900
     with tempfile.TemporaryDirectory(prefix="production-reopen-") as temporary:
         scratch = owned_scratch_root(temporary)
         for profile in PROFILES:
@@ -766,12 +771,19 @@ def verify(plan, identifier, root, repo=ROOT):
                 work.mkdir()
                 verify_native(repo, plan, target, root, profile, row, work)
             else:
-                verify_film(target, root, profile, row)
+                replay = verify_film(target, root, profile, row, sampled_remaining=remaining)
+                if replay is not None:
+                    sampled_replays[profile["name"]] = replay
+                    remaining -= replay["seconds"]
     # No mutable verification flag is injected into the download: publication
     # authorization comes from this separate successful job and freshness gate.
-    return {"role": ROLE, "plan": plan["id"], "target": identifier, "source": plan["source"],
+    result = {"role": ROLE, "plan": plan["id"], "target": identifier, "source": plan["source"],
             "run": plan["run"], "attempt": plan["attempt"], "receipt_sha256": members.sha(root / RECEIPT),
             "profiles": [p["name"] for p in PROFILES], "status": "offline-verified"}
+    if sampled_replays:
+        need(set(sampled_replays) == {p["name"] for p in PROFILES}, "incomplete sampled film profile inventory")
+        result["retained_sampling_programs"] = sampled_replays
+    return result
 
 
 def main(argv=None):

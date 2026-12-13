@@ -20,7 +20,7 @@ def descriptor_shape(r, *, version=3):
         return False
     slot = r.binding_slot
     if version == 6 and slot == geometry.wire.SLOT:
-        return geometry.descriptor_shape(r, static_group=True)
+        return geometry.descriptor_shape(r, owner_version=6)
     if r.pass_family == init:
         if r.kind != "buffer" or r.width or r.height or r.depth or not 0 <= slot < len(abi.V3_BUFFER_ROLES):
             return False

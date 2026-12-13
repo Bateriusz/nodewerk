@@ -42,6 +42,9 @@ def descriptor_shape(resource):
         return False
     slot = r.binding_slot
     if r.pass_family == abi.V4_INIT:
+        import nwp_retained_geometry_recipe as geometry
+        if slot == geometry.wire.SLOT:
+            return geometry.descriptor_shape(r, owner_version=4)
         if r.kind != "buffer" or r.width or r.height or r.depth or not 0 <= slot < len(abi.V4_BUFFER_ROLES):
             return False
         if (r.name,r.usage,r.format) != abi.V4_BUFFER_ROLES[slot]:
@@ -183,8 +186,11 @@ def resource_spec(counts, fragments, rows, extent, maps):
     return result
 
 
-def validate_bank(package, table, actual_rows, resources, roots, shaders, created, uploads, bodies, maps):
-    from nwp_retained import Program, RetainedBank, _check_creation, _reference
+def validate_bank(package, table, actual_rows, resources, roots, shaders, created, uploads, bodies, maps, recipes=None):
+    from nwp_retained import (Program, RetainedBank, _check_creation, _reference,
+                              _bind_geometry, _check_geometry_uploads)
+    if recipes:
+        require(sum(image is not None for image in maps) == 1, "raw RDL4 needs exactly one mapped producer")
     p = Program(resources,roots,shaders,4)
     p.bind("resource_ref",abi.TABLE,table)
     plan,counts,fragments,producers,receivers = _bind_table(p,actual_rows,maps)
@@ -192,8 +198,9 @@ def validate_bank(package, table, actual_rows, resources, roots, shaders, create
     color = resources[p.ids["resource_ref"][abi.COLOR]]
     extent = (color.width,color.height)
     require(min(extent) >= 2 and resources[abi.PRESENTED].size_bytes == 16*extent[0]*extent[1], "RDL4 output extent")
-    p.rootspec = {role.id:role for role in plan.roots}
-    compute = abi.compute_roles(counts,fragments,rows,extent)
+    roles, compute, recipe_specs = _bind_geometry(
+        p, recipes, counts, actual_rows, plan.roots, abi.compute_roles(counts,fragments,rows,extent), abi.V4_INIT)
+    p.rootspec = {role.id:role for role in roles}
     init = package.initialization
     table_ref = ("u32",0),("string","cbv_srv_uav"),_reference("resource",table)
     anchors = [i-1 for i,op in enumerate(init) if i > 0 and op.opcode == "init.set_descriptor_table" and
@@ -220,6 +227,7 @@ def validate_bank(package, table, actual_rows, resources, roots, shaders, create
         stage += 10
     cursor.dispatch(compute[stage])
     init_span = set(range(first,cursor.pos)) | {uploads[table]}
+    _check_geometry_uploads(p, recipe_specs, created, uploads, first, init_span)
 
     require(bodies and all(body == bodies[0][2] for _,_,body in bodies),
             "RDL4 bank has no reachable body or incompatible re-entry")
@@ -254,6 +262,7 @@ def validate_bank(package, table, actual_rows, resources, roots, shaders, create
     require(cursor.pos == len(body), "unexpected command after RDL4 output")
 
     specs = resource_spec(counts,fragments,rows,extent,maps)
+    specs.update(recipe_specs)
     require(set(p.ids["resource_ref"]) == {1,2,*specs}, "incomplete RDL4 storage roles")
     for local,(family,slot,size) in specs.items():
         resource = resources[p.ids["resource_ref"][local]]

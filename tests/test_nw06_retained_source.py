@@ -484,17 +484,19 @@ def test_retained_new_versions_have_explicit_operator_allowlists():
     schema = json.loads((ROOT / "schemas/nw06-operator-contracts.schema.json").read_text())
     validate_instance(contracts,schema)
     version3 = [row for row in contracts["operators"] if row["operator_version"] == "3.0.0"]
-    assert {row["operator_id"] for row in version3} == {"nw.render.retained_passes", "nw.texture.render_once", "nw.mesh.assembly"}
+    assert sorted(row["operator_id"] for row in version3) == [
+        "nw.light.directional", "nw.mesh.assembly", "nw.render.retained_passes", "nw.scene.affine", "nw.texture.render_once",
+    ]
     version4 = [row for row in contracts["operators"] if row["operator_version"] == "4.0.0"]
-    assert len(version4) == 1 and version4[0]["operator_id"] == "nw.render.retained_passes"
+    assert sorted(row["operator_id"] for row in version4) == ["nw.render.raster_passes", "nw.render.retained_passes"]
     version5 = [row for row in contracts["operators"] if row["operator_version"] == "5.0.0"]
     assert len(version5) == 1 and version5[0]["operator_id"] == "nw.render.retained_passes"
     assert {row["port"] for row in version5[0]["inputs"]} == {"texture", "mesh", "model_transform", "scene_translation"}
-    affine2 = [row for row in contracts["operators"]
-               if (row["operator_id"], row["operator_version"]) == ("nw.scene.affine", "2.0.0")]
-    assert len(affine2) == 1 and affine2[0]["frequencies"] == ["initialization"]
+    affine = {row["operator_version"]: row for row in contracts["operators"] if row["operator_id"] == "nw.scene.affine"}
+    for version in ("2.0.0", "3.0.0"):
+        assert affine[version]["frequencies"] == ["initialization"]
     for operator, version in (("nw.mesh.assembly", "4.0.0"), ("nw.texture.render_once", "4.0.0"),
-                              ("nw.texture.channels15", "4.0.0"), ("nw.scene.affine", "3.0.0"),
+                              ("nw.texture.channels15", "4.0.0"), ("nw.scene.affine", "4.0.0"),
                               ("nw.texture.render_once", "5.0.0"), ("nw.texture.channels15", "5.0.0")):
         changed=deepcopy(contracts)
         next(row for row in changed["operators"] if row["operator_id"] == operator)["operator_version"]=version

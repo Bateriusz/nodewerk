@@ -316,8 +316,37 @@ def test_public_bunt_three_profiles_reopen_source_and_all_shader_roots(tmp_path,
         shipping.verify(plan, target["id"], out)
 
 
+def sampled_codec(monkeypatch):
+    """Portable source-sensitive fixtures, separate from pinned DXIL replay."""
+    from test_nw06_retained_sampled_recipe_controls import source_blob
+    import raster_shader_verify
+
+    class CodecReplay:
+        def __init__(self, tooling):
+            self.tooling = tooling
+            self.keys = set()
+
+        def verify(self, *, hlsl, slot, actual_dxil, entry_point, target, thread_group, family):
+            raster_shader_verify.role_contract(entry_point, target, thread_group, family)
+            assert source_blob(hlsl, target) == actual_dxil
+            self.keys.add((hlsl, entry_point, target, tuple(thread_group), family))
+            self.tooling.compile_count = len(self.keys)
+            self.tooling.checked_slots += 1
+            return {"windows_dxil_sha256": rs.sha(actual_dxil)}
+
+    def compile_source_codec(shader, destination, **_):
+        raw = source_blob(shader.hlsl, shader.target)
+        Path(destination).parent.mkdir(parents=True, exist_ok=True)
+        Path(destination).write_bytes(raw)
+        return {"blob": raw, "is_test_container": False, "hlsl_sha256": shader.hlsl_sha256}
+    monkeypatch.setattr(raster_shader_verify, "RasterShaderReplay", CodecReplay)
+    monkeypatch.setattr(compiler, "compile_generated_shader", compile_source_codec)
+
+
 @pytest.mark.parametrize("slug", ["debris-village-study", "theta"])
-def test_public_retained_and_multipart_films_three_profiles_reopen_source(tmp_path, codec_dxc, plan, slug):
+def test_public_retained_and_multipart_films_three_profiles_reopen_source(tmp_path, codec_dxc, plan, slug, monkeypatch):
+    if slug == "debris-village-study":
+        sampled_codec(monkeypatch)
     import nw06_retained_layout as retained_abi
     import nwp_raster
     import nwp_retained
@@ -344,12 +373,12 @@ def test_public_retained_and_multipart_films_three_profiles_reopen_source(tmp_pa
         assert {shader.target for shader in model.shaders} == {"cs_6_0", "vs_6_0", "ps_6_0"}
         if slug == "debris-village-study":
             bank, = retained.banks
-            assert bank.version == 2
+            assert bank.version == 4
             assert (bank.width, bank.height) == extent
             sidecars = [p for p in model.parameters if p.type == "retained_geometry_recipe_v1"]
             assert len(sidecars) == 3 and {p.parameter_id for p in sidecars} <= bank.resources
             cameras = [r for r in model.resources if r.resource_id in bank.resources
-                       and r.pass_family == retained_abi.V2_SURFACE and r.binding_slot in (2, 3)]
+                       and r.pass_family == retained_abi.V4_SURFACE and r.binding_slot in (2, 3)]
             assert {r.binding_slot for r in cameras} == {2, 3}
             assert all((r.width, r.height, r.size_bytes) == (*extent, 4 * extent[0] * extent[1]) for r in cameras)
             assert film.clips[-1].target == "retained-facades.nwgraph"
@@ -375,7 +404,11 @@ def test_public_retained_and_multipart_films_three_profiles_reopen_source(tmp_pa
             atlas = next(p.value for p in model.parameters if p.type == "film_overlay_v1")
             assert atlas == expected
             assert len(atlas) == {"FHD": 6220948, "QHD": 3686548, "UHD": 8294548}[profile["name"]]
-        shipping.verify_film(target, out, profile, profiles[profile["name"]])
+        replay = shipping.verify_film(target, out, profile, profiles[profile["name"]])
+        if slug == "debris-village-study":
+            assert replay["metrics"]["distinct_compiles"] == 141
+            assert replay["metrics"]["matched_slots"] == 220
+            assert [r["entry"] for r in replay["records"] if r["local_slot"] == 828] == ["RetainedImageWorkCS"]
     seal_film_fixture(out, plan, target, profiles)
     assert shipping.verify(plan, target["id"], out)["status"] == "offline-verified"
 
@@ -624,6 +657,8 @@ def test_film_build_reuses_one_root_serially(tmp_path, monkeypatch, plan):
 def test_recipe_release_rejects_resealed_source_bytes_and_wrong_fingerprint(tmp_path, codec_dxc, monkeypatch, authored):
     import nw06_retained_geometry_recipe as recipe
 
+    if authored:
+        sampled_codec(monkeypatch)
     graph_path = ("samples/debris-village-study/debris-village-study.nwgraph" if authored
                   else "fixtures/nw06/retained-clothing/mixed-return-fhd.nwgraph")
     target = {"id": "fixture.retained-recipes", "kind": "film", "graph": graph_path}

@@ -59,7 +59,7 @@ def test_two_group_workflow_keeps_exact_owner_and_orthogonal_loft(monkeypatch, t
     focused = (ROOT / ".github/workflows/pr-focused-tests.yml").read_text()
     windows = focused.split("Retain selected Windows collection and outcomes")[1].split(
         "Retain selected Linux collection and outcomes")[0]
-    assert "timeout-minutes: 2" in windows
+    assert "timeout-minutes: ${{ contains(inputs.tests, 'tests/test_ci_start004_actor_journal.py::test_live_start004_actor_windows') && 1 || 2 }}" in windows
     assert "build/pr-focused/focused-receipt.json" in windows and "build/pr-focused/evidence/" in windows
 
 

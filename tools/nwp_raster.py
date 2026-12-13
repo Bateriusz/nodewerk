@@ -41,7 +41,7 @@ def advertised(capability):
 
 
 def present(package, other=None):
-    own = (any(p.type == "raster_parts_v2" for p in package.parameters)
+    own = (any(p.type in ("raster_parts_v2", "raster_parts_v3") for p in package.parameters)
            or any(r.pass_family in FAMILIES for r in package.resources)
            or any(r.family in FAMILIES for r in (*package.root_signatures, *package.shaders)))
     if own:
@@ -93,11 +93,12 @@ def _v1_descriptor_shape(resource):
 
 def descriptor_shape(resource):
     from nwp_raster_multipart import storage_shape
+    from nwp_raster_grouped import storage_shape as grouped_shape
 
     r = resource
     return (_v1_descriptor_shape(r) or _spatial_descriptor_shape(r) or
             (r.pass_family == INIT and r.kind == "buffer" and not (r.width or r.height or r.depth)
-             and not (r.binding_space or r.flags) and r.array_size == r.mip_levels == 1 and storage_shape(r)))
+             and not (r.binding_space or r.flags) and r.array_size == r.mip_levels == 1 and (storage_shape(r) or grouped_shape(r))))
 
 
 def _spatial_descriptor_shape(r):
@@ -197,6 +198,7 @@ def _shader(record, family, root_id, entry, target, group):
 def parse_ownership(package, other=None):
     """Return a proof for every supplied new record, or raise RasterError."""
     import nwp_raster_multipart as multipart
+    import nwp_raster_grouped as grouped
 
     require(present(package, other) and advertised(package.capability), "raster closure requires its capability opcode")
     require(not package.history and not package.release_checkpoints, "stateless raster closure contains history")
@@ -226,6 +228,9 @@ def parse_ownership(package, other=None):
             "raster clock/output alias descriptors differ from the ordinary package ABI")
 
     part_tables, table_by_root = multipart.tables(package.parameters, resources)
+    group_tables, group_by_root = grouped.tables(package.parameters, resources)
+    require(not (part_tables.keys() & group_tables.keys() or table_by_root.keys() & group_by_root.keys()),
+            "raster table versions overlap ownership")
     uploads = {}
     pipelines = {}
     init_blocks = []
@@ -245,7 +250,7 @@ def parse_ownership(package, other=None):
             require(rid in resources and rid not in created_resources, "missing or duplicate resource creation")
             created_resources.add(rid)
             if rid in new_resources: claimed_init.add(i)
-        elif op.opcode == "init.upload_resource" and len(op.operands) == 1 and op.operands[0].value in part_tables:
+        elif op.opcode == "init.upload_resource" and len(op.operands) == 1 and op.operands[0].value in part_tables.keys() | group_tables.keys():
             rid, = _args(op, op.opcode, ("resource_ref",))
             require(rid in created_resources and rid not in uploads, "raster table upload must follow unique creation")
             uploads[rid] = i
@@ -272,7 +277,8 @@ def parse_ownership(package, other=None):
                     vs not in created_shaders and ps not in created_shaders and rid in created_roots
                     and rid in new_roots and color in created_resources and depth in created_resources,
                     "raster graphics pipeline requires unique created owned records")
-            require(state <= 0x3f and state & 3 in (0, 1) and (state >> 4) & 3 != 3
+            require(state <= 0x3f and (state & 3 in (0, 1) or
+                    (state & 3 == 2 and roots[rid].convention == SURFACE + ".v3")) and (state >> 4) & 3 != 3
                     and (not state & 8 or bool(state & 4)), "undeclared raster pipeline state")
             _shader(shaders[vs], SURFACE, rid, "RasterVS", "vs_6_0", (1, 1, 1))
             _shader(shaders[ps], SURFACE, rid, "RasterPS", "ps_6_0", (1, 1, 1))
@@ -358,33 +364,46 @@ def parse_ownership(package, other=None):
             require(multipart_banks.setdefault(table, bank) == bank, "re-entry must repeat the original multipart commands")
             spans.append((start, stop))
             continue
-        count = len(roots[gr].bindings) - 2
-        require(count in (1, 2), "surface requires one or two material images")
-        _root(roots[gr], SURFACE, [("time", "cbv", 0),
-              *((f"image{j}", "srv", j) for j in range(count)), ("instance", "srv", 2)])
-        _exact(body[5], "frame.set_graphics_root_constants", ("u32", 0), ("resource_ref", 1), ("u32", 1))
-        binding_views.add((gr, 0, 1))
-        images = []
-        for j in range(count + 1):
-            parameter, heap, rid = _args(body[6 + j], "frame.set_graphics_descriptor_table", ("u32", "string", "resource_ref"))
-            require(parameter == j + 1 and heap == "cbv_srv_uav", "graphics tables have stale/competing parameters")
-            resource(rid, 7 + j if j < count else 5)
-            binding_views.add((gr, parameter, rid))
-            if j < count: images.append(rid)
-            else: instance = rid
-        at = 7 + count
-        draw_shaders = set()
-        arguments = None
-        for j in range(count):
-            vs, = _args(body[at], "frame.set_graphics_pipeline", ("shader_ref",))
-            require(vs in pipelines and pipelines[vs][1:4] == (gr, color, depth)
-                    and vs not in draw_shaders, "wrong-bank or repeated raster graphics pipeline")
-            draw_shaders.update((vs, pipelines[vs][0]))
-            args, draw_count = _args(body[at + 1], "frame.execute_indirect", ("resource_ref", "u32"))
-            resource(args, 6)
-            require(draw_count == 1 and (arguments is None or arguments == args), "draws do not share one owned argument buffer")
-            arguments = args
-            at += 2
+        table = None
+        draws = ()
+        if roots[gr].convention == SURFACE + ".v3":
+            table = group_by_root.get(gr)
+            require(table is not None and group_tables[table][0].root == gr,
+                    "RPT3 frame does not start with the first declared draw")
+            draws = group_tables[table]
+            at, draw_shaders, primary, auxiliary = grouped.frame_prefix(
+                body, draws, color, depth, vertex, index, resources, roots, pipelines, binding_views)
+            images = tuple(row.material for row in draws)
+            instance, arguments = primary.instance, primary.arguments
+            count = len(images)
+        else:
+            count = len(roots[gr].bindings) - 2
+            require(count in (1, 2), "surface requires one or two material images")
+            _root(roots[gr], SURFACE, [("time", "cbv", 0),
+                  *((f"image{j}", "srv", j) for j in range(count)), ("instance", "srv", 2)])
+            _exact(body[5], "frame.set_graphics_root_constants", ("u32", 0), ("resource_ref", 1), ("u32", 1))
+            binding_views.add((gr, 0, 1))
+            images = []
+            for j in range(count + 1):
+                parameter, heap, rid = _args(body[6 + j], "frame.set_graphics_descriptor_table", ("u32", "string", "resource_ref"))
+                require(parameter == j + 1 and heap == "cbv_srv_uav", "graphics tables have stale/competing parameters")
+                resource(rid, 7 + j if j < count else 5)
+                binding_views.add((gr, parameter, rid))
+                if j < count: images.append(rid)
+                else: instance = rid
+            at = 7 + count
+            draw_shaders = set()
+            arguments = None
+            for j in range(count):
+                vs, = _args(body[at], "frame.set_graphics_pipeline", ("shader_ref",))
+                require(vs in pipelines and pipelines[vs][1:4] == (gr, color, depth)
+                        and vs not in draw_shaders, "wrong-bank or repeated raster graphics pipeline")
+                draw_shaders.update((vs, pipelines[vs][0]))
+                args, draw_count = _args(body[at + 1], "frame.execute_indirect", ("resource_ref", "u32"))
+                resource(args, 6)
+                require(draw_count == 1 and (arguments is None or arguments == args), "draws do not share one owned argument buffer")
+                arguments = args
+                at += 2
         spatial_root = None
         spatial_resources = ()
         spatial_shaders = set()
@@ -452,9 +471,13 @@ def parse_ownership(package, other=None):
         _shader(shaders[out_shader], OUTPUT, out_root, "RasterOutputCS", "cs_6_0", (8, 8, 1))
         binding_views.update(((out_root, 0, 1), (out_root, 1, color), (out_root, output_tables, 2)))
         surface_resources = frozenset((vertex, index, arguments, color, depth, instance, *images, *spatial_resources))
-        require(len(surface_resources) == 6 + count + len(spatial_resources), "bank aliases distinct storage roles")
+        expected_resource_count = 6 + count + len(spatial_resources)
+        if table is not None:
+            surface_resources |= {table, auxiliary.arguments, auxiliary.instance}
+            expected_resource_count += 3
+        require(len(surface_resources) == expected_resource_count, "bank aliases distinct storage roles")
         preliminary = (out_root, surface_resources, frozenset((*draw_shaders, out_shader, *spatial_shaders)),
-                       vertex, index, arguments, color, depth, tuple(images), instance, c.width, c.height, body, spatial_root)
+                       vertex, index, arguments, color, depth, tuple(images), instance, c.width, c.height, body, spatial_root, table, draws)
         if gr in banks:
             require(banks[gr] == preliminary, "re-entry must reach exactly the original bank and commands")
         else:
@@ -464,10 +487,26 @@ def parse_ownership(package, other=None):
 
     used_resources, used_roots, used_shaders, used_blocks = set(), set(), set(), set()
     result_banks = []
+    used_group_tables = set()
     for gr, info in sorted(banks.items()):
-        out_root, owned, shader_set, vertex, index, args, color, depth, images, instance, width, height, body, spatial_root = info
+        out_root, owned, shader_set, vertex, index, args, color, depth, images, instance, width, height, body, spatial_root, table, draws = info
         bank_resources, bank_roots, bank_shaders = set(owned), {gr, out_root}, set(shader_set)
         if spatial_root is not None: bank_roots.add(spatial_root)
+        if table is not None:
+            require(table not in used_group_tables, "RPT3 table owns more than one bank")
+            group_owned, group_roots, group_shaders, group_blocks = grouped.prove_initialization(
+                table, uploads.get(table), draws, init_blocks, resources, roots, shaders, binding_views)
+            used_group_tables.add(table)
+            bank_resources.update(group_owned)
+            bank_roots.update({*group_roots, *(draw.root for draw in draws)})
+            bank_shaders.update(group_shaders)
+            require(not (used_resources & bank_resources or used_roots & bank_roots or used_shaders & bank_shaders
+                         or used_blocks & group_blocks), "two raster banks overlap ownership")
+            used_resources.update(bank_resources); used_roots.update(bank_roots); used_shaders.update(bank_shaders)
+            used_blocks.update(group_blocks)
+            result_banks.append(RasterBank(gr, out_root, frozenset(bank_resources), frozenset(bank_roots),
+                frozenset(bank_shaders), vertex, index, args, color, depth, images, instance, width, height, body, draws))
+            continue
         order = []
         def consume(block, names, ids, entry, count):
             start, rid, bound, sid, groups = block
@@ -543,7 +582,8 @@ def parse_ownership(package, other=None):
         used_resources.update(bank_resources); used_roots.update(bank_roots); used_shaders.update(bank_shaders)
         result_banks.append(RasterBank(gr, out_root, frozenset(bank_resources), frozenset(bank_roots),
             frozenset(bank_shaders), vertex, index, args, color, depth, images, instance, width, height, body))
-    require(set(multipart_banks) == set(part_tables) == set(uploads), "orphan raster part table or missing upload")
+    require(set(multipart_banks) == set(part_tables) and used_group_tables == set(group_tables)
+            and set(uploads) == part_tables.keys() | group_tables.keys(), "orphan raster part table or missing upload")
     for table, bank in multipart_banks.items():
         owned, bank_roots, bank_shaders, bank_blocks = multipart.prove_initialization(
             bank, uploads[table], init_blocks, resources, roots, shaders, binding_views)
@@ -583,7 +623,7 @@ def parse_ownership(package, other=None):
                 rid, = _args(op, "init.create_resource", ("resource_ref",))
                 require(rid in (1, 2), "standalone raster has an undeclared initialization operation")
     return RasterOwnership(tuple(result_banks), frozenset(used_resources), frozenset(used_roots),
-        frozenset(used_shaders), frozenset(claimed_init), tuple(spans), tuple(sorted(binding_views)), frozenset(part_tables))
+        frozenset(used_shaders), frozenset(claimed_init), tuple(spans), tuple(sorted(binding_views)), frozenset(part_tables.keys() | group_tables.keys()))
 
 
 def combine_ownership(left, right):

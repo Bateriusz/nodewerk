@@ -1015,7 +1015,7 @@ bool ParseRetainedOwnership(const Package& package, RasterOwnership& proof) {
         RetainedRecipe recipe;
         if (parameter.value.size() < 32u) return false;
         const auto owner = tables.find(ReadU32(parameter.value.data() + 16u));
-        if (owner == tables.end() || (owner->second.version != 2u && owner->second.version != 6u) ||
+        if (owner == tables.end() || (owner->second.version != 2u && owner->second.version != 4u && owner->second.version != 6u) ||
             !ReadRetainedRecipe(parameter, recipe, owner->second.version == 6u) ||
             !resources.count(recipe.resource) || !IsRetainedGeometryRecipeResource(*resources.at(recipe.resource)) ||
             resources.at(recipe.resource)->size_bytes != parameter.value.size() || !recipe_ids.insert(recipe.resource).second ||
@@ -1099,6 +1099,7 @@ bool ParseRetainedOwnership(const Package& package, RasterOwnership& proof) {
             auto root_count = 10u + 4u * producers.size() + extra_post_roots;
             if (record.version == 4u) {
                 const auto map_count = (record.maps.map_mask & 1u) + ((record.maps.map_mask >> 1u) & 1u);
+                if (bank_recipes && map_count != 1u) return false;
                 resource_count += 3u * map_count;
                 root_count += 2u * map_count;
                 root_count -= static_cast<std::size_t>(std::count_if(producers.begin(), producers.end(),

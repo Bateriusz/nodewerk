@@ -68,7 +68,8 @@ def execute(args, receipt):
     import nwp_package as nwp
     import nw03_compiler as compiler
 
-    use_shared_digest = any(plan.get(role) is True for role in ("retained_geometry_pair", "retained_groups_pair"))
+    use_shared_digest = any(plan.get(role) is True for role in (
+        "retained_geometry_pair", "retained_groups_pair", "point_shadow_pair", "retained_sampling_pair"))
     digest_scope = (compiler._verified_nw02_executable(runtime / "nw_graph_cli.exe", runtime)
                     if use_shared_digest else nullcontext())
     with digest_scope as helper:
