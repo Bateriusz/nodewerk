@@ -547,21 +547,16 @@ def test_actor_focused_commands_use_each_work_deadline(tmp_path, monkeypatch):
     monkeypatch.setattr(time, "monotonic", lambda: 10)
     remaining = []
 
-    class Process:
-        def wait(self, *, timeout):
-            remaining.append(timeout)
-            return 0
+    def wait(work, cleanup, _command, *, cwd, log, timeout, env):
+        remaining.append((timeout, work.expires, cleanup.expires))
 
-        def poll(self):
-            return 0
-
-    monkeypatch.setattr(subprocess, "Popen", lambda *args, **kwargs: Process())
+    monkeypatch.setattr(focused.setup, "setup_command", wait)
     for name, limit, reserve in (("historical", focused.HISTORY_SECONDS, 10),
                                  ("actor", focused.ACTOR_SECONDS, 30), ("studio", focused.STUDIO_SECONDS, 20)):
         terminal = focused.setup.guard.Deadline(10 + limit, name)
         work = focused.setup.guard.Deadline(terminal.expires - reserve, name)
         focused.run_focused_command(work, terminal, ["test-child"], log=tmp_path / f"{name}.log", env={})
-    assert remaining == [380, 390, 670]
+    assert remaining == [(380, 390, 400), (390, 400, 430), (670, 680, 700)]
 
 
 def test_actor_focused_receiver_compares_actual_program_to_source(tmp_path, monkeypatch):

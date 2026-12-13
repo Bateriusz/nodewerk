@@ -2,11 +2,14 @@
 import json
 import os
 from pathlib import Path, PurePosixPath
+from queue import Queue
 import re
 import shutil
 import subprocess
 import sys
 import textwrap
+from threading import Thread
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -71,6 +74,90 @@ def test_focused_executes_selected_nodes_and_ignores_ambient_options(test_root):
     assert record["collected"] == ["tests/test_small.py::test_ok"]
     assert record["results"] == {"tests/test_small.py::test_ok": {
         "setup": "passed", "call": "passed", "teardown": "passed"}}
+
+
+def test_windows_focused_streams_owned_child_before_exit(test_root):
+    (test_root / "work.py").write_text(textwrap.dedent("""\
+        from pathlib import Path
+        import sys
+        import time
+
+        print("child before release", flush=True)
+        while not Path("continue").exists():
+            time.sleep(.025)
+        print("child after release", file=sys.stderr, flush=True)
+        """), encoding="utf-8")
+    (test_root / "tests/test_small.py").write_text(textwrap.dedent("""\
+        from pathlib import Path
+        import subprocess
+        import sys
+        import time
+        import pytest
+        import focused_native_setup as setup
+
+        def test_ok():
+            root = Path.cwd()
+            expires = time.monotonic() + 15
+            work = setup.guard.Deadline(expires - 2, "focused test work")
+            cleanup = setup.guard.Deadline(expires, "focused test retirement")
+            setup.setup_command(work, cleanup, [sys.executable, "work.py"], cwd=root, log=root / "ready.log")
+            with pytest.raises(subprocess.TimeoutExpired):
+                setup.setup_command(work, cleanup, [sys.executable, "-c", "import time; time.sleep(30)"],
+                                    cwd=root, log=root / "slow.log", timeout=.3)
+            setup.setup_command(work, cleanup, [sys.executable, "-c", "raise SystemExit(17)"],
+                                cwd=root, log=root / "failed.log")
+        """), encoding="utf-8")
+    code = textwrap.dedent("""\
+        import os, sys
+        from pathlib import Path
+        from types import SimpleNamespace
+        sys.path.insert(0, os.environ["DEVELOPMENT_MODULE"])
+        import development
+        development.sys = SimpleNamespace(platform="win32")
+        root = Path.cwd()
+        raise SystemExit(development.focused(["tests/test_small.py::test_ok"], root / "out",
+                                             {"role": "focused-tests"}, root))
+        """)
+    with subprocess.Popen([sys.executable, "-c", code], cwd=test_root, stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                          env={**os.environ, "DEVELOPMENT_MODULE": str(ROOT / "tools/ci")}) as process:
+        lines = Queue()
+
+        def collect():
+            for line in process.stdout:
+                lines.put(line.rstrip())
+            lines.put(None)
+
+        reader = Thread(target=collect, daemon=True)
+        reader.start()
+        observed = []
+        deadline = time.monotonic() + 20
+        try:
+            while True:
+                line = lines.get(timeout=max(.01, deadline - time.monotonic()))
+                if line is None:
+                    break
+                observed.append(line)
+                if line == "[ready] child before release" and not (test_root / "continue").exists():
+                    assert process.poll() is None
+                    (test_root / "continue").touch()
+            code = process.wait(timeout=2)
+        finally:
+            if process.poll() is None:
+                process.kill()
+            reader.join(timeout=2)
+        assert code == 1, observed
+    assert any(line.startswith("START focused ready") for line in observed)
+    assert "[ready] child before release" in observed and "[ready] child after release" in observed
+    assert any(line.startswith("END focused ready") and "exit=0" in line for line in observed)
+    assert any(line.startswith("FAIL focused slow") and "reason=timeout" in line for line in observed)
+    assert any(line.startswith("FAIL focused failed") and "exit=17" in line for line in observed)
+    command, *evidence = (test_root / "ready.log").read_text(encoding="utf-8").splitlines()
+    assert json.loads(command) == [sys.executable, "work.py"]
+    assert evidence == ["child before release", "child after release"]
+    receipt = json.loads((test_root / "out/focused-receipt.json").read_text(encoding="utf-8"))
+    assert receipt["collected"] == ["tests/test_small.py::test_ok"]
+    assert receipt["results"]["tests/test_small.py::test_ok"]["call"] == "failed"
 
 
 @pytest.mark.parametrize("source", [

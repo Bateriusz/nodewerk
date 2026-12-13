@@ -22,6 +22,9 @@ import runner_budget
 ROOT = native.ROOT
 SETUP_SECONDS = 480
 CLEANUP_SECONDS = 20
+COMMAND_POLL_SECONDS = 1
+COMMAND_HEARTBEAT_SECONDS = 15
+COMMAND_TAIL_BYTES = 2048
 DXC_FILES = ("dxc.exe", "dxcompiler.dll", "dxil.dll")
 BASE_INPUTS = ("CMakeLists.txt", "CMakePresets.json", "src", "tools", "schemas", "cmake", "shaders",
                "fixtures/graphs/golden-field-digests.json")
@@ -53,21 +56,78 @@ def focused_context(selector):
     return {**context, "selector": selector}
 
 
+def command_notice(message):
+    try:
+        print(message, flush=True)
+    except (OSError, ValueError):
+        # A closed console does not supersede the child result or evidence.
+        pass
+
+
+def command_progress(log, stage, offset):
+    # Read a bounded tail without changing the child's original evidence stream.
+    try:
+        with log.open("rb") as file:
+            end = file.seek(0, os.SEEK_END)
+            if end <= offset:
+                return offset
+            start = max(offset, end - COMMAND_TAIL_BYTES)
+            file.seek(start)
+            tail = file.read(end - start).decode("utf-8", errors="replace")
+    except OSError:
+        return offset
+    if start > offset:
+        command_notice(f"PROGRESS focused {stage} omitted_console_bytes={start - offset}")
+    for line in tail.splitlines():
+        command_notice(f"[{stage}] {line}")
+    return end
+
+
 def setup_command(work, cleanup, arguments, *, cwd, log, timeout=360, env=None):
-    stage = Path(log).stem
+    log = Path(log)
+    stage = log.stem
     process = None
-    with Path(log).open("w", encoding="utf-8") as file:
-        argv = [str(arg) for arg in arguments]
-        file.write(json.dumps(argv) + "\n")
-        file.flush()
-        try:
-            work.remaining("launch " + stage)
+    argv = [str(arg) for arg in arguments]
+    command = json.dumps(argv)
+    started = time.monotonic()
+    offset = None
+    try:
+        remaining = work.remaining("launch " + stage)
+        command_notice(f"START focused {stage} work_seconds={min(timeout, remaining):.3f} argv={command}")
+        with log.open("w", encoding="utf-8") as file:
+            file.write(command + "\n")
+            file.flush()
+            offset = file.buffer.tell()
             process = subprocess.Popen(argv, cwd=cwd, env=env, stdout=file, stderr=subprocess.STDOUT)
-            code = process.wait(timeout=min(timeout, work.remaining("finish " + stage)))
+            expires = min(work.expires, time.monotonic() + timeout)
+            heartbeat = started + COMMAND_HEARTBEAT_SECONDS
+            while True:
+                left = expires - time.monotonic()
+                if left <= 0:
+                    raise subprocess.TimeoutExpired(argv, min(timeout, remaining))
+                try:
+                    code = process.wait(timeout=min(left, COMMAND_POLL_SECONDS))
+                    break
+                except subprocess.TimeoutExpired:
+                    offset = command_progress(log, stage, offset)
+                    now = time.monotonic()
+                    if now >= heartbeat:
+                        command_notice(f"PROGRESS focused {stage} elapsed={now - started:.3f}s log_bytes={offset}")
+                        heartbeat = now + COMMAND_HEARTBEAT_SECONDS
+            offset = command_progress(log, stage, offset)
             need(code == 0, f"{stage} exited {code}")
             work.remaining("finish " + stage)
-        finally:
-            guard.cleanup_process(process, cleanup, {}, tree=True)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        status = "timeout" if isinstance(error, subprocess.TimeoutExpired) else str(error)
+        code = process.poll() if process is not None else None
+        command_notice(f"FAIL focused {stage} elapsed={time.monotonic() - started:.3f}s "
+                       f"exit={code} reason={status} argv={command}")
+        raise
+    finally:
+        guard.cleanup_process(process, cleanup, {}, tree=True)
+        if offset is not None:
+            command_progress(log, stage, offset)
+    command_notice(f"END focused {stage} elapsed={time.monotonic() - started:.3f}s exit=0")
 
 
 def tracked_inputs(extra_inputs):
