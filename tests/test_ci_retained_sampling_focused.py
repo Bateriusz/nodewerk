@@ -234,3 +234,27 @@ def test_explicit_sampling_source_uses_400_seconds_without_borrowing_cleanup(tmp
     assert failure["status"] == "failed" and failure["elapsed_seconds"] == 400
     assert retired[-1] == (400, None, 420, True)
     assert not (out / focused.payload.FILE).exists()
+
+
+def test_sampling_prepare_children_verify_tool_custody_without_pythonpath(tmp_path, monkeypatch):
+    # A fresh script process does not inherit pytest's sys.path. Exercise
+    # both real compile children up to the authenticated tool boundary.
+    monkeypatch.delenv("PYTHONPATH", raising=False)
+    helper = tmp_path / "changed-helper"
+    helper.write_bytes(b"wrong tool")
+    for child in (focused, focused.sampled):
+        name = Path(child.__file__).stem
+        output = tmp_path / name
+        output.mkdir()
+        work = focused.guard.Deadline(time.monotonic() + 30, "prepare child")
+        cleanup = focused.guard.Deadline(work.expires + 5, "retire child")
+        request = output / "request.json"
+        request.write_text(json.dumps({"deadline": work.expires, "output": str(output),
+                                       "tools": {"nw02": {"path": str(helper), "sha256": "0"*64}}}))
+        log = output / "compile.log"
+        with pytest.raises(ValueError, match="compile exited"):
+            focused.focused.setup_command(work, cleanup, [sys.executable, child.__file__, "--prepare", request],
+                                          cwd=ROOT, log=log, timeout=child.SOURCE_SECONDS)
+        transcript = log.read_text(encoding="utf-8")
+        assert "retained geometry: nw02 changed during observation" in transcript, transcript
+        assert not (output / "packages").exists()

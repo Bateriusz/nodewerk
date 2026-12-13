@@ -10,6 +10,9 @@ import tempfile
 import time
 from unittest.mock import patch
 
+# The --prepare child runs this file directly in a fresh interpreter.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 import bunt_raster_native as native
 import debris_material_source as source
 import debris_retained_geometry as guard
