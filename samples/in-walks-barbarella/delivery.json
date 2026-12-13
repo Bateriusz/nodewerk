@@ -26,7 +26,8 @@
     "project.py",
     "test_barbarella_project.py",
     "verify_roundtrip.py",
-    "compare_opening.py"
+    "compare_opening.py",
+    "compare_locales.py"
   ],
   "evidence": [
     "evidence/authoring.json",
@@ -43,6 +44,8 @@
     "evidence/the_violet_arcade.mp4",
     "evidence/after_the_threshold.mp4",
     "evidence/opening-comparison.png",
-    "evidence/opening-comparison.json"
+    "evidence/opening-comparison.json",
+    "evidence/locale-comparison.json",
+    "evidence/locale-comparison.png"
   ]
 }

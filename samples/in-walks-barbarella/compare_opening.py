@@ -21,27 +21,27 @@ def read_original(p):
     return data
 
 
-def prepare(data, bounces):
+def prepare(data, bounces, *, width=WIDTH, source_name="astrolabe.nwgraph"):
     import nw03_compiler as compiler
     import nw13_film
 
-    graph, errors = compiler.parse_graph_text(data.decode(), source_name="astrolabe.nwgraph")
+    graph, errors = compiler.parse_graph_text(data.decode(), source_name=source_name)
     if graph is None or errors:
         raise ValueError(errors)
     shader, = compiler._reachable_shader_roots(graph)
     settings = json.loads(shader.params["production"][0])
-    settings["rendering"].update(width=WIDTH, height=WIDTH*9//16)
+    settings["rendering"].update(width=width, height=width*9//16)
     if bounces is not None:
         settings["rendering"]["reflection_bounces"] = bounces
     shader.params["production"] = [json.dumps(settings, sort_keys=True, separators=(",",":"))]
-    graph.settings.update(nw05_output_width=str(WIDTH), nw05_output_height=str(WIDTH*9//16))
+    graph.settings.update(nw05_output_width=str(width), nw05_output_height=str(width*9//16))
     return nw13_film.FrameOracle(graph, shader)
 
 
 def sample(oracle, tick):
     rgba = oracle.render(tick)
     rgb = bytes(max(0,min(255,round(value*255))) for i,value in enumerate(rgba) if i%4!=3)
-    return Image.frombytes("RGB", (WIDTH,WIDTH*9//16), rgb)
+    return Image.frombytes("RGB", (oracle.width,oracle.height), rgb)
 
 
 def contact(rows, output):

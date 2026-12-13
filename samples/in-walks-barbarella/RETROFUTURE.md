@@ -11,12 +11,24 @@ move at the first unaltered score cue; no image is used as scene geometry.
 
 The complete editable film still ends at **10,939,392 samples at 48 kHz
 (227.904 s)**, with the original NW-26 score and sample-accurate actions.
-The other nine chapters at this stage retain their previous staging and
-choreography. Skin, fabric and surface response share the new art direction
-across chapters; the hotel counterlight has been rebalanced, not fully
-reauthored. This is a staged redesign, not a final photoreal cast or a
-complete from-scratch replacement. The skin uses layered silhouette and
-geometric eyelid detail, not skin subsurface scattering or an imported face.
+The other nine chapters now have rebuilt interiors and their own lighting,
+rather than nine repetitions of the same slatted wall. Arrival centers on
+a cool circular seal; the Leaf gets a copper/cream hatch; the Orchid lounge
+has a warm star lamp, curved banquette and tulip pods; Mercury has an analog
+communications pedestal; the held room gets a colder clock sculpture; the
+escape passes illuminated chevrons; the reversal exposes opposing copper and
+chrome panels; then a blue saucer silhouette and an enamel register
+totem carry the aftermath and closing. The new geometries are individually
+editable in the child scenes. Skin, fabric and surface response share the
+new art direction across chapters.
+
+Outside the new opening, this revision retains the existing narrative
+keyframes, camera paths and transport. The shoe-contact runner, actor
+positions, exact cue crossings and accepted score are unchanged. This is
+a staged rebuild, not a final photoreal cast or a complete from-scratch
+replacement. The skin uses layered silhouette and geometric eyelid detail,
+not skin subsurface scattering or an imported face.
+
 
 Period references are technical and compositional, not included assets:
 [NASA's Mercury main instrument panel](https://www.nasa.gov/history/diagrams/mercury.html)
@@ -46,6 +58,13 @@ Reproduce the optical plate using the previous immutable opening source:
 git show ad4a1be72a5859d532b4b36dbf2e7948391604df:samples/in-walks-barbarella/astrolabe.nwgraph > /tmp/astrolabe-prior.nwgraph
 python compare_opening.py /tmp/astrolabe-prior.nwgraph astrolabe.nwgraph opening-evidence
 ```
+
+The [paired locale plate](evidence/locale-comparison.png) and
+[raw-source receipt](evidence/locale-comparison.json) compare the lounge
+and counterlight at matched soundtrack times. These are compact CPU witnesses
+for direction and composition, not full resolution or motion acceptance.
+Use `compare_locales.py` with the two relevant old graphs extracted from the
+same pinned baseline into a single folder.
 
 Open the editable master in Studio or use the unchanged build commands in
 [README](README.md). The optional Common/inline-DXR player comparison stays

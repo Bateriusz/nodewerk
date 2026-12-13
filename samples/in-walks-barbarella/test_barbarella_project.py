@@ -72,6 +72,24 @@ class BarbarellaSample(unittest.TestCase):
         self.assertTrue(all(frame['baseline_rgb_sha256'] != frame['common_rgb_sha256']
                             for frame in row['readings']))
 
+    def test_locale_witness_matches_both_edited_graphs(self):
+        manifest = json.loads((HERE/'delivery.json').read_bytes())
+        figure = 'evidence/locale-comparison.png'
+        record = 'evidence/locale-comparison.json'
+        self.assertIn(figure, manifest['evidence'])
+        self.assertIn(record, manifest['evidence'])
+        row = json.loads((HERE/record).read_bytes())
+        self.assertEqual(row['comparison_sha256'],project.SHA((HERE/figure).read_bytes()))
+        self.assertEqual(row['soundtrack_sha256'],project.SCORE_SHA)
+        self.assertEqual(row['score_end'],project.END)
+        self.assertEqual((row['width'],row['height']), (80,45))
+        expected = [('orchid_lounge',1944000),('after_the_threshold',7788000)]
+        self.assertEqual([(frame['chapter'],frame['tick']) for frame in row['readings']],expected)
+        for frame in row['readings']:
+            chapter = HERE / (frame['chapter']+'.nwgraph')
+            self.assertEqual(frame['candidate_graph_sha256'],project.SHA(chapter.read_bytes()))
+            self.assertNotEqual(frame['baseline_rgb_sha256'],frame['candidate_rgb_sha256'])
+
     def test_archived_motion_witnesses_span_real_story_beats(self):
         manifest = json.loads((HERE/'delivery.json').read_bytes())
         receipts = {item['chapter']:item for item in
