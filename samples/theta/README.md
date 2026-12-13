@@ -22,19 +22,47 @@ The height lookup uses periodic wide-truncated Q16 coordinates. The original
 signed overflow result at large coordinates remains unknown. The source
 mapping and other open reference-fidelity items are in `timeline.json`.
 
-## Generation 2: the six static boxes
+## Generation 2: six-box Counterorbit motion
 
 At beats [48,64), open `counterorbit.nwgraph` and inspect `gen2_unit_box` and
 the six `outer_0` through `outer_5` objects. These replace just the six outer
 torus proxies. The source unit cube has its origin at the bottom (op 81,
 flag 4), so its center is at Y = 0.5. Op 570 moves it +4.625 along X. Op 577
-emits the first copy at zero rotation, then advances the Y rotation
-for the next copy. Its saved step is binary32 `0x3e29fbe7` turns, **not** an
-exact sixth of a turn. For copy index i = 0…5, let a = 2π × i × that step (radians). Each center is
-`(4.625 cos(a), 0.5, -4.625 sin(a))`, with the box itself rotated by `a`.
-The boxes have no parent or animation in this checkpoint. The other scene
-objects, editable camera, substitute materials, cuts, flash and marker score
-remain as before. This is not the original animated or textured scene.
+emits the first copy at zero rotation, then advances the Y rotation by the
+stored binary32 `0x3e29fbe7` turns. The six-copy rotation leaves an original
+seam of about 1.44 degrees.
+
+At 48 kHz, the child spans local samples `[0,333913)` and master samples
+`[1001740,1335653)`. For local tick `t`, compute
+`q = 2 + floor((5888t + 1370)/1875)` and `p = fract(8q/1048576)`.
+Op 585 supplies the `roundabout` rotation and `basspound2` vertical pulse.
+The boxes receive op 589's negative `poundecho` and its negative 0.3-weighted
+half-period echo once. Each colored proxy follows a cyclic source slot
+`(j + floor(q/131072)) mod 6`. This preserves the six original placements as
+a set and keeps the proxy colors on their trajectories through the phase
+wraps. It does not assign a permanent original source-copy index to each color.
+
+Each box has 696 linear position keys and 48 rotation keys. The position
+tracks use short chords between orbit samples. The other nine actors, camera,
+substitute materials, cuts, flash and marker score remain at their previous
+settings. The original lighting, textures, remaining animated branches,
+soundtrack and full-scene playback are still outside this checkpoint.
+`timeline.json` identifies the pinned final-project event and review inputs.
+
+To regenerate the tracks to a new file from the pinned affine reference:
+
+```sh
+python tools/ci/theta_counterorbit_source.py /tmp/counterorbit.nwgraph
+```
+
+Select `tests/test_ci_theta_counterorbit_native.py::test_counterorbit_motion_windows`
+in the existing PR Focused Tests Windows workflow to qualify this change. It
+observes only the five declared local ticks and their matching master ticks
+at FHD. It retains both sets of frames and per-frame statistics for the
+receiver. The source and packed-pose checks run on the received packages,
+with independent DXIL matching and exact comparison of each direct/linked
+frame pair. See `python tools/ci/theta_counterorbit_native.py --help` for the
+receiver inputs, including the original Actions archive and its metadata.
 
 ## Attribution and license for this sample and its packaged content
 
@@ -88,12 +116,11 @@ digest, not the JSON file hash. Update the manifest and master score digest
 alongside any score or peer change; the connected visual end must equal the
 score duration with no silent coda.
 
-The existing planner, `windows-release-samples` and independent `ci-verdict`
-own qualification. After successful exact-source CI, the expected named
-archive is `theta-fhd.zip`, with one standalone FHD EXE and editable sources.
-Enrollment alone does not establish a successful build, native playback,
-physical RTX performance, soundtrack or original reference fidelity, final
-production acceptance, or merge readiness. No shared workflow is changed.
+Ordinary pull request integration qualifies the reusable engine. Use the
+explicit Windows selector above for the Counterorbit readbacks. Production
+Demos builds the integrated editable source and independently reopens the FHD,
+QHD and UHD artifacts. Original-release comparison and physical RTX playback
+remain separate acceptance steps.
 
 ## Repeatable source-clock checks
 
