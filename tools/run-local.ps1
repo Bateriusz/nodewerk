@@ -45,5 +45,19 @@ if ($remaining -le 0) { throw 'Verification expired' }
 $opts = @($ExpectedIndex,$ExpectedArchive,"$remaining")
 if ($choice) { $opts += @('--choice',$AdapterIndex,$ExpectedAdapter) }
 if ($VerifyOnly) { $opts += '--verify-only' }
-& (Join-Path $PSScriptRoot 'python\python.exe') -I -B (Join-Path $PSScriptRoot 'tools\film_local.py') @opts
-exit $LASTEXITCODE
+# Windows PowerShell 5.1 can return early for a GUI-subsystem executable.
+# Do not read its ambient LASTEXITCODE. Wait for the actual process/tree,
+# keep the original console (including live choice output), and use its exit code.
+# All option values are validated pins, integers or fixed flags; only the
+# absolute script filename needs quoting for Start-Process's joined argument list.
+$python = Join-Path $PSScriptRoot 'python\python.exe'
+$scriptPath = Join-Path $PSScriptRoot 'tools\film_local.py'
+$nativeArgs = @('-I','-B',('"' + $scriptPath + '"')) + $opts
+$process = Start-Process -FilePath $python -ArgumentList $nativeArgs -WorkingDirectory (Get-Location).ProviderPath -NoNewWindow -Wait -PassThru
+try {
+    if (!$process.HasExited) { throw 'Interpreter did not retire' }
+    $code = $process.ExitCode
+} finally {
+    $process.Dispose()
+}
+exit $code

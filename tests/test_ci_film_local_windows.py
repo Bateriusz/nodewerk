@@ -1,10 +1,12 @@
 """Explicit Windows only. No scene presentation, graphics device, endpoint or operator input."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -241,6 +243,109 @@ int wmain() {
     assert run(command.replace(pins["archive"],local.sha(archive)),"alias")==([],[])
 
 
+
+@contextmanager
+def focused_scratch():
+    """Report the original failure even if retirement also fails."""
+    directory = tempfile.TemporaryDirectory(prefix="nw114-")
+    try:
+        yield Path(directory.name).resolve()
+    except BaseException as error:
+        try:
+            directory.cleanup()
+        except OSError as cleanup:
+            error.add_note(f"Scratch cleanup also failed: {cleanup}")
+            print(f"FAIL film-local scratch cleanup: {cleanup}",flush=True)
+        raise
+    else:
+        directory.cleanup()
+
+
+def launcher_preflight(scratch,packet,deadline):
+    """Run the actual packed interpreter and sealed launcher before native builds."""
+    folder = scratch/"launcher preflight"
+    inside = folder/"sealed runtime with spaces"
+    (inside/"tools").mkdir(parents=True)
+    shutil.copytree(packet/"python",inside/"python")
+    shutil.copyfile(packet/"run-local.ps1",inside/"run-local.ps1")
+    python = inside/"python/python.exe"
+    raw = python.read_bytes()
+    pe, = struct.unpack_from("<I",raw,0x3c)
+    assert raw[:2]==b"MZ" and raw[pe:pe+4]==b"PE\0\0"
+    machine, = struct.unpack_from("<H",raw,pe+4)
+    subsystem, = struct.unpack_from("<H",raw,pe+24+68)
+    assert machine==0x8664 and subsystem in (2,3)
+    print(f"START launcher preflight PE machine={machine:#06x} subsystem={subsystem}",flush=True)
+    # Import the real extension that was locked in the original failure.
+    # The fixture cannot exit until its live stdout is observed by the parent.
+    (inside/"tools/film_local.py").write_text(r"""
+import _uuid,hashlib,os,sys,time
+from pathlib import Path
+assert sys.flags.isolated and sys.dont_write_bytecode
+root=Path(__file__).resolve().parents[1]
+assert sys.argv[1:3]==[hashlib.sha256((root/'film-local.json').read_bytes()).hexdigest(),'0'*64]
+assert len(sys.argv)==5 and 0<int(sys.argv[3])<=120000 and sys.argv[4]=='--verify-only'
+code=int(os.environ['NW_FILM_TEST_EXIT'])
+ack=Path(os.environ['NW_FILM_TEST_ACK'])
+print('NW_FILM_LOCAL_CHILD_READY',flush=True)
+end=time.monotonic()+10
+while not ack.is_file():
+    if time.monotonic()>=end:
+        raise RuntimeError('live output was not observed')
+    time.sleep(.05)
+time.sleep(.25)
+print(f'NW_FILM_LOCAL_CHILD_EXIT={code}',flush=True)
+sys.exit(code)
+""",encoding="ascii")
+    local.save(inside/local.INDEX,dict(schema=local.SCHEMA,role="offline-handoff",
+                                      files=local.files(inside,local.INDEX,deadline)))
+    pin = local.sha(inside/local.INDEX)
+    script = folder/"invoke.ps1"
+    ack = folder/"ack"
+    records = []
+    for case,(code,stale) in enumerate(((0,False),(3,False),(3,True),(37,True))):
+        print(f"START launcher preflight exit={code} stale={stale}",flush=True)
+        ack.unlink(missing_ok=True)
+        previous = ("Set-Variable -Name LASTEXITCODE -Scope Global -Value 91" if stale else
+                    "Remove-Variable -Name LASTEXITCODE -Scope Global -ErrorAction SilentlyContinue")
+        script.write_text("$ErrorActionPreference='Stop'\n"
+                          "if ($PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne 1) "
+                          "{ throw 'PS5.1 required' }\n"+previous+"\n"
+                          "& (Join-Path $PSScriptRoot 'sealed runtime with spaces\\run-local.ps1') "
+                          f"-ExpectedIndex '{pin}' -ExpectedArchive '{'0'*64}' -VerifyOnly\n"
+                          "exit $LASTEXITCODE\n",encoding="ascii")
+        log = scratch/f"launcher-preflight-{case}.log"
+        end = min(deadline,time.monotonic()+75)
+        child = None
+        try:
+            with log.open("wb") as stream:
+                child = subprocess.Popen([delivery.powershell(),"-NoProfile","-NonInteractive",
+                                          "-ExecutionPolicy","Bypass","-File",script],
+                         cwd=folder,stdout=stream,stderr=subprocess.STDOUT,
+                         env=dict(os.environ,NW_FILM_TEST_EXIT=str(code),NW_FILM_TEST_ACK=str(ack)))
+                while b"NW_FILM_LOCAL_CHILD_READY" not in log.read_bytes():
+                    assert child.poll() is None, ("launcher returned before live output",log.read_bytes())
+                    time.sleep(min(.1,local.remaining(end)))
+                assert child.poll() is None, "launcher returned before interpreter retirement"
+                ack.write_bytes(b"observed")
+                assert child.wait(timeout=local.remaining(end))==code, log.read_bytes()
+            assert f"NW_FILM_LOCAL_CHILD_EXIT={code}".encode() in log.read_bytes(), log.read_bytes()
+        except BaseException as error:
+            cleanup = {}
+            guard.cleanup_process(child,guard.Deadline(deadline+20,"launcher preflight cleanup"),cleanup,tree=True)
+            if cleanup.get("secondary_errors"):
+                error.add_note(str(cleanup["secondary_errors"]))
+            print(log.read_text(errors="replace") if log.exists() else "No child log",flush=True)
+            raise
+        records.append(dict(exit_code=code,stale=stale,live_output=True))
+        print(f"END launcher preflight exit={code} stale={stale}",flush=True)
+    # No retry or ignore_errors: the actual runtime must be immediately removable.
+    shutil.rmtree(folder)
+    local.remaining(deadline)
+    print("END launcher preflight: runtime retired and removed",flush=True)
+    return dict(machine=machine,subsystem=subsystem,cases=records,retired=True)
+
+
 @pytest.mark.skipif(sys.platform!="win32",reason="explicit nonrendering Release and PowerShell check")
 def test_release_and_choice_windows():
     context = focused.focused_context(SELECTOR)
@@ -250,10 +355,13 @@ def test_release_and_choice_windows():
     output.mkdir(parents=True)
     record = dict(context=context,status="failed")
     try:
-        with tempfile.TemporaryDirectory(prefix="nw114-") as name:
-            scratch = Path(name).resolve()
+        with focused_scratch() as scratch:
             packet = scratch/"fixture"
             (packet/"bin").mkdir(parents=True)
+            record["phase"] = "packaged Python launcher preflight"
+            preflight_end = min(deadline-20,time.monotonic()+220)
+            delivery.stage_helpers(packet,scratch,context["source_sha"],preflight_end)
+            record["launcher_preflight"] = launcher_preflight(scratch,packet,preflight_end)
             record["phase"] = "Release setup"
             paths,tools,facts = delivery.build_tools(scratch,context["source_sha"],deadline)
             record["setup_seconds"] = facts["setup_seconds"]
@@ -265,7 +373,6 @@ def test_release_and_choice_windows():
             end = min(start+180,deadline)
             record["phase"] = "non-device sealed fixture"
             check_probe(paths[local.PROBE],scratch,end-20)
-            delivery.stage_helpers(packet,scratch,context["source_sha"],end-20)
             doc = stage_fixture(packet,scratch,context,end-20)
             record["imports"] = delivery.imports(packet)
             delivery.smoke(packet,scratch,end)
