@@ -28,11 +28,18 @@ def inventory(*rows):
 
 def snapshot(row=ROW):
     adapter = {k: row[k] for k in device.ROW_FIELDS}
+    features = dict.fromkeys(device.FEATURES)
+    features.update(d3d_feature_level="D3D_FEATURE_LEVEL_12_0", highest_shader_model="D3D12_SHADER_MODEL_6_0")
+    runtime = dict.fromkeys(device.RUNTIME, "")
+    runtime.update(native_architecture="x64",agility_sdk_d3d12core_present=False)
     return dict(format="nw11-capability-snapshot", version=1, status="ok",
                 adapter=dict(adapter, dedicated_video_memory_bytes=42),
-                adapters=[{k: row[k] for k in ("vendor_id", "device_id", "index", "adapter_name", "software")}],
-                runtime=dict(native_architecture="x64"), os_build="10.0.26100", driver_version=DRIVER,
-                features=dict(d3d_feature_level="D3D_FEATURE_LEVEL_12_0", highest_shader_model="D3D12_SHADER_MODEL_6_0"))
+                adapters=[{"dedicated_video_memory_bytes":42, **{k: row[k] for k in ("vendor_id", "device_id", "index", "adapter_name", "software")}}],
+                runtime=runtime, os_build="10.0.26100", driver_version=DRIVER,
+                features=features, release_default_adapter_luid=row["adapter_luid"],
+                toolchain_identity="nw11-capability-probe/1.0.0/d3d12",
+                initialization=dict(status="ok",stage="device_and_capability_query"),
+                format_queries={k:dict(hresult=0,support1=0,support2=0) for k in device.QUERIES})
 
 
 def test_private_choice_zero_binds_original_tuple_before_explicit_capability_checks():

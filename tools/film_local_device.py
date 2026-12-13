@@ -61,11 +61,37 @@ def validate_choice(index, expected):
          and type(expected) is str and IDENTITY.fullmatch(expected), "invalid index or missing descriptor")
 
 
+QUERIES = ("DXGI_FORMAT_R8G8B8A8_UNORM", "DXGI_FORMAT_R32G32B32A32_FLOAT",
+           "DXGI_FORMAT_R32_UINT", "DXGI_FORMAT_D32_FLOAT")
+FEATURES = ("d3d_feature_level", "resource_binding_tier", "resource_heap_tier", "highest_shader_model",
+            "highest_shader_model_mesh", "highest_shader_model_ray", "mesh_shader_tier", "raytracing_tier")
+RUNTIME = ("native_architecture","display_mode","d3d12_dll_version","dxgi_dll_version")
+
+
 def _admit(document: dict[str, Any], row):
+    need(set(document) == {"format","version","status","adapters","adapter","release_default_adapter_luid",
+                           "driver_version","os_build","toolchain_identity","runtime","features",
+                           "format_queries","initialization"}
+         and document["toolchain_identity"] == "nw11-capability-probe/1.0.0/d3d12"
+         and document["initialization"] == dict(status="ok",stage="device_and_capability_query")
+         and set(document["features"]) == set(FEATURES)
+         and set(document["runtime"]) == {*RUNTIME, "agility_sdk_d3d12core_present"}
+         and all(type(document["runtime"][k]) is str for k in RUNTIME)
+         and type(document["runtime"]["agility_sdk_d3d12core_present"]) is bool
+         and set(document["format_queries"]) == set(QUERIES)
+         and all(set(v) == {"hresult","support1","support2"} and all(type(n) is int for n in v.values())
+                 for v in document["format_queries"].values()), "invalid capability snapshot")
+    need(type(document["adapters"]) is list and all(
+         set(item) == {"index","adapter_name","vendor_id","device_id","dedicated_video_memory_bytes","software"}
+         and type(item["software"]) is bool and type(item["adapter_name"]) is str and item["index"] == i
+         and all(type(item[k]) is int and item[k] >= 0 for k in
+                 ("index","vendor_id","device_id","dedicated_video_memory_bytes"))
+         for i,item in enumerate(document["adapters"])), "invalid capability enumeration")
     need(document.get("format") == "nw11-capability-snapshot" and type(document.get("version")) is int
          and document["version"] == 1 and document.get("status") == "ok", "capability query failed")
     selected = document["adapter"]
     need(set(selected) == ROW_FIELDS | {"dedicated_video_memory_bytes"}
+         and type(selected["dedicated_video_memory_bytes"]) is int
          and descriptor(selected) == descriptor(row) and selected["adapter_name"] == row["adapter_name"],
          "probe selected a different adapter")
     indexed = document["adapters"][row["index"]]
