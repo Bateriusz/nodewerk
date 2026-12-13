@@ -26,6 +26,14 @@ for this visual design, not computed gravitationally lensed images of those
 volumes. See the [creative brief](PROMPT.md) and [actual CPU frames and
 evidence limits](evidence/README.md).
 
+The second art pass adds independently seeded fine perturbations to
+selected bright strata, a softer highlight falloff and more neutral
+ivory rather than uniform sculpted bands. The dark shadow and sharp
+equatorial plane remain separate. The wheel now uses real open rectangle
+CSG portals, four-bay radial trusses and a bore through its lofted
+docking spine. See [matched refinement frames](evidence/refinement.png)
+for what the stock renderer actually shows.
+
 ## Open, inspect or build
 
 From the repository root, with an empty staging directory:

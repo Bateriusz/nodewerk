@@ -60,6 +60,25 @@ class Gargantua(unittest.TestCase):
         self.assertGreaterEqual(len(observations),8)
         self.assertGreater(max(q["eye_depth"] for q in observations)-min(q["eye_depth"] for q in observations),8.)
 
+    def test_open_docking_truss_and_off_axis_image_follow(self):
+        for ship in self.report["endurance"]:
+            self.assertEqual(len(ship["docking_openings"]),3)
+            self.assertTrue(all(v["minimum_clearance"] > 0 and v["retained_wall_field"] < 0
+                                for v in ship["docking_openings"].values()))
+        axes=self.report["apparent_image_axis"]
+        self.assertEqual(len(axes),15)
+        self.assertTrue(all(q["sample_count"]==21 and q["max_angle_from_eye_ray"] < .25 for q in axes))
+
+    def test_docking_guard_rejects_a_filled_connector(self):
+        child,root=project.child_for(self.film.clips[0])
+        raw=json.loads(root.params["scene"][0])
+        obj=next(o for o in raw["objects"] if o["id"]=="pressure-connector-01")
+        obj["geometry"]="connector-outer-frame"
+        root.params["scene"]=[json.dumps(raw)]
+        (_,recipes,_,scene,_,_),_,_=nw13_film.admit_film(child,root)
+        with self.assertRaisesRegex(ValueError,"attached constructive"):
+            project.probe_docking(scene,recipes)
+
     def test_orbit_guard_rejects_stationary_vehicle(self):
         child, root=project.child_for(self.film.clips[0])
         raw=json.loads(root.params["scene"][0])

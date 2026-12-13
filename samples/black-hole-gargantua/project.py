@@ -146,10 +146,7 @@ def probe_ship(scene, recipes, first_tick):
     modules = [scene.objects.get(f"module-{i:02}") for i in range(1, 13)]
     need(all(m is not None and m.parent == "endurance-orbit" and
              m.geometry == "pressure-pod-shell" for m in modules), "twelve attached wheel modules are required")
-    core = scene.objects.get("central-docking-axis")
-    need(core is not None and core.parent == "endurance-orbit" and
-         recipes[core.geometry]["operator"] == "nw.geom.section_loft",
-         "missing reachable tapered docking axis")
+    docking = probe_docking(scene, recipes)
     readings = []
     for i in range(9):
         tick = (scene.duration_ticks - 1) * i // 8
@@ -179,7 +176,65 @@ def probe_ship(scene, recipes, first_tick):
     return dict(controlled_radius_min=min(row[0] for row in readings),
                 controlled_radius_max=max(row[0] for row in readings),
                 sampled_path_travel=path_travel,module_count=len(modules),
+                docking_openings=docking,
                 midpoint_observations=observations)
+
+
+def probe_docking(scene, recipes):
+    from nw13_geometry import evaluate_node
+
+    # These probes traverse the real CSG field; colored rectangles would fail.
+    cases = (
+        ("central-docking-axis", 1, (0.0,0.0,0.0), (.136,-.16,0.0), .28),
+        ("pressure-connector-01", 1, (0.0,0.0,0.0), (.092,0.0,0.0), .066),
+        ("radial-truss-01", 1, (0.0,0.0,.1025), (.102,0.0,.1025), .048),
+    )
+    result = {}
+    for object_id, axis, center, wall, span in cases:
+        obj = scene.objects[object_id]
+        field = recipes[obj.geometry]
+        need(obj.parent == "endurance-orbit" and field["operator"] == "nw.geom.subtract",
+             "docking openings must be attached constructive geometry")
+        if object_id == "central-docking-axis":
+            need(field["children"][0]["operator"] == "nw.geom.section_loft",
+                 "docking spine lost its editable lofted exterior")
+        samples = []
+        for sample in (-span,-span/2,0.,span/2,span):
+            pt = list(center)
+            pt[axis] += sample
+            samples.append(evaluate_node(field,pt))
+        border = evaluate_node(field,wall)
+        need(min(samples) > .005 and border < -.005,
+             "docking opening lacks a traversable void or a retained wall")
+        result[object_id] = dict(minimum_clearance=min(samples),retained_wall_field=border)
+    return result
+
+
+def probe_apparent_image(scene, first_tick):
+    from nw13_scene import camera_state, world_matrix
+    observations = []
+    for shot in scene.shots:
+        # Deliberately sample between the 1/32-shot authored keys too.
+        times = [shot.start_tick+(shot.end_tick-shot.start_tick-1)*j//20 for j in range(21)]
+        angles = []
+        normals = []
+        for tick in times:
+            cam = camera_state(scene,tick)
+            matrix = world_matrix(scene,"apparent-image-frame",tick)
+            facing = unit(tuple(matrix[k][1] for k in range(3)))
+            alignment = dot(facing,unit(cam.position))
+            angles.append(math.degrees(math.acos(max(-1.,min(1.,alignment)))))
+            normals.append(facing)
+        adjacent = [math.degrees(math.acos(max(-1.,min(1.,dot(a,b)))))
+                    for a,b in zip(normals,normals[1:])]
+        need(max(angles) < .25 and max(adjacent) < 14.,
+             "apparent image drifted off-axis or snapped within an uncut shot")
+        observations.append(dict(start=shot.start_tick+first_tick,
+                                 max_angle_from_eye_ray=max(angles),
+                                 max_adjacent_angle=max(adjacent),
+                                 sample_count=len(times)))
+    return observations
+
 
 
 def inspect(path):
@@ -189,7 +244,7 @@ def inspect(path):
     need((film.rate,film.score_end,film.end,len(film.clips),len(film.titles))==(RATE,END,END,3,0),
          "unexpected composition clock or lanes")
     need(sha(film.score)==HASH and film.credit is None,"score/coda mismatch")
-    shots=[]; profiles=[]; fleet=[]; edges=[]
+    shots=[]; profiles=[]; fleet=[]; edges=[]; optical_axis=[]
     for clip,(first,last) in zip(film.clips,RANGES,strict=True):
         need((clip.start,clip.end,clip.local_start)==(first,last,0),"unexpected act boundaries")
         child,root=child_for(clip)
@@ -207,7 +262,7 @@ def inspect(path):
         need(shadow.geometry=="shadow-silhouette" and
              math.isclose(recipes[shadow.geometry]["parameters"]["radius"],1.67,abs_tol=1e-6),
              "shadow silhouette scale changed")
-        arcs={"far":0,"lower":0}
+        arcs={"far":0,"lower":0}; strands={"far":0,"lower":0}
         for name,obj in scene.objects.items():
             for kind in arcs:
                 if name.startswith(kind+"-image-"):
@@ -216,9 +271,13 @@ def inspect(path):
                          any(scene.materials[obj.material].emission),
                          "apparent image lost its editable luminous half-arc")
                     arcs[kind]+=1
-        need(arcs=={"far":7,"lower":5},"primary and secondary image band inventory changed")
+                    if recipes[obj.geometry]["children"][0]["operator"]=="nw.geom.displace":
+                        strands[kind]+=1
+        need(arcs=={"far":7,"lower":5} and strands=={"far":3,"lower":2},
+             "primary/secondary image or local striation inventory changed")
+        optical_axis.extend(probe_apparent_image(scene,first))
         profiles.append(dict(source=clip.label,frame_objects=len(scene.objects),field_nodes=len(recipes),
-                             media_count=len(volumes),apparent_bands=arcs,
+                             media_count=len(volumes),apparent_bands=arcs,displaced_strands=strands,
                              admission_work_units=work.get("work_units"),
                              media_density_tests=work.get("media_density_tests",0)))
         fleet.append(probe_ship(scene,recipes,first))
@@ -241,6 +300,7 @@ def inspect(path):
     return {"graph":path.name,"clips":len(profiles),"shots":shots,"output":list(dispatch.extent),
             "sample_rate":film.rate,"final_exclusive_tick":film.end,"silent_tail_frames":film.end-film.score_end,
             "score_sha256":sha(film.score),"endurance":fleet,"structural_profiles":profiles,
+            "apparent_image_axis":optical_axis,
             "gravitational_lensing":"Art-directed camera-facing CSG approximation; no Kerr solver."}
 
 

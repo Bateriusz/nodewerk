@@ -18,6 +18,9 @@
   "evidence": [
     "evidence/README.md",
     "evidence/comparison.png",
-    "evidence/receipt.json"
+    "evidence/receipt.json",
+    "evidence/refinement.png",
+    "evidence/refinement.json",
+    "evidence/off-axis.png"
   ]
 }
