@@ -76,7 +76,7 @@ Alternatives considered:
 | Diagnostic Artifacts | Explicit dispatch with exact source SHA | General compiler/player/Studio diagnostic executables and exact hashes/configuration. No physical PASS or production qualification. |
 | Qualification Artifacts | Explicit dispatch with exact source/profile | Existing tested build and independent verifier routes for selected offline qualification material. No implicit physical dispatch. Current candidate native exports follow the same bounded adaptive scheduling contract as RTX native exports. Historical redelivery uses the original exact verifier and immutable artifacts. |
 | RTX Artifacts | Explicit dispatch with exact source/profile | Existing immutable GPU, compact or native-film hardware bundles and verified delivery receipts. Keep same-head reviews, CI and physical handoff conditions. Producing the bundle does not run hardware or satisfy physical acceptance. Current candidate native exports share one bounded adaptive arm/reference pool; historical redelivery stays unchanged. |
-| Production | Main update after integration; exact current main | Registered native productions, Cube and non-fixture editable release samples. Each demo download contains FHD 1920x1080, QHD 2560x1440 and UHD 3840x2160. Offline build and independent source/package/PE verification only. No full-size hosted render, CPU crops or diagnostic package. |
+| Production Demos | Main update after integration, or explicit same-repository open PR branch dispatch | Main: all registered demos at FHD/QHD/UHD. Manual: selected enrolled demos and extents (FHD default), explicitly marked premerge. Shared offline build and independent source/package/PE verification. No full-size hosted render, CPU crops or diagnostic package. |
 
 Physical Validation remains an independent, explicitly requested trusted-main
 workflow. Existing audition workflows retain their manual scopes.
@@ -182,9 +182,12 @@ Both native export steps use the
 [current native artifact export contract](design-contract.md#current-native-artifact-export).
 The historical delivery and redelivery compatibility routes are distinct.
 
-Production has no PR or manual trigger. A main push associated with a merged
-PR starts `Production Demos`; direct main pushes without a merged PR do not
-request shipping. Its `demo-...-FHD-QHD-UHD-<source>-attempt-<attempt>` downloads appear separately
+A main push associated with a merged PR starts `Production Demos`; direct
+main pushes without a merged PR do not request shipping. Manual dispatch on
+the actual open PR branch, including Draft, requires its current full head
+SHA, PR number, and JSON arrays of enrolled demo IDs and selected extents.
+See [NW-57 delivery and rollout](nw57-delivery.md) for admission, authority,
+examples and the unqualified rollout prerequisites. Its `demo-...-FHD-QHD-UHD-<source>-attempt-<attempt>` downloads appear separately
 for successfully verified demos. The intermediate `production-input-...`
 archives are not the published production result.
 
@@ -343,7 +346,7 @@ claim visual fidelity, audible synchronization or hardware performance.
   toolchains, foreign object trees or previous-head proof results.
 * Cancel superseded PR Build runs within that PR. Production uses source-scoped
   concurrency and per-source/demo shard groups; only after current-main
-  admission may its planner cancel older production push run numbers.
+  admission may its isolated main retirement owner cancel older production push run numbers.
   Recheck freshness and never cancel a newer source. Stale shards cannot
   publish; avoid a global main cancellation group. Explicit integration,
   diagnostics, focused and hardware campaigns retain separate exact identities.
