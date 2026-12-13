@@ -1,11 +1,38 @@
-# Scene brief and provenance
+# Reauthoring brief: Gargantua and Endurance
 
-The original brief and exact five-second design-benchmark history remain pinned in [R4](https://github.com/Bateriusz/nodewerk/blob/77ac2bf40393d086c525b45862b04eb82efdbde4/samples/black-hole-gargantua/PROMPT.md). This edition responds to the owner-side playback review: the software and audio worked, but the composition looked flat and was not sufficiently cinematic. Preserve the final NW-25 score and ordinary editable build; replace the visual production rather than adjust its contrast alone.
+The new visual target is the silhouette language of the *Interstellar*
+black hole: a horizontal hot disk, a strong far image folding above the
+shadow, a dimmer band below, and a wide faint outer disk. Keep the shadow
+dark and legible, with almost-white warm highlights and restrained orange
+rather than a uniformly saturated torus. Distinct near, far, underside and
+oblique cameras must keep the same world axis credible. The approved
+NW-25 soundtrack and its exact sample length are not part of the visual
+rewrite.
 
-**Direction.** Author one continuous 15-scene journey with deliberately different framings. Show occlusion and changing depth as an explorer moves across, above and underneath a warm luminous accretion disk. Use a dark shadow, physically motivated opaque occlusion and actual emissive/absorptive 3-D media, not a flat image or pasted halo. Keep a locked comparison view with the shadow about 28% of the active picture and the eye about 6.5° above the physical disk. Keep two real trackable, asymmetric emissive stream bodies moving at 25–40°/s in that locked interval; do not use noise brightness changes as a substitute for an orbit. The film should move substantially before and after that observation. Let a brief expedition craft with an original ring silhouette and asymmetrical modules catch heat from the disk, bank and accelerate on an inward arc. The visible effect is inspired by the premise of *Interstellar*; do not copy any actual movie object, image, sound, insignia or shot.
+The key ship views must show the characteristic open, twelve-module
+Endurance wheel, docking spine and intervening trusses; mere concentric
+metallic rings fail the silhouette. Rotation around the wheel and
+changing world-space distance should account for visible variation,
+never animated scale. Use original procedural modelling, lighting and
+camera design; no captured movie frames, soundtrack, meshes, decals,
+logos or production assets are deliverable inputs.
 
-In the latter act, enter a fictional recursive formation. The first silhouette must open up into layers of actual nested voids and scale, not a sequence of masks or a kaleidoscopic screen texture. See the side chambers move differently from the near geometry as the camera passes into the space. Let copper recesses and cool conductors reveal the depth before returning to the disk from a low escape view. No astrophysical claim attaches to this transition.
+## Stocks used and limits
 
-Primary conceptual reference: Oliver James, Eugenie von Tunzelmann, Paul Franklin and Kip Thorne, [Gravitational Lensing by Spinning Black Holes in Astrophysics, and in the Movie Interstellar](https://arxiv.org/abs/1502.03808), 2015. The creators' discussion of disk shape and close-up optical treatment informed the contrast between large-scale disk appearance and observer proximity. Their images, simulation, asset design and implementation are not used in the project. This film uses authored apparent arcs and finite optically participating media. It does not implement their Kerr ray-bundle renderer.
-
-**Constraints for any subsequent author:** Use the public Nodewerk property and operator contracts, including the generic NW-36 medium. Source geometry, materials and animation live in editable graphs, not a second renderer or runtime asset generator. Use the actual 48 kHz NW-25 end, report reference raster and all solver limitations honestly, and keep the exact historical R4 for a valid comparison. Select physical verification using the ordinary player; a CPU still is not an RTX result.
+- [James, von Tunzelmann, Franklin and Thorne, 2015](https://doi.org/10.1088/0264-9381/32/6/065001),
+  especially the film examples, is the optical reference. Its DNGR traces
+  bundles in Kerr spacetime. The stock [bounded-media path](../../docs/bounded-film-media.md)
+  integrates emission and absorption on straight primary rays. The
+  camera-following, layered CSG images approximate the **appearance** and
+  conceal that missing behavior; they cannot predict null geodesics,
+  Doppler shifts, magnification, caustics or deflected star positions.
+- Section loft shapes the axial hub and exhaust nozzles; repeated fins
+  and twelve parented modules express separate hull and radiator materials
+  using shared editable geometry recipes. Accepted linked-film shot and
+  parent-transform mechanisms express rollout and camera movement without
+  a dedicated spacecraft operator.
+- The prototype avoids a custom renderer, timing changes, imported footage,
+  and a speculative engine patch. Real gravitational lensing would require
+  a reusable, independently reviewed primary-ray or source-image operator,
+  not a switch to optional geometric DXR. Nothing here changes the SDK’s
+  Common/DXR contract.

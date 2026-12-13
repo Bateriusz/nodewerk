@@ -50,38 +50,35 @@ class Gargantua(unittest.TestCase):
         self.assertEqual({q.name for q in graphs},{project.NAME,*project.VISUAL})
         self.assertEqual([q.name for q in graphs if composition.is_composition(compiler.load_graph(q))],[project.NAME])
 
-    def test_actual_optics_volume_ship_and_fractal(self):
+    def test_actual_luminous_disk_and_rigid_orbital_wheel(self):
         r=self.report
-        self.assertEqual([p["media_count"] for p in r["structural_profiles"]],[2,0,2])
-        fit=r["canonical_camera"]
-        self.assertAlmostEqual(fit["silhouette_fraction"],.28,3)
-        self.assertAlmostEqual(fit["inclination_degrees"],6.5,5)
-        self.assertEqual(fit["disk_normal"],(0.,1.,0.))
-        inner,outer=r["benchmark_orbits"]
-        self.assertAlmostEqual(inner["mean_degrees_per_second"],32.,5)
-        self.assertAlmostEqual(outer["mean_degrees_per_second"],27.,5)
-        self.assertTrue(all(125.<q["travel_degrees"]<200. for q in (inner,outer)))
-        ship=r["expedition"]
-        self.assertGreater(ship["end_speed_m_s"],2*ship["start_speed_m_s"])
-        self.assertLess(ship["final_radius_m"],ship["initial_radius_m"])
-        self.assertGreater(ship["screen_path"][-1]["depth_m"],ship["screen_path"][0]["depth_m"]*1.35)
-        self.assertLess(ship["screen_path"][0]["x_ndc"],0.)
-        self.assertGreater(ship["screen_path"][-1]["x_ndc"],0.)
-        dive=r["fracture"]
-        self.assertEqual(dive["iterations"],3)
-        self.assertGreater(dive["signed_distance_witnesses"]["nested_void"],0)
-        self.assertLess(dive["signed_distance_witnesses"]["retained_oxide"],0)
-        self.assertLess(dive["exit_position"][2],-3.)
+        self.assertEqual([p["media_count"] for p in r["structural_profiles"]],[2,2,2])
+        self.assertTrue(all(p["apparent_bands"]=={"far":7,"lower":5} for p in r["structural_profiles"]))
+        self.assertTrue(all(p["module_count"]==12 and p["controlled_radius_max"]<5.79
+                            and p["sampled_path_travel"]>2. for p in r["endurance"]))
+        observations=[q for fleet in r["endurance"] for q in fleet["midpoint_observations"]]
+        self.assertGreaterEqual(len(observations),8)
+        self.assertGreater(max(q["eye_depth"] for q in observations)-min(q["eye_depth"] for q in observations),8.)
 
-    def test_benchmark_rejects_a_bright_but_stationary_stream(self):
-        child, root = project.child_for(self.film.clips[0])
-        raw = json.loads(root.params["scene"][0])
-        stream = next(o for o in raw["objects"] if o["id"]=="calibration-inner-stream")
-        del stream["tracks"]
-        root.params["scene"] = [json.dumps(raw)]
+    def test_orbit_guard_rejects_stationary_vehicle(self):
+        child, root=project.child_for(self.film.clips[0])
+        raw=json.loads(root.params["scene"][0])
+        ship=next(o for o in raw["objects"] if o["id"]=="endurance-orbit")
+        ship["transform"]["position"]=ship["tracks"][0]["keys"][0]["value"]
+        del ship["tracks"][0]
+        root.params["scene"]=[json.dumps(raw)]
         (_,recipes,_,scene,_,_),_,_=nw13_film.admit_film(child,root)
-        with self.assertRaisesRegex(ValueError,"stopped or exceed"):
-            project.probe_benchmark_orbit(scene,recipes,(0.,1.,0.))
+        with self.assertRaisesRegex(ValueError,"orbit is stationary"):
+            project.probe_ship(scene,recipes,0)
+
+    def test_orbit_guard_rejects_deformed_pressure_wheel(self):
+        child, root=project.child_for(self.film.clips[0])
+        raw=json.loads(root.params["scene"][0])
+        next(o for o in raw["objects"] if o["id"]=="module-02")["transform"]["position"][0]+=.15
+        root.params["scene"]=[json.dumps(raw)]
+        (_,recipes,_,scene,_,_),_,_=nw13_film.admit_film(child,root)
+        with self.assertRaisesRegex(ValueError,"rigid twelve-fold"):
+            project.probe_ship(scene,recipes,0)
 
     def test_real_participating_medium_changes_picture_not_opaque_depth(self):
         def sample(with_media):
@@ -120,7 +117,7 @@ class Gargantua(unittest.TestCase):
         original=path.read_bytes()
         try:
             session=editor.GraphEditorSession.open(path)
-            self.assertTrue(session.set_parameter("aster-main-ring","major_radius","0.81").valid)
+            self.assertTrue(session.set_parameter("axial-docking-band","major_radius","0.158").valid)
             raw=json.loads(session.document.nodes["film"].params["scene"][0])
             raw["lights"][0]["intensity"]+=.25
             raw["cameras"][0]["shots"][0]["position_track"]["keys"][2]["value"][2]-=.1
@@ -134,7 +131,7 @@ class Gargantua(unittest.TestCase):
             self.assertEqual(edited.clips[1:],self.film.clips[1:])
             child,root=project.child_for(edited.clips[0])
             (_, recipes, _, scene, settings, _),_,_=nw13_film.admit_film(child,root)
-            self.assertAlmostEqual(recipes["aster-main-ring"]["parameters"]["major_radius"],.81)
+            self.assertAlmostEqual(recipes["axial-docking-band"]["parameters"]["major_radius"],.158)
             self.assertEqual(settings["media"],prod["media"])
             self.assertAlmostEqual(scene.film_media.volumes[0].density,prod["media"]["volumes"][0]["density"],6)
             self.assertEqual(json.loads(root.params["scene"][0]),raw)
@@ -146,37 +143,20 @@ class Gargantua(unittest.TestCase):
         original=path.read_bytes()
         try:
             session=editor.GraphEditorSession.open(path)
-            self.assertTrue(session.set_parameter("shadow-sphere","radius","0.65").valid)
+            self.assertTrue(session.set_parameter("shadow-silhouette","radius","0.65").valid)
             session.save(path)
-            with self.assertRaisesRegex(ValueError,"wrong canonical shadow scale"):
+            with self.assertRaisesRegex(ValueError,"shadow silhouette scale changed"):
                 project.inspect(self.graph)
         finally:path.write_bytes(original)
 
     def test_boundary_cut_is_physical_and_half_open(self):
-        path=self.folder/"horizon.nwgraph"
-        original=path.read_bytes()
-        def checked(t):
-            session=editor.GraphEditorSession.open(path)
-            raw=json.loads(session.document.nodes["film"].params["scene"][0])
-            shots=raw["cameras"][0]["shots"]
-            shot=shots[3]
-            shots[3:4]=[dict(shot,end_tick=t),
-                        dict(shot,id="post-calibration",start_tick=t,
-                             projection=dict(shot["projection"],fov_degrees=28.))]
-            raw["cuts"].append(t)
-            self.assertTrue(session.set_parameter("film","scene",[json.dumps(raw)]).valid)
-            session.save(path)
-            edited=composition.read(editor.GraphEditorSession.open(self.graph).document)
-            child,root=project.child_for(edited.clips[0])
-            (_,_,_,scene,_,_),dispatch,_=nw13_film.admit_film(child,root)
-            return project.canonical_camera(scene,dispatch.extent)
-        try:
-            end=project.BENCH+5*project.RATE
-            self.assertEqual(checked(end).fov_degrees,36.)
-            path.write_bytes(original)
-            with self.assertRaisesRegex(ValueError,"canonical camera needs one unbroken shot"):
-                checked(end-1)
-        finally:path.write_bytes(original)
+        from nw13_scene import camera_state
+        child,root=project.child_for(self.film.clips[0])
+        (_,_,_,scene,_,_),_,_=nw13_film.admit_film(child,root)
+        before,after = camera_state(scene,project.BENCH-1),camera_state(scene,project.BENCH)
+        self.assertEqual((before.fov_degrees,after.fov_degrees),(40.,37.))
+        self.assertGreater(abs(before.position[0]-after.position[0]),3.)
+        self.assertGreater(abs(before.position[1]-after.position[1]),2.)
 
     def test_extracted_sample_uses_its_own_score_not_sdk_projects(self):
         with tempfile.TemporaryDirectory() as work:

@@ -17,20 +17,7 @@
   ],
   "evidence": [
     "evidence/README.md",
-    "evidence/above-the-flow.png",
-    "evidence/admission.json",
-    "evidence/aster-crossing.png",
-    "evidence/aster-flyby.mp4",
-    "evidence/canonical-window.mp4",
-    "evidence/cold-eclipse.png",
-    "evidence/controlled-media.json",
-    "evidence/far-image.mp4",
-    "evidence/motion-receipt.json",
-    "evidence/nested-throat-entrance.png",
-    "evidence/nested-throat.mp4",
-    "evidence/outer-fold.png",
-    "evidence/portable-receipt.json",
-    "evidence/sequence.png",
-    "evidence/through-the-threshold.mp4"
+    "evidence/comparison.png",
+    "evidence/receipt.json"
   ]
 }
