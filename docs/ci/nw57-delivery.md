@@ -116,9 +116,13 @@ The original failing log did not print the native diagnostic; the cause
 was identified by source inspection. Successful repeat hosted tests remain
 required; no clean-host or physical GPU evidence is claimed.
 
-The current draft includes a manifest-bound real NW-02 helper scope and
-ordinary GUI worker propagation/retirement. It does not redistribute Python,
-Tcl/Tk or DXC and does not publish an executable Studio package. The focused
+The original draft included a manifest-bound real NW-02 helper scope and
+ordinary GUI worker propagation/retirement. The corrected feasibility probe
+passed [Windows run 49153630396](https://github.com/Bateriusz/nodewerk/actions/runs/49153630396)
+(1 test in 25.75 s) and the [Ubuntu grammar regressions](https://github.com/Bateriusz/nodewerk/actions/runs/49153741517)
+(7 tests in 0.53 s), at head 71c59f7e4a4020771df677d68d0f0ba855791a1c.
+This proves the real relocated helper and package-host compile worker, not
+redistributed Python/Tk or physical preview. The focused
 Windows test uses the runner interpreter as an explicitly non-distribution
 probe; it builds an authentic pinned helper, relocates the source/data and
 DXC into a path with spaces, strips developer discovery, compares stock and
@@ -149,16 +153,81 @@ targets main or a real index and never deletes or forces refs. A misconfigured
 sandbox may be changed by a negative test; stop and retain evidence.
 No actual service invocation is claimed by this branch.
 
-Still required before full Studio implementation/readiness: actual immutable
-upstream Python 3.12.16+20261210 x64 asset ID/hash, redistribution and Tk/CRT/DXC
-inventory/license closure; successful Windows feasibility probe; scoped
-App/environment/ruleset and atomic updateRefs service observations. Once
-those gates pass, implement complete independently verified portable Studio
-archive and immutable asset publication/atomic index promotion as R2 specifies,
+Still required before public Studio implementation/readiness: actual candidate
+archive and license/CRT/Tk/DXC closure evidence, independent verification,
+clean Windows and physical GPU acceptance, and scoped App/environment/ruleset
+and atomic updateRefs service observations. Once those gates pass, implement
+immutable asset publication/atomic index promotion as R2 specifies,
 not a Diagnostic ZIP or mutable rolling asset. Standalone EXE authoring/export
 retains its documented developer toolchain; portable launch/open/edit/preview
 must not need it. Physical GPU preview remains separate. Update the actual
 stable user link only after verified publication.
+
+## Premerge portable Studio validation ZIP
+
+The owner authorized a runnable candidate for local RTX validation before
+integration. Use the already registered PR Focused Tests workflow; no new
+permanent workflow, no Diagnostic Artifacts build, no public release pointer.
+On the exact current NW-57 branch head dispatch Windows with:
+
+```text
+tests=["tests/focused_nw57_studio_distribution.py"]
+```
+
+The focused producer (`tools/ci/studio_distribution.py`) uses the existing
+pinned Windows bootstrap and effective CPU/RAM allocator. Separate bounded
+owners build the release-CRT authoring host (only required generated headers,
+no full demo/player), build the authentic static-CRT NW-02 helper/golden
+vectors, and acquire the pinned interpreter/DXC payloads. Runtime acquisition
+uses the reviewed immutable Python 3.12.16+20261210 x64 asset 861536607,
+SHA-256 837f8ea8a504336c523140a13ddb065572d31f7ed59098595b5dde1b549bc05d,
+and exact immutable full companion asset 861536637 for licensing metadata.
+The full companion digest is retrieved from that immutable release, verified
+against downloaded bytes and recorded; freeze its observed digest in review
+before the public release route. DXC is extracted from the NW-01 pinned
+archive (reuse verified DXC.zip cache when present). No runner Python copying,
+pip installation, SDK redistribution, Debug CRT or test digest. Preserve
+upstream Python license metadata/texts and DXC license/notices; include only
+required unmodified x64 release CRT files from the verified selected Visual
+Studio's 14.44 redist subtree if needed. The receipt records the actual
+redist version and hashes; public redistribution entitlement and closure
+still require independent approval. A candidate failure must not substitute
+an arbitrary runtime or copy DLLs from System32.
+
+The package contains the isolated bundled interpreter, Tcl/Tk, DXC and
+companion DLLs, native preview host/helper, source modules selected by
+tracked local-import closure, explicit shader/schema/data categories and
+the neutral NW-07 proof graph. Source bytes are read in one Git blob batch
+and verified independently from the ZIP. A sealed exact inventory binds
+every file and PR/head/tree/run/attempt. ZIP member confinement and byte
+hashes, source identities, PE normal/delay imports and missing/changed
+helper negatives are checked. Execute the actual extracted interpreter in a
+relocated directory with spaces and a developer-free environment, check
+Tcl/Tk GUI construction, real native host startup/usage, canonical graph
+edit/save/reopen and real package-host NWP compile in the normal preview
+worker. No device render, no WARP and no GPU evidence. The before/after
+inventory is not a read-only DACL or pristine Windows machine proof.
+
+Only after these tests succeed does the producer move the inner
+`nodewerk-studio-pr-<pr>-<sha>-run-<id>-attempt-<n>.zip`, SHA256SUMS.txt
+and studio-candidate-receipt.json into the generic focused evidence
+directory. Download the existing run's focused-tests artifact, extract the
+inner Studio ZIP into a new empty directory and launch
+`Launch Nodewerk Studio.cmd`. Verify its SHA-256 first. The launcher admits
+the manifest and uses only bundled interpreter/helper/DXC and a writable
+local workspace. On the owner RTX machine open the neutral proof, request
+a native preview, change material roughness, scrub the timeline, save and
+reopen the edited graph; check actual image/readback and any diagnostics.
+Optional vendor reconstruction and standalone EXE export still need the
+separate developer route, not this Common portable editor candidate.
+
+Use Ubuntu focused tests=["tests/test_ci_studio_distribution.py"] for
+manifest/path/selection and acquisition-pin policy regressions. The
+Windows candidate is a same-job readback and packaged launch/compile
+witness, not independent publication qualification. No public latest link
+is changed; the actual protected-ref API, release storage and credentials,
+independent verification, clean-host/RTX and final R2 evidence remain
+gates before a public Studio release.
 
 ## Evidence and rollout
 
