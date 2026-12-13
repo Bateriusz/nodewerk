@@ -1,0 +1,253 @@
+{
+  "graph": "black-hole-gargantua.nwgraph",
+  "clips": 3,
+  "shots": [
+    {
+      "name": "Distant Bloom",
+      "start": 0,
+      "end_exclusive": 1080000,
+      "fov_degrees": 49.0,
+      "authored_camera": "shot-01"
+    },
+    {
+      "name": "Above the Plane",
+      "start": 1080000,
+      "end_exclusive": 2359200,
+      "fov_degrees": 50.0,
+      "authored_camera": "shot-02"
+    },
+    {
+      "name": "The Far Image",
+      "start": 2359200,
+      "end_exclusive": 3604800,
+      "fov_degrees": 42.0,
+      "authored_camera": "shot-03"
+    },
+    {
+      "name": "Cold Eclipse",
+      "start": 3604800,
+      "end_exclusive": 4737600,
+      "fov_degrees": 36.0,
+      "authored_camera": "shot-04"
+    },
+    {
+      "name": "Ember Skim",
+      "start": 4737600,
+      "end_exclusive": 6153600,
+      "fov_degrees": 57.0,
+      "authored_camera": "shot-05"
+    },
+    {
+      "name": "Aster Mission",
+      "start": 6153600,
+      "end_exclusive": 7308000,
+      "fov_degrees": 48.0,
+      "authored_camera": "shot-06"
+    },
+    {
+      "name": "Chasing the Wake",
+      "start": 7308000,
+      "end_exclusive": 8904000,
+      "fov_degrees": 56.0,
+      "authored_camera": "shot-07"
+    },
+    {
+      "name": "Underside Return",
+      "start": 8904000,
+      "end_exclusive": 10444800,
+      "fov_degrees": 44.0,
+      "authored_camera": "shot-08"
+    },
+    {
+      "name": "Outer Fold",
+      "start": 10444800,
+      "end_exclusive": 11294400,
+      "fov_degrees": 55.0,
+      "authored_camera": "shot-09"
+    },
+    {
+      "name": "A Face Opens",
+      "start": 11294400,
+      "end_exclusive": 12700800,
+      "fov_degrees": 48.0,
+      "authored_camera": "shot-10"
+    },
+    {
+      "name": "Nested Throat",
+      "start": 12700800,
+      "end_exclusive": 13785600,
+      "fov_degrees": 66.0,
+      "authored_camera": "shot-11"
+    },
+    {
+      "name": "The Recursive Floor",
+      "start": 13785600,
+      "end_exclusive": 15156000,
+      "fov_degrees": 77.0,
+      "authored_camera": "shot-12"
+    },
+    {
+      "name": "White-Copper Core",
+      "start": 15156000,
+      "end_exclusive": 16720800,
+      "fov_degrees": 64.0,
+      "authored_camera": "shot-13"
+    },
+    {
+      "name": "Breach to Open Space",
+      "start": 16720800,
+      "end_exclusive": 19243200,
+      "fov_degrees": 57.0,
+      "authored_camera": "shot-14"
+    },
+    {
+      "name": "Last Light",
+      "start": 19243200,
+      "end_exclusive": 21702113,
+      "fov_degrees": 40.0,
+      "authored_camera": "shot-15"
+    }
+  ],
+  "output": [
+    1920,
+    1080
+  ],
+  "sample_rate": 48000,
+  "final_exclusive_tick": 21702113,
+  "silent_tail_frames": 0,
+  "score_sha256": "55eecdf5cfba90c80644f193dfde3a5579e6787ba1c6e93104cb6fc93b5b90b8",
+  "canonical_camera": {
+    "start_tick": 3604800,
+    "end_tick_exclusive": 3844800,
+    "silhouette_fraction": 0.27992640163261534,
+    "inclination_degrees": 6.4999999980552365,
+    "shadow_radius": 1.0,
+    "shadow_center": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "disk_normal": [
+      0.0,
+      1.0,
+      0.0
+    ],
+    "fov_degrees": 36.0
+  },
+  "benchmark_orbits": [
+    {
+      "object": "hot-stream-0-0",
+      "travel_degrees": 159.99933333333337,
+      "minimum_degrees_per_second": 31.99999999999897,
+      "maximum_degrees_per_second": 32.00000000000042,
+      "mean_degrees_per_second": 32.00000000000001
+    },
+    {
+      "object": "hot-stream-3-0",
+      "travel_degrees": 134.9994375,
+      "minimum_degrees_per_second": 26.999999999999446,
+      "maximum_degrees_per_second": 27.000000000000767,
+      "mean_degrees_per_second": 27.0
+    }
+  ],
+  "expedition": {
+    "begin": 6441600,
+    "end": 6657600,
+    "start_speed_m_s": 0.7727942355895681,
+    "end_speed_m_s": 1.8293986170306245,
+    "initial_radius_m": 4.030000000188052,
+    "final_radius_m": 3.4799999985695065,
+    "source": "world transform of aster",
+    "screen_path": [
+      {
+        "tick": 6441600,
+        "x_ndc": -0.4925869090188038,
+        "y_ndc": -0.11981245295169698,
+        "depth_m": 4.622260640873846
+      },
+      {
+        "tick": 6477600,
+        "x_ndc": -0.3491957644447121,
+        "y_ndc": -0.0769776123987014,
+        "depth_m": 4.5989699033166955
+      },
+      {
+        "tick": 6513600,
+        "x_ndc": -0.15448010210346752,
+        "y_ndc": -0.03778893608601382,
+        "depth_m": 4.660754483641333
+      },
+      {
+        "tick": 6549600,
+        "x_ndc": 0.07030411916833264,
+        "y_ndc": -0.006961577149680962,
+        "depth_m": 4.897477708348146
+      },
+      {
+        "tick": 6585600,
+        "x_ndc": 0.2770876344022321,
+        "y_ndc": 0.015304158736573172,
+        "depth_m": 5.405559259025584
+      },
+      {
+        "tick": 6621600,
+        "x_ndc": 0.4115671704948485,
+        "y_ndc": 0.03272534553080506,
+        "depth_m": 6.262819901810912
+      },
+      {
+        "tick": 6657600,
+        "x_ndc": 0.4463203762736325,
+        "y_ndc": 0.049088544965811984,
+        "depth_m": 7.487518960603711
+      }
+    ]
+  },
+  "fracture": {
+    "iterations": 3,
+    "signed_distance_witnesses": {
+      "axial_void": 0.9380000000000002,
+      "retained_oxide": -0.19327585823836826,
+      "nested_void": 0.13777444666666663
+    },
+    "entry_position": [
+      -9.8,
+      5.4,
+      13.7
+    ],
+    "exit_position": [
+      0.23999999999831934,
+      0.13000000000117645,
+      -3.57999999997395
+    ]
+  },
+  "structural_profiles": [
+    {
+      "source": "Across The Current",
+      "frame_objects": 187,
+      "field_nodes": 153,
+      "media_count": 2,
+      "admission_work_units": 84783,
+      "media_density_tests": 5530663040,
+      "media_step_m": 0.15000000596046448
+    },
+    {
+      "source": "The Lattice",
+      "frame_objects": 68,
+      "field_nodes": 83,
+      "media_count": 0,
+      "admission_work_units": 46856,
+      "media_density_tests": 0,
+      "media_step_m": null
+    },
+    {
+      "source": "Afterlight",
+      "frame_objects": 179,
+      "field_nodes": 74,
+      "media_count": 2,
+      "admission_work_units": 71727,
+      "media_density_tests": 5530663040,
+      "media_step_m": 0.15000000596046448
+    }
+  ]
+}

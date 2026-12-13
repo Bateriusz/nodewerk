@@ -17,11 +17,20 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPO = Path(os.environ.get("NODEWERK_SDK_ROOT", HERE.parents[1])).resolve()
 NAME = "black-hole-gargantua.nwgraph"
-VISUAL = ("horizon.nwgraph",)
+VISUAL = ("horizon.nwgraph", "labyrinth.nwgraph", "afterlight.nwgraph")
 SCORE = "gargantua.song.json"
 HASH = "55eecdf5cfba90c80644f193dfde3a5579e6787ba1c6e93104cb6fc93b5b90b8"
-END, RATE, BENCH = 21702113, 48000, 3537600
-LANDMARKS = [1680000, 3537600, 5395200, 10377600, 11284800, 15134400, 19209600, 20481600]
+END, RATE, BENCH = 21702113, 48000, 3604800
+# Cut grid selected near measured events in the exact accepted score.
+STORY = (
+    (0,"Distant Bloom"), (1080000,"Above the Plane"), (2359200,"The Far Image"),
+    (BENCH,"Cold Eclipse"), (4737600,"Ember Skim"), (6153600,"Aster Mission"),
+    (7308000,"Chasing the Wake"), (8904000,"Underside Return"), (10444800,"Outer Fold"),
+    (11294400,"A Face Opens"), (12700800,"Nested Throat"), (13785600,"The Recursive Floor"),
+    (15156000,"White-Copper Core"), (16720800,"Breach to Open Space"), (19243200,"Last Light"),
+)
+CAPTIONS={t:name for t,name in STORY}
+RANGES=((0,10444800),(10444800,16720800),(16720800,END))
 sys.path.insert(0, str(REPO / "tools"))
 
 
@@ -161,119 +170,190 @@ def static_geometry(scene, recipes, name, operator):
     return recipe["parameters"], origin, axes
 
 
-def canonical_optics(scene, recipes, camera):
-    parameters, center, axes = static_geometry(scene,recipes,"shadow","nw.geom.sphere")
-    spans = [math.hypot(*axis) for axis in axes]
-    basis = [unit(axis) for axis in axes]
+def measure_shadow(scene, recipes, camera, volume):
+    params,center,axes=static_geometry(scene,recipes,"shadow","nw.geom.sphere")
+    spans=[math.hypot(*a) for a in axes]
+    basis=[unit(a) for a in axes]
     need(all(math.isclose(r,spans[0],rel_tol=1e-8) for r in spans[1:]) and
-         all(abs(dot(basis[i],basis[j])) < 1e-8 for i,j in ((0,1),(0,2),(1,2))),
+         all(abs(dot(basis[i],basis[j]))<1e-8 for i,j in ((0,1),(0,2),(1,2))),
          "canonical shadow needs uniform scale and no shear")
-    radius = parameters["radius"]*spans[0]
-
-    # The authored foreground disk comprises ordinary toruses whose local
-    # plane is XZ. Cross transformed Z and X tangents to obtain its oriented
-    # normal even under the nonuniform thickness scale. Derive and verify
-    # their common plane instead of assuming world Y or using the lensed arcs.
-    rings = sorted(name for name in scene.objects if name.startswith("disk-bed-"))
-    need(len(rings) >= 2, "missing canonical foreground disk rings")
-    normals, first_x = [], None
-    for name in rings:
-        _, disk_center, (x, _, z) = static_geometry(scene,recipes,name,"nw.geom.torus")
-        need(math.dist(center,disk_center) <= 1e-8,
-             "canonical disk is not centered on the measured shadow")
-        normals.append(unit(cross(z,x)))
-        if first_x is None:first_x = unit(x)
-    normal = normals[0]
-    need(all(math.dist(n,normal) <= 1e-8 for n in normals),
-         "canonical foreground disk rings are not coplanar")
-    right = unit(cross(camera.forward,camera.up))
-    need(abs(dot(right,normal)) <= 1e-8 and dot(camera.up,normal) > 0,
+    radius=params["radius"]*spans[0]
+    need(math.dist(center,volume.center)<1e-8,"canonical medium is not centered on the measured shadow")
+    normal=unit(volume.axis)
+    right=unit(cross(camera.forward,camera.up))
+    need(abs(dot(right,normal))<=1e-8 and dot(camera.up,normal)>0,
          "canonical camera roll makes the foreground disk non-horizontal")
-
-    eye = delta(camera.position,center)
-    distance = math.hypot(*eye)
-    need(radius > 0 and camera.near < distance-radius and distance+radius < camera.far,
+    eye=delta(camera.position,center); distance=math.hypot(*eye)
+    need(radius>0 and camera.near<distance-radius and distance+radius<camera.far,
          "canonical shadow is clipped or the eye is inside it")
-    direction = unit(eye)
-    need(math.dist(camera.forward,tuple(-v for v in direction)) <= 1e-8,
+    direction=unit(eye)
+    need(math.dist(camera.forward,tuple(-v for v in direction))<=1e-8,
          "canonical camera must center the measured shadow")
-    diameter = math.tan(math.asin(radius/distance))/math.tan(math.radians(camera.fov_degrees/2))
-    inc = math.degrees(math.asin(max(-1,min(1,dot(direction,normal)))))
-    need(.275 < diameter < .285, "wrong canonical shadow scale")
-    need(5 <= inc <= 8, "wrong canonical disk inclination")
-    return diameter, inc, radius, center, normal, first_x
+    diameter=math.tan(math.asin(radius/distance))/math.tan(math.radians(camera.fov_degrees/2))
+    inc=math.degrees(math.asin(max(-1,min(1,dot(direction,normal)))))
+    need(.275<diameter<.285,"wrong canonical shadow scale")
+    need(5<=inc<=8,"wrong canonical disk inclination")
+    return {"start_tick":BENCH,"end_tick_exclusive":BENCH+5*RATE,
+            "silhouette_fraction":diameter,"inclination_degrees":inc,"shadow_radius":radius,
+            "shadow_center":center,"disk_normal":normal,"fov_degrees":camera.fov_degrees}
 
+def probe_benchmark_orbit(scene, recipes, normal):
+    """Measure two actual asymmetric emissive stream bodies, not the noise seed."""
+    import nw13_scene as scenes
+
+    start, end = BENCH, BENCH+5*RATE
+    ticks = [*range(start,end,2000),end-1]
+    result = []
+    for name in ("hot-stream-0-0", "hot-stream-3-0"):
+        obj = scene.objects[name]
+        recipe = recipes[obj.geometry]
+        need(recipe["operator"]=="nw.geom.displace" and
+             recipe["children"][0]["operator"]=="nw.geom.intersection" and
+             any(scene.materials[obj.material].emission),
+             "benchmark stream must be an actual asymmetrical emissive geometry")
+
+        def arm(t):
+            transform = scenes.world_matrix(scene,name,t)
+            axis = tuple(transform[i][0] for i in range(3))
+            return unit(delta(axis,tuple(dot(axis,normal)*x for x in normal)))
+
+        points=[arm(t) for t in ticks]
+        gaps=[math.degrees(math.atan2(dot(normal,cross(a,b)),dot(a,b)))
+              for a,b in zip(points,points[1:])]
+        rates=[g*RATE/(b-a) for g,a,b in zip(gaps,ticks,ticks[1:])]
+        need(all(25.<=r<=40. for r in rates),"emissive benchmark streams stopped or exceed the angular-rate reference")
+        result.append(dict(object=name,travel_degrees=sum(gaps),minimum_degrees_per_second=min(rates),
+                           maximum_degrees_per_second=max(rates),
+                           mean_degrees_per_second=sum(gaps)*RATE/(ticks[-1]-ticks[0])))
+    return result
+
+
+def child_for(clip):
+    import nw03_compiler as compiler
+    child, errors=compiler.parse_graph_text(clip.graph,source_name=clip.target)
+    need(child is not None and not errors,"invalid ordinary film subgraph")
+    root,=compiler._reachable_shader_roots(child)
+    return child,root
+
+def probe_ship(scene):
+    import nw13_scene as scenes
+    ta,tb=6153600+6*RATE,6153600+int(10.5*RATE)
+    def world(t):
+        m=scenes.world_matrix(scene,"aster",t)
+        return scenes.transform_point(m,(0.,0.,0.)),m
+    def speed(t):
+        return math.dist(world(t-RATE//20)[0],world(t+RATE//20)[0])*10.
+    u,v=speed(ta+RATE//2),speed(tb-RATE//2)
+    ra=math.hypot(world(ta)[0][0],world(ta)[0][2]-.2)
+    rb=math.hypot(world(tb)[0][0],world(tb)[0][2]-.2)
+    need(0<u<v and v/u>1.6 and rb<ra,"expedition craft did not accelerate on the authored inward arc")
+    extent=[math.hypot(*(world(t)[1][n][0] for n in range(3))) for t in (ta,(ta+tb)//2,tb)]
+    need(all(math.isclose(s,1.,rel_tol=1e-8) for s in extent),"apparent flyby motion uses scale instead of depth")
+    screen=[]
+    for t in range(ta,tb+1,(tb-ta)//6):
+        camera = scenes.camera_state(scene,t)
+        right=unit(cross(camera.forward,camera.up))
+        up=unit(cross(right,camera.forward))
+        d=delta(world(t)[0],camera.position)
+        z=dot(d,camera.forward)
+        need(z>camera.near,"the projected craft is not visible in front of camera")
+        tangent=math.tan(math.radians(camera.fov_degrees*.5))
+        x,y=dot(d,right)/(z*tangent*camera.aspect),dot(d,up)/(z*tangent)
+        screen.append(dict(tick=t,x_ndc=x,y_ndc=y,depth_m=z))
+    need(screen[0]["x_ndc"] < -.35 and screen[-1]["x_ndc"] > .35 and
+         all(abs(p["x_ndc"])<1 and abs(p["y_ndc"])<1 for p in screen),
+         "the actual cameras do not see a left-to-right Aster crossing")
+    need(screen[-1]["depth_m"] > screen[0]["depth_m"]*1.35,
+         "the Aster orbit does not visibly move into depth")
+    return {"begin":ta,"end":tb,"start_speed_m_s":u,"end_speed_m_s":v,
+            "initial_radius_m":ra,"final_radius_m":rb,"source":"world transform of aster",
+            "screen_path":screen}
+
+def probe_fractal(scene, recipes):
+    import nw13_geometry as geometry
+    from nw13_scene import camera_state
+    body=recipes[scene.objects["lattice"].geometry]
+    cuts=[recipes[f"negative-lattice-{level}-{axis}"] for level in (1,2) for axis in range(3)]
+    need(body["operator"]=="nw.geom.intersection" and
+         all(g["operator"]=="nw.geom.repeat" and g["parameters"]["counts"]==[3**(i//3+1)]*3
+             for i,g in enumerate(cuts)),"world scene does not contain the recursive negative lattices")
+    # These are actual field queries of the admitted constructive object.
+    witnesses={"axial_void":geometry.evaluate_node(body,(0.,0.,2.8)),
+               "retained_oxide":geometry.evaluate_node(body,(.55,1.93,1.93)),
+               "nested_void":geometry.evaluate_node(body,(.826667,1.65333,1.65333))}
+    need(witnesses["axial_void"]>0 and witnesses["nested_void"]>0 and
+         witnesses["retained_oxide"]<0,"fractal witness is not a navigable nested solid")
+    start=camera_state(scene,0).position
+    last=camera_state(scene,scene.duration_ticks-1).position
+    need(start[2]>8. and last[2]<-3.,"the camera does not traverse the actual lattice volume")
+    return {"iterations":3,"signed_distance_witnesses":witnesses,"entry_position":start,"exit_position":last}
 
 def inspect(path):
-    import nw03_compiler as compiler
     import nw13_film
-    import nw13_scene as scene_api
-    film = read_film(path)
-    need((film.rate, film.score_end, film.end, len(film.clips), len(film.titles)) ==
-         (RATE, END, END, 1, 0), "unexpected composition clock or lanes")
-    need(sha(film.score) == HASH and film.credit is None, "score/coda mismatch")
-    clip, = film.clips
-    need((clip.start, clip.local_start, clip.end) == (0, 0, END), "source cut mismatch")
-    child, errors = compiler.parse_graph_text(clip.graph, source_name=clip.target)
-    need(child is not None and not errors, "invalid ordinary film subgraph")
-    root, = compiler._reachable_shader_roots(child)
-    (_, recipes, _, scene, settings, emitter), dispatch, _ = nw13_film.admit_film(child, root)
-    need(emitter is None and dispatch.extent == (1920,1080), "wrong raster or stateful child")
-    need(sorted(c["tick"] for c in scene.cues) == LANDMARKS, "visual accents do not match NW-25")
-    camera = canonical_camera(scene,dispatch.extent)
-    diameter, inc, radius, center, normal, disk_x = canonical_optics(scene,recipes,camera)
-    disk_z = cross(disk_x,normal)
-    # Use a recognisable tip of a real, nonuniform emissive arc, after all
-    # authored parent and local transforms. Sum signed adjacent angular changes
-    # so branch cuts cannot masquerade as a slow motion / whole-turn result.
-    angles = []
-    for i in range(121):
-        m = scene_api.world_matrix(scene,"plasma-00",BENCH+i*2000)
-        point = delta(scene_api.transform_point(m,(1.20,0.,0.)),center)
-        angles.append(math.degrees(math.atan2(-dot(disk_z,point),dot(disk_x,point))))
-    sweep = sum((b-a+180)%360-180 for a,b in zip(angles,angles[1:]))
-    need(abs(sweep-160.) < .01, "measured world-space marker speed differs from 32 deg/s")
-    need(scene_api.camera_state(scene,LANDMARKS[3]).position != camera.position,
-         "full production does not change framing")
-    return dict(graph=path.name, clips=len(film.clips), output=list(dispatch.extent),
-                objects=len(scene.objects), geometry_definitions=len(recipes), sample_rate=film.rate,
-                final_exclusive_tick=film.end, silent_tail_frames=film.end-film.score_end,
-                score_sha256=sha(film.score), cue_ticks=LANDMARKS, canonical_start=BENCH,
-                canonical_end_exclusive=BENCH+5*RATE, silhouette_fraction=diameter,
-                inclination_degrees=inc, shadow_radius=radius, shadow_center=center, disk_normal=normal,
-                camera_fov_degrees=camera.fov_degrees, tracked_feature="plasma-00", angular_travel_degrees=sweep,
-                angular_speed_degrees_per_second=sweep/5)
-
+    film=read_film(path)
+    need((film.rate,film.score_end,film.end,len(film.clips),len(film.titles))==(RATE,END,END,3,0),
+         "unexpected composition clock or lanes")
+    need(sha(film.score)==HASH and film.credit is None,"score/coda mismatch")
+    shots=[]; phases=[]; profiles=[]
+    for clip,(first,last) in zip(film.clips,RANGES,strict=True):
+        need((clip.start,clip.end,clip.local_start)==(first,last,0),"unexpected act boundaries")
+        child,root=child_for(clip)
+        (_,recipes,_,scene,settings,emitter),dispatch,work=nw13_film.admit_film(child,root)
+        need(emitter is None and dispatch.extent==(1920,1080),"incorrect stock whole-film render profile")
+        need(scene.duration_ticks==last-first,"native child differs from the score-aligned cut")
+        medium=getattr(scene,"film_media",None)
+        volumes=medium.volumes if medium is not None else ()
+        if first!=RANGES[1][0]:
+            need(len(volumes)==2 and all(v.density>0 and any(v.emission) for v in volumes),
+                 "exterior requires the SDK's admitted participating media, not ignored JSON or opaque proxies")
+            need(volumes[0].center==volumes[1].center and volumes[0].axis==volumes[1].axis,
+                 "disk and halo must share the same actual orbital plane")
+        else:
+            need(not volumes,"the fractal close-up is occluding solid geometry, not an opacity overlay")
+        phases.append((scene,recipes,volumes,dispatch.extent))
+        profiles.append(dict(source=clip.label,frame_objects=len(scene.objects),field_nodes=len(recipes),
+                             media_count=len(volumes),admission_work_units=work.get("work_units"),
+                             media_density_tests=work.get("media_density_tests",0),
+                             media_step_m=medium.step if medium is not None else None))
+        for shot in scene.shots:
+            t=shot.start_tick+first
+            need(t in CAPTIONS,"shot offset not in the authored score ledger")
+            shots.append(dict(name=CAPTIONS[t],start=t,end_exclusive=shot.end_tick+first,
+                              fov_degrees=shot.fov_degrees,authored_camera=shot.id))
+    need([(s["start"],s["name"]) for s in shots]==list(STORY),"lost, extra or reordered authored shots")
+    guards=[(a["end_exclusive"],b["start"]) for a,b in zip(shots,shots[1:])]
+    need(all(a==b for a,b in guards) and shots[-1]["end_exclusive"]==END,"gap between authored picture and score cuts")
+    exterior,recipes,media,raster=phases[0]; camera=canonical_camera(exterior,raster)
+    fit=measure_shadow(exterior,recipes,camera,media[0])
+    return {"graph":path.name,"clips":len(phases),"shots":shots,"output":list(raster),"sample_rate":film.rate,
+            "final_exclusive_tick":film.end,"silent_tail_frames":film.end-film.score_end,
+            "score_sha256":sha(film.score),"canonical_camera":fit,
+            "benchmark_orbits":probe_benchmark_orbit(exterior,recipes,fit["disk_normal"]),
+            "expedition":probe_ship(exterior),
+            "fracture":probe_fractal(*phases[1][:2]),"structural_profiles":profiles}
 
 def capture(path, output, width, height, ticks):
-    """Call the ordinary Studio CPU film oracle with matching 16:9 sample centres.
-    The public film importer takes only edited extent for smaller witness rasters;
-    it is never a separate shipping graph, camera, filter, or renderer.
-    """
-    import nw03_compiler as compiler
+    """Sample the ordinary Studio CPU film oracle on the actual timeline."""
     import nw13_film
-    need(width*9 == height*16 and width>0 and height>0, "capture must preserve 16:9 framing")
-    need(all(0 <= t < END for t in ticks), "witness tick outside production clock")
-    film = read_film(path)
-    clip, = film.clips
-    child, errors = compiler.parse_graph_text(clip.graph, source_name=clip.target)
-    need(not errors, "invalid composition clip")
-    film_node, = compiler._reachable_shader_roots(child)
-    production=json.loads(film_node.params["production"][0])
-    production["rendering"].update(width=width,height=height)
-    film_node.params["production"]=[json.dumps(production,sort_keys=True,separators=(",",":"))]
-    child.settings.update(nw05_output_width=str(width),nw05_output_height=str(height))
-    oracle=nw13_film.FrameOracle(child,film_node)
+    need(width*9==height*16 and width>0 and height>0,"capture must preserve 16:9")
+    need(all(0<=t<END for t in ticks),"witness tick outside production")
+    film=read_film(path); oracles={}
     output.mkdir(parents=True,exist_ok=True)
     for t in ticks:
-        pixels=oracle.render(t-clip.start+clip.local_start)
+        clip=next(c for c in film.clips if c.start<=t<c.end)
+        if clip.start not in oracles:
+            child,root=child_for(clip)
+            production=json.loads(root.params["production"][0])
+            production["rendering"].update(width=width,height=height)
+            root.params["production"]=[json.dumps(production,sort_keys=True,separators=(",",":"))]
+            child.settings.update(nw05_output_width=str(width),nw05_output_height=str(height))
+            oracles[clip.start]=nw13_film.FrameOracle(child,root)
+        pixels=oracles[clip.start].render(t-clip.start+clip.local_start)
         rgb=bytes(max(0,min(255,round(value*255))) for i,value in enumerate(pixels) if i%4!=3)
         destination=output/f"frame-{t:08d}.ppm"
-        # Oracle already applies the production's bloom and tone curve.
         data=f"P6\n{width} {height}\n255\n".encode()+rgb
         destination.write_bytes(data)
         print(f"{t} {sha(data)} {destination.name}",flush=True)
-
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)

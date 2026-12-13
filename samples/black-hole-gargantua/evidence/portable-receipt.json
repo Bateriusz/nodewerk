@@ -1,21 +1,116 @@
 {
-  "studio_package": "e1f5a24f8cddea311eb221da14c2b24a9b74648092d122f1f948cdd4ea59153f",
-  "cli_package": "e1f5a24f8cddea311eb221da14c2b24a9b74648092d122f1f948cdd4ea59153f",
-  "package_bytes": 6016910,
-  "child_edit_package": "477c72c6e3be1a3528e9a09c10672a99050ef42d540fb48dfcba36193e86ff65",
-  "restored_package": "e1f5a24f8cddea311eb221da14c2b24a9b74648092d122f1f948cdd4ea59153f",
-  "same_typed_nodes_settings_as_captured_graph_after_two_present_path_renames": true,
-  "label_edit_survives_reopen_and_export": true,
-  "edited_child": "rim.major_radius, observer camera Z, light intensity",
-  "child_sha256": "5425a5b3a6a2a503739e7af1978e01e77df01eb318f82d47c98f2c68cca7a5e7",
-  "score_sha256": "55eecdf5cfba90c80644f193dfde3a5579e6787ba1c6e93104cb6fc93b5b90b8",
-  "pcm_sha256": "d6cb06478efef3a46322b88c0bcf60c1011bbe71f0b897b4e022e23dacfe8e58",
-  "frames": 21702113,
-  "shader_count": 4,
-  "source_dependency_prs": [
-    87,
-    89
+  "package_sha256": "0f7cd3676397fa9b5c771519d92ddae2812fe33feb3afe3978105c0125c467bf",
+  "package_bytes": 6199508,
+  "native_dxc_entries": 10,
+  "scene_table_versions": [
+    4,
+    1,
+    4
   ],
-  "linux_dxc_distribution_sha256": "b58725ac191df0686994fb9d54d27ee8dd3f180b023d562733112a499ea1195c",
-  "linux_dxc_reported": "1.8(dev;4662-416fab6b)"
+  "score_format": "NWAS4",
+  "score_sha256": "55eecdf5cfba90c80644f193dfde3a5579e6787ba1c6e93104cb6fc93b5b90b8",
+  "score_end": 21702113,
+  "clips": [
+    [
+      0,
+      10444800,
+      0
+    ],
+    [
+      10444800,
+      16720800,
+      0
+    ],
+    [
+      16720800,
+      21702113,
+      0
+    ]
+  ],
+  "render": "Common FL12_0/SM6_0 at 1920x1080",
+  "source_scene_tables_match_independent_relowering": true,
+  "studio_original_byte_equal_to_cli": true,
+  "studio_edited_native_package_sha256": "846a25bd5a2b6d08ccb16e25b0ee751a0b4e844833058eebc3465acdcc1fd13b",
+  "studio_edit_changes_native_visuals_preserving_exact_score": true,
+  "public_sdk_commit": "f048351ca4462e7d23269444100cf00022ebede3",
+  "public_sdk_tree": "146c2e16e132e1fb5164a149f2ca45255ab70f1e",
+  "source_sha256": {
+    "afterlight.nwgraph": "58a1578e3d2f266d89176762ba59a30dcb1ee83f2f49b2486361d205ad051827",
+    "black-hole-gargantua.nwgraph": "a6175183dd31269a453154319090d810c19cf5cd2e0b7115de0d84a544276bc2",
+    "horizon.nwgraph": "c79e2b010afaf1e6dd9e9a34b80fac1dc14d0f3f2b7dca23835b598cc88e375b",
+    "labyrinth.nwgraph": "2284505cc81ed60d90c7fef8f53b83338a581e95182b7edeca9aa0622a622a67"
+  },
+  "rendered_sdk_r1_to_r2_cpu_8bit_rgb_parity": {
+    "extent": [
+      256,
+      144
+    ],
+    "both_admitted": true,
+    "baseline_sdk_commit": "5dce424e69bc19c315c2ebfa5eba9ee079386430",
+    "revised_sdk_commit": "959b89cf34646467041d4207580e9b33e107f5d9",
+    "raster_witnesses": [
+      {
+        "sample": 1555200,
+        "source": "horizon.nwgraph",
+        "native_graph_sha256": "c79e2b010afaf1e6dd9e9a34b80fac1dc14d0f3f2b7dca23835b598cc88e375b",
+        "raw_rgb_sha256": "a4c0aaf7ba3e2a60949c818338e19ca37d5aa3d9bfd53ad2c06ede47e90c8510"
+      },
+      {
+        "sample": 3784800,
+        "source": "horizon.nwgraph",
+        "native_graph_sha256": "c79e2b010afaf1e6dd9e9a34b80fac1dc14d0f3f2b7dca23835b598cc88e375b",
+        "raw_rgb_sha256": "0f4e024432ac99ff0cb6aedcfbd43482c51aa0944f0f275ea76117c15c401c88"
+      },
+      {
+        "sample": 6528000,
+        "source": "horizon.nwgraph",
+        "native_graph_sha256": "c79e2b010afaf1e6dd9e9a34b80fac1dc14d0f3f2b7dca23835b598cc88e375b",
+        "raw_rgb_sha256": "606245cd03698f7e3ff0f03a30cc8f6d3cf4c6d2c584fab523a285768f2f5300"
+      }
+    ]
+  },
+  "representative_merged_sdk_cpu_witnesses": {
+    "extent": [
+      160,
+      90
+    ],
+    "frames": [
+      {
+        "sample": 2820072,
+        "source": "horizon.nwgraph",
+        "native_graph_sha256": "c79e2b010afaf1e6dd9e9a34b80fac1dc14d0f3f2b7dca23835b598cc88e375b",
+        "raw_rgb_sha256": "f96d127da437afec479a9206a868cf058133897e157d3ea1483fd77a6e30e092",
+        "preview_raw_rgb_sha256": "f96d127da437afec479a9206a868cf058133897e157d3ea1483fd77a6e30e092",
+        "matches_preview": true
+      },
+      {
+        "sample": 6528000,
+        "source": "horizon.nwgraph",
+        "native_graph_sha256": "c79e2b010afaf1e6dd9e9a34b80fac1dc14d0f3f2b7dca23835b598cc88e375b",
+        "raw_rgb_sha256": "ce91fd97bbe336d46945ae5e8b73edc8525611c88c33c91ddb3409fcb87866c8"
+      },
+      {
+        "sample": 3784800,
+        "source": "horizon.nwgraph",
+        "native_graph_sha256": "c79e2b010afaf1e6dd9e9a34b80fac1dc14d0f3f2b7dca23835b598cc88e375b",
+        "raw_rgb_sha256": "a40de945856af98d2414b44f4cb6e09b685da1084b6e6306760708edcc3fe4cd"
+      },
+      {
+        "sample": 13145568,
+        "source": "labyrinth.nwgraph",
+        "native_graph_sha256": "2284505cc81ed60d90c7fef8f53b83338a581e95182b7edeca9aa0622a622a67",
+        "raw_rgb_sha256": "373155d15b2c0455424d2d4536eed085a7694b2ee6deb010deb79a2f938504d0",
+        "preview_raw_rgb_sha256": "373155d15b2c0455424d2d4536eed085a7694b2ee6deb010deb79a2f938504d0",
+        "matches_preview": true
+      },
+      {
+        "sample": 13331568,
+        "source": "labyrinth.nwgraph",
+        "native_graph_sha256": "2284505cc81ed60d90c7fef8f53b83338a581e95182b7edeca9aa0622a622a67",
+        "raw_rgb_sha256": "8de69fc2efb68286af5f6876e3874086afe02b3bcc4296e147ddc7f06ca70df8",
+        "preview_raw_rgb_sha256": "8de69fc2efb68286af5f6876e3874086afe02b3bcc4296e147ddc7f06ca70df8",
+        "matches_preview": true
+      }
+    ]
+  }
 }

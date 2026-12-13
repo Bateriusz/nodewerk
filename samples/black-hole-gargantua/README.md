@@ -1,73 +1,72 @@
-# Black Hole Gargantua
+# Black Hole Gargantua: The Near Side of Darkness
 
-A single uninterrupted 7:32.127354 flight past an incandescent disk. The camera approaches out of darkness, holds the benchmark view, drops toward the disk plane, crosses the strongest approaching-side glow and retreats with the final decay. The near disk occludes the shadow; the remapped rear disk produces both a broad upper arc and a compressed, fainter lower arc.
+A 7:32.127354 procedural expedition. After an approach through a glowing disk, Aster crosses the foreground and falls into a faster inward orbit. The view moves beneath the disk and into an imagined recursive chamber before emerging into open space again. Fifteen camera scenes use one sample clock, one soundtrack and one compiled Windows player.
 
-**Entry:** [black-hole-gargantua.nwgraph](black-hole-gargantua.nwgraph). **Design:** [prompt and reference](PROMPT.md). **Evidence:** [local verification](evidence/README.md). References are for composition analysis only. All visual geometry, tracks and materials are original. The soundtrack is the selected, authorized [NW-25 procedural score](../../productions/nw25/README.md); the source recording, audition, benchmark imagery, imported meshes, rendered footage and texture samples are not build inputs.
+[Editable composition](black-hole-gargantua.nwgraph) · [Creative brief and provenance](PROMPT.md) · [Visual and technical evidence](evidence/README.md)
 
-## Open, build, run
+The earlier owner-tested R4 is a historical comparison, not a source dependency: [fixed benchmark and old captures](https://github.com/Bateriusz/nodewerk/tree/77ac2bf40393d086c525b45862b04eb82efdbde4/samples/black-hole-gargantua/evidence), [R4 Windows build](https://github.com/Bateriusz/nodewerk/actions/runs/47619547205/artifacts/15975500609). The current version deliberately abandons the old single shallow composition. Its own five-second locked view is 75.100–80.100 s. Both comparisons use an active 16:9 picture; this edition is not a pixel match of the earlier evidence.
 
-From a Nodewerk checkout, open a Windows developer shell with the repository's [pinned toolchain](../../tools/nw01/toolchain-sources.json) and Python. From the sample directory:
+## Open, edit, rebuild
+
+Use a Nodewerk SDK with the standard whole-film exporter, direct linked-child authoring and [NW-36 ordinary film media](https://github.com/Bateriusz/nodewerk/issues/100). From this directory in the Windows release developer shell:
 
 ```powershell
 .\build.ps1 -PrepareOnly
 python ..\..\tools\nodewerk-studio gui --graph .\black-hole-gargantua.nwgraph
-```
-
-Preparation places the existing NW-25 song manifest and its 19 editable, byte-verified control peers next to the graph. The linked reader deliberately denies absolute paths, parent traversal and symlinks. No second music copy is tracked in Git. For a detached, fully staged sample, set `NODEWERK_SDK_ROOT` to an installed/source SDK with `tools/nodewerkc.py` and use its Studio command. The source closure can be staged in a fresh directory with `python project.py prepare PATH`; do not overwrite a directory containing independent edits.
-
-For a Windows standalone export, use the standard SDK that contains the public whole-film writer ([NW-29](https://github.com/Bateriusz/nodewerk/issues/84)) and the directly linked scene reader ([NW-31](https://github.com/Bateriusz/nodewerk/issues/86)):
-
-```powershell
-.\build.ps1 -Dxc 'C:\path\to\pinned\dxc.exe' -VerifyReference
+.\build.ps1 -Dxc (Get-Command dxc.exe -ErrorAction Stop).Source -VerifyReference
+& .\build\black-hole-gargantua.exe --verify-assets
+& .\build\black-hole-gargantua.exe --verify-transport
 & .\build\black-hole-gargantua.exe
 ```
 
-The build script stages source peers, validates this same graph and calls the ordinary public CLI once. It does not generate any visual/animation data, synthesize a replacement arrangement, edit the engine or create separate shot players. The underlying command after preparation is:
+Preparation stages unchanged NW-25 controls next to the graphs; it will not overwrite a divergent edit. A downloaded editable ZIP already contains the peers. Set `NODEWERK_SDK_ROOT` to an appropriate SDK to rebuild a detached copy. Underneath the script is one ordinary command, `python <SDK>/tools/nodewerkc.py export black-hole-gargantua.nwgraph build/black-hole-gargantua.exe --dxc <pinned-dxc.exe>`. No generator, sample-specific renderer, texture, recording or network resource is needed while playing. The EXE contains one integrated package, not 15 per-shot binaries. The visuals are an original authoring project; release audio uses the owner-approved procedural NW-25 controls. No reference recording, listening FLAC, video, borrowed artwork or generated capture is read as a runtime asset.
 
-```powershell
-python ..\..\tools\nodewerkc.py export .\black-hole-gargantua.nwgraph .\build\black-hole-gargantua.exe --dxc 'C:\path\to\pinned\dxc.exe'
-```
+Open a linked child to edit it, save it to the same path, then reopen the parent:
 
-The same film can be checked or exported as a native **package** without starting Windows playback:
-
-```powershell
-python project.py prepare .
-python project.py check .\black-hole-gargantua.nwgraph
-python test_gargantua_project.py -v
-python ..\..\tools\nodewerkc.py export .\black-hole-gargantua.nwgraph .\build\black-hole-gargantua.nwp --dxc 'C:\path\to\pinned\dxc.exe'
-```
-
-The release path is Common D3D12 FL12_0/SM6_0. There are no optional RTX, vendor, network or physically simulated light-bending dependencies. Full HD is the sole qualified design raster. Do not assume a frame rate, startup time or QHD/UHD qualification without a real player capture. A Windows receipt, runnable ZIP, performance numbers, and final exact-head reviewer verdicts are not implied by the portable package receipt.
-
-## What to edit
-
-| Source | Ordinary Nodewerk operation |
+| Source | What it owns |
 |---|---|
-| `black-hole-gargantua.nwgraph` | `nw.film.clock`, `clip_begin`, `clip`, `title_begin`, `score` and `compose`. One clip, one 48 kHz clock, one score, zero invented title rows, no coda. Studio can edit/undo the clip label and save/reopen the composition. |
-| [horizon.nwgraph](horizon.nwgraph) | **The authoritative editable scene.** The sphere, torus, intersections, transformed clipping boxes and seeded displacements are actual connected geometry nodes. The `film` operator holds materials, ordinary lights, camera and integer-tick animation. Edit `rim.major_radius` (initially 1.013), or the `inner-phase-*` / `outer-phase-*` transforms, light intensity, material colour or the camera's `observer` position/target there. This same child owns the native single-sample Full HD production configuration, radius-one bloom and Reinhard response. |
-| `gargantua.song.json` + declared peers | The outer graph binds NWAS4 digest `55eecdf5cfba90c80644f193dfde3a5579e6787ba1c6e93104cb6fc93b5b90b8`. Source lives in `productions/nw25/`; do not substitute a rendered file. |
+| `black-hole-gargantua.nwgraph` | Ordered three-act clip lane, one 48 kHz clock, one exact score. |
+| `horizon.nwgraph` | Shots 1–8: actual exterior cameras, ring craft and its world-space orbit, shadow and apparent lensed arcs, true emitting and absorbing disk/halo declarations. |
+| `labyrinth.nwgraph` | Shots 9–13: three levels of recursive constructive voids, inset conductors and separate camera path through the actual negative space. |
+| `afterlight.nwgraph` | Shots 14–15: outward camera sweep and final wide exit through the same kind of 3-D plasma field. |
+| `gargantua.song.json` + 19 editable controls | Existing [NW-25 source](../../productions/nw25/README.md). Score SHA-256 `55eecdf5cfba90c80644f193dfde3a5579e6787ba1c6e93104cb6fc93b5b90b8`. |
 
-**Edit in Studio:** use File → Open to open `horizon.nwgraph` itself. Select `rim` and change its major radius in the Inspector, or edit the typed scene on `film`. File → Save As to that same child path, then reopen the parent to preview/export. Only one visual definition is authoritative: the parent references this file literally. No disposable JSON import, regeneration step or manual synchronization is involved. Editing the parent clip label and editing the linked geometry were independently checked; see the [source/export receipts](evidence/README.md).
+For actual visual changes, edit the typed geometry nodes and the `film` operator's scene/production fields. The ring radius, material and lights, camera pose/FOV, plasma density/absorption/emission/noise and fractal cavity dimensions all affect the actual compiled scene. The palette and fog are not painted image layers.
 
-## Optical model and timing
+## Why this has depth
 
-The nonrotating 1-unit shadow is addressed in world space. A thin emissive annulus spans radii 1.16–3.52; foreground rays encounter its near side in front of the sphere. The upper and lower image bands share radial order, source palette, center, disk meridian and the far-half cut. Their nonlinear-looking silhouettes arise from different compressed radial mappings, different tilts and real depth occlusion. They are **world-space material-bearing surfaces**, not screen overlays. The boundary enhancement is a distinct much thinner annulus. Arc segments and seeded perturbations break azimuthal uniformity. Two coaxial transform stacks advect the inner and outer flow at different angular speeds; splitting the unwrapped rotation among parent transforms avoids discontinuities at angular wraps. An advected light and an off-axis slower heat source affect the same material surfaces. Sparse point stars are stationary in world space.
+Two bounded volumes occupy real world annuli with nonzero thickness. The inner warm plasma and broader reddish haze overlap; procedural density is advected through them. Their emission and extinction are integrated along the primary ray before tone mapping and stop at ordinary opaque geometry, including the shadow and spacecraft. A camera that looks along the plane accumulates a different optical path from one looking into or out of it. These are participating media, not sequences of opaque flat toruses. Spatial emission, absorption, layer shapes and the relative illumination are design choices, not a model of measured accretion data.
 
-This is a constrained geometric approximation, not ray integration in a Schwarzschild/Kerr metric. The shadow is not a measured event horizon, the boundary is not a calculated photon orbit, and the light asymmetry is not a relativistic radiance computation. Camera heights and azimuths deliberately stay within a narrow family; moving freely behind the disk would invalidate the far-image mapping. The generic opaque shading floor produces a very dark gray shadow rather than exactly zero radiance. There is no physical volumetric scattering.
+The brighter and fainter apparent images of the far-side material are separate thin, nonuniform curved surfaces around the dark shadow. Their orientation and width are keyed to the authored observer's path; the near volume can obscure them and genuine geometry can occlude them. Changing the cameras does not automatically regenerate those separate optical keys. This is a geometric envelope approximating the appearance of lensing. It does **not** solve geodesics, Kerr spin, relativistic beaming, polarization, scattering or lens background stars. A compact full-disk far-side lens cannot be inferred merely from RTX capability.
 
-The canonical window is **73.700–78.700 s**, `[3537600,3777600)`: 120 frames at 24 fps and 2,000 ticks/frame. Fixed position, target, FOV and up. Perspective sphere diameter is `tan(asin(radius/distance))/tan(verticalFov/2)` of the frame height. On the authored camera this is 28.0000% and inclination 6.5000°. The tracked hot sector transforms by +160.0000° between the start and end boundary. Captured frames 0 through 119 span 158.6667°; the interval spans the full 160°. Outer filaments move at 78% of inner speed.
+Aster is an original open structural ring, offset observation cell, panel and fin banks, dark bus and distinct guide lights. Its size is fixed: the 4.5-second world-space arc tightens and speeds up. Measurements use the normalized authored scene's metres and seconds, not an astrophysical scale or orbital model. It is not a model of the film's spacecraft. The inner act depicts a fictional recursive structure, not the physical inside of a black hole. It starts as one object, shows smaller physically carved apertures, then travels through a real open corridor whose near beams and far lattice occupy distinct depths. Each level of its base cube removes three orthogonal negative lattices at 3:1 scale. The outer bounds are curved, and secondary cells reuse the same signed field at smaller world scales. Curved copper and ceramic apertures, orange conductors and cold light trace different sides of the actual cavities.
 
-| NW-25 time / sample | Camera and flow |
-|---|---|
-| 0 s / 0 | Distant oblique opening, low elevation; stars drift with the approach rather than orbiting with the disk. |
-| 35.0 / 1,680,000 | First approach: narrow the stand-off, brighten approaching-side material. |
-| 73.7 / 3,537,600 | Canonical near-edge-on view; hold it for exactly five seconds. |
-| 112.4 / 5,395,200 | Move closer and past the canonical meridian. |
-| 216.2 / 10,377,600 | Strongest upper-image reveal, raised viewpoint and heating. |
-| 235.1 / 11,284,800 | Fall toward 4.2° and cross the meridian, shifting foreground overlap. |
-| 315.3 / 15,134,400 | Ascend from the opposite side; deliberately different parallax. |
-| 400.2 / 19,209,600 | Final approach to the bright crest. |
-| 426.7 / 20,481,600 | Ease outward as the score decays. |
-| 452.127354… / 21,702,113 | Exclusive natural end. Last drawable tick 21,702,112. No loop, padding or mute tail. |
+## Picture and score
 
-The landmark times are measured NW-25 RMS-bin accents, not claims about barlines or instrument identity. Smooth camera tracks interpolate those points; dose/intensity changes are continuous, not single-frame flashes. The entire composition lowers together: there are no independently shipped per-marker scenes.
+| # | Start | Scene | Motion, geometry or perspective |
+|---|---:|---|---|
+| 1 | 0.000 s | Distant Bloom | Advance toward an initially small silhouette and foreground grains. |
+| 2 | 22.500 | Above the Plane | Reveal vertical thickness and warmer inner plasma from an oblique high camera. |
+| 3 | 49.150 | The Far Image | Move across the far-side apparent arcs and dip toward the plane. |
+| 4 | 75.100 | Cold Eclipse | Lock the camera for five seconds, then start a small outward roll of the path. |
+| 5 | 98.700 | Ember Skim | Oblique skim with near volume and sharp differential parallax. |
+| 6 | 128.200 | Aster Mission | Original ring craft enters, briefly crosses the disk and accelerates into orbit. |
+| 7 | 152.250 | Chasing the Wake | Switch to a farther banked view of the moving front and back edges. |
+| 8 | 185.500 | Underside Return | Look from beneath, crossing the line of sight toward the opposite rim. |
+| 9 | 217.600 | Outer Fold | Wide approach to the rounded recursive object. |
+| 10 | 235.300 | A Face Opens | Close the distance and read aperture families on the front and side. |
+| 11 | 264.600 | Nested Throat | Accelerate through the opening; smaller cavities and edge details resolve. |
+| 12 | 287.200 | The Recursive Floor | Look off-axis from within: cold nested facets and hot conductor recesses. |
+| 13 | 315.750 | White-Copper Core | Traverse the real floor line and the last moving layers of the tunnel. |
+| 14 | 348.350 | Breach to Open Space | Return near the disk before pulling into a high far-side panorama. |
+| 15 | 400.900 | Last Light | Recede until the disk is small against a sparse star field. |
+
+In the fixed five-second Cold Eclipse, the actual warm inner and outer stream shapes turn at 32°/s and 27°/s, respectively. Their differential motion is separate from the bounded advected medium. The camera and its optical properties do not change in that window.
+
+Cuts are on measured short-window rising features in the exact procedural score. This is not a BPM or instrument-transcription claim. The film ends naturally on exclusive sample **21,702,113** with no coda, mute tail or reused recording.
+
+## Verification and performance boundaries
+
+`python project.py check black-hole-gargantua.nwgraph` admits all three linked films, checks the exact score and scene cut ledger, validates the canonical window, measures the ship motion from its full world transforms and checks actual signed distances in the fractal. The ordinary test suite also saves edits through Studio and reopens the parent; it proves an editable work rather than a static render.
+
+Use the stock Common D3D12 FL12_0/SM6_0 release. Its finite scene bounds, shared SDF definitions, prepared Common BVH and bounded participating volumes avoid per-shot EXEs or unbounded ray work. The native volume cost is bounded separately from opaque geometry; having GPU DXR capability does not automatically optimize noise integration. A physical measurement plan and clear limits are in [the evidence notes](evidence/README.md). No unmeasured RTX frame-rate or presentation claims are made here.

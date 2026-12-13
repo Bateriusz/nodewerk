@@ -9,12 +9,26 @@ node clock nw.film.clock@1.0.0 frequency=initialization residency=logical
 
 node start nw.film.clip_begin@1.0.0 frequency=initialization residency=logical
 
-node horizon nw.film.clip@1.0.0 frequency=initialization residency=logical
-  param label "Gargantua"
+node across-the-current nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param label "Across The Current"
   param production "horizon.nwgraph"
-  param duration 21702113
+  param duration 10444800
   param local_start 0
   input previous start.out
+
+node the-lattice nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param label "The Lattice"
+  param production "labyrinth.nwgraph"
+  param duration 6276000
+  param local_start 0
+  input previous across-the-current.out
+
+node afterlight nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param label "Afterlight"
+  param production "afterlight.nwgraph"
+  param duration 4981313
+  param local_start 0
+  input previous the-lattice.out
 
 node no_titles nw.film.title_begin@1.0.0 frequency=initialization residency=logical
 
@@ -24,13 +38,15 @@ node music nw.film.score@1.0.0 frequency=initialization residency=logical
 
 node film nw.film.compose@1.0.0 frequency=initialization residency=logical
   input clock clock.out
-  input clips horizon.out
+  input clips afterlight.out
   input titles no_titles.out
   input score music.out
 
 layout clock 0 0
 layout start 0 120
-layout horizon 280 120
+layout across-the-current 240 120
+layout the-lattice 500 120
+layout afterlight 740 120
 layout no_titles 0 240
 layout music 0 360
 layout film 560 120

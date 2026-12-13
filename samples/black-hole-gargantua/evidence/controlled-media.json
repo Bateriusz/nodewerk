@@ -1,0 +1,142 @@
+{
+  "profile": "stock Studio CPU oracle; sequential process CPU time per frame and shared raster",
+  "extent": [
+    96,
+    54
+  ],
+  "input_visual_sha256": "c79e2b010afaf1e6dd9e9a34b80fac1dc14d0f3f2b7dca23835b598cc88e375b",
+  "cases": [
+    {
+      "tick": 1555200,
+      "stock": {
+        "cpu_s": 2.083,
+        "rgb_bytes_sha256": "0d66270688d52224c0a94cb037b9ed29075f9a25977091a9200ffe659b80419e",
+        "rays": 5184,
+        "interval_tests": 10368,
+        "intersecting_rays": 4465,
+        "occupied_segments": 8972,
+        "steps": 50028,
+        "density_samples": 57498
+      },
+      "tests": {
+        "off": {
+          "cpu_s": 0.895,
+          "rgb_bytes_sha256": "7978af65f52bc5d5ceb8e50869b84cd0835c9917c0001081ebc919f6c8f87cd6",
+          "rays": 0,
+          "interval_tests": 0,
+          "intersecting_rays": 0,
+          "occupied_segments": 0,
+          "steps": 0,
+          "density_samples": 0,
+          "mean_abs_rgb": 0.0473026,
+          "p95_abs_rgb": 0.1875265,
+          "max_abs_rgb": 0.3220339,
+          "same_opaque_depth": true
+        },
+        "coarse": {
+          "cpu_s": 1.869,
+          "rgb_bytes_sha256": "cac2ecfcf65f0d2e9cc4b1778acbd6548e9384635d48347d101b5b28c512cb2e",
+          "rays": 5184,
+          "interval_tests": 10368,
+          "intersecting_rays": 4465,
+          "occupied_segments": 8972,
+          "steps": 35758,
+          "density_samples": 41126,
+          "mean_abs_rgb": 0.0015455,
+          "p95_abs_rgb": 0.0080133,
+          "max_abs_rgb": 0.0319651,
+          "same_opaque_depth": true
+        }
+      }
+    },
+    {
+      "tick": 3784800,
+      "stock": {
+        "cpu_s": 3.265,
+        "rgb_bytes_sha256": "18e3e50a3ceb15d848c505296b2e0c0b0c3e2c0f35cf23759f4fc4af661f4df3",
+        "rays": 5184,
+        "interval_tests": 10368,
+        "intersecting_rays": 3131,
+        "occupied_segments": 4890,
+        "steps": 102821,
+        "density_samples": 113390
+      },
+      "tests": {
+        "off": {
+          "cpu_s": 1.151,
+          "rgb_bytes_sha256": "b76d1d5488ae0dd46d63b6e7309b16597c5b8852c60e22eca22195559524c859",
+          "rays": 0,
+          "interval_tests": 0,
+          "intersecting_rays": 0,
+          "occupied_segments": 0,
+          "steps": 0,
+          "density_samples": 0,
+          "mean_abs_rgb": 0.0569114,
+          "p95_abs_rgb": 0.3184272,
+          "max_abs_rgb": 0.6581964,
+          "same_opaque_depth": true
+        },
+        "coarse": {
+          "cpu_s": 2.744,
+          "rgb_bytes_sha256": "447857f30d76705f15f1fa9726ca4593f9b65bf7c976c6cd15e8586c4aec917d",
+          "rays": 5184,
+          "interval_tests": 10368,
+          "intersecting_rays": 3131,
+          "occupied_segments": 4890,
+          "steps": 70967,
+          "density_samples": 78309,
+          "mean_abs_rgb": 0.0001343,
+          "p95_abs_rgb": 0.0007474,
+          "max_abs_rgb": 0.0048308,
+          "same_opaque_depth": true
+        }
+      }
+    },
+    {
+      "tick": 6528000,
+      "stock": {
+        "cpu_s": 3.974,
+        "rgb_bytes_sha256": "45bfca5b3d9db39fc53c65c10423b20b07d72d0ca74f9bd1212e8f7de242fc45",
+        "rays": 5184,
+        "interval_tests": 10368,
+        "intersecting_rays": 3012,
+        "occupied_segments": 5165,
+        "steps": 85919,
+        "density_samples": 95879
+      },
+      "tests": {
+        "off": {
+          "cpu_s": 2.149,
+          "rgb_bytes_sha256": "cce628f1f791a22e0300db57d03e06feee14c8ada6b35eb8946d4c4b3aeac103",
+          "rays": 0,
+          "interval_tests": 0,
+          "intersecting_rays": 0,
+          "occupied_segments": 0,
+          "steps": 0,
+          "density_samples": 0,
+          "mean_abs_rgb": 0.058817,
+          "p95_abs_rgb": 0.2972097,
+          "max_abs_rgb": 0.5980402,
+          "same_opaque_depth": true
+        },
+        "coarse": {
+          "cpu_s": 3.119,
+          "rgb_bytes_sha256": "2564d4fddf6c2c87e33cf2408fffa4a3f7196608bb04c48c27fa5d54140cfb7a",
+          "rays": 5184,
+          "interval_tests": 10368,
+          "intersecting_rays": 3012,
+          "occupied_segments": 5165,
+          "steps": 59454,
+          "density_samples": 66430,
+          "mean_abs_rgb": 0.0001844,
+          "p95_abs_rgb": 0.0009857,
+          "max_abs_rgb": 0.007769,
+          "same_opaque_depth": true
+        }
+      }
+    }
+  ],
+  "stock_step": 0.15,
+  "exploratory_coarse_step": 0.22,
+  "measurement_sdk_commit": "5dce424e69bc19c315c2ebfa5eba9ee079386430"
+}

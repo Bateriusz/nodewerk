@@ -1,75 +1,1855 @@
-[
-  {
-    "kind": "actual Nodewerk CPU film evidence, display-encoded without audio; not a runtime asset",
-    "dimensions": [
-      384,
-      216
-    ],
-    "frames": 120,
-    "fps": 24,
-    "first_tick": 3537600,
-    "last_tick": 3775600,
-    "end_exclusive": 3777600,
-    "picture_stream_sha256": "c6ad6b86b49c2d628e8b747fcca15fbd713414dfdb9b238ee599bdf7b7a47f09",
-    "unique_frame_hashes": 120,
-    "min_adjacent_frame_mean_absolute_rgb_change_8bit": 0.010762281378600823,
-    "file": "canonical-motion.mp4",
-    "encoded_sha256": "a663a316ccda3a4e487fa6abab9e4e673f5d9e3a3a46a245c07723b3e0e60b84",
-    "independently_rerendered_identical_ppm": {
-      "frame-03537600.ppm": "54d8b2393826ebeb7bfe7351ff729dc0285717b177b30d3b467abc38054c1d52",
-      "frame-03657600.ppm": "30b9d0a02341c95762fc974139430260f7f47b0adb19711cddb14226a9f3c7c0",
-      "frame-03775600.ppm": "606e625058e03cff1312822163df25a95b7d370bbb7ef0e34198bd5342d735f2"
+{
+  "basis": "Stock Nodewerk Studio CPU oracle. Low raster procedural motion inspection, not native playback.",
+  "renderer_sdk_commit": "5dce424e69bc19c315c2ebfa5eba9ee079386430",
+  "visual_shot_receipts": [
+    {
+      "asset": "aster-flyby.mp4",
+      "sha256": "0342eaa5a265108979ea27535d6189b736f4a8638b51692baf88e17044ce2134",
+      "fps": 12,
+      "inspection_raster": [
+        160,
+        90
+      ],
+      "graph_sha256_by_name": {
+        "horizon.nwgraph": "c79e2b010afaf1e6dd9e9a34b80fac1dc14d0f3f2b7dca23835b598cc88e375b"
+      },
+      "sample_clock_hz": 48000,
+      "frames": 43,
+      "first_sample": 6470400,
+      "last_sample": 6638400,
+      "presents_encoded_by_native_player": false,
+      "source_audio_present": false,
+      "samples": [
+        {
+          "tick": 6470400,
+          "local_tick": 6470400,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "8290e4809617dd2b28d283ed72214ac32f868ffabe623ca0f8b8342dadffdd10"
+        },
+        {
+          "tick": 6474400,
+          "local_tick": 6474400,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "5f6b927e68b9f05d90d9320ce14468117024c4932c0b2145ba6b2efe7fea3b65"
+        },
+        {
+          "tick": 6478400,
+          "local_tick": 6478400,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "2579b63e80e9504f515874534c4a447e45500f805e3983fd0214f8b94484a432"
+        },
+        {
+          "tick": 6482400,
+          "local_tick": 6482400,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "8ee59b79baf028ad2e2cc6239e3fcfe3b723ba9bd7bc890d50b8712d07838027"
+        },
+        {
+          "tick": 6486400,
+          "local_tick": 6486400,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "1692dc013138c921087731269ddcdec6b659d38b36cd3938ac481ade22a5b2cc"
+        },
+        {
+          "tick": 6490400,
+          "local_tick": 6490400,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "7f88245e358870146675fd84071b95bbbe38e390da8e2a848ac451d6f2c0b12e"
+        },
+        {
+          "tick": 6494400,
+          "local_tick": 6494400,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "a0a1f2e2c89487b2018bd64f5933ae53650d942f705821922611de88142cd4b2"
+        },
+        {
+          "tick": 6498400,
+          "local_tick": 6498400,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "f7ad63f7535c07761aea3c332809d21feaf75b557f2e44351ae123990cb9573c"
+        },
+        {
+          "tick": 6502400,
+          "local_tick": 6502400,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "b97a72a89c1f1982c1949eda7a3405a5d6cc0dd2088af7cdaf55ae3222364368"
+        },
+        {
+          "tick": 6506400,
+          "local_tick": 6506400,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "ab220f5acc596e642482398c3bb0a21b045f73bea83429b4bf44ab79a2ddcb50"
+        },
+        {
+          "tick": 6510400,
+          "local_tick": 6510400,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "1e17f670044e213efc84d2be8251a23708d742fdfccd28c970d97a304755d8ba"
+        },
+        {
+          "tick": 6514400,
+          "local_tick": 6514400,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "af2271fd9d1b1374389e22fe18d4ee442a131a04935a9281118d5b6d783d1e4e"
+        },
+        {
+          "tick": 6518400,
+          "local_tick": 6518400,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "ce1bfd2f67c5217fdf6aac6b6c1299fbe87934d425c0036c1fcfb6467d2cca42"
+        },
+        {
+          "tick": 6522400,
+          "local_tick": 6522400,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "6b0bcdd4c6a9b0afad1359bd7629861b998f7844e5bda6e8fd978ec58379bb2d"
+        },
+        {
+          "tick": 6526400,
+          "local_tick": 6526400,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "b41b4bed9868348326340c77925b97853016485e2176c61f319f4fc416aafe3f"
+        },
+        {
+          "tick": 6530400,
+          "local_tick": 6530400,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "25497b62d60c61ef14ec1ef86b49f33ee027a999252ca27e26de085a2d250be8"
+        },
+        {
+          "tick": 6534400,
+          "local_tick": 6534400,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "185bdf574b3c85538b6c3cefce38be05dc6f0e17fd63e728290b2d696061165f"
+        },
+        {
+          "tick": 6538400,
+          "local_tick": 6538400,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "81a637875911606dbab38dc0f365d6740fefd559c32819865991d16958e6d4ab"
+        },
+        {
+          "tick": 6542400,
+          "local_tick": 6542400,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "d4049dacccc49e48d3f38e24bcc0adec93ed5da554474bd483e221956b541215"
+        },
+        {
+          "tick": 6546400,
+          "local_tick": 6546400,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "37aa72d9e3eb197a2a27cb42894d457e4f8745b2b0370de311b041e815e611a5"
+        },
+        {
+          "tick": 6550400,
+          "local_tick": 6550400,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "bd60fb8fcbab760a772cdb00e6374a677c110feae527ae6586b91bad4eb344ae"
+        },
+        {
+          "tick": 6554400,
+          "local_tick": 6554400,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "b02ea46014b0551d8a89a681ee5bdf4184ed0f54dcdcd02663320008dc496318"
+        },
+        {
+          "tick": 6558400,
+          "local_tick": 6558400,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "97394ed6b58c016d049c2a7a3aa990f367386456d5dfcedc8b842f428dd67edb"
+        },
+        {
+          "tick": 6562400,
+          "local_tick": 6562400,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "9099636683fe7ab276c7d3039cfefc7e84073e6a6b90893600d81ebc27cd9e34"
+        },
+        {
+          "tick": 6566400,
+          "local_tick": 6566400,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "bc39e2758fc67d65a89e58b5cff102a9533dc917239c16f32aa5894e2f823fc0"
+        },
+        {
+          "tick": 6570400,
+          "local_tick": 6570400,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "24faaa2cd4ed7a0d08549bbcf1d4284b72fd0c4faae91d1644d1215574ece56f"
+        },
+        {
+          "tick": 6574400,
+          "local_tick": 6574400,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "81537bd1807d129a14e5dd8d6cb0399450c5998404d2d1d05c08153996378345"
+        },
+        {
+          "tick": 6578400,
+          "local_tick": 6578400,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "2501ffca33418a08cb960cffd3484327605583ecd4d7bf8c6a0869e7217a42b2"
+        },
+        {
+          "tick": 6582400,
+          "local_tick": 6582400,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "361ae146de0a63c8d276033c03c05ff06e4bac20491b1bb5842e778d50b6b030"
+        },
+        {
+          "tick": 6586400,
+          "local_tick": 6586400,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "2a12869505826fbc11d9115ef70ba4141a7c3dd4da74230f980650a97897f3c9"
+        },
+        {
+          "tick": 6590400,
+          "local_tick": 6590400,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "3e2696d37a8f21ed408bfb8ee25754951c0759cfc5ce23da9d30a2a1a75a5ec2"
+        },
+        {
+          "tick": 6594400,
+          "local_tick": 6594400,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "bde14a5c75116658469117494a253e63fe86df2ec53c995f25b3ad374c651204"
+        },
+        {
+          "tick": 6598400,
+          "local_tick": 6598400,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "944db92980ebae982a0c11093f8a84a7e16eafe3772923b032861704621a0bff"
+        },
+        {
+          "tick": 6602400,
+          "local_tick": 6602400,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "40a39c554e927bc4e133a5a8f338d075c3496e26e3b06fa47681bed9a8d22824"
+        },
+        {
+          "tick": 6606400,
+          "local_tick": 6606400,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "150ad3af897bde7366b3715efed0dd85d49a4ba1efb209d18db17e09f0939f80"
+        },
+        {
+          "tick": 6610400,
+          "local_tick": 6610400,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "12a38ae153f53ed4674c1c29e9f31d4f29f04f97d58f64f7b1f0933cbdbb4ed6"
+        },
+        {
+          "tick": 6614400,
+          "local_tick": 6614400,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "aff7d4524f2a3ae948341c06c69928b0dbebbdca9f5a8d2e0df20252325f416f"
+        },
+        {
+          "tick": 6618400,
+          "local_tick": 6618400,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "a0bfdafdb564d8bb5d7f1d456f605ae85684ded95e5ddbe33b9ed0995ce10c2c"
+        },
+        {
+          "tick": 6622400,
+          "local_tick": 6622400,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "2260342d606268519053cf3d127d99cb05005b9125aa28ff5bc094e25c6f9688"
+        },
+        {
+          "tick": 6626400,
+          "local_tick": 6626400,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "76ef82a60d02add063eca89e3077147a2bee398f063769a5ad82599ecd8e62d9"
+        },
+        {
+          "tick": 6630400,
+          "local_tick": 6630400,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "ad33fad68d09cc1f179f8b8e723581a5ee90945dba9d96198bc2f73f85aecd2c"
+        },
+        {
+          "tick": 6634400,
+          "local_tick": 6634400,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "bdd383e27791006869c773c685cb79104155ef0c418f8eb62339d12202dde237"
+        },
+        {
+          "tick": 6638400,
+          "local_tick": 6638400,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "1a8c71a004c8fe3a79d0f19d1a88e7384ab46f50d472898997c74121d7c605c9"
+        }
+      ]
+    },
+    {
+      "asset": "far-image.mp4",
+      "sha256": "6d694034a97e622d5218bac382ef28d038be85a9f8e40dd6eecf958b8a8fd768",
+      "fps": 12,
+      "inspection_raster": [
+        160,
+        90
+      ],
+      "graph_sha256_by_name": {
+        "horizon.nwgraph": "c79e2b010afaf1e6dd9e9a34b80fac1dc14d0f3f2b7dca23835b598cc88e375b"
+      },
+      "sample_clock_hz": 48000,
+      "frames": 36,
+      "first_sample": 2820072,
+      "last_sample": 2960072,
+      "presents_encoded_by_native_player": false,
+      "source_audio_present": false,
+      "samples": [
+        {
+          "tick": 2820072,
+          "local_tick": 2820072,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "f96d127da437afec479a9206a868cf058133897e157d3ea1483fd77a6e30e092"
+        },
+        {
+          "tick": 2824072,
+          "local_tick": 2824072,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "65b0e522ca7a2c92a93717c8cfeadc44250f54a87ff0a348e7b725b685967393"
+        },
+        {
+          "tick": 2828072,
+          "local_tick": 2828072,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "e10346856d135bfb26af62b69ae1001c2df67148a215546eccd715be6fbf682a"
+        },
+        {
+          "tick": 2832072,
+          "local_tick": 2832072,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "ff8617c3b321064c2f2c4fadd530ef1fdea94f5ccbb505d5a2778fb19ccc31cf"
+        },
+        {
+          "tick": 2836072,
+          "local_tick": 2836072,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "d899902d4bbefb24a41be277c1f27d2af950db578bcd4b037c86b075a15cdc3b"
+        },
+        {
+          "tick": 2840072,
+          "local_tick": 2840072,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "95c4d35a1acf56b16e84bcca59583464187fa1a355690e8360223ef407b16650"
+        },
+        {
+          "tick": 2844072,
+          "local_tick": 2844072,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "d4a42695bfedfeea1414cc8a8b1dc8d61b5d1a9e6095bf315b18642b9a570f5f"
+        },
+        {
+          "tick": 2848072,
+          "local_tick": 2848072,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "4a8c3a1de6705fb3846aefef3c9a48dd871e88605b4af93611913814284dcdb0"
+        },
+        {
+          "tick": 2852072,
+          "local_tick": 2852072,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "df04d08778403684bce76ae5494ffa4d38ffcbc5a8bfe107bd39842ad62a17c3"
+        },
+        {
+          "tick": 2856072,
+          "local_tick": 2856072,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "bf3a482ab8545be287c4eefce803c28f58f28aee7eeae78dc3d737b6d7595347"
+        },
+        {
+          "tick": 2860072,
+          "local_tick": 2860072,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "cf1efd0e6214a3197566e75452d17ad9b6f5c4ff3e1d331be2722c6483e0c1fc"
+        },
+        {
+          "tick": 2864072,
+          "local_tick": 2864072,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "1f2546cce62094a6f3abf74abdcd542a48ce9039de80c247c6e31b29ee5b730d"
+        },
+        {
+          "tick": 2868072,
+          "local_tick": 2868072,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "4448899c3bd300551c2ce28be7c877acf1fb94c0a3d517f021b47c0e454ab8cc"
+        },
+        {
+          "tick": 2872072,
+          "local_tick": 2872072,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "c5e19801288af8375dcc49743858f2e410b7a58fe61520a6f5e06c03ae82b4ad"
+        },
+        {
+          "tick": 2876072,
+          "local_tick": 2876072,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "6349ee3aa69b410dca48e2819e65faf07f0fe063b528dd256365d8b91382e1df"
+        },
+        {
+          "tick": 2880072,
+          "local_tick": 2880072,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "597ce3e0023c9c0786fd8c791f1486f34b6cffe97caf5b681126e94c866a1c2d"
+        },
+        {
+          "tick": 2884072,
+          "local_tick": 2884072,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "af4b24e3a0776667d9a40c0bbf9aa4110d6cbe812133dac4ce22e4659a2fcad3"
+        },
+        {
+          "tick": 2888072,
+          "local_tick": 2888072,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "698b960a1c37c26c6d6e5293dc6deb937f2b5a66ad3a7ce6dc912d57655bf21b"
+        },
+        {
+          "tick": 2892072,
+          "local_tick": 2892072,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "4f74be2852f40640434b39fc5fbedef2d1e7dc118f57b6c7b2698151d2cbb8a6"
+        },
+        {
+          "tick": 2896072,
+          "local_tick": 2896072,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "b3364466e752974e2e9c838901fd90a74f00e317f95bbe72aa18716e0dc7d0ce"
+        },
+        {
+          "tick": 2900072,
+          "local_tick": 2900072,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "c59c7bd351991509a81b8d3c784515a6bad62d3950c0c4d9d3b89d05963ee4e2"
+        },
+        {
+          "tick": 2904072,
+          "local_tick": 2904072,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "df0a58ed2e4ec690d3d0263c3a7bdc1ade686857305160f12b1c1160b96a6f0d"
+        },
+        {
+          "tick": 2908072,
+          "local_tick": 2908072,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "0ad5b1a0a866d6f8cd616aa33a68ec56d526dd72e65807361ce7432f421fce6a"
+        },
+        {
+          "tick": 2912072,
+          "local_tick": 2912072,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "177f27071987f6bbd8a43bc737a48768356e0c9a60bc67315de9d529753380f1"
+        },
+        {
+          "tick": 2916072,
+          "local_tick": 2916072,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "59bdd70adb068cfafe149e2c6fc92d073289ccb9379048ebeaa04e3d14c2c02a"
+        },
+        {
+          "tick": 2920072,
+          "local_tick": 2920072,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "90ba8252f46b5fde43153a63d1442a34add5f5255aa13c1c45fce4cd61c5db86"
+        },
+        {
+          "tick": 2924072,
+          "local_tick": 2924072,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "389d184fefa72d1c97b7f76bd6308dc6e3b62c0bb233d485a32256d93e912e74"
+        },
+        {
+          "tick": 2928072,
+          "local_tick": 2928072,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "2a98128083a405dd7cf5e2fecfe0f4a826ea2a1e84e25587947234976348e96c"
+        },
+        {
+          "tick": 2932072,
+          "local_tick": 2932072,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "56d0f23ec189398a0fa006af2aa0e74c6bf1d40b12ee2254bd74edf3d2abb55b"
+        },
+        {
+          "tick": 2936072,
+          "local_tick": 2936072,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "97b43ffcbdfe28a7fa4fa2c43734792fa509aea211dd6866c3309824d7be054b"
+        },
+        {
+          "tick": 2940072,
+          "local_tick": 2940072,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "850d68c3cc3d1d920aa5d0c2a0256fe2e90ae535f7aae7e5342eef3321336cb2"
+        },
+        {
+          "tick": 2944072,
+          "local_tick": 2944072,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "901b134c96ce9450845c545c7bee6339aba458e84779a44fefa1e91314d102ec"
+        },
+        {
+          "tick": 2948072,
+          "local_tick": 2948072,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "ffaf70a62fb3e82f170c30be5d87ce06b35df70782d6125bbf6919cd14b4f2ca"
+        },
+        {
+          "tick": 2952072,
+          "local_tick": 2952072,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "74a297708a382014ab51a992e90d33d1d5731a52dd1bb5f3b06192d8934648d1"
+        },
+        {
+          "tick": 2956072,
+          "local_tick": 2956072,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "33620e8f5f50fa5bf43bc893a448889696876a28a633e676aa876f8ebebc7a03"
+        },
+        {
+          "tick": 2960072,
+          "local_tick": 2960072,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "59a97c6b36b1a6919aec2258f2ea12912320f7f15f85cd5869a1d060bd33bd52"
+        }
+      ]
+    },
+    {
+      "asset": "nested-throat.mp4",
+      "sha256": "781d27247c7deb3d27518aa8c787cfa23730c1de5cef99146c362d0769d5abf0",
+      "fps": 8,
+      "inspection_raster": [
+        160,
+        90
+      ],
+      "graph_sha256_by_name": {
+        "labyrinth.nwgraph": "2284505cc81ed60d90c7fef8f53b83338a581e95182b7edeca9aa0622a622a67"
+      },
+      "sample_clock_hz": 48000,
+      "frames": 32,
+      "first_sample": 13145568,
+      "last_sample": 13331568,
+      "presents_encoded_by_native_player": false,
+      "source_audio_present": false,
+      "samples": [
+        {
+          "tick": 13145568,
+          "local_tick": 2700768,
+          "source": "labyrinth.nwgraph",
+          "rgb_sha256": "373155d15b2c0455424d2d4536eed085a7694b2ee6deb010deb79a2f938504d0"
+        },
+        {
+          "tick": 13151568,
+          "local_tick": 2706768,
+          "source": "labyrinth.nwgraph",
+          "rgb_sha256": "86854affacbfe8389ef39ae27a0c645888c8f80b6990213ea69b10489bd9a151"
+        },
+        {
+          "tick": 13157568,
+          "local_tick": 2712768,
+          "source": "labyrinth.nwgraph",
+          "rgb_sha256": "e2250a7d164de985fd7a30dd02f5f00ca6a28689f5831e3b0dc9d89287daff72"
+        },
+        {
+          "tick": 13163568,
+          "local_tick": 2718768,
+          "source": "labyrinth.nwgraph",
+          "rgb_sha256": "13003ba9fb9c44b8b0103db9e6cd49336b9964a3ff6b41b5ab9d04172b5c0359"
+        },
+        {
+          "tick": 13169568,
+          "local_tick": 2724768,
+          "source": "labyrinth.nwgraph",
+          "rgb_sha256": "b5e735807d70ad6fb4711a711d01bb0cb64ccfd153e6c3424b0a68993bdeded9"
+        },
+        {
+          "tick": 13175568,
+          "local_tick": 2730768,
+          "source": "labyrinth.nwgraph",
+          "rgb_sha256": "4e30881e7c298b14b466eeca3da7d4bdf4810bd600507566597f48bb75846a86"
+        },
+        {
+          "tick": 13181568,
+          "local_tick": 2736768,
+          "source": "labyrinth.nwgraph",
+          "rgb_sha256": "76c3eec9a9eaa858e5f6a1ef55d8f9394fba8ac46a3a2a6a65cef0058346c8cb"
+        },
+        {
+          "tick": 13187568,
+          "local_tick": 2742768,
+          "source": "labyrinth.nwgraph",
+          "rgb_sha256": "6b093de24ec1a629684509ce4b923d56f62ddccd38aa9f935d7977c63490944b"
+        },
+        {
+          "tick": 13193568,
+          "local_tick": 2748768,
+          "source": "labyrinth.nwgraph",
+          "rgb_sha256": "7ecb4a673607372cf609d00a896acf5042b167d5ea9af3236f93e8676c65b16b"
+        },
+        {
+          "tick": 13199568,
+          "local_tick": 2754768,
+          "source": "labyrinth.nwgraph",
+          "rgb_sha256": "2dea51f63ff30917e2a8090fa64048eb78722426b7660939158f77efb4a64070"
+        },
+        {
+          "tick": 13205568,
+          "local_tick": 2760768,
+          "source": "labyrinth.nwgraph",
+          "rgb_sha256": "2df94ed07e596583662828d9e8ef644bbfb7c47a8f458ea214d57508b490ea9b"
+        },
+        {
+          "tick": 13211568,
+          "local_tick": 2766768,
+          "source": "labyrinth.nwgraph",
+          "rgb_sha256": "5c3edf056b336c1a7be627c788dd295f75eda991d7e38e1dd5eb0956649672bf"
+        },
+        {
+          "tick": 13217568,
+          "local_tick": 2772768,
+          "source": "labyrinth.nwgraph",
+          "rgb_sha256": "369b95ad3572292e206dcfd734d06cee63d191598ea96a9d8ecb98de47c641fb"
+        },
+        {
+          "tick": 13223568,
+          "local_tick": 2778768,
+          "source": "labyrinth.nwgraph",
+          "rgb_sha256": "97b6bc0709bf2cc0be0df4f9d65caf4256e1ce0206b6e9d8a0bec0640b71badc"
+        },
+        {
+          "tick": 13229568,
+          "local_tick": 2784768,
+          "source": "labyrinth.nwgraph",
+          "rgb_sha256": "4184e4e60f12af3bef928ef72c49fccb415f10882b88584dcaba7edb3da02258"
+        },
+        {
+          "tick": 13235568,
+          "local_tick": 2790768,
+          "source": "labyrinth.nwgraph",
+          "rgb_sha256": "e4cd051aea15b560cd35da17ae6e03012115a947e94753ca439906e8c6d89719"
+        },
+        {
+          "tick": 13241568,
+          "local_tick": 2796768,
+          "source": "labyrinth.nwgraph",
+          "rgb_sha256": "865735feb6445cf98620d5f7d8037361ad637e3f16f8e230948b73cc31b20114"
+        },
+        {
+          "tick": 13247568,
+          "local_tick": 2802768,
+          "source": "labyrinth.nwgraph",
+          "rgb_sha256": "962e9a585ab0612008f7923741166a871d4190809edf5d71a2f77732d488a6fd"
+        },
+        {
+          "tick": 13253568,
+          "local_tick": 2808768,
+          "source": "labyrinth.nwgraph",
+          "rgb_sha256": "416be43f897d8b78682051672d93e868699c8ad7382212e1312802fc8f39dc48"
+        },
+        {
+          "tick": 13259568,
+          "local_tick": 2814768,
+          "source": "labyrinth.nwgraph",
+          "rgb_sha256": "122c03193f0a213b39f296ec56798c147dc4e82f2d5f539c6cdbb0a2de87c955"
+        },
+        {
+          "tick": 13265568,
+          "local_tick": 2820768,
+          "source": "labyrinth.nwgraph",
+          "rgb_sha256": "100f3ba964b5388d8eafd62e45d361801efd26a369f5ff1f2970623efff860f8"
+        },
+        {
+          "tick": 13271568,
+          "local_tick": 2826768,
+          "source": "labyrinth.nwgraph",
+          "rgb_sha256": "8ffd3d145d3df0679841b1123e30c01843f7f2991ba760d60fb0bd37b4a8a42f"
+        },
+        {
+          "tick": 13277568,
+          "local_tick": 2832768,
+          "source": "labyrinth.nwgraph",
+          "rgb_sha256": "e5dd546a2966b491bec4179cd9b7dae355673d3df16e790c5b2ca0f3c33fef66"
+        },
+        {
+          "tick": 13283568,
+          "local_tick": 2838768,
+          "source": "labyrinth.nwgraph",
+          "rgb_sha256": "c2e3d378472d8ec518d802512cae4e7b0721b48e9bf52d44538920db6d5b64db"
+        },
+        {
+          "tick": 13289568,
+          "local_tick": 2844768,
+          "source": "labyrinth.nwgraph",
+          "rgb_sha256": "f3ac946a51dbb1703d87dd1df7548be9bed9d8d5775bf89119e48412f37462de"
+        },
+        {
+          "tick": 13295568,
+          "local_tick": 2850768,
+          "source": "labyrinth.nwgraph",
+          "rgb_sha256": "9850184eed73e5a56bd3afb4168af1d3253ef63e94157641ce8ec19e74ea3928"
+        },
+        {
+          "tick": 13301568,
+          "local_tick": 2856768,
+          "source": "labyrinth.nwgraph",
+          "rgb_sha256": "e11940067377b95d9afc76ebcada91f32cc1910917ed3b976c9b245b22c496e9"
+        },
+        {
+          "tick": 13307568,
+          "local_tick": 2862768,
+          "source": "labyrinth.nwgraph",
+          "rgb_sha256": "9ac48b4321935237760b1ed6eb9c3eed8a9b3885b260157ee1f1d24cd80969c9"
+        },
+        {
+          "tick": 13313568,
+          "local_tick": 2868768,
+          "source": "labyrinth.nwgraph",
+          "rgb_sha256": "3f2ea35ca3b80fcfef2a56523dac75b09a9f4647d7d4fd85804957c6ebcd9336"
+        },
+        {
+          "tick": 13319568,
+          "local_tick": 2874768,
+          "source": "labyrinth.nwgraph",
+          "rgb_sha256": "5665bceb7eb506d0c88ba1c9bbd485534645853e241fc0ab67119b9c1fab4555"
+        },
+        {
+          "tick": 13325568,
+          "local_tick": 2880768,
+          "source": "labyrinth.nwgraph",
+          "rgb_sha256": "13010b7eb31bdecd964f84238b3d3898f6ccd0f53acaf70a07aae266c4a992f9"
+        },
+        {
+          "tick": 13331568,
+          "local_tick": 2886768,
+          "source": "labyrinth.nwgraph",
+          "rgb_sha256": "8de69fc2efb68286af5f6876e3874086afe02b3bcc4296e147ddc7f06ca70df8"
+        }
+      ]
+    },
+    {
+      "asset": "canonical-window.mp4",
+      "sha256": "eb1832541abd3bcacfe82ffc30f06e2d639fe975a6cdfc69e323052826190e98",
+      "fps": 24,
+      "inspection_raster": [
+        128,
+        72
+      ],
+      "graph_sha256_by_name": {
+        "horizon.nwgraph": "c79e2b010afaf1e6dd9e9a34b80fac1dc14d0f3f2b7dca23835b598cc88e375b"
+      },
+      "sample_clock_hz": 48000,
+      "frames": 120,
+      "first_sample": 3604800,
+      "last_sample": 3842800,
+      "presents_encoded_by_native_player": false,
+      "source_audio_present": false,
+      "samples": [
+        {
+          "tick": 3604800,
+          "local_tick": 3604800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "cafcf4574a33337bb70698af3665f944833498d63990f8b4dda9a073f8f0183f"
+        },
+        {
+          "tick": 3606800,
+          "local_tick": 3606800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "fdb4ffbf1f306489d8f03c21ac67303d6cca04ef1233b8427e5c0feb28e55970"
+        },
+        {
+          "tick": 3608800,
+          "local_tick": 3608800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "19a21b845e76ad397eb5ec9c1518baa06e0fb7160f240c446ad868a1a3df5767"
+        },
+        {
+          "tick": 3610800,
+          "local_tick": 3610800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "e346e441440e438850eb9cefb24b760f483dadaf4a5d578bb0780fc53f4b8232"
+        },
+        {
+          "tick": 3612800,
+          "local_tick": 3612800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "e9c6171fbc8f6465b27cdb6b084d80c8c1549cea297321f70c7818b4ed075922"
+        },
+        {
+          "tick": 3614800,
+          "local_tick": 3614800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "6080449f7c1a2d1173af74698d08e119966cffaf1d3fa4557c49efd5f85cb9bc"
+        },
+        {
+          "tick": 3616800,
+          "local_tick": 3616800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "5e777f1cc2244dffda74dc7169dac2bb72a6c0b3ae023368bb78ef7e59687058"
+        },
+        {
+          "tick": 3618800,
+          "local_tick": 3618800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "bafd37a84dd041e0ff06bfe948089a35da23129ef9b417277fd471989e2bc1de"
+        },
+        {
+          "tick": 3620800,
+          "local_tick": 3620800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "13dc1449eae98c64371f6f040fb8a461cd8b6ec3caef32218469a003de719036"
+        },
+        {
+          "tick": 3622800,
+          "local_tick": 3622800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "33674a4a438f02509f3e39280a5370f50dcff6b9344f2b01ef763a78897cde16"
+        },
+        {
+          "tick": 3624800,
+          "local_tick": 3624800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "a94a15326bb93e2a30623ced65ca65431d4980b31fdaa4cc5d17351adfa9f694"
+        },
+        {
+          "tick": 3626800,
+          "local_tick": 3626800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "e41b8d1936432af01f4b35c488c9e0d989ebf5d8449c8212060b4914103f0ccd"
+        },
+        {
+          "tick": 3628800,
+          "local_tick": 3628800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "5984d4ad6b29dc8a4f82713bbb704b59825e384c46c668807a871e87c9442810"
+        },
+        {
+          "tick": 3630800,
+          "local_tick": 3630800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "6650319ff2ff6620d7bda37dd8749ca535b244a88f7a2c39b6a5eb69dfe7a55e"
+        },
+        {
+          "tick": 3632800,
+          "local_tick": 3632800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "83ff333044a379cbef79691cf9048bc82419c38d8738aa693cf4999f8862432f"
+        },
+        {
+          "tick": 3634800,
+          "local_tick": 3634800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "71ba4d4d6fa0a4e3ea5eb10702941c1ce0e8c185f2980ebeb1addcc78c7e4b75"
+        },
+        {
+          "tick": 3636800,
+          "local_tick": 3636800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "af2644dae1226f0e9fc04ff8a341ea3a4aa43819fc64fd9906f99566d89b390b"
+        },
+        {
+          "tick": 3638800,
+          "local_tick": 3638800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "3690302f898f3bc0f4359698fdca152b808cb7bd8e23f6b69d72b3b9f597be5e"
+        },
+        {
+          "tick": 3640800,
+          "local_tick": 3640800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "cee0df1a3516d659c195977a6d76d5d08c6bc7fb35e7d9364744ec0ef46ee88d"
+        },
+        {
+          "tick": 3642800,
+          "local_tick": 3642800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "dfdd4e06ce4f40bf850b3b93c4a589cb342c4b6d3fa48e3b689ee976639d77f0"
+        },
+        {
+          "tick": 3644800,
+          "local_tick": 3644800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "c202ec836d0323bb18cebe414d5d99bdab2829e1428ec72411283613b3a3e020"
+        },
+        {
+          "tick": 3646800,
+          "local_tick": 3646800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "396d72a157c7bbcb664ade7958a3a94bc4cd34e4b1a6c5974ada4b0a85bd6fa2"
+        },
+        {
+          "tick": 3648800,
+          "local_tick": 3648800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "8541cc8f9097c8426d561a94093b225564352418ad60de982fcdead499d542d8"
+        },
+        {
+          "tick": 3650800,
+          "local_tick": 3650800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "090340123c21f3ca51f2e5d2a4a1e908dc67c73472b6edc9a6cd1ff3741b3683"
+        },
+        {
+          "tick": 3652800,
+          "local_tick": 3652800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "3703920c3092065d1cebcf0e3e59d291f3a31757133aa0c81f6fce2eac89cd5a"
+        },
+        {
+          "tick": 3654800,
+          "local_tick": 3654800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "4174524452f024d0548143a8e879a1618b30b707873becf5d6dfc77ec6a27550"
+        },
+        {
+          "tick": 3656800,
+          "local_tick": 3656800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "110bf275bb60c885b4b5090fe8884deda1a4dc4ad6635557fb5ec4d88ed56d58"
+        },
+        {
+          "tick": 3658800,
+          "local_tick": 3658800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "7ed70e668aff5f0494fced3c124b457756cf89ff0093369b212eadb59175f99d"
+        },
+        {
+          "tick": 3660800,
+          "local_tick": 3660800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "22f96f2efc4410de40ec92518b64b2450d1f6b5f23b1cce5a9e0fd61bcbd21be"
+        },
+        {
+          "tick": 3662800,
+          "local_tick": 3662800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "74399f5fd44354eec7e67b853b3f79eb3b610e8a8d33f7a581469a4742ec119a"
+        },
+        {
+          "tick": 3664800,
+          "local_tick": 3664800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "fd1158146e666f881e6a2a7f950d4c9f1865b8fb6abc38cb3ba8a5c2bdb5d0e5"
+        },
+        {
+          "tick": 3666800,
+          "local_tick": 3666800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "a367214774f55c797d8661d2d95e8bc2df8889e29d4a794473f3a4bf6c9f18c4"
+        },
+        {
+          "tick": 3668800,
+          "local_tick": 3668800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "d05fe6bd0d2cfe69d18896b4250ae12fe37e5ce14b3cfff436bf3f1ffb74a64f"
+        },
+        {
+          "tick": 3670800,
+          "local_tick": 3670800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "0e83c7481b51d5e3f0ce04bd040337cb17625289572e542530531bcddf866c7f"
+        },
+        {
+          "tick": 3672800,
+          "local_tick": 3672800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "3b411c1cc227f5a2bb747a99390dd09fcf16bbfd5e8803248aef3a2d500f0251"
+        },
+        {
+          "tick": 3674800,
+          "local_tick": 3674800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "43ede6793366a28f44340cdae00b4e0d7ecd17cb42bf3555f9c3fb22e98a3956"
+        },
+        {
+          "tick": 3676800,
+          "local_tick": 3676800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "4f99d2aaf236f218cbf05d7eb743fa52fe38cbb63a2695edfbcf317e4d13114f"
+        },
+        {
+          "tick": 3678800,
+          "local_tick": 3678800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "45ebab58c5ba4cae1747046b427865796ac079e2f34e8f120e12192d4287597e"
+        },
+        {
+          "tick": 3680800,
+          "local_tick": 3680800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "58a468727e2a626afa1bc79e878bd2ff6dd2d4a36003472ef23aa11336905a60"
+        },
+        {
+          "tick": 3682800,
+          "local_tick": 3682800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "0504aaa7e462a990f8b9f65488f4e64b0cca0e96e6466086c49cd75ed7ab9e22"
+        },
+        {
+          "tick": 3684800,
+          "local_tick": 3684800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "dbd495647a6685d2ec243cb6382d70ed75c633c54e9b4a38a3cb0a882aa12d09"
+        },
+        {
+          "tick": 3686800,
+          "local_tick": 3686800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "a964f666e1439dca49676b38f94d2043f96d6d890e987834eb917491d4d5f75b"
+        },
+        {
+          "tick": 3688800,
+          "local_tick": 3688800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "887a0fb304b79a5d5ed68e7c5391714f6de5b5bc054f4c1b618d27df18ed99b8"
+        },
+        {
+          "tick": 3690800,
+          "local_tick": 3690800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "f856db618530a4423ba2c772a2b418782e6aa3d748a7298d662d958fd6ae1539"
+        },
+        {
+          "tick": 3692800,
+          "local_tick": 3692800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "7b488e8045dc387bb5cc086f42c9a73e8278d2fa8f59ce31345e547f50bc7e3e"
+        },
+        {
+          "tick": 3694800,
+          "local_tick": 3694800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "8d9a2cedccb974e3298c30fb3b73bae266e371e319783db60731d2b9174ea78a"
+        },
+        {
+          "tick": 3696800,
+          "local_tick": 3696800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "5520f4a758d92a64d33da9ad3ca3bd8478a9c71fdabbf74bd261fefee1dcb9a8"
+        },
+        {
+          "tick": 3698800,
+          "local_tick": 3698800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "28770b42501d62feb5fcd2f5ca95bafd10a303c3a6356f45240a895e75bc88fe"
+        },
+        {
+          "tick": 3700800,
+          "local_tick": 3700800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "32ed255c4a689004555c6df7705a746f089aaf27e27f9c40f94616d3eb777f5b"
+        },
+        {
+          "tick": 3702800,
+          "local_tick": 3702800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "05df7dfc7da672d60f841c873c7658ac18c9116a4e44df97cd641f67012fabce"
+        },
+        {
+          "tick": 3704800,
+          "local_tick": 3704800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "309d92373111e00a0dc35f86df5daf16023816d09934d72297aaff2e356129e0"
+        },
+        {
+          "tick": 3706800,
+          "local_tick": 3706800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "4837c19b04b620ccd5cb5c2209e8954a626f1876a34458c76545d7f10ed7c03c"
+        },
+        {
+          "tick": 3708800,
+          "local_tick": 3708800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "cf4617df4a594c43af6aed9b819721eeb9b35beb339d371942479331217ac91d"
+        },
+        {
+          "tick": 3710800,
+          "local_tick": 3710800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "f35d064dae58c68c43d7f6a15f4b2fc4f73b7cbb4713255c88c0a9426c9f5ab7"
+        },
+        {
+          "tick": 3712800,
+          "local_tick": 3712800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "34c789ff60849a2bb689241ad05b0103716543a051193e23c2b9bd3fc8d18eaa"
+        },
+        {
+          "tick": 3714800,
+          "local_tick": 3714800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "8ef1bb7870d96901d7100befdc94e097ca8d36639e6d5ce3b397fa6b5f38c798"
+        },
+        {
+          "tick": 3716800,
+          "local_tick": 3716800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "6071ec2670b68dc49ee1c6a6e31719199cd28da3402d197955aec1b10bf99a76"
+        },
+        {
+          "tick": 3718800,
+          "local_tick": 3718800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "dcab2338d42bec0aaaa1b20a1cb081014f83d4293e760febbad577e161c2ac85"
+        },
+        {
+          "tick": 3720800,
+          "local_tick": 3720800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "99e815b0d8d23ade78a2f123ddbe43b658bbff51447c9c3bf30227e7204273d5"
+        },
+        {
+          "tick": 3722800,
+          "local_tick": 3722800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "f09cc9c2cb7dd6ac6f40ca92b310b49e453e9c7f853af643f0584da97ce32153"
+        },
+        {
+          "tick": 3724800,
+          "local_tick": 3724800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "88f50e831538cf92efc5e8a0c5f6b8c7a4dd23cef6ee656d139634a1760326fb"
+        },
+        {
+          "tick": 3726800,
+          "local_tick": 3726800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "cf8bbf925a9d1364be744b4ac0786840ee924b671488823806222a07edb59925"
+        },
+        {
+          "tick": 3728800,
+          "local_tick": 3728800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "85ed95958174ed5f8a345578bdc6913524e705f57e42124974957d3b5086b5a2"
+        },
+        {
+          "tick": 3730800,
+          "local_tick": 3730800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "5d76be2d8f0d9423bea5646a29b2242ad3c3e2cfef0d3dbfbed594bb7889d18f"
+        },
+        {
+          "tick": 3732800,
+          "local_tick": 3732800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "5080616eb9409bcd5d3229867491d7855707a34d7e9e8ac179dc68424a5da405"
+        },
+        {
+          "tick": 3734800,
+          "local_tick": 3734800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "cc9e934d41cd2f543f79c5d968ed82badf3a39e83de5ab9da1ccb87fa4efedea"
+        },
+        {
+          "tick": 3736800,
+          "local_tick": 3736800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "962fda34eef85046ccd722ca5dbe905e7146c3367cdc828c8c56392448049684"
+        },
+        {
+          "tick": 3738800,
+          "local_tick": 3738800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "0405bc639f9cffb647026333c98cc6b42961fb42f5290f1035f2b4c57749a878"
+        },
+        {
+          "tick": 3740800,
+          "local_tick": 3740800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "0c445891cb6dd70f5c89219e070059370ac8584deb75142056e898dab7607f60"
+        },
+        {
+          "tick": 3742800,
+          "local_tick": 3742800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "f8712aa941c003950dd239f6f2bf0b46d399a3946610071e899c0a7f4fed8e7b"
+        },
+        {
+          "tick": 3744800,
+          "local_tick": 3744800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "18c212b0a2a1ce4bd37063e6c7b5f21b3008059b4756a45ffdd15932c065da5f"
+        },
+        {
+          "tick": 3746800,
+          "local_tick": 3746800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "b9f6ba8fe616d5bd318bc87da379eb68aabf6c54510ef70a231fb91136c5415e"
+        },
+        {
+          "tick": 3748800,
+          "local_tick": 3748800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "a6f5d87a8137b9c53a0ed3ff88ff12be7b46389360dd74fca63ae229242741ba"
+        },
+        {
+          "tick": 3750800,
+          "local_tick": 3750800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "f309b483d549af1ea99289f7192a1506d3b7147457052ac02545a5dd47ef6e62"
+        },
+        {
+          "tick": 3752800,
+          "local_tick": 3752800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "7be5200e60e5f27a8a36076fcf81f25f6f9479819bbe40e8de991de16e1d4643"
+        },
+        {
+          "tick": 3754800,
+          "local_tick": 3754800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "1e4544f96a4c145755143ee2039ec3a03ed213b8cce5f68b5c3af1ca3fed3e9e"
+        },
+        {
+          "tick": 3756800,
+          "local_tick": 3756800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "68d94623dd2a6074744e5c49ac6744cc17c22f71280aa59415b124f139137c59"
+        },
+        {
+          "tick": 3758800,
+          "local_tick": 3758800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "017a354703e581d459e4495e382f3d8922831e6217b629b424d90a6437e3167b"
+        },
+        {
+          "tick": 3760800,
+          "local_tick": 3760800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "438874553fb88500761c3755a859708412c40f2b6fbdcecd499a91dddd65823b"
+        },
+        {
+          "tick": 3762800,
+          "local_tick": 3762800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "59e4ef9ce38d611bdf8313822f698818c805062ef2072a05d6423f8927b5e53b"
+        },
+        {
+          "tick": 3764800,
+          "local_tick": 3764800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "16e0c01bd463194f017f6785f53034bfd9d46fef2ffe66f532ce0b738a3a3ac8"
+        },
+        {
+          "tick": 3766800,
+          "local_tick": 3766800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "935be1dbc4ba831e910560c6314c56ed3de5d23163dfdf1ce0e075d1312f639f"
+        },
+        {
+          "tick": 3768800,
+          "local_tick": 3768800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "0ef8e1436ad9934a34e7e02ead8b3960699a3f81e80268f3a0f5ac26b7eee1cf"
+        },
+        {
+          "tick": 3770800,
+          "local_tick": 3770800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "3da51e1613de222758a88c9b44642f880348a4ee0eee6102b504f25e53abe6f9"
+        },
+        {
+          "tick": 3772800,
+          "local_tick": 3772800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "50f2956745af7d7cbb972e38dc3212ecb8e66a36b7d694fc63741b51b7193ca1"
+        },
+        {
+          "tick": 3774800,
+          "local_tick": 3774800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "ff536d21eb2a350e54b518a805ee337395d2eceda32c435fa8554bff267b49eb"
+        },
+        {
+          "tick": 3776800,
+          "local_tick": 3776800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "bb916ec2ee1fdd0d49c186f437fd439be9c00f7d213b3e88a8ba811c280668f7"
+        },
+        {
+          "tick": 3778800,
+          "local_tick": 3778800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "32539ecd90a73593aaf22c2eaed22b47666f10c04e6263b07a800feb4832a5c7"
+        },
+        {
+          "tick": 3780800,
+          "local_tick": 3780800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "7471615ed13e2dc9a5b5c8783323dcb89b1e86ac4ee44b4b4611c963c4fef1d5"
+        },
+        {
+          "tick": 3782800,
+          "local_tick": 3782800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "584ec31b777974f805c59c83ccb4fa5d529b88ab34761265ea9ce0d753c4e2e4"
+        },
+        {
+          "tick": 3784800,
+          "local_tick": 3784800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "21771d060d11598cdbf8930b5dff37b15f888b79137b862fe13e81bba3593885"
+        },
+        {
+          "tick": 3786800,
+          "local_tick": 3786800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "7d4f6e3b68d8afedc8e167b9f04ffc1d19981255f0bde9021c00dd49868780a6"
+        },
+        {
+          "tick": 3788800,
+          "local_tick": 3788800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "be61a89e748535d1fc085ee2738d4ac66733e7f4113332ba332397889ed758b4"
+        },
+        {
+          "tick": 3790800,
+          "local_tick": 3790800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "e31c1f81611b9afaa8bdd0e0d517ce021a4c3b42e6cae31b6adc604739083831"
+        },
+        {
+          "tick": 3792800,
+          "local_tick": 3792800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "7596887dc449bfbd474949bd0dcc240f385a138b571cd26a6c59d9f5f2d5b60d"
+        },
+        {
+          "tick": 3794800,
+          "local_tick": 3794800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "1903e4dfab7c671a811002fdef8402cf87298cb152a742e89ecd33b826865584"
+        },
+        {
+          "tick": 3796800,
+          "local_tick": 3796800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "3d811ce4447f4705c850782b6ba002a3070a5029ecd99dd0ad150ef1c759b7d1"
+        },
+        {
+          "tick": 3798800,
+          "local_tick": 3798800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "d17a4ac137f4528d4776509080643d38e7c034c9b5ff82ab66dd7aca38708cb8"
+        },
+        {
+          "tick": 3800800,
+          "local_tick": 3800800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "8d707d700048b2b34b0a8a04da0a7e34c4817def0fc5fb792bfba3f42206043a"
+        },
+        {
+          "tick": 3802800,
+          "local_tick": 3802800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "0c49b0057490ac59e47e9a9e68930a36a91672d7c271a052b30bfd84652352d6"
+        },
+        {
+          "tick": 3804800,
+          "local_tick": 3804800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "f6862facfcfa7d4df27689d879fec883ae08b8916361b5972ad6f5aec0e7450a"
+        },
+        {
+          "tick": 3806800,
+          "local_tick": 3806800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "5a704a52ba12f95c9858183d0144d19c79deffcf4c3873ed314aeecf2eaed0a9"
+        },
+        {
+          "tick": 3808800,
+          "local_tick": 3808800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "7aef81b1c5e58664b51fe03685131a50af7ad61b49b631c914a0cd8e194dc420"
+        },
+        {
+          "tick": 3810800,
+          "local_tick": 3810800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "83bd634dcbcf9b36ae4c9112ba7e8966b768fc6ce1acf4af6227e9848cfd8655"
+        },
+        {
+          "tick": 3812800,
+          "local_tick": 3812800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "2963849ce1221533c8b1543cb8ea769e85233290478a127c2649c877b3737b8b"
+        },
+        {
+          "tick": 3814800,
+          "local_tick": 3814800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "542ca9ef04fcc65ea6351e3831f52b1223ed2d25edb993a49aca87a6dff7d113"
+        },
+        {
+          "tick": 3816800,
+          "local_tick": 3816800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "72bbafff52a0730fa77f9e0a4cf53ccfe7f3bd60f3d71e4af6df49206cdbcadd"
+        },
+        {
+          "tick": 3818800,
+          "local_tick": 3818800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "e7bfea7443b2f096efa2332db4c1ffd42d16167109a77b5d73fa9fdc4d5500bb"
+        },
+        {
+          "tick": 3820800,
+          "local_tick": 3820800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "26709d27b424c6ae183818029eccbd85adeaac21bb79a460b773a415a9da5d4c"
+        },
+        {
+          "tick": 3822800,
+          "local_tick": 3822800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "07ebb3e33508ca25b484bc180c86170f0ed8a35bd4a81564469ced0b70e3f92f"
+        },
+        {
+          "tick": 3824800,
+          "local_tick": 3824800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "9e8bb2d2b6adab08451c06dda615d79952482e8daeb3cd9aa44da43944e7f7e3"
+        },
+        {
+          "tick": 3826800,
+          "local_tick": 3826800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "f4996969b19e35240d3f5cd73406bc1ec3210faef733bc13edee4229191cfd4f"
+        },
+        {
+          "tick": 3828800,
+          "local_tick": 3828800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "99009deca1efd631ff19bff717114e6bfcaa580a2cc8da085b4bb8a9b8593fd4"
+        },
+        {
+          "tick": 3830800,
+          "local_tick": 3830800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "cb29c45511f2b0fd130197f7439c3ee63126748a598a62c38149823acae4ac09"
+        },
+        {
+          "tick": 3832800,
+          "local_tick": 3832800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "d36dbae3b12d4f0f62e7e7eeeff411ca2ea847908433a4b37f7ca50c374344cc"
+        },
+        {
+          "tick": 3834800,
+          "local_tick": 3834800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "02fc2f82da3b34d2f965f6d7149481c1d8acc8ae789104a9c3dd16c697379750"
+        },
+        {
+          "tick": 3836800,
+          "local_tick": 3836800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "73e5a19c2c1c2a918496c0e2b09272ff8033299ec5d55ecad19aaf9fd73fc44f"
+        },
+        {
+          "tick": 3838800,
+          "local_tick": 3838800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "068b50f6298fc2eede9926f40b71346ebb3fac0b44aaa48d65a1a8caa4ec576c"
+        },
+        {
+          "tick": 3840800,
+          "local_tick": 3840800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "2c4dc9c78f57e1949f9fe1bbf083ec730fdb9a6e798b85fc2f259338a787af32"
+        },
+        {
+          "tick": 3842800,
+          "local_tick": 3842800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "12c4fd933d7aa710e097368c770401c013c998c1c1900f5b65d548f9d143e122"
+        }
+      ]
+    },
+    {
+      "asset": "through-the-threshold.mp4",
+      "sha256": "25ce594486b9a8cca50fb5469391299e3c385d213aa60e59891cad528f2578f1",
+      "fps": 12,
+      "inspection_raster": [
+        128,
+        72
+      ],
+      "graph_sha256_by_name": {
+        "horizon.nwgraph": "c79e2b010afaf1e6dd9e9a34b80fac1dc14d0f3f2b7dca23835b598cc88e375b",
+        "labyrinth.nwgraph": "2284505cc81ed60d90c7fef8f53b83338a581e95182b7edeca9aa0622a622a67"
+      },
+      "sample_clock_hz": 48000,
+      "frames": 30,
+      "first_sample": 10384800,
+      "last_sample": 10500800,
+      "presents_encoded_by_native_player": false,
+      "source_audio_present": false,
+      "samples": [
+        {
+          "tick": 10384800,
+          "local_tick": 10384800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "2d28632548ceadf13088be6ec2150653f6e4aa7759724784e943f205bbc6b305"
+        },
+        {
+          "tick": 10388800,
+          "local_tick": 10388800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "d06b2b778ad1116c47d895c94149dc81898bba5a6e819cb7b68ceee116732309"
+        },
+        {
+          "tick": 10392800,
+          "local_tick": 10392800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "800208896b99516fed7016aa8776641ee2dede96f9701b17020f7ba63333aadb"
+        },
+        {
+          "tick": 10396800,
+          "local_tick": 10396800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "eabc114730fec6d1ffe08c1343ce268875b4af376765cee4350a304ee4f20439"
+        },
+        {
+          "tick": 10400800,
+          "local_tick": 10400800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "5e6d71ba178b0892809664b6db7e6d540e39e13ab53103c42980aa541280c700"
+        },
+        {
+          "tick": 10404800,
+          "local_tick": 10404800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "69f07210667ac8a450984e660279d2c1838be165557d2684a84619e55b24defd"
+        },
+        {
+          "tick": 10408800,
+          "local_tick": 10408800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "4bd89b0bae347b1e723b0c5ad8e83b7aae53f678d9a578e737b8fd8a819365bc"
+        },
+        {
+          "tick": 10412800,
+          "local_tick": 10412800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "b9344b5db92c67fb944ec9ae73caf3b42ec355e2f261bb0b5b65198730ec5ee5"
+        },
+        {
+          "tick": 10416800,
+          "local_tick": 10416800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "c0ffc1d936edd7f6958bfd5ca000ef34f508948f0604f7d893c411d5e53fcf68"
+        },
+        {
+          "tick": 10420800,
+          "local_tick": 10420800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "f7fd4b2d6d0b98dfad486ba06cbcf893f862cee7a346f550b1538b2181a46095"
+        },
+        {
+          "tick": 10424800,
+          "local_tick": 10424800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "e4df1bbb3d59eccf7b28943695462723b298a7d3f7b0f2d9a317efc616900f75"
+        },
+        {
+          "tick": 10428800,
+          "local_tick": 10428800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "c0e4196a3f05202657d9c08358c1b1a2869a58ae6e7e4d6926644d4b65cc859b"
+        },
+        {
+          "tick": 10432800,
+          "local_tick": 10432800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "e2bf34dfd02c953e90a0bea4609808b415e3a17853eb7095d25038ed4472899c"
+        },
+        {
+          "tick": 10436800,
+          "local_tick": 10436800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "ccf3c804b92a8bb87e7ed66a45b985e8f0127ed620519483e40eda0389b81992"
+        },
+        {
+          "tick": 10440800,
+          "local_tick": 10440800,
+          "source": "horizon.nwgraph",
+          "rgb_sha256": "ae2a2b69acc1084d7a18e2798054f4adb856d99de911adcd64c31ef2635dbb5b"
+        },
+        {
+          "tick": 10444800,
+          "local_tick": 0,
+          "source": "labyrinth.nwgraph",
+          "rgb_sha256": "716cc12469a3fb167fcd349b15e52cde9e9ef359b5cdd87efd80a3b86c64e7e3"
+        },
+        {
+          "tick": 10448800,
+          "local_tick": 4000,
+          "source": "labyrinth.nwgraph",
+          "rgb_sha256": "09bbdd31a5df618137d859730bae1d3e25ade04c27535302074deb132add2bb1"
+        },
+        {
+          "tick": 10452800,
+          "local_tick": 8000,
+          "source": "labyrinth.nwgraph",
+          "rgb_sha256": "29913ede2ba7af6c0e42a6d68d01ded373f480f8028caec94c019825f00e18a8"
+        },
+        {
+          "tick": 10456800,
+          "local_tick": 12000,
+          "source": "labyrinth.nwgraph",
+          "rgb_sha256": "1677d487137f678764a0d4523cbfed48231baf4b414ab09778506ebff46fa08f"
+        },
+        {
+          "tick": 10460800,
+          "local_tick": 16000,
+          "source": "labyrinth.nwgraph",
+          "rgb_sha256": "b8081a2d7da9f2b7a0c6071d7104b7b3dc1cf78eded8ed681438af1b9e78d7b6"
+        },
+        {
+          "tick": 10464800,
+          "local_tick": 20000,
+          "source": "labyrinth.nwgraph",
+          "rgb_sha256": "47c5da6692bc7a3a8edb7137e38d4e2f75ce0d4f878c4603c99176d299fcfe2b"
+        },
+        {
+          "tick": 10468800,
+          "local_tick": 24000,
+          "source": "labyrinth.nwgraph",
+          "rgb_sha256": "2e5b8e7ab77bdd4c3b04fc44ea4f4b0e9fc698c27fa52fb6b5ca10b4f5e21e00"
+        },
+        {
+          "tick": 10472800,
+          "local_tick": 28000,
+          "source": "labyrinth.nwgraph",
+          "rgb_sha256": "104b1fff4490c911f82f14f76565350cf01143f7e540663e6c804ad75a5c99d1"
+        },
+        {
+          "tick": 10476800,
+          "local_tick": 32000,
+          "source": "labyrinth.nwgraph",
+          "rgb_sha256": "c47e168513c586fe5914291e518a6ac13a7f3a0a5dc67decd7758f988adfc7e7"
+        },
+        {
+          "tick": 10480800,
+          "local_tick": 36000,
+          "source": "labyrinth.nwgraph",
+          "rgb_sha256": "119d8a11a1c14570fda930cfc69e181ca8d85e1980201a92ce401671d973f840"
+        },
+        {
+          "tick": 10484800,
+          "local_tick": 40000,
+          "source": "labyrinth.nwgraph",
+          "rgb_sha256": "82f50492b1f271a588b9a30b4f83768f859c9482a136d7b145ef12f8f2fbc278"
+        },
+        {
+          "tick": 10488800,
+          "local_tick": 44000,
+          "source": "labyrinth.nwgraph",
+          "rgb_sha256": "f94b339d654e9b31d46b84d9138fca761a265ee8838de93f8bbf8e2ff5e43281"
+        },
+        {
+          "tick": 10492800,
+          "local_tick": 48000,
+          "source": "labyrinth.nwgraph",
+          "rgb_sha256": "0e654c157b3d1057901c8c45df7f67aeeb05ab6a03a8309d50baf851c7d738a4"
+        },
+        {
+          "tick": 10496800,
+          "local_tick": 52000,
+          "source": "labyrinth.nwgraph",
+          "rgb_sha256": "bace32292a019b58c28a7b27b43801c8e45a9623ea739d94735e9a2d96097dce"
+        },
+        {
+          "tick": 10500800,
+          "local_tick": 56000,
+          "source": "labyrinth.nwgraph",
+          "rgb_sha256": "d9bde2471132b1e58a19e4f5ac74c887b2a789873755d8d5ce9129957e3f0159"
+        }
+      ]
     }
-  },
-  {
-    "kind": "actual Nodewerk CPU film evidence, display-encoded without audio; not a runtime asset",
-    "dimensions": [
-      256,
-      144
+  ],
+  "fifteen_shot_contact": {
+    "asset": "sequence.png",
+    "sha256": "df5291799ea058fb3d211eb4e8b2d9a5242fe8403deadefbf3d68e7e451e2b24",
+    "per_shot_raster": [
+      160,
+      90
     ],
-    "frames": 24,
-    "fps": 12,
-    "first_tick": 11236800,
-    "last_tick": 11328800,
-    "end_exclusive": 11332800,
-    "picture_stream_sha256": "e0962ff463eac52b8eca76be9c182a145725fe964bacf38db2c81cfa00737f2b",
-    "unique_frame_hashes": 24,
-    "min_adjacent_frame_mean_absolute_rgb_change_8bit": 0.0744900173611111,
-    "file": "crossing-motion.mp4",
-    "encoded_sha256": "dd3ee71dffc6fe11bc65447abdb97e2f87fa60e8b51c5aa3f1207557ac790a38"
+    "frames": [
+      {
+        "tick": 0,
+        "local_tick": 0,
+        "source": "horizon.nwgraph",
+        "rgb_sha256": "1008e61190eba18f11765738b9c02b028ed4f032d6f446ffecf07c4341f45659",
+        "graph_sha256": "c79e2b010afaf1e6dd9e9a34b80fac1dc14d0f3f2b7dca23835b598cc88e375b"
+      },
+      {
+        "tick": 1566096,
+        "local_tick": 1566096,
+        "source": "horizon.nwgraph",
+        "rgb_sha256": "8221757a1e501291248f10eb20151354cb2d64559c40c3117fc31494cba1d1bb",
+        "graph_sha256": "c79e2b010afaf1e6dd9e9a34b80fac1dc14d0f3f2b7dca23835b598cc88e375b"
+      },
+      {
+        "tick": 3094104,
+        "local_tick": 3094104,
+        "source": "horizon.nwgraph",
+        "rgb_sha256": "c4082e074735c4bcff04758b4f0bedc9bb4fe93e7177c2fad55b976ab83cdcbb",
+        "graph_sha256": "c79e2b010afaf1e6dd9e9a34b80fac1dc14d0f3f2b7dca23835b598cc88e375b"
+      },
+      {
+        "tick": 3854016,
+        "local_tick": 3854016,
+        "source": "horizon.nwgraph",
+        "rgb_sha256": "c949c013e44c4763280d90239adf3d20f3b1c586e348ec6413305b9a7e1f8dba",
+        "graph_sha256": "c79e2b010afaf1e6dd9e9a34b80fac1dc14d0f3f2b7dca23835b598cc88e375b"
+      },
+      {
+        "tick": 4737600,
+        "local_tick": 4737600,
+        "source": "horizon.nwgraph",
+        "rgb_sha256": "78083c71e96a96936cf03274227d6bc1c49c8b5da190a69bf73e7f9d967e7b34",
+        "graph_sha256": "c79e2b010afaf1e6dd9e9a34b80fac1dc14d0f3f2b7dca23835b598cc88e375b"
+      },
+      {
+        "tick": 6537600,
+        "local_tick": 6537600,
+        "source": "horizon.nwgraph",
+        "rgb_sha256": "dde1823c6a0775bb0fb5d9a14a90de58202747fa709188a92fa52b1ad7d12b9b",
+        "graph_sha256": "c79e2b010afaf1e6dd9e9a34b80fac1dc14d0f3f2b7dca23835b598cc88e375b"
+      },
+      {
+        "tick": 8249640,
+        "local_tick": 8249640,
+        "source": "horizon.nwgraph",
+        "rgb_sha256": "39a01a130dac34f862d15d3513e1da8b94b467a3e7d47aba63da5a9cfcaecb0b",
+        "graph_sha256": "c79e2b010afaf1e6dd9e9a34b80fac1dc14d0f3f2b7dca23835b598cc88e375b"
+      },
+      {
+        "tick": 9242976,
+        "local_tick": 9242976,
+        "source": "horizon.nwgraph",
+        "rgb_sha256": "1be3827ca8b0bfa26b7579480a2a42f09a4b30b3f33dc6baee54ff99809f789d",
+        "graph_sha256": "c79e2b010afaf1e6dd9e9a34b80fac1dc14d0f3f2b7dca23835b598cc88e375b"
+      },
+      {
+        "tick": 10444800,
+        "local_tick": 0,
+        "source": "labyrinth.nwgraph",
+        "rgb_sha256": "dcb6ef9e56b4cbd0832bb39c51deebd02c5552fe02f3608869424aa19ca2a995",
+        "graph_sha256": "2284505cc81ed60d90c7fef8f53b83338a581e95182b7edeca9aa0622a622a67"
+      },
+      {
+        "tick": 11828832,
+        "local_tick": 1384032,
+        "source": "labyrinth.nwgraph",
+        "rgb_sha256": "77c3e3f298b8187258d8356d16888b5ddf6989fc9149c4e660ac4defcaca593c",
+        "graph_sha256": "2284505cc81ed60d90c7fef8f53b83338a581e95182b7edeca9aa0622a622a67"
+      },
+      {
+        "tick": 13340832,
+        "local_tick": 2896032,
+        "source": "labyrinth.nwgraph",
+        "rgb_sha256": "be612482573f5fb34025f79d28347f2804f6c830cccfb03f10a1df091e063352",
+        "graph_sha256": "2284505cc81ed60d90c7fef8f53b83338a581e95182b7edeca9aa0622a622a67"
+      },
+      {
+        "tick": 14087088,
+        "local_tick": 3642288,
+        "source": "labyrinth.nwgraph",
+        "rgb_sha256": "d9afc37621e25bfd8ddb06e1c2ae8e827134d32497a83828a253b4e069e6271c",
+        "graph_sha256": "2284505cc81ed60d90c7fef8f53b83338a581e95182b7edeca9aa0622a622a67"
+      },
+      {
+        "tick": 15156000,
+        "local_tick": 4711200,
+        "source": "labyrinth.nwgraph",
+        "rgb_sha256": "bf67001601f4e5551248490efc8a137964311e604d2d1baa2d706f3d7f1f49e7",
+        "graph_sha256": "2284505cc81ed60d90c7fef8f53b83338a581e95182b7edeca9aa0622a622a67"
+      },
+      {
+        "tick": 17679312,
+        "local_tick": 958512,
+        "source": "afterlight.nwgraph",
+        "rgb_sha256": "6936b83d1532508ea9ab15946c85a67524c8da59671bdbe15f1571a8616508b8",
+        "graph_sha256": "58a1578e3d2f266d89176762ba59a30dcb1ee83f2f49b2486361d205ad051827"
+      },
+      {
+        "tick": 20693959,
+        "local_tick": 3973159,
+        "source": "afterlight.nwgraph",
+        "rgb_sha256": "ea5b9de3488c4b06628ef4ee72e76ff655d99a97b1646d9366bd5f3289e5856b",
+        "graph_sha256": "58a1578e3d2f266d89176762ba59a30dcb1ee83f2f49b2486361d205ad051827"
+      }
+    ]
   },
-  {
-    "kind": "actual Nodewerk CPU film evidence, display-encoded without audio; not a runtime asset",
-    "dimensions": [
-      256,
-      144
-    ],
-    "frames": 24,
-    "fps": 12,
-    "first_tick": 5347200,
-    "last_tick": 5439200,
-    "end_exclusive": 5443200,
-    "picture_rgb_stream_sha256": "067edcc1a7f958413912883b4c091d02cc3b00288b69e3843793c6155047bde3",
-    "unique_frame_hashes": 24,
-    "min_adjacent_frame_mean_absolute_rgb_change_8bit": 0.03331163194444445,
-    "file": "approach-motion.mp4",
-    "encoded_sha256": "221868539d3af2e975d221ee44eade08c5d4e47c7e17d8578c596bb3de0340bb"
-  },
-  {
-    "kind": "actual Nodewerk CPU film evidence, display-encoded without audio; not a runtime asset",
-    "dimensions": [
-      256,
-      144
-    ],
-    "frames": 24,
-    "fps": 12,
-    "first_tick": 19161600,
-    "last_tick": 19253600,
-    "end_exclusive": 19257600,
-    "picture_rgb_stream_sha256": "4938ea1f076b59adff5adabb01e6bdd041b2384f3f7e7f5412f76472f7bfd205",
-    "unique_frame_hashes": 24,
-    "min_adjacent_frame_mean_absolute_rgb_change_8bit": 0.0890842013888889,
-    "file": "crest-motion.mp4",
-    "encoded_sha256": "83479e6f2f011dac49619c33978c7cd754d4932e13cc537bc803d992f7535223"
-  }
-]
+  "still_receipts": [
+    {
+      "name": "above-the-flow.png",
+      "sha256": "2c45624bcf551697a09831e62975f8a644036872cbb73bb1140349daca4c373c",
+      "raster": [
+        256,
+        144
+      ],
+      "tick": 1555200,
+      "local_tick": 1555200,
+      "source": "horizon.nwgraph",
+      "rgb_sha256": "a4c0aaf7ba3e2a60949c818338e19ca37d5aa3d9bfd53ad2c06ede47e90c8510",
+      "graph_sha256": "c79e2b010afaf1e6dd9e9a34b80fac1dc14d0f3f2b7dca23835b598cc88e375b"
+    },
+    {
+      "name": "cold-eclipse.png",
+      "sha256": "afedea5c9ab32b33bcd98d9b010fcbd7eb051b10a9afa1fa22338bd402af3240",
+      "raster": [
+        256,
+        144
+      ],
+      "tick": 3784800,
+      "local_tick": 3784800,
+      "source": "horizon.nwgraph",
+      "rgb_sha256": "0f4e024432ac99ff0cb6aedcfbd43482c51aa0944f0f275ea76117c15c401c88",
+      "graph_sha256": "c79e2b010afaf1e6dd9e9a34b80fac1dc14d0f3f2b7dca23835b598cc88e375b"
+    },
+    {
+      "name": "aster-crossing.png",
+      "sha256": "9120127214e270c39cb33b82d8c648bc27fad04df7fa716342f3318773f9c050",
+      "raster": [
+        256,
+        144
+      ],
+      "tick": 6528000,
+      "local_tick": 6528000,
+      "source": "horizon.nwgraph",
+      "rgb_sha256": "606245cd03698f7e3ff0f03a30cc8f6d3cf4c6d2c584fab523a285768f2f5300",
+      "graph_sha256": "c79e2b010afaf1e6dd9e9a34b80fac1dc14d0f3f2b7dca23835b598cc88e375b"
+    },
+    {
+      "name": "outer-fold.png",
+      "sha256": "87983998bc625c7efe12081c0303a9cff9d4881a3a786c7f1d3c454feb38923c",
+      "raster": [
+        256,
+        144
+      ],
+      "tick": 11010624,
+      "local_tick": 565824,
+      "source": "labyrinth.nwgraph",
+      "rgb_sha256": "3bf672b4dfb50c737abe4ffc12882088a1c7cf920a2fd03efe4d1e5ec04d5de5",
+      "graph_sha256": "2284505cc81ed60d90c7fef8f53b83338a581e95182b7edeca9aa0622a622a67"
+    },
+    {
+      "name": "nested-throat-entrance.png",
+      "sha256": "5378b7afc00cbc016a36109307876fa6eae7e6792665e65b795bca77ae43d4cc",
+      "raster": [
+        256,
+        144
+      ],
+      "tick": 13153568,
+      "local_tick": 2708768,
+      "source": "labyrinth.nwgraph",
+      "rgb_sha256": "5d0e645ed0072e215ba71291edbc3c0b6ebf25b24eeec139381b00920f8a8314",
+      "graph_sha256": "2284505cc81ed60d90c7fef8f53b83338a581e95182b7edeca9aa0622a622a67"
+    }
+  ]
+}
