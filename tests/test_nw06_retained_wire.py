@@ -511,10 +511,16 @@ def test_retained_studio_overlay_replays_the_whole_init_chain(tmp_path):
     source = (tmp_path / "package_player.cpp").read_text()
     site = source.index("const bool authoring_retained_dispatch")
     guard = source[site:source.index("++authoring_skipped_init_dispatches_", site)]
-    assert "package::IsRetainedInitFamily(init_root_record->family)" in guard
-    assert "authoring_reload_in_progress_ && !multipart_init && !authoring_retained_dispatch" in guard
-    assert "authoring_signature_unchanged && authoring_root_reused" in guard
-    assert "authoring_pipeline_reused && authoring_resources_clean" in guard
+    declaration, condition = guard.split("if (", 1)
+    assert " ".join(declaration.split()) == (
+        "const bool authoring_retained_dispatch = init_root_record != nullptr && "
+        "package::IsRetainedInitFamily(init_root_record->family);"
+    )
+    assert {part.strip() for part in condition.split(") {", 1)[0].split("&&")} == {
+        "authoring_reload_in_progress_", "!complete_raster_init", "!authoring_retained_dispatch",
+        "authoring_signature_unchanged", "authoring_root_reused", "authoring_pipeline_reused",
+        "authoring_resources_clean",
+    }
 
 
 def test_retained_cue_cannot_use_private_sdf_observer_extent(tmp_path, monkeypatch):
@@ -566,7 +572,10 @@ def test_frozen_reader_retains_bounded_draw_metadata_only_with_indexed_feature(t
     from test_nw06_retained_sampled_wire import sampled_document, maximum_rows_document
     cases = (standalone(), standalone(document=single_receiver_graph()),
              standalone(document=clothing_graph()), standalone(document=sampled_document()),
-             standalone(document=maximum_rows_document()))
+             standalone(document=maximum_rows_document()),
+             standalone(document=compiler.load_graph(
+                 ROOT / "fixtures/nw06/retained-sampled-recipe/neutral-raw.nwgraph")),
+             standalone(document=static_document("neutral-two-group")))
     src = tmp_path / "frozen.cpp"
     src.write_text(r'''
 #include "package/nwp_format.h"
@@ -574,7 +583,7 @@ def test_frozen_reader_retains_bounded_draw_metadata_only_with_indexed_feature(t
 #include <fstream>
 #include <iterator>
 int main(int argc, char** argv) {
-    if (argc != 3) return 2;
+    if (argc != 4) return 2;
     std::ifstream input(argv[1], std::ios::binary);
     std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(input)), {});
     nw::package::Package model;
@@ -584,7 +593,7 @@ int main(int argc, char** argv) {
     if (!parsed) return 3;
     const auto rows = nw::package::ReadRetainedDrawBindings(model);
     if (!rows || rows->size() != std::strtoul(argv[2], nullptr, 10) ||
-        rows->front().phase != 0u || rows->back().phase != 1u) return 4;
+        rows->front().phase != std::strtoul(argv[3], nullptr, 10) || rows->back().phase != 1u) return 4;
     // Exact-SHA frozen decode omits CAP opcode lists. Restore the declared
     // flags here to independently exercise compiled ownership admission.
     model.capability.required_init_instructions.push_back("init.create_graphics_pipeline_state");
@@ -606,7 +615,9 @@ int main(int argc, char** argv) {
         for model in cases:
             nwp.write_bytes(wire.encode_package(model))
             bank, = nwp_retained.parse_ownership(model).banks
-            subprocess.run([str(reader), str(nwp), str(len(bank.rows))], check=True, timeout=20)
+            # RDL6 runs both groups entirely in the frame phase.
+            first_phase = 1 if bank.version == 6 else 0
+            subprocess.run([str(reader), str(nwp), str(len(bank.rows)), str(first_phase)], check=True, timeout=20)
 
 
 def static_document(name="neutral-static-lit"):

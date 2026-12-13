@@ -87,6 +87,14 @@ capture four ticks each under the 300-second pair deadline. The final verdict
 authenticates the immutable attempt payload and independently replays the
 source, package, raw INIT, frame, and retirement checks. Loft selection is
 independent. The full Debris views remain on the explicit historical route.
+Affected retained two-group changes use the same observed reader in a
+separate serial six-frame 96×96 proof. It checks ordinary seek/re-entry, hot
+reload with all 37 INIT dispatches, cold equivalence and each of the 156
+delivered Windows shader slots. The final verifier reopens the source, typed
+packages and the immutable attempt evidence independently. The larger
+source-derived pair is available through the exact Windows PR Focused Tests
+selector and carries its own sealed evidence. Its private setup is bounded
+separately from the 340-second comparison and 20-second cleanup/seal envelope.
 Release samples produce and verify
 neutral fixture archives; public authored samples and Bunt/Theta native-image
 companion archives are not required in the ordinary current hosted plan. Historical exact-source redelivery keeps its

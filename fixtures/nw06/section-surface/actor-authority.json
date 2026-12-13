@@ -1,0 +1,11 @@
+{
+  "canonical_semantic_digest": "sha256:v1:cb79f70ab73f7c9405a4b86baa20fe64ccf65bb94fc53d991cb488c48ee5d5e9",
+  "historical_v3_sha256": "168adfbb4a36140a6b7a5280df357a7a38ed7e74a41a1398f0b50d644b8f7617",
+  "recipe_sha256": "2c52e313b2bceadd9f5778a6f2325ae16b184c90ffcb300188faa369fd7ccb0e",
+  "roles": {
+    "direct": 58,
+    "linked": 135
+  },
+  "source_bytes": 243376,
+  "source_sha256": "76dc95d8b3f294eab111d4f3b78f59a4596d7fc03a69bfadfe1b5d26c66c7837"
+}

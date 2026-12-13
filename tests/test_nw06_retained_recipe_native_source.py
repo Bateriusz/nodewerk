@@ -42,7 +42,7 @@ def test_recipe_renderer_native_registry_and_source_identity(native_helper, tmp_
         assert {k: v for k, v in recipe.items() if k not in ("version", "contract_digest")} == {
             k: v for k, v in old.items() if k not in ("version", "contract_digest")}
         assert {row["version"] for row in operators if row["id"] == RENDERER} == {
-            "1.0.0", "2.0.0", "3.0.0", "4.0.0", "5.0.0", "6.0.0", "8.0.0"}
+            "1.0.0", "2.0.0", "3.0.0", "4.0.0", "5.0.0", "6.0.0", "7.0.0", "8.0.0", "9.0.0"}
         marked = tmp_path / "marked.nwgraph"
         marked.write_text(marked_source(), encoding="utf-8")
         for path in (SOURCE, marked):
@@ -56,7 +56,7 @@ def test_recipe_renderer_native_registry_and_source_identity(native_helper, tmp_
 
 
 @pytest.mark.parametrize("before,after,code", [
-    (RENDERER + "@8.0.0", RENDERER + "@7.0.0", "unknown_operator_version"),
+    (RENDERER + "@8.0.0", RENDERER + "@10.0.0", "unknown_operator_version"),
     ("nw.mesh.assembly@2.0.0", "nw.mesh.assembly@8.0.0", "unknown_operator_version"),
     ("nw.mesh.assembly@2.0.0", "nw.mesh.assembly@1.0.0", "port_type_mismatch"),
     ("nw.mesh.fragments@2.0.0", "nw.mesh.fragments@1.0.0", "port_type_mismatch"),

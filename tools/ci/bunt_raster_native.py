@@ -11,6 +11,7 @@ visual-equivalence evidence.
 from __future__ import annotations
 
 import argparse
+from contextlib import nullcontext
 import hashlib
 import json
 import math
@@ -217,8 +218,9 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
                     extent=(WIDTH, HEIGHT), frame_budget=16, reload_after_first=None,
                     reload_expected_init_counts=None,
                     offline_frame_wait_ms=None, observe_native_failure=False, observation_role=None,
-                    on_frame=None, warp_only=False, linear_rgb=False):
+                    on_frame=None, warp_only=False, linear_rgb=False, record_stdout=False):
     """Do not enqueue another frame until the current result/capture is valid."""
+    need(type(record_stdout) is bool, "invalid stdout transcript selection")
     need(type(warp_only) is bool and (not warp_only or validation), "WARP-only sessions require validation")
     need(type(linear_rgb) is bool and (not linear_rgb or not source),
          "linear-film readback cannot select a normalized raster source control")
@@ -284,13 +286,18 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
     time_left()
     if offline_frame_wait_ms is not None:
         journal = wait_observation.CommandJournal(commands_path, observation_role, package_sha, roles)
-    with (folder / "stderr.log").open("w", encoding="utf-8") as errors:
+    transcript = (folder / "stdout.jsonl").open("xb", buffering=0) if record_stdout else nullcontext()
+    with transcript as raw_stdout, (folder / "stderr.log").open("w", encoding="utf-8") as errors:
         proc = subprocess.Popen(argv, cwd=reader.parent, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                stderr=errors, text=True, encoding="utf-8")
+                                stderr=errors, text=not record_stdout, encoding=None if record_stdout else "utf-8")
         def pump():
             try:
                 for line in proc.stdout:
+                    if raw_stdout is not None:
+                        need(raw_stdout.write(line) == len(line), "incomplete native stdout transcript write")
                     pending.put(line)
+            except (OSError, ValueError) as error:
+                pending.put(error)
             finally:
                 pending.put(None)
         thread = threading.Thread(target=pump, daemon=True)
@@ -302,12 +309,15 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
                 expiry()
             time_left()
             need(line is not None, "reader exited before the required event")
+            if isinstance(line, Exception):
+                raise ValueError("could not read or retain native stdout transcript") from line
             row = json.loads(line)
             need(type(row) is dict, "invalid reader event")
             events.append(row)
             return row
         def send(text):
-            proc.stdin.write(text + "\n")
+            line = text + "\n"
+            proc.stdin.write(line.encode("utf-8") if record_stdout else line)
             proc.stdin.flush()
         succeeded = False
         try:

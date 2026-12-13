@@ -77,6 +77,14 @@ def test_focused_executes_selected_nodes_and_ignores_ambient_options(test_root):
 
 
 def test_windows_focused_streams_owned_child_before_exit(test_root):
+    _check_stream(test_root, "focused_native_setup")
+
+
+def test_windows_focused_streams_owned_two_group_child_before_exit(test_root):
+    _check_stream(test_root, "channels15_groups_native")
+
+
+def _check_stream(test_root, module):
     (test_root / "work.py").write_text(textwrap.dedent("""\
         from pathlib import Path
         import sys
@@ -93,7 +101,7 @@ def test_windows_focused_streams_owned_child_before_exit(test_root):
         import sys
         import time
         import pytest
-        import focused_native_setup as setup
+        import MODULE_TO_TEST as setup
 
         def test_ok():
             root = Path.cwd()
@@ -106,7 +114,7 @@ def test_windows_focused_streams_owned_child_before_exit(test_root):
                                     cwd=root, log=root / "slow.log", timeout=.3)
             setup.setup_command(work, cleanup, [sys.executable, "-c", "raise SystemExit(17)"],
                                 cwd=root, log=root / "failed.log")
-        """), encoding="utf-8")
+        """).replace("MODULE_TO_TEST", module), encoding="utf-8")
     code = textwrap.dedent("""\
         import os, sys
         from pathlib import Path
@@ -344,7 +352,13 @@ def _guard(workflow, pr=None, **changes):
 const data = JSON.parse(process.env.PROBE_DATA);
 const context = data.context;
 const github = {rest: {pulls: {get: async () => ({data: data.pr})}, repos: {getCommit: async () => ({data: data.main})}}};
-const core = {setOutput: (key, value) => process.stdout.write(value)};
+const core = {setOutput: (key, value) => {
+  if (key === 'identity') process.stdout.write(value);
+  else if (key === 'include_hidden_files' && typeof value === 'boolean') {
+    if (process.env.PROBE_HIDDEN_FILES) process.stderr.write(String(value));
+  }
+  else if (key !== 'started' || !/^[0-9]{13}$/.test(value)) throw new Error('unexpected authorization output');
+}};
 try { await (async () => { SCRIPT })(); }
 catch (error) { process.stderr.write(error.message); process.exitCode = 1; }
 """.replace("SCRIPT", script)
@@ -437,6 +451,24 @@ def test_windows_focused_workflow_preserves_auth_validation_and_stock_commands()
     assert "if: inputs.runner == 'ubuntu'" in parallel and "focused --hosted-workers" in parallel
     for arm in (serial, parallel):
         assert "NW_CI_CONTEXT: ${{ steps.authorize.outputs.identity }}" in arm
+    uploads = workflow.split("Retain selected Windows collection and outcomes", 1)[1]
+    windows_upload, linux_upload = uploads.split("Retain selected Linux collection and outcomes", 1)
+    assert "include-hidden-files: ${{ steps.authorize.outputs.include_hidden_files == 'true' }}" in windows_upload
+    assert "include-hidden-files:" not in linux_upload
+    paths = re.findall(r"^          (\S.*)$", windows_upload, re.MULTILINE)
+    assert paths == ["build/pr-focused/focused-receipt.json", "build/pr-focused/evidence/",
+                     "!build/pr-focused/evidence/**/.git", "!build/pr-focused/evidence/**/.git/**"]
+    studio = json.dumps(["tests/test_nw06_raster_spatial_source.py::"
+                         "test_real_windows_spatial_studio_export_and_native_reader"])
+    for selected, should_include in ((studio, "true"), (studio.replace("tests/", r"\u0074ests/", 1), "true"),
+                                     (studio[:-1], "false"), ('["tests/test_ci_development.py"]', "false"),
+                                     (studio[:-1] + ', "tests/test_ci_development.py"]', "false")):
+        result = _guard("pr-focused-tests.yml", SELECTED_RUNNER="windows", FOCUSED_TESTS_JSON=selected,
+                        PROBE_HIDDEN_FILES="true")
+        assert result.returncode == 0 and result.stderr == should_include
+    linux = _guard("pr-focused-tests.yml", SELECTED_RUNNER="ubuntu", FOCUSED_TESTS_JSON=studio,
+                   PROBE_HIDDEN_FILES="true")
+    assert linux.returncode == 0 and linux.stderr == "false"
     assert _guard("pr-focused-tests.yml", SELECTED_RUNNER="windows").returncode == 0
     assert _guard("pr-focused-tests.yml", SELECTED_RUNNER="windows", EXPECTED_SOURCE="c" * 40).returncode != 0
 

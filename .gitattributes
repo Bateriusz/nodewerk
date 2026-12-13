@@ -4,6 +4,7 @@
 fixtures/graphs/channels15/static-lit-spec.json text eol=lf
 fixtures/graphs/channels15/motion-lit-spec.json text eol=lf
 fixtures/graphs/channels15/two-light-spec.json text eol=lf
+fixtures/graphs/channels15/two-group-lit-spec.json text eol=lf
 *.txt text eol=lf
 # Film provenance and image sidecars bind exact fixture bytes on every OS.
 fixtures/nw13/*.json text eol=lf
@@ -229,6 +230,7 @@ fixtures/nw06/retained-sampled/sampled-controls.json text eol=lf
 fixtures/nw06/raster-lighting/room-clock.song.json text eol=lf
 # Frozen spatial recipes, numerical controls and provenance bind exact bytes.
 fixtures/nw06/raster-spatial/*.json text eol=lf
+fixtures/nw06/section-surface/*.json text eol=lf
 fixtures/whole_film/candytron-start004-raster/readme.md text eol=lf
 fixtures/whole_film/candytron-start004-raster/source-authority.json text eol=lf
 fixtures/whole_film/projection-translation/readme.md text eol=lf

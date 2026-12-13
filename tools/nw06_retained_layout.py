@@ -21,14 +21,18 @@ V4_INIT, V4_SURFACE, V4_OUTPUT = (name + ".v4" for name in (INIT, SURFACE, OUTPU
 V4_FAMILIES = frozenset((V4_INIT, V4_SURFACE, V4_OUTPUT))
 V5_INIT, V5_SURFACE, V5_OUTPUT = (name + ".v5" for name in (INIT, SURFACE, OUTPUT))
 V5_FAMILIES = frozenset((V5_INIT, V5_SURFACE, V5_OUTPUT))
-ALL_FAMILIES = FAMILIES | V2_FAMILIES | V3_FAMILIES | V4_FAMILIES | V5_FAMILIES
+V6_INIT, V6_SURFACE, V6_OUTPUT = (name + ".v6" for name in (INIT, SURFACE, OUTPUT))
+V6_FAMILIES = frozenset((V6_INIT, V6_SURFACE, V6_OUTPUT))
+V6_TABLE_TYPE = "retained_draws_v6"
+V6_DRAW_MAGIC = 0x364c4452
+ALL_FAMILIES = FAMILIES | V2_FAMILIES | V3_FAMILIES | V4_FAMILIES | V5_FAMILIES | V6_FAMILIES
 TABLE_TYPE = "retained_draws_v1"
 V2_TABLE_TYPE = "retained_draws_v2"
 V3_TABLE_TYPE = "retained_draws_v3"
 V4_TABLE_TYPE = "retained_draws_v4"
 V5_TABLE_TYPE = "retained_draws_v5"
 V5_DRAW_MAGIC = 0x354c4452
-TABLE_TYPES = frozenset((TABLE_TYPE, V2_TABLE_TYPE, V3_TABLE_TYPE, V4_TABLE_TYPE, V5_TABLE_TYPE))
+TABLE_TYPES = frozenset((TABLE_TYPE, V2_TABLE_TYPE, V3_TABLE_TYPE, V4_TABLE_TYPE, V5_TABLE_TYPE, V6_TABLE_TYPE))
 DRAW_MAGIC = 0x314C4452
 DRAW_VERSION = 1
 DRAW_WORDS = 32
@@ -531,3 +535,83 @@ def compute_roles_v4(producer_vertex_counts, fragment_count, rows, extent, obser
                 "init", (64, 1, 1), ((threads + 63) // 64, 1, 1), (work_a, work_b, packed),
                 "sampled_image", bank, ordinal))
     return tuple(result)
+
+
+# RDL6 reuses static target/argument shapes and owns two independent image
+# chains. Only the table, attenuation and paired VB/IB are shared by the groups.
+V6_IMAGES = (14, 17)
+V6_IMAGE_ROOTS = (V3_IMAGE_ROOT, 60)
+V6_POST_ROOTS = (POST_ROOT, 61)
+GROUP = 27
+
+
+def group_rows(ranges, mask):
+    """Build from two (index_count, material, source_pass) triples."""
+    rows = []
+    total = sum(span[0] for span in ranges)
+
+    def add(i, role, root, state, light=0, face=0):
+        count, material, source_pass = ranges[i]
+        shadow, post = role == SHADOW_ROLE, role == POST_ROLE
+        _append_row(rows, 1, role, len(rows), i if post else UINT_MAX, VERTICES, INDICES,
+                    ranges[0][0] if i else 0, count, 0, total, 0, root, SHADOW_COLOR if shadow else COLOR,
+                    SHADOW_DEPTHS[6*(light-1)+face] if shadow else DEPTH, state,
+                    material, V6_IMAGES[i] if post else 0, light, face, i)
+        row = list(rows[-1])
+        row[SOURCE_PASS] = source_pass
+        rows[-1] = tuple(row)
+
+    for light in (1, 2):
+        for face in range(6):
+            for i in range(2):
+                if mask & (1 << i):
+                    add(i, SHADOW_ROLE, SHADOW_ROOT, SHADOW, light, face)
+    for i in range(2):
+        add(i, AMBIENT_ROLE, AMBIENT_ROOT, AMBIENT)
+    for light, root in enumerate((LIGHT0_ROOT, LIGHT1_ROOT), 1):
+        for i in range(2):
+            add(i, LIGHT_ROLE, root, LIGHT, light)
+    for i in range(2):
+        add(i, POST_ROLE, V6_POST_ROOTS[i], POST)
+    return tuple(rows)
+
+
+def group_blob(rows, dimensions, mask):
+    return struct.pack("<16I", V6_DRAW_MAGIC, 6, len(rows), TABLE, 2, *dimensions[0], *dimensions[1],
+                       mask, 0, 0, 0, 0) + b"".join(struct.pack("<32I", *row) for row in rows)
+
+
+def group_roots(mask):
+    families = {V3_INIT: V6_INIT, V3_SURFACE: V6_SURFACE, V3_OUTPUT: V6_OUTPUT}
+    roots = []
+    for root in static_roots():
+        if root.id == SHADOW_ROOT and not mask:
+            continue
+        if root.id == RECEIVER_ROOT:
+            root = replace(root, bindings=(*root.bindings, ("draw_table", "srv", 1, TABLE),
+                                           (RESOURCE_NAME, "srv", 0, 0)))
+        roots.append(replace(root, family=families[root.family]))
+    for primary, auxiliary in (V6_IMAGE_ROOTS, V6_POST_ROOTS):
+        root = next(r for r in roots if r.id == primary)
+        bindings = tuple((name, access, slot, rid+3 if rid != CLOCK else CLOCK)
+                         for name, access, slot, rid in root.bindings)
+        roots.append(replace(root, id=auxiliary, bindings=bindings))
+    return tuple(roots)
+
+
+def group_computes(rows, ranges, chains, extent):
+    # All argument kernels, attenuation and output match the static shapes.
+    common = static_computes(rows, ranges[0][0], (), extent)
+    roles = list(common[:-2])
+    for i, ident in enumerate((601, 604)):
+        roles.append(ComputeRole(ident, RECEIVER_ROOT, "RetainedStaticGroupCS", "init", (64, 1, 1),
+                                 ((ranges[i][0]+63)//64, 1, 1), (VERTICES, INDICES, TABLE, PRODUCER_IDS[i]),
+                                 "group", i))
+    for i, stages in enumerate(chains):
+        if len(stages) > 29:
+            raise ValueError("group image exceeds the closed stage limit")
+        image = V6_IMAGES[i]
+        for j, stage in enumerate(stages):
+            roles.append(ComputeRole(100+40*i+j, V6_IMAGE_ROOTS[i], stage.entry, "init", (64, 1, 1),
+                                     ((stage.threads+63)//64, 1, 1), (image+1, image+2, image), "chain", i, j))
+    return (*roles, common[-1])

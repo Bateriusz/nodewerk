@@ -362,6 +362,7 @@ def _lower_raster_program(document,film,atlas,render_extent,raster):
     import nwp_retained
     import nw06_retained_geometry_recipe as recipe
     import nwp_raster_multipart as multipart
+    import nwp_raster_grouped as grouped
 
     width,height=render_extent
     resources=[gpu_buffer(1,"params","DXGI_FORMAT_R32G32B32A32_FLOAT","cbv",compiler.PARAMETER_BUFFER_BYTES),
@@ -429,6 +430,8 @@ def _lower_raster_program(document,film,atlas,render_extent,raster):
                     continue
                 if parameter.type == multipart.TYPE:
                     wire = multipart
+                elif parameter.type == grouped.TYPE:
+                    wire = grouped
                 elif parameter.type in nwp_retained.TYPES:
                     wire = nwp_retained
                 else:

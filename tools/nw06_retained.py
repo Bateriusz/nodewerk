@@ -38,7 +38,7 @@ def node_values(node):
         if typ in ("enum", "string"):
             if len(raw) != 1: fail(key, "expected one quoted value")
             result[key] = raw[0]
-        elif node.version in (contract.V5, contract.V6):
+        elif node.version in (contract.V5, contract.V6, contract.V7):
             # These source versions follow the native Vec2 / Int readers.
             # Quoted whitespace cannot become extra vector components, and
             # a scalar never splits commas. Leave legacy version spelling intact.
@@ -369,19 +369,19 @@ def read(document, *, _sampled=False):
     render_node=nodes.get(render_port[0]) if render_port else None
     if render_node is None or render_node.operator_id not in contract.RENDER_OPERATORS:
         fail("closure", "Present needs the retained renderer")
-    if render_node.version in (contract.V5, contract.V6):
+    if render_node.version in (contract.V5, contract.V6, contract.V7):
         import nw06_retained_motion
         return nw06_retained_motion.read(document)
     if render_node.version == contract.V3:
         import nw06_static_retained
         return nw06_static_retained.read(document)
-    if render_node.version == contract.V4 and not _sampled:
+    if render_node.version in (contract.V4, contract.V9) and not _sampled:
         import nw06_sampled_retained
         return nw06_sampled_retained.read(document)
     versions = {"1.0.0": 1, contract.V2: 2, contract.V8: 2}
-    geometry_recipes = render_node.version == contract.V8
+    geometry_recipes = render_node.version in (contract.V8, contract.V9)
     if _sampled:
-        versions = {contract.V4: 4}
+        versions = {contract.V4: 4, contract.V9: 4}
     version = versions.get(render_node.version)
     if version is None:
         fail("closure", "unsupported retained source version")
@@ -398,7 +398,7 @@ def read(document, *, _sampled=False):
         expected_version = contract.V2 if geometry_recipes and expected not in contract.RENDER_OPERATORS else render_node.version
         allowed_versions = (expected_version,)
         if version == 4:
-            allowed_versions = ({"nw.render.retained_passes": (contract.V4,),
+            allowed_versions = ({"nw.render.retained_passes": (render_node.version,),
                                  "nw.texture.render_once": (contract.V2, contract.V3)}.get(expected, (contract.V2,)))
         if (result.operator_id!=expected or result.version not in allowed_versions or
                 pair[1]!=("image" if expected in contract.RENDER_OPERATORS else "out")):
@@ -424,6 +424,8 @@ def read(document, *, _sampled=False):
     fragment_nodes = [source(render, port, "nw.mesh.fragments") for port in mesh_ports]
     map_nodes = [source(image, "material_texture", "nw.texture.channels15")
                  if version == 4 and image.version == contract.V3 else None for image in image_nodes]
+    if render_node.version == contract.V9 and sum(node is not None for node in map_nodes) != 1:
+        fail("images", "renderer9 requires exactly one sampled producer")
     if version == 4 and not any(node is not None for node in map_nodes):
         fail("images", "renderer4 requires at least one sampled producer")
     if reached!=set(nodes): fail("closure","dead side source or undeclared dependency")
@@ -452,8 +454,9 @@ def read(document, *, _sampled=False):
                 fail("assembly", "darkening ranges must be terminal")
             if version == 4:
                 sampled.check_range_order(draw_states)
-                from nw06_static_retained import _checked_geometry
-                _checked_geometry(a, active_faces)
+                if not geometry_recipes:
+                    from nw06_static_retained import _checked_geometry
+                    _checked_geometry(a, active_faces)
         for _,_,face in active_faces:
             for point in face.positions:
                 if max(map(abs,mesh.srt(point,a["transform"])))>128: fail("assembly","position exceeds 128")
@@ -503,7 +506,7 @@ def lower_program(document, extent=None):
     if scene.version == 5:
         import nw06_retained_motion
         return nw06_retained_motion.lower_program(document, scene, extent)
-    if scene.version == 3:
+    if scene.version in (3, 6):
         import nw06_static_retained
         return nw06_static_retained.lower_program(document, scene, extent)
     if scene.version == 4:
@@ -513,7 +516,7 @@ def lower_program(document, extent=None):
 
 
 def _lower_assembled(document, scene, extent=None):
-    """Shared receiver schedule; sampled INIT is selected only by explicit v4."""
+    """Shared receiver schedule; sampled INIT is selected by renderer4 or renderer9."""
     import nw03_compiler as compiler
     import nw06_retained_geometry_recipe as recipe
     import nw06_retained_layout as abi
@@ -524,6 +527,11 @@ def _lower_assembled(document, scene, extent=None):
     import nw06_multipart_images as images
     v2=scene.version==2
     v4=scene.version==4
+    if v4:
+        renderer = document.nodes.get(scene.node_id)
+        expected = contract.V9 if scene.geometry_recipes else contract.V4
+        if renderer is None or renderer.operator_id not in contract.RENDER_OPERATORS or renderer.version != expected:
+            fail("lowering", "sampled INIT must match its explicit retained renderer")
     paired=v2 or v4
     init_family,surface_family,output_family=((abi.V4_INIT,abi.V4_SURFACE,abi.V4_OUTPUT) if v4 else
         (abi.V2_INIT,abi.V2_SURFACE,abi.V2_OUTPUT) if v2 else (abi.INIT,abi.SURFACE,abi.OUTPUT))

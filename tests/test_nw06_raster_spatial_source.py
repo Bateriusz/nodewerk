@@ -33,6 +33,7 @@ import raster_shader_verify as replay
 import release_sample_delivery as delivery
 import bunt_raster_spatial as spatial_witness
 import start004_projection_native as projection_witness
+import start004_actor_native as actor_witness
 
 FIXTURES = ROOT / "fixtures/nw06/raster-spatial"
 
@@ -201,9 +202,9 @@ def test_real_studio_recipe_edit_reopen_compile_and_restore(real_dxc, tmp_path, 
 
         # Keep the neutral sequence above and separately exercise the current
         # editable production child at its authored FHD extent.
-        current = projection_witness.current_sources(projection_witness.authenticated_sources())
-        live = ROOT / "samples/candytron/start004.nwgraph"
-        assert live.read_bytes() == current[projection_witness.STOCK]
+        current = projection_witness.historical_v3_sources(projection_witness.authenticated_sources())
+        live = tmp_path / "historical-start004.nwgraph"
+        live.write_bytes(current[projection_witness.STOCK])
         session = editor.GraphEditorSession.open(live)
         assert session.semantic_digest_canonical
         original_digest = session.semantic_digest
@@ -337,10 +338,11 @@ def _windows_neutral_spatial_studio_export(tmp_path, monkeypatch):
     entries = release_inputs.cache_entries(build)
     cmake = Path(entries["CMAKE_COMMAND"][1])
     assert cmake.is_absolute() and cmake.is_file() and cmake.name.lower() == "cmake.exe"
-    subprocess.run([str(cmake), "--build", str(build), "--target", "nw06_capability_check",
-                    "--parallel", "2"], cwd=ROOT, check=True, timeout=300)
-    assert facts == release_inputs.configuration(build)
     checker = build / "nw06_capability_check.exe"
+    if os.environ.get("GITHUB_JOB") != "focused-tests":
+        subprocess.run([str(cmake), "--build", str(build), "--target", "nw06_capability_check",
+                        "--parallel", "2"], cwd=ROOT, check=True, timeout=300)
+    assert facts == release_inputs.configuration(build)
     assert checker.is_file() and not checker.is_symlink()
     # Each ordinary PE specializes manifest-dependent compile flags. Reuse
     # one private generated-player root, preserving the authenticated generic
@@ -388,16 +390,38 @@ def test_real_windows_neutral_spatial_studio_export_and_native_reader(tmp_path, 
 
 @pytest.mark.skipif(os.name != "nt", reason="pinned Windows spatial export and CPU-only package checker required")
 def test_real_windows_spatial_studio_export_and_native_reader(tmp_path, monkeypatch):
-    """Explicit authored Candytron export qualification; retained original predicates."""
+    """Explicit authored Candytron actor and spatial export qualification."""
+    if os.environ.get("GITHUB_JOB") == "focused-tests":
+        from start004_focused import run_studio
+
+        run_studio()
+    else:
+        windows_actor_studio_export(tmp_path, monkeypatch)
+
+
+def windows_actor_studio_export(tmp_path, monkeypatch, *, candidate=None):
     (release_inputs, checker_output, shipping, dxc, source, build, facts,
      checker, procedural_build, procedural_settings, procedural_facts) = _windows_neutral_spatial_studio_export(tmp_path, monkeypatch)
     originals = projection_witness.authenticated_sources()
-    current = projection_witness.current_sources(originals)
-    live = ROOT / "samples/candytron/start004.nwgraph"
-    assert live.read_bytes() == current[projection_witness.STOCK]
+    current = actor_witness.current_sources(originals)
+    live = tmp_path / "current-start004.nwgraph"
+    live.write_bytes(current[projection_witness.STOCK])
     baseline = editor.GraphEditorSession.open(live)
-    assert baseline.semantic_digest_canonical
+    assert baseline.semantic_digest_canonical and baseline.semantic_digest == actor_witness.SOURCE_SEMANTIC_DIGEST
+    changed_actor = json.loads(baseline.parameter("actor_surface", "recipe")[0])
+    leg, = (piece for piece in changed_actor["parts"] if piece["name"] == "far_leg")
+    leg["sections"][2][3] = 1.0
+    assert baseline.set_parameter("actor_surface", "recipe", [json.dumps(changed_actor)]).valid
+    edited_digest = baseline.semantic_digest
+    assert edited_digest != actor_witness.SOURCE_SEMANTIC_DIGEST
+    assert not baseline.set_parameter("actor_surface", "recipe", ["{}"]).valid
+    assert baseline.semantic_digest == edited_digest
+    assert editor.GraphEditorSession.open(baseline.save(tmp_path / "edited-start004.nwgraph")).semantic_digest == edited_digest
+    assert baseline.undo().valid and baseline.semantic_digest == actor_witness.SOURCE_SEMANTIC_DIGEST
     original_document = baseline.document
+    protected_paths = tuple(Path(path) for path in (procedural_settings.player_template, checker, dxc,
+                                                     build/"CMakeCache.txt", procedural_build/"CMakeCache.txt"))
+    protected = [sha256(path.read_bytes()).hexdigest() for path in protected_paths]
 
     def reopen_projection(name, extent):
         projected = deepcopy(original_document)
@@ -419,13 +443,16 @@ def test_real_windows_spatial_studio_export_and_native_reader(tmp_path, monkeypa
     # stays 128x64 while only the two allowed output settings are projected.
     for label, extent in (("FHD", (1920, 1080)), ("QHD", (2560, 1440))):
         reopened = reopen_projection("start004-" + label, extent)
+        private = tmp_path / ("private-actor-" + label)
+        assert not private.exists()
         result = reopened.export(tmp_path / ("windows-start004-" + label),
-            settings=procedural_settings, dxc_executable=str(dxc))
+            settings=replace(procedural_settings, specialized_build_root=str(private)), dxc_executable=str(dxc))
         artifact = result.artifacts[wire.COMMON_PROFILE_ID]
         model = wire.decode_package(artifact.package_bytes, allow_dev=False)
         projection_witness.direct_model(reopened.document, model)
         proof = ownership.parse_ownership(model)
-        assert model.flags == 1 and len(proof.banks) == 1 and len(model.shaders) == 34
+        assert model.flags == 1 and len(proof.banks) == 1 and len(model.shaders) == actor_witness.DIRECT_ROLES
+        assert len(proof.banks[0].parts) == 4
         assert (proof.banks[0].width, proof.banks[0].height) == extent
         assert [(r.width, r.height) for r in model.resources if r.pass_family == ownership.SPATIAL] == [(128, 64)] * 2
         assert [r.size_bytes for r in model.resources if r.name == "output"] == [16 * extent[0] * extent[1]]
@@ -439,12 +466,15 @@ def test_real_windows_spatial_studio_export_and_native_reader(tmp_path, monkeypa
         checked = subprocess.run([str(checker), str(packages[0])], cwd=ROOT, check=True,
                                  capture_output=True, text=True, timeout=30)
         assert checked.stdout == checker_output(model) and not checked.stderr
+        private_facts = release_inputs.configuration(private)
+        shipping.verify_build_facts(private_facts, {"source": source}, ROOT, native=True)
+        assert private_facts["tools"] == facts["tools"]
+        assert [sha256(path.read_bytes()).hexdigest() for path in protected_paths] == protected
         assert facts == release_inputs.configuration(build)
         assert procedural_facts == release_inputs.configuration(procedural_build)
 
-    # The direct UHD negative reaches all 34 real shader compiles before the
-    # ordinary buffer admission fails. Observe calls without replacing their
-    # compiler result or weakening release validation.
+    # The direct UHD transaction reaches real source compilation before
+    # ordinary buffer admission rejects its oversized presented resource.
     reopened = reopen_projection("start004-UHD", (3840, 2160))
     real_compile = compiler.compile_generated_shader
     compiled = []
@@ -456,15 +486,18 @@ def test_real_windows_spatial_studio_export_and_native_reader(tmp_path, monkeypa
         return result
 
     failed_output = tmp_path / "windows-start004-UHD"
+    rejected_build = tmp_path / "private-actor-UHD"
+    assert not rejected_build.exists()
     with monkeypatch.context() as observed:
         observed.setattr(compiler, "compile_generated_shader", observe_compile)
         with pytest.raises(wire.PackageValidationError, match=r"buffer resource 'output' size 132710400 is outside 1\.\.67108864"):
             reopened.export(failed_output,
-                settings=procedural_settings, dxc_executable=str(dxc))
+                settings=replace(procedural_settings, specialized_build_root=str(rejected_build)), dxc_executable=str(dxc))
     expected = [(role.generated.hlsl_sha256, role.generated.entry_point, role.generated.target)
                 for role in raster.lower_program(reopened.document).shaders]
-    assert len(compiled) == 34 and compiled == list(dict.fromkeys(expected))
+    assert len(expected) == actor_witness.DIRECT_ROLES and compiled == list(dict.fromkeys(expected))
     assert not list(failed_output.rglob("*.nwp")) and not list(failed_output.rglob("*.exe"))
+    assert [sha256(path.read_bytes()).hexdigest() for path in protected_paths] == protected
     assert facts == release_inputs.configuration(build)
     assert procedural_facts == release_inputs.configuration(procedural_build)
 
@@ -472,6 +505,7 @@ def test_real_windows_spatial_studio_export_and_native_reader(tmp_path, monkeypa
     # the production catalog/source kit and the real CLI film linker, which
     # owns a separate pinned audio-ON build and actual --verify-assets run.
     from film_pe import embedded_package
+    current = actor_witness.current_sources(originals)
     target = shipping.selected({"targets": shipping.catalog(ROOT, source)}, "sample.candytron")
     shipping.verify_checkout_sources(ROOT, [target])
     root = shipping.owned_scratch_root(tmp_path)
@@ -491,42 +525,52 @@ def test_real_windows_spatial_studio_export_and_native_reader(tmp_path, monkeypa
     assert len(dependencies) == 15 and {dep.name for dep in dependencies} == set(current) - {projection_witness.MASTER}
     for dep in dependencies:
         assert (dep.size, dep.sha256) == (len(current[dep.name]), sha256(current[dep.name]).hexdigest())
-    profile, = [profile for profile in shipping.PROFILES if profile["name"] == "UHD"]
-    player = work / "UHD/nodewerk-player.exe"
-    player.parent.mkdir()
     film_build = work / "shared-film-build"
     assert film_build.resolve() != build.resolve() and not film_build.exists()
     assert film_build.resolve() != procedural_build.resolve()
-    subprocess.run([sys.executable, str(ROOT / "tools/nodewerkc.py"), "export", str(graph), str(player),
-                    "--render-profile", "2160p", "--dxc", str(dxc), "--film-build-dir", str(film_build)],
-                   cwd=ROOT, check=True)
-    exported = player.with_suffix(".export")
-    for produced, name in ((player, "nodewerk-player.exe"), (exported / "film.nwp", "film.nwp"),
-                           (exported / "composition.json", "composition.json")):
-        assert produced.is_file() and not produced.is_symlink()
-        shipping.write_new(out, "UHD/" + name, produced.read_bytes())
-    film_facts = release_inputs.configuration(film_build)
-    shipping.verify_build_facts(film_facts, {"source": source}, ROOT, native=False)
-    assert film_facts["effective"]["NW_BUILD_AUDIO"] == "ON"
-    assert facts["effective"]["NW_BUILD_AUDIO"] == "OFF" and facts == release_inputs.configuration(build)
-    assert procedural_facts == release_inputs.configuration(procedural_build)
-    report = json.loads((out / "UHD/composition.json").read_bytes())
-    assert report["native_assets_verified"] is True
-    raw = (out / "UHD/film.nwp").read_bytes()
-    assert embedded_package(player.read_bytes()) == raw
-    model = wire.decode_package(raw, allow_dev=False)
-    row = {"role": shipping.FILM_ROLE, "extent": profile["extent"], "shared_build": "shared-film-build",
-           "inbox_imports": shipping.pe_imports(player)}
-    shipping.verify_film(target, out, profile, row)
-    current_candytron_program(document, current, model, (3840, 2160), report)
-    verified = subprocess.run([str(out / "UHD/nodewerk-player.exe"), "--verify-assets"], cwd=work, check=True,
-                              capture_output=True, text=True, timeout=30)
-    assert not verified.stderr
-    assert f"NW_FILM_PACKAGE_SHA256={sha256(raw).hexdigest()} NW_FILM_SCORE_SHA256={sha256(film.score).hexdigest()}" in verified.stdout.splitlines()
-    assert "NW_FILM_ASSETS=verified cues:20 titles:0 score_end:4712621 presentation_end:4712621" in verified.stdout.splitlines()
-    checked = subprocess.run([str(checker), str(out / "UHD/film.nwp")], cwd=ROOT, check=True,
-                             capture_output=True, text=True, timeout=30)
-    assert checked.stdout == checker_output(model) and not checked.stderr
+    labels = ("FHD", "UHD") if candidate is not None else ("UHD",)
+    for label in labels:
+        profile, = [profile for profile in shipping.PROFILES if profile["name"] == label]
+        player = work / label / "nodewerk-player.exe"
+        player.parent.mkdir()
+        subprocess.run([sys.executable, str(ROOT / "tools/nodewerkc.py"), "export", str(graph), str(player),
+                        "--render-profile", profile["render_profile"], "--dxc", str(dxc), "--film-build-dir", str(film_build)],
+                       cwd=ROOT, check=True)
+        exported = player.with_suffix(".export")
+        for produced, name in ((player, "nodewerk-player.exe"), (exported / "film.nwp", "film.nwp"),
+                               (exported / "composition.json", "composition.json")):
+            assert produced.is_file() and not produced.is_symlink()
+            shipping.write_new(out, label + "/" + name, produced.read_bytes())
+        film_facts = release_inputs.configuration(film_build)
+        shipping.verify_build_facts(film_facts, {"source": source}, ROOT, native=False)
+        assert film_facts["effective"]["NW_BUILD_AUDIO"] == "ON"
+        assert facts["effective"]["NW_BUILD_AUDIO"] == "OFF" and facts == release_inputs.configuration(build)
+        assert procedural_facts == release_inputs.configuration(procedural_build)
+        report = json.loads((out / label / "composition.json").read_bytes())
+        assert report["native_assets_verified"] is True
+        raw = (out / label / "film.nwp").read_bytes()
+        assert embedded_package(player.read_bytes()) == raw
+        model = wire.decode_package(raw, allow_dev=False)
+        row = {"role": shipping.FILM_ROLE, "extent": profile["extent"], "shared_build": "shared-film-build",
+               "inbox_imports": shipping.pe_imports(player)}
+        shipping.verify_film(target, out, profile, row)
+        current_candytron_program(document, current, model, tuple(profile["extent"]), report)
+        verified = subprocess.run([str(out / label / "nodewerk-player.exe"), "--verify-assets"], cwd=work, check=True,
+                                  capture_output=True, text=True, timeout=30)
+        assert not verified.stderr
+        assert f"NW_FILM_PACKAGE_SHA256={sha256(raw).hexdigest()} NW_FILM_SCORE_SHA256={sha256(film.score).hexdigest()}" in verified.stdout.splitlines()
+        assert "NW_FILM_ASSETS=verified cues:20 titles:0 score_end:4712621 presentation_end:4712621" in verified.stdout.splitlines()
+        checked = subprocess.run([str(checker), str(out / label / "film.nwp")], cwd=ROOT, check=True,
+                                 capture_output=True, text=True, timeout=30)
+        assert checked.stdout == checker_output(model) and not checked.stderr
+        if label == "FHD":
+            assert candidate is not None and not candidate.exists()
+            for member in sorted((out / "source").iterdir()):
+                shipping.write_new(candidate, "source/" + member.name, member.read_bytes())
+            for member in ("nodewerk-player.exe", "film.nwp", "composition.json"):
+                shipping.write_new(candidate, "FHD/" + member, (out / "FHD" / member).read_bytes())
+            shipping.write_new(candidate, "candidate-facts.json", json.dumps(
+                {"build": film_facts, "row": row}, sort_keys=True).encode())
 
 
 def mixed_source(directory):
@@ -570,7 +614,7 @@ def current_candytron_program(document, current, model, extent, report):
         overlay_sha256=sha256(atlas).hexdigest(), score_sha256=sha256(film.score).hexdigest())
     assert model.capability.compiler_fingerprint == "sha256:v1:" + sha256(wire.canonical_json_bytes(fingerprint)).hexdigest()
     assert (len(model.shaders), len(model.resources), len(model.root_signatures),
-            len(model.initialization), len(model.frame)) == (111, 44, 20, 337, 541)
+            len(model.initialization), len(model.frame)) == (135, 49, 27, 436, 586)
     assert model.audio_song == film.score
     assert bool(model.flags & 1) is (sys.platform == "win32")
     assert model.flags & wire.AUDIO_EXTENSION_FLAG
@@ -593,7 +637,7 @@ def current_candytron_program(document, current, model, extent, report):
                for other in proof.banks if other != bank)
     selected_rows = [row for row in rows if row["slot"] in bank.shaders
                      and row["family"] in {ownership.SPATIAL, ownership.OUTPUT}]
-    assert [row["slot"] for row in selected_rows] == list(range(56, 63))
+    assert [row["slot"] for row in selected_rows] == list(range(80, 87))
     assert [row["entry"] for row in selected_rows] == ["RasterSpatialSeedCS", *(["RasterSpatialTapCS"] * 5), "RasterOutputCS"]
     occurrences = [[i, sha256(current[projection_witness.STOCK]).hexdigest()] for i, _ in selected]
     assert all(row["occurrences"] == occurrences for row in selected_rows)
@@ -661,8 +705,8 @@ def test_real_dxc_current_candytron_profiles_bind_actual_source(
     monkeypatch.delenv("NODEWERK_NW03_TEST_DIGEST", raising=False)
     native_reader = request.getfixturevalue("native_reader")
     originals = projection_witness.authenticated_sources()
-    current = projection_witness.current_sources(originals)
-    source = projection_witness.stage_current(tmp_path / "candytron-source", originals)
+    current = actor_witness.current_sources(originals)
+    source = actor_witness.stage_current(tmp_path / "candytron-source", originals)
     document = compiler.load_graph(source)
     output = tmp_path / "candytron-export"
     result = whole.export(document, output, dxc=real_dxc,
@@ -676,8 +720,8 @@ def test_real_dxc_current_candytron_profiles_bind_actual_source(
     roundtrip(native_reader, native_directory, model)
     if profile == "1080p":
         rows = delivery.raster_program_rows(document, film, model, lowered)
-        assert projection_witness.spatial_roles(model, rows) == tuple(range(56, 63))
-        for target, donor in ((57, 58), (54, 52)):
+        assert actor_witness.linked_spatial_roles(model, rows) == tuple(range(80, 87))
+        for target, donor in ((81, 82), (78, 76)):
             expected_blob = model.shaders[target - 1].blob
             projection_witness.require_role_bytes(expected_blob, model.shaders[target - 1].blob)
             rejected = projection_witness.reject_compiled_donor(model, target, donor,
@@ -687,7 +731,7 @@ def test_real_dxc_current_candytron_profiles_bind_actual_source(
             assert rejected["structural_admission"] and rejected["source_replay_rejected"]
         for mutation in ("wrong-occurrence", "foreign-child", "omitted-occurrence", "wrong-source-ordinal"):
             changed_rows = deepcopy(rows)
-            target = changed_rows[56]
+            target = changed_rows[80]
             if mutation == "wrong-occurrence":
                 target["occurrences"][0][0] = 0
             elif mutation == "foreign-child":
@@ -696,21 +740,21 @@ def test_real_dxc_current_candytron_profiles_bind_actual_source(
                 target["occurrences"].pop()
             else:
                 target["ordinal"] += 1
-            with pytest.raises(ValueError, match="current (spatial bank source occurrences|linked spatial source ordinals) differ"):
-                projection_witness.spatial_roles(model, changed_rows)
+            with pytest.raises(ValueError, match="linked actor (spatial source occurrences|spatial source ordinals) differ"):
+                actor_witness.linked_spatial_roles(model, changed_rows)
 
         # Retain actual compiled shader bytes while independently exercising
         # both ordinary package readers on wrong roots and missing/reordered
         # first-occurrence filter stages. No test DXIL or extra export is used.
         first_tap = next(i for i, row in enumerate(model.frame)
-                         if row.opcode == "frame.dispatch" and row.operands[-1].value == 57)
+                         if row.opcode == "frame.dispatch" and row.operands[-1].value == 81)
         second_tap = next(i for i, row in enumerate(model.frame)
-                          if row.opcode == "frame.dispatch" and row.operands[-1].value == 58)
+                          if row.opcode == "frame.dispatch" and row.operands[-1].value == 82)
         begin, middle, end = first_tap - 4, second_tap - 4, second_tap + 1
         assert middle - begin == end - middle == 5
         frame = list(model.frame)
         records = list(model.shaders)
-        records[56] = replace(records[56], root_signature_id=records[61].root_signature_id)
+        records[80] = replace(records[80], root_signature_id=records[85].root_signature_id)
         mutations = (
             ("wrong-filter-root", replace(model, shaders=records)),
             ("omitted-filter-stage", replace(model, frame=frame[:begin] + frame[middle:])),

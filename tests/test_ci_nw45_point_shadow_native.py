@@ -1,9 +1,12 @@
 """Focused NW-45 source witness and portable controls for its reusable custody."""
+from contextlib import nullcontext
+import json
 import os
 from pathlib import Path
 import struct
 import sys
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -136,7 +139,216 @@ def test_fhd_donors_are_independently_lowered_at_the_late_repeated_slot(tmp_path
     assert len({r.hlsl_sha256 for r in (*roles.values(), selected)}) == 3
 
 
+def test_offline_fhd_keeps_a_closed_independent_seal_and_selector(tmp_path, monkeypatch, capsys):
+    identity = {"role": "focused-tests", "event": "workflow_dispatch", "source_sha": "a" * 40,
+                "head_sha": "a" * 40, "tree": "b" * 40, "base_sha": "c" * 40, "run_id": "123",
+                "run_attempt": "1", "repository": "example/nodewerk", "pr_number": 224}
+    selector = witness.FHD_SELECTOR
+    context = {**identity, "selector": selector}
+    compiler = {"dxc": "offline compiler evidence"}
+    monkeypatch.setattr(setup, "focused_context", lambda selected: {**identity, "selector": selected})
+    monkeypatch.setattr(setup.development, "git", lambda _, command, revision:
+                        identity["source_sha"] if revision == "HEAD" else identity["tree"])
+    monkeypatch.setenv("FOCUSED_TESTS_JSON", json.dumps([selector]))
+    clock = [10.0]
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+    seal = setup.seal
+    deadlines = []
+
+    def prepare(out, scratch, received, deadline):
+        assert received == context and deadline.expires - time.monotonic() == witness.FOCUSED_SECONDS
+        out.mkdir()
+        (out / "offline-test.json").write_bytes(encoded(compiler))
+        return compiler
+
+    def export(out, scratch, tools, received, deadline):
+        assert tools == compiler and received == context
+        out.mkdir()
+        (out / "offline-test.json").write_bytes(encoded({"format": "test artifact"}))
+        clock[0] += 3
+        return 3
+
+    def finish(out, role, received, deadline):
+        assert role == witness.FHD_ROLE and received == context
+        deadlines.append(deadline.expires - time.monotonic())
+        if out.name == "expired":
+            clock[0] += witness.EVIDENCE_SECONDS + 1
+        seal(out, role, received, deadline)
+
+    monkeypatch.setattr(witness, "build_fhd_setup", prepare)
+    monkeypatch.setattr(witness, "run_fhd_stage", export)
+    monkeypatch.setattr(setup, "seal", finish)
+    monkeypatch.setattr(witness, "observe_pair", lambda *a, **k: pytest.fail("offline proof rendered a frame"))
+    monkeypatch.setattr(setup, "build_reader", lambda *a, **k: pytest.fail("offline proof built a reader"))
+    out = tmp_path / "complete"
+    witness.run_offline_fhd(out)
+    assert {p.name for p in out.iterdir()} == {"setup", "fhd", "receipt.json", witness.payload.FILE}
+    focused = tmp_path / "focused-receipt.json"
+    run = {"schema": "nodewerk-focused-tests-v1", "exit_code": 0, "selection_failure": None,
+           "identity": identity, "requested": [selector], "collected": [selector],
+           "results": {selector: {"setup": "passed", "call": "passed", "teardown": "passed"}}}
+    focused.write_bytes(encoded(run))
+    monkeypatch.setattr(witness, "verify_fhd_setup", lambda path, received: setup.read(path / "offline-test.json"))
+    monkeypatch.setattr(witness, "verify_fhd", lambda path, received, tools, archive: {"tools": tools, "archive": archive})
+    assert witness.verify_offline_fhd(out, focused, {"run_id": "123"}, archive="Linux pin") == {
+        "role": witness.FHD_ROLE, "identity": context, "fhd": {"tools": compiler, "archive": "Linux pin"}}
+    with pytest.raises(ValueError, match="foreign focused"):
+        witness.verify_offline_fhd(out, focused, {"run_id": "124"})
+    focused.write_bytes(encoded({**run, "requested": [selector, witness.SELECTOR]}))
+    with pytest.raises(ValueError, match="single NW-45 FHD test"):
+        witness.verify_offline_fhd(out, focused, {})
+    expired = tmp_path / "expired"
+    with pytest.raises(ValueError, match="seal offline FHD payload deadline expired"):
+        witness.run_offline_fhd(expired)
+    assert not (expired / witness.payload.FILE).exists()
+    assert setup.read(expired / "receipt.json")["status"] == "failed"
+    assert deadlines == [witness.EVIDENCE_SECONDS] * 2
+    console = capsys.readouterr().out
+    for phase in ("private graph helper and compiler", "shipping export and donor checks", "seal offline FHD payload"):
+        assert f"START NW-45 FHD {phase}" in console and f"END NW-45 FHD {phase} elapsed=" in console
+    assert "FAIL NW-45 FHD seal offline FHD payload elapsed=" in console
+
+
+def test_offline_fhd_setup_builds_only_the_pinned_graph_helper(tmp_path, monkeypatch):
+    context = {"source_sha": "a" * 40, "selector": witness.FHD_SELECTOR}
+    bootstrap = tmp_path / "nw01-bootstrap-provenance.json"
+    bootstrap.write_bytes(encoded({"schema_version": "1", "source_commit": context["source_sha"]}))
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
+    files = {}
+    for name in setup.DXC_FILES:
+        path = tmp_path / name
+        path.write_text(name, encoding="ascii")
+        files[name] = {"path": str(path), "sha256": witness.digest(path.read_bytes())}
+    llvm = "C:/Program Files/LLVM/bin"
+    linker_alias = "C:/PROGRA~1/LLVM/bin/lld-link.exe"
+    for name in ("clang-cl.exe", "lld-link.exe", "ninja.exe"):
+        files[name] = {"path": f"{llvm}/{name}", "sha256": "a" * 64}
+    toolchain = {"files": files, "bootstrap_sha256": witness.digest(bootstrap.read_bytes())}
+    monkeypatch.setattr(witness.native, "toolchain", lambda *a: toolchain)
+    monkeypatch.setattr(witness.shutil, "which", lambda exe: str(tmp_path / exe))
+    monkeypatch.setattr(witness.runner_budget, "build_slots", lambda: 2)
+    monkeypatch.setattr(setup, "tracked_inputs", lambda inputs: ["CMakeLists.txt"])
+    monkeypatch.setattr(witness.reader_proof, "source_objects", lambda sources: {key: "b" * 40 for key in sources})
+    monkeypatch.setattr(witness.compiler, "_verified_nw02_executable", lambda *a, **k: nullcontext())
+    monkeypatch.setattr(witness, "resolve_fhd_tool", lambda path: files["lld-link.exe"]["path"]
+                        if path == linker_alias else path)
+    commands = []
+
+    def build(work, terminal, argv, *, cwd, log):
+        commands.append(list(argv))
+        runtime = argv[4] if "--preset" in argv else argv[2]
+        log.write_text("checked fake command output", encoding="ascii")
+        if "--preset" in argv:
+            metadata = runtime / "CMakeFiles/4.0"
+            metadata.mkdir(parents=True)
+            (metadata / "CMakeCXXCompiler.cmake").write_text(
+                f'set(CMAKE_CXX_COMPILER "{llvm}/clang-cl.exe")\n'
+                f'set(CMAKE_LINKER "{llvm}/lld-link.exe")\n'
+                f'set(CMAKE_CXX_COMPILER_LINKER "{linker_alias}")\n', encoding="ascii")
+            (runtime / "CMakeCache.txt").write_text(
+                "CMAKE_BUILD_TYPE:STRING=Debug\nNW_BUILD_PROFILE:STRING=dev\nNW_ENABLE_DLSS:BOOL=OFF\n"
+                "NW_ACTIVE_TOOLCHAIN_ID:STRING=clang-cl-lld\nCMAKE_GENERATOR:INTERNAL=Ninja\n"
+                f"CMAKE_MAKE_PROGRAM:FILEPATH={llvm}/ninja.exe\nCMAKE_CACHEFILE_DIR:INTERNAL={runtime.as_posix()}\n",
+                encoding="ascii")
+        else:
+            (runtime / "nw_graph_cli.exe").write_bytes(b"mock pinned helper")
+
+    monkeypatch.setattr(setup, "setup_command", build)
+    out = tmp_path / "setup"
+    scratch = tmp_path / "private"
+    runtime = scratch / "graph-helper"
+    total = witness.guard.Deadline(time.monotonic() + witness.FOCUSED_SECONDS, "test offline FHD")
+    tools = witness.build_fhd_setup(out, scratch, context, total)
+    assert commands == [["cmake", "--preset", "clang-cl-dev", "-B", runtime],
+                        ["cmake", "--build", runtime, "--target", "nw_graph_cli", "--parallel", "2"]]
+    assert witness.verify_fhd_setup(out, context) == tools
+    setup_receipt = setup.read(out / "setup.json")
+    bindings = setup_receipt["tool_paths"]
+    assert bindings["compiler:CMAKE_CXX_COMPILER_LINKER"] == {
+        "observed": linker_alias, "pinned": files["lld-link.exe"]}
+    forged = {**bindings, "compiler:CMAKE_CXX_COMPILER_LINKER": bindings["compiler:CMAKE_LINKER"]}
+    (out / "setup.json").write_bytes(encoded({**setup_receipt, "tool_paths": forged}))
+    with pytest.raises(ValueError, match="tool path bindings differ"):
+        witness.verify_fhd_setup(out, context)
+    (out / "setup.json").write_bytes(encoded(setup_receipt))
+    with pytest.raises(ValueError, match="differs from pinned lld-link.exe"):
+        witness.fhd_tool_bindings(out, toolchain, tools["nw02"]["path"], resolve=lambda path: path)
+    with pytest.raises(ValueError, match="outside its configured build directory"):
+        witness.fhd_tool_bindings(out, toolchain, "C:/foreign/nw_graph_cli.exe")
+    metadata = out / "CMakeCXXCompiler.cmake"
+    original_metadata = metadata.read_text(encoding="utf-8")
+    metadata.write_text(original_metadata.replace(linker_alias, "C:/Unpinned/LLVM/bin/lld-link.exe"), encoding="utf-8")
+    with pytest.raises(ValueError, match="invalid observed offline helper tool path"):
+        witness.fhd_tool_bindings(out, toolchain, tools["nw02"]["path"])
+    metadata.write_text(original_metadata, encoding="utf-8")
+    assert set(tools) == {"nw02", "dxc", *setup.DXC_FILES[1:]}
+    (out / "reader.exe").write_bytes(b"unexpected reader")
+    with pytest.raises(ValueError, match="unexpected offline helper evidence inventory"):
+        witness.verify_fhd_setup(out, context)
+
+
+def test_offline_fhd_preserves_the_first_real_donor_command_failure(tmp_path, monkeypatch, capsys):
+    context = {"source_sha": "a" * 40, "pr_number": 224, "selector": witness.FHD_SELECTOR}
+    tools = {"nw02": {"path": "owned-helper.exe", "sha256": "b" * 64}, "dxc": {"path": "dxc.exe"}}
+    monkeypatch.setenv("FOCUSED_TESTS_JSON", json.dumps([witness.FHD_SELECTOR]))
+    monkeypatch.setattr(setup, "focused_context", lambda selected: context)
+    monkeypatch.setattr(witness, "build_fhd_setup", lambda *a: tools)
+    monkeypatch.setattr(witness, "shipping_target", lambda *a: {})
+    monkeypatch.setattr(witness.distribution, "stage_sources", lambda *a: None)
+    monkeypatch.setattr(witness.distribution, "verify_sources", lambda *a: None)
+    monkeypatch.setattr(witness.distribution, "film_source", lambda *a: Path("film.nwgraph"))
+    monkeypatch.setattr(witness.distribution, "pe_imports", lambda *a: [])
+    monkeypatch.setattr(witness.guard, "verify_tools", lambda *a: None)
+    monkeypatch.setattr(witness.compiler, "_verified_nw02_executable", lambda *a, **k: nullcontext())
+    shader = SimpleNamespace(entry_point="CSMain")
+    monkeypatch.setattr(witness, "fhd_roles", lambda *a: ({"stock": shader, "wrong-mask": shader}, 28, shader))
+    package = SimpleNamespace(capability=SimpleNamespace(toolchain_identity="dxc:1.8.2407.7"), shaders=[shader] * 40)
+    monkeypatch.setattr(witness.nwp, "decode_package", lambda *a, **k: package)
+    real_command = setup.setup_command
+    scratch_paths = []
+
+    def command(work, cleanup, argv, *, cwd, log, **kwargs):
+        if log.name == "export.log":
+            player = argv[4]
+            player.write_bytes(b"mock finished FHD")
+            export = player.with_suffix(".export")
+            export.mkdir()
+            for name in ("film.nwp", "composition.json"):
+                (export / name).write_bytes(b"mock export member")
+        else:
+            real_command(work, cleanup, argv, cwd=cwd, log=log, **kwargs)
+
+    def compile_donor(shader, stem, folder, compiler, *, run):
+        scratch_paths.append(folder)
+        folder.mkdir()
+        run([sys.executable, "-c", "print('x' * 17000); print('first donor diagnostic'); raise SystemExit(17)"],
+            cwd=folder, log=folder / "compile.log")
+
+    monkeypatch.setattr(setup, "setup_command", command)
+    monkeypatch.setattr(witness, "compile_windows_source", compile_donor)
+    out = tmp_path / "evidence"
+    with pytest.raises(ValueError, match="compile exited 17"):
+        witness.run_offline_fhd(out)
+    assert len(scratch_paths) == 1 and not scratch_paths[0].exists()
+    assert not (out / witness.payload.FILE).exists() and not (out / "fhd/wrong-mask").exists()
+    assert setup.read(out / "receipt.json")["first_phase"] == "shipping export and donor checks"
+    cause = setup.read(out / "fhd/stock/failure.json")
+    assert cause["operation"] == "compile" and cause["arm"] == "stock" and "compile exited 17" in cause["failure"]
+    assert json.loads(cause["command"])[:2] == [sys.executable, "-c"]
+    assert cause["output"].strip().endswith("first donor diagnostic") and cause["omitted_output_bytes"] > 0
+    assert len(cause["output"].encode()) <= witness.FHD_FAILURE_TAIL_BYTES
+    console = capsys.readouterr().out
+    assert "START NW-45 FHD stock donor" in console and "FAIL NW-45 FHD stock donor" in console
+    assert "FAIL NW-45 FHD shipping export and donor checks" in console and "START NW-45 FHD wrong-mask donor" not in console
+
+
 @pytest.mark.skipif(sys.platform != "win32" or os.environ.get("GITHUB_ACTIONS") != "true",
                     reason="explicit authenticated Windows source and native linked delivery qualification")
 def test_nw45_reduced_source_pair_and_fhd_receiving_windows():
     witness.run_focused((ROOT / "build/pr-focused/evidence/nw45-point-shadow").resolve())
+
+
+@pytest.mark.skipif(sys.platform != "win32" or os.environ.get("GITHUB_ACTIONS") != "true",
+                    reason="explicit authenticated Windows offline linked delivery qualification")
+def test_nw45_offline_fhd_and_donors_windows():
+    witness.run_offline_fhd((ROOT / "build/pr-focused/evidence/nw45-point-shadow-fhd").resolve())

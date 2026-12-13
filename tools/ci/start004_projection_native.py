@@ -1,7 +1,7 @@
 """Finite NW44 source/Windows-role and stock presented-output witness.
 
 The fixed v2 white late layer isolates the room's material motion. A separate
-actual-color pair binds the current v3 child to its unchanged full master.
+actual-color pair binds the frozen v3 child to its unchanged full master.
 This is not a full-shot parity, raw-UV GPU or physical GPU claim. All packages
 use ordinary compilation; the existing Bunt reader owns capture.
 """
@@ -13,6 +13,7 @@ from dataclasses import replace
 from fractions import Fraction
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import struct
@@ -44,11 +45,15 @@ SOURCE_TREE = "bd8472120bdc6277427c98033891ba1f74a2e1eb"
 LEGACY_REFERENCE = ROOT / "fixtures/nw06/raster-lighting/source-room-linked.nwgraph"
 LEGACY_CHILD_BYTES = 228651
 LEGACY_CHILD_SHA256 = "c60926656921fc80d2e819bbb79e34fc5c106e07cff4b736eb1c30d315d045f1"
-LIVE_REFERENCE = ROOT / "fixtures/nw06/raster-spatial/source-filter.nwgraph"
-LIVE_REFERENCE_BYTES = 229132
-LIVE_REFERENCE_SHA256 = "c2f42ac2d87b3310d156be065af23f122b3bba30c62d837f4244d61b2074fa9d"
-LIVE_CHILD_BYTES = 229136
-LIVE_CHILD_SHA256 = "168adfbb4a36140a6b7a5280df357a7a38ed7e74a41a1398f0b50d644b8f7617"
+HISTORICAL_V3_REFERENCE = ROOT / "fixtures/nw06/raster-spatial/source-filter.nwgraph"
+HISTORICAL_V3_REFERENCE_BYTES = 229132
+HISTORICAL_V3_REFERENCE_SHA256 = "c2f42ac2d87b3310d156be065af23f122b3bba30c62d837f4244d61b2074fa9d"
+HISTORICAL_V3_COMMIT = "5ce11a655a5232ba34a4fa865baee674c268dec7"
+HISTORICAL_V3_TREE = "79618c5bac79b37572bdd88ff3af221091216a91"
+HISTORICAL_V3_BLOB = "4bee854bc66197d1c811d1dacbb51cad13081fef"
+HISTORY_REPO = ROOT
+HISTORICAL_V3_CHILD_BYTES = 229136
+HISTORICAL_V3_CHILD_SHA256 = "168adfbb4a36140a6b7a5280df357a7a38ed7e74a41a1398f0b50d644b8f7617"
 PEERS = frozenset((
     "blau_raum_fx0.nwgraph", "blau_raum_fx8.nwgraph", "blau_raum_fx8_2.nwgraph", "blau_raum_fx9.nwgraph",
     "blau_raum_fxs.nwgraph", "bunt.nwgraph", "neutral-clock.song.json", "rotate_josie_fx.nwgraph",
@@ -71,6 +76,46 @@ FHD, SMALL = (1920, 1080), (64, 48)
 def need(condition, reason):
     if not condition:
         raise ValueError("start004 projection: " + reason)
+
+
+def actions_identity(revision, tree):
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return {}
+    if os.environ.get("GITHUB_JOB") == "focused-tests":
+        from start004_focused import ACTOR_SELECTOR, selected_context
+
+        context = selected_context(ACTOR_SELECTOR)
+        need((context["source_sha"], context["tree"]) == (revision, tree),
+             "foreign focused observation source")
+        return context
+    import product_plan as plan
+
+    selected = json.loads(os.environ["PLAN"])
+    plan.check(selected)
+    need(selected["revision"] == revision and selected["tree"] == tree
+         and os.environ.get("GITHUB_JOB") == "windows-native-proofs", "foreign observation owner or source")
+    context = {"repository": os.environ["GITHUB_REPOSITORY"], "run": os.environ["GITHUB_RUN_ID"],
+               "attempt": os.environ["GITHUB_RUN_ATTEMPT"], "plan": selected["id"]}
+    need(re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", context["repository"])
+         and all(re.fullmatch(r"[1-9][0-9]{0,19}", context[name]) for name in ("run", "attempt")),
+         "invalid observation attempt")
+    return context
+
+
+def observation_reader(receipt, revision, tree, dxc):
+    if os.environ.get("GITHUB_JOB") != "focused-tests":
+        return eligible_reader(receipt, revision, tree, dxc)
+    from start004_focused import SETUP_SECONDS, SOURCE_INPUTS, setup
+
+    context = actions_identity(revision, tree)
+    need(receipt.name == "setup.json", "expected completed focused reader build receipt")
+    bound, _ = setup.verify_setup(receipt.parent, context, extra_inputs=SOURCE_INPUTS,
+                                  setup_seconds=SETUP_SECONDS)
+    tools = bound["tools"]
+    need(Path(tools["dxc"]["path"]).resolve() == dxc.resolve(), "focused reader compiler path differs")
+    from debris_retained_geometry import verify_tools
+    verify_tools(tools)
+    return Path(tools["reader"]["path"]), {"status": "reader-built"}
 
 
 def sha(raw):
@@ -127,7 +172,7 @@ def authenticated_sources():
     need(len(manifest) <= 4096 and json.loads(manifest) ==
          dict(main=SOURCE_COMMIT, tree=SOURCE_TREE, inputs=authority),
          "staging manifest differs from independently pinned Git source")
-    current_sources(originals)
+    authenticated_companions(originals)
     return originals
 
 
@@ -145,30 +190,47 @@ def legacy_source():
                             "mixed v2 reference differs from the admitted legacy source")
 
 
-def current_sources(originals):
-    """The one admitted live replacement does not rewrite historical authority."""
+def authenticated_companions(originals):
+    """Authenticate the live master and its unchanged companion inputs."""
     need(set(originals) == PEERS | {MASTER, STOCK}, "historical input inventory differs")
-    folder, current = ROOT / "samples/candytron", {}
-    for name, original in originals.items():
+    folder = ROOT / "samples/candytron"
+    companions = {name: raw for name, raw in originals.items() if name != STOCK}
+    for name, original in companions.items():
         path = folder / name
         need(path.is_file() and not path.is_symlink() and path.resolve().parent == folder.resolve(),
              "checkout peer is not an ordinary confined file")
-        size = LIVE_CHILD_BYTES if name == STOCK else len(original)
         with path.open("rb") as stream:
-            raw = stream.read(size + 1)
-        if name == STOCK:
-            need(len(raw) == LIVE_CHILD_BYTES and sha(raw) == LIVE_CHILD_SHA256,
-                 "live child differs from the admitted source")
-        else:
-            need(raw == original, "checkout peer differs from historical source: " + name)
-        current[name] = raw
-    reference = pinned_reference(LIVE_REFERENCE, LIVE_REFERENCE_BYTES, LIVE_REFERENCE_SHA256,
-                                 "live child differs from reviewed fixture")
+            raw = stream.read(len(original) + 1)
+        need(raw == original, "checkout peer differs from historical source: " + name)
+    return companions
+
+
+def historical_v3_source():
+    """Reopen the frozen v3 production blob through both independent authorities."""
+    def git(*args):
+        return subprocess.check_output(["git", "--no-replace-objects", "-C", str(HISTORY_REPO), *args],
+                                       timeout=host.remaining(15))
+
+    need(git("rev-parse", "--verify", HISTORICAL_V3_COMMIT + "^{tree}").strip() == HISTORICAL_V3_TREE.encode(),
+         "historical v3 source tree differs")
+    path = "samples/candytron/" + STOCK
+    need(git("ls-tree", HISTORICAL_V3_TREE, "--", path).strip() ==
+         f"100644 blob {HISTORICAL_V3_BLOB}\t{path}".encode(), "historical v3 Git source identity differs")
+    raw = git("cat-file", "blob", HISTORICAL_V3_BLOB)
+    need(len(raw) == HISTORICAL_V3_CHILD_BYTES and sha(raw) == HISTORICAL_V3_CHILD_SHA256 and
+         hashlib.sha1(f"blob {len(raw)}\0".encode() + raw).hexdigest() == HISTORICAL_V3_BLOB,
+         "historical v3 Git source bytes differ")
+    reference = pinned_reference(HISTORICAL_V3_REFERENCE, HISTORICAL_V3_REFERENCE_BYTES, HISTORICAL_V3_REFERENCE_SHA256,
+                                 "historical v3 differs from reviewed fixture")
     projected = reference.replace(b"setting nw06_output_height 48\n", b"setting nw06_output_height 1080\n")
     projected = projected.replace(b"setting nw06_output_width 64\n", b"setting nw06_output_width 1920\n")
-    need(projected == current[STOCK], "live child differs from reviewed fixture")
+    need(projected == raw, "historical v3 differs from reviewed fixture")
+    return raw
+
+
+def historical_v3_sources(originals):
     legacy_source()
-    return current
+    return {**authenticated_companions(originals), STOCK: historical_v3_source()}
 
 
 def independent_x(tick):
@@ -268,11 +330,11 @@ def stage(folder, originals, white):
     return folder / MASTER
 
 
-def stage_current(folder, originals):
-    """Copy the checked product with its real child name and unchanged master."""
-    rows = current_sources(originals)
+def stage_historical_v3(folder, originals):
+    """Stage the frozen v3 child beside current, authenticated companion inputs."""
+    rows = historical_v3_sources(originals)
     need(len(rows) == 16 and sum(map(len, rows.values())) == 826302,
-         "current product staging inventory differs")
+         "historical v3 staging inventory differs")
     folder.mkdir()
     for name, raw in rows.items():
         with (folder / name).open("xb") as stream:
@@ -362,20 +424,36 @@ def direct_model(doc, actual):
 def linked_model(doc, child, originals, actual, *, current=False):
     name = STOCK if current else NAME
     if current:
-        expected = current_sources(originals)
-        folder = Path(doc.source_name).parent
-        need(Path(doc.source_name).name == MASTER and doc.source_text.encode("utf-8") == originals[MASTER],
-             "current linked master differs from historical source")
-        need({path.name for path in folder.iterdir()} == set(expected), "current staged source inventory differs")
-        for peer, raw in expected.items():
-            path = folder / peer
-            need(path.is_file() and not path.is_symlink() and path.resolve().parent == folder.resolve(),
-                 "current staged source is not an ordinary confined file")
-            with path.open("rb") as stream:
-                need(stream.read(len(raw) + 1) == raw, "current staged source differs: " + peer)
+        expected = historical_v3_sources(originals)
+        check_staged_master(doc, expected)
         expected_child = expected[STOCK]
     else:
         expected_child = compiler.emit_semantic_graph_text(child).encode()
+    film, lowered = canonical_linked_model(doc, originals, actual, name, expected_child)
+    _, _, init, frame, selected, generated, _ = lowered
+    roots = whole.program_roots(selected)
+    ids = binding(roots, init, frame, generated, linked=True)
+    direct = raster.lower_program(child)
+    need(generated[ids[0] - 1].hlsl == next(r.generated.hlsl for r in direct.shaders
+         if "ProjectionTranslationX" in r.generated.hlsl), "linking changed tracked vertex source")
+    rows = raster_program_rows(doc, film, actual, lowered)
+    return generated, ids, {row["slot"]: "shader-" + str(row["ordinal"]) for row in rows}, rows
+
+
+def check_staged_master(doc, expected):
+    folder = Path(doc.source_name).parent
+    need(Path(doc.source_name).name == MASTER and doc.source_text.encode("utf-8") == expected[MASTER],
+         "current linked master differs from historical source")
+    need({path.name for path in folder.iterdir()} == set(expected), "current staged source inventory differs")
+    for peer, raw in expected.items():
+        path = folder / peer
+        need(path.is_file() and not path.is_symlink() and path.resolve().parent == folder.resolve(),
+             "current staged source is not an ordinary confined file")
+        with path.open("rb") as stream:
+            need(stream.read(len(raw) + 1) == raw, "current staged source differs: " + peer)
+
+
+def canonical_linked_model(doc, originals, actual, name, expected_child):
     sources = []
     film = composition.read(doc, observe_source=sources.append)
     baseline = composition.read(parse(originals[MASTER], ROOT / "samples/candytron" / MASTER))
@@ -408,12 +486,7 @@ def linked_model(doc, child, originals, actual, *, current=False):
                        overlay_sha256=sha(atlas), score_sha256=sha(film.score))
     need(actual.capability.compiler_fingerprint == "sha256:v1:" + sha(nwp.canonical_json_bytes(fingerprint)),
          "linked source fingerprint differs")
-    ids = binding(roots, init, frame, generated, linked=True)
-    direct = raster.lower_program(child)
-    need(generated[ids[0] - 1].hlsl == next(r.generated.hlsl for r in direct.shaders
-         if "ProjectionTranslationX" in r.generated.hlsl), "linking changed tracked vertex source")
-    rows = raster_program_rows(doc, film, actual, lowered)
-    return generated, ids, {row["slot"]: "shader-" + str(row["ordinal"]) for row in rows}, rows
+    return film, lowered
 
 
 def spatial_roles(actual, rows=None):
@@ -434,7 +507,7 @@ def spatial_roles(actual, rows=None):
     expected_ids = tuple(range(28, 35)) if rows is None else tuple(range(56, 63))
     need(ids == expected_ids, "current source spatial role trace differs")
     if rows is not None:
-        expected = [[ordinal, LIVE_CHILD_SHA256] for ordinal in (1, 7, 10)]
+        expected = [[ordinal, HISTORICAL_V3_CHILD_SHA256] for ordinal in (1, 7, 10)]
         need(all(rows[slot - 1]["slot"] == slot and rows[slot - 1]["occurrences"] == expected
                  for slot in bank.shaders), "current spatial bank source occurrences differ")
         need([rows[slot - 1]["ordinal"] for slot in ids] == list(range(29, 36)),
@@ -799,7 +872,7 @@ def collect(reader, packages, folder, receipt, deadline):
                 receipt["eligibility"] = dict(package_sha256=host.digest(packages[role]),
                     observer="PackagePlayer.readbackPresentedOutput", stats=stats,
                     checked_before_next_render=True, **data)
-            return {**data, "path": str(path.relative_to(folder)), "ordinal": at}
+            return {**data, "path": path.relative_to(folder).as_posix(), "ordinal": at}
         receipt["phase"] = "capture " + role
         capture._capture_session(reader, packages[role], ticks, folder / role, receipt, observed,
             frame_limit=FRAME_LIMIT, extent=SMALL if role.startswith("neutral") else FHD,
@@ -821,23 +894,26 @@ def run(args, receipt):
                           "fixtures/nw06/raster-lighting/source-room-linked.nwgraph",
                           "fixtures/nw06/raster-spatial/source-filter.nwgraph"),
              "worktree differs from the qualified source")
-        reader, info = eligible_reader(args.reader_receipt, revision, tree, args.dxc)
+        reader, info = observation_reader(args.reader_receipt, revision, tree, args.dxc)
         receipt.update(revision=revision, tree=tree, reader_sha256=host.digest(reader), dxc_sha256=host.digest(args.dxc),
-                       shared_reader_receipt_sha256=host.digest(args.reader_receipt), shared_raster_status=info["status"])
+                       shared_reader_receipt_sha256=host.digest(args.reader_receipt), shared_raster_status=info["status"],
+                       actions=actions_identity(revision, tree))
         if "adapter" in info:
             receipt["adapter"] = info["adapter"]
         receipt["phase"] = "authenticated source and white witness"
         originals = authenticated_sources()
-        current = current_sources(originals)
+        current = historical_v3_sources(originals)
         actual = parse(current[STOCK], ROOT / "samples/candytron" / STOCK)
         legacy = parse(legacy_source(), LEGACY_REFERENCE)
-        receipt["current_source_sha256"] = {name: sha(raw) for name, raw in current.items()}
+        receipt["historical_v3_stage_sha256"] = {name: sha(raw) for name, raw in current.items()}
         receipt["independent_selected_x_q16"] = check_source(actual, originals)
         need(check_source(legacy, originals) == receipt["independent_selected_x_q16"],
              "legacy and current material clocks differ")
         receipt["source_authorities"] = dict(historical_commit=SOURCE_COMMIT, historical_tree=SOURCE_TREE,
             historical_sdf_sha256=sha(originals[STOCK]), legacy_v2_sha256=LEGACY_CHILD_SHA256,
-            small_v3_sha256=LIVE_REFERENCE_SHA256, current_v3_sha256=LIVE_CHILD_SHA256)
+            small_v3_sha256=HISTORICAL_V3_REFERENCE_SHA256, historical_v3_source_sha256=HISTORICAL_V3_CHILD_SHA256,
+            historical_v3_commit=HISTORICAL_V3_COMMIT, historical_v3_tree=HISTORICAL_V3_TREE,
+            historical_v3_blob=HISTORICAL_V3_BLOB)
         receipt["actual_color"] = dict(direct_tick=DIRECT[0], linked_tick=LINKED[0], rgb8=[248, 248, 249],
                                       rgb8_meaning="inherited late source multiplier after the v3 filter")
         white = white_scene(legacy)
@@ -857,7 +933,7 @@ def run(args, receipt):
         sources["legacy-color-linked"] = stage(source_dir / "legacy-color-linked", originals, legacy)
         sources["actual-color"] = source_dir / "actual-color.nwgraph"
         sources["actual-color"].write_bytes(current[STOCK])
-        sources["actual-color-linked"] = stage_current(source_dir / "actual-color-linked", originals)
+        sources["actual-color-linked"] = stage_historical_v3(source_dir / "actual-color-linked", originals)
         receipt["source_sha256"] = {role: host.digest(path) for role, path in sources.items()}
         packages, models, leaves = {}, {}, {}
         for role, source in sources.items():
@@ -865,7 +941,8 @@ def run(args, receipt):
             output = args.out / (role + ".nwp")
             host.command([sys.executable, ROOT / "tools/nodewerkc.py", "compile-package", source, output,
                           "--dxc", args.dxc, "--report", args.out / (role + "-compile.json"),
-                          "--cache-dir", args.out / "shader-cache"], cwd=ROOT, log=args.out / (role + "-compile.log"))
+                          "--cache-dir", getattr(args, "cache_dir", None) or args.out / "shader-cache"],
+                         cwd=ROOT, log=args.out / (role + "-compile.log"))
             packages[role] = output
             models[role] = nwp.decode_package(output.read_bytes(), allow_dev=False)
             if role not in ("linked", "legacy-color-linked", "actual-color-linked"):
@@ -967,12 +1044,14 @@ def run(args, receipt):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reader-receipt", type=Path, required=True)
+    parser.add_argument("--cache-dir", type=Path)
     parser.add_argument("--revision", required=True)
     parser.add_argument("--dxc", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=False)
-    receipt = dict(format="nodewerk.start004-projection-native.v1", status="stopped", phase="reader eligibility",
+    receipt = dict(format="nodewerk.start004-projection-native.v2", scope="historical_projection_spatial_compatibility",
+                   live_adoption_checked=False, status="stopped", phase="reader eligibility",
                    frame_budget=FRAME_LIMIT, work_seconds=WORK_SECONDS, cleanup_seconds=30,
                    offline_frame_wait_ms=FENCE_MS, sessions=[], frames_submitted=0, frames_captured=0)
     try:

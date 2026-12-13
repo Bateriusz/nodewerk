@@ -31,6 +31,8 @@ import nw13_physical_film as members
 ROLE = "production-three-resolution.v1"
 NATIVE_ROLE = "native-projected-shipping.v1"
 FILM_ROLE = "whole-film-shipping.v1"
+POINT_SHADOW_PROGRAMS = "point_shadow_programs"
+RETAINED_SAMPLING_PROGRAMS = "retained_sampling_programs"
 PROFILES = [
     {"name": "FHD", "render_profile": "1080p", "extent": [1920, 1080]},
     {"name": "QHD", "render_profile": "1440p", "extent": [2560, 1440]},
@@ -574,7 +576,16 @@ def _verified_retained_fingerprint(parameters, initialization, roots):
     """Reconstruct source-derived runtime identities without the exporter helper."""
     recipes = {p.parameter_id: p for p in parameters if p.type == "retained_geometry_recipe_v1"}
     if not recipes:
+        need(not any(p.type == "retained_draws_v6" for p in parameters), "missing static group recipes")
         return []
+    import nwp_retained
+    import nwp_retained_geometry_recipe as geometry
+    import nw06_retained_layout as abi
+    paired = {p.parameter_id: nwp_retained.decode(p.value)[1] for p in parameters if p.type == abi.V6_TABLE_TYPE}
+    expected_groups = {(owner, ordinal) for owner in paired for ordinal in range(2)}
+    pipelines = {op.operands[0].value: op.operands[1].value for op in initialization
+                 if op.opcode == "init.create_pipeline"}
+    views = []
     roots_by_id = {root.root_signature_id: root for root in roots}
     found = {}
     current_root = current_recipe = None
@@ -582,14 +593,33 @@ def _verified_retained_fingerprint(parameters, initialization, roots):
         if op.opcode == "init.set_root_signature":
             current_root = op.operands[0].value
             current_recipe = None
-        elif op.opcode == "init.set_descriptor_table" and op.operands[2].value in recipes:
-            need(current_root in roots_by_id and current_recipe is None, "recipe root or binding is not unique")
-            current_recipe = op.operands[2].value
+            views = []
+        elif op.opcode == "init.set_descriptor_table":
+            index, _, rid = (a.value for a in op.operands)
+            views.append((index, rid))
+            if rid in recipes:
+                need(current_root in roots_by_id and current_recipe is None, "recipe root or binding is not unique")
+                current_recipe = rid
         elif op.opcode == "init.dispatch" and current_recipe is not None:
             p = recipes[current_recipe]
             need(current_recipe not in found, "recipe has more than one dispatch")
             role, ordinal, owner = struct.unpack_from("<3I", p.value, 8)
             root = roots_by_id[current_root]
+            if role == 3 or owner in paired or root.family == abi.V6_INIT:
+                group = geometry.decode(p, static_group=True)
+                key = (owner, ordinal)
+                need(key in expected_groups and root.family == abi.V6_INIT and
+                     pipelines.get(op.operands[3].value) == current_root,
+                     "static group owner, ordinal or pipeline differs")
+                expected_groups.remove(key)
+                ambient = paired[owner][-8+ordinal]
+                need(ambient.role == abi.AMBIENT_ROLE and ambient.reserved[0] == ordinal and
+                     ambient.index_count == 3*len(group.tables["TriangleFace"]) and
+                     views == [(0,ambient.vertex), (1,ambient.index), (2,owner), (3,current_recipe)] and
+                     [a.value for a in op.operands[:3]] == [(ambient.index_count+63)//64, 1, 1] and
+                     [(b.name,b.usage,b.slot,b.space,b.root_parameter) for b in root.bindings] == [
+                         ("vertices","uav",0,0,0), ("indices","uav",1,0,1), ("draw_table","srv",1,0,2),
+                         ("geometry_recipe","srv",0,0,3)], "static group role or range differs")
             found[current_recipe] = {
                 "owner_table_id": owner, "role": role, "ordinal": ordinal, "resource_id": p.parameter_id,
                 "recipe_sha256": rs.sha(p.value), "shader_id": op.operands[3].value,
@@ -597,11 +627,23 @@ def _verified_retained_fingerprint(parameters, initialization, roots):
                 "root_bindings": [[b.name, b.usage, b.slot, b.space, b.root_parameter] for b in root.bindings],
             }
             current_recipe = None
-    need(found.keys() == recipes.keys(), "recipe dispatch inventory differs from independently lowered source")
+    need(not expected_groups and found.keys() == recipes.keys(), "recipe dispatch inventory differs from independently lowered source")
     return sorted(found.values(), key=lambda e: (e["owner_table_id"], e["role"], e["ordinal"], e["resource_id"]))
 
 
-def verify_film(target, root, profile, row, *, archive=None):
+def verify_linked_programs(document, film, model, lowered, extent, *, archive, sampled_remaining):
+    from point_shadow_shader_verify import verify_programs as verify_point_shadows
+    from retained_sampling_shader_verify import verify_programs as verify_retained_sampling
+
+    point = verify_point_shadows(film, lowered[3], lowered[5], model, extent, archive=archive)
+    sampled = verify_retained_sampling(document, film, model, lowered, extent, archive=archive,
+                                       remaining=sampled_remaining)
+    if point is not None and sampled is not None:
+        return {POINT_SHADOW_PROGRAMS: point, RETAINED_SAMPLING_PROGRAMS: sampled}
+    return point if point is not None else sampled
+
+
+def verify_film(target, root, profile, row, *, archive=None, sampled_remaining=900):
     import nw20_whole_film as whole
     import nwp_package as nwp
     from film_pe import embedded_package
@@ -663,11 +705,9 @@ def verify_film(target, root, profile, row, *, archive=None):
     need(same(row, {"role": FILM_ROLE, "extent": profile["extent"], "shared_build": "shared-film-build",
                     "inbox_imports": pe_imports(directory / "nodewerk-player.exe")}), "whole-film delivery role differs")
     # Descriptors and a source fingerprint do not authenticate actual.blob.
-    # New point-shadow consumers require positive independent program replay
-    # at this exact extent, including every repeated occurrence. Omitted
-    # features provision no replay tool and preserve the historical result.
-    from point_shadow_shader_verify import verify_programs
-    return verify_programs(film, frame, shaders, model, extent, archive=archive)
+    lowered = resources, params, init, frame, signature, shaders, maximum
+    return verify_linked_programs(document, film, model, lowered, extent, archive=archive,
+                                  sampled_remaining=sampled_remaining)
 
 
 def verify_build_facts(facts, plan, repo, *, native=False):
@@ -736,6 +776,7 @@ def verify(plan, identifier, root, repo=ROOT):
     verify_build_facts(receipt["build_facts"], plan, repo, native=target["kind"] == "native")
     need(set(receipt["profiles"]) == {p["name"] for p in PROFILES}, "missing or unknown production resolution")
     program_replays = {}
+    remaining = 900
     with tempfile.TemporaryDirectory(prefix="production-reopen-") as temporary:
         scratch = owned_scratch_root(temporary)
         for profile in PROFILES:
@@ -745,16 +786,28 @@ def verify(plan, identifier, root, repo=ROOT):
                 work.mkdir()
                 verify_native(repo, plan, target, root, profile, row, work)
             else:
-                proof = verify_film(target, root, profile, row)
-                if proof is not None:
-                    program_replays[profile["name"]] = proof
+                replay = verify_film(target, root, profile, row, sampled_remaining=remaining)
+                if replay is None:
+                    continue
+                if POINT_SHADOW_PROGRAMS in replay:
+                    by_role = replay
+                elif replay.get("format") == "nodewerk.point-shadow-program-replay":
+                    by_role = {POINT_SHADOW_PROGRAMS: replay}
+                else:
+                    by_role = {RETAINED_SAMPLING_PROGRAMS: replay}
+                for role, proof in by_role.items():
+                    program_replays.setdefault(role, {})[profile["name"]] = proof
+                    if role == RETAINED_SAMPLING_PROGRAMS:
+                        remaining -= proof["seconds"]
     # No mutable verification flag is injected into the download: publication
     # authorization comes from this separate successful job and freshness gate.
     result = {"role": ROLE, "plan": plan["id"], "target": identifier, "source": plan["source"],
             "run": plan["run"], "attempt": plan["attempt"], "receipt_sha256": members.sha(root / RECEIPT),
             "profiles": [p["name"] for p in PROFILES], "status": "offline-verified"}
-    if program_replays:
-        result["point_shadow_programs"] = program_replays
+    if RETAINED_SAMPLING_PROGRAMS in program_replays:
+        need(set(program_replays[RETAINED_SAMPLING_PROGRAMS]) == {p["name"] for p in PROFILES},
+             "incomplete sampled film profile inventory")
+    result.update(program_replays)
     return result
 
 

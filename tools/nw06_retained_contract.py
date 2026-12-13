@@ -31,6 +31,7 @@ V2_OPTIONAL_INPUTS = {"nw.render.retained_passes": frozenset({"texture_aux", "me
 
 V3 = "3.0.0"
 V3_OPERATORS = {
+    "nw.mesh.assembly": OPERATORS["nw.mesh.assembly"],
     "nw.texture.render_once": (*V2_OPERATORS["nw.texture.render_once"][:2], {
         "mesh": ("mesh", "logical"), "material_texture": ("texture", "logical")},
         V2_OPERATORS["nw.texture.render_once"][3]),
@@ -57,14 +58,28 @@ V5_OPTIONAL_INPUTS = {"nw.render.retained_passes": frozenset({"scene_translation
 V6 = "6.0.0"
 V6_OPERATORS = dict(V5_OPERATORS)
 
+V7 = "7.0.0"
+V7_OPERATORS = {"nw.render.retained_passes": (*V5_OPERATORS["nw.render.retained_passes"][:2], {
+    **V5_OPERATORS["nw.render.retained_passes"][2], "mesh_aux": ("mesh", "logical"),
+    "texture_aux": ("texture", "logical"), "model_transform_aux": ("scene", "cpu")},
+    V5_OPERATORS["nw.render.retained_passes"][3])}
+
 # Source renderer selection for versioned data-backed RDL2 geometry INIT.
 V8 = "8.0.0"
 V8_OPERATORS = {"nw.render.retained_passes": V2_OPERATORS["nw.render.retained_passes"]}
 
+# The sampled renderer paired with the existing raw producer/receiver sidecars.
+V9 = "9.0.0"
+V9_OPERATORS = dict(V4_OPERATORS)
+
 
 def operator_specs(version):
+    if version == V9:
+        return V9_OPERATORS
     if version == V8:
         return V8_OPERATORS
+    if version == V7:
+        return V7_OPERATORS
     if version == V6:
         return V6_OPERATORS
     if version == V5:

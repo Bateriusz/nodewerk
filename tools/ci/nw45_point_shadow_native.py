@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 from dataclasses import fields, replace
 from functools import partial
 import json
 import math
 import os
 from pathlib import Path, PureWindowsPath
+import re
 import shutil
 import struct
 import sys
@@ -17,6 +19,7 @@ from unittest.mock import patch
 
 import bunt_raster_native as native
 import bunt_raster_spatial as spatial
+import common_reader_transfer as reader_proof
 import debris_retained_geometry as guard
 import film_pe
 import focused_native_setup as focused
@@ -29,6 +32,8 @@ import nwp_package as nwp
 import payload
 import point_shadow_shader_verify as shaders
 import production_distribution as distribution
+from release_inputs import cache_entries
+import runner_budget
 from point_shadow_native import NATIVE_SECONDS, SOURCE_SECONDS, EVIDENCE_SECONDS, checked_duration, read_records
 from point_shadow_reference import digest, encoded, need
 from retained_geometry_native import bounded_file
@@ -38,6 +43,8 @@ from start004_projection_native import compile_windows_source, require_role_byte
 ROOT = native.ROOT
 ROLE = "explicit-nw45-point-shadow-source.v1"
 SELECTOR = "tests/test_ci_nw45_point_shadow_native.py::test_nw45_reduced_source_pair_and_fhd_receiving_windows"
+FHD_ROLE = "explicit-nw45-point-shadow-fhd.v1"
+FHD_SELECTOR = "tests/test_ci_nw45_point_shadow_native.py::test_nw45_offline_fhd_and_donors_windows"
 ARMS = ("stock", "selected")
 STAGE_LIMITS = {"source": SOURCE_SECONDS, "native": NATIVE_SECONDS, "evidence": EVIDENCE_SECONDS}
 TOTAL_SECONDS = sum(STAGE_LIMITS.values())
@@ -50,6 +57,11 @@ SPATIAL_INPUTS = tuple(spatial.FIXTURES + "/" + name for name in
                        ("neutral-off.nwgraph", "neutral-filter-a.nwgraph", "neutral-filter-b.nwgraph",
                         "neutral-recipe.json", "provenance.json"))
 EXTRA_INPUTS = (*SPATIAL_INPUTS, "samples/nw45-stairwell")
+FHD_INPUTS = ("samples/nw45-stairwell",)
+FHD_SETUP_HASHES = ("bootstrap-provenance.json", "toolchain.json", "source-files.json",
+                    reader_proof.OBJECTS, "CMakeCache.txt", "CMakeCXXCompiler.cmake")
+FHD_SETUP_FILES = {*FHD_SETUP_HASHES, "setup.json", "configure.log", "helper-build.log"}
+FHD_FAILURE_TAIL_BYTES = 16 * 1024
 ELIGIBLE = ("spatial-neutral-off", "spatial-neutral-hot", "spatial-neutral-cold")
 # These observed source-side RGBs are fixed before any Windows execution.
 DARK = (.14200000095367432, .09891999983787537, .08403999948501586)
@@ -361,6 +373,41 @@ def shipping_target(revision):
     return target
 
 
+@contextmanager
+def fhd_phase(name):
+    started = time.monotonic()
+    focused.command_notice(f"START NW-45 FHD {name}")
+    try:
+        yield
+    except Exception as error:
+        focused.command_notice(f"FAIL NW-45 FHD {name} elapsed={time.monotonic() - started:.3f}s: {error}")
+        raise
+    else:
+        focused.command_notice(f"END NW-45 FHD {name} elapsed={time.monotonic() - started:.3f}s")
+
+
+def save_fhd_donor_failure(destination, arm, operation, log, error):
+    """Keep the causal command and bounded output before the private tree retires."""
+    receipt = {"arm": arm, "operation": operation, "failure": str(error)}
+    if log is not None:
+        try:
+            with log.open("rb") as stream:
+                command = stream.readline(FHD_FAILURE_TAIL_BYTES)
+                start = stream.tell()
+                end = stream.seek(0, os.SEEK_END)
+                tail = max(start, end - FHD_FAILURE_TAIL_BYTES)
+                stream.seek(tail)
+                receipt.update(command=command.decode("utf-8", errors="replace").rstrip("\r\n"),
+                               output=stream.read(FHD_FAILURE_TAIL_BYTES).decode("utf-8", errors="replace"),
+                               omitted_output_bytes=tail - start)
+        except OSError as log_error:
+            receipt["log_error"] = str(log_error)
+    try:
+        guard.save_failure(destination / "failure.json", receipt)
+    except OSError as evidence_error:
+        error.add_note(f"Could not retain NW-45 FHD {arm} failure: {evidence_error}")
+
+
 def deliver_fhd(out, scratch, tools, context, run, deadline):
     out.mkdir()
     target = shipping_target(context["source_sha"])
@@ -370,10 +417,11 @@ def deliver_fhd(out, scratch, tools, context, run, deadline):
     dxc = Path(tools["dxc"]["path"])
     player = scratch / "nodewerk-player.exe"
     guard.verify_tools(tools, deadline)
-    run([sys.executable, ROOT / "tools/nodewerkc.py", "export", distribution.film_source(target, out), player,
-         "--render-profile", profile["render_profile"], "--dxc", dxc,
-         "--film-build-dir", scratch / "shipping-build"], cwd=ROOT, log=out / "export.log",
-         timeout=FHD_SECONDS, env=compiler_environment(tools, context["source_sha"]))
+    with fhd_phase("ordinary export"):
+        run([sys.executable, ROOT / "tools/nodewerkc.py", "export", distribution.film_source(target, out), player,
+             "--render-profile", profile["render_profile"], "--dxc", dxc,
+             "--film-build-dir", scratch / "shipping-build"], cwd=ROOT, log=out / "export.log",
+             timeout=FHD_SECONDS, env=compiler_environment(tools, context["source_sha"]))
     original = out / profile["name"]
     original.mkdir()
     for path in (player, player.with_suffix(".export") / "film.nwp", player.with_suffix(".export") / "composition.json"):
@@ -382,7 +430,8 @@ def deliver_fhd(out, scratch, tools, context, run, deadline):
     row = {"role": distribution.FILM_ROLE, "extent": profile["extent"], "shared_build": "shared-film-build",
            "inbox_imports": distribution.pe_imports(original / player.name)}
     helper = Path(tools["nw02"]["path"])
-    with compiler._verified_nw02_executable(helper, helper.parent, expected_hash=tools["nw02"]["sha256"]):
+    with (fhd_phase("derive two donor programs"),
+          compiler._verified_nw02_executable(helper, helper.parent, expected_hash=tools["nw02"]["sha256"])):
         donors, slot, selected = deadline.call("derive two exact FHD donor programs", fhd_roles, target, out, scratch)
     raw = bounded_file(original / "film.nwp", nwp.MAX_PACKAGE_BYTES)
     model = nwp.decode_package(raw, allow_dev=False)
@@ -393,16 +442,25 @@ def deliver_fhd(out, scratch, tools, context, run, deadline):
         destination = out / name
         destination.mkdir()
         sandbox = scratch / ("compiler-" + name)
-        guard.verify_tools(tools, deadline)
-        binary = compile_windows_source(shader, "source-donor", sandbox, dxc, run=run)
-        ir = windows_program(shader, binary, sandbox, dxc, run)
-        guard.verify_tools(tools, deadline)
-        path = destination / "source-donor.dxil"
-        deadline.write(path, binary)
-        record = role_record(slot, shader, binary, digest(ir))
-        record.update(deadline.call("reseal private " + name + " PE and report", reseal,
-                                    target, original, destination / profile["name"], slot, binary))
-        evidence[name] = record
+        operation, log = "verify tools", None
+        with fhd_phase(name + " donor compile, disassemble and reseal"):
+            try:
+                guard.verify_tools(tools, deadline)
+                operation, log = "compile", sandbox / "compile.log"
+                binary = compile_windows_source(shader, "source-donor", sandbox, dxc, run=run)
+                operation, log = "disassemble", sandbox / "dump.txt"
+                ir = windows_program(shader, binary, sandbox, dxc, run)
+                operation, log = "verify tools after disassembly", None
+                guard.verify_tools(tools, deadline)
+                operation = "reseal PE"
+                deadline.write(destination / "source-donor.dxil", binary)
+                record = role_record(slot, shader, binary, digest(ir))
+                record.update(deadline.call("reseal private " + name + " PE and report", reseal,
+                                            target, original, destination / profile["name"], slot, binary))
+                evidence[name] = record
+            except Exception as error:
+                save_fhd_donor_failure(destination, name, operation, log, error)
+                raise
     need(len({data["windows_dxil_sha256"] for data in evidence.values()} |
              {digest(model.shaders[slot - 1].blob)}) == 3, "FHD selected and two donor programs must differ")
     guard.seal(out / "receipt.json", {"role": distribution.FILM_ROLE, "identity": context, "profile": profile,
@@ -508,6 +566,21 @@ def reseal(target, original, destination, slot, binary):
     return changed
 
 
+def run_fhd_stage(out, scratch, tools, context, total):
+    scratch.mkdir()
+    started = time.monotonic()
+    end = min(started + FHD_SECONDS, total.expires - EVIDENCE_SECONDS)
+    work = guard.Deadline(end - focused.CLEANUP_SECONDS, "exact FHD donor production")
+    run = partial(focused.setup_command, work, guard.Deadline(end, "FHD tool retirement"))
+    previous = native._command_deadline
+    native._command_deadline = work.expires
+    try:
+        deliver_fhd(out, scratch, tools, context, run, work)
+    finally:
+        native._command_deadline = previous
+    return time.monotonic() - started
+
+
 def run_focused(out):
     context = focused.focused_context(SELECTOR)
     need(context["pr_number"] == 224, "NW-45 qualification belongs to PR #224")
@@ -526,19 +599,7 @@ def run_focused(out):
             stage = "two exact gallery source frames"
             observe_pair(out / "pair", scratch, bound, context, total)
             stage = "FHD shipping negatives"
-            fhd = scratch / "fhd"
-            fhd.mkdir()
-            begin = time.monotonic()
-            end = min(begin + FHD_SECONDS, total.expires - EVIDENCE_SECONDS)
-            work = guard.Deadline(end - focused.CLEANUP_SECONDS, "exact FHD donor production")
-            run = partial(focused.setup_command, work, guard.Deadline(end, "FHD tool retirement"))
-            previous = native._command_deadline
-            native._command_deadline = work.expires
-            try:
-                deliver_fhd(out / "fhd", fhd, bound["tools"], context, run, work)
-            finally:
-                native._command_deadline = previous
-            receipt["fhd_seconds"] = time.monotonic() - begin
+            receipt["fhd_seconds"] = run_fhd_stage(out / "fhd", scratch / "fhd", bound["tools"], context, total)
         except Exception as error:
             receipt.update(status="failed", failure=str(error), first_phase=stage)
             guard.save_failure(out / "receipt.json", receipt)
@@ -551,6 +612,137 @@ def run_focused(out):
     except Exception as error:
         receipt.update(status="failed", failure=str(error), first_phase=stage)
         guard.save_failure(out / "receipt.json", receipt)
+        raise
+
+
+def fhd_build_paths(directory):
+    cache = cache_entries(directory)
+    for key, value in {**reader_proof.PROFILE, "NW_ACTIVE_TOOLCHAIN_ID": "clang-cl-lld",
+                       "CMAKE_GENERATOR": "Ninja"}.items():
+        need(cache.get(key, (None, None))[1] == value, "offline helper build profile differs: " + key)
+    metadata = (directory / "CMakeCXXCompiler.cmake").read_text(encoding="utf-8")
+    selected = {}
+    for key, program in (("CMAKE_CXX_COMPILER", "clang-cl.exe"), ("CMAKE_LINKER", "lld-link.exe"),
+                         ("CMAKE_CXX_COMPILER_LINKER", "lld-link.exe")):
+        values = re.findall(r'^set\(' + key + r' "([^";]+)"\)$', metadata, re.M)
+        need(len(values) == 1, "missing or ambiguous offline helper metadata: " + key)
+        selected["compiler:" + key] = (program, values[0])
+    for key, program in (("CMAKE_MAKE_PROGRAM", "ninja.exe"), ("CMAKE_LINKER", "lld-link.exe"),
+                         ("CMAKE_CXX_COMPILER", "clang-cl.exe")):
+        if key in cache:
+            selected["cache:" + key] = (program, cache[key][1])
+    need("cache:CMAKE_MAKE_PROGRAM" in selected and "CMAKE_CACHEFILE_DIR" in cache,
+         "offline helper cache lacks Ninja or its owned build directory")
+    return selected, PureWindowsPath(cache["CMAKE_CACHEFILE_DIR"][1])
+
+
+def fhd_tool_bindings(directory, tools, helper_path, *, resolve=None):
+    paths, build_dir = fhd_build_paths(directory)
+    need(PureWindowsPath(helper_path) == build_dir / "nw_graph_cli.exe",
+         "offline graph helper is outside its configured build directory")
+    bindings = {}
+    for key, (program, path) in paths.items():
+        observed = PureWindowsPath(path)
+        pinned = tools["files"][program]
+        canonical = PureWindowsPath(pinned["path"])
+        need(observed.is_absolute() and canonical.is_absolute() and observed.name.lower() == program
+             and observed.drive.lower() == canonical.drive.lower() and len(observed.parts) == len(canonical.parts)
+             and all(actual.lower() == expected.lower() or re.fullmatch(r"[^ .~]{1,6}~[1-9][0-9]*", actual)
+                     for actual, expected in zip(observed.parts, canonical.parts, strict=True)),
+             "invalid observed offline helper tool path: " + key)
+        if resolve is not None:
+            need(resolve(path) == resolve(pinned["path"]), "offline helper tool differs from pinned " + program)
+        bindings[key] = {"observed": path, "pinned": pinned}
+    return bindings
+
+
+def resolve_fhd_tool(path):
+    return Path(path).resolve(strict=True)
+
+
+def build_fhd_setup(directory, scratch, context, total):
+    started = time.monotonic()
+    end = min(started + focused.SETUP_SECONDS, total.expires - FHD_SECONDS - EVIDENCE_SECONDS)
+    work = guard.Deadline(end - focused.CLEANUP_SECONDS, "offline FHD private graph helper")
+    terminal = guard.Deadline(end, "offline FHD setup retirement")
+    run = partial(focused.setup_command, work, terminal, cwd=ROOT)
+    previous = native._command_deadline
+    native._command_deadline = work.expires
+    directory.mkdir()
+    try:
+        bootstrap = Path(os.environ["RUNNER_TEMP"]) / "nw01-bootstrap-provenance.json"
+        selected_dxc = shutil.which("dxc.exe")
+        need(selected_dxc is not None, "pinned Windows DXC is missing")
+        dxc = Path(selected_dxc).resolve(strict=True)
+        tools = work.call("verify pinned offline tools", native.toolchain, ROOT, bootstrap, dxc, context["source_sha"])
+        slots = runner_budget.build_slots()
+        runtime = scratch / "graph-helper"
+        run(["cmake", "--preset", "clang-cl-dev", "-B", runtime], log=directory / "configure.log")
+        metadata = list((runtime / "CMakeFiles").glob("*/CMakeCXXCompiler.cmake"))
+        need(len(metadata) == 1, "ambiguous configured offline helper compiler")
+        work.call("retain CMake cache", shutil.copyfile, runtime / "CMakeCache.txt", directory / "CMakeCache.txt")
+        work.call("retain CMake compiler", shutil.copyfile, metadata[0], directory / "CMakeCXXCompiler.cmake")
+        helper = runtime / "nw_graph_cli.exe"
+        bindings = work.call("bind observed CMake tool paths", fhd_tool_bindings, directory, tools, helper,
+                             resolve=resolve_fhd_tool)
+        run(["cmake", "--build", runtime, "--target", "nw_graph_cli", "--parallel", str(slots)],
+            log=directory / "helper-build.log")
+        need(helper.resolve(strict=True) == helper, "offline graph helper left its private build directory")
+        paths = {"nw02": helper, "dxc": dxc, **{name: dxc.with_name(name) for name in focused.DXC_FILES[1:]}}
+        active = {name: {"path": str(path), "sha256": work.call("hash " + name, native.digest, path)}
+                  for name, path in paths.items()}
+        bound = {"identity": context, "tools": active, "tool_paths": bindings, "slots": slots,
+                 "setup_seconds_limit": focused.SETUP_SECONDS}
+        focused.recorded_tools(bound, tools, reader_required=False)
+        with compiler._verified_nw02_executable(helper, runtime, expected_hash=active["nw02"]["sha256"]):
+            work.remaining("verify private offline graph helper")
+        sources = work.call("hash offline source closure", lambda: {
+            path: native.digest(ROOT / path) for path in focused.tracked_inputs(FHD_INPUTS)})
+        work.write(directory / "source-files.json", encoded(sources))
+        objects = work.call("bind offline source Git objects", reader_proof.source_objects, sources)
+        work.write(directory / reader_proof.OBJECTS, encoded(objects))
+        work.write(directory / "toolchain.json", encoded(tools))
+        work.call("retain offline bootstrap", shutil.copyfile, bootstrap, directory / "bootstrap-provenance.json")
+        guard.verify_tools(active, work)
+        bound["sha256"] = {name: work.call("hash " + name, native.digest, directory / name)
+                           for name in FHD_SETUP_HASHES}
+        bound["setup_seconds"] = time.monotonic() - started
+        guard.seal(directory / "setup.json", bound, terminal)
+        return active
+    finally:
+        native._command_deadline = previous
+
+
+def run_offline_fhd(out):
+    context = focused.focused_context(FHD_SELECTOR)
+    need(context["pr_number"] == 224 and focused.development.selectors(os.environ["FOCUSED_TESTS_JSON"]) == [FHD_SELECTOR],
+         "select only the exact NW-45 offline FHD proof")
+    need(out.resolve() == out and not out.exists(), "fresh ordinary offline FHD output required")
+    out.mkdir(parents=True)
+    started = time.monotonic()
+    total = guard.Deadline(started + FOCUSED_SECONDS, "complete offline FHD qualification")
+    receipt = {"role": FHD_ROLE, "identity": context, "status": "failed", "budget_seconds": FOCUSED_SECONDS}
+    stage = "private graph helper and compiler"
+    try:
+        with tempfile.TemporaryDirectory(prefix="nw45-offline-fhd-") as name:
+            scratch = Path(name).resolve(strict=True)
+            with fhd_phase(stage):
+                tools = build_fhd_setup(out / "setup", scratch, context, total)
+            stage = "shipping export and donor checks"
+            with fhd_phase(stage):
+                receipt["fhd_seconds"] = run_fhd_stage(out / "fhd", scratch / "fhd", tools, context, total)
+        stage = "seal offline FHD payload"
+        with fhd_phase(stage):
+            seal = guard.Deadline(min(time.monotonic() + EVIDENCE_SECONDS, total.expires), stage)
+            receipt.update(status="passed", elapsed_before_seal_seconds=time.monotonic() - started)
+            guard.seal(out / "receipt.json", receipt, seal)
+            focused.seal(out, FHD_ROLE, context, seal)
+    except Exception as error:
+        receipt.update(status="failed", failure=str(error), first_phase=stage)
+        try:
+            guard.save_failure(out / "receipt.json", receipt)
+        except OSError as evidence_error:
+            error.add_note(f"Could not retain NW-45 offline failure receipt: {evidence_error}")
         raise
 
 
@@ -689,9 +881,17 @@ def verify_fhd(out, context, tools, *, archive=None):
          and receipt["identity"] == context and receipt["profile"] == profile and receipt["binding"] == tools
          and receipt["role"] == distribution.FILM_ROLE and receipt["donor_compiles"] == 2
          and receipt["ordinary_fhd_exports"] == 1, "unexpected FHD source, toolchain or evidence inventory")
+    profile_files = {f"{profile['name']}/{name}" for name in ("film.nwp", "nodewerk-player.exe", "composition.json")}
+    expected_files = {"export.log", "receipt.json", *profile_files,
+                      *("source/" + entry["name"] for entry in target["inputs"].values())}
+    for arm in ("stock", "wrong-mask"):
+        expected_files.update({arm + "/source-donor.dxil", *(arm + "/" + name for name in profile_files)})
+    need({p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file()} == expected_files,
+         "foreign or missing FHD source, PE or donor member")
     distribution.verify_sources(ROOT, target, out)
     verified = distribution.verify_film(target, out, profile, receipt["shipping_row"], archive=archive)
-    need(verified["primary_compiles"] == 1 and verified["primary_comparisons"] == 3,
+    point_proof = verified.get(distribution.POINT_SHADOW_PROGRAMS, verified) if verified is not None else None
+    need(point_proof is not None and point_proof["primary_compiles"] == 1 and point_proof["primary_comparisons"] == 3,
          "ordinary FHD receiving path did not check all authored primary occurrences")
     selected_raw = bounded_file(selected / "film.nwp", nwp.MAX_PACKAGE_BYTES)
     original = nwp.decode_package(selected_raw, allow_dev=False)
@@ -749,6 +949,45 @@ def verify_focused(out, focused_receipt, expected, *, archive=None):
     return {"identity": context, "pair": pair, "fhd": fhd}
 
 
+def verify_fhd_setup(directory, context):
+    need({p.name for p in directory.iterdir()} == FHD_SETUP_FILES, "unexpected offline helper evidence inventory")
+    bound, toolchain = (focused.read(directory / file) for file in ("setup.json", "toolchain.json"))
+    need(set(bound) == {"identity", "tools", "tool_paths", "slots", "setup_seconds", "setup_seconds_limit", "sha256"}
+         and bound["identity"] == context and bound["setup_seconds_limit"] == focused.SETUP_SECONDS
+         and checked_duration(bound["setup_seconds"], focused.SETUP_SECONDS - focused.CLEANUP_SECONDS, positive=True)
+         and type(bound["slots"]) is int and bound["slots"] > 0, "offline helper source, timing or layout differs")
+    need(bound["sha256"] == {name: native.digest(directory / name) for name in FHD_SETUP_HASHES},
+         "changed offline helper provenance")
+    bootstrap = focused.read(directory / "bootstrap-provenance.json")
+    need(bootstrap["schema_version"] == "1" and bootstrap["source_commit"] == context["source_sha"]
+         and toolchain["bootstrap_sha256"] == bound["sha256"]["bootstrap-provenance.json"],
+         "offline bootstrap belongs to another checkout")
+    sources = focused.read(directory / "source-files.json")
+    need(set(sources) == set(focused.tracked_inputs(FHD_INPUTS))
+         and focused.read(directory / reader_proof.OBJECTS) == reader_proof.source_objects(sources),
+         "offline source Git scope differs")
+    active = focused.recorded_tools(bound, toolchain, reader_required=False)
+    need(bound["tool_paths"] == fhd_tool_bindings(directory, toolchain, active["nw02"]["path"]),
+         "offline helper tool path bindings differ from observed CMake metadata or pinned tools")
+    return active
+
+
+def verify_offline_fhd(out, focused_receipt, expected, *, archive=None):
+    context = focused.receive(out, focused_receipt, FHD_ROLE, FHD_SELECTOR, expected)
+    run = focused.read(focused_receipt)
+    need(run["requested"] == run["collected"] == [FHD_SELECTOR] and context["pr_number"] == 224,
+         "offline receipt did not select the single NW-45 FHD test")
+    receipt = focused.read(out / "receipt.json")
+    need({p.name for p in out.iterdir()} == {"setup", "fhd", "receipt.json", payload.FILE}
+         and set(receipt) == {"role", "identity", "status", "budget_seconds", "fhd_seconds", "elapsed_before_seal_seconds"}
+         and receipt["role"] == FHD_ROLE and receipt["identity"] == context and receipt["status"] == "passed"
+         and receipt["budget_seconds"] == FOCUSED_SECONDS
+         and checked_duration(receipt["elapsed_before_seal_seconds"], FOCUSED_SECONDS, positive=True)
+         and checked_duration(receipt["fhd_seconds"], FHD_SECONDS, positive=True), "foreign or failed offline FHD proof")
+    tools = verify_fhd_setup(out / "setup", context)
+    return {"role": FHD_ROLE, "identity": context, "fhd": verify_fhd(out / "fhd", context, tools, archive=archive)}
+
+
 def main(argv=None):
     args = sys.argv[1:] if argv is None else argv
     if len(args) == 2 and args[0] == "prepare":
@@ -762,10 +1001,12 @@ def main(argv=None):
     parser.add_argument("--repository", required=True)
     parser.add_argument("--base", required=True)
     parser.add_argument("--archive", type=Path)
+    parser.add_argument("--offline-fhd", action="store_true", help="receive the offline FHD and donor role")
     options = parser.parse_args(args)
     expected = {"run_id": options.run, "run_attempt": options.attempt, "repository": options.repository,
                 "base_sha": options.base, "pr_number": 224}
-    print(json.dumps(verify_focused(options.evidence, options.focused_receipt, expected, archive=options.archive),
+    verify = verify_offline_fhd if options.offline_fhd else verify_focused
+    print(json.dumps(verify(options.evidence, options.focused_receipt, expected, archive=options.archive),
                      indent=2, sort_keys=True))
 
 

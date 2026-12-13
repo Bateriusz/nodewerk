@@ -27,7 +27,7 @@ def need(condition, message):
 # allowlist. The old SolidSurfaceReplay keeps its separate three-role grammar.
 ROLES = {
     **{entry:("cs_6_0",(64,1,1),nwp_raster.INIT) for entry in (
-        "RasterSeedCS","RasterSubdivideCS","RasterMeshCS","RasterInstanceCS","RasterImageCS","RasterMipCS",
+        "RasterSeedCS","RasterSubdivideCS","RasterMeshCS","RasterSectionCS","RasterInstanceCS","RasterImageCS","RasterMipCS",
         "RasterWorkCS","RasterFilterCS","RasterStoreCS","RasterDisplaceCS","RasterBoundsCS","RasterCenterCS","RasterArgsCS")},
     "RasterVS":("vs_6_0",(1,1,1),nwp_raster.SURFACE),
     "RasterPS":("ps_6_0",(1,1,1),nwp_raster.SURFACE),
@@ -86,6 +86,12 @@ def role_contract(entry, target, group, family):
             expected = (*original[:2], original[2]+".v5")
         elif entry in image_entries:
             expected = ("cs_6_0", (64,1,1), retained.V5_INIT)
+    if family in retained.V6_FAMILIES:
+        original = ROLES.get(entry)
+        if entry in static_entries and original is not None:
+            expected = (*original[:2], original[2]+".v6")
+        elif entry in (image_entries - {"RetainedStaticCS"}) | {"RetainedStaticGroupCS"}:
+            expected = ("cs_6_0", (64,1,1), retained.V6_INIT)
     need(expected==(target,tuple(group),family),
          "unsupported entry, target, thread group or family")
     return entry.encode("ascii")

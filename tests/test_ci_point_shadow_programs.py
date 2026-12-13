@@ -140,6 +140,39 @@ def test_omitted_feature_provisions_no_program_replay(tmp_path, monkeypatch):
     assert proof.verify_programs(film, frame, shaders, codec_model(shaders), (1920, 1080)) is None
 
 
+def test_linked_delivery_keeps_both_program_receipts_and_archive(tmp_path, monkeypatch):
+    import retained_sampling_shader_verify as sampled_replay
+
+    archive = tmp_path / "pinned.tar.gz"
+    extent = (1920, 1080)
+    document, film, model = object(), object(), object()
+    data = tuple(object() for _ in range(7))
+    point_receipt = {"format": "nodewerk.point-shadow-program-replay", "primary_comparisons": 3}
+    sampled_receipt = {"records": ["retained slot"], "seconds": 2.0}
+    calls = []
+
+    def point(expected_film, frame, shaders, actual, size, *, archive):
+        calls.append(("point", expected_film, frame, shaders, actual, size, archive))
+        return point_result
+
+    def sampled(expected_doc, expected_film, actual, lowered, size, *, archive, remaining):
+        calls.append(("sampled", expected_doc, expected_film, actual, lowered, size, archive, remaining))
+        return sampled_result
+
+    monkeypatch.setattr(proof, "verify_programs", point)
+    monkeypatch.setattr(sampled_replay, "verify_programs", sampled)
+    for point_result, sampled_result, expected in (
+        (point_receipt, sampled_receipt, {shipping.POINT_SHADOW_PROGRAMS: point_receipt,
+                                         shipping.RETAINED_SAMPLING_PROGRAMS: sampled_receipt}),
+        (point_receipt, None, point_receipt), (None, sampled_receipt, sampled_receipt), (None, None, None),
+    ):
+        calls.clear()
+        assert shipping.verify_linked_programs(document, film, model, data, extent, archive=archive,
+                                               sampled_remaining=800) == expected
+        assert calls == [("point", film, data[3], data[5], model, extent, archive),
+                         ("sampled", document, film, model, data, extent, archive, 800)]
+
+
 @pytest.mark.parametrize("slot", [1, 7, 13, 2, 3, 16])
 def test_actual_primary_nonconsumer_and_compositor_donors_are_compared(tmp_path, monkeypatch, slot):
     graph, film = film_control(tmp_path)

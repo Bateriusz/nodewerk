@@ -565,9 +565,11 @@ source ports and artist parameters are those of renderer `@2.0.0`, paired
 with the existing version-2 image, assembly and fragment operators. Existing
 source versions retain their original export paths. The source selector is
 independent of an internal version-2 numeric helper used by another renderer;
-such a helper cannot select this representation. RGR1 is admitted only in an
-RDL2 bank. It does not change the RDL2 table, material, clock, output or
-capacity contracts. Source version 7 is separately owned by the two-group
+such a helper cannot select this representation. Renderer `@9.0.0` selects the same raw
+producer and receiver roles on an RDL4 bank with exactly one map. Its map
+mask is 1 or 2 and must identify an existing producer. The RDL4 draw format
+and material sampling slots stay unchanged. Ordinary literal RDL4 banks allow
+one or two maps and own no RGR1 records. Source version 7 is separately owned by the two-group
 renderer work.
 
 Each producer geometry dispatch and the combined receiver initialization
@@ -578,7 +580,10 @@ timeline start/end/step and interpolation `none`. A bank contains either all
 of its geometry recipes or none. Separate legacy and RGR1 banks may coexist
 in a linked film; they cannot share recipe resources.
 
-The descriptor has exact family `compute.nw06.retained_init.v2`, name
+The owning draw table determines the descriptor, root and shader INIT family.
+RDL2 requires `compute.nw06.retained_init.v2` and RDL4 requires
+`compute.nw06.retained_init.v4`. Cross-family substitutions are invalid even
+when both recipes have identical dimensions. The descriptor has name
 `geometry_recipe`, type `buffer`, usage `srv`, format
 `DXGI_FORMAT_R32_UINT`, slot 14 and register space zero. It has zero texture
 extents and flags, one mip and array element, and exactly the parameter's
@@ -605,7 +610,7 @@ The payload is little-endian DWORD data. Its eight-word header is:
 | 1 | Recipe version 1 |
 | 2 | Role: 1 producer, 2 combined receiver |
 | 3 | Producer ordinal 0 or 1; zero for the receiver |
-| 4 | Owning final RDL2 draw-table resource ID |
+| 4 | Owning final RDL2 or RDL4 draw-table resource ID |
 | 5 | Exact total payload byte count |
 | 6 | Section count: 13 producer or 21 receiver |
 | 7 | Reserved zero |

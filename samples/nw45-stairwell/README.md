@@ -221,8 +221,17 @@ and [implementation PR](https://github.com/Bateriusz/nodewerk/pull/224).
 
 Historical material/camera observations authenticate the complete current
 source before reversing exactly this new member to recover their original
-input. Those projections remain evidence for the earlier material/camera
-question; the opted live program requires its own qualification. The
-full-room device-removal/access-violation investigation, five paired physical
-views, motion stability and owner visual acceptance remain open in
-[#114](https://github.com/Bateriusz/nodewerk/issues/114).
+input. Those projections remain evidence for the earlier material and camera
+questions. The offline FHD qualification uses the exact Windows focused
+selector below. It exports the ordinary finished PE and verifies the actual
+selected programs and both resealed Windows donor PEs independently.
+
+`tests/test_ci_nw45_point_shadow_native.py::test_nw45_offline_fhd_and_donors_windows`
+
+Receive the downloaded `evidence/nw45-point-shadow-fhd` directory with its
+`focused-receipt.json` using `tools/ci/nw45_point_shadow_native.py --offline-fhd`
+and the exact run, attempt, repository and base options. The authored gallery
+pixel comparator moves to eligible physical Common RTX. The failed hosted
+observations and their original diagnostic selector remain available. Full-room
+paired views, motion stability, presentation, audio and audiovisual acceptance
+remain open in #114. [R3 decision](https://github.com/Bateriusz/nodewerk/issues/114#issuecomment-7669085243)
