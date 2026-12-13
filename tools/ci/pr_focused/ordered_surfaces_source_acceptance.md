@@ -29,7 +29,7 @@ The single capture phase owns 63 frames:
 | Observation | Frames | Predicate |
 | --- | ---: | --- |
 | Full source FHD, six fixed local ticks, both orders, tick-zero return | 13 | Every RGBA pixel matches across order; ordinary D32 and return bytes match |
-| Same full source, isolated body plus seven background instances at six ticks | 48 | All fixed54 samples, actual D32 footprint, original shaders, exact selected triangle/instance and retired fence |
+| Same full source, isolated body plus seven background instances at six ticks | 48 | All fixed 54 samples, actual D32 footprint, original shaders, exact selected triangle/instance and retired fence |
 | Neutral foreground discriminator, 96×96, both orders | 2 | At least one pixel differs, while ordinary body depth remains the same |
 
 The private build first generates the ordinary Studio overlay. Mode1 changes
@@ -95,15 +95,77 @@ transactionally. Box/sphere generated kernel identities remained fixed; only
 the UV/body-level edits changed the typed prototype packets. These are CPU
 authoring observations, not native-frame evidence.
 
-The separate planned singleton
+The separate singleton
 `tests/pr_focused/test_ordered_surfaces_source_native.py::test_ordered_surfaces_source_links_windows`
-is **not implemented in this first increment**. It must still supply ordinary
-and valid-edited native frames, distinct sibling linked A/B/A re-entry, actual
-master direct/linked clock and title/subtract joins, executable donor rejection,
-and pinned Windows ordinary FHD/QHD/UHD exports (with direct UHD's existing
-pre-DXC rejection). Exact unchanged closures may reuse accepted receipts on
-their original source/base/attempt; broad source-inventory equality is not
-inferred from a narrow reuse decision.
+uses `ordered_surfaces_links_native.py verify` with the same independently
+obtained attempt/source/base identity. It owns 17 ordinary Studio sessions and
+35 FHD frames. Its allocation observer records queries and completed copies;
+it changes no shader, renderer, resource descriptor, command or presentation
+behavior. It has no first-arm order/triangle diagnostic mode.
+
+| Ordinary source case | Sessions | FHD frames | Predicate |
+| --- | ---: | ---: | --- |
+| Direct source and full 11-cue master | 2 | 18 | Six fixed ticks plus three distinct boundary points; exact untitled joins, independent authored white-title blend |
+| Source with subtract disabled | 1 | 4 | Exact zero joins and source codes 63/254 against the ordinary enabled frames |
+| Source with background image RGB disabled | 1 | 1 | Preregistered pixel (752, 272) at tick 250434, outside the opaque bodies and inside two declared shell triangles, has positive additive contribution |
+| Eight actual Studio edits | 8 | 8 | Each admitted edit changes its selected frame; declared geometry/image changes only |
+| Two distinct full-source siblings, A/B/A and return | 1 | 4 | Exact direct/linked local-clock frames; changed B and exact A return; relocated INIT equality |
+| Direct QHD, linked QHD/UHD | 3 | 0 | Actual complete INIT and queried allocations; no raster claim at these resolutions |
+| Structurally valid wrong-subtract-endpoint executable donor | 1 | 0 | Actual native load succeeds; independent source-program verifier rejects donor identity |
+
+Direct FHD/QHD and linked FHD/QHD/UHD are ordinary public compiler/export
+products, with the original 11 cues, two titles and score. Direct UHD keeps
+the existing 64 MiB admission rejection. Both producer and receiver intercept
+and count discovery, version, compile API and subprocess entry points; all
+four counts must be zero for this rejection. It cannot be hidden by a cache
+hit. The donor changes exactly output shader 607 in a valid baseline package
+and must match independently compiled wrong-endpoint source before it is
+rejected against the correct source.
+
+The second arm uses the first arm's bounded owner, not another scheduler.
+One private seed owner invokes the ordinary CLI entry points for source FHD
+and master FHD. Its disposable exact-program memo removes repeated deterministic
+compiles across those calls. Entries include complete HLSL, entry, target,
+family/group, optimization, pin, qualified-target option and all three
+authenticated DXC executable/library hashes. Every hit revalidates the signed
+DXIL structure, complete result/options and blob digest/length. The bounded
+seed has at most 1024 paired entries, 4 MiB per member and 128 MiB total. It is
+copied into a closed evidence root and an immutable input root only after
+successful process-tree retirement. Later allocated owners clone that exact
+seed into disjoint private mutable roots; no mutable cache is shared. Every
+actual API entry, hit and real compiler call is recorded per case, including
+rejected/failed calls in stopped evidence. There is no cold-CLI timing claim
+or source-role override. The receiver regenerates every actual package role,
+binds the whole closed seed and call inventory, and independently recompiles
+every distinct actual source/program pair.
+
+Second-arm setup retains the existing 480-second/20-second cleanup envelope.
+Its source/compile work is bounded by 360 seconds, exclusive native work by 300,
+and evidence retirement by 30. Independent receiving is bounded by 900 seconds
+with 30-second retirement. Its stopped evidence bound is 4096 members and 1536 MiB
+because all 35 full FHD frames and 17 INIT inventories must survive a failure;
+individual files remain bounded by 64 MiB. The first-arm defaults stay unchanged.
+Full frames are stored as one lossless gzip member, with the exact original
+raw hash/length and all normalized RGBA words verified. All scans and the
+geometry-only sample preregistration use the Python standard library.
+
+Each session records every actual package allocation query, selected resource
+placement, upload slot, descriptor count, pipeline/root count, timestamp
+query/readback, and retired INIT/frame copy. Receiver accounting separates
+logical package/plan bytes, actual committed resource query bytes, ordinary
+upload storage, and peak versus cumulative observation readbacks. Descriptor
+increments are addresses, not storage sizes. Driver storage for pipeline
+states, root signatures, descriptor heaps and query heaps remains unqueried;
+no fabricated total or new memory threshold is claimed. Structural controls
+also cover the five complete saved full-source profile models and their
+135-resource/11-cue master layout, not only neutral fixtures.
+
+Exact unchanged closures may reuse accepted receipts on their original
+source/base/attempt. Broad source-inventory equality is not inferred from a
+narrow reuse decision. This second arm cannot close a failed first-arm depth
+gate. The retained first-arm attempt 49164961693 at ddf489e stopped on an
+isolated D32 sample; its fixed 54 evidence and thresholds remain unchanged
+pending diagnosis and an explicitly reviewed observer correction.
 
 Only after both required arms and independent receiving pass may the final
 coherent PR242 update adopt the full Counterorbit source and its source/README

@@ -51,6 +51,8 @@ FRONT_EXTENT = (96, 96)
 MANIFEST = Path(__file__).with_name("ordered_surfaces_stable_crops.json")
 SOURCE_SECONDS, NATIVE_SECONDS, EVIDENCE_SECONDS, RECEIVE_SECONDS = 180, 300, 30, 600
 FRAME_COUNT = 63  # 13 full source +48 isolated triangles +2 small negative.
+STOPPED_BYTES = 512*1024**2
+STOPPED_MEMBERS = 2048
 GENERATED = ("CMakeLists.txt", "package_player.h", "package_player.cpp", "nw_studio_preview_host.cpp")
 
 
@@ -536,11 +538,11 @@ def retain_stopped(stage, out, record, commands, deadline):
         if not stage.exists():
             stage = out
         members = deadline.call("inventory stopped evidence", lambda: list(stage.rglob("*")))
-        need(len(members) <= 2048 and all(not p.is_symlink() and (p.is_file() or p.is_dir()) for p in members),
+        need(len(members) <= STOPPED_MEMBERS and all(not p.is_symlink() and (p.is_file() or p.is_dir()) for p in members),
              "stopped evidence is not a bounded ordinary tree")
         files = [p for p in members if p.is_file()]
         need(all(p.stat().st_size <= 64*1024**2 for p in files) and
-             sum(p.stat().st_size for p in files) <= 512*1024**2, "stopped evidence exceeds its closed byte bound")
+             sum(p.stat().st_size for p in files) <= STOPPED_BYTES, "stopped evidence exceeds its closed byte bound")
         partial = stage / "receipt.json"
         if partial.is_file():
             record["partial_observation"] = focused.read(partial)
@@ -554,7 +556,7 @@ def retain_stopped(stage, out, record, commands, deadline):
     focused.guard.save_failure(out / "receipt.json", record)
 
 
-def produce():
+def produce(*, final_fields=None):
     context = focused.focused_context(SELECTOR)
     need(focused.development.selectors(os.environ["FOCUSED_TESTS_JSON"]) == [SELECTOR], "select the exact source-order singleton")
     out = ROOT / "build/pr-focused/evidence" / EVIDENCE
@@ -606,6 +608,7 @@ def produce():
         receipt = focused.read(stage / "receipt.json")
         receipt.update(status="observed", timing=timing, cpu_slots=total, stable_depth="pending independent interval receiving",
                        remaining_scope="valid-edited native/linked/profile/title/subtract qualification is a separate required arm")
+        receipt.update(final_fields or {})
         native.save(stage / "receipt.json", receipt)
         terminal = focused.guard.Deadline(min(owner.hard_end, time.monotonic()+EVIDENCE_SECONDS), "source evidence seal")
         terminal.call("copy retired evidence", shutil.copytree, stage, out, dirs_exist_ok=True)

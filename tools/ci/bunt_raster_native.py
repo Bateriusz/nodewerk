@@ -363,7 +363,7 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
             return row
         def send(text):
             line = text + "\n"
-            if physical or observation_argv:
+            if physical or observation_argv or (observe_retained_surfaces and record_stdout):
                 with commands_path.open("ab", buffering=0) as log:
                     log.write((json.dumps({"command": text, "at": time.monotonic()}) + "\n").encode())
             proc.stdin.write(line.encode("utf-8") if record_stdout else line)

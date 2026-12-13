@@ -29,6 +29,13 @@ def test_ordered_surfaces_source_order_windows():
     witness.produce()
 
 
+@pytest.mark.skipif(sys.platform != "win32" or os.environ.get("GITHUB_ACTIONS") != "true",
+                    reason="requires the explicit exact-source Windows focused runner")
+def test_ordered_surfaces_source_links_windows():
+    import ordered_surfaces_links_native as links
+    links.produce()
+
+
 def test_full_frame_receiver_works_without_site_packages_and_rejects_nonfinite_words(tmp_path):
     # The hosted reader needs no numerical wheel. Exercise the real receiver
     # with site imports disabled, including values that min/max alone can miss.
