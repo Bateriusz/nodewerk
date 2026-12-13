@@ -1,0 +1,30 @@
+# NW-42 / #211 neutral retained sampling controls
+
+The two 48×48 graphs are the exact stock renderer4 controls from the independently
+reviewed [R1 reproduction](https://github.com/Bateriusz/nodewerk/issues/211#issuecomment-7664226915).
+They have two synthetic receiver quads and one sampled 4×4 RGBA map. The black
+arm changes only the map's RGB contents; alpha, geometry, receiver, and schedule
+are unchanged. Neither reads an authored demo or original media. These files are
+not production catalog entries.
+
+The isolated test keeps two different boundaries. Ordinary literal renderer4
+packages pass the current reader; the in-memory raw RDL4 probe checks the complete
+source-selected RGR1 owner set, resource family and access order, but the current
+reader still rejects that combination. Thus this increment neither enables
+renderer9 nor claims its wire, player, Studio, lookup, CI, or delivery paths.
+
+The program comparison tests cover every ordinary source-selected slot and a
+validly re-encoded same-entry black WorkCS donor. The default tests use synthetic
+DXIL for these controls. For an explicit local Linux-only replay of real DXIL
+under the same existing verifier tool pin, provide the validated
+`linux_dxc_2024_07_31.x86_64.tar.gz` archive:
+
+```sh
+NW211_LINUX_DXC_ARCHIVE=/path/to/linux_dxc_2024_07_31.x86_64.tar.gz \
+  python -m pytest -q tests/test_nw06_retained_sampled_recipe_controls.py
+```
+
+This optional run authenticates the existing pinned DXC archive and compiles both
+ordinary graphs. It compares Linux-to-Linux, not Windows-to-Linux, in the local
+test adapter. It does not execute a shader, capture any frames, test a PE, or
+qualify the new renderer or production delivery.
