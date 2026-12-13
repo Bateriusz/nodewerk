@@ -36,6 +36,11 @@ event ranges, raw record hashes and operator paths are in
 | Beats | Event | Editable child | Effect |
 | --- | --- | --- | --- |
 | 0–8 | 43 | generation11 | Multiply by elapsed phase |
+| 62–66 | 17, 18 | counterorbit → grid_cascade | Fade to black, then fade in |
+| 78–82 | 16, 15 | grid_cascade → red_wells | Fade to black, then fade in |
+| 110–114 | 72, 71 | red_wells → interlock | Fade to black, then fade in |
+| 126–130 | 75, 74 | interlock → tripod_array | Fade to black, then fade in |
+| 158–162 | 77, 76 | tripod_array → orbital_transit | Fade to black, then fade in |
 | 200–208 | 11 | orbital_transit | Screen with three channel gains |
 | 208–210 | 12 | long_runway | Release white |
 | 221–223 | 14 | long_runway | Rise to white |
@@ -58,8 +63,20 @@ in Q16 and use `65536-q` for its Screen multiplier. The eight-unit offset
 is 1/32 of one output code and keeps complementary factors off byte
 boundaries. Allow the layer to clamp **after** interpolation, or the
 three colors will reach white together. The clock conversion and byte
-rounding are approximations. The independently scheduled subtractive
-fades at ops 524 and 529 remain open.
+rounding are approximations.
+
+Each of the six middle children has one full-frame version-2 Subtract
+layer. The outgoing store 529 uses the source `KV_TIME` phase. Incoming
+store 524 uses its complement. The original byte store truncates `255 ×
+phase`, so the authored Q16 endpoint is 65,280. The five outgoing ranges
+end at their respective child cuts and the five incoming ranges start at
+local tick zero. The same layer holds a zero offset in the intervening
+ticks. Orbital Transit applies its existing Multiply and Add in order
+before Subtract. The ten ranges cover 417,390 samples on the authored
+48 kHz clock, with a measured error of at most one subtraction code
+against the rational phase and separate binary32 phase models. The stock
+title and display paths saturate RGB. The neutral control concerns
+displayed RGB, while raw HDR intermediates can differ.
 
 The old transit title and the runway's moving white card are removed.
 The two earlier overlays, scene actors, camera paths, cuts, marker score

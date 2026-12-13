@@ -1,6 +1,6 @@
 {
   "base": "c496d506a5c781a56355662e2b206c731ba213c0",
-  "cap": "Two white master title intervals share the existing mask asset. The opening fade and the later Screen transitions use child-local screen_layers without atlas entries.",
+  "cap": "Two white master title intervals share the existing mask asset. The opening fade, ten subtractive fades and later Screen transitions use child-local screen_layers without atlas entries.",
   "clips": [
     {
       "beat_end": 16,
@@ -111,37 +111,37 @@
       "end": 64,
       "scene": "generation2",
       "start": 48,
-      "status": "Six editable outer boxes follow the source rotation and pulse (585) and two negative common echoes (589). The unit cube (81/91/101), +X 4.625 translation (570) and six Y repetitions (577) retain the original 0x3e29fbe7 turn step and closure seam. Each proxy carries its color through a cyclic slot assignment. Camera, nine other actors, BWSquare UV0/post-light modulation and exact original flash/fade remain outside this motion checkpoint."
+      "status": "Six editable outer boxes follow the source rotation and pulse (585) and two negative common echoes (589). The unit cube (81/91/101), +X 4.625 translation (570) and six Y repetitions (577) retain the original 0x3e29fbe7 turn step and closure seam. Each proxy carries its color through a cyclic slot assignment. The subtractive fade closes the cue over beats [62,64). The camera, nine other actors, BWSquare UV0/post-light modulation and original title flash remain separate."
     },
     {
       "end": 80,
       "scene": "cp1, roataiont1",
       "start": 64,
-      "status": "included unmodified middle .nwgraph; original UV grids, rot1/camera trajectories and overlays outstanding"
+      "status": "The authored Grid Cascade uses the incoming [64,66) and outgoing [78,80) subtractive fades. Original UV grids and rot1/camera trajectories remain open."
     },
     {
       "end": 112,
       "scene": "generation4",
       "start": 80,
-      "status": "included unmodified middle .nwgraph; source geometry/material/particle programs, camera and fade pending"
+      "status": "The authored Red Wells uses the incoming [80,82) and outgoing [110,112) subtractive fades. Original geometry, material, particles and camera remain open."
     },
     {
       "end": 128,
       "scene": "cp2a + alternating cp2b/c",
       "start": 112,
-      "status": "included unmodified middle .nwgraph; CP2 camera and rotation splines, UV/material/particle branches and fades pending"
+      "status": "The authored Interlock uses the incoming [112,114) and outgoing [126,128) subtractive fades. Original camera and rotation splines, UVs, material and particles remain open."
     },
     {
       "end": 160,
       "scene": "cp3a",
       "start": 128,
-      "status": "included unmodified middle .nwgraph; full tetra mesh/camera splines, timed offset, surface content and fades pending"
+      "status": "The authored Tripod Array uses the incoming [128,130) and outgoing [158,160) subtractive fades. Original tetra mesh, camera splines, timed offset and surface content remain open."
     },
     {
       "end": 208,
       "scene": "generation6",
       "start": 160,
-      "status": "Authored Gen6 orbital racks, three traffic proxies and a source-bounded camera with the three-channel Screen rise over [200,208). Original geometry, particles and subtractive fade remain open."
+      "status": "Authored Gen6 orbital racks, three traffic proxies and a source-bounded camera with the incoming [160,162) subtractive fade and the existing three-channel Screen rise over [200,208). Original geometry and particles remain open."
     },
     {
       "end": 224,
@@ -722,6 +722,106 @@
         "samples": [5968696, 6010435],
         "source_bytes": [241560, 241668],
         "event_sha256": "93af8060f0f7a5bccd62de6942b36be50e607eff2ff58bcf86a17a109d39e1a9"
+      },
+      {
+        "event": 17,
+        "ops": [529, 515, 493],
+        "beats": [62, 64],
+        "samples": [1293914, 1335653],
+        "source_bytes": [240352, 240460],
+        "event_sha256": "613e42639c8e7812893396d49046c6958b6de2dec8a1077f35b628757858eb0e",
+        "child": "counterorbit",
+        "local_samples": [292174, 333913]
+      },
+      {
+        "event": 18,
+        "ops": [524, 516, 492],
+        "beats": [64, 66],
+        "samples": [1335653, 1377392],
+        "source_bytes": [240460, 240568],
+        "event_sha256": "9be2018451b7a98bca910a4588a2de7c0b5edadd4e025f4aac2cb72a188d7c2a",
+        "child": "grid_cascade",
+        "local_samples": [0, 41739]
+      },
+      {
+        "event": 16,
+        "ops": [529, 515, 493],
+        "beats": [78, 80],
+        "samples": [1627827, 1669566],
+        "source_bytes": [240244, 240352],
+        "event_sha256": "e36fa01f8c90cff5b0bf616ae21168160fe5b1a323cd2bad627536ba8c29bc3e",
+        "child": "grid_cascade",
+        "local_samples": [292174, 333913]
+      },
+      {
+        "event": 15,
+        "ops": [524, 516, 492],
+        "beats": [80, 82],
+        "samples": [1669566, 1711305],
+        "source_bytes": [240136, 240244],
+        "event_sha256": "677404b9efd6fcca0d50adf9a5f67e594ba87a4930127cc346d686914ad180b8",
+        "child": "red_wells",
+        "local_samples": [0, 41739]
+      },
+      {
+        "event": 72,
+        "ops": [529, 515, 493],
+        "beats": [110, 112],
+        "samples": [2295653, 2337392],
+        "source_bytes": [246308, 246416],
+        "event_sha256": "f447ff67aca961d6e39c9aec46fa4ca2289eee493bda2ed98840772c4bbe866b",
+        "child": "red_wells",
+        "local_samples": [626087, 667826]
+      },
+      {
+        "event": 71,
+        "ops": [524, 516, 492],
+        "beats": [112, 114],
+        "samples": [2337392, 2379131],
+        "source_bytes": [246200, 246308],
+        "event_sha256": "5f511bb7c38f858c94437164dfcbbe636db63b60c9ba13be2f5fa0493dcacb0d",
+        "child": "interlock",
+        "local_samples": [0, 41739]
+      },
+      {
+        "event": 75,
+        "ops": [529, 515, 493],
+        "beats": [126, 128],
+        "samples": [2629566, 2671305],
+        "source_bytes": [246628, 246736],
+        "event_sha256": "86c342b58b77df57199cc3ca844febfbc649cdb789439f07d3b25523cdaa1c50",
+        "child": "interlock",
+        "local_samples": [292174, 333913]
+      },
+      {
+        "event": 74,
+        "ops": [524, 516, 492],
+        "beats": [128, 130],
+        "samples": [2671305, 2713044],
+        "source_bytes": [246520, 246628],
+        "event_sha256": "46ff78b8792cac6bdb508aa4295ce90287e91123ecdd98658dce191f30fd5e98",
+        "child": "tripod_array",
+        "local_samples": [0, 41739]
+      },
+      {
+        "event": 77,
+        "ops": [529, 515, 493],
+        "beats": [158, 160],
+        "samples": [3297392, 3339131],
+        "source_bytes": [246844, 246952],
+        "event_sha256": "e1aaaa5e0a6b691a03074e0ac7ba101a3d106549b9c808c321c0c84d4aba4498",
+        "child": "tripod_array",
+        "local_samples": [626087, 667826]
+      },
+      {
+        "event": 76,
+        "ops": [524, 516, 492],
+        "beats": [160, 162],
+        "samples": [3339131, 3380870],
+        "source_bytes": [246736, 246844],
+        "event_sha256": "f721013ae5f1d034844f33d9ac9af22cb11b0b52f7c64b9d05d65d6854754560",
+        "child": "orbital_transit",
+        "local_samples": [0, 41739]
       }
     ],
     "flash_11_rgb_gain": [
