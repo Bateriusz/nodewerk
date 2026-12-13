@@ -14,11 +14,13 @@ from dataclasses import dataclass
 from queue import Queue
 from threading import Event
 
-try:
-    from . import bounded_build, portable_cpu
-except ImportError:
-    import bounded_build
-    import portable_cpu
+# CI entrypoints also run as direct scripts (tools/ci/foo.py). Ensure their
+# lazy package imports resolve in a fresh interpreter, without PYTHONPATH
+# inherited from pytest or an unrelated working-directory setup.
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from ci import bounded_build, portable_cpu
 
 ENV = "NW_CI_CPU_SLOTS"
 

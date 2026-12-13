@@ -211,6 +211,14 @@ def test_successful_command_without_executable_is_not_a_pass(tmp_path, monkeypat
 
 
 def test_build_commands_cover_native_tools_and_reuse_local_headers(tmp_path):
+    # A direct tools/ci script is not launched with pytest's sys.path.
+    # Reproduce that entry shape in a clean interpreter; the lazy native
+    # memory sampler must resolve the same package even on Windows.
+    subprocess.run([sys.executable, "-I", "-c",
+        "import sys; sys.path.insert(0, sys.argv[1]); "
+        "import runner_budget; from ci.native_budget import host_sample; "
+        "assert callable(host_sample)",
+        str(ROOT / "tools/ci")], cwd=tmp_path, check=True, timeout=30)
     commands = dict(dev.build_commands(tmp_path / "out", tmp_path))
     assert commands["build-compiler-player"][-5:] == ["--target", "nodewerkc", "nw_procedural_image_player", "--parallel", "2"]
     assert "-DCMAKE_BUILD_TYPE=Debug" in commands["configure-studio"]
