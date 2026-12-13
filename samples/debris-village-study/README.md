@@ -769,6 +769,36 @@ The rear face is .875 of the top in each dimension. The inherited grout
 and two splinter materials follow the previous 8×12 regions containing
 the source centers. The source UV textures remain open.
 
+The production selects only `geom_000` through version 1 of the reusable
+[`convex_fields` contract](../../docs/convex-fields.md). Its eighteen final
+planes represent the same three stock boxes. Ordinary finite-difference
+normals, materials, lights and shadow queries remain active. All 1,280
+placements and 88 peer objects are retained, with 120 ordinary ray steps,
+`.0015` local epsilon and the existing 4,194,304-unit admission limit. The
+selected scene charges 4,077,458 units. This policy adds no authored proxy or
+new quality setting.
+
+The four frozen grazing controls now select their independently calculated
+source ranks, with maximum world-ray distance error 0.000001174. Across the
+fixed 378 projected CPU controls over 18 ticks, 377 nearest identities agree
+with independent fragment/peer geometry; all 146 ordinary shadow queries
+agree on nearest blocker and visibility. At tick 293790, pixel (899,676),
+the unchanged `word_stroke_0_0` capsule terminates within its existing epsilon
+shell before the mathematically nearest fragment 903. The selected fragment
+itself has a certified stable entry. The complete earlier wordmark hit is
+unchanged by the opt-in; its projected-depth difference 4.142527 and maximum
+channel difference .2738 against exact geometry remain recorded. These
+sparse controls establish neither complete frame equality nor legacy image
+parity. Three exact-edge probes remain explicit rounded-boundary cases.
+
+An actual Studio edit, save, reopen and undo/redo/undo restores the candidate's
+semantic identity. A real pinned-DXC Linux development export of the complete
+17-cue master preserves every scene parameter, resource, initialization/frame
+instruction, cue clock and the other 268 shader blobs; only the selected
+shader and associated source/compiler identities change. These are CPU,
+Studio and package observations; source-specific native playback and physical
+RTX acceptance remain separate from the generic renderer qualification.
+
 Stock architectural
 envelopes and wires mark the scene's independent backdrop roles
 8930–8933 and 8934; they are not copies of those meshes. The two
@@ -778,8 +808,9 @@ The independent post branch is 664 → 615 → 10537 → 10535 → 10533 → 105
 with Color Correction 10528 followed by Glare 10527. Its transfer has
 average-RGB-dependent gain before glare and cannot be replaced with
 a time-only per-channel multiply/add from #128. No synthetic grade or
-glare was inserted and no engine, workflow, original media or music is
-added. The alternative camera 5463 in the same interval is disabled.
+glare was inserted. This authored graph revision adds no engine or workflow
+changes, original media or music. The alternative camera 5463 in the same
+interval is disabled.
 Source capture/legacy hardware parity remains open.
 
 The source cut maps to ticks [3,995,551, 4,465,616); prior clip ranges,
