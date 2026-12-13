@@ -475,7 +475,7 @@ def bloom(
             scale = (luminance - threshold) * intensity
             for channel in range(3):
                 bright[base + channel] = image[base + channel] * scale
-        bright[base + 3] = 1.0
+        # Bloom transports radiance, not opacity.
     blurred = [0.0] * len(image)
     for y in range(height):
         for x in range(width):
@@ -496,8 +496,8 @@ def bloom(
             base = (y * width + x) * 4
             for channel in range(3):
                 blurred[base + channel] = total[channel] / max(1, count)
-            blurred[base + 3] = 1.0
-    return [max(0.0, image[i] + blurred[i]) for i in range(len(image))]
+    return [image[i] if i % 4 == 3 else max(0.0, image[i] + blurred[i])
+            for i in range(len(image))]
 
 
 def tonemap(image: Sequence[float], exposure: float = 1.0, gamma: float = 2.2, operator: str = "reinhard") -> list[float]:

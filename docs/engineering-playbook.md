@@ -145,16 +145,25 @@ checks do not validate the appearance or sound on physical hardware.
 
 ### C — The CI change itself must be measurable (high)
 
-**History:** NW-10A, NW-14A, NW-18 and NW-23 changed responsibility, job routing,
-or timing. **Intervention:** begin with the existing preflight's fixture matrix
-(docs-only, isolated production, mixed shared + production, unknown, manual
-historical delivery). Trace the scoped first failing job or critical path
-before changing workers. Hold toolchain/cache context and applicable product
-inputs steady for the comparison and separate wall/runner time. Authenticate
-the exact same-attempt produced and independently downloaded artifact;
-deliberately give the verifier a wrong role or stale attempt. Compare observed
-work, not an arbitrary time budget. Preserve any honest inconclusive result.
-Follow the actual [CI preflight](ci/preflight.md), not a new suite.
+**History:** NW-10A, NW-14A, NW-18, NW-23, NW-53 and the consolidated PR #222
+exposed redundant work, opaque timeouts and serialized independent operations.
+**Intervention:** inspect actual job/phase logs and the selected plan first;
+inventory each reusable engine claim, independent build obligation,
+producer/consumer and repeated setup/link/test. Separate authored-demo
+qualification from ordinary engine integration, retain complete collected
+ownership and the reviewed mandatory complement, and keep the shipping
+catalog independently verified after integration.
+
+Design the target graph using detected CPU/RAM, bounded nested parallelism,
+shared authenticated inputs and real dependencies. Give each expensive
+phase and owner a justified deadline, live start/end/failure logs and causal
+failure reporting. Do not create a permanent diagnostic workflow or copy an
+existing job to benchmark a single change. Use existing exact-source dispatch
+and non-gating attempt timing. Hold source, scope, runner/toolchain/cache
+and coverage comparable; measure queue-inclusive latency, critical path,
+runner-minutes and stage costs. Reject wrong-role or stale receipts and keep
+intact peer evidence without turning the overall failure green. Preserve
+inconclusive results. Follow the [CI preflight](ci/preflight.md).
 
 ### D — Same source, different Windows/Linux bytes (high)
 

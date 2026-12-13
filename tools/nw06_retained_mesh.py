@@ -241,14 +241,19 @@ class Random:
     def uniform(self): return (self.next() & 0x3fffffff)/0x40000000
 
 
-@lru_cache(maxsize=1)
-def permutation():
-    rng = Random(); values = [rng.next() % 65536 for _ in range(256)]; order = list(range(256))
+def perlin_permutation(rng):
+    values = [rng.next() % 65536 for _ in range(256)]
+    order = list(range(256))
     for i in range(255):
         for j in range(i+1, 256):
             if values[i] > values[j]:
                 values[i], values[j] = values[j], values[i]; order[i], order[j] = order[j], order[i]
-    return tuple(order*2)
+    return tuple(order * 2)
+
+
+@lru_cache(maxsize=1)
+def permutation():
+    return perlin_permutation(Random())
 
 
 GRADIENTS = ((1,1,0),(-1,1,0),(1,-1,0),(-1,-1,0),(1,0,1),(-1,0,1),(1,0,-1),(-1,0,-1),

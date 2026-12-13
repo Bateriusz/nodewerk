@@ -296,8 +296,9 @@ target_compile_features(nw_graph_cli PRIVATE cxx_std_20)
 # authoring/compiler-side and never linked into the player.
 set(NW_NATIVE_TOOL_EXCLUDE_FROM_ALL "")
 if(WIN32)
-    # The NW-01 Windows concrete-build/reproducibility gate builds the default
-    # player/fixture target set.  Native authoring tools remain available via
+    # Local and historical NW-01 concrete builds retain the default player/
+    # fixture set. Current hosted NW-01 builds its three measured fixtures;
+    # dedicated engine owners compile the other native targets. Authoring tools remain available via
     # `cmake --build <dir> --target nodewerkc`, but are not a prerequisite for
     # that player-only gate.
     set(NW_NATIVE_TOOL_EXCLUDE_FROM_ALL EXCLUDE_FROM_ALL)
@@ -530,8 +531,8 @@ nw_attach_dependency_check(nw_package_player_fixture "package_player")
 # NW-05: content-free specialized-player template.  `nodewerkc export` appends
 # the graph-derived .nwp package and generated link manifest to this executable
 # (or an equivalent player build) using the deterministic embedded footer.  It
-# is part of the default Windows build so the self-contained player is actually
-# compiled and reproducible.
+# is part of the default Windows build; current hosted integration compiles it
+# in the runtime-smoke owner and checks independent specialized PE exports.
 add_executable(nw_procedural_image_player
     fixtures/nw05_procedural_image/main.cpp
 )

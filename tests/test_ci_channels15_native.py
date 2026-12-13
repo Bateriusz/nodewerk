@@ -38,6 +38,9 @@ def workflow_if(step, plan, *, source="success", setup="success", cancelled=Fals
     """Evaluate this step's actual bounded Boolean condition against a real plan."""
     expression = re.split(r"\n      [a-z][a-z-]*:", step.split("      if: >-\n", 1)[1], maxsplit=1)[0]
     expression = " ".join(expression.split()).removeprefix("${{").removesuffix("}}").strip()
+    historical = """inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-native-raster-base":') && """
+    assert expression.startswith(historical)
+    expression = expression.removeprefix(historical)
     for key, value in {
         "fromJSON(needs.plan.outputs.plan).groups.core": plan["groups"]["core"],
         "fromJSON(needs.plan.outputs.plan).release_samples.theta": bool(plan["release_samples"].get("theta")),
@@ -318,7 +321,7 @@ def test_caller_runs_only_the_required_three_sessions_and_stops_before_next_capt
 
 
 def test_native_preflight_checks_real_plan_shape_and_exact_source_before_reader(tmp_path, monkeypatch):
-    from test_ci_product_plan import plan
+    from test_ci_product_plan import legacy_plan as plan
     selected = plan(["tools/nw06_multipart.py"])
     assert isinstance(selected["release_samples"]["theta"], dict)
     monkeypatch.setattr(native.sys, "platform", "win32")
@@ -346,7 +349,7 @@ def test_native_preflight_checks_real_plan_shape_and_exact_source_before_reader(
 
 
 def test_workflow_and_caller_select_exact_fixture_shared_and_mixed_plans():
-    from test_ci_product_plan import plan, pp
+    from test_ci_product_plan import legacy_plan as plan, pp
     _, observe, _ = native_workflow_steps()
     fixtures = {"fixtures/graphs/channels15/" + name for name in (
         "neutral-colors.nwgraph", "neutral-colors-edited.nwgraph", "bwsquare-producer-source.nwgraph",
@@ -369,6 +372,7 @@ def test_workflow_and_caller_select_exact_fixture_shared_and_mixed_plans():
                 actual["jobs"]["windows-native-proofs"]) == (core, theta, job), paths
         if theta:
             assert isinstance(actual["release_samples"]["theta"], dict)
+        assert "windows-native-channels15" not in actual["jobs"], paths
         assert native.selected(actual) is expected and workflow_if(observe, actual) is expected, paths
     for profile in pp.PROFILES:
         if profile == "none":
@@ -381,7 +385,7 @@ def test_workflow_and_caller_select_exact_fixture_shared_and_mixed_plans():
 
 
 def test_workflow_requires_source_setup_and_retains_only_selected_attempted_evidence():
-    from test_ci_product_plan import plan
+    from test_ci_product_plan import legacy_plan as plan
     actual = plan(["fixtures/graphs/channels15/source-spec.json"])
     job, observe, upload = native_workflow_steps()
     assert workflow_if(observe, actual)
@@ -409,7 +413,7 @@ def test_workflow_requires_source_setup_and_retains_only_selected_attempted_evid
 
 
 def test_caller_or_missing_evidence_failure_keeps_existing_native_verdict_failed():
-    from test_ci_product_plan import plan, pp, states
+    from test_ci_product_plan import legacy_plan as plan, pp, states
     actual = plan(["fixtures/graphs/channels15/neutral-colors.nwgraph"])
     assert native.selected(actual) and actual["jobs"]["windows-native-proofs"]
     peer = states(actual)

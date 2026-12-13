@@ -108,7 +108,7 @@ uint Pack(uint4 code){return code.x|(code.y<<8u)|(code.z<<16u)|(code.w<<24u);}
 """
 
 
-def image(scene,index):
+def image(scene,index, *, image_slot=7):
     tex=scene.textures[index];w,h=tex["width"],tex["height"]
     metadata=[];body=[]
     for li,layer in enumerate(tex["layers"]):
@@ -164,15 +164,20 @@ def image(scene,index):
         uint coverage=(covered*255u+8u)/16u;
         color=Fade64(color,{rgba},coverage*257u);
     }}""")
-    return _HEADER+f"RWBuffer<uint> Image : register(u{7+index});\n"+_FADE+"".join(metadata)+_THREAD+f"""void RasterImageCS(uint3 id:SV_DispatchThreadID){{
+    base = u(tuple(x << 7 for x in tex["base_rgba8"]))
+    if "gradient_noise2d" in tex:
+        import nw06_raster_noise
+        metadata.insert(0, nw06_raster_noise.hlsl(tex))
+        base = "GradientNoiseBase(pixel)"
+    return _HEADER+f"RWBuffer<uint> Image : register(u{image_slot+index});\n"+_FADE+"".join(metadata)+_THREAD+f"""void RasterImageCS(uint3 id:SV_DispatchThreadID){{
     uint i=id.x;if(i>={w*h}u)return;uint2 pixel=uint2(i%{w}u,i/{w}u);
-    uint4 color={u(tuple(x<<7 for x in tex['base_rgba8']))};
+    uint4 color={base};
     """+"\n    ".join(body)+"\n    Image[i]=Pack(color>>7u);\n}\n"
 
 
-def mip(scene,index,level):
+def mip(scene,index,level, *, image_slot=7):
     layout=mip_layout(scene.textures[index]);offset,w,h=layout[level];prior,pw,ph=layout[level-1]
-    return _HEADER+f"RWBuffer<uint> Image : register(u{7+index});\n"+_THREAD+f"""void RasterMipCS(uint3 id:SV_DispatchThreadID){{
+    return _HEADER+f"RWBuffer<uint> Image : register(u{image_slot+index});\n"+_THREAD+f"""void RasterMipCS(uint3 id:SV_DispatchThreadID){{
     uint i=id.x;if(i>={w*h}u)return;uint2 p=uint2(i%{w}u,i/{w}u)*2u;
     uint4 total=0;
     for(uint y=0u;y<2u;++y)for(uint x=0u;x<2u;++x){{

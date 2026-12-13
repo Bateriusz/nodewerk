@@ -51,17 +51,30 @@ def read_track(raw, duration, label):
           and all(type(raw[key]) is int for key in ("version", "pass", "stage"))
           and (raw["version"], raw["pass"], raw["stage"]) == (2, 1, 0),
           "expected v2 projection pass 1, stage 0 descriptor")
-    clock_fields = tuple(Clock.__dataclass_fields__)
-    check(type(raw["clock"]) is dict and set(raw["clock"]) == set(clock_fields)
-          and all(type(raw["clock"][key]) is int and 1 <= raw["clock"][key] <= 65535
-                  for key in clock_fields), "expected clock integers in [1,65535]")
-    clock = Clock(**raw["clock"])
-    n, d, s = (getattr(clock, key) for key in clock_fields)
-    check(gcd(n, d) == 1, "source-clock ratio must be reduced")
     check(all(type(raw[key]) is int and -4 * Q <= raw[key] <= 4 * Q
               for key in ("start_q16", "end_q16")),
           "expected signed Q16 endpoints in [-262144,262144]")
-    rows = raw["windows"]
+    clock, tracked = read_windows(raw["clock"], raw["windows"], duration, label)
+    # abs(delta) <= 8*Q. Splitting before multiplication bounds the low
+    # product by (Q-1)^2 < UINT_MAX and the integral by 8*Q. Adding the
+    # signed integral stays between the admitted endpoints; rounding adds
+    # at most one toward the other endpoint and remains int32-representable.
+    return Track(clock, raw["start_q16"], raw["end_q16"], tracked)
+
+
+def read_windows(raw_clock, rows, duration, label):
+    """Admit the rational clock and its exact original half-open cuts."""
+    def check(ok, reason):
+        if not ok:
+            raise ValueError(f"raster {label}: {reason}")
+
+    clock_fields = tuple(Clock.__dataclass_fields__)
+    check(type(raw_clock) is dict and set(raw_clock) == set(clock_fields)
+          and all(type(raw_clock[key]) is int and 1 <= raw_clock[key] <= 65535
+                  for key in clock_fields), "expected clock integers in [1,65535]")
+    clock = Clock(**raw_clock)
+    n, d, s = (getattr(clock, key) for key in clock_fields)
+    check(gcd(n, d) == 1, "source-clock ratio must be reduced")
     check(type(rows) is list and bool(rows), "expected nonempty projection windows")
     tracked = []
     previous = 0
@@ -102,11 +115,7 @@ def read_track(raw, duration, label):
               "projection phase numerator exceeds uint32")
         tracked.append(window)
         previous = end
-    # abs(delta) <= 8*Q. Splitting before multiplication bounds the low
-    # product by (Q-1)^2 < UINT_MAX and the integral by 8*Q. Adding the
-    # signed integral stays between the admitted endpoints; rounding adds
-    # at most one toward the other endpoint and remains int32-representable.
-    return Track(clock, raw["start_q16"], raw["end_q16"], tuple(tracked))
+    return clock, tuple(tracked)
 
 
 def hlsl(track, authored_x):

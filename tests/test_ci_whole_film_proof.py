@@ -203,8 +203,29 @@ def test_signal_workflow_is_one_scoped_producer_and_verified_historical_skip():
             < job.index("whole_film_proof.py verify") < job.index("actions/upload-artifact")
             < job.index("product_plan.py receipt"))
     verdict = ci.split("\n  ci-verdict:\n", 1)[1]
-    assert "HISTORICAL_WHOLE_FILM_SKIP" in verdict
-    assert 'value.pop("windows-whole-film-proof")["result"]=="skipped"' in verdict
+    # Exercise the actual workflow pre-verdict code, not obsolete literal syntax.
+    import json, os, subprocess, sys, textwrap
+    gate = verdict.split("NEEDS=\"$(python - <<'PY'\n", 1)[1].split("\n        PY", 1)[0]
+    gate = textwrap.dedent(gate)
+    role = "windows-whole-film-proof"
+    roles = ("windows-nw23-proof", "windows-whole-film-proof", "windows-release-samples",
+             "windows-native-raster-base", "windows-python-harness-a", "windows-python-harness-b",
+             "windows-authoring-compact", "windows-production-native", "windows-native-work-graphs",
+             "windows-release-samples-extra")
+    portable = ("portable-prep", "portable-ancillary", "portable-debris", "portable-theta", "portable-stairwell")
+    planned = {"portable-contracts": False, **{r: False for r in roles if r != role}}
+    needs = {r: {"result": "skipped"} for r in (*roles, *portable)}
+    def run(mode, explicit, actual):
+        return subprocess.run([sys.executable, "-c", gate], capture_output=True, text=True,
+                              env={**os.environ, "PLAN": json.dumps({"jobs": planned}), "NEEDS": json.dumps(actual),
+                                   "PORTABLE_MODE": mode, "EXPLICIT_SOURCE": explicit})
+    good = run("v1", "true", needs)
+    assert good.returncode == 0 and role not in json.loads(good.stdout)
+    for mode, explicit in (("v1", "false"), ("v2", "true")):
+        assert run(mode, explicit, needs).returncode != 0
+    for result in ("success", "failure", "cancelled"):
+        assert run("v1", "true", {**needs, role: {"result": result}}).returncode != 0
+    assert run("v1", "true", {r: v for r,v in needs.items() if r != role}).returncode != 0
     assert (verdict.index("product_plan.py verdict") < verdict.index("needs.windows-whole-film-proof.outputs.signal_id")
             < verdict.index("payload.py verify whole-film-signal.v1")
             < verdict.index("whole_film_proof.py verify"))

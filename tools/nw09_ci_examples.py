@@ -208,12 +208,79 @@ def _stage_asteroid_tunnel(
     return staged
 
 
+def _build_history_example(name, graph, filename, *, player_template,
+                           dxc_executable, temporary_root, staged_root):
+    """Build and stage one neutral History fixture in its own mutable root."""
+    export_root = temporary_root / f"export-{name}"
+    build_root = temporary_root / f"build-{name}"
+    settings = nw05_export.ExportSettings(
+        byte_ceiling=DEFAULT_BYTE_CEILING,
+        memory_budget=DEFAULT_MEMORY_BUDGET,
+        player_template=str(player_template),
+        specialized_build_root=str(build_root),
+    )
+    result = nw05_export.export_graph(
+        graph,
+        export_root,
+        settings=settings,
+        dxc_executable=str(dxc_executable),
+    )
+    artifact = result.artifacts[nwp.COMMON_PROFILE_ID]
+    if artifact.executable_bytes is None or not artifact.executable_name:
+        raise ExampleBuildError(
+            f"{name}: production export did not produce a generated player"
+        )
+
+    exported = export_root / artifact.executable_name
+    if not exported.is_file() or exported.stat().st_size == 0:
+        raise ExampleBuildError(
+            f"{name}: generated player is missing or empty: {exported}"
+        )
+
+    example_root = staged_root / name
+    example_root.mkdir()
+    staged = example_root / filename
+    shutil.copyfile(exported, staged)
+    if staged.stat().st_size == 0:
+        raise ExampleBuildError(f"{name}: staged executable is empty")
+    return staged
+
+
+def build_engine_example(name, *, player_template, dxc_executable, staged_root):
+    """Build-only worker; the parent owns manifest, publication and launches."""
+    matches = [item for item in EXAMPLES if item[0] == name]
+    if os.name != "nt" or len(matches) != 1:
+        raise ExampleBuildError("unknown or non-Windows neutral example build")
+    if not player_template.is_file() or not dxc_executable.is_file() or not staged_root.is_dir():
+        raise ExampleBuildError("missing neutral example build input")
+    with tempfile.TemporaryDirectory(prefix="nodewerk-nw09a-") as temporary:
+        return _build_history_example(
+            *matches[0], player_template=player_template.resolve(),
+            dxc_executable=dxc_executable.resolve(), temporary_root=Path(temporary),
+            staged_root=staged_root)
+
+
+def publish_engine_examples(staged_root, output_directory):
+    """Publish only a complete neutral engine fixture set, after all workers pass."""
+    expected = [staged_root / name / filename for name, _, filename in EXAMPLES]
+    actual = {p for p in staged_root.rglob("*") if p.is_file()}
+    if actual != set(expected) or any(p.is_symlink() or p.stat().st_size == 0 for p in expected):
+        raise ExampleBuildError("incomplete or unexpected neutral example build inventory")
+    if output_directory.exists():
+        raise ExampleBuildError("expected a fresh neutral example output")
+    manifest = _write_sha256_manifest(staged_root, expected)
+    _verify_sha256_manifest(staged_root, manifest)
+    shutil.copytree(staged_root, output_directory)
+    _verify_sha256_manifest(output_directory, output_directory / "SHA256SUMS.txt")
+
+
 def build_examples(
     *,
     player_template: Path,
     output_directory: Path,
     dxc_executable: Path,
     smoke_launch: bool = True,
+    include_asteroid: bool = True,
 ) -> None:
     if os.name != "nt":
         raise ExampleBuildError("downloadable showcase examples require Windows")
@@ -240,58 +307,30 @@ def build_examples(
         staged_executables: list[Path] = []
 
         for name, graph, filename in EXAMPLES:
-            export_root = temporary_root / f"export-{name}"
-            build_root = temporary_root / f"build-{name}"
-            settings = nw05_export.ExportSettings(
-                byte_ceiling=DEFAULT_BYTE_CEILING,
-                memory_budget=DEFAULT_MEMORY_BUDGET,
-                player_template=str(player_template),
-                specialized_build_root=str(build_root),
-            )
-            result = nw05_export.export_graph(
-                graph,
-                export_root,
-                settings=settings,
-                dxc_executable=str(dxc_executable),
-            )
-            artifact = result.artifacts[nwp.COMMON_PROFILE_ID]
-            if artifact.executable_bytes is None or not artifact.executable_name:
-                raise ExampleBuildError(
-                    f"{name}: production export did not produce a generated player"
-                )
-
-            exported = export_root / artifact.executable_name
-            if not exported.is_file() or exported.stat().st_size == 0:
-                raise ExampleBuildError(
-                    f"{name}: generated player is missing or empty: {exported}"
-                )
-
-            example_root = staged_root / name
-            example_root.mkdir()
-            staged = example_root / filename
-            shutil.copyfile(exported, staged)
-            if staged.stat().st_size == 0:
-                raise ExampleBuildError(f"{name}: staged executable is empty")
-
+            staged = _build_history_example(
+                name, graph, filename, player_template=player_template,
+                dxc_executable=dxc_executable, temporary_root=temporary_root,
+                staged_root=staged_root)
             if smoke_launch:
                 _smoke_launch(staged, example=name, require_history=True)
             staged_executables.append(staged)
 
-        staged_executables.append(
-            _stage_asteroid_tunnel(
-                temporary_root=temporary_root,
-                staged_root=staged_root,
-                player_template=player_template,
-                dxc_executable=dxc_executable,
-                smoke_launch=smoke_launch,
+        if include_asteroid:
+            staged_executables.append(
+                _stage_asteroid_tunnel(
+                    temporary_root=temporary_root,
+                    staged_root=staged_root,
+                    player_template=player_template,
+                    dxc_executable=dxc_executable,
+                    smoke_launch=smoke_launch,
+                )
             )
-        )
 
         manifest = _write_sha256_manifest(staged_root, staged_executables)
         _verify_sha256_manifest(staged_root, manifest)
 
         # Never expose a partial bundle. Publication occurs only after both
-        # History examples and Asteroid Tunnel have built and smoke-launched.
+        # Selected History fixtures and opt-in showcase have built and smoke-launched.
         if output_directory.exists():
             shutil.rmtree(output_directory)
         shutil.copytree(staged_root, output_directory)
@@ -300,7 +339,8 @@ def build_examples(
         )
 
     expected = [filename for _, _, filename in EXAMPLES]
-    expected.append(ASTEROID_TUNNEL_FILENAME)
+    if include_asteroid:
+        expected.append(ASTEROID_TUNNEL_FILENAME)
     for filename in expected:
         matches = list(output_directory.rglob(filename))
         if len(matches) != 1 or matches[0].stat().st_size == 0:
@@ -318,6 +358,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--dxc", type=Path)
     parser.add_argument("--skip-smoke-launch", action="store_true")
     parser.add_argument("--smoke-only", action="store_true")
+    parser.add_argument("--engine-only", action="store_true",
+                        help="build or exercise neutral History fixtures, not the Asteroid Tunnel showcase")
     return parser
 
 
@@ -329,11 +371,12 @@ def main() -> int:
             _verify_sha256_manifest(root, root / "SHA256SUMS.txt")
             for name, _, filename in EXAMPLES:
                 _smoke_launch(root / name / filename, example=name, require_history=True)
-            _smoke_launch(
-                root / ASTEROID_TUNNEL_NAME / ASTEROID_TUNNEL_FILENAME,
-                example=ASTEROID_TUNNEL_NAME,
-                require_history=False,
-            )
+            if not args.engine_only:
+                _smoke_launch(
+                    root / ASTEROID_TUNNEL_NAME / ASTEROID_TUNNEL_FILENAME,
+                    example=ASTEROID_TUNNEL_NAME,
+                    require_history=False,
+                )
             print(f"showcase bundle smoke validation passed at {root}")
             return 0
         if args.dxc is None:
@@ -343,6 +386,7 @@ def main() -> int:
             output_directory=args.output_dir,
             dxc_executable=args.dxc,
             smoke_launch=not args.skip_smoke_launch,
+            include_asteroid=not args.engine_only,
         )
     except (
         ExampleBuildError,
@@ -356,8 +400,9 @@ def main() -> int:
     for name, _, filename in EXAMPLES:
         path = args.output_dir / name / filename
         print(f"{name}: {path} sha256={_sha256(path)}")
-    tunnel = args.output_dir / ASTEROID_TUNNEL_NAME / ASTEROID_TUNNEL_FILENAME
-    print(f"{ASTEROID_TUNNEL_NAME}: {tunnel} sha256={_sha256(tunnel)}")
+    if not args.engine_only:
+        tunnel = args.output_dir / ASTEROID_TUNNEL_NAME / ASTEROID_TUNNEL_FILENAME
+        print(f"{ASTEROID_TUNNEL_NAME}: {tunnel} sha256={_sha256(tunnel)}")
     return 0
 
 

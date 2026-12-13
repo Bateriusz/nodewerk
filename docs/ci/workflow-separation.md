@@ -72,7 +72,7 @@ Alternatives considered:
 | --- | --- | --- |
 | PR Build | PR open, reopen, synchronize against main; exact synthetic merge | One Windows owner, cached pinned tools, Python syntax/entry-point checks, native `nodewerkc`, `nw_procedural_image_player` and `nodewerk-studio-preview`. No full pytest, raster execution or demo publication. Result `pr-build` means buildability only. |
 | PR Focused Tests | Explicit dispatch **on the PR source branch**, for an open same-repository PR and full expected head SHA equal to the workflow SHA | Requested existing pytest paths/node IDs, Linux or Windows. Parameters are data, never shell commands. Reject empty, escaping, option-like, unknown or closed/stale PR inputs. No task-specific workflow file needs to be merged. Result is scoped test evidence. |
-| Integration | PR `ready_for_review` event against main; manual/scheduled runs remain regression evidence | Existing source-bound synthetic merge plan, full portable inventory, required native, negative, independent build/artifact checks and `ci-verdict`. Default edits do not invoke it. New head/base invalidates stale merge qualification. Existing implementation remains reusable for delivery. |
+| Integration | PR `ready_for_review` event against main; manual/scheduled runs remain regression evidence | Existing source-bound synthetic merge plan, complete collected ownership and mandatory engine complement, selected native, negative, independent build/artifact checks and `ci-verdict`. Default edits do not invoke it. New head/base invalidates stale merge qualification. Existing implementation remains reusable for delivery. |
 | Diagnostic Artifacts | Explicit dispatch with exact source SHA | General compiler/player/Studio diagnostic executables and exact hashes/configuration. No physical PASS or production qualification. |
 | Qualification Artifacts | Explicit dispatch with exact source/profile | Existing tested build and independent verifier routes for selected offline qualification material. No implicit physical dispatch. Historical redelivery uses the original exact verifier and immutable artifacts. |
 | RTX Artifacts | Explicit dispatch with exact source/profile | Existing immutable GPU, compact or native-film hardware bundles and verified delivery receipts. Keep same-head reviews, CI and physical handoff conditions. Producing the bundle does not run hardware or satisfy physical acceptance. |
@@ -176,16 +176,18 @@ claim an unobserved manual or postmerge event has been exercised.
 
 ## Test and evidence transfer
 
-This changes *when* work runs. It does not erase existing obligations:
+The current unified adaptive policy changes both cadence and ownership of
+claims. Preserve reusable engine and shipping integrity obligations; the
+owner-authorized demo validation lifecycle supersedes historical demo gates.
 
 | Current obligation | New owner |
 | --- | --- |
 | Real Windows compiler/player/authoring compilation | Every PR Build, also integration |
-| Full portable test inventory and allowed skips | Explicit integration and scheduled regression |
+| Complete collected portable inventory, mandatory engine complement and allowed skips | Explicit integration and scheduled regression; reviewed authored demo checks are on demand |
 | Core reproducibility, native lifecycle, Studio/geometry/compact/GPU contracts | Existing integration jobs and independent receipts |
-| Whole-film source and selected editable sample archive verification | Integration; production also authenticates its own delivered outputs |
-| Actual native UHD lowering, pinned DXC, ordinary Windows linking and C++ package admission | Existing `windows-film` integration owner builds stateless and sampled-History UHD without graphics execution; `ci-verdict` independently reopens its immutable current-attempt inputs on Linux |
-| Production-scale historical hosted readback | Retained in integration until its separately reviewed replacement is adopted |
+| Neutral whole-film engine and fixture archive verification | Integration; postmerge production independently verifies the complete authored shipping catalog |
+| Actual native UHD lowering, pinned DXC, ordinary Windows linking and C++ package admission | Existing `windows-film` integration owner builds one neutral UHD package/PE and retains selected reusable native predicates; `ci-verdict` independently reopens its immutable current-attempt inputs on Linux |
+| Authored demo reference, visual, native image and production-scale readback | Explicit reproduction/requalification only; physical RTX where required. No substitute hosted demo rendering gate |
 | Optional diagnostic probes and qualification packages | Explicit corresponding artifact workflow |
 | Device/driver image, RTX dispatch, display/audio and performance | Existing physical claims and exact artifact/role, never a build-only substitute |
 
@@ -211,7 +213,8 @@ retries. No old acceptance result or closed-task history is rewritten.
 
 Use the existing production and editable-sample registries; reject duplicates,
 missing inputs and unknown runnable entries. Enrolled `fixture_only` release
-samples remain in integration/qualification, not ordinary production downloads.
+samples are excluded from ordinary production downloads; neutral engine fixtures
+are integration controls, authored fixtures are explicit qualification only.
 The baseline therefore has seven registered native productions/studies and
 Cube; newly merged non-fixture samples enter the production catalog through
 their existing enrollment. A matrix shard owns one demo and
@@ -233,9 +236,10 @@ do not alter the historical FHD qualification predicate to accept arbitrary
 extents. Regenerate the expected projected graph independently and verify
 authored content, score, package resources, render extent and executable
 closure. The new profile-aware shipping role independently reopens and
-re-lowers every output profile. Existing FHD-only `release_sample_delivery`
-qualification, native execution and fixture-specific controls remain owned
-by integration; they are not called implicitly from production shipping.
+re-lowers every output profile. Existing FHD-only `release_sample_delivery` historical qualification retains
+its explicit route; neutral engine controls remain in integration. Authored
+sample fidelity is not a mandatory hosted gate and production shipping does
+not implicitly run it.
 Keep required independent A/B builds where the source contract
 requires them. A copied build cannot stand in for the second build.
 
@@ -260,17 +264,15 @@ separate non-cue native-UHD exception. All-raster films omit unused prepared
 storage; mixed films admit it only through the existing reachable SDF proof.
 The existing extended-cue and coda restrictions remain.
 
-The independent shipping verifier compares all lowered root signatures and
+Historical amendment (superseded for ordinary integration by the unified
+demo-validation policy): the independent shipping verifier compares all lowered root signatures and
 each shader's actual initialization-selected root and stage. Re-sealing a
 modified viewport, scene or package cannot replace independent source
 verification. Portable tests exercise public and mixed sources at all three
-extents, including a compiled C++ reader and re-encoded negative cases. A
-separately selected test in the existing `windows-authoring` integration lane
-performs ordinary pinned export/link, the linked EXE's `--verify-assets`, a
-CPU-only native package check and independent shipping verification for the
-public Bunt at all three extents. Missing Windows tools fail that test. This
-does not run on the fast PR path or historical artifact redelivery, and does
-not promote FHD/RTX evidence to QHD/UHD physical qualification.
+extents, including a compiled C++ reader and re-encoded negative cases. The former separately selected authored Bunt test in `windows-authoring`
+is not ordinary integration under the current policy. Keep its explicit
+requalification route and independently verify all shipping profiles in
+Production; no FHD/RTX evidence is promoted to QHD/UHD physical qualification.
 
 Publish one downloadable package per demo only after all three extents pass
 and a current-main freshness check still matches the planned revision. Reject
@@ -284,28 +286,35 @@ claim visual fidelity, audible synchronization or hardware performance.
 
 ## Capacity, cache and cancellation
 
-* PR Build uses one Windows runner and one root build shared by compiler and
-  player. Studio consumes generated headers locally, avoiding a second runner,
-  toolchain setup or artifact transfer. Start with two Ninja jobs; measure the
-  actual hosted result before promising a 1-2 minute feedback target.
-* Production starts with at most four independent demo shards in parallel.
-  Each owns all resolutions and one build worker with two Ninja jobs. Retain
-  two workers times two jobs for existing independent native export batches;
-  never nest that pool under another same-host export pool. Linker thread and
-  memory bounds remain part of the existing budget.
-* Integration keeps the measured native 2x2 and film 1x2 policy and serial
-  WARP per host. Preserve authenticated early readiness overlap and
-  independent runtime owners; avoid a new global producer completion barrier.
+* PR Build uses one Windows runner and one root build shared by compiler
+  and player. Studio consumes generated headers locally. Detect effective
+  CPU allocation and bound native parallelism with observed memory; do not
+  use a fixed ordinary Ninja count.
+* Production shards independent demos; each owner builds all three profiles,
+  sharing configuration where appropriate. Integration uses independent
+  engine owners, CPU-sized Linux portable workers and the two isolated
+  Windows harness shards. Unclassified/shared-native harness work and
+  contentious WARP stay serial. Auto native/film build budgets replace
+  historical fixed 2x2 and 1x2 settings; numeric pairs are explicit benchmarks
+  or authenticated older-source compatibility only. Bound nested worker,
+  Ninja and linker slots by actual allocation and available RAM.
+* Preserve earliest authenticated readiness, overlap independent work before
+  artifact waits, and avoid global producer-completion barriers. Share
+  verified immutable inputs and common workflow definitions, never foreign
+  CMake/object trees or independent proof-arm state. No redundant owners,
+  per-task workflows or permanent experimental matrix.
+* Separate job, phase, command and transfer deadlines; live console start,
+  completion, elapsed and failure markers identify the causal operation.
+  Measure setup, queue, critical path, runner-minutes and resource usage;
+  the non-gating timing report cannot replace evidence.
 * Cache only verified portable tool payloads under the existing identity.
   Exact preinstalled MSVC/LLVM reuse remains. Do not cache opaque installed
-  Microsoft toolchains, foreign object trees or previous-head proof results.
+  toolchains, foreign object trees or previous-head proof results.
 * Cancel superseded PR Build runs within that PR. Production cancels duplicate
-  attempts only for the same source/demo after the current-main planning gate.
-  Delayed stale shards exit before Windows setup; already running older work
-  may finish but cannot publish as current production. Avoid a global main
-  cancellation group, because rerunning an obsolete push could cancel newer
-  valid work before its freshness check. Explicit integration, diagnostics and
-  hardware campaigns retain separate concurrency groups and exact identities.
+  attempts only for the same source/demo after current-main planning.
+  Stale shards cannot publish; avoid a global main cancellation group.
+  Explicit integration, diagnostics and hardware campaigns retain separate
+  concurrency groups and exact identities.
 
 ## Verification and rollout
 
