@@ -582,8 +582,10 @@ def focused_source(out):
     require(out.resolve() == out and not out.exists(), "fresh focused evidence root required")
     out.mkdir(parents=True)
     with tempfile.TemporaryDirectory(prefix="groups-focused-") as name:
-        scratch = Path(name)
         try:
+            # Windows TEMP can spell a parent with an 8.3 alias. The digest
+            # helper verifies containment against the canonical private root.
+            scratch = Path(name).resolve(strict=True)
             bound, tools = focused_reader(out / "reader", scratch, context)
             observe(out, scratch, bound, tools, context, source=True)
         except Exception as error:

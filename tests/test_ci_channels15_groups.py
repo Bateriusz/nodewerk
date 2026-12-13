@@ -1,5 +1,6 @@
 """Portable controls and the explicitly selected Windows two-group proof."""
 
+from contextlib import nullcontext
 from dataclasses import replace
 import json
 import os
@@ -234,6 +235,40 @@ def test_two_group_cache_checks_a_later_repeated_slot(tmp_path, monkeypatch):
     wrong = {**both, "edited": package(replace(actual, blob=b"foreign same-stage DXIL"))}
     with pytest.raises(ValueError, match="material role bytes differ"):
         native.shaders.compare_roles(wrong, tmp_path, tools)
+
+
+def test_two_group_focused_resolves_owned_scratch_before_build(tmp_path, monkeypatch):
+    actual = tmp_path / "long-temp-directory"
+    actual.mkdir()
+    alias = tmp_path / "short-alias"
+    alias.symlink_to(actual, target_is_directory=True)
+    with native.tempfile.TemporaryDirectory(prefix="groups-focused-", dir=alias) as name:
+        scratch = Path(name)
+        runtime = scratch / "runtime"
+        runtime.mkdir()
+        helper = runtime / "nw_graph_cli.exe"
+        helper.write_bytes(b"nonexecutable path-ownership control")
+        monkeypatch.delenv("NODEWERK_NW03_TEST_DIGEST", raising=False)
+        with pytest.raises(native.compiler.CompilerError, match="private NW-02 digest helper is unavailable"):
+            with native.compiler._verified_nw02_executable(helper, runtime):
+                pytest.fail("an unresolved ownership root must not admit the helper")
+        calls = []
+
+        def reader(directory, owned, identity):
+            assert owned == scratch.resolve(strict=True)
+            assert helper.resolve(strict=True).is_relative_to(owned / "runtime")
+            return {"directory": directory}, {"owned": owned, "identity": identity}
+
+        monkeypatch.setattr(native, "sys", SimpleNamespace(platform="win32"))
+        monkeypatch.setattr(native, "focused_identity", lambda: {"selector": native.SELECTOR})
+        monkeypatch.setattr(native.tempfile, "TemporaryDirectory", lambda **kwargs: nullcontext(name))
+        monkeypatch.setattr(native, "focused_reader", reader)
+        monkeypatch.setattr(native, "observe", lambda *args, **kwargs: calls.append((args, kwargs)))
+        out = (tmp_path / "evidence").resolve()
+        native.focused_source(out)
+        assert calls == [((out, scratch.resolve(), {"directory": out / "reader"},
+                           {"owned": scratch.resolve(), "identity": {"selector": native.SELECTOR}},
+                           {"selector": native.SELECTOR}), {"source": True})]
 
 
 @pytest.mark.skipif(sys.platform != "win32" or os.environ.get("GITHUB_ACTIONS") != "true",
