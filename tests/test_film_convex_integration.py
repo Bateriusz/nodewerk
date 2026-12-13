@@ -4,8 +4,12 @@ from dataclasses import replace
 from hashlib import sha256
 import json
 import math
+import os
 from pathlib import Path
+import platform
+import shutil
 import struct
+import subprocess
 import sys
 from types import SimpleNamespace
 
@@ -168,6 +172,58 @@ def test_authored_root_ids_do_not_collide_with_certificate_metadata(name):
     assert scene.film_convex_inverse_norms[name] == report["roots"][name]["inverse_norm_upper"]
     hit = oracle(doc).renderer.trace((0,0,3),(0,0,-1))
     assert hit is not None and hit.distance == 2 and hit.normal == (0,0,1)
+
+
+def test_ordinary_parallel_outside_ray_keeps_rne_before_ftz_in_all_host_modes(tmp_path):
+    """The nominal CPU path must not inherit a host float32 narrowing mode."""
+    if platform.machine().lower() not in ("amd64", "x86_64", "x64", "i386", "i686"):
+        pytest.skip("MXCSR is an x86-specific host boundary")
+    import ctypes
+    source = tmp_path / "mode.cpp"
+    source.write_text('''#include <xmmintrin.h>
+#if defined(_WIN32)
+#define API extern "C" __declspec(dllexport)
+#else
+#define API extern "C"
+#endif
+API unsigned get_mode() { return _mm_getcsr(); }
+API void set_mode(unsigned value) { _mm_setcsr(value); }
+''', encoding="utf-8")
+    if os.name == "nt":
+        cc = shutil.which("clang-cl") or shutil.which("cl")
+        assert cc, "ordinary Windows native compiler required"
+        library = tmp_path / "mode.dll"
+        command = [cc, "/nologo", "/LD", str(source), "/Fe:"+str(library)]
+    else:
+        cc = shutil.which("c++") or shutil.which("g++") or shutil.which("clang++")
+        assert cc, "ordinary portable C++ compiler required"
+        library = tmp_path / "mode.so"
+        command = [cc, "-shared", "-fPIC", str(source), "-o", str(library)]
+    subprocess.run(command, cwd=tmp_path, check=True, capture_output=True, timeout=30)
+    modes = ctypes.CDLL(str(library))
+    modes.get_mode.restype = ctypes.c_uint
+    modes.set_mode.argtypes = [ctypes.c_uint]
+    baseline = modes.get_mode()
+    box = node("box", "box", {"half_extents":[1,1,1]})
+    moved = node("left", "translate", {"offset":[-1,0,0]}, box)
+    scaled = node("solid", "scale", {"scale":[1/(1-2**-24),1,1]}, moved)
+    renderer = oracle(document(geometry=scaled,single=True)).renderer
+    assert tuple(map(convex.word,renderer.scene.film_convex_fields["solid"].planes[1])) == (0x3f7fffff,0,0,0)
+    midpoint = 2.0**-126 * (1-2.0**-24)
+    controls = ((math.nextafter(midpoint,0),0), (midpoint,0x00800000),
+                (math.nextafter(midpoint,math.inf),0x00800000), (2.0**-126,0x00800000))
+    try:
+        for selected in (0,0x40,0x8000,0x8040):
+            modes.set_mode((baseline & ~0x8040) | selected)
+            for value, expected in controls:
+                assert convex.word(fp.f32(value)) == expected
+                assert convex.word(fp.f32(-value)) == expected | 0x80000000
+            assert convex.word(fp._mul(1-2**-24,2.0**-126)) == 0x00800000
+            assert renderer.trace((2.0**-126,0,0),(0,0,1)) is None
+            assert renderer.trace((0,0,0),(0,0,1)).distance == 0
+    finally:
+        modes.set_mode(baseline)
+    assert modes.get_mode() == baseline
 
 
 def test_stable_shallow_ray_resolves_the_unmodified_bounded_march_miss():

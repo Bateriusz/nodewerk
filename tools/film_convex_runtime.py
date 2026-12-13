@@ -15,6 +15,8 @@ NORMAL_MIN = 2.0**-126
 RECIPROCAL_SAFE_MAX = 2.0**120
 _FLOAT = struct.Struct("<f")
 _WORD = struct.Struct("<I")
+_DOUBLE = struct.Struct("<d")
+_DOUBLE_WORD = struct.Struct("<Q")
 
 
 def f32(value):
@@ -25,6 +27,17 @@ def f32(value):
     an operand also supplies the required input flush.
     """
     value = float(value)
+    if abs(value) < NORMAL_MIN:
+        # A native float32 cast can flush *before* rounding when the host
+        # enables FTZ. Only the exact midpoint immediately below minimum
+        # normal, or a larger magnitude, survives our RNE-then-FTZ policy.
+        # Compare binary64 integer words, never materializing a float32
+        # subnormal that a host DAZ conversion could then consume as zero.
+        raw = _DOUBLE_WORD.unpack(_DOUBLE.pack(value))[0]
+        sign = (raw >> 32) & 0x80000000
+        magnitude = raw & 0x7fffffffffffffff
+        bits = 0x00800000 if magnitude >= 0x380fffffe0000000 else 0
+        return _FLOAT.unpack(_WORD.pack(sign | bits))[0]
     try:
         value = _FLOAT.unpack(_FLOAT.pack(value))[0]
     except OverflowError:
