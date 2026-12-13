@@ -889,11 +889,15 @@ def _verified_retained_fingerprint(parameters, initialization, roots):
     return sorted(found.values(), key=lambda e: (e["owner_table_id"], e["role"], e["ordinal"], e["resource_id"]))
 
 
-def verify_linked_programs(document, film, model, lowered, extent, *, archive, sampled_remaining):
+def verify_linked_programs(document, film, model, lowered, extent, *, archive, sampled_remaining, expires=None):
     from point_shadow_shader_verify import verify_programs as verify_point_shadows
     from retained_sampling_shader_verify import verify_programs as verify_retained_sampling
 
-    point = verify_point_shadows(film, lowered[3], lowered[5], model, extent, archive=archive)
+    point_options = {} if expires is None else {"expires": expires}
+    point = verify_point_shadows(film, lowered[3], lowered[5], model, extent, archive=archive, **point_options)
+    if expires is not None:
+        sampled_remaining = min(sampled_remaining, expires - time.monotonic())
+        need(sampled_remaining > 0, "film replay exceeded its verification deadline")
     sampled = verify_retained_sampling(document, film, model, lowered, extent, archive=archive,
                                        remaining=sampled_remaining)
     if point is not None and sampled is not None:
@@ -901,7 +905,7 @@ def verify_linked_programs(document, film, model, lowered, extent, *, archive, s
     return point if point is not None else sampled
 
 
-def verify_film(target, root, profile, row, *, archive=None, sampled_remaining=900):
+def verify_film(target, root, profile, row, *, archive=None, sampled_remaining=900, expires=None):
     import nw20_whole_film as whole
     import nwp_package as nwp
     from film_pe import embedded_package
@@ -965,7 +969,7 @@ def verify_film(target, root, profile, row, *, archive=None, sampled_remaining=9
     # Descriptors and a source fingerprint do not authenticate actual.blob.
     lowered = resources, params, init, frame, signature, shaders, maximum
     return verify_linked_programs(document, film, model, lowered, extent, archive=archive,
-                                  sampled_remaining=sampled_remaining)
+                                  sampled_remaining=sampled_remaining, expires=expires)
 
 
 def verify_build_facts(facts, plan, repo, *, native=False):

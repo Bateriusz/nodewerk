@@ -153,62 +153,236 @@ def test_owned_film_local_deadline_and_retirement_scratch(tmp_path, monkeypatch)
 
 
 def test_owned_film_local_fhd_reuses_the_build_only_after_retirement(tmp_path, monkeypatch):
-    import release_sample_delivery
+    import independent_builds
+
     candidate_input = tmp_path / "inputs"
     candidate_input.mkdir()
     scratch = tmp_path / "scratch"
     scratch.mkdir()
-    dxc = tmp_path / "dxc.exe"
-    dxc.touch()
     ctx = dict(CTX, plan_id="a" * 64)
     selection = {"pr": "228", "source_ref": "refs/heads/topic"}
-    candidate = dict(selection, role=delivery.service.LOCAL_PR_ROLE)
+    candidate = dict(selection, role=delivery.service.LOCAL_PR_ROLE, base="b" * 40)
     original = {"context": ctx, "binding": {"production": candidate}, "seconds": 1}
     delivery.save(candidate_input / "inputs.json", original)
     monkeypatch.setattr(delivery, "INPUT", candidate_input)
-    monkeypatch.setattr(delivery.shutil, "which", lambda _: str(dxc))
+    monkeypatch.setattr(delivery.sys, "platform", "win32")
+    monkeypatch.setattr(delivery, "require_candidate_worker", lambda *_: None)
     monkeypatch.setattr(delivery.runner_budget, "hosted_build_slots", lambda: 3)
-    monkeypatch.setattr(release_sample_delivery, "toolchain", lambda *_: {})
-    targets = [{"kind": "sample", "slug": slug} for slug in local.SLUGS]
+    targets = [{"id": "sample." + slug, "kind": "sample", "slug": slug} for slug in local.SLUGS]
     monkeypatch.setattr(delivery, "candidate_targets", lambda _: targets)
-    for name in ("stage_sources", "read_film", "verify_build_facts"):
-        monkeypatch.setattr(delivery.production, name, lambda *_: None)
     monkeypatch.setattr(delivery, "demo_row", lambda out, slug, target: {"slug": slug})
-    monkeypatch.setattr(delivery.production, "pe_imports", lambda _: ["kernel32.dll"])
-    from ci import release_inputs
-    monkeypatch.setattr(release_inputs, "configuration", lambda _: {"test": "same"})
+    helper_sha = "b" * 64
+    predecessor = []
     calls = []
     end = time.monotonic() + 120
 
+    def prepare(root, bounds, source, *, parent):
+        assert root == scratch and bounds == (120, 20) and source == ctx["source"]
+        assert parent.work_end == end - 20 and parent.hard_end == end
+        predecessor.append(source)
+        return {"NW_CI_SHARED_DIGEST_HELPER": str(root / "nw02-predecessor/nw_graph_cli.exe"),
+                "NW_CI_SHARED_DIGEST_SHA256": helper_sha, "NW_CI_SHARED_DIGEST_SOURCE": source}
+
     def run(name, args, *, cwd, env, family, window):
-        index = len(calls)
-        slug = local.SLUGS[index]
+        slug = local.SLUGS[len(calls)]
         assert name == f"film-local/FHD/{slug}" and cwd == ROOT
         assert env["NW_CI_CPU_SLOTS"] == env["CMAKE_BUILD_PARALLEL_LEVEL"] == "3"
         assert window.work_end == end - 20 and window.effective_hard_end == end
-        assert args[1:3] == [str(ROOT / "tools/nodewerkc.py"), "export"]
-        assert args[args.index("--film-build-dir") + 1] == str(scratch / "shared-film-build")
-        assert args[args.index("--render-profile") + 1] == "1080p"
+        assert env["NW_CI_SHARED_DIGEST_SHA256"] == helper_sha and env["NW_CI_SHARED_DIGEST_SOURCE"] == ctx["source"]
+        assert args[1:5] == ["-u", str(Path(delivery.__file__)), "export-candidate", "--request"]
+        request = Path(args[5])
+        row = delivery.read(request)
+        assert row["target"] == "sample." + slug and row["deadline"] == end - 20
         calls.append(name)
-        if index:
-            # Even zero direct exit cannot advance to the next demo when the
-            # actual command owner says its descendants are still live.
+        if len(calls) == 2:
             fault = family.fail(name, "descendants-after-exit", "live descendant after exit zero")
             return delivery.runner_budget.bounded_build.Result("failed", 0, fault, (), False, True, b"")
-        player = Path(args[4])
+        folder = candidate_input / "production" / slug
+        folder.mkdir()
+        receipt = folder / delivery.production.RECEIPT
+        delivery.save(receipt, row)
+        delivery.save(request.parent / "result.json", dict(row, receipt=delivery.sha(receipt)))
+        return delivery.runner_budget.bounded_build.Result("succeeded", 0, None, (), True, True, b"")
+
+    monkeypatch.setattr(independent_builds, "prepare_shared_digest_for_checkout", prepare)
+    monkeypatch.setattr(delivery.runner_budget.bounded_build, "run_command", run)
+    with pytest.raises(delivery.runner_budget.BoundedCommandFailure, match="live descendant after exit zero"):
+        delivery.build_candidate_films(ctx, selection, scratch, end)
+    assert len(predecessor) == 1 and len(calls) == 2
+    assert delivery.read(candidate_input / "inputs.json") == original
+    assert not (candidate_input / "production" / local.SLUGS[2]).exists()
+
+
+
+def test_owned_export_child_validates_actual_editable_film_before_export(tmp_path, monkeypatch):
+    import nodewerkc
+    import nw03_compiler as compiler
+    from ci import release_inputs
+
+    if sys.platform != "linux":
+        return  # The hosted Windows selector and candidate exercise the native path.
+    source = delivery.production.git(ROOT, "rev-parse", "HEAD").decode().strip()
+    ctx = dict(CTX, source=source, plan_id="a" * 64)
+    candidate = {"role": delivery.service.LOCAL_PR_ROLE, "pr": "228", "source_ref": "refs/heads/topic", "base": source}
+    target, = delivery.candidate_targets(ctx, ("theta",))
+    helper = compiler._ensure_nw02_digest_binary()
+    assert helper is not None, "portable native digest helper required for actual closure test"
+    inputs = tmp_path / "inputs"
+    (inputs / "production").mkdir(parents=True)
+    delivery.save(inputs / "inputs.json", {"context": ctx, "binding": {"production": candidate}, "seconds": 1})
+    scratch = tmp_path / "scratch"
+    folder = scratch / "theta"
+    folder.mkdir(parents=True)
+    shared_helper = scratch / "nw02-predecessor/nw_graph_cli.exe"
+    shared_helper.parent.mkdir()
+    delivery.shutil.copy2(helper, shared_helper)
+    dxc = tmp_path / "dxc.exe"
+    dxc.touch()
+    digest = delivery.sha(shared_helper)
+    monkeypatch.setenv("NW_CI_SHARED_DIGEST_HELPER", str(shared_helper))
+    monkeypatch.setenv("NW_CI_SHARED_DIGEST_SHA256", digest)
+    monkeypatch.setenv("NW_CI_SHARED_DIGEST_SOURCE", source)
+    monkeypatch.setattr(delivery, "INPUT", inputs)
+    monkeypatch.setattr(delivery, "require_candidate_worker", lambda *_: None)
+    monkeypatch.setattr(delivery.shutil, "which", lambda _: str(dxc))
+    monkeypatch.setattr(delivery.production, "pe_imports", lambda _: ["kernel32.dll"])
+    monkeypatch.setattr(delivery.production, "verify_build_facts", lambda *_: None)
+    monkeypatch.setattr(release_inputs, "configuration", lambda _: {"fixture": True})
+    captured = []
+
+    def export(args):
+        assert args[0] == "export" and args[args.index("--render-profile") + 1] == "1080p"
+        assert args[args.index("--film-build-dir") + 1] == str(scratch / "shared-film-build")
+        assert compiler._PARALLEL_DIGEST_HELPER.get()[0] == folder / "nw_graph_cli.exe"
+        captured.append(args)
+        player = Path(args[2])
         player.write_bytes(b"PE fixture")
         exported = player.with_suffix(".export")
         exported.mkdir()
         (exported / "film.nwp").write_bytes(b"package fixture")
         (exported / "composition.json").write_text("{}")
-        return delivery.runner_budget.bounded_build.Result("succeeded", 0, None, (), True, True, b"")
+        return 0
 
-    monkeypatch.setattr(delivery.runner_budget.bounded_build, "run_command", run)
-    with pytest.raises(delivery.runner_budget.BoundedCommandFailure, match="live descendant after exit zero"):
-        delivery.build_candidate_films(ctx, selection, scratch, end)
-    assert len(calls) == 2
-    assert delivery.read(candidate_input / "inputs.json") == original
-    assert not (candidate_input / "production" / local.SLUGS[2]).exists()
+    monkeypatch.setattr(nodewerkc, "main", export)
+    monkeypatch.setattr(delivery, "candidate_targets", lambda *_: [target])
+    request = folder / "request.json"
+    delivery.save(request, {"context": ctx, "candidate": candidate, "target": target["id"],
+                            "helper_sha256": digest, "deadline": time.monotonic() + 90})
+    delivery.export_candidate_worker(request)
+    assert len(captured) == 1 and (folder / "result.json").is_file()
+    (folder / "result.json").unlink()
+    delivery.shutil.rmtree(folder / "FHD")
+    delivery.shutil.rmtree(inputs / "production/theta")
+    monkeypatch.setattr(delivery, "candidate_targets", lambda *_: [dict(target, score_sha256="0" * 64)])
+    with pytest.raises(ValueError, match="wrong native raster, soundtrack or endpoint"):
+        delivery.export_candidate_worker(request)
+    assert len(captured) == 1 and not (folder / "result.json").exists()
+
+
+def test_film_local_linux_owner_keeps_queued_and_finished_work_inside_cutoff(tmp_path):
+    import os
+    from ci.linux_owned import Command, LinuxOwner
+
+    if sys.platform != "linux":
+        return
+    start = time.monotonic()
+    env = dict(os.environ)
+    marker = tmp_path / "queued"
+    cmds = [Command("first", [sys.executable, "-c", "import time; time.sleep(.2)"], tmp_path, env, 2),
+            Command("queued", [sys.executable, "-c", f"from pathlib import Path; Path({str(marker)!r}).touch()"],
+                    tmp_path, env, 2, deadline=start + .10)]
+    with pytest.raises(RuntimeError, match="queued: work deadline before admission"):
+        LinuxOwner(3, 1, hard_end=start + 4).run(cmds, workers=1)
+    assert not marker.exists()
+
+    cutoff = time.monotonic() + .5
+    def slow_finish():
+        time.sleep(max(0, cutoff - time.monotonic()) + .025)
+    with pytest.raises(RuntimeError, match="work deadline exceeded during result verification"):
+        LinuxOwner(2, 1).run([Command("finish", [sys.executable, "-c", "pass"], tmp_path, env, 2,
+                                      slow_finish, deadline=cutoff)], workers=1)
+
+    pid_file = tmp_path / "descendant"
+    leader = ("import pathlib,subprocess,sys; p=subprocess.Popen([sys.executable,'-c','import time; time.sleep(20)']); "
+              "pathlib.Path(sys.argv[1]).write_text(str(p.pid))")
+    with pytest.raises(RuntimeError, match="descendants remain after exit"):
+        LinuxOwner(3, 1).run([Command("leaked", [sys.executable, "-c", leader, str(pid_file)], tmp_path, env, 2)], workers=1)
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(pid_file.read_text()), 0)
+
+
+def test_candidate_linux_pool_joins_exact_four_films_and_gallery_with_one_pinned_archive(tmp_path, monkeypatch):
+    if sys.platform != "linux":
+        return
+    import nw03_compiler as compiler
+
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setattr(delivery, "require_candidate_worker", lambda *_: None)
+    monkeypatch.setattr(delivery.runner_budget, "build_slots", lambda: 5)
+    monkeypatch.setattr(delivery.runner_budget, "linux_available_memory", lambda: 14 << 30)
+    helper_source = tmp_path / "helper.cpp"
+    helper_source.write_text("int main() { return 0; }\n")
+    monkeypatch.setattr(compiler, "_nw02_digest_sources", lambda: [helper_source])
+    anchors = {"id": "42", "index": "5" * 64}
+    packet = tmp_path / anchors["id"]
+    production = packet / "production"
+    for slug in local.SLUGS:
+        folder = production / slug
+        folder.mkdir(parents=True)
+        delivery.save(folder / delivery.production.RECEIPT, {"target": slug})
+    ctx = dict(CTX, plan_id="a" * 64)
+    candidate = {"role": delivery.service.LOCAL_PR_ROLE, "pr": "228", "source_ref": "refs/heads/topic", "base": "b" * 40}
+    monkeypatch.setattr(local, "verify", lambda *args: dict(ctx, production=candidate, files=[]))
+    observed = []
+    monkeypatch.setattr(delivery, "verify_packet_metadata", lambda p, c, binding, root, pins, end: observed.append(binding))
+    script = """
+import json, os, sys, time
+from pathlib import Path
+import solid_surface_shader_verify as replay
+request = Path(sys.argv[1])
+row = json.loads(request.read_bytes())
+folder = request.parent
+work = folder.parent
+assert os.getpgrp() == os.getpid() and os.environ['NW_CI_CPU_SLOTS'] == '2'
+assert Path(os.environ['TMPDIR']).parent == folder and (folder / 'nw_graph_cli').is_file()
+cache = work / 'replay-dxc' / 'official.tar.gz'
+data = b'pinned candidate archive fixture'
+replay.ARCHIVE_SIZE = len(data)
+replay.ARCHIVE_SHA256 = replay.sha(data)
+read_original = replay._official_archive_bytes
+def acquire(path=None):
+    if path is not None:
+        return read_original(path)
+    with (work / 'downloads').open('ab') as stream:
+        stream.write(b'1')
+    return data
+replay._official_archive_bytes = acquire
+with replay.shared_replay_archive(cache, owned_group=True):
+    assert replay._shared_archive_bytes(cache) == data
+if row['target'] == sys.argv[2]:
+    while not (work / 'gallery-live').is_file():
+        assert time.monotonic() < row['deadline']
+        time.sleep(.01)
+if row['role'] == 'gallery':
+    (work / 'gallery-live').touch()
+    demo, proof = None, {'distinct_compiles': 5, 'matched_slots': 8}
+else:
+    demo, proof = {'target': 'sample.' + row['target'], 'receipt': row['input']}, None
+(folder / 'result.json').write_text(json.dumps(dict(row, demo=demo, proof=proof)))
+"""
+    monkeypatch.setenv("PYTHONPATH", str(ROOT / "tools/ci"))
+    monkeypatch.setattr(delivery, "worker_command", lambda _, request:
+                        [sys.executable, "-c", script, str(request), local.SLUGS[-1]])
+    delivery.verify_candidate_packet(ctx, candidate, packet, anchors, tmp_path, time.monotonic() + 300)
+    assert len(observed) == 1 and observed[0]["production"] == candidate
+    assert [row["target"] for row in observed[0]["demos"]] == ["sample." + slug for slug in local.SLUGS]
+    work = tmp_path / "candidate-verifier"
+    assert (work / "downloads").read_bytes() == b"1"
+    folder = work / "gallery"
+    saved = delivery.read(folder / "result.json")
+    delivery.save(folder / "result.json", dict(saved, role="FHD"))
+    with pytest.raises(ValueError, match="foreign or incomplete"):
+        delivery.check_worker_result(folder, delivery.read(folder / "request.json"), [])
 
 
 def test_owned_film_local_reader_starts_after_runtime_while_probe_is_live(tmp_path, monkeypatch):
@@ -486,7 +660,7 @@ def test_candidate_fhd_receiver_binds_exact_sources_roles_and_all_four_films(tmp
     import release_sample_delivery
     ctx = dict(CTX,plan_id="a"*64)
     candidate = dict(role=delivery.service.LOCAL_PR_ROLE,pr="228",source_ref="refs/heads/topic",base="b"*40)
-    targets = [dict(id="sample."+slug,kind="sample",shipping_role=delivery.production.FILM_ROLE,
+    targets = [dict(id="sample."+slug,slug=slug,kind="sample",shipping_role=delivery.production.FILM_ROLE,
                     variant_roles=["common"],inputs={"graph":dict(name="graph.nwgraph",blob="3"*40,role="graph")})
                for slug in local.SLUGS]
     cfg = {"fixture":"toolchain"}

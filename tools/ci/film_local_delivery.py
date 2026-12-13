@@ -5,6 +5,7 @@ import argparse
 from contextlib import contextmanager
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -69,8 +70,8 @@ def setup_probe(owner, family, label, argv, *, cwd, timeout):
 
 
 @contextmanager
-def handoff_scratch(owns_windows_children):
-    if not owns_windows_children:
+def handoff_scratch(owns_children):
+    if not owns_children:
         with tempfile.TemporaryDirectory(prefix="nw114-") as directory:
             yield Path(directory).resolve()
         return
@@ -78,7 +79,7 @@ def handoff_scratch(owns_windows_children):
     try:
         yield scratch
     except BaseException:
-        print(f"Film-local producer failed; retaining scratch: {scratch}", flush=True)
+        print(f"Film-local owned work failed; retaining scratch: {scratch}", flush=True)
         raise
     else:
         shutil.rmtree(scratch)
@@ -244,10 +245,10 @@ def verify_native_tools(folder, release):
     return entries
 
 
-def candidate_targets(ctx):
+def candidate_targets(ctx, slugs=local.SLUGS):
     """The same registered sources, but only the four explicit FHD films."""
     catalog = {t["id"]: t for t in production.catalog(ROOT,ctx["source"])}
-    targets = [catalog["sample."+slug] for slug in local.SLUGS]
+    targets = [catalog["sample."+slug] for slug in slugs]
     need(all(t["kind"]=="sample" and t["shipping_role"]==production.FILM_ROLE
              and t["variant_roles"]==["common"] for t in targets),"unexpected candidate film roles")
     production.verify_checkout_sources(ROOT,targets)
@@ -260,80 +261,159 @@ def candidate_receipt(ctx,candidate,target,toolchain):
                 toolchain=toolchain,**{k:ctx[k] for k in ("source","tree","repository","run","attempt")})
 
 
-def build_candidate_films(ctx,selection,scratch,deadline):
-    """Stage exact PR inputs; reuse one ordinary FHD CMake build across films."""
-    from release_sample_delivery import toolchain
+def require_candidate_worker(ctx, candidate):
+    import product_plan as pp
 
-    info = read(INPUT/"inputs.json")
-    candidate = info["binding"]["production"]
-    need(exact(info["context"],ctx) and candidate["role"]==service.LOCAL_PR_ROLE
-         and candidate["pr"]==selection["pr"] and candidate["source_ref"]==selection["source_ref"]
-         and set(info)=={"context","binding","seconds"}, "wrong candidate input stage")
-    need(not (INPUT/"production").exists(),"refusing reused candidate outputs")
-    dest = INPUT/"production"
-    dest.mkdir()
+    plan = shared.json_object(os.environ["PLAN"].encode())
+    pp.check(plan)
+    selection = plan["film_local"]
+    need(exact(ctx, context(plan)) and plan["delivery"] == "film-local"
+         and os.environ["GITHUB_REPOSITORY"] == REPOSITORY
+         and set(candidate) == {"role", "pr", "source_ref", "base"}
+         and candidate["role"] == service.LOCAL_PR_ROLE and candidate["pr"] == selection.get("pr")
+         and candidate["source_ref"] == selection.get("source_ref")
+         and shared.HEX40.fullmatch(candidate["base"]), "foreign film-local worker candidate")
+    production.git(ROOT, "merge-base", "--is-ancestor", candidate["base"], ctx["source"])
+
+
+def worker_record(folder, name):
+    member = production.members.member(folder, name)
+    with member.open("rb") as stream:
+        raw = stream.read((4 << 20) + 1)
+    need(len(raw) <= 4 << 20, "oversize film-local worker record")
+    return shared.json_object(raw)
+
+
+def worker_deadline(deadline):
+    need(type(deadline) in (float, int) and math.isfinite(deadline), "invalid film-local worker deadline")
+    return remaining(deadline)
+
+
+def export_candidate_worker(request):
+    from release_sample_delivery import toolchain
+    import nodewerkc
+    import nw03_compiler as compiler
+
+    folder = production.ordinary_root(request.parent.absolute())
+    need(request.name == "request.json", "unexpected film-local worker request path")
+    row = worker_record(folder, request.name)
+    need(set(row) == {"context", "candidate", "target", "helper_sha256", "deadline"}
+         and folder.name in local.SLUGS and row["target"] == "sample." + folder.name,
+         "invalid candidate export request")
+    worker_deadline(row["deadline"])
+    ctx, candidate = row["context"], row["candidate"]
+    require_candidate_worker(ctx, candidate)
+    info = read(INPUT / "inputs.json")
+    need(exact(info["context"], ctx) and exact(info["binding"]["production"], candidate),
+         "candidate input changed before owned export")
+    slug = folder.name
+    target, = candidate_targets(ctx, (slug,))
+    source_helper = production.members.member(folder.parent / "nw02-predecessor", "nw_graph_cli.exe")
+    need(os.environ.get("NW_CI_SHARED_DIGEST_HELPER") == str(source_helper)
+         and os.environ.get("NW_CI_SHARED_DIGEST_SHA256") == row["helper_sha256"] == sha(source_helper)
+         and os.environ.get("NW_CI_SHARED_DIGEST_SOURCE") == ctx["source"], "foreign shared export helper")
+    private = folder / "nw_graph_cli.exe"
+    shutil.copy2(source_helper, private)
+    out = INPUT / "production" / slug
+    out.mkdir()
+    production.stage_sources(ROOT, target, out)
     dxc = Path(shutil.which("dxc.exe")).resolve(strict=True)
-    env = runner_budget.child_environment(runner_budget.hosted_build_slots())
-    env["PYTHONUNBUFFERED"] = "1"
-    profile = production.PROFILES[0]
-    cfg = toolchain(ROOT,ctx["source"])
-    build = scratch/"shared-film-build"
+    cfg = toolchain(ROOT, ctx["source"])
+
+    def run_export(argv, *, cwd, check):
+        need(cwd == ROOT and check and argv[:3] == [sys.executable, str(ROOT / "tools/nodewerkc.py"), "export"],
+             "unexpected ordinary export command")
+        need(nodewerkc.main(argv[2:]) == 0, "ordinary FHD export failed")
+
+    # The canonical digest probes and real editable closure run inside the
+    # same Job as the stock exporter and against the same private helper.
+    with compiler._verified_nw02_executable(private, folder, expected_hash=row["helper_sha256"]):
+        rows, facts = production.build_film(ROOT, ctx, target, out, folder, dxc,
+            profiles_to_build=(production.PROFILES[0],), shared_build=folder.parent / "shared-film-build",
+            run_export=run_export)
+    production.verify_build_facts(facts, ctx, ROOT)
+    record = dict(candidate_receipt(ctx, candidate, target, cfg), profiles=rows, build_facts=facts,
+                  files=production.inventory(out))
+    production.write_new(out, production.RECEIPT, production.encode(record))
+    need(sha(source_helper) == row["helper_sha256"], "shared export helper changed")
+    worker_deadline(row["deadline"])
+    production.write_new(folder, "result.json", production.encode(dict(row, receipt=sha(out / production.RECEIPT))))
+
+
+def build_candidate_films(ctx, selection, scratch, deadline):
+    from independent_builds import prepare_shared_digest_for_checkout
+
+    info = read(INPUT / "inputs.json")
+    candidate = info["binding"]["production"]
+    need(exact(info["context"], ctx) and candidate["pr"] == selection["pr"]
+         and candidate["source_ref"] == selection["source_ref"]
+         and set(info) == {"context", "binding", "seconds"}, "wrong candidate input stage")
+    require_candidate_worker(ctx, candidate)
+    dest = INPUT / "production"
+    dest.mkdir()
+    need(sys.platform == "win32", "candidate export requires hosted Windows")
     owner = native_owner(deadline)
     family = owner.family()
+    slots = runner_budget.hosted_build_slots()
+    env = runner_budget.child_environment(slots)
+    env["PYTHONUNBUFFERED"] = "1"
+    env.update(prepare_shared_digest_for_checkout(scratch, (120, NATIVE_RETIRE_SECONDS), ctx["source"], parent=owner))
+    helper_sha = env["NW_CI_SHARED_DIGEST_SHA256"]
     demos = []
-    for slug,target in zip(local.SLUGS,candidate_targets(ctx),strict=True):
-        started = phase("candidate FHD "+slug)
-        out = dest/slug
-        out.mkdir()
-        production.stage_sources(ROOT,target,out)
-        folder = scratch/slug
+    for slug, target in zip(local.SLUGS, candidate_targets(ctx), strict=True):
+        started = phase("candidate FHD " + slug)
+        folder = scratch / slug
         folder.mkdir()
-
-        def run_export(argv, *, cwd, check):
-            need(check is True,"unchecked candidate export")
-            # Own the complete ordinary export, including every compiler and
-            # linker descendant, before another film reuses this CMake tree.
-            owner.call(f"film-local/FHD/{slug}", family, list(map(str, argv)), cwd=cwd,
-                       env=env, phase="build")
-
-        rows,facts = production.build_film(ROOT,ctx,target,out,folder,dxc,
-            profiles_to_build=(profile,),shared_build=build,run_export=run_export)
-        production.verify_build_facts(facts,ctx,ROOT)
-        record = dict(candidate_receipt(ctx,candidate,target,cfg),profiles=rows,build_facts=facts,
-                      files=production.inventory(out))
-        production.write_new(out,production.RECEIPT,production.encode(record))
-        demos.append(demo_row(out,slug,target))
-        stop("candidate FHD "+slug,started,owner.work_end)
+        row = dict(context=ctx, candidate=candidate, target=target["id"], helper_sha256=helper_sha,
+                   deadline=owner.work_end)
+        request = folder / "request.json"
+        production.write_new(folder, request.name, production.encode(row))
+        owner.call(f"film-local/FHD/{slug}", family, worker_command("export-candidate", request),
+                   cwd=ROOT, env=env, phase="build")
+        out = production.ordinary_root(dest / slug)
+        receipt = sha(out / production.RECEIPT)
+        need(exact(worker_record(folder, "result.json"), dict(row, receipt=receipt)),
+             "foreign or incomplete owned export result")
+        demos.append(demo_row(out, slug, target))
+        stop("candidate FHD " + slug, started, owner.work_end)
     info["binding"]["demos"] = demos
-    info["files"] = local.files(dest,local.INDEX,owner.work_end)
-    save(INPUT/"inputs.json",info)
+    info["files"] = local.files(dest, local.INDEX, owner.work_end)
+    save(INPUT / "inputs.json", info)
 
 
-def verify_candidate_films(ctx,candidate,root,deadline):
-    """Independently reopen the exact FHD source, PE, package and shader roles."""
+def verify_candidate_film(ctx, candidate, folder, target, deadline, *, sampled_allowance=900):
     from release_sample_delivery import toolchain
-    need({p.name for p in root.iterdir()}==set(local.SLUGS),"wrong candidate film inventory")
-    cfg = toolchain(ROOT,ctx["source"])
-    demos = []
-    for slug,target in zip(local.SLUGS,candidate_targets(ctx),strict=True):
-        started = phase("independent FHD "+slug)
-        folder = production.ordinary_root(root/slug)
-        record = read(folder/production.RECEIPT)
-        expected = candidate_receipt(ctx,candidate,target,cfg)
-        need(set(record)=={*expected,"profiles","build_facts","files"}
-             and exact({k:record[k] for k in expected},expected),"wrong candidate film receipt")
-        files = production.inventory(folder,excluded=(production.RECEIPT,))
-        names = {"source/"+e["name"] for e in target["inputs"].values()}
-        names.update(path for path in ATTACHMENTS if path!=production.RECEIPT)
-        need(set(files)==names and exact(files,record["files"]),"open or changed candidate film")
-        production.verify_sources(ROOT,target,folder)
-        production.verify_build_facts(record["build_facts"],ctx,ROOT)
-        need(set(record["profiles"])=={"FHD"},"candidate must contain only FHD")
-        production.verify_film(target,folder,production.PROFILES[0],record["profiles"]["FHD"],
-                               sampled_remaining=remaining(deadline))
-        demos.append(demo_row(folder,slug,target))
-        stop("independent FHD "+slug,started,deadline)
-    return {"production":candidate,"demos":demos}
+
+    started = phase("independent FHD " + target["slug"])
+    folder = production.ordinary_root(folder)
+    record = read(folder / production.RECEIPT)
+    expected = candidate_receipt(ctx, candidate, target, toolchain(ROOT, ctx["source"]))
+    need(set(record) == {*expected, "profiles", "build_facts", "files"}
+         and exact({k: record[k] for k in expected}, expected), "wrong candidate film receipt")
+    files = production.inventory(folder, excluded=(production.RECEIPT,))
+    names = {"source/" + entry["name"] for entry in target["inputs"].values()}
+    names.update(path for path in ATTACHMENTS if path != production.RECEIPT)
+    need(set(files) == names and exact(files, record["files"]), "open or changed candidate film")
+    production.verify_sources(ROOT, target, folder)
+    production.verify_build_facts(record["build_facts"], ctx, ROOT)
+    need(set(record["profiles"]) == {"FHD"}, "candidate must contain only FHD")
+    proof = production.verify_film(target, folder, production.PROFILES[0], record["profiles"]["FHD"],
+                                   sampled_remaining=min(sampled_allowance, remaining(deadline)), expires=deadline)
+    demo = demo_row(folder, target["slug"], target)
+    stop("independent FHD " + target["slug"], started, deadline)
+    return demo, proof
+
+
+def verify_candidate_films(ctx, candidate, root, deadline):
+    """Reopen candidate films directly for offline exact-source inspection."""
+    need({p.name for p in root.iterdir()} == set(local.SLUGS), "wrong candidate film inventory")
+    demos = [verify_candidate_film(ctx, candidate, root / target["slug"], target, deadline)[0]
+             for target in candidate_targets(ctx)]
+    return {"production": candidate, "demos": demos}
+
+
+def worker_command(mode, request):
+    return [sys.executable, "-u", str(Path(__file__).resolve()), mode, "--request", str(request)]
 
 
 def version_rule_hashes(root):
@@ -583,7 +663,7 @@ def verify_build(packet, facts, deadline):
          "wrong isolated Python runtime closure")
 
 
-def verify_packet(packet,ctx,binding,production_root,anchors,deadline):
+def verify_packet_metadata(packet,ctx,binding,production_root,anchors,deadline):
     doc = local.verify(packet,anchors["index"],deadline)
     need(sha(packet/"run-local.ps1")==anchors["launcher"]
          and exact({k:doc[k] for k in ctx},ctx)
@@ -603,7 +683,163 @@ def verify_packet(packet,ctx,binding,production_root,anchors,deadline):
         need((packet/path).read_bytes()==shared.source_bytes(ROOT,ctx["source"],tracked_path),
              "collector or launcher bytes differ from Git: "+path)
     verify_build(packet,read(packet/"provenance/build.json"),deadline)
-    pair_replay(packet/"pair",deadline)
+
+
+def verify_packet(packet, ctx, binding, production_root, anchors, deadline):
+    verify_packet_metadata(packet, ctx, binding, production_root, anchors, deadline)
+    pair_replay(packet / "pair", deadline)
+
+
+def gallery_inputs(doc):
+    return [dict(row, path=row["path"].removeprefix("pair/")) for row in doc["files"]
+            if row["path"].startswith("pair/")]
+
+
+def verify_candidate_worker(request):
+    import nw03_compiler as compiler
+    from retained_sampling_shader_verify import account_sampled_replay
+    from solid_surface_shader_verify import shared_replay_archive
+
+    need(sys.platform == "linux" and os.getpgrp() == os.getpid(), "unowned film-local verifier")
+    folder = production.ordinary_root(request.parent.absolute())
+    need(request.name == "request.json", "unexpected film-local worker request path")
+    row = worker_record(folder, request.name)
+    need(set(row) == {"context", "candidate", "target", "role", "artifact", "index", "input", "helper_sha256",
+                      "deadline", "sampled_allowance"} and folder.name == row["target"]
+         and (row["role"], row["target"]) in {("gallery", "gallery"), *(("FHD", slug) for slug in local.SLUGS)}
+         and service.ACTION_ID.fullmatch(row["artifact"]) and shared.HEX64.fullmatch(row["index"])
+         and type(row["sampled_allowance"]) in (int, float) and math.isfinite(row["sampled_allowance"])
+         and row["sampled_allowance"] > 0, "invalid verifier worker request")
+    deadline = row["deadline"]
+    worker_deadline(deadline)
+    ctx, candidate = row["context"], row["candidate"]
+    require_candidate_worker(ctx, candidate)
+    packet = production.ordinary_root(folder.parent.parent / row["artifact"])
+    index = production.members.member(packet, local.INDEX)
+    doc = worker_record(packet, local.INDEX)
+    need(sha(index) == row["index"] and exact({key: doc[key] for key in ctx}, ctx)
+         and exact(doc["production"], candidate) and exact(doc["pair"], local.PAIR),
+         "foreign verifier packet index")
+    helper = production.members.member(folder, "nw_graph_cli")
+    cache = folder.parent / "replay-dxc" / "official.tar.gz"
+    accounts = [folder.parent / slug / "sampled-clock.json" for slug in local.SLUGS]
+    with compiler._verified_nw02_executable(helper, folder, expected_hash=row["helper_sha256"]), \
+            shared_replay_archive(cache, owned_group=True), account_sampled_replay(folder / "sampled-clock.json", accounts):
+        if row["role"] == "gallery":
+            pair = packet / "pair"
+            entries = gallery_inputs(doc)
+            need(row["input"] == production.digest(entries)
+                 and exact(local.files(pair, local.INDEX, deadline), entries), "changed gallery inputs")
+            observed = pair_replay(pair, deadline)
+            demo = None
+        else:
+            slug = row["target"]
+            target, = candidate_targets(ctx, (slug,))
+            out = production.ordinary_root(packet / "production" / slug)
+            receipt = production.members.member(out, production.RECEIPT)
+            need(sha(receipt) == row["input"], "changed candidate receipt")
+            demo, observed = verify_candidate_film(ctx, candidate, out, target, deadline,
+                                                   sampled_allowance=row["sampled_allowance"])
+            need(sha(receipt) == row["input"], "candidate receipt changed during replay")
+    need(sha(index) == row["index"], "packet index changed during replay")
+    worker_deadline(deadline)
+    production.write_new(folder, "result.json", production.encode(dict(row, demo=demo, proof=observed)))
+
+
+def check_worker_result(folder, row, accounts):
+    from retained_sampling_shader_verify import sampled_usage
+
+    result = worker_record(folder, "result.json")
+    need(set(result) == {*row, "demo", "proof"} and exact({key: result[key] for key in row}, row),
+         "foreign or incomplete film-local verifier result")
+    proof = result["proof"]
+    if row["role"] == "gallery":
+        need(result["demo"] is None and isinstance(proof, dict)
+             and proof.get("distinct_compiles") == 5 and proof.get("matched_slots") == 8,
+             "incomplete gallery verifier result")
+    else:
+        demo = result["demo"]
+        need(isinstance(demo, dict) and demo.get("target") == "sample." + row["target"]
+             and demo.get("receipt") == row["input"], "wrong FHD verifier result")
+        sampled = None if proof is None else (
+            proof.get(production.RETAINED_SAMPLING_PROGRAMS) if production.POINT_SHADOW_PROGRAMS in proof else
+            None if proof.get("format") == "nodewerk.point-shadow-program-replay" else proof)
+        account = folder / "sampled-clock.json"
+        need(account in accounts, "unknown candidate replay clock")
+        if sampled is None:
+            need(not account.exists(), "unexpected candidate replay clock")
+        else:
+            spent, active = sampled_usage([account])
+            need(account.is_file() and not active and spent == sampled["seconds"], "unbound candidate replay clock")
+    return result["demo"]
+
+
+def verify_candidate_packet(ctx, candidate, packet, anchors, scratch, end):
+    import nw03_compiler as compiler
+    from ci.linux_owned import Command, LinuxOwner
+    from retained_sampling_shader_verify import check_sampled_usage
+
+    need(sys.platform == "linux" and os.environ.get("GITHUB_ACTIONS") == "true",
+         "owned film-local verification requires hosted Linux")
+    require_candidate_worker(ctx, candidate)
+    packet_deadline, film_deadline = end - NATIVE_RETIRE_SECONDS, end - 260
+    doc = local.verify(packet, anchors["index"], packet_deadline)
+    need(exact({k: doc[k] for k in ctx}, ctx) and exact(doc["production"], candidate)
+         and packet == scratch / anchors["id"], "wrong candidate packet identity")
+    product_root = packet / "production"
+    need({p.name for p in product_root.iterdir()} == set(local.SLUGS), "wrong candidate film inventory")
+    owner = LinuxOwner(remaining(packet_deadline), NATIVE_RETIRE_SECONDS, hard_end=end)
+    sampled_allowance = remaining(film_deadline)
+    work = scratch / "candidate-verifier"
+    work.mkdir()
+    helper_dir = work / "digest-helper"
+    helper_dir.mkdir()
+    helper = helper_dir / "nw_graph_cli"
+    cxx = compiler._nw02_digest_compiler()
+    need(cxx is not None, "independent Linux NW-02 compiler unavailable")
+    slots, ram = runner_budget.build_slots(), runner_budget.linux_available_memory()
+    workers = runner_budget.production_verifier_workers(slots, ram, len(local.SLUGS) + 1)
+    quota = max(1, slots // workers)
+    print(f"Film-local Linux verification: CPU={slots} available_RAM={ram} workers={workers} slots_per_worker={quota}",
+          flush=True)
+    owner.run([Command("film-local/verify-helper",
+                       [cxx, "-std=c++20", "-O2", *map(str, compiler._nw02_digest_sources()), "-o", str(helper)],
+                       helper_dir, runner_budget.child_environment(slots), 120, deadline=film_deadline)], workers=1)
+    helper_hash = sha(production.members.member(helper_dir, helper.name))
+    (work / "replay-dxc").mkdir()
+    accounts = [work / slug / "sampled-clock.json" for slug in local.SLUGS]
+    tasks = []
+    for slug in (*local.SLUGS, "gallery"):
+        gallery = slug == "gallery"
+        deadline = packet_deadline if gallery else film_deadline
+        input_hash = (production.digest(gallery_inputs(doc)) if gallery else
+                      sha(production.members.member(product_root / slug, production.RECEIPT)))
+        row = dict(context=ctx, candidate=candidate, target=slug, role="gallery" if gallery else "FHD",
+                   artifact=anchors["id"], index=anchors["index"], input=input_hash, helper_sha256=helper_hash,
+                   deadline=deadline, sampled_allowance=sampled_allowance)
+        folder = work / slug
+        folder.mkdir()
+        private = folder / helper.name
+        shutil.copyfile(helper, private)
+        private.chmod(0o500)
+        temporary = folder / "tmp"
+        temporary.mkdir()
+        env = runner_budget.child_environment(quota)
+        env.update(TMPDIR=str(temporary), TMP=str(temporary), TEMP=str(temporary),
+                   PYTHONDONTWRITEBYTECODE="1", PYTHONUNBUFFERED="1")
+        request = folder / "request.json"
+        production.write_new(folder, request.name, production.encode(row))
+
+        def finish(folder=folder, row=row):
+            return check_worker_result(folder, row, accounts)
+
+        tasks.append(Command("film-local/verify-" + slug, worker_command("verify-candidate", request),
+                             ROOT, env, remaining(deadline), finish, deadline))
+    results = owner.run(tasks, workers=workers, check=lambda: check_sampled_usage(accounts, allowance=sampled_allowance))
+    need(len(results) == len(tasks) and results[-1] is None and all(row is not None for row in results[:-1])
+         and sha(helper) == helper_hash, "incomplete verifier join")
+    binding = {"production": candidate, "demos": results[:-1]}
+    verify_packet_metadata(packet, ctx, binding, product_root, anchors, packet_deadline)
 
 
 def receive(api,ctx,identity,scratch,started,*,selection=None):
@@ -627,15 +863,11 @@ def receive(api,ctx,identity,scratch,started,*,selection=None):
     else:
         stage = phase("independent Linux packet verification")
         end = min(started+1180,stage+1000)
-        production_root = packet/"production"
-        # Verify the authenticated index and exact identity before expensive
-        # independent source/PE/program checks. Never execute packet contents.
-        doc = local.verify(packet,anchors["index"],end-20)
-        need(exact({k:doc[k] for k in ctx},ctx)
-             and exact(doc["production"],candidate),"wrong candidate packet identity")
-        binding = verify_candidate_films(ctx,candidate,production_root,end-260)
     api.expires = end
-    verify_packet(packet,ctx,binding,production_root,anchors,end-20)
+    if candidate is None:
+        verify_packet(packet,ctx,binding,production_root,anchors,end-20)
+    else:
+        verify_candidate_packet(ctx, candidate, packet, anchors, scratch, end)
     need(exact(recheck(api,ctx,identity,end,selection=selection),candidate),"candidate changed during verification")
     stop("independent Linux packet verification",stage,end)
     return anchors
@@ -673,7 +905,7 @@ def dispatch(mode):
                  "wrong pre-upload Production binding")
         stop("pre-upload recheck",start,end)
         return
-    with handoff_scratch(mode in {"build", "candidate-films"}) as scratch:
+    with handoff_scratch(mode in {"build", "candidate-films"} or (mode == "receive" and is_candidate)) as scratch:
         if mode=="inputs":
             INPUT.mkdir(parents=True)
             if is_candidate:
@@ -701,10 +933,18 @@ def dispatch(mode):
 
 if __name__=="__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode",choices=("inputs","candidate-films","build","receive"))
-    mode = parser.parse_args().mode
+    parser.add_argument("mode", choices=("inputs", "candidate-films", "build", "receive", "export-candidate", "verify-candidate"))
+    parser.add_argument("--request", type=Path)
+    args = parser.parse_args()
+    mode = args.mode
     try:
-        dispatch(mode)
+        workers = {"export-candidate": export_candidate_worker, "verify-candidate": verify_candidate_worker}
+        need((mode in workers) == (args.request is not None), "worker request is only valid for a verifier or export child")
+        if mode in workers:
+            need(not any(os.environ.get(key) for key in ("GH_TOKEN", "GITHUB_TOKEN")), "worker received API credentials")
+            workers[mode](args.request)
+        else:
+            dispatch(mode)
     except Exception:
         print("FAIL film-local",mode,flush=True)
         raise
