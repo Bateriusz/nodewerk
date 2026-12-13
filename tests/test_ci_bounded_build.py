@@ -165,6 +165,22 @@ def test_zero_exit_with_leaked_descendant_is_not_a_pass():
     assert result.returncode == 0 and result.tree_empty and result.safe_to_release
     assert child.terminated.is_set() and child.handle_closed
 
+    class ClassifiedHelperJob(Job):
+        def retire_idle_msvc(self):
+            self.terminate()
+            return True
+
+    # A specifically classified helper may retire only after the actual command
+    # exited successfully; successful status still requires empty accounting.
+    helper = Child(code=0)
+    retired = run("msvc", build.BuildFamily(), helper, ClassifiedHelperJob(leak=True),
+                  limits=window(3.0))
+    assert retired.status == "succeeded" and retired.returncode == 0
+    assert retired.tree_empty and retired.output_retired and retired.safe_to_release
+    stubborn = run("msvc", build.BuildFamily(), Child(code=0),
+                   ClassifiedHelperJob(leak=True, never_empty=True), limits=window(1.3, 0.1))
+    assert stubborn.status == "failed" and not stubborn.safe_to_release
+
 
 def test_unconfirmed_empty_tree_quarantines_even_if_bootstrap_exits_zero():
     child = Child(code=0)

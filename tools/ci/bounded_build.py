@@ -12,9 +12,12 @@ from ctypes import wintypes as W
 from dataclasses import dataclass
 import math
 import os
+from pathlib import Path
+import shutil
 import subprocess
 import sys
 import time
+import uuid
 from threading import Event, Lock, Thread
 
 
@@ -150,12 +153,34 @@ class _Accounting(C.Structure):
                 ("total", W.DWORD), ("active", W.DWORD), ("terminated", W.DWORD)]
 
 
+def _hosted_msvc_helpers(env):
+    """Only the activated x64 MSVC installation may own persistent helpers.
+
+    Do not identify helpers by executable basename alone. The verified build
+    environment selects the actual compiler/linker from this directory.
+    """
+    if not env or env.get("GITHUB_ACTIONS") != "true" or not env.get("VCToolsInstallDir"):
+        return frozenset()
+    try:
+        root = (Path(env["VCToolsInstallDir"]) / "bin" / "Hostx64" / "x64").resolve(strict=True)
+        for name in ("cl.exe", "link.exe"):
+            command = shutil.which(name, path=env.get("PATH", ""))
+            if command is None or Path(command).resolve(strict=True) != (root / name).resolve(strict=True):
+                return frozenset()
+        return frozenset(os.path.normcase(str((root / name).resolve(strict=True)))
+                         for name in ("mspdbsrv.exe", "vctip.exe")
+                         if (root / name).is_file() and (root / name).resolve().parent == root)
+    except OSError:
+        return frozenset()
+
+
 class _WindowsJob:
     """Non-inheritable kill-on-close job. No breakaway or silent breakaway."""
 
-    def __init__(self):
+    def __init__(self, msvc_helpers=()):
         if sys.platform != "win32":
             raise RuntimeError("actual Windows Job Object required")
+        self.msvc_helpers = frozenset(msvc_helpers)
         self.api = C.WinDLL("kernel32", use_last_error=True)
         for name, result, args in (
                 ("CreateJobObjectW", W.HANDLE, [C.c_void_p, W.LPCWSTR]),
@@ -164,6 +189,10 @@ class _WindowsJob:
                                                        W.DWORD, C.c_void_p]),
                 ("AssignProcessToJobObject", W.BOOL, [W.HANDLE, W.HANDLE]),
                 ("TerminateJobObject", W.BOOL, [W.HANDLE, W.UINT]),
+                ("OpenProcess", W.HANDLE, [W.DWORD, W.BOOL, W.DWORD]),
+                ("IsProcessInJob", W.BOOL, [W.HANDLE, W.HANDLE, C.POINTER(W.BOOL)]),
+                ("QueryFullProcessImageNameW", W.BOOL, [W.HANDLE, W.DWORD, W.LPWSTR, C.POINTER(W.DWORD)]),
+                ("WaitForSingleObject", W.DWORD, [W.HANDLE, W.DWORD]),
                 ("CloseHandle", W.BOOL, [W.HANDLE])):
             function = getattr(self.api, name)
             function.restype, function.argtypes = result, args
@@ -191,6 +220,56 @@ class _WindowsJob:
         self._checked(self.api.QueryInformationJobObject(self.handle, 1, C.byref(info),
                                                         C.sizeof(info), None))
         return info.active
+
+    def retire_idle_msvc(self):
+        """After successful bootstrap exit, retire ONLY known private MSVC
+        support processes. Unknown, unreadable, racing or mixed membership
+        is not a successful retirement. Still require an empty job and EOF.
+        """
+        if not self.msvc_helpers:
+            return False
+
+        class ProcessIds(C.Structure):
+            _fields_ = [("assigned", W.DWORD), ("listed", W.DWORD),
+                        ("pids", C.c_size_t * 4096)]
+
+        ids = ProcessIds()
+        self._checked(self.api.QueryInformationJobObject(self.handle, 3, C.byref(ids),
+                                                        C.sizeof(ids), None))
+        if not 0 < ids.listed == ids.assigned <= len(ids.pids):
+            return False
+        images = []
+        for pid in ids.pids[:ids.listed]:
+            handle = self.api.OpenProcess(0x1000 | 0x00100000, False, pid)
+            if not handle:
+                return False
+            try:
+                member = W.BOOL()
+                self._checked(self.api.IsProcessInJob(handle, self.handle, C.byref(member)))
+                if not member.value:
+                    return False
+                status = self.api.WaitForSingleObject(handle, 0)
+                if status == 0:  # already signaled, no live process to retire
+                    continue
+                if status != 258:  # WAIT_TIMEOUT: still running
+                    return False
+                buffer = C.create_unicode_buffer(32768)
+                size = W.DWORD(len(buffer))
+                self._checked(self.api.QueryFullProcessImageNameW(handle, 0, buffer, C.byref(size)))
+                image = os.path.normcase(os.path.realpath(buffer.value))
+                images.append(image)
+            finally:
+                self._checked(self.api.CloseHandle(handle))
+        if not images:
+            return False
+        if not all(image in self.msvc_helpers for image in images):
+            print("CI owned job has unexpected live images: " + repr(images), flush=True)
+            return False
+        print("CI retiring isolated MSVC helper job members: " + repr(images), flush=True)
+        # The bootstrap already exited zero. No breakaway and no process
+        # outside this private job is affected; never terminate by name.
+        self.terminate()
+        return True
 
     def terminate(self):
         self._checked(self.api.TerminateJobObject(self.handle, 1))
@@ -286,8 +365,13 @@ def run_command(name, argv, *, cwd, env, family, window, emit=_console, emit_std
     """
     if sys.platform != "win32":
         raise RuntimeError("bounded hosted build command must run on Windows")
+    helpers = _hosted_msvc_helpers(env)
+    if helpers:
+        # MSVC must not share a PDB server between independently owned arms.
+        env = dict(env)
+        env["_MSPDBSRV_ENDPOINT_"] = "nwci-" + uuid.uuid4().hex
     return _run(name, argv, cwd, env, family, window, emit, emit_stderr=emit_stderr,
-                job_factory=_WindowsJob,
+                job_factory=lambda: _WindowsJob(helpers),
                 child_factory=lambda *args: _WindowsChild(*args, separate_stderr=emit_stderr is not None))
 
 
@@ -363,12 +447,23 @@ def _run(name, argv, cwd, env, family, window, emit, *,
                     # A zero exit is not zero tree. Permit short job-accounting
                     # convergence within the original work budget.
                     observe_end = min(window.work_end, family.clock() + 1.0)
+                    helpers_retired = False
                     while family.first_fault is None:
                         if job.active() == 0 and family.clock() < window.work_end:
                             tree_empty = True
                             break
                         remaining = observe_end - family.clock()
                         if remaining <= 0:
+                            retire = getattr(job, "retire_idle_msvc", None)
+                            if (not helpers_retired and retire is not None and
+                                    family.clock() < window.work_end and retire()):
+                                helpers_retired = True
+                                observe_end = min(window.work_end, family.clock() + 5.0)
+                                continue
+                            # It may have drained while inspecting the process list.
+                            if job.active() == 0 and family.clock() < window.work_end:
+                                tree_empty = True
+                                break
                             fail("descendants-after-exit", "job still has active members after command exit")
                             break
                         family.wait(min(POLL_INTERVAL, remaining))
