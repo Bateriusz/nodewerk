@@ -14,7 +14,7 @@ retains the integration and historical delivery contracts.
 | Diagnostic Artifacts | Manual exact-source dispatch | Compiler/player/Studio diagnostics, selected fixtures, configuration and hashes; no production or physical qualification. |
 | Qualification Artifacts | Manual exact-source/profile dispatch | Selected independent build and verifier routes for qualification material. A new candidate dispatch has its own identity and is not required integration. |
 | RTX Artifacts | Manual exact-source/profile dispatch | Selected immutable hardware bundles with their own receipts. Creating a bundle does not run hardware or close a physical gate. |
-| Production | Main update after integration | Current-main registered native demos, Cube and non-fixture release samples. Each independently verified demo download contains FHD, QHD and UHD. |
+| Production Demos | Main update after integration; manual exact open PR branch | Main: complete catalog and FHD/QHD/UHD. Manual: only selected registered demos/extents; separate premerge role. Shared independent offline verification; no hardware claim. |
 | Physical Validation | Existing explicit trusted-main opt-in | Claim-specific actual physical evidence under the physical validation playbook. |
 
 The explicit RTX Artifacts `film-local` PR profile builds the four selected FHD
@@ -235,11 +235,13 @@ Source enrollment, Git closure and continuity still fail closed before
 selection. Main Production Demos independently enumerates the unfiltered
 shipping catalog and verifies every complete FHD/QHD/UHD artifact.
 
-Production is latest-main-only: concurrency is source-scoped, so a
+Automatic Production is latest-main-only: concurrency is source-scoped, so a
 stale rerun cannot replace a queued or active newer source. Only after
-freshness and merged-PR admission does the planner cancel older
-production push run numbers. Freshness gates remain at transfer and
-publication. Native distribution uses one pinned release
+freshness and merged-PR admission does the isolated retirement owner cancel
+older production push run numbers. Manual candidate runs have a separate
+namespace and read-only job authority; freshness is checked for the exact
+open PR at every existing boundary. Candidate selection and rollout are
+specified in [NW-57 delivery](ci/nw57-delivery.md). Native distribution uses one pinned release
 template and one admitted NW-02 helper per producer. Its twelve distinct
 profile/variant export owners run with CPU/RAM-limited child allocations,
 at most two heavy native owners on the same runner, using the common
