@@ -17,7 +17,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPO = Path(os.environ.get("NODEWERK_SDK_ROOT", HERE.parents[1])).resolve()
 NAME = "black-hole-gargantua.nwgraph"
-VISUAL = ("horizon.production.json", "horizon.geometry.json", "horizon.scene.json")
+VISUAL = ("horizon.nwgraph",)
 SCORE = "gargantua.song.json"
 HASH = "55eecdf5cfba90c80644f193dfde3a5579e6787ba1c6e93104cb6fc93b5b90b8"
 END, RATE, BENCH = 21702113, 48000, 3537600
@@ -41,11 +41,15 @@ def read(path):
 def prepare(destination):
     import audio_trajectory
     destination = destination.resolve()
-    folder = REPO / "productions" / "nw25"
-    # An already distributed source-only copy carries its own same-directory peers.
-    if not (folder / SCORE).is_file():
-        folder = HERE
-    manifest = read(folder / SCORE)
+    # A shipped editable sample owns its exact peers even when the SDK used
+    # to rebuild it also happens to contain a different release's projects.
+    # A damaged local manifest/peer must fail, not fall back to another copy.
+    local = HERE / SCORE
+    folder = HERE if local.exists() or local.is_symlink() else REPO / "productions" / "nw25"
+    manifest_path = folder / SCORE
+    need(manifest_path.is_file() and not manifest_path.is_symlink(),
+         "missing or linked NW-25 source manifest")
+    manifest = read(manifest_path)
     # The NWAS4 importer bounds and validates every actual peer name, size,
     # bank digest and coverage; do not materialize arbitrary named files.
     blocks = manifest.get("blocks", [])

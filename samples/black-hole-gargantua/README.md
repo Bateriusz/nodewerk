@@ -15,7 +15,7 @@ python ..\..\tools\nodewerk-studio gui --graph .\black-hole-gargantua.nwgraph
 
 Preparation places the existing NW-25 song manifest and its 19 editable, byte-verified control peers next to the graph. The linked reader deliberately denies absolute paths, parent traversal and symlinks. No second music copy is tracked in Git. For a detached, fully staged sample, set `NODEWERK_SDK_ROOT` to an installed/source SDK with `tools/nodewerkc.py` and use its Studio command. The source closure can be staged in a fresh directory with `python project.py prepare PATH`; do not overwrite a directory containing independent edits.
 
-Normal Windows build/launch **requires [NW-29](https://github.com/Bateriusz/nodewerk/issues/84)**, the general whole-film EXE export capability. The original implementation base only produces an NWP for non-Cube compositions. Until NW-29 is available, the final two commands below cannot be claimed as a passed Windows build or hardware test:
+For a Windows standalone export, use the standard SDK that contains the public whole-film writer ([NW-29](https://github.com/Bateriusz/nodewerk/issues/84)) and the directly linked scene reader ([NW-31](https://github.com/Bateriusz/nodewerk/issues/86)):
 
 ```powershell
 .\build.ps1 -Dxc 'C:\path\to\pinned\dxc.exe' -VerifyReference
@@ -28,7 +28,7 @@ The build script stages source peers, validates this same graph and calls the or
 python ..\..\tools\nodewerkc.py export .\black-hole-gargantua.nwgraph .\build\black-hole-gargantua.exe --dxc 'C:\path\to\pinned\dxc.exe'
 ```
 
-The existing native **package** and headless Studio acceptance path can be run before NW-29 merges:
+The same film can be checked or exported as a native **package** without starting Windows playback:
 
 ```powershell
 python project.py prepare .
@@ -44,12 +44,10 @@ The release path is Common D3D12 FL12_0/SM6_0. There are no optional RTX, vendor
 | Source | Ordinary Nodewerk operation |
 |---|---|
 | `black-hole-gargantua.nwgraph` | `nw.film.clock`, `clip_begin`, `clip`, `title_begin`, `score` and `compose`. One clip, one 48 kHz clock, one score, zero invented title rows, no coda. Studio can edit/undo the clip label and save/reopen the composition. |
-| [horizon.geometry.json](horizon.geometry.json) | `nw.geom.sphere` for the one-unit shadow, torus for the narrow boundary and annuli, intersection/translated box to slice far halves and arc sectors, seeded displacements for narrow turbulent ridges. Adjustment example: `rim.parameters.major_radius`. |
-| [horizon.scene.json](horizon.scene.json) | Materials, ordinary point lights, transforms, warm/cool emission, two independent rotating plasma families, the camera and authored, integer-tick keys. Adjust the radii, material emission/base colour, `observer` position/target, illumination range or the `inner-phase-*` / `outer-phase-*` keys here. |
-| [horizon.production.json](horizon.production.json) | Ordinary film admission settings: no shadows or reflection bounces, single-sample primary rays, restrained radius-one bloom, Reinhard response and `production-v1` Full HD. `horizon.nwgraph` in the historical production JSON is the import name for the typed clip assembled by the composition reader, **not an authoritative second file**. The clip-local song is likewise not read: the outer graph owns music. |
+| [horizon.nwgraph](horizon.nwgraph) | **The authoritative editable scene.** The sphere, torus, intersections, transformed clipping boxes and seeded displacements are actual connected geometry nodes. The `film` operator holds materials, ordinary lights, camera and integer-tick animation. Edit `rim.major_radius` (initially 1.013), or the `inner-phase-*` / `outer-phase-*` transforms, light intensity, material colour or the camera's `observer` position/target there. This same child owns the native single-sample Full HD production configuration, radius-one bloom and Reinhard response. |
 | `gargantua.song.json` + declared peers | The outer graph binds NWAS4 digest `55eecdf5cfba90c80644f193dfde3a5579e6787ba1c6e93104cb6fc93b5b90b8`. Source lives in `productions/nw25/`; do not substitute a rendered file. |
 
-**Studio editing boundary on the initial base:** the clip's geometry and scene JSON are editable typed production peers; edits there feed the official import, preview lowering and export. The ordinary top-level Studio graph editor does not write an independently edited `horizon.nwgraph` back into these JSON peers. Editing a disposable imported child in isolation therefore does not update the production. The [measured reproducer](evidence/README.md) distinguishes this limitation from successful top-level Studio edits. Do not claim a child-operator GUI save merely because a composition can be opened and exported.
+**Edit in Studio:** use File → Open to open `horizon.nwgraph` itself. Select `rim` and change its major radius in the Inspector, or edit the typed scene on `film`. File → Save As to that same child path, then reopen the parent to preview/export. Only one visual definition is authoritative: the parent references this file literally. No disposable JSON import, regeneration step or manual synchronization is involved. Editing the parent clip label and editing the linked geometry were independently checked; see the [source/export receipts](evidence/README.md).
 
 ## Optical model and timing
 

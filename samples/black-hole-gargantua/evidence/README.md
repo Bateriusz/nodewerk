@@ -1,4 +1,4 @@
-# NW-28 evidence, original authored checkpoint
+# NW-28 verification evidence
 
 ![Canonical stationary composition at 73.700 s, actual CPU film output](canonical-73.7s.png)
 
@@ -6,7 +6,7 @@
 
 ## Source, package, clock
 
-[Portable receipt](portable-receipt.json), based on `9d7edfca466e71876625b5d4147e2e75a5b57c4b`. The real offline compiler emitted four DXIL entry points for the full single-clip package. An editable Studio session changed the clip label, saved, reopened and exported it; the new label was read from the emitted cue schedule. After undo/save/reopen, the Studio export and a separate CLI export yielded byte-identical native NWP, SHA-256 `f722119551e3f093b66c86de49e43b2e731b9c7717d27ee2380e983722e2fc19` (6,016,902 bytes). No test payloads. Microsoft Linux DXC v1.8.2407 reports `1.8(dev;4662-416fab6b)`; the existing Linux version matcher required `--allow-unpinned-dxc` for this supplemental package test. This is **not** a release-Windows toolchain receipt.
+[Portable receipt](portable-receipt.json). The stock Linux SDK with the published NW-29/NW-31 changes exported four actual DXIL entry points for the complete film. A fresh CLI export and an ordinary Studio editor-session export matched byte-for-byte: `e1f5a24f8cddea311eb221da14c2b24a9b74648092d122f1f948cdd4ea59153f` (6,016,910 B). Saving a changed clip label made it appear in the emitted cue schedule; Undo/save/reopen restored the exact original package. The Microsoft Linux DXC v1.8.2407 distribution reports `1.8(dev;4662-416fab6b)`; the Linux diagnostic export used the documented development version-match exception, **without test shader payloads**. It is not a Windows qualification.
 
 The NWP embeds the approved NWAS4, SHA-256 `55eecdf5cfba90c80644f193dfde3a5579e6787ba1c6e93104cb6fc93b5b90b8`. Rebuilding and running the repository's `nw_audio_offline` synthesizer produced 21,702,113 stereo PCM16 frames at 48 kHz, with zero clipped samples; SHA-256 over uncompressed PCM (not the WAV container): `d6cb06478efef3a46322b88c0bcf60c1011bbe71f0b897b4e022e23dacfe8e58`. The one visual clip and score end at the same exclusive sample. A source change may modify the package identity even if the image is unchanged: source hashes are part of the compilation. Physical display cadence, startup, RTX playback and WASAPI underruns have not been measured here.
 
@@ -24,10 +24,11 @@ The capture reads the graph, admits its selected typed clip and sends each exact
 
 In the 768×432 canonical still the upper bright far-side arc is visible above the dark shadow, the direct disk crosses its front, and the fainter secondary arc is below it. On the central column, RGB samples at rows 146, 182, 230 and 284 were respectively (244,192,99), (6,6,6), (206,94,29) and (125,34,12). These are actual image samples, not material hex values or a physical radiance claim. The material-driven palette is intentionally subject to lighting, bloom and tone mapping.
 
-## Boundaries reproduced on the initial baseline
+## Authoring roundtrip and image provenance
 
-- `nodewerkc export ...nwgraph ...exe` rejects compositions before attempting a generic single-scene template. The historical Windows whole-film player also has Cube branding and a **dedicated** asset-check mode that assumes 15 cues, specific title rows and audio cuts 4 and 5. This is not evidence that default playback and the optional asset check fail in identical ways. [NW-29](https://github.com/Bateriusz/nodewerk/issues/84) provides the intended general solution; do not add dummy cues, titles or a sample-specific player.
-- Opening the imported visual child in `GraphEditorSession`, editing `rim.major_radius` from 1.013 to 1.095, saving the child as `horizon.nwgraph` and reopening/re-exporting the composition left the above NWP byte-identical. Changing the same property in **horizon.geometry.json**, the actual dependency, produced `d66057a5bb5aede9902fe8e81eeaff92aeaa7acdec708ae48b0b2766516bb15e`; the score stayed byte-identical. The reason is precise: `nw20_composition._source_graph` accepts a `.production.json` reference and reads the scene/geometry peers to rebuild its clip; it does not read the named, independently saved child graph. This does not invalidate working top-level Studio edit/save/export. A reusable authored-child binding, rather than duplicate or ignored source, is needed for nested visual edits through Studio on this baseline.
+The parent directly names the ordinary `horizon.nwgraph` visual child. Using the stock Studio editor session, changing `rim.major_radius` from 1.013 to 1.095, moving one camera key and raising the selected light's intensity, then saving the child and reopening the **parent**, changed the real NWP to `477c72c6e3be1a3528e9a09c10672a99050ef42d540fb48dfcba36193e86ff65`. The embedded score was unchanged. Restoring the original source restored the original package bytes. A further focused roundtrip changes the coloured emission, tilt of an apparent far-side image, and angular motion across the canonical interval, as well as geometry, lighting and camera. It rereads the exact typed values in both child and parent before restoring the original source. This uses the editor API, not a screen recording of someone manipulating the GUI.
+
+Source comparison against the visual graph used for the CPU evidence verified every typed node/parameter, input and compiler setting after mapping two nonvisual output-node names to their final labels. The composition now has one editable visual dependency instead of an import of three JSON documents. There are no duplicate geometry definitions or shadow source-of-truth files.
 
 ## Motion evidence
 
@@ -42,3 +43,9 @@ The canonical first, middle and last PPMs were rendered independently and matche
 ![Nine fixed-tick CPU frames across the entire NW-25 timeline, from opening to final drawable sample](sequence.png)
 
 This sheet selects nine of the twelve independently sampled, 768×432 CPU-oracle stills and reduces them to 320×180 per panel. Labels are inspection annotations, not overlays in the production.
+
+Two further continuous passages outside the fixed comparison are [the approach](approach-motion.mp4) and [the final crest](crest-motion.mp4). Both are 24 consecutive actual CPU-rendered frames, two seconds at 12 FPS. They supplement the [crossing](crossing-motion.mp4), contact sheet and five-second [canonical motion](canonical-motion.mp4); none is a rendered media input to the player. Their tick intervals, encoded hashes, raw RGB stream hashes and differences between adjacent frames are in the motion receipt.
+
+## Full benchmark comparison
+
+[Five seconds at 1280×800 / 24 FPS](canonical-1280x800.mp4) · [Lossless first frame](canonical-1280x800-first.png) · [120 original frame hashes](canonical-1280x800.json). This is the shipping camera rendered by the native CPU oracle into a 1280×720 interior, centered without resampling in a 1280×800 frame. All 120 consecutive source images are distinct. Its 28% shadow-height measurement applies to the **active 16:9 picture**, not the black mattes. The H.264 is a display copy; the exact hashes are for the uncompressed original renders.
