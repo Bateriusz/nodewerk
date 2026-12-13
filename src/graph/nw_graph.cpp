@@ -1853,8 +1853,19 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
         schema.resource_descriptor = MeshDescriptor();
         registry.Register(std::move(schema));
     }
+    {
+        OperatorSchema schema = BaseOperator(
+            "nw.mesh.indexed_cage", OperatorKind::CpuControl,
+            "Editable closed indexed polygon cage", InitializationFrequency(),
+            Frequency::Initialization, "nw.lower.cpu.recipe");
+        schema.outputs = {ResourcePort("out", LogicalType::MeshRecipe, Residency::Logical, MeshDescriptor())};
+        schema.params = {RequiredParam(StringParam("recipe", ""))};
+        schema.resource_descriptor = MeshDescriptor();
+        registry.Register(std::move(schema));
+    }
     for (const SemanticVersion version : {SemanticVersion{1, 0, 0}, SemanticVersion{2, 0, 0},
-                                         SemanticVersion{3, 0, 0}, SemanticVersion{4, 0, 0}}) {
+                                         SemanticVersion{3, 0, 0}, SemanticVersion{4, 0, 0},
+                                         SemanticVersion{5, 0, 0}}) {
         OperatorSchema schema = BaseOperator(
             "nw.render.raster_passes", OperatorKind::GpuPass,
             "Closed indexed LDR raster passes with explicit generated inputs",
@@ -1869,7 +1880,7 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
         if (version != SemanticVersion{1, 0, 0}) {
             schema.inputs.push_back(Port("light_aux", LogicalType::Light, Residency::Cpu));
         }
-        if (version == SemanticVersion{4, 0, 0}) {
+        if (version == SemanticVersion{4, 0, 0} || version == SemanticVersion{5, 0, 0}) {
             schema.inputs.push_back(ResourcePort("mesh_aux", LogicalType::MeshRecipe, Residency::Gpu, MeshDescriptor()));
             schema.inputs.push_back(Port("scene_aux", LogicalType::SceneTable, Residency::Gpu));
             schema.inputs.push_back(Port("material_aux", LogicalType::Material, Residency::Cpu));
@@ -1882,7 +1893,7 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
             OptionalAuthoredParam(StringParam("screen_layers", ""))};
         if (version == SemanticVersion{3, 0, 0}) {
             schema.params.push_back(RequiredParam(StringParam("rgb_filter", "")));
-        } else if (version == SemanticVersion{4, 0, 0}) {
+        } else if (version == SemanticVersion{4, 0, 0} || version == SemanticVersion{5, 0, 0}) {
             schema.params.push_back(OptionalAuthoredParam(StringParam("rgb_filter", "")));
         }
         schema.produces_resource = true;
@@ -4286,8 +4297,17 @@ ParseResult ParseGraphText(std::string_view text,
                 continue;
             }
             std::vector<std::string> values(tokens.begin() + 2, tokens.end());
+            if (node.operator_id == "nw.mesh.indexed_cage" &&
+                (values.size() != 1u || values.front().empty() || values.front().size() > 512u * 1024u)) {
+                result.diagnostics.push_back(MakeDiagnostic(
+                    DiagnosticCode::InvalidParameterValue,
+                    "indexed cage requires one nonempty recipe string of at most 512 KiB", source));
+                if (line_end == std::string_view::npos) break;
+                continue;
+            }
             if (node.operator_id == "nw.render.raster_passes" &&
-                (node.operator_version == SemanticVersion{3, 0, 0} || node.operator_version == SemanticVersion{4, 0, 0}) &&
+                (node.operator_version == SemanticVersion{3, 0, 0} || node.operator_version == SemanticVersion{4, 0, 0} ||
+                 node.operator_version == SemanticVersion{5, 0, 0}) &&
                 spec->type == ParamType::String && values.size() != 1u) {
                 result.diagnostics.push_back(MakeDiagnostic(
                     DiagnosticCode::InvalidParameterType,
@@ -5651,11 +5671,13 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
                 const bool directional_v3 = source_node.operator_id == "nw.light.directional" &&
                     source_node.operator_version == SemanticVersion{3, 0, 0};
                 const bool grouped_raster = node.operator_id == "nw.render.raster_passes" &&
-                    node.operator_version == SemanticVersion{4, 0, 0};
+                    (node.operator_version == SemanticVersion{4, 0, 0} ||
+                     node.operator_version == SemanticVersion{5, 0, 0});
                 const bool raster_mixed = node.operator_id == "nw.render.raster_passes" &&
                     (node.operator_version == SemanticVersion{2, 0, 0} ||
                      node.operator_version == SemanticVersion{3, 0, 0} || grouped_raster);
-                const std::string raster_label = grouped_raster ? "raster v4" :
+                const std::string raster_label = node.operator_version == SemanticVersion{5, 0, 0} ? "raster v5" :
+                    grouped_raster ? "raster v4" :
                     node.operator_version == SemanticVersion{3, 0, 0} ? "raster v3" : "raster v2";
                 const bool raster_port = node.operator_id == "nw.render.raster_passes" &&
                     (input.port == "light" || input.port == "light_aux");
@@ -5663,7 +5685,7 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
                 if (raster_port) {
                     if (!(point_v1 || (raster_mixed && directional_v2) ||
                           (grouped_raster && (point_v2 || directional_v3)))) {
-                        light_error = grouped_raster ? "raster v4 light port requires point v1/v2 or directional v2/v3" : raster_mixed
+                        light_error = grouped_raster ? raster_label + " light port requires point v1/v2 or directional v2/v3" : raster_mixed
                             ? raster_label + " light ports require point@1.0.0 or directional@2.0.0"
                             : "raster v1 light port requires point@1.0.0";
                     } else if (!raster_light_classes.insert(source_node.operator_id).second) {
@@ -5787,6 +5809,49 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
                 "node '" + node.id + "' is missing a connection for input "
                 "port '" + port.id + "'",
                 source));
+        }
+    }
+
+    // The cage is an immutable IA source only for the primary v5 mesh.
+    // The ordinary procedural compiler validates the nested recipe.
+    auto mesh_input = [&](const NodeDefinition* consumer, std::string_view port) -> const NodeDefinition* {
+        if (consumer) for (const auto& edge : consumer->inputs) if (edge.port == port && edge.source_port == "out") {
+            const auto found = node_index.find(edge.source_node);
+            if (found != node_index.end()) return &document.nodes[found->second];
+        }
+        return nullptr;
+    };
+    for (const auto& node : document.nodes) {
+        const bool v5 = node.operator_id == "nw.render.raster_passes" &&
+            node.operator_version == SemanticVersion{5, 0, 0};
+        auto is = [](const NodeDefinition* value, std::string_view id) {
+            return value && value->operator_id == id && value->operator_version == SemanticVersion{1, 0, 0};
+        };
+        bool valid = true;
+        if (v5) {
+            const auto primary = mesh_input(&node, "mesh");
+            const auto room = mesh_input(&node, "mesh_aux");
+            const auto smooth = mesh_input(room, "mesh");
+            valid = is(primary, "nw.residency.generate_mesh") &&
+                is(mesh_input(primary, "mesh"), "nw.mesh.indexed_cage") &&
+                is(room, "nw.residency.generate_mesh") && is(smooth, "nw.mesh.subdivide") &&
+                is(mesh_input(smooth, "mesh"), "nw.mesh.box");
+        }
+        for (const auto& input : node.inputs) {
+            const auto upstream = mesh_input(&node, input.port);
+            if (is(upstream, "nw.mesh.indexed_cage")) {
+                valid &= is(&node, "nw.residency.generate_mesh") && input.port == "mesh";
+            } else if (is(upstream, "nw.residency.generate_mesh") &&
+                       is(mesh_input(upstream, "mesh"), "nw.mesh.indexed_cage")) {
+                valid &= v5 && input.port == "mesh";
+            }
+        }
+        if (!valid) {
+            DiagnosticSource source;
+            source.node_id = node.id;
+            source.operator_id = node.operator_id;
+            diagnostics.push_back(MakeDiagnostic(DiagnosticCode::PortTypeMismatch,
+                "raster v5 requires a generated indexed cage and a generated subdivided box", source));
         }
     }
 
@@ -7174,6 +7239,7 @@ bool EvaluateNode(const GraphSnapshot& snapshot, const NodeDefinition& node,
         return true;
     }
     if (op == "nw.texture.channels15" || op == "nw.mesh.displaced_pair" || op == "nw.mesh.section_surface" ||
+        op == "nw.mesh.indexed_cage" ||
         op == "nw.scene.repeated_affine" || op == "nw.camera.tracked") {
         const auto& port = snapshot.OutputContract(node.id)->front();
         outputs["out"] = MakeText(port.type, op + ":" + snapshot.StructuralHash(node.id), port.residency);

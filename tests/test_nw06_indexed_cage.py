@@ -9,10 +9,12 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/ci"))
 
 import pytest
 
 import nw06_indexed_cage as cage
+from test_nw06_raster_spatial_package import native_reader
 
 
 def recipe(faces, positions, *, subdivisions=0, splits=()):
@@ -105,3 +107,175 @@ def test_bounded_subdivision_preserves_explicit_twins_and_rational_face_center()
     raw["subdivisions"] = 3
     with pytest.raises(ValueError, match="integer outside"):
         baked(raw)
+
+
+def test_uv_crease_preserves_geometry_and_stencil_sides():
+    soft = neutral(1)
+    split = neutral(1)
+    face = split["faces"][1]
+    h = len(split["faces"][0])
+    incoming, outgoing = h + len(face) - 1, h
+    for edge in (incoming, outgoing):
+        split["creases"][edge] |= cage.UV_CREASE
+        split["creases"][split["twins"][edge]] |= cage.UV_CREASE
+    face[0][1] = len(split["uv0"])
+    split["uv0"].append([.25, .75])
+
+    def expanded(model):
+        vertices = tuple(struct.iter_unpack("<8f", model.vertex_bytes))
+        return [vertices[index] for (index,) in struct.iter_unpack("<I", model.index_bytes)]
+
+    expected, actual = map(expanded, (baked(soft), baked(split)))
+    assert [row[:6] for row in expected] == [row[:6] for row in actual]
+    assert any(a[6:] != b[6:] for a, b in zip(expected, actual, strict=True))
+    assert any(row[6:] == (.25, .75) for row in actual)
+    split["creases"][outgoing] = split["creases"][split["twins"][outgoing]] = 0
+    with pytest.raises(ValueError, match="uncreased edge changes UV identity"):
+        baked(split)
+
+
+FIXTURE = Path(__file__).resolve().parents[1] / "fixtures/nw06/indexed-cage"
+
+
+def structural_model(name):
+    """Use ordinary source lowering; synthetic DXIL only exercises the package readers."""
+    from hashlib import sha256
+    import nw03_compiler as compiler
+    import nw06_raster
+    import nw20_composition as composition
+    import nw20_whole_film as whole
+    import nwp_package as nwp
+    from test_nw06_raster_spatial_package import with_capability, STAGES, op
+    from test_nw03_package_contract import make_dxil_container
+
+    graph = compiler.load_graph(FIXTURE / (name + ".nwgraph"))
+    kwargs = {}
+    if name == "cage-film":
+        film = composition.read(graph)
+        extent = (1920, 1080)
+        lowered = whole.lower_program(graph, film, whole.overlay_atlas(film, extent), extent)
+        resources, params, init, frame, selected, generated, _ = lowered
+        roots, shader_roots = whole.program_roots(selected), whole.shader_root_ids(init)
+        kwargs = {"audio_song": film.score, "flags": nwp.AUDIO_EXTENSION_FLAG}
+    else:
+        film = lowered = None
+        leaf = nw06_raster.lower_program(graph, (96, 96))
+        params, resources, init, roots = leaf.parameters, leaf.resources, leaf.initialization, leaf.roots
+        frame = [*leaf.frame_body, op("frame.present", ("resource_ref", 2))]
+        generated = [role.generated for role in leaf.shaders]
+        shader_roots = {role.shader_id: role.root_signature_id for role in leaf.shaders}
+    shaders = [nwp.ShaderRecord(i, s.entry_point, s.target, make_dxil_container(shader_type=STAGES[s.target]),
+                                shader_roots[i], s.family, *s.thread_group) for i, s in enumerate(generated, 1)]
+    model = nwp.NwpPackage(capability=nwp.CapabilityRecord(compiler_fingerprint="sha256:v1:" + sha256(name.encode()).hexdigest()),
+                           resources=list(resources), parameters=list(params), initialization=list(init), frame=list(frame),
+                           root_signatures=list(roots), shaders=shaders, **kwargs)
+    return with_capability(model), graph, film, lowered
+
+
+def test_ordinary_direct_and_linked_cage_bank_roundtrip(native_reader, tmp_path):
+    import nwp_raster
+    import nwp_raster_cage as wire
+    from release_sample_delivery import raster_program_rows
+    from test_nw06_raster_spatial_package import roundtrip
+
+    direct, _, _, _ = structural_model("smooth")
+    linked, graph, film, lowered = structural_model("cage-film")
+    for model in (direct, linked):
+        roundtrip(native_reader, tmp_path, model)
+    proof = nwp_raster.parse_ownership(linked)
+    assert len(proof.banks) == 2 and len(proof.body_spans) == 3
+    rows = raster_program_rows(graph, film, linked, lowered)
+    owners = sorted({tuple(index for index, _ in rows[slot - 1]["occurrences"])
+                     for bank in proof.banks for slot in bank.shaders})
+    assert owners == [(0, 2), (1,)]
+    expected = {p.type: p.value for p in direct.parameters if p.type in wire.TYPES}
+    for kind, raw in expected.items():
+        records = [p for p in linked.parameters if p.type == kind]
+        assert len(records) == 2 and records[0].value == raw
+        assert records[0].parameter_id != records[1].parameter_id
+    assert not any(shader.entry_point == "RasterSectionCS" for shader in linked.shaders)
+
+
+def test_typed_bank_and_source_reject_independent_donors(native_reader, tmp_path, monkeypatch):
+    from dataclasses import replace
+    import nwp_package as nwp
+    import nwp_raster_cage as wire
+    import nwp_raster_grouped as grouped
+    from release_sample_delivery import raster_program_rows
+    from test_nw06_raster_spatial_package import operand, reject
+
+    direct, _, _, _ = structural_model("smooth")
+    linked, graph, film, lowered = structural_model("cage-film")
+    vertex = next(p for p in direct.parameters if p.type == wire.VERTEX_TYPE)
+    index = next(p for p in direct.parameters if p.type == wire.INDEX_TYPE)
+    table = next(p for p in direct.parameters if p.type == grouped.CAGE_TYPE)
+
+    def parameter(model, old, updated):
+        return replace(model, parameters=[updated if p == old else p for p in model.parameters])
+
+    tests = []
+    for bits, offset in ((0x7f800000, 0), (0x80000000, 4), (0x00000001, 8), (0x42a00000, 0),
+                         (0x42400000, 24), (0x40000000, 12)):
+        changed = bytearray(vertex.value)
+        struct.pack_into("<I", changed, offset, bits)
+        tests.append(parameter(direct, vertex, replace(vertex, value=bytes(changed))))
+    changed = bytearray(index.value)
+    struct.pack_into("<I", changed, 0, len(vertex.value)//32)
+    tests.append(parameter(direct, index, replace(index, value=bytes(changed))))
+    tests.append(parameter(direct, table, replace(table, type=grouped.TYPE)))
+    uploaded = next(i for i, op in enumerate(direct.initialization) if op.opcode == "init.upload_resource"
+                    and op.operands[0].value == vertex.parameter_id)
+    init = direct.initialization.copy()
+    del init[uploaded]
+    tests.append(replace(direct, initialization=init))
+    init = direct.initialization.copy()
+    init.insert(uploaded, init[uploaded])
+    tests.append(replace(direct, initialization=init))
+    render = direct.frame.copy()
+    binds = [i for i, op in enumerate(render) if op.opcode == "frame.set_indexed_mesh"]
+    render[binds[1]] = render[binds[0]]
+    tests.append(replace(direct, frame=render))
+    uploads = [i for i, op in enumerate(linked.initialization) if op.opcode == "init.upload_resource"]
+    vertices = [p.parameter_id for p in linked.parameters if p.type == wire.VERTEX_TYPE]
+    init = linked.initialization.copy()
+    at = next(i for i in uploads if init[i].operands[0].value == vertices[0])
+    init[at] = operand(init[at], 0, vertices[1])
+    tests.append(replace(linked, initialization=init))
+    for number, changed_model in enumerate(tests):
+        reject(native_reader, tmp_path, changed_model, monkeypatch, number)
+
+    # These bytes still describe valid geometry. Only source regeneration can reject them.
+    for p in [next(p for p in linked.parameters if p.type == kind) for kind in (wire.VERTEX_TYPE, wire.INDEX_TYPE)]:
+        donor = bytearray(p.value)
+        if p.type == wire.VERTEX_TYPE:
+            index_of_lane = next(i for i, (word,) in enumerate(struct.iter_unpack("<I", donor))
+                                 if i % 8 < 3 and word & 0x7fffffff)
+            bits, = struct.unpack_from("<I", donor, 4 * index_of_lane)
+            struct.pack_into("<I", donor, 4 * index_of_lane, bits - 1)
+        else:
+            donor[:4], donor[4:8] = donor[4:8], donor[:4]
+        changed_model = parameter(linked, p, replace(p, value=bytes(donor)))
+        assert nwp.encode_package(changed_model)
+        with pytest.raises(ValueError, match="disagrees with source"):
+            raster_program_rows(graph, film, changed_model, lowered)
+
+
+def test_cage_recipe_edit_save_reopen_changes_only_authored_mesh(tmp_path):
+    import nw06_raster
+    from nw08_editor import GraphEditorSession
+    import nwp_raster_cage as wire
+
+    session = GraphEditorSession.open(FIXTURE / "smooth.nwgraph")
+    original = session.semantic_digest
+    before = nw06_raster.lower_program(session.document)
+    authored = json.loads(session.node("cage").params["recipe"][0])
+    authored["positions"][4][2] = -.75
+    changed = session.set_parameter("cage", "recipe", [json.dumps(authored)])
+    assert changed.valid and changed.semantic_digest != original
+    reopened = GraphEditorSession.open(session.save(tmp_path / "cage.nwgraph"))
+    after = nw06_raster.lower_program(reopened.document)
+    assert reopened.semantic_digest == changed.semantic_digest
+    assert (before.resources, before.shaders, before.frame_body, before.initialization) == (
+        after.resources, after.shaders, after.frame_body, after.initialization)
+    assert [a.type for a, b in zip(before.parameters, after.parameters, strict=True) if a.value != b.value] == [wire.VERTEX_TYPE]
+    assert session.undo().semantic_digest == original

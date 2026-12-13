@@ -153,7 +153,7 @@ def _lights(render, nodes, values):
     optional = contract.optional_inputs(render)
     object_exact(render.inputs, tuple(k for k in required if k not in optional), render.node_id, optional)
     point = directional = None
-    grouped = render.version == "4.0.0"
+    grouped = render.version in contract.GROUPED_VERSIONS
     for port in ("light", "light_aux"):
         if port not in render.inputs: continue
         node_id, output = render.inputs[port]
@@ -171,7 +171,7 @@ def _lights(render, nodes, values):
                 point["specular"] = _rgb(point["specular"], "light.specular")
             if tuple(point["attenuation"]) != (1, 0, 0):
                 fail("light.attenuation", "only constant (1,0,0) is supported")
-        elif (render.version in ("2.0.0", "3.0.0", "4.0.0") and node.operator_id == "nw.light.directional"
+        elif (render.version in ("2.0.0", "3.0.0", *contract.GROUPED_VERSIONS) and node.operator_id == "nw.light.directional"
               and (node.version == "2.0.0" or (grouped and node.version == "3.0.0"))):
             if directional is not None: fail(port, "duplicate directional light")
             directional = _directional(values[node_id])
@@ -403,7 +403,8 @@ def effective_render_extent(document):
 def read(document):
     """Read exactly one presented, fully reached stateless raster closure."""
     nodes=document.nodes
-    grouped = any((n.operator_id, n.version) == ("nw.render.raster_passes", "4.0.0") for n in nodes.values())
+    grouped = any(n.operator_id == "nw.render.raster_passes" and n.version in contract.GROUPED_VERSIONS
+                  for n in nodes.values())
     if not grouped and any(n.operator_id == "nw.scene.affine" and n.version != "1.0.0" for n in nodes.values()):
         fail("affine", "the raster consumer requires affine v1")
     if any(n.operator_id == "nw.render.multipart" for n in nodes.values()):
@@ -436,8 +437,8 @@ def read(document):
         return n
     render=source(presents[0],"image","nw.render.raster_passes")
     values={n.node_id:node_values(n) for n in nodes.values() if contract.is_raster_value(n)}
-    if grouped and render.version != "4.0.0":
-        fail(render.node_id, "grouped nodes require the presented raster v4 owner")
+    if grouped and render.version not in contract.GROUPED_VERSIONS:
+        fail(render.node_id, "grouped nodes require the presented raster v4 or v5 owner")
     rv=values[render.node_id]
     duration=integer(rv["duration_ticks"],1,0xfffffffe,render.node_id+".duration")
     aspect=vector(rv["content_aspect"],2,1,65535,"content_aspect",True)
@@ -590,6 +591,7 @@ def lower_program(document, extent=None):
         if min(scene.viewport[2:])<1:fail("viewport","aspect produces an empty viewport")
     w,h=scene.width,scene.height
     primary = scene.primary
+    cage = primary.cage if primary is not None else None
     if primary is not None:
         import nw06_raster_grouped as grouped
         draw_scene = replace(scene, textures=primary.textures + scene.textures, passes=primary.passes + scene.passes)
@@ -599,6 +601,7 @@ def lower_program(document, extent=None):
         # The actual program retains the existing per-section record ceiling.
         # Bound before emitting P separate source-specialized shader strings.
         frame_records = 14 + (6 if primary else 3)*len(draw_scene.textures) + 5*(len(scene.rgb_filter.passes)+1) + 1
+        frame_records += int(cage is not None)
         if frame_records > nwp.MAX_RECORD_COUNT:
             fail("rgb_filter.passes", "complete FRAME program exceeds the existing record limit")
     def ins(op,*args):return nwp.Instruction(op,tuple(nwp.InstructionOperand(k,v) for k,v in args))
@@ -609,11 +612,16 @@ def lower_program(document, extent=None):
     resources.extend(buffer(10+i,f"position{i}",12*len(level.positions),i) for i,level in enumerate(scene.levels))
     vertex_count = len(scene.levels[-1].positions)
     index_count = len(scene.levels[-1].faces) * 6
-    total_vertices = vertex_count + (primary.surface.vertices if primary else 0)
-    total_indices = index_count + (primary.surface.index_count if primary else 0)
+    total_vertices = vertex_count + (primary.surface.vertices if primary and cage is None else 0)
+    total_indices = index_count + (primary.surface.index_count if primary and cage is None else 0)
     resources.extend((buffer(13,"vertices",32*total_vertices,3,"uav",fmt="DXGI_FORMAT_R32G32B32A32_FLOAT"),
                       buffer(14,"indices",4*total_indices,4,"uav")))
     image_id, image_slot = 17, 7
+    if cage is not None:
+        from nwp_raster_cage import VERTEX_SLOT, INDEX_SLOT, VERTEX_TYPE, INDEX_TYPE, VERTEX_NAME, INDEX_NAME
+        cage_vertex, cage_index = 60, 61
+        resources.extend((buffer(cage_vertex, VERTEX_NAME, len(cage.vertex_bytes), VERTEX_SLOT, "srv", fmt="DXGI_FORMAT_R32G32B32A32_FLOAT"),
+                          buffer(cage_index, INDEX_NAME, len(cage.index_bytes), INDEX_SLOT, "srv")))
     if primary:
         image_id, image_slot = 50, 25
         resources.append(buffer(24,"parts",16 + 64 * len(draw_scene.passes),8,"srv"))
@@ -671,9 +679,10 @@ def lower_program(document, extent=None):
             generation([("parts",8,24),(f"instance{group}",9+group,30+group),(f"args{group}",17+group,40+group)],
                        "RasterInstanceCS",grouped.instance_shader(group,first_row),20)
         group_instance(1, len(primary.passes))
-        generation([("vertices",3,13),("indices",4,14)], "RasterSectionCS",
-                   grouped.section.shader(primary.surface,vertex_count,index_count),
-                   max(primary.surface.vertices,primary.surface.index_count))
+        if cage is None:
+            generation([("vertices",3,13),("indices",4,14)], "RasterSectionCS",
+                       grouped.section.shader(primary.surface,vertex_count,index_count),
+                       max(primary.surface.vertices,primary.surface.index_count))
         group_instance(0, 0)
     else:
         generation([("instance",5,15),("args",6,16)],"RasterInstanceCS",shaders.instance(scene),20)
@@ -693,8 +702,8 @@ def lower_program(document, extent=None):
             if group == 0:
                 surface_vertex = grouped.vertex_shader(scene, pas)
                 surface_pixel = shaders.pixel(draw_scene, i, grouped=True)
-                first_vertex, vertices = vertex_count, primary.surface.vertices
-                first_index, indices = index_count, primary.surface.index_count
+                first_vertex, vertices = (vertex_count, primary.surface.vertices) if cage is None else (0, cage.vertices)
+                first_index, indices = (index_count, primary.surface.index_count) if cage is None else (0, cage.index_count)
             else:
                 local = replace(scene, passes=(pas,), textures=(draw_scene.textures[i],))
                 surface_vertex = shaders.vertex(local, tracked_pass=projection.FIELD in pas)
@@ -709,12 +718,22 @@ def lower_program(document, extent=None):
         state={"replace":0,"add":1,"smooth":2}[pas["blend"]]|{"off":0,"read":4,"read_write":12}[pas["depth"]]|{"back":0,"front":16,"none":32}[pas["cull"]]
         pipelines.append(ins("init.create_graphics_pipeline_state",("shader_ref",vs),("shader_ref",ps),("root_signature_ref",graphics_root),("resource_ref",20),("resource_ref",21),("u32",state)))
         if primary:
-            table_rows.append((i,40+group,13,14,first_index,indices,first_vertex,vertices,
+            mesh_pair = (cage_vertex, cage_index) if cage is not None and group == 0 else (13, 14)
+            table_rows.append((i,40+group,*mesh_pair,first_index,indices,first_vertex,vertices,
                                30+group,0,1,vs,ps,graphics_root,image_id+i,group))
     if primary:
-        words = (0x33545052,1,len(table_rows),24,*(value for row in table_rows for value in row))
-        parameters += (nwp.ParameterRecord(24,"nw.buffer.init.24","raster_parts_v3","initialization",
-                                           len(words),struct.pack(f"<{len(words)}I",*words)),)
+        import nwp_raster_grouped as wire
+        magic, table_type = (wire.MAGIC, wire.TYPE) if cage is None else (wire.CAGE_MAGIC, wire.CAGE_TYPE)
+        words = (magic, 1, len(table_rows), 24, *(value for row in table_rows for value in row))
+        parameters += (nwp.ParameterRecord(24, "nw.buffer.init.24", table_type, "initialization",
+                                           len(words), struct.pack(f"<{len(words)}I", *words)),)
+        if cage is not None:
+            parameters += tuple(nwp.ParameterRecord(rid, f"nw.buffer.init.{rid}", kind, "initialization",
+                                                    len(raw)//4, raw)
+                                for rid, kind, raw in ((cage_vertex, VERTEX_TYPE, cage.vertex_bytes),
+                                                       (cage_index, INDEX_TYPE, cage.index_bytes)))
+    if cage is not None:
+        nwp.check_cage_parameter_budget(parameters)
     spatial_stages=[]
     output_bindings=[("time","cbv",0),("color","srv",0),("output","uav",0)]
     if scene.rgb_filter is not None:
@@ -736,13 +755,20 @@ def lower_program(document, extent=None):
     init.extend(pipelines)
     if primary:
         init.append(ins("init.upload_resource",("resource_ref",24)))
+    if cage is not None:
+        init.extend(ins("init.upload_resource", ("resource_ref", rid)) for rid in (cage_vertex, cage_index))
     init.extend(dispatches)
     frame=[ins("frame.set_timeline",("u32",1),("u64",0)),
            ins("frame.set_render_targets",("resource_ref",20),("resource_ref",21)),
-           ins("frame.set_viewport_scissor",*(("u32",v) for v in scene.viewport)),
-           ins("frame.set_indexed_mesh",("resource_ref",13),("resource_ref",14))]
+           ins("frame.set_viewport_scissor",*(("u32",v) for v in scene.viewport))]
+    if cage is None:
+        frame.append(ins("frame.set_indexed_mesh", ("resource_ref", 13), ("resource_ref", 14)))
     if primary:
+        last_group = None
         for row in table_rows:
+            if cage is not None and row[15] != last_group:
+                frame.append(ins("frame.set_indexed_mesh", ("resource_ref", row[2]), ("resource_ref", row[3])))
+                last_group = row[15]
             frame.extend((ins("frame.set_graphics_root_signature",("root_signature_ref",row[13])),
                           ins("frame.set_graphics_root_constants",("u32",0),("resource_ref",1),("u32",1)),
                           ins("frame.set_graphics_descriptor_table",("u32",1),("string","cbv_srv_uav"),("resource_ref",row[14])),

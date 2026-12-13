@@ -365,6 +365,7 @@ def _lower_raster_program(document,film,atlas,render_extent,raster):
     import nw06_retained_geometry_recipe as recipe
     import nwp_raster_multipart as multipart
     import nwp_raster_grouped as grouped
+    import nwp_raster_cage as cage
 
     width,height=render_extent
     resources=[gpu_buffer(1,"params","DXGI_FORMAT_R32G32B32A32_FLOAT","cbv",compiler.PARAMETER_BUFFER_BYTES),
@@ -430,15 +431,22 @@ def _lower_raster_program(document,film,atlas,render_extent,raster):
                                               name=f"{nwp_retained.PREFIX}{recipe_id}",
                                               value=recipe.relocate(parameter.value, resource_ids)))
                     continue
+                if parameter.type in cage.TYPES:
+                    payload_id = resource_ids[parameter.parameter_id]
+                    parameter_ids[parameter.parameter_id] = payload_id
+                    parameters.append(replace(parameter, parameter_id=payload_id,
+                                              name=f"{grouped.PREFIX}{payload_id}"))
+                    continue
                 if parameter.type == multipart.TYPE:
                     wire = multipart
-                elif parameter.type == grouped.TYPE:
+                elif parameter.type in grouped.TYPES:
                     wire = grouped
                 elif parameter.type in nwp_retained.TYPES:
                     wire = nwp_retained
                 else:
                     continue
-                table_id,payload=wire.relocate(parameter.value,resource_ids,root_ids,shader_ids)
+                options = {"table_type": parameter.type} if wire is grouped else {}
+                table_id,payload=wire.relocate(parameter.value,resource_ids,root_ids,shader_ids,**options)
                 parameter_ids[parameter.parameter_id]=table_id
                 parameters.append(replace(parameter,parameter_id=table_id,name=f"{wire.PREFIX}{table_id}",value=payload))
             maps={"resource_ref":resource_ids,"root_signature_ref":root_ids,"shader_ref":shader_ids,
@@ -495,6 +503,7 @@ def _lower_raster_program(document,film,atlas,render_extent,raster):
             ins("frame.present",("resource_ref",OUTPUT))]
     frame=[op for block in blocks for op in (*block,*titles)]
     nwp.check_geometry_recipe_parameter_budget(parameters)
+    nwp.check_cage_parameter_budget(parameters)
     return resources,parameters,init,frame,tuple(roots),generated,maximum
 
 
