@@ -86,6 +86,107 @@ def test_first_hardware_failure_stops_pipe_and_preserves_terminal_output(tmp_pat
         assert lines == ["request="+("quit" if wrong else "render 540000"),"terminal"]
 
 
+@pytest.mark.parametrize("retirement", ("reaped", "live"))
+def test_broken_quit_pipe_requires_reaped_child_and_keeps_first_failure(tmp_path, monkeypatch, retirement):
+    """A deterministic poll/send race around a real child, never GPU evidence."""
+    (tmp_path / "bin").mkdir()
+    reader = tmp_path / "bin" / local.device.READER
+    reader.write_bytes(b"reader")
+    package = tmp_path / "pair/stock/scene.nwp"
+    package.parent.mkdir(parents=True)
+    package.write_bytes(b"protocol fixture")
+    ready = dict(local.device.reader_identity(snapshot()), event="ready", adapter_identity_queried=True,
+                 package_sha256=local.sha(package))
+    failed = dict(event="render-failed", ok=False, tick=540000, exit_code=50)
+    code = ("import json,sys,time;print(" + repr(json.dumps(ready)) + ",flush=True);"
+            "print('request='+input(),file=sys.stderr,flush=True);"
+            "print('terminal',file=sys.stderr,flush=True);"
+            "print(" + repr(json.dumps(failed)) + ",flush=True);" +
+            ("sys.exit(3)" if retirement == "reaped" else "time.sleep(60)"))
+    real_popen, children = subprocess.Popen, []
+
+    class Pipe:
+        def __init__(self, owner):
+            self.owner = owner
+
+        def write(self, data):
+            if data == b"quit\n":
+                self.owner.broken = True
+                if retirement == "reaped":
+                    self.owner.child.wait(timeout=2)
+                else:
+                    assert self.owner.child.poll() is None
+                raise BrokenPipeError("controlled input-close race")
+            return self.owner.child.stdin.write(data)
+
+        def flush(self):
+            return self.owner.child.stdin.flush()
+
+        def close(self):
+            self.owner.child.stdin.close()
+            if retirement == "reaped":
+                raise BrokenPipeError("same unsent quit on close")
+
+    class Process:
+        def __init__(self, child):
+            self.child, self.stdout = child, child.stdout
+            self.stdin = Pipe(self)
+            self.polled = self.broken = self.killed = False
+
+        @property
+        def returncode(self):
+            return self.child.returncode
+
+        def poll(self):
+            # Fix the observed race boundary: the cleanup poll saw a live
+            # child, then its input closed before the subsequent quit write.
+            if not self.polled:
+                self.polled = True
+                return None
+            return self.child.poll()
+
+        def wait(self, timeout):
+            if self.broken and retirement == "live" and not self.killed:
+                assert self.child.poll() is None
+                raise subprocess.TimeoutExpired(self.child.args, timeout)
+            return self.child.wait(timeout=timeout)
+
+        def kill(self):
+            self.killed = True
+            self.child.kill()
+
+    def launch(argv, **kwargs):
+        assert not children
+        process = Process(real_popen([sys.executable, "-c", code], **kwargs))
+        children.append(process)
+        return process
+
+    monkeypatch.setattr(subprocess, "Popen", launch)
+    record = dict(sessions=[], frames_submitted=0, frames_captured=0)
+    dest = tmp_path / "observation"
+    dest.mkdir()
+    try:
+        with pytest.raises(ValueError, match="native frame stopped"):
+            local.run_pair(tmp_path, dest, snapshot(), record, time.monotonic() + 6)
+    finally:
+        for process in children:
+            if process.child.poll() is None:
+                process.child.kill()
+                process.child.wait(timeout=2)
+    process, = children
+    assert process.child.poll() is not None
+    assert process.killed is (retirement == "live")
+    assert record["sessions"][0]["return_code"] == process.child.returncode != 0
+    assert record["frames_submitted"] == 1 and record["frames_captured"] == 0
+    assert not (dest / "selected").exists()
+    assert [json.loads(line) for line in (dest / "stock/stdout.jsonl").read_bytes().splitlines()] == [ready, failed]
+    lines = (dest / "stock/stderr.log").read_text().splitlines()
+    assert lines[:2] == ["request=render 540000", "terminal"]
+    assert ("NW_HOST_CLEANUP_FAILURE operation=quit_send exception=BrokenPipeError" in lines) is (retirement == "live")
+    if retirement == "reaped":
+        assert lines == ["request=render 540000", "terminal"]
+
+
 def test_choice_only_pass_seals_fresh_outputs_without_reader(tmp_path,monkeypatch,capsys):
     root = tmp_path / "packet"
     (root/"tools").mkdir(parents=True)

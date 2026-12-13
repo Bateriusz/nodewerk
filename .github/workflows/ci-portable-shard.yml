@@ -35,6 +35,7 @@ jobs:
     env:
       PLAN: ${{ inputs.plan }}
       CI_REVISION: ${{ fromJSON(inputs.plan).revision }}
+      NW56_NEUTRAL_NATIVE_QUALIFICATION: ${{ !github.event.inputs.source && 'hosted-v1' || '' }}
     outputs:
       upload_id: ${{ steps.nw53-upload.outputs.artifact-id }}
       archive_sha: ${{ steps.nw53-upload.outputs.artifact-digest }}

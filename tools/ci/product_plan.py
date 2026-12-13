@@ -63,6 +63,123 @@ NW11_SPECIALIZED_POLICY = "physical-required-v1"
 NW11_PHYSICAL_REQUIRED = "NOT_RUN/PHYSICAL_REQUIRED"
 NATIVE_WITNESSES = {'start004': 'windows-native-start004', 'channels15': 'windows-native-channels15'}
 
+# This admission is local-only until the owners explicitly adopt a hosted
+# activation. Never infer it from untrusted plan keys or a PR label.
+NW56_MODE_ENV = "NW56_NEUTRAL_NATIVE_QUALIFICATION"
+NW56_LOCAL_MODE = "local-v1"
+NW56_HOSTED_MODE = "hosted-v1"
+NW56_SWATCH = "neutral_rounded_rect_swatches"
+NW56_RELOAD = "neutral_two_light_reload"
+NW56_PROOFS = {
+    NW56_SWATCH: ("windows-native-proofs", "neutral-rounded-rect-swatches.v1"),
+    NW56_RELOAD: (NATIVE_RASTER_BASE, "neutral-two-light-reload.v1"),
+}
+NW56_SWATCH_FIXTURE = "fixtures/nw13/neutral-rounded-rect-swatches.nwgraph"
+# Candidate-only input closure. Separate the source paths each role actually
+# depends on from shared compiler/reader inputs, rather than relying on
+# baseline class membership: a correctly classified core/film change need
+# not be a comprehensive fallback.
+NW56_PRIVATE_INPUTS = {
+    NW56_SWATCH: (
+        NW56_SWATCH_FIXTURE,
+        "tools/ci/neutral_rounded_rect_swatches.py", "tools/ci/nw45_rounded_rect_native.py",
+        "tests/test_ci_neutral_rounded_rect_swatches.py", "tests/test_solid_surface_shader_verify.py",
+        # RoundedRectArray's source predicate, material specialization and
+        # exact one-cue film wire/source lowering used by independent replay.
+        "tools/film_solid_*.py", "tools/film_projected_surface.py",
+        "tools/film_projected_surface_hlsl.py", "tools/film_screen_layers_hlsl.py",
+        "tools/film_surfaces.py", "tools/film_surface_screen.py", "tools/film_scene_table.py",
+        "tools/film_effects.py", "tools/film_media.py", "tools/film_media_wire.py",
+        "tools/film_resources.py", "tools/film_heightfield.py", "tools/film_partition.py",
+        "tools/film_slice_controls.py", "tools/film_wire_numeric.py", "tools/film_wire_transform.py",
+        "tools/film_affine_wire.py", "tools/geometry_dag.py",
+        "tools/nw13_geometry.py", "tools/nw13_render.py", "tools/nw13_scene.py",
+        "tools/ci/film_role_demand.py", "tools/ci/whole_film_proof.py",
+        "tools/nw20_composition.py", "tools/audio_song.py",
+        "schemas/nw13-geometry-graph.v1.json", "schemas/nw13-scene.v1.json",
+    ),
+    NW56_RELOAD: (
+        "fixtures/graphs/channels15/neutral-two-point.nwgraph",
+        "fixtures/graphs/channels15/neutral-two-point-edited.nwgraph",
+        "fixtures/graphs/channels15/two-light-spec.json",
+        "tools/ci/neutral_two_light_reload.py", "tools/ci/channels15_native.py",
+        "tests/test_ci_neutral_two_light_reload.py", "tests/test_ci_channels15_native.py",
+        "tools/ci/neutral_spatial_native.py", "tools/ci/common_reader_transfer.py",
+        "tools/ci/debris_retained_geometry*.py",
+        # The same-host reader must first pass the stock neutral spatial
+        # capture and its scalar oracle. Do not select C for the authored
+        # source-filter or other non-neutral fixtures in this directory.
+        "tools/ci/bunt_raster_spatial.py", "tools/ci/bunt_raster_spatial_reference.py",
+        "fixtures/nw06/raster-spatial/neutral-off.nwgraph",
+        "fixtures/nw06/raster-spatial/neutral-filter-a.nwgraph",
+        "fixtures/nw06/raster-spatial/neutral-filter-b.nwgraph",
+        "fixtures/nw06/raster-spatial/neutral-recipe.json",
+        "fixtures/nw06/raster-spatial/provenance.json",
+        # Source6-to-wire5 and the observed raster reader: ordinary lowering,
+        # shader roles, typed geometry/INIT, runtime extent and reload state.
+        "tools/nw06_retained.py", "tools/nw06_retained_*.py",
+        "tools/nw06_static_retained.py", "tools/nw06_sampled_retained.py",
+        "tools/nw06_raster.py", "tools/nw06_raster_*.py", "tools/nw06_export.py",
+        "tools/nw06_multipart.py", "tools/nw06_multipart_images.py", "tools/nw06_multipart_layout.py",
+        "tools/nw06_timeline.py", "schemas/nw06-operator-contracts*.json",
+    ),
+}
+NW56_SHARED_INPUTS = (
+    "CMakeLists.txt", "CMakePresets.json", "cmake/**", ".gitattributes",
+    ".github/workflows/ci.yml", ".github/actions/windows-build/**",
+    "ci/impact-map.v1.json", "tools/ci/product_plan.py", "tools/ci/nw56_native_transfer.py",
+    "tools/ci/joint_material_native.py", "tools/ci/bunt_raster_native.py", "tools/ci/rebind_package.py",
+    "src/player/**", "src/package/**", "src/studio/**", "src/platform/**", "src/core/**",
+    "src/graph/**", "src/common/**", "shaders/nw13/**", "shaders/*fixture*.hlsl",
+    "tools/nw03_compiler.py", "tools/nodewerkc.py", "tools/nwp*.py", "tools/nw05_*.py",
+    "tools/nw08_authoring_runtime_overlay.py", "tools/nw13_film.py", "tools/nw20_whole_film.py",
+    "tools/film_screen_layers.py", "tools/offline_shader_pack.py", "tools/schema_validator.py",
+    "tools/nw11_toolchain_identity.py", "tools/nw01/toolchain-sources.json",
+    "tools/nw01/tool-version-identities.json", "benchmarks/toolchain-manifest.v1.json",
+)
+
+
+def nw56_local_qualification(environ=None):
+    environ = os.environ if environ is None else environ
+    value = environ.get(NW56_MODE_ENV, "")
+    if not value:
+        return False
+    if value != NW56_LOCAL_MODE or environ.get("GITHUB_ACTIONS") == "true":
+        raise ValueError("NW56 neutral roles are available only in explicitly selected local qualification")
+    return True
+
+
+def nw56_qualification(context):
+    """Enable new hosted roles only on current, ordinary engine CI."""
+    if os.environ.get(NW56_MODE_ENV) != NW56_HOSTED_MODE:
+        return nw56_local_qualification()
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        raise ValueError("hosted neutral qualification requires actual Actions")
+    event, expected, _, _, profile = context
+    raw = runner_event()
+    if (event not in {"pull_request", "workflow_dispatch", "schedule"} or
+            expected != os.environ.get("GITHUB_SHA") or
+            (event == "workflow_dispatch" and (raw.get("inputs") or {}).get("source"))):
+        raise ValueError("hosted neutral qualification requires the current source")
+    return NW56_HOSTED_MODE if profile == "none" and (event != "pull_request" or not nw23_policy(event, raw)) else False
+
+
+def nw56_selection(event, paths, *, production_inputs, neutral_paths, bad_diff):
+    # Do not let a role-only tools/ci edit select its peer merely because
+    # the baseline classifier treats every CI file as infrastructure. Keep
+    # that baseline unchanged and classify the remaining roots normally.
+    path_set = {impact.normalize_path(p) for p in paths}
+    owned_roles = {role: {p for p in path_set if _matches(p, patterns)}
+                   for role, patterns in NW56_PRIVATE_INPUTS.items()}
+    residual = sorted(path_set - set().union(*owned_roles.values()))
+    broad = bool(bad_diff or event != "pull_request" or not path_set)
+    if residual and not broad:
+        rest = impact.classify(event, residual, impact.DEFAULT_MAP,
+                               production_inputs=production_inputs, neutral_paths=neutral_paths)
+        broad = rest.full_regression or rest.fail_safe
+    shared = any(_matches(p, NW56_SHARED_INPUTS) for p in path_set)
+    return {role: broad or shared or bool(members) for role, members in owned_roles.items()}
+
 
 def native_witness_selected(plan, role):
     if role not in NATIVE_WITNESSES:
@@ -234,7 +351,7 @@ def film_local_selection(production_run, production_attempt, *, pr="0", source_r
 
 
 def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, nw23_head=None, legacy_demo=False,
-         film_local=None):
+         film_local=None, neutral_qualification=False):
     if (event not in EVENTS or not isinstance(paths,(list,tuple)) or not all(type(p) is str for p in paths)
             or not isinstance(revision,str) or not isinstance(tree,str) or not SHA.fullmatch(revision)
             or not SHA.fullmatch(tree) or profile not in (*PROFILES, FILM_LOCAL)
@@ -255,6 +372,10 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
     # Explicit, complete sample sources have a distinct Windows owner. Never
     # neutralize an unknown input or a legacy runtime/score consumer.
     fixture_neutral=set(neutral_paths)
+    # The standalone swatch is an explicitly known nonshipping fixture, not
+    # a new unregistered runnable (and not a whole-film trigger). This exact
+    # path may appear even on a draft with native qualification disabled.
+    neutral_paths |= {p for p in paths if impact.normalize_path(p) == NW56_SWATCH_FIXTURE}
     release_catalog=release_samples.catalog(production_targets.ROOT)
     release_owned=release_samples.owned(release_catalog)
     removed=release_samples.removed_inputs(release_catalog,paths,production_targets.ROOT,base)
@@ -353,6 +474,10 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
     retained_sampling = engine_only and not docs and (
         fallback or any(_matches(path, RETAINED_SAMPLING_INPUTS) for path in paths))
     groups["core"] |= retained_sampling
+    if neutral_qualification and (not engine_only or event not in {"pull_request", "workflow_dispatch", "schedule"}):
+        raise ValueError("NW56 local qualification requires the current ordinary engine-only route")
+    neutral_roles = (nw56_selection(event, paths, production_inputs=owned, neutral_paths=neutral_paths,
+                                    bad_diff=bad_diff or result.error) if neutral_qualification else {})
     if engine_only:
         cube_player = False
         # Registered native productions (including old fixture/study manifests)
@@ -435,6 +560,18 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
         record["retained_groups_pair"] = jobs[NATIVE_RASTER_BASE] and (
             fallback or any(_matches(p, RETAINED_GROUPS_INPUTS) for p in paths))
         record["retained_sampling_pair"] = retained_sampling
+    if neutral_roles:
+        # Keep independent baseline decisions for loft/shared transfer and
+        # retained geometry. A two-light-only change uses the ordinary observed
+        # raster reader and core prerequisites on its own host, not a transfer.
+        record.update(neutral_roles, nw56_neutral_qualification=(
+            NW56_HOSTED_MODE if neutral_qualification == NW56_HOSTED_MODE else NW56_LOCAL_MODE))
+        if neutral_roles[NW56_SWATCH]:
+            jobs["windows-native-proofs"] = True
+        if neutral_roles[NW56_RELOAD]:
+            groups["core"] = True
+            for name in ("windows-native-proofs", NATIVE_RASTER_BASE, "generated-ready", "generated-runtime"):
+                jobs[name] = True
     jobs.update(dict.fromkeys(NATIVE_HARNESS_JOBS, groups["core"]))
     # Partition only when another expensive owner can overlap. Explicit
     # delivery and historical plans retain their original same-host route.
@@ -584,7 +721,7 @@ def observed(context, *, conservative=False):
             # Only a diff failure after authentication/continuity keeps the required proof.
             err=DIFF_FALLBACK
     return make(event,paths,rev,tree,base if base and SHA.fullmatch(base) else None,profile,
-                bad_diff=err,nw23_head=observed_nw23,film_local=local)
+                bad_diff=err,nw23_head=observed_nw23,film_local=local, neutral_qualification=nw56_qualification(context))
 
 def check(plan):
     context=facts();expected=observed(context)
@@ -597,6 +734,31 @@ def check(plan):
     # Compare the full JSON type & content, including paths, base, reasons, method,
     # delivery, target set, every boolean, source/tree and the derived plan ID.
     if digest(plan)!=digest(expected):raise ValueError("plan disagrees with independent event, checkout or required coverage")
+
+def nw56_selected_roles(plan):
+    selected = tuple(role for role in NW56_PROOFS if plan.get(role) is True)
+    if selected and (plan.get("nw56_neutral_qualification") not in {NW56_LOCAL_MODE, NW56_HOSTED_MODE} or
+                     plan.get("verification_policy") != HOSTED_VERIFICATION_POLICY or
+                     plan.get("hosted_render_policy") != "bounded-v1" or plan.get("delivery") != "none" or
+                     plan.get("nw45_rounded_rect_proof") is not False):
+        raise ValueError("NW56 payload selected outside the authorized current qualification mode")
+    return selected
+
+
+def nw56_upload_outputs(role, outputs):
+    # Direct owner outputs must carry the archive AND inner semantic receipt
+    # digest. Each role also binds a separately supplied same-owner reader
+    # attestation, never only its own self-reported reader identity.
+    keys = {"artifact_id": r"[1-9][0-9]{0,19}", "archive_sha256": r"(?:sha256:)?[0-9a-f]{64}",
+            "receipt_sha256": r"[0-9a-f]{64}"}
+    reader_key = "spatial_sha256" if role == NW56_RELOAD else "reader_attestation_sha256"
+    keys[reader_key] = r"[0-9a-f]{64}"
+    values = {key: outputs.get(role + "_" + key) for key in keys}
+    if any(not isinstance(value, str) or re.fullmatch(keys[key], value) is None for key, value in values.items()):
+        raise ValueError(f"{NW56_PROOFS[role][0]}: missing or malformed {role} immutable upload outputs")
+    values["archive_sha256"] = values["archive_sha256"].removeprefix("sha256:")
+    return values
+
 
 def require_job(plan,needs,name):
     required=plan["jobs"].get(name)
@@ -658,6 +820,11 @@ def require_job(plan,needs,name):
             raise ValueError(f"{name}: missing or malformed {binding} payload receipt")
 
 
+    for role in nw56_selected_roles(plan):
+        if NW56_PROOFS[role][0] == name:
+            nw56_upload_outputs(role, outputs)
+
+
 def report_failed_operations(needs):
     # This optional explanation never downgrades the causal result and never
     # asks for an artifact. Links are synthesized from trusted runner context.
@@ -698,7 +865,7 @@ def report_failed_operations(needs):
         print("Original Actions step metadata unavailable; required job status remains authoritative.",file=sys.stderr)
 
 
-def verdict(plan, needs):
+def check_producer_jobs(plan, needs):
     plan_result=needs.get("plan",{}).get("result","missing")
     if plan_result!="success":
         raise ValueError(f"plan: required=True, actual={plan_result}")
@@ -719,9 +886,31 @@ def verdict(plan, needs):
             require_job(plan,needs,name)
 
 
+def verdict(plan, needs, *, nw56_evidence=None):
+    check_producer_jobs(plan, needs)
+    selected = nw56_selected_roles(plan)
+    if not selected:
+        if nw56_evidence is not None:
+            raise ValueError("unexpected NW56 role evidence for an unselected plan")
+        return
+    if nw56_evidence is None:
+        if plan.get("nw56_neutral_qualification") == NW56_HOSTED_MODE:
+            from nw56_native_transfer import verify_hosted_roles
+            verify_hosted_roles(plan, needs)
+            return
+        raise ValueError("NW56 qualification needs independent role replay, not only successful producer jobs")
+    # Lazy import: ordinary production never loads the candidate transfer.
+    from nw56_native_transfer import verify_roles
+    verify_roles(plan, needs, nw56_evidence)
+
+
 def main():
-    p=argparse.ArgumentParser(); p.add_argument("command",choices=["plan","check","receipt","verdict","require-job"]); p.add_argument("--job")
+    p=argparse.ArgumentParser(); p.add_argument("command",choices=["plan","check","receipt","verdict","require-job","nw56-producers"])
+    p.add_argument("--job")
+    p.add_argument("--nw56-evidence",type=Path,help="local exact-attempt job metadata and role archives")
     args=p.parse_args()
+    if args.nw56_evidence is not None and (args.command != "verdict" or not nw56_local_qualification()):
+        p.error("--nw56-evidence requires the explicit local verdict")
     if args.command=="plan":
         plan=observed(facts())
         rev,tree=plan["revision"],plan["tree"]
@@ -749,10 +938,20 @@ def main():
         if not plan["jobs"].get(args.job): raise ValueError("unexpected receipt")
         with open(os.environ["GITHUB_OUTPUT"],"a") as f: print("receipt="+digest([plan["id"],args.job,plan["revision"],plan["tree"]]),file=f)
     if args.command=="require-job": require_job(plan,json.loads(os.environ["NEEDS"]),args.job)
-    if args.command=="verdict":
+    if args.command in {"verdict", "nw56-producers"}:
         needs=json.loads(os.environ["NEEDS"])
         try:
-            verdict(plan,needs)
+            if args.command == "nw56-producers":
+                if not nw56_local_qualification() or not nw56_selected_roles(plan):
+                    raise ValueError("no locally selected NW56 role producers")
+                check_producer_jobs(plan, needs)
+                print("NW56 producer outputs present; not a semantic verdict.", flush=True)
+            else:
+                evidence = None
+                if args.nw56_evidence is not None:
+                    from release_samples import load
+                    evidence = load(args.nw56_evidence.read_bytes())
+                verdict(plan, needs, nw56_evidence=evidence)
         except ValueError:
             report_failed_operations(needs)
             raise

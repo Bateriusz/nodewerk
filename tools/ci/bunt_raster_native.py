@@ -361,7 +361,8 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
                 time_left()
                 begin_phase("render", 24)
             previous = receipt.setdefault("adapter", adapter)
-            need(previous == adapter, "adapter changed between diagnostic/source sessions")
+            need(previous == adapter, "adapter changed between diagnostic/source sessions: "
+                 f"expected {previous!r}, observed {adapter!r}")
             for index, tick in enumerate(ticks):
                 if index == 1 and reload_after_first is not None:
                     send("load " + str(edited_path.resolve()))
@@ -454,6 +455,8 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
                 cleanup_failed("events_save", exc)
             # Quit can retire pending work, but never requests another frame.
             operation = "quit_poll"
+            quit_pipe_error = None
+            quit_pipe_reaped = False
             try:
                 if proc.poll() is None:
                     if journal is not None:
@@ -461,11 +464,20 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
                         journal.quit("cleanup")
                     if cleanup_left() > 0:
                         operation = "quit_send"
-                        send("quit")
+                        try:
+                            send("quit")
+                        except BrokenPipeError as exc:
+                            # The reader can close its input and exit between
+                            # poll and send. Only an actually reaped process
+                            # makes that pipe race harmless; a live reader
+                            # still requires failure reporting and termination.
+                            quit_pipe_error = exc
                         operation = "quit_wait"
                         proc.wait(timeout=min(5 if physical else 10, cleanup_left()))
+                        quit_pipe_reaped = quit_pipe_error is not None and proc.returncode is not None
             except Exception as exc:
-                cleanup_failed(operation, exc)
+                cleanup_failed("quit_send" if quit_pipe_error is not None else operation,
+                               quit_pipe_error if quit_pipe_error is not None else exc)
             operation = "kill_poll"
             try:
                 if proc.poll() is None:
@@ -482,6 +494,11 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
             if proc.returncode is not None:
                 try:
                     proc.stdin.close()
+                except BrokenPipeError as exc:
+                    # close may flush the same unsent quit bytes after wait
+                    # confirmed the child exited; it cannot retire more work.
+                    if not quit_pipe_reaped:
+                        cleanup_failed("stdin_close", exc)
                 except Exception as exc:
                     cleanup_failed("stdin_close", exc)
             operation = "pump_join"

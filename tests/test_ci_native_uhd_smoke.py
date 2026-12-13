@@ -382,3 +382,144 @@ def test_neutral_reconstruction_source_schedule_and_adapter_contract(tmp_path, c
                        ("fence_retired", False), ("package_sha256", "0" * 64)):
         with pytest.raises(ValueError, match="adapter/schedule"):
             engine.common_capture_contract({**stats, key: value}, raw, (1920, 1080))
+
+
+def test_explicit_neutral_uhd_two_arm_verdict_and_negative_controls(tmp_path, codec_dxc, monkeypatch):
+    """Both real source lowerings; only the Windows DXC/link/CPU boundary is replaced."""
+    from dataclasses import replace
+    import json
+    import sys
+
+    from ci import engine_film as engine
+
+    source = shipping.git(ROOT, "rev-parse", "HEAD").decode().strip()
+    tree = shipping.git(ROOT, "rev-parse", "HEAD^{tree}").decode().strip()
+    for key, value in {
+        "GITHUB_SHA": source, "GITHUB_REPOSITORY": "Bateriusz/nodewerk",
+        "GITHUB_RUN_ID": "513", "GITHUB_RUN_ATTEMPT": "3",
+        "PLAN": json.dumps({"revision": source, "tree": tree, "id": "pinned-fixture-plan",
+                            "delivery": "none", "hosted_render_policy": "bounded-v1"}),
+    }.items():
+        monkeypatch.setenv(key, value)
+    out = tmp_path / "receipt-input"
+    out.mkdir()
+    checker = out / engine.CHECKER
+    image = build_synthetic_pe64(["kernel32.dll", "d3d12.dll"],
+                                 rdata_tail=exporter.MANIFEST_BINDING_PLACEHOLDER)
+    template = tmp_path / "synthetic-template.exe"
+    template.write_bytes(image)
+    monkeypatch.setattr(exporter, "_build_specialized_player", lambda *_, **__: image)
+    shipping.write_new(out, engine.CHECKER, image)
+    rows, models = {}, {}
+    for role in engine.UHD_ARMS:
+        sampled = role == "sampled-history"
+        graph, song = engine.stage(out / role, *nwp.NATIVE_UHD_EXTENT, native_uhd=True,
+                                   sampled_uhd=sampled)
+        audio = exporter.read_audio_song(str(song), film_document=exporter.nw03.load_graph(graph))
+        result = engine.measurement._export(
+            graph, tmp_path / role / "export", tmp_path / role / "build", template, "synthetic-codec-test", audio,
+            revision=source)
+        artifact = result.artifacts[nwp.COMMON_PROFILE_ID]
+        for name, value in ((engine.PLAYER, artifact.executable_bytes), (engine.PACKAGE, artifact.package_bytes),
+                            (engine.MANIFEST, exporter.optimizer.manifest_bytes(artifact.manifest))):
+            shipping.write_new(graph.parent, name, value)
+        models[role] = nwp.decode_package(artifact.package_bytes, allow_dev=False)
+        rows[role] = {"decoder": engine._decoder_receipt(models[role], graph.parent / engine.PACKAGE, checker,
+                                                        bind_bytes=True),
+                      "imports": shipping.pe_imports(graph.parent / engine.PLAYER)}
+    assert not models["stateless"].history
+    sampled_model = models["sampled-history"]
+    history, = sampled_model.history
+    assert (history.operator_id, history.element_count, history.values_per_element) == (
+        "nw.feedback.scene_image", 3840 * 2160, 4)
+    assert (history.current_resource_id, history.previous_resource_id, history.initial_state) == (2, 3, b"")
+    assert models["stateless"].audio_song == sampled_model.audio_song
+    assert sum(ins.opcode == "frame.barrier" for ins in sampled_model.frame) == 5
+    with pytest.raises(ValueError, match="offline native UHD"):
+        engine.fixture_bytes(96, 64, sampled_uhd=True)
+
+    tools = {key: "1" * 64 for key in ("CMAKE_TOOLCHAIN_FILE", "CMAKE_CXX_COMPILER", "CMAKE_LINKER",
+                                      "NW_DXC_EXECUTABLE", "CMAKE_MAKE_PROGRAM")}
+    tools["CMAKE_TOOLCHAIN_FILE"] = shipping.rs.sha(shipping.git(ROOT, "show", source + ":cmake/toolchains/msvc-x64.cmake"))
+    receipt = {**engine.identity(source, two_arm=True), "arms": rows,
+        "build_facts": {"effective": {**release_inputs.EXPECTED, "NW_BUILD_AUDIO": "OFF"}, "tools": tools}}
+
+    def seal(value):
+        value["files"] = shipping.inventory(out, excluded=(engine.RECEIPT,))
+        raw = shipping.encode(value)
+        (out / engine.RECEIPT).write_bytes(raw)
+        return engine.sha(raw)
+
+    def verify(value):
+        digest = seal(value)
+        monkeypatch.setattr(sys, "argv", ["engine_film.py", "uhd-verify", "--source", source,
+                            "--root", str(out), "--receipt-sha256", digest, "--two-arm"])
+        engine.main()
+
+    run = shipping.subprocess.run
+
+    def reject_delivered_launch(command, *args, **kwargs):
+        assert str(out) not in str(command[0]), "verdict executed an artifact member"
+        return run(command, *args, **kwargs)
+
+    monkeypatch.setattr(shipping.subprocess, "run", reject_delivered_launch)
+    verify(receipt)
+    with pytest.raises(ValueError, match="independent producer output"):
+        engine.uhd_verify(source, out, "0" * 64, two_arm=True)
+    with pytest.raises(ValueError, match="foreign neutral UHD receipt"):
+        engine.uhd_verify(source, out, seal(receipt))  # never auto-negotiate v2 on the old route
+    for field, foreign in (("source", "0" * 40), ("tree", "0" * 40), ("run", "512"),
+                           ("attempt", "2"), ("plan", "foreign-plan")):
+        with pytest.raises(ValueError, match="foreign neutral UHD receipt"):
+            verify({**receipt, field: foreign})
+    for foreign_roles in ({"stateless": rows["stateless"]},
+                          {**rows, "sampled-history-copy": rows["sampled-history"]}):
+        with pytest.raises(ValueError, match="arm inventory"):
+            verify({**receipt, "arms": foreign_roles})
+    artifact_path = out / "sampled-history" / engine.PACKAGE
+    original_package = artifact_path.read_bytes()
+    artifact_path.unlink()
+    with pytest.raises(ValueError, match="artifact inventory"):
+        verify(receipt)
+    artifact_path.write_bytes(original_package)
+
+    destination = out / "sampled-history"
+    originals = {name: (destination / name).read_bytes() for name in
+                 (engine.PLAYER, engine.PACKAGE, engine.MANIFEST)}
+    for name in originals:
+        (destination / name).write_bytes((out / "stateless" / name).read_bytes())
+    # Replacement has coherent PE/package/manifest, inventory and decoder row;
+    # only independent authority for the sampled arm makes it inadmissible.
+    with pytest.raises(ValueError, match="not standalone Common"):
+        verify({**receipt, "arms": {**rows, "sampled-history": rows["stateless"]}})
+    for name, raw in originals.items():
+        (destination / name).write_bytes(raw)
+
+    from nw11_production_binding import embedded_payloads
+
+    image_body, _, _ = embedded_payloads(originals[engine.PLAYER])
+    barrier_at = next(i for i, ins in enumerate(sampled_model.frame) if ins.opcode == "frame.barrier")
+    for bad_model in (
+        replace(sampled_model, history=(replace(history, previous_resource_id=4),)),
+        replace(sampled_model, frame=sampled_model.frame[:barrier_at] + sampled_model.frame[barrier_at+1:]),
+    ):
+        # Construct deliberately invalid wire bytes. The real verifier below,
+        # not this isolated fixture writer, is responsible for rejection.
+        with monkeypatch.context() as writer:
+            writer.setattr(nwp, "validate_package_model", lambda _: [])
+            invalid = nwp.encode_package(bad_model)
+        manifest = shipping.object_json(originals[engine.MANIFEST])
+        manifest["package_sha256"] = engine.sha(invalid)
+        exporter._refresh_manifest_sha256(manifest)
+        manifest_raw = exporter.optimizer.manifest_bytes(manifest)
+        artifact_path.write_bytes(invalid)
+        (destination / engine.MANIFEST).write_bytes(manifest_raw)
+        (destination / engine.PLAYER).write_bytes(exporter.embed_package(image_body, invalid, manifest_raw))
+        with pytest.raises(nwp.PackageValidationError, match="native UHD"):
+            verify(receipt)
+    for name, raw in originals.items():
+        (destination / name).write_bytes(raw)
+    wrong = deepcopy(rows)
+    wrong["sampled-history"]["decoder"]["package_sha256"] = rows["stateless"]["decoder"]["package_sha256"]
+    with pytest.raises(ValueError, match="decoder receipt"):
+        verify({**receipt, "arms": wrong})

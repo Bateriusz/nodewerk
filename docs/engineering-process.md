@@ -16,8 +16,9 @@ merged to `main`. The same applies to a governance amendment: it requires
 explicit owner acceptance and integration authorization for the final
 revision after its independent final reviews and applicable green CI. Design
 acceptance, implementation readiness and standing engineering authority do
-not adopt it. No further activation is required. Until both owner acceptance
-and integration are complete, the requirements already on `main` govern.
+not adopt it. No separate engineering-process activation is required.
+Until both owner acceptance and integration are complete, the requirements
+already on `main` govern.
 
 Adoption does not replace authority for later task scope or merge decisions,
 command or repository permissions, independent review, or the existing
@@ -86,9 +87,9 @@ not merely because a change is high-risk.
 | --- | --- | --- |
 | **1. Intake** | Coordinator; owner decides material scope | Goal, exclusions, risk route, compatibility and acceptance claims; dependencies/current main; what is intentionally unchanged. Distinguish a verified defect, necessary reusable capability, and discretionary product or creative request. For a relevant recurrence, link known prior or parallel manifestations. |
 | **2. Investigate** | Author | Pin a failing or comparison source, consumer and smallest trace with an honest boundary. Show expected versus actual; mark unknown cause or missing evidence. Consult relevant audit, RCA/design and contract records and check analogous consumers before treating a symptom as isolated. Count recurrence across work boundaries. |
-| **3. Design** | Author; independent Astra and Sol for high risk; coordinator owns readiness | Compare the stock route and the smallest reusable change. Describe source authority, compatibility/fallback, wire versus runtime semantics, resource/cost impact, negative coverage and exit criteria. For high risk, capture both independent verdicts and resolved material objections; record the coordinator’s readiness decision before delegating full implementation. |
+| **3. Design** | Author; independent Astra and Sol for high risk; coordinator owns readiness | Compare the stock route and the smallest reusable change. Describe source authority, compatibility/fallback, wire versus runtime semantics, resource/cost impact, negative coverage and exit criteria. For CI-facing validation, record the proportionate dependency/resource/reuse analysis and retained serialization under the CI contract. For high risk, capture both independent verdicts and resolved material objections; record the coordinator’s readiness decision before delegating full implementation. |
 | **4. Implement** | Author publishes; coordinator verifies | Use the standard editable source/compile path and preserve other routes and approved content. Verify scope and working/index bytes. [Publish the first coherent increment as a Draft PR](#publishing-implementation) and continue there. No review of unpublished local changes counts. |
-| **5. Review and repair** | Two independent reviewers; author owns repairs | Each reviewer records exact head/scope, elapsed work, evidence, P1/P2 or approval, and untested claims. Review system interfaces, affected neighboring paths, negative coverage and artifact meaning, not only edited lines. Publish repairs first; any new head resets approvals for merge. |
+| **5. Review and repair** | Two independent reviewers; author owns repairs | Each reviewer records exact head/scope, elapsed work, evidence, P1/P2 or approval, and untested claims. Review system interfaces, affected neighboring paths, negative coverage and artifact meaning, not only edited lines. For CI-facing changes, review avoidable serialization, duplication, resource allocation, isolation and actual evidence under the CI contract. Material unresolved findings block approval. Publish repairs first; any new head resets approvals for merge. |
 | **6. Validate** | Author and coordinator; owner/physical operator as needed | Observe actual applicable successful jobs; bind the correct head and tested merge/tree, toolchain, inputs, run+attempt and artifact/receipt. Separate functional, parity, performance and artistic evidence. Obtain exact physical or owner acceptance only where needed. |
 | **7. Integrate and close** | Coordinator; owner holds authority | Verify and record the [integration decision](#integration-and-disposition) before action. Verify resulting main and issue disposition afterwards. |
 
@@ -128,8 +129,14 @@ Immediately before integrating, verify current head and base, applicable
 tested merge/tree, both independent final reviews on that exact head,
 required CI run and attempt, claim-specific artifact or acceptance evidence,
 unresolved findings and the effective explicit owner authorization and its
-conditions. Record the decision in the existing PR Conversation using links
-to existing evidence, not a second registry or approval. A Conversation
+conditions. Reviewers and the coordinator use the ordinary PR diff and
+prospective merge tree to confirm temporary focused-only paths and unintended
+shared CI changes are absent, reusable regression tests remain, and the
+final head has fresh applicable evidence. Shared infrastructure work is
+reviewed under the existing High-risk route. No additional approval register,
+required status or workflow is introduced for this purpose. Record the
+decision in the existing PR Conversation using links to existing evidence,
+not a second registry or approval. A Conversation
 comment or a GitHub review envelope can document an independent disposition;
 the author's own review, design-only or scoped diagnostic approval and a
 status request cannot supply a missing final verdict or merge authority.
@@ -196,8 +203,17 @@ All existing design, review, validation, adoption and merge gates still apply.
 The [CI responsibility matrix](ci-routing.md) separates fast editing feedback,
 engine integration, demo reproduction, shipping and physical acceptance.
 Ordinary PR updates run **PR Build** for compiler, player and Studio.
+Start each PR from the clean shared focused dispatcher on current main.
 Use existing manual focused tests for the current increment; selectors and
 exact source are evidence, not a reason to create a per-task workflow.
+The author classifies temporary proof machinery, reusable regression tests
+and shared infrastructure per the
+[focused lifecycle](ci/design-contract.md#disposable-focused-test-lifecycle-nw-56).
+Remove disposable paths before final qualification, retain reusable tests and
+exact attempt evidence, and request fresh applicable checks after cleanup.
+The coordinator confirms the clean prospective merge tree and existing
+ci-verdict as part of ordinary final review and integration; an owner-authorized
+exception to intermediate review does not constitute final acceptance.
 
 The coordinator requests integration by an explicit draft-to-**Ready for
 review** transition. Only the exact synthetic-merge **ci-verdict** qualifies
@@ -228,28 +244,55 @@ Main Production owns the complete current-main shipping catalog and
 independently verified FHD/QHD/UHD artifacts, not demo visual qualification.
 An exported artifact or prepared hardware bundle does not establish hardware
 acceptance. Preserve historical redelivery contracts and exact receipt identity.
+Current-source explicit qualification and RTX artifact candidates obey the
+same dependency, reuse, isolation and resource rules as mandatory CI.
+Distinguish a profile's required evidence from its execution policy; neither
+a manual trigger nor an explicit delivery profile justifies legacy execution.
+Keep compatibility with genuinely older source and existing qualified
+artifacts without changing their claims or receipt predicates.
 
-CI and workflow changes follow the high-risk route. Before implementation,
-the author and coordinator audit the existing graph, affected ownership,
-recurrent failure classes, actual phase timings, redundant setup/build/link/
-test/transfer work and the critical path. Prefer existing generic workflow,
-harness and evidence definitions. Design the coherent target graph, with
-independent work parallelized, true dependencies retained, effective CPU/RAM
-detected per runner, bounded nested work and independent phase/job deadlines.
-Do not add another permanent experiment, diagnostic workflow or job merely
-to observe one task; use existing scoped dispatches and attempt reports.
-A new required job or duplicated proof needs a named distinct engine claim,
-a reason existing owners cannot supply it, measured cost and review.
+Any CI-facing validation, including ordinary Standard tasks using existing
+interfaces, must follow the
+[CI design and change admission rule](ci/design-contract.md#ci-design-and-change-admission).
+Before designing proof code, the author and coordinator inspect the current
+shared mechanisms and
+[focused-test reference and qualification status](ci/design-contract.md#focused-test-reference-and-qualification-status).
+Record a proportionate dependency/resource/reuse analysis in the existing
+design or acceptance note: actual independent operations (including within
+a single test), retained serial dependencies, duplicate work and minimal
+tool/setup requirements, CPU/RAM/nested link budgets, isolation, deadlines,
+negative controls and evidence ownership. Apply the controlling earliest-safe
+parallelism rule throughout. Ordinary independent tests using an established
+route do not become High-risk solely because they run in CI.
 
-Review the [design contract](ci/design-contract.md) and complete the
-[preflight](ci/preflight.md) before qualification. Record live console phase
-start/end/failure attribution and actual deadlines, not only an outer timeout
-or post-run artifact. Diagnose first failures from existing evidence; never
-raise a shipping timeout, reduce the engine predicate or rerun unchanged
-red CI to hide a failure. Compare actual queue-inclusive critical path,
-runner-minutes, setup/cache, CPU/RAM and stage times on comparable attempts.
-Report build feedback, integration and production availability separately.
-Static inspection is not hosted qualification or measured speedup.
+CI architecture, workflow, ownership, scheduling, resource/evidence policy
+and governance changes follow the High-risk route. The coordinator assigns
+a single writer for common files and reconciles overlapping tasks within
+the authorized scope and ordinary High-risk process.
+No per-task workflow, copied scheduler, arbitrary dispatch command or
+permanent experiment. New required jobs or independent proof arms must have
+a distinct claim, justified owner/dependency and cost.
+
+Authors complete the applicable [preflight](ci/preflight.md); reviewers
+trace affected automatic and explicit current-source routes, including
+reusable workflow calls, before independently assessing the real
+dependency graph, avoidable serialization,
+duplicate setup/build/link/test/transfer work, resource limits, isolation,
+scoped deadlines and cleanup, live timings, exact selected outcomes and
+artifact custody. Resolve material architecture findings before DESIGN (where
+required) or FINAL approval. A green check does not by itself establish an
+optimized or valid architecture. This is part of the existing review, not
+another approval.
+
+Compare actual hosted run/job/phase durations, queue-inclusive critical path,
+runner-minutes, cache outcomes, CPU/RAM, worker utilization and overlap on
+comparable attempts; explain confounders and residual bottlenecks. Do not
+prescribe fixed execution-time goals or minimum percentage speedups.
+Containment deadlines remain necessary. Diagnose first failures from existing
+evidence; never raise a shipping timeout, reduce the engine predicate or rerun
+unchanged red CI to hide a failure. Report build feedback, integration and
+production availability separately. Static inspection is not hosted
+qualification or measured speedup.
 Adoption follows the [same final-revision rule](#adoption-and-applicability).
 
 ## Coordinator decision before full high-risk implementation

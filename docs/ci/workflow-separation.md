@@ -71,11 +71,11 @@ Alternatives considered:
 | Workflow | Trigger and identity | Work and result |
 | --- | --- | --- |
 | PR Build | PR open, reopen, synchronize against main; exact synthetic merge | One Windows owner, cached pinned tools, Python syntax/entry-point checks, native `nodewerkc`, `nw_procedural_image_player` and `nodewerk-studio-preview`. No full pytest, raster execution or demo publication. Result `pr-build` means buildability only. |
-| PR Focused Tests | Explicit dispatch **on the PR source branch**, for an open same-repository PR and full expected head SHA equal to the workflow SHA | Requested existing pytest paths/node IDs, Linux or Windows. Parameters are data, never shell commands. Reject empty, escaping, option-like, unknown or closed/stale PR inputs. No task-specific workflow file needs to be merged. Result is scoped test evidence. |
+| PR Focused Tests | Explicit dispatch **on the PR source branch**, for an open same-repository PR and full expected head SHA equal to the workflow SHA | Requested existing pytest paths/node IDs; Linux audited workers and reviewed isolated Windows workload classes, conservative serial fallback otherwise. CPU-only/harness selections skip native provisioning. Parameters are data, never shell commands; reject invalid or stale input. No task-specific workflow file is merged. Result is scoped test evidence. |
 | Integration | PR `ready_for_review` event against main; manual/scheduled runs remain regression evidence | Existing source-bound synthetic merge plan, complete collected ownership and mandatory engine complement, selected native, negative, independent build/artifact checks and `ci-verdict`. Default edits do not invoke it. New head/base invalidates stale merge qualification. Existing implementation remains reusable for delivery. |
 | Diagnostic Artifacts | Explicit dispatch with exact source SHA | General compiler/player/Studio diagnostic executables and exact hashes/configuration. No physical PASS or production qualification. |
-| Qualification Artifacts | Explicit dispatch with exact source/profile | Existing tested build and independent verifier routes for selected offline qualification material. No implicit physical dispatch. Historical redelivery uses the original exact verifier and immutable artifacts. |
-| RTX Artifacts | Explicit dispatch with exact source/profile | Existing immutable GPU, compact or native-film hardware bundles and verified delivery receipts. Keep same-head reviews, CI and physical handoff conditions. Producing the bundle does not run hardware or satisfy physical acceptance. |
+| Qualification Artifacts | Explicit dispatch with exact source/profile | Existing tested build and independent verifier routes for selected offline qualification material. No implicit physical dispatch. Current candidate native exports follow the same bounded adaptive scheduling contract as RTX native exports. Historical redelivery uses the original exact verifier and immutable artifacts. |
+| RTX Artifacts | Explicit dispatch with exact source/profile | Existing immutable GPU, compact or native-film hardware bundles and verified delivery receipts. Keep same-head reviews, CI and physical handoff conditions. Producing the bundle does not run hardware or satisfy physical acceptance. Current candidate native exports share one bounded adaptive arm/reference pool; historical redelivery stays unchanged. |
 | Production | Main update after integration; exact current main | Registered native productions, Cube and non-fixture editable release samples. Each demo download contains FHD 1920x1080, QHD 2560x1440 and UHD 3840x2160. Offline build and independent source/package/PE verification only. No full-size hosted render, CPU crops or diagnostic package. |
 
 Physical Validation remains an independent, explicitly requested trusted-main
@@ -111,8 +111,11 @@ coordinator configuration is weakened. Final integration must verify current
 head/base/tested merge/tree against the successful integration receipt.
 Confirm required-check continuity in the actual GitHub rules and the owner's
 external coordinator configuration before adoption; do not infer it from a
-missing permission. Current API observations report an unprotected main and
-an empty repository ruleset list; the external configuration is not inferred.
+missing permission. Earlier API observations reported an unprotected main and
+empty repository ruleset list; these are historical, not proof of current
+settings. The [focused lifecycle](design-contract.md#disposable-focused-test-lifecycle-nw-56)
+is checked in ordinary review and integration; no new required status or
+administrative approval variable is introduced.
 
 Focused tests execute arbitrary selected-PR code, including pytest collection.
 They therefore run with read-only permissions, no secrets and no persisted Git
@@ -132,9 +135,24 @@ automatically. Select small existing tests as dispatch data, for example:
 gh workflow run pr-focused-tests.yml --ref <pr-branch> -f pr=<number> -f source=<full-head-sha> -f runner=ubuntu -f tests='["tests/test_ci_development.py"]'
 ```
 
-Use `runner=windows` when the selected tests require the pinned Windows
-environment. The generic workflow stays in main; this PR's particular test
-selection does not become a workflow file or run after the PR closes.
+Use `runner=windows` when the selected tests require Windows. The reviewed
+CPU-only/harness classes skip unnecessary SDK provisioning; isolated native
+work receives its required tools. Unknown/changed selections use the
+conservative serial route, not a separate workflow. Inspect the
+[focused-test reference and qualification status](design-contract.md#focused-test-reference-and-qualification-status)
+before implementing proof code, and reuse common mechanisms. Every PR starts
+from the clean main template; its particular selection does not become a
+workflow file or run after the PR closes. Keep disposable orchestration and
+evidence under the [focused lifecycle](design-contract.md#disposable-focused-test-lifecycle-nw-56);
+clean temporary paths and requalify the final candidate before integration.
+The four dispatch inputs are sufficient: PR number, source SHA, runner and
+test list. A new/revised selected workload declaration can be qualified on
+the same authenticated PR branch without additional approval settings;
+unrelated registry edits do not change affected stock-class fallback.
+Admitted source dotfiles must match a complete tracked editable-source kit
+and its current-attempt sealed inventory. Reviewers
+and the coordinator check shared CI changes and disposable path cleanup
+during existing final review, not in another workflow.
 
 When the candidate is ready for broad premerge qualification, select **Ready
 for review**, or run `gh pr ready <number>`. If it is already ready and needs
@@ -158,6 +176,11 @@ and re-links the existing qualified ZIPs without executing the candidate or
 starting physical validation. New qualification/RTX candidate runs publish
 `verified-candidate-...` only after a successful exact-source verifier and
 verification of the complete current-attempt immutable artifact set.
+For native export candidates, the profile selects the required evidence
+(including CPU crops for RTX film-native), not a legacy execution mode.
+Both native export steps use the
+[current native artifact export contract](design-contract.md#current-native-artifact-export).
+The historical delivery and redelivery compatibility routes are distinct.
 
 Production has no PR or manual trigger. A main push associated with a merged
 PR starts `Production Demos`; direct main pushes without a merged PR do not
@@ -276,9 +299,12 @@ Production; no FHD/RTX evidence is promoted to QHD/UHD physical qualification.
 
 Publish one downloadable package per demo only after all three extents pass
 and a current-main freshness check still matches the planned revision. Reject
-a superseded source before Windows setup and again before publication. Group
-duplicate production attempts by source and demo after planning; an old rerun
-or delayed matrix shard must never cancel a newer main revision's build.
+a superseded source before Windows setup, input transfer, independent
+verification and publication. Scope workflow concurrency by source and shard
+concurrency by source/demo. After current-main merged-PR admission, retire
+only older active production push run numbers for this workflow/main branch;
+recheck freshness before cancellation. An old rerun (retaining its original
+run number) or delayed matrix shard must never cancel a newer revision's work.
 Include relative launch instructions, hashes, source identity and build-only
 claim boundaries. A failure in one demo does not suppress independently
 verified peers, but the overall production run remains failed. This does not
@@ -286,15 +312,20 @@ claim visual fidelity, audible synchronization or hardware performance.
 
 ## Capacity, cache and cancellation
 
-* PR Build uses one Windows runner and one root build shared by compiler
-  and player. Studio consumes generated headers locally. Detect effective
-  CPU allocation and bound native parallelism with observed memory; do not
-  use a fixed ordinary Ninja count.
+* Apply the [controlling parallelism and reuse rule](design-contract.md#ci-design-and-change-admission)
+  at workflow, job, target, subprocess and proof-phase level. PR Build uses
+  one Windows runner, one Release root shared by compiler/player and a private
+  Debug Studio root. Start Studio after generated-header prerequisites,
+  not an unrelated completed player link. Overlap independent Python work;
+  use measured CPU/RAM and link budgets rather than a fixed Ninja count.
 * Production shards independent demos; each owner builds all three profiles,
   sharing configuration where appropriate. Integration uses independent
   engine owners, CPU-sized Linux portable workers and the two isolated
-  Windows harness shards. Unclassified/shared-native harness work and
-  contentious WARP stay serial. Auto native/film build budgets replace
+  Windows harness shards. Focused Windows workloads use audited workers
+  only under reviewed admission; CPU-only/harness classes skip native
+  setup. Unclassified/shared-native work and contentious WARP stay serial
+  where required, but independent internal preparation remains eligible
+  for bounded parallelism. Auto native/film build budgets replace
   historical fixed 2x2 and 1x2 settings; numeric pairs are explicit benchmarks
   or authenticated older-source compatibility only. Bound nested worker,
   Ninja and linker slots by actual allocation and available RAM.
@@ -310,11 +341,12 @@ claim visual fidelity, audible synchronization or hardware performance.
 * Cache only verified portable tool payloads under the existing identity.
   Exact preinstalled MSVC/LLVM reuse remains. Do not cache opaque installed
   toolchains, foreign object trees or previous-head proof results.
-* Cancel superseded PR Build runs within that PR. Production cancels duplicate
-  attempts only for the same source/demo after current-main planning.
-  Stale shards cannot publish; avoid a global main cancellation group.
-  Explicit integration, diagnostics and hardware campaigns retain separate
-  concurrency groups and exact identities.
+* Cancel superseded PR Build runs within that PR. Production uses source-scoped
+  concurrency and per-source/demo shard groups; only after current-main
+  admission may its planner cancel older production push run numbers.
+  Recheck freshness and never cancel a newer source. Stale shards cannot
+  publish; avoid a global main cancellation group. Explicit integration,
+  diagnostics, focused and hardware campaigns retain separate exact identities.
 
 ## Verification and rollout
 
@@ -330,7 +362,10 @@ PR Build, repair actual failures with targeted evidence, and request explicit
 integration once the implementation and relevant local tests are ready.
 Benchmark time to build feedback separately from integration time and
 production availability. Report actual scopes, queue/setup/work time, cache,
-runner minutes and worker policy. Do not invent a speedup for unobserved work.
+runner minutes, resource allocation and worker policy, observed overlap and
+remaining bottlenecks. No fixed CI performance target or minimum speedup;
+scoped failure-containment deadlines still apply. Do not invent a speedup
+for unobserved work.
 
 Preserve the first failing command in a small diagnostic artifact when the
 complete job log is too large or unavailable. The NW-10 command wrapper streams
@@ -348,8 +383,11 @@ adoption, and inspect its first postmerge current-main run and all expected
 three-resolution downloads. Do not claim that a premerge simulation proves
 the postmerge event or actual delivered artifacts.
 
-Final review checks the executable triggers, evidence-transfer table and all
-CI instructions together. Update `AGENTS.md`, the design contract, preflight,
-routing and ADR entry points to describe the actual behavior. Adoption occurs
-with the owner's final acceptance and integration, not while this proposal is
-still a draft. Until then, main's existing CI remains authoritative.
+Final review checks executable triggers, evidence transfers, actual
+parallelism/reuse, resource bounds, clean-template lifecycle and all CI
+instructions together. Require the hosted reference and lifecycle evidence
+defined in the [CI design contract](design-contract.md#focused-test-reference-and-qualification-status);
+do not report the earlier serial smoke as qualification of the optimized
+candidate. Update AGENTS, process/playbook, contract, preflight, routing and
+ADR entry points coherently. Adoption occurs with the owner's final acceptance
+and integration; until then, main's existing CI is authoritative.

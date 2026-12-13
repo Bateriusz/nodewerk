@@ -68,6 +68,33 @@ def source_hashes(packages, deadline):
     return hashes
 
 
+def compile_source_arm(request_path, arm):
+    """Compile one independent arm in its own process and private package folder."""
+    need(arm in source.ARMS, "unknown ordinary source arm")
+    request = focused.read(request_path)
+    deadline = guard.Deadline(request["deadline"], "authored material source arm " + arm)
+    native._command_deadline = deadline.expires
+    tools = request["tools"]
+    packages = Path(request["output"]) / "packages"
+    helper, dxc = (Path(tools[name]["path"]) for name in ("nw02", "dxc"))
+    sampled.verify_active(tools, deadline)
+    with compiler._verified_nw02_executable(helper, helper.parent, expected_hash=tools["nw02"]["sha256"]):
+        print("START ordinary uncached source arm " + arm, flush=True)
+        folder = packages / arm
+        folder.mkdir()
+        graph = folder / "source.nwgraph"
+        raw = deadline.call("derive frozen authored source " + arm, source.source_text, arm)
+        deadline.write(graph, raw)
+        sampled.verify_active(tools, deadline)
+        with patch.object(compiler, "compile_generated_shader", wraps=compiler.compile_generated_shader) as actual:
+            deadline.call("compile ordinary " + arm, compiler.compile_package, graph, folder / "material.nwp",
+                          dxc_executable=str(dxc), optimization="O2", report_path=folder / "build.json")
+        need(actual.call_count == DIRECT_CALLS, "ordinary uncached compilation count differs: " + arm)
+        guard.seal(folder / "compile-count.json", {"actual_compiles": actual.call_count, "shader_slots": 220}, deadline)
+        sampled.verify_active(tools, deadline)
+        print("END ordinary uncached source arm " + arm, flush=True)
+
+
 def prepare_child(request_path):
     request = focused.read(request_path)
     deadline = guard.Deadline(request["deadline"], "authored material source, compile and Windows replay")
@@ -78,22 +105,23 @@ def prepare_child(request_path):
     helper, dxc = (Path(tools[name]["path"]) for name in ("nw02", "dxc"))
     packages = out / "packages"
     packages.mkdir()
-    with compiler._verified_nw02_executable(helper, helper.parent, expected_hash=tools["nw02"]["sha256"]):
+    if sys.platform == "win32":
+        from runner_budget import OwnedBuilds, child_environment, hosted_build_slots, run_independent_owned
+        # The source phase owns an existing absolute deadline. Reserve retirement
+        # from it, rather than borrowing time from the subsequent capture owner.
+        remaining = deadline.expires - time.monotonic() - 15
+        need(remaining > 0, "source arm owner has no work/retirement budget")
+        owner = OwnedBuilds(remaining, remaining, remaining, 10)
+        def run_arm(arm, slots, family):
+            return owner.call("sampling-source/" + arm, family,
+                              [sys.executable, __file__, "--prepare-arm", str(request_path), arm],
+                              cwd=ROOT, env=child_environment(slots), phase="build")
+        run_independent_owned([(arm, "sampling-source", partial(run_arm, arm)) for arm in source.ARMS],
+                              owner=owner, total=hosted_build_slots()).require_success()
+    else:
         for arm in source.ARMS:
-            print("START ordinary uncached source arm " + arm, flush=True)
-            folder = packages / arm
-            folder.mkdir()
-            graph = folder / "source.nwgraph"
-            raw = deadline.call("derive frozen authored source " + arm, source.source_text, arm)
-            deadline.write(graph, raw)
-            sampled.verify_active(tools, deadline)
-            with patch.object(compiler, "compile_generated_shader", wraps=compiler.compile_generated_shader) as actual:
-                deadline.call("compile ordinary " + arm, compiler.compile_package, graph, folder / "material.nwp",
-                              dxc_executable=str(dxc), optimization="O2", report_path=folder / "build.json")
-            need(actual.call_count == DIRECT_CALLS, "ordinary uncached compilation count differs: " + arm)
-            guard.seal(folder / "compile-count.json", {"actual_compiles": actual.call_count, "shader_slots": 220}, deadline)
-            sampled.verify_active(tools, deadline)
-            print("END ordinary uncached source arm " + arm, flush=True)
+            compile_source_arm(request_path, arm)
+    with compiler._verified_nw02_executable(helper, helper.parent, expected_hash=tools["nw02"]["sha256"]):
         models = source.package_models(packages, scratch, deadline)
     expected = out / "expected"
     expected.mkdir()
@@ -329,6 +357,9 @@ def verify_evidence(directory, focused_receipt, expected, scratch, deadline):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3 or sys.argv[1] != "--prepare":
+    if len(sys.argv) == 4 and sys.argv[1] == "--prepare-arm":
+        compile_source_arm(Path(sys.argv[2]), sys.argv[3])
+    elif len(sys.argv) == 3 and sys.argv[1] == "--prepare":
+        prepare_child(Path(sys.argv[2]))
+    else:
         raise SystemExit("internal focused material source preparation only")
-    prepare_child(Path(sys.argv[2]))

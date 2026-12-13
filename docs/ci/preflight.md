@@ -1,7 +1,15 @@
 # CI change preflight
 
-Read the [design contract and lessons](design-contract.md) before proposing a
-job graph. Record the following in the PR before hosted qualification:
+Before designing any CI-facing validation (also in Standard tasks), read the
+[design contract](design-contract.md) and
+[focused-test reference and qualification status](design-contract.md#focused-test-reference-and-qualification-status).
+Inspect the current shared dispatcher, the
+[runnable candidate example](../../tests/focused_windows_bounded_build_smoke.py)
+and [earlier Windows observation (#18, attempt 1)](https://github.com/Bateriusz/nodewerk/actions/runs/49101810141);
+that serial run does not qualify the new multiworker route. Apply this checklist
+proportionately in the existing design/acceptance and review records; a normal
+regression using an existing route does not need a new governance sign-off.
+Record applicable evidence before hosted qualification:
 
 - [ ] Audit the actual workflow graph, prior failures and job/step timing; map
   every selected job, command, test and artifact to its distinct reusable
@@ -15,8 +23,16 @@ job graph. Record the following in the PR before hosted qualification:
   shared CPU/RAM pool, nested child budgets and exact success results.
   Verify whole-film/single-target linker budgets and multi-target link caps
   without changing shipping LTO, hardening or independent proof semantics.
-  No per-task or demo workflow, copied diagnostic lane, or permanent benchmark
-  matrix. Use the existing explicit dispatches and timing report.
+  Identify independent subprocesses, shader/package compilation, parameterized
+  cases and proof phases even inside a single pytest node; overlap independent
+  work at the earliest safe point and explain retained material serialization
+  by actual dependencies, resource limits or isolation/evidence needs.
+  Verify minimal pinned tool requirements, disjoint mutable roots and
+  authenticated immutable same-attempt reuse. No per-task/demo workflow,
+  selector-specific forks, arbitrary command inputs, copied scheduler or
+  permanent benchmark matrix. Use existing explicit dispatches and timing report.
+  Independent reviewers check avoidable serialization and duplication as
+  well as correctness; material unresolved findings block approval.
 - [ ] Record distinct justified job, phase, command and transfer budgets;
   start phase clocks at the actual operation, bound cleanup and child
   retirement, and preserve the first failing command and exit code. Verify
@@ -24,7 +40,8 @@ job graph. Record the following in the PR before hosted qualification:
   progress, not just a final artifact or global timeout. No shipping timeout
   extension, hidden failure, or unqualified partial receipt.
 - [ ] Check the [separated cadence](workflow-separation.md): normal PR updates
-  create only `pr-build`; explicit `ready_for_review` creates required
+  create fast build feedback only, not full integration; explicit
+  `ready_for_review` creates required
   integration; unrelated labels create no `ci.yml` check, including after a
   failed integration. Reject conflicting/unknown legacy delivery profiles.
   A fast or manual/scheduled result must not replace PR-associated
@@ -35,6 +52,9 @@ job graph. Record the following in the PR before hosted qualification:
   no persisted credentials, safe nonempty test selection and stale-input
   rejection. Do not dispatch on main and then execute PR code. Preserve the
   historical `qualified_run` receipt predicate under its original identity.
+  Trace manual and automatic current-source caller inputs through reusable
+  workflows to actual resource, linker and process-owner settings. A profile
+  may select different evidence, not silently revert to legacy scheduling.
 - [ ] Apply the [hosted and physical verification policy](design-contract.md#hosted-and-physical-verification-policy).
   For offline export, verify pinned tools, exact source/tree/plan, selected
   artifacts and negative controls; check separate build provenance and output
@@ -82,7 +102,7 @@ job graph. Record the following in the PR before hosted qualification:
   [capacity and qualification rules](design-contract.md#portable-pytest-capacity-and-qualification).
   Observe the actual Linux hosted allocation and launch count and verify that
   Windows allocation, worker count and exact reviewed independent harness
-  selection; retain the serial shared/native owners and selector surface.
+  selection; admit reviewed isolated Windows workloads and retain serial shared/native owners and the selector surface.
   Verify the detected build budget in every current runner, including nested
   pytest children and explicit benchmark pairs. Exercise restricted,
   unsupported and nested-process cases, deterministic complete partitioning,
@@ -113,14 +133,20 @@ job graph. Record the following in the PR before hosted qualification:
   profiles, exclude fixture-only samples, independently regenerate derived
   sources and extent projections, and verify exact package/PE semantics and
   required separate-build provenance. Reject missing/tampered profiles and
-  stale main before publication. Verify same-attempt immutable transfer IDs,
+  stale main at admission, transfer, verification and publication. Verify
+  source-scoped concurrency and cancellation of only older admitted production
+  push run numbers; stale reruns and delayed shards cannot cancel newer work.
+  Verify same-attempt immutable transfer IDs,
   independent peer delivery and overall failure. Observe actual postmerge
   current-main delivery; premerge simulation is a different evidence class.
 - [ ] Record measured versus expected counts, critical path, runner-minutes,
-  cache outcome, CPU and peak memory where available; no arbitrary FPS/CI cap.
+  cache outcome, CPU and peak memory where available; report actual overlap,
+  stage timings, hardware/queue/cache variation and residual bottlenecks.
   Measure time to PR build feedback, explicit integration and production
-  availability separately. Preserve working portable-tool cache identity and
-  cap outer workers times inner Ninja; do not infer savings from fewer steps.
+  availability separately. No fixed CI runtime goal, minimum percentage
+  speedup or performance acceptance threshold; scoped failure deadlines
+  still apply. Preserve working portable-tool cache identity and cap outer
+  workers times inner Ninja; do not infer savings from fewer steps.
 - [ ] One exact hosted qualification rather than identical retry loops. A
   failure retains bounded evidence; a failed selected gate cannot seal.
 - [ ] Two independent same-head approvals, green required CI and verified
@@ -167,3 +193,63 @@ See [AGENTS.md](../../AGENTS.md) and [Product CI](../architecture/0011-product-c
   observed resource allocation on comparable real hosted runs. Verify new
   split owners do not repeat proof execution or add an unnecessary global
   barrier. Offline controls are not hosted qualification or measured speedup.
+
+### Focused lifecycle gate
+
+- [ ] Start from the current-main neutral shared dispatcher; classify each
+  validation addition as durable regression, general infrastructure or
+  disposable task-only orchestration. Select exact nodes through dispatch
+  data; check the committed workload registry and unchanged transitive inputs
+  for unchanged classes (or the new/revised selected declaration being qualified),
+  private scratch, CPU/RAM/nested budgets and
+  justified dependent/shared-state stages. Serial fallback is containment;
+  CPU-only/harness workloads must not acquire unused native tools.
+- [ ] Remove disposable paths before the final candidate, preserve reusable
+  regression tests and durable evidence links, and obtain new applicable
+  final-head evidence and ci-verdict after cleanup. No stale green or
+  unreviewed head-equivalence shortcut. For lifecycle adoption or a material
+  change to the shared lifecycle, additionally demonstrate two distinct PR
+  workloads using the same template without cross-PR state/configuration
+  and a fresh branch inheriting only the clean template.
+- [ ] During ordinary final review and integration, check the exact prospective
+  merge tree for unintended shared CI changes and disposable helpers or
+  configuration, including additions, renames and relocated files. Confirm
+  deliberate shared CI changes follow the existing High-risk review and
+  owner scope. Retain the existing ci-verdict and owner merge authorization.
+  No separate status check, approval variable or workflow is needed.
+- [ ] Where the workload/classifier is affected, verify changed-input or
+  cross-class harness selectors execute the exact selected nodes serially
+  with their behavior opt-in (changed inputs use fallback for stock classes).
+  Verify new/revised selected declarations can qualify exact-node workloads
+  without extra dispatch authorization; unrelated registry edits/reformatting
+  must not admit affected unchanged classes. Confirm initial adoption versus
+  unreadable base. A skip is not success. For each focused run, verify actual
+  selected results, safe evidence paths and exact repository/PR/head/base/run/
+  attempt, audited workers where admitted, and failure retention. Verify
+  admitted source dotfiles are in a complete tracked kit with exact bytes and
+  enclosing current-attempt seal, and reject unrelated, modified/resealed,
+  unsealed or foreign metadata through the generic upload interface.
+- [ ] For initial adoption or material changes to focused scheduling/ownership,
+  qualify the canonical focused example on the real shared workflow:
+  minimal setup, independent native work with adaptive linker/child budgets,
+  verified immutable reuse, justified exclusive/dependent stage, live
+  progress, exact aggregation and bounded failing-child retirement. Link
+  actual hosted run/attempt and adopted implementation from the contract,
+  AGENTS, playbook and this preflight. The candidate smoke's earlier serial
+  evidence does not establish this exit. Report comparable actual timings;
+  never claim unqualified work as passed or optimized.
+- [ ] For changes affecting these owners, check bounded provisioning children
+  and Linux verifier process groups with failed, stalled and queued-arm controls; a failed owner cannot promote
+  partial output or discard unconfirmed scratch. Verify the live aggregate
+  sampled replay clock and source-scoped production retirement against stale,
+  active and queued runs.
+- [ ] For affected current-source native artifact candidates, verify the
+  [native artifact export contract](design-contract.md#current-native-artifact-export):
+  exact selected Common/Fallback/DXR/DXR-copy arms, reference scope (including
+  ordered ticks and native dimensions), one authenticated helper, private
+  roots, measured CPU/RAM and equal Ninja/LTCG allocations for reproducible
+  arms. Check first-fault retirement, build-only exclusion of reference work,
+  foreign-result rejection, exact aggregation, actual overlap and live phase
+  timings. Compare against equivalent prior coverage, including preparation
+  and final verification, without claiming a speedup before hosted evidence.
+  Historical delivery/redelivery must retain its original contract.

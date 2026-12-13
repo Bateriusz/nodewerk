@@ -2,6 +2,7 @@
 from hashlib import sha256
 import json
 from pathlib import Path
+import re
 import shutil
 import struct
 import sys
@@ -49,9 +50,14 @@ def _export(project, capsys, tmp_path, cues):
     requested = tmp_path / "out" / "film.nwp"
     assert nodewerkc.main(["export", str(project), str(requested), "--allow-unpinned-dxc"]) == 0
     log = capsys.readouterr()
-    assert not log.err
+    # Allocation telemetry belongs on stderr, not in the structured CLI
+    # result. Require precisely the expected diagnostic and no other text.
+    allocation = re.fullmatch(r"Whole-film DXC allocation: workers=([1-9][0-9]*) unique=([1-9][0-9]*)\n", log.err)
+    assert allocation is not None, log.err
     result = json.loads(log.out)
     receipt = result["report"]
+    workers, unique = map(int, allocation.groups())
+    assert 1 <= workers <= unique == receipt["unique_shader_sources"]
     assert result["ok"] and result["valid"]
     assert Path(result["artifact"]) == requested
     assert receipt["format"] == "nwgraph.film-composition-export"

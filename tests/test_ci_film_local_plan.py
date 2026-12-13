@@ -5,6 +5,7 @@ from hashlib import sha256
 from io import BytesIO
 import json
 from pathlib import Path
+import subprocess
 import sys
 from time import monotonic
 from zipfile import ZipFile
@@ -124,6 +125,35 @@ def test_film_local_workflows_use_existing_owners_and_keep_credentials_out_of_bu
     assert verdict.index("product_plan.py verdict") < verdict.index("film_local_delivery.py receive") < verdict.index("- name: Qualified")
     final = ci.split("\n  candidate-delivery-receipt:\n", 1)[1].split("\n  windows-authoring-compact:\n", 1)[0]
     assert final.index("candidate_receipt.py") < final.index("actions/upload-artifact@v4") < final.index("cat film-local-summary.md")
+
+
+def test_film_local_final_job_runs_with_unselected_owners_and_rejects_bad_dependencies():
+    final = workflow("ci.yml").split("\n  candidate-delivery-receipt:\n", 1)[1]
+    assert final.splitlines()[0] == "    needs: [plan, ci-verdict]"
+    condition = next(line for line in final.splitlines() if line.startswith("    if: "))
+    # GitHub injects success() when the condition has no status function.
+    # Exercise the actual explicit expression with the job-status context.
+    assert condition.startswith("    if: ${{ !cancelled() && ") and condition.endswith(" }}")
+    expression = condition.removeprefix("    if: ${{ ").removesuffix(" }}")
+    expression = expression.replace("needs.ci-verdict", "needs['ci-verdict']")
+    probe = """
+const eligible = (inputs, needs, cancelled) => Boolean(CONDITION);
+const outcomes = [
+    [true, 'success', 'success', 'skipped', false],
+    [false, 'success', 'success', 'skipped', false],
+    [true, 'failure', 'success', 'skipped', false],
+    [true, 'skipped', 'success', 'skipped', false],
+    [true, 'success', 'failure', 'skipped', false],
+    [true, 'success', 'cancelled', 'skipped', false],
+    [true, 'success', 'skipped', 'skipped', false],
+    [true, 'success', 'success', 'skipped', true],
+];
+process.stdout.write(JSON.stringify(outcomes.map(([candidate_delivery, plan, verdict, unselected, stopped]) =>
+    eligible({candidate_delivery}, {plan: {result: plan}, 'ci-verdict': {result: verdict},
+        'windows-film': {result: unselected}}, () => stopped))));
+""".replace("CONDITION", expression)
+    checked = subprocess.run(["node", "-e", probe], capture_output=True, check=True, text=True)
+    assert json.loads(checked.stdout) == [True, False, False, False, False, False, False, False]
 
 
 def test_film_local_exact_archive_and_safe_trusted_command(tmp_path):

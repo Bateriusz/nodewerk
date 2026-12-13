@@ -12,8 +12,10 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import struct
+import sys
 import tempfile
 import time
 
@@ -622,7 +624,15 @@ def compile_whole(document,film,atlas,*,dxc,cache_dir,optimization,allow_unpinne
         data=printed["blob"]
         cache.store(stamp,data,meta)
         return key,data,False
-    with ThreadPoolExecutor(max_workers=2) as pool:
+    # A hosted child must consume only its parent-owned CPU/RAM allocation.
+    # Preserve the ordinary local default and exact shader cache semantics.
+    workers = 2
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        from ci.runner_budget import hosted_build_slots
+        workers = hosted_build_slots()
+    workers = min(workers, max(1, len(unique)))
+    print(f"Whole-film DXC allocation: workers={workers} unique={len(unique)}", file=sys.stderr, flush=True)
+    with ThreadPoolExecutor(max_workers=workers) as pool:
         results=list(pool.map(compile_entry,enumerate(unique.items())))
     compiled={key:blob for key,blob,_hit in results}
     if stats is not None:

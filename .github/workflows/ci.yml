@@ -71,6 +71,7 @@ concurrency:
 # sources establish their own measured budget before building.
 env:
   CMAKE_BUILD_PARALLEL_LEVEL: ${{ inputs.source != '' && inputs.delivery != 'film-local' && '2' || '' }}
+  NW56_NEUTRAL_NATIVE_QUALIFICATION: ${{ inputs.source == '' && 'hosted-v1' || '' }}
 jobs:
   plan:
     runs-on: ubuntu-latest
@@ -820,7 +821,7 @@ jobs:
       run: |
         $additionalTargets = @()
         $plan = $env:PLAN | ConvertFrom-Json
-        if ($plan.hosted_render_policy -eq 'bounded-v1' -and ($plan.groups.studio -or $plan.groups.geometry -or $plan.groups.compact -or $plan.groups.film -or $plan.groups.reconstruction)) {
+        if (($plan.hosted_render_policy -eq 'bounded-v1' -and ($plan.groups.studio -or $plan.groups.geometry -or $plan.groups.compact -or $plan.groups.film -or $plan.groups.reconstruction)) -or ($env:NATIVE_OWNED -eq 'true' -and $plan.groups.native)) {
           $additionalTargets += "nw_graph_cli"
         }
         cmake --build --preset nw07-release --target nw_procedural_image_player @additionalTargets
@@ -833,6 +834,8 @@ jobs:
         "NW08A_PLAYER_TEMPLATE=$template" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
         "NW08A_DXC_EXE=$((Get-Command dxc.exe -ErrorAction Stop).Source)" |
           Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      env:
+        NATIVE_OWNED: ${{ inputs.candidate_delivery }}
     - name: Build shared canonical graph digest CLI once
       if: fromJSON(needs.plan.outputs.plan).hosted_render_policy == 'bounded-v1' && (fromJSON(needs.plan.outputs.plan).groups.studio || fromJSON(needs.plan.outputs.plan).groups.geometry || fromJSON(needs.plan.outputs.plan).groups.compact || fromJSON(needs.plan.outputs.plan).groups.film || fromJSON(needs.plan.outputs.plan).groups.reconstruction)
       shell: pwsh
@@ -924,15 +927,18 @@ jobs:
       run: |
         $referenceMode = @('--build-only')
         if ($env:NATIVE_CPU_REFERENCE -eq 'true') { $referenceMode = @() }
-        python tools/ci/profile_command.py tools/ci/native_production.py native --template build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe --dxc (Get-Command dxc.exe).Source --revision $env:CI_REVISION @referenceMode
+        $exportMode = @()
+        if ($env:NATIVE_OWNED -eq 'true') { $exportMode = @('--owned') }
+        python tools/ci/profile_command.py tools/ci/native_production.py native --template build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe --dxc (Get-Command dxc.exe).Source --revision $env:CI_REVISION @referenceMode @exportMode
         exit $LASTEXITCODE
       if: ${{ !fromJSON(needs.plan.outputs.plan).jobs['windows-production-native'] && (fromJSON(needs.plan.outputs.plan).groups.native) }}
       env:
         NATIVE_CPU_REFERENCE: ${{ inputs.native_cpu_reference && github.event_name == 'workflow_dispatch' && inputs.delivery == 'film-native' }}
-        # Ordinary '1' and '2' share the pinned helper and two Ninja jobs per build.
-        # Preserve the older delivery checkout's supported serial value.
-        NW18_NATIVE_PRODUCTION_WORKERS: ${{ fromJSON(needs.plan.outputs.plan).delivery != 'none' && '1' || (github.event_name == 'workflow_dispatch' && inputs.delivery == '' && inputs.native_production_workers) || 'auto' }}
-        NW18_NATIVE_BUILD_JOBS: ${{ fromJSON(needs.plan.outputs.plan).delivery != 'none' && 'legacy' || (github.event_name == 'workflow_dispatch' && inputs.source == '' && inputs.delivery == '' && inputs.native_build_jobs) || 'auto' }}
+        # Current exact-source artifact candidates use the bounded owner.
+        # Old explicit source checkouts retain their compatible serial values.
+        NATIVE_OWNED: ${{ inputs.candidate_delivery }}
+        NW18_NATIVE_PRODUCTION_WORKERS: ${{ inputs.candidate_delivery && 'auto' || fromJSON(needs.plan.outputs.plan).delivery != 'none' && '1' || (github.event_name == 'workflow_dispatch' && inputs.delivery == '' && inputs.native_production_workers) || 'auto' }}
+        NW18_NATIVE_BUILD_JOBS: ${{ inputs.candidate_delivery && 'auto' || fromJSON(needs.plan.outputs.plan).delivery != 'none' && 'legacy' || (github.event_name == 'workflow_dispatch' && inputs.source == '' && inputs.delivery == '' && inputs.native_build_jobs) || 'auto' }}
     - name: Prove native 1440p headless readback against independent ray controls
       shell: pwsh
       run: python tools/ci/profile_command.py tools/film_readback.py --out build/scalable-readback --template build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe --dxc (Get-Command dxc.exe).Source --revision $env:CI_REVISION
@@ -1402,7 +1408,7 @@ jobs:
         NW_CI_CURRENT_BUILD_SCHEDULE: ${{ inputs.source == '' && fromJSON(needs.plan.outputs.plan).hosted_render_policy == 'bounded-v1' }}
       run: |
         if ($env:NW_CI_CURRENT_BUILD_SCHEDULE -eq "true") {
-          python tools/ci/independent_builds.py package-fixtures
+          python tools/ci/independent_builds.py package-fixtures --owned-build-window 600 180 420 20
           exit $LASTEXITCODE
         }
         # Mirror the nw07-release preset's pinned MSVC toolchain and release
@@ -2557,6 +2563,7 @@ jobs:
       PLAN: ${{ needs.plan.outputs.plan }}
       CI_REVISION: ${{ fromJSON(needs.plan.outputs.plan).revision }}
       NODEWERK_STRICT_NATIVE: '1'
+      NW_CI_CURRENT_BUILD_SCHEDULE: ${{ inputs.source == '' && 'true' || 'false' }}
     outputs:
       receipt: ${{ steps.receipt.outputs.receipt }}
       signal: ${{ steps.signal.outputs.digest }}
@@ -2583,7 +2590,9 @@ jobs:
       shell: pwsh
       run: |
         $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
-        python tools/ci/profile_command.py tools/nodewerkc.py export fixtures/whole_film/signal.nwgraph build/signal-export/signal.exe --dxc $dxc --film-build-dir build/signal-ninja
+        $owned = @()
+        if ($env:NW_CI_CURRENT_BUILD_SCHEDULE -eq "true") { $owned = @('--film-owned-build-window','600','180','420','20') }
+        python tools/ci/profile_command.py tools/nodewerkc.py export fixtures/whole_film/signal.nwgraph build/signal-export/signal.exe --dxc $dxc --film-build-dir build/signal-ninja @owned
         exit $LASTEXITCODE
     - name: Verify PE resource and run bounded positive and negative native checks
       shell: powershell
@@ -2610,7 +2619,9 @@ jobs:
       run: |
         $ErrorActionPreference = 'Stop'
         $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
-        python tools/ci/profile_command.py tools/nodewerkc.py export fixtures/whole_film/rings.nwgraph build/rings/rings.exe --film-dxr-comparison --dxc $dxc --film-build-dir build/signal-ninja
+        $owned = @()
+        if ($env:NW_CI_CURRENT_BUILD_SCHEDULE -eq "true") { $owned = @('--film-owned-build-window','600','180','420','20') }
+        python tools/ci/profile_command.py tools/nodewerkc.py export fixtures/whole_film/rings.nwgraph build/rings/rings.exe --film-dxr-comparison --dxc $dxc --film-build-dir build/signal-ninja @owned
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         python tools/ci/film_dxr_proof.py stage --player build/rings/rings.exe --ordinary build/signal-export/signal.exe --build-tree build/signal-ninja --directory build/rings-proof
         exit $LASTEXITCODE
@@ -3091,7 +3102,9 @@ jobs:
         HOSTED_POLICY: ${{ fromJSON(needs.plan.outputs.plan).hosted_render_policy }}
       run: |
         if ($env:HOSTED_POLICY -eq 'bounded-v1') {
-          python tools/ci/profile_command.py tools/ci/engine_film.py uhd-build --source $env:CI_REVISION --out build/native-uhd-input --template build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe --dxc (Get-Command dxc.exe).Source
+          $twoArm = @()
+          if ($env:NW56_NEUTRAL_NATIVE_QUALIFICATION -eq "hosted-v1") { $twoArm = @("--two-arm") }
+          python tools/ci/profile_command.py tools/ci/engine_film.py uhd-build --source $env:CI_REVISION --out build/native-uhd-input --template build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe --dxc (Get-Command dxc.exe).Source @twoArm
         } else {
           python tools/ci/native_uhd_smoke.py build --source $env:CI_REVISION --out build/native-uhd-input --template build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe --dxc (Get-Command dxc.exe).Source
         }
@@ -3309,6 +3322,10 @@ jobs:
       retained_sampling: ${{ steps.retained_sampling.outputs.digest }}
       retained_sampling_id: ${{ steps.retained_sampling_upload.outputs.artifact-id }}
       retained_sampling_archive: ${{ steps.retained_sampling_upload.outputs.artifact-digest }}
+      neutral_two_light_reload_artifact_id: ${{ steps.nw56_lights_upload.outputs.artifact-id }}
+      neutral_two_light_reload_archive_sha256: ${{ steps.nw56_lights_upload.outputs.artifact-digest }}
+      neutral_two_light_reload_receipt_sha256: ${{ steps.nw56_lights.outputs.digest }}
+      neutral_two_light_reload_spatial_sha256: ${{ steps.nw56_spatial.outputs.digest }}
     steps:
     - uses: actions/checkout@v4
       with:
@@ -3400,6 +3417,44 @@ jobs:
         $dxc = (Get-Command dxc -ErrorAction Stop).Source
         python tools/ci/neutral_spatial_native.py --runtime-build build/clang-cl-dev --dxc $dxc --bootstrap-provenance "$env:RUNNER_TEMP/nw01-bootstrap-provenance.json" --expected-revision $env:CI_REVISION --output "$env:RUNNER_TEMP/neutral-spatial-native"
         exit $LASTEXITCODE
+    - name: Bind prior neutral spatial observation
+      if: fromJSON(needs.plan.outputs.plan).neutral_two_light_reload
+      id: nw56_spatial
+      shell: pwsh
+      run: |
+        $hash = (Get-FileHash -Algorithm SHA256 "$env:RUNNER_TEMP/neutral-spatial-native/receipt.json").Hash.ToLowerInvariant()
+        "digest=$hash" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+    - name: Verify the independent neutral two-light reload
+      if: fromJSON(needs.plan.outputs.plan).neutral_two_light_reload
+      id: nw56_lights
+      shell: pwsh
+      timeout-minutes: 8
+      run: |
+        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        python tools/ci/neutral_two_light_reload.py build "$env:RUNNER_TEMP/nw56-lights" --spatial "$env:RUNNER_TEMP/neutral-spatial-native" --dxc $dxc
+        exit $LASTEXITCODE
+    - name: Upload immutable NW56 neutral_two_light_reload
+      if: fromJSON(needs.plan.outputs.plan).neutral_two_light_reload
+      id: nw56_lights_upload
+      uses: actions/upload-artifact@v4
+      with:
+        name: neutral-two-light-reload-${{ github.run_attempt }}-${{ fromJSON(needs.plan.outputs.plan).id }}-${{ steps.nw56_lights.outputs.digest }}
+        # Upload the sealed inventory, never transient run/ diagnostics.
+        path: ${{ runner.temp }}/nw56-lights/evidence/
+        if-no-files-found: error
+        retention-days: 7
+    - name: Bind NW56 owner upload and separately observed reader
+      if: fromJSON(needs.plan.outputs.plan).neutral_two_light_reload
+      id: nw56_lights_attest
+      env:
+        NW56_ARTIFACT_ID: ${{ steps.nw56_lights_upload.outputs.artifact-id }}
+        NW56_ARCHIVE_SHA: ${{ steps.nw56_lights_upload.outputs.artifact-digest }}
+        NW56_RECEIPT_SHA: ${{ steps.nw56_lights.outputs.digest }}
+        NW56_READER_SHA: ${{ steps.nw56_spatial.outputs.digest }}
+      run: python tools/ci/nw56_native_transfer.py neutral_two_light_reload
+    - name: ${{ steps.nw56_lights_attest.outputs.name }}
+      if: fromJSON(needs.plan.outputs.plan).neutral_two_light_reload
+      run: python tools/ci/product_plan.py check
     - name: Retain neutral spatial execution evidence
       if: always() && fromJSON(needs.plan.outputs.plan).verification_policy == 'engine-only-v1' && fromJSON(needs.plan.outputs.plan).delivery == 'none'
       uses: actions/upload-artifact@v4
@@ -3566,6 +3621,10 @@ jobs:
       gpu: ${{ steps.gpu.outputs.digest }}
       isolated_wall: ${{ steps.isolated_wall.outputs.artifact-digest }}
       isolated_wall_id: ${{ steps.isolated_wall.outputs.artifact-id }}
+      neutral_rounded_rect_swatches_artifact_id: ${{ steps.nw56_swatches_upload.outputs.artifact-id }}
+      neutral_rounded_rect_swatches_archive_sha256: ${{ steps.nw56_swatches_upload.outputs.artifact-digest }}
+      neutral_rounded_rect_swatches_receipt_sha256: ${{ steps.nw56_swatches.outputs.digest }}
+      neutral_rounded_rect_swatches_reader_attestation_sha256: ${{ steps.nw56_reader.outputs.digest }}
     steps:
     - uses: actions/checkout@v4
       with:
@@ -3582,6 +3641,47 @@ jobs:
       run: python -m pip install pytest
     - uses: ./.github/actions/windows-build
       id: pinned_native_setup
+    - name: Prepare NW56 stock Release swatch reader
+      if: fromJSON(needs.plan.outputs.plan).neutral_rounded_rect_swatches
+      id: nw56_reader
+      shell: pwsh
+      timeout-minutes: 8
+      run: |
+        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        python tools/ci/neutral_rounded_rect_swatches.py prepare-reader --directory "$env:RUNNER_TEMP/nw56-reader" --scratch "$env:RUNNER_TEMP/nw56-reader-build" --dxc $dxc
+        exit $LASTEXITCODE
+    - name: Verify the neutral RoundedRectArray swatches
+      if: fromJSON(needs.plan.outputs.plan).neutral_rounded_rect_swatches
+      id: nw56_swatches
+      shell: pwsh
+      timeout-minutes: 8
+      env:
+        READER_ATTESTATION: ${{ steps.nw56_reader.outputs.digest }}
+      run: |
+        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        python tools/ci/neutral_rounded_rect_swatches.py build --directory "$env:RUNNER_TEMP/nw56-swatches" --scratch "$env:RUNNER_TEMP/nw56-swatches-build" --dxc $dxc --reader-directory "$env:RUNNER_TEMP/nw56-reader" --expected-reader-attestation $env:READER_ATTESTATION
+        exit $LASTEXITCODE
+    - name: Upload immutable NW56 neutral_rounded_rect_swatches
+      if: fromJSON(needs.plan.outputs.plan).neutral_rounded_rect_swatches
+      id: nw56_swatches_upload
+      uses: actions/upload-artifact@v4
+      with:
+        name: neutral-rounded-rect-swatches-${{ github.run_attempt }}-${{ fromJSON(needs.plan.outputs.plan).id }}-${{ steps.nw56_swatches.outputs.digest }}
+        path: ${{ runner.temp }}/nw56-swatches/
+        if-no-files-found: error
+        retention-days: 7
+    - name: Bind NW56 owner upload and separately observed reader
+      if: fromJSON(needs.plan.outputs.plan).neutral_rounded_rect_swatches
+      id: nw56_swatches_attest
+      env:
+        NW56_ARTIFACT_ID: ${{ steps.nw56_swatches_upload.outputs.artifact-id }}
+        NW56_ARCHIVE_SHA: ${{ steps.nw56_swatches_upload.outputs.artifact-digest }}
+        NW56_RECEIPT_SHA: ${{ steps.nw56_swatches.outputs.digest }}
+        NW56_READER_SHA: ${{ steps.nw56_reader.outputs.digest }}
+      run: python tools/ci/nw56_native_transfer.py neutral_rounded_rect_swatches
+    - name: ${{ steps.nw56_swatches_attest.outputs.name }}
+      if: fromJSON(needs.plan.outputs.plan).neutral_rounded_rect_swatches
+      run: python tools/ci/product_plan.py check
     - name: Confirm pinned offline DXC is available
       shell: pwsh
       run: |
@@ -3613,7 +3713,9 @@ jobs:
       if: fromJSON(needs.plan.outputs.plan).groups.gpu && (inputs.source != '' || fromJSON(needs.plan.outputs.plan).hosted_render_policy != 'bounded-v1')
     - name: Build both independent NW-11 arms under the shared runner budget
       if: fromJSON(needs.plan.outputs.plan).groups.gpu && inputs.source == '' && fromJSON(needs.plan.outputs.plan).hosted_render_policy == 'bounded-v1'
-      run: python tools/ci/independent_builds.py nw11
+      env:
+        NW_CI_CURRENT_BUILD_SCHEDULE: 'true'
+      run: python tools/ci/independent_builds.py nw11 --owned-build-window 600 180 420 20
     - name: Launch every artifact in self-check mode
       shell: pwsh
       run: |
@@ -3768,7 +3870,7 @@ jobs:
         $generatedBuild = Join-Path $env:RUNNER_TEMP "nw01-generated-clang-release"
         if (Test-Path -LiteralPath $generatedBuild) { throw "Generated build root was not fresh" }
         if ($env:NW_CI_CURRENT_BUILD_SCHEDULE -eq "true") {
-          python tools/ci/independent_builds.py runtime-template --build-root "$generatedBuild"
+          python tools/ci/independent_builds.py runtime-template --build-root "$generatedBuild" --owned-build-window 600 180 420 20
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         } else {
           python "$proofLauncher" --exec generated.configure cmake --preset clang-cl-release -B "$generatedBuild"
@@ -3796,7 +3898,7 @@ jobs:
         $env:NW09_REQUIRE_REAL_PLAYER = "1"
         $env:NW09_REAL_PLAYER_BUILD_OUTPUT = (Join-Path $nw09Dir "stateful.exe")
         if ($env:NW_CI_CURRENT_BUILD_SCHEDULE -eq "true") {
-          python tools/ci/independent_builds.py runtime-smoke --examples $examplesDir --dxc $dxc
+          python tools/ci/independent_builds.py runtime-smoke --examples $examplesDir --dxc $dxc --nw02-predecessor-window 120 20 --owned-build-window 900 180 600 20
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         } else {
           $env:NW05_RUNTIME_BUNDLE_OUTPUT = $nw05Dir
@@ -3903,7 +4005,11 @@ jobs:
         NW_CI_NW01_PARALLEL_CLEAN: ${{ inputs.source == '' && fromJSON(needs.plan.outputs.plan).hosted_render_policy == 'bounded-v1' && '1' || '0' }}
       run: |
         $proofLauncher = Join-Path $env:RUNNER_TEMP "nw18-native-proof.py"
-        python "$proofLauncher" --exec native.build-checks pwsh ./tools/nw01/run-build-checks.ps1 -SummaryPath "$env:RUNNER_TEMP\nw01-build-checks.json"
+        $owned = @()
+        if ($env:NW_CI_NW01_PARALLEL_CLEAN -eq '1') {
+          $owned = @('-OwnedFixtureWorkSeconds','900','-OwnedFixtureConfigureSeconds','180','-OwnedFixtureBuildSeconds','600','-OwnedFixtureCleanupSeconds','20')
+        }
+        python "$proofLauncher" --exec native.build-checks pwsh ./tools/nw01/run-build-checks.ps1 -SummaryPath "$env:RUNNER_TEMP\nw01-build-checks.json" @owned
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       if: fromJSON(needs.plan.outputs.plan).groups.core && (fromJSON(needs.plan.outputs.plan).hosted_render_policy != 'bounded-v1' || fromJSON(needs.plan.outputs.plan).toolchain_qualification)
     - name: Upload NW-01 build-check evidence
@@ -4743,6 +4849,9 @@ jobs:
       film_local_index: ${{ steps.film-local-receive.outputs.index }}
       film_local_launcher: ${{ steps.film-local-receive.outputs.launcher }}
     steps:
+    # A rejected planner emits no JSON. Step expressions may be expanded
+    # even when the first step fails. Parse only a valid empty fallback;
+    # the failed planner above remains the authoritative red result.
     - name: Reject a failed planner before any plan-dependent checkout
       shell: bash
       env:
@@ -4756,7 +4865,7 @@ jobs:
         fi
     - uses: actions/checkout@v4
       with:
-        ref: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+        ref: ${{ fromJSON(needs.plan.outputs.plan || '{}').revision }}
         fetch-depth: 0
         persist-credentials: false
     - uses: actions/setup-python@v5
@@ -4807,7 +4916,7 @@ jobs:
         PORTABLE_MODE: ${{ needs.plan.outputs.portable-mode }}
         EXPLICIT_SOURCE: ${{ inputs.source != '' }}
     - name: Verify attempt-bound portable aggregate before downstream proof
-      if: needs.plan.outputs.portable-mode == 'v2' && fromJSON(needs.plan.outputs.plan).jobs['portable-contracts']
+      if: needs.plan.outputs.portable-mode == 'v2' && fromJSON(needs.plan.outputs.plan || '{}').jobs['portable-contracts']
       run: |
         python -m pip install -r ci/portable-pytest-requirements.txt
         python -m tools.ci.portable_transfer --mode final --output build/nw53-final
@@ -4815,7 +4924,7 @@ jobs:
         PORTABLE_NEEDS: ${{ toJSON(needs) }}
         GH_TOKEN: ${{ github.token }}
     - name: Retain independent portable timing after verification
-      if: needs.plan.outputs.portable-mode == 'v2' && fromJSON(needs.plan.outputs.plan).jobs['portable-contracts']
+      if: needs.plan.outputs.portable-mode == 'v2' && fromJSON(needs.plan.outputs.plan || '{}').jobs['portable-contracts']
       continue-on-error: true
       uses: actions/upload-artifact@v4
       with:
@@ -4825,15 +4934,15 @@ jobs:
         retention-days: 7
     - uses: actions/download-artifact@v4
       with:
-        name: current-production-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        name: current-production-${{ fromJSON(needs.plan.outputs.plan || '{}').revision }}
         path: build/delivered
-      if: fromJSON(needs.plan.outputs.plan).groups.native
+      if: fromJSON(needs.plan.outputs.plan || '{}').groups.native
     - name: Verify native-common payload
       shell: bash
       run: python tools/ci/payload.py verify native-common "build/delivered" --expected "$EXPECTED"
       env:
-        EXPECTED: ${{ fromJSON(needs.plan.outputs.plan).jobs['windows-production-native'] && needs.windows-production-native.outputs.product || needs.windows-production.outputs.product }}
-      if: fromJSON(needs.plan.outputs.plan).groups.native
+        EXPECTED: ${{ fromJSON(needs.plan.outputs.plan || '{}').jobs['windows-production-native'] && needs.windows-production-native.outputs.product || needs.windows-production.outputs.product }}
+      if: fromJSON(needs.plan.outputs.plan || '{}').groups.native
     - name: Verify every independently selected runnable role, input and hash
       shell: bash
       run: |
@@ -4842,12 +4951,12 @@ jobs:
         python tools/ci/native_production.py verify-set --root build/delivered "${mode[@]}"
       env:
         NATIVE_CPU_REFERENCE: ${{ inputs.native_cpu_reference && github.event_name == 'workflow_dispatch' && inputs.delivery == 'film-native' }}
-      if: fromJSON(needs.plan.outputs.plan).groups.native
+      if: fromJSON(needs.plan.outputs.plan || '{}').groups.native
     - uses: actions/download-artifact@v4
       with:
-        name: the-cube-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        name: the-cube-${{ fromJSON(needs.plan.outputs.plan || '{}').revision }}
         path: build/delivered-cube
-      if: fromJSON(needs.plan.outputs.plan).cube_player && !fromJSON(needs.plan.outputs.plan).cube_target.profiles[0]
+      if: fromJSON(needs.plan.outputs.plan || '{}').cube_player && !fromJSON(needs.plan.outputs.plan || '{}').cube_target.profiles[0]
     - name: Authenticate whole-film Cube payload and independently verify its program
       shell: bash
       run: |
@@ -4855,63 +4964,63 @@ jobs:
         python tools/ci/cube_delivery.py verify --root build/delivered-cube
       env:
         EXPECTED: ${{ needs.windows-production.outputs.cube }}
-      if: fromJSON(needs.plan.outputs.plan).cube_player && !fromJSON(needs.plan.outputs.plan).cube_target.profiles[0]
+      if: fromJSON(needs.plan.outputs.plan || '{}').cube_player && !fromJSON(needs.plan.outputs.plan || '{}').cube_target.profiles[0]
     - uses: actions/download-artifact@v4
-      if: fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
+      if: fromJSON(needs.plan.outputs.plan || '{}').cube_player && fromJSON(needs.plan.outputs.plan || '{}').cube_target.profiles[0] == '1080p'
       with:
-        name: the-cube-1080p-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        name: the-cube-1080p-${{ fromJSON(needs.plan.outputs.plan || '{}').revision }}
         path: build/delivered-profiles/1080p
     - name: Authenticate native Cube payload 1080p
-      if: fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
+      if: fromJSON(needs.plan.outputs.plan || '{}').cube_player && fromJSON(needs.plan.outputs.plan || '{}').cube_target.profiles[0] == '1080p'
       shell: bash
       run: python tools/ci/payload.py verify cube-player-1080p build/delivered-profiles/1080p --expected "$EXPECTED"
       env:
         EXPECTED: ${{ needs.windows-production.outputs.cube1080p }}
     - uses: actions/download-artifact@v4
-      if: fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
+      if: fromJSON(needs.plan.outputs.plan || '{}').cube_player && fromJSON(needs.plan.outputs.plan || '{}').cube_target.profiles[0] == '1080p'
       with:
-        name: the-cube-1440p-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        name: the-cube-1440p-${{ fromJSON(needs.plan.outputs.plan || '{}').revision }}
         path: build/delivered-profiles/1440p
     - name: Authenticate native Cube payload 1440p
-      if: fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
+      if: fromJSON(needs.plan.outputs.plan || '{}').cube_player && fromJSON(needs.plan.outputs.plan || '{}').cube_target.profiles[0] == '1080p'
       shell: bash
       run: python tools/ci/payload.py verify cube-player-1440p build/delivered-profiles/1440p --expected "$EXPECTED"
       env:
         EXPECTED: ${{ needs.windows-production.outputs.cube1440p }}
     - uses: actions/download-artifact@v4
-      if: fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
+      if: fromJSON(needs.plan.outputs.plan || '{}').cube_player && fromJSON(needs.plan.outputs.plan || '{}').cube_target.profiles[0] == '1080p'
       with:
-        name: the-cube-2160p-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        name: the-cube-2160p-${{ fromJSON(needs.plan.outputs.plan || '{}').revision }}
         path: build/delivered-profiles/2160p
     - name: Authenticate native Cube payload 2160p
-      if: fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
+      if: fromJSON(needs.plan.outputs.plan || '{}').cube_player && fromJSON(needs.plan.outputs.plan || '{}').cube_target.profiles[0] == '1080p'
       shell: bash
       run: python tools/ci/payload.py verify cube-player-2160p build/delivered-profiles/2160p --expected "$EXPECTED"
       env:
         EXPECTED: ${{ needs.windows-production.outputs.cube2160p }}
     - name: Independently decode and compare all three actual embedded native film profiles
-      if: fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
+      if: fromJSON(needs.plan.outputs.plan || '{}').cube_player && fromJSON(needs.plan.outputs.plan || '{}').cube_target.profiles[0] == '1080p'
       run: python tools/ci/cube_delivery.py verify-set --root build/delivered-profiles
     - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-      if: fromJSON(needs.plan.outputs.plan).jobs['windows-nw23-proof']
+      if: fromJSON(needs.plan.outputs.plan || '{}').jobs['windows-nw23-proof']
       with:
         artifact-ids: ${{ needs.windows-nw23-proof.outputs.comparison_id }}
         path: build/delivered-nw23-comparison
         merge-multiple: true
     - name: Independently verify the exact paired comparison and ordinary controls
-      if: fromJSON(needs.plan.outputs.plan).jobs['windows-nw23-proof']
+      if: fromJSON(needs.plan.outputs.plan || '{}').jobs['windows-nw23-proof']
       shell: bash
       env:
         EXPECTED: ${{ needs.windows-nw23-proof.outputs.comparison }}
       run: python tools/nw23_dxr.py bundle-receipt --bundle build/delivered-nw23-comparison --expected "$EXPECTED" --ordinary build/delivered-profiles
     - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-      if: fromJSON(needs.plan.outputs.plan).jobs['windows-whole-film-proof']
+      if: fromJSON(needs.plan.outputs.plan || '{}').jobs['windows-whole-film-proof']
       with:
         artifact-ids: ${{ needs.windows-whole-film-proof.outputs.signal_id }}
         path: build/delivered-signal
         merge-multiple: true
     - name: Independently decode and authenticate the exact Signal proof
-      if: fromJSON(needs.plan.outputs.plan).jobs['windows-whole-film-proof']
+      if: fromJSON(needs.plan.outputs.plan || '{}').jobs['windows-whole-film-proof']
       shell: bash
       env:
         EXPECTED: ${{ needs.windows-whole-film-proof.outputs.signal }}
@@ -4919,13 +5028,13 @@ jobs:
         python tools/ci/payload.py verify whole-film-signal.v1 build/delivered-signal --expected "$EXPECTED"
         python tools/ci/whole_film_proof.py verify --directory build/delivered-signal
     - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-      if: fromJSON(needs.plan.outputs.plan).jobs['windows-whole-film-proof']
+      if: fromJSON(needs.plan.outputs.plan || '{}').jobs['windows-whole-film-proof']
       with:
         artifact-ids: ${{ needs.windows-whole-film-proof.outputs.rings_id }}
         path: build/delivered-rings
         merge-multiple: true
     - name: Authenticate immutable Rings ZIP and independently lower its editable source
-      if: fromJSON(needs.plan.outputs.plan).jobs['windows-whole-film-proof']
+      if: fromJSON(needs.plan.outputs.plan || '{}').jobs['windows-whole-film-proof']
       shell: bash
       env:
         EXPECTED: ${{ needs.windows-whole-film-proof.outputs.rings }}
@@ -4933,20 +5042,20 @@ jobs:
         python tools/ci/payload.py verify whole-film-rings-inline-dxr.v1 build/delivered-rings --expected "$EXPECTED"
         python tools/ci/film_dxr_proof.py verify --directory build/delivered-rings
     - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-      if: fromJSON(needs.plan.outputs.plan).section_loft_contract
+      if: fromJSON(needs.plan.outputs.plan || '{}').section_loft_contract
       with:
         artifact-ids: ${{ needs.windows-whole-film-proof.outputs.bounded_loft_id }}
         path: build/delivered-bounded-loft
         merge-multiple: true
     - name: Download the observed neutral Common reader for independent receipt binding
-      if: fromJSON(needs.plan.outputs.plan).share_common_reader
+      if: fromJSON(needs.plan.outputs.plan || '{}').share_common_reader
       uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       with:
         artifact-ids: ${{ needs.windows-native-raster-base.outputs.common_reader_id }}
         path: build/delivered-common-reader
         merge-multiple: true
     - name: Independently authenticate the Common reader and bind its exact bytes to the loft evidence
-      if: fromJSON(needs.plan.outputs.plan).share_common_reader
+      if: fromJSON(needs.plan.outputs.plan || '{}').share_common_reader
       shell: bash
       env:
         EXPECTED: ${{ needs.windows-native-raster-base.outputs.common_reader }}
@@ -4954,7 +5063,7 @@ jobs:
         python tools/ci/payload.py verify neutral-common-reader build/delivered-common-reader --expected "$EXPECTED"
         python tools/ci/common_reader_transfer.py verify build/delivered-common-reader --loft build/delivered-bounded-loft/receipt.json
     - name: Independently re-lower and verify bounded closed-section source and pixels
-      if: fromJSON(needs.plan.outputs.plan).section_loft_contract
+      if: fromJSON(needs.plan.outputs.plan || '{}').section_loft_contract
       shell: bash
       env:
         EXPECTED: ${{ needs.windows-whole-film-proof.outputs.bounded_loft }}
@@ -4962,7 +5071,7 @@ jobs:
         python tools/ci/payload.py verify neutral-closed-sections-crop.v1 build/delivered-bounded-loft --expected "$EXPECTED"
         python tools/section_loft_bounded.py verify build/delivered-bounded-loft
     - name: Authenticate immutable retained sampling ZIP and independently replay its evidence
-      if: fromJSON(needs.plan.outputs.plan).retained_sampling_pair
+      if: fromJSON(needs.plan.outputs.plan || '{}').retained_sampling_pair
       shell: bash
       timeout-minutes: 2
       env:
@@ -4972,14 +5081,14 @@ jobs:
         EXPECTED_ARCHIVE: ${{ needs.windows-native-raster-base.outputs.retained_sampling_archive }}
       run: python tools/ci/retained_sampling_native.py receive build/delivered-retained-sampling
     - name: Download the immutable neutral retained geometry evidence
-      if: fromJSON(needs.plan.outputs.plan).retained_geometry_pair
+      if: fromJSON(needs.plan.outputs.plan || '{}').retained_geometry_pair
       uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       with:
         artifact-ids: ${{ needs.windows-native-raster-base.outputs.retained_geometry_id }}
         path: build/delivered-retained-geometry
         merge-multiple: true
     - name: Authenticate and independently verify the native retained geometry pair
-      if: fromJSON(needs.plan.outputs.plan).retained_geometry_pair
+      if: fromJSON(needs.plan.outputs.plan || '{}').retained_geometry_pair
       shell: bash
       env:
         EXPECTED: ${{ needs.windows-native-raster-base.outputs.retained_geometry }}
@@ -4988,14 +5097,14 @@ jobs:
         python tools/ci/payload.py verify neutral-retained-geometry.v1 build/delivered-retained-geometry --expected "$EXPECTED"
         python tools/ci/retained_geometry_native.py verify build/delivered-retained-geometry
     - name: Download immutable neutral point-shadow evidence
-      if: fromJSON(needs.plan.outputs.plan).point_shadow_pair
+      if: fromJSON(needs.plan.outputs.plan || '{}').point_shadow_pair
       uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       with:
         artifact-ids: ${{ needs.windows-native-raster-base.outputs.point_shadow_id }}
         path: build/delivered-point-shadow
         merge-multiple: true
     - name: Authenticate and independently verify native point-shadow participation
-      if: fromJSON(needs.plan.outputs.plan).point_shadow_pair
+      if: fromJSON(needs.plan.outputs.plan || '{}').point_shadow_pair
       shell: bash
       env:
         EXPECTED: ${{ needs.windows-native-raster-base.outputs.point_shadow }}
@@ -5004,14 +5113,14 @@ jobs:
         python tools/ci/payload.py verify neutral-point-shadow-casters.v1 build/delivered-point-shadow --expected "$EXPECTED"
         python tools/ci/point_shadow_native.py verify build/delivered-point-shadow
     - name: Download the immutable neutral two-group evidence
-      if: fromJSON(needs.plan.outputs.plan).retained_groups_pair
+      if: fromJSON(needs.plan.outputs.plan || '{}').retained_groups_pair
       uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       with:
         artifact-ids: ${{ needs.windows-native-raster-base.outputs.retained_groups_id }}
         path: build/delivered-retained-groups
         merge-multiple: true
     - name: Authenticate and independently verify neutral two-group geometry and shader slots
-      if: fromJSON(needs.plan.outputs.plan).retained_groups_pair
+      if: fromJSON(needs.plan.outputs.plan || '{}').retained_groups_pair
       shell: bash
       env:
         EXPECTED: ${{ needs.windows-native-raster-base.outputs.retained_groups }}
@@ -5020,13 +5129,13 @@ jobs:
         python tools/ci/payload.py verify neutral-retained-two-groups.v1 build/delivered-retained-groups --expected "$EXPECTED"
         python tools/ci/channels15_groups_native.py verify-hosted build/delivered-retained-groups
     - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-      if: fromJSON(needs.plan.outputs.plan).section_loft_proof
+      if: fromJSON(needs.plan.outputs.plan || '{}').section_loft_proof
       with:
         artifact-ids: ${{ needs.windows-whole-film-proof.outputs.loft_id }}
         path: build/delivered-section-loft
         merge-multiple: true
     - name: Independently decode and qualify the exact closed-section player and pixels
-      if: fromJSON(needs.plan.outputs.plan).section_loft_proof
+      if: fromJSON(needs.plan.outputs.plan || '{}').section_loft_proof
       shell: bash
       env:
         EXPECTED: ${{ needs.windows-whole-film-proof.outputs.loft }}
@@ -5034,13 +5143,13 @@ jobs:
         python tools/ci/payload.py verify whole-film-closed-sections.v1 build/delivered-section-loft --expected "$EXPECTED"
         python tools/section_loft_delivery.py verify build/delivered-section-loft
     - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-      if: fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples'] && !fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples-extra']
+      if: fromJSON(needs.plan.outputs.plan || '{}').jobs['windows-release-samples'] && !fromJSON(needs.plan.outputs.plan || '{}').jobs['windows-release-samples-extra']
       with:
         artifact-ids: ${{ needs.windows-release-samples.outputs.samples_id }}
         path: build/delivered-release-samples
         merge-multiple: true
     - name: Independently verify all selected editable sample ZIPs and native resource identities
-      if: fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples'] && !fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples-extra']
+      if: fromJSON(needs.plan.outputs.plan || '{}').jobs['windows-release-samples'] && !fromJSON(needs.plan.outputs.plan || '{}').jobs['windows-release-samples-extra']
       shell: bash
       env:
         EXPECTED: ${{ needs.windows-release-samples.outputs.samples }}
@@ -5048,36 +5157,36 @@ jobs:
         python tools/ci/payload.py verify editable-release-samples.v1 build/delivered-release-samples --expected "$EXPECTED"
         python tools/ci/release_sample_delivery.py verify --out build/delivered-release-samples
     - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-      if: fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples-extra']
+      if: fromJSON(needs.plan.outputs.plan || '{}').jobs['windows-release-samples-extra']
       with:
         artifact-ids: ${{ needs.windows-release-samples.outputs.samples_id }}
         path: build/release-samples-a
         merge-multiple: true
     - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-      if: fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples-extra']
+      if: fromJSON(needs.plan.outputs.plan || '{}').jobs['windows-release-samples-extra']
       with:
         artifact-ids: ${{ needs.windows-release-samples-extra.outputs.samples_id }}
         path: build/release-samples-b
         merge-multiple: true
     - name: Authenticate both release shards and reconstruct the exact full inventory
-      if: fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples-extra']
+      if: fromJSON(needs.plan.outputs.plan || '{}').jobs['windows-release-samples-extra']
       shell: bash
       env:
         RELEASE_NEEDS: ${{ toJSON(needs) }}
       run: python tools/ci/release_sample_rollup.py --a build/release-samples-a --b build/release-samples-b --out build/delivered-release-samples
     - name: Independently verify all sharded editable sample ZIPs and native resource identities
-      if: fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples-extra']
+      if: fromJSON(needs.plan.outputs.plan || '{}').jobs['windows-release-samples-extra']
       run: python tools/ci/release_sample_delivery.py verify --out build/delivered-release-samples
     - name: Publish independently verified complete release sample inventory
-      if: fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples-extra']
+      if: fromJSON(needs.plan.outputs.plan || '{}').jobs['windows-release-samples-extra']
       uses: actions/upload-artifact@v4
       with:
-        name: editable-release-samples-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_attempt }}
+        name: editable-release-samples-${{ fromJSON(needs.plan.outputs.plan || '{}').revision }}-${{ github.run_attempt }}
         path: build/delivered-release-samples/
         if-no-files-found: error
         retention-days: 7
     - name: Require immutable native UHD transfer outputs
-      if: inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).groups.film
+      if: inputs.delivery == '' && fromJSON(needs.plan.outputs.plan || '{}').groups.film
       shell: bash
       env:
         EXPECTED_ARTIFACT_ID: ${{ needs.windows-film.outputs.native_uhd_id }}
@@ -5091,28 +5200,30 @@ jobs:
             raise SystemExit('Missing native UHD producer inventory digest')
         PY
     - name: Download the exact native UHD producer artifact
-      if: inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).groups.film
+      if: inputs.delivery == '' && fromJSON(needs.plan.outputs.plan || '{}').groups.film
       uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       with:
         artifact-ids: ${{ needs.windows-film.outputs.native_uhd_id }}
         path: build/delivered-native-uhd
         merge-multiple: true
     - name: Independently verify native UHD source, packages, PE and attempt
-      if: inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).groups.film
+      if: inputs.delivery == '' && fromJSON(needs.plan.outputs.plan || '{}').groups.film
       shell: bash
       env:
-        SOURCE: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+        SOURCE: ${{ fromJSON(needs.plan.outputs.plan || '{}').revision }}
         EXPECTED_RECEIPT: ${{ needs.windows-film.outputs.native_uhd }}
-        HOSTED_POLICY: ${{ fromJSON(needs.plan.outputs.plan).hosted_render_policy }}
+        HOSTED_POLICY: ${{ fromJSON(needs.plan.outputs.plan || '{}').hosted_render_policy }}
       run: |
         if [[ "$HOSTED_POLICY" == "bounded-v1" ]]; then
-          python tools/ci/engine_film.py uhd-verify --source "$SOURCE" --root build/delivered-native-uhd --receipt-sha256 "$EXPECTED_RECEIPT"
+          two_arm=()
+          if [[ "$NW56_NEUTRAL_NATIVE_QUALIFICATION" == "hosted-v1" ]]; then two_arm+=(--two-arm); fi
+          python tools/ci/engine_film.py uhd-verify --source "$SOURCE" --root build/delivered-native-uhd --receipt-sha256 "$EXPECTED_RECEIPT" "${two_arm[@]}"
         else
           python tools/ci/native_uhd_smoke.py verify --source "$SOURCE" --root build/delivered-native-uhd --receipt-sha256 "$EXPECTED_RECEIPT"
         fi
     - name: Independently receive the exact offline local film packet
       id: film-local-receive
-      if: fromJSON(needs.plan.outputs.plan).delivery == 'film-local'
+      if: fromJSON(needs.plan.outputs.plan || '{}').delivery == 'film-local'
       timeout-minutes: ${{ inputs.candidate_pr != '0' && 20 || 7 }}
       env:
         GH_TOKEN: ${{ github.token }}
@@ -5121,11 +5232,12 @@ jobs:
         FILM_LOCAL_INDEX: ${{ needs.windows-production.outputs.film_local_index }}
         FILM_LOCAL_LAUNCHER: ${{ needs.windows-production.outputs.film_local_launcher }}
       run: python tools/ci/film_local_delivery.py receive
-    - name: Qualified ${{ fromJSON(needs.plan.outputs.plan).revision }} tree ${{ fromJSON(needs.plan.outputs.plan).tree }}
+    - name: Qualified ${{ fromJSON(needs.plan.outputs.plan || '{}').revision }} tree ${{ fromJSON(needs.plan.outputs.plan || '{}').tree }}
       run: python tools/ci/product_plan.py check
   candidate-delivery-receipt:
     needs: [plan, ci-verdict]
-    if: inputs.candidate_delivery && needs.ci-verdict.result == 'success'
+    # The verdict verifies the planned jobs, including intentional skips.
+    if: ${{ !cancelled() && needs.plan.result == 'success' && inputs.candidate_delivery && needs.ci-verdict.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -5455,15 +5567,18 @@ jobs:
       run: |
         $referenceMode = @('--build-only')
         if ($env:NATIVE_CPU_REFERENCE -eq 'true') { $referenceMode = @() }
-        python tools/ci/profile_command.py tools/ci/native_production.py native --template build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe --dxc (Get-Command dxc.exe).Source --revision $env:CI_REVISION @referenceMode
+        $exportMode = @()
+        if ($env:NATIVE_OWNED -eq 'true') { $exportMode = @('--owned') }
+        python tools/ci/profile_command.py tools/ci/native_production.py native --template build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe --dxc (Get-Command dxc.exe).Source --revision $env:CI_REVISION @referenceMode @exportMode
         exit $LASTEXITCODE
       if: fromJSON(needs.plan.outputs.plan).groups.native
       env:
         NATIVE_CPU_REFERENCE: ${{ inputs.native_cpu_reference && github.event_name == 'workflow_dispatch' && inputs.delivery == 'film-native' }}
-        # Ordinary '1' and '2' share the pinned helper and two Ninja jobs per build.
-        # Preserve the older delivery checkout's supported serial value.
-        NW18_NATIVE_PRODUCTION_WORKERS: ${{ fromJSON(needs.plan.outputs.plan).delivery != 'none' && '1' || (github.event_name == 'workflow_dispatch' && inputs.delivery == '' && inputs.native_production_workers) || 'auto' }}
-        NW18_NATIVE_BUILD_JOBS: ${{ fromJSON(needs.plan.outputs.plan).delivery != 'none' && 'legacy' || (github.event_name == 'workflow_dispatch' && inputs.source == '' && inputs.delivery == '' && inputs.native_build_jobs) || 'auto' }}
+        # Current exact-source artifact candidates use the bounded owner.
+        # Old explicit source checkouts retain their compatible serial values.
+        NATIVE_OWNED: ${{ inputs.candidate_delivery }}
+        NW18_NATIVE_PRODUCTION_WORKERS: ${{ inputs.candidate_delivery && 'auto' || fromJSON(needs.plan.outputs.plan).delivery != 'none' && '1' || (github.event_name == 'workflow_dispatch' && inputs.delivery == '' && inputs.native_production_workers) || 'auto' }}
+        NW18_NATIVE_BUILD_JOBS: ${{ inputs.candidate_delivery && 'auto' || fromJSON(needs.plan.outputs.plan).delivery != 'none' && 'legacy' || (github.event_name == 'workflow_dispatch' && inputs.source == '' && inputs.delivery == '' && inputs.native_build_jobs) || 'auto' }}
     - name: Prove native 1440p headless readback against independent ray controls
       shell: pwsh
       run: python tools/ci/profile_command.py tools/film_readback.py --out build/scalable-readback --template build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe --dxc (Get-Command dxc.exe).Source --revision $env:CI_REVISION
