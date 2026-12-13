@@ -109,13 +109,16 @@ jobs:
           if (local) {
             const supplied = context.payload.inputs;
             const id = (value) => value === value.trim() && /^[1-9][0-9]{0,19}$/.test(value);
-            if (process.env.CANDIDATE_DELIVERY !== 'true' || number !== '0' || context.ref !== 'refs/heads/main' ||
-                process.env.GITHUB_WORKFLOW_REF !== `${repository}/.github/workflows/rtx-artifacts.yml@refs/heads/main` ||
+            const validSelection = number === '0'
+              ? context.ref === 'refs/heads/main' && id(productionRun) && id(productionAttempt)
+              : context.ref !== 'refs/heads/main' && productionRun === '' && productionAttempt === '';
+            if (process.env.CANDIDATE_DELIVERY !== 'true' || !validSelection ||
+                process.env.GITHUB_WORKFLOW_REF !== `${repository}/.github/workflows/rtx-artifacts.yml@${context.ref}` ||
                 context.payload.repository?.full_name !== repository || supplied?.source !== source ||
-                supplied.profile !== 'film-local' || (supplied.pr ?? '0') !== '0' ||
-                (supplied.qualified_run ?? '') !== '' || supplied.production_run !== productionRun ||
-                supplied.production_attempt !== productionAttempt || !id(productionRun) || !id(productionAttempt)) {
-              throw new Error('film-local requires an exact current-main RTX Artifacts dispatch and one Production attempt');
+                supplied.profile !== 'film-local' || (supplied.pr ?? '0') !== number ||
+                (supplied.qualified_run ?? '') !== '' || (supplied.production_run ?? '') !== productionRun ||
+                (supplied.production_attempt ?? '') !== productionAttempt) {
+              throw new Error('film-local requires the exact PR branch with no Production inputs, or current main with one Production attempt');
             }
           } else if (productionRun !== '' || productionAttempt !== '' ||
                       (context.payload?.inputs?.production_run ?? '') !== '' ||
@@ -760,7 +763,7 @@ jobs:
         python-version: '3.12'
     - name: Verify planned revision and tree
       run: python tools/ci/product_plan.py check
-    - name: Receive exact published Production inputs for local film handoff
+    - name: Authenticate candidate or receive published Production inputs for local film handoff
       if: fromJSON(needs.plan.outputs.plan).delivery == 'film-local'
       shell: pwsh
       timeout-minutes: 3
@@ -771,6 +774,11 @@ jobs:
       if: fromJSON(needs.plan.outputs.plan).delivery != 'film-local'
       run: python -m pip install pytest
     - uses: ./.github/actions/windows-build
+    - name: Build four FHD candidate films with one shared Release build
+      if: fromJSON(needs.plan.outputs.plan).delivery == 'film-local' && inputs.candidate_pr != '0'
+      shell: pwsh
+      timeout-minutes: 20
+      run: python tools/ci/film_local_delivery.py candidate-films
     - name: Assemble and smoke the sealed local film packet
       id: film-local-build
       if: fromJSON(needs.plan.outputs.plan).delivery == 'film-local'
@@ -1257,6 +1265,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      pull-requests: read
   windows-nw23-proof:
     needs:
     - plan
@@ -4725,6 +4734,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      pull-requests: read
     env:
       PLAN: ${{ needs.plan.outputs.plan }}
     outputs:
@@ -5103,7 +5113,7 @@ jobs:
     - name: Independently receive the exact offline local film packet
       id: film-local-receive
       if: fromJSON(needs.plan.outputs.plan).delivery == 'film-local'
-      timeout-minutes: 7
+      timeout-minutes: ${{ inputs.candidate_pr != '0' && 20 || 7 }}
       env:
         GH_TOKEN: ${{ github.token }}
         FILM_LOCAL_ID: ${{ needs.windows-production.outputs.film_local_id }}
@@ -5121,6 +5131,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      pull-requests: read
     steps:
     - uses: actions/checkout@v4
       with:

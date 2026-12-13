@@ -111,9 +111,11 @@ def test_film_local_workflows_use_existing_owners_and_keep_credentials_out_of_bu
     ci = workflow("ci.yml")
     native = ci.split("\n  windows-production:\n", 1)[1].split("\n  windows-nw23-proof:\n", 1)[0]
     assert native.splitlines().count("    permissions:") == 1
-    assert native.endswith("    permissions:\n      contents: read\n      actions: read")
+    assert native.endswith("    permissions:\n      contents: read\n      actions: read\n      pull-requests: read")
     assert "\npermissions:\n  contents: read\n  actions: read\n" in wrapper
     assert native.index("film_local_delivery.py inputs") < native.index(".github/actions/windows-build")
+    assert native.index(".github/actions/windows-build") < native.index("film_local_delivery.py candidate-films") < native.index("film_local_delivery.py build")
+    assert "inputs.candidate_pr != '0'" in native
     assert native.index("Remove-Item Env:GH_TOKEN, Env:GITHUB_TOKEN") < native.index("film_local_delivery.py build")
     assert native.index("film_local_delivery.py build") < native.index("$env:FILM_LOCAL_RECHECK = '1'") < native.index("film-local-packet/")
     assert "path: build/film-local-packet/\n        include-hidden-files: true" in native
@@ -126,7 +128,8 @@ def test_film_local_workflows_use_existing_owners_and_keep_credentials_out_of_bu
 
 def test_film_local_exact_archive_and_safe_trusted_command(tmp_path):
     template = b"& { '<source>' '<run>' '<attempt>' '<archive_sha256>' '<index_sha256>' '<launcher_sha256>' }\n"
-    members = {"film-local.json": b"{}\n", "run-local.ps1": b"Write-Host 'fixture only'\n",
+    candidate = dict(role=receipt.LOCAL_PR_ROLE,pr="228",source_ref="refs/heads/topic",base="b"*40)
+    members = {"film-local.json": json.dumps({"production":candidate}).encode(), "run-local.ps1": b"Write-Host 'fixture only'\n",
                "tools/launch-template.ps1.in": template}
     archive = BytesIO()
     with ZipFile(archive, "w") as zipfile:
@@ -150,6 +153,11 @@ def test_film_local_exact_archive_and_safe_trusted_command(tmp_path):
         return BytesIO(raw)
 
     record = receipt.verify_local_archive(REPO, 123, artifact, anchors, open_service, template, monotonic() + 10)
+    assert receipt.verify_local_archive(REPO,123,artifact,anchors,open_service,template,monotonic()+10,
+                                        candidate=candidate)==record
+    with pytest.raises(ValueError,match="different PR/base"):
+        receipt.verify_local_archive(REPO,123,artifact,anchors,open_service,template,monotonic()+10,
+                                     candidate=dict(candidate,base="c"*40))
     assert tuple(record[field] for field in ("id", "sha256", "index_sha256", "launcher_sha256")) == (
         456, anchors["archive"], anchors["index"], anchors["launcher"])
     for key in ("id", "archive", "index", "launcher"):
@@ -213,3 +221,108 @@ def test_film_local_final_requires_independent_receiving_before_qualification():
                   [step(receipt.LOCAL_RECEIVE_STEP, "failure"), marker]):
         with pytest.raises(ValueError, match="independent film-local receiving"):
             receipt.qualify_candidate(REPO, run, [{**verifier, "steps": steps}], commit, SOURCE, pp.FILM_LOCAL, 2)
+
+
+
+PR_REF = "refs/heads/topic"
+PR_NUMBER = "228"
+PR_BASE = "c" * 40
+
+
+def pr_inputs():
+    return dict(INPUTS,pr=PR_NUMBER,production_run="",production_attempt="")
+
+
+def pr_record():
+    return {"number":int(PR_NUMBER),"state":"open",
+            "head":{"sha":SOURCE,"ref":"topic","repo":{"full_name":REPO}},
+            "base":{"sha":PR_BASE,"ref":"main","repo":{"full_name":REPO}}}
+
+
+def test_film_local_pr_dispatch_requires_current_exact_pr_not_a_production_run():
+    context = main_context()
+    context.update(eventName="workflow_dispatch",ref=PR_REF,payload=trigger(pr_inputs()))
+    env = {"EXPECTED_PR":PR_NUMBER,"DELIVERY_PROFILE":pp.FILM_LOCAL,"CANDIDATE_DELIVERY":"true",
+           "PRODUCTION_RUN":"","PRODUCTION_ATTEMPT":"","GITHUB_WORKFLOW_REF":CALLER.replace("refs/heads/main",PR_REF)}
+    assert run_guard("ci.yml",context=context,pr=pr_record(),**env).returncode == 0
+    for changes in ({"pr":"229"},{"production_run":"900"},{"production_attempt":"1"},
+                    {"qualified_run":"900"},{"source":"f"*40}):
+        invalid = deepcopy(context)
+        invalid["payload"]["inputs"].update(changes)
+        assert run_guard("ci.yml",context=invalid,pr=pr_record(),**env).returncode != 0
+    for field,value in (("state","closed"),("head",dict(pr_record()["head"],sha="f"*40)),
+                        ("head",dict(pr_record()["head"],ref="other")),
+                        ("head",dict(pr_record()["head"],repo={"full_name":"foreign/repo"})),
+                        ("base",dict(pr_record()["base"],ref="release"))):
+        assert run_guard("ci.yml",context=context,pr=dict(pr_record(),**{field:value}),**env).returncode != 0
+    for changes in ({"PRODUCTION_RUN":"900","PRODUCTION_ATTEMPT":"1"},{"GITHUB_WORKFLOW_REF":CALLER}):
+        assert run_guard("ci.yml",context=context,pr=pr_record(),**dict(env,**changes)).returncode != 0
+
+
+def test_film_local_pr_plan_is_reconstructed_from_dispatch(tmp_path,monkeypatch):
+    event = tmp_path/"event.json"
+    for key,value in {"GITHUB_ACTIONS":"true","GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_SHA":SOURCE,
+                      "GITHUB_REF":PR_REF,"GITHUB_WORKFLOW_REF":CALLER.replace("refs/heads/main",PR_REF),
+                      "GITHUB_REPOSITORY":REPO,"GITHUB_EVENT_PATH":str(event)}.items():
+        monkeypatch.setenv(key,value)
+    event.write_text(json.dumps(trigger(pr_inputs())),encoding="utf-8")
+    monkeypatch.setattr(pp,"git",lambda _,ref:{"HEAD":SOURCE,"HEAD^{tree}":TREE}[ref])
+    plan = pp.observed(pp.facts())
+    expected = {"pr":PR_NUMBER,"source_ref":PR_REF,"targets":list(pp.FILM_LOCAL_TARGETS)}
+    assert plan["film_local"]==expected
+    assert {job for job,selected in plan["jobs"].items() if selected}=={"portable-contracts","windows-production"}
+    pp.check(plan)
+    for mutation in ({"pr":"229"},{"source_ref":"refs/heads/other"},{"production_run":"900"}):
+        forged = deepcopy(plan)
+        forged["film_local"].update(mutation)
+        forged["id"] = pp.digest({key:value for key,value in forged.items() if key!="id"})
+        with pytest.raises(ValueError,match="disagrees with independent event"):
+            pp.check(forged)
+    for invalid in (dict(pr_inputs(),pr="0"),dict(pr_inputs(),pr="0228"),
+                    dict(pr_inputs(),production_run="900"),dict(pr_inputs(),qualified_run="1")):
+        event.write_text(json.dumps(trigger(invalid)),encoding="utf-8")
+        with pytest.raises(ValueError,match="film-local"):
+            pp.facts()
+
+
+def test_film_local_pr_freshness_pins_base_branch_repository_and_head():
+    from types import SimpleNamespace
+    plan = pp.film_local_selection("","",pr=PR_NUMBER,source_ref=PR_REF)
+    records = {"/git/ref/heads/main":{"object":{"sha":PR_BASE}},"/pulls/228":pr_record()}
+    binding = {"role":receipt.LOCAL_PR_ROLE,"pr":PR_NUMBER,"source_ref":PR_REF,"base":PR_BASE}
+    assert receipt.verify_local_freshness(SimpleNamespace(get=records.__getitem__),REPO,SOURCE,plan)==binding
+    for change in (lambda r:r["/pulls/228"].update(state="closed"),
+                   lambda r:r["/pulls/228"]["head"].update(sha="f"*40),
+                   lambda r:r["/pulls/228"]["head"].update(ref="elsewhere"),
+                   lambda r:r["/pulls/228"]["head"]["repo"].update(full_name="foreign/repo"),
+                   lambda r:r["/pulls/228"]["base"]["repo"].update(full_name="foreign/repo"),
+                   lambda r:r["/pulls/228"]["base"].update(ref="release"),
+                   lambda r:r["/git/ref/heads/main"]["object"].update(sha="f"*40)):
+        bad = deepcopy(records)
+        change(bad)
+        with pytest.raises(ValueError,match="stale, foreign or mismatched"):
+            receipt.verify_local_freshness(SimpleNamespace(get=bad.__getitem__),REPO,SOURCE,plan)
+    records["/git/ref/heads/main"]["object"]["sha"]="f"*40
+    records["/pulls/228"]["base"]["sha"]="f"*40
+    assert receipt.verify_local_freshness(SimpleNamespace(get=records.__getitem__),REPO,SOURCE,plan)!=binding
+
+
+def test_film_local_pr_receipt_requires_the_selected_branch_and_independent_verifier():
+    run = {"id":123,"run_attempt":2,"path":pp.FILM_LOCAL_CALLER,"event":"workflow_dispatch",
+           "head_branch":"topic","head_sha":SOURCE,"repository":{"full_name":REPO},
+           "head_repository":{"full_name":REPO},"run_started_at":"2026-01-03T00:00:00Z"}
+    commit = {"sha":SOURCE,"tree":{"sha":TREE}}
+    def step(name):
+        return {"name":name,"status":"completed","conclusion":"success"}
+    verifier = {"name":receipt.VERIFIER,"id":4,"run_id":123,"run_attempt":2,"status":"completed",
+                "conclusion":"success","steps":[step(receipt.LOCAL_RECEIVE_STEP),step(f"Qualified {SOURCE} tree {TREE}")]}
+    assert receipt.qualify_candidate(REPO,run,[verifier],commit,SOURCE,pp.FILM_LOCAL,2,local_branch="topic")["tree"]==TREE
+    with pytest.raises(ValueError,match="exact branch"):
+        receipt.qualify_candidate(REPO,run,[verifier],commit,SOURCE,pp.FILM_LOCAL,2,local_branch="other")
+    artifact = {"id":456,"name":f"film-local-{SOURCE}-123-2","digest":"sha256:"+"d"*64,
+                "expired":False,"created_at":"2026-01-03T00:01:00Z",
+                "workflow_run":{"id":123,"head_sha":SOURCE,"head_branch":"topic"}}
+    assert receipt.select_artifacts(run,[artifact],SOURCE,pp.FILM_LOCAL)==[artifact]
+    with pytest.raises(ValueError,match="selected branch"):
+        receipt.select_artifacts(run,[dict(artifact,workflow_run=dict(artifact["workflow_run"],head_branch="main"))],
+                                 SOURCE,pp.FILM_LOCAL)

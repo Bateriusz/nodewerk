@@ -311,3 +311,60 @@ emit(event='shutdown',ok=True,fence_retired=True,session_renders=1)"""
     local.save(dest/local.RECEIPT,record)
     with pytest.raises(ValueError,match="statistics"):
         verify.replay(root,doc,anchors,dest,time.monotonic()+5)
+
+
+
+def test_candidate_fhd_receiver_binds_exact_sources_roles_and_all_four_films(tmp_path,monkeypatch):
+    import release_sample_delivery
+    ctx = dict(CTX,plan_id="a"*64)
+    candidate = dict(role=delivery.service.LOCAL_PR_ROLE,pr="228",source_ref="refs/heads/topic",base="b"*40)
+    targets = [dict(id="sample."+slug,kind="sample",shipping_role=delivery.production.FILM_ROLE,
+                    variant_roles=["common"],inputs={"graph":dict(name="graph.nwgraph",blob="3"*40,role="graph")})
+               for slug in local.SLUGS]
+    cfg = {"fixture":"toolchain"}
+    monkeypatch.setattr(delivery,"candidate_targets",lambda ctx:targets)
+    monkeypatch.setattr(release_sample_delivery,"toolchain",lambda *a:cfg)
+    seen = []
+    def verify_sources(repo,target,folder):
+        assert (folder/"source/graph.nwgraph").read_bytes()==target["id"].encode()
+    def verify_facts(facts,*args):
+        assert facts=={"fixture":True}
+    def verify_film(target,folder,profile,row,**kwargs):
+        assert profile==delivery.production.PROFILES[0] and row=={"fixture":True}
+        seen.append(target["id"])
+    monkeypatch.setattr(delivery.production,"verify_sources",verify_sources)
+    monkeypatch.setattr(delivery.production,"verify_build_facts",verify_facts)
+    monkeypatch.setattr(delivery.production,"verify_film",verify_film)
+    monkeypatch.setattr(delivery,"demo_row",lambda dest,slug,target:{"target":target["id"]})
+    for slug,target in zip(local.SLUGS,targets,strict=True):
+        folder = tmp_path/slug
+        (folder/"source").mkdir(parents=True)
+        (folder/"source/graph.nwgraph").write_bytes(target["id"].encode())
+        for name in delivery.ATTACHMENTS:
+            if name==delivery.production.RECEIPT:
+                continue
+            path = folder/name
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes(name.encode())
+        receipt = dict(delivery.candidate_receipt(ctx,candidate,target,cfg),
+                       profiles={"FHD":{"fixture":True}},build_facts={"fixture":True},
+                       files=delivery.production.inventory(folder))
+        local.save(folder/delivery.production.RECEIPT,receipt)
+    def reopen():
+        seen.clear()
+        return delivery.verify_candidate_films(ctx,candidate,tmp_path,time.monotonic()+10)
+    assert reopen()=={"production":candidate,"demos":[{"target":t["id"]} for t in targets]}
+    assert seen==[t["id"] for t in targets]
+    path = tmp_path/local.SLUGS[0]/delivery.production.RECEIPT
+    original = local.read(path)
+    for changes in (dict(candidate=dict(candidate,base="c"*40)),dict(role=delivery.production.ROLE),
+                    dict(source="f"*40),dict(profiles={"QHD":{}}),dict(attempt="2")):
+        local.save(path,dict(original,**changes))
+        with pytest.raises(ValueError):
+            reopen()
+    local.save(path,original)
+    foreign = path.parent/"FHD/foreign.exe"
+    foreign.write_bytes(b"foreign")
+    local.save(path,dict(original,files=delivery.production.inventory(path.parent,excluded=(delivery.production.RECEIPT,))))
+    with pytest.raises(ValueError,match="open or changed candidate film"):
+        reopen()

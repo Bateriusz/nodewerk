@@ -17,6 +17,13 @@ retains the integration and historical delivery contracts.
 | Production | Main update after integration | Current-main registered native demos, Cube and non-fixture release samples. Each independently verified demo download contains FHD, QHD and UHD. |
 | Physical Validation | Existing explicit trusted-main opt-in | Claim-specific actual physical evidence under the physical validation playbook. |
 
+The explicit RTX Artifacts `film-local` PR profile builds the four selected FHD
+candidate films on the authenticated open PR head containing current main.
+It does not require or publish a Production Demos run. Independent offline
+receiving and the applicable physical acceptance gate precede merge; main
+Production Demos remains the separate postmerge shipping authority. See
+[the local handoff contract](film-local.md).
+
 Ordinary updates do not start comprehensive integration, delivery or production.
 An unrelated label must create no `ci.yml` run or skipped `ci-verdict` check.
 Select any compatible legacy `deliver:<profile>` label before the Ready for

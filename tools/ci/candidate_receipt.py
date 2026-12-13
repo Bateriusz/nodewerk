@@ -48,7 +48,7 @@ def _object(value) -> dict:
     return value if isinstance(value, dict) else {}
 
 
-def qualify_candidate(repo, run, jobs, commit, source, profile, attempt):
+def qualify_candidate(repo, run, jobs, commit, source, profile, attempt, *, local_branch="main"):
     """Check GitHub's exact dispatch, source, attempt and successful verifier.
 
     The wrapper run normally remains in progress while this final job executes.
@@ -72,7 +72,7 @@ def qualify_candidate(repo, run, jobs, commit, source, profile, attempt):
              _object(run.get("head_repository")).get("full_name") == repo,
              "foreign repository, event or stale candidate source")
     if profile == FILM_LOCAL:
-        _require(run.get("head_branch") == "main", "film-local verifier must qualify the exact main dispatch")
+        _require(run.get("head_branch") == local_branch, "film-local verifier must qualify the exact branch dispatch")
     _require(_positive(run.get("id")) and _positive(attempt) and
              type(run.get("run_attempt")) is int and run["run_attempt"] == attempt,
              "wrong candidate run attempt")
@@ -131,7 +131,7 @@ def select_artifacts(run: dict, artifacts: list, source: str, profile: str) -> l
         if profile == FILM_LOCAL or "head_sha" in artifact_run:
             _require(artifact_run.get("head_sha") == source, "artifact belongs to a different source")
         if profile == FILM_LOCAL:
-            _require(artifact_run.get("head_branch") == "main", "film-local artifact did not come from main")
+            _require(artifact_run.get("head_branch") == run.get("head_branch", "main"), "film-local artifact did not come from the selected branch")
         selected.append(artifact)
     _require(len({item["id"] for item in selected}) == len(selected), "duplicate artifact identity")
     return selected
@@ -218,9 +218,28 @@ def local_pins(env):
     return pins
 
 
+LOCAL_PR_ROLE = "film-local-pr-fhd.v1"
+
+
 def verify_local_freshness(api, repo, source, production):
     main = api.get("/git/ref/heads/main")
-    _require(_object(main.get("object")).get("sha") == source, "current main advanced before film-local qualification")
+    base = _object(main.get("object")).get("sha")
+    if "pr" in production:
+        number = production["pr"]
+        ref = production["source_ref"]
+        _require(type(number) is str and ACTION_ID.fullmatch(number)
+                 and isinstance(ref, str) and ref.startswith("refs/heads/")
+                 and ref not in ("refs/heads/", "refs/heads/main"), "invalid film-local PR identity")
+        pr = api.get(f"/pulls/{number}")
+        head, target = _object(pr.get("head")), _object(pr.get("base"))
+        _require(pr.get("number") == int(number) and pr.get("state") == "open"
+                 and _object(head.get("repo")).get("full_name") == repo
+                 and _object(target.get("repo")).get("full_name") == repo
+                 and head.get("sha") == source and "refs/heads/" + str(head.get("ref")) == ref
+                 and target.get("ref") == "main" and isinstance(base, str) and SHA.fullmatch(base)
+                 and target.get("sha") == base, "closed, stale, foreign or mismatched film-local PR")
+        return {"role": LOCAL_PR_ROLE, "pr": number, "source_ref": ref, "base": base}
+    _require(base == source, "current main advanced before film-local qualification")
     run = api.get(f"/actions/runs/{production['production_run']}")
     _require(type(run.get("id")) is int and run["id"] == int(production["production_run"])
              and type(run.get("run_attempt")) is int and run["run_attempt"] == int(production["production_attempt"])
@@ -249,7 +268,7 @@ def stream_local_member(stream, limit, expires, destination=None):
     return digest.hexdigest(), length
 
 
-def verify_local_archive(repo, run_id, artifact, pins, open_api, template, expires):
+def verify_local_archive(repo, run_id, artifact, pins, open_api, template, expires, *, candidate=None):
     _require(str(artifact["id"]) == pins["id"] and artifact["digest"] == "sha256:" + pins["archive"],
              "film-local service artifact differs from independent verifier outputs")
     size = artifact.get("size_in_bytes")
@@ -272,6 +291,12 @@ def verify_local_archive(repo, run_id, artifact, pins, open_api, template, expir
                 with archive.open(matched[0]) as member:
                     _require(stream_local_member(member, matched[0].file_size, expires) == (anchor, matched[0].file_size),
                              "film-local archive member differs from its anchor: " + name)
+            if candidate is not None:
+                _require(archive.getinfo("film-local.json").file_size <= 16 * 1024**2,
+                         "oversize film-local candidate index")
+                index = json.loads(archive.read("film-local.json"))
+                _require(index.get("production") == candidate,
+                         "film-local packet was built against a different PR/base")
     return {"name": artifact["name"], "id": artifact["id"], "sha256": digest, "archive_bytes": length,
             "index_sha256": pins["index"], "launcher_sha256": pins["launcher"],
             "url": f"https://github.com/{repo}/actions/runs/{run_id}/artifacts/{artifact['id']}"}
@@ -337,18 +362,22 @@ def main(argv: list[str] | None = None):
         production = plan["film_local"]
         pins = local_pins(os.environ)
         template = LAUNCH_TEMPLATE.read_bytes()
-        verify_local_freshness(api, repo, args.source, production)
+        candidate = verify_local_freshness(api, repo, args.source, production)
     run = api.get(f"/actions/runs/{run_id}")
     _require(run.get("id") == run_id, "API returned another run")
     jobs = api.all_items(f"/actions/runs/{run_id}/attempts/{attempt}/jobs", "jobs")
     commit = api.get("/git/commits/" + args.source)
-    decision = qualify_candidate(repo, run, jobs, commit, args.source, args.profile, attempt)
+    local_branch = production["source_ref"].removeprefix("refs/heads/") if is_local and "pr" in production else "main"
+    decision = qualify_candidate(repo, run, jobs, commit, args.source, args.profile, attempt,
+                                 local_branch=local_branch)
     artifacts = api.all_items(f"/actions/runs/{run_id}/artifacts", "artifacts")
     selected = select_artifacts(run, artifacts, args.source, args.profile)
     if is_local:
         _require(decision["tree"] == plan["tree"], "film-local verifier used a different checkout tree")
-        records = [verify_local_archive(repo, run_id, selected[0], pins, api.open, template, expires)]
-        verify_local_freshness(api, repo, args.source, production)
+        records = [verify_local_archive(repo, run_id, selected[0], pins, api.open, template, expires,
+                                        candidate=candidate)]
+        _require(verify_local_freshness(api, repo, args.source, production) == candidate,
+                 "film-local candidate changed during final receipt")
     else:
         records = verify_archives(repo, run_id, selected, api.open)
     receipt = {"schema": "candidate-artifacts-verified.v1", "role": "candidate-artifacts-verified.v1",
@@ -362,6 +391,8 @@ def main(argv: list[str] | None = None):
                "artifacts": records}
     if is_local:
         receipt["film_local"] = {"plan": plan["id"], **production, "operator_launch": LOCAL_LAUNCH_HOLD}
+        if candidate is not None:
+            receipt["film_local"]["candidate"] = candidate
         local_summary(Path("film-local-summary.md"), receipt)
     _write_receipt(args.output, receipt)
     if not is_local and os.environ.get("GITHUB_STEP_SUMMARY"):

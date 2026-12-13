@@ -1,6 +1,6 @@
 # Private local RTX observation
 
-**Wait for the coordinator’s handoff in the original conversation.** The RTX Artifacts summary identifies one authenticated offline ZIP and shows **HOLD** pending a separate comparison with the two original gallery packages. The receipt gives the integrated main revision, workflow run and attempt. A failed, superseded or unverified packet cannot authorize this observation.
+**Wait for the coordinator’s handoff in the original conversation.** The RTX Artifacts summary identifies one authenticated offline ZIP and shows **HOLD** pending a separate comparison with the two original gallery packages. The receipt gives the exact PR candidate (or explicitly requested main revision), workflow run and attempt. A failed, superseded or unverified packet cannot authorize this observation.
 
 ## Run on your Windows computer
 
@@ -15,17 +15,25 @@ The collector never uploads results. It requires no runner, checkout, installed 
 
 ## Operator and receiver
 
-This opt-in path uses the existing RTX Artifacts manual workflow, the successful same-source Production run and its four final independently verified three-resolution artifacts. The handoff keeps the original unmodified FHD player, package, composition and receipt for each film. The ordinary Production run remains the authority for all extents. The Release setup builds the probe, Studio reader, graph helper and shader headers separately.
+This opt-in path uses the existing RTX Artifacts manual workflow **before merge**. Select the current head of an open same-repository PR targeting main, with the current main base included in that head. Leave Production run/attempt and historical qualification inputs blank. The same Windows owner builds only the four ordinary FHD films, using one shared Release build directory; the independent Linux receiver verifies their exact Git inputs, receipts, build facts, source-derived packages, PE embedding and applicable shader programs. The candidate receipts explicitly identify the PR, branch, base, source, run and attempt and are not production publications.
 
-Before authorizing a local run, independently authenticate the current main commit, successful Production attempt, complete RTX workflow and current candidate receipt. Match the service archive, index, launcher and tracked template. Compare `pair/stock/scene.nwp` to the preserved R3 stock input and `pair/selected/scene.nwp` to the preserved selected input byte for byte. Missing evidence, a stale attempt or either mismatch keeps the handoff on hold. Retain the current packet unchanged and investigate. Keep historical commitments and diagnostics private.
+The existing main-only compatibility path can instead consume the four final, independently verified three-resolution publications from one successful exact same-main Production attempt. Ordinary Production Demos remains the postmerge shipping authority for all extents; no candidate result substitutes for its publications. In both paths the separate Release setup builds the probe, Studio reader, graph helper and shader headers.
+
+Before authorizing a local run, independently authenticate the still-open PR/head/base or the current main and selected successful Production attempt, complete RTX workflow and current candidate receipt. Match the service archive, index, launcher and tracked template. Compare `pair/stock/scene.nwp` to the preserved R3 stock input and `pair/selected/scene.nwp` to the preserved selected input byte for byte. Missing evidence, a stale attempt or either mismatch keeps the handoff on hold. Retain the current packet unchanged and investigate. Keep historical commitments and diagnostics private.
 
 Only after recording the source, run, attempt and both successful matches, the coordinator uses `candidate_receipt.local_command` with the verified template, source, run, attempt and the three authenticated pins. Send that one complete command privately with the verified download link. Hosted results do not establish physical acceptance.
 
 ```sh
+# Normal premerge candidate:
+gh workflow run rtx-artifacts.yml --ref "$PR_BRANCH" -f profile=film-local -f source="$PR_HEAD_SHA" -f pr="$PR_NUMBER"
+
+# Optional compatibility path after integration:
 gh workflow run rtx-artifacts.yml --ref main -f profile=film-local -f source="$MAIN_SHA" -f pr=0 -f production_run="$PRODUCTION_RUN" -f production_attempt="$PRODUCTION_ATTEMPT"
 ```
 
-The dispatch alone does not qualify a packet. Wait for successful completion of all owners, including the Linux program replay and final authenticated receipt. The explicit PR-only selector `tests/test_ci_film_local_windows.py::test_release_and_choice_windows` uses nonrendering fixtures. It cannot certify Production attachments or a physical adapter.
+The dispatch alone does not qualify a packet. Wait for successful completion of all owners, including the Linux program replay and final authenticated receipt. The explicit PR-only selector `tests/test_ci_film_local_windows.py::test_release_and_choice_windows` uses nonrendering fixtures. It cannot certify the four candidate films or a physical adapter.
+
+For PR #228, retain the integration gate until the owner runs the authenticated candidate packet and the independent private receiver validates the applicable physical observations. No required PR CI, review, owner integration authority or original-package comparison is waived. A changed head or base requires fresh qualification. After integration verify the actual merged tree equals the physically validated candidate tree; ordinary Production Demos then publishes the shipping catalog. Keep any unverified fidelity or performance claims open.
 
 On an independently trusted checkout of the qualified revision, use the three pins from the candidate receipt, the original ZIP and the private return. For an indexed choice, also pass `--prior` with the original inventory-only return.
 

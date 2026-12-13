@@ -217,9 +217,18 @@ def nw23_policy(event,raw):
             and (pr.get("base") or {}).get("ref")=="main")
 
 
-def film_local_selection(production_run, production_attempt):
-    if not all(type(value) is str and ACTION_ID.fullmatch(value) for value in (production_run, production_attempt)):
-        raise ValueError("film-local requires canonical Production run and attempt IDs")
+def film_local_selection(production_run, production_attempt, *, pr="0", source_ref="refs/heads/main"):
+    if type(pr) is not str or type(source_ref) is not str:
+        raise ValueError("invalid film-local source selection")
+    if pr != "0":
+        if (not ACTION_ID.fullmatch(pr) or not source_ref.startswith("refs/heads/")
+                or source_ref in ("refs/heads/", "refs/heads/main")
+                or production_run != "" or production_attempt != ""):
+            raise ValueError("film-local PR requires its branch and no Production inputs")
+        return {"pr": pr, "source_ref": source_ref, "targets": list(FILM_LOCAL_TARGETS)}
+    if source_ref != "refs/heads/main" or not all(type(value) is str and ACTION_ID.fullmatch(value)
+                                                  for value in (production_run, production_attempt)):
+        raise ValueError("film-local main requires canonical Production run and attempt IDs")
     return {"production_run": production_run, "production_attempt": production_attempt,
             "targets": list(FILM_LOCAL_TARGETS)}
 
@@ -234,8 +243,9 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
     if profile == FILM_LOCAL:
         if (event != "workflow_dispatch" or paths or base is not None or bad_diff or nw23_head or legacy_demo
                 or type(film_local) is not dict or film_local != film_local_selection(
-                    film_local.get("production_run"), film_local.get("production_attempt"))):
-            raise ValueError("film-local requires an exact current main dispatch and its fixed target manifest")
+                    film_local.get("production_run", ""), film_local.get("production_attempt", ""),
+                    pr=film_local.get("pr", "0"), source_ref=film_local.get("source_ref", "refs/heads/main"))):
+            raise ValueError("film-local requires an exact candidate dispatch and its fixed target manifest")
     elif film_local is not None:
         raise ValueError("Production selection is reserved for film-local")
     # Neutral authored content does not broaden or replace historical products.
@@ -480,15 +490,17 @@ def observed_film_local(event, source, raw, env):
     inputs = raw.get("inputs") if isinstance(raw, dict) else None
     caller_repository = raw.get("repository") if isinstance(raw, dict) else None
     repository = env.get("GITHUB_REPOSITORY", "")
+    source_ref = env.get("GITHUB_REF", "")
     if (event != "workflow_dispatch" or type(inputs) is not dict or inputs.get("profile") != FILM_LOCAL
             or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository)
-            or env.get("GITHUB_WORKFLOW_REF") != f"{repository}/{FILM_LOCAL_CALLER}@refs/heads/main"
-            or env.get("GITHUB_REF") != "refs/heads/main" or source != env.get("GITHUB_SHA")
+            or env.get("GITHUB_WORKFLOW_REF") != f"{repository}/{FILM_LOCAL_CALLER}@{source_ref}"
+            or not source_ref.startswith("refs/heads/") or source != env.get("GITHUB_SHA")
             or type(caller_repository) is not dict or caller_repository.get("full_name") != repository
             or inputs.get("source") != source
-            or inputs.get("pr", "0") != "0" or inputs.get("qualified_run", "") != ""):
-        raise ValueError("film-local is restricted to the exact current-main RTX Artifacts dispatch")
-    return film_local_selection(inputs.get("production_run"), inputs.get("production_attempt"))
+            or inputs.get("qualified_run", "") != ""):
+        raise ValueError("film-local is restricted to an exact RTX Artifacts branch dispatch")
+    return film_local_selection(inputs.get("production_run", ""), inputs.get("production_attempt", ""),
+                                pr=inputs.get("pr", "0"), source_ref=source_ref)
 
 def facts():
     """Trusted runner trigger, not a caller-provided plan or a job output."""
@@ -530,7 +542,7 @@ def facts():
         event=os.environ["EVENT"];expected=os.environ["EXPECTED_SHA"];base=os.environ.get("BASE_SHA") or None
         head=os.environ.get("PR_HEAD_SHA") or None;profile=os.environ.get("PROFILE") or "none"
         if profile in (FILM_LOCAL, "deliver:" + FILM_LOCAL):
-            raise ValueError("film-local requires the original exact current-main RTX dispatch")
+            raise ValueError("film-local requires the original exact RTX branch dispatch")
     if event not in EVENTS or not SHA.fullmatch(expected):raise ValueError("unsupported trigger or expected source")
     if event=="pull_request":
         profile=profile.removeprefix("deliver:") if profile.startswith("deliver:") else "none"

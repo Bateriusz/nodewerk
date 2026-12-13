@@ -366,18 +366,20 @@ def read_film(target, root):
     return document, composition.read(document)
 
 
-def build_film(repo, plan, target, out, work, dxc):
+def build_film(repo, plan, target, out, work, dxc, *, profiles_to_build=None,
+               shared_build=None, run_export=None):
     from ci import release_inputs
+    run_export = subprocess.run if run_export is None else run_export
     read_film(target, out)  # Reject unclosed/missing editable sources before linking.
-    build = work / "shared-film-build"
+    build = work / "shared-film-build" if shared_build is None else shared_build
     profiles = {}
     build_facts = None
-    for profile in PROFILES:
+    for profile in PROFILES if profiles_to_build is None else profiles_to_build:
         player = work / profile["name"] / "nodewerk-player.exe"
         player.parent.mkdir()
-        subprocess.run([sys.executable, str(repo / "tools/nodewerkc.py"), "export",
-                        str(film_source(target, out)), str(player), "--render-profile", profile["render_profile"],
-                        "--dxc", str(dxc), "--film-build-dir", str(build)], cwd=repo, check=True)
+        run_export([sys.executable, str(repo / "tools/nodewerkc.py"), "export",
+                    str(film_source(target, out)), str(player), "--render-profile", profile["render_profile"],
+                    "--dxc", str(dxc), "--film-build-dir", str(build)], cwd=repo, check=True)
         exported = player.with_suffix(".export")
         for source, name in ((player, "nodewerk-player.exe"), (exported / "film.nwp", "film.nwp"),
                              (exported / "composition.json", "composition.json")):

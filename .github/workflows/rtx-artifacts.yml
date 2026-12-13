@@ -20,11 +20,11 @@ name: RTX Artifacts
         type: string
         default: ''
       production_run:
-        description: Exact successful Production run on current main (film-local only)
+        description: Optional main-only film-local Production run (leave blank for a PR candidate)
         type: string
         default: ''
       production_attempt:
-        description: Exact current attempt of that Production run (film-local only)
+        description: Current attempt of the optional main-only Production run (blank for a PR candidate)
         type: string
         default: ''
 permissions:

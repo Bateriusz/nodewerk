@@ -48,14 +48,14 @@ def context(plan):
                 attempt=os.environ["GITHUB_RUN_ATTEMPT"], pair=local.PAIR)
 
 
-def required_run(api, ctx, production_id=None):
+def required_run(api, ctx, production_id=None, *, branch="main"):
     push = production_id is not None
     run,attempt = production_id if push else (ctx["run"],ctx["attempt"])
     record = api.get("/actions/runs/"+run)
     need(exact(record["id"],int(run)) and exact(record["run_attempt"],int(attempt))
          and record["event"] == ("push" if push else "workflow_dispatch")
          and record["path"] == (DISTRIBUTION if push else WORKFLOW)
-         and record["head_sha"] == ctx["source"] and record["head_branch"]=="main"
+         and record["head_sha"] == ctx["source"] and record["head_branch"]==branch
          and record["head_repository"]["full_name"]==record["repository"]["full_name"]==ctx["repository"]
          and (not push or (record["status"]=="completed" and record["conclusion"]=="success")),
          "unqualified workflow, source or attempt")
@@ -103,7 +103,17 @@ def selected_production(api, ctx, identity, deadline):
     return selected
 
 
-def recheck(api,ctx,identity,deadline):
+def recheck(api,ctx,identity,deadline,*,selection=None):
+    if selection is not None and "pr" in selection:
+        candidate = service.verify_local_freshness(api,ctx["repository"],ctx["source"],selection)
+        required_run(api,ctx,branch=candidate["source_ref"].removeprefix("refs/heads/"))
+        head = api.get("/git/commits/"+ctx["source"])
+        need(head["sha"]==ctx["source"] and head["tree"]["sha"]==ctx["tree"],"wrong candidate tree")
+        # A PR candidate must include the current base. Otherwise its artifacts
+        # are not the prospective integrated content; rebase and requalify.
+        production.git(ROOT,"merge-base","--is-ancestor",candidate["base"],ctx["source"])
+        remaining(deadline)
+        return candidate
     required_run(api,ctx,identity)
     required_run(api,ctx)
     need(api.get("/git/ref/heads/main")["object"]["sha"]==ctx["source"],"superseded main")
@@ -190,6 +200,98 @@ def verify_native_tools(folder, release):
          and all(sha(Path(path))==release["tools"]["CMAKE_CXX_COMPILER"] for path in candidates),
          "wrong Release compiler or linker")
     return entries
+
+
+def candidate_targets(ctx):
+    """The same registered sources, but only the four explicit FHD films."""
+    catalog = {t["id"]: t for t in production.catalog(ROOT,ctx["source"])}
+    targets = [catalog["sample."+slug] for slug in local.SLUGS]
+    need(all(t["kind"]=="sample" and t["shipping_role"]==production.FILM_ROLE
+             and t["variant_roles"]==["common"] for t in targets),"unexpected candidate film roles")
+    production.verify_checkout_sources(ROOT,targets)
+    return targets
+
+
+def candidate_receipt(ctx,candidate,target,toolchain):
+    return dict(version=1,role=service.LOCAL_PR_ROLE,state="unqualified-build-input",
+                scope=production.SCOPE,candidate=candidate,plan=ctx["plan_id"],target=target,
+                toolchain=toolchain,**{k:ctx[k] for k in ("source","tree","repository","run","attempt")})
+
+
+def build_candidate_films(ctx,selection,scratch,deadline):
+    """Stage exact PR inputs; reuse one ordinary FHD CMake build across films."""
+    import debris_retained_geometry as guard
+    import focused_native_setup as focused
+    import runner_budget
+    from release_sample_delivery import toolchain
+
+    info = read(INPUT/"inputs.json")
+    candidate = info["binding"]["production"]
+    need(exact(info["context"],ctx) and candidate["role"]==service.LOCAL_PR_ROLE
+         and candidate["pr"]==selection["pr"] and candidate["source_ref"]==selection["source_ref"]
+         and set(info)=={"context","binding","seconds"}, "wrong candidate input stage")
+    need(not (INPUT/"production").exists(),"refusing reused candidate outputs")
+    dest = INPUT/"production"
+    dest.mkdir()
+    dxc = Path(shutil.which("dxc.exe")).resolve(strict=True)
+    env = runner_budget.child_environment(runner_budget.hosted_build_slots())
+    profile = production.PROFILES[0]
+    cfg = toolchain(ROOT,ctx["source"])
+    build = scratch/"shared-film-build"
+    work = guard.Deadline(deadline-20,"candidate FHD builds")
+    cleanup = guard.Deadline(deadline,"candidate FHD retirement")
+    demos = []
+    for slug,target in zip(local.SLUGS,candidate_targets(ctx),strict=True):
+        started = phase("candidate FHD "+slug)
+        out = dest/slug
+        out.mkdir()
+        production.stage_sources(ROOT,target,out)
+        folder = scratch/slug
+        folder.mkdir()
+
+        def run_export(argv, *, cwd, check):
+            need(check is True,"unchecked candidate export")
+            focused.setup_command(work,cleanup,argv,cwd=cwd,log=scratch/(slug+".log"),
+                                  timeout=work.remaining("build "+slug),env=env)
+
+        rows,facts = production.build_film(ROOT,ctx,target,out,folder,dxc,
+            profiles_to_build=(profile,),shared_build=build,run_export=run_export)
+        production.verify_build_facts(facts,ctx,ROOT)
+        record = dict(candidate_receipt(ctx,candidate,target,cfg),profiles=rows,build_facts=facts,
+                      files=production.inventory(out))
+        production.write_new(out,production.RECEIPT,production.encode(record))
+        demos.append(demo_row(out,slug,target))
+        stop("candidate FHD "+slug,started,work.expires)
+    info["binding"]["demos"] = demos
+    info["files"] = local.files(dest,local.INDEX,work.expires)
+    save(INPUT/"inputs.json",info)
+
+
+def verify_candidate_films(ctx,candidate,root,deadline):
+    """Independently reopen the exact FHD source, PE, package and shader roles."""
+    from release_sample_delivery import toolchain
+    need({p.name for p in root.iterdir()}==set(local.SLUGS),"wrong candidate film inventory")
+    cfg = toolchain(ROOT,ctx["source"])
+    demos = []
+    for slug,target in zip(local.SLUGS,candidate_targets(ctx),strict=True):
+        started = phase("independent FHD "+slug)
+        folder = production.ordinary_root(root/slug)
+        record = read(folder/production.RECEIPT)
+        expected = candidate_receipt(ctx,candidate,target,cfg)
+        need(set(record)=={*expected,"profiles","build_facts","files"}
+             and exact({k:record[k] for k in expected},expected),"wrong candidate film receipt")
+        files = production.inventory(folder,excluded=(production.RECEIPT,))
+        names = {"source/"+e["name"] for e in target["inputs"].values()}
+        names.update(path for path in ATTACHMENTS if path!=production.RECEIPT)
+        need(set(files)==names and exact(files,record["files"]),"open or changed candidate film")
+        production.verify_sources(ROOT,target,folder)
+        production.verify_build_facts(record["build_facts"],ctx,ROOT)
+        need(set(record["profiles"])=={"FHD"},"candidate must contain only FHD")
+        production.verify_film(target,folder,production.PROFILES[0],record["profiles"]["FHD"],
+                               sampled_remaining=remaining(deadline))
+        demos.append(demo_row(folder,slug,target))
+        stop("independent FHD "+slug,started,deadline)
+    return {"production":candidate,"demos":demos}
 
 
 def version_rule_hashes(root):
@@ -465,22 +567,37 @@ def verify_packet(packet,ctx,binding,production_root,anchors,deadline):
     pair_replay(packet/"pair",deadline)
 
 
-def receive(api,ctx,identity,scratch,started):
+def receive(api,ctx,identity,scratch,started,*,selection=None):
     download_end = started+180
-    packet_run = required_run(api,ctx)
+    candidate = None
+    if selection is not None and "pr" in selection:
+        candidate = recheck(api,ctx,identity,download_end,selection=selection)
+    branch = candidate["source_ref"].removeprefix("refs/heads/") if candidate else "main"
+    packet_run = required_run(api,ctx,branch=branch)
     items = api.all_items("/actions/runs/"+ctx["run"]+"/artifacts","artifacts")
     record = artifact(packet_run,items,f"film-local-{ctx['source']}-{ctx['run']}-{ctx['attempt']}")
     anchors = {key:os.environ["FILM_LOCAL_"+key.upper()] for key in ("id","archive","index","launcher")}
     need(str(record["id"])==anchors["id"] and record["sha256"]==anchors["archive"]
          and all(shared.HEX64.fullmatch(anchors[k]) for k in ("index","launcher")),"wrong uploaded packet")
     packet = download(api,record,scratch,download_end)
-    production_root = scratch/"production"
-    binding = inputs(api,ctx,identity,scratch,production_root,download_end)
-    stage = phase("independent Linux packet verification")
-    end = min(started+420,stage+240)
+    if candidate is None:
+        production_root = scratch/"production"
+        binding = inputs(api,ctx,identity,scratch,production_root,download_end)
+        stage = phase("independent Linux packet verification")
+        end = min(started+420,stage+240)
+    else:
+        stage = phase("independent Linux packet verification")
+        end = min(started+1180,stage+1000)
+        production_root = packet/"production"
+        # Verify the authenticated index and exact identity before expensive
+        # independent source/PE/program checks. Never execute packet contents.
+        doc = local.verify(packet,anchors["index"],end-20)
+        need(exact({k:doc[k] for k in ctx},ctx)
+             and exact(doc["production"],candidate),"wrong candidate packet identity")
+        binding = verify_candidate_films(ctx,candidate,production_root,end-260)
     api.expires = end
     verify_packet(packet,ctx,binding,production_root,anchors,end-20)
-    recheck(api,ctx,identity,end)
+    need(exact(recheck(api,ctx,identity,end,selection=selection),candidate),"candidate changed during verification")
     stop("independent Linux packet verification",stage,end)
     return anchors
 
@@ -497,34 +614,48 @@ def dispatch(mode):
     selection = plan["film_local"]
     need(plan["delivery"]=="film-local" and os.environ["GITHUB_REPOSITORY"]==REPOSITORY
          and selection["targets"]==["sample."+slug for slug in local.SLUGS],"wrong authenticated scope")
-    identity = selection["production_run"], selection["production_attempt"]
+    is_candidate = "pr" in selection
+    identity = None if is_candidate else (selection["production_run"],selection["production_attempt"])
     rechecking = os.environ.get("FILM_LOCAL_RECHECK")=="1"
-    end = start+(20 if rechecking else {"inputs":160,"build":760,"receive":180}[mode])
-    if mode!="build":
+    end = start+(20 if rechecking else {"inputs":160,"build":760,"receive":180,"candidate-films":1180}[mode])
+    if mode not in ("build","candidate-films"):
         need(token,"missing API credential")
         api = service.GitHubAPI(REPOSITORY,token,expires=end)
     del token
     if rechecking:
         need(mode=="inputs","invalid pre-upload caller")
         doc = read(PACKET/local.INDEX)
-        need(exact({k:doc[k] for k in ctx},ctx) and
-             (doc["production"]["run"],doc["production"]["attempt"])==identity,
-             "wrong pre-upload binding")
-        recheck(api,ctx,identity,end)
+        need(exact({k:doc[k] for k in ctx},ctx),"wrong pre-upload source")
+        candidate = recheck(api,ctx,identity,end,selection=selection)
+        if is_candidate:
+            need(exact(doc["production"],candidate),"wrong pre-upload candidate binding")
+        else:
+            need((doc["production"]["run"],doc["production"]["attempt"])==identity,
+                 "wrong pre-upload Production binding")
         stop("pre-upload recheck",start,end)
         return
     with tempfile.TemporaryDirectory(prefix="nw114-") as directory:
         scratch = Path(directory).resolve()
         if mode=="inputs":
             INPUT.mkdir(parents=True)
-            binding = inputs(api,ctx,identity,scratch,INPUT/"production",end)
-            table = local.files(INPUT/"production",local.INDEX,end)
-            save(INPUT/"inputs.json",dict(context=ctx,binding=binding,files=table,seconds=stop(mode,start,end)))
+            if is_candidate:
+                candidate = recheck(api,ctx,identity,end,selection=selection)
+                save(INPUT/"inputs.json",dict(context=ctx,binding={"production":candidate},
+                                             seconds=stop(mode,start,end)))
+            else:
+                binding = inputs(api,ctx,identity,scratch,INPUT/"production",end)
+                table = local.files(INPUT/"production",local.INDEX,end)
+                save(INPUT/"inputs.json",dict(context=ctx,binding=binding,files=table,seconds=stop(mode,start,end)))
+            return
+        if mode=="candidate-films":
+            need(is_candidate,"candidate FHD build requires PR selection")
+            build_candidate_films(ctx,selection,scratch,end)
+            stop(mode,start,end)
             return
         if mode=="build":
             anchors = build(ctx,scratch,end)
         else:
-            anchors = receive(api,ctx,identity,scratch,start)
+            anchors = receive(api,ctx,identity,scratch,start,selection=selection)
     with Path(os.environ["GITHUB_OUTPUT"]).open("a",encoding="utf-8") as file:
         for key,value in anchors.items():
             print(f"{key}={value}",file=file)
@@ -532,7 +663,7 @@ def dispatch(mode):
 
 if __name__=="__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode",choices=("inputs","build","receive"))
+    parser.add_argument("mode",choices=("inputs","candidate-films","build","receive"))
     mode = parser.parse_args().mode
     try:
         dispatch(mode)
