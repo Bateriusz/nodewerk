@@ -1,8 +1,8 @@
 # The Night Register · In Walks Barbarella
 
 **Current art pass:** [New atompunk opening and locale plates](RETROFUTURE.md)
-show the rebuilt sets, lighting and opening lenses. Narrative timing and the original score are unchanged.
-The storyboard and extracts below document the prior cut, not the new opening.
+show the rebuilt sets, lighting and newly cut camera plan across all ten chapters. Narrative timing and the original score are unchanged.
+The older storyboard and extracts below document the prior direction, not the current camera cut.
 
 A complete **3:47.904** original Art Deco space-opera film. The mothership is seen through its brass navigation instrument; a turquoise transit signal places Barbarella in a hotel. The crested guest slips through the violet arcade of his own accord. When she follows, his prism reverses the encounter. One continuous procedural score drives the picture; the music does not rewind when the image does.
 

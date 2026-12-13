@@ -86,9 +86,35 @@ class BarbarellaSample(unittest.TestCase):
         expected = [('orchid_lounge',1944000),('after_the_threshold',7788000)]
         self.assertEqual([(frame['chapter'],frame['tick']) for frame in row['readings']],expected)
         for frame in row['readings']:
-            chapter = HERE / (frame['chapter']+'.nwgraph')
-            self.assertEqual(frame['candidate_graph_sha256'],project.SHA(chapter.read_bytes()))
+            pins = {
+                'orchid_lounge': 'f46c1e7bf758904b4c97635b07fffb97b6afd0b46fdb972293e0781a2562d0cf',
+                'after_the_threshold': 'b5a6417e36e893f5498ba89ce89fc7dbd021e83b13c09b0d094e61924cd0a346',
+            }
+            # This receipt is now the pre-recut camera baseline, not a current render.
+            self.assertEqual(frame['candidate_graph_sha256'],pins[frame['chapter']])
             self.assertNotEqual(frame['baseline_rgb_sha256'],frame['candidate_rgb_sha256'])
+
+    def test_recut_receipt_binds_the_nine_editable_camera_sources(self):
+        manifest = json.loads((HERE/'delivery.json').read_bytes())
+        figure = 'evidence/recut-comparison.png'
+        record = 'evidence/recut-comparison.json'
+        motion = 'evidence/recut-crest.webp'
+        self.assertTrue({figure,record,motion}.issubset(manifest['evidence']))
+        r = json.loads((HERE/record).read_bytes())
+        self.assertEqual(r['comparison_sha256'],project.SHA((HERE/figure).read_bytes()))
+        self.assertEqual(r['crest_motion']['sha256'],project.SHA((HERE/motion).read_bytes()))
+        self.assertEqual(r['soundtrack_sha256'],project.SCORE_SHA)
+        self.assertEqual(r['score_end'],project.END)
+        self.assertEqual(set(r['scenes']),set(project.CHAPTERS[1:]))
+        self.assertEqual(r['crest_motion']['frame_ticks'],list(range(6691680,6787681,9600)))
+        self.assertEqual(r['crest_motion']['crest_cue'],project.CUES['independent_exit'])
+        self.assertEqual(sum(m['baseline_cut']!=m['candidate_cut'] for m in r['scenes'].values()),8)
+        self.assertTrue(all(x['baseline_rgb_sha256']!=x['candidate_rgb_sha256'] for x in r['stills']))
+        for chapter,meta in r['scenes'].items():
+            graph=(HERE/(chapter+'.nwgraph')).read_bytes()
+            self.assertEqual(meta['candidate_graph_sha256'],project.SHA(graph))
+            self.assertEqual(len(meta['shots']),2)
+            self.assertGreater(meta['preserved_objects'],0)
 
     def test_archived_motion_witnesses_span_real_story_beats(self):
         manifest = json.loads((HERE/'delivery.json').read_bytes())

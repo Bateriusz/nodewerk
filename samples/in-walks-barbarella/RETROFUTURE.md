@@ -22,13 +22,25 @@ totem carry the aftermath and closing. The new geometries are individually
 editable in the child scenes. Skin, fabric and surface response share the
 new art direction across chapters.
 
-Outside the new opening, this revision retains the existing narrative
-keyframes, camera paths and transport. The shoe-contact runner, actor
-positions, exact cue crossings and accepted score are unchanged. This is
-a staged rebuild, not a final photoreal cast or a complete from-scratch
-replacement. The skin uses layered silhouette and geometric eyelid detail,
-not skin subsurface scattering or an imported face.
+The sequel pass re-cuts the other nine chapters as well: eighteen original
+camera setups, with eight new internal cuts. The arrival drops from above
+the pressure seal; the Leaf changes viewing axis before the hinge releases;
+the Orchid room tracks across both booths, then singles out the guest from
+his far flank. The Mercury reply changes angle at its original cue. Still
+Life approaches the clock, locks the new profile camera for the hold and
+reverse return, then draws off. The Arcade crosses from the stationary
+witness to a low moving reveal of the crest; the reversal holds on the
+prism, then the lens falls with the heroine. A floor-height glove shot gives
+way to a receding blue room. The register follows the guest and leaves him
+and the enamel totem at screen right under the original closing titles.
 
+These are new compositions and camera paths, not new actor choreography.
+The actor and effect tracks, cue crossings, shoe-contact runner, all chapter
+boundaries and approved recording-free score are unchanged. The preserved
+hold and reverse use the same presentation-clock plateau in the new camera.
+The skin uses layered silhouette and geometric eyelid detail, not skin
+subsurface scattering or an imported face. This is not a photoreal cast or
+final artistic acceptance.
 
 Period references are technical and compositional, not included assets:
 [NASA's Mercury main instrument panel](https://www.nasa.gov/history/diagrams/mercury.html)
@@ -66,11 +78,26 @@ python compare_opening.py /tmp/astrolabe-prior.nwgraph astrolabe.nwgraph opening
 ```
 
 The [paired locale plate](evidence/locale-comparison.png) and
-[raw-source receipt](evidence/locale-comparison.json) compare the lounge
-and counterlight at matched soundtrack times. These are compact CPU witnesses
-for direction and composition, not full resolution or motion acceptance.
-Use `compare_locales.py` with the two relevant old graphs extracted from the
-same pinned baseline into a single folder.
+[raw-source receipt](evidence/locale-comparison.json) are historical now:
+their newer column documents the set/light pass at `b66ec2c7`, before
+this camera pass. Use the [new matched coverage](evidence/recut-comparison.png),
+[uncut crest excerpt](evidence/recut-crest.webp), and
+[recut receipt](evidence/recut-comparison.json) to judge the camera revisions.
+The stills are rendered at the same score sample in each arm. The moving
+excerpt uses eleven 80×45 source renders at 5 Hz spanning the unaltered
+crest cue, with no interpolation or imported imagery. These are CPU
+directional checks, not native frame pacing or full-film review.
+`compare_recut.py` reproduces them from the two exact graph folders.
+
+**Future indexed cage option.** NW-58's [indexed cage](https://github.com/Bateriusz/nodewerk/blob/main/docs/nw06-indexed-cage.md)
+can author smooth closed outlines with separately controlled normal fans:
+a potential basis for smoother jaw, ear or costume geometry in a future
+raster candidate. Its closed polygon topology and immutable initialization
+buffers lower to grouped raster v5; they are not an editable replacement
+for the current SDF head, skin shading, compound animation tracks or
+skinning. A raster redesign would need a separate source/pose/lighting
+prototype, transition checks and optional ray-path compatibility evaluation.
+No NW-58 operator is deployed in this recut.
 
 Open the editable master in Studio or use the unchanged build commands in
 [README](README.md). The optional Common/inline-DXR player comparison stays

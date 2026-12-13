@@ -27,7 +27,8 @@
     "test_barbarella_project.py",
     "verify_roundtrip.py",
     "compare_opening.py",
-    "compare_locales.py"
+    "compare_locales.py",
+    "compare_recut.py"
   ],
   "evidence": [
     "evidence/authoring.json",
@@ -46,6 +47,9 @@
     "evidence/opening-comparison.png",
     "evidence/opening-comparison.json",
     "evidence/locale-comparison.json",
-    "evidence/locale-comparison.png"
+    "evidence/locale-comparison.png",
+    "evidence/recut-comparison.png",
+    "evidence/recut-comparison.json",
+    "evidence/recut-crest.webp"
   ]
 }
