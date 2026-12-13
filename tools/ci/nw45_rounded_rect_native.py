@@ -358,8 +358,13 @@ def observer_source(source):
     return document, program
 
 
-def replay_package(raw, source, dxc, stage):
-    """Resolve roles from the saved graph, then bind decoded wire and fresh DXIL."""
+def replay_package(raw, source, dxc, stage, *, expected_dxc_version=None):
+    """Reassemble stock source roles; optionally verify bytes with pinned DXC.
+
+    The independent Linux consumer authenticates the Windows producer receipt
+    separately and only uses already validated package DXIL as opaque bytes.
+    It does not execute the delivered reader, DXIL or a Windows compiler.
+    """
     document, program = observer_source(source)
     atlas = whole.overlay_atlas(program, EXTENT, observer=True)
     resources, params, init, frame, root, shaders, _ = whole.lower_program(
@@ -380,7 +385,12 @@ def replay_package(raw, source, dxc, stage):
         need({"#define RAY_SAMPLES 1", "#define TONEMAP_ENABLED 0", "#define BLOOM_GAIN 0.0"}
              <= set(primary.hlsl.splitlines()), "swatch source did not lower to the direct linear control")
     package = nwp.decode_package(raw, allow_dev=False)
-    version = compiler.query_dxc_version(str(dxc))
+    if dxc is None:
+        from production_distribution import pinned_dxc_version
+        version = pinned_dxc_version(package.capability)
+    else:
+        version = compiler.query_dxc_version(str(dxc))
+    need(expected_dxc_version is None or expected_dxc_version == version, "observer package DXC differs from the observed reader setup")
     need(package.capability.profile_id == nwp.COMMON_PROFILE_ID and
          package.capability.toolchain_dxc_version == version and
          package.capability.toolchain_identity == f"dxc:{version}" and
@@ -388,12 +398,20 @@ def replay_package(raw, source, dxc, stage):
          nwp.encode_package(package) == raw and (list(package.resources), list(package.parameters),
          list(package.initialization), list(package.frame), list(package.root_signatures), package.audio_song) ==
          (resources, params, init, frame, [root], program.score), "observer package differs from source lowering")
-    stage.mkdir()
     records = []
+    if dxc is not None:
+        stage.mkdir()
     for i, (shader, stored) in enumerate(zip(shaders, package.shaders, strict=True), 1):
-        result = compiler.compile_generated_shader(shader, stage/f"replay-{i}.dxil", dxc_executable=str(dxc),
-                                                   pinned_dxc_version=compiler.load_pinned_dxc_version(ROOT))
-        need(stored == nwp.ShaderRecord(i, shader.entry_point, shader.target, result["blob"], 1, whole.FAMILY,
+        if dxc is None:
+            validation = compiler.validate_dxil_container(stored.blob, allow_test_container=False,
+                                                         reject_debug_reflection=True)
+            need(not validation.get("is_test_container"), "observer package contains test DXIL")
+            blob = stored.blob
+        else:
+            result = compiler.compile_generated_shader(shader, stage/f"replay-{i}.dxil", dxc_executable=str(dxc),
+                                                       pinned_dxc_version=compiler.load_pinned_dxc_version(ROOT))
+            blob = result["blob"]
+        need(stored == nwp.ShaderRecord(i, shader.entry_point, shader.target, blob, 1, whole.FAMILY,
                                        *shader.thread_group), "observer scheduled shader differs from its exact replay")
         records.append({"slot": i, "entry": shader.entry_point, "hlsl_sha256": shader.hlsl_sha256,
                         "dxil_sha256": digest(stored.blob)})
