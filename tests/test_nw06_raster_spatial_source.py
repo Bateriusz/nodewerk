@@ -33,6 +33,7 @@ import raster_shader_verify as replay
 import release_sample_delivery as delivery
 import bunt_raster_spatial as spatial_witness
 import start004_projection_native as projection_witness
+import start004_actor_native as actor_witness
 
 FIXTURES = ROOT / "fixtures/nw06/raster-spatial"
 
@@ -201,9 +202,9 @@ def test_real_studio_recipe_edit_reopen_compile_and_restore(real_dxc, tmp_path, 
 
         # Keep the neutral sequence above and separately exercise the current
         # editable production child at its authored FHD extent.
-        current = projection_witness.current_sources(projection_witness.authenticated_sources())
-        live = ROOT / "samples/candytron/start004.nwgraph"
-        assert live.read_bytes() == current[projection_witness.STOCK]
+        current = projection_witness.historical_v3_sources(projection_witness.authenticated_sources())
+        live = tmp_path / "historical-start004.nwgraph"
+        live.write_bytes(current[projection_witness.STOCK])
         session = editor.GraphEditorSession.open(live)
         assert session.semantic_digest_canonical
         original_digest = session.semantic_digest
@@ -392,9 +393,9 @@ def test_real_windows_spatial_studio_export_and_native_reader(tmp_path, monkeypa
     (release_inputs, checker_output, shipping, dxc, source, build, facts,
      checker, procedural_build, procedural_settings, procedural_facts) = _windows_neutral_spatial_studio_export(tmp_path, monkeypatch)
     originals = projection_witness.authenticated_sources()
-    current = projection_witness.current_sources(originals)
-    live = ROOT / "samples/candytron/start004.nwgraph"
-    assert live.read_bytes() == current[projection_witness.STOCK]
+    current = projection_witness.historical_v3_sources(originals)
+    live = tmp_path / "historical-start004.nwgraph"
+    live.write_bytes(current[projection_witness.STOCK])
     baseline = editor.GraphEditorSession.open(live)
     assert baseline.semantic_digest_canonical
     original_document = baseline.document
@@ -472,6 +473,7 @@ def test_real_windows_spatial_studio_export_and_native_reader(tmp_path, monkeypa
     # the production catalog/source kit and the real CLI film linker, which
     # owns a separate pinned audio-ON build and actual --verify-assets run.
     from film_pe import embedded_package
+    current = actor_witness.current_sources(originals)
     target = shipping.selected({"targets": shipping.catalog(ROOT, source)}, "sample.candytron")
     shipping.verify_checkout_sources(ROOT, [target])
     root = shipping.owned_scratch_root(tmp_path)
@@ -570,7 +572,7 @@ def current_candytron_program(document, current, model, extent, report):
         overlay_sha256=sha256(atlas).hexdigest(), score_sha256=sha256(film.score).hexdigest())
     assert model.capability.compiler_fingerprint == "sha256:v1:" + sha256(wire.canonical_json_bytes(fingerprint)).hexdigest()
     assert (len(model.shaders), len(model.resources), len(model.root_signatures),
-            len(model.initialization), len(model.frame)) == (111, 44, 20, 337, 541)
+            len(model.initialization), len(model.frame)) == (135, 49, 27, 436, 586)
     assert model.audio_song == film.score
     assert bool(model.flags & 1) is (sys.platform == "win32")
     assert model.flags & wire.AUDIO_EXTENSION_FLAG
@@ -593,7 +595,7 @@ def current_candytron_program(document, current, model, extent, report):
                for other in proof.banks if other != bank)
     selected_rows = [row for row in rows if row["slot"] in bank.shaders
                      and row["family"] in {ownership.SPATIAL, ownership.OUTPUT}]
-    assert [row["slot"] for row in selected_rows] == list(range(56, 63))
+    assert [row["slot"] for row in selected_rows] == list(range(80, 87))
     assert [row["entry"] for row in selected_rows] == ["RasterSpatialSeedCS", *(["RasterSpatialTapCS"] * 5), "RasterOutputCS"]
     occurrences = [[i, sha256(current[projection_witness.STOCK]).hexdigest()] for i, _ in selected]
     assert all(row["occurrences"] == occurrences for row in selected_rows)
@@ -661,8 +663,8 @@ def test_real_dxc_current_candytron_profiles_bind_actual_source(
     monkeypatch.delenv("NODEWERK_NW03_TEST_DIGEST", raising=False)
     native_reader = request.getfixturevalue("native_reader")
     originals = projection_witness.authenticated_sources()
-    current = projection_witness.current_sources(originals)
-    source = projection_witness.stage_current(tmp_path / "candytron-source", originals)
+    current = actor_witness.current_sources(originals)
+    source = actor_witness.stage_current(tmp_path / "candytron-source", originals)
     document = compiler.load_graph(source)
     output = tmp_path / "candytron-export"
     result = whole.export(document, output, dxc=real_dxc,
@@ -676,8 +678,8 @@ def test_real_dxc_current_candytron_profiles_bind_actual_source(
     roundtrip(native_reader, native_directory, model)
     if profile == "1080p":
         rows = delivery.raster_program_rows(document, film, model, lowered)
-        assert projection_witness.spatial_roles(model, rows) == tuple(range(56, 63))
-        for target, donor in ((57, 58), (54, 52)):
+        assert actor_witness.linked_spatial_roles(model, rows) == tuple(range(80, 87))
+        for target, donor in ((81, 82), (78, 76)):
             expected_blob = model.shaders[target - 1].blob
             projection_witness.require_role_bytes(expected_blob, model.shaders[target - 1].blob)
             rejected = projection_witness.reject_compiled_donor(model, target, donor,
@@ -687,7 +689,7 @@ def test_real_dxc_current_candytron_profiles_bind_actual_source(
             assert rejected["structural_admission"] and rejected["source_replay_rejected"]
         for mutation in ("wrong-occurrence", "foreign-child", "omitted-occurrence", "wrong-source-ordinal"):
             changed_rows = deepcopy(rows)
-            target = changed_rows[56]
+            target = changed_rows[80]
             if mutation == "wrong-occurrence":
                 target["occurrences"][0][0] = 0
             elif mutation == "foreign-child":
@@ -696,21 +698,21 @@ def test_real_dxc_current_candytron_profiles_bind_actual_source(
                 target["occurrences"].pop()
             else:
                 target["ordinal"] += 1
-            with pytest.raises(ValueError, match="current (spatial bank source occurrences|linked spatial source ordinals) differ"):
-                projection_witness.spatial_roles(model, changed_rows)
+            with pytest.raises(ValueError, match="linked actor (spatial source occurrences|spatial source ordinals) differ"):
+                actor_witness.linked_spatial_roles(model, changed_rows)
 
         # Retain actual compiled shader bytes while independently exercising
         # both ordinary package readers on wrong roots and missing/reordered
         # first-occurrence filter stages. No test DXIL or extra export is used.
         first_tap = next(i for i, row in enumerate(model.frame)
-                         if row.opcode == "frame.dispatch" and row.operands[-1].value == 57)
+                         if row.opcode == "frame.dispatch" and row.operands[-1].value == 81)
         second_tap = next(i for i, row in enumerate(model.frame)
-                          if row.opcode == "frame.dispatch" and row.operands[-1].value == 58)
+                          if row.opcode == "frame.dispatch" and row.operands[-1].value == 82)
         begin, middle, end = first_tap - 4, second_tap - 4, second_tap + 1
         assert middle - begin == end - middle == 5
         frame = list(model.frame)
         records = list(model.shaders)
-        records[56] = replace(records[56], root_signature_id=records[61].root_signature_id)
+        records[80] = replace(records[80], root_signature_id=records[85].root_signature_id)
         mutations = (
             ("wrong-filter-root", replace(model, shaders=records)),
             ("omitted-filter-stage", replace(model, frame=frame[:begin] + frame[middle:])),

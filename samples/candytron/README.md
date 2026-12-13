@@ -107,7 +107,7 @@ uses BSD terms, with the topology adaptation's notice retained in
 `tools/nw06_raster_mesh.py`. No original font, bitmap, release executable or
 soundtrack is embedded.
 
-## `start004`: projected raster room and three local phases
+## `start004` raster room, actor and three local phases
 
 The existing `start004.nwgraph` uses the source-selected procedural raster
 room introduced by [issue #184](https://github.com/Bateriusz/nodewerk/issues/184)
@@ -117,7 +117,13 @@ introduced the reviewed static directional plus point source through v2.
 [Issue #203](https://github.com/Bateriusz/nodewerk/issues/203) adopts the finite
 source RGB filter through `nw.render.raster_passes@3.0.0`, using the shared
 operator from [PR #202](https://github.com/Bateriusz/nodewerk/pull/202).
-The live child has 229,136 bytes and SHA-256
+The live child uses `nw.render.raster_passes@4.0.0` for two independent
+groups. The section actor uses the source-derived reflection and UV0
+materials, occurrence-local transforms and the reviewed specular rows.
+The auxiliary group retains the projected raster room.
+The live child has 243,376 bytes and SHA-256
+`76dc95d8b3f294eab111d4f3b78f59a4596d7fc03a69bfadfe1b5d26c66c7837`.
+The historical v3 child has 229,136 bytes and SHA-256
 `168adfbb4a36140a6b7a5280df357a7a38ed7e74a41a1398f0b50d644b8f7617`.
 It equals `fixtures/nw06/raster-spatial/source-filter.nwgraph` with only the
 two output settings projected from 64×48 to the authored 1920×1080.
@@ -210,21 +216,17 @@ existing output hook. Production retains the actual Spline 11 layer; the
 constant-white material-motion witness is a separate comparison input.
 The finite RGB branch represents the selected filter recipe; it does not
 establish complete original FXBlur8/FXWideBlur/FXColor/FXMerge fidelity.
-The original actor and its material, original framebuffer gamma and
-original-driver quantization remain incomplete. The
-static source-derived light pair covers ambient and diffuse lighting; it
-does not establish original-driver pixel parity. The glyphs remain an
-independently authored polygonal substitution for Arial.
-In particular Spline 9 and 10 drive the
+Original framebuffer gamma and original-driver quantization remain
+incomplete. The glyphs use an independently authored polygonal
+substitution for Arial. Spline 9 and 10 drive the
 [label 42 actor transform](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L2837-L2851),
-not the room. The selected actor source has animation off and phase zero;
-this room increment does not establish a need for a new skinning or extrusion
-operator. It improves room coverage without claiming a restored shot.
+and their reset and phase follow each of the three occurrences. The
+section recipe comes from the source with animation off and phase zero.
 
 The existing lighting witness retains its 22 observations on its fixed
 source. The projection witness retains 23 frames in seven sessions: nineteen
 mixed-light v2 room controls, two independent neutral v1 controls, and the
-current v3 direct/current-master pair. Its two extra v2 colored packages
+historical v3 direct/master pair. Its two extra v2 colored packages
 preserve the old compiled-role and output-IR comparisons without adding
 captures. The v3 pair requires exact direct/linked equality and separate
 source/ownership/shader checks. Comparing v3 color against v2 white is only
