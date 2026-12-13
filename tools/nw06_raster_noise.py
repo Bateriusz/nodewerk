@@ -32,8 +32,9 @@ def texture_recipe(raw, label):
         fail(label, "expected an image base object")
     if base.get("type") == "flat":
         object_exact(base, ("type", "rgba8"), label + ".base")
-        return layered_v1({"version": 1, "width": raw["width"], "height": raw["height"],
-                           "base_rgba8": base["rgba8"], "layers": raw["layers"]}, label)
+        result = layered_v1({"version": 1, "width": raw["width"], "height": raw["height"],
+                             "base_rgba8": base["rgba8"], "layers": raw["layers"]}, label, glow_alpha_max=2)
+        return {**result, "signed_lanes": True}
     object_exact(base, ("type", "algorithm", "frequency", "octaves", "fadeoff", "seed",
                         "low_rgba8", "high_rgba8"), label + ".base")
     if base["type"] != "gradient_noise2d" or base["algorithm"] != "genthree_cubic_v1":
@@ -43,7 +44,8 @@ def texture_recipe(raw, label):
     low = _rgba(base["low_rgba8"], label + ".low_rgba8")
     high = _rgba(base["high_rgba8"], label + ".high_rgba8")
     result = layered_v1({"version": 1, "width": raw["width"], "height": raw["height"],
-                         "base_rgba8": low, "layers": raw["layers"]}, label)
+                         "base_rgba8": low, "layers": raw["layers"]}, label, glow_alpha_max=2)
+    result["signed_lanes"] = True
     frequency = integer(base["frequency"], 0, 7, label + ".frequency")
     result["gradient_noise2d"] = {
         "frequency": frequency,
@@ -88,7 +90,7 @@ float Noise2D(uint2 positionQ16,uint mask){{
     precise float value=lo+(hi-lo)*fade.y;
     return value;
 }}
-uint4 GradientNoiseBase(uint2 pixel){{
+int4 GradientNoiseBase(uint2 pixel){{
     precise float sum=0.0,weight=1.0;
     for(uint i={begin}u;i<{end}u;++i){{
         sum+=Noise2D(pixel<<({shift}u+i),(1u<<i)-1u)*weight;
@@ -96,6 +98,6 @@ uint4 GradientNoiseBase(uint2 pixel){{
     }}
     precise float factor=(sum*0.5+0.5)*32768.0;
     uint fade=uint(clamp(int(factor),0,32767))*2u;
-    return Fade64({low},{high},fade);
+    return Fade64(int4({low}),int4({high}),fade);
 }}
 """)

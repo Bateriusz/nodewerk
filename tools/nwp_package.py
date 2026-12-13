@@ -181,7 +181,7 @@ KNOWN_RESOURCE_USAGES = frozenset(
     {"uav", "srv", "cbv", "sampler", "rtv", "dsv", "readback", "uav_srv", "rtv_srv", "dsv_srv"}
 )
 KNOWN_PARAMETER_TYPES = frozenset(
-    {"float", "float2", "float3", "float4", "uint", "int", "film_scene_v1", "film_overlay_v1", "raster_parts_v2", *nwp_retained.TYPES}
+    {"float", "float2", "float3", "float4", "uint", "int", "film_scene_v1", "film_overlay_v1", "raster_parts_v2", "raster_parts_v3", *nwp_retained.TYPES}
 )
 KNOWN_PARAMETER_PHASES = frozenset({"initialization", "frame", "timeline"})
 KNOWN_TIMELINE_INTERPOLATIONS = frozenset({"none", "linear", "step"})
@@ -395,10 +395,10 @@ INSTRUCTION_CONTRACTS: dict[str, tuple[str, tuple[str, ...]]] = {
 }
 
 
-def valid_raster_pipeline_state(state: int) -> bool:
-    """Closed v1 LDR state: replace/add, depth read/write, and cull mode."""
+def valid_raster_pipeline_state(state: int, *, grouped=False) -> bool:
+    """Validate the LDR state after its owning surface convention is known."""
     return (type(state) is int and 0 <= state <= 0x3f
-            and state & 3 in (0, 1) and (state >> 4) & 3 != 3
+            and state & 3 <= (2 if grouped else 1) and (state >> 4) & 3 != 3
             and (not state & 8 or bool(state & 4)))
 
 
@@ -2811,7 +2811,8 @@ def _validate_instructions(
                 elif instruction.opcode == "init.create_graphics_pipeline_state":
                     color, depth = (resource_by_id.get(values[i]) for i in (3, 4))
                     retained_state = retained_ownership is not None and index in retained_ownership.init_indices
-                    if (not retained_state and (not valid_raster_pipeline_state(values[5]) or color is None or depth is None
+                    grouped = raster_ownership is not None and index in raster_ownership.init_indices
+                    if (not retained_state and (not valid_raster_pipeline_state(values[5], grouped=grouped) or color is None or depth is None
                             or color.kind != "texture2d" or color.usage != "rtv_srv"
                             or color.format != "DXGI_FORMAT_R8G8B8A8_UNORM"
                             or depth.kind != "texture2d" or depth.usage != "dsv"
@@ -3191,7 +3192,7 @@ def _validate_parameters(
             if ((not cue_film and parameter.name != fst.PARAMETER)
                     or parameter.phase!="initialization" or not fst.validate(parameter.value)):
                 error("package_film_scene_table","invalid initialization scene table")
-        if parameter.type == "raster_parts_v2":
+        if parameter.type in ("raster_parts_v2", "raster_parts_v3"):
             expected_components = len(parameter.value) // 4
             if raster_ownership is None:
                 error("package_raster_parts", "raster part payload requires a closed multipart bank")
@@ -3392,7 +3393,7 @@ def _validate_root_signatures(
     resource_names = {(item.pass_family, item.name) for item in resources}
     for record in root_signatures:
         proved_raster = raster_ownership is not None and record.root_signature_id in raster_ownership.root_ids
-        proved_multipart = proved_raster and record.convention == f"{record.family}.v2"
+        proved_versioned = proved_raster and record.convention in (f"{record.family}.v2", f"{record.family}.v3")
         proved_retained = proved_raster and record.family in nwp_retained.FAMILIES
         def error(code: str, message: str) -> None:
             diagnostics.append(
@@ -3416,7 +3417,7 @@ def _validate_root_signatures(
                 f"root signature {record.root_signature_id} uses unknown pass family "
                 f"'{record.family}'",
             )
-        elif not proved_multipart and record.convention != f"{record.family}.v1":
+        elif not proved_versioned and record.convention != f"{record.family}.v1":
             error(
                 "package_root_signature_convention",
                 f"root signature {record.root_signature_id} convention "
@@ -3559,8 +3560,8 @@ def _validate_root_signatures(
                     f"{binding.root_parameter} for multiple bindings",
                 )
             root_parameters.add(binding.root_parameter)
-            if proved_multipart:
-                continue  # The table, producer and frame proof owns the v2 binding shape.
+            if proved_versioned:
+                continue  # The schedule proof owns the versioned binding shape.
             if proved_retained:
                 continue  # This closed root has already been checked against its uses.
             expected = contract.get(binding.name)
@@ -3993,7 +3994,7 @@ def _validate_cue_film(package, scene_tables, diagnostics, *, raster_ownership=N
     cue_roots = [r for r in package.root_signatures
                  if raster_ownership is None or r.root_signature_id not in raster_ownership.root_ids]
     raster_spans = dict(raster_ownership.body_spans) if raster_ownership else {}
-    cue_parameters = [p for p in package.parameters if raster_ownership is None or p.type not in {"raster_parts_v2",*nwp_retained.TYPES}]
+    cue_parameters = [p for p in package.parameters if raster_ownership is None or p.type not in {"raster_parts_v2", "raster_parts_v3", *nwp_retained.TYPES}]
     params = {p.name:p for p in cue_parameters}
     if len({p.name for p in package.parameters}) != len(package.parameters):
         fail(); return

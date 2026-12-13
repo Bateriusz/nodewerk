@@ -1181,18 +1181,18 @@ ExitCode PackagePlayer::RunInitializationInstructions() {""",
                     authoring_init_dispatch_signatures_.size() &&
                 authoring_init_dispatch_signatures_[authoring_dispatch_index] ==
                     dispatch_signature;
-            // Multipart image stages reuse the same scratch UAVs for successive
-            // recipes. A retained resource contains its final contents, not the
-            // intermediate contents at this dispatch. Replay the entire v2 INIT
-            // bank on an explicit reload, even when some pipelines were retained.
-            const bool multipart_init = init_root_record != nullptr &&
-                init_root_record->convention == "compute.nw06.raster_init.v2";
+            // Multipart image stages reuse scratch UAVs. Grouped mesh stages
+            // write two ranges in one shared bank. Replay each complete INIT
+            // bank on explicit reload even with unchanged individual PSOs.
+            const bool complete_raster_init = init_root_record != nullptr &&
+                (init_root_record->convention == "compute.nw06.raster_init.v2" ||
+                 init_root_record->convention == "compute.nw06.raster_init.v3");
             // Retained INIT interleaves graphics writes with compute. Its
             // packed work and image data are one initialization dependency
             // chain, so a hot reload always replays that chain in order.
             const bool authoring_retained_dispatch = init_root_record != nullptr &&
                 package::IsRetainedInitFamily(init_root_record->family);
-            if (authoring_reload_in_progress_ && !multipart_init && !authoring_retained_dispatch &&
+            if (authoring_reload_in_progress_ && !complete_raster_init && !authoring_retained_dispatch &&
                 authoring_signature_unchanged && authoring_root_reused &&
                 authoring_pipeline_reused && authoring_resources_clean) {
                 // Dependency-based native invalidation: identical dispatch

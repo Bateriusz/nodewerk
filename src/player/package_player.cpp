@@ -1864,7 +1864,7 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
 #endif
             for (const auto& parameter : package_.parameters) {
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
-                if (parameter.type == package::kRasterPartsType || package::IsRetainedDrawsType(parameter.type)) continue;
+                if (package::IsRasterPartsType(parameter.type) || package::IsRetainedDrawsType(parameter.type)) continue;
 #endif
 #if NW09_FORCE_STATEFUL_PACKAGE_MODEL
                 if (parameter.type == "film_scene_v1") continue;
@@ -2321,7 +2321,7 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
 #endif
             for (const auto& parameter : package_.parameters) {
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
-                if (parameter.type == package::kRasterPartsType || package::IsRetainedDrawsType(parameter.type)) continue;
+                if (package::IsRasterPartsType(parameter.type) || package::IsRetainedDrawsType(parameter.type)) continue;
 #endif
                 if (parameter.type == "film_scene_v1" || parameter.type == "film_overlay_v1") continue;
 #if NW06_COMPILE_FRAME_PARAMETER_BINDINGS
@@ -4752,6 +4752,11 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
             const package::ResourceDescriptor* color_descriptor = nullptr;
             const package::ResourceDescriptor* depth_descriptor = nullptr;
             std::uint32_t raster_state = 0x0cu;
+            const bool grouped_raster = explicit_state && std::any_of(package_.root_signatures.begin(), package_.root_signatures.end(),
+                [&](const auto& record) {
+                    return record.root_signature_id == instruction.operands[2].u32 &&
+                        record.convention == "graphics.nw06.raster_surface.v3";
+                });
             if (explicit_state) {
                 if (instruction.operands[3].type != package::OperandType::ResourceRef ||
                     instruction.operands[4].type != package::OperandType::ResourceRef ||
@@ -4761,7 +4766,7 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                 depth_descriptor = FindPackageResource(package_, instruction.operands[4].u32);
                 const bool retained = color_descriptor != nullptr && package::IsRetainedSurfaceFamily(color_descriptor->pass_family);
                 const bool valid_state = retained ? package::ValidRetainedStateForFamily(raster_state, color_descriptor->pass_family)
-                                                  : package::ValidRasterPipelineState(raster_state);
+                                                  : package::ValidRasterPipelineState(raster_state, grouped_raster);
                 if (!valid_state || color_descriptor == nullptr || depth_descriptor == nullptr ||
                     color_descriptor->kind != "texture2d" || (color_descriptor->usage != "rtv_srv" &&
                         !(retained && color_descriptor->usage == "rtv")) ||
@@ -4866,6 +4871,14 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                 blend.BlendOp = D3D12_BLEND_OP_ADD;
                 blend.SrcBlendAlpha = D3D12_BLEND_ONE;
                 blend.DestBlendAlpha = D3D12_BLEND_ONE;
+                blend.BlendOpAlpha = D3D12_BLEND_OP_ADD;
+            } else if (grouped_raster && (raster_state & 3u) == 2u) {
+                blend.BlendEnable = TRUE;
+                blend.SrcBlend = D3D12_BLEND_ONE;
+                blend.DestBlend = D3D12_BLEND_INV_SRC_COLOR;
+                blend.BlendOp = D3D12_BLEND_OP_ADD;
+                blend.SrcBlendAlpha = D3D12_BLEND_ONE;
+                blend.DestBlendAlpha = D3D12_BLEND_ZERO;
                 blend.BlendOpAlpha = D3D12_BLEND_OP_ADD;
             }
             desc.SampleMask = UINT_MAX;
@@ -4995,7 +5008,7 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                 static_cast<std::size_t>(init_constant_count) * 4u;
             for (const auto& parameter : package_.parameters) {
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
-                if (parameter.type == package::kRasterPartsType || package::IsRetainedDrawsType(parameter.type)) continue;
+                if (package::IsRasterPartsType(parameter.type) || package::IsRetainedDrawsType(parameter.type)) continue;
 #endif
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
                 if (parameter.type == "film_overlay_v1") continue;
@@ -5408,7 +5421,7 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                 const auto found = std::find_if(package_.parameters.begin(), package_.parameters.end(),
                     [&](const auto& p) {
                         if (p.name != name) return false;
-                        if (raster_table) return p.type == package::kRasterPartsType;
+                        if (raster_table) return package::IsRasterPartsType(p.type);
                         if (retained_table) return p.type == (upload_target.pass_family == package::kRetainedInitV5
                             ? package::kRetainedDrawsTypeV5 : upload_target.pass_family == package::kRetainedInitV4
                             ? package::kRetainedDrawsTypeV4 : upload_target.pass_family == package::kRetainedInitV3
@@ -5564,7 +5577,7 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                     std::size_t offset = 0u;
                     for (const auto& parameter : package_.parameters) {
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
-                        if (parameter.type == package::kRasterPartsType || package::IsRetainedDrawsType(parameter.type)) continue;
+                        if (package::IsRasterPartsType(parameter.type) || package::IsRetainedDrawsType(parameter.type)) continue;
 #endif
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
                         if (parameter.type == "film_overlay_v1") continue;

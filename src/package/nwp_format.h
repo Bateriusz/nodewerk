@@ -93,8 +93,8 @@ inline constexpr std::uint64_t kMaxBufferBytes = 64ull * 1024ull * 1024ull;
 inline constexpr std::uint32_t kSwapChainBufferCount = 2u;
 
 // Additive raster-state instruction. Existing graphics-pipeline state is unchanged.
-constexpr bool ValidRasterPipelineState(std::uint32_t state) noexcept {
-    return (state & ~0x3fu) == 0u && (state & 3u) <= 1u &&
+constexpr bool ValidRasterPipelineState(std::uint32_t state, bool grouped = false) noexcept {
+    return (state & ~0x3fu) == 0u && (state & 3u) <= (grouped ? 2u : 1u) &&
            ((state >> 4u) & 3u) != 3u &&
            ((state & 8u) == 0u || (state & 4u) != 0u);
 }
@@ -402,6 +402,10 @@ struct Package {
 };
 
 inline constexpr std::string_view kRasterPartsType = "raster_parts_v2";
+inline constexpr std::string_view kRasterGroupedPartsType = "raster_parts_v3";
+constexpr bool IsRasterPartsType(std::string_view type) noexcept {
+    return type == kRasterPartsType || type == kRasterGroupedPartsType;
+}
 
 struct RasterDrawArguments {
     std::uint32_t vertex_shader, argument_resource;
