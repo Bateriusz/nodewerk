@@ -822,56 +822,57 @@ as the child clock. In 9097 the serialized `towards` field is a **point**
 the grid, let `q = abs(x)`. With front radius 4, the release time is
 `(8−z)/16 − sqrt(16−q²)/16` inside the radius (`q < 4`), or
 `(8−z)/16 + .125(q−4)` outside. The .125 outer distance coefficient is a
-separate source parameter and is not rescaled. With
-`tau = max(0, 2t + .25 − release)`, the flipped normal and gravity
-give `dy = −4tau + 16tau²`; compare the [directional delay and kinetic
-initializer](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genminmesh.cpp#L3802-L3877).
-This is not 11158's radial delay.
+separate source parameter and is not rescaled. Grid 9087 selects the
+negative-Y side, then deletes its complement. The half turn in 9088
+rotates the retained normal to positive Y. Mesh_ToMin preserves the face
+ring and Explode derives the face normal from the first three corners.
+With `tau = max(0, 2t + .25 − release)`, the normal speed and gravity give
+`dy = +4tau + 16tau²` for the nonrandom component. The back face is 0.375
+source units below the front. At x=2, z=6 and child clock .5, the scaled
+vertical displacement is 2.78744 Nodewerk units. The earlier negative-normal
+law gives 1.13122 at that same point. [Grid selection](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genmesh.cpp#L4412-L4494) ·
+[Ring conversion](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genmesh.cpp#L5268-L5306) ·
+[Explode normal, extrusion and kinetic motion](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genminmesh.cpp#L3719-L3801)
 
 The original study covered x from 0 to 12 and z from −16 to 8. The scene
 now covers **all four quadrants** of the transformed footprint with 72
 shallow concrete plates. Open `breakout-wall.nwgraph` and inspect the
-`directional9097_` position tracks. The 18 original tracks are unchanged.
-The new names use `west` for negative source X and `east` for positive X,
+`directional9097_` position tracks. The corrected normal and plate center
+apply to all 72 plates, including the 18 inherited from the earlier study.
+The newer names use `west` for negative source X and `east` for positive X,
 with `lower` below z = 8 and `upper` above it. For column c from 0 to 2
 and row r from 0 to 5, use x = ±(2 + 4c) and z = 8 ± (2 + 4r).
 The X reflection follows the camera basis. The release time depends on
 signed z, so the two upper quadrants can already be airborne at the cut.
 
 The plates reuse `geom_034`, including its 0.065625 vertical half extent.
-Center height is that half extent plus `0.35 × (−11 − eyeY + dy)` with
-eyeY from BlobSpline 9036. The highest upper face reaches about 57.4124,
-so the authored Y bound rises from 40 to 58. Flight tracks use 32 linear
-spans after any initial hold. The wordmark, wall, camera, preceding 253
-object records, cue times and other children are unchanged. This coarse
-sampling omits the original 640-face resolution, random velocities,
-rotations and source material.
+Center height is `0.35 × (−11 − eyeY + dy) − 0.065625` with eyeY from
+BlobSpline 9036. Their fronts follow the source height and their thickness
+extends downward. The maximum upper face reaches 66.63728211, so the
+authored Y bound is 67. The original held and moving key times remain in
+use, with 32 linear spans where flight is sampled. The other 235 object
+records, camera, cue times, score and other children are byte-identical to
+the four-quadrant draft. This coarse sampling omits the original 640-face
+resolution, random velocities, rotations and source material.
 
 **Local checks on the full footprint.** Across integer ticks 0 through
-705097 including the endpoint control, the maximum vertical residual
-against the represented law was below 0.00214 Nodewerk units in each
-quadrant. Reversing the front, using divisor 8, skipping the clock remap
-or flipping the normal failed the comparison. On the FHD CPU reference
-the new west/upper and east/upper plates are first hits at (561,612) and
-(602,577) at tick 0. The west/lower plate is first at (295,449) at tick
-528823. All three rays previously missed. Modeled work rises from
-143,005 to 172,557 units. These checks do not measure GPU time or
-original-release image correspondence.
+705097 including the endpoint control, 50,767,056 center comparisons put
+the maximum vertical residual below 0.00214 Nodewerk units in every
+quadrant. The negative-normal donor differs by up to 9.35622 units and
+the wrong extrusion side by 0.13125 units. Reversed front, divisor 8 and
+unremapped clock controls also fail. The FHD CPU reference records new
+first hits in all four quadrants, including upper west (347,775) and
+upper east (389,739) at tick 0 and lower west (220,631) and lower east
+(279,555) at tick 528823. Those four rays missed in the previous draft.
+Four sampled wordmark rays retain their color, depth and first hit. The
+modeled work is 172,557 units in both four-quadrant revisions. These are
+CPU geometry and admission observations.
 
-**Earlier one-quadrant evidence.** Across 129 instants per plate
-(2,322 comparisons), maximum vertical residual against the represented
-trajectory was 0.00214 Nodewerk units. The checking calculation reads both
-serialized points, projects each plate onto their 3D difference vector, and
-computes its perpendicular distance. Feeding it the former divisor-8 tracks
-fails (maximum error 4.69987 units). At x=2, z=6 and child clock .5, the
-correct scaled vertical displacement is 1.13122, not 1.65622; the authored
-world Y after static placement is 0.62829. Unremapped cue time, a radial
-front and no motion also fail independently. At eight instants, 64 wordmark and
-40 radial-wall FHD CPU color/depth samples selected on the unchanged study
-were identical after the edit. Near the end of the shot, candidate rays also
-first hit the rising plates. These are point witnesses, not a full-frame
-comparison. The cue's modeled admission work changes from 133,181 to
-143,005 (+7.38%); that is not a GPU time or FPS measurement.
+**Earlier one-quadrant evidence.** The previous 18-plate study tested the
+directional divisor, clock and visible hits against its negative-normal
+trajectory. Its 2,322 interpolation comparisons and other captured results
+describe that earlier approximation. The corrected source winding and
+extrusion checks above govern the current tracks.
 
 The earlier 16-cue development export retained the same program order, role count
 and audio. One-based shader slots 46 (main) and 47 (prepare) change; slot
