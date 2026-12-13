@@ -4,10 +4,12 @@
     "samples/galloping-horse/proofs_test.py": "Authored sample's own reproduction acceptance controls; explicit local/project validation.",
     "samples/black-hole-gargantua/test_gargantua_project.py": "Authored sample's own reproduction acceptance controls; explicit local/project validation.",
     "samples/in-walks-barbarella/test_barbarella_project.py": "Authored sample's own reproduction acceptance controls; explicit local/project validation.",
-    "samples/candytron/test_candytron_start004_controls.py": "Authored sample's own reproduction acceptance controls; explicit local/project validation.",
-    "tests/test_nw45_point_shadow_source.py": "Exact authored NW-45 gallery bytes and thirteen-cue FHD/QHD/UHD comparisons; neutral caster source, editor, codec replay and native checks remain mandatory."
+    "samples/candytron/test_candytron_start004_controls.py": "Authored sample's own reproduction acceptance controls; explicit local/project validation."
   },
   "functions": {
+    "tests/test_ci_nw45_point_shadow_native.py::test_reduced_gallery_preserves_exact_source_and_rejects_each_pixel_counterexample": "Exact authored NW-45 reduced pair and FHD donor validation; neutral caster coverage remains mandatory.",
+    "tests/test_ci_nw45_point_shadow_native.py::test_fhd_donors_are_independently_lowered_at_the_late_repeated_slot": "Exact authored NW-45 reduced pair and FHD donor validation; neutral caster coverage remains mandatory.",
+    "tests/test_ci_nw45_point_shadow_native.py::test_nw45_reduced_source_pair_and_fhd_receiving_windows": "Exact authored NW-45 reduced pair and FHD donor validation; neutral caster coverage remains mandatory.",
     "tests/test_ci_production_distribution.py::test_public_bunt_three_profiles_reopen_source_and_all_shader_roots": "Complete authored-demo multi-profile export/replay or source-specific corruption investigation; production retains independent artifact verification.",
     "tests/test_ci_production_distribution.py::test_real_windows_bunt_three_profile_export_and_native_reader": "Complete authored-demo multi-profile export/replay or source-specific corruption investigation; production retains independent artifact verification.",
     "tests/test_ci_production_distribution.py::test_public_retained_and_multipart_films_three_profiles_reopen_source": "Complete authored-demo multi-profile export/replay or source-specific corruption investigation; production retains independent artifact verification.",
@@ -82,7 +84,9 @@
     "tests/test_nw17_common_witness.py::test_unchanged_audio_data_does_not_excuse_foreign_cue_table": "Exact stock Hotel Corridor/Latchkey delivery, source or pixel qualification; the neutral engine fixture owns native UHD admission and reconstruction ABI. Explicit production verification remains available.",
     "tests/test_nw06_retained_film.py::test_actual_master_appends_after_original_sixteen_cues_and_extends_both_score_hashes": "Authored Debris exact cue chronology, original score hashes and complete master inventory; reproduction qualification only.",
     "tests/test_nw06_retained_film.py::test_actual_master_retained_roles_are_relocated_and_owned_by_terminal_source": "Authored Debris exact terminal retained bank counts, shader occurrences and source binding; neutral mixed-bank ownership and source replay remain mandatory.",
-    "tests/test_nw06_retained_film.py::test_actual_master_rejects_stale_draw_upload_and_wrong_light_shadow_face": "Authored Debris complete master mutation controls; corresponding stale-table and cross-light shadow descriptor negatives run on neutral retained v2 fixtures in both readers."
+    "tests/test_nw06_retained_film.py::test_actual_master_rejects_stale_draw_upload_and_wrong_light_shadow_face": "Authored Debris complete master mutation controls; corresponding stale-table and cross-light shadow descriptor negatives run on neutral retained v2 fixtures in both readers.",
+    "tests/test_nw45_point_shadow_source.py::test_exact_gallery_adoption_reverses_one_member_and_keeps_all_content": "Exact authored NW-45 gallery bytes and thirteen-cue FHD/QHD/UHD comparisons; neutral caster source, editor, codec replay and native checks remain mandatory.",
+    "tests/test_nw45_point_shadow_source.py::test_thirteen_cue_source_changes_only_three_scheduled_primary_programs": "Exact authored NW-45 gallery bytes and thirteen-cue FHD/QHD/UHD comparisons; neutral caster source, editor, codec replay and native checks remain mandatory."
   },
   "nodes": {
     "tests/test_nw06_raster_lighting.py::test_native_legacy_point_and_instanced_directional_digests_are_unchanged[samples/candytron-opening/bunt.nwgraph-7277003fe7d16384644ac964ee58d3d2320d85c445b050b2eab2b8350e5f7be9]": "Frozen actual Candytron/Bunt source digests; preserve the neutral procedural_scene case.",
@@ -108,6 +112,9 @@
     "tests/test_ci_native_uhd_smoke.py::test_resealed_qualification_cannot_change_semantics[<lambda>3]",
     "tests/test_ci_native_uhd_smoke.py::test_resealed_qualification_cannot_change_semantics[<lambda>4]",
     "tests/test_ci_native_uhd_smoke.py::test_resealed_qualification_cannot_change_semantics[<lambda>5]",
+    "tests/test_ci_nw45_point_shadow_native.py::test_fhd_donors_are_independently_lowered_at_the_late_repeated_slot",
+    "tests/test_ci_nw45_point_shadow_native.py::test_nw45_reduced_source_pair_and_fhd_receiving_windows",
+    "tests/test_ci_nw45_point_shadow_native.py::test_reduced_gallery_preserves_exact_source_and_rejects_each_pixel_counterexample",
     "tests/test_ci_nw45_rounded_rect_native.py::test_isolated_wall_actual_cpu_rays_and_stale_v2_and_zero_rows",
     "tests/test_ci_nw45_rounded_rect_native.py::test_isolated_wall_filter_preserves_actual_context_and_rejects_source_drift",
     "tests/test_ci_nw45_rounded_rect_native.py::test_live_gallery_target_preserves_frozen_material_witnesses",

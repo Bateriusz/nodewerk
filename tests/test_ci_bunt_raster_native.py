@@ -165,6 +165,12 @@ int main(int argc,char** argv){
                      ("0", "-1", "+1", "1x", "360001", "4294967295", "18446744073709551616", "")],
                    [*capture, "--offline-frame-wait-ms", "6000", "--offline-frame-wait-ms", "6000"]):
         assert subprocess.run([*base, *suffix], capture_output=True, timeout=5).returncode == 2
+    warp = [*capture, "--stats-json", "unit.json", "--allow-software-adapter", "--validation"]
+    flag = "--software-adapter-only"
+    assert subprocess.run([*base, *warp, flag], capture_output=True, timeout=5).returncode == 0
+    for suffix in ([flag], [*warp, flag, "--visible"], [x for x in [*warp, flag] if x != "--validation"],
+                   [x for x in [*warp, flag] if x != "--allow-software-adapter"]):
+        assert subprocess.run([*base, *suffix], capture_output=True, timeout=5).returncode == 2
     # A real pipe observes the actual flushed pre-wait record while the exact
     # compiled observer is still inside its mocked OS wait (no return yet).
     log = tmp_path / "blocking.log"
@@ -293,6 +299,23 @@ for line in sys.stdin:
             expected.append("UNIT-ONLY D3D12 diagnostic survives the stopped session")
         assert (folder / "stderr.log").read_text().splitlines() == [*expected, "quit"]
         assert json.loads((folder / "events.json").read_bytes())[-1]["exit_code"] == 50
+
+
+    # A Microsoft Basic Render-compatible adapter can report the same vendor
+    # and device as WARP while its queried software flag remains false.
+    template = reader.read_text(encoding="utf-8")
+    reader.write_text(template.replace("adapter_vendor_id=1,adapter_device_id=1", "adapter_vendor_id=0x1414,adapter_device_id=0x008c")
+                       .replace("driver_version=\"unit-test-only\"", "driver_version=\"10.0.26100.33648\"")
+                       .replace("adapter_is_software=True", "adapter_is_software=False"), encoding="utf-8")
+    receipt = {"sessions": [], "frames_submitted": 0, "frames_captured": 0}
+    folder = tmp_path / "wrong-warp"
+    with pytest.raises(ValueError, match="selected adapter is not queried Windows WARP"):
+        native.capture_session(reader, package, (0, 1), folder, receipt, time.monotonic() + 10,
+                               validation=True, warp_only=True)
+    assert receipt["frames_submitted"] == receipt["frames_captured"] == 0
+    assert "--software-adapter-only" in receipt["sessions"][0]["command"]
+    assert (folder / "stderr.log").read_text().splitlines() == ["validation=True", "quit"]
+    assert json.loads((folder / "events.json").read_bytes())[0]["adapter_is_software"] is False
 
 
 def test_theta_in_place_reload_protocol_requires_same_device_and_complete_bank(tmp_path,monkeypatch):

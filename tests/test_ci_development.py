@@ -343,7 +343,8 @@ def test_windows_focused_workflow_preserves_auth_validation_and_stock_commands()
     steps = workflow.split("    - name: Execute only the explicitly selected Windows tests", 1)[1]
     serial = steps.split("    - name:", 1)[0]
     assert "if: inputs.runner == 'windows'" in serial
-    assert 'run: python tools/ci/development.py focused --tests-json "$FOCUSED_TESTS_JSON" --output build/pr-focused' in serial
+    assert "shell: pwsh" in serial
+    assert 'run: python tools/ci/development.py focused --tests-json "$env:FOCUSED_TESTS_JSON" --output build/pr-focused' in serial
     parallel = workflow.split("    - name: Execute only the explicitly selected Linux tests", 1)[1].split(
         "    - name:", 1)[0]
     assert "if: inputs.runner == 'ubuntu'" in parallel and "focused --hosted-workers" in parallel

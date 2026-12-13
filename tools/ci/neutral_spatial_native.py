@@ -68,7 +68,7 @@ def execute(args, receipt):
     import nwp_package as nwp
     import nw03_compiler as compiler
 
-    use_shared_digest = plan.get("retained_geometry_pair") is True
+    use_shared_digest = any(plan.get(role) is True for role in ("retained_geometry_pair", "point_shadow_pair"))
     digest_scope = (compiler._verified_nw02_executable(runtime / "nw_graph_cli.exe", runtime)
                     if use_shared_digest else nullcontext())
     with digest_scope as helper:
@@ -89,7 +89,8 @@ def execute(args, receipt):
     native.phase(receipt, "native-capture")
     deadline = time.monotonic() + native.remaining(CAPTURE_SECONDS)
     result = receipt["spatial"] = {"semantic_frames": {}}
-    readbacks = spatial.observe_neutral(reader, packages, out, receipt, deadline, native.capture_session,
+    capture = partial(native.capture_session, warp_only=plan.get("point_shadow_pair") is True)
+    readbacks = spatial.observe_neutral(reader, packages, out, receipt, deadline, capture,
                                        result, {}, frame_budget=FRAME_BUDGET)
     native.need(time.monotonic() <= deadline, "neutral capture phase exceeded budget")
     native.phase(receipt, "independent-negative")

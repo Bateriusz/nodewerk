@@ -254,7 +254,7 @@ def build(out, spatial, dxc, plan):
                 receipt["frames_checked"] += 1
             native.capture_session(reader, work / arm / "scene.nwp", (ref.TICK,), work / arm / "capture",
                 receipt, native._command_deadline, validation=True, extent=ref.EXTENT, frame_budget=2,
-                on_frame=on_frame)
+                on_frame=on_frame, warp_only=True)
             need(time.monotonic() <= native_end, "native phase exceeded shared cleanup budget")
         receipt["native_seconds"] = time.monotonic() - native_started
         need(receipt["frames_submitted"] == receipt["frames_captured"] == receipt["frames_checked"] == 2
