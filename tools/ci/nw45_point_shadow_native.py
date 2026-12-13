@@ -112,7 +112,7 @@ def reference(variants):
 
 def compare_frame(path, arm):
     raw = bounded_file(path, FRAME_BYTES)
-    measured = native.scan_capture(path, extent=source.EXTENT)
+    measured = native.scan_capture(path, extent=source.EXTENT, linear_rgb=True)
     need(measured["sha256"] == digest(raw) and measured["bytes"] == FRAME_BYTES, "source readback bytes changed")
     observed = []
     for (x, y), expected in zip(source.ANCHORS, RGB[arm], strict=True):
@@ -324,7 +324,8 @@ def observe_pair(out, scratch, bound, context, total):
 
             native.capture_session(Path(tools["reader"]["path"]), folder / "scene.nwp", (source.TICK,),
                                    folder / "capture", receipt, active.expires, validation=True,
-                                   extent=source.EXTENT, frame_budget=2, on_frame=check_frame, warp_only=True)
+                                   extent=source.EXTENT, frame_budget=2, on_frame=check_frame,
+                                   warp_only=True, linear_rgb=True)
             active.remaining("finish " + arm + " retirement")
         active.call("compare changed receiver direction", compare_pair, receipt["anchors"])
         guard.verify_tools(tools, active)
@@ -546,7 +547,8 @@ def run_focused(out):
         raise
 
 
-def require_session(directory, session, *, original, final, extent, ticks, filenames, adapter, reload_counts=None):
+def require_session(directory, session, *, original, final, extent, ticks, filenames, adapter,
+                    reload_counts=None, linear_rgb=False):
     need({p.name for p in directory.iterdir()} == {"events.json", "stats.json", "stderr.log", *filenames},
          "unexpected native capture members")
     events = json.loads(bounded_file(directory / "events.json"))
@@ -566,7 +568,7 @@ def require_session(directory, session, *, original, final, extent, ticks, filen
         need("reload" not in session, "unexpected reload in independent session")
     for tick, event, capture, file in zip(ticks, render_events, session["captures"], filenames, strict=True):
         native.check_rendered(event, tick)
-        measured = native.scan_capture(directory / file, extent=extent)
+        measured = native.scan_capture(directory / file, extent=extent, linear_rgb=linear_rgb)
         retained_name = PureWindowsPath(capture["file"]).name
         measured["file"] = capture["file"]
         need(retained_name == file and capture == {"tick": tick, **measured},
@@ -660,7 +662,7 @@ def verify_pair(out, context, bound, *, archive=None):
             capture = folder / "capture"
             frame = f"tick_{source.TICK}.rgba32f"
             require_session(capture, session, original=digest(raw), final=digest(raw), extent=source.EXTENT,
-                            ticks=(source.TICK,), filenames=(frame,), adapter=receipt["adapter"])
+                            ticks=(source.TICK,), filenames=(frame,), adapter=receipt["adapter"], linear_rgb=True)
             measured[arm] = compare_frame(capture / frame, arm)
         metrics = replay.metrics()
     compare_packages(*models)

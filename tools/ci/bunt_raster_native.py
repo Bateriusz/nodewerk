@@ -174,13 +174,18 @@ def build_reader(repo, runtime, output, identity, *, build_slots=2, run=None):
     return reader
 
 
-def scan_capture(path, *, source_tick=None, extent=(WIDTH, HEIGHT)):
+def scan_capture(path, *, source_tick=None, extent=(WIDTH, HEIGHT), linear_rgb=False):
+    # Common films expose linear float output before display clipping. Raster
+    # witnesses retain their normalized [0,1] contract unless explicitly opted in.
+    need(type(linear_rgb) is bool and (not linear_rgb or source_tick is None),
+         "linear-film readback cannot select a normalized raster source control")
     raw = Path(path).read_bytes()
     need(len(raw) == extent[0] * extent[1] * 16, "incomplete RGBA32F capture")
     nonblack = 0
     maximum = 0.0
     for rgba in struct.iter_unpack("<4f", raw):
-        need(all(math.isfinite(v) and 0 <= v <= 1 for v in rgba) and rgba[3] == 1,
+        need(all(math.isfinite(v) and v >= 0 for v in rgba) and rgba[3] == 1
+             and (linear_rgb or all(v <= 1 for v in rgba[:3])),
              "nonfinite, out-of-range or nonopaque presented pixel")
         nonblack += any(v != 0 for v in rgba[:3])
         maximum = max(maximum, *rgba[:3])
@@ -212,9 +217,11 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
                     extent=(WIDTH, HEIGHT), frame_budget=16, reload_after_first=None,
                     reload_expected_init_counts=None,
                     offline_frame_wait_ms=None, observe_native_failure=False, observation_role=None,
-                    on_frame=None, warp_only=False):
+                    on_frame=None, warp_only=False, linear_rgb=False):
     """Do not enqueue another frame until the current result/capture is valid."""
     need(type(warp_only) is bool and (not warp_only or validation), "WARP-only sessions require validation")
+    need(type(linear_rgb) is bool and (not linear_rgb or not source),
+         "linear-film readback cannot select a normalized raster source control")
     need(offline_frame_wait_ms is None or
          (type(offline_frame_wait_ms) is int and 1 <= offline_frame_wait_ms <= 360000), "invalid offline frame wait")
     roles = observation_roles() if offline_frame_wait_ms is not None else {}
@@ -337,7 +344,8 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
                 capture_path = folder / f"tick_{tick}.rgba32f"
                 if index == 0 and reload_after_first is not None:
                     capture_path = capture_path.rename(folder / "before-edit.rgba32f")
-                measured = scan_capture(capture_path, source_tick=tick if source else None, extent=extent)
+                measured = scan_capture(capture_path, source_tick=tick if source else None,
+                                        extent=extent, linear_rgb=linear_rgb)
                 body["captures"].append({"tick": tick, **measured})
                 receipt["frames_captured"] += 1
                 if on_frame is not None:

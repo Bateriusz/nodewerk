@@ -79,6 +79,8 @@ def test_reduced_gallery_preserves_exact_source_and_rejects_each_pixel_counterex
     sample = bytearray(struct.pack("<4f", 0, 0, 0, 1) * (width*height))
     for (x,y), rgb in zip(witness.source.ANCHORS, witness.RGB["selected"], strict=True):
         struct.pack_into("<3f", sample, 16*(y*width+x), *rgb)
+    # Ordinary film readback remains linear outside the frozen interior anchors.
+    struct.pack_into("<3f", sample, 0, 1.46525, 1.284418, 1.103586)
     path.write_bytes(sample)
     assert witness.compare_frame(path, "selected")["bytes"] == 230400
     for index, donor in witness.NEGATIVES:

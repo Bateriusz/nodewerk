@@ -32,7 +32,7 @@ ANCHORS = (
 )
 NEGATIVE_RGB = {
     (1, "global-off"): (.2390214567280823, .20846970138488016, .1779179460416779),
-    (2, "removed"): (1., .9785535622076171, .8377144852534917),
+    (2, "removed"): (1.1193926391617424, .9785535622076171, .8377144852534917),
 }
 
 
@@ -108,7 +108,7 @@ def reference():
     rows = []
     for index, (pixel, stock, selected) in enumerate(ANCHORS):
         offset = 4 * (pixel[1] * EXTENT[0] + pixel[0])
-        values = {name: [min(1., max(0., v)) for v in sample[0][offset:offset + 3]]
+        values = {name: list(sample[0][offset:offset + 3])
                   for name, sample in frames.items()}
         for name, frozen in (("stock", stock), ("selected", selected)):
             need(all(abs(a - b) < 1e-12 for a, b in zip(values[name], frozen, strict=True)),
@@ -133,7 +133,7 @@ def reference():
 
 def compare(raw, arm, oracle):
     need(arm in ("stock", "selected") and len(raw) == FRAME_BYTES, "incomplete or unknown neutral frame")
-    need(all(all(math.isfinite(v) and 0 <= v <= 1 for v in rgba) and rgba[3] == 1
+    need(all(all(math.isfinite(v) and v >= 0 for v in rgba) and rgba[3] == 1
              for rgba in struct.iter_unpack("<4f", raw)), "nonfinite, out-of-range or nonopaque frame")
     errors = []
     for row in oracle["anchors"]:

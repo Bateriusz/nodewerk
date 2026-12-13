@@ -24,7 +24,7 @@ def synthetic_frame(oracle, arm="selected"):
     return raw
 
 
-def test_frozen_neutral_controls_reject_stale_global_off_and_deleted_geometry():
+def test_frozen_neutral_controls_reject_stale_global_off_and_deleted_geometry(tmp_path):
     oracle = ref.reference()
     for arm in native.ARMS:
         assert ref.compare(bytes(synthetic_frame(oracle, arm)), arm, oracle)["checked_pixels"] == 3
@@ -35,11 +35,28 @@ def test_frozen_neutral_controls_reject_stale_global_off_and_deleted_geometry():
         struct.pack_into("<3f", raw, (y * ref.EXTENT[0] + x) * 16, *row[control["donor"]])
         with pytest.raises(ValueError, match="frozen source RGB"):
             ref.compare(bytes(raw), "selected", oracle)
-    for bad in (float("nan"), float("inf"), -1., 1.01):
+    # The original frozen Common scene has 80 unclamped HDR pixels. Its CPU
+    # frame must pass the same film-domain check as native readback, while the
+    # default normalized raster reader continues to reject it.
+    document, root = ref.parsed(ref.sources()["stock"])
+    values, _, _ = ref.film.FrameOracle(document, root).sample(ref.TICK)
+    raw = struct.pack("<" + "f" * len(values), *values)
+    assert sum(any(v > 1 for v in values[i:i+3]) for i in range(0, len(values), 4)) == 80
+    assert ref.compare(raw, "stock", oracle)["checked_pixels"] == 3
+    path = tmp_path / "linear-film.rgba32f"
+    path.write_bytes(raw)
+    assert native.native.scan_capture(path, extent=ref.EXTENT, linear_rgb=True)["maximum_rgb"] > 1
+    with pytest.raises(ValueError, match="out-of-range"):
+        native.native.scan_capture(path, extent=ref.EXTENT)
+    for bad in (float("nan"), float("inf"), -1.):
         raw = synthetic_frame(oracle)
         struct.pack_into("<f", raw, 0, bad)
         with pytest.raises(ValueError, match="nonfinite"):
             ref.compare(bytes(raw), "selected", oracle)
+    raw = synthetic_frame(oracle)
+    struct.pack_into("<f", raw, 12, .5)
+    with pytest.raises(ValueError, match="nonopaque"):
+        ref.compare(bytes(raw), "selected", oracle)
     with pytest.raises(ValueError, match="incomplete"):
         ref.compare(bytes(synthetic_frame(oracle))[:-16], "selected", oracle)
 

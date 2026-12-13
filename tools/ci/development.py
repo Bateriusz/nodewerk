@@ -147,8 +147,10 @@ def focused(selected: list[str], output: Path, identity: dict, root: Path = ROOT
     import pytest
     audit = FocusedAudit()
     start = time.monotonic()
+    # Forward flushed phase markers from selected Windows native proofs.
+    capture = ["--capture=no"] if sys.platform == "win32" else []
     code = int(pytest.main(["-q", "-p", "no:cacheprovider", "-o", "addopts=",
-                           "--rootdir", str(root), "--", *selected], plugins=[audit]))
+                           *capture, "--rootdir", str(root), "--", *selected], plugins=[audit]))
     failure = None
     try:
         audit.verify(selected)
