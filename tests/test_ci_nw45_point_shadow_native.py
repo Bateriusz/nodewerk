@@ -14,6 +14,40 @@ import nw45_point_shadow_native as witness
 from point_shadow_reference import encoded
 
 
+def test_focused_pair_records_failed_arm_and_capture_stage(tmp_path, monkeypatch):
+    out = tmp_path / "pair"
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    identity = {"selector": witness.SELECTOR}
+    bound = {"tools": {"reader": {"path": "owned-reader.exe"}}, "eligibility": {"adapter": {}}}
+    total = witness.guard.Deadline(time.monotonic() + witness.TOTAL_SECONDS + 1, "test proof")
+    previous = witness.native._command_deadline
+    calls = []
+    failure = ValueError("controlled capture failure")
+
+    def prepare(*args, **kwargs):
+        (out / "prepared.json").write_bytes(encoded({}))
+
+    def check_tools(tools, deadline):
+        deadline.remaining("read dxil.dll")
+
+    def stop(_reader, package, *args, **kwargs):
+        calls.append(package)
+        raise failure
+
+    monkeypatch.setattr(witness.focused, "setup_command", prepare)
+    monkeypatch.setattr(witness.guard, "verify_tools", check_tools)
+    monkeypatch.setattr(witness.native, "capture_session", stop)
+    with pytest.raises(ValueError) as raised:
+        witness.observe_pair(out, scratch, bound, identity, total)
+    assert raised.value is failure
+    receipt = setup.read(out / "receipt.json")
+    assert receipt["status"] == "failed" and receipt["failure"] == str(failure)
+    assert receipt["first_arm"] == "stock" and receipt["first_operation"] == "capture stock source frame at tick 540000"
+    assert calls == [out / "stock/scene.nwp"]
+    assert witness.native._command_deadline == previous
+
+
 def test_private_focused_custody_requires_colocated_active_compiler(tmp_path):
     dxc = tmp_path / "dxc.exe"
     active = {}

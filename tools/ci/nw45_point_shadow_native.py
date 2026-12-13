@@ -298,6 +298,7 @@ def observe_pair(out, scratch, bound, context, total):
     receipt = {**observation_start(), "identity": context, "status": "failed", "limits": STAGE_LIMITS,
                "binding": bound, "adapter": bound["eligibility"]["adapter"], "frames_checked": 0, "anchors": {}}
     active = source_work
+    active_arm = None
     previous = native._command_deadline
     try:
         request = scratch / "pair.json"
@@ -314,6 +315,7 @@ def observe_pair(out, scratch, bound, context, total):
         native._command_deadline = active.expires
         print("END source roles; START two serial source frames (120s including cleanup)", flush=True)
         for arm in ARMS:
+            active_arm = arm
             guard.verify_tools(tools, active)
             folder = out / arm
 
@@ -322,11 +324,14 @@ def observe_pair(out, scratch, bound, context, total):
                 receipt["anchors"][arm] = active.call("compare frozen source anchors", compare_frame, path, arm)
                 receipt["frames_checked"] += 1
 
+            active.remaining(f"capture {arm} source frame at tick {source.TICK}")
+            print(f"START {active.operation}", flush=True)
             native.capture_session(Path(tools["reader"]["path"]), folder / "scene.nwp", (source.TICK,),
                                    folder / "capture", receipt, active.expires, validation=True,
                                    extent=source.EXTENT, frame_budget=2, on_frame=check_frame,
                                    warp_only=True, linear_rgb=True)
             active.remaining("finish " + arm + " retirement")
+        active_arm = None
         active.call("compare changed receiver direction", compare_pair, receipt["anchors"])
         guard.verify_tools(tools, active)
         receipt["native_seconds"] = time.monotonic() - begin
@@ -340,6 +345,8 @@ def observe_pair(out, scratch, bound, context, total):
         print("END exact NW-45 pair: two independently checked and retired source frames", flush=True)
     except Exception as error:
         receipt.update(status="failed", failure=str(error), first_operation=active.operation)
+        if active_arm is not None:
+            receipt["first_arm"] = active_arm
         guard.save_failure(out / "receipt.json", receipt)
         print("HOLD exact source pair at " + active.operation + ": " + str(error), file=sys.stderr, flush=True)
         raise

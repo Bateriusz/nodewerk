@@ -4129,9 +4129,14 @@ bool PackagePlayer::CheckDeviceRemoved(const char* stage) {
     if (state != nullptr && state->device != nullptr) {
         const HRESULT reason = state->device->GetDeviceRemovedReason();
         if (FAILED(reason)) {
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+            char message[112]{};
+            std::snprintf(message, sizeof(message),
+                          "ID3D12Device::GetDeviceRemovedReason reported removal (HRESULT 0x%08X)",
+                          static_cast<unsigned>(reason));
+#endif
             Fail(ExitCode::DeviceRemoved, "device", "device_removed", "device",
-                 "available", "removed", stage,
-                 "ID3D12Device::GetDeviceRemovedReason reported removal");
+                 "available", "removed", stage, message);
             return true;
         }
     }
