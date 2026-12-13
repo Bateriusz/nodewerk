@@ -205,7 +205,9 @@ int wmain() {
     def run(line,mode):
         print("START Windows choice control",mode,flush=True)
         calls.unlink(missing_ok=True)
-        script.write_text("$ErrorActionPreference='Stop'\nif ($PSVersionTable.PSVersion.Major -ne 5) { throw 'PS5.1 required' }\n"+
+        script.write_text("$ErrorActionPreference='Stop'\nif ($PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne 1) { throw 'PS5.1 required' }\n"+
+                          # Deliberately break module discovery in the operator command as well.
+                          "$env:PSModulePath=[IO.Path]::Combine($PSScriptRoot,'unavailable-modules')\n"+
                           line+"\nexit $LASTEXITCODE\n",encoding="ascii")
         proc = subprocess.run([delivery.powershell(),"-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass",
                                "-File",script],cwd=folder,capture_output=True,env=dict(os.environ,CASE=mode,CALLS=str(calls)),
@@ -282,6 +284,8 @@ def launcher_preflight(scratch,packet,deadline):
 import _uuid,hashlib,os,sys,time
 from pathlib import Path
 assert sys.flags.isolated and sys.dont_write_bytecode
+assert Path(os.environ['PSModulePath']).resolve() == (Path(os.environ['SystemRoot']) /
+    'System32/WindowsPowerShell/v1.0/Modules').resolve()
 root=Path(__file__).resolve().parents[1]
 assert sys.argv[1:3]==[hashlib.sha256((root/'film-local.json').read_bytes()).hexdigest(),'0'*64]
 assert len(sys.argv)==5 and 0<int(sys.argv[3])<=120000 and sys.argv[4]=='--verify-only'
@@ -303,15 +307,17 @@ sys.exit(code)
     script = folder/"invoke.ps1"
     ack = folder/"ack"
     records = []
-    for case,(code,stale) in enumerate(((0,False),(3,False),(3,True),(37,True))):
-        print(f"START launcher preflight exit={code} stale={stale}",flush=True)
+    for case,(code,stale,broken_modules) in enumerate(((0,False,False),(3,False,True),(3,True,False),(37,True,True))):
+        print(f"START launcher preflight exit={code} stale={stale} broken_modules={broken_modules}",flush=True)
         ack.unlink(missing_ok=True)
         previous = ("Set-Variable -Name LASTEXITCODE -Scope Global -Value 91" if stale else
                     "Remove-Variable -Name LASTEXITCODE -Scope Global -ErrorAction SilentlyContinue")
+        module_path = ("$env:PSModulePath=[IO.Path]::Combine($PSScriptRoot,'unavailable-modules')\n"
+                       if broken_modules else "")
         script.write_text("$ErrorActionPreference='Stop'\n"
                           "if ($PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne 1) "
-                          "{ throw 'PS5.1 required' }\n"+previous+"\n"
-                          "& (Join-Path $PSScriptRoot 'sealed runtime with spaces\\run-local.ps1') "
+                          "{ throw 'PS5.1 required' }\n"+previous+"\n"+module_path+
+                          "& ([IO.Path]::Combine($PSScriptRoot,'sealed runtime with spaces','run-local.ps1')) "
                           f"-ExpectedIndex '{pin}' -ExpectedArchive '{'0'*64}' -VerifyOnly\n"
                           "exit $LASTEXITCODE\n",encoding="ascii")
         log = scratch/f"launcher-preflight-{case}.log"
@@ -337,7 +343,7 @@ sys.exit(code)
                 error.add_note(str(cleanup["secondary_errors"]))
             print(log.read_text(errors="replace") if log.exists() else "No child log",flush=True)
             raise
-        records.append(dict(exit_code=code,stale=stale,live_output=True))
+        records.append(dict(exit_code=code,stale=stale,broken_modules=broken_modules,live_output=True))
         print(f"END launcher preflight exit={code} stale={stale}",flush=True)
     # No retry or ignore_errors: the actual runtime must be immediately removable.
     shutil.rmtree(folder)

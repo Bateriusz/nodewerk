@@ -9,13 +9,20 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $clock = [Diagnostics.Stopwatch]::StartNew()
+if ($PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne 1) { throw 'Windows PowerShell 5.1 required' }
+# An inherited PowerShell 7 PSModulePath can hide the stock 5.1 cmdlets.
+# Import only the built-in modules from this engine, not ambient search paths.
+# This launcher runs in a dedicated PS5.1 process. Also pass the stock path
+# to the collector's own Windows PowerShell CIM/telemetry subprocesses.
+$env:PSModulePath = [IO.Path]::Combine($PSHOME,'Modules')
+foreach ($moduleName in @('Microsoft.PowerShell.Management','Microsoft.PowerShell.Utility')) { Import-Module -Name ([IO.Path]::Combine($PSHOME,'Modules',$moduleName,($moduleName+'.psd1'))) -Scope Local -ErrorAction Stop }
 $choice = $PSBoundParameters.ContainsKey('AdapterIndex')
 if ($choice -ne $PSBoundParameters.ContainsKey('ExpectedAdapter') -or ($choice -and $VerifyOnly)) { throw 'Incomplete or forbidden choice' }
 if ($choice -and ($AdapterIndex -cnotmatch '\A(0|[1-9][0-9]{0,9})\z' -or [uint64]$AdapterIndex -gt 4294967295 -or
     $ExpectedAdapter -cnotmatch '\A[0-9A-F]{8}:[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{8}-[0-9A-F]{8}\z')) { throw 'Invalid choice' }
 if ($ExpectedArchive -cnotmatch '\A[a-f0-9]{64}\z' -or $ExpectedIndex -cnotmatch '\A[a-f0-9]{64}\z') { throw 'Invalid pins' }
 $index = Join-Path $PSScriptRoot 'film-local.json'
-if ((Get-FileHash -LiteralPath $index -Algorithm SHA256).Hash -ne $ExpectedIndex) { throw 'Wrong packet' }
+if ((Microsoft.PowerShell.Utility\Get-FileHash -LiteralPath $index -Algorithm SHA256).Hash -ne $ExpectedIndex) { throw 'Wrong packet' }
 $doc = Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json
 if ($doc.schema -cne 'nodewerk.film-local.v1' -or $doc.role -cne 'offline-handoff') { throw 'Wrong version' }
 $members = @{}
@@ -32,7 +39,7 @@ function Check-Directory([string]$Path) {
         $relative = $item.FullName.Substring($PSScriptRoot.Length + 1).Replace('\','/')
         $row = $members[$relative]
         if (!$row -or $row.path -cne $relative -or $item.Length -ne $row.bytes -or
-            (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash -ne $row.sha256) { throw 'Unexpected or changed file' }
+            (Microsoft.PowerShell.Utility\Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash -ne $row.sha256) { throw 'Unexpected or changed file' }
         $members.Remove($relative)
     }
 }
@@ -45,7 +52,8 @@ if ($remaining -le 0) { throw 'Verification expired' }
 $opts = @($ExpectedIndex,$ExpectedArchive,"$remaining")
 if ($choice) { $opts += @('--choice',$AdapterIndex,$ExpectedAdapter) }
 if ($VerifyOnly) { $opts += '--verify-only' }
-# Windows PowerShell 5.1 can return early for a GUI-subsystem executable.
+# The original hosted invocation returned without a usable exit code,
+# even though the packed interpreter is a console-subsystem executable.
 # Do not read its ambient LASTEXITCODE. Wait for the actual process/tree,
 # keep the original console (including live choice output), and use its exit code.
 # All option values are validated pins, integers or fixed flags; only the
@@ -53,7 +61,7 @@ if ($VerifyOnly) { $opts += '--verify-only' }
 $python = Join-Path $PSScriptRoot 'python\python.exe'
 $scriptPath = Join-Path $PSScriptRoot 'tools\film_local.py'
 $nativeArgs = @('-I','-B',('"' + $scriptPath + '"')) + $opts
-$process = Start-Process -FilePath $python -ArgumentList $nativeArgs -WorkingDirectory (Get-Location).ProviderPath -NoNewWindow -Wait -PassThru
+$process = Microsoft.PowerShell.Management\Start-Process -FilePath $python -ArgumentList $nativeArgs -WorkingDirectory (Get-Location).ProviderPath -NoNewWindow -Wait -PassThru
 try {
     if (!$process.HasExited) { throw 'Interpreter did not retire' }
     $code = $process.ExitCode
