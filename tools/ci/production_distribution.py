@@ -31,6 +31,7 @@ import production_targets
 import nw13_physical_film as members
 
 ROLE = "production-three-resolution.v1"
+CANDIDATE_ROLE = "production-pr-candidate.v1"
 NATIVE_ROLE = "native-projected-shipping.v1"
 FILM_ROLE = "whole-film-shipping.v1"
 POINT_SHADOW_PROGRAMS = "point_shadow_programs"
@@ -120,9 +121,42 @@ def run_identity(environ=None):
          "workflow repository required")
     need(all(re.fullmatch(r"[1-9][0-9]{0,19}", value) for value in (run, attempt)),
          "workflow run and attempt required")
-    need(env.get("GITHUB_EVENT_NAME") == "push" and env.get("GITHUB_REF") == "refs/heads/main",
-         "production shipping requires a main push")
-    return {"source": source, "repository": repository, "run": run, "attempt": attempt}
+    ident = {"source": source, "repository": repository, "run": run, "attempt": attempt}
+    if env.get("GITHUB_EVENT_NAME") == "push":
+        need(env.get("GITHUB_REF") == "refs/heads/main", "production shipping requires a main push")
+        return ident
+    need(env.get("GITHUB_EVENT_NAME") == "workflow_dispatch", "unsupported production event")
+    ref = env.get("GITHUB_REF", "")
+    need(ref.startswith("refs/heads/") and ref != "refs/heads/main", "candidate requires a PR source branch")
+    data = candidate_inputs(env)
+    need(data["source"] == source, "candidate source differs from event SHA")
+    return {**ident, "pr": int(data["pr"]), "source_ref": ref}
+
+
+def candidate_inputs(env):
+    # The API admission is performed before checkout in the workflow. Each
+    # producer and verifier independently replays the actual dispatch payload.
+    need(bool(env.get("GITHUB_EVENT_PATH")), "candidate dispatch payload is missing")
+    event = object_json(Path(env["GITHUB_EVENT_PATH"]).read_bytes())
+    inputs = event.get("inputs")
+    need(isinstance(inputs, dict) and set(inputs) == {"pr", "source", "targets", "profiles"},
+         "invalid production candidate inputs")
+    need(isinstance(inputs["pr"], str) and re.fullmatch(r"[1-9][0-9]{0,9}", inputs["pr"]),
+         "invalid candidate PR")
+    need(isinstance(inputs["source"], str) and HEX40.fullmatch(inputs["source"]),
+         "invalid candidate source")
+    return inputs
+
+
+def select_candidate(values, allowed, label):
+    need(isinstance(values, str) and len(values) <= 8192, "invalid " + label + " selection")
+    requested = json.loads(values)
+    need(isinstance(requested, list) and 0 < len(requested) <= len(allowed) and
+         all(isinstance(item, str) and item in allowed for item in requested),
+         "unknown or empty " + label + " selection")
+    need(len(set(requested)) == len(requested), "duplicate " + label + " selection")
+    return set(requested)
+
 
 
 def make_plan(root=ROOT, environ=None):
@@ -131,9 +165,18 @@ def make_plan(root=ROOT, environ=None):
     need(git(root, "rev-parse", "HEAD").decode().strip() == ident["source"],
          "production checkout differs from event source")
     targets = catalog(root, ident["source"])
-    plan = {"version": 1, "role": ROLE, **ident,
+    profiles = PROFILES
+    role = ROLE
+    if "pr" in ident:
+        data = candidate_inputs(os.environ if environ is None else environ)
+        wanted = select_candidate(data["targets"], [t["id"] for t in targets], "demo")
+        extents = select_candidate(data["profiles"], [p["name"] for p in PROFILES], "profile")
+        targets = [t for t in targets if t["id"] in wanted]
+        profiles = [p for p in PROFILES if p["name"] in extents]
+        role = CANDIDATE_ROLE
+    plan = {"version": 1, "role": role, **ident,
             "tree": git(root, "rev-parse", ident["source"] + "^{tree}").decode().strip(),
-            "profiles": PROFILES, "targets": targets,
+            "profiles": profiles, "targets": targets,
             "toolchain": toolchain(root, ident["source"]),
             "matrix": {"include": [{"id": t["id"], "artifact_key": t["artifact_key"]} for t in targets]}}
     return {**plan, "id": digest(plan)}
@@ -334,10 +377,12 @@ def _owned_native_arm(request, repo=ROOT):
     from ci import native_build, runner_budget
     row = object_json(request.read_bytes())
     plan = row["plan"]
-    need(all(plan[k] == v for k, v in run_identity().items()) and
-         git(repo, "rev-parse", "HEAD").decode().strip() == plan["source"],
+    need(plan["id"] == digest({k: v for k, v in plan.items() if k != "id"}) and
+         all(plan[k] == v for k, v in run_identity().items()) and
+         git(repo, "rev-parse", "HEAD").decode().strip() == plan["source"] and
+         git(repo, "rev-parse", "HEAD^{tree}").decode().strip() == plan["tree"],
          "native child source/run/attempt differs")
-    profile = next((p for p in PROFILES if p["name"] == row["profile"]), None)
+    profile = next((p for p in plan["profiles"] if p["name"] == row["profile"]), None)
     arm = row["arm"]
     arm_work = ordinary_root(request.parent)
     need(profile is not None and arm in NATIVE_ARMS and arm_work.name == arm
@@ -395,7 +440,7 @@ def build_native(repo, plan, target, out, work, dxc, *, owner=None):
 
     if not owner:
         with native_build.controlled_exports(repo, template, dxc, "production.shared-digest-helper", build_jobs=jobs):
-            for profile in PROFILES:
+            for profile in plan["profiles"]:
                 local, graph, audio, projection = prepare(profile)
                 arms = {}
                 for arm in NATIVE_ARMS:
@@ -416,7 +461,7 @@ def build_native(repo, plan, target, out, work, dxc, *, owner=None):
                   "NW_CI_SHARED_DIGEST_SHA256": helper_hash,
                   "NW_CI_SHARED_DIGEST_SOURCE": plan["source"]}
         tasks, prepared = [], {}
-        for profile in PROFILES:
+        for profile in plan["profiles"]:
             local, graph, audio, projection = prepare(profile)
             prepared[profile["name"]] = (local, projection)
             write_new(local, "score.bin", audio)
@@ -438,7 +483,7 @@ def build_native(repo, plan, target, out, work, dxc, *, owner=None):
         # split CPU/RAM-limited allocation rather than duplicating full runners.
         rows = runner_budget.run_independent_owned(tasks, owner=owner, max_workers=2, total=jobs).require_success()
         offset = 0
-        for profile in PROFILES:
+        for profile in plan["profiles"]:
             local, projection = prepared[profile["name"]]
             arms = {}
             for arm in NATIVE_ARMS:
@@ -504,7 +549,7 @@ def _film_stage(request, stage, repo=ROOT):
         write_new(local, "nw_graph_cli.exe", helper.read_bytes())
         return
     target = selected(plan, row["target"])
-    profile = next((p for p in PROFILES if p["name"] == row["profile"]), None)
+    profile = next((p for p in plan["profiles"] if p["name"] == row["profile"]), None)
     need(target["kind"] in ("sample", "film") and profile is not None and
          local.name == profile["name"], "invalid film stage scope")
     root = ordinary_root(Path(row["source_root"]))
@@ -573,7 +618,7 @@ def _owned_film_pipeline(repo, plan, target, out, work, dxc, owner):
     shared = {"NW_CI_SHARED_DIGEST_HELPER": str(helper), "NW_CI_SHARED_DIGEST_SHA256": members.sha(helper),
               "NW_CI_SHARED_DIGEST_SOURCE": plan["source"]}
     requests = {}
-    for profile in PROFILES:
+    for profile in plan["profiles"]:
         local = work / profile["name"]
         local.mkdir()
         request = local / "request.json"
@@ -588,7 +633,7 @@ def _owned_film_pipeline(repo, plan, target, out, work, dxc, owner):
                                       repo, slots, "build", env=shared)
         return label, "production-film", invoke
 
-    names = [p["name"] for p in PROFILES]
+    names = [p["name"] for p in plan["profiles"]]
     def run(*tasks):
         runner_budget.run_independent_owned(tasks, owner=owner, max_workers=2, total=jobs).require_success()
     # Pipeline the sole mutable cache writer with the sole mutable link-tree
@@ -599,7 +644,7 @@ def _owned_film_pipeline(repo, plan, target, out, work, dxc, owner):
     run(task("link", names[-1]))
 
     profiles, build_facts = {}, None
-    for profile in PROFILES:
+    for profile in plan["profiles"]:
         local = work / profile["name"]
         facts = object_json(members.member(local, "link-facts.json").read_bytes())
         need(build_facts is None or same(facts, build_facts), "shared film build changed pinned configuration/tools")
@@ -620,7 +665,7 @@ def build_film(repo, plan, target, out, work, dxc, *, owner=None, profiles_to_bu
     build = work / "shared-film-build" if shared_build is None else shared_build
     profiles = {}
     build_facts = None
-    for profile in PROFILES if profiles_to_build is None else profiles_to_build:
+    for profile in plan["profiles"] if profiles_to_build is None else profiles_to_build:
         player = work / profile["name"] / "nodewerk-player.exe"
         player.parent.mkdir()
         run_export([sys.executable, str(repo / "tools/nodewerkc.py"), "export",
@@ -637,11 +682,13 @@ def guide(plan, target):
     native = target["kind"] == "native"
     launcher = "common/nodewerk-player.exe" if native else "nodewerk-player.exe"
     lines = ["# " + target["id"], "", "Run the matching executable on compatible Windows:", "",
-             *(f"- {p['name']} ({p['extent'][0]} x {p['extent'][1]}): `{p['name']}/{launcher}`" for p in PROFILES), ""]
+             *(f"- {p['name']} ({p['extent'][0]} x {p['extent'][1]}): `{p['name']}/{launcher}`" for p in plan["profiles"]), ""]
     if native:
         lines += ["Common is the default. Each resolution also has `fallback/nodewerk-player.exe` "
                   "and an optional `dxr/nodewerk-player.exe` requiring compatible ray-query hardware. "
                   "The independent DXR rebuild is retained under `evidence/`.", ""]
+    if plan["role"] == CANDIDATE_ROLE:
+        lines += [f"Premerge candidate PR #{plan['pr']} from `{plan['source_ref']}`; not an integration or shipping verdict.", ""]
     lines += ["The original editable inputs are in `source/`; native projected graphs accompany their resolution. "
               "All runtime media is embedded. `SHA256.txt` lists delivered file hashes; `receipt.json` "
               "binds the source, run, attempt, tools and offline verification scope.", "",
@@ -680,8 +727,9 @@ def build(plan, identifier, out, dxc, repo=ROOT, *, owned=False):
     files = inventory(out)
     checksums = "".join(value + "  " + name + "\n" for name, value in files.items()).encode()
     write_new(out, "SHA256.txt", checksums)
-    receipt = {"version": 1, "role": ROLE, "state": "unqualified-build-input", "scope": SCOPE,
+    receipt = {"version": 1, "role": plan["role"], "state": "unqualified-build-input", "scope": SCOPE,
         "plan": plan["id"], **{k: plan[k] for k in ("source", "tree", "repository", "run", "attempt")},
+        **{k: plan[k] for k in ("pr", "source_ref") if k in plan},
         "target": target, "toolchain": plan["toolchain"], "build_facts": build_facts,
         "profiles": profiles, "files": inventory(out)}
     write_new(out, RECEIPT, encode(receipt))
@@ -1001,7 +1049,7 @@ def expected_files(plan, target, repo):
         if target["graph_authority"] == "derived-from-tracked-json":
             definition, _, _ = native_source(repo, plan, target)
             names.add("source/" + definition["graph"])
-        for profile in PROFILES:
+        for profile in plan["profiles"]:
             names.add(profile["name"] + "/projected.nwgraph")
             for arm in NATIVE_ARMS:
                 prefix = ("evidence/" if arm == "dxr-b" else "") + profile["name"] + "/" + arm + "/"
@@ -1009,7 +1057,7 @@ def expected_files(plan, target, repo):
                 if arm.startswith("dxr"):
                     names.update(prefix + name for name in ("film_inline_ray.dxil", "nw13_inline_ray_payload.h"))
     else:
-        names.update(profile["name"] + "/" + name for profile in PROFILES
+        names.update(profile["name"] + "/" + name for profile in plan["profiles"]
                      for name in ("nodewerk-player.exe", "film.nwp", "composition.json"))
     return names
 
@@ -1042,7 +1090,7 @@ def _verify_profile_worker(request, repo=ROOT):
     need(members.sha(receipt_path) == row["receipt"], "verification child receipt differs")
     receipt = object_json(receipt_path.read_bytes())
     target = selected(plan, row["target"])
-    profile = next((p for p in PROFILES if p["name"] == row["profile"]), None)
+    profile = next((p for p in plan["profiles"] if p["name"] == row["profile"]), None)
     need(profile is not None and local.name == profile["name"]
          and same(receipt["target"], target) and receipt["plan"] == plan["id"]
          and all(receipt[k] == plan[k] for k in ("source", "tree", "repository", "run", "attempt")),
@@ -1057,7 +1105,7 @@ def _verify_profile_worker(request, repo=ROOT):
     need(type(deadline) in (float, int) and math.isfinite(deadline) and
          time.monotonic() < deadline and os.getpgrp() == os.getpid(),
          "expired or unowned Linux verification child")
-    accounts = [local.parent / p["name"] / "sampled-clock.json" for p in PROFILES]
+    accounts = [local.parent / p["name"] / "sampled-clock.json" for p in plan["profiles"]]
     with _verified_nw02_executable(helper, local, expected_hash=row["helper_sha256"]), \
             shared_replay_archive(local.parent / "replay-dxc" / "official.tar.gz", owned_group=True), \
             account_sampled_replay(local / "sampled-clock.json", accounts):
@@ -1083,7 +1131,7 @@ def _parallel_profile_replays(repo, plan, target, root, scratch, receipt_sha):
     owner = LinuxOwner(1050, 20)
     slots = runner_budget.build_slots()
     ram = runner_budget.linux_available_memory()
-    workers = runner_budget.production_verifier_workers(slots, ram, len(PROFILES))
+    workers = runner_budget.production_verifier_workers(slots, ram, len(plan["profiles"]))
     print(f"Production Linux verification: CPU={slots} available_RAM={ram} workers={workers}",
           flush=True)
     helper_root = scratch / "digest-helper"
@@ -1098,12 +1146,12 @@ def _parallel_profile_replays(repo, plan, target, root, scratch, receipt_sha):
     helper_hash = members.sha(members.member(helper_root, helper.name))
     (scratch / "replay-dxc").mkdir()
     tasks = []
-    accounts = [scratch / p["name"] / "sampled-clock.json" for p in PROFILES]
+    accounts = [scratch / p["name"] / "sampled-clock.json" for p in plan["profiles"]]
     # At most 'workers' children run concurrently. Use the same conservative
     # per-child integer quota for every queued slot, never oversubscribe on
     # an odd total even if the shorter profile finishes first.
     allocated = max(1, slots // workers)
-    for profile in PROFILES:
+    for profile in plan["profiles"]:
         local = scratch / profile["name"]
         local.mkdir()
         private_helper = local / "nw_graph_cli"
@@ -1171,8 +1219,9 @@ def verify_delivery_inventory(plan, target, root, repo):
     """Check the original producer envelope after validating its actual push plan."""
     root = ordinary_root(root)
     receipt = object_json(members.member(root, RECEIPT).read_bytes())
-    expected = {"version": 1, "role": ROLE, "state": "unqualified-build-input", "scope": SCOPE,
+    expected = {"version": 1, "role": plan["role"], "state": "unqualified-build-input", "scope": SCOPE,
         "plan": plan["id"], **{k: plan[k] for k in ("source", "tree", "repository", "run", "attempt")},
+        **{k: plan[k] for k in ("pr", "source_ref") if k in plan},
         "target": target, "toolchain": plan["toolchain"]}
     need(set(receipt) == {*expected, "build_facts", "profiles", "files"} and
          all(same(receipt[k], value) for k, value in expected.items()), "production receipt source/run/attempt/role differs")
@@ -1188,7 +1237,7 @@ def verify_delivery_inventory(plan, target, root, repo):
         need(members.member(root, "source/" + definition["graph"]).read_bytes() == regenerated,
              "packaged derived graph differs from independent source regeneration")
     verify_build_facts(receipt["build_facts"], plan, repo, native=target["kind"] == "native")
-    need(set(receipt["profiles"]) == {p["name"] for p in PROFILES}, "missing or unknown production resolution")
+    need(set(receipt["profiles"]) == {p["name"] for p in plan["profiles"]}, "missing or unknown production resolution")
     return receipt
 
 
@@ -1204,8 +1253,8 @@ def verify(plan, identifier, root, repo=ROOT, *, parallel=False):
         scratch = owned_scratch_root(tempfile.mkdtemp(prefix="production-reopen-"))
         try:
             proofs = _parallel_profile_replays(repo, plan, target, root, scratch, receipt_sha)
-            need(len(proofs) == len(PROFILES), "incomplete parallel verification")
-            for profile, proof in zip(PROFILES, proofs, strict=True):
+            need(len(proofs) == len(plan["profiles"]), "incomplete parallel verification")
+            for profile, proof in zip(plan["profiles"], proofs, strict=True):
                 remaining = _collect_profile_replay(program_replays, profile, proof, remaining)
         except BaseException:
             print(f"Production verification failed; quarantined scratch: {scratch}", flush=True)
@@ -1215,7 +1264,7 @@ def verify(plan, identifier, root, repo=ROOT, *, parallel=False):
     else:
         with tempfile.TemporaryDirectory(prefix="production-reopen-") as temporary:
             scratch = owned_scratch_root(temporary)
-            for profile in PROFILES:
+            for profile in plan["profiles"]:
                 work = scratch / profile["name"]
                 work.mkdir()
                 proof = _profile_replay(repo, plan, target, root, profile,
@@ -1226,11 +1275,11 @@ def verify(plan, identifier, root, repo=ROOT, *, parallel=False):
          "production inputs changed during verification")
     # No mutable verification flag is injected into the download: publication
     # authorization comes from this separate successful job and freshness gate.
-    result = {"role": ROLE, "plan": plan["id"], "target": identifier, "source": plan["source"],
+    result = {"role": plan["role"], "plan": plan["id"], "target": identifier, "source": plan["source"],
             "run": plan["run"], "attempt": plan["attempt"], "receipt_sha256": members.sha(root / RECEIPT),
-            "profiles": [p["name"] for p in PROFILES], "status": "offline-verified"}
+            "profiles": [p["name"] for p in plan["profiles"]], "status": "offline-verified"}
     if RETAINED_SAMPLING_PROGRAMS in program_replays:
-        need(set(program_replays[RETAINED_SAMPLING_PROGRAMS]) == {p["name"] for p in PROFILES},
+        need(set(program_replays[RETAINED_SAMPLING_PROGRAMS]) == {p["name"] for p in plan["profiles"]},
              "incomplete sampled film profile inventory")
     result.update(program_replays)
     return result
@@ -1241,6 +1290,9 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="command", required=True)
     planning = sub.add_parser("plan")
     planning.add_argument("--output", type=Path)
+    admission = sub.add_parser("validate-plan")
+    admission.add_argument("--plan", type=Path, required=True)
+    admission.add_argument("--target", required=True)
     native_arm = sub.add_parser("native-arm")
     native_arm.add_argument("--request", required=True, type=Path)
     verify_profile = sub.add_parser("verify-profile")
@@ -1268,6 +1320,10 @@ def main(argv=None):
             return
         if args.command == "native-arm":
             _owned_native_arm(args.request)
+            return
+        if args.command == "validate-plan":
+            plan = validate_plan(object_json(args.plan.read_bytes()))
+            selected(plan, args.target)
             return
         if args.command == "plan":
             result = make_plan()
