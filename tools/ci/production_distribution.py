@@ -12,6 +12,7 @@ from contextlib import ExitStack
 from dataclasses import replace
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -20,6 +21,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -1039,13 +1041,21 @@ def _verify_profile_worker(request, repo=ROOT):
          "verification child profile/plan identity differs")
     from nw03_compiler import _verified_nw02_executable
     from solid_surface_shader_verify import shared_replay_archive
+    from retained_sampling_shader_verify import account_sampled_replay, SAMPLED_ALLOWANCE
     helper = members.member(local, "nw_graph_cli")
     work = local / "proof"
     work.mkdir()
+    deadline = row["verify_work_end"]
+    need(type(deadline) in (float, int) and math.isfinite(deadline) and
+         time.monotonic() < deadline and os.getpgrp() == os.getpid(),
+         "expired or unowned Linux verification child")
+    accounts = [local.parent / p["name"] / "sampled-clock.json" for p in PROFILES]
     with _verified_nw02_executable(helper, local, expected_hash=row["helper_sha256"]), \
-            shared_replay_archive(local.parent / "replay-dxc" / "official.tar.gz"):
+            shared_replay_archive(local.parent / "replay-dxc" / "official.tar.gz", owned_group=True), \
+            account_sampled_replay(local / "sampled-clock.json", accounts):
         proof = _profile_replay(repo, plan, target, root, profile,
-                                receipt["profiles"][profile["name"]], work)
+                                receipt["profiles"][profile["name"]], work,
+                                remaining=min(SAMPLED_ALLOWANCE, max(0, deadline - time.monotonic())))
     need(members.sha(receipt_path) == row["receipt"], "verification child changed receipt")
     write_new(local, "result.json", encode({"profile": profile["name"], "plan": plan["id"],
              "source": plan["source"], "run": plan["run"], "attempt": plan["attempt"],
@@ -1054,57 +1064,80 @@ def _verify_profile_worker(request, repo=ROOT):
 
 def _parallel_profile_replays(repo, plan, target, root, scratch, receipt_sha):
     from ci import runner_budget
+    from ci.linux_owned import Command, LinuxOwner
+    from retained_sampling_shader_verify import check_sampled_usage, sampled_usage
     import nw03_compiler as compiler
     need(sys.platform == "linux" and os.environ.get("GITHUB_ACTIONS") == "true",
          "parallel production verification requires hosted Linux")
+    # 900 aggregate sampled-replay seconds are retained, with a separate
+    # allowance for the helper and other source/package checks. The job
+    # timeout remains a backstop, not the command's containment mechanism.
+    owner = LinuxOwner(1050, 20)
     slots = runner_budget.build_slots()
     ram = runner_budget.linux_available_memory()
     workers = runner_budget.production_verifier_workers(slots, ram, len(PROFILES))
     print(f"Production Linux verification: CPU={slots} available_RAM={ram} workers={workers}",
           flush=True)
-    # One freshly built, source-derived NW-02 helper. Every child checks a
-    # private copy against the hash and golden vectors before using it.
     helper_root = scratch / "digest-helper"
     helper_root.mkdir()
     helper = helper_root / "nw_graph_cli"
     cxx = compiler._nw02_digest_compiler()
-    need(cxx is not None and compiler._compile_nw02_digest_binary(
-        cxx, compiler._nw02_digest_sources(), helper, cwd=helper_root),
-        "independent Linux NW-02 helper build failed")
+    need(cxx is not None, "independent Linux NW-02 compiler unavailable")
+    owner.run([Command("production/verify-helper",
+                       [cxx, "-std=c++20", "-O2", *map(str, compiler._nw02_digest_sources()),
+                        "-o", str(helper)], helper_root,
+                       runner_budget.child_environment(slots), 120)], workers=1)
+    helper_hash = members.sha(members.member(helper_root, helper.name))
     (scratch / "replay-dxc").mkdir()
-    with compiler._verified_nw02_executable(helper, helper_root) as (binary, helper_hash):
-        tasks = []
-        for profile in PROFILES:
-            local = scratch / profile["name"]
-            local.mkdir()
-            private_helper = local / "nw_graph_cli"
-            shutil.copyfile(binary, private_helper)
-            private_helper.chmod(0o500)
-            temp = local / "tmp"
-            temp.mkdir()
-            request = local / "request.json"
-            write_new(local, request.name, encode({"plan": plan, "target": target["id"],
-                "profile": profile["name"], "root": str(root), "receipt": receipt_sha,
-                "helper_sha256": helper_hash}))
-            def action(allocated, request=request, local=local, temp=temp, profile=profile):
-                env = runner_budget.child_environment(allocated)
-                env.update(TMPDIR=str(temp), TMP=str(temp), TEMP=str(temp),
-                           PYTHONDONTWRITEBYTECODE="1", PYTHONUNBUFFERED="1")
-                # The existing replay command budgets and outer job deadline
-                # remain unchanged; drain every started profile before cleanup.
-                subprocess.run([sys.executable, "-u", str(repo / "tools/ci/production_distribution.py"),
-                                "verify-profile", "--request", str(request)],
-                               cwd=repo, env=env, check=True)
-                result = object_json(members.member(local, "result.json").read_bytes())
-                identity = {"profile": profile["name"], "plan": plan["id"],
-                            "source": plan["source"], "run": plan["run"], "attempt": plan["attempt"],
-                            "receipt": receipt_sha}
-                need(set(result) == {*identity, "proof"} and
-                     all(result[k] == v for k, v in identity.items()),
-                     "verification child result identity differs")
-                return result["proof"]
-            tasks.append(("production/verify-" + profile["name"], action))
-        return runner_budget.run_independent(tasks, max_workers=workers, total=slots)
+    tasks = []
+    accounts = [scratch / p["name"] / "sampled-clock.json" for p in PROFILES]
+    # At most 'workers' children run concurrently. Use the same conservative
+    # per-child integer quota for every queued slot, never oversubscribe on
+    # an odd total even if the shorter profile finishes first.
+    allocated = max(1, slots // workers)
+    for profile in PROFILES:
+        local = scratch / profile["name"]
+        local.mkdir()
+        private_helper = local / "nw_graph_cli"
+        shutil.copyfile(helper, private_helper)
+        private_helper.chmod(0o500)
+        temp = local / "tmp"
+        temp.mkdir()
+        request = local / "request.json"
+        write_new(local, request.name, encode({"plan": plan, "target": target["id"],
+            "profile": profile["name"], "root": str(root), "receipt": receipt_sha,
+            "helper_sha256": helper_hash, "verify_work_end": owner.work_end}))
+        env = runner_budget.child_environment(allocated)
+        env.update(TMPDIR=str(temp), TMP=str(temp), TEMP=str(temp),
+                   PYTHONDONTWRITEBYTECODE="1", PYTHONUNBUFFERED="1")
+
+        def finish(local=local, profile=profile):
+            result = object_json(members.member(local, "result.json").read_bytes())
+            identity = {"profile": profile["name"], "plan": plan["id"],
+                        "source": plan["source"], "run": plan["run"], "attempt": plan["attempt"],
+                        "receipt": receipt_sha}
+            need(set(result) == {*identity, "proof"} and
+                 all(result[k] == v for k, v in identity.items()),
+                 "verification child result identity differs")
+            proof = result["proof"]
+            sampled = None if proof is None else (
+                proof.get(RETAINED_SAMPLING_PROGRAMS) if POINT_SHADOW_PROGRAMS in proof else
+                None if proof.get("format") == "nodewerk.point-shadow-program-replay" else proof)
+            clock = local / "sampled-clock.json"
+            if sampled is None:
+                need(not clock.exists(), "unexpected sampled replay clock")
+            else:
+                spent, active = sampled_usage([clock])
+                need(clock.is_file() and not active and spent == sampled["seconds"],
+                     "sampled replay result differs from the execution clock")
+            return proof
+
+        tasks.append(Command("production/verify-" + profile["name"],
+            [sys.executable, "-u", str(repo / "tools/ci/production_distribution.py"),
+             "verify-profile", "--request", str(request)], repo, env, 1050, finish))
+    proofs = owner.run(tasks, workers=workers, check=lambda: check_sampled_usage(accounts))
+    need(members.sha(helper) == helper_hash, "independent verifier helper changed")
+    return proofs
 
 
 def _collect_profile_replay(program_replays, profile, replay, remaining):
@@ -1152,14 +1185,21 @@ def verify(plan, identifier, root, repo=ROOT, *, parallel=False):
     program_replays = {}
     remaining = 900
     receipt_sha = members.sha(root / RECEIPT)
-    with tempfile.TemporaryDirectory(prefix="production-reopen-") as temporary:
-        scratch = owned_scratch_root(temporary)
-        if parallel:
+    if parallel:
+        scratch = owned_scratch_root(tempfile.mkdtemp(prefix="production-reopen-"))
+        try:
             proofs = _parallel_profile_replays(repo, plan, target, root, scratch, receipt_sha)
             need(len(proofs) == len(PROFILES), "incomplete parallel verification")
             for profile, proof in zip(PROFILES, proofs, strict=True):
                 remaining = _collect_profile_replay(program_replays, profile, proof, remaining)
+        except BaseException:
+            print(f"Production verification failed; quarantined scratch: {scratch}", flush=True)
+            raise
         else:
+            shutil.rmtree(scratch)
+    else:
+        with tempfile.TemporaryDirectory(prefix="production-reopen-") as temporary:
+            scratch = owned_scratch_root(temporary)
             for profile in PROFILES:
                 work = scratch / profile["name"]
                 work.mkdir()

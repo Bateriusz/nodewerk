@@ -64,18 +64,24 @@ class _ReleaseRedirect(urllib.request.HTTPRedirectHandler):
 
 
 _REPLAY_ARCHIVE = ContextVar("production_replay_archive", default=None)
+_OWNED_GROUP = ContextVar("production_replay_owned_group", default=False)
 
 
 @contextmanager
-def shared_replay_archive(path):
+def shared_replay_archive(path, *, owned_group=False):
     """Private, same-verifier-attempt cache of official archive bytes only."""
     path = Path(path)
     need(path.is_absolute() and path.parent.is_dir() and path.parent.resolve() == path.parent
          and not path.is_symlink(), "invalid replay archive cache path")
+    if owned_group:
+        need(sys.platform == "linux" and os.getpgrp() == os.getpid(),
+             "replay must inherit its private verifier process group")
     token = _REPLAY_ARCHIVE.set(path)
+    group_token = _OWNED_GROUP.set(owned_group)
     try:
         yield
     finally:
+        _OWNED_GROUP.reset(group_token)
         _REPLAY_ARCHIVE.reset(token)
 
 
@@ -246,7 +252,8 @@ class SolidSurfaceReplay:
                 deadline = min(deadline, self.expires)
             try:
                 with subprocess.Popen(args, cwd=self.work, env=env, stdin=subprocess.DEVNULL,
-                                      stdout=out, stderr=err, preexec_fn=_limits, start_new_session=True) as p:
+                                      stdout=out, stderr=err, preexec_fn=_limits,
+                                      start_new_session=not _OWNED_GROUP.get()) as p:
                     while True:
                         pid, status, usage = os.wait4(p.pid, os.WNOHANG)
                         if pid:
@@ -255,7 +262,12 @@ class SolidSurfaceReplay:
                             break
                         left = deadline - time.monotonic()
                         if left <= 0:
-                            os.killpg(p.pid, signal.SIGKILL)
+                            if _OWNED_GROUP.get():
+                                # The failed worker is retired with its entire group
+                                # by the controller. Never create an escaping session.
+                                p.kill()
+                            else:
+                                os.killpg(p.pid, signal.SIGKILL)
                             raise subprocess.TimeoutExpired(args, deadline - started)
                         time.sleep(min(0.01, left))
             except (OSError, subprocess.TimeoutExpired) as exc:
@@ -275,8 +287,13 @@ class SolidSurfaceReplay:
         need(platform.system() == "Linux" and platform.machine() == "x86_64",
              "pinned proof requires Linux x86_64")
         self.started = time.monotonic()
-        self.temp = tempfile.TemporaryDirectory(prefix="solid-surface-proof-")
-        self.root = Path(self.temp.name)
+        if _OWNED_GROUP.get():
+            # Parent owns the private TMPDIR and removes it only after
+            # confirmed group retirement, not during failed worker unwinding.
+            self.root = Path(tempfile.mkdtemp(prefix="solid-surface-proof-"))
+        else:
+            self.temp = tempfile.TemporaryDirectory(prefix="solid-surface-proof-")
+            self.root = Path(self.temp.name)
         self.work = self.root / "work"
         self.work.mkdir()
         if self.expires is None and self.archive_cache is None:

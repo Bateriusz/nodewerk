@@ -1,6 +1,11 @@
 """Source-selected raw RDL4 programs in a delivered whole-film package."""
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import replace
 from hashlib import sha256
+import json
+import math
+from pathlib import Path
 import struct
 import time
 
@@ -8,6 +13,56 @@ import time
 def require(ok, reason):
     if not ok:
         raise ValueError("sampled geometry replay: " + reason)
+
+
+_SAMPLED_ACCOUNT = ContextVar("production_sampled_account", default=None)
+SAMPLED_ALLOWANCE = 900
+
+
+def sampled_usage(paths, *, now=None):
+    """Sum consumed wall-seconds of all retained replay phases, including active ones."""
+    rows = []
+    for path in paths:
+        try:
+            row = json.loads(Path(path).read_bytes())
+        except FileNotFoundError:
+            continue
+        require(set(row) == {"start", "end"} and
+                type(row["start"]) in (int, float) and math.isfinite(row["start"]) and
+                (row["end"] is None or type(row["end"]) in (int, float)
+                 and math.isfinite(row["end"])), "invalid sampled budget receipt")
+        rows.append(row)
+    now = time.monotonic() if now is None else now
+    total, active = 0.0, False
+    for row in rows:
+        stop = now if row["end"] is None else row["end"]
+        require(0 <= row["start"] <= stop <= now, "invalid sampled budget clock")
+        active |= row["end"] is None
+        total += stop - row["start"]
+    return total, active
+
+
+def check_sampled_usage(paths, *, allowance=SAMPLED_ALLOWANCE):
+    spent, active = sampled_usage(paths)
+    require(spent <= allowance and (not active or spent < allowance),
+            "three-profile verification budget exceeded")
+    return allowance - spent
+
+
+@contextmanager
+def account_sampled_replay(path, peers):
+    token = _SAMPLED_ACCOUNT.set((Path(path), tuple(Path(p) for p in peers)))
+    try:
+        yield
+    finally:
+        _SAMPLED_ACCOUNT.reset(token)
+
+
+def _record_sampling(path, start, end):
+    pending = path.with_suffix(".pending")
+    pending.write_text(json.dumps({"start": start, "end": end}, allow_nan=False),
+                       encoding="utf-8")
+    pending.replace(path)
 
 
 def expected_key(code):
@@ -79,6 +134,15 @@ def verify_programs(document, film, model, lowered, extent, *, archive=None, rem
         return None
     require(model.capability.toolchain_dxc_version == "1.8.2407.7"
             and model.capability.toolchain_identity == "dxc:1.8.2407.7", "unverified Windows DXC")
+    account = _SAMPLED_ACCOUNT.get()
+    if account is not None:
+        path, peers = account
+        # The local cap is the remaining shared allowance when this phase
+        # actually starts; the controller also charges concurrent active time
+        # continuously and retires all groups at aggregate exhaustion.
+        remaining = min(remaining, check_sampled_usage(peers))
+        require(remaining > 0, "three-profile verification budget exceeded")
+        _record_sampling(path, start, None)
     cache, records = {}, []
     with SolidSurfaceReplay(archive=archive, expires=start + remaining) as tooling:
         replay = RasterShaderReplay(tooling)
@@ -91,8 +155,11 @@ def verify_programs(document, film, model, lowered, extent, *, archive=None, rem
                                 group=list(code.thread_group), table=table, occurrences=occurrences,
                                 hlsl_sha256=code.hlsl_sha256, expected_program=ordinal, **checked))
         metrics = tooling.metrics()
-    elapsed = time.monotonic() - start
+    end = time.monotonic()
+    elapsed = end - start
     require(elapsed <= remaining, "three-profile verification budget exceeded")
+    if account is not None:
+        _record_sampling(path, start, end)
     require(metrics["distinct_compiles"] == len(cache) and metrics["matched_slots"] == len(records),
             "fresh compile or actual comparison count differs")
     return dict(extent=list(extent), source=film.digest, records=records, metrics=metrics, seconds=elapsed)

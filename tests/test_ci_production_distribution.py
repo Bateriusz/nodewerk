@@ -917,3 +917,52 @@ async function exercise(current, main, expected, rejects=false) {
     js.write_text(harness.replace("SCRIPT", textwrap.dedent(script)), encoding="utf-8")
     result = subprocess.run(["node", str(js)], capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_linux_owned_production_failed_peer_retires_group_and_queued_profile(tmp_path):
+    if sys.platform != "linux":
+        pytest.skip("actual Linux process group contract")
+    import time
+    from ci.linux_owned import Command, LinuxOwner
+    ready = tmp_path / "ready"
+    queued = tmp_path / "queued"
+    descendant = "import time; time.sleep(60)"
+    stalled = ("import pathlib,subprocess,sys,time; "
+               "p=subprocess.Popen([sys.executable,'-c',sys.argv[2]]); "
+               "pathlib.Path(sys.argv[1]).write_text(str(p.pid)); time.sleep(60)")
+    failed = ("import pathlib,sys,time; p=pathlib.Path(sys.argv[1]); "
+              "exec('while not p.exists():\\n time.sleep(.01)'); sys.exit(7)")
+    def command(name, code, *args):
+        return Command(name, [sys.executable, "-c", code, *map(str, args)], tmp_path, dict(os.environ), 5)
+    started = time.monotonic()
+    promoted = tmp_path / "published"
+    with pytest.raises(RuntimeError, match="failed: command exited 7"):
+        LinuxOwner(8, 2).run([
+            command("stalled", stalled, ready, descendant),
+            command("failed", failed, ready),
+            command("queued", "import pathlib,sys; pathlib.Path(sys.argv[1]).touch()", queued)
+        ], workers=2)
+        promoted.touch()
+    assert time.monotonic() - started < 8
+    assert not queued.exists() and not promoted.exists()
+    assert ready.exists()
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(ready.read_text()), 0)
+
+
+def test_linux_sampled_budget_charges_concurrent_active_replay(tmp_path, monkeypatch):
+    from retained_sampling_shader_verify import sampled_usage, check_sampled_usage, _record_sampling
+    import retained_sampling_shader_verify as replay
+    a, b = tmp_path / "FHD.json", tmp_path / "QHD.json"
+    _record_sampling(a, 100, 450)
+    _record_sampling(b, 350, None)
+    monkeypatch.setattr(replay.time, "monotonic", lambda: 850)
+    assert sampled_usage([a, b]) == (850, True)
+    assert check_sampled_usage([a, b]) == 50
+    monkeypatch.setattr(replay.time, "monotonic", lambda: 900)
+    with pytest.raises(ValueError, match="three-profile verification budget exceeded"):
+        check_sampled_usage([a, b])
+    _record_sampling(b, 350, 900)
+    assert check_sampled_usage([a, b]) == 0
+    with pytest.raises(ValueError, match="three-profile verification budget exceeded"):
+        shipping._collect_profile_replay({}, {"name": "QHD"}, {"seconds": 551}, 550)

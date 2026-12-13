@@ -234,8 +234,13 @@ retains all native reconstruction and shader replay predicates. One private
 source-derived NW-02 CLI is copied and golden-checked per verifier; the
 same-attempt official DXC archive may be acquired once under a file lock
 and is hash-checked on every read. No compiled replay output is shared
-between profiles. Preserve the aggregate sampled replay allowance and
-drain active verification processes before releasing scratch.
+between profiles. All verifier subprocesses inherit the private owned
+Linux process group (including replay tools), with a shared absolute
+phase window, per-command caps and fault-relative retirement. Charge
+the unchanged aggregate 900-second sampled replay allowance from live
+per-profile clocks, including concurrent active work; a failed or
+over-budget arm cancels queued profiles and retires all active groups
+before releasing scratch.
 Failed or unconfirmed children cannot promote a receipt or release
 possibly still-owned scratch. The independent Linux verifier and full
 three-resolution catalog remain authoritative; no physical claims or
