@@ -37,6 +37,11 @@ def test_current_nw56_local_routes_are_independent_and_preserve_baseline_scope(t
                     "tools/nw06_raster.py", "tools/nw06_raster_projection.py",
                     "tools/nw06_multipart_images.py", "tools/nw06_export.py",
                     "schemas/nw06-operator-contracts.v1.json")
+    spatial_root = "fixtures/nw06/raster-spatial/"
+    prerequisite_fixtures = tuple(spatial_root + member for member in (
+        "neutral-off.nwgraph", "neutral-filter-a.nwgraph", "neutral-filter-b.nwgraph",
+        "neutral-recipe.json", "provenance.json"))
+    prerequisite_helpers = ("tools/ci/bunt_raster_spatial.py", "tools/ci/bunt_raster_spatial_reference.py")
     for path in (B_INPUT, "tools/ci/neutral_rounded_rect_swatches.py", *known_swatches):
         default, local = make([path]), candidate([path])
         assert pp.nw56_selected_roles(local) == (SWATCH,)
@@ -44,14 +49,19 @@ def test_current_nw56_local_routes_are_independent_and_preserve_baseline_scope(t
         for key in ("section_loft_contract", "share_common_reader", "retained_geometry_pair", "release_samples"):
             assert local[key] == default[key]
         assert local["id"] != default["id"] and SWATCH not in default and RELOAD not in default
-    for path in (C_INPUT, "tools/ci/neutral_two_light_reload.py", *known_reload):
+    for path in (C_INPUT, "tools/ci/neutral_two_light_reload.py", *known_reload,
+                 *prerequisite_fixtures, *prerequisite_helpers):
         default, local = make([path]), candidate([path])
         assert pp.nw56_selected_roles(local) == (RELOAD,)
         assert local["groups"]["core"] and local["jobs"][pp.NATIVE_RASTER_BASE]
         for key in ("section_loft_contract", "share_common_reader", "retained_geometry_pair"):
             assert local[key] == default[key]
-    narrow = candidate([C_INPUT])
-    assert not narrow["jobs"][pp.WHOLE_FILM_JOB] and not narrow["share_common_reader"]
+        assert SWATCH not in default and RELOAD not in default
+        assert local["id"] != default["id"]
+    for path in (C_INPUT, *prerequisite_fixtures):
+        narrow = candidate([path])
+        assert not narrow["jobs"][pp.WHOLE_FILM_JOB] and not narrow["share_common_reader"]
+    assert pp.nw56_selected_roles(candidate([B_INPUT, *prerequisite_fixtures])) == (SWATCH, RELOAD)
     assert pp.nw56_selected_roles(candidate([B_INPUT, C_INPUT])) == (SWATCH, RELOAD)
     assert pp.nw56_selected_roles(candidate(["tools/film_solid_surface.py", "tools/nw06_retained_contract.py"])) == (
         SWATCH, RELOAD)
@@ -65,7 +75,9 @@ def test_current_nw56_local_routes_are_independent_and_preserve_baseline_scope(t
     assert pp.nw56_selected_roles(candidate([], bad_diff=pp.DIFF_FALLBACK)) == (SWATCH, RELOAD)
     assert pp.nw56_selected_roles(candidate([], "workflow_dispatch")) == (SWATCH, RELOAD)
     for unrelated in ("tests/test_nw07_core.py", "tools/nw07_export.py",
-                      "tests/test_nw13_native_uhd_export.py"):
+                      "tests/test_nw13_native_uhd_export.py", "samples/nw45-stairwell/end-gallery.nwgraph",
+                      spatial_root + "source-filter.nwgraph", spatial_root + "source-recipe.json",
+                      spatial_root + "r2-controls.json"):
         assert not pp.nw56_selected_roles(candidate([unrelated]))
     docs = candidate(["README.md"])
     assert docs["docs_only"] and not any(docs["jobs"].values())

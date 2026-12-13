@@ -1,8 +1,10 @@
 """Portable controls for the hosted build primitive (not Windows proof)."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, redirect_stdout
+from dataclasses import replace
 from hashlib import sha256
 import io
+import json
 import os
 from pathlib import Path
 import sys
@@ -15,7 +17,7 @@ from unittest.mock import patch
 # Also allow focused execution without pytest or the portable collector.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from ci import bounded_build as build
-from ci import independent_builds, runner_budget
+from ci import bounded_build_smoke, independent_builds, runner_budget
 import film_executable
 import nodewerkc
 import nw03_compiler as compiler
@@ -809,6 +811,140 @@ def test_stderr_pump_fault_is_latched_before_blocked_stdout_in_drain_order():
             assert sibling.result(timeout=1).primary == owner_result.primary
         finally:
             release_sink.set()
+
+
+def test_windows_smoke_context_binds_portable_admission_to_exact_focus_attempt():
+    source, tree, base = "a" * 40, "b" * 40, "c" * 40
+    ref = "refs/heads/dot/control"
+    context = {"role": "focused-tests", "repository": "Bateriusz/nodewerk", "source_sha": source,
+               "head_sha": source, "base_sha": base, "source_ref": ref, "run_id": "51", "run_attempt": "2",
+               "pr_number": 225}
+    env = {"GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": ref,
+           "GITHUB_REPOSITORY": "Bateriusz/nodewerk", "GITHUB_SHA": source, "GITHUB_RUN_ID": "51",
+           "GITHUB_RUN_ATTEMPT": "2", "NW_CI_CONTEXT": json.dumps(context)}
+    def git(_, *args):
+        return {("rev-parse", "HEAD"): source, ("rev-parse", "HEAD^{tree}"): tree,
+                ("ls-files", "--error-unmatch", "--", *bounded_build_smoke.CONTROL_FILES):
+                    "\n".join(bounded_build_smoke.CONTROL_FILES)}.get(args, "")
+
+    with patch.object(bounded_build_smoke, "_git", side_effect=git):
+        actual = bounded_build_smoke.identity(Path("."), source, env)
+        assert actual["tree"] == tree and actual["run_attempt"] == "2"
+        assert actual["host_scope"] == "hosted-windows-focused-control"
+        for bad in ({"GITHUB_RUN_ATTEMPT": "3"}, {"GITHUB_EVENT_NAME": "pull_request"},
+                    {"GITHUB_REF": "refs/heads/foreign"}, {"GITHUB_SHA": base},
+                    {"NW_CI_CONTEXT": json.dumps({**context, "head_sha": base})}):
+            try:
+                bounded_build_smoke.identity(Path("."), source, {**env, **bad})
+            except ValueError as exc:
+                assert "authorized PR Focused Tests attempt" in str(exc)
+            else:
+                raise AssertionError("Windows smoke admitted a foreign run or checkout")
+        local = bounded_build_smoke.identity(Path("."), source, {})
+        assert local == {"source": source, "tree": tree, "host_scope": "local-windows-control"}
+
+
+def test_windows_smoke_contract_requires_all_lifetime_observations_and_first_fault():
+    first = build.Fault("first-failure", "exit", "command exited 7", 8.0)
+    successful = build.Result("succeeded", 0, None, (), True, True, b"")
+    samples = {
+        "normal": bounded_build_smoke.Observation(live_count=3, live_at=1.0, zero_at=1.5,
+                                                  close_at=1.6, returned_at=1.8, hard_end=85.0,
+                                                  result=successful),
+        "stalled": bounded_build_smoke.Observation(
+            active_before_terminate=3, zero_at=8.5, close_at=8.6, returned_at=8.75, work_end=75, hard_end=85.0,
+            result=build.Result("cancelled", 1, first, (), True, True, b"")),
+        "first-failure": bounded_build_smoke.Observation(
+            zero_at=8.2, close_at=8.3, returned_at=8.4, hard_end=85.0,
+            result=build.Result("failed", 7, first, (), True, True, b"")),
+        "independent": bounded_build_smoke.Observation(zero_at=8.8, close_at=8.9, returned_at=9.0,
+                                                       hard_end=85.0, result=successful),
+    }
+    pool = runner_budget.OwnedReport((
+        runner_budget.Arm("stalled", "dependent", "cancelled", fault=first),
+        runner_budget.Arm("first-failure", "dependent", "failed", fault=first),
+        runner_budget.Arm("queued", "dependent", "not-started", fault=first),
+        runner_budget.Arm("independent", "peer", "succeeded"),
+    ))
+    with TemporaryDirectory() as raw:
+        scratch = Path(raw)
+        (scratch / "independent-ran").touch()
+        evidence = bounded_build_smoke._validate(samples, pool, list(samples), scratch)
+        assert evidence["first_fault"]["exit_code"] == 7
+        assert evidence["stalled_ordinary_seconds_remaining"] == 67.0
+        assert evidence["stalled_seconds_to_zero"] == 0.5
+        assert evidence["stalled_seconds_to_close"] == 0.6
+        assert evidence["stalled_seconds_to_return"] == 0.75
+        assert evidence["stalled_retirement_cutoff_seconds"] == 10.0
+        assert evidence["zero_before_close"] == sorted(samples)
+        for key, fields in (
+                ("normal", {"live_at": 1.7}),
+                ("stalled", {"active_before_terminate": 2}),
+                ("stalled", {"zero_at": 19.0, "close_at": 20.0, "returned_at": 20.1}),
+                ("stalled", {"close_at": 29.0, "returned_at": 29.1}),
+                ("stalled", {"returned_at": 19.0}),
+                ("stalled", {"returned_at": 8.55}),
+                ("stalled", {"hard_end": 8.7}),
+                ("stalled", {"work_end": 32.0}),
+                ("independent", {"zero_at": None})):
+            try:
+                bounded_build_smoke._validate({**samples, key: replace(samples[key], **fields)},
+                                              pool, list(samples), scratch)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError(f"accepted absent or late mandatory observation: {key}: {fields}")
+        (scratch / "queued-ran").touch()
+        try:
+            bounded_build_smoke._validate(samples, pool, list(samples), scratch)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("queued target launch passed the smoke")
+
+
+def test_windows_smoke_has_no_posix_substitute_and_focus_is_explicit_only():
+    root = Path(__file__).resolve().parents[1]
+    run = root / "tests" / "focused_windows_bounded_build_smoke.py"
+    assert run.is_file() and not run.name.startswith("test_")
+    with patch.object(bounded_build_smoke.sys, "platform", "linux"):
+        try:
+            bounded_build_smoke.run("a" * 40, str(root))
+        except ValueError as exc:
+            assert "actual x64 Windows Python required" in str(exc)
+        else:
+            raise AssertionError("Windows smoke admitted a POSIX result")
+
+
+def test_late_successful_job_close_never_makes_the_real_command_result_releasable():
+    for cancelled in (False, True):
+        now = [0.0]
+        family = build.BuildFamily(clock=lambda: now[0])
+        completed = Event()
+        completed.set()
+        output = SimpleNamespace(done=completed, error=None, finished_at=0.0, tail=b"")
+
+        class Task(Child):
+            def poll(self):
+                if cancelled and family.first_fault is None:
+                    family.fail("first-failure", "exit", "earlier exit 7")
+                return super().poll()
+
+        class SlowClose(Job):
+            def close(self):
+                now[0] = 3.0 if cancelled else 15.0  # after the 2s or 12s cutoff, respectively
+
+        command_window = build.Window(10.0, 12.0, 12.0, 2.0)
+        with patch.object(build, "_Output", return_value=output):
+            result = run("observed-close", family, Task(code=0), SlowClose(), limits=command_window)
+        assert result.tree_empty and result.output_retired
+        assert not result.safe_to_release
+        assert "command retirement completed after cutoff" in result.cleanup_faults
+        if cancelled:
+            assert result.status == "cancelled" and result.primary.command == "first-failure"
+            assert result.primary.detail == "earlier exit 7"
+        else:
+            assert result.status == "failed" and result.primary.phase == "retirement"
 
 
 if __name__ == "__main__":

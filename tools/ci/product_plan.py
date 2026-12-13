@@ -101,6 +101,15 @@ NW56_PRIVATE_INPUTS = {
         "tests/test_ci_neutral_two_light_reload.py", "tests/test_ci_channels15_native.py",
         "tools/ci/neutral_spatial_native.py", "tools/ci/common_reader_transfer.py",
         "tools/ci/debris_retained_geometry*.py",
+        # The same-host reader must first pass the stock neutral spatial
+        # capture and its scalar oracle. Do not select C for the authored
+        # source-filter or other non-neutral fixtures in this directory.
+        "tools/ci/bunt_raster_spatial.py", "tools/ci/bunt_raster_spatial_reference.py",
+        "fixtures/nw06/raster-spatial/neutral-off.nwgraph",
+        "fixtures/nw06/raster-spatial/neutral-filter-a.nwgraph",
+        "fixtures/nw06/raster-spatial/neutral-filter-b.nwgraph",
+        "fixtures/nw06/raster-spatial/neutral-recipe.json",
+        "fixtures/nw06/raster-spatial/provenance.json",
         # Source6-to-wire5 and the observed raster reader: ordinary lowering,
         # shader roles, typed geometry/INIT, runtime extent and reload state.
         "tools/nw06_retained.py", "tools/nw06_retained_*.py",

@@ -432,6 +432,10 @@ def _run(name, argv, cwd, env, family, window, emit, *,
                 cleanup_fault(f"{stream} retirement not confirmed within cutoff")
             elif out.error is not None:
                 cleanup.append(f"{stream} pump: {out.error}")
+        # A synchronous kernel close can return successfully after the bound.
+        # Earlier zero accounting and EOF do not make that retirement timely.
+        if family.clock() > window.retirement_end(family.first_fault):
+            cleanup_fault("command retirement completed after cutoff")
         cause = family._complete(token)
 
     status = ("succeeded" if cause is None else "failed" if cause.command == name
