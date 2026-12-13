@@ -223,7 +223,8 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
                     reload_expected_init_counts=None,
                     offline_frame_wait_ms=None, observe_native_failure=False, observation_role=None,
                     on_frame=None, warp_only=False, linear_rgb=False, record_stdout=False,
-                    physical_snapshot=None, observe_retained_surfaces=False, on_init=None):
+                    physical_snapshot=None, observe_retained_surfaces=False, on_init=None,
+                    observation_argv=(), before_frame=None, capture_reader=None):
     """Do not enqueue another frame until the current result/capture is valid."""
     need(type(record_stdout) is bool, "invalid stdout transcript selection")
     need(type(warp_only) is bool and (not warp_only or validation), "WARP-only sessions require validation")
@@ -234,6 +235,13 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
                                             and offline_frame_wait_ms is None and not source)),
          "surface INIT observation requires an ordinary validated WARP session")
     need((on_init is None) == (not observe_retained_surfaces), "surface INIT receiver required")
+    need(type(observation_argv) is tuple and observation_argv in (
+        (), ("--surface-order-observation",), ("--surface-depth-observation",)),
+        "unknown explicit surface observation mode")
+    need((not observation_argv and before_frame is None and capture_reader is None) or
+         (bool(observation_argv) and observe_retained_surfaces and record_stdout and
+          callable(before_frame) and callable(capture_reader)),
+         "explicit surface observation requires INIT, command transcript and bounded frame receivers")
     need(offline_frame_wait_ms is None or
          (type(offline_frame_wait_ms) is int and 1 <= offline_frame_wait_ms <= 360000), "invalid offline frame wait")
     roles = observation_roles() if offline_frame_wait_ms is not None else {}
@@ -282,6 +290,7 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
         argv.append("--observe-native-failure")
     if observe_retained_surfaces:
         argv.append("--observe-retained-surfaces")
+    argv.extend(observation_argv)
     if offline_frame_wait_ms is not None:
         argv.extend(("--offline-frame-wait-ms", str(offline_frame_wait_ms)))
     events, pending = [], queue.Queue()
@@ -354,7 +363,7 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
             return row
         def send(text):
             line = text + "\n"
-            if physical:
+            if physical or observation_argv:
                 with commands_path.open("ab", buffering=0) as log:
                     log.write((json.dumps({"command": text, "at": time.monotonic()}) + "\n").encode())
             proc.stdin.write(line.encode("utf-8") if record_stdout else line)
@@ -397,6 +406,12 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
                     body["reload"] = loaded
                 need(receipt["frames_submitted"] < frame_budget, "native frame budget exceeded")
                 time_left()
+                if before_frame is not None:
+                    step = before_frame(index, tick, send, event)
+                    need(type(step) is dict and len(json.dumps(step, allow_nan=False)) <= 65536,
+                         "invalid surface observation step receipt")
+                    body.setdefault("observation_steps", []).append(step)
+                    time_left()
                 if journal is not None:
                     journal.submit(tick, os.fstat(errors.fileno()).st_size)
                 send(f"render {tick}")
@@ -404,11 +419,23 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
                 check_rendered(event(), tick)
                 if journal is not None:
                     journal.acknowledge(tick)
-                capture_path = folder / f"tick_{tick}.rgba32f"
-                if index == 0 and reload_after_first is not None:
-                    capture_path = capture_path.rename(folder / "before-edit.rgba32f")
-                measured = scan_capture(capture_path, source_tick=tick if source else None,
-                                        extent=extent, linear_rgb=linear_rgb)
+                if capture_reader is not None:
+                    capture_path, measured = capture_reader(folder, index, tick)
+                    need(isinstance(capture_path, Path) and capture_path.parent.resolve() == folder.resolve()
+                         and capture_path.is_file() and not capture_path.is_symlink() and type(measured) is dict
+                         and measured.get("file") == str(capture_path)
+                         and type(measured.get("bytes")) is int
+                         and measured["bytes"] == capture_path.stat().st_size
+                         and 0 < measured["bytes"] <= extent[0]*extent[1]*16
+                         and measured.get("sha256") == digest(capture_path)
+                         and len(json.dumps(measured, allow_nan=False)) <= 65536,
+                         "surface capture receiver escaped its bounded ordinary file")
+                else:
+                    capture_path = folder / f"tick_{tick}.rgba32f"
+                    if index == 0 and reload_after_first is not None:
+                        capture_path = capture_path.rename(folder / "before-edit.rgba32f")
+                    measured = scan_capture(capture_path, source_tick=tick if source else None,
+                                            extent=extent, linear_rgb=linear_rgb)
                 body["captures"].append({"tick": tick, **measured})
                 receipt["frames_captured"] += 1
                 if on_frame is not None:

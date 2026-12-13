@@ -135,7 +135,7 @@ def reference_vertices(scene):
     return tuple(result)
 
 
-def bind_program(document, model, *, release=True):
+def bind_program(document, model, *, release=True, extent=EXTENT):
     """Reconstruct all source-selected data, commands and shader role metadata."""
     leaf = retained.lower_program(document)
     expected_frame = (*leaf.frame_body, nwp.Instruction("frame.present", (
@@ -155,7 +155,7 @@ def bind_program(document, model, *, release=True):
         need(actual == nwp.ShaderRecord(role.shader_id, generated.entry_point, generated.target, actual.blob,
             role.root_signature_id, generated.family, *generated.thread_group), "source shader role differs")
     bank, = nwp_retained.parse_ownership(model).banks
-    need(bank.version == 7 and (bank.width, bank.height) == EXTENT, "expected one ordinary neutral RDL7 bank")
+    need(bank.version == 7 and (bank.width, bank.height) == extent, "expected one ordinary direct RDL7 bank")
     return leaf, bank
 
 
@@ -426,8 +426,8 @@ def produce():
         raise
 
 
-def replay_program(document, model, tooling):
-    leaf, _ = bind_program(document, model)
+def replay_program(document, model, tooling, *, extent=EXTENT):
+    leaf, _ = bind_program(document, model, extent=extent)
     replay, checked, results = RasterShaderReplay(tooling), {}, {}
     for actual, role in zip(model.shaders, leaf.shaders, strict=True):
         generated = role.generated

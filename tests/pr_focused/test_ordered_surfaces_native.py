@@ -178,7 +178,7 @@ def test_replay_coalesces_only_identical_source_and_byte_pairs(synthetic_init, m
             return {"observed": False}
     monkeypatch.setattr(witness, "RasterShaderReplay", Replay)
     original = witness.bind_program
-    monkeypatch.setattr(witness, "bind_program", lambda doc, package: original(doc, package, release=False))
+    monkeypatch.setattr(witness, "bind_program", lambda doc, package, **kw: original(doc, package, release=False, **kw))
     result = witness.replay_program(document, model, Tooling())
     assert set(result["roles"]) == {str(shader.shader_id) for shader in model.shaders}
     assert len(calls) == result["distinct_program_byte_pairs"] <= len(model.shaders)
@@ -198,7 +198,7 @@ def test_replay_coalesces_only_identical_source_and_byte_pairs(synthetic_init, m
     records[duplicate] = replace(records[duplicate], blob=records[duplicate].blob + b"donor")
     # Metadata reconstruction deliberately does not validate executable bytes;
     # the real RasterShaderReplay performs that independent receiving step.
-    monkeypatch.setattr(witness, "bind_program", lambda doc, package: (leaf, None))
+    monkeypatch.setattr(witness, "bind_program", lambda doc, package, **kw: (leaf, None))
     before = len(calls)
     donor = witness.replay_program(document, replace(model, shaders=records), Tooling())
     assert donor["distinct_program_byte_pairs"] == result["distinct_program_byte_pairs"] + 1
