@@ -151,8 +151,38 @@ def recorded_tools(bound, tools, *, reader_required=True):
     return selected
 
 
-def build_reader(directory, scratch, context, *, extra_inputs=(), qualify=None, setup_seconds=SETUP_SECONDS, expires=None):
-    started = time.monotonic()
+def prepare_graphics_tools(directory, work, cleanup):
+    powershell = (
+        "$ErrorActionPreference = 'Stop'; "
+        "$capability = Get-WindowsCapability -Online | "
+        "Where-Object { $_.Name -like 'Tools.Graphics.DirectX*' } | Select-Object -First 1; "
+        "if ($null -eq $capability) { throw 'Windows Graphics Tools unavailable' }; "
+        "if ($capability.State -ne 'Installed') { Add-WindowsCapability -Online -Name $capability.Name }"
+    )
+    setup_command(work, cleanup, ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", powershell],
+                  cwd=ROOT, log=directory / "graphics-tools.log")
+
+
+def prepare_reader_runtime(directory, scratch, context, work, cleanup, *, minimal=False):
+    bootstrap = Path(os.environ["RUNNER_TEMP"]) / "nw01-bootstrap-provenance.json"
+    selected_dxc = shutil.which("dxc.exe")
+    need(selected_dxc is not None, "pinned Windows DXC is missing")
+    dxc = Path(selected_dxc).resolve()
+    tools = work.call("verify pinned Windows tools", native.toolchain, ROOT, bootstrap, dxc, context["source_sha"])
+    if not minimal:
+        prepare_graphics_tools(directory, work, cleanup)
+    run = partial(setup_command, work, cleanup)
+    runtime = scratch / "runtime"
+    targets = ("nw_offline_shaders", "nw_offline_display_shader") if minimal else ("nw_package_player_fixture",)
+    run(["cmake", "--preset", "clang-cl-dev", "-B", runtime], cwd=ROOT, log=directory / "runtime-configure.log")
+    run(["cmake", "--build", runtime, "--target", *targets, "nw_graph_cli",
+         "--parallel", str(runner_budget.build_slots())], cwd=ROOT, log=directory / "runtime-build.log")
+    return tools
+
+
+def build_reader(directory, scratch, context, *, extra_inputs=(), qualify=None, setup_seconds=SETUP_SECONDS,
+                 expires=None, prepared_runtime=None):
+    started = time.monotonic() if prepared_runtime is None else prepared_runtime[0]
     end = started + setup_seconds
     if expires is not None:
         end = min(end, expires)
@@ -161,27 +191,15 @@ def build_reader(directory, scratch, context, *, extra_inputs=(), qualify=None, 
     run = partial(setup_command, work, cleanup)
     previous = native._command_deadline
     native._command_deadline = work.expires
-    directory.mkdir()
+    if prepared_runtime is None:
+        directory.mkdir()
     try:
         bootstrap = Path(os.environ["RUNNER_TEMP"]) / "nw01-bootstrap-provenance.json"
-        selected_dxc = shutil.which("dxc.exe")
-        need(selected_dxc is not None, "pinned Windows DXC is missing")
-        dxc = Path(selected_dxc).resolve()
-        tools = work.call("verify pinned Windows tools", native.toolchain, ROOT, bootstrap, dxc, context["source_sha"])
-        powershell = (
-            "$ErrorActionPreference = 'Stop'; "
-            "$capability = Get-WindowsCapability -Online | "
-            "Where-Object { $_.Name -like 'Tools.Graphics.DirectX*' } | Select-Object -First 1; "
-            "if ($null -eq $capability) { throw 'Windows Graphics Tools unavailable' }; "
-            "if ($capability.State -ne 'Installed') { Add-WindowsCapability -Online -Name $capability.Name }"
-        )
-        run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", powershell],
-            cwd=ROOT, log=directory / "graphics-tools.log")
+        tools = (prepare_reader_runtime(directory, scratch, context, work, cleanup) if prepared_runtime is None
+                 else prepared_runtime[1])
+        dxc = Path(tools["files"]["dxc.exe"]["path"])
         slots = runner_budget.build_slots()
         runtime = scratch / "runtime"
-        run(["cmake", "--preset", "clang-cl-dev", "-B", runtime], cwd=ROOT, log=directory / "runtime-configure.log")
-        run(["cmake", "--build", runtime, "--target", "nw_package_player_fixture", "nw_graph_cli",
-             "--parallel", str(slots)], cwd=ROOT, log=directory / "runtime-build.log")
         staging = scratch / "reader-evidence"
         staging.mkdir()
         try:
@@ -200,8 +218,11 @@ def build_reader(directory, scratch, context, *, extra_inputs=(), qualify=None, 
         bound = {"identity": context, "tools": active, "slots": slots, "setup_seconds_limit": setup_seconds,
                  "runtime_headers": headers}
         recorded_tools(bound, tools)
-        with compiler._verified_nw02_executable(helper, runtime, expected_hash=active["nw02"]["sha256"]):
-            work.remaining("verify private graph helper")
+        if prepared_runtime is None:
+            with compiler._verified_nw02_executable(helper, runtime, expected_hash=active["nw02"]["sha256"]):
+                work.remaining("verify private graph helper")
+        else:
+            need(active["nw02"] == prepared_runtime[2], "prepared private graph helper changed")
         native.save(directory / "toolchain.json", tools)
         shutil.copyfile(bootstrap, directory / "bootstrap-provenance.json")
         sources = work.call("hash tracked reader source", lambda: {
