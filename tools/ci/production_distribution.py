@@ -1,9 +1,9 @@
-"""Source-bound, offline three-resolution production downloads.
+"""Source-bound, offline main and PR candidate production downloads.
 
 This is a new shipping role. Historical FHD qualification and physical handoff
 predicates are deliberately unchanged. A Windows builder produces unqualified
-inputs; a separate invocation reopens the source and checks all three outputs.
-Only the workflow may publish, after checking that the source is still main.
+inputs; a separate invocation reopens the source and checks every admitted output.
+Only the workflow may publish, after checking current main or the exact open PR.
 """
 from __future__ import annotations
 
@@ -665,7 +665,10 @@ def build_film(repo, plan, target, out, work, dxc, *, owner=None, profiles_to_bu
     build = work / "shared-film-build" if shared_build is None else shared_build
     profiles = {}
     build_facts = None
-    for profile in plan["profiles"] if profiles_to_build is None else profiles_to_build:
+    # Existing direct build_film callers (including legacy qualification and
+    # focused native probes) may supply only a source authority. Workflow
+    # builds always validate a complete plan before reaching this function.
+    for profile in plan.get("profiles", PROFILES) if profiles_to_build is None else profiles_to_build:
         player = work / profile["name"] / "nodewerk-player.exe"
         player.parent.mkdir()
         run_export([sys.executable, str(repo / "tools/nodewerkc.py"), "export",
@@ -1276,6 +1279,7 @@ def verify(plan, identifier, root, repo=ROOT, *, parallel=False):
     # No mutable verification flag is injected into the download: publication
     # authorization comes from this separate successful job and freshness gate.
     result = {"role": plan["role"], "plan": plan["id"], "target": identifier, "source": plan["source"],
+            **{k: plan[k] for k in ("pr", "source_ref") if k in plan},
             "run": plan["run"], "attempt": plan["attempt"], "receipt_sha256": members.sha(root / RECEIPT),
             "profiles": [p["name"] for p in plan["profiles"]], "status": "offline-verified"}
     if RETAINED_SAMPLING_PROGRAMS in program_replays:
