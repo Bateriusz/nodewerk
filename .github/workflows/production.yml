@@ -2,34 +2,75 @@ name: Production Demos
 'on':
   push:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Open same-repository PR number (Draft is allowed)
+        type: string
+        required: true
+      source:
+        description: Exact full current PR head SHA
+        type: string
+        required: true
+      targets:
+        description: JSON array of registered demo IDs
+        type: string
+        required: true
+      profiles:
+        description: JSON array of FHD, QHD, UHD
+        type: string
+        default: '["FHD"]'
+        required: true
 concurrency:
-  # A stale rerun may replace its own source only, never a newer revision,
-  # including a queued newer run. Cross-source retirement follows admission.
-  group: nodewerk-production-main-${{ github.sha }}
+  # Source-scoped main runs preserve previous policy. Candidate runs have a
+  # distinct namespace, even when a branch temporarily has the same SHA.
+  group: nodewerk-production-${{ github.event_name == 'push' && 'main' || format('candidate-{0}', github.run_id) }}-${{ github.sha }}
   cancel-in-progress: true
 permissions:
   contents: read
   actions: read
   pull-requests: read
 jobs:
-  plan:
+  admit:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      pull-requests: read
-      actions: write
+    timeout-minutes: 5
     outputs:
       eligible: ${{ steps.authorize.outputs.eligible }}
-      matrix: ${{ steps.plan.outputs.matrix }}
-      plan_artifact_id: ${{ steps.upload.outputs.artifact-id }}
-      plan_digest: ${{ steps.plan.outputs.digest }}
     steps:
-    - name: Require a merged PR and the current main revision
+    - name: Require a merged PR and the current main revision or exact open PR
       id: authorize
       uses: actions/github-script@v7
       with:
         script: |
+          if (context.eventName === 'workflow_dispatch') {
+            const input = context.payload.inputs || {};
+            const repository = `${context.repo.owner}/${context.repo.repo}`;
+            if (!/^[0-9a-f]{40}$/.test(input.source || '') ||
+                input.source !== context.sha || !/^[1-9][0-9]{0,9}$/.test(input.pr || '') ||
+                !context.ref.startsWith('refs/heads/') || context.ref === 'refs/heads/main') {
+              throw new Error('Select an open PR source branch, full current SHA and PR number');
+            }
+            const {data: pr} = await github.rest.pulls.get({...context.repo, pull_number: Number(input.pr)});
+            if (pr.state !== 'open' || pr.head.repo?.full_name !== repository ||
+                pr.base.ref !== 'main' || pr.base.repo?.full_name !== repository ||
+                pr.head.sha !== context.sha || context.ref !== `refs/heads/${pr.head.ref}`) {
+              throw new Error('Closed, foreign, stale or mismatched PR source');
+            }
+            const selection = (value, label, max) => {
+              if (typeof value !== 'string' || value.length > 8192) throw Error('Invalid ' + label);
+              const rows = JSON.parse(value);
+              if (!Array.isArray(rows) || !rows.length || rows.length > max ||
+                  rows.some(x => typeof x !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(x)) ||
+                  new Set(rows).size !== rows.length) throw Error('Invalid or duplicate ' + label);
+              return rows;
+            };
+            selection(input.targets, 'demo selection', 512);
+            if (selection(input.profiles, 'extent selection', 3).some(x => !['FHD','QHD','UHD'].includes(x))) {
+              throw Error('Unknown extent');
+            }
+            core.setOutput('eligible', 'true');
+            return;
+          }
           if (context.eventName !== 'push' || context.ref !== 'refs/heads/main' ||
               context.payload.deleted || context.payload.after !== context.sha) {
             throw new Error('Production requires the exact main push identity');
@@ -45,10 +86,27 @@ jobs:
           if (!merged.length) {
             await core.summary.addRaw('No merged PR owns this main update; production was not requested.').write();
           }
+  retire-main:
+    needs: admit
+    if: github.event_name == 'push' && needs.admit.outputs.eligible == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Owner must provision a main-only environment and a narrowly scoped App.
+    # No checkout or candidate executable runs in this job.
+    environment: production-main-retirement
+    steps:
+    - name: Obtain scoped main retirement credential
+      id: retire-token
+      uses: actions/create-github-app-token@v2
+      with:
+        app-id: ${{ vars.NW_PRODUCTION_RETIREMENT_APP_ID }}
+        private-key: ${{ secrets.NW_PRODUCTION_RETIREMENT_APP_PRIVATE_KEY }}
+        permission-actions: write
+        permission-contents: read
     - name: Retire only older admitted production pushes
-      if: steps.authorize.outputs.eligible == 'true'
       uses: actions/github-script@v7
       with:
+        github-token: ${{ steps.retire-token.outputs.token }}
         script: |
           const repo = context.repo;
           const {data: current} = await github.rest.actions.getWorkflowRun({...repo, run_id: context.runId});
@@ -84,19 +142,28 @@ jobs:
             }
           }
           await fresh();
+  plan:
+    needs: admit
+    if: needs.admit.outputs.eligible == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      plan_artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      plan_digest: ${{ steps.plan.outputs.digest }}
+      pr: ${{ steps.plan.outputs.pr }}
+      extents: ${{ steps.plan.outputs.extents }}
+    steps:
     - uses: actions/checkout@v4
-      if: steps.authorize.outputs.eligible == 'true'
       with:
         ref: ${{ github.sha }}
         fetch-depth: 0
         persist-credentials: false
     - uses: actions/setup-python@v5
-      if: steps.authorize.outputs.eligible == 'true'
       with:
         python-version: '3.12'
-    - name: Plan enrolled shipping demos at all three extents
+    - name: Plan exact admitted demos and extents
       id: plan
-      if: steps.authorize.outputs.eligible == 'true'
       shell: bash
       run: |
         python tools/ci/production_distribution.py plan --output production-plan.json > /dev/null
@@ -108,13 +175,14 @@ jobs:
         with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
             print('digest=' + hashlib.sha256(raw).hexdigest(), file=output)
             print('matrix=' + json.dumps(plan['matrix'], separators=(',', ':')), file=output)
+            print('pr=' + str(plan.get('pr', 0)), file=output)
+            print('extents=' + '-'.join(p['name'] for p in plan['profiles']), file=output)
         with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as summary:
-            print(f"Production source `{plan['source']}`; {len(plan['targets'])} demos, each FHD/QHD/UHD.", file=summary)
+            print(f"Production source `{plan['source']}`; {len(plan['targets'])} demos; {', '.join(p['name'] for p in plan['profiles'])}.", file=summary)
             print('Offline distribution only; physical rendering and performance are not qualified here.', file=summary)
         PY
     - uses: actions/upload-artifact@v4
       id: upload
-      if: steps.authorize.outputs.eligible == 'true'
       with:
         name: production-plan-${{ github.run_id }}-${{ github.run_attempt }}
         path: production-plan.json
@@ -122,10 +190,10 @@ jobs:
         retention-days: 14
   distribute:
     name: demo-${{ matrix.id }}
-    needs: plan
-    if: needs.plan.outputs.eligible == 'true'
+    needs: [plan, retire-main]
+    if: always() && needs.plan.result == 'success' && (needs.retire-main.result == 'success' || (github.event_name == 'workflow_dispatch' && needs.retire-main.result == 'skipped'))
     concurrency:
-      group: nodewerk-production-${{ github.sha }}-${{ matrix.artifact_key }}
+      group: nodewerk-production-${{ github.event_name == 'push' && 'main' || format('candidate-{0}', github.run_id) }}-${{ github.sha }}-${{ matrix.artifact_key }}
       cancel-in-progress: true
     strategy:
       fail-fast: false
@@ -138,3 +206,5 @@ jobs:
       plan_digest: ${{ needs.plan.outputs.plan_digest }}
       target: ${{ matrix.id }}
       artifact_key: ${{ matrix.artifact_key }}
+      pr: ${{ needs.plan.outputs.pr }}
+      extents: ${{ needs.plan.outputs.extents }}
