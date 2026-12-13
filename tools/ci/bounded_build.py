@@ -25,11 +25,17 @@ POLL_INTERVAL = 0.05
 TAIL_BYTES = 8192
 # The bootstrap performs no target work until it belongs to its private job.
 # -I -S in the invocation also excludes startup hooks from the checkout.
-GATE = """import subprocess, sys
+GATE = """import ntpath, subprocess, sys
 if sys.stdin.buffer.read(1) != b'G':
     raise SystemExit(125)
+# PowerShell 7 can return zero without executing a script when launched as
+# DETACHED_PROCESS. Use CREATE_NO_WINDOW for that interpreter, without
+# breaking away from the private Job or changing native compiler launches.
+program = ntpath.basename(sys.argv[1]).casefold()
+powershell = program in ('pwsh', 'pwsh.exe', 'powershell', 'powershell.exe')
+flags = 0x08000000 if powershell else 0x00000008
 raise SystemExit(subprocess.run(sys.argv[1:], stdin=subprocess.DEVNULL,
-    creationflags=0x00000008).returncode)
+    stdout=sys.stdout, stderr=sys.stderr, creationflags=flags).returncode)
 """
 
 

@@ -60,3 +60,36 @@ def test_explicit_owned_provisioning_failure_retires_nested_windows_children(tmp
     assert report.arms[1].error.result.safe_to_release
     with pytest.raises(RuntimeError, match="command exited 7"):
         report.require_success()
+
+
+def test_explicit_owned_powershell_executes_script_and_preserves_exit(tmp_path):
+    """The actual Job gate must execute PowerShell, not just observe zero exit."""
+    import shutil
+    import pytest
+    from ci import runner_budget
+    if sys.platform != "win32" or os.environ.get("GITHUB_ACTIONS") != "true":
+        raise ValueError("select this node in Windows PR Focused Tests")
+    exe = shutil.which("pwsh")
+    assert exe
+    script = tmp_path / "owned script.ps1"
+    script.write_text(
+        "param([string]$Marker, [int]$Code)\n"
+        "Set-Content -LiteralPath $Marker -Value 'script-executed'\n"
+        "Write-Output 'NW56_PWSH_EXECUTED'\n"
+        "exit $Code\n", encoding="utf-8")
+    for code in (0, 7):
+        marker = tmp_path / ("proof " + str(code) + ".txt")
+        owner = runner_budget.OwnedBuilds(20, 15, 15, 5)
+        argv = [exe, "-NoLogo", "-NoProfile", "-NonInteractive", "-File", str(script),
+                "-Marker", str(marker), "-Code", str(code)]
+        if code:
+            with pytest.raises(runner_budget.BoundedCommandFailure) as error:
+                owner.call("provision/pwsh", owner.family(), argv, cwd=tmp_path,
+                           env=runner_budget.child_environment(1), phase="build")
+            result = error.value.result
+        else:
+            result = owner.call("provision/pwsh", owner.family(), argv, cwd=tmp_path,
+                                env=runner_budget.child_environment(1), phase="build")
+        assert result.returncode == code and result.safe_to_release
+        assert marker.read_text(encoding="utf-8").strip() == "script-executed"
+        assert b"NW56_PWSH_EXECUTED" in result.tail

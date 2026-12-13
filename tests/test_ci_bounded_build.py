@@ -1018,3 +1018,28 @@ def test_portable_provisioning_failure_stops_active_sibling_and_queued_tool():
         assert "exact provisioning failure" in str(exc)
     else:
         raise AssertionError("partial provisioning must not publish")
+
+
+def test_owned_gate_uses_windowless_powershell_and_explicit_standard_handles():
+    import io
+    import subprocess
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    for program, flag in ((r"C:\\Program Files\\PowerShell\\7\\pwsh.EXE", 0x08000000),
+                          ("powershell.exe", 0x08000000), ("cmake.exe", 0x00000008)):
+        seen = []
+        gate = SimpleNamespace(buffer=io.BytesIO(b"G"))
+        def run(argv, **kwargs):
+            seen.append((argv, kwargs))
+            return SimpleNamespace(returncode=7)
+        with patch.object(sys, "stdin", gate), patch.object(sys, "argv", ["-c", program, "-File", "probe.ps1"]), \
+                patch.object(subprocess, "run", side_effect=run):
+            try:
+                exec(build.GATE, {})
+            except SystemExit as exc:
+                assert exc.code == 7
+            else:
+                raise AssertionError("gate lost the command exit")
+        assert seen == [([program, "-File", "probe.ps1"], {
+            "stdin": subprocess.DEVNULL, "stdout": sys.stdout, "stderr": sys.stderr,
+            "creationflags": flag})]
