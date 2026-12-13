@@ -1,17 +1,36 @@
 {
-  "graph_digest": "sha256:v1:4f49800354d8c12ca31ad5e757cf9e4386b9c7fe87e138f0bbd4bfb166eab669",
+  "graph_digest": "sha256:v1:e15e095028560e404fd07bee282bb4d80b0a22267af4eaa975deffb65b14400b",
   "score_sha256": "e47a38f46f6c90cc404092eb0e7cea21aa4efa0a17c6d9a2cd156d5f9facbc99",
   "rate": 48000,
   "end": 11717632,
   "camera_shots": 16,
-  "scene_objects": 444,
+  "children": [
+    "prairie.nwgraph",
+    "prairie-grass-sea.nwgraph",
+    "prairie-cloudburst.nwgraph",
+    "prairie-moon-run.nwgraph"
+  ],
+  "scene_objects": [
+    771,
+    648,
+    1226,
+    453
+  ],
   "stances": 1297,
   "stance_samples": 11673,
   "worst_horizontal_metres": 0.033670000023483096,
-  "p95_horizontal_metres": 0.027724302624926166,
+  "p95_horizontal_metres": 0.027724302624926173,
   "stance_centre_height_range": [
     0.04659008092168914,
-    0.09057306447693328
+    0.09057349361912288
+  ],
+  "trot_shoulder_travel_metres": {
+    "LF": 0.03716091673697042,
+    "RF": 0.03237031442235555
+  },
+  "trot_ticks": [
+    1200000,
+    1296000
   ],
   "gallop": [
     {

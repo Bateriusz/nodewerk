@@ -1,9 +1,4 @@
-"""Reproduce reduced-raster stills and continuous poses with Nodewerk's existing CPU renderer.
-
-No animation, lighting, image synthesis or renderer is implemented here. This is
-inspection only, not a component of the demo or a substitute for native evidence.
-Pillow is used strictly to encode the pixels produced by nodewerk.
-"""
+"""Render proof pixels from the authoritative Studio children, without a second demo renderer."""
 import argparse
 import hashlib
 import json
@@ -19,16 +14,17 @@ import nw03_compiler as compiler
 import nw13_film
 import nw13_production
 import nw13_render
-from PIL import Image, ImageDraw
 
 RATE = 48000
-# Real consecutive sample ticks, not interpolation of generated still images.
-MOTION = (("stand", 2.3, 10), ("walk", 11.0, 22), ("trot", 29.0, 18),
-          ("canter", 41.0, 18), ("gallop", 48.0, 18))
-TRANSITIONS = (("walk-trot", 21.0, 27), ("canter-gallop", 43.0, 27))
-STILLS = (("neutral", 2.4), ("trot-three-quarter", 25.0),
-          ("front", 94.0), ("rear", 116.0), ("gallop-gather", 48.0),
-          ("gallop-extend", 48.28), ("last-light", 242.0))
+# A full moving cycle for each gait plus two editorial/gait transitions.
+MOTION = (("stand", 2.3, 10), ("walk", 11.0, 15), ("trot", 29.0, 13),
+          ("canter", 41.0, 13), ("gallop", 48.0, 14))
+TRANSITIONS = (("walk-trot", 21.3, 17), ("canter-gallop", 43.1, 21))
+STILLS = (("before-the-hoof", 4.65), ("ground-level-walk", 11.0),
+          ("trot", 29), ("lead-change", 41), ("first-run", 46.94375), ("draw", 75.0),
+          ("fritillary", 91.75), ("cottonwood", 116), ("high-kettle", 127),
+          ("gust-front", 139), ("wet-coat", 175), ("cloudburst", 190),
+          ("rising-moon", 223.0), ("crossing", 232.2), ("night-grass", 238.0), ("breathing-dark", 243.0))
 _renderers = {}
 
 
@@ -39,9 +35,11 @@ def setup(graph, output):
     root = compiler._reachable_shader_roots(graph)[0]
     film = nw13_film.admit_film(graph, root)[0]
     model, _, _, _, settings, _ = film
+    _renderers.clear()
 
 
 def draw(job):
+    from PIL import Image
     name, tick, (w, h) = job
     if (w, h) not in _renderers:
         s = settings["rendering"]
@@ -56,52 +54,106 @@ def draw(job):
                 for i in range(0, len(pixels), 4) for channel in range(3))
     Image.frombytes("RGB", (w, h), rgb).save(directory / f"{name}.png")
     renderer.objects_by_tick.clear()
-    return {"name": name, "tick": tick, "raster": [w, h], "rgb8_sha256": hashlib.sha256(rgb).hexdigest()}
+    return {"name": name, "clip_tick": tick, "raster": [w, h],
+            "rgb8_sha256": hashlib.sha256(rgb).hexdigest()}
+
+
+def verified_artifact_hashes(out, records, stills, motion, transitions):
+    # Round-trip the saved sheet. The per-shot raw-pixel receipt must describe
+    # what the viewer will actually see, not merely an intermediate draw.
+    from PIL import Image
+    by_name = {r["name"]: r for r in records}
+    files = []
+    if stills:
+        with Image.open(out / "views.png") as sheet:
+            if sheet.size != (1024, 656):
+                raise ValueError("unexpected proof sheet raster")
+            for i, (name, _) in enumerate(stills):
+                x, y = (i%4)*256, (i//4)*164
+                rgba = sheet.crop((x,y,x+256,y+144)).convert("RGB").tobytes()
+                if hashlib.sha256(rgba).hexdigest() != by_name[name]["rgb8_sha256"]:
+                    raise ValueError(f"{name}: stored sheet disagrees with renderer")
+        files.append("views.png")
+    if motion:
+        files.append("transitions.gif" if transitions else "five-gaits.gif")
+    return {f: hashlib.sha256((out / f).read_bytes()).hexdigest() for f in files}
 
 
 def generate(args):
+    from PIL import Image, ImageDraw
+    import nw20_composition
+    import sample
+    root = args.graph.resolve().parent
+    graph = compiler.load_graph(args.graph)
+    composition = nw20_composition.read(graph)
+    board = json.loads((root / "storyboard.json").read_text(encoding="utf-8"))["chapters"]
+    children = list(dict.fromkeys(x["clip"] for x in board))
+    if len(children) != len(composition.clips) or hashlib.sha256(composition.score).hexdigest() != sample.SCORE:
+        raise ValueError("the editable reel's visual/audio bindings do not match")
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=True)
-    stills = () if args.transitions else STILLS
-    arcs = TRANSITIONS if args.transitions else MOTION
-    jobs = [(name, round(t * RATE), (320, 180)) for name, t in stills]
+    stills = STILLS if not args.transitions else ()
+    arcs = () if args.stills_only else TRANSITIONS if args.transitions else MOTION
+    jobs = [(name, round(t * RATE), (256, 144)) for name, t in stills]
     motion = []
     for name, t, frames in arcs:
         for i in range(frames):
             key = f"{name}-{i:03d}"
             motion.append((name, key))
             jobs.append((key, round(t * RATE) + i * 4000, (128, 72)))
-    with multiprocessing.Pool(args.jobs, initializer=setup, initargs=(args.clip, out)) as pool:
-        receipts = list(pool.imap_unordered(draw, jobs))
-    sheet = Image.new("RGB", (640, 4 * (180 + 18)), (25, 30, 30))
-    pen = ImageDraw.Draw(sheet)
-    for i, (name, t) in enumerate(stills):
-        x, y = (i % 2)*320, (i // 2)*198
-        with Image.open(out / (name+".png")) as img:
-            sheet.paste(img, (x, y))
-        pen.text((x+4, y+182), f"{name} | {t:.2f} s", fill="white")
+    receipts = []
+    hashes = {}
+    for child, clip in zip(children, composition.clips, strict=True):
+        path = root / child
+        own = compiler.load_graph(path)
+        doc, _ = compiler.parse_graph_text(clip.graph, source_name=str(path))
+        if doc.semantic_digest() != own.semantic_digest():
+            raise ValueError(f"{child}: direct source differs from the composed clip")
+        hashes[child] = hashlib.sha256(path.read_bytes()).hexdigest()
+        local = [(name, t - clip.start, wh) for name, t, wh in jobs if clip.start <= t < clip.end]
+        if not local:
+            continue
+        with multiprocessing.Pool(args.jobs, initializer=setup, initargs=(path, out)) as pool:
+            for record in pool.imap_unordered(draw, local):
+                receipts.append(dict(record, clip=child, global_tick=clip.start + record["clip_tick"]))
+    if len(receipts) != len(jobs):
+        raise ValueError("a requested frame fell outside the real film")
     if stills:
+        w, h, bar = 256, 144, 20
+        sheet = Image.new("RGB", (w*4, (h+bar)*4), (23, 24, 23))
+        pen = ImageDraw.Draw(sheet)
+        for i, (name, t) in enumerate(stills):
+            x, y = (i%4)*w, (i//4)*(h+bar)
+            with Image.open(out / (name+".png")) as img:
+                sheet.paste(img, (x, y))
+            pen.text((x+4, y+h+2), f"{i+1:02d} {name} | {t:.2f} s", fill="white")
         sheet.save(out / "views.png")
-    sequence = []
-    for gait, name in motion:
-        frame = Image.new("RGB", (256, 166), (25, 30, 30))
-        with Image.open(out / (name+".png")) as img:
-            frame.paste(img.resize((256, 144), Image.Resampling.NEAREST), (0, 0))
-        ImageDraw.Draw(frame).text((4, 148), gait.upper()+"   |   CPU reference, 128 x 72, 12 fps", fill="white")
-        sequence.append(frame)
-    sequence[0].save(out / ("transitions.gif" if args.transitions else "five-gaits.gif"), save_all=True, append_images=sequence[1:],
-                     duration=[80 if i%3 else 90 for i in range(len(sequence))], loop=0, disposal=2)
-    receipt = {"source": "nw13_render.Renderer + nw13_production._tone_image",
-               "frame_timing": "12 actual poses/second within each labelled gait; cuts between gaits",
-               "graph_sha256": hashlib.sha256(args.clip.read_bytes()).hexdigest(),
-               "frames": sorted(receipts, key=lambda x: x["name"])}
-    (out/("transition-receipt.json" if args.transitions else "capture-receipt.json")).write_text(json.dumps(receipt, indent=2)+"\n", encoding="utf-8")
+    if motion:
+        sequence = []
+        for gait, name in motion:
+            frame = Image.new("RGB", (256, 166), (23, 24, 23))
+            with Image.open(out / (name+".png")) as img:
+                frame.paste(img.resize((256, 144), Image.Resampling.NEAREST), (0, 0))
+            ImageDraw.Draw(frame).text((4, 148), gait.upper()+" | actual poses, 12 fps", fill="white")
+            sequence.append(frame)
+        sequence[0].save(out / ("transitions.gif" if args.transitions else "five-gaits.gif"),
+                         save_all=True, append_images=sequence[1:], duration=[80 if i%3 else 90 for i in range(len(sequence))],
+                         loop=0, disposal=2)
+    receipt = {"source":"nw13_render.Renderer + nw13_production._tone_image",
+               "frame_timing":"48 kHz score; consecutive moving poses 4,000 ticks apart (12 fps)",
+               "master": hashlib.sha256(args.graph.read_bytes()).hexdigest(), "children_sha256": hashes,
+               "film_identity": composition.digest, "frames": sorted(receipts, key=lambda x:x["name"]),
+               "artifacts_sha256": verified_artifact_hashes(out, receipts, stills, motion, args.transitions)}
+    (out / ("transition-receipt.json" if args.transitions else "capture-receipt.json")).write_text(
+        json.dumps(receipt, indent=2)+"\n", encoding="utf-8")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--clip", required=True, type=Path, help="editable clip imported from the staged project")
+    parser.add_argument("--graph", required=True, type=Path, help="parent .nwgraph in its complete staged editable folder")
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--jobs", default=1, type=int)
-    parser.add_argument("--transitions", action="store_true", help="render continuous walk/trot and canter/gallop transition excerpts")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--transitions", action="store_true")
+    mode.add_argument("--stills-only", action="store_true")
     generate(parser.parse_args())

@@ -1,6 +1,9 @@
 {
   "version": 1,
   "children": [
+    "prairie-cloudburst.nwgraph",
+    "prairie-grass-sea.nwgraph",
+    "prairie-moon-run.nwgraph",
     "prairie.nwgraph"
   ],
   "titles": [],

@@ -39,14 +39,33 @@ def stage(folder):
     # or delete stale files by guessing which copy they meant to preserve.
     folder.mkdir(parents=True, exist_ok=False)
     score_folder = HERE if (HERE / MANIFEST).is_file() else SCORE_DIR
-    for name in (GRAPH, CLIP, "delivery.json", "storyboard.json", "contacts.json", "PROMPT.md", "README.md", "VERIFICATION.md",
-                 "sample.py", "build.ps1", "evidence.py", "verify-build-root.ps1", "verify_edit.py", "proofs_test.py"):
-        shutil.copyfile(HERE / name, folder / name)
-    evidence = ("views.png", "five-gaits.gif", "transitions.gif", "transition-receipt.json",
-                "capture-receipt.json", "locomotion.json", "studio-edit.json")
-    (folder / "evidence").mkdir()
-    for name in evidence:
-        shutil.copyfile(HERE / "evidence" / name, folder / "evidence" / name)
+    # Keep the distribution closure explicit even when staging from a
+    # separately extracted, editable archive. A modified manifest must not
+    # be able to copy an arbitrary sibling file, or follow a directory link.
+    delivery = json.loads((HERE / "delivery.json").read_text(encoding="utf-8"))
+    roles = {
+        "children": {"prairie.nwgraph", "prairie-grass-sea.nwgraph",
+                     "prairie-cloudburst.nwgraph", "prairie-moon-run.nwgraph"},
+        "titles": set(),
+        "docs": {"PROMPT.md", "README.md", "VERIFICATION.md"},
+        "tools": {"sample.py", "build.ps1", "evidence.py", "verify_edit.py",
+                  "proofs_test.py", "verify-build-root.ps1"},
+        "evidence": {"storyboard.json", "contacts.json", "evidence/views.png", "evidence/five-gaits.gif",
+                     "evidence/transitions.gif", "evidence/transition-receipt.json",
+                     "evidence/capture-receipt.json", "evidence/locomotion.json", "evidence/studio-edit.json"},
+    }
+    if set(delivery) != {"version", *roles} or delivery["version"] != 1 or any(
+        not isinstance(delivery[k], list) or set(delivery[k]) != expected or len(delivery[k]) != len(expected)
+        for k, expected in roles.items()
+    ):
+        raise ValueError("the editable release manifest differs from the reviewed source closure")
+    for name in [GRAPH, "delivery.json", *(n for role in roles.values() for n in sorted(role))]:
+        rel = Path(name)
+        if any((HERE / r).is_symlink() for r in (rel, *rel.parents) if r != Path(".")):
+            raise ValueError(f"linked sample dependency: {name}")
+        target = folder / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(HERE / rel, target)
     for name in source_files(score_folder):
         shutil.copyfile(score_folder / name, folder / name)
     print(folder / GRAPH)
@@ -62,21 +81,37 @@ def inspect_project(folder):
     score = hashlib.sha256(film.score).hexdigest()
     if score != SCORE or (film.rate, film.score_end, film.end) != (48000, FRAMES, FRAMES):
         raise ValueError("unexpected NW-24 score, sample clock or end")
-    if len(film.clips) != 1 or film.clips[0].start != 0 or film.clips[0].end != FRAMES:
-        raise ValueError("expected one complete visual clip")
-    child = compiler.load_graph(folder/CLIP)
-    linked_child = compiler.parse_graph_text(film.clips[0].graph, source_name=str(folder / CLIP))[0]
-    if linked_child.semantic_digest() != child.semantic_digest():
-        raise ValueError("the editable horse clip is not what the composed film uses")
-    roots = compiler._reachable_shader_roots(child)
-    if len(roots) != 1:
-        raise ValueError("the editable horse clip must have one render root")
-    scene = nw13_film.admit_film(child, roots[0])[0][3]
     board = json.loads((folder / "storyboard.json").read_text(encoding="utf-8"))["chapters"]
-    if [(c["start_tick"], c["end_tick"]) for c in board] != [(s.start_tick, s.end_tick) for s in scene.shots]:
-        raise ValueError("storyboard and exported camera track disagree")
-    if {c["gait"] for c in board} != {"stand", "walk", "trot", "canter", "gallop"}:
-        raise ValueError("the film must show all five gaits")
+    clip_names = list(dict.fromkeys(c["clip"] for c in board))
+    if len(clip_names) != len(film.clips) or not film.clips or film.clips[0].start != 0 or film.clips[-1].end != FRAMES:
+        raise ValueError("the editable reel does not span the soundtrack")
+    scenes = []
+    for name, clip in zip(clip_names, film.clips, strict=True):
+        child = compiler.load_graph(folder / name)
+        linked_child = compiler.parse_graph_text(clip.graph, source_name=str(folder / name))[0]
+        if child.semantic_digest() != linked_child.semantic_digest():
+            raise ValueError(f"{name} is not the child embedded in the exported reel")
+        roots = compiler._reachable_shader_roots(child)
+        if len(roots) != 1:
+            raise ValueError(f"{name} must have one render root")
+        scene = nw13_film.admit_film(child, roots[0])[0][3]
+        scenes.append((clip, scene))
+        expected = [(c["start_tick"] - clip.start, c["end_tick"] - clip.start) for c in board if c["clip"] == name]
+        if not expected or (expected[0][0], expected[-1][1]) != (0, clip.end-clip.start) or expected != [(s.start_tick,s.end_tick) for s in scene.shots]:
+            raise ValueError(f"edit decision list and {name} disagree")
+    if len(board) != 16 or {c["gait"] for c in board} != {"stand","walk","trot","canter","gallop"}:
+        raise ValueError("the film must show the five gaits across the 16 authored shots")
+    offsets = []
+    last = 0.0
+    for clip, scene in scenes:
+        here = nw13_scene.object_world_position(scene, "ribcage", 0)[0]
+        offsets.append(last - here)
+        last = nw13_scene.object_world_position(scene, "ribcage", clip.end-clip.start)[0] + offsets[-1]
+    def foot(leg, t):
+        i = next(i for i, (c, _) in enumerate(scenes) if c.start <= t < c.end or t == c.end == FRAMES)
+        clip, scene = scenes[i]
+        x, y, z = nw13_scene.object_world_position(scene, leg + "_hoof", t - clip.start)
+        return x + offsets[i], y, z
     contacts = json.loads((folder / "contacts.json").read_text(encoding="utf-8"))["contacts"]
     if set(contacts) != {"LH", "RH", "LF", "RF"}:
         raise ValueError("missing limb")
@@ -88,7 +123,9 @@ def inspect_project(folder):
             if not prev <= a < b <= FRAMES:
                 raise ValueError(f"{leg} contact intervals overlap or are out of range")
             prev = b
-            points = [nw13_scene.object_world_position(scene, leg + "_hoof", a + (b-a)*i//8) for i in range(9)]
+            # Join observations in the same authored ground-space, including
+            # contacts that cross an editorial cut into a rebased child.
+            points = [foot(leg, a + (b-a)*i//8) for i in range(9)]
             # Origins lie at the centre of each hoof, not the sole. Measure
             # horizontal travel in the ground plane without body-relative drift.
             drift = max(math.hypot(u[0]-v[0], u[2]-v[2]) for u, v in itertools.combinations(points, 2))
@@ -108,15 +145,31 @@ def inspect_project(folder):
         if [leg for _, leg in falls] != ["LH", "RH", "LF", "RF"] or len(set(t for t, _ in falls)) != 4:
             raise ValueError("gallop lacks four separated contacts")
         clear = [start+(end-start)*i//80 for i in range(80) if all(
-            nw13_scene.object_world_position(scene, leg+"_hoof", start+(end-start)*i//80)[1] > .085 for leg in contacts)]
+            foot(leg, start+(end-start)*i//80)[1] > .085 for leg in contacts)]
         if not clear:
             raise ValueError("no gathered suspension in the actual gallop rig")
         flights.append({"begin": start,"end": end,"footfalls": falls,"suspension_observed_at": clear[len(clear)//2]})
+    # Measure shoulder travel relative to the body, not the horse travelling
+    # across the prairie. A fixed pivot can pass every distal stance check.
+    trot = next(v for v in board if v["gait"] == "trot")
+    begin, finish = 25 * film.rate, 27 * film.rate
+    if not trot["start_tick"] <= begin < finish < trot["end_tick"]:
+        raise ValueError("the side-trot witness does not show the authored trot")
+    clip, scene = next((c, s) for c, s in scenes if c.start <= begin and finish < c.end)
+    slide = {}
+    for leg in ("LF", "RF"):
+        part = scene.objects[leg + "_upper"]
+        sockets = [part.local_matrix(t - clip.start)[0][3]
+                   for t in range(begin, finish + 1, film.rate // 48)]
+        slide[leg] = max(sockets) - min(sockets)
+        if slide[leg] < .025:
+            raise ValueError(f"{leg} lacks the authored fore-aft shoulder translation during trot")
     return {"graph_digest": film.digest, "score_sha256": score, "rate": film.rate, "end": film.end,
-            "camera_shots": len(scene.shots), "scene_objects": len(scene.objects), "stances": len(records),
+            "camera_shots": len(board), "children": clip_names, "scene_objects": [len(s.objects) for c,s in scenes], "stances": len(records),
             "stance_samples": 9*len(records), "worst_horizontal_metres": max(records),
             "p95_horizontal_metres": statistics.quantiles(records, n=20)[18],
-            "stance_centre_height_range": [min(heights), max(heights)], "gallop": flights}
+            "stance_centre_height_range": [min(heights), max(heights)],
+            "trot_shoulder_travel_metres": slide, "trot_ticks": [begin, finish], "gallop": flights}
 
 
 def main():

@@ -22,7 +22,7 @@ assert sys.argv[1] == "export", sys.argv
 assert Path(sys.argv[2]).name == "galloping-horse.nwgraph", sys.argv
 assert Path(sys.argv[2]).is_file(), sys.argv
 payload = {"compiler": str(Path(__file__).resolve().parents[1]),
-           "root": os.environ["NODEWERK_ROOT"]}
+           "root": os.environ["NODEWERK_ROOT"], "dxr": sys.argv.count("--film-dxr-comparison")}
 (Path(sys.argv[3]).parent / "invoked.json").write_text(json.dumps(payload), encoding="utf-8")
 sys.exit(73)
 '@
@@ -57,10 +57,11 @@ function New-ProjectFixture([string]$project) {
     [IO.File]::WriteAllText((Join-Path $project 'sample.py'),$fixture)
 }
 
-function Test-Selection([string]$case,[string]$project,[string]$environment,[string]$expected,[switch]$Explicit) {
+function Test-Selection([string]$case,[string]$project,[string]$environment,[string]$expected,[switch]$Explicit,[switch]$CompareDxr) {
     [Environment]::SetEnvironmentVariable('NODEWERK_ROOT',$environment,'Process')
     $output = Join-Path $temp $case
     $callArgs = @{Output=$output;Dxc=$dxc;Python=$Python}
+    if ($CompareDxr) { $callArgs['CompareDxr']=$true }
     if ($Explicit) { $callArgs['RepoRoot']=$expected }
     try {
         $script = Join-Path $project 'build.ps1'
@@ -73,6 +74,7 @@ function Test-Selection([string]$case,[string]$project,[string]$environment,[str
     if ($json.compiler -cne $expected -or $json.root -cne $expected) {
         throw "$case chose an unexpected checkout for the compiler or graph staging."
     }
+    if ([int]$json.dxr -ne [int]$CompareDxr.IsPresent) { throw "$case forwarded an incorrect DXR request." }
     $current = [Environment]::GetEnvironmentVariable('NODEWERK_ROOT','Process')
     if ([string]$current -cne [string]$environment) { throw "$case did not restore the process environment." }
     Write-Output "PASS $case"
@@ -90,6 +92,7 @@ try {
     Test-Selection 'extracted-environment-default' $external $sdk $sdk
     Test-Selection 'extracted-explicit-override' $external $other $sdk -Explicit
     Test-Selection 'checkout-relative-default' $inTree '' $sdk
+    Test-Selection 'extracted-explicit-dxr' $external $sdk $sdk -CompareDxr
 } finally {
     [Environment]::SetEnvironmentVariable('NODEWERK_ROOT',$original,'Process')
     [IO.Directory]::Delete($temp,$true)

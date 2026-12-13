@@ -46,13 +46,16 @@ def native(folder, name, args):
     package = nwp_package.decode_package(data)
     if not package.audio_song or sha256(package.audio_song).hexdigest() != sample.SCORE:
         raise RuntimeError("native package lost exact NW-24 audio")
-    scenes = [p.value for p in package.parameters
-              if p.name == "nw.buffer.init.16" and p.type == "film_scene_v1"]
+    film = nw20_composition.read(compiler.load_graph(folder/sample.GRAPH))
+    scenes = {p.name: sha256(p.value).hexdigest() for p in package.parameters if p.type == "film_scene_v1"}
     cues = [[arg.value for arg in op.operands] for op in package.frame if op.opcode == "frame.select_cue"]
-    if len(scenes) != 1 or cues != [[0, sample.FRAMES, 0]]:
-        raise RuntimeError("native package lost the exact single-clip timeline or scene data")
+    expected = [[clip.start, clip.end, 0] for clip in film.clips]
+    names = [f"nw.buffer.init.{16+i}" for i in range(len(expected))]
+    if set(scenes) != set(names) or cues != expected or expected[-1][1] != sample.FRAMES:
+        raise RuntimeError("native package lost the composed whole-film timeline or scene data")
     return {"package_sha256": sha256(data).hexdigest(),
-            "packed_scene_sha256": sha256(scenes[0]).hexdigest()}
+            "packed_scene_sha256": scenes[names[0]], "other_scene_sha256": [scenes[n] for n in names[1:]]}
+
 
 
 def main():
@@ -93,7 +96,7 @@ def main():
         last = linked(dst)
         if not (first["score"] == last["score"] == sample.SCORE and
                 first["graph"] == last["graph"] and first["child"] != last["child"] and
-                first["table"] != last["table"] and first["fov"] == 47 and last["fov"] == 39 and
+                first["table"] != last["table"] and first["fov"] == 43 and last["fov"] == 39 and
                 last["ribcage_scale"] == [first["ribcage_scale"][0] * 1.05, *first["ribcage_scale"][1:]] and
                 first["copper_roughness"] != last["copper_roughness"] == .57 and
                 last["tail_key_z"] == first["tail_key_z"] + 3):
@@ -101,7 +104,8 @@ def main():
         if args.dxc:
             last.update(native(dst, "after", args))
             if (first["package_sha256"] == last["package_sha256"] or
-                    first["packed_scene_sha256"] == last["packed_scene_sha256"]):
+                    first["packed_scene_sha256"] == last["packed_scene_sha256"] or
+                    first["other_scene_sha256"] != last["other_scene_sha256"]):
                 raise RuntimeError("the independently re-exported native package ignored a saved visual change")
         report = {"scope": "Studio GraphEditorSession, saved child, composed native scene table",
                   "before": first, "after": last}
