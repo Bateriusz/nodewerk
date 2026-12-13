@@ -10,7 +10,8 @@ at `8c8f82c2ae01133370e649bbc05916e7aceecadd`.
 | `030` glyph material | Original camera-position projection and ordered second material pass | Fresh polygon contours substitute for Arial; full font fidelity remains open |
 | 1,930 late-color steps | [Layer after the viewport](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L1504-L1520), [Spline 13](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L3551-L3557), [cubic consumer](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/genmisc.cpp#L454-L511) | Converted finite editable keys; not five live cubic controls |
 | `start004.nwgraph`, clips 02/08/11 | Source-selected subdivision and three room SRT stages, fixed camera, two ordered materials, point/directional lights and rational-clock projected X; finite v3 RGB branch added before the retained Spline 11 step layer | Ordinary editable source under the existing child name; actor/material, complete effects, original-driver and font fidelity remain open |
-| Other sixteen clips and twelve children | Existing authored environment, camera and color studies | Their contents and timing are unchanged; remaining geometry, actors, textures and effects are still incomplete |
+| `start003.nwgraph`, clips 03/09 | Source-selected room transform, fixed 4:3 camera, two material passes, one in-range point lamp, Spline 8 projected X and Spline 7 late color | Editable room through raster v3. Original actor, complete two-light shot and rendered fidelity remain open |
+| Other fourteen clips and eleven children | Existing authored environment, camera and color studies | Geometry, actors, textures and effects are still incomplete |
 | `neutral-clock.song.json` | Independently authored marker score, endpoint 4,712,621 | Transport aid, not the original soundtrack |
 
 The complete original demo is not implemented. Existing timing coverage is not
@@ -28,6 +29,53 @@ Project data attribution: Farbrausch and contributors, [CC BY 3.0](https://githu
 The procedural mesh adaptation retains its separate BSD notice in
 `tools/nw06_raster_mesh.py`.
 
+## start003 room and returning cue
+
+The editable room uses the `fightclubraum` subdivision and two material
+passes, the replacement room transform and the post-assembly Y translation
+`0x0000.f082`. The viewport uses position
+`(1.15625, 1.1953125, -0.9489898681640625)`, angles
+`(0.3141021728515625, 5.48828125, 0)` and zoom `1.94921875`, in the centered
+4:3 view. The projected `030` material uses the existing procedural polygon
+glyph. [Source room, lights, viewport and FX](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L2907-L2945)
+
+| Master cue | Source beats | Master ticks | Room local ticks |
+| --- | --- | --- | --- |
+| `clip_03` | [24, 40) | [523625, 872708) | [0, 349083) |
+| `clip_09` | [86, 86.6875) | [1876322, 1891321) | [349083, 364082) |
+
+Both callbacks restart their spline phase. The signed Q16 label-7 X runs
+from 32,750 toward 165,614 on the source sample clock. The stock linear
+projection approximates the two-key Spline 8 cubic within 0.001525 UV,
+about 0.39 source texel. The late label-9 color uses editable RGB8 step
+keys, 1,474 and 1,272 runs counted independently in the two local windows.
+The continuous black run crossing the boundary leaves 2,745 stored keys.
+They model
+Spline 7's four keys and tension `0xd000` with nearest-even conversion
+and clamping. The original x87 byte equivalence remains unverified.
+[Spline keys](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L3518-L3532) ·
+[First callback](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L4193-L4200) ·
+[Returning callback](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L4409-L4416)
+
+The room uses the exact long-range source point-light inputs. For the other
+source point light, the nearest of 258 transformed room vertices is
+16.09085 units away versus its 14.375-unit range. The modeled light input
+was identical at 1,426 sampled visible room points with and without that
+light. These observations cover the room vertices and the sampled viewing
+model. The original key3 actor and Spline 6 motion, the complete two-point
+scene, and original-driver image comparisons remain open. The finite raster
+filter maps the ordered color, blur, tint and additive merge branch using
+the stock taps and a gain code of 216 for the source tint stage. Exact
+effect parity remains open.
+
+Authored SHA-256 is `95a5f7b90d422a2f8c37bfed9221f4acce89fce067bb881f50b9e809314b7b16`
+for `start003.nwgraph` and
+`d834d96ead86a2f9b9c5c6ac811e486b3b244e0eae487dd2aa2d70eeefd83a41`
+for the master. The only master field changed is `clip_09.local_start`.
+The original marker score ends at tick 4,712,621. The #215 source comparison
+reopens its three historical authorities and 135-role v4 composition from
+Git. The current Studio receiver independently authenticates its enrolled
+source kit and whole linked program, with 163 roles at this revision.
 
 ## start004 projected-material clock: portable source witness
 
