@@ -107,6 +107,15 @@ def test_api_secret_does_not_reach_plan_or_build_children(monkeypatch,tmp_path):
         monkeypatch.setenv(k,v)
     delivery.dispatch("build")
     assert "fake" not in (tmp_path/"out").read_text()
+    monkeypatch.setenv("GH_TOKEN","synthetic")
+    monkeypatch.setenv("GITHUB_TOKEN","synthetic")
+    monkeypatch.setenv("GITHUB_SHA",CTX["source"])
+    def stop_after_git(plan):
+        child()
+        raise RuntimeError("no API requests in portable control")
+    monkeypatch.setattr(pp,"check",stop_after_git)
+    with pytest.raises(RuntimeError, match="no API requests"):
+        delivery.service.main(["--source",CTX["source"],"--profile","film-local"])
 
 
 def test_choice_only_receiver_reopens_original_inventory_and_emits_no_private_identity(tmp_path,monkeypatch):
@@ -134,6 +143,16 @@ def test_choice_only_receiver_reopens_original_inventory_and_emits_no_private_id
             "schema","source","tree","profile","tier","outcome","arms","frames","maximum_anchor_error","films","reason"}
     for private in (record["nonce"],ROW["adapter_luid"],ROW["adapter_name"],str(tmp_path),anchors["index"]):
         assert private not in json.dumps(public)
+    launch = folder/"inventory/launch.json"
+    valid = local.read(launch)
+    for changes in (dict(pid=False),dict(pid=0),dict(elapsed_ms=True),dict(start_qpc_ms=False),dict(end_qpc_ms=60002),
+                    dict(start_qpc_ms=3),dict(elapsed_ms=10),dict(end_qpc_ms=0)):
+        local.save(launch,dict(valid,**changes))
+        altered = dict(record, files=local.files(folder,local.RECEIPT,time.monotonic()+2))
+        local.save(folder/local.RECEIPT,altered)
+        with pytest.raises(ValueError,match="unverified probe"):
+            verify.replay(root,doc,anchors,folder,time.monotonic()+2)
+    local.save(launch,valid)
     record["capture"]["frames_submitted"] = 1
     local.save(folder/local.RECEIPT,record)
     with pytest.raises(ValueError,match="preflight-only"):
@@ -239,6 +258,31 @@ emit(event='shutdown',ok=True,fence_retired=True,session_renders=1)"""
     dest = next(path for path in tmp_path.glob("private-result-*") if path.is_dir())
     record, summary = verify.replay(root,doc,anchors,dest,time.monotonic()+5)
     assert summary["outcome"]=="complete" and summary["frames"]==2 and len(summary["films"])==4
+    # A selected-arm failure can follow only a completed original stock arm.
+    import shutil
+    partial_dest = tmp_path/"partial"
+    shutil.copytree(dest,partial_dest)
+    for name in (*local.SLUGS,"final"):
+        shutil.rmtree(partial_dest/name)
+    incomplete = deepcopy(record)
+    incomplete.update(status="incomplete",failure=dict(phase="gallery",error="fixture"),
+                      phases=record["phases"][:2],films={},gallery=None)
+    def reopen_partial():
+        incomplete["files"] = local.files(partial_dest,local.RECEIPT,time.monotonic()+2)
+        local.save(partial_dest/local.RECEIPT,incomplete)
+        return verify.replay(root,doc,anchors,partial_dest,time.monotonic()+5)
+    assert reopen_partial()[1]["frames"]==0
+    stock = partial_dest/"stock"
+    session = incomplete["capture"]["sessions"][0]
+    old = session["package_sha256"]
+    wrong = local.sha(root/"pair/selected/scene.nwp")
+    for filename in ("events.json","stdout.jsonl","stats.json"):
+        path = stock/filename
+        path.write_bytes(path.read_bytes().replace(old.encode(),wrong.encode()))
+    session["package_sha256"]=session["events"][0]["package_sha256"]=wrong
+    session["stats_sha256"] = local.sha(stock/"stats.json")
+    with pytest.raises(ValueError,match="unverified hardware events"):
+        reopen_partial()
     stats = dest/"selected/stats.json"
     local.save(stats,dict(local.read(stats),fence_retired=False))
     record["capture"]["sessions"][1]["stats_sha256"] = local.sha(stats)

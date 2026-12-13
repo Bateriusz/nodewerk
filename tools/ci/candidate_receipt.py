@@ -291,18 +291,22 @@ def local_command(template, source, run, attempt, pins):
     return re.sub(r"<([a-z0-9_]+)>", lambda match: substitutions[match[1]], command)
 
 
-def local_summary(path, receipt, command):
+LOCAL_LAUNCH_HOLD = "HOLD: original-package comparison pending"
+
+
+def local_summary(path, receipt):
     artifact, = receipt["artifacts"]
     with path.open("x", encoding="utf-8") as summary:
         print("## Verified offline local film packet\n", file=summary)
+        print(f"**{LOCAL_LAUNCH_HOLD}**\n", file=summary)
+        print("The coordinator must independently match both original gallery packages before operator handoff.\n",
+              file=summary)
         print(f"Source `{receipt['source']}`, tree `{receipt['tree']}`, run {receipt['run']}, attempt {receipt['attempt']}.\n",
               file=summary)
-        print(f"Download [{artifact['name']}]({artifact['url']}) and save the original ZIP as `{artifact['name']}.zip`.\n",
+        print(f"Offline artifact [{artifact['name']}]({artifact['url']}) (ID {artifact['id']}).\n",
               file=summary)
         for field in ("sha256", "index_sha256", "launcher_sha256"):
             print(f"- `{field}` `{artifact[field]}`", file=summary)
-        print("\nOpen Windows PowerShell in the download folder and paste the complete line.\n", file=summary)
-        print(f"```powershell\n{command}\n```", file=summary)
 
 
 def main(argv: list[str] | None = None):
@@ -320,8 +324,11 @@ def main(argv: list[str] | None = None):
              run_id > 0 and attempt > 0, "invalid workflow repository or run identity")
     is_local = args.profile == FILM_LOCAL
     expires = monotonic() + LOCAL_RECEIPT_SECONDS if is_local else None
-    token = os.environ["GH_TOKEN"]
+    token = os.environ.pop("GH_TOKEN") if is_local else os.environ["GH_TOKEN"]
+    if is_local:
+        os.environ.pop("GITHUB_TOKEN", None)
     api = GitHubAPI(repo, token, expires=expires) if is_local else GitHubAPI(repo, token)
+    del token
     if is_local:
         from product_plan import check
         plan = json.loads(os.environ["PLAN"])
@@ -354,9 +361,8 @@ def main(argv: list[str] | None = None):
                             "conclusion": decision["verifier_job_conclusion"], "step": decision["verifier_step"]},
                "artifacts": records}
     if is_local:
-        receipt["film_local"] = {"plan": plan["id"], **production}
-        command = local_command(template, args.source, run_id, attempt, pins)
-        local_summary(Path("film-local-summary.md"), receipt, command)
+        receipt["film_local"] = {"plan": plan["id"], **production, "operator_launch": LOCAL_LAUNCH_HOLD}
+        local_summary(Path("film-local-summary.md"), receipt)
     _write_receipt(args.output, receipt)
     if not is_local and os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:

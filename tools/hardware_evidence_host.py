@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import ctypes
 import json
+import ntpath
 import os
 import subprocess
 from typing import Any, Mapping, Sequence
@@ -123,7 +124,7 @@ def windows_virtualization_probe(*, timeout: float = 15) -> dict[str, Any]:
             "error": "not_windows",
         }
     command = [
-        "powershell.exe",
+        ntpath.join(os.environ["SystemRoot"], "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
         "-NoProfile",
         "-NonInteractive",
         "-Command",

@@ -157,10 +157,26 @@ def choice_controls(scratch, packet, doc, deadline):
     shutil.copytree(packet/"tools",inside/"tools")
     shutil.copyfile(packet/"run-local.ps1",inside/"run-local.ps1")
     shim = compile_fixture("isolated-python",r"""
-#include <process.h>
-int wmain(int argc,const wchar_t** argv) {
-    argv[0]=LR"fixture("""+sys.executable+r""")fixture";
-    return (int)_wspawnv(_P_WAIT,argv[0],argv);
+#include <windows.h>
+#include <string>
+int wmain() {
+    // Preserve PowerShell's original argument quoting, including the script path.
+    std::wstring command(GetCommandLineW());
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process{};
+    if (!CreateProcessW(LR"fixture("""+sys.executable+r""")fixture",command.data(),
+         nullptr,nullptr,TRUE,0,nullptr,nullptr,&startup,&process)) return 96;
+    CloseHandle(process.hThread);
+    DWORD code=95;
+    if (WaitForSingleObject(process.hProcess,15000)==WAIT_OBJECT_0)
+        GetExitCodeProcess(process.hProcess,&code);
+    else {
+        TerminateProcess(process.hProcess,94);
+        WaitForSingleObject(process.hProcess,1000);
+    }
+    CloseHandle(process.hProcess);
+    return static_cast<int>(code);
 }""",scratch,deadline)
     (inside/"python").mkdir()
     shutil.copyfile(shim,inside/"python/python.exe")

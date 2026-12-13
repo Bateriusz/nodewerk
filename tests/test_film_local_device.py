@@ -86,6 +86,18 @@ def test_explicit_queries_must_confirm_the_same_selected_hardware():
 
 
 def test_optional_observation_loss_preserves_required_hardware(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    # The sealed launcher's reduced PATH neither has nor needs PowerShell.
+    with monkeypatch.context() as section:
+        host = gpu.hardware_host
+        section.setattr(host,"os",SimpleNamespace(name="nt",environ={"SystemRoot":r"C:\Windows","PATH":""}))
+        def invoke(command,*,timeout,check):
+            assert command[0]==r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+            assert timeout==7 and check is False
+            return subprocess.CompletedProcess(command,1,"","fixture")
+        section.setattr(host,"run_windows_text",invoke)
+        assert host.windows_virtualization_probe(timeout=7)["error"]=="fixture"
+
     from test_nw11_advanced_gpu import _host_observation
     raw = _host_observation(TIER["device_id"])
     raw["nvidia_smi_xml"] = raw["nvidia_smi_xml"].replace("<uuid>", "<product_name>RTX</product_name><uuid>")
@@ -124,6 +136,14 @@ def test_optional_observation_loss_preserves_required_hardware(monkeypatch, tmp_
         del broken["raw"][key]
         with pytest.raises(ValueError):
             gpu.physical_identity(broken, ROW, driver=DRIVER, applications=gpu.MEASURED_APPLICATIONS)
+    xml = rec["raw"]["nvidia_smi_xml"]
+    repeated = xml[xml.index("<gpu>"):xml.index("</gpu>")+6]
+    for key,value in (("display_devices",[]),("virtualization_probe",{"available":False}),
+                      ("nvidia_smi_xml",xml.replace("</gpu>","</gpu>"+repeated))):
+        broken = copy.deepcopy(rec)
+        broken["raw"][key] = value
+        with pytest.raises(ValueError):
+            gpu.physical_identity(broken,ROW,driver=DRIVER,applications=gpu.MEASURED_APPLICATIONS)
     for field in ("subsystem_id", "vendor_id"):
         with pytest.raises(ValueError):
             gpu.physical_identity(rec,dict(ROW,**{field: 2}),driver=DRIVER,applications=gpu.MEASURED_APPLICATIONS)

@@ -123,7 +123,7 @@ def test_film_local_workflows_use_existing_owners_and_keep_credentials_out_of_bu
     assert final.index("candidate_receipt.py") < final.index("actions/upload-artifact@v4") < final.index("cat film-local-summary.md")
 
 
-def test_film_local_exact_archive_and_safe_trusted_command():
+def test_film_local_exact_archive_and_safe_trusted_command(tmp_path):
     template = b"& { '<source>' '<run>' '<attempt>' '<archive_sha256>' '<index_sha256>' '<launcher_sha256>' }\n"
     members = {"film-local.json": b"{}\n", "run-local.ps1": b"Write-Host 'fixture only'\n",
                "tools/launch-template.ps1.in": template}
@@ -157,6 +157,12 @@ def test_film_local_exact_archive_and_safe_trusted_command():
             receipt.verify_local_archive(REPO, 123, artifact, wrong, open_service, template, monotonic() + 10)
     with pytest.raises(ValueError, match="deadline expired"):
         receipt.verify_local_archive(REPO, 123, artifact, anchors, open_service, template, monotonic() - 1)
+    summary = tmp_path / "summary.md"
+    receipt.local_summary(summary,dict(source=SOURCE,tree=TREE,run=123,attempt=2,artifacts=[record]))
+    text = summary.read_text(encoding="utf-8")
+    assert "HOLD: original-package comparison pending" in text
+    assert all(value in text for value in (SOURCE,TREE,record["url"],*anchors.values()))
+    assert not any(term in text for term in ("& {","PowerShell","paste","run-local.ps1"))
     command = receipt.local_command(template, SOURCE, 123, 2, anchors)
     assert command.count("\n") == 0 and all(anchors[key] in command for key in ("archive", "index", "launcher"))
     with pytest.raises(ValueError, match="invalid quoting anchors"):

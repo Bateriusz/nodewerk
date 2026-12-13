@@ -31,7 +31,13 @@ def probe(folder, *args):
          and PureWindowsPath(launch["argv"][0]).name == local.PROBE and launch["argv"][1:] == list(args)
          and all(launch[k] is None for k in ("presentmon","presentmon_error"))
          and exact(launch["returncode"], 0) and launch["timed_out"] is False
-         and 0 <= launch["elapsed_ms"] <= 30000 and launch["end_qpc_ms"] >= launch["start_qpc_ms"]
+         and type(launch["pid"]) is int and 0 < launch["pid"] < 2**32
+         and all(plain_number(launch[k]) and launch[k] >= 0
+                 for k in ("elapsed_ms","start_qpc_ms","end_qpc_ms"))
+         # The end sample follows the elapsed sample. Permit only independent
+         # float rounding in the duration comparison, never a longer timeout.
+         and 0 < launch["elapsed_ms"] <= 30000
+         and max(0,launch["elapsed_ms"]-.001) <= launch["end_qpc_ms"]-launch["start_qpc_ms"] <= 30000
          and all(launch[k+"_sha256"] == sha(folder / (k+".bin")) for k in ("stdout","stderr")),
          "unverified probe invocation")
     return read(folder / "stdout.bin")
@@ -68,6 +74,7 @@ def frame(directory, snapshot, package, session, phase):
          "not exactly one render and quit")
     times = session["phase_starts"]
     need(set(times)=={"load","render","retire"} and
+         all(plain_number(t) for t in (*times.values(),session["retired_at"])) and
          phase["start"] <= times["load"] <= times["render"] <= commands[0]["at"] <= times["retire"]
          <= commands[1]["at"] <= session["retired_at"] <= min(phase["stop"],phase["start"]+100)
          and times["render"] - times["load"] <= 15 and times["retire"] - times["render"] <= 24
@@ -86,7 +93,7 @@ def frame(directory, snapshot, package, session, phase):
     return pixels.compare_frame(path,arm)
 
 
-def stage_files(dest, record, status, done):
+def stage_files(root, dest, record, status, done):
     """Only the failure stage may have a subset of its ordinary raw members."""
     allowed, required = set(),set()
     def register(phase,name,members):
@@ -109,7 +116,7 @@ def stage_files(dest, record, status, done):
     if status == "incomplete" and len(record["phases"]) == 2:
         if any(name.startswith("selected/") for name in present):
             need({f"stock/{m}" for m in SESSION_MEMBERS} <= present, "selected preceded completed stock")
-            frame(dest/"stock", record["selection"]["snapshot"],record["capture"]["sessions"][0]["package_sha256"],
+            frame(dest/"stock", record["selection"]["snapshot"],sha(root/"pair/stock/scene.nwp"),
                   record["capture"]["sessions"][0],record["phases"][1])
 
 
@@ -136,7 +143,7 @@ def replay(root, doc, anchors, dest, deadline, prior=None):
              and (not i or phases[i-1]["stop"] <= phase["start"])
              and 0 <= phase["stop"]-phase["start"] <= limits[i],"invalid or expired phase")
     done = len(phases)-int(failed)
-    stage_files(dest,rec,status,done)
+    stage_files(root,dest,rec,status,done)
     index, expected = rec["choice"]
     device.validate_choice(index,expected)
     need((prior is None and index is None) or (prior is not None and prior["status"]=="choice-required"
@@ -185,7 +192,8 @@ def replay(root, doc, anchors, dest, deadline, prior=None):
         need(set(launch)=={"argv","first","start","stop","returncode","cleanup"} and
              len(launch["argv"])==1 and PureWindowsPath(launch["argv"][0]).parts[-4:]==
              ("production",slug,"FHD",local.PLAYER) and exact(launch["returncode"],0)
-             and launch["cleanup"] is None and launch["start"]==phases[i]["start"]
+             and launch["cleanup"] is None and all(plain_number(launch[k]) for k in ("first","start","stop"))
+             and launch["start"]==phases[i]["start"]
              and launch["start"] <= launch["first"] <= launch["stop"] <= phases[i]["stop"]
              and launch["first"]-launch["start"]<=30,"wrong player launch or retirement")
         results[slug] = local.playback_record(dest/slug,row,snapshot)
