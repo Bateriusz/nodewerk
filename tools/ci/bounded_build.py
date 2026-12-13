@@ -1,0 +1,414 @@
+"""Bounded command ownership for hosted Windows builds (no implicit activation).
+
+A build owner supplies absolute, measured deadlines, and quarantines its
+scratch on a result whose retirement is not confirmed. CPU/RAM allocation
+stays with runner_budget. No local or historical caller selects this path
+implicitly. The gate and Job Object mechanism originated in the NW-55 spike.
+"""
+from __future__ import annotations
+
+import ctypes as C
+from ctypes import wintypes as W
+from dataclasses import dataclass
+import math
+import os
+import subprocess
+import sys
+import time
+from threading import Event, Lock, Thread
+
+
+POLL_INTERVAL = 0.05
+TAIL_BYTES = 8192
+# The bootstrap performs no target work until it belongs to its private job.
+# -I -S in the invocation also excludes startup hooks from the checkout.
+GATE = """import subprocess, sys
+if sys.stdin.buffer.read(1) != b'G':
+    raise SystemExit(125)
+raise SystemExit(subprocess.run(sys.argv[1:], stdin=subprocess.DEVNULL).returncode)
+"""
+
+
+@dataclass(frozen=True)
+class Window:
+    work_end: float
+    hard_end: float
+    owner_hard_end: float
+    cleanup_reserve: float
+
+    def __post_init__(self):
+        if (not all(math.isfinite(x) for x in (self.work_end, self.hard_end,
+                                              self.owner_hard_end, self.cleanup_reserve))
+                or self.cleanup_reserve <= 0
+                or self.work_end + self.cleanup_reserve > self.effective_hard_end):
+            raise ValueError("invalid bounded build work/cleanup window")
+
+    @property
+    def effective_hard_end(self):
+        return min(self.hard_end, self.owner_hard_end)
+
+    def retirement_end(self, fault):
+        """A sibling does not consume its remaining normal work allowance."""
+        if fault is None:
+            return self.effective_hard_end
+        return min(self.effective_hard_end, fault.observed_at + self.cleanup_reserve)
+
+
+@dataclass(frozen=True)
+class Fault:
+    command: str
+    phase: str
+    detail: str
+    observed_at: float
+
+
+@dataclass(frozen=True)
+class Result:
+    status: str
+    returncode: int | None
+    primary: Fault | None
+    cleanup_faults: tuple[str, ...]
+    tree_empty: bool
+    output_retired: bool
+    tail: bytes
+
+    @property
+    def safe_to_release(self):
+        return self.tree_empty and self.output_retired and not self.cleanup_faults
+
+
+class BuildFamily:
+    """One wake signal and immutable causal fault for dependent commands."""
+
+    def __init__(self, *, clock=time.monotonic):
+        self.clock = clock
+        self._lock = Lock()
+        self._wake = Event()
+        self._active = {}
+        self._first_fault = None
+
+    @property
+    def first_fault(self):
+        with self._lock:
+            return self._first_fault
+
+    def wait(self, seconds):
+        return self._wake.wait(seconds)
+
+    def _fail_locked(self, command, phase, detail):
+        fault = Fault(command, phase, detail, self.clock())
+        if self._first_fault is None:
+            self._first_fault = fault
+            self._wake.set()
+        return fault
+
+    def fail(self, command, phase, detail):
+        """Also accepts configure errors and an owner's error-as-data result."""
+        with self._lock:
+            return self._fail_locked(command, phase, detail)
+
+    def _admit(self, token, name, job, child, window):
+        with self._lock:
+            if self._first_fault is not None:
+                return False
+            if self.clock() >= window.work_end:
+                self._fail_locked(name, "admission", "work deadline before gate release")
+                return False
+            self._active[token] = (job, self._wake)
+            # The pipe is private, empty and unbuffered. Only the single gate
+            # byte is written here; creation, assign, close and drain are out
+            # of the lock. The gate write is ordered against first fault.
+            try:
+                child.release_gate()
+            except Exception as exc:
+                self._fail_locked(name, "admission", str(exc))
+                return False
+            return True
+
+    def _complete(self, token):
+        with self._lock:
+            self._active.pop(token, None)
+            return self._first_fault
+
+
+class _BasicLimit(C.Structure):
+    _fields_ = [("process_time", C.c_longlong), ("job_time", C.c_longlong),
+                ("flags", W.DWORD), ("min_ws", C.c_size_t), ("max_ws", C.c_size_t),
+                ("active_limit", W.DWORD), ("affinity", C.c_size_t),
+                ("priority", W.DWORD), ("scheduling", W.DWORD)]
+
+
+class _ExtendedLimit(C.Structure):
+    _fields_ = [("basic", _BasicLimit), ("io", C.c_ulonglong * 6),
+                ("process_mem", C.c_size_t), ("job_mem", C.c_size_t),
+                ("peak_process_mem", C.c_size_t), ("peak_job_mem", C.c_size_t)]
+
+
+class _Accounting(C.Structure):
+    _fields_ = [("times", C.c_longlong * 4), ("faults", W.DWORD),
+                ("total", W.DWORD), ("active", W.DWORD), ("terminated", W.DWORD)]
+
+
+class _WindowsJob:
+    """Non-inheritable kill-on-close job. No breakaway or silent breakaway."""
+
+    def __init__(self):
+        if sys.platform != "win32":
+            raise RuntimeError("actual Windows Job Object required")
+        self.api = C.WinDLL("kernel32", use_last_error=True)
+        for name, result, args in (
+                ("CreateJobObjectW", W.HANDLE, [C.c_void_p, W.LPCWSTR]),
+                ("SetInformationJobObject", W.BOOL, [W.HANDLE, C.c_int, C.c_void_p, W.DWORD]),
+                ("QueryInformationJobObject", W.BOOL, [W.HANDLE, C.c_int, C.c_void_p,
+                                                       W.DWORD, C.c_void_p]),
+                ("AssignProcessToJobObject", W.BOOL, [W.HANDLE, W.HANDLE]),
+                ("TerminateJobObject", W.BOOL, [W.HANDLE, W.UINT]),
+                ("CloseHandle", W.BOOL, [W.HANDLE])):
+            function = getattr(self.api, name)
+            function.restype, function.argtypes = result, args
+        self.handle = self._checked(self.api.CreateJobObjectW(None, None))
+        try:
+            limits = _ExtendedLimit()
+            limits.basic.flags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            self._checked(self.api.SetInformationJobObject(self.handle, 9, C.byref(limits),
+                                                          C.sizeof(limits)))
+        except BaseException:
+            self.close()
+            raise
+
+    @staticmethod
+    def _checked(result):
+        if not result:
+            raise C.WinError(C.get_last_error())
+        return result
+
+    def assign(self, child):
+        self._checked(self.api.AssignProcessToJobObject(self.handle, child.handle))
+
+    def active(self):
+        info = _Accounting()
+        self._checked(self.api.QueryInformationJobObject(self.handle, 1, C.byref(info),
+                                                        C.sizeof(info), None))
+        return info.active
+
+    def terminate(self):
+        self._checked(self.api.TerminateJobObject(self.handle, 1))
+
+    def close(self):
+        self._checked(self.api.CloseHandle(self.handle))
+
+
+class _WindowsChild:
+    def __init__(self, argv, cwd, env):
+        self.process = subprocess.Popen(
+            [sys.executable, "-I", "-S", "-c", GATE, *map(os.fspath, argv)],
+            cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, close_fds=True, bufsize=0)
+
+    @property
+    def handle(self):
+        return int(self.process._handle)  # CPython Windows Popen handle
+
+    @property
+    def output(self):
+        return self.process.stdout
+
+    def release_gate(self):
+        if self.process.stdin.write(b"G") != 1:
+            raise OSError("bootstrap gate byte not delivered")
+
+    def close_gate(self):
+        self.process.stdin.close()
+
+    def poll(self):
+        return self.process.poll()
+
+    def kill(self):
+        self.process.kill()
+
+    def close_handle(self):
+        # Account only after release of the proven exited bootstrap handle.
+        # Windows job accounting may retain exited processes with open handles.
+        self.process._handle.Close()
+
+
+class _Output:
+    """One bounded-tail reader. A slow sink is never on the command wait path."""
+
+    def __init__(self, stream, emit, clock):
+        self.stream, self.emit, self.clock = stream, emit, clock
+        self._lock = Lock()
+        self._tail = b""
+        self.error = None
+        self.finished_at = None
+        self.done = Event()
+        self.worker = Thread(target=self._pump, name="ci-build-output", daemon=True)
+        self.worker.start()
+
+    @property
+    def tail(self):
+        with self._lock:
+            return self._tail
+
+    def _pump(self):
+        try:
+            with self.stream:
+                while chunk := self.stream.read(4096):
+                    with self._lock:
+                        self._tail = (self._tail + chunk)[-TAIL_BYTES:]
+                    self.emit(chunk)
+        except Exception as exc:
+            self.error = str(exc)
+        finally:
+            self.finished_at = self.clock()
+            self.done.set()
+
+
+def _console(raw):
+    sys.stdout.buffer.write(raw)
+    sys.stdout.buffer.flush()
+
+
+def run_command(name, argv, *, cwd, env, family, window, emit=_console):
+    """Run one hosted Windows command. Never fall back to an unowned child."""
+    if sys.platform != "win32":
+        raise RuntimeError("bounded hosted build command must run on Windows")
+    return _run(name, argv, cwd, env, family, window, emit,
+                job_factory=_WindowsJob, child_factory=_WindowsChild)
+
+
+def _run(name, argv, cwd, env, family, window, emit, *, job_factory, child_factory):
+    token = object()
+    cause = family.first_fault
+    if cause is not None:
+        return Result("not-started", None, cause, (), True, True, b"")
+    if family.clock() >= window.work_end:
+        family.fail(name, "admission", "work deadline before bootstrap creation")
+        return Result("failed", None, family.first_fault, (), True, True, b"")
+
+    job = child = output = None
+    assigned = admitted = closed_handle = False
+    tree_empty = True
+    code = None
+    declined = False
+    cleanup = []
+
+    def fail(phase, detail):
+        family.fail(name, phase, detail)
+
+    def close_exited_handle():
+        nonlocal closed_handle
+        child.close_handle()
+        closed_handle = True
+
+    def clean(operation, action):
+        try:
+            return action()
+        except Exception as exc:
+            cleanup.append(f"{operation}: {exc}")
+            return None
+
+    try:
+        job = job_factory()
+        child = child_factory(argv, cwd, env)
+        tree_empty = False
+        job.assign(child)
+        assigned = True
+        output = _Output(child.output, emit, family.clock)
+        admitted = family._admit(token, name, job, child, window)
+        child.close_gate()
+        if not admitted:
+            declined = True
+        else:
+            while family.first_fault is None:
+                # Check process state independently of the output pump.
+                code = child.poll()
+                if code is not None and code != 0:
+                    fail("exit", f"command exited {code}")
+                    break
+                if family.clock() >= window.work_end:
+                    fail("work-deadline", "command exceeded work deadline")
+                    break
+                if output.error is not None:
+                    fail("live-output", output.error)
+                    break
+                if code == 0:
+                    close_exited_handle()
+                    # A zero exit is not zero tree. Permit short job-accounting
+                    # convergence within the original work budget.
+                    observe_end = min(window.work_end, family.clock() + 1.0)
+                    while family.first_fault is None:
+                        if job.active() == 0 and family.clock() < window.work_end:
+                            tree_empty = True
+                            break
+                        remaining = observe_end - family.clock()
+                        if remaining <= 0:
+                            fail("descendants-after-exit", "job still has active members after command exit")
+                            break
+                        family.wait(min(POLL_INTERVAL, remaining))
+                    break
+                family.wait(min(POLL_INTERVAL, max(0.0, window.work_end - family.clock())))
+    except BaseException as exc:
+        fail("command" if admitted else "admission", str(exc))
+        if not isinstance(exc, Exception):
+            raise
+    finally:
+        if child is not None:
+            clean("close bootstrap gate", child.close_gate)
+            if not tree_empty:
+                if assigned:
+                    clean("terminate owned tree", job.terminate)
+                elif code is None:
+                    # An unassigned bootstrap has never received a gate byte.
+                    clean("stop ungated bootstrap", child.kill)
+            while not closed_handle:
+                if code is None:
+                    code = clean("query bootstrap retirement", child.poll)
+                if code is not None:
+                    clean("close retired bootstrap handle", close_exited_handle)
+                    break
+                remaining = window.retirement_end(family.first_fault) - family.clock()
+                if remaining <= 0:
+                    break
+                time.sleep(min(POLL_INTERVAL, remaining))
+            if not closed_handle:
+                cleanup.append("bootstrap retirement not confirmed")
+            if assigned and not tree_empty:
+                while True:
+                    count = clean("query owned tree retirement", job.active)
+                    if (count == 0 and closed_handle and
+                            family.clock() <= window.retirement_end(family.first_fault)):
+                        tree_empty = True
+                        break
+                    remaining = window.retirement_end(family.first_fault) - family.clock()
+                    if count is None or remaining <= 0:
+                        break
+                    time.sleep(min(POLL_INTERVAL, remaining))
+            elif not assigned:
+                tree_empty = closed_handle
+            if not tree_empty:
+                cleanup.append("owned tree retirement not confirmed")
+            if output is None:
+                # Factory or assignment may fail before the pump starts.
+                clean("close unread bootstrap output", lambda: child.output.close())
+        if job is not None:
+            clean("close job", job.close)
+        if output is not None:
+            while not output.done.is_set():
+                remaining = window.retirement_end(family.first_fault) - family.clock()
+                if remaining <= 0:
+                    break
+                output.done.wait(min(POLL_INTERVAL, remaining))
+            if (not output.done.is_set() or
+                    output.finished_at > window.retirement_end(family.first_fault)):
+                cleanup.append("output retirement not confirmed within cutoff")
+            elif output.error is not None:
+                cleanup.append(f"output pump: {output.error}")
+        if cleanup and family.first_fault is None:
+            fail("retirement", cleanup[0])
+        cause = family._complete(token)
+
+    status = ("succeeded" if cause is None else "failed" if cause.command == name
+              else "not-started" if declined and not cleanup else "cancelled")
+    return Result(status, code, cause, tuple(cleanup), tree_empty,
+                  output is None or output.done.is_set(), b"" if output is None else output.tail)
