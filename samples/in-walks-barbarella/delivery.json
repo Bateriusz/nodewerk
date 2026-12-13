@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "children": [
+    "noctilux.nwgraph"
+  ],
+  "titles": [
+    "letterpress.json"
+  ],
+  "docs": [
+    "PROMPT.md",
+    "README.md"
+  ],
+  "tools": [
+    "build.ps1",
+    "make_evidence.py",
+    "project.py",
+    "test_project.py",
+    "verify_roundtrip.py"
+  ],
+  "evidence": [
+    "evidence/authoring.json",
+    "evidence/motion.gif",
+    "evidence/storyboard.png"
+  ]
+}

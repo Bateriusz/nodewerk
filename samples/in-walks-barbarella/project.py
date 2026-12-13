@@ -37,9 +37,9 @@ def require(value, message):
 def prepare(destination):
     import audio_trajectory
     destination = Path(destination).resolve()
-    source = SDK / 'productions/nw26'
-    if not (source / SCORE).is_file():
-        source = HERE  # an extracted release already includes its editable peers
+    # Prefer the source closure beside the graph in an extracted release.
+    # A Git checkout need not contain duplicate editable controls.
+    source = HERE if (HERE / SCORE).exists() or (HERE / SCORE).is_symlink() else SDK / 'productions/nw26'
     files = [(HERE, n) for n in (GRAPH, *VISUAL)] + [(source, n) for n in (SCORE,*BLOCKS)]
     for folder, name in files:
         path = folder / name
