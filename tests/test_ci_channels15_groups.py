@@ -237,6 +237,37 @@ def test_two_group_cache_checks_a_later_repeated_slot(tmp_path, monkeypatch):
         native.shaders.compare_roles(wrong, tmp_path, tools)
 
 
+def test_two_group_compile_and_capture_directories_are_disjoint(tmp_path, monkeypatch):
+    # Exercise the actual child request and exclusive capture mkdir, stopping
+    # at reader admission before any native work or source rendering.
+    scratch, evidence = tmp_path / "scratch", tmp_path / "evidence"
+    scratch.mkdir()
+    evidence.mkdir()
+    child = tmp_path / "compiler.py"
+    child.write_text("import sys\nfrom pathlib import Path\n"
+                     "assert sys.argv[1] == '--compile-arm'\n"
+                     "Path(sys.argv[2]).with_name('package.nwp').write_bytes(b'placeholder')\n")
+    monkeypatch.setattr(native, "__file__", str(child))
+    deadline = native.guard.Deadline(native.time.monotonic() + 30, "directory control")
+    packages = {}
+    for mode in native.INPUTS:
+        folder = native.compile_ordinary(mode, tmp_path / mode, scratch, {}, deadline, deadline)
+        assert native.hash_json(folder / "request.json")["mode"] == mode
+        packages[mode] = folder / "package.nwp"
+    reader = tmp_path / "missing-reader"
+    sessions = native.SESSIONS
+    assert tuple(packages) == ("neutral", "edited", "source")
+    assert [row[0] for row in sessions] == ["seek", "reload", "cold", "source"]
+    for row in sessions:
+        monkeypatch.setattr(native, "SESSIONS", (row,))
+        with pytest.raises(ValueError, match="missing ordinary file: .*missing-reader"):
+            native.capture_sessions(reader, packages, {}, scratch, evidence, deadline, {})
+        run = scratch / row[0]
+        assert run.is_dir() and not list(run.iterdir())
+        with pytest.raises(FileExistsError):
+            native.host.capture_session(reader, packages[row[1]], row[2], run, {}, deadline.expires)
+
+
 def test_two_group_focused_resolves_owned_scratch_before_build(tmp_path, monkeypatch):
     actual = tmp_path / "long-temp-directory"
     actual.mkdir()

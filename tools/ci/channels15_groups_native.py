@@ -138,7 +138,8 @@ def ordinary_child(request_path):
 
 
 def compile_ordinary(mode, source, out, tools, work, cleanup):
-    folder = out / mode
+    # Capture sessions exclusively create their own directories under out.
+    folder = out / ("compile-" + mode)
     folder.mkdir()
     request = folder / "request.json"
     host.save(request, {"mode": mode, "source": str(source), "tools": tools})
