@@ -1,6 +1,7 @@
 """Source-derived RGR1 geometry and unchanged historical HLSL."""
 
 from dataclasses import replace
+from copy import deepcopy
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -235,23 +236,36 @@ def _neutral_wire_mutations(model):
         yield label, replace(model, resources=[replace(r, **fields) if r.resource_id == rid else r for r in model.resources])
 
 
-def test_receiver_primitive_swap_and_malformed_recipe_reject_in_public_readers(monkeypatch, tmp_path):
+@pytest.mark.parametrize("authored", [False, True], ids=["neutral", "debris-master"])
+def test_receiver_primitive_swap_and_malformed_recipe_reject_in_public_readers(monkeypatch, tmp_path, authored):
     import subprocess
     import nwp_package as nwp
     from test_nw06_raster_package import encode_invalid
     from test_nw06_retained_wire import standalone
 
-    source, diagnostics = compiler.parse_graph_text(recipe_source(DEBRIS))
+    source, diagnostics = compiler.parse_graph_text(recipe_source(DEBRIS if authored else NEUTRAL))
     assert not diagnostics
+    left, right = 2, 3
+    if not authored:
+        fragments = source.nodes["fragments"]
+        controls = json.loads(fragments.params["recipe"][0])
+        first, = controls["branches"]
+        second = deepcopy(first)
+        second["id"] += 1
+        second["primitive"]["id"] += 1
+        second["primitive"]["srt"][6] = 0.125
+        controls["branches"].append(second)
+        fragments.params["recipe"] = [json.dumps(controls, separators=(",", ":"))]
+        left, right = 0, 1
     model = standalone(document=source)
     receiver = next(p for p in model.parameters if p.type == recipe.TYPE and p.parameter_id == 152)
-    assert rows(receiver.value, 5, 3)[2] == rows(receiver.value, 5, 3)[3]
+    assert rows(receiver.value, 5, 3)[left] == rows(receiver.value, 5, 3)[right]
     primitive = rows(receiver.value, 4, 4)
-    assert primitive[2][3] != primitive[3][3]
+    assert primitive[left][3] != primitive[right][3]
     placement_offset = _section_offset(receiver, 9)
     swapped = bytearray(receiver.value)
-    struct.pack_into("<I", swapped, placement_offset+3*4*2, 3)
-    struct.pack_into("<I", swapped, placement_offset+3*4*3, 2)
+    struct.pack_into("<I", swapped, placement_offset+3*4*left, right)
+    struct.pack_into("<I", swapped, placement_offset+3*4*right, left)
     source, diagnostics = compiler.parse_graph_text(recipe_source(NEUTRAL))
     assert not diagnostics
     neutral = standalone(document=source)

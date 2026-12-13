@@ -620,14 +620,21 @@ def test_film_build_reuses_one_root_serially(tmp_path, monkeypatch, plan):
     assert all(c[2] == "export" and c[3] == str(shipping.film_source(target, out)) for c in calls)
 
 
-def test_recipe_release_rejects_resealed_source_bytes_and_wrong_fingerprint(tmp_path, codec_dxc, monkeypatch):
+@pytest.mark.parametrize("authored", [False, True], ids=["neutral", "debris-master"])
+def test_recipe_release_rejects_resealed_source_bytes_and_wrong_fingerprint(tmp_path, codec_dxc, monkeypatch, authored):
     import nw06_retained_geometry_recipe as recipe
 
-    graph_path = "samples/debris-village-study/debris-village-study.nwgraph"
+    graph_path = ("samples/debris-village-study/debris-village-study.nwgraph" if authored
+                  else "fixtures/nw06/retained-clothing/mixed-return-fhd.nwgraph")
     target = {"id": "fixture.retained-recipes", "kind": "film", "graph": graph_path}
     out = tmp_path / "delivery"
-    source = out / "source/samples/debris-village-study"
-    shutil.copytree(ROOT / "samples/debris-village-study", source)
+    parent = Path(graph_path).parent
+    source = out / "source" / parent
+    shutil.copytree(ROOT / parent, source)
+    if not authored:
+        child = source / "dual-receiver-fhd.nwgraph"
+        child.write_text(child.read_text(encoding="utf-8").replace(
+            "nw.render.retained_passes@2.0.0", "nw.render.retained_passes@8.0.0", 1), encoding="utf-8")
     document, film = shipping.read_film(target, out)
     profile = shipping.PROFILES[0]
     exported = tmp_path / "exported"

@@ -74,13 +74,13 @@ def remaining(limit):
     return seconds
 
 
-def command(args, *, cwd, log, timeout=360):
+def command(args, *, cwd, log, timeout=360, env=None):
     """Keep the actual command and both output streams, including failures."""
     with Path(log).open("w", encoding="utf-8") as out:
         out.write(json.dumps([str(a) for a in args]) + "\n")
         out.flush()
         result = subprocess.run([str(a) for a in args], cwd=cwd, stdout=out,
-                                stderr=subprocess.STDOUT, timeout=remaining(timeout), check=False)
+                                stderr=subprocess.STDOUT, timeout=remaining(timeout), check=False, env=env)
     need(result.returncode == 0, f"command failed ({result.returncode}); see {Path(log).name}")
 
 

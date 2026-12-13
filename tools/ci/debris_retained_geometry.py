@@ -430,9 +430,14 @@ def _run_arm(mode, folder, args, pair_deadline, pair, calibration):
     phase_started = started
     cleanup_deadline = Deadline(cap, mode + " cleanup")
 
-    def close_stage():
+    def close_stage(*, failed=False):
         if record["stages"] and "elapsed_seconds" not in record["stages"][-1]:
-            record["stages"][-1]["elapsed_seconds"] = time.monotonic() - phase_started
+            row = record["stages"][-1]
+            row["elapsed_seconds"] = time.monotonic() - phase_started
+            if pair.get("live_progress"):
+                disposition = "FAIL" if failed else "END"
+                print(f"{disposition} retained geometry {mode}: {row['name']} "
+                      f"({row['elapsed_seconds']:.3f}s)", flush=True)
 
     def stage(name, seconds):
         nonlocal phase, phase_started
@@ -442,6 +447,8 @@ def _run_arm(mode, folder, args, pair_deadline, pair, calibration):
         phase = Deadline(min(cap - CLEANUP_SECONDS, phase_started + seconds), mode + " " + name)
         record["stages"].append({"name": name, "limit_seconds": seconds})
         phase.remaining("begin " + name)
+        if pair.get("live_progress"):
+            print(f"START retained geometry {mode}: {name} (maximum {seconds}s)", flush=True)
         return phase
 
     receipt_path = folder / "receipt.json"
@@ -449,7 +456,7 @@ def _run_arm(mode, folder, args, pair_deadline, pair, calibration):
         setup = stage("setup and source admission", 30)
         setup.call("create arm output", folder.mkdir)
         tools = pair.get("tools")
-        if mode == "literal":
+        if mode == "literal" and tools is None:
             stock = pair["stock"]
             tools = current_tools(args, pair["reader_path"], stock, setup)
             pair["tools"] = tools
@@ -459,7 +466,7 @@ def _run_arm(mode, folder, args, pair_deadline, pair, calibration):
                                 "bootstrap_sha256": digest(setup.read(args.output / "bootstrap-provenance.json")),
                                 "toolchain_sha256": digest(setup.read(args.output / "toolchain.json")),
                                 "tools": tools}
-        else:
+        if mode == "recipe":
             setup.call("authenticate literal calibration for compile", verify_calibration,
                        folder.parent / "literal", calibration, setup)
             verify_tools(tools, setup)
@@ -514,7 +521,7 @@ def _run_arm(mode, folder, args, pair_deadline, pair, calibration):
         record["elapsed_seconds"] = time.monotonic() - started
         return record
     except Exception as exc:
-        close_stage()
+        close_stage(failed=True)
         record.update(status="fail", capture_bytes=capture_bytes(record), elapsed_seconds=time.monotonic() - started,
                       failure={"mode": mode, "stage": phase.prefix, "operation": phase.operation, "message": str(exc)})
         if folder.is_dir():
@@ -542,10 +549,12 @@ def _pair_counts(observation, pair, started):
                        bindings=pair.get("bindings"), elapsed_before_seal_seconds=time.monotonic() - started)
 
 
-def run_pair(args, reader, out, receipt):
+def run_pair(args, reader, out, receipt, *, observed_binding=None):
     started = time.monotonic()
     pair_deadline = Deadline(started + PAIR_SECONDS, "geometry pair")
     pair = {"arms": {}, "stock": receipt, "reader_path": reader}
+    if observed_binding is not None:
+        pair.update(bindings=observed_binding, tools=observed_binding["tools"], live_progress=True)
     observation = {"status": "fail", "deadline_seconds": PAIR_SECONDS, "arms_started": 0}
     receipt["geometry_pair"] = observation
     path = out / "observation.json"
