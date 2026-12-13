@@ -244,6 +244,12 @@ Main Production owns the complete current-main shipping catalog and
 independently verified FHD/QHD/UHD artifacts, not demo visual qualification.
 An exported artifact or prepared hardware bundle does not establish hardware
 acceptance. Preserve historical redelivery contracts and exact receipt identity.
+Current-source explicit qualification and RTX artifact candidates obey the
+same dependency, reuse, isolation and resource rules as mandatory CI.
+Distinguish a profile's required evidence from its execution policy; neither
+a manual trigger nor an explicit delivery profile justifies legacy execution.
+Keep compatibility with genuinely older source and existing qualified
+artifacts without changing their claims or receipt predicates.
 
 Any CI-facing validation, including ordinary Standard tasks using existing
 interfaces, must follow the
@@ -268,7 +274,9 @@ permanent experiment. New required jobs or independent proof arms must have
 a distinct claim, justified owner/dependency and cost.
 
 Authors complete the applicable [preflight](ci/preflight.md); reviewers
-independently assess the real dependency graph, avoidable serialization,
+trace affected automatic and explicit current-source routes, including
+reusable workflow calls, before independently assessing the real
+dependency graph, avoidable serialization,
 duplicate setup/build/link/test/transfer work, resource limits, isolation,
 scoped deadlines and cleanup, live timings, exact selected outcomes and
 artifact custody. Resolve material architecture findings before DESIGN (where

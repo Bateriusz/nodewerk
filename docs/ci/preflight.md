@@ -52,6 +52,9 @@ Record applicable evidence before hosted qualification:
   no persisted credentials, safe nonempty test selection and stale-input
   rejection. Do not dispatch on main and then execute PR code. Preserve the
   historical `qualified_run` receipt predicate under its original identity.
+  Trace manual and automatic current-source caller inputs through reusable
+  workflows to actual resource, linker and process-owner settings. A profile
+  may select different evidence, not silently revert to legacy scheduling.
 - [ ] Apply the [hosted and physical verification policy](design-contract.md#hosted-and-physical-verification-policy).
   For offline export, verify pinned tools, exact source/tree/plan, selected
   artifacts and negative controls; check separate build provenance and output
@@ -235,8 +238,13 @@ See [AGENTS.md](../../AGENTS.md) and [Product CI](../architecture/0011-product-c
   partial output or discard unconfirmed scratch. Verify the live aggregate
   sampled replay clock and source-scoped production retirement against stale,
   active and queued runs.
-- [ ] For current explicit native artifact candidates, verify the same selected
-  independent Common/Fallback/DXR exports, reference ticks and dimensions,
-  one exact-source helper and disjoint roots under the measured shared owner.
-  Check first-fault retirement, exact aggregation, actual overlap and live
-  phase timings. Historical delivery must retain its original contract.
+- [ ] For affected current-source native artifact candidates, verify the
+  [native artifact export contract](design-contract.md#current-native-artifact-export):
+  exact selected Common/Fallback/DXR/DXR-copy arms, reference scope (including
+  ordered ticks and native dimensions), one authenticated helper, private
+  roots, measured CPU/RAM and equal Ninja/LTCG allocations for reproducible
+  arms. Check first-fault retirement, build-only exclusion of reference work,
+  foreign-result rejection, exact aggregation, actual overlap and live phase
+  timings. Compare against equivalent prior coverage, including preparation
+  and final verification, without claiming a speedup before hosted evidence.
+  Historical delivery/redelivery must retain its original contract.

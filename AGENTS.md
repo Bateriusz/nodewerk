@@ -28,6 +28,11 @@ result is physical acceptance.
 Justify material serialization by a real dependency, resource bound or
 isolation/evidence contract. Apply this inside every job, script, subprocess,
 build/target graph and individual pytest proof, not only between jobs.
+The same rule applies to current-source manual diagnostic, qualification,
+RTX and production routes; a delivery profile or manual trigger is not a
+reason to select legacy scheduling. Preserve genuine historical-source
+compatibility and immutable redelivery contracts, not avoidable current
+serial execution.
 Reduce total work and the critical path before adding concurrency. Inspect
 actual timings, coverage and duplicate setup/build/link/test/transfer work.
 Reuse common owners, minimal tool setup and authenticated immutable outputs;

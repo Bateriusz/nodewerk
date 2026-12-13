@@ -12,6 +12,9 @@ and job topology. The NW-56 amendment in PR #225 extends this design with
 bounded ownership, early parallelism within individual proofs, the clean
 focused dispatcher/lifecycle and source-scoped latest-main production
 retirement, subject to the existing adoption and qualification requirements.
+It also applies the shared bounded scheduler to current-source native
+artifact candidates, including RTX film-native. Historical-source delivery
+and immutable redelivery preserve their original claims and compatibility.
 The [CI design contract](../ci/design-contract.md), [routing](../ci-routing.md),
 [workflow separation](../ci/workflow-separation.md) and
 [engineering process](../engineering-process.md) own current policy;
@@ -143,6 +146,11 @@ point remains available with its original source identity contract.
 
 This run rebuilds the same independent arms, generates all planned native Full
 HD CPU crops, verifies them, and packages the crop-bearing physical handoff.
+Current-source candidates follow the
+[native artifact export contract](../ci/design-contract.md#current-native-artifact-export):
+one CPU/RAM-limited pool of independently owned exports and reference tasks,
+with immutable input reuse and unchanged arm/crop predicates. This is not
+postmerge Production Demos distribution.
 It does not run physical hardware. Use the resulting revision and tree for
 validation; a subsequent source change requires new evidence. PR labels and
 ordinary CI do not generate or promote this handoff. A retained historical
@@ -285,7 +293,12 @@ build and cap both worker count and Ninja jobs. Report all proof and operation
 counts, hashes/semantics, route-specific waits and remaining bottlenecks before
 claiming an improvement over the measured reference.
 
-### Bounded offline export trial
+### Historical bounded offline export trial (NW-18)
+
+This section records the original trial, not the current defaults.
+In particular, its explicit-delivery legacy policy does not apply to
+current-source native artifact candidates governed by the NW-56
+[native artifact export contract](../ci/design-contract.md#current-native-artifact-export).
 
 The exact main push baseline qualified at 23m36s and 109.00 aggregate
 runner-minutes. Its production lane was the critical path at 1393s,
@@ -473,9 +486,10 @@ inspect both elapsed and aggregate runner-minutes. Record at least two
 successful comparable warm observations per policy used to justify final
 defaults. Record native-only/selected-scope ordinary PR results separately
 with their exact scope, not as substitutes for comprehensive dispatches.
-Explicit/historical delivery and physical or standalone tools retain
-their original uncapped serial behavior; don't use those as controlled
-trial substitutes. The 19m56s/98.27 reference remains an observation, not a
+At the time of this historical trial, explicit/historical delivery and
+physical or standalone tools retained their original uncapped serial
+behavior; they were not controlled trial substitutes. This does not exempt
+current-source candidate delivery from the adaptive execution policy. The 19m56s/98.27 reference remains an observation, not a
 gate, and these matrix settings are not yet measured results.
 
 ### Opt-in Windows film toolchain provisioning trial

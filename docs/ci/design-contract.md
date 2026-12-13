@@ -85,8 +85,14 @@ dependency, resource bound or isolation/evidence contract.** This applies to
 workflows, jobs, steps and runner placement, and equally to operations inside
 scripts and subprocesses, CMake/Ninja target graphs, compiler and LTCG/link
 threads, shader/package compilation, parameterized tests, setup and multi-stage
-proofs inside a single pytest node. A serial fallback for unclassified work
-is safe containment, not permission to stop designing an isolated solution.
+proofs inside a single pytest node. This rule covers all affected current-source
+automatic and manual routes, including diagnostic, qualification, RTX and
+postmerge production work. Trace reusable workflow inputs to actual commands:
+a delivery profile defines selected evidence, not an exemption from adaptive
+scheduling. Legacy execution is retained only where required for compatible
+older sources or historical contracts, or justified by actual isolation and
+dependencies. A serial fallback for unclassified work is safe containment,
+not permission to stop designing an isolated solution.
 Do not parallelize ordered state transitions, independent reproducibility
 arms through a shared mutable cache, or contentious WARP captures on one host.
 
@@ -504,17 +510,14 @@ checks the executable again; do not share generated player binaries or build
 trees between independent clean-build arms. Toolchain qualification (NW-01
 clean builds, symbol/closure and recovery checks) runs when its build inputs
 change, or on comprehensive/unknown-diff runs; ordinary native and portable
-functional checks are still required for their own scopes. Exact current-source
-Qualification/RTX artifact candidates use the same measured bounded native
-process owner as production distribution: prepare each tracked source and
-score once, reuse one authenticated digest helper, and schedule independent
-Common/Fallback/DXR builds and the optional CPU reference across one shared
-CPU/RAM-limited pool. Preserve independent private build/shader roots,
-ordered History ticks, native reference dimensions, strict equal-byte
-comparisons and original final artifact verification. Retire active/queued
-work on the first failure and never seal an incomplete role. Historical
-delivery/redelivery and exact historical NW-23 comparison keep their prior
-contracts. A build or hosted PASS never
+functional checks are still required for their own scopes.
+
+The current candidate native-artifact export uses the shared bounded
+scheduler and process containment primitives also used by Production Demos,
+not the shipping distribution's artifact owner or receipt format. See
+[current native artifact export](#current-native-artifact-export).
+Historical delivery/redelivery and exact historical NW-23 comparison keep
+their prior contracts. A build or hosted PASS never
 constitutes physical acceptance. Require fresh
 physical evidence when an affected source, renderer/operator, player, shader,
 device/driver or delivery change invalidates the accepted claim; do not make
@@ -733,9 +736,66 @@ For changes in flight, reviewers check both exact code and this contract.
 Reviews, measured runtime and any proposed exceptions belong in the PR and
 exact artifact evidence; chat history alone is not a persistent instruction.
 
+## Current native artifact export
+
+For authenticated current-source Qualification/RTX artifact candidates whose
+plan selects native production, both native export steps in
+[`ci.yml`](../../.github/workflows/ci.yml) select the same
+[`native_production.py`](../../tools/ci/native_production.py) owned route with
+paired automatic allocation. The manual RTX `film-native` profile retains
+all selected Full HD CPU crops and the crop-bearing physical handoff. A
+build-only native export does not construct an oracle or emit reference
+crops. Neither mode runs physical hardware, changes the ordinary integration
+complement or substitutes for the exact required ci-verdict.
+
+Prepare and hash the selected graph/song/score once per target. Reuse the
+same-attempt authenticated NW-02 digest helper, verifying its private copies
+and golden vectors, with distinct CMake, generated-source and shader roots
+for each independent Common, Fallback, DXR and DXR-copy export. The
+[`runner_budget.py`](../../tools/ci/runner_budget.py) allocator and bounded
+Windows process owner run all selected independent export and reference
+operations in one pool, without nested pools. Preserve the existing
+two-heavy-owner memory ceiling and the measured CPU/RAM envelope. The
+current implementation partitions an even admitted slot budget equally
+between two workers when at least two slots are available; an odd or
+single-slot budget uses one worker to keep independent Ninja/LTCG
+configurations identical. This is a resource and reproducibility choice,
+not a fixed runner size or performance target. A reference can overlap
+an independent build, but its own History-dependent ticks remain ordered.
+
+The current implementation prepares target inputs before admitting the
+pool and aggregates after its successful completion. Any material retained
+preparation or final verification serialization remains subject to the
+earliest-safe rule; do not infer overlap of those phases from arm overlap.
+Each child has its own request/result bound to the exact source, tree, plan,
+run, attempt, target and task. The first fault retires active peers and
+prevents queued work in the export family from starting; retain failed
+scratch and causal diagnostics. Compare Common/Fallback and DXR/DXR-copy
+exact executable, package, manifest and dependency identities. Assemble
+only the complete set in plan order and preserve independent final source,
+PE, package, reference and archive verification. Do not equate the
+contained command window with measured performance or claim that all
+parent-side work is bounded by the child window.
+
+### Observed RTX baseline and qualification status
+
+The [RTX Artifacts run 49107877474, windows-production](https://github.com/Bateriusz/nodewerk/actions/runs/49107877474/job/151060783066)
+at source `6bedc27e15585ac4bb442a82414c4e5ecd2355d3` recorded the native export
+step at 16m49s: seven selected targets, 28 serial CMake builds (680.766s),
+28 configurations (36.107s) and at least 188.885s between the first and last
+reported reference ticks per target, summed across targets. The log reported
+one legacy worker; individual builds used four Ninja/link slots on that
+runner. The job succeeded; the overall run did not qualify. These data
+describe the original workload only, not the current candidate's
+performance. The replacement at `b2ea5ac0f680bb1e7aa1efba85cf9274dbbc5589`
+requires fresh exact-source hosted qualification. Compare equivalent
+target/arm/crop counts, actual allocations, overlap, elapsed phases, hashes
+and semantic receipts; do not claim a speedup or physical acceptance from
+the design or synthetic scheduler controls alone.
+
 ## Explicit qualification and Windows harness isolation
 
-The draft-specific NW-55 measurement and containment experiment remains in [PR #221](https://github.com/Bateriusz/nodewerk/pull/221); the additional short/full start004 qualification candidate remains in [PR #219](https://github.com/Bateriusz/nodewerk/pull/219) and the pre-refactor #222 history. Neither adds a mandatory integration gate or an experimental workflow to the unified CI. The original source-bound historical proof scripts and qualification/redelivery routes retain their stock behavior. General stage timing, failure attribution, adaptive CPU/RAM budgets and the non-gating attempt report remain part of CI. Do not copy a production-specific measurement or timing envelope into the normal engine contract.
+The draft-specific NW-55 measurement and containment experiment remains in [PR #221](https://github.com/Bateriusz/nodewerk/pull/221); the additional short/full start004 qualification candidate remains in [PR #219](https://github.com/Bateriusz/nodewerk/pull/219) and the pre-refactor #222 history. Neither adds a mandatory integration gate or an experimental workflow to the unified CI. Older source-bound proof and delivery scripts and historical redelivery retain their original contract; current-source qualification candidates follow the current scheduling policy above. General stage timing, failure attribution, adaptive CPU/RAM budgets and the non-gating attempt report remain part of CI. Do not copy a production-specific measurement or timing envelope into the normal engine contract.
 
 Windows harness isolation is cross-runner: 23 + 12 fixture-control nodes run separately and the residual 10 with native proofs. Preserve exact collection, outcomes, permitted skip, negative controls and JUnit/audit on each owner. New unclassified nodes stay with the residual owner. Preserve the Linux CPU-sized portable execution contract. Measure critical path, queue, provisioning, allocation and runner-minutes before claiming speedup.
 

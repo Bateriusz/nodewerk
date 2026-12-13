@@ -185,6 +185,20 @@ and queued-child handling without relaxing proof predicates. Explain each
 retained serial dependency. A serial focused fallback does not justify
 unnecessarily serial internal preparation.
 
+Trace the actual parameter propagation through each current-source caller of
+a reusable workflow, not just ordinary integration. For example, the
+[RTX native-export baseline](https://github.com/Bateriusz/nodewerk/actions/runs/49107877474/job/151060783066)
+used one legacy worker for seven targets and 28 independent exports despite
+adaptive ordinary CI. The candidate uses the existing
+[bounded arm scheduler](../tools/ci/runner_budget.py) in its
+[native artifact owner](../tools/ci/native_production.py): a shared measured
+pool admits separate Common/Fallback/DXR builds and each target's optional
+CPU reference. Reuse prepared graph/score data and the authenticated digest
+helper, not shader/object caches or player outputs between independent arms.
+Keep History-dependent ticks ordered. Verify equivalent coverage and exact
+results before comparing timings. Treat the observed baseline as a lesson,
+not as a measured result of the replacement.
+
 Keep only the justified permanent regression, use the clean shared workflow
 and dispatch selection for the PR, and retire disposable paths under the
 [focused lifecycle](ci/design-contract.md#disposable-focused-test-lifecycle-nw-56).

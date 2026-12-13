@@ -74,8 +74,10 @@ Theta, Debris, Bunt or Stairwell production-scene observations. The previous
 mandatory start004 qualification label is not a gate. Experimental start004
 qualification profiles and the budget-comparison matrix are outside this
 candidate; their exact implementations remain in the original draft PRs
-and prior #222 history. The stock explicit qualification/redelivery and
-generic diagnostic tools remain available. Generic NW-04/NW-09 runtime
+and prior #222 history. The explicit qualification/redelivery and generic diagnostic tools remain
+available. Current-source candidates use current adaptive scheduling;
+older-source compatibility and immutable redelivery retain their original
+contracts. Generic NW-04/NW-09 runtime
 contracts remain selected independently. The current core raster owner also runs
 four neutral 64x48 filter captures (off, A→B hot, B cold), with an independent
 scalar oracle, stale-A rejection and exact-source/run/attempt evidence. It does
@@ -164,10 +166,14 @@ benchmark matrix, per-task workflow or duplicated diagnostic lane is admitted.
 New owners must have a distinct claim, an audited nonduplicate workload,
 true dependencies, an appropriate phase/job budget and live console timing.
 No measurement automatically changes policy. Current exact-source artifact
-candidates (including RTX film-native) use the measured bounded native owner
-instead of historical serial delivery: independent native arms and per-target
-CPU reference can overlap within one shared pool. Keep the same artifact
-and reference predicates; historic source delivery remains compatible.
+candidates (including RTX film-native) whose plan selects native production
+use the [bounded native export route](ci/design-contract.md#current-native-artifact-export)
+instead of historical serial delivery. This is separate from Production
+Demos shipping, but shares its allocator and process containment primitives.
+Independent native arms and per-target CPU reference can overlap within one
+shared pool. Current RTX film-native retains reference crops; build-only
+does not generate them. Keep the same artifact and reference predicates;
+historic source delivery remains compatible.
 
 The non-gating `ci-performance` owner records actual elapsed time through
 the final verdict, initial queue, aggregate runner-minutes, last upstream
