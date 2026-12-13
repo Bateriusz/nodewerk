@@ -722,17 +722,84 @@ to Explode 8908. TransformEx 8893 adjusts UV0, not geometry. The inner
 wrapper 8916 changes the explosion time to `3u + .25`, while the actual
 world slab is translated 28 units along Z by 8922/8940.
 
-The editable slab approximates the input grid with 8×12 independently
-authored shallow solid tiles. It reuses the source directional launch
-toward −Z, center radius 4 and radial-delay coefficient 0.125. For our
-tile centers the source delay formula gives the clipped nonnegative
-flight time `tau = max(0, 3u + .25 − delay)`. The source's flipped normal
-contributes −4 along Y and gravity contributes +16 times `tau²`; holding
-and release are authored with ordinary position/rotation keys. This uses
-the [original offset and kinetic law](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genminmesh.cpp#L3802-L3877)
-as behavioral reference only. The authored tile count, seed, velocity
-directions, bounded rotation rates, shape and material are not the
-original face topology, PRNG sequence or UV textures. Stock architectural
+The ground now has one editable actor per surviving source quad
+(`hund_8908_0000` through `hund_8908_1279`). This adapts the Farbrausch
+[CC BY 3.0 author project](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/data/debris/debris_9241.k)
+(SHA-256 `0c6047cae625ecf30abd878e9beae900ddd6d2ba238df580ada2cab126299776`)
+to the current camera basis, procedural solids and sampled motion. Follow
+8908 → 8900 → 8893 → bypassed 8883 → 8873 → 8867. The
+[mode-2 grid](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genmesh.cpp#L4412-L4491)
+retains the −Y ring. The half-turn around X in 8873 makes its normal +Y.
+[Mesh_ToMin](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genmesh.cpp#L5190-L5308)
+skips zero-material faces in traversal order. Use this filtered rank for
+each actor. Sorting the centers by row would change their random draws.
+
+For each top-face center (x,0,z), [Explode](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genminmesh.cpp#L3773-L3880)
+projects from (0,0,8) toward (0,0,−8). With local tick t and u=t/470065,
+the delay, flight time and top pivot in the reflected child frame are
+
+```text
+d = (8−z)/16 + .125 max(0, |x|−4) − sqrt(max(0,16−x²))/16
+τ = max(0, 3u+.25−d)
+P = .35 (32.5−x−vx τ, −1.75+(4+vy)τ+16τ², z+40+vz τ)
+```
+
+[Seed 1](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/_types.cpp#L43-L119)
+supplies seven draws per active face. Use the first three for XYZ velocity
+at amplitude 12, consume the zero-gain delay draw and assign the last three
+to Z,Y,X angular rates at two turns per unit. Reflect angular components by
+(+,−,−). This explicit ZYX choice follows Nodewerk's retained fragment
+convention. The historical compiler's argument order and floating-point
+rounding remain unverified.
+
+At entry 532 fragments are moving, 640 start within the cut and 108 stay
+fixed. Bracket release with consecutive integer ticks. The 33,364 position
+keys use at most 13,058 ticks per moving span, bounding the quadratic
+interpolation error by `1.4(3×13058/470065)² < .00972318` before rounding.
+The 3,624 Euler keys follow linear rates after launch. A constant whole-turn
+offset on over-limit components of 24 actors preserves their unwrapped motion
+inside the ±3600° range. Tick 470065 serves only as an interpolation endpoint.
+
+The [extrusion](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genminmesh.cpp#L3700-L3765)
+extends .375 source units opposite the normal. All actors share `geom_000`,
+the intersection of two 45° boxes and a depth cap. With object scale
+(.1,1,.5), the planes relative to the pivot before rotation are
+`−.13125 ≤ Y ≤ 0`, `|X| ≤ .105 + .1Y` and `|Z| ≤ .525 + .5Y`.
+The rear face is .875 of the top in each dimension. The inherited grout
+and two splinter materials follow the previous 8×12 regions containing
+the source centers. The source UV textures remain open.
+
+The production selects only `geom_000` through version 1 of the reusable
+[`convex_fields` contract](../../docs/convex-fields.md). Its eighteen final
+planes represent the same three stock boxes. Ordinary finite-difference
+normals, materials, lights and shadow queries remain active. All 1,280
+placements and 88 peer objects are retained, with 120 ordinary ray steps,
+`.0015` local epsilon and the existing 4,194,304-unit admission limit. The
+selected scene charges 4,077,458 units. This policy adds no authored proxy or
+new quality setting.
+
+The four frozen grazing controls now select their independently calculated
+source ranks, with maximum world-ray distance error 0.000001174. Across the
+fixed 378 projected CPU controls over 18 ticks, 377 nearest identities agree
+with independent fragment/peer geometry; all 146 ordinary shadow queries
+agree on nearest blocker and visibility. At tick 293790, pixel (899,676),
+the unchanged `word_stroke_0_0` capsule terminates within its existing epsilon
+shell before the mathematically nearest fragment 903. The selected fragment
+itself has a certified stable entry. The complete earlier wordmark hit is
+unchanged by the opt-in; its projected-depth difference 4.142527 and maximum
+channel difference .2738 against exact geometry remain recorded. These
+sparse controls establish neither complete frame equality nor legacy image
+parity. Three exact-edge probes remain explicit rounded-boundary cases.
+
+An actual Studio edit, save, reopen and undo/redo/undo restores the candidate's
+semantic identity. A real pinned-DXC Linux development export of the complete
+17-cue master preserves every scene parameter, resource, initialization/frame
+instruction, cue clock and the other 268 shader blobs; only the selected
+shader and associated source/compiler identities change. These are CPU,
+Studio and package observations; source-specific native playback and physical
+RTX acceptance remain separate from the generic renderer qualification.
+
+Stock architectural
 envelopes and wires mark the scene's independent backdrop roles
 8930–8933 and 8934; they are not copies of those meshes. The two
 animated source point-light gains have not been reconstructed.
@@ -741,16 +808,17 @@ The independent post branch is 664 → 615 → 10537 → 10535 → 10533 → 105
 with Color Correction 10528 followed by Glare 10527. Its transfer has
 average-RGB-dependent gain before glare and cannot be replaced with
 a time-only per-channel multiply/add from #128. No synthetic grade or
-glare was inserted and no engine, workflow, original media or music is
-added. The alternative camera 5463 in the same interval is disabled.
+glare was inserted. This authored graph revision adds no engine or workflow
+changes, original media or music. The alternative camera 5463 in the same
+interval is disabled.
 Source capture/legacy hardware parity remains open.
 
 The source cut maps to ticks [3,995,551, 4,465,616); prior clip ranges,
-the earlier shaped transition and plateau are unchanged. The ordinary
-Common CPU oracle hit both separate behaviors at nine sampled times
+the earlier shaped transition and plateau are unchanged. On the earlier
+96-tile study, the Common CPU oracle hit both behaviors at nine sampled times
 through the cut (10–24 wordmark and 18–57 slab center-ray hits, including
-raised fragments at each sample). These are selected ray probes and
-authoring controls, not raster or native hardware evidence. The active
+raised fragments at each sample). Those historical probes apply only to
+the superseded study with its −4Y and Z=0 launch assumptions. The active
 next source camera is 9056 [1088,1136), with authored local interval
 [.125,.75] and separate post 10524.
 
@@ -899,7 +967,7 @@ source-driven groups, not a cut-only sequence or an implied missing shot:
 | [968,1020) | Base camera 9423 added to 1008 with approximate glare; fade 663 uses display-domain attenuation followed by the black plateau through 1020. Native legacy glare, sunflare and capture proof remain outstanding. |
 | [1020,1036) | Hund base camera/street wordmark study added; camera shake, post, original city detail and corresponding reference proof pending. |
 | [1036,1056) | Second Hund base camera, moving city and fixed transit foreground added; original optical shake, luma-dependent grade, glare and capture proof remain open. |
-| [1056,1088) | Hund breakout: base lens, intact translating wordmark and stock directional slab motion. Legacy texture, light, grade, glare and capture proof open. |
+| [1056,1088) | Hund breakout with base lens, intact translating wordmark and 1,280 tapered pieces with seeded motion. Legacy texture, light, grade, glare and capture proof open. |
 | [1088,1136) | Source-remapped base camera, radial wall study and all four quadrants of coarse directional ground lift. Original face motion, other branches, texture, post and capture proof remain open. |
 | [1136,1184) | Actual retained red and clothing producers with 1,208 fragment receivers in the terminal child with sampled material 15704; other assemblies, camera shake, original material appearance and matched native reference comparison remain open. |
 | [1184,1248) | Remaining render-to-target, bridge and tumble work. |
