@@ -72,7 +72,6 @@ Alternatives considered:
 | --- | --- | --- |
 | PR Build | PR open, reopen, synchronize against main; exact synthetic merge | One Windows owner, cached pinned tools, Python syntax/entry-point checks, native `nodewerkc`, `nw_procedural_image_player` and `nodewerk-studio-preview`. No full pytest, raster execution or demo publication. Result `pr-build` means buildability only. |
 | PR Focused Tests | Explicit dispatch **on the PR source branch**, for an open same-repository PR and full expected head SHA equal to the workflow SHA | Requested existing pytest paths/node IDs; Linux audited workers and reviewed isolated Windows workload classes, conservative serial fallback otherwise. CPU-only/harness selections skip native provisioning. Parameters are data, never shell commands; reject invalid or stale input. No task-specific workflow file is merged. Result is scoped test evidence. |
-| PR Focused Merge Guard | Base-trusted PR open/reopen/synchronize/ready against main; required after administrative adoption | Compare exact prospective merge tree; forbid disposable paths and require exact head/base owner authorization for protected changes. Does not execute candidate code or replace review/ci-verdict. |
 | Integration | PR `ready_for_review` event against main; manual/scheduled runs remain regression evidence | Existing source-bound synthetic merge plan, complete collected ownership and mandatory engine complement, selected native, negative, independent build/artifact checks and `ci-verdict`. Default edits do not invoke it. New head/base invalidates stale merge qualification. Existing implementation remains reusable for delivery. |
 | Diagnostic Artifacts | Explicit dispatch with exact source SHA | General compiler/player/Studio diagnostic executables and exact hashes/configuration. No physical PASS or production qualification. |
 | Qualification Artifacts | Explicit dispatch with exact source/profile | Existing tested build and independent verifier routes for selected offline qualification material. No implicit physical dispatch. Historical redelivery uses the original exact verifier and immutable artifacts. |
@@ -114,10 +113,9 @@ Confirm required-check continuity in the actual GitHub rules and the owner's
 external coordinator configuration before adoption; do not infer it from a
 missing permission. Earlier API observations reported an unprotected main and
 empty repository ruleset list; these are historical, not proof of current
-settings. The base-trusted focused guard needs the administrator setup in
-the [focused lifecycle](design-contract.md#disposable-focused-test-lifecycle-nw-56)
-after initial trusted workflow adoption. Until verified, record the missing
-technical enforcement, not a successful required gate.
+settings. The [focused lifecycle](design-contract.md#disposable-focused-test-lifecycle-nw-56)
+is checked in ordinary review and integration; no new required status or
+administrative approval variable is introduced.
 
 Focused tests execute arbitrary selected-PR code, including pytest collection.
 They therefore run with read-only permissions, no secrets and no persisted Git
@@ -147,6 +145,11 @@ from the clean main template; its particular selection does not become a
 workflow file or run after the PR closes. Keep disposable orchestration and
 evidence under the [focused lifecycle](design-contract.md#disposable-focused-test-lifecycle-nw-56);
 clean temporary paths and requalify the final candidate before integration.
+The four dispatch inputs are sufficient: PR number, source SHA, runner and
+test list. A changed shared workload registry can be qualified on the same
+authenticated PR branch without additional approval settings. Reviewers
+and the coordinator check shared CI changes and disposable path cleanup
+during existing final review, not in another workflow.
 
 When the candidate is ready for broad premerge qualification, select **Ready
 for review**, or run `gh pr ready <number>`. If it is already ready and needs
@@ -379,5 +382,4 @@ defined in the [CI design contract](design-contract.md#focused-test-reference-an
 do not report the earlier serial smoke as qualification of the optimized
 candidate. Update AGENTS, process/playbook, contract, preflight, routing and
 ADR entry points coherently. Adoption occurs with the owner's final acceptance
-and integration; until then, main's existing CI is authoritative. Verify
-technical gate configuration after trusted adoption.
+and integration; until then, main's existing CI is authoritative.

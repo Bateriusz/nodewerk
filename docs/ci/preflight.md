@@ -40,8 +40,8 @@ Record applicable evidence before hosted qualification:
   progress, not just a final artifact or global timeout. No shipping timeout
   extension, hidden failure, or unqualified partial receipt.
 - [ ] Check the [separated cadence](workflow-separation.md): normal PR updates
-  create fast build feedback and (after adoption) the base-trusted merge guard,
-  not full integration; explicit `ready_for_review` creates required
+  create fast build feedback only, not full integration; explicit
+  `ready_for_review` creates required
   integration; unrelated labels create no `ci.yml` check, including after a
   failed integration. Reject conflicting/unknown legacy delivery profiles.
   A fast or manual/scheduled result must not replace PR-associated
@@ -196,8 +196,9 @@ See [AGENTS.md](../../AGENTS.md) and [Product CI](../architecture/0011-product-c
 - [ ] Start from the current-main neutral shared dispatcher; classify each
   validation addition as durable regression, general infrastructure or
   disposable task-only orchestration. Select exact nodes through dispatch
-  data; check reviewed isolation admission/unchanged transitive inputs (or
-  exact owner authorization), private scratch, CPU/RAM/nested budgets and
+  data; check the committed workload registry and unchanged transitive inputs
+  for stock classes (or the new/changed shared registry being qualified),
+  private scratch, CPU/RAM/nested budgets and
   justified dependent/shared-state stages. Serial fallback is containment;
   CPU-only/harness workloads must not acquire unused native tools.
 - [ ] Remove disposable paths before the final candidate, preserve reusable
@@ -207,17 +208,17 @@ See [AGENTS.md](../../AGENTS.md) and [Product CI](../architecture/0011-product-c
   change to the shared lifecycle, additionally demonstrate two distinct PR
   workloads using the same template without cross-PR state/configuration
   and a fresh branch inheriting only the clean template.
-- [ ] Verify base-trusted guard configuration, exact head/base authorization
-  for protected changes, complete protected inventory and current candidate
-  tree. When adopting or changing the guard/protected inventory, check
-  add/change/delete/rename/case variants, unauthorized helper-only changes,
-  stale and exact approvals, ordinary durable tests and
-  authorized-but-disposable paths. Administrator setup of the required
-  `pr-focused-merge-guard` and strict up-to-date main protection is a technical
-  prerequisite for the adopted gate; do not claim enforcement from code alone.
+- [ ] During ordinary final review and integration, check the exact prospective
+  merge tree for unintended shared CI changes and disposable helpers or
+  configuration, including additions, renames and relocated files. Confirm
+  deliberate shared CI changes follow the existing High-risk review and
+  owner scope. Retain the existing ci-verdict and owner merge authorization.
+  No separate status check, approval variable or workflow is needed.
 - [ ] Where the workload/classifier is affected, verify changed-input or
   cross-class harness selectors execute the exact selected nodes serially
-  with their behavior opt-in; a skip is not success. For each focused run,
+  with their behavior opt-in (changed inputs use fallback for stock classes).
+  Verify new/changed registry candidates can qualify exact-node workloads
+  without extra dispatch authorization. A skip is not success. For each focused run,
   verify actual selected results, safe evidence paths and exact repository/
   PR/head/base/run/attempt, audited workers where admitted, and failure retention.
 - [ ] For initial adoption or material changes to focused scheduling/ownership,

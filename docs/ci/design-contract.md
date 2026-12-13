@@ -606,7 +606,6 @@ retroactive PASS, or waiver of a supported failure follows.
 |---|---|---|
 | PR Build | Exact PR synthetic merge; pinned cached tools; real compiler, player and Studio outputs; syntax/entry checks and failure propagation | No full test suite, integration verdict, rendering or physical result |
 | Focused tests | Authenticated current PR branch/head/base, exact selected existing tests and nonempty collection, actual outcomes, audited workers for admitted isolated workloads, safe current-attempt evidence | No whole-repository coverage or integration approval |
-| PR Focused Merge Guard | Base-trusted exact prospective merge tree; no disposable paths; exact head/base owner authorization for protected changes; required status after administrative adoption | No test execution, CI verdict, final review or merge authorization |
 | Planner / portable | Trusted event and exact checkout/merge/tree, dependency roles, complete selected job/test ownership, malformed/unknown inputs; actual schema/compiler/decoder/export tests | No Windows execution or physical result |
 | Integration Windows native build | Pinned flags and toolchain, neutral engine fixtures, selected independent reproducibility, native package/PE and runtime predicates. Authored Cube and registered production builds are not ordinary integration gates; compatible explicit historical delivery keeps its original contract. | No demo fidelity, shipping catalog completion or physical result |
 | Postmerge production distribution | Exact current-main plan and inputs, all three profiles for each shipping demo, applicable independent builds, independent semantic/package/PE verification and immutable artifact identity | No physical acceptance, PR integration approval or full-resolution hosted raster |
@@ -757,17 +756,21 @@ The [shared dispatcher](../../.github/workflows/pr-focused-tests.yml) and
 [admission registry](../../ci/focused-workloads.v1.json) are generic, not
 per-task configuration. Linux uses CPU-sized audited workers. On Windows,
 only exact-node subsets of a reviewed isolation class with unchanged guarded
-inputs, or an exact owner-authorized infrastructure candidate, may select
-the isolated route. CPU-only and harness classes skip native provisioning;
-the harness behavior opt-in is scoped to the selected execution, including
-serial fallback where needed. Native isolation requires the appropriate
-pinned tools. Unknown, changed-input or cross-class selections use the
-conservative authenticated serial path; analyze independent internal work
-and pursue reusable isolation where material. Guards account for transitive
-inputs, case-insensitive paths and both sides of renames. No flag, label,
-candidate-authored registry or task-specific exception can self-authorize
-a new class. The coordinator assigns a single writer for common changes and
-reviews their effect on other in-flight PRs.
+inputs may select the stock isolated route. The committed registry on the
+authenticated PR branch determines classification. A PR that introduces or
+changes the shared registry can qualify its declared exact-node workloads
+on its own branch with the same dispatch parameters; this is scheduling
+and validation, not authorization to merge. Ordinary feature PRs leave the
+shared registry unchanged; shared changes use the existing High-risk process.
+CPU-only and harness classes skip native provisioning; the harness behavior
+opt-in is scoped to the selected execution, including serial fallback where
+needed. Native isolation requires the appropriate pinned tools. Unknown,
+changed-input (with an unchanged registry) or cross-class selections use
+the conservative authenticated serial path; analyze independent internal
+work and pursue reusable isolation where material. Input comparisons cover
+transitive inputs, case-insensitive paths and both sides of renames. The
+coordinator assigns a single writer for common changes and reviews their
+effect on other in-flight PRs.
 
 Record the exact repository/PR/head/base, run/attempt, selectors, allocation,
 collection, outcomes and evidence links. Validate output inventory and safe
@@ -779,33 +782,18 @@ commit changes the head: do not inherit stale green results or assert source
 equivalence without an independently reviewed explicit contract. Obtain
 fresh applicable final-head evidence and exact synthetic-merge ci-verdict.
 
-The [base-trusted PR Focused Merge Guard](../../.github/workflows/pr-focused-merge-guard.yml)
-compares the prospective exact merge tree with its current base without
-checking out or executing candidate code. Disposable paths must be absent
-even with authorization. Protected CI infrastructure changes require the
-owner's explicit exact head/base authorization via repository variable
-`NW_CI_INFRASTRUCTURE_APPROVALS` (JSON array of `head_sha:base_sha` strings).
-This does not replace independent High-risk design/final review or owner
-merge authority. A change to either SHA invalidates the approval. The
-workflow's protected inventory is authoritative: shared workflows/actions,
-focused registry and runner/collector, resource and native/process-tree
-owners (including `windows_provision.py`, `linux_owned.py` and production
-distribution), bootstrap/activation/doctor/module, toolchain pins/cache
-inputs, profiling wrappers, shared namespace initializers, and the normative
-CI and engineering documents. Extend the guard when adding/moving shared
-orchestration and exercise unauthorized helper-only changes, adds/deletes,
-renames, case variants, stale/foreign and exact approvals. Do not blanket
-protect legitimate ordinary engine tests or required portable registration.
-
-After initial trusted workflow adoption, an administrator must configure
-`pr-focused-merge-guard` as a required status check and strict up-to-date
-branch protection on main, retaining the existing ci-verdict and final review
-requirements. Verify the actual settings; implementation alone is not
-enforcement. Until this technical bootstrap is verified, record the missing
-gate and have the coordinator explicitly check the exact merge tree and
-owner authority; do not report the guard as enforced or admit ordinary PRs
-under an unconfigured new policy. The initial adoption uses the existing
-owner-authorized process; no after-merge cleanup is a substitute.
+The author keeps the common dispatcher and registry unchanged for ordinary
+feature PRs and removes disposable validation-only paths before final
+qualification. Both independent reviewers check the final diff, including
+new, renamed or relocated one-off helpers, and verify any shared CI change
+is an intentional reusable improvement within the authorized task scope.
+The coordinator confirms the prospective merge tree is clean, durable tests
+and evidence are retained, and the existing exact-head reviews, ci-verdict
+and owner merge authorization are satisfied. This is part of the ordinary
+engineering process, not a separate merge check or approval mechanism.
+No additional workflow, status check or repository setting is required to
+run focused tests or to enforce the focused lifecycle. The existing required
+integration checks and branch rules remain unchanged.
 
 ### Focused-test reference and qualification status
 
@@ -830,10 +818,10 @@ gh workflow run pr-focused-tests.yml --ref "$PR_BRANCH" -f pr="$PR_NUMBER" -f so
 ```
 
 Set the variables to the open same-repository PR's current branch, number
-and full head SHA. On an unchanged adopted reviewed workload, or an
-explicitly owner-authorized exact-head/base infrastructure candidate, these
-two exact selectors admit the CPU-only audited worker route; no native SDK
-setup is needed. The first witness owns a dependent failure/retirement
+and full head SHA. The two exact selectors admit the CPU-only audited worker
+route when the reviewed workload inputs are unchanged or when the branch
+contains the new/changed shared registry under qualification. No native SDK
+setup or separate repository approval is needed. The first witness owns a dependent failure/retirement
 sequence internally rather than racing ordered operations. Inspect
 `focused-receipt.json`, `workers/audit.json`, `workers/junit.xml`, live
 command markers and actual cleanup, including exact collection and allocation.

@@ -29,8 +29,9 @@ hosted export or WARP result.
 All CI-facing validation must follow the [CI design contract](../ci/design-contract.md#ci-design-and-change-admission)
 and applicable [CI preflight checklist](../ci/preflight.md), including inspection
 of the [focused-test reference and its qualification status](../ci/design-contract.md#focused-test-reference-and-qualification-status).
-Do not treat historical timing objectives as prescribed CI targets or the
-draft focused guard as already enforced; see the technical adoption rules.
+Do not treat historical timing objectives as prescribed CI targets. Focused
+validation is dispatched by parameters and its disposable lifecycle is
+checked during ordinary engineering review, without an additional gate.
 
 | Family | Portable obligation (complete collection, exact mandatory engine complement) | Additional actual native mode |
 |---|---|---|

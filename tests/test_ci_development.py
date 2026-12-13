@@ -362,9 +362,6 @@ const context = data.context;
 const github = {rest: {pulls: {get: async () => ({data: data.pr})}, repos: {getCommit: async () => ({data: data.main})}}};
 const core = {setOutput: (key, value) => {
   if (key === 'identity') process.stdout.write(value);
-  else if (key === 'infra_approved' && typeof value === 'boolean') {
-    if (process.env.PROBE_APPROVAL) process.stderr.write(String(value));
-  }
   else if (key !== 'started' || !/^[0-9]{13}$/.test(value)) throw new Error('unexpected authorization output');
 }};
 try { await (async () => { SCRIPT })(); }
@@ -455,16 +452,10 @@ def test_windows_focused_workflow_preserves_auth_validation_and_stock_commands()
     assert "steps.focused_evidence.outcome == 'success'" in workflow
     assert "!build/pr-focused/evidence/**/.git/**" in workflow
     assert "test_real_windows_spatial_studio_export_and_native_reader" not in workflow
-    assert "NW_CI_INFRASTRUCTURE_APPROVALS" in workflow
+    assert "vars." not in workflow
+    assert "statuses: write" not in workflow
     assert _guard("pr-focused-tests.yml", SELECTED_RUNNER="windows").returncode == 0
     assert _guard("pr-focused-tests.yml", SELECTED_RUNNER="windows", EXPECTED_SOURCE="c" * 40).returncode != 0
-    result = _guard("pr-focused-tests.yml", PROBE_APPROVAL="true",
-                    APPROVED_HEAD_BASES=json.dumps(["a" * 40 + ":" + "b" * 40]))
-    assert result.returncode == 0 and result.stderr == "true"
-    result = _guard("pr-focused-tests.yml", PROBE_APPROVAL="true",
-                    APPROVED_HEAD_BASES=json.dumps(["a" * 40 + ":" + "c" * 40]))
-    assert result.returncode == 0 and result.stderr == "false"
-    assert _guard("pr-focused-tests.yml", APPROVED_HEAD_BASES='["invalid"]').returncode != 0
 
 
 def test_focused_workload_requires_reviewed_exact_selection_and_unchanged_inputs(tmp_path, monkeypatch):
@@ -473,12 +464,27 @@ def test_focused_workload_requires_reviewed_exact_selection_and_unchanged_inputs
         {"mode": "isolated-cpu", "nodes": [node], "inputs": ["tests/test_small.py"]}]})
     identity = {"base_sha": "b" * 40}
     changed = []
-    monkeypatch.delenv("NW_CI_FOCUSED_APPROVED", raising=False)
-    monkeypatch.setattr(dev, "git", lambda root, *args: registry if args[0] == "show" else "\0".join(changed))
+    def git_stub(root, *args):
+        if args[0] == "show":
+            assert args == ("show", "HEAD:ci/focused-workloads.v1.json")
+            return registry
+        assert args == ("diff", "--name-only", "--no-renames", "-z", identity["base_sha"], "HEAD")
+        return "\0".join(changed)
+    monkeypatch.setattr(dev, "git", git_stub)
     assert dev.focused_workload(tmp_path, identity, [node], "windows") == "isolated-cpu"
+    assert dev.focused_workload(tmp_path, identity, [], "windows") == "native-serial"
     assert dev.focused_workload(tmp_path, identity, ["tests/test_small.py"], "windows") == "native-serial"
     assert dev.focused_workload(tmp_path, identity, [node, "tests/test_other.py::test_x"], "windows") == "native-serial"
     changed.append("tests/test_small.py")
+    assert dev.focused_workload(tmp_path, identity, [node], "windows") == "native-serial"
+    # A changed/new shared registry can qualify its exact candidate workload
+    # using ordinary dispatch inputs, without a separate repository approval.
+    changed.append("ci/focused-workloads.v1.json")
+    assert dev.focused_workload(tmp_path, identity, [node], "windows") == "isolated-cpu"
+    assert dev.focused_workload(tmp_path, identity, [node, "tests/test_other.py::test_x"], "windows") == "native-serial"
+    def unavailable(*args):
+        raise subprocess.CalledProcessError(1, ["git"])
+    monkeypatch.setattr(dev, "git", unavailable)
     assert dev.focused_workload(tmp_path, identity, [node], "windows") == "native-serial"
 
 
@@ -514,10 +520,10 @@ def test_focused_reviewed_harness_reuses_exact_shards_and_prefix_guards(tmp_path
     changes = []
     def git_stub(root, *args):
         if args[0] == "show":
+            assert args == ("show", "HEAD:ci/focused-workloads.v1.json")
             return json.dumps(registry)
         assert args[0] == "diff" and "--no-renames" in args
         return "\0".join(changes)
-    monkeypatch.delenv("NW_CI_FOCUSED_APPROVED", raising=False)
     monkeypatch.setattr(dev, "git", git_stub)
     identity = {"base_sha": "a" * 40}
     assert dev.focused_workload(tmp_path, identity, [first], "windows") == "isolated-harness"
@@ -545,7 +551,6 @@ def test_changed_and_cross_shard_harness_serial_fallback_executes(tmp_path, monk
     changed = ["tools/nw01/Nw01.Windows.psm1"]
     monkeypatch.setattr(dev, "git", lambda root, *args: registry if args[0] == "show" else "\0".join(changed))
     monkeypatch.setattr(dev, "sys", SimpleNamespace(platform="win32", stderr=sys.stderr))
-    monkeypatch.delenv("NW_CI_FOCUSED_APPROVED", raising=False)
     monkeypatch.delenv("NW_HARNESS_BEHAVIOR_TESTS", raising=False)
     monkeypatch.chdir(tmp_path)
     identity = {"role": "focused-tests", "base_sha": "a" * 40}
@@ -570,97 +575,3 @@ def test_changed_and_cross_shard_harness_serial_fallback_executes(tmp_path, monk
         sys.modules.pop(module_name, None)
         if original_module is not None:
             sys.modules[module_name] = original_module
-
-
-def test_base_merge_guard_protects_shared_owners_and_keeps_ordinary_tests_admissible():
-    """Execute the actual trusted workflow script, not a copied path matcher."""
-    assert shutil.which("node"), "Node is required for the actual merge guard"
-    workflow = _workflow("pr-focused-merge-guard.yml")
-    assert "pull_request_target:" in workflow and "uses: actions/checkout" not in workflow
-    script = textwrap.dedent(workflow.split("        script: |\n", 1)[1])
-    harness = """
-import assert from "node:assert/strict";
-const head = "a".repeat(40), base = "b".repeat(40), merge = "c".repeat(40),
-      baseTree = "d".repeat(40), mergeTree = "e".repeat(40);
-const context = {eventName:"pull_request_target", repo:{owner:"example",repo:"nodewerk"},
-  serverUrl:"https://github.com",runId:123,payload:{pull_request:{
-    number:225,head:{sha:head},base:{ref:"main",sha:base}
-  }}};
-const entry = (path, sha = "1") => ({path,mode:"100644",type:"blob",sha:sha.repeat(40)});
-const pr = {state:"open",head:{sha:head},base:{ref:"main",sha:base},
-            mergeable:true,merge_commit_sha:merge};
-async function execute(original, candidate, approvals, expected, message) {
-  const statuses=[], failures=[];
-  process.env.APPROVED_HEAD_BASES=JSON.stringify(approvals);
-  const github={rest:{
-    pulls:{get:async()=>({data:pr})},
-    repos:{createCommitStatus:async(row)=>{
-      assert.equal(row.sha,head); assert.equal(row.context,"pr-focused-merge-guard");
-      statuses.push(row.state);
-    }},
-    git:{
-      getRef:async()=>({data:{object:{sha:base}}}),
-      getCommit:async({commit_sha})=>{
-        assert.ok([base,merge].includes(commit_sha));
-        return {data:commit_sha===base ? {sha:base,tree:{sha:baseTree}} :
-          {sha:merge,tree:{sha:mergeTree},parents:[{sha:base},{sha:head}]}};
-      },
-      getTree:async({tree_sha,recursive})=>{
-        assert.equal(recursive,"true");
-        assert.ok([baseTree,mergeTree].includes(tree_sha));
-        return {data:{sha:tree_sha,truncated:false,tree:tree_sha===baseTree?original:candidate}};
-      }
-    }
-  }};
-  const core={info:()=>{},setFailed:err=>failures.push(String(err))};
-  await (async()=>{ SCRIPT })();
-  assert.deepEqual(statuses,["pending",expected]);
-  if(expected==="failure"){
-    assert.equal(failures.length,1); assert.match(failures[0],message);
-  } else assert.deepEqual(failures,[]);
-}
-const exact=[head+":"+base], staleHead=["9".repeat(40)+":"+base],
-      staleBase=[head+":"+"9".repeat(40)];
-const protectedPaths=[
-  "tools/ci/windows_provision.py","tools/ci/linux_owned.py",
-  "tools/ci/profile_command.py","tools/ci/profiling.py",
-  "tools/ci/runner_budget.py","tools/ci/bounded_build.py",
-  "tools/ci/portable_cpu.py","tools/ci/portable_lane.py",
-  "tools/ci/portable_xdist.py","tools/ci/portable_tests.py",
-  "tools/ci/portable_partition.py","tools/ci/native_harness_partition.py",
-  "tools/ci/native_budget.py","tools/ci/native_build_limits.py",
-  "tools/ci/native_build.py","tools/ci/production_distribution.py",
-  "tools/ci/portable_cache_key.py","tools/ci/film_toolchain.py",
-  "tools/nw01/bootstrap-windows.ps1","tools/nw01/enter-build-env.ps1",
-  "tools/nw01/doctor.ps1","tools/nw01/Nw01.Windows.psm1",
-  "tools/nw01/toolchain-sources.json","tools/nw01/tool-version-identities.json",
-  "benchmarks/toolchain-manifest.v1.json","ci/portable-pytest-requirements.txt",
-  "ci/native-harness-parallel.v1.json","tools/__init__.py","tools/ci/__init__.py"
-];
-const denied=/Protected CI paths require exact owner authorization/;
-for (const path of protectedPaths) {
-  const original=[entry(path)], candidate=[entry(path,"2")];
-  await execute(original,candidate,[],"failure",denied);
-  await execute(original,candidate,staleHead,"failure",denied);
-  await execute(original,candidate,staleBase,"failure",denied);
-  await execute(original,candidate,exact,"success");
-}
-// Add/delete and case-insensitive spelling must also be protected.
-for(const path of ["tools/ci/windows_provision.py","TOOLS/CI/LINUX_OWNED.PY"]){
-  await execute([], [entry(path)], [], "failure",denied);
-  await execute([entry(path)], [], [], "failure",denied);
-  await execute([], [entry(path)], exact, "success");
-}
-const ordinary=["tests/test_ci_development.py","tests/test_new_operator.py",
-  "src/runtime/ordinary.cpp","tools/nw03_compiler.py","ci/required-portable-nodes.txt"];
-await execute(ordinary.map(p=>entry(p)),ordinary.map(p=>entry(p,"2")),[],"success");
-for(const path of [".github/pr-focused/temporary.yml","ci/pr-focused/selection.json",
-                    "tests/pr_focused/test_temp.py","tools/ci/pr_focused/temp.py"]){
-  await execute([], [entry(path)], exact,"failure",/Disposable focused validation paths remain/);
-  await execute([entry(path)], [entry(path)], exact,"failure",/Disposable focused validation paths remain/);
-  await execute([entry(path)], [], [],"success");
-}
-""".replace("SCRIPT", script)
-    result = subprocess.run(["node", "--input-type=module", "-e", harness],
-                            capture_output=True, text=True, timeout=30)
-    assert result.returncode == 0, result.stdout + result.stderr

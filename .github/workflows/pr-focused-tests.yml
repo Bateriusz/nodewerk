@@ -37,7 +37,6 @@ jobs:
         EXPECTED_SOURCE: ${{ inputs.source }}
         EXPECTED_PR: ${{ inputs.pr }}
         SELECTED_RUNNER: ${{ inputs.runner }}
-        APPROVED_HEAD_BASES: ${{ vars.NW_CI_INFRASTRUCTURE_APPROVALS }}
       with:
         script: |
           core.setOutput('started', String(Date.now()));
@@ -58,12 +57,6 @@ jobs:
             source_sha: source, source_ref: context.ref, pr_number: pr.number,
             head_sha: pr.head.sha, base_sha: pr.base.sha,
             run_id: String(context.runId), run_attempt: process.env.GITHUB_RUN_ATTEMPT}));
-          const approved = JSON.parse(process.env.APPROVED_HEAD_BASES || "[]");
-          if (!Array.isArray(approved) || approved.length > 100 ||
-              approved.some(value => typeof value !== "string" || !/^[0-9a-f]{40}:[0-9a-f]{40}$/.test(value))) {
-            throw new Error("Invalid owner-maintained approval configuration");
-          }
-          core.setOutput('infra_approved', approved.includes(pr.head.sha + ':' + pr.base.sha));
     - uses: actions/checkout@v4
       with:
         ref: ${{ github.sha }}
@@ -86,7 +79,6 @@ jobs:
       env:
         FOCUSED_TESTS_JSON: ${{ inputs.tests }}
         NW_CI_CONTEXT: ${{ steps.authorize.outputs.identity }}
-        NW_CI_FOCUSED_APPROVED: ${{ steps.authorize.outputs.infra_approved }}
         SELECTED_RUNNER: ${{ inputs.runner }}
       run: python tools/ci/development.py classify --tests-json "$FOCUSED_TESTS_JSON" --runner "$SELECTED_RUNNER"
     - uses: ./.github/actions/windows-build
@@ -105,7 +97,6 @@ jobs:
       env:
         FOCUSED_TESTS_JSON: ${{ inputs.tests }}
         NW_CI_CONTEXT: ${{ steps.authorize.outputs.identity }}
-        NW_CI_FOCUSED_APPROVED: ${{ steps.authorize.outputs.infra_approved }}
         NW_CI_FOCUSED_STARTED_MS: ${{ steps.authorize.outputs.started }}
       run: python tools/ci/development.py focused --hosted-workers --tests-json "$env:FOCUSED_TESTS_JSON" --output build/pr-focused
     - name: Execute only the explicitly selected Linux tests

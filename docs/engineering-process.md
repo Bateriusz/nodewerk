@@ -17,8 +17,6 @@ explicit owner acceptance and integration authorization for the final
 revision after its independent final reviews and applicable green CI. Design
 acceptance, implementation readiness and standing engineering authority do
 not adopt it. No separate engineering-process activation is required.
-Technical enforcement still requires its documented configuration and
-verification (including the focused merge guard's required status).
 Until both owner acceptance and integration are complete, the requirements
 already on `main` govern.
 
@@ -131,12 +129,14 @@ Immediately before integrating, verify current head and base, applicable
 tested merge/tree, both independent final reviews on that exact head,
 required CI run and attempt, claim-specific artifact or acceptance evidence,
 unresolved findings and the effective explicit owner authorization and its
-conditions. For focused validation, also check the clean prospective merge
-tree, absence of disposable paths, exact head/base authorization for protected
-changes, the applicable base-trusted guard status and fresh final-head evidence.
-Verify required-check configuration at adoption; distinguish an unconfigured
-technical gate from a passing guard. Record the decision in the existing PR
-Conversation using links to existing evidence, not a second registry or approval. A Conversation
+conditions. Reviewers and the coordinator use the ordinary PR diff and
+prospective merge tree to confirm temporary focused-only paths and unintended
+shared CI changes are absent, reusable regression tests remain, and the
+final head has fresh applicable evidence. Shared infrastructure work is
+reviewed under the existing High-risk route. No additional approval register,
+required status or workflow is introduced for this purpose. Record the
+decision in the existing PR Conversation using links to existing evidence,
+not a second registry or approval. A Conversation
 comment or a GitHub review envelope can document an independent disposition;
 the author's own review, design-only or scoped diagnostic approval and a
 status request cannot supply a missing final verdict or merge authority.
@@ -211,9 +211,9 @@ and shared infrastructure per the
 [focused lifecycle](ci/design-contract.md#disposable-focused-test-lifecycle-nw-56).
 Remove disposable paths before final qualification, retain reusable tests and
 exact attempt evidence, and request fresh applicable checks after cleanup.
-The coordinator verifies the clean prospective merge tree and guard alongside
-ci-verdict; an owner-authorized exception to intermediate review does not
-constitute final acceptance.
+The coordinator confirms the clean prospective merge tree and existing
+ci-verdict as part of ordinary final review and integration; an owner-authorized
+exception to intermediate review does not constitute final acceptance.
 
 The coordinator requests integration by an explicit draft-to-**Ready for
 review** transition. Only the exact synthetic-merge **ci-verdict** qualifies
@@ -261,8 +261,8 @@ route do not become High-risk solely because they run in CI.
 
 CI architecture, workflow, ownership, scheduling, resource/evidence policy
 and governance changes follow the High-risk route. The coordinator assigns
-a single writer for common files, reconciles overlapping tasks and uses the
-exact-head/base owner-authorized infrastructure path where applicable.
+a single writer for common files and reconciles overlapping tasks within
+the authorized scope and ordinary High-risk process.
 No per-task workflow, copied scheduler, arbitrary dispatch command or
 permanent experiment. New required jobs or independent proof arms must have
 a distinct claim, justified owner/dependency and cost.

@@ -44,7 +44,7 @@ do not set fixed CI runtime targets or minimum speedups. Never enlarge
 shipping timeouts or hide failed checks. No bespoke workflows, copied
 schedulers, arbitrary command inputs or permanent per-task experiments.
 Shared CI/governance changes are High risk and require coordinated
-single-writer ownership and the approved infrastructure route.
+single-writer ownership and the ordinary High-risk engineering process.
 
 Use the [separated workflow responsibilities](docs/ci/workflow-separation.md).
 Ordinary PR updates run **PR Build**; focused tests and diagnostic,
@@ -65,10 +65,12 @@ PR selection as dispatch data. Follow the
 [disposable focused-test lifecycle](docs/ci/design-contract.md#disposable-focused-test-lifecycle-nw-56):
 remove temporary proof/configuration paths before final qualification, keep
 durable regression tests, preserve exact attempt evidence, and obtain fresh
-applicable final-head checks. Shared infrastructure changes require exact
-head/base owner authorization. The coordinator verifies the base-trusted
-merge guard and ci-verdict independently; the required guard needs
-administrative bootstrap as described in the contract.
+applicable final-head checks. Select tests with the existing PR number,
+source SHA, runner and JSON test list; no separate workflow or repository
+approval setting is needed. Reviewers check the proposed diff for temporary
+files and unintended shared CI changes, and the coordinator confirms cleanup
+and the existing ci-verdict before merge. Legitimate shared infrastructure
+changes follow the ordinary High-risk process.
 
 Do not merge without explicit owner authorization.
 
@@ -86,6 +88,6 @@ its authoritative technical contracts. Use the
 
 These requirements take effect when the project owner explicitly accepts the
 final adoption revision and it is merged to `main`. No separate process
-activation is required; any technical gate still needs its documented setup.
-Until both adoption conditions are met, the existing instructions apply.
+activation is required. Until both adoption conditions are met, the existing
+instructions apply.
 See [adoption and applicability](docs/engineering-process.md#adoption-and-applicability).

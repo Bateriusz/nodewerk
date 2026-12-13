@@ -90,9 +90,9 @@ repeating separate receipts.
 Before integration: exact current base/head; applicable tested merge/tree;
 independent final Astra and Sol dispositions; required CI jobs/run/attempt;
 claimed artifact/acceptance with identity and verifier; outstanding findings;
-focused: no disposable paths in exact prospective merge tree, guard status/
-configuration as applicable, exact-head/base protected-change approval,
-fresh final-head qualification and retained evidence links;
+focused: no disposable paths or unintended common CI changes in the
+prospective merge tree, reusable regressions retained, fresh final-head
+qualification and retained evidence links;
 effective owner decision (scope, action, conditions) and proposed issue state.
 Local/reference / hosted / real hardware / owner acceptance (separate):
 If owner waived/deferred a task condition: decision link, exact task/head/artifact,
@@ -188,7 +188,7 @@ unnecessarily serial internal preparation.
 Keep only the justified permanent regression, use the clean shared workflow
 and dispatch selection for the PR, and retire disposable paths under the
 [focused lifecycle](ci/design-contract.md#disposable-focused-test-lifecycle-nw-56).
-Use the exact infrastructure approval path for shared changes. Reviewers
+Shared CI changes follow the ordinary High-risk process. Reviewers
 check the analysis and actual code, including material avoidable serial
 work and duplication, not only whether tests are green.
 

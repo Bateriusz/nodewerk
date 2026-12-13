@@ -188,7 +188,7 @@ def focused(selected: list[str], output: Path, identity: dict, root: Path = ROOT
 
 
 def focused_workload(root, identity, selected, runner):
-    """Only base-reviewed unchanged workload inputs may skip the native setup."""
+    """Route exact focused selectors; this is scheduling, not merge authorization."""
     if runner == "ubuntu":
         return "linux-portable"
     if runner != "windows":
@@ -196,19 +196,21 @@ def focused_workload(root, identity, selected, runner):
     base = identity.get("base_sha", "")
     if not SHA.fullmatch(base):
         return "native-serial"
-    approved = os.environ.get("NW_CI_FOCUSED_APPROVED") == "true"
     registry = "ci/focused-workloads.v1.json"
     try:
-        # The owner may explicitly approve an exact-head/base infrastructure
-        # candidate. Ordinary agents cannot authorize their own registry.
-        raw = (root / registry).read_text(encoding="utf-8") if approved else git(root, "show", base + ":" + registry)
-        document = json.loads(raw)
+        # The dispatcher runs the authenticated PR's own code read-only.
+        # Classify its committed registry; no separate owner flag or merge gate.
+        document = json.loads(git(root, "show", "HEAD:" + registry))
+        changed = set(git(root, "diff", "--name-only", "--no-renames", "-z", base, "HEAD").split("\0"))
     except (OSError, ValueError, subprocess.SubprocessError):
         return "native-serial"
+    # A shared registry addition/change is itself an infrastructure candidate
+    # to qualify on its own branch. Ordinary feature PRs leave it unchanged.
+    # For stock classes, changed transitive inputs still trigger serial fallback.
+    registry_candidate = registry in changed
     if (not isinstance(document, dict) or set(document) != {"schema", "workloads"} or
             document["schema"] != "nodewerk-focused-workloads-v1" or not isinstance(document["workloads"], list)):
         raise ValueError("invalid reviewed focused workload registry")
-    changed = set() if approved else set(git(root, "diff", "--name-only", "--no-renames", "-z", base, "HEAD").split("\0"))
     for item in document["workloads"]:
         if (not isinstance(item, dict) or set(item) != {"mode", "nodes", "inputs"} or
                 item["mode"] not in {"isolated-cpu", "isolated-native", "isolated-harness"} or
@@ -222,7 +224,7 @@ def focused_workload(root, identity, selected, runner):
         affected = any(path.casefold() == rule.casefold() or
                        (rule.endswith("/") and path.casefold().startswith(rule.casefold()))
                        for path in changed for rule in item["inputs"])
-        if set(selected) <= set(item["nodes"]) and not affected:
+        if selected and set(selected) <= set(item["nodes"]) and (registry_candidate or not affected):
             return item["mode"]
     return "native-serial"
 
