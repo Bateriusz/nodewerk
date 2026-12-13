@@ -74,8 +74,8 @@ for `start003.nwgraph` and
 for the master. The only master field changed is `clip_09.local_start`.
 The original marker score ends at tick 4,712,621. The #215 source comparison
 reopens its three historical authorities and 135-role v4 composition from
-Git. The current Studio receiver independently authenticates its enrolled
-source kit and whole linked program, with 163 roles at this revision.
+Git. The pre-adoption Studio receipt independently authenticated its enrolled
+source kit and 163-role whole linked program with the section actor.
 
 ## start004 projected-material clock: portable source witness
 
@@ -105,7 +105,9 @@ entry and last tick; a wrapped sampler also masks integer-period errors.
 Neither a black frame nor the wrapped result certifies the raw clock.
 
 The donor authority is the complete [qualified Bunt opening graph](https://github.com/Bateriusz/nodewerk/blob/f62341039c856b4b9dc079176ca41bdcd002de82/samples/candytron-opening/bunt.nwgraph), not selected fields or a second local copy.
-The live 243,376-byte child is pinned to SHA-256
+The current 388,579-byte v5 child is pinned to SHA-256
+`7e8cd5e81913b59c34b58957448530993e468130b98f4bf60c4198e443302b8b`.
+The historical 243,376-byte v4 section actor retains its own SHA-256
 `76dc95d8b3f294eab111d4f3b78f59a4596d7fc03a69bfadfe1b5d26c66c7837`.
 Its auxiliary group retains the room projection track and late layer from
 the 229,136-byte historical v3 source at SHA-256
@@ -149,6 +151,41 @@ The original manifest is not resealed to describe the replacement. The old
 `ef79d55112a9ae93afbbf845928a406512a1b670245cc945c85277363fd29576` and remains
 the historical point-light input for projection and legacy shader/digest
 checks. Its reference bytes and `legacy-shaders.json` are unchanged.
+
+## Source-derived start004 Babe cage
+
+The [source chain](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L2835-L2851)
+selects key 10 at phase zero, transforms it in object space and runs two
+subdivision passes before calculating normals. The Nodewerk cage uses the
+post-transform position and original pre-skin UV0 records. The extraction
+preserves the 884 representative IDs and 970 visible face rings, with 3,710
+explicitly paired corners and zero crease masks. Original equal-endpoint edges
+and disconnected fans sharing a position remain distinct where their topology
+requires. The existing runtime Label 42 track supplies the occurrence-local
+motion. The authored example adds no skeletal runtime operation.
+
+Farbrausch released the *fr-030: Candytron* project data, including gizmo's
+Babe mesh, under CC BY 3.0. The original `genthree/data/babe.mesh` at commit
+`8c8f82c2ae01133370e649bbc05916e7aceecadd` is Git blob
+`ae2262aaf58179035a16e898f7d8bb71c670eb95`, SHA-256
+`c3c4a29cec3938e1b7e06d21c40b44651fdae5c9f8cd9f3c3fce4626442aa803`.
+Changes in this derivation include fixed-pose extraction, generic subdivision
+rounding and different triangulation anchors for 3,710 output quads. The
+recipe remains editable as part of the graph and compiles to 14,840 vertices
+and 89,040 index words. [Source notice](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/LICENSE) · [Original credits](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/fr030_final_readme.txt#L24-L32) · [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)
+
+The independent source comparison pairs every oriented output quad and eight
+corresponding fallback normals. It measured at most 0.021563° normal error
+and a 1.030e−6 combined position/UV distance. Ten sampled source/candidate
+ticks gave at most 57 differing pixel centers in the unoccluded two-sided
+triangle union in viewport `(240,0,1440,1080)`. This measure uses geometry,
+camera and motion only. [Source pilot](https://github.com/Bateriusz/nodewerk/issues/234#issuecomment-7675874285) · [Adoption bounds](https://github.com/Bateriusz/nodewerk/issues/113#issuecomment-7676772689)
+
+The separate v5 current authority authenticates the staged shipping source,
+the 57-role direct graph and the 162-role linked master. It binds the same
+immutable cage pair to the three existing `start004` occurrences. The frozen
+v4 direct, linked and pre-adoption current master receipts keep their 58,
+135 and 163 roles and their original source identities.
 
 ## Finite RGB branch and retained evidence
 
@@ -216,9 +253,8 @@ checker result require independent checks. The production distributor
 separately verifies the current-main three-profile downloads. These route
 requirements do not record successful current Windows or native execution.
 
-The room remains partial. The finite source-selected RGB branch does not
-restore the original actor/material, full effects chain, framebuffer gamma,
-original-driver quantization, font or soundtrack. The bounded ambient/diffuse
+The room remains partial. Source material, complete effects, framebuffer gamma,
+original-driver quantization, the original font and soundtrack remain open. The bounded ambient/diffuse
 light model does not establish original-driver pixel parity. Historical
 point-only, mixed-light and physical transport records keep their exact
 tested-source scope, including the owner's prior visual rejection. Current

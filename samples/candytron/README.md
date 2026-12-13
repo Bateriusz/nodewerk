@@ -51,8 +51,8 @@ digest and keep both declarations and the connected endpoint in sync.
 The standard existing lane independently verifies source, score, package
 and ZIP; no sample helper is executed by CI. Enrollment is not qualified
 delivery, final music approval, visual acceptance or release promotion.
-The Bunt integration populated the first child. The start004 work added a
-room and section actor. The current start003 increment adds a second
+The Bunt integration populated the first child. The start004 work adds a
+room and a source-derived editable actor. The start003 increment adds a second
 source-derived room and assigns the returning cue its own authored local
 origin. The delivery inventory retains fourteen scene graphs and the
 marker score.
@@ -118,11 +118,24 @@ introduced the reviewed static directional plus point source through v2.
 [Issue #203](https://github.com/Bateriusz/nodewerk/issues/203) adopts the finite
 source RGB filter through `nw.render.raster_passes@3.0.0`, using the shared
 operator from [PR #202](https://github.com/Bateriusz/nodewerk/pull/202).
-The live child uses `nw.render.raster_passes@4.0.0` for two independent
-groups. The section actor uses the source-derived reflection and UV0
-materials, occurrence-local transforms and the reviewed specular rows.
-The auxiliary group retains the projected raster room.
-The live child has 243,376 bytes and SHA-256
+The current child uses `nw.render.raster_passes@5.0.0` for two independent
+groups. The primary `actor_surface` node is an editable `nw.mesh.indexed_cage`
+with the static Babe key 10 pose and two subdivision passes. Its reflection
+and UV0 materials, the occurrence-local Label 42 transforms and the reviewed
+specular rows remain the same. The auxiliary group retains the projected
+raster room. In Studio, select `actor_surface` and edit the `recipe` parameter.
+
+The cage derives from the mesh in Farbrausch's *fr-030: Candytron*, with
+modeling and animation credited to gizmo. The conversion poses the source
+geometry in object space and preserves the visible face rings and UV0.
+Nodewerk derives normals and chooses triangulation through its generic cage
+operator. The editable source carries the cage rather than the original
+packed mesh or already triangulated geometry.
+[Pinned mesh and project notice](https://github.com/farbrausch/fr_public/tree/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data) · [Original credits](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/fr030_final_readme.txt#L24-L32) · [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)
+
+The current child has 388,579 bytes and SHA-256
+`7e8cd5e81913b59c34b58957448530993e468130b98f4bf60c4198e443302b8b`.
+The historical v4 section actor child has 243,376 bytes and SHA-256
 `76dc95d8b3f294eab111d4f3b78f59a4596d7fc03a69bfadfe1b5d26c66c7837`.
 The historical v3 child has 229,136 bytes and SHA-256
 `168adfbb4a36140a6b7a5280df357a7a38ed7e74a41a1398f0b50d644b8f7617`.
