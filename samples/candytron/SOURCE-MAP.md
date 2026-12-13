@@ -57,11 +57,13 @@ entry and last tick; a wrapped sampler also masks integer-period errors.
 Neither a black frame nor the wrapped result certifies the raw clock.
 
 The donor authority is the complete [qualified Bunt opening graph](https://github.com/Bateriusz/nodewerk/blob/f62341039c856b4b9dc079176ca41bdcd002de82/samples/candytron-opening/bunt.nwgraph), not selected fields or a second local copy.
-The live child is explicitly pinned to SHA-256
-`168adfbb4a36140a6b7a5280df357a7a38ed7e74a41a1398f0b50d644b8f7617`, the
-229,136-byte v3 source adopted by
+The live 243,376-byte child is pinned to SHA-256
+`76dc95d8b3f294eab111d4f3b78f59a4596d7fc03a69bfadfe1b5d26c66c7837`.
+Its auxiliary group retains the room projection track and late layer from
+the 229,136-byte historical v3 source at SHA-256
+`168adfbb4a36140a6b7a5280df357a7a38ed7e74a41a1398f0b50d644b8f7617`, adopted by
 [issue #203](https://github.com/Bateriusz/nodewerk/issues/203).
-Its shared `nw.render.raster_passes@3.0.0` operator comes from
+The historical `nw.render.raster_passes@3.0.0` operator comes from
 [PR #202](https://github.com/Bateriusz/nodewerk/pull/202). Relative to the
 mixed-light v2 child from [issue #194](https://github.com/Bateriusz/nodewerk/issues/194),
 the only semantic changes are the render version and one `rgb_filter` string.

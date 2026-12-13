@@ -22,6 +22,7 @@ ANCHORS = {CHECKER_NODE: ROLES[0]}
 # Co-locate cases sharing a freshly built public reader. The chosen shard is
 # still dynamic; each node remains an independent xdist work item.
 RETAINED_WIRE_NODES = (
+    "tests/test_nw06_raster_group_values.py::test_grouped_package_readers_validate_the_complete_shared_bank",
     "tests/test_nw06_retained_wire.py::test_retained_wire_ownership_requires_complete_init_frame_and_owned_views[rdl1]",
     "tests/test_nw06_retained_wire.py::test_retained_wire_ownership_requires_complete_init_frame_and_owned_views[rdl2]",
     "tests/test_nw06_retained_wire.py::test_retained_wire_ownership_requires_complete_init_frame_and_owned_views[rdl3]",
