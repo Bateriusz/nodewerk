@@ -1457,7 +1457,14 @@ def test_parallel_production_lanes_have_unique_owners_and_required_receipts():
     assert "nw13_artifact_measure.py" not in primary and "native_production.py native" in primary
     assert "nw08_windows_integration.py" in authoring and "nw10_proof.py" in authoring
     assert "nw13_artifact_measure.py" in film and "native_production.py native" not in film
-    assert workflow.count("cmake --build --preset nw07-release --target nw_procedural_image_player")==1
+    # Player is an unconditional target of the sole release-template owner.
+    # The optional helper is in the same Ninja invocation, not a second build.
+    command = "cmake --build --preset nw07-release --target nw_procedural_image_player @additionalTargets"
+    assert workflow.count(command) == primary.count(command) == 1
+    assert '$additionalTargets = @()' in primary and '$additionalTargets += "nw_graph_cli"' in primary
+    assert primary.index('$additionalTargets = @()') < primary.index('$additionalTargets += "nw_graph_cli"') < primary.index(command)
+    assert 'cmake --build --preset nw07-release --target nw_graph_cli' not in workflow
+    assert "nw_graph_cli.exe" in primary and "tools/ci/release_inputs.py stage" in primary
     assert "Ready release-template " in primary
     assert "wait_oracle.py canonical" in authoring
     for name, lane in (("windows-authoring",authoring),("windows-film",film)):

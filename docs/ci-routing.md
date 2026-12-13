@@ -96,7 +96,10 @@ verified for physical RTX; no hardware acceptance is inferred from delivery.
 
 The split compact owner starts its independent local build before the two
 authenticated artifact waits; canonical-dependent operations remain after
-verification. Current ordinary NW-01 clean A/B pairs and bounded Section
+verification. The authoring owner builds independent generic/frozen package
+fixtures and the NW-17 reconstruction host before waiting for release inputs;
+actual exports, source verification and native/WARP checks remain after the
+authenticated install. Current ordinary NW-01 clean A/B pairs and bounded Section
 Loft package compilation partition the detected CPU slots; reports,
 comparisons and actual native readbacks remain ordered and serial.
 If both neutral spatial and bounded loft are selected, the latter uses

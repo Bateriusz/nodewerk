@@ -738,12 +738,12 @@ jobs:
       if: fromJSON(needs.plan.outputs.plan).release_template || !fromJSON(needs.plan.outputs.plan).cube_player
       shell: pwsh
       run: |
-        $targets = @("nw_procedural_image_player")
+        $additionalTargets = @()
         $plan = $env:PLAN | ConvertFrom-Json
         if ($plan.hosted_render_policy -eq 'bounded-v1' -and ($plan.groups.studio -or $plan.groups.geometry -or $plan.groups.compact -or $plan.groups.film -or $plan.groups.reconstruction)) {
-          $targets += "nw_graph_cli"
+          $additionalTargets += "nw_graph_cli"
         }
-        cmake --build --preset nw07-release --target @targets
+        cmake --build --preset nw07-release --target nw_procedural_image_player @additionalTargets
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         $template = Join-Path $PWD "build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe"
         if (-not (Test-Path $template -PathType Leaf)) {
@@ -1315,6 +1315,72 @@ jobs:
     - uses: ./.github/actions/windows-build
     - name: Configure NW-07 release build
       run: cmake --preset nw07-release -DNW_ENFORCE_PINNED_TOOLCHAIN=ON
+    - name: Build generic and frozen package-player fixtures
+      shell: pwsh
+      env:
+        NW_CI_CURRENT_BUILD_SCHEDULE: ${{ inputs.source == '' && fromJSON(needs.plan.outputs.plan).hosted_render_policy == 'bounded-v1' }}
+      run: |
+        if ($env:NW_CI_CURRENT_BUILD_SCHEDULE -eq "true") {
+          python tools/ci/independent_builds.py package-fixtures
+          exit $LASTEXITCODE
+        }
+        # Mirror the nw07-release preset's pinned MSVC toolchain and release
+        # cache settings; without the toolchain file the bootstrapped runner
+        # selects clang++ and links forbidden dynamic MSVC runtime imports.
+        $toolchain = Join-Path $PWD "cmake/toolchains/msvc-x64.cmake"
+        foreach ($mode in @("generic", "frozen")) {
+          $frozen = if ($mode -eq "frozen") { "ON" } else { "OFF" }
+          cmake -S . -B "build/nw08a-$mode" -G Ninja `
+            "-DCMAKE_TOOLCHAIN_FILE=$toolchain" `
+            -DCMAKE_BUILD_TYPE=MinSizeRel `
+            -DNW_BUILD_PROFILE=release `
+            -DNW_ENFORCE_PINNED_TOOLCHAIN=ON `
+            -DNW_ENABLE_CRT_ELIMINATION_EXPERIMENT=OFF `
+            -DNW_USE_INBOX_UCRT=ON `
+            -DNW07_CAPTURE_CONTROLS=OFF `
+            "-DNW05_FROZEN_EMBEDDED_SPECIALIZATION=$frozen"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build "build/nw08a-$mode" --target nw_package_player_fixture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $player = "build/nw08a-$mode/staging/package_player/nw_package_player_fixture.exe"
+          if (-not (Test-Path $player -PathType Leaf)) {
+            Write-Error "PackagePlayer fixture was not built: $player"
+            exit 1
+          }
+        }
+      if: fromJSON(needs.plan.outputs.plan).groups.geometry
+    - name: Check out pinned public Streamline headers
+      uses: actions/checkout@v4
+      with:
+        repository: NVIDIA-RTX/Streamline
+        ref: 625db07d4bca5abc67d781c42af7e7fb0761f1b6
+        path: build/ci-streamline-headers
+        sparse-checkout: include
+        persist-credentials: false
+      if: fromJSON(needs.plan.outputs.plan).groups.reconstruction
+    - name: Build optional NW-17 Windows reconstruction artifacts
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $sdkRoot = (Resolve-Path build/ci-streamline-headers).Path
+        $sdkRevision = (git -C $sdkRoot rev-parse HEAD).Trim()
+        if ($LASTEXITCODE -ne 0 -or $sdkRevision -ne '625db07d4bca5abc67d781c42af7e7fb0761f1b6') {
+          throw "Unexpected Streamline source revision: $sdkRevision"
+        }
+        $sdkInclude = Join-Path $sdkRoot 'include'
+        $build = 'build/nw17-reconstruction'
+        $toolchain = (Resolve-Path cmake/toolchains/msvc-x64.cmake).Path
+        $repoRoot = (Resolve-Path .).Path
+        cmake -S . -B "$build/root" -G Ninja -DCMAKE_BUILD_TYPE=Debug -DNW_BUILD_PROFILE=dev "-DCMAKE_TOOLCHAIN_FILE=$toolchain" -DNW_ENFORCE_PINNED_TOOLCHAIN=ON -DNW_ENABLE_DLSS=ON "-DNW_STREAMLINE_INCLUDE_DIR=$sdkInclude"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        cmake --build "$build/root" --target nw_offline_shaders nw_offline_display_shader nw17_dlss_inputs nw17_dlss_output
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $runtimeBuild = (Resolve-Path "$build/root").Path
+        cmake -S src/studio -B "$build/studio" -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel -DNW_BUILD_PROFILE=release "-DCMAKE_TOOLCHAIN_FILE=$toolchain" "-DNW_STUDIO_ROOT=$repoRoot" "-DNW_STUDIO_RUNTIME_BUILD_DIR=$runtimeBuild" -DNW_ENABLE_DLSS=ON "-DNW_STREAMLINE_INCLUDE_DIR=$sdkInclude"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        cmake --build "$build/studio" --target nodewerk-studio-preview
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      if: fromJSON(needs.plan.outputs.plan).groups.reconstruction
     - name: Locate authenticated release-template
       run: python tools/ci/wait_oracle.py release-template
       id: release_ready
@@ -1366,16 +1432,7 @@ jobs:
         cmake --build build/nw08-studio --target nodewerk-studio-preview
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       if: fromJSON(needs.plan.outputs.plan).groups.studio
-    - name: Check out pinned public Streamline headers
-      uses: actions/checkout@v4
-      with:
-        repository: NVIDIA-RTX/Streamline
-        ref: 625db07d4bca5abc67d781c42af7e7fb0761f1b6
-        path: build/ci-streamline-headers
-        sparse-checkout: include
-        persist-credentials: false
-      if: fromJSON(needs.plan.outputs.plan).groups.reconstruction
-    - name: Build optional NW-17 Windows reconstruction artifacts
+    - name: Export and verify optional NW-17 Windows reconstruction artifacts
       shell: pwsh
       run: |
         $ErrorActionPreference = 'Stop'
@@ -1386,17 +1443,6 @@ jobs:
         }
         $sdkInclude = Join-Path $sdkRoot 'include'
         $build = 'build/nw17-reconstruction'
-        $toolchain = (Resolve-Path cmake/toolchains/msvc-x64.cmake).Path
-        $repoRoot = (Resolve-Path .).Path
-        cmake -S . -B "$build/root" -G Ninja -DCMAKE_BUILD_TYPE=Debug -DNW_BUILD_PROFILE=dev "-DCMAKE_TOOLCHAIN_FILE=$toolchain" -DNW_ENFORCE_PINNED_TOOLCHAIN=ON -DNW_ENABLE_DLSS=ON "-DNW_STREAMLINE_INCLUDE_DIR=$sdkInclude"
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        cmake --build "$build/root" --target nw_offline_shaders nw_offline_display_shader nw17_dlss_inputs nw17_dlss_output
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        $runtimeBuild = (Resolve-Path "$build/root").Path
-        cmake -S src/studio -B "$build/studio" -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel -DNW_BUILD_PROFILE=release "-DCMAKE_TOOLCHAIN_FILE=$toolchain" "-DNW_STUDIO_ROOT=$repoRoot" "-DNW_STUDIO_RUNTIME_BUILD_DIR=$runtimeBuild" -DNW_ENABLE_DLSS=ON "-DNW_STREAMLINE_INCLUDE_DIR=$sdkInclude"
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        cmake --build "$build/studio" --target nodewerk-studio-preview
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         $preview = (Resolve-Path "$build/studio/nodewerk-studio-preview.exe").Path
         $delivery = "$build/delivery"
         New-Item -ItemType Directory -Force "$delivery/diagnostics" | Out-Null
@@ -1575,40 +1621,6 @@ jobs:
         name: nw08-windows-integration
         path: ${{ runner.temp }}/nw08-windows-integration.json
       if: fromJSON(needs.plan.outputs.plan).groups.studio
-    - name: Build generic and frozen package-player fixtures
-      shell: pwsh
-      env:
-        NW_CI_CURRENT_BUILD_SCHEDULE: ${{ inputs.source == '' && fromJSON(needs.plan.outputs.plan).hosted_render_policy == 'bounded-v1' }}
-      run: |
-        if ($env:NW_CI_CURRENT_BUILD_SCHEDULE -eq "true") {
-          python tools/ci/independent_builds.py package-fixtures
-          exit $LASTEXITCODE
-        }
-        # Mirror the nw07-release preset's pinned MSVC toolchain and release
-        # cache settings; without the toolchain file the bootstrapped runner
-        # selects clang++ and links forbidden dynamic MSVC runtime imports.
-        $toolchain = Join-Path $PWD "cmake/toolchains/msvc-x64.cmake"
-        foreach ($mode in @("generic", "frozen")) {
-          $frozen = if ($mode -eq "frozen") { "ON" } else { "OFF" }
-          cmake -S . -B "build/nw08a-$mode" -G Ninja `
-            "-DCMAKE_TOOLCHAIN_FILE=$toolchain" `
-            -DCMAKE_BUILD_TYPE=MinSizeRel `
-            -DNW_BUILD_PROFILE=release `
-            -DNW_ENFORCE_PINNED_TOOLCHAIN=ON `
-            -DNW_ENABLE_CRT_ELIMINATION_EXPERIMENT=OFF `
-            -DNW_USE_INBOX_UCRT=ON `
-            -DNW07_CAPTURE_CONTROLS=OFF `
-            "-DNW05_FROZEN_EMBEDDED_SPECIALIZATION=$frozen"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake --build "build/nw08a-$mode" --target nw_package_player_fixture
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $player = "build/nw08a-$mode/staging/package_player/nw_package_player_fixture.exe"
-          if (-not (Test-Path $player -PathType Leaf)) {
-            Write-Error "PackagePlayer fixture was not built: $player"
-            exit 1
-          }
-        }
-      if: fromJSON(needs.plan.outputs.plan).groups.geometry
     - name: Export and decode presentation packages through the release path
       shell: pwsh
       run: |

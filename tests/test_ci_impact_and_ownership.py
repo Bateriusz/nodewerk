@@ -351,6 +351,13 @@ def test_runtime_split_helpers_preserve_build_and_launch_phases():
     workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     compact = workflow.split("\n  windows-authoring-compact:\n",1)[1].split("\n  windows-release-samples-extra:\n",1)[0]
     assert compact.index("Build release player template and clean-system fixture") < compact.index("Locate authenticated release-template")
+    authoring = workflow.split("\n  windows-authoring:\n", 1)[1].split("\n  windows-authoring-compact:\n", 1)[0]
+    wait = authoring.index("Locate authenticated release-template")
+    assert authoring.index("Build generic and frozen package-player fixtures") < wait
+    assert authoring.index("Check out pinned public Streamline headers") < authoring.index("Build optional NW-17 Windows reconstruction artifacts") < wait
+    assert wait < authoring.index("Install authenticated release inputs") < authoring.index("Export and verify optional NW-17 Windows reconstruction artifacts")
+    early_nw17 = authoring.split("Build optional NW-17 Windows reconstruction artifacts", 1)[1].split("Locate authenticated release-template", 1)[0]
+    assert "NW08A_PLAYER_TEMPLATE" not in early_nw17 and "tools/nodewerkc.py export" not in early_nw17
     assert compact.index("Verify canonical source, configuration and binary hash") < compact.index("Export canonical NW-07 proof and compact candidate")
     nw01 = (ROOT / "tools/verify_nw01.py").read_text(encoding="utf-8")
     assert "ThreadPoolExecutor(max_workers=2)" in nw01

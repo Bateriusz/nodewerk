@@ -185,8 +185,9 @@ def test_windows_ci_reuses_pinned_nw07_release_toolchain() -> None:
     assert "cmake --preset nw07-release -DNW_ENFORCE_PINNED_TOOLCHAIN=ON" in workflow
     assert (
         "cmake --build --preset nw07-release "
-        "--target nw_procedural_image_player"
+        "--target nw_procedural_image_player @additionalTargets"
     ) in workflow
+    assert '$additionalTargets += "nw_graph_cli"' in workflow
     assert "--parallel 2" not in workflow
     setup = (REPO_ROOT / ".github/actions/windows-build/action.yml").read_text(encoding="utf-8")
     assert "python tools/ci/runner_budget.py --github-env" in setup
