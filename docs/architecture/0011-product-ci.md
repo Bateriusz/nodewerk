@@ -8,8 +8,13 @@ The [development/integration/delivery separation](../ci/workflow-separation.md)
 amends execution cadence from baseline `7577edffcc455b11826f9ccaf5b4a344cf113f13`
 without erasing historical evidence. The unified adaptive design in PR #222
 supersedes historical fixed worker counts, demo-specific integration gates
-and job topology. Current normative routing and capacity are defined in the
-[CI design contract](../ci/design-contract.md) and [routing](../ci-routing.md);
+and job topology. The NW-56 amendment in PR #225 extends this design with
+bounded ownership, early parallelism within individual proofs, the clean
+focused dispatcher/lifecycle and source-scoped latest-main production
+retirement, subject to the existing adoption and qualification requirements.
+The [CI design contract](../ci/design-contract.md), [routing](../ci-routing.md),
+[workflow separation](../ci/workflow-separation.md) and
+[engineering process](../engineering-process.md) own current policy;
 subsequent historical sections record prior observations, not current defaults. Ordinary PR
 open/reopen/synchronize events run **PR Build** (`pr-build`) for real compiler,
 player and Studio compilation. Explicit PR **Ready for review** starts
@@ -21,8 +26,11 @@ Unknown files or unavailable diffs still select conservative comprehensive
 coverage when integration is requested. The verdict consumes native Actions
 job outcomes and source-bound receipts. Do not infer a physical PASS from a
 hosted export or WARP result.
-All workflow changes must follow the [CI design contract](../ci/design-contract.md)
-and [CI preflight checklist](../ci/preflight.md).
+All CI-facing validation must follow the [CI design contract](../ci/design-contract.md#ci-design-and-change-admission)
+and applicable [CI preflight checklist](../ci/preflight.md), including inspection
+of the [focused-test reference and its qualification status](../ci/design-contract.md#focused-test-reference-and-qualification-status).
+Do not treat historical timing objectives as prescribed CI targets or the
+draft focused guard as already enforced; see the technical adoption rules.
 
 | Family | Portable obligation (complete collection, exact mandatory engine complement) | Additional actual native mode |
 |---|---|---|

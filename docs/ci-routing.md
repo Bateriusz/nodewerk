@@ -8,8 +8,9 @@ retains the integration and historical delivery contracts.
 
 | Purpose | Trigger | Evidence and scope |
 | --- | --- | --- |
-| PR Build | PR open, reopen or synchronize against main | One cached Windows build of native `nodewerkc`, `nw_procedural_image_player` and `nodewerk-studio-preview`; Python syntax/entry checks. `pr-build` establishes buildability. |
+| PR Build | PR open, reopen or synchronize against main | One cached Windows owner; shared Release compiler/player root, independent Debug Studio after its required generated headers, Python syntax/entry checks. Adaptive build/link allocation. `pr-build` establishes buildability. |
 | PR Focused Tests | Manual dispatch on the exact current source branch of an open same-repository PR | Requested existing pytest paths/node IDs on Linux or Windows. Linux uses CPU-sized workers; reviewed isolated Windows selections (including exact subsets of the existing independent Python harness shards) use audited workers; CPU-only/harness workloads skip native provisioning, and unknown or changed inputs retain the authenticated serial route. Parameters are data; results identify selection and source. No bespoke per-PR workflow enters main. |
+| PR Focused Merge Guard | Base-trusted PR open, reopen, synchronize or ready event against main (required after administrative adoption) | Exact prospective merge tree; disposable paths absent; protected changes need exact head/base owner authorization. No candidate code execution or integration qualification. |
 | Integration (`ci.yml`) | Explicit PR `ready_for_review`; manual and weekly regression remain available | Existing source-bound plan, complete portable inventory, selected independent native/runtime checks and `ci-verdict`. Only the PR-associated exact tested merge qualifies that PR. |
 | Diagnostic Artifacts | Manual exact-source dispatch | Compiler/player/Studio diagnostics, selected fixtures, configuration and hashes; no production or physical qualification. |
 | Qualification Artifacts | Manual exact-source/profile dispatch | Selected independent build and verifier routes for qualification material. A new candidate dispatch has its own identity and is not required integration. |
@@ -133,9 +134,15 @@ build slots. The current native-proofs owner schedules six scoped NW-01
 fixture arms, independent NW-11 builds and isolated runtime-input builds
 without adding runner jobs. Generic/frozen package fixtures run independently;
 the whole-film single-target linker uses its measured child allocation.
-Runtime input workers share one verified NW-02 digest helper. The two independent Windows harness jobs use audited allocated-N
-pytest; unclassified/shared-native and arbitrary Windows focused tests retain
-their serial routes. Nested worker children have one build slot. Manual
+Runtime input workers share one verified NW-02 digest helper. The two
+independent Windows harness jobs use audited allocated-N pytest. The focused
+dispatcher admits reviewed isolated CPU/native/harness selections via the
+base registry (or exact owner-approved candidate); CPU-only/harness modes
+skip native provisioning. Unclassified, changed-input and cross-class
+Windows focused workloads retain their conservative serial route; independent
+internal phases should still use the available budget safely. Shared native
+state and contentious WARP remain serial. Nested pytest children have one
+build slot. Manual
 comprehensive dispatch defaults to paired auto; numeric pairs are explicit
 benchmarks. The shared hosted Windows action activates the pinned MSVC
 environment once before disjoint CMake, Ninja, LLVM and DXC provisioning
@@ -246,11 +253,19 @@ possibly still-owned scratch. The independent Linux verifier and full
 three-resolution catalog remain authoritative; no physical claims or
 fixed runtime performance threshold are introduced. Compare actual
 hosted producer/verifier stage timings before claiming a speedup.
- No
-physical claim is inferred. Explicit legacy delivery profiles and the
+No physical claim is inferred. Explicit legacy delivery profiles and the
 existing exact authenticated historical NW-23 comparison retain their
 original named contract. Reproduction investigations remain opt-in.
 
 Portable engine shards and the Windows Python harness use role-parameterized reusable workflows. Windows split owners share exact YAML command bodies where identical; role guards and evidence-producing step names remain separate. Do not copy command bodies into another owner.
 
-The shared focused dispatcher is neutral and temporary proof helpers must be removed before the final merge candidate. The owner-authorized infrastructure path, protected paths and branch-protection bootstrap are defined in [CI design contract](ci/design-contract.md). Focused test receipts are not integration approval.
+For all new validation (including Standard tasks), apply the
+[controlling CI design rule](ci/design-contract.md#ci-design-and-change-admission)
+and inspect the [focused-test reference](ci/design-contract.md#focused-test-reference-and-qualification-status).
+The shared focused dispatcher remains neutral; the
+[disposable lifecycle](ci/design-contract.md#disposable-focused-test-lifecycle-nw-56)
+owns clean-template onboarding, temporary paths, owner-authorized shared
+changes, evidence, cleanup and guard bootstrap. Focused receipts and guard
+status are not integration approval. Evaluate actual hosted critical paths
+without fixed runtime targets; the NW-56 candidate's additional isolation
+and production paths require their own qualification.

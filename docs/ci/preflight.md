@@ -1,7 +1,15 @@
 # CI change preflight
 
-Read the [design contract and lessons](design-contract.md) before proposing a
-job graph. Record the following in the PR before hosted qualification:
+Before designing any CI-facing validation (also in Standard tasks), read the
+[design contract](design-contract.md) and
+[focused-test reference and qualification status](design-contract.md#focused-test-reference-and-qualification-status).
+Inspect the current shared dispatcher, the
+[runnable candidate example](../../tests/focused_windows_bounded_build_smoke.py)
+and [earlier Windows observation (#18, attempt 1)](https://github.com/Bateriusz/nodewerk/actions/runs/49101810141);
+that serial run does not qualify the new multiworker route. Apply this checklist
+proportionately in the existing design/acceptance and review records; a normal
+regression using an existing route does not need a new governance sign-off.
+Record applicable evidence before hosted qualification:
 
 - [ ] Audit the actual workflow graph, prior failures and job/step timing; map
   every selected job, command, test and artifact to its distinct reusable
@@ -15,8 +23,16 @@ job graph. Record the following in the PR before hosted qualification:
   shared CPU/RAM pool, nested child budgets and exact success results.
   Verify whole-film/single-target linker budgets and multi-target link caps
   without changing shipping LTO, hardening or independent proof semantics.
-  No per-task or demo workflow, copied diagnostic lane, or permanent benchmark
-  matrix. Use the existing explicit dispatches and timing report.
+  Identify independent subprocesses, shader/package compilation, parameterized
+  cases and proof phases even inside a single pytest node; overlap independent
+  work at the earliest safe point and explain retained material serialization
+  by actual dependencies, resource limits or isolation/evidence needs.
+  Verify minimal pinned tool requirements, disjoint mutable roots and
+  authenticated immutable same-attempt reuse. No per-task/demo workflow,
+  selector-specific forks, arbitrary command inputs, copied scheduler or
+  permanent benchmark matrix. Use existing explicit dispatches and timing report.
+  Independent reviewers check avoidable serialization and duplication as
+  well as correctness; material unresolved findings block approval.
 - [ ] Record distinct justified job, phase, command and transfer budgets;
   start phase clocks at the actual operation, bound cleanup and child
   retirement, and preserve the first failing command and exit code. Verify
@@ -24,7 +40,8 @@ job graph. Record the following in the PR before hosted qualification:
   progress, not just a final artifact or global timeout. No shipping timeout
   extension, hidden failure, or unqualified partial receipt.
 - [ ] Check the [separated cadence](workflow-separation.md): normal PR updates
-  create only `pr-build`; explicit `ready_for_review` creates required
+  create fast build feedback and (after adoption) the base-trusted merge guard,
+  not full integration; explicit `ready_for_review` creates required
   integration; unrelated labels create no `ci.yml` check, including after a
   failed integration. Reject conflicting/unknown legacy delivery profiles.
   A fast or manual/scheduled result must not replace PR-associated
@@ -113,14 +130,20 @@ job graph. Record the following in the PR before hosted qualification:
   profiles, exclude fixture-only samples, independently regenerate derived
   sources and extent projections, and verify exact package/PE semantics and
   required separate-build provenance. Reject missing/tampered profiles and
-  stale main before publication. Verify same-attempt immutable transfer IDs,
+  stale main at admission, transfer, verification and publication. Verify
+  source-scoped concurrency and cancellation of only older admitted production
+  push run numbers; stale reruns and delayed shards cannot cancel newer work.
+  Verify same-attempt immutable transfer IDs,
   independent peer delivery and overall failure. Observe actual postmerge
   current-main delivery; premerge simulation is a different evidence class.
 - [ ] Record measured versus expected counts, critical path, runner-minutes,
-  cache outcome, CPU and peak memory where available; no arbitrary FPS/CI cap.
+  cache outcome, CPU and peak memory where available; report actual overlap,
+  stage timings, hardware/queue/cache variation and residual bottlenecks.
   Measure time to PR build feedback, explicit integration and production
-  availability separately. Preserve working portable-tool cache identity and
-  cap outer workers times inner Ninja; do not infer savings from fewer steps.
+  availability separately. No fixed CI runtime goal, minimum percentage
+  speedup or performance acceptance threshold; scoped failure deadlines
+  still apply. Preserve working portable-tool cache identity and cap outer
+  workers times inner Ninja; do not infer savings from fewer steps.
 - [ ] One exact hosted qualification rather than identical retry loops. A
   failure retains bounded evidence; a failed selected gate cannot seal.
 - [ ] Two independent same-head approvals, green required CI and verified
@@ -170,9 +193,44 @@ See [AGENTS.md](../../AGENTS.md) and [Product CI](../architecture/0011-product-c
 
 ### Focused lifecycle gate
 
-- [ ] The focused workload is selected through the neutral template; any isolation admission comes from the reviewed registry, not a task-specific workflow branch. Confirm exact nodes, unchanged transitive inputs (or exact owner authorization), private worker scratch, and CPU/RAM limits; keep shared native state and WARP serial.
-- [ ] Temporary focused-only paths are absent from the prospective final merge tree; reusable regression tests remain.
-- [ ] Any infrastructure delta has exact head/base owner authorization, the base-trusted required guard is configured, and the final candidate has its own integration verdict. Check that new or moved shared orchestration, worker/provisioning owners and their policy inputs are in the protected inventory. Execute the actual guard for unauthorized helper-only changes, stale and exact approvals, ordinary test changes, and authorized-but-disposable paths.
-- [ ] Changed-input or mixed harness selectors execute the exact selected nodes serially with their behavior opt-in; a skip is not success.
-- [ ] Hosted timing and cleanup evidence support any claimed speedup; unqualified work is not reported as passed.
-- [ ] Check bounded provisioning children and Linux verifier process groups with failed, stalled and queued-arm controls; a failed owner cannot promote partial output or discard unconfirmed scratch. Verify the live aggregate sampled replay clock and source-scoped production retirement against stale, active and queued runs.
+- [ ] Start from the current-main neutral shared dispatcher; classify each
+  validation addition as durable regression, general infrastructure or
+  disposable task-only orchestration. Select exact nodes through dispatch
+  data; check reviewed isolation admission/unchanged transitive inputs (or
+  exact owner authorization), private scratch, CPU/RAM/nested budgets and
+  justified dependent/shared-state stages. Serial fallback is containment;
+  CPU-only/harness workloads must not acquire unused native tools.
+- [ ] Remove disposable paths before the final candidate, preserve reusable
+  regression tests and durable evidence links, and obtain new applicable
+  final-head evidence and ci-verdict after cleanup. No stale green or
+  unreviewed head-equivalence shortcut. For lifecycle adoption or a material
+  change to the shared lifecycle, additionally demonstrate two distinct PR
+  workloads using the same template without cross-PR state/configuration
+  and a fresh branch inheriting only the clean template.
+- [ ] Verify base-trusted guard configuration, exact head/base authorization
+  for protected changes, complete protected inventory and current candidate
+  tree. When adopting or changing the guard/protected inventory, check
+  add/change/delete/rename/case variants, unauthorized helper-only changes,
+  stale and exact approvals, ordinary durable tests and
+  authorized-but-disposable paths. Administrator setup of the required
+  `pr-focused-merge-guard` and strict up-to-date main protection is a technical
+  prerequisite for the adopted gate; do not claim enforcement from code alone.
+- [ ] Where the workload/classifier is affected, verify changed-input or
+  cross-class harness selectors execute the exact selected nodes serially
+  with their behavior opt-in; a skip is not success. For each focused run,
+  verify actual selected results, safe evidence paths and exact repository/
+  PR/head/base/run/attempt, audited workers where admitted, and failure retention.
+- [ ] For initial adoption or material changes to focused scheduling/ownership,
+  qualify the canonical focused example on the real shared workflow:
+  minimal setup, independent native work with adaptive linker/child budgets,
+  verified immutable reuse, justified exclusive/dependent stage, live
+  progress, exact aggregation and bounded failing-child retirement. Link
+  actual hosted run/attempt and adopted implementation from the contract,
+  AGENTS, playbook and this preflight. The candidate smoke's earlier serial
+  evidence does not establish this exit. Report comparable actual timings;
+  never claim unqualified work as passed or optimized.
+- [ ] For changes affecting these owners, check bounded provisioning children
+  and Linux verifier process groups with failed, stalled and queued-arm controls; a failed owner cannot promote
+  partial output or discard unconfirmed scratch. Verify the live aggregate
+  sampled replay clock and source-scoped production retirement against stale,
+  active and queued runs.
