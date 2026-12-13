@@ -241,8 +241,8 @@ class _WindowsChild:
 class _Output:
     """One bounded-tail reader. A slow sink is never on the command wait path."""
 
-    def __init__(self, stream, emit, clock):
-        self.stream, self.emit, self.clock = stream, emit, clock
+    def __init__(self, stream, emit, clock, on_error):
+        self.stream, self.emit, self.clock, self.on_error = stream, emit, clock, on_error
         self._lock = Lock()
         self._tail = b""
         self.error = None
@@ -265,6 +265,9 @@ class _Output:
                     self.emit(chunk)
         except Exception as exc:
             self.error = str(exc)
+            # Do not wait for the owner to reach this pump in drain order.
+            # A blocked peer pipe cannot delay the observed failure latch.
+            self.on_error(self.error)
         finally:
             self.finished_at = self.clock()
             self.done.set()
@@ -300,7 +303,7 @@ def _run(name, argv, cwd, env, family, window, emit, *,
 
     job = child = None
     outputs = {}
-    assigned = admitted = closed_handle = False
+    assigned = admitted = closed_handle = close_attempted = False
     tree_empty = True
     code = None
     declined = False
@@ -310,15 +313,22 @@ def _run(name, argv, cwd, env, family, window, emit, *,
         family.fail(name, phase, detail)
 
     def close_exited_handle():
-        nonlocal closed_handle
+        nonlocal closed_handle, close_attempted
+        close_attempted = True
         child.close_handle()
         closed_handle = True
+
+    def cleanup_fault(detail):
+        # Commit before the next cleanup call or wait. Peers must start
+        # retirement on the first observation, not after output drainage.
+        fail("retirement", detail)
+        cleanup.append(detail)
 
     def clean(operation, action):
         try:
             return action()
         except Exception as exc:
-            cleanup.append(f"{operation}: {exc}")
+            cleanup_fault(f"{operation}: {exc}")
             return None
 
     try:
@@ -327,9 +337,11 @@ def _run(name, argv, cwd, env, family, window, emit, *,
         tree_empty = False
         job.assign(child)
         assigned = True
-        outputs["stdout"] = _Output(child.output, emit, family.clock)
+        outputs["stdout"] = _Output(child.output, emit, family.clock,
+                                    lambda detail: fail("live-output", f"stdout: {detail}"))
         if emit_stderr is not None:
-            outputs["stderr"] = _Output(child.error_output, emit_stderr, family.clock)
+            outputs["stderr"] = _Output(child.error_output, emit_stderr, family.clock,
+                                        lambda detail: fail("live-output", f"stderr: {detail}"))
         admitted = family._admit(token, name, job, child, window)
         child.close_gate()
         if not admitted:
@@ -344,13 +356,10 @@ def _run(name, argv, cwd, env, family, window, emit, *,
                 if family.clock() >= window.work_end:
                     fail("work-deadline", "command exceeded work deadline")
                     break
-                output_error = next((f"{stream}: {out.error}" for stream, out in outputs.items()
-                                     if out.error is not None), None)
-                if output_error is not None:
-                    fail("live-output", output_error)
-                    break
                 if code == 0:
-                    close_exited_handle()
+                    clean("close retired bootstrap handle", close_exited_handle)
+                    if not closed_handle:
+                        break
                     # A zero exit is not zero tree. Permit short job-accounting
                     # convergence within the original work budget.
                     observe_end = min(window.work_end, family.clock() + 1.0)
@@ -378,7 +387,7 @@ def _run(name, argv, cwd, env, family, window, emit, *,
                 elif code is None:
                     # An unassigned bootstrap has never received a gate byte.
                     clean("stop ungated bootstrap", child.kill)
-            while not closed_handle:
+            while not closed_handle and not close_attempted:
                 if code is None:
                     code = clean("query bootstrap retirement", child.poll)
                 if code is not None:
@@ -389,7 +398,7 @@ def _run(name, argv, cwd, env, family, window, emit, *,
                     break
                 time.sleep(min(POLL_INTERVAL, remaining))
             if not closed_handle:
-                cleanup.append("bootstrap retirement not confirmed")
+                cleanup_fault("bootstrap retirement not confirmed")
             if assigned and not tree_empty:
                 while True:
                     count = clean("query owned tree retirement", job.active)
@@ -404,7 +413,7 @@ def _run(name, argv, cwd, env, family, window, emit, *,
             elif not assigned:
                 tree_empty = closed_handle
             if not tree_empty:
-                cleanup.append("owned tree retirement not confirmed")
+                cleanup_fault("owned tree retirement not confirmed")
             # Assignment may fail before either pump starts.
             if "stdout" not in outputs:
                 clean("close unread bootstrap stdout", child.output.close)
@@ -420,11 +429,9 @@ def _run(name, argv, cwd, env, family, window, emit, *,
                 out.done.wait(min(POLL_INTERVAL, remaining))
             if (not out.done.is_set() or
                     out.finished_at > window.retirement_end(family.first_fault)):
-                cleanup.append(f"{stream} retirement not confirmed within cutoff")
+                cleanup_fault(f"{stream} retirement not confirmed within cutoff")
             elif out.error is not None:
                 cleanup.append(f"{stream} pump: {out.error}")
-        if cleanup and family.first_fault is None:
-            fail("retirement", cleanup[0])
         cause = family._complete(token)
 
     status = ("succeeded" if cause is None else "failed" if cause.command == name

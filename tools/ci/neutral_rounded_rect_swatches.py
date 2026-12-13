@@ -1,4 +1,8 @@
-"""One standalone 160x90 Common swatch observation and independent verdict readback."""
+"""One 160x90 Common swatch session and independent stock Release reader binding.
+
+The verdict caller must supply the digest issued by the separate successful
+reader preparation step, not a digest reported by the swatch capture.
+"""
 from __future__ import annotations
 
 import argparse
@@ -25,13 +29,16 @@ PACKAGE = "input.nwp"
 FRAME = "tick_0.rgba32f"
 INTERVALS = "swatch-intervals.json"
 RECEIPT = "receipt.json"
+READER_ROLE = "neutral-rounded-rect-stock-release-reader.v1"
+ATTESTATION = "reader-attestation.json"
+READER_RECORD = "reader-build.json"
 READER = native.stock.READER
 STOCK_OUTPUTS = (READER, *native.stock.DERIVED)
 TOOLS = {"CMAKE_CXX_COMPILER", "CMAKE_LINKER", "CMAKE_MAKE_PROGRAM", "cmake",
          "dxc.exe", "dxcompiler.dll", "dxil.dll"}
 SESSION_FILES = ("events.jsonl", "stderr.txt", "stats.json", FRAME, "presented.png")
 LIMITS = {GRAPH: 65536, PACKAGE: PACKAGE_LIMIT, FRAME: native.FRAME_BYTES, INTERVALS: 65536,
-          RECEIPT: 65536, "presented.png": native.FRAME_BYTES,
+          RECEIPT: 65536, ATTESTATION: 65536, "presented.png": native.FRAME_BYTES,
           **{name: native.LOG_LIMIT for name in ("events.jsonl", "stderr.txt", "stats.json")},
           **{"reader/" + name: EXE_LIMIT if name == READER else PACKAGE_LIMIT for name in STOCK_OUTPUTS}}
 need = native.need
@@ -128,6 +135,61 @@ def proof_reader(folder, record, source, work):
     return outputs[READER], tools
 
 
+def reader_attestation(expected, record, reader, dxc):
+    return {**expected, "role": READER_ROLE, "profile": "release", "reader": reader, "dxc": dxc,
+            "reader_build_sha256": native.digest(shipping.encode(record))}
+
+
+def require_reader_attestation(raw, expected_digest, expected, record, reader, dxc):
+    need(native.stock._sha(expected_digest) and native.digest(raw) == expected_digest,
+         "swatch reader attestation differs from the prior successful Release preparation output")
+    actual = shipping.object_json(raw)
+    need(all(actual.get(key) == value for key, value in {**expected, "role": READER_ROLE}.items()),
+         "swatch reader attestation belongs to a foreign role/source/attempt")
+    need(raw == shipping.encode(reader_attestation(expected, record, reader, dxc)),
+         "swatch capture does not use the separately attested stock Release reader/toolchain")
+
+
+def fresh_roots(folder, scratch):
+    folder, scratch = folder.absolute(), scratch.absolute()
+    need(folder.resolve() == folder and scratch.resolve() == scratch and
+         not folder.exists() and not scratch.exists() and
+         not folder.is_relative_to(scratch) and not scratch.is_relative_to(folder),
+         "swatch build requires disjoint fresh ordinary roots")
+    folder.mkdir()
+    scratch.mkdir()
+    return folder, scratch
+
+
+def require_windows_owner():
+    need(sys.platform == "win32" and os.environ.get("GITHUB_JOB") == JOB,
+         "neutral swatches require the actual Windows native-proofs owner")
+
+
+def prepare_reader(folder, scratch, dxc, plan):
+    expected = context(plan)
+    require_windows_owner()
+    folder, scratch = fresh_roots(folder, scratch)
+    dxc = dxc.resolve(strict=True)
+    tools = dxc_identities(dxc)
+    print("NW45 neutral swatches: build exact stock Release reader", flush=True)
+    # No compatible Release reader currently exists in this owner. The
+    # raster-base transferable reader is Debug and cannot enter this role.
+    _, record = native.build_reader(expected["source"], dxc, scratch)
+    native.retain_isolated_reader(folder, scratch, record)
+    reader = folder / "reader" / READER
+    record["configuration"] = native.stock.BUILD_SETTINGS
+    record["inbox_imports"] = windows_imports(reader)
+    reader_id, _ = proof_reader(folder, record, expected["source"], scratch)
+    need(native.identity(reader) == reader_id and dxc_identities(dxc) == tools,
+         "stock Release reader or DXC changed during preparation")
+    shipping.write_new(folder, READER_RECORD, shipping.encode(record))
+    raw = shipping.encode(reader_attestation(expected, record, reader_id, tools))
+    shipping.write_new(folder, ATTESTATION, raw)
+    print("NW45 neutral swatches: independently bound stock Release reader", flush=True)
+    return native.digest(raw)
+
+
 def session_result(folder, work, rows, package_sha):
     lines = read(folder, "events.jsonl").splitlines()
     need(len(lines) == 3, "swatch proof must contain exactly one complete session")
@@ -154,47 +216,52 @@ def session_result(folder, work, rows, package_sha):
     return adapter, frame
 
 
-def build(folder, scratch, dxc, plan):
+def build(folder, scratch, dxc, plan, reader_dir, expected_reader_attestation):
     expected = context(plan)
-    need(sys.platform == "win32" and os.environ.get("GITHUB_JOB") == JOB,
-         "neutral swatches require the actual Windows native-proofs owner")
-    folder, scratch = folder.absolute(), scratch.absolute()
-    need(folder.resolve() == folder and scratch.resolve() == scratch and
-         not folder.is_relative_to(scratch) and not scratch.is_relative_to(folder),
-         "swatch build requires disjoint fresh ordinary roots")
-    folder.mkdir()
-    scratch.mkdir()
+    require_windows_owner()
+    folder, scratch = fresh_roots(folder, scratch)
+    reader_dir = shipping.ordinary_root(reader_dir)
+    need(not any(a.is_relative_to(b) or b.is_relative_to(a) for a, b in
+                 ((reader_dir, folder), (reader_dir, scratch))), "prepared reader storage must be disjoint")
     source = expected["source"]
+    dxc = dxc.resolve(strict=True)
+    tools = dxc_identities(dxc)
+    raw_attestation = read(reader_dir, ATTESTATION)
+    record = shipping.object_json(native.read_bounded(
+        shipping.members.member(reader_dir, READER_RECORD), LIMITS[RECEIPT]))
+    # Copy only the expected members, then reopen and authenticate the exact
+    # staged bytes that will be launched. This never recompiles the reader.
+    for name in STOCK_OUTPUTS:
+        path = "reader/" + name
+        shipping.write_new(folder, path, read(reader_dir, path))
+    reader = folder / "reader" / READER
+    reader_id, measured = proof_reader(folder, record, source, scratch)
+    require_reader_attestation(raw_attestation, expected_reader_attestation, expected, record, reader_id, tools)
+    need(tools == {name: measured["binary_identities"][name] for name in tools},
+         "current DXC differs from the earlier stock Release preparation")
+    shipping.write_new(folder, ATTESTATION, raw_attestation)
+
     raw, rows = source_and_intervals(source)
     (folder / GRAPH).write_bytes(raw)
     (folder / INTERVALS).write_text(native.encode(rows)+"\n", encoding="utf-8", newline="\n")
-    dxc = dxc.resolve(strict=True)
-    tools = dxc_identities(dxc)
     print("NW45 neutral swatches: compile and replay Common package", flush=True)
     graph, package = folder / GRAPH, folder / PACKAGE
     replay = native.prepare_package(graph, package, dxc, scratch / "package")
-    print("NW45 neutral swatches: build exact stock Release reader", flush=True)
-    # The current role has no compatible Release reader in this owner;
-    # the observed raster-base transferable reader is Debug and cannot enter.
-    _, reader_record = native.build_reader(source, dxc, scratch)
-    native.retain_isolated_reader(folder, scratch, reader_record)
-    reader = folder / "reader" / READER
-    reader_record["configuration"] = native.stock.BUILD_SETTINGS
-    reader_record["inbox_imports"] = windows_imports(reader)
-    reader_id, _ = proof_reader(folder, reader_record, source, scratch)
     arm = {"package": native.identity(package)}
     need(native.identity(reader) == reader_id, "swatch Release reader changed before launch")
     print("NW45 neutral swatches: capture 16 panels in one retired session", flush=True)
     native.capture_session(reader, package, folder, 0, rows, None, time.monotonic() + native.HOST_SECONDS, arm)
     need(native.identity(reader) == reader_id and dxc_identities(dxc) == tools and
          arm["process_exit"] == 0 and not arm["log_errors"], "swatch reader, tools or session changed")
-    payload = {**expected, "reader": reader_record, "observed_reader": reader_id, "dxc": tools,
+    payload = {**expected, "reader": record, "observed_reader": reader_id, "dxc": tools,
                "replay": replay, "session": arm, "files": inventory(folder)}
-    shipping.write_new(folder, RECEIPT, shipping.encode(payload))
+    raw_receipt = shipping.encode(payload)
+    shipping.write_new(folder, RECEIPT, raw_receipt)
     print("NW45 neutral swatches: bounded Release evidence sealed", flush=True)
+    return native.digest(raw_receipt)
 
 
-def verify(folder, plan, expected_digest):
+def verify(folder, plan, expected_digest, expected_reader_attestation):
     expected = context(plan)
     folder = shipping.ordinary_root(folder)
     files = inventory(folder)
@@ -214,6 +281,8 @@ def verify(folder, plan, expected_digest):
              receipt["dxc"] == {name: tools["binary_identities"][name] for name in
                                 ("dxc.exe", "dxcompiler.dll", "dxil.dll")},
              "swatch capture or DXC does not bind the exact stock Release reader/toolchain")
+        require_reader_attestation(read(folder, ATTESTATION), expected_reader_attestation, expected,
+                                   receipt["reader"], reader, receipt["dxc"])
         package = read(folder, PACKAGE)
         replay = native.replay_package(package, folder / GRAPH, None, work / "replay",
                                        expected_dxc_version=tools["measured_dxc_version"])
@@ -234,21 +303,32 @@ def verify(folder, plan, expected_digest):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    for mode in ("build", "verify"):
+    for mode in ("prepare-reader", "build", "verify"):
         command = commands.add_parser(mode)
         command.add_argument("--directory", type=Path, required=True)
-        if mode == "build":
+        if mode in ("prepare-reader", "build"):
             command.add_argument("--scratch", type=Path, required=True)
             command.add_argument("--dxc", type=Path, required=True)
-        else:
+        if mode == "build":
+            command.add_argument("--reader-directory", type=Path, required=True)
+        if mode in ("build", "verify"):
+            command.add_argument("--expected-reader-attestation", required=True)
+        if mode == "verify":
             command.add_argument("--expected-receipt", required=True)
     args = parser.parse_args()
     plan = json.loads(os.environ["PLAN"])
     product_plan.check(plan)
-    if args.command == "build":
-        build(args.directory, args.scratch, args.dxc, plan)
+    if args.command == "verify":
+        print(native.encode(verify(args.directory, plan, args.expected_receipt,
+                                  args.expected_reader_attestation)), flush=True)
+        return
+    if args.command == "prepare-reader":
+        digest = prepare_reader(args.directory, args.scratch, args.dxc, plan)
     else:
-        print(native.encode(verify(args.directory, plan, args.expected_receipt)), flush=True)
+        digest = build(args.directory, args.scratch, args.dxc, plan,
+                       args.reader_directory, args.expected_reader_attestation)
+    with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as outputs:
+        print("digest=" + digest, file=outputs)
 
 
 if __name__ == "__main__":

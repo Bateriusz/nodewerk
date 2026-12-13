@@ -110,6 +110,9 @@ def delivery(tmp_path, neutral_plan, codec_dxc, monkeypatch):
     receipt = {**swatches.context(neutral_plan), "reader":reader, "observed_reader":outputs[swatches.READER],
                "replay":replay, "session":session,
                "dxc":{name:tools[name] for name in ("dxc.exe","dxcompiler.dll","dxil.dll")}}
+    attestation = swatches.reader_attestation(swatches.context(neutral_plan), reader,
+                                             receipt["observed_reader"], receipt["dxc"])
+    (out / swatches.ATTESTATION).write_bytes(swatches.shipping.encode(attestation))
     return out, receipt, rows
 
 
@@ -121,12 +124,16 @@ def test_neutral_verdict_replays_raw_panes_and_fails_closed(delivery, neutral_pl
         (out/swatches.RECEIPT).write_bytes(raw)
         return native.digest(raw)
 
-    def verify(value):
-        return swatches.verify(out, neutral_plan, seal(value))
+    reader_attestation = out / swatches.ATTESTATION
+    trusted_raw = reader_attestation.read_bytes()
+    trusted_reader = native.digest(trusted_raw)
+
+    def verify(value, expected_reader=trusted_reader):
+        return swatches.verify(out, neutral_plan, seal(value), expected_reader)
 
     signed = seal(receipt)
     monkeypatch.setattr(sys, "argv", ["neutral_rounded_rect_swatches.py", "verify", "--directory", str(out),
-                                      "--expected-receipt", signed])
+                                      "--expected-receipt", signed, "--expected-reader-attestation", trusted_reader])
     # Planner/wiring owns canonical plan replay; exercise the real CLI and
     # internal role, owner, source, attempt, content and semantic predicates.
     monkeypatch.setattr(swatches.product_plan, "check", lambda plan: plan == neutral_plan)
@@ -134,7 +141,20 @@ def test_neutral_verdict_replays_raw_panes_and_fails_closed(delivery, neutral_pl
     assert json.loads(capsys.readouterr().out)["tested_roi_pixels"] == 144
     assert native.digest((out/swatches.RECEIPT).read_bytes()) == signed
     with pytest.raises(ValueError, match="producer output"):
-        swatches.verify(out, neutral_plan, "0"*64)
+        swatches.verify(out, neutral_plan, "0"*64, trusted_reader)
+    with pytest.raises(ValueError, match="prior successful Release preparation"):
+        verify(receipt, signed)
+    # Even an independently supplied digest for a real previous receipt is
+    # not acceptable when its role, checkout or attempt belongs elsewhere.
+    for field, foreign in (("role", swatches.ROLE), ("source", "0"*40), ("tree", "0"*40),
+                           ("plan", "0"*64), ("run", "512"), ("attempt", "2"),
+                           ("job", "windows-native-raster-base"),
+                           ("repository", "Other/nodewerk")):
+        old = swatches.shipping.encode({**json.loads(trusted_raw), field: foreign})
+        reader_attestation.write_bytes(old)
+        with pytest.raises(ValueError, match="foreign role/source/attempt"):
+            verify(receipt, native.digest(old))
+    reader_attestation.write_bytes(trusted_raw)
     for field, foreign in (("role","nw45-isolated-wall-common.v1"),("attempt","2"),("run","512"),
                            ("source","0"*40),("tree","0"*40),("plan","0"*64)):
         with pytest.raises(ValueError, match="exact role/source/attempt inventory"):
@@ -147,8 +167,10 @@ def test_neutral_verdict_replays_raw_panes_and_fails_closed(delivery, neutral_pl
     wrong["observed_reader"] = {**wrong["observed_reader"], "sha256":"0"*64}
     with pytest.raises(ValueError, match="exact stock Release reader"):
         verify(wrong)
-    # A different valid PE may be perfectly self-consistent in the reader
-    # inventory. It is not the executable named by the actual capture.
+    # Change to another valid PE and recompute every candidate-side claim,
+    # including observed_reader and the release record. Keep the plausible
+    # native events, pixel readback, and process-exit receipt. They cannot
+    # authorize a different executable than the earlier attestation.
     reader_path = out/"reader"/swatches.READER
     original_reader = reader_path.read_bytes()
     reader_path.write_bytes(build_synthetic_pe64(["kernel32.dll", "d3d12.dll", "user32.dll"]))
@@ -157,9 +179,15 @@ def test_neutral_verdict_replays_raw_panes_and_fails_closed(delivery, neutral_pl
     wrong["reader"]["outputs"][swatches.READER] = alternate
     wrong["reader"]["retained_inventory"]["reader/"+swatches.READER] = alternate
     wrong["reader"]["inbox_imports"] = swatches.windows_imports(reader_path)
-    with pytest.raises(ValueError, match="exact stock Release reader"):
+    wrong["observed_reader"] = alternate
+    with pytest.raises(ValueError, match="separately attested stock Release reader"):
+        verify(wrong)
+    forged = swatches.reader_attestation(swatches.context(neutral_plan), wrong["reader"], alternate, wrong["dxc"])
+    reader_attestation.write_bytes(swatches.shipping.encode(forged))
+    with pytest.raises(ValueError, match="prior successful Release preparation"):
         verify(wrong)
     reader_path.write_bytes(original_reader)
+    reader_attestation.write_bytes(trusted_raw)
     (out/"unrelated-peer.json").write_text("{}", encoding="utf-8")
     with pytest.raises(ValueError, match="unexpected swatch member|unbounded swatch member"):
         verify(receipt)
@@ -189,3 +217,69 @@ def test_neutral_verdict_replays_raw_panes_and_fails_closed(delivery, neutral_pl
     rgba.unlink()
     with pytest.raises(ValueError, match="payload inventory"):
         verify(receipt)
+
+
+def test_neutral_reader_preparation_earns_digest_before_capture(delivery, neutral_plan, tmp_path, monkeypatch):
+    """Portable controlled workflow: stock-produced files stand in for the actual Windows build."""
+    fixture, receipt, _ = delivery
+    owner_output = tmp_path / "github-output"
+    owner_output.write_bytes(b"")
+    dxc = tmp_path / "dxc.exe"
+    dxc.write_bytes(b"synthetic executable path")
+    monkeypatch.setenv("GITHUB_OUTPUT", str(owner_output))
+    monkeypatch.setattr(swatches, "require_windows_owner", lambda: None)
+    monkeypatch.setattr(swatches.product_plan, "check", lambda plan: plan == neutral_plan)
+    monkeypatch.setattr(swatches, "dxc_identities", lambda selected: receipt["dxc"])
+    builds = []
+    captures = []
+
+    def build_reader(*_):
+        builds.append("Release")
+        return fixture / "reader" / swatches.READER, deepcopy(receipt["reader"])
+
+    def retain_reader(folder, scratch, record):
+        for name in swatches.STOCK_OUTPUTS:
+            path = "reader/" + name
+            swatches.shipping.write_new(folder, path, swatches.read(fixture, path))
+
+    def prepare_package(graph, package, tool, scratch):
+        package.write_bytes(swatches.read(fixture, swatches.PACKAGE))
+        return receipt["replay"]
+
+    def capture(reader, package, folder, tick, rows, expected_adapter, deadline, arm):
+        assert builds == ["Release"]
+        assert native.identity(reader) == receipt["observed_reader"]
+        captures.append(native.identity(reader))
+        for name in swatches.SESSION_FILES:
+            (folder/name).write_bytes(swatches.read(fixture, name))
+        arm.update(receipt["session"])
+
+    monkeypatch.setattr(native, "build_reader", build_reader)
+    monkeypatch.setattr(native, "retain_isolated_reader", retain_reader)
+    monkeypatch.setattr(native, "prepare_package", prepare_package)
+    monkeypatch.setattr(native, "capture_session", capture)
+
+    prepared = tmp_path / "prepared"
+    monkeypatch.setattr(sys, "argv", ["swatches", "prepare-reader", "--directory", str(prepared),
+                                    "--scratch", str(tmp_path / "prep-work"), "--dxc", str(dxc)])
+    swatches.main()
+    digest = native.digest((prepared / swatches.ATTESTATION).read_bytes())
+    assert owner_output.read_text().splitlines() == ["digest=" + digest]
+    assert not captures and builds == ["Release"]
+
+    observed = tmp_path / "observed"
+    monkeypatch.setattr(sys, "argv", ["swatches", "build", "--directory", str(observed),
+                                    "--scratch", str(tmp_path / "capture-work"), "--dxc", str(dxc),
+                                    "--reader-directory", str(prepared),
+                                    "--expected-reader-attestation", digest])
+    swatches.main()
+    evidence_digest = native.digest((observed / swatches.RECEIPT).read_bytes())
+    assert builds == ["Release"] and captures == [receipt["observed_reader"]]
+    assert owner_output.read_text().splitlines() == ["digest=" + digest, "digest=" + evidence_digest]
+    assert swatches.verify(observed, neutral_plan, evidence_digest, digest)["frames"] == 1
+
+    changed = prepared / "reader" / swatches.READER
+    changed.write_bytes(build_synthetic_pe64(["kernel32.dll", "d3d12.dll", "user32.dll"]))
+    with pytest.raises(ValueError, match="bound outputs"):
+        swatches.build(tmp_path / "tampered", tmp_path / "tampered-work", dxc, neutral_plan, prepared, digest)
+    assert captures == [receipt["observed_reader"]]

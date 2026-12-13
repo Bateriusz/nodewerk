@@ -861,9 +861,20 @@ NW01_FIXTURE_TARGETS = ("nw_empty_player", "nw_clear_present_fixture", "nw_compu
 class _OwnedFixtureBuilds(dict):
     """Existing directory/error mapping plus explicit arm disposition evidence."""
 
-    def __init__(self, values, outcomes):
+    def __init__(self, values, outcomes, *, first_arm_fault=None, checkout_failure=None):
         super().__init__(values)
         self.outcomes = outcomes
+        self.first_arm_fault = first_arm_fault
+        self.checkout_failure = checkout_failure
+
+    def summary(self):
+        return {
+            "passed": self.checkout_failure is None and
+                      all(item["status"] == "succeeded" for item in self.outcomes.values()),
+            "arms": self.outcomes,
+            "first_arm_fault": self.first_arm_fault,
+            "checkout_failure": self.checkout_failure,
+        }
 
 
 def _prepare_hosted_fixture_builds(repo_root, cmake_bin, *, owner=None):
@@ -952,7 +963,18 @@ def _prepare_hosted_fixture_builds(repo_root, cmake_bin, *, owner=None):
     tasks = [(spec[0], "Clang" if spec[1] == "clang-cl-x64.cmake" else "MSVC",
               lambda slots, family, spec=spec: build(spec, slots, family)) for spec in specs]
     report = runner_budget.run_independent_owned(tasks, owner=owner)
-    check_checkout()
+    causal = min((arm.fault for arm in report.arms if arm.fault is not None),
+                 key=lambda fault: fault.observed_at, default=None)
+    first = (None if causal is None else
+             {"command": causal.command, "phase": causal.phase, "reason": causal.detail})
+    checkout_failure = None
+    try:
+        check_checkout()
+    except Exception as exc:
+        # The post-check is independent evidence, not the earlier build
+        # fault. Preserve every observed disposition while refusing all
+        # attestation against a checkout whose identity could not be proven.
+        checkout_failure = str(exc) or type(exc).__name__
     prepared, outcomes = {}, {}
     for arm in report.arms:
         directory = (repo_root / "build" / arm.name).resolve()
@@ -964,7 +986,8 @@ def _prepare_hosted_fixture_builds(repo_root, cmake_bin, *, owner=None):
         if arm.status == "succeeded":
             if arm.value != (directory, None):
                 raise ValueError("owned NW-01 successful arm did not return its exact build root")
-            prepared[directory] = None
+            prepared[directory] = (None if checkout_failure is None else
+                                   ValueError(f"unverified checkout after fixture pool: {checkout_failure}"))
         else:
             error = arm.value[1] if arm.value is not None else arm.error
             if isinstance(error, runner_budget.BoundedCommandFailure) and error.result.cleanup_faults:
@@ -972,7 +995,7 @@ def _prepare_hosted_fixture_builds(repo_root, cmake_bin, *, owner=None):
             # Known failure in a Clang arm must not abort serial attestation of
             # the independently successful MSVC family (and vice versa).
             prepared[directory] = ValueError(f"{arm.name} {arm.status}: {error or detail}")
-    return _OwnedFixtureBuilds(prepared, outcomes)
+    return _OwnedFixtureBuilds(prepared, outcomes, first_arm_fault=first, checkout_failure=checkout_failure)
 
 
 def _debug_not_attested(prepared, arm, reason, *, legacy_skipped=False):
@@ -981,7 +1004,10 @@ def _debug_not_attested(prepared, arm, reason, *, legacy_skipped=False):
                 **({"skipped": True} if legacy_skipped else {})}
     state = prepared.outcomes[arm]
     if state["status"] == "succeeded":
-        message = f"Fixture built before dependent attestation stopped: {reason}"
+        if prepared.checkout_failure is not None:
+            message = f"Fixture built but source post-check failed: {prepared.checkout_failure}"
+        else:
+            message = f"Fixture built before dependent attestation stopped: {reason}"
     else:
         message = f"Fixture build {state['status']}: {state['reason']}"
     return {"passed": False, "built": state["status"] == "succeeded",
@@ -2906,10 +2932,7 @@ def run_full_mode(
             raise ValueError("owned NW-01 fixtures require the current hosted BuildChecks route and pinned tools")
         from ci.runner_budget import OwnedBuilds
         prepared = _prepare_hosted_fixture_builds(repo_root, cmake_bin, owner=OwnedBuilds(*owned_fixture_bounds))
-        report["checks"]["hosted_fixture_builds"] = {
-            "passed": all(item["status"] == "succeeded" for item in prepared.outcomes.values()),
-            "arms": prepared.outcomes,
-        }
+        report["checks"]["hosted_fixture_builds"] = prepared.summary()
     elif current_fixture_route:
         prepared = _prepare_hosted_fixture_builds(repo_root, cmake_bin)
     prepared_args = {"_prepared": prepared} if prepared is not None else {}

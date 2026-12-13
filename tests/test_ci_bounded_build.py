@@ -449,7 +449,7 @@ def test_owned_runtime_paths_preserve_template_profile_and_wait_for_predecessor(
         with (_mock_owned_recipe(root) as calls,
               patch.dict(os.environ, fixtures),
               patch.object(independent_builds, "_bounded_shared_digest_environment",
-                           side_effect=lambda *_: calls.append(("predecessor",)) or {"NW02_TEST": "admitted"}),
+                           side_effect=lambda *_, **__: calls.append(("predecessor",)) or {"NW02_TEST": "admitted"}),
               patch.object(nw09_ci_examples, "publish_engine_examples") as published):
             independent_builds.runtime_template(root / "template",
                                                owner=independent_builds._owned_recipe((60, 9, 17, 3)))
@@ -459,7 +459,7 @@ def test_owned_runtime_paths_preserve_template_profile_and_wait_for_predecessor(
             calls.clear()
             independent_builds.runtime_smoke(root / "examples", "dxc", helper_bounds=(90, 2),
                                             owned_bounds=(60, 9, 17, 3))
-            assert [row[0] for row in calls[:2]] == ["predecessor", "owned-build/source"]
+            assert [row[0] for row in calls[:2]] == ["owned-build/source", "predecessor"]
             assert len(calls[2:]) == len(independent_builds.RUNTIME_NODES) + len(nw09_ci_examples.EXAMPLES)
             assert all(row[0].endswith("/build") for row in calls[2:])
             assert all("tools/ci/profile_command.py" in row[1] for row in calls[2:])
@@ -637,6 +637,178 @@ def test_whole_film_owned_option_rejects_non_executable_output():
             code = nodewerkc.main(["export", str(graph), str(Path(raw) / "film.nwp"),
                                    "--film-owned-build-window", "100", "8", "30", "2"])
     assert code == 1 and "--film-owned-build-window requires a whole-film .exe output" in err.getvalue()
+
+
+def test_runtime_workers_get_only_the_residue_after_bounded_helper():
+    for expired in (False, True):
+        now = [100.0]
+        clock = lambda: now[0]
+        owner = runner_budget.OwnedBuilds(10, 4, 8, 2, clock=clock)
+        caps = []
+
+        def windows(name, argv, *, cwd, env, family, window, **_):
+            caps.append((name, window))
+            return build.Result("succeeded", 0, None, (), True, True, b"")
+
+        def prepare(scratch, bounds, *, parent):
+            assert parent is owner
+            helper = independent_builds._Nw02Predecessor(*bounds, parent=parent)
+            assert helper.work_end == 109.0 and helper.hard_end == owner.hard_end == 112.0
+            now[0] = 108.75
+            helper.call("golden", ["helper"], cwd=scratch, timeout=30)
+            if expired:
+                now[0] = 110.0
+            return {"verified": "helper"}
+
+        def dispatch(tasks, recipe, *, owner, **_):
+            assert recipe == "runtime-smoke" and tasks
+            owner.call("runtime/worker", owner.family(), ["worker"], cwd=Path("."),
+                       env=runner_budget.child_environment(1), phase="build")
+
+        with TemporaryDirectory() as raw:
+            root = Path(raw).resolve()
+            env = {"RUNNER_TEMP": str(root), "NW05_REAL_PLAYER_TEMPLATE": "fixture",
+                   "NW05_RUNTIME_BUNDLE_OUTPUT": "fixture", "NW09_REAL_PLAYER_BUILD_OUTPUT": "fixture",
+                   "NW09_REQUIRE_REAL_PLAYER": "1"}
+            with (patch.dict(os.environ, env),
+                  patch.object(independent_builds, "_owned_recipe", return_value=owner),
+                  patch.object(independent_builds, "_bounded_shared_digest_environment", side_effect=prepare),
+                  patch.object(independent_builds, "_run_recipe", side_effect=dispatch) as pool,
+                  patch.object(nw09_ci_examples, "publish_engine_examples") as published,
+                  patch.object(build, "run_command", side_effect=windows)):
+                try:
+                    independent_builds.runtime_smoke(root / "examples", "dxc", helper_bounds=(90, 3),
+                                                    owned_bounds=(10, 4, 8, 2))
+                except ValueError as exc:
+                    assert expired and "before worker admission" in str(exc)
+                else:
+                    assert not expired
+                assert pool.call_count == published.call_count == int(not expired)
+        assert [name for name, _ in caps] == (["nw02-predecessor/golden"] if expired else
+                                                ["nw02-predecessor/golden", "runtime/worker"])
+        helper_window = caps[0][1]
+        assert helper_window.work_end - 108.75 == 0.25
+        if not expired:
+            worker_window = caps[1][1]
+            assert worker_window.work_end - 108.75 == 1.25
+            assert worker_window.owner_hard_end == helper_window.owner_hard_end == 112.0
+
+
+def test_nw01_postcheck_diff_or_deadline_keeps_arm_evidence_but_refuses_attestation():
+    for timeout in (False, True):
+        revision = "0" * 40
+        diffs = 0
+
+        def windows(name, argv, *, cwd, env, family, window, emit=None, **_):
+            nonlocal diffs
+            if name == "nw01-fixtures/checkout-rev-parse":
+                emit((revision + "\n").encode())
+            elif name == "nw01-fixtures/checkout-diff":
+                diffs += 1
+                if diffs == 2:
+                    if timeout:
+                        reason = "post checkout timed out"
+                        fault = family.fail(name, "work-deadline", reason)
+                        return build.Result("failed", 1, fault, (), True, True, b"")
+                    emit(b"tools/verify_nw01.py\n")
+            elif name == "repro-clean-a/configure":
+                fault = family.fail(name, "exit", "earlier Clang configure fault")
+                return build.Result("failed", 7, fault, (), True, True, b"")
+            return build.Result("succeeded", 0, None, (), True, True, b"")
+
+        with TemporaryDirectory() as raw:
+            root = Path(raw).resolve()
+            with (patch.dict(os.environ, {"CI_REVISION": revision}),
+                  patch.object(runner_budget, "hosted_build_slots", return_value=1),
+                  patch.object(build, "run_command", side_effect=windows)):
+                retained = verify_nw01._prepare_hosted_fixture_builds(
+                    root, "cmake", owner=runner_budget.OwnedBuilds(45, 8, 18, 1))
+            status = retained.summary()
+            assert not status["passed"] and diffs == 2
+            assert status["first_arm_fault"] == {"command": "repro-clean-a/configure",
+                                                 "phase": "exit", "reason": "earlier Clang configure fault"}
+            assert status["checkout_failure"] == ("post checkout timed out" if timeout else
+                                                  "Uncommitted authored build inputs cannot establish reproducibility")
+            assert status["arms"]["repro-clean-a"]["status"] == "failed"
+            assert status["arms"]["repro-clean-b"]["status"] == "not-started"
+            assert all(item["status"] == "succeeded" for item in status["arms"].values() if item["family"] == "MSVC")
+            for arm, expected in (("repro-clean-a", "earlier Clang configure fault"),
+                                  ("msvc-release-ltcg-clean-a", "unverified checkout after fixture pool")):
+                try:
+                    verify_nw01._require_prepared(retained, root / "build" / arm)
+                except ValueError as exc:
+                    assert expected in str(exc)
+                else:
+                    raise AssertionError("post-check failure admitted unverified fixture bytes")
+
+
+def test_zero_exit_close_handle_fault_wakes_family_before_blocked_output_sink():
+    class BadJob(Job):
+        def close(self):
+            assert sink_entered.wait(1)
+            raise OSError("CloseHandle failed")
+
+    sink_entered, release_sink = Event(), Event()
+    family, stalled = build.BuildFamily(), Child()
+    complete = Child(code=0, output=io.BytesIO(b"pending output"))
+
+    def block_sink(chunk):
+        sink_entered.set()
+        release_sink.wait(5)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        sibling = pool.submit(run, "stalled", family, stalled)
+        try:
+            assert stalled.released.wait(1)
+            origin = pool.submit(run, "zero-exit", family, complete, BadJob(), emit=block_sink,
+                                 limits=window(8, 0.3))
+            assert stalled.terminated.wait(1)
+            assert family.first_fault.phase == "retirement"
+            assert family.first_fault.detail == "close job: CloseHandle failed"
+            queued = Child(code=0)
+            assert run("queued", family, queued).status == "not-started" and not queued.released.is_set()
+            owner_result = origin.result(timeout=1)
+            assert owner_result.returncode == 0 and owner_result.status == "failed"
+            assert not owner_result.safe_to_release
+            assert "stdout retirement not confirmed within cutoff" in owner_result.cleanup_faults
+            assert sibling.result(timeout=1).primary == owner_result.primary
+        finally:
+            release_sink.set()
+
+
+def test_stderr_pump_fault_is_latched_before_blocked_stdout_in_drain_order():
+    sink_entered, release_sink = Event(), Event()
+    family, stalled = build.BuildFamily(), Child()
+    complete = Child(code=0, output=io.BytesIO(b"pending output"))
+    complete.error_output = io.BytesIO(b"stderr")
+
+    def block_sink(chunk):
+        sink_entered.set()
+        release_sink.wait(5)
+
+    def failed_sink(chunk):
+        assert sink_entered.wait(1)
+        raise OSError("stderr sink failed")
+
+    def run_split():
+        return build._run("zero-exit", ["unused"], None, None, family, window(8, 0.3),
+                          block_sink, emit_stderr=failed_sink, job_factory=Job,
+                          child_factory=lambda *_: complete)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        sibling = pool.submit(run, "stalled", family, stalled)
+        try:
+            assert stalled.released.wait(1)
+            origin = pool.submit(run_split)
+            assert stalled.terminated.wait(1)
+            assert family.first_fault.phase == "live-output"
+            assert family.first_fault.detail == "stderr: stderr sink failed"
+            owner_result = origin.result(timeout=1)
+            assert owner_result.status == "failed" and not owner_result.safe_to_release
+            assert "stdout retirement not confirmed within cutoff" in owner_result.cleanup_faults
+            assert sibling.result(timeout=1).primary == owner_result.primary
+        finally:
+            release_sink.set()
 
 
 if __name__ == "__main__":

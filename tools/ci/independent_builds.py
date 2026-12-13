@@ -130,12 +130,24 @@ def _shared_digest_values(binary, digest, source):
 class _Nw02Predecessor:
     """Explicit hosted admission only; never ambient or a new default."""
 
-    def __init__(self, work_seconds, cleanup_seconds, *, clock=time.monotonic):
+    def __init__(self, work_seconds, cleanup_seconds, *, parent=None, clock=time.monotonic):
         if not all(math.isfinite(x) and x > 0 for x in (work_seconds, cleanup_seconds)):
             raise ValueError("invalid explicit NW-02 predecessor bounds")
+        if parent is not None:
+            clock = parent.clock
+            # A larger predecessor reserve cannot extend its parent's hard
+            # cutoff. Reduce work, never borrow retirement time or reset the
+            # combined runtime owner's deadline at handoff.
+            work_end = min(clock() + work_seconds, parent.work_end, parent.hard_end - cleanup_seconds)
+            hard_end = parent.hard_end
+        else:
+            work_end = clock() + work_seconds
+            hard_end = work_end + cleanup_seconds
         self.family = bounded_build.BuildFamily(clock=clock)
-        self.work_end = clock() + work_seconds
-        self.hard_end = self.work_end + cleanup_seconds
+        self.work_end = work_end
+        self.hard_end = min(work_end + cleanup_seconds, hard_end)
+        if not math.isfinite(self.hard_end) or self.hard_end <= work_end:
+            raise ValueError("unrepresentable absolute NW-02 predecessor bounds")
         self.cleanup = cleanup_seconds
         self.env = child_environment(1)
 
@@ -190,11 +202,11 @@ class _Nw02Predecessor:
             raise ValueError("tracked NW-02 predecessor checkout differs from the planned revision")
 
 
-def _bounded_shared_digest_environment(scratch, bounds):
+def _bounded_shared_digest_environment(scratch, bounds, *, parent=None):
     import nw03_compiler
 
     source = _require_current_hosted_source("bounded NW-02 predecessor")
-    owner = _Nw02Predecessor(*bounds)
+    owner = _Nw02Predecessor(*bounds, parent=parent)
     root = scratch.resolve(strict=True) / "nw02-predecessor"
     began = owner.family.clock()
     print("START CI nw02-predecessor", flush=True)
@@ -277,11 +289,14 @@ def runtime_smoke(examples, dxc, *, helper_bounds=None, owned_bounds=None):
     scratch.mkdir(exist_ok=False)
     staged = scratch / "examples"
     staged.mkdir()
-    shared = (shared_digest_environment() if helper_bounds is None
-              else _bounded_shared_digest_environment(scratch, helper_bounds))
-    # A separately bounded predecessor retires and is authenticated before
-    # opening the measured worker window or admitting any commands.
+    # The explicit runtime owner starts once, before the helper. The
+    # predecessor must retire before worker admission; it and the pool spend
+    # only the residue of that same absolute window.
     owner = _owned_recipe(owned_bounds)
+    shared = (shared_digest_environment() if helper_bounds is None
+              else _bounded_shared_digest_environment(scratch, helper_bounds, parent=owner))
+    if owner is not None and owner.clock() >= owner.work_end:
+        raise ValueError("runtime owner work deadline before worker admission")
     import nw09_ci_examples
 
     def test(node, index, slots, family):
