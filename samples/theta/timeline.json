@@ -1,6 +1,6 @@
 {
   "base": "c496d506a5c781a56355662e2b206c731ba213c0",
-  "cap": "three full-frame atlas masks plus existing small sigils fit 8 MiB; fourth full-frame mask would exceed it. Terminal bright panel is authored scene geometry, not a bypass, equivalence or generalized proposal.",
+  "cap": "Two white master title intervals share the existing mask asset. The opening fade and the later Screen transitions use child-local screen_layers without atlas entries.",
   "clips": [
     {
       "beat_end": 16,
@@ -93,7 +93,7 @@
       "end": 16,
       "scene": "generation11 opening/life",
       "start": 0,
-      "status": "authored continuous generation11 clip: editable pyramid/ribs, inertial camera hold, independent stateless flecks; original multiply fade and exact particle solver not reproduced"
+      "status": "Editable pyramid, ribs, inertial camera hold and stateless flecks with the source opening multiply fade over beats [0,8). Source geometry, camera and particle simulation remain approximate."
     },
     {
       "end": 46,
@@ -141,13 +141,13 @@
       "end": 208,
       "scene": "generation6",
       "start": 160,
-      "status": "authored Gen6 inward orbital racks, three editable traffic-lane proxies and source-bounded camera with next-cut white transition; exact geometry, particles, black fade and legacy flash color remain absent"
+      "status": "Authored Gen6 orbital racks, three traffic proxies and a source-bounded camera with the three-channel Screen rise over [200,208). Original geometry, particles and subtractive fade remain open."
     },
     {
       "end": 224,
       "scene": "generation7",
       "start": 208,
-      "status": "authored Gen7 continuous forward field, two 8-element banks, paired shadowed side conduits, procedural core proxy; terminal authored white card is a spatial wipe, not source saturated color effect."
+      "status": "Gen7 forward field, two 8-element banks, paired shadowed side conduits and procedural core proxy. The Screen release, rise and hold replace the master transit overlay and spatial card. Original geometry, material and camera rumble remain open."
     },
     {
       "authored_graph": "highway_lattice.nwgraph",
@@ -193,7 +193,7 @@
         ]
       },
       "start": 224,
-      "status": "authored independent highway, elevated crossing, neutral reflected lighting, two stateless traffic streams, and entry/mid/exit camera on Gen8 cue; source photographic plane remains intentionally empty, and source flash-out/flash-in and original particle state are not implemented",
+      "status": "Authored highway, elevated crossing, neutral reflected lighting, two stateless traffic streams and entry/mid/exit camera on Gen8 cue. Screen release and rise use the source windows. The photographic plane remains empty and source particle state is absent.",
       "viewport_source": 924
     },
     {
@@ -271,7 +271,7 @@
     "pixel_role": "distinct wide/thin planar photographic layer (22.65\u00d722.65\u00d70.01 at z111.125) in color-add material, not needed by road and particle siblings. Adjacent camera z knots at source beats about 228.268 and 258.540 bracket plane depth; this does not prove pixel visibility",
     "possible_original_route": "separately approved original geometric aperture/iris or opaque architectural landmark at same depth and cue, with authored procedural lines and no imported image/trace; label material departure and do not call it reference fidelity",
     "possible_precise_route": "confirm asset-specific authority and owner scope, then compare this independent flat material role at asynchronous source clock points, retaining no original pixels in product",
-    "presentation": "Unfilled. No eye plane, mask, traced replacement, original pixels, or chosen alternate is rendered. The stock road, lights, traffic and camera are independently present; missing landmark and original source color flashes are not covered by this draft.",
+    "presentation": "Unfilled. No eye plane, mask, traced replacement, original pixels, or chosen alternate is rendered. The stock road, lights, traffic, camera and Screen transitions are independent of this missing landmark.",
     "source_eye_git_blob": "167b54938a0ee48cf45665b5df4dc8035306d293"
   },
   "score_sha256": "dc6d09cac99ea6036560b0eef42fe58217ee93662b0045d9a93de3eaf57d2620",
@@ -595,15 +595,6 @@
       "layer": "uniform_screen_white",
       "name": "flash_cross_cut",
       "start": 876522
-    },
-    {
-      "asset": "white_flash.json",
-      "end": 4382609,
-      "fi": 0.8,
-      "fo": 0.8,
-      "layer": "uniform_screen_white",
-      "name": "white_transit_to_runway",
-      "start": 4173914
     }
   ],
   "counterorbit_source": {
@@ -669,6 +660,74 @@
       542,
       544,
       543
+    ]
+  },
+  "transition_source": {
+    "upstream": "8c8f82c2ae01133370e649bbc05916e7aceecadd",
+    "project": "werkkzeug3/data/theta/theta_final.k",
+    "sha256": "abe5e5e1cfb4a92635a1ba7a6e607c2b187f582ab87cf909d5d18b36d30c2f48",
+    "events": [
+      {
+        "event": 43,
+        "ops": [530, 521, 495],
+        "beats": [0, 8],
+        "samples": [0, 166957],
+        "source_bytes": [243212, 243320],
+        "event_sha256": "d25ef0db91c59d8dc74de62c55b71f9ba2a422844bfbd2cdfee0c06c0eba6c5b"
+      },
+      {
+        "event": 11,
+        "ops": [526, 520, 490],
+        "beats": [200, 208],
+        "samples": [4173914, 4340870],
+        "source_bytes": [239696, 239804],
+        "event_sha256": "7b53f164875041214a312bb9c318be8001635b74e460ffecbad99ffc282beb91"
+      },
+      {
+        "event": 12,
+        "ops": [525, 517, 491],
+        "beats": [208, 210],
+        "samples": [4340870, 4382609],
+        "source_bytes": [239804, 239916],
+        "event_sha256": "b0f132b6d0eb57125c11ecb5e30cd57fd65ddc1620e9103cb9fc7536550ee3b3"
+      },
+      {
+        "event": 14,
+        "ops": [526, 520, 490],
+        "beats": [221, 223],
+        "samples": [4612174, 4653914],
+        "source_bytes": [240028, 240136],
+        "event_sha256": "8320cc2a74f51d08ee4266feef907f19195c869bbe35b3dd20909076e466fac4"
+      },
+      {
+        "event": 51,
+        "ops": [526, 520, 490],
+        "beats": [223, 224],
+        "samples": [4653914, 4674783],
+        "source_bytes": [244108, 244216],
+        "event_sha256": "0e8baaaeabcf6e2d9fd80671f8ca94c7a0de95d0c56728a5c650cc08b50b5a62"
+      },
+      {
+        "event": 13,
+        "ops": [525, 517, 491],
+        "beats": [224, 228],
+        "samples": [4674783, 4758261],
+        "source_bytes": [239916, 240028],
+        "event_sha256": "b208b9998a8ef57f59164cedddfcbd7145d10cbd9d851f01560216936c28a86f"
+      },
+      {
+        "event": 28,
+        "ops": [526, 520, 490],
+        "beats": [286, 288],
+        "samples": [5968696, 6010435],
+        "source_bytes": [241560, 241668],
+        "event_sha256": "93af8060f0f7a5bccd62de6942b36be50e607eff2ff58bcf86a17a109d39e1a9"
+      }
+    ],
+    "flash_11_rgb_gain": [
+      2.0299999713897705,
+      1.619999885559082,
+      1.409999966621399
     ]
   }
 }

@@ -22,6 +22,51 @@ The height lookup uses periodic wide-truncated Q16 coordinates. The original
 signed overflow result at large coordinates remains unknown. The source
 mapping and other open reference-fidelity items are in `timeline.json`.
 
+## Opening fade and Generation 6–8 flashes
+
+The opening now rises from black. At beat 200, red reaches full intensity
+first, then green and blue. The light recedes in the next shot. At beat
+221, the entire runway brightens together and holds white for a beat.
+The highway emerges through that same white and brightens again at beat 286.
+
+The [final project](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/data/theta/theta_final.k)
+event ranges, raw record hashes and operator paths are in
+`timeline.json` under `transition_source`. Each interval excludes its end.
+
+| Beats | Event | Editable child | Effect |
+| --- | --- | --- | --- |
+| 0–8 | 43 | generation11 | Multiply by elapsed phase |
+| 200–208 | 11 | orbital_transit | Screen with three channel gains |
+| 208–210 | 12 | long_runway | Release white |
+| 221–223 | 14 | long_runway | Rise to white |
+| 223–224 | 51 | long_runway | Hold white |
+| 224–228 | 13 | highway_lattice | Release white |
+| 286–288 | 28 | highway_lattice | Rise to white |
+
+Open the child's `film` node and edit `production.screen_layers`. Subtract
+the child's start sample from each master boundary `ceil(beat*480000/23)`.
+The opening uses one full-frame multiply. Its last key holds identity at
+the later Generation 11 return. For Screen, multiply the display color
+by `1-s`, then add `s`. Use the source phase for a rise, its complement
+for a release, and one for the hold. Event 11 multiplies phase by the
+event scale before byte saturation. The [byte store](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/kdoc.cpp#L1429-L1440)
+writes X, Y, Z in low-to-high byte order. The packed color therefore
+uses RGB gains of approximately 2.03, 1.62 and 1.41.
+
+For each channel, author the linear endpoint `q = 8 + round(65280*s)`
+in Q16 and use `65536-q` for its Screen multiplier. The eight-unit offset
+is 1/32 of one output code and keeps complementary factors off byte
+boundaries. Allow the layer to clamp **after** interpolation, or the
+three colors will reach white together. The clock conversion and byte
+rounding are approximations. The independently scheduled subtractive
+fades at ops 524 and 529 remain open.
+
+The old transit title and the runway's moving white card are removed.
+The two earlier overlays, scene actors, camera paths, cuts, marker score
+and endpoint stay in place. The seven events change the color treatment
+only. Geometry, music, native playback and full-reference comparison
+remain separate work.
+
 ## Generation 2: six-box Counterorbit motion
 
 At beats [48,64), open `counterorbit.nwgraph` and inspect `gen2_unit_box` and
@@ -166,7 +211,7 @@ reference pixel, engine-semantic or soundtrack fidelity. Neither source music
 nor the photograph, original fonts, meshes, code, captures, compiled NWP or
 executables are included. The generation8 roads, two independent moving streams, and camera are an
 authored stock scene. Its separate photographic landmark is intentionally
-unfilled. No alternate landmark, faithful source particles, or original
-Gen8 entry/exit color effects are part of this stop. A wider rights/visual
+unfilled. The alternative landmark and faithful source particles remain
+outside this study. A wider rights/visual
 decision, original title glyph fidelity, the distinct scene-material targets and later retained surface, and
 remaining beats all stay open.

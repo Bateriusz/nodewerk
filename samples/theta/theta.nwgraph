@@ -97,7 +97,7 @@ node theta nw.film.compose@1.0.0 frequency=initialization residency=logical
   input clips highway_lattice.out
   input clock clock.out
   input score score.out
-  input titles white_transit_to_runway.out
+  input titles flash_cross_cut.out
 node titles nw.film.title_begin@1.0.0 frequency=initialization residency=logical
 node tripod_array nw.film.clip@1.0.0 frequency=initialization residency=logical
   param duration 667826
@@ -105,12 +105,4 @@ node tripod_array nw.film.clip@1.0.0 frequency=initialization residency=logical
   param local_start 0
   param production tripod_array.nwgraph
   input previous interlock.out
-node white_transit_to_runway nw.film.title@1.0.0 frequency=initialization residency=logical
-  param begin 4173914
-  param end 4382609
-  param fade_in 0.8
-  param fade_out 0.8
-  param layer uniform_screen_white
-  param source white_flash.json
-  input previous flash_cross_cut.out
 layout highway_lattice 1810 430
