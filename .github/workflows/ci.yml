@@ -10,25 +10,25 @@ name: Continuous Integration
   workflow_dispatch:
     inputs:
       native_production_workers:
-        description: Offline native export worker count for matched comprehensive benchmarks
+        description: Offline native export worker count (auto detects runner allocation; numeric choices are explicit benchmarks)
         type: choice
-        options: ['1', '2']
-        default: '2'
+        options: ['auto', '1', '2']
+        default: auto
       film_build_workers:
-        description: Offline hosted film build worker count for matched comprehensive benchmarks
+        description: Offline hosted film build worker count (auto detects runner allocation; numeric choices are explicit benchmarks)
         type: choice
-        options: ['1', '2']
-        default: '1'
+        options: ['auto', '1', '2']
+        default: auto
       native_build_jobs:
-        description: Ninja jobs per native player build (1, 2, or 4; 4 requires one worker)
+        description: Ninja jobs per native player build (auto or numeric benchmark; pair both choices)
         type: choice
-        options: ['1', '2', '4']
-        default: '2'
+        options: ['auto', '1', '2', '4']
+        default: auto
       film_build_jobs:
-        description: Ninja jobs per film player build (1, 2, or 4; 4 requires one worker)
+        description: Ninja jobs per film player build (auto or numeric benchmark; pair both choices)
         type: choice
-        options: ['1', '2', '4']
-        default: '2'
+        options: ['auto', '1', '2', '4']
+        default: auto
       film_toolchain_setup:
         description: Opt-in matched Windows film provisioning trial (default keeps full setup)
         type: choice
@@ -61,6 +61,10 @@ permissions:
 concurrency:
   group: ${{ format('nodewerk-integration-{0}-{1}', inputs.delivery || github.event_name, github.event.pull_request.number || github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+# Historical explicit checkouts may predate the runner-budget helper. Current
+# sources establish their own measured budget before building.
+env:
+  CMAKE_BUILD_PARALLEL_LEVEL: ${{ inputs.source != '' && '2' || '' }}
 jobs:
   plan:
     runs-on: ubuntu-latest
@@ -69,6 +73,7 @@ jobs:
       pull-requests: read
     outputs:
       plan: ${{ steps.select.outputs.plan }}
+      portable-mode: ${{ steps.nw53-mode.outputs.mode }}
     steps:
     - name: Authenticate explicit candidate before checkout or cache access
       if: inputs.candidate_delivery
@@ -132,6 +137,14 @@ jobs:
         SOURCE: ${{ inputs.source }}
         DELIVERY_PROFILE: ${{ inputs.delivery }}
       if: inputs.native_cpu_reference
+    - name: Select exact-source portable execution protocol
+      id: nw53-mode
+      run: python tools/ci/portable_mode.py
+      env:
+        NW_PORTABLE_SOURCE: ${{ inputs.source }}
+        NW_PORTABLE_PROFILE: ${{ inputs.delivery }}
+        NW_PORTABLE_CANDIDATE: ${{ inputs.candidate_delivery }}
+        NW_PORTABLE_NATIVE_REFERENCE: ${{ inputs.native_cpu_reference }}
     - uses: actions/checkout@v4
       if: inputs.delivery != ''
       with:
@@ -149,22 +162,38 @@ jobs:
         BASE_SHA: ${{ github.event.pull_request.base.sha }}
         EVENT: ${{ github.event_name }}
         PROFILE: ${{ inputs.delivery || 'none' }}
-    - name: Prove docs-only routing and schemas
+    - name: Prove docs-only routing and schemas with CPU-sized pytest
       run: |-
         python tools/schema_validator.py
-        python -m pip install pytest
-        python -m pytest -q tests/test_ci_product_plan.py
-      if: fromJSON(steps.select.outputs.plan).docs_only
-  portable-contracts:
-    needs:
-    - plan
-    if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['portable-contracts']
+        python -m pip install -r ci/portable-pytest-requirements.txt
+        python -m tools.ci.portable_lane controls --role docs-plan --output build/nw53-docs-plan
+      env:
+        PLAN: ${{ steps.select.outputs.plan }}
+      if: steps.nw53-mode.outputs.mode == 'v2' && fromJSON(steps.select.outputs.plan).docs_only
+    - name: Retain docs-only allocation and selected control results
+      if: steps.nw53-mode.outputs.mode == 'v2' && fromJSON(steps.select.outputs.plan).docs_only
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw53-docs-plan-${{ github.run_id }}-${{ github.run_attempt }}
+        path: |
+          build/nw53-docs-plan/allocation.json
+          build/nw53-docs-plan/audit.json
+          build/nw53-docs-plan/scope.json
+          build/nw53-docs-plan/junit.xml
+        if-no-files-found: error
+        retention-days: 7
+  portable-prep:
+    needs: [plan]
+    if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['portable-contracts'] && needs.plan.outputs.portable-mode == 'v2'
     runs-on: ubuntu-latest
+    timeout-minutes: 65
     env:
       PLAN: ${{ needs.plan.outputs.plan }}
       CI_REVISION: ${{ fromJSON(needs.plan.outputs.plan).revision }}
     outputs:
-      receipt: ${{ steps.receipt.outputs.receipt }}
+      upload_id: ${{ steps.nw53-upload.outputs.artifact-id }}
+      archive_sha: ${{ steps.nw53-upload.outputs.artifact-digest }}
+      payload_sha: ${{ steps.nw53-seal.outputs.payload_sha }}
     steps:
     - uses: actions/checkout@v4
       with:
@@ -176,17 +205,102 @@ jobs:
         python-version: '3.12'
     - name: Verify planned revision and tree
       run: python tools/ci/product_plan.py check
-    - name: Install test runner
-      run: python -m pip install pytest
+    - name: Install pinned portable pytest runner
+      run: python -m pip install -r ci/portable-pytest-requirements.txt
+    - name: Collect and partition the full portable inventory
+      id: nw53-seal
+      run: python -m tools.ci.portable_lane prepare --output build/nw53-prepare
+    - name: Upload immutable portable portable-prep
+      id: nw53-upload
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ steps.nw53-seal.outputs.name }}
+        path: build/nw53-prepare/
+        if-no-files-found: error
+        retention-days: 7
+    - name: Attest portable upload portable-prep ${{ github.run_id }} ${{ github.run_attempt }} ${{ steps.nw53-upload.outputs.artifact-id }} ${{ steps.nw53-upload.outputs.artifact-digest }} ${{ steps.nw53-seal.outputs.payload_sha }}
+      run: test -n "$ARTIFACT_ID" && test -n "$ARCHIVE_SHA" && test -n "$PAYLOAD_SHA"
+      env:
+        ARTIFACT_ID: ${{ steps.nw53-upload.outputs.artifact-id }}
+        ARCHIVE_SHA: ${{ steps.nw53-upload.outputs.artifact-digest }}
+        PAYLOAD_SHA: ${{ steps.nw53-seal.outputs.payload_sha }}
+  portable-debris:
+    needs: [plan, portable-prep]
+    if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['portable-contracts'] && needs.plan.outputs.portable-mode == 'v2'
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/ci-portable-shard.yml
+    with:
+      role: portable-debris
+      plan: ${{ needs.plan.outputs.plan }}
+      producers: ${{ toJSON(needs) }}
+      historical_source: ${{ inputs.source != '' }}
+
+  portable-theta:
+    needs: [plan, portable-prep]
+    if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['portable-contracts'] && needs.plan.outputs.portable-mode == 'v2'
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/ci-portable-shard.yml
+    with:
+      role: portable-theta
+      plan: ${{ needs.plan.outputs.plan }}
+      producers: ${{ toJSON(needs) }}
+      historical_source: ${{ inputs.source != '' }}
+
+  portable-stairwell:
+    needs: [plan, portable-prep]
+    if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['portable-contracts'] && needs.plan.outputs.portable-mode == 'v2'
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/ci-portable-shard.yml
+    with:
+      role: portable-stairwell
+      plan: ${{ needs.plan.outputs.plan }}
+      producers: ${{ toJSON(needs) }}
+      historical_source: ${{ inputs.source != '' }}
+
+  portable-ancillary:
+    needs: [plan]
+    if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['portable-contracts'] && needs.plan.outputs.portable-mode == 'v2'
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    env:
+      PLAN: ${{ needs.plan.outputs.plan }}
+      CI_REVISION: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Verify planned revision and tree
+      run: python tools/ci/product_plan.py check
+    - name: Detect effective Linux build CPU allocation
+      shell: bash
+      env:
+        LEGACY_SOURCE: ${{ inputs.source != '' }}
+      run: |
+        if [[ -f tools/ci/runner_budget.py ]]; then
+          python tools/ci/runner_budget.py --github-env
+        elif [[ "$LEGACY_SOURCE" != "true" ]]; then
+          echo "::error::Missing current runner allocation helper"
+          exit 1
+        else
+          echo "Historical exact-source build budget: 2 slots"
+        fi
+    - name: Install pinned portable pytest runner
+      run: python -m pip install -r ci/portable-pytest-requirements.txt
     - name: Compile PackagePlayer portability target
       run: |
         cmake -S . -B build/host-player -DCMAKE_BUILD_TYPE=Release -DNW_ENFORCE_PINNED_TOOLCHAIN=OFF
-        cmake --build build/host-player --target nw_package_player_host_compile --parallel 2
-    - name: Build NW-06 native capability checker
-      run: |
-        cmake --build build/host-player --target nw06_capability_check --parallel 2
-    - name: Run full portable collection exactly once
-      run: python tools/ci/portable_tests.py
+        cmake --build build/host-player --target nw_package_player_host_compile
     - name: Run NW-03 package/oracle/lowering contract checks
       run: python tools/verify_nw03.py --mode ContractsOnly --summary-json "$RUNNER_TEMP/nw03-contracts.json"
     - name: Run NW-04 package-player contract checks
@@ -198,7 +312,7 @@ jobs:
     - name: Configure NW-07 frozen host compile gate
       run: cmake -S . -B build/nw07-frozen-host -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel -DNW_BUILD_PROFILE=release -DNW_ENFORCE_PINNED_TOOLCHAIN=OFF
     - name: Compile exact NW-07 frozen host path
-      run: cmake --build build/nw07-frozen-host --target nw07_frozen_host_compile --parallel 2
+      run: cmake --build build/nw07-frozen-host --target nw07_frozen_host_compile
     - name: Run NW-07 ContractsOnly verification
       run: python tools/verify_nw07.py --mode ContractsOnly --summary-json "$RUNNER_TEMP/nw07-contracts.json"
     - name: Run NW-08 ContractsOnly verification
@@ -262,12 +376,6 @@ jobs:
       run: |
         python tools/schema_validator.py
         python tools/nw11_verify.py self-check
-    - uses: actions/upload-artifact@v4
-      with:
-        name: portable-contract-evidence
-        path: build/ci-portable/
-        if-no-files-found: error
-        retention-days: 7
     - name: Verify pinned catalog regeneration and clean-room boundary
       run: |
         reference="$RUNNER_TEMP/fr-public-nw13"
@@ -293,6 +401,221 @@ jobs:
           git -C "$reference" show "$pin:$source_dir/$doc" > "$submodule/$source_dir/$doc"
         done
         node --test tools/nw20/*.test.mjs
+    - name: Attest portable ancillary ${{ github.run_id }} ${{ github.run_attempt }}
+      run: python tools/ci/product_plan.py check
+  portable-contracts:
+    needs:
+    - plan
+    - portable-ancillary
+    - portable-prep
+    - portable-debris
+    - portable-theta
+    - portable-stairwell
+    if: always() && !cancelled() && needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['portable-contracts']
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    env:
+      PLAN: ${{ needs.plan.outputs.plan }}
+      CI_REVISION: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+    outputs:
+      receipt: ${{ steps.receipt.outputs.receipt }}
+      upload_id: ${{ steps.nw53-upload.outputs.artifact-id }}
+      archive_sha: ${{ steps.nw53-upload.outputs.artifact-digest }}
+      payload_sha: ${{ steps.nw53-seal.outputs.bundle }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Verify planned revision and tree
+      run: python tools/ci/product_plan.py check
+    - name: Detect effective Linux build CPU allocation
+      shell: bash
+      env:
+        LEGACY_SOURCE: ${{ inputs.source != '' }}
+      run: |
+        if [[ -f tools/ci/runner_budget.py ]]; then
+          python tools/ci/runner_budget.py --github-env
+        elif [[ "$LEGACY_SOURCE" != "true" ]]; then
+          echo "::error::Missing current runner allocation helper"
+          exit 1
+        else
+          echo "Historical exact-source build budget: 2 slots"
+        fi
+    - name: Install test runner
+      if: needs.plan.outputs.portable-mode == 'v1'
+      run: python -m pip install pytest
+    - name: Compile PackagePlayer portability target
+      if: needs.plan.outputs.portable-mode == 'v1'
+      run: |
+        cmake -S . -B build/host-player -DCMAKE_BUILD_TYPE=Release -DNW_ENFORCE_PINNED_TOOLCHAIN=OFF
+        cmake --build build/host-player --target nw_package_player_host_compile
+    - name: Build NW-06 native capability checker
+      if: needs.plan.outputs.portable-mode == 'v1'
+      run: |
+        cmake --build build/host-player --target nw06_capability_check
+    - name: Run full portable collection exactly once
+      if: needs.plan.outputs.portable-mode == 'v1'
+      run: python tools/ci/portable_tests.py
+    - name: Run NW-03 package/oracle/lowering contract checks
+      if: needs.plan.outputs.portable-mode == 'v1'
+      run: python tools/verify_nw03.py --mode ContractsOnly --summary-json "$RUNNER_TEMP/nw03-contracts.json"
+    - name: Run NW-04 package-player contract checks
+      if: needs.plan.outputs.portable-mode == 'v1'
+      run: python tools/verify_nw04.py --mode ContractsOnly --summary-json "$RUNNER_TEMP/nw04-contracts.json"
+    - name: Run NW-05 typed-graph optimisation, scheduling and export closure checks
+      if: needs.plan.outputs.portable-mode == 'v1'
+      run: python tools/verify_nw05.py --mode ContractsOnly --summary-json "$RUNNER_TEMP/nw05-contracts.json"
+    - name: Run NW-01 ContractsOnly verification
+      if: needs.plan.outputs.portable-mode == 'v1'
+      run: python tools/verify_nw01.py --mode ContractsOnly
+    - name: Configure NW-07 frozen host compile gate
+      if: needs.plan.outputs.portable-mode == 'v1'
+      run: cmake -S . -B build/nw07-frozen-host -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel -DNW_BUILD_PROFILE=release -DNW_ENFORCE_PINNED_TOOLCHAIN=OFF
+    - name: Compile exact NW-07 frozen host path
+      if: needs.plan.outputs.portable-mode == 'v1'
+      run: cmake --build build/nw07-frozen-host --target nw07_frozen_host_compile
+    - name: Run NW-07 ContractsOnly verification
+      if: needs.plan.outputs.portable-mode == 'v1'
+      run: python tools/verify_nw07.py --mode ContractsOnly --summary-json "$RUNNER_TEMP/nw07-contracts.json"
+    - name: Run NW-08 ContractsOnly verification
+      if: needs.plan.outputs.portable-mode == 'v1'
+      run: python tools/verify_nw08.py --mode ContractsOnly --summary-json "$RUNNER_TEMP/nw08-contracts.json"
+    - name: Regenerate deterministic contract evidence twice
+      if: needs.plan.outputs.portable-mode == 'v1'
+      env:
+        NODEWERK_NW03_TEST_DIGEST: '1'
+      run: |
+        python tools/nw10_evidence.py --output-dir build/nw10-evidence-a
+        python tools/nw10_evidence.py --output-dir build/nw10-evidence-b
+    - name: Parse NW-10 evidence publisher PowerShell
+      if: needs.plan.outputs.portable-mode == 'v1'
+      shell: pwsh
+      run: |
+        $failed = $false
+        foreach ($path in @(
+          "tools/nw10/run-correctness-evidence.ps1",
+          "tools/nw10/publish-system-evidence.ps1"
+        )) {
+          $tokens = $null
+          $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path $path).Path,
+            [ref]$tokens,
+            [ref]$errors
+          )
+          if ($errors.Count -gt 0) {
+            foreach ($parseError in $errors) {
+              Write-Error (
+                "PowerShell parse failed for " + $path +
+                " line " + $parseError.Extent.StartLineNumber +
+                " col " + $parseError.Extent.StartColumnNumber +
+                ": " + $parseError.Message
+              )
+            }
+            $failed = $true
+          }
+        }
+        if ($failed) { exit 1 }
+    - name: Verify deterministic contract evidence regeneration
+      if: needs.plan.outputs.portable-mode == 'v1'
+      run: |
+        python - <<'PY'
+        from pathlib import Path
+        names = (
+            "compact-proof.v1.json",
+            "intro-profile.v1.json",
+            "evidence-status.v1.json",
+            "proof-export-report.v1.json",
+            "intro-export-report.v1.json",
+            "common-artifact-correctness.v1.json",
+            "system-validation.v1.json",
+        )
+        for name in names:
+            first = Path("build/nw10-evidence-a") / name
+            second = Path("build/nw10-evidence-b") / name
+            assert first.read_bytes() == second.read_bytes(), f"{name} regeneration is not deterministic"
+        print("NW-10 contract evidence regenerates byte-identically")
+        PY
+    - name: Compile NW-11 Python implementation
+      if: needs.plan.outputs.portable-mode == 'v1'
+      run: python -m compileall -q tools/nw11_contract.py tools/nw11_capability.py tools/nw11_experiment.py tools/nw11_bundle.py tools/nw11_evidence.py tools/nw11_followup.py tools/nw11_build_bundle.py tools/nw11_verify.py tools/nw11_graph_scene.py tools/nw11_toolchain_identity.py tools/nw11_shader_payloads.py tools/nw11_pe_dependencies.py tools/nw11_pack_python_runtime.py tools/hardware_evidence_host.py tools/hardware_evidence_devices.py tools/validation_gpu_telemetry.py tools/validation_cold_start.py tools/gpu_experiment_measurements.py tools/validation_errors.py tools/nw11_production_binding.py tools/nw11/validate-device.py tools/nw11/collect-evidence.py tools/nw11/compare-captures.py
+    - name: Validate schemas and tracked evidence state
+      if: needs.plan.outputs.portable-mode == 'v1'
+      run: |
+        python tools/schema_validator.py
+        python tools/nw11_verify.py self-check
+    - uses: actions/upload-artifact@v4
+      if: needs.plan.outputs.portable-mode == 'v1'
+      with:
+        name: portable-contract-evidence
+        path: build/ci-portable/
+        if-no-files-found: error
+        retention-days: 7
+    - name: Verify pinned catalog regeneration and clean-room boundary
+      if: needs.plan.outputs.portable-mode == 'v1'
+      run: |
+        reference="$RUNNER_TEMP/fr-public-nw13"
+        git clone --filter=blob:none --no-checkout https://github.com/farbrausch/fr_public.git "$reference"
+        git -C "$reference" -c core.autocrlf=false checkout --detach 8c8f82c2ae01133370e649bbc05916e7aceecadd
+        python tools/operator_catalog.py check --reference-root "$reference"
+    - uses: actions/setup-node@v4
+      if: needs.plan.outputs.portable-mode == 'v1' && fromJSON(needs.plan.outputs.plan).nw20_reference
+      with:
+        node-version: '24'
+    - name: Verify NW-20 reference evidence against the pinned source
+      if: needs.plan.outputs.portable-mode == 'v1' && fromJSON(needs.plan.outputs.plan).nw20_reference
+      shell: bash
+      run: |
+        set -euo pipefail
+        reference="$RUNNER_TEMP/fr-public-nw13"
+        submodule=references/farbrausch/fr_public
+        pin=$(git rev-parse "HEAD:$submodule")
+        test "$pin" = "$(git -C "$reference" rev-parse HEAD)"
+        source_dir=altona_wz4/demos/the_cube
+        mkdir -p "$submodule/$source_dir"
+        for doc in fr-062_party.wz4 fr-062_texts_kb.wz4; do
+          git -C "$reference" show "$pin:$source_dir/$doc" > "$submodule/$source_dir/$doc"
+        done
+        node --test tools/nw20/*.test.mjs
+    - name: Install pinned portable pytest runner
+      if: needs.plan.outputs.portable-mode == 'v2'
+      run: python -m pip install -r ci/portable-pytest-requirements.txt
+    - name: Authenticate exact current-attempt portable producers before downloads
+      if: needs.plan.outputs.portable-mode == 'v2'
+      id: nw53-transfer
+      run: python -m tools.ci.portable_transfer --mode shards --output build/nw53-lanes
+      env:
+        PORTABLE_NEEDS: ${{ toJSON(needs) }}
+        GH_TOKEN: ${{ github.token }}
+    - name: Independently recollect, aggregate and verify portable proof
+      if: needs.plan.outputs.portable-mode == 'v2'
+      id: nw53-seal
+      run: python -m tools.ci.portable_lane aggregate --input build/nw53-lanes --output build/nw53-aggregate
+      env:
+        PORTABLE_PRODUCERS: ${{ steps.nw53-transfer.outputs.producers }}
+    - name: Upload immutable portable portable-contracts
+      if: needs.plan.outputs.portable-mode == 'v2'
+      id: nw53-upload
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw53-portable-contracts-${{ github.run_id }}-${{ github.run_attempt }}-${{ fromJSON(needs.plan.outputs.plan).id }}
+        path: build/nw53-aggregate/
+        if-no-files-found: error
+        retention-days: 7
+    - name: Attest portable upload portable-contracts ${{ github.run_id }} ${{ github.run_attempt }} ${{ steps.nw53-upload.outputs.artifact-id }} ${{ steps.nw53-upload.outputs.artifact-digest }} ${{ steps.nw53-seal.outputs.bundle }}
+      if: needs.plan.outputs.portable-mode == 'v2'
+      run: test -n "$ARTIFACT_ID" && test -n "$ARCHIVE_SHA" && test -n "$PAYLOAD_SHA"
+      env:
+        ARTIFACT_ID: ${{ steps.nw53-upload.outputs.artifact-id }}
+        ARCHIVE_SHA: ${{ steps.nw53-upload.outputs.artifact-digest }}
+        PAYLOAD_SHA: ${{ steps.nw53-seal.outputs.bundle }}
     - name: Record exact-source completion
       run: python tools/ci/product_plan.py receipt --job portable-contracts
       id: receipt
@@ -415,7 +738,12 @@ jobs:
       if: fromJSON(needs.plan.outputs.plan).release_template || !fromJSON(needs.plan.outputs.plan).cube_player
       shell: pwsh
       run: |
-        cmake --build --preset nw07-release --target nw_procedural_image_player --parallel 2
+        $additionalTargets = @()
+        $plan = $env:PLAN | ConvertFrom-Json
+        if ($plan.hosted_render_policy -eq 'bounded-v1' -and ($plan.groups.studio -or $plan.groups.geometry -or $plan.groups.compact -or $plan.groups.film -or $plan.groups.reconstruction)) {
+          $additionalTargets += "nw_graph_cli"
+        }
+        cmake --build --preset nw07-release --target nw_procedural_image_player @additionalTargets
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         $template = Join-Path $PWD "build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe"
         if (-not (Test-Path $template -PathType Leaf)) {
@@ -425,13 +753,22 @@ jobs:
         "NW08A_PLAYER_TEMPLATE=$template" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
         "NW08A_DXC_EXE=$((Get-Command dxc.exe -ErrorAction Stop).Source)" |
           Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+    - name: Build shared canonical graph digest CLI once
+      if: fromJSON(needs.plan.outputs.plan).hosted_render_policy == 'bounded-v1' && (fromJSON(needs.plan.outputs.plan).groups.studio || fromJSON(needs.plan.outputs.plan).groups.geometry || fromJSON(needs.plan.outputs.plan).groups.compact || fromJSON(needs.plan.outputs.plan).groups.film || fromJSON(needs.plan.outputs.plan).groups.reconstruction)
+      shell: pwsh
+      run: |
+        if (-not (Test-Path "build/nw07-release/nw_graph_cli.exe" -PathType Leaf)) {
+          throw "Shared canonical graph digest CLI missing from release build"
+        }
     - name: Stage shared release template and generated shader headers
       run: python tools/ci/release_inputs.py stage build/nw07-release build/ci-release-template
-      if: (fromJSON(needs.plan.outputs.plan).groups.studio || fromJSON(needs.plan.outputs.plan).groups.geometry || fromJSON(needs.plan.outputs.plan).groups.compact || fromJSON(needs.plan.outputs.plan).groups.film)
+      env:
+        NW_CI_SHARED_DIGEST_REQUIRED: ${{ fromJSON(needs.plan.outputs.plan).hosted_render_policy == 'bounded-v1' }}
+      if: (fromJSON(needs.plan.outputs.plan).groups.studio || fromJSON(needs.plan.outputs.plan).groups.geometry || fromJSON(needs.plan.outputs.plan).groups.compact || fromJSON(needs.plan.outputs.plan).groups.film || fromJSON(needs.plan.outputs.plan).groups.reconstruction)
     - name: Seal release-template payload
       run: python tools/ci/payload.py seal release-template "build/ci-release-template"
       id: release_input
-      if: (fromJSON(needs.plan.outputs.plan).groups.studio || fromJSON(needs.plan.outputs.plan).groups.geometry || fromJSON(needs.plan.outputs.plan).groups.compact || fromJSON(needs.plan.outputs.plan).groups.film)
+      if: (fromJSON(needs.plan.outputs.plan).groups.studio || fromJSON(needs.plan.outputs.plan).groups.geometry || fromJSON(needs.plan.outputs.plan).groups.compact || fromJSON(needs.plan.outputs.plan).groups.film || fromJSON(needs.plan.outputs.plan).groups.reconstruction)
     - uses: actions/upload-artifact@v4
       with:
         name: ${{ format('release-template-{0}-{1}-{2}', github.run_attempt, fromJSON(needs.plan.outputs.plan).id, steps.release_input.outputs.digest) }}
@@ -439,19 +776,19 @@ jobs:
         if-no-files-found: error
         retention-days: 7
       id: uploaded_release_input
-      if: (fromJSON(needs.plan.outputs.plan).groups.studio || fromJSON(needs.plan.outputs.plan).groups.geometry || fromJSON(needs.plan.outputs.plan).groups.compact || fromJSON(needs.plan.outputs.plan).groups.film)
+      if: (fromJSON(needs.plan.outputs.plan).groups.studio || fromJSON(needs.plan.outputs.plan).groups.geometry || fromJSON(needs.plan.outputs.plan).groups.compact || fromJSON(needs.plan.outputs.plan).groups.film || fromJSON(needs.plan.outputs.plan).groups.reconstruction)
     - name: Ready release-template ${{ fromJSON(needs.plan.outputs.plan).id }} ${{ steps.uploaded_release_input.outputs.artifact-id }} ${{ steps.release_input.outputs.digest }}
       run: python tools/ci/product_plan.py check
-      if: (fromJSON(needs.plan.outputs.plan).groups.studio || fromJSON(needs.plan.outputs.plan).groups.geometry || fromJSON(needs.plan.outputs.plan).groups.compact || fromJSON(needs.plan.outputs.plan).groups.film)
+      if: (fromJSON(needs.plan.outputs.plan).groups.studio || fromJSON(needs.plan.outputs.plan).groups.geometry || fromJSON(needs.plan.outputs.plan).groups.compact || fromJSON(needs.plan.outputs.plan).groups.film || fromJSON(needs.plan.outputs.plan).groups.reconstruction)
     - name: Configure NW-11 command paths and build the capability probe
       shell: pwsh
       run: |
         $cl = (Get-Command cl.exe -ErrorAction Stop).Source
         cmake -S src/nw11 -B build/nw13-probe -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_CXX_COMPILER=$cl"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        cmake --build build/nw13-probe --target nw11_capability_probe --parallel 2
+        cmake --build build/nw13-probe --target nw11_capability_probe
         exit $LASTEXITCODE
-      if: fromJSON(needs.plan.outputs.plan).groups.gpu == false && (fromJSON(needs.plan.outputs.plan).groups.film || fromJSON(needs.plan.outputs.plan).delivery == 'film-native' || fromJSON(needs.plan.outputs.plan).delivery == 'film-inspection')
+      if: fromJSON(needs.plan.outputs.plan).hosted_render_policy != 'bounded-v1' && (fromJSON(needs.plan.outputs.plan).groups.gpu == false && (fromJSON(needs.plan.outputs.plan).groups.film || fromJSON(needs.plan.outputs.plan).delivery == 'film-native' || fromJSON(needs.plan.outputs.plan).delivery == 'film-inspection'))
     - name: Stage shared local capability probe for film consumer
       shell: pwsh
       run: |
@@ -459,11 +796,11 @@ jobs:
         if ($probes.Count -ne 1) { throw "Expected one local capability probe" }
         New-Item -ItemType Directory -Force build/ci-local-capability-probe | Out-Null
         Copy-Item $probes[0].FullName build/ci-local-capability-probe/nw11_capability_probe.exe
-      if: fromJSON(needs.plan.outputs.plan).groups.gpu == false && fromJSON(needs.plan.outputs.plan).groups.film
+      if: fromJSON(needs.plan.outputs.plan).hosted_render_policy != 'bounded-v1' && fromJSON(needs.plan.outputs.plan).groups.gpu == false && fromJSON(needs.plan.outputs.plan).groups.film
     - name: Seal local-capability-probe payload
       run: python tools/ci/payload.py seal local-capability-probe "build/ci-local-capability-probe"
       id: local_probe
-      if: fromJSON(needs.plan.outputs.plan).groups.gpu == false && fromJSON(needs.plan.outputs.plan).groups.film
+      if: fromJSON(needs.plan.outputs.plan).hosted_render_policy != 'bounded-v1' && fromJSON(needs.plan.outputs.plan).groups.gpu == false && fromJSON(needs.plan.outputs.plan).groups.film
     - uses: actions/upload-artifact@v4
       with:
         name: ${{ format('local-capability-probe-{0}-{1}-{2}', github.run_attempt, fromJSON(needs.plan.outputs.plan).id, steps.local_probe.outputs.digest) }}
@@ -471,10 +808,10 @@ jobs:
         if-no-files-found: error
         retention-days: 7
       id: uploaded_local_probe
-      if: fromJSON(needs.plan.outputs.plan).groups.gpu == false && fromJSON(needs.plan.outputs.plan).groups.film
+      if: fromJSON(needs.plan.outputs.plan).hosted_render_policy != 'bounded-v1' && fromJSON(needs.plan.outputs.plan).groups.gpu == false && fromJSON(needs.plan.outputs.plan).groups.film
     - name: Ready local-capability-probe ${{ fromJSON(needs.plan.outputs.plan).id }} ${{ steps.uploaded_local_probe.outputs.artifact-id }} ${{ steps.local_probe.outputs.digest }}
       run: python tools/ci/product_plan.py check
-      if: fromJSON(needs.plan.outputs.plan).groups.gpu == false && fromJSON(needs.plan.outputs.plan).groups.film
+      if: fromJSON(needs.plan.outputs.plan).hosted_render_policy != 'bounded-v1' && fromJSON(needs.plan.outputs.plan).groups.gpu == false && fromJSON(needs.plan.outputs.plan).groups.film
     - name: Export both real production artifacts and compare SHA-256 and dependencies
       shell: pwsh
       run: |
@@ -509,19 +846,19 @@ jobs:
         if ($env:NATIVE_CPU_REFERENCE -eq 'true') { $referenceMode = @() }
         python tools/ci/profile_command.py tools/ci/native_production.py native --template build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe --dxc (Get-Command dxc.exe).Source --revision $env:CI_REVISION @referenceMode
         exit $LASTEXITCODE
-      if: fromJSON(needs.plan.outputs.plan).groups.native
+      if: ${{ !fromJSON(needs.plan.outputs.plan).jobs['windows-production-native'] && (fromJSON(needs.plan.outputs.plan).groups.native) }}
       env:
         NATIVE_CPU_REFERENCE: ${{ inputs.native_cpu_reference && github.event_name == 'workflow_dispatch' && inputs.delivery == 'film-native' }}
         # Ordinary '1' and '2' share the pinned helper and two Ninja jobs per build.
         # Preserve the older delivery checkout's supported serial value.
-        NW18_NATIVE_PRODUCTION_WORKERS: ${{ fromJSON(needs.plan.outputs.plan).delivery != 'none' && '1' || (github.event_name == 'workflow_dispatch' && inputs.delivery == '' && inputs.native_production_workers) || '2' }}
-        NW18_NATIVE_BUILD_JOBS: ${{ fromJSON(needs.plan.outputs.plan).delivery != 'none' && 'legacy' || (github.event_name == 'workflow_dispatch' && inputs.source == '' && inputs.delivery == '' && inputs.native_build_jobs) || '2' }}
+        NW18_NATIVE_PRODUCTION_WORKERS: ${{ fromJSON(needs.plan.outputs.plan).delivery != 'none' && '1' || (github.event_name == 'workflow_dispatch' && inputs.delivery == '' && inputs.native_production_workers) || 'auto' }}
+        NW18_NATIVE_BUILD_JOBS: ${{ fromJSON(needs.plan.outputs.plan).delivery != 'none' && 'legacy' || (github.event_name == 'workflow_dispatch' && inputs.source == '' && inputs.delivery == '' && inputs.native_build_jobs) || 'auto' }}
     - name: Prove native 1440p headless readback against independent ray controls
       shell: pwsh
       run: python tools/ci/profile_command.py tools/film_readback.py --out build/scalable-readback --template build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe --dxc (Get-Command dxc.exe).Source --revision $env:CI_REVISION
-      if: fromJSON(needs.plan.outputs.plan).groups.film && fromJSON(needs.plan.outputs.plan).groups.native
+      if: ${{ (!fromJSON(needs.plan.outputs.plan).jobs['windows-production-native'] && (fromJSON(needs.plan.outputs.plan).groups.film && fromJSON(needs.plan.outputs.plan).groups.native)) && fromJSON(needs.plan.outputs.plan).hosted_render_policy != 'bounded-v1' }}
     - uses: actions/upload-artifact@v4
-      if: fromJSON(needs.plan.outputs.plan).groups.film && fromJSON(needs.plan.outputs.plan).groups.native
+      if: ${{ (!fromJSON(needs.plan.outputs.plan).jobs['windows-production-native'] && (fromJSON(needs.plan.outputs.plan).groups.film && fromJSON(needs.plan.outputs.plan).groups.native)) && fromJSON(needs.plan.outputs.plan).hosted_render_policy != 'bounded-v1' }}
       with:
         name: scalable-readback
         path: build/scalable-readback/evidence.json
@@ -541,7 +878,7 @@ jobs:
         $assets = Join-Path $PWD 'build/cube-assets'
         cmake --preset nw07-release -DNW_ENFORCE_PINNED_TOOLCHAIN=ON -DNW_BUILD_AUDIO=ON "-DNW_CUBE_ASSETS=$assets"
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
-        cmake --build --preset nw07-release --target nw_cube_player --parallel 2
+        cmake --build --preset nw07-release --target nw_cube_player
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
         $player = Join-Path $PWD 'build/nw07-release/nw_cube_player.exe'
         & $player --verify-assets
@@ -578,7 +915,7 @@ jobs:
         $cubeTargets = @('nw_cube_player','nw_cube_player_1440p','nw_cube_player_2160p')
         python tools/ci/profile_command.py --exec cube-configure cmake --preset nw07-release -DNW_ENFORCE_PINNED_TOOLCHAIN=ON -DNW_BUILD_AUDIO=ON @argsForAssets
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
-        python tools/ci/profile_command.py --exec cube-shared-build cmake --build --preset nw07-release --target @cubeTargets --parallel 2
+        python tools/ci/profile_command.py --exec cube-shared-build cmake --build --preset nw07-release --target @cubeTargets
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
         foreach ($renderProfile in ($env:PLAN | ConvertFrom-Json).cube_target.profiles) {
           $suffix = if ($renderProfile -eq '1080p') { '' } else { "_$renderProfile" }
@@ -635,7 +972,7 @@ jobs:
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
         cmake --preset nw07-release -DNW_ENFORCE_PINNED_TOOLCHAIN=ON -DNW_BUILD_AUDIO=ON "-DNW21_PROBE_2160P=$assets"
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
-        cmake --build --preset nw07-release --target nw_cube_probe_2160p --parallel 2
+        cmake --build --preset nw07-release --target nw_cube_probe_2160p
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
         python tools/nw21_whole_uhd_batch.py seal --assets $assets --exe build/nw07-release/nw_cube_probe_2160p.exe --bundle $bundle --revision $env:CI_REVISION
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -671,14 +1008,14 @@ jobs:
     - name: Seal native-common payload
       run: python tools/ci/payload.py seal native-common "build/current-production"
       id: product
-      if: fromJSON(needs.plan.outputs.plan).groups.native
+      if: ${{ !fromJSON(needs.plan.outputs.plan).jobs['windows-production-native'] && (fromJSON(needs.plan.outputs.plan).groups.native) }}
     - uses: actions/upload-artifact@v4
       with:
         name: current-production-${{ fromJSON(needs.plan.outputs.plan).revision }}
         path: build/current-production/
         if-no-files-found: error
         retention-days: 7
-      if: fromJSON(needs.plan.outputs.plan).groups.native
+      if: ${{ !fromJSON(needs.plan.outputs.plan).jobs['windows-production-native'] && (fromJSON(needs.plan.outputs.plan).groups.native) }}
     - name: Validate and stage the one optional NW-21 six-cue native UHD batch
       if: github.event_name == 'pull_request' && github.event.pull_request.number == 70 && github.repository == 'Bateriusz/nodewerk' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'nw21/native-cube-resolution-profiles' && github.event.pull_request.head.sha == '62e1b9e7d915bb216b54a5f587845b7b2b5496e3' && fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
       env:
@@ -817,7 +1154,7 @@ jobs:
       run: cmake --preset nw07-diagnostics -DNW_ENFORCE_PINNED_TOOLCHAIN=ON
       if: fromJSON(needs.plan.outputs.plan).groups.canonical
     - name: Build diagnostic capture sibling
-      run: cmake --build --preset nw07-diagnostics --target nw_procedural_image_player --parallel 2
+      run: cmake --build --preset nw07-diagnostics --target nw_procedural_image_player
       if: fromJSON(needs.plan.outputs.plan).groups.canonical
     - uses: actions/upload-artifact@v4
       with:
@@ -901,7 +1238,7 @@ jobs:
       run: |
         python tools/ci/profile_command.py --exec nw23-configure cmake --preset nw07-release -DNW_ENFORCE_PINNED_TOOLCHAIN=ON -DNW_BUILD_AUDIO=ON "-DNW23_CUBE_DXR_ASSETS=$PWD/build/cube-nw23-dxr-assets"
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
-        python tools/ci/profile_command.py --exec nw23-link cmake --build --preset nw07-release --target nw_cube_dxr_compare_2160p --parallel 2
+        python tools/ci/profile_command.py --exec nw23-link cmake --build --preset nw07-release --target nw_cube_dxr_compare_2160p
         exit $LASTEXITCODE
     - name: Require exact UHD assets and the bounded native WARP Auto fallback
       shell: pwsh
@@ -973,57 +1310,45 @@ jobs:
     - name: Install test runner
       run: python -m pip install pytest
     - name: Check real Windows diagnostic and historical command behavior
-      if: inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).groups.compact
+      if: ${{ !fromJSON(needs.plan.outputs.plan).jobs['windows-authoring-compact'] && (inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).groups.compact) }}
       run: python -m pytest -q tests/test_ci_diagnostic_command.py tests/test_ci_workflow_separation.py::test_historical_diagnostic_prefix_runs_the_original_command
     - uses: ./.github/actions/windows-build
     - name: Configure NW-07 release build
       run: cmake --preset nw07-release -DNW_ENFORCE_PINNED_TOOLCHAIN=ON
-    - name: Locate authenticated release-template
-      run: python tools/ci/wait_oracle.py release-template
-      id: release_ready
-      env:
-        GH_TOKEN: ${{ github.token }}
-    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-      with:
-        path: build/ci-release-template
-        artifact-ids: ${{ steps.release_ready.outputs.id }}
-        merge-multiple: true
-      name: Download authenticated release-template by immutable artifact ID
-    - name: Verify release-template source, configuration and binary hash
-      shell: bash
-      run: python tools/ci/payload.py verify release-template "build/ci-release-template" --expected "$EXPECTED"
-      env:
-        EXPECTED: ${{ steps.release_ready.outputs.digest }}
-    - name: Install authenticated release inputs into locally configured build root
-      run: python tools/ci/release_inputs.py install build/nw07-release build/ci-release-template
-    - name: Locate imported release template and exact local DXC
+    - name: Build generic and frozen package-player fixtures
       shell: pwsh
+      env:
+        NW_CI_CURRENT_BUILD_SCHEDULE: ${{ inputs.source == '' && fromJSON(needs.plan.outputs.plan).hosted_render_policy == 'bounded-v1' }}
       run: |
-        $template = (Resolve-Path "build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe").Path
-        "NW08A_PLAYER_TEMPLATE=$template" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-        "NW08A_DXC_EXE=$((Get-Command dxc.exe -ErrorAction Stop).Source)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-    - name: Export and natively validate public Bunt profiles and spatial raster source
-      if: inputs.delivery == ''
-      run: python -m pytest -q tests/test_ci_production_distribution.py::test_real_windows_bunt_three_profile_export_and_native_reader tests/test_nw06_raster_spatial_source.py::test_real_windows_spatial_studio_export_and_native_reader
-    - name: Build the frozen runtime inputs and native authoring host
-      shell: pwsh
-      run: |
-        # The authoring host is intentionally separate and diagnostic, but it
-        # still uses the pinned MSVC toolchain so its PackagePlayer overlay and
-        # host executable have one compatible Windows ABI/runtime model.
-        $repoRoot = (Resolve-Path .).Path
-        $runtimeBuild = (Resolve-Path build/nw07-release).Path
-        $toolchain = (Resolve-Path cmake/toolchains/msvc-x64.cmake).Path
-        cmake -S src/studio -B build/nw08-studio -G Ninja `
-          -DCMAKE_BUILD_TYPE=Debug `
-          -DNW_BUILD_PROFILE=dev `
-          "-DCMAKE_TOOLCHAIN_FILE=$toolchain" `
-          "-DNW_STUDIO_ROOT=$repoRoot" `
-          "-DNW_STUDIO_RUNTIME_BUILD_DIR=$runtimeBuild"
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        cmake --build build/nw08-studio --target nodewerk-studio-preview --parallel 2
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      if: fromJSON(needs.plan.outputs.plan).groups.studio
+        if ($env:NW_CI_CURRENT_BUILD_SCHEDULE -eq "true") {
+          python tools/ci/independent_builds.py package-fixtures
+          exit $LASTEXITCODE
+        }
+        # Mirror the nw07-release preset's pinned MSVC toolchain and release
+        # cache settings; without the toolchain file the bootstrapped runner
+        # selects clang++ and links forbidden dynamic MSVC runtime imports.
+        $toolchain = Join-Path $PWD "cmake/toolchains/msvc-x64.cmake"
+        foreach ($mode in @("generic", "frozen")) {
+          $frozen = if ($mode -eq "frozen") { "ON" } else { "OFF" }
+          cmake -S . -B "build/nw08a-$mode" -G Ninja `
+            "-DCMAKE_TOOLCHAIN_FILE=$toolchain" `
+            -DCMAKE_BUILD_TYPE=MinSizeRel `
+            -DNW_BUILD_PROFILE=release `
+            -DNW_ENFORCE_PINNED_TOOLCHAIN=ON `
+            -DNW_ENABLE_CRT_ELIMINATION_EXPERIMENT=OFF `
+            -DNW_USE_INBOX_UCRT=ON `
+            -DNW07_CAPTURE_CONTROLS=OFF `
+            "-DNW05_FROZEN_EMBEDDED_SPECIALIZATION=$frozen"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build "build/nw08a-$mode" --target nw_package_player_fixture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $player = "build/nw08a-$mode/staging/package_player/nw_package_player_fixture.exe"
+          if (-not (Test-Path $player -PathType Leaf)) {
+            Write-Error "PackagePlayer fixture was not built: $player"
+            exit 1
+          }
+        }
+      if: fromJSON(needs.plan.outputs.plan).groups.geometry
     - name: Check out pinned public Streamline headers
       uses: actions/checkout@v4
       with:
@@ -1048,21 +1373,93 @@ jobs:
         $repoRoot = (Resolve-Path .).Path
         cmake -S . -B "$build/root" -G Ninja -DCMAKE_BUILD_TYPE=Debug -DNW_BUILD_PROFILE=dev "-DCMAKE_TOOLCHAIN_FILE=$toolchain" -DNW_ENFORCE_PINNED_TOOLCHAIN=ON -DNW_ENABLE_DLSS=ON "-DNW_STREAMLINE_INCLUDE_DIR=$sdkInclude"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        cmake --build "$build/root" --target nw_offline_shaders nw_offline_display_shader nw17_dlss_inputs nw17_dlss_output --parallel 2
+        cmake --build "$build/root" --target nw_offline_shaders nw_offline_display_shader nw17_dlss_inputs nw17_dlss_output
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         $runtimeBuild = (Resolve-Path "$build/root").Path
         cmake -S src/studio -B "$build/studio" -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel -DNW_BUILD_PROFILE=release "-DCMAKE_TOOLCHAIN_FILE=$toolchain" "-DNW_STUDIO_ROOT=$repoRoot" "-DNW_STUDIO_RUNTIME_BUILD_DIR=$runtimeBuild" -DNW_ENABLE_DLSS=ON "-DNW_STREAMLINE_INCLUDE_DIR=$sdkInclude"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        cmake --build "$build/studio" --target nodewerk-studio-preview --parallel 2
+        cmake --build "$build/studio" --target nodewerk-studio-preview
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      if: fromJSON(needs.plan.outputs.plan).groups.reconstruction
+    - name: Locate authenticated release-template
+      run: python tools/ci/wait_oracle.py release-template
+      id: release_ready
+      env:
+        GH_TOKEN: ${{ github.token }}
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        path: build/ci-release-template
+        artifact-ids: ${{ steps.release_ready.outputs.id }}
+        merge-multiple: true
+      name: Download authenticated release-template by immutable artifact ID
+    - name: Verify release-template source, configuration and binary hash
+      shell: bash
+      run: python tools/ci/payload.py verify release-template "build/ci-release-template" --expected "$EXPECTED"
+      env:
+        EXPECTED: ${{ steps.release_ready.outputs.digest }}
+    - name: Install authenticated release inputs into locally configured build root
+      run: python tools/ci/release_inputs.py install build/nw07-release build/ci-release-template
+      env:
+        NW_CI_SHARED_DIGEST_REQUIRED: ${{ fromJSON(needs.plan.outputs.plan).hosted_render_policy == 'bounded-v1' }}
+    - name: Locate imported release template and exact local DXC
+      shell: pwsh
+      run: &ci_compact_1 |
+        $template = (Resolve-Path "build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe").Path
+        "NW08A_PLAYER_TEMPLATE=$template" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+        "NW08A_DXC_EXE=$((Get-Command dxc.exe -ErrorAction Stop).Source)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+    - name: Export and natively validate public Bunt profiles and spatial raster source
+      if: fromJSON(needs.plan.outputs.plan).verification_policy != 'engine-only-v1' && (inputs.delivery == '')
+      run: python -m pytest -q tests/test_ci_production_distribution.py::test_real_windows_bunt_three_profile_export_and_native_reader tests/test_nw06_raster_spatial_source.py::test_real_windows_spatial_studio_export_and_native_reader
+    - name: Validate neutral spatial Studio export and native package admission
+      if: fromJSON(needs.plan.outputs.plan).verification_policy == 'engine-only-v1' && inputs.delivery == ''
+      run: python -m pytest -q tests/test_nw06_raster_spatial_source.py::test_real_windows_neutral_spatial_studio_export_and_native_reader
+    - name: Build the frozen runtime inputs and native authoring host
+      shell: pwsh
+      run: |
+        # The authoring host is intentionally separate and diagnostic, but it
+        # still uses the pinned MSVC toolchain so its PackagePlayer overlay and
+        # host executable have one compatible Windows ABI/runtime model.
+        $repoRoot = (Resolve-Path .).Path
+        $runtimeBuild = (Resolve-Path build/nw07-release).Path
+        $toolchain = (Resolve-Path cmake/toolchains/msvc-x64.cmake).Path
+        cmake -S src/studio -B build/nw08-studio -G Ninja `
+          -DCMAKE_BUILD_TYPE=Debug `
+          -DNW_BUILD_PROFILE=dev `
+          "-DCMAKE_TOOLCHAIN_FILE=$toolchain" `
+          "-DNW_STUDIO_ROOT=$repoRoot" `
+          "-DNW_STUDIO_RUNTIME_BUILD_DIR=$runtimeBuild"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        cmake --build build/nw08-studio --target nodewerk-studio-preview
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      if: fromJSON(needs.plan.outputs.plan).groups.studio
+    - name: Export and verify optional NW-17 Windows reconstruction artifacts
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $sdkRoot = (Resolve-Path build/ci-streamline-headers).Path
+        $sdkRevision = (git -C $sdkRoot rev-parse HEAD).Trim()
+        if ($LASTEXITCODE -ne 0 -or $sdkRevision -ne '625db07d4bca5abc67d781c42af7e7fb0761f1b6') {
+          throw "Unexpected Streamline source revision: $sdkRevision"
+        }
+        $sdkInclude = Join-Path $sdkRoot 'include'
+        $build = 'build/nw17-reconstruction'
         $preview = (Resolve-Path "$build/studio/nodewerk-studio-preview.exe").Path
         $delivery = "$build/delivery"
         New-Item -ItemType Directory -Force "$delivery/diagnostics" | Out-Null
         Copy-Item $preview,tools/nw17_capture.py "$delivery/diagnostics/"
+        $sourceGraph = 'productions/nw15/latchkey.nwgraph'
+        $sourceSong = 'productions/nw15/latchkey.song.json'
+        $engineOnly = $env:HOSTED_POLICY -eq 'bounded-v1'
+        if ($engineOnly) {
+          python tools/ci/engine_film.py stage-reconstruction --out "$build/engine-fixture"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $sourceGraph = "$build/engine-fixture/engine.nwgraph"
+          $sourceSong = "$build/engine-fixture/engine.song.json"
+        }
         $optionalAudio = @{}
         foreach ($mode in @('dlss-quality','dlaa')) {
           $out = "$build/delivery/$mode"
-          python tools/nodewerkc.py export productions/nw15/latchkey.nwgraph $out --audio-song productions/nw15/latchkey.song.json --reconstruction $mode --streamline-include-dir $sdkInclude --player-template $env:NW08A_PLAYER_TEMPLATE --dxc $env:NW08A_DXC_EXE
+          python tools/nodewerkc.py export $sourceGraph $out --audio-song $sourceSong --reconstruction $mode --streamline-include-dir $sdkInclude --player-template $env:NW08A_PLAYER_TEMPLATE --dxc $env:NW08A_DXC_EXE
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $players = @(Get-ChildItem $out -Filter '*.exe' -File)
           if ($players.Count -ne 1) { throw "Expected one linked executable for $mode" }
@@ -1088,7 +1485,7 @@ jobs:
           }
         }
         $common = "$delivery/native"
-        python tools/nodewerkc.py export productions/nw15/latchkey.nwgraph $common --audio-song productions/nw15/latchkey.song.json --player-template $env:NW08A_PLAYER_TEMPLATE --dxc $env:NW08A_DXC_EXE
+        python tools/nodewerkc.py export $sourceGraph $common --audio-song $sourceSong --player-template $env:NW08A_PLAYER_TEMPLATE --dxc $env:NW08A_DXC_EXE
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         $native = @(Get-ChildItem $common -Filter '*.nwp' -File)
         if ($native.Count -ne 1) { throw "Expected one independent Native package" }
@@ -1102,13 +1499,18 @@ jobs:
         }
         # Bind the full-size standalone PE, exact exterior files and decoded mode without rendering it.
         $global:LASTEXITCODE = $null
-        python tools/nw17_common_witness.py --verify-delivery $delivery
-        if ($global:LASTEXITCODE -ne 0) { throw 'Required NW-17 full-size export binding failed.' }
-        # Same vendor-absent Studio host; separate, source-bound 48x27 graph with an independent image check.
-        # The helper stages its package/readback in a fresh temporary directory outside the delivery.
-        $global:LASTEXITCODE = $null
-        python tools/nw17_common_witness.py --preview $preview --dxc $env:NW08A_DXC_EXE
-        if ($global:LASTEXITCODE -ne 0) { throw 'Required NW-17 bounded Common witness failed.' }
+        if ($engineOnly) {
+          python tools/ci/engine_film.py verify-reconstruction --root $delivery --preview $preview --dxc $env:NW08A_DXC_EXE
+          if ($global:LASTEXITCODE -ne 0) { throw 'Required neutral NW-17 export/preview contract failed.' }
+        } else {
+          python tools/nw17_common_witness.py --verify-delivery $delivery
+          if ($global:LASTEXITCODE -ne 0) { throw 'Required NW-17 full-size export binding failed.' }
+          $global:LASTEXITCODE = $null
+          python tools/nw17_common_witness.py --preview $preview --dxc $env:NW08A_DXC_EXE
+          if ($global:LASTEXITCODE -ne 0) { throw 'Required NW-17 bounded Common witness failed.' }
+        }
+      env:
+        HOSTED_POLICY: ${{ fromJSON(needs.plan.outputs.plan).hosted_render_policy }}
       if: fromJSON(needs.plan.outputs.plan).groups.reconstruction
     - name: Upload optional NW-17 Windows players (hardware not run)
       uses: actions/upload-artifact@v4
@@ -1145,6 +1547,7 @@ jobs:
       env:
         NW18_STUDIO_HELPER_TRIAL: ${{ github.event_name == 'workflow_dispatch' && inputs.source == '' && inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).delivery == 'none' && fromJSON(needs.plan.outputs.plan).revision == github.sha && inputs.studio_digest_helper == 'pinned' && 'pinned' || 'default' }}
         NW18_STUDIO_RELEASE_DIGEST: ${{ steps.release_ready.outputs.digest }}
+        NW_CI_BOUNDED_PREVIEW: ${{ fromJSON(needs.plan.outputs.plan).hosted_render_policy == 'bounded-v1' }}
       run: |
         # Git Bash prepends its own usr/bin, which contains a foreign link.exe.
         # Keep the verified native Windows environment for both Studio exports.
@@ -1158,7 +1561,9 @@ jobs:
           $integration = 'tools/ci/studio_trial.py'
         }
         $report = Join-Path $env:RUNNER_TEMP 'nw08-windows-integration.json'
-        python @proof $integration `
+        $previewScope = @()
+        if ($env:NW_CI_BOUNDED_PREVIEW -eq 'true') { $previewScope = @('--hosted-bounded-preview') }
+        python @proof $integration @previewScope `
           --dxc "$env:NW08_DXC_EXE" `
           --player-template "$env:NW08_PLAYER_TEMPLATE_EXE" `
           --preview-executable "$env:NW08_PREVIEW_EXE" `
@@ -1216,34 +1621,6 @@ jobs:
         name: nw08-windows-integration
         path: ${{ runner.temp }}/nw08-windows-integration.json
       if: fromJSON(needs.plan.outputs.plan).groups.studio
-    - name: Build generic and frozen package-player fixtures
-      shell: pwsh
-      run: |
-        # Mirror the nw07-release preset's pinned MSVC toolchain and release
-        # cache settings; without the toolchain file the bootstrapped runner
-        # selects clang++ and links forbidden dynamic MSVC runtime imports.
-        $toolchain = Join-Path $PWD "cmake/toolchains/msvc-x64.cmake"
-        foreach ($mode in @("generic", "frozen")) {
-          $frozen = if ($mode -eq "frozen") { "ON" } else { "OFF" }
-          cmake -S . -B "build/nw08a-$mode" -G Ninja `
-            "-DCMAKE_TOOLCHAIN_FILE=$toolchain" `
-            -DCMAKE_BUILD_TYPE=MinSizeRel `
-            -DNW_BUILD_PROFILE=release `
-            -DNW_ENFORCE_PINNED_TOOLCHAIN=ON `
-            -DNW_ENABLE_CRT_ELIMINATION_EXPERIMENT=OFF `
-            -DNW_USE_INBOX_UCRT=ON `
-            -DNW07_CAPTURE_CONTROLS=OFF `
-            "-DNW05_FROZEN_EMBEDDED_SPECIALIZATION=$frozen"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake --build "build/nw08a-$mode" --target nw_package_player_fixture --parallel 2
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $player = "build/nw08a-$mode/staging/package_player/nw_package_player_fixture.exe"
-          if (-not (Test-Path $player -PathType Leaf)) {
-            Write-Error "PackagePlayer fixture was not built: $player"
-            exit 1
-          }
-        }
-      if: fromJSON(needs.plan.outputs.plan).groups.geometry
     - name: Export and decode presentation packages through the release path
       shell: pwsh
       run: |
@@ -1346,23 +1723,23 @@ jobs:
       id: canonical_ready
       env:
         GH_TOKEN: ${{ github.token }}
-      if: fromJSON(needs.plan.outputs.plan).groups.compact
+      if: ${{ !fromJSON(needs.plan.outputs.plan).jobs['windows-authoring-compact'] && (fromJSON(needs.plan.outputs.plan).groups.compact) }}
     - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       with:
         path: build/nw11-common-proof
         artifact-ids: ${{ steps.canonical_ready.outputs.id }}
         merge-multiple: true
       name: Download authenticated canonical by immutable artifact ID
-      if: fromJSON(needs.plan.outputs.plan).groups.compact
+      if: ${{ !fromJSON(needs.plan.outputs.plan).jobs['windows-authoring-compact'] && (fromJSON(needs.plan.outputs.plan).groups.compact) }}
     - name: Verify canonical source, configuration and binary hash
       shell: bash
       run: python tools/ci/payload.py verify canonical "build/nw11-common-proof" --expected "$EXPECTED"
       env:
         EXPECTED: ${{ steps.canonical_ready.outputs.digest }}
-      if: fromJSON(needs.plan.outputs.plan).groups.compact
+      if: ${{ !fromJSON(needs.plan.outputs.plan).jobs['windows-authoring-compact'] && (fromJSON(needs.plan.outputs.plan).groups.compact) }}
     - name: Configure release player template
       shell: pwsh
-      run: |
+      run: &ci_compact_2 |
         $readerOptions = @()
         # Older supported source commits retain their original configuration.
         if (Select-String -Path build/nw07-release/CMakeCache.txt -Pattern '^NW13_NATIVE_UHD_READER:BOOL=' -Quiet) {
@@ -1370,15 +1747,15 @@ jobs:
         }
         cmake --preset nw07-release -B build/compact-on -DNW10_COMPACT_PACKAGE=ON -DNW_ENFORCE_PINNED_TOOLCHAIN=ON @readerOptions
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      if: fromJSON(needs.plan.outputs.plan).groups.compact
+      if: ${{ !fromJSON(needs.plan.outputs.plan).jobs['windows-authoring-compact'] && (fromJSON(needs.plan.outputs.plan).groups.compact) }}
     - name: Build release player template and clean-system fixture
       run: |-
-        cmake --build build/compact-on --target nw_procedural_image_player --parallel 2
-        cmake --build build/compact-on --target nw_package_player_fixture --parallel 2
-      if: fromJSON(needs.plan.outputs.plan).groups.compact
+        cmake --build build/compact-on --target nw_procedural_image_player nw_package_player_fixture
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      if: ${{ !fromJSON(needs.plan.outputs.plan).jobs['windows-authoring-compact'] && (fromJSON(needs.plan.outputs.plan).groups.compact) }}
     - name: Export canonical NW-07 proof and compact candidate
       shell: pwsh
-      run: |
+      run: &ci_compact_3 |
         $template = Join-Path $PWD "build/compact-on/staging/procedural_image_player/nw_procedural_image_player.exe"
         $canonicalTemplate = Join-Path $PWD "build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe"
         if (-not (Test-Path $template -PathType Leaf)) {
@@ -1409,10 +1786,10 @@ jobs:
           --player-template $template `
           --dxc $dxc
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      if: fromJSON(needs.plan.outputs.plan).groups.compact
+      if: ${{ !fromJSON(needs.plan.outputs.plan).jobs['windows-authoring-compact'] && (fromJSON(needs.plan.outputs.plan).groups.compact) }}
     - name: Measure single-file sizes
       shell: pwsh
-      run: |
+      run: &ci_compact_4 |
         $proof = Get-Content "$PWD/build/nw10-proof/report.json" | ConvertFrom-Json
         $intro = Get-Content "$PWD/build/nw10-intro/report.json" | ConvertFrom-Json
         $ordinarySize = Select-String -LiteralPath ".github/workflows/ci.yml" -Pattern "--allow-over-256-kib" -SimpleMatch -Quiet
@@ -1465,10 +1842,10 @@ jobs:
         }
         if ($ordinarySize) { $outcome["canonical_proof_within_256_kib"] = ($canonicalProofBytes -le 262144) }
         $outcome | ConvertTo-Json -Depth 8 | Set-Content -Encoding utf8 "$PWD/build/nw10-windows-size-outcome.json"
-      if: fromJSON(needs.plan.outputs.plan).groups.compact
+      if: ${{ !fromJSON(needs.plan.outputs.plan).jobs['windows-authoring-compact'] && (fromJSON(needs.plan.outputs.plan).groups.compact) }}
     - name: Diagnose SDF package through generic PackagePlayer fixture
       shell: pwsh
-      run: |
+      run: &ci_compact_5 |
         $ErrorActionPreference = "Stop"
         $runtimeDir = Join-Path $PWD "build/nw10-runtime"
         New-Item -ItemType Directory -Force -Path $runtimeDir | Out-Null
@@ -1488,10 +1865,10 @@ jobs:
         Write-Host "NW-10 generic PackagePlayer SDF diagnostic exit=$($proc.ExitCode)"
         if (Test-Path $stdout) { Get-Content $stdout }
         if (Test-Path $stderr) { Get-Content $stderr }
-      if: fromJSON(needs.plan.outputs.plan).groups.compact
+      if: ${{ !fromJSON(needs.plan.outputs.plan).jobs['windows-authoring-compact'] && (fromJSON(needs.plan.outputs.plan).groups.compact) }}
     - name: Validate compact candidate, preserve canonical fallback, and check closure
       shell: pwsh
-      run: |
+      run: &ci_compact_6 |
         $runtimeDir = Join-Path $PWD "build/nw10-runtime"
         New-Item -ItemType Directory -Force -Path $runtimeDir | Out-Null
         $candidate = Get-ChildItem "$PWD/build/nw10-intro/compact/*.compact.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -1619,11 +1996,11 @@ jobs:
 
         Write-Host "NW-10 Windows feasibility outcome:"
         Get-Content $outcomePath
-      if: fromJSON(needs.plan.outputs.plan).groups.compact
+      if: ${{ !fromJSON(needs.plan.outputs.plan).jobs['windows-authoring-compact'] && (fromJSON(needs.plan.outputs.plan).groups.compact) }}
     - name: Measure exact PE linker elimination and compact-decoder closure
       id: nw10_pe_measure
       shell: pwsh
-      run: |
+      run: &ci_compact_7 |
         $ErrorActionPreference = "Stop"
         function Get-Nw10DiagnosticPrefix([string]$stage) {
           # Compatible historical source rebuilds predate the optional capture
@@ -1666,7 +2043,7 @@ jobs:
           cmake --preset nw07-release -B build/nw10-decoder-cost-off `
             -DNW_ENFORCE_PINNED_TOOLCHAIN=ON -DNW10_COMPACT_PACKAGE=OFF -DNW13_NATIVE_UHD_READER=OFF
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake --build build/nw10-decoder-cost-off --target nw_procedural_image_player --parallel 2
+          cmake --build build/nw10-decoder-cost-off --target nw_procedural_image_player
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $decoderOffTemplate = Join-Path $PWD "build/nw10-decoder-cost-off/staging/procedural_image_player/nw_procedural_image_player.exe"
         }
@@ -1727,9 +2104,9 @@ jobs:
           --schema "$PWD/schemas/nw10-windows-pe-ledger.schema.json"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         Get-Content "$PWD/build/nw10-windows-pe-ledger.json"
-      if: fromJSON(needs.plan.outputs.plan).groups.compact
+      if: ${{ !fromJSON(needs.plan.outputs.plan).jobs['windows-authoring-compact'] && (fromJSON(needs.plan.outputs.plan).groups.compact) }}
     - name: Retain the exact NW-10 command failure and available reports
-      if: always() && fromJSON(needs.plan.outputs.plan).groups.compact && steps.nw10_pe_measure.outcome != 'skipped'
+      if: ${{ !fromJSON(needs.plan.outputs.plan).jobs['windows-authoring-compact'] && (always() && fromJSON(needs.plan.outputs.plan).groups.compact && steps.nw10_pe_measure.outcome != 'skipped') }}
       uses: actions/upload-artifact@v4
       with:
         name: nw10-command-diagnostics-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_attempt }}
@@ -1742,13 +2119,13 @@ jobs:
         retention-days: 7
     - name: Fuzz and parity-test the shipped compact decoder
       shell: pwsh
-      run: |
+      run: &ci_compact_8 |
         $ErrorActionPreference = "Stop"
         cmake --preset nw07-release -B "$PWD/build/nw10-decoder-tests" `
           -DNW10_BUILD_DECODER_TESTS=ON `
           -DNW_ENFORCE_PINNED_TOOLCHAIN=ON
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        cmake --build "$PWD/build/nw10-decoder-tests" --target nw10_compact_decoder_fuzz --parallel 2
+        cmake --build "$PWD/build/nw10-decoder-tests" --target nw10_compact_decoder_fuzz
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         python tools/nw10_decoder_fixture.py --output "$PWD/build/nw10-decoder-tests"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -1759,10 +2136,10 @@ jobs:
           "$PWD/build/nw10-decoder-tests/stored.nwc" `
           "$PWD/build/nw10-decoder-tests/mszip.nwc"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      if: fromJSON(needs.plan.outputs.plan).groups.compact
+      if: ${{ !fromJSON(needs.plan.outputs.plan).jobs['windows-authoring-compact'] && (fromJSON(needs.plan.outputs.plan).groups.compact) }}
     - name: Package clean-system transfer bundle
       shell: pwsh
-      run: |
+      run: &ci_compact_9 |
         $ErrorActionPreference = "Stop"
         $outcome = Get-Content "$PWD/build/nw10-windows-size-outcome.json" -Raw | ConvertFrom-Json
         if ([string]$outcome.validated_mode -notin @("compact", "canonical_fallback", "canonical_fallback_pending_physical")) {
@@ -1840,17 +2217,17 @@ jobs:
         )
         Write-Host "[NW10 CLEAN] TRANSFER_READY=$transfer"
         Write-Host "[NW10 CLEAN] FINAL_EXE_SHA256=$actualFinalSha"
-      if: fromJSON(needs.plan.outputs.plan).groups.compact && (fromJSON(needs.plan.outputs.plan).delivery == 'compact')
+      if: ${{ !fromJSON(needs.plan.outputs.plan).jobs['windows-authoring-compact'] && (fromJSON(needs.plan.outputs.plan).groups.compact && (fromJSON(needs.plan.outputs.plan).delivery == 'compact')) }}
     - name: Upload NW-10 clean-system transfer
       uses: actions/upload-artifact@v4
       with:
         name: nw10-clean-system-transfer
         path: build/nw10-clean-system-transfer/**
         if-no-files-found: error
-      if: fromJSON(needs.plan.outputs.plan).groups.compact && (fromJSON(needs.plan.outputs.plan).delivery == 'compact')
+      if: ${{ !fromJSON(needs.plan.outputs.plan).jobs['windows-authoring-compact'] && (fromJSON(needs.plan.outputs.plan).groups.compact && (fromJSON(needs.plan.outputs.plan).delivery == 'compact')) }}
     - name: Package Blackwell correctness transfer bundle
       shell: pwsh
-      run: |
+      run: &ci_compact_10 |
         ./tools/nw10/run-correctness-evidence.ps1 `
           -PrepareTransferBundle `
           -SkipLlvm `
@@ -1858,17 +2235,17 @@ jobs:
           -TargetTier blackwell `
           -ExpectedBranch ""
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      if: fromJSON(needs.plan.outputs.plan).groups.compact && (fromJSON(needs.plan.outputs.plan).delivery == 'compact')
+      if: ${{ !fromJSON(needs.plan.outputs.plan).jobs['windows-authoring-compact'] && (fromJSON(needs.plan.outputs.plan).groups.compact && (fromJSON(needs.plan.outputs.plan).delivery == 'compact')) }}
     - name: Upload Blackwell correctness transfer bundle
       uses: actions/upload-artifact@v4
       with:
         name: nw10-correctness-transfer-blackwell
         path: build/nw10-correctness-scripted/transfer-blackwell/transfer-package/**
         if-no-files-found: error
-      if: fromJSON(needs.plan.outputs.plan).groups.compact && (fromJSON(needs.plan.outputs.plan).delivery == 'compact')
+      if: ${{ !fromJSON(needs.plan.outputs.plan).jobs['windows-authoring-compact'] && (fromJSON(needs.plan.outputs.plan).groups.compact && (fromJSON(needs.plan.outputs.plan).delivery == 'compact')) }}
     - name: Package Ada correctness transfer bundle
       shell: pwsh
-      run: |
+      run: &ci_compact_11 |
         ./tools/nw10/run-correctness-evidence.ps1 `
           -PrepareTransferBundle `
           -SkipLlvm `
@@ -1877,17 +2254,17 @@ jobs:
           -ReusePreparedTransfer "$PWD/build/nw10-correctness-scripted/transfer-blackwell/transfer-package" `
           -ExpectedBranch ""
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      if: fromJSON(needs.plan.outputs.plan).groups.compact && (fromJSON(needs.plan.outputs.plan).delivery == 'compact')
+      if: ${{ !fromJSON(needs.plan.outputs.plan).jobs['windows-authoring-compact'] && (fromJSON(needs.plan.outputs.plan).groups.compact && (fromJSON(needs.plan.outputs.plan).delivery == 'compact')) }}
     - name: Upload Ada correctness transfer bundle
       uses: actions/upload-artifact@v4
       with:
         name: nw10-correctness-transfer-ada
         path: build/nw10-correctness-scripted/transfer-ada/transfer-package/**
         if-no-files-found: error
-      if: fromJSON(needs.plan.outputs.plan).groups.compact && (fromJSON(needs.plan.outputs.plan).delivery == 'compact')
+      if: ${{ !fromJSON(needs.plan.outputs.plan).jobs['windows-authoring-compact'] && (fromJSON(needs.plan.outputs.plan).groups.compact && (fromJSON(needs.plan.outputs.plan).delivery == 'compact')) }}
     - name: Package Blackwell packed correctness transfer bundle
       shell: pwsh
-      run: |
+      run: &ci_compact_12 |
         ./tools/nw10/run-correctness-evidence.ps1 `
           -PrepareTransferBundle `
           -SkipLlvm `
@@ -1896,17 +2273,17 @@ jobs:
           -PackagingMode packed `
           -ExpectedBranch ""
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      if: fromJSON(needs.plan.outputs.plan).groups.compact && (fromJSON(needs.plan.outputs.plan).delivery == 'compact')
+      if: ${{ !fromJSON(needs.plan.outputs.plan).jobs['windows-authoring-compact'] && (fromJSON(needs.plan.outputs.plan).groups.compact && (fromJSON(needs.plan.outputs.plan).delivery == 'compact')) }}
     - name: Upload Blackwell packed correctness transfer bundle
       uses: actions/upload-artifact@v4
       with:
         name: nw10-correctness-transfer-blackwell-packed
         path: build/nw10-correctness-scripted/transfer-blackwell-packed/transfer-package/**
         if-no-files-found: error
-      if: fromJSON(needs.plan.outputs.plan).groups.compact && (fromJSON(needs.plan.outputs.plan).delivery == 'compact')
+      if: ${{ !fromJSON(needs.plan.outputs.plan).jobs['windows-authoring-compact'] && (fromJSON(needs.plan.outputs.plan).groups.compact && (fromJSON(needs.plan.outputs.plan).delivery == 'compact')) }}
     - name: Package Ada packed correctness transfer bundle
       shell: pwsh
-      run: |
+      run: &ci_compact_13 |
         ./tools/nw10/run-correctness-evidence.ps1 `
           -PrepareTransferBundle `
           -SkipLlvm `
@@ -1916,14 +2293,14 @@ jobs:
           -ReusePreparedTransfer "$PWD/build/nw10-correctness-scripted/transfer-blackwell-packed/transfer-package" `
           -ExpectedBranch ""
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      if: fromJSON(needs.plan.outputs.plan).groups.compact && (fromJSON(needs.plan.outputs.plan).delivery == 'compact')
+      if: ${{ !fromJSON(needs.plan.outputs.plan).jobs['windows-authoring-compact'] && (fromJSON(needs.plan.outputs.plan).groups.compact && (fromJSON(needs.plan.outputs.plan).delivery == 'compact')) }}
     - name: Upload Ada packed correctness transfer bundle
       uses: actions/upload-artifact@v4
       with:
         name: nw10-correctness-transfer-ada-packed
         path: build/nw10-correctness-scripted/transfer-ada-packed/transfer-package/**
         if-no-files-found: error
-      if: fromJSON(needs.plan.outputs.plan).groups.compact && (fromJSON(needs.plan.outputs.plan).delivery == 'compact')
+      if: ${{ !fromJSON(needs.plan.outputs.plan).jobs['windows-authoring-compact'] && (fromJSON(needs.plan.outputs.plan).groups.compact && (fromJSON(needs.plan.outputs.plan).delivery == 'compact')) }}
     - name: Upload Windows NW-10 evidence
       id: nw10_evidence_upload
       uses: actions/upload-artifact@v4
@@ -1939,10 +2316,10 @@ jobs:
           build/nw10-windows-pe-ledger.json
           build/nw10-intro-link-control-report.json
           ${{ runner.temp }}/nw10-bootstrap-provenance.json
-      if: fromJSON(needs.plan.outputs.plan).groups.compact
+      if: ${{ !fromJSON(needs.plan.outputs.plan).jobs['windows-authoring-compact'] && (fromJSON(needs.plan.outputs.plan).groups.compact) }}
     - name: Bind PE ledger to the uploaded artifact identity
       shell: pwsh
-      run: |
+      run: &ci_compact_14 |
         $ErrorActionPreference = "Stop"
         python tools/nw10_pe_ledger.py `
           --bind-source-report "$PWD/build/nw10-windows-pe-ledger.json" `
@@ -1955,19 +2332,19 @@ jobs:
           --document "$PWD/build/nw10-windows-pe-ledger-bound.json" `
           --schema "$PWD/schemas/nw10-windows-pe-ledger.schema.json"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      if: fromJSON(needs.plan.outputs.plan).groups.compact
+      if: ${{ !fromJSON(needs.plan.outputs.plan).jobs['windows-authoring-compact'] && (fromJSON(needs.plan.outputs.plan).groups.compact) }}
     - name: Build two tier-independent diagnostics without constructing four physical transfers
       shell: pwsh
-      run: |-
+      run: &ci_compact_15 |-
         $modes=@("unpacked","packed")
         foreach ($mode in $modes) {
           ./tools/nw10/run-correctness-evidence.ps1 -PrepareTransferBundle -TargetTier blackwell -PackagingMode $mode -SkipLlvm -ExpectedBranch "" -ReferenceEvidence "build/nw10-intro/report.json" -DiagnosticOnlyOutput "build/compact-diagnostics/$mode.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         }
-      if: fromJSON(needs.plan.outputs.plan).groups.compact && (fromJSON(needs.plan.outputs.plan).delivery != 'compact')
+      if: ${{ !fromJSON(needs.plan.outputs.plan).jobs['windows-authoring-compact'] && (fromJSON(needs.plan.outputs.plan).groups.compact && (fromJSON(needs.plan.outputs.plan).delivery != 'compact')) }}
     - name: Select exact packed/unpacked diagnostic inputs
       shell: pwsh
-      run: |-
+      run: &ci_compact_16 |-
         $kind = if ($env:DELIVERY -eq "compact") { "build/nw10-correctness-scripted/transfer-ada/transfer-package/nw10-correctness-diagnostic.exe" } else { "build/compact-diagnostics/unpacked.exe" }
         "CI_DIAG_ADA_UNPACKED=$(Resolve-Path $kind)" | Out-File -FilePath $env:GITHUB_ENV -Append
         $kind = if ($env:DELIVERY -eq "compact") { "build/nw10-correctness-scripted/transfer-ada-packed/transfer-package/nw10-correctness-diagnostic.exe" } else { "build/compact-diagnostics/packed.exe" }
@@ -1978,10 +2355,10 @@ jobs:
         "CI_DIAG_BLACKWELL_PACKED=$(Resolve-Path $kind)" | Out-File -FilePath $env:GITHUB_ENV -Append
       env:
         DELIVERY: ${{ fromJSON(needs.plan.outputs.plan).delivery }}
-      if: fromJSON(needs.plan.outputs.plan).groups.compact
+      if: ${{ !fromJSON(needs.plan.outputs.plan).jobs['windows-authoring-compact'] && (fromJSON(needs.plan.outputs.plan).groups.compact) }}
     - name: Bind feasibility record to the uploaded artifact identity
       shell: pwsh
-      run: |
+      run: &ci_compact_17 |
         $ErrorActionPreference = "Stop"
         # Root <stem>.exe is the canonical product. Runtime validation
         # promotes the compact candidate into the selected compact/<stem>.exe
@@ -2015,7 +2392,7 @@ jobs:
           --document "$PWD/build/nw10-windows-compact-feasibility-bound.json" `
           --schema "$PWD/schemas/nw10-windows-compact-feasibility.schema.json"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      if: fromJSON(needs.plan.outputs.plan).groups.compact
+      if: ${{ !fromJSON(needs.plan.outputs.plan).jobs['windows-authoring-compact'] && (fromJSON(needs.plan.outputs.plan).groups.compact) }}
     - name: Upload artifact-bound feasibility record
       uses: actions/upload-artifact@v4
       with:
@@ -2024,7 +2401,7 @@ jobs:
           build/nw10-windows-compact-feasibility-bound.json
           build/nw10-windows-pe-ledger-bound.json
         if-no-files-found: error
-      if: fromJSON(needs.plan.outputs.plan).groups.compact
+      if: ${{ !fromJSON(needs.plan.outputs.plan).jobs['windows-authoring-compact'] && (fromJSON(needs.plan.outputs.plan).groups.compact) }}
     - uses: actions/upload-artifact@v4
       with:
         name: profile-windows-authoring
@@ -2049,6 +2426,8 @@ jobs:
       PLAN: ${{ needs.plan.outputs.plan }}
       CI_REVISION: ${{ fromJSON(needs.plan.outputs.plan).revision }}
       NODEWERK_STRICT_NATIVE: '1'
+      NW_RELEASE_SHARD: ${{ fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples-extra'] && 'a' || '' }}
+      NW_RELEASE_PAYLOAD: ${{ fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples-extra'] && 'editable-release-samples.v1.a' || 'editable-release-samples.v1' }}
     outputs:
       receipt: ${{ steps.receipt.outputs.receipt }}
       samples: ${{ steps.sealed.outputs.digest }}
@@ -2067,7 +2446,7 @@ jobs:
     - uses: ./.github/actions/windows-build
     - name: Build each exact-head FHD player once and inspect its offline archive
       shell: powershell
-      run: |
+      run: &ci_release_samples_24 |
         if ($PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne 1) {
           throw "Expected Windows PowerShell 5.1 for release sample delivery"
         }
@@ -2075,11 +2454,11 @@ jobs:
         python tools/ci/release_sample_delivery.py build --out build/release-samples --dxc $dxc
         exit $LASTEXITCODE
     - id: sealed
-      run: python tools/ci/payload.py seal editable-release-samples.v1 build/release-samples
+      run: python tools/ci/payload.py seal ${{ env.NW_RELEASE_PAYLOAD }} build/release-samples
     - uses: actions/upload-artifact@v4
       id: uploaded
       with:
-        name: editable-release-samples-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_attempt }}
+        name: ${{ fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples-extra'] && 'editable-release-samples-a' || 'editable-release-samples' }}-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_attempt }}
         path: build/release-samples/
         if-no-files-found: error
         retention-days: 7
@@ -2092,6 +2471,7 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+      actions: read
     env:
       PLAN: ${{ needs.plan.outputs.plan }}
       CI_REVISION: ${{ fromJSON(needs.plan.outputs.plan).revision }}
@@ -2104,6 +2484,8 @@ jobs:
       rings_id: ${{ steps.uploaded_rings.outputs.artifact-id }}
       loft: ${{ steps.loft.outputs.digest }}
       loft_id: ${{ steps.uploaded_loft.outputs.artifact-id }}
+      bounded_loft: ${{ steps.bounded_loft.outputs.digest }}
+      bounded_loft_id: ${{ steps.uploaded_bounded_loft.outputs.artifact-id }}
     steps:
     - uses: actions/checkout@v4
       with:
@@ -2161,19 +2543,84 @@ jobs:
         path: build/rings-proof/
         if-no-files-found: error
         retention-days: 7
+    - name: Verify offline closed-section Studio and CLI edit, reopen and restore contract
+      if: fromJSON(needs.plan.outputs.plan).section_loft_contract
+      shell: pwsh
+      run: |
+        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        python tools/section_loft_proof.py build/section-loft-contract --dxc $dxc
+        exit $LASTEXITCODE
+    - uses: actions/upload-artifact@v4
+      if: fromJSON(needs.plan.outputs.plan).section_loft_contract
+      with:
+        name: section-loft-offline-contract
+        path: build/section-loft-contract/
+        if-no-files-found: error
+        retention-days: 7
+    - name: Locate authenticated neutral Common reader
+      if: fromJSON(needs.plan.outputs.plan).share_common_reader
+      id: reader_ready
+      run: python tools/ci/wait_oracle.py neutral-common-reader
+      env:
+        GH_TOKEN: ${{ github.token }}
+    - name: Download observed Common reader by immutable artifact ID
+      if: fromJSON(needs.plan.outputs.plan).share_common_reader
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        artifact-ids: ${{ steps.reader_ready.outputs.id }}
+        path: build/shared-common-reader
+        merge-multiple: true
+    - name: Verify the Common reader source, attempt, profile and local pinned tool identity
+      if: fromJSON(needs.plan.outputs.plan).share_common_reader
+      shell: pwsh
+      env:
+        EXPECTED: ${{ steps.reader_ready.outputs.digest }}
+      run: |
+        python tools/ci/payload.py verify neutral-common-reader build/shared-common-reader --expected $env:EXPECTED
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        python tools/ci/common_reader_transfer.py admit build/shared-common-reader --dxc $dxc --bootstrap "$env:RUNNER_TEMP/nw01-bootstrap-provenance.json"
+        exit $LASTEXITCODE
+    - name: Build the shared closed-section Common reader from the existing Signal runtime
+      if: (fromJSON(needs.plan.outputs.plan).section_loft_contract && !fromJSON(needs.plan.outputs.plan).share_common_reader) || fromJSON(needs.plan.outputs.plan).section_loft_proof
+      shell: pwsh
+      run: |
+        $runtime = (Resolve-Path build/signal-ninja).Path
+        $toolchain = (Resolve-Path cmake/toolchains/msvc-x64.cmake).Path
+        cmake --build "$runtime" --target nw_offline_shaders nw_offline_display_shader
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        cmake -S src/studio -B build/section-control-host -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel -DNW_BUILD_PROFILE=release "-DCMAKE_TOOLCHAIN_FILE=$toolchain" "-DNW_STUDIO_ROOT=$PWD" "-DNW_STUDIO_RUNTIME_BUILD_DIR=$runtime"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        cmake --build build/section-control-host --target nodewerk-studio-preview
+        exit $LASTEXITCODE
+    - name: Execute bounded neutral closed-section precision cases on Common
+      if: fromJSON(needs.plan.outputs.plan).section_loft_contract
+      shell: pwsh
+      run: |
+        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        $plan = $env:PLAN | ConvertFrom-Json
+        $readerPath = if ($plan.share_common_reader) { 'build/shared-common-reader/nodewerk-studio-preview.exe' } else { 'build/section-control-host/nodewerk-studio-preview.exe' }
+        $hostExe = (Resolve-Path $readerPath).Path
+        python tools/section_loft_bounded.py build build/section-loft-bounded --dxc $dxc --reader $hostExe
+        exit $LASTEXITCODE
+    - name: Bind bounded closed-section evidence to exact plan and attempt
+      if: fromJSON(needs.plan.outputs.plan).section_loft_contract
+      id: bounded_loft
+      run: python tools/ci/payload.py seal neutral-closed-sections-crop.v1 build/section-loft-bounded
+    - name: Publish bounded closed-section evidence
+      if: fromJSON(needs.plan.outputs.plan).section_loft_contract
+      uses: actions/upload-artifact@v4
+      id: uploaded_bounded_loft
+      with:
+        name: section-loft-bounded-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_attempt }}
+        path: build/section-loft-bounded/
+        if-no-files-found: error
+        retention-days: 7
     - name: Export, edit, restore and capture the closed-section control on actual Common
       if: fromJSON(needs.plan.outputs.plan).section_loft_proof
       shell: pwsh
       run: |
         $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
-        $runtime = (Resolve-Path build/signal-ninja).Path
-        $toolchain = (Resolve-Path cmake/toolchains/msvc-x64.cmake).Path
-        cmake --build "$runtime" --target nw_offline_shaders nw_offline_display_shader --parallel 2
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        cmake -S src/studio -B build/section-control-host -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel -DNW_BUILD_PROFILE=release "-DCMAKE_TOOLCHAIN_FILE=$toolchain" "-DNW_STUDIO_ROOT=$PWD" "-DNW_STUDIO_RUNTIME_BUILD_DIR=$runtime"
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        cmake --build build/section-control-host --target nodewerk-studio-preview --parallel 2
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         $hostExe = (Resolve-Path build/section-control-host/nodewerk-studio-preview.exe).Path
         python tools/section_loft_proof.py build/section-loft-proof --windows --dxc $dxc --film-build-dir build/section-loft-ninja --common-reader "$hostExe"
         exit $LASTEXITCODE
@@ -2197,7 +2644,7 @@ jobs:
     needs:
     - plan
     - cpu-reference
-    if: needs.plan.result == 'success' && needs.cpu-reference.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['windows-film']
+    if: always() && !cancelled() && needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['windows-film'] && (needs.cpu-reference.result == 'success' || (fromJSON(needs.plan.outputs.plan).hosted_render_policy == 'bounded-v1' && needs.cpu-reference.result == 'skipped'))
     runs-on: windows-2025
     env:
       PLAN: ${{ needs.plan.outputs.plan }}
@@ -2221,6 +2668,7 @@ jobs:
     # Keep this verifier in the workflow implementation: an authorized
     # historical checkout still provides its own source-specific payload.py.
     - name: Authenticate exact same-attempt CPU oracle archive by ID
+      if: fromJSON(needs.plan.outputs.plan).hosted_render_policy != 'bounded-v1'
       id: cpu_oracle
       # Outer watchdog includes redirects, reads, local extraction and cleanup,
       # which a socket's per-operation timeout cannot bound.
@@ -2507,6 +2955,7 @@ jobs:
                   .format(**transfer))
         PY
     - name: Verify independent CPU payload before Windows film setup
+      if: fromJSON(needs.plan.outputs.plan).hosted_render_policy != 'bounded-v1'
       shell: bash
       run: python tools/ci/payload.py verify cpu-oracle build/cpu-oracle --expected "$EXPECTED"
       env:
@@ -2537,6 +2986,8 @@ jobs:
         EXPECTED: ${{ steps.release_ready.outputs.digest }}
     - name: Install authenticated release inputs into locally configured build root
       run: python tools/ci/release_inputs.py install build/nw07-release build/ci-release-template
+      env:
+        NW_CI_SHARED_DIGEST_REQUIRED: ${{ fromJSON(needs.plan.outputs.plan).hosted_render_policy == 'bounded-v1' }}
     - name: Locate imported release template and exact local DXC
       shell: pwsh
       run: |
@@ -2552,11 +3003,17 @@ jobs:
       env:
         CXX: cl.exe
       if: fromJSON(needs.plan.outputs.plan).groups.film
-    - name: Export and inspect real native UHD without graphics execution
+    - name: Export and inspect native UHD without graphics execution
       if: inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).groups.film
       shell: pwsh
+      env:
+        HOSTED_POLICY: ${{ fromJSON(needs.plan.outputs.plan).hosted_render_policy }}
       run: |
-        python tools/ci/native_uhd_smoke.py build --source $env:CI_REVISION --out build/native-uhd-input --template build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe --dxc (Get-Command dxc.exe).Source
+        if ($env:HOSTED_POLICY -eq 'bounded-v1') {
+          python tools/ci/profile_command.py tools/ci/engine_film.py uhd-build --source $env:CI_REVISION --out build/native-uhd-input --template build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe --dxc (Get-Command dxc.exe).Source
+        } else {
+          python tools/ci/native_uhd_smoke.py build --source $env:CI_REVISION --out build/native-uhd-input --template build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe --dxc (Get-Command dxc.exe).Source
+        }
         exit $LASTEXITCODE
     - name: Bind the exact native UHD producer inventory
       if: inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).groups.film
@@ -2580,44 +3037,62 @@ jobs:
         if-no-files-found: error
         include-hidden-files: true
         retention-days: 7
+    - name: Build nonshipping fast template for bounded functional readbacks
+      if: ${{ fromJSON(needs.plan.outputs.plan).groups.film && fromJSON(needs.plan.outputs.plan).hosted_render_policy == 'bounded-v1' }}
+      shell: pwsh
+      run: |
+        python tools/ci/profile_command.py --exec fast.configure cmake --preset nw07-ci-fast
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        python tools/ci/profile_command.py --exec fast.template cmake --build --preset nw07-ci-fast --target nw_procedural_image_player
+        exit $LASTEXITCODE
+    - name: Execute bounded engine ray, particle, history, hit-order and media readbacks
+      if: ${{ fromJSON(needs.plan.outputs.plan).groups.film && fromJSON(needs.plan.outputs.plan).hosted_render_policy == 'bounded-v1' }}
+      shell: pwsh
+      run: python tools/ci/profile_command.py tools/film_readback.py --bounded --out build/bounded-engine-readback --template build/nw07-ci-fast/staging/procedural_image_player/nw_procedural_image_player.exe --dxc (Get-Command dxc.exe).Source --revision $env:CI_REVISION
+    - uses: actions/upload-artifact@v4
+      if: ${{ fromJSON(needs.plan.outputs.plan).groups.film && fromJSON(needs.plan.outputs.plan).hosted_render_policy == 'bounded-v1' }}
+      with:
+        name: bounded-engine-readback
+        path: build/bounded-engine-readback/evidence.json
+        if-no-files-found: error
     - name: Locate authenticated film capability probe
       run: python tools/ci/wait_oracle.py capability-probe
       id: probe_ready
       env:
         GH_TOKEN: ${{ github.token }}
-      if: fromJSON(needs.plan.outputs.plan).groups.gpu
+      if: ${{ (fromJSON(needs.plan.outputs.plan).groups.gpu) && fromJSON(needs.plan.outputs.plan).hosted_render_policy != 'bounded-v1' }}
     - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       with:
         path: build/nw13-probe
         artifact-ids: ${{ steps.probe_ready.outputs.id }}
         merge-multiple: true
       name: Download authenticated film capability probe by immutable artifact ID
-      if: fromJSON(needs.plan.outputs.plan).groups.gpu
+      if: ${{ (fromJSON(needs.plan.outputs.plan).groups.gpu) && fromJSON(needs.plan.outputs.plan).hosted_render_policy != 'bounded-v1' }}
     - name: Verify film capability probe source, configuration and binary hash
       shell: bash
       run: python tools/ci/payload.py verify capability-probe "build/nw13-probe" --expected "$EXPECTED"
       env:
         EXPECTED: ${{ steps.probe_ready.outputs.digest }}
-      if: fromJSON(needs.plan.outputs.plan).groups.gpu
+      if: ${{ (fromJSON(needs.plan.outputs.plan).groups.gpu) && fromJSON(needs.plan.outputs.plan).hosted_render_policy != 'bounded-v1' }}
     - name: Locate authenticated local-capability-probe
       run: python tools/ci/wait_oracle.py local-capability-probe
       id: local_probe_ready
       env:
         GH_TOKEN: ${{ github.token }}
-      if: fromJSON(needs.plan.outputs.plan).groups.gpu == false
+      if: ${{ (fromJSON(needs.plan.outputs.plan).groups.gpu == false) && fromJSON(needs.plan.outputs.plan).hosted_render_policy != 'bounded-v1' }}
     - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       with:
         path: build/nw13-probe
         artifact-ids: ${{ steps.local_probe_ready.outputs.id }}
         merge-multiple: true
       name: Download authenticated local-capability-probe by immutable artifact ID
-      if: fromJSON(needs.plan.outputs.plan).groups.gpu == false
+      if: ${{ (fromJSON(needs.plan.outputs.plan).groups.gpu == false) && fromJSON(needs.plan.outputs.plan).hosted_render_policy != 'bounded-v1' }}
     - name: Verify local-capability-probe source, configuration and binary hash
       shell: bash
       run: python tools/ci/payload.py verify local-capability-probe "build/nw13-probe" --expected "$EXPECTED"
       env:
         EXPECTED: ${{ steps.local_probe_ready.outputs.digest }}
-      if: fromJSON(needs.plan.outputs.plan).groups.gpu == false
+      if: ${{ (fromJSON(needs.plan.outputs.plan).groups.gpu == false) && fromJSON(needs.plan.outputs.plan).hosted_render_policy != 'bounded-v1' }}
     - name: Independently export, smoke-test and measure common/optional artifacts
       shell: pwsh
       run: |
@@ -2634,22 +3109,22 @@ jobs:
           --probe $probe `
           --dxc $dxc
         exit $LASTEXITCODE
-      if: fromJSON(needs.plan.outputs.plan).groups.film
+      if: ${{ (fromJSON(needs.plan.outputs.plan).groups.film) && fromJSON(needs.plan.outputs.plan).hosted_render_policy != 'bounded-v1' }}
       env:
         NW_CI_CPU_REFERENCE: build/cpu-oracle
         # Existing delivery and standalone/physical invocations remain serial.
         # Both controlled worker choices keep the same pinned helper and CMake cap.
-        NW18_FILM_BUILD_WORKERS: ${{ fromJSON(needs.plan.outputs.plan).delivery != 'none' && 'legacy' || (github.event_name == 'workflow_dispatch' && inputs.delivery == '' && inputs.film_build_workers) || '1' }}
-        NW18_FILM_BUILD_JOBS: ${{ fromJSON(needs.plan.outputs.plan).delivery != 'none' && 'legacy' || (github.event_name == 'workflow_dispatch' && inputs.source == '' && inputs.delivery == '' && inputs.film_build_jobs) || '2' }}
+        NW18_FILM_BUILD_WORKERS: ${{ fromJSON(needs.plan.outputs.plan).delivery != 'none' && 'legacy' || (github.event_name == 'workflow_dispatch' && inputs.delivery == '' && inputs.film_build_workers) || 'auto' }}
+        NW18_FILM_BUILD_JOBS: ${{ fromJSON(needs.plan.outputs.plan).delivery != 'none' && 'legacy' || (github.event_name == 'workflow_dispatch' && inputs.source == '' && inputs.delivery == '' && inputs.film_build_jobs) || 'auto' }}
     - uses: actions/upload-artifact@v4
       with:
         name: film-warp-controls
         path: build/nw13-evidence/*.json
         if-no-files-found: error
         retention-days: 7
-      if: fromJSON(needs.plan.outputs.plan).groups.film
+      if: ${{ (fromJSON(needs.plan.outputs.plan).groups.film) && fromJSON(needs.plan.outputs.plan).hosted_render_policy != 'bounded-v1' }}
     - uses: actions/upload-artifact@v4
-      if: failure() && fromJSON(needs.plan.outputs.plan).groups.film
+      if: ${{ (failure() && fromJSON(needs.plan.outputs.plan).groups.film) && fromJSON(needs.plan.outputs.plan).hosted_render_policy != 'bounded-v1' }}
       with:
         name: film-failure-diagnostics-${{ github.run_attempt }}
         path: |
@@ -2711,6 +3186,162 @@ jobs:
     permissions:
       contents: read
       actions: read
+  windows-python-harness-a:
+    needs: [plan]
+    if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['windows-python-harness-a']
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci-windows-harness.yml
+    with:
+      role: windows-python-harness-a
+      plan: ${{ needs.plan.outputs.plan }}
+
+  windows-python-harness-b:
+    needs: [plan]
+    if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['windows-python-harness-b']
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci-windows-harness.yml
+    with:
+      role: windows-python-harness-b
+      plan: ${{ needs.plan.outputs.plan }}
+
+  windows-native-raster-base:
+    needs: [plan]
+    if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['windows-native-raster-base']
+    runs-on: windows-2025
+    timeout-minutes: 75
+    env:
+      PLAN: ${{ needs.plan.outputs.plan }}
+      CI_REVISION: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+      NODEWERK_STRICT_NATIVE: '1'
+    outputs:
+      receipt: ${{ steps.receipt.outputs.receipt }}
+      common_reader: ${{ steps.reader_seal.outputs.digest }}
+      common_reader_id: ${{ steps.reader_upload.outputs.artifact-id }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Verify planned revision and tree
+      id: planned_native_source
+      run: python tools/ci/product_plan.py check
+    - name: Install test runner
+      run: python -m pip install pytest
+    - uses: ./.github/actions/windows-build
+      id: pinned_native_setup
+    - name: Enable the D3D12 debug layer for hosted validation
+      shell: pwsh
+      run: &ci_neutral_raster_22 |
+        $capability = Get-WindowsCapability -Online |
+          Where-Object { $_.Name -like 'Tools.Graphics.DirectX*' } |
+          Select-Object -First 1
+        if ($null -eq $capability) {
+          Write-Error "The Windows Graphics Tools capability is unavailable; D3D12 validation cannot run."
+          exit 1
+        }
+        if ($capability.State -ne 'Installed') {
+          Add-WindowsCapability -Online -Name $capability.Name
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        }
+      if: fromJSON(needs.plan.outputs.plan).groups.core
+    - name: Build explicit NW-04 player/package artifacts
+      shell: pwsh
+      run: &ci_neutral_raster_23 |
+        cmake --preset clang-cl-dev
+        cmake --build build/clang-cl-dev --target nw_package_player_fixture nodewerkc nw_graph_cli nw06_capability_check
+
+        # nw03_compiler.py intentionally keeps its frozen NW-07 compiler
+        # discovery contract. On GitHub's Windows image, generic "c++" maps
+        # to MinGW and can take longer than the helper's 120 s timeout.
+        # Prebuild the exact canonical digest CLI with the pinned clang-cl
+        # CMake toolchain and stage it at the cache path that nw03_compiler
+        # already recognizes. This avoids changing any frozen NW-07 input.
+        $graphCli = Get-ChildItem "build/clang-cl-dev" -Filter "nw_graph_cli.exe" -Recurse |
+          Select-Object -First 1
+        if ($null -eq $graphCli) {
+          Write-Error "Pinned nw_graph_cli.exe was not built."
+          exit 1
+        }
+        $env:NW03_PREBUILT_DIGEST_CLI = $graphCli.FullName
+        python -c "import hashlib, os, shutil, tempfile; from pathlib import Path; sources=[Path('src/graph/nw_graph.cpp'), Path('src/graph/nw_graph_cli.cpp')]; digest=hashlib.sha256(); [digest.update(source.read_bytes()) for source in sources]; target=Path(tempfile.gettempdir()) / ('nw03-nw02-digest-' + digest.hexdigest()[:16]) / 'nw_graph_cli.exe'; target.parent.mkdir(parents=True, exist_ok=True); shutil.copy2(Path(os.environ['NW03_PREBUILT_DIGEST_CLI']), target); print(f'Prepared canonical NW-02 digest helper: {target}')"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+        $fixture = Join-Path $PWD "build/clang-cl-dev/staging/package_player/nw_package_player_fixture.exe"
+        if (-not (Test-Path $fixture -PathType Leaf)) {
+          Write-Error "NW-04 player fixture was not built."
+          exit 1
+        }
+        $dxc = (Get-Command dxc -ErrorAction Stop).Source
+        $computePackage = Join-Path $env:RUNNER_TEMP "nw04-compute.nwp"
+        $displayPackage = Join-Path $env:RUNNER_TEMP "nw04-compute-display.nwp"
+        python tools/nodewerkc.py compile-package fixtures/graphs/nw03_math_noise.nwgraph $computePackage --dxc $dxc
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        python tools/nw04_fixture.py --from-package $computePackage --output $displayPackage
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        "NW04_FIXTURE=$fixture" | Out-File -FilePath $env:GITHUB_ENV -Append
+        "NW04_PACKAGE=$displayPackage" | Out-File -FilePath $env:GITHUB_ENV -Append
+      if: fromJSON(needs.plan.outputs.plan).groups.core
+    - name: Run required NW-09 native scheduler, post-chain presentation and real-DXC contracts
+      env:
+        NW04_ALLOW_SOFTWARE_ADAPTER: '1'
+        NW09_REQUIRE_NATIVE: '1'
+        NW09_REQUIRE_REAL_DXC: '1'
+      run: python -m pytest -v tests/test_nw09_export_and_package.py::test_history_hlsl_compiles_with_real_dxc_when_available tests/test_nw09_export_and_package.py::test_native_player_stateful_schedule_and_presentation_when_available tests/test_nw09_review_fixes.py::test_native_tonemap_chain_validation_when_available tests/test_nw09_review_fixes.py::test_native_bloom_tonemap_chain_validation_when_available
+      if: fromJSON(needs.plan.outputs.plan).groups.core
+    - name: Run required NW-04 native lifecycle and D3D12 validation
+      env:
+        NW04_ALLOW_SOFTWARE_ADAPTER: '1'
+      shell: pwsh
+      run: |
+        python tools/verify_nw04.py --mode Full --fixture "$env:NW04_FIXTURE" --package "$env:NW04_PACKAGE" --summary-json "$env:RUNNER_TEMP\nw04-full.json"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      if: fromJSON(needs.plan.outputs.plan).groups.core
+    - name: Verify neutral spatial filtering and native hot reload (four 64x48 frames)
+      if: fromJSON(needs.plan.outputs.plan).verification_policy == 'engine-only-v1' && fromJSON(needs.plan.outputs.plan).delivery == 'none'
+      shell: pwsh
+      run: |
+        $dxc = (Get-Command dxc -ErrorAction Stop).Source
+        python tools/ci/neutral_spatial_native.py --runtime-build build/clang-cl-dev --dxc $dxc --bootstrap-provenance "$env:RUNNER_TEMP/nw01-bootstrap-provenance.json" --expected-revision $env:CI_REVISION --output "$env:RUNNER_TEMP/neutral-spatial-native"
+        exit $LASTEXITCODE
+    - name: Retain neutral spatial execution evidence
+      if: always() && fromJSON(needs.plan.outputs.plan).verification_policy == 'engine-only-v1' && fromJSON(needs.plan.outputs.plan).delivery == 'none'
+      uses: actions/upload-artifact@v4
+      with:
+        name: neutral-spatial-native-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/neutral-spatial-native/
+        if-no-files-found: error
+        retention-days: 7
+    - name: Stage the observed neutral Common reader
+      if: fromJSON(needs.plan.outputs.plan).share_common_reader
+      shell: pwsh
+      run: |
+        python tools/ci/common_reader_transfer.py stage "$env:RUNNER_TEMP/neutral-spatial-native" "$env:RUNNER_TEMP/shared-common-reader"
+        exit $LASTEXITCODE
+    - name: Bind the neutral Common reader to this source and attempt
+      if: fromJSON(needs.plan.outputs.plan).share_common_reader
+      id: reader_seal
+      run: python tools/ci/payload.py seal neutral-common-reader "${{ runner.temp }}/shared-common-reader"
+    - name: Publish the exact observed Common reader
+      if: fromJSON(needs.plan.outputs.plan).share_common_reader
+      id: reader_upload
+      uses: actions/upload-artifact@v4
+      with:
+        name: neutral-common-reader-${{ github.run_attempt }}-${{ fromJSON(needs.plan.outputs.plan).id }}-${{ steps.reader_seal.outputs.digest }}
+        path: ${{ runner.temp }}/shared-common-reader/
+        if-no-files-found: error
+        retention-days: 7
+    - name: Ready neutral-common-reader ${{ fromJSON(needs.plan.outputs.plan).id }} ${{ steps.reader_upload.outputs.artifact-id }} ${{ steps.reader_seal.outputs.digest }}
+      if: fromJSON(needs.plan.outputs.plan).share_common_reader
+      run: echo "Neutral Common reader ready"
+    - name: Record exact-source completion
+      id: receipt
+      run: python tools/ci/product_plan.py receipt --job windows-native-raster-base
   windows-native-proofs:
     needs:
     - plan
@@ -2756,10 +3387,10 @@ jobs:
         $ninja = (Get-Command ninja.exe -ErrorAction Stop).Source
         cmake -S src/nw11 -B build/nw11-experiments -G Ninja "-DCMAKE_BUILD_TYPE=Release" "-DCMAKE_CXX_COMPILER=$cl" "-DCMAKE_MAKE_PROGRAM=$ninja" "-DNW11_DXC_EXECUTABLE=$dxc"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      if: fromJSON(needs.plan.outputs.plan).groups.gpu
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu && (inputs.source != '' || fromJSON(needs.plan.outputs.plan).hosted_render_policy != 'bounded-v1')
     - name: Build capability probe and experiment executables
-      run: cmake --build build/nw11-experiments --parallel 2 --target nw11_capability_probe nw11_common_baseline nw11_common_analytic nw11_fallback_common nw11_fallback_analytic nw11_optional_mesh nw11_optional_ray
-      if: fromJSON(needs.plan.outputs.plan).groups.gpu
+      run: cmake --build build/nw11-experiments --target nw11_capability_probe nw11_common_baseline nw11_common_analytic nw11_fallback_common nw11_fallback_analytic nw11_optional_mesh nw11_optional_ray
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu && (inputs.source != '' || fromJSON(needs.plan.outputs.plan).hosted_render_policy != 'bounded-v1')
     - name: Independently rebuild native artifacts with the pinned toolchain
       shell: pwsh
       run: |
@@ -2768,9 +3399,12 @@ jobs:
         $ninja = (Get-Command ninja.exe -ErrorAction Stop).Source
         cmake -S src/nw11 -B build/nw11-rebuild -G Ninja "-DCMAKE_BUILD_TYPE=Release" "-DCMAKE_CXX_COMPILER=$cl" "-DCMAKE_MAKE_PROGRAM=$ninja" "-DNW11_DXC_EXECUTABLE=$dxc"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        cmake --build build/nw11-rebuild --parallel 2 --target nw11_capability_probe nw11_common_baseline nw11_common_analytic nw11_fallback_common nw11_fallback_analytic nw11_optional_mesh nw11_optional_ray
+        cmake --build build/nw11-rebuild --target nw11_capability_probe nw11_common_baseline nw11_common_analytic nw11_fallback_common nw11_fallback_analytic nw11_optional_mesh nw11_optional_ray
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      if: fromJSON(needs.plan.outputs.plan).groups.gpu
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu && (inputs.source != '' || fromJSON(needs.plan.outputs.plan).hosted_render_policy != 'bounded-v1')
+    - name: Build both independent NW-11 arms under the shared runner budget
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu && inputs.source == '' && fromJSON(needs.plan.outputs.plan).hosted_render_policy == 'bounded-v1'
+      run: python tools/ci/independent_builds.py nw11
     - name: Launch every artifact in self-check mode
       shell: pwsh
       run: |
@@ -2900,6 +3534,8 @@ jobs:
     # An early handoff cannot satisfy the native-proofs receipt or final verdict.
     - name: Build current-head runtime-smoke inputs without launching
       shell: pwsh
+      env:
+        NW_CI_CURRENT_BUILD_SCHEDULE: ${{ inputs.source == '' && fromJSON(needs.plan.outputs.plan).hosted_render_policy == 'bounded-v1' }}
       run: |
         # This bridge belongs to the workflow, not the optional source profiler.
         # Existing delivery targets can be exact reachable revisions without it.
@@ -2922,10 +3558,15 @@ jobs:
 
         $generatedBuild = Join-Path $env:RUNNER_TEMP "nw01-generated-clang-release"
         if (Test-Path -LiteralPath $generatedBuild) { throw "Generated build root was not fresh" }
-        python "$proofLauncher" --exec generated.configure cmake --preset clang-cl-release -B "$generatedBuild"
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        python "$proofLauncher" --exec generated.player-build cmake --build "$generatedBuild" --target nw_procedural_image_player --parallel 2
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        if ($env:NW_CI_CURRENT_BUILD_SCHEDULE -eq "true") {
+          python tools/ci/independent_builds.py runtime-template --build-root "$generatedBuild"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        } else {
+          python "$proofLauncher" --exec generated.configure cmake --preset clang-cl-release -B "$generatedBuild"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python "$proofLauncher" --exec generated.player-build cmake --build "$generatedBuild" --target nw_procedural_image_player
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        }
 
         $root = Join-Path $env:RUNNER_TEMP "nw01-runtime-smoke-inputs"
         $playerDir = Join-Path $root "player"
@@ -2943,16 +3584,26 @@ jobs:
         Copy-Item (Join-Path (Split-Path $dxc -Parent) "*") $dxcDir -Recurse -Force
 
         $env:NW05_RUNTIME_BUNDLE_OUTPUT = $nw05Dir
-        python "$proofLauncher" --exec generated.nw05-real-pe python -m pytest tests/test_nw05_real_export.py -v
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
         $env:NW09_REQUIRE_REAL_PLAYER = "1"
         $env:NW09_REAL_PLAYER_BUILD_OUTPUT = (Join-Path $nw09Dir "stateful.exe")
-        python "$proofLauncher" --exec generated.nw09-real-pe python -m pytest -v tests/test_nw09_review_fixes.py::test_real_generated_stateful_player_launches_with_link_metadata
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        if ($env:NW_CI_CURRENT_BUILD_SCHEDULE -eq "true") {
+          python tools/ci/independent_builds.py runtime-smoke --examples $examplesDir --dxc $dxc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        } else {
+          $env:NW05_RUNTIME_BUNDLE_OUTPUT = $nw05Dir
+          python "$proofLauncher" --exec generated.nw05-real-pe python -m pytest tests/test_nw05_real_export.py -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-        python "$proofLauncher" tools/nw09_ci_examples.py --player-template $env:NW05_REAL_PLAYER_TEMPLATE --output-dir $examplesDir --dxc $dxc --skip-smoke-launch
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:NW09_REQUIRE_REAL_PLAYER = "1"
+          $env:NW09_REAL_PLAYER_BUILD_OUTPUT = (Join-Path $nw09Dir "stateful.exe")
+          python "$proofLauncher" --exec generated.nw09-real-pe python -m pytest -v tests/test_nw09_review_fixes.py::test_real_generated_stateful_player_launches_with_link_metadata
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $exampleScope = @()
+          if (($env:PLAN | ConvertFrom-Json).hosted_render_policy -eq 'bounded-v1') { $exampleScope += '--engine-only' }
+          python "$proofLauncher" tools/nw09_ci_examples.py --player-template $env:NW05_REAL_PLAYER_TEMPLATE --output-dir $examplesDir --dxc $dxc --skip-smoke-launch @exampleScope
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        }
 
         $manifestFiles = @()
         foreach ($file in @(Get-ChildItem $root -File -Recurse | Sort-Object FullName)) {
@@ -3001,15 +3652,30 @@ jobs:
     - name: Verify bootstrap idempotence on an already-correct host
       shell: pwsh
       run: pwsh ./tools/nw01/bootstrap-windows.ps1 -Ci -ProvenancePath "$env:RUNNER_TEMP\nw01-bootstrap-idempotence.json"
-      if: fromJSON(needs.plan.outputs.plan).groups.core
+      if: fromJSON(needs.plan.outputs.plan).groups.core && (fromJSON(needs.plan.outputs.plan).hosted_render_policy != 'bounded-v1' || fromJSON(needs.plan.outputs.plan).toolchain_qualification)
     - name: Run NW-01 Windows harness behaviour tests (required)
       env:
         NW_HARNESS_BEHAVIOR_TESTS: '1'
       shell: pwsh
       run: |-
-        $nodes = @(Get-Content ci/native-harness-nodes.txt)
-        python -m pytest -v @nodes
+        $plan = $env:PLAN | ConvertFrom-Json
+        if ($plan.jobs.PSObject.Properties.Name -contains 'windows-python-harness-a') {
+          python tools/ci/native_harness_partition.py --role windows-native-proofs --out "$env:RUNNER_TEMP/nw55-python-harness"
+        } else {
+          # Authenticated historical source retains its entire stock inventory.
+          $nodes = @(Get-Content ci/native-harness-nodes.txt)
+          python -m pytest -v @nodes
+        }
+        exit $LASTEXITCODE
       if: fromJSON(needs.plan.outputs.plan).groups.core
+    - name: Retain residual native harness collection and outcomes
+      if: always() && fromJSON(needs.plan.outputs.plan).jobs['windows-python-harness-a']
+      uses: actions/upload-artifact@v4
+      with:
+        name: windows-python-harness-residual-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/nw55-python-harness/
+        if-no-files-found: error
+        retention-days: 7
     - name: Test NW-51 launcher on Windows PowerShell 5.1
       shell: pwsh
       run: |
@@ -3024,11 +3690,13 @@ jobs:
         github.event.pull_request.base.ref == 'main' && github.ref == 'refs/pull/169/merge'
     - name: Verify NW-01 concrete build, reproducibility, dependency, and failure-recovery checks
       shell: pwsh
+      env:
+        NW_CI_NW01_PARALLEL_CLEAN: ${{ inputs.source == '' && fromJSON(needs.plan.outputs.plan).hosted_render_policy == 'bounded-v1' && '1' || '0' }}
       run: |
         $proofLauncher = Join-Path $env:RUNNER_TEMP "nw18-native-proof.py"
         python "$proofLauncher" --exec native.build-checks pwsh ./tools/nw01/run-build-checks.ps1 -SummaryPath "$env:RUNNER_TEMP\nw01-build-checks.json"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      if: fromJSON(needs.plan.outputs.plan).groups.core
+      if: fromJSON(needs.plan.outputs.plan).groups.core && (fromJSON(needs.plan.outputs.plan).hosted_render_policy != 'bounded-v1' || fromJSON(needs.plan.outputs.plan).toolchain_qualification)
     - name: Upload NW-01 build-check evidence
       uses: actions/upload-artifact@v4
       with:
@@ -3041,7 +3709,7 @@ jobs:
           benchmarks/ledgers/*.json
           benchmarks/toolchain-manifest.v1.json
         if-no-files-found: warn
-      if: fromJSON(needs.plan.outputs.plan).groups.core
+      if: fromJSON(needs.plan.outputs.plan).groups.core && (fromJSON(needs.plan.outputs.plan).hosted_render_policy != 'bounded-v1' || fromJSON(needs.plan.outputs.plan).toolchain_qualification)
     - name: Stage exact NW-51 measured physical inputs
       shell: pwsh
       run: |
@@ -3090,63 +3758,22 @@ jobs:
       if: fromJSON(needs.plan.outputs.plan).delivery == 'audio'
     - name: Enable the D3D12 debug layer for hosted validation
       shell: pwsh
-      run: |
-        $capability = Get-WindowsCapability -Online |
-          Where-Object { $_.Name -like 'Tools.Graphics.DirectX*' } |
-          Select-Object -First 1
-        if ($null -eq $capability) {
-          Write-Error "The Windows Graphics Tools capability is unavailable; D3D12 validation cannot run."
-          exit 1
-        }
-        if ($capability.State -ne 'Installed') {
-          Add-WindowsCapability -Online -Name $capability.Name
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        }
-      if: fromJSON(needs.plan.outputs.plan).groups.core
+      run: *ci_neutral_raster_22
+      if: >-
+        inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-native-raster-base":') && (fromJSON(needs.plan.outputs.plan).groups.core)
     - name: Build explicit NW-04 player/package artifacts
       shell: pwsh
-      run: |
-        cmake --preset clang-cl-dev
-        cmake --build build/clang-cl-dev --target nw_package_player_fixture nodewerkc nw_graph_cli
-
-        # nw03_compiler.py intentionally keeps its frozen NW-07 compiler
-        # discovery contract. On GitHub's Windows image, generic "c++" maps
-        # to MinGW and can take longer than the helper's 120 s timeout.
-        # Prebuild the exact canonical digest CLI with the pinned clang-cl
-        # CMake toolchain and stage it at the cache path that nw03_compiler
-        # already recognizes. This avoids changing any frozen NW-07 input.
-        $graphCli = Get-ChildItem "build/clang-cl-dev" -Filter "nw_graph_cli.exe" -Recurse |
-          Select-Object -First 1
-        if ($null -eq $graphCli) {
-          Write-Error "Pinned nw_graph_cli.exe was not built."
-          exit 1
-        }
-        $env:NW03_PREBUILT_DIGEST_CLI = $graphCli.FullName
-        python -c "import hashlib, os, shutil, tempfile; from pathlib import Path; sources=[Path('src/graph/nw_graph.cpp'), Path('src/graph/nw_graph_cli.cpp')]; digest=hashlib.sha256(); [digest.update(source.read_bytes()) for source in sources]; target=Path(tempfile.gettempdir()) / ('nw03-nw02-digest-' + digest.hexdigest()[:16]) / 'nw_graph_cli.exe'; target.parent.mkdir(parents=True, exist_ok=True); shutil.copy2(Path(os.environ['NW03_PREBUILT_DIGEST_CLI']), target); print(f'Prepared canonical NW-02 digest helper: {target}')"
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-        $fixture = Join-Path $PWD "build/clang-cl-dev/staging/package_player/nw_package_player_fixture.exe"
-        if (-not (Test-Path $fixture -PathType Leaf)) {
-          Write-Error "NW-04 player fixture was not built."
-          exit 1
-        }
-        $dxc = (Get-Command dxc -ErrorAction Stop).Source
-        $computePackage = Join-Path $env:RUNNER_TEMP "nw04-compute.nwp"
-        $displayPackage = Join-Path $env:RUNNER_TEMP "nw04-compute-display.nwp"
-        python tools/nodewerkc.py compile-package fixtures/graphs/nw03_math_noise.nwgraph $computePackage --dxc $dxc
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        python tools/nw04_fixture.py --from-package $computePackage --output $displayPackage
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        "NW04_FIXTURE=$fixture" | Out-File -FilePath $env:GITHUB_ENV -Append
-        "NW04_PACKAGE=$displayPackage" | Out-File -FilePath $env:GITHUB_ENV -Append
-      if: fromJSON(needs.plan.outputs.plan).groups.core
+      run: *ci_neutral_raster_23
+      if: >-
+        inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-native-raster-base":') && (fromJSON(needs.plan.outputs.plan).groups.core)
     - name: Run required NW-09 native scheduler, post-chain presentation and real-DXC contracts
       env:
         NW04_ALLOW_SOFTWARE_ADAPTER: '1'
         NW09_REQUIRE_NATIVE: '1'
         NW09_REQUIRE_REAL_DXC: '1'
       run: python -m pytest -v tests/test_nw09_export_and_package.py::test_history_hlsl_compiles_with_real_dxc_when_available tests/test_nw09_export_and_package.py::test_native_player_stateful_schedule_and_presentation_when_available tests/test_nw09_review_fixes.py::test_native_tonemap_chain_validation_when_available tests/test_nw09_review_fixes.py::test_native_bloom_tonemap_chain_validation_when_available
-      if: fromJSON(needs.plan.outputs.plan).groups.core
+      if: >-
+        inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-native-raster-base":') && (fromJSON(needs.plan.outputs.plan).groups.core)
     - name: Run required NW-04 native lifecycle and D3D12 validation
       env:
         NW04_ALLOW_SOFTWARE_ADAPTER: '1'
@@ -3154,14 +3781,16 @@ jobs:
       run: |
         python tools/verify_nw04.py --mode Full --fixture "$env:NW04_FIXTURE" --package "$env:NW04_PACKAGE" --summary-json "$env:RUNNER_TEMP\nw04-full.json"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      if: fromJSON(needs.plan.outputs.plan).groups.core
+      if: >-
+        inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-native-raster-base":') && (fromJSON(needs.plan.outputs.plan).groups.core)
     - name: Run 30 bounded Bunt raster captures with the existing PackagePlayer reader
       shell: pwsh
       run: |
         $dxc = (Get-Command dxc -ErrorAction Stop).Source
         python tools/ci/bunt_raster_native.py --repo . --runtime-build build/clang-cl-dev --fixture "$env:NW04_FIXTURE" --dxc $dxc --bootstrap-provenance "$env:RUNNER_TEMP/nw01-bootstrap-provenance.json" --expected-revision $env:CI_REVISION --output "$env:RUNNER_TEMP/bunt-raster-native"
         exit $LASTEXITCODE
-      if: fromJSON(needs.plan.outputs.plan).groups.core
+      if: >-
+        inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-native-raster-base":') && (fromJSON(needs.plan.outputs.plan).groups.core)
     - name: Upload bounded Bunt raster execution evidence
       uses: actions/upload-artifact@v4
       with:
@@ -3169,18 +3798,12 @@ jobs:
         path: ${{ runner.temp }}/bunt-raster-native/
         if-no-files-found: warn
         retention-days: 7
-      if: always() && fromJSON(needs.plan.outputs.plan).groups.core
+      if: >-
+        inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-native-raster-base":') && (always() && fromJSON(needs.plan.outputs.plan).groups.core)
     - name: Observe start004 projection and neutral controls with the existing PackagePlayer reader
       id: start004_projection_observation
       if: >-
-        ${{ !cancelled() && steps.planned_native_source.outcome == 'success' &&
-            steps.pinned_native_setup.outcome == 'success' && fromJSON(needs.plan.outputs.plan).groups.core &&
-            (fromJSON(needs.plan.outputs.plan).release_samples.candytron ||
-             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/whole_film/candytron-start004-raster/start004-projection.nwgraph') ||
-             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/whole_film/candytron-start004-raster/source-authority.json') ||
-             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/whole_film/projection-translation/neutral.nwgraph') ||
-             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/whole_film/projection-translation/neutral-film.nwgraph') ||
-             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/whole_film/projection-translation/neutral-clock.song.json')) }}
+        inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-native-raster-base":') && (!cancelled() && steps.planned_native_source.outcome == 'success' && steps.pinned_native_setup.outcome == 'success' && fromJSON(needs.plan.outputs.plan).groups.core && (fromJSON(needs.plan.outputs.plan).release_samples.candytron || contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/whole_film/candytron-start004-raster/start004-projection.nwgraph') || contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/whole_film/candytron-start004-raster/source-authority.json') || contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/whole_film/projection-translation/neutral.nwgraph') || contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/whole_film/projection-translation/neutral-film.nwgraph') || contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/whole_film/projection-translation/neutral-clock.song.json')))
       shell: pwsh
       run: |
         "selected=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
@@ -3190,8 +3813,7 @@ jobs:
         exit $LASTEXITCODE
     - name: Retain start004 projection observations and their first failure
       if: >-
-        ${{ always() && steps.start004_projection_observation.outputs.selected == 'true' &&
-            steps.start004_projection_observation.outputs.attempted == 'true' }}
+        inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-native-raster-base":') && (always() && steps.start004_projection_observation.outputs.selected == 'true' && steps.start004_projection_observation.outputs.attempted == 'true')
       uses: actions/upload-artifact@v4
       with:
         name: start004-projection-native-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_attempt }}
@@ -3206,7 +3828,7 @@ jobs:
         python tools/ci/theta_raster_witness.py --reader-receipt "$env:RUNNER_TEMP/bunt-raster-native/receipt.json" --revision $env:CI_REVISION --dxc $dxc --out "$env:RUNNER_TEMP/theta-raster-native"
         exit $LASTEXITCODE
       if: >-
-        !cancelled() && fromJSON(needs.plan.outputs.plan).groups.core && fromJSON(needs.plan.outputs.plan).release_samples.theta
+        inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-native-raster-base":') && (!cancelled() && fromJSON(needs.plan.outputs.plan).groups.core && fromJSON(needs.plan.outputs.plan).release_samples.theta)
     - name: Upload Theta raster image and measured attributes
       uses: actions/upload-artifact@v4
       with:
@@ -3214,29 +3836,12 @@ jobs:
         path: ${{ runner.temp }}/theta-raster-native/
         if-no-files-found: warn
         retention-days: 7
-      if: always() && fromJSON(needs.plan.outputs.plan).groups.core && fromJSON(needs.plan.outputs.plan).release_samples.theta
+      if: >-
+        inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-native-raster-base":') && (always() && fromJSON(needs.plan.outputs.plan).groups.core && fromJSON(needs.plan.outputs.plan).release_samples.theta)
     - name: Observe channels15 colors, static lit consumers and BWSquare
       id: channels15_native
       if: >-
-        ${{ !cancelled() && fromJSON(needs.plan.outputs.plan).groups.core &&
-            (fromJSON(needs.plan.outputs.plan).release_samples.theta ||
-             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/neutral-colors.nwgraph') ||
-             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/neutral-colors-edited.nwgraph') ||
-             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/bwsquare-producer-source.nwgraph') ||
-             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/legacy-route-control.nwgraph') ||
-             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/source-spec.json') ||
-             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/neutral-static-lit.nwgraph') ||
-             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/neutral-static-lit-edited.nwgraph') ||
-             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/bwsquare-static-source.nwgraph') ||
-             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/static-lit-spec.json') ||
-             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/neutral-motion-lit.nwgraph') ||
-             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/bwsquare-motion-source.nwgraph') ||
-             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/motion-lit-spec.json') ||
-             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/neutral-two-point.nwgraph') ||
-             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/neutral-two-point-edited.nwgraph') ||
-             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/bwsquare-two-point-source.nwgraph') ||
-             contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/two-light-spec.json')) &&
-            steps.planned_native_source.outcome == 'success' && steps.pinned_native_setup.outcome == 'success' }}
+        inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-native-raster-base":') && (!cancelled() && fromJSON(needs.plan.outputs.plan).groups.core && (fromJSON(needs.plan.outputs.plan).release_samples.theta || contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/neutral-colors.nwgraph') || contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/neutral-colors-edited.nwgraph') || contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/bwsquare-producer-source.nwgraph') || contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/legacy-route-control.nwgraph') || contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/source-spec.json') || contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/neutral-static-lit.nwgraph') || contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/neutral-static-lit-edited.nwgraph') || contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/bwsquare-static-source.nwgraph') || contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/static-lit-spec.json') || contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/neutral-motion-lit.nwgraph') || contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/bwsquare-motion-source.nwgraph') || contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/motion-lit-spec.json') || contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/neutral-two-point.nwgraph') || contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/neutral-two-point-edited.nwgraph') || contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/bwsquare-two-point-source.nwgraph') || contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/graphs/channels15/two-light-spec.json')) && steps.planned_native_source.outcome == 'success' && steps.pinned_native_setup.outcome == 'success')
       shell: pwsh
       timeout-minutes: 7
       run: |
@@ -3248,8 +3853,7 @@ jobs:
     - name: Upload channels15 color and static consumer evidence
       id: channels15_native_evidence
       if: >-
-        ${{ always() && steps.channels15_native.outputs.selected == 'true' &&
-            steps.channels15_native.outputs.attempted == 'true' }}
+        inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-native-raster-base":') && (always() && steps.channels15_native.outputs.selected == 'true' && steps.channels15_native.outputs.attempted == 'true')
       uses: actions/upload-artifact@v4
       with:
         name: channels15-native-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_attempt }}
@@ -3264,8 +3868,7 @@ jobs:
         python tools/ci/debris_retained_native.py --geometry-pair --reader "$env:RUNNER_TEMP/bunt-raster-native-reader-build/nodewerk-studio-preview.exe" --reader-receipt "$env:RUNNER_TEMP/bunt-raster-native/receipt.json" --bootstrap-provenance "$env:RUNNER_TEMP/nw01-bootstrap-provenance.json" --expected-revision $env:CI_REVISION --dxc $dxc --output "$env:RUNNER_TEMP/debris-retained-native"
         exit $LASTEXITCODE
       if: >-
-        !cancelled() && fromJSON(needs.plan.outputs.plan).groups.core &&
-        fromJSON(needs.plan.outputs.plan).release_samples['debris-village-study']
+        inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-native-raster-base":') && (!cancelled() && fromJSON(needs.plan.outputs.plan).groups.core && fromJSON(needs.plan.outputs.plan).release_samples['debris-village-study'])
     - name: Upload retained Debris native images and source binding
       uses: actions/upload-artifact@v4
       with:
@@ -3274,14 +3877,11 @@ jobs:
         if-no-files-found: warn
         retention-days: 7
       if: >-
-        always() && fromJSON(needs.plan.outputs.plan).groups.core &&
-        fromJSON(needs.plan.outputs.plan).release_samples['debris-village-study']
+        inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-native-raster-base":') && (always() && fromJSON(needs.plan.outputs.plan).groups.core && fromJSON(needs.plan.outputs.plan).release_samples['debris-village-study'])
     - name: Observe two retained Debris images and their independent fragment clocks
       id: debris_clothing_observation
       if: >-
-        ${{ !cancelled() && steps.planned_native_source.outcome == 'success' &&
-            steps.pinned_native_setup.outcome == 'success' && fromJSON(needs.plan.outputs.plan).groups.core &&
-            fromJSON(needs.plan.outputs.plan).release_samples['debris-village-study'] }}
+        inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-native-raster-base":') && (!cancelled() && steps.planned_native_source.outcome == 'success' && steps.pinned_native_setup.outcome == 'success' && fromJSON(needs.plan.outputs.plan).groups.core && fromJSON(needs.plan.outputs.plan).release_samples['debris-village-study'])
       shell: pwsh
       timeout-minutes: 12
       run: |
@@ -3292,8 +3892,7 @@ jobs:
         exit $LASTEXITCODE
     - name: Retain the two-image Debris observations and their first failure
       if: >-
-        ${{ always() && steps.debris_clothing_observation.outputs.selected == 'true' &&
-            steps.debris_clothing_observation.outputs.attempted == 'true' }}
+        inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-native-raster-base":') && (always() && steps.debris_clothing_observation.outputs.selected == 'true' && steps.debris_clothing_observation.outputs.attempted == 'true')
       uses: actions/upload-artifact@v4
       with:
         name: debris-clothing-native-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_attempt }}
@@ -3303,39 +3902,39 @@ jobs:
     - name: Prepare pristine exact checkout for Work Graphs
       shell: pwsh
       run: python tools/ci/checked_worktree.py "$env:RUNNER_TEMP/wg-source"
-      if: fromJSON(needs.plan.outputs.plan).groups.work_graphs
+      if: ${{ !fromJSON(needs.plan.outputs.plan).jobs['windows-native-work-graphs'] && (fromJSON(needs.plan.outputs.plan).groups.work_graphs) }}
     - name: Build and run the bounded Work Graphs experiment
       shell: pwsh
-      run: |
+      run: &ci_work_graphs_18 |
         $cl = (Get-Command cl.exe -ErrorAction Stop).Source
         cmake -S src/nw13 -B "$env:RUNNER_TEMP/wg-output/native" -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_CXX_COMPILER=$cl"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        cmake --build "$env:RUNNER_TEMP/wg-output/native" --target nw13_work_graph --parallel 2
+        cmake --build "$env:RUNNER_TEMP/wg-output/native" --target nw13_work_graph
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         python tools/nw13_work_graph.py warp --executable "$env:RUNNER_TEMP/wg-output/native/nw13_work_graph.exe" --revision $env:CI_REVISION --output "$env:RUNNER_TEMP/wg-output/work-graph-warp.json"
         exit $LASTEXITCODE
       working-directory: ${{ runner.temp }}/wg-source
-      if: fromJSON(needs.plan.outputs.plan).groups.work_graphs
+      if: ${{ !fromJSON(needs.plan.outputs.plan).jobs['windows-native-work-graphs'] && (fromJSON(needs.plan.outputs.plan).groups.work_graphs) }}
     - uses: actions/upload-artifact@v4
       with:
         name: work-graph-warp-${{ fromJSON(needs.plan.outputs.plan).revision }}
         path: ${{ runner.temp }}/wg-output/work-graph-warp.json
         if-no-files-found: error
         retention-days: 7
-      if: fromJSON(needs.plan.outputs.plan).groups.work_graphs
+      if: ${{ !fromJSON(needs.plan.outputs.plan).jobs['windows-native-work-graphs'] && (fromJSON(needs.plan.outputs.plan).groups.work_graphs) }}
     - name: Configure NW-11 command paths and build the capability probe
       shell: pwsh
-      run: |
+      run: &ci_work_graphs_19 |
         $cl = (Get-Command cl.exe -ErrorAction Stop).Source
         cmake -S src/nw11 -B "$env:RUNNER_TEMP/wg-output/probe" -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_CXX_COMPILER=$cl"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        cmake --build "$env:RUNNER_TEMP/wg-output/probe" --target nw11_capability_probe --parallel 2
+        cmake --build "$env:RUNNER_TEMP/wg-output/probe" --target nw11_capability_probe
         exit $LASTEXITCODE
       working-directory: ${{ runner.temp }}/wg-source
-      if: fromJSON(needs.plan.outputs.plan).delivery == 'work-graphs'
+      if: ${{ !fromJSON(needs.plan.outputs.plan).jobs['windows-native-work-graphs'] && (fromJSON(needs.plan.outputs.plan).delivery == 'work-graphs') }}
     - name: Stage the same-revision offline Work Graphs validation bundle
       shell: pwsh
-      run: |
+      run: &ci_work_graphs_20 |
         $pythonRoot = python -c "import sys; print(sys.base_prefix)"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         $probes = @(Get-ChildItem -Path "$env:RUNNER_TEMP/wg-output/probe" -Filter nw11_capability_probe.exe -Recurse)
@@ -3347,7 +3946,7 @@ jobs:
           --trust "$env:RUNNER_TEMP/wg-output/work-graph-physical-trust.json"
         exit $LASTEXITCODE
       working-directory: ${{ runner.temp }}/wg-source
-      if: fromJSON(needs.plan.outputs.plan).delivery == 'work-graphs'
+      if: ${{ !fromJSON(needs.plan.outputs.plan).jobs['windows-native-work-graphs'] && (fromJSON(needs.plan.outputs.plan).delivery == 'work-graphs') }}
     - name: Upload immutable Work Graphs physical handoff
       id: work-graph-upload
       uses: actions/upload-artifact@v4
@@ -3356,13 +3955,13 @@ jobs:
         path: ${{ runner.temp }}/wg-output/bundle/
         if-no-files-found: error
         retention-days: 14
-      if: fromJSON(needs.plan.outputs.plan).delivery == 'work-graphs'
+      if: ${{ !fromJSON(needs.plan.outputs.plan).jobs['windows-native-work-graphs'] && (fromJSON(needs.plan.outputs.plan).delivery == 'work-graphs') }}
     - name: Anchor Work Graphs delivery digest outside its archive
       shell: pwsh
       env:
         WORK_GRAPH_ARCHIVE_SHA256: ${{ steps.work-graph-upload.outputs.artifact-digest }}
         WORK_GRAPH_ARCHIVE_ID: ${{ steps.work-graph-upload.outputs.artifact-id }}
-      run: |
+      run: &ci_work_graphs_21 |
         $sha = ($env:WORK_GRAPH_ARCHIVE_SHA256 -replace '^sha256:', '').ToLowerInvariant()
         if ($sha -cnotmatch '^[0-9a-f]{64}$' -or $env:WORK_GRAPH_ARCHIVE_ID -notmatch '^[0-9]+$') {
           throw "Missing GitHub Work Graphs artifact identity"
@@ -3379,14 +3978,14 @@ jobs:
         '```json' | Add-Content $env:GITHUB_STEP_SUMMARY
         $payload | Add-Content $env:GITHUB_STEP_SUMMARY
         '```' | Add-Content $env:GITHUB_STEP_SUMMARY
-      if: fromJSON(needs.plan.outputs.plan).delivery == 'work-graphs'
+      if: ${{ !fromJSON(needs.plan.outputs.plan).jobs['windows-native-work-graphs'] && (fromJSON(needs.plan.outputs.plan).delivery == 'work-graphs') }}
     - uses: actions/upload-artifact@v4
       with:
         name: work-graph-trust-${{ fromJSON(needs.plan.outputs.plan).revision }}
         path: ${{ runner.temp }}/wg-output/work-graph-physical-trust.json
         if-no-files-found: error
         retention-days: 7
-      if: fromJSON(needs.plan.outputs.plan).delivery == 'work-graphs'
+      if: ${{ !fromJSON(needs.plan.outputs.plan).jobs['windows-native-work-graphs'] && (fromJSON(needs.plan.outputs.plan).delivery == 'work-graphs') }}
     - name: Observe the NW-45 swatches and isolated north-wall ray path
       id: nw45_isolated_observation
       if: >-
@@ -3497,7 +4096,9 @@ jobs:
         python -m pytest -v tests/test_nw09_review_fixes.py::test_real_generated_stateful_player_launches_with_link_metadata
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-        python tools/nw09_ci_examples.py --player-template (Join-Path $root "player/nw_procedural_image_player.exe") --output-dir (Join-Path $root "examples") --smoke-only
+        $exampleScope = @()
+        if (($env:PLAN | ConvertFrom-Json).hosted_render_policy -eq 'bounded-v1') { $exampleScope += '--engine-only' }
+        python tools/nw09_ci_examples.py --player-template (Join-Path $root "player/nw_procedural_image_player.exe") --output-dir (Join-Path $root "examples") --smoke-only @exampleScope
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     - name: Upload runnable NW-09 examples and Asteroid Tunnel
       uses: actions/upload-artifact@v4
@@ -3521,6 +4122,8 @@ jobs:
       CI_REVISION: ${{ fromJSON(needs.plan.outputs.plan).revision }}
     outputs:
       receipt: ${{ steps.receipt.outputs.receipt }}
+      mesh_execution: ${{ steps.nw11_allocation.outputs.mesh }}
+      ray_execution: ${{ steps.nw11_allocation.outputs.ray }}
     steps:
     - uses: actions/checkout@v4
       with:
@@ -3570,7 +4173,30 @@ jobs:
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     - name: Exercise headless common and fallback D3D12 commands on WARP
       run: python tools/nw11_warp_smoke.py --executables build/nw11-artifacts --output build/nw11-warp
+    - name: Record NW-11 specialized execution assigned to physical RTX
+      id: nw11_allocation
+      if: fromJSON(needs.plan.outputs.plan).nw11_specialized_policy == 'physical-required-v1'
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        "### NW-11 specialized execution allocation" >> $env:GITHUB_STEP_SUMMARY
+        foreach ($role in @("mesh", "ray")) {
+          # Both independent builds have already passed canonical package
+          # binding and specialization inspection. Do not execute these
+          # hardware-dependent production paths on a hosted CPU runner.
+          foreach ($dir in @("build/nw11-artifacts", "build/nw11-artifacts/independent")) {
+            if (-not (Test-Path "$dir/nw11_optional_$role.exe" -PathType Leaf)) {
+              throw "Missing independently built and bound NW-11 $role executable in $dir"
+            }
+          }
+          Write-Host "NW-11 ${role}: NOT_RUN/PHYSICAL_REQUIRED"
+          "${role}=NOT_RUN/PHYSICAL_REQUIRED" >> $env:GITHUB_OUTPUT
+          "- ${role}: NOT_RUN/PHYSICAL_REQUIRED; physical evidence remains pending when applicable." >> $env:GITHUB_STEP_SUMMARY
+        }
     - name: Exercise headless advanced paths on WARP and check absent features
+      # Compatibility for exact older source plans only. Current selected
+      # plans independently declare the physical allocation in product_plan.
+      if: fromJSON(needs.plan.outputs.plan).nw11_specialized_policy != 'physical-required-v1'
       shell: pwsh
       run: |
         foreach ($name in @("nw11_optional_mesh", "nw11_optional_ray")) {
@@ -3869,14 +4495,26 @@ jobs:
     needs:
     - plan
     - portable-contracts
+    - portable-ancillary
+    - portable-prep
+    - portable-debris
+    - portable-theta
+    - portable-stairwell
     - cpu-reference
     - windows-production
     - windows-nw23-proof
     - windows-whole-film-proof
     - windows-release-samples
+    - windows-release-samples-extra
     - windows-authoring
     - windows-film
     - windows-native-proofs
+    - windows-native-raster-base
+    - windows-python-harness-a
+    - windows-python-harness-b
+    - windows-authoring-compact
+    - windows-production-native
+    - windows-native-work-graphs
     - generated-runtime
     - gpu-runtime
     - gpu-bundles
@@ -3914,24 +4552,62 @@ jobs:
     - name: Reject failed, cancelled, missing, unexpectedly skipped or foreign results
       shell: bash
       run: |
-        # An authorized historical delivery runs its own exact old verifier.
-        # Omit only the newly added, truly skipped job for such an old plan.
-        if [[ "$HISTORICAL_NW23_SKIP" == 'true' ]]; then
-          export NEEDS="$(python -c 'import json,os; value=json.loads(os.environ["NEEDS"]); assert value.pop("windows-nw23-proof")["result"]=="skipped"; print(json.dumps(value))')"
-        fi
-        if [[ "$HISTORICAL_WHOLE_FILM_SKIP" == 'true' ]]; then
-          export NEEDS="$(python -c 'import json,os; value=json.loads(os.environ["NEEDS"]); assert value.pop("windows-whole-film-proof")["result"]=="skipped"; print(json.dumps(value))')"
-        fi
-        if [[ "$HISTORICAL_RELEASE_SAMPLES_SKIP" == 'true' ]]; then
-          export NEEDS="$(python -c 'import json,os; value=json.loads(os.environ["NEEDS"]); assert value.pop("windows-release-samples")["result"]=="skipped"; print(json.dumps(value))')"
-        fi
+        # Only the authenticated historical source protocol may omit new owners.
+        # Every omitted job must exist and really be skipped; a current plan
+        # never gets this compatibility exception.
+        NEEDS="$(python - <<'PY'
+        import json, os, sys
+        needs = json.loads(os.environ["NEEDS"])
+        plan = json.loads(os.environ["PLAN"])
+        mode = os.environ["PORTABLE_MODE"]
+        historical_roles = (
+            "windows-nw23-proof", "windows-whole-film-proof", "windows-release-samples",
+            "windows-native-raster-base", "windows-python-harness-a", "windows-python-harness-b",
+            "windows-authoring-compact", "windows-production-native",
+            "windows-native-work-graphs", "windows-release-samples-extra",
+        )
+        for role in historical_roles:
+            if role not in plan["jobs"]:
+                if (mode != "v1" or os.environ["EXPLICIT_SOURCE"] != "true"
+                        or needs.pop(role, {}).get("result") != "skipped"):
+                    sys.exit("missing current owner or unexpected historical execution: " + role)
+        if mode not in {"v1", "v2"}:
+            sys.exit("unknown portable execution protocol")
+        required = "success" if mode == "v2" and plan["jobs"]["portable-contracts"] else "skipped"
+        failed = []
+        for role in ("portable-prep", "portable-ancillary", "portable-debris", "portable-theta", "portable-stairwell"):
+            actual = needs.pop(role, {}).get("result", "missing")
+            if actual != required:
+                failed.append(f"{role}: expected {required}, actual {actual}")
+        if failed:
+            sys.exit("; ".join(failed))
+        print(json.dumps(needs))
+        PY
+        )" || exit "$?"
+        export NEEDS
         python tools/ci/product_plan.py verdict
       env:
         NEEDS: ${{ toJSON(needs) }}
         GH_TOKEN: ${{ github.token }}
-        HISTORICAL_NW23_SKIP: ${{ inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-nw23-proof":') && needs.windows-nw23-proof.result == 'skipped' }}
-        HISTORICAL_RELEASE_SAMPLES_SKIP: ${{ inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-release-samples":') && needs.windows-release-samples.result == 'skipped' }}
-        HISTORICAL_WHOLE_FILM_SKIP: ${{ inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-whole-film-proof":') && needs.windows-whole-film-proof.result == 'skipped' }}
+        PORTABLE_MODE: ${{ needs.plan.outputs.portable-mode }}
+        EXPLICIT_SOURCE: ${{ inputs.source != '' }}
+    - name: Verify attempt-bound portable aggregate before downstream proof
+      if: needs.plan.outputs.portable-mode == 'v2' && fromJSON(needs.plan.outputs.plan).jobs['portable-contracts']
+      run: |
+        python -m pip install -r ci/portable-pytest-requirements.txt
+        python -m tools.ci.portable_transfer --mode final --output build/nw53-final
+      env:
+        PORTABLE_NEEDS: ${{ toJSON(needs) }}
+        GH_TOKEN: ${{ github.token }}
+    - name: Retain independent portable timing after verification
+      if: needs.plan.outputs.portable-mode == 'v2' && fromJSON(needs.plan.outputs.plan).jobs['portable-contracts']
+      continue-on-error: true
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw53-portable-timing-${{ github.run_id }}-${{ github.run_attempt }}
+        path: build/nw53-final/timing-report.json
+        if-no-files-found: warn
+        retention-days: 7
     - uses: actions/download-artifact@v4
       with:
         name: current-production-${{ fromJSON(needs.plan.outputs.plan).revision }}
@@ -3941,7 +4617,7 @@ jobs:
       shell: bash
       run: python tools/ci/payload.py verify native-common "build/delivered" --expected "$EXPECTED"
       env:
-        EXPECTED: ${{ needs.windows-production.outputs.product }}
+        EXPECTED: ${{ fromJSON(needs.plan.outputs.plan).jobs['windows-production-native'] && needs.windows-production-native.outputs.product || needs.windows-production.outputs.product }}
       if: fromJSON(needs.plan.outputs.plan).groups.native
     - name: Verify every independently selected runnable role, input and hash
       shell: bash
@@ -4042,6 +4718,35 @@ jobs:
         python tools/ci/payload.py verify whole-film-rings-inline-dxr.v1 build/delivered-rings --expected "$EXPECTED"
         python tools/ci/film_dxr_proof.py verify --directory build/delivered-rings
     - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      if: fromJSON(needs.plan.outputs.plan).section_loft_contract
+      with:
+        artifact-ids: ${{ needs.windows-whole-film-proof.outputs.bounded_loft_id }}
+        path: build/delivered-bounded-loft
+        merge-multiple: true
+    - name: Download the observed neutral Common reader for independent receipt binding
+      if: fromJSON(needs.plan.outputs.plan).share_common_reader
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        artifact-ids: ${{ needs.windows-native-raster-base.outputs.common_reader_id }}
+        path: build/delivered-common-reader
+        merge-multiple: true
+    - name: Independently authenticate the Common reader and bind its exact bytes to the loft evidence
+      if: fromJSON(needs.plan.outputs.plan).share_common_reader
+      shell: bash
+      env:
+        EXPECTED: ${{ needs.windows-native-raster-base.outputs.common_reader }}
+      run: |
+        python tools/ci/payload.py verify neutral-common-reader build/delivered-common-reader --expected "$EXPECTED"
+        python tools/ci/common_reader_transfer.py verify build/delivered-common-reader --loft build/delivered-bounded-loft/receipt.json
+    - name: Independently re-lower and verify bounded closed-section source and pixels
+      if: fromJSON(needs.plan.outputs.plan).section_loft_contract
+      shell: bash
+      env:
+        EXPECTED: ${{ needs.windows-whole-film-proof.outputs.bounded_loft }}
+      run: |
+        python tools/ci/payload.py verify neutral-closed-sections-crop.v1 build/delivered-bounded-loft --expected "$EXPECTED"
+        python tools/section_loft_bounded.py verify build/delivered-bounded-loft
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       if: fromJSON(needs.plan.outputs.plan).section_loft_proof
       with:
         artifact-ids: ${{ needs.windows-whole-film-proof.outputs.loft_id }}
@@ -4056,19 +4761,48 @@ jobs:
         python tools/ci/payload.py verify whole-film-closed-sections.v1 build/delivered-section-loft --expected "$EXPECTED"
         python tools/section_loft_delivery.py verify build/delivered-section-loft
     - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-      if: fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples']
+      if: fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples'] && !fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples-extra']
       with:
         artifact-ids: ${{ needs.windows-release-samples.outputs.samples_id }}
         path: build/delivered-release-samples
         merge-multiple: true
     - name: Independently verify all selected editable sample ZIPs and native resource identities
-      if: fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples']
+      if: fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples'] && !fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples-extra']
       shell: bash
       env:
         EXPECTED: ${{ needs.windows-release-samples.outputs.samples }}
       run: |
         python tools/ci/payload.py verify editable-release-samples.v1 build/delivered-release-samples --expected "$EXPECTED"
         python tools/ci/release_sample_delivery.py verify --out build/delivered-release-samples
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      if: fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples-extra']
+      with:
+        artifact-ids: ${{ needs.windows-release-samples.outputs.samples_id }}
+        path: build/release-samples-a
+        merge-multiple: true
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      if: fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples-extra']
+      with:
+        artifact-ids: ${{ needs.windows-release-samples-extra.outputs.samples_id }}
+        path: build/release-samples-b
+        merge-multiple: true
+    - name: Authenticate both release shards and reconstruct the exact full inventory
+      if: fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples-extra']
+      shell: bash
+      env:
+        RELEASE_NEEDS: ${{ toJSON(needs) }}
+      run: python tools/ci/release_sample_rollup.py --a build/release-samples-a --b build/release-samples-b --out build/delivered-release-samples
+    - name: Independently verify all sharded editable sample ZIPs and native resource identities
+      if: fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples-extra']
+      run: python tools/ci/release_sample_delivery.py verify --out build/delivered-release-samples
+    - name: Publish independently verified complete release sample inventory
+      if: fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples-extra']
+      uses: actions/upload-artifact@v4
+      with:
+        name: editable-release-samples-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_attempt }}
+        path: build/delivered-release-samples/
+        if-no-files-found: error
+        retention-days: 7
     - name: Require immutable native UHD transfer outputs
       if: inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).groups.film
       shell: bash
@@ -4096,7 +4830,13 @@ jobs:
       env:
         SOURCE: ${{ fromJSON(needs.plan.outputs.plan).revision }}
         EXPECTED_RECEIPT: ${{ needs.windows-film.outputs.native_uhd }}
-      run: python tools/ci/native_uhd_smoke.py verify --source "$SOURCE" --root build/delivered-native-uhd --receipt-sha256 "$EXPECTED_RECEIPT"
+        HOSTED_POLICY: ${{ fromJSON(needs.plan.outputs.plan).hosted_render_policy }}
+      run: |
+        if [[ "$HOSTED_POLICY" == "bounded-v1" ]]; then
+          python tools/ci/engine_film.py uhd-verify --source "$SOURCE" --root build/delivered-native-uhd --receipt-sha256 "$EXPECTED_RECEIPT"
+        else
+          python tools/ci/native_uhd_smoke.py verify --source "$SOURCE" --root build/delivered-native-uhd --receipt-sha256 "$EXPECTED_RECEIPT"
+        fi
     - name: Qualified ${{ fromJSON(needs.plan.outputs.plan).revision }} tree ${{ fromJSON(needs.plan.outputs.plan).tree }}
       run: python tools/ci/product_plan.py check
   candidate-delivery-receipt:
@@ -4127,5 +4867,498 @@ jobs:
       with:
         name: verified-candidate-${{ inputs.delivery }}-${{ github.sha }}-${{ github.run_attempt }}
         path: candidate-receipt.json
+        if-no-files-found: error
+        retention-days: 14
+
+  windows-authoring-compact:
+    needs: [plan]
+    if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['windows-authoring-compact']
+    runs-on: windows-2025
+    permissions:
+      contents: read
+      actions: read
+    env:
+      PLAN: ${{ needs.plan.outputs.plan }}
+      CI_REVISION: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+      NODEWERK_STRICT_NATIVE: '1'
+    outputs:
+      receipt: ${{ steps.receipt.outputs.receipt }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Verify planned revision and tree
+      run: python tools/ci/product_plan.py check
+    - name: Install test runner
+      run: python -m pip install pytest
+    - name: Check real Windows diagnostic and historical command behavior
+      if: inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).groups.compact
+      run: python -m pytest -q tests/test_ci_diagnostic_command.py tests/test_ci_workflow_separation.py::test_historical_diagnostic_prefix_runs_the_original_command
+    - uses: ./.github/actions/windows-build
+    - name: Configure NW-07 release build
+      run: cmake --preset nw07-release -DNW_ENFORCE_PINNED_TOOLCHAIN=ON
+    - name: Configure release player template
+      shell: pwsh
+      run: *ci_compact_2
+      if: fromJSON(needs.plan.outputs.plan).groups.compact
+    - name: Build release player template and clean-system fixture
+      run: |-
+        cmake --build build/compact-on --target nw_procedural_image_player nw_package_player_fixture
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      if: fromJSON(needs.plan.outputs.plan).groups.compact
+    - name: Locate authenticated release-template
+      run: python tools/ci/wait_oracle.py release-template
+      id: release_ready
+      env:
+        GH_TOKEN: ${{ github.token }}
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        path: build/ci-release-template
+        artifact-ids: ${{ steps.release_ready.outputs.id }}
+        merge-multiple: true
+      name: Download authenticated release-template by immutable artifact ID
+    - name: Verify release-template source, configuration and binary hash
+      shell: bash
+      run: python tools/ci/payload.py verify release-template "build/ci-release-template" --expected "$EXPECTED"
+      env:
+        EXPECTED: ${{ steps.release_ready.outputs.digest }}
+    - name: Install authenticated release inputs into locally configured build root
+      run: python tools/ci/release_inputs.py install build/nw07-release build/ci-release-template
+      env:
+        NW_CI_SHARED_DIGEST_REQUIRED: ${{ fromJSON(needs.plan.outputs.plan).hosted_render_policy == 'bounded-v1' }}
+    - name: Locate imported release template and exact local DXC
+      shell: pwsh
+      run: *ci_compact_1
+    - name: Locate authenticated canonical
+      run: python tools/ci/wait_oracle.py canonical
+      id: canonical_ready
+      env:
+        GH_TOKEN: ${{ github.token }}
+      if: fromJSON(needs.plan.outputs.plan).groups.compact
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        path: build/nw11-common-proof
+        artifact-ids: ${{ steps.canonical_ready.outputs.id }}
+        merge-multiple: true
+      name: Download authenticated canonical by immutable artifact ID
+      if: fromJSON(needs.plan.outputs.plan).groups.compact
+    - name: Verify canonical source, configuration and binary hash
+      shell: bash
+      run: python tools/ci/payload.py verify canonical "build/nw11-common-proof" --expected "$EXPECTED"
+      env:
+        EXPECTED: ${{ steps.canonical_ready.outputs.digest }}
+      if: fromJSON(needs.plan.outputs.plan).groups.compact
+    - name: Export canonical NW-07 proof and compact candidate
+      shell: pwsh
+      run: *ci_compact_3
+      if: fromJSON(needs.plan.outputs.plan).groups.compact
+    - name: Measure single-file sizes
+      shell: pwsh
+      run: *ci_compact_4
+      if: fromJSON(needs.plan.outputs.plan).groups.compact
+    - name: Diagnose SDF package through generic PackagePlayer fixture
+      shell: pwsh
+      run: *ci_compact_5
+      if: fromJSON(needs.plan.outputs.plan).groups.compact
+    - name: Validate compact candidate, preserve canonical fallback, and check closure
+      shell: pwsh
+      run: *ci_compact_6
+      if: fromJSON(needs.plan.outputs.plan).groups.compact
+    - name: Measure exact PE linker elimination and compact-decoder closure
+      id: nw10_pe_measure
+      shell: pwsh
+      run: *ci_compact_7
+      if: fromJSON(needs.plan.outputs.plan).groups.compact
+    - name: Retain the exact NW-10 command failure and available reports
+      if: always() && fromJSON(needs.plan.outputs.plan).groups.compact && steps.nw10_pe_measure.outcome != 'skipped'
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw10-command-diagnostics-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_attempt }}
+        path: |
+          build/nw10-ci-diagnostics/
+          build/nw10-windows-size-outcome.json
+          build/nw10-intro-link-control-report.json
+          build/nw10-windows-pe-ledger.json
+        if-no-files-found: warn
+        retention-days: 7
+    - name: Fuzz and parity-test the shipped compact decoder
+      shell: pwsh
+      run: *ci_compact_8
+      if: fromJSON(needs.plan.outputs.plan).groups.compact
+    - name: Package clean-system transfer bundle
+      shell: pwsh
+      run: *ci_compact_9
+      if: fromJSON(needs.plan.outputs.plan).groups.compact && (fromJSON(needs.plan.outputs.plan).delivery == 'compact')
+    - name: Upload NW-10 clean-system transfer
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw10-clean-system-transfer
+        path: build/nw10-clean-system-transfer/**
+        if-no-files-found: error
+      if: fromJSON(needs.plan.outputs.plan).groups.compact && (fromJSON(needs.plan.outputs.plan).delivery == 'compact')
+    - name: Package Blackwell correctness transfer bundle
+      shell: pwsh
+      run: *ci_compact_10
+      if: fromJSON(needs.plan.outputs.plan).groups.compact && (fromJSON(needs.plan.outputs.plan).delivery == 'compact')
+    - name: Upload Blackwell correctness transfer bundle
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw10-correctness-transfer-blackwell
+        path: build/nw10-correctness-scripted/transfer-blackwell/transfer-package/**
+        if-no-files-found: error
+      if: fromJSON(needs.plan.outputs.plan).groups.compact && (fromJSON(needs.plan.outputs.plan).delivery == 'compact')
+    - name: Package Ada correctness transfer bundle
+      shell: pwsh
+      run: *ci_compact_11
+      if: fromJSON(needs.plan.outputs.plan).groups.compact && (fromJSON(needs.plan.outputs.plan).delivery == 'compact')
+    - name: Upload Ada correctness transfer bundle
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw10-correctness-transfer-ada
+        path: build/nw10-correctness-scripted/transfer-ada/transfer-package/**
+        if-no-files-found: error
+      if: fromJSON(needs.plan.outputs.plan).groups.compact && (fromJSON(needs.plan.outputs.plan).delivery == 'compact')
+    - name: Package Blackwell packed correctness transfer bundle
+      shell: pwsh
+      run: *ci_compact_12
+      if: fromJSON(needs.plan.outputs.plan).groups.compact && (fromJSON(needs.plan.outputs.plan).delivery == 'compact')
+    - name: Upload Blackwell packed correctness transfer bundle
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw10-correctness-transfer-blackwell-packed
+        path: build/nw10-correctness-scripted/transfer-blackwell-packed/transfer-package/**
+        if-no-files-found: error
+      if: fromJSON(needs.plan.outputs.plan).groups.compact && (fromJSON(needs.plan.outputs.plan).delivery == 'compact')
+    - name: Package Ada packed correctness transfer bundle
+      shell: pwsh
+      run: *ci_compact_13
+      if: fromJSON(needs.plan.outputs.plan).groups.compact && (fromJSON(needs.plan.outputs.plan).delivery == 'compact')
+    - name: Upload Ada packed correctness transfer bundle
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw10-correctness-transfer-ada-packed
+        path: build/nw10-correctness-scripted/transfer-ada-packed/transfer-package/**
+        if-no-files-found: error
+      if: fromJSON(needs.plan.outputs.plan).groups.compact && (fromJSON(needs.plan.outputs.plan).delivery == 'compact')
+    - name: Upload Windows NW-10 evidence
+      id: nw10_evidence_upload
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw10-windows-compact-evidence
+        path: |
+          build/nw10-proof/**
+          build/nw10-intro/**
+          build/nw10-windows-size-outcome.json
+          build/nw10-dependency-closure.json
+          build/nw10-dependency-check/**
+          build/nw10-runtime/**
+          build/nw10-windows-pe-ledger.json
+          build/nw10-intro-link-control-report.json
+          ${{ runner.temp }}/nw10-bootstrap-provenance.json
+      if: fromJSON(needs.plan.outputs.plan).groups.compact
+    - name: Bind PE ledger to the uploaded artifact identity
+      shell: pwsh
+      run: *ci_compact_14
+      if: fromJSON(needs.plan.outputs.plan).groups.compact
+    - name: Build two tier-independent diagnostics without constructing four physical transfers
+      shell: pwsh
+      run: *ci_compact_15
+      if: fromJSON(needs.plan.outputs.plan).groups.compact && (fromJSON(needs.plan.outputs.plan).delivery != 'compact')
+    - name: Select exact packed/unpacked diagnostic inputs
+      shell: pwsh
+      run: *ci_compact_16
+      env:
+        DELIVERY: ${{ fromJSON(needs.plan.outputs.plan).delivery }}
+      if: fromJSON(needs.plan.outputs.plan).groups.compact
+    - name: Bind feasibility record to the uploaded artifact identity
+      shell: pwsh
+      run: *ci_compact_17
+      if: fromJSON(needs.plan.outputs.plan).groups.compact
+    - name: Upload artifact-bound feasibility record
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw10-windows-compact-feasibility-record
+        path: |
+          build/nw10-windows-compact-feasibility-bound.json
+          build/nw10-windows-pe-ledger-bound.json
+        if-no-files-found: error
+      if: fromJSON(needs.plan.outputs.plan).groups.compact
+    - uses: actions/upload-artifact@v4
+      with:
+        name: profile-windows-authoring-compact
+        path: ${{ runner.temp }}/ci-profile/
+        if-no-files-found: ignore
+        retention-days: 7
+      if: always()
+    - name: Record exact-source completion
+      id: receipt
+      run: python tools/ci/product_plan.py receipt --job windows-authoring-compact
+
+  windows-production-native:
+    needs: [plan]
+    if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['windows-production-native']
+    runs-on: windows-2025
+    permissions:
+      contents: read
+      actions: read
+    env:
+      PLAN: ${{ needs.plan.outputs.plan }}
+      CI_REVISION: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+      NODEWERK_STRICT_NATIVE: '1'
+    outputs:
+      receipt: ${{ steps.receipt.outputs.receipt }}
+      product: ${{ steps.product.outputs.digest }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Verify planned revision and tree
+      run: python tools/ci/product_plan.py check
+    - name: Install test runner
+      run: python -m pip install pytest
+    - uses: ./.github/actions/windows-build
+    - name: Configure NW-07 release build
+      run: cmake --preset nw07-release -DNW_ENFORCE_PINNED_TOOLCHAIN=ON
+    - name: Locate authenticated release-template
+      run: python tools/ci/wait_oracle.py release-template
+      id: release_ready
+      env:
+        GH_TOKEN: ${{ github.token }}
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        path: build/ci-release-template
+        artifact-ids: ${{ steps.release_ready.outputs.id }}
+        merge-multiple: true
+      name: Download authenticated release-template by immutable artifact ID
+    - name: Verify release-template source, configuration and binary hash
+      shell: bash
+      run: python tools/ci/payload.py verify release-template "build/ci-release-template" --expected "$EXPECTED"
+      env:
+        EXPECTED: ${{ steps.release_ready.outputs.digest }}
+    - name: Install authenticated release inputs into locally configured build root
+      run: python tools/ci/release_inputs.py install build/nw07-release build/ci-release-template
+      env:
+        NW_CI_SHARED_DIGEST_REQUIRED: ${{ fromJSON(needs.plan.outputs.plan).hosted_render_policy == 'bounded-v1' }}
+    - name: Locate imported release template and exact local DXC
+      shell: pwsh
+      run: |
+        $template = (Resolve-Path "build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe").Path
+        "NW08A_PLAYER_TEMPLATE=$template" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+        "NW08A_DXC_EXE=$((Get-Command dxc.exe -ErrorAction Stop).Source)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+    - name: Export native production, verify independent arms
+      shell: pwsh
+      run: |
+        $referenceMode = @('--build-only')
+        if ($env:NATIVE_CPU_REFERENCE -eq 'true') { $referenceMode = @() }
+        python tools/ci/profile_command.py tools/ci/native_production.py native --template build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe --dxc (Get-Command dxc.exe).Source --revision $env:CI_REVISION @referenceMode
+        exit $LASTEXITCODE
+      if: fromJSON(needs.plan.outputs.plan).groups.native
+      env:
+        NATIVE_CPU_REFERENCE: ${{ inputs.native_cpu_reference && github.event_name == 'workflow_dispatch' && inputs.delivery == 'film-native' }}
+        # Ordinary '1' and '2' share the pinned helper and two Ninja jobs per build.
+        # Preserve the older delivery checkout's supported serial value.
+        NW18_NATIVE_PRODUCTION_WORKERS: ${{ fromJSON(needs.plan.outputs.plan).delivery != 'none' && '1' || (github.event_name == 'workflow_dispatch' && inputs.delivery == '' && inputs.native_production_workers) || 'auto' }}
+        NW18_NATIVE_BUILD_JOBS: ${{ fromJSON(needs.plan.outputs.plan).delivery != 'none' && 'legacy' || (github.event_name == 'workflow_dispatch' && inputs.source == '' && inputs.delivery == '' && inputs.native_build_jobs) || 'auto' }}
+    - name: Prove native 1440p headless readback against independent ray controls
+      shell: pwsh
+      run: python tools/ci/profile_command.py tools/film_readback.py --out build/scalable-readback --template build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe --dxc (Get-Command dxc.exe).Source --revision $env:CI_REVISION
+      if: ${{ (fromJSON(needs.plan.outputs.plan).groups.film && fromJSON(needs.plan.outputs.plan).groups.native) && fromJSON(needs.plan.outputs.plan).hosted_render_policy != 'bounded-v1' }}
+    - uses: actions/upload-artifact@v4
+      if: ${{ (fromJSON(needs.plan.outputs.plan).groups.film && fromJSON(needs.plan.outputs.plan).groups.native) && fromJSON(needs.plan.outputs.plan).hosted_render_policy != 'bounded-v1' }}
+      with:
+        name: scalable-readback
+        path: build/scalable-readback/evidence.json
+        if-no-files-found: error
+    - name: Seal native-common payload
+      run: python tools/ci/payload.py seal native-common "build/current-production"
+      id: product
+      if: fromJSON(needs.plan.outputs.plan).groups.native
+    - uses: actions/upload-artifact@v4
+      with:
+        name: current-production-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: build/current-production/
+        if-no-files-found: error
+        retention-days: 7
+      if: fromJSON(needs.plan.outputs.plan).groups.native
+    - uses: actions/upload-artifact@v4
+      with:
+        name: profile-windows-production-native
+        path: ${{ runner.temp }}/ci-profile/
+        if-no-files-found: ignore
+        retention-days: 7
+      if: always()
+    - name: Record exact-source completion
+      id: receipt
+      run: python tools/ci/product_plan.py receipt --job windows-production-native
+
+  windows-native-work-graphs:
+    needs: [plan]
+    if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['windows-native-work-graphs']
+    runs-on: windows-2025
+    permissions:
+      contents: read
+      actions: read
+    env:
+      PLAN: ${{ needs.plan.outputs.plan }}
+      CI_REVISION: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+      NODEWERK_STRICT_NATIVE: '1'
+    outputs:
+      receipt: ${{ steps.receipt.outputs.receipt }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Verify planned revision and tree
+      id: planned_native_source
+      run: python tools/ci/product_plan.py check
+    - name: Install test runner
+      run: python -m pip install pytest
+    - uses: ./.github/actions/windows-build
+      id: pinned_native_setup
+    - name: Prepare pristine exact checkout for Work Graphs
+      shell: pwsh
+      run: python tools/ci/checked_worktree.py "$env:RUNNER_TEMP/wg-source"
+      if: fromJSON(needs.plan.outputs.plan).groups.work_graphs
+    - name: Build and run the bounded Work Graphs experiment
+      shell: pwsh
+      run: *ci_work_graphs_18
+      working-directory: ${{ runner.temp }}/wg-source
+      if: fromJSON(needs.plan.outputs.plan).groups.work_graphs
+    - uses: actions/upload-artifact@v4
+      with:
+        name: work-graph-warp-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: ${{ runner.temp }}/wg-output/work-graph-warp.json
+        if-no-files-found: error
+        retention-days: 7
+      if: fromJSON(needs.plan.outputs.plan).groups.work_graphs
+    - name: Configure NW-11 command paths and build the capability probe
+      shell: pwsh
+      run: *ci_work_graphs_19
+      working-directory: ${{ runner.temp }}/wg-source
+      if: fromJSON(needs.plan.outputs.plan).delivery == 'work-graphs'
+    - name: Stage the same-revision offline Work Graphs validation bundle
+      shell: pwsh
+      run: *ci_work_graphs_20
+      working-directory: ${{ runner.temp }}/wg-source
+      if: fromJSON(needs.plan.outputs.plan).delivery == 'work-graphs'
+    - name: Upload immutable Work Graphs physical handoff
+      id: work-graph-upload
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw13-work-graph-physical-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: ${{ runner.temp }}/wg-output/bundle/
+        if-no-files-found: error
+        retention-days: 14
+      if: fromJSON(needs.plan.outputs.plan).delivery == 'work-graphs'
+    - name: Anchor Work Graphs delivery digest outside its archive
+      shell: pwsh
+      env:
+        WORK_GRAPH_ARCHIVE_SHA256: ${{ steps.work-graph-upload.outputs.artifact-digest }}
+        WORK_GRAPH_ARCHIVE_ID: ${{ steps.work-graph-upload.outputs.artifact-id }}
+      run: *ci_work_graphs_21
+      if: fromJSON(needs.plan.outputs.plan).delivery == 'work-graphs'
+    - uses: actions/upload-artifact@v4
+      with:
+        name: work-graph-trust-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: ${{ runner.temp }}/wg-output/work-graph-physical-trust.json
+        if-no-files-found: error
+        retention-days: 7
+      if: fromJSON(needs.plan.outputs.plan).delivery == 'work-graphs'
+    - uses: actions/upload-artifact@v4
+      with:
+        name: profile-windows-native-work-graphs
+        path: ${{ runner.temp }}/ci-profile/
+        if-no-files-found: ignore
+        retention-days: 7
+      if: always()
+    - name: Record exact-source completion
+      id: receipt
+      run: python tools/ci/product_plan.py receipt --job windows-native-work-graphs
+
+  windows-release-samples-extra:
+    needs: plan
+    if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples-extra']
+    runs-on: windows-2025
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      PLAN: ${{ needs.plan.outputs.plan }}
+      CI_REVISION: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+      NODEWERK_STRICT_NATIVE: '1'
+      NW_RELEASE_SHARD: b
+    outputs:
+      receipt: ${{ steps.receipt.outputs.receipt }}
+      samples: ${{ steps.sealed.outputs.digest }}
+      samples_id: ${{ steps.uploaded.outputs.artifact-id }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Validate selected source closures before toolchain setup
+      run: python tools/ci/release_sample_delivery.py preflight --out build/release-samples
+    - uses: ./.github/actions/windows-build
+    - name: Build each exact-head FHD player once and inspect its offline archive
+      shell: powershell
+      run: *ci_release_samples_24
+    - id: sealed
+      run: python tools/ci/payload.py seal editable-release-samples.v1.b build/release-samples
+    - uses: actions/upload-artifact@v4
+      id: uploaded
+      with:
+        name: editable-release-samples-b-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_attempt }}
+        path: build/release-samples/
+        if-no-files-found: error
+        retention-days: 7
+    - id: receipt
+      run: python tools/ci/product_plan.py receipt --job windows-release-samples-extra
+
+  ci-performance:
+    needs: [plan, ci-verdict]
+    if: always() && !cancelled() && inputs.source == '' && needs.plan.result == 'success'
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: read
+    env:
+      PLAN: ${{ needs.plan.outputs.plan }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Record actual CI wall clock, last dependency and runner minutes
+      run: python tools/ci/ci_attempt_report.py --output build/ci-attempt-report.json
+    - uses: actions/upload-artifact@v4
+      with:
+        name: ci-attempt-performance-${{ github.run_id }}-${{ github.run_attempt }}
+        path: build/ci-attempt-report.json
         if-no-files-found: error
         retention-days: 14

@@ -20,6 +20,31 @@ import nw08_windows_integration as integration
 import nwp_package as nwp
 
 
+def test_bounded_preview_projects_only_raster_settings(tmp_path):
+    from nw06_raster import effective_render_extent
+    source = integration.editor.NW07_PROOF_GRAPH
+    original = source.read_bytes()
+    projected = integration._stage_hosted_preview(tmp_path)
+    before = compiler.load_graph(source)
+    after = compiler.load_graph(projected)
+    assert source.read_bytes() == original
+    assert effective_render_extent(before) == (1920, 1080)
+    assert effective_render_extent(after) == integration.HOSTED_PREVIEW_EXTENT == (320, 180)
+    expected = dict(before.settings)
+    restored = projected.read_text(encoding="utf-8")
+    for prefix in ("nw06", "nw07"):
+        for axis, old, value in zip(("width", "height"), (1920, 1080), (320, 180), strict=True):
+            expected[f"{prefix}_output_{axis}"] = str(value)
+            restored = restored.replace(f"setting {prefix}_output_{axis} {value}\n", f"setting {prefix}_output_{axis} {old}\n")
+    assert after.settings == expected
+    assert restored == source.read_text(encoding="utf-8")
+    assert integration.HOSTED_PREVIEW_TICKS == (0, 959_999)
+    from types import SimpleNamespace
+    integration._require_preview_extent(SimpleNamespace(width=320, height=180), True)
+    with pytest.raises(ValueError, match="selected raster"):
+        integration._require_preview_extent(SimpleNamespace(width=1920, height=1080), True)
+
+
 def passed(name):
     return {"name": name, "status": "passed", "detail": {}}
 

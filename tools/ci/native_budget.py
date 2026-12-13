@@ -79,7 +79,35 @@ def select(workers, jobs=None, *, independent_tasks):
         raise ValueError("1x4 needs measured 4 logical CPUs, 14 GiB physical and 8 GiB available RAM "
                          f"(observed CPU={host.logical_cpus}, total={host.ram_total_bytes}, "
                          f"available={host.ram_available_bytes} bytes); select 1x2 or 2x1 on this runner")
+    if os.name == "nt" and os.environ.get("GITHUB_ACTIONS") == "true" and workers * jobs > windows_cpu_slots():
+        raise ValueError("explicit benchmark exceeds the detected runner CPU allocation")
     return ExportPolicy(workers, jobs, min(workers, independent_tasks), jobs, host)
+
+
+def windows_cpu_slots():
+    """Use the same effective allocation as the hosted pytest/build entry points."""
+    from ci import runner_budget
+    measured = runner_budget.allocation()["workers"]
+    if os.environ.get(runner_budget.ENV) is not None:
+        measured = min(measured, runner_budget.build_slots())
+    return measured
+
+
+def select_auto(*, independent_tasks):
+    if independent_tasks < 1:
+        raise ValueError("controlled builds require independent work")
+    host = host_sample()
+    slots = windows_cpu_slots()
+    # Reserve observed memory per concurrent compiler/linker slot; this is a
+    # workload-specific memory bound, not a hard-coded vCPU maximum.
+    total = host.ram_total_bytes or 0
+    available = host.ram_available_bytes or 0
+    slots = max(1, min(slots, 2 * total // (7 * GIB), available // (2 * GIB)))
+    # These export arms have at most two independently reviewed build contexts.
+    # An odd budget goes to one build rather than leaving a CPU idle.
+    workers = 2 if independent_tasks >= 2 and slots % 2 == 0 else 1
+    jobs = slots // workers
+    return ExportPolicy(workers, jobs, workers, jobs, host)
 
 
 def busy_percent(old, new):

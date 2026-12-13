@@ -770,7 +770,7 @@ def write_evidence(
     *, repo_root: Path, production_path: Path, output_dir: Path,
     template: Path | None = None, dxc: Path | None = None,
     probe: Path | None = None, expected_revision: str | None = None,
-    build_workers: int | None = None, build_jobs: int | None = None,
+    build_workers: int | str | None = None, build_jobs: int | str | None = None,
 ) -> dict[str, Any]:
     document = production.load_production(repo_root, production_path)
     native = template is not None or dxc is not None
@@ -779,8 +779,13 @@ def write_evidence(
     if (build_workers is None and build_jobs is not None) or (build_workers is not None and not native):
         raise evidence.EvidenceError("hosted film build policy requires a controlled native run")
     try:
-        policy = (native_budget.select(build_workers, build_jobs, independent_tasks=2)
-                  if build_workers is not None else None)
+        if build_workers == "auto" or build_jobs == "auto":
+            if build_workers != "auto" or build_jobs not in (None, "auto"):
+                raise ValueError("auto requires a paired ordinary native build policy")
+            policy = native_budget.select_auto(independent_tasks=2)
+        else:
+            policy = (native_budget.select(build_workers, build_jobs, independent_tasks=2)
+                      if build_workers is not None else None)
     except ValueError as exc:
         raise evidence.EvidenceError(str(exc)) from exc
     revision = production.measured_revision(repo_root, expected_revision, require_clean=native)
@@ -951,11 +956,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     root = args.repo_root.resolve()
     policy = os.environ.get("NW18_FILM_BUILD_WORKERS", "legacy")
-    if policy not in ("legacy", "1", "2"):
-        parser.error("NW18_FILM_BUILD_WORKERS must be legacy, 1, or 2")
+    if policy not in ("legacy", "1", "2", "auto"):
+        parser.error("NW18_FILM_BUILD_WORKERS must be legacy, 1, 2, or auto")
     jobs = os.environ.get("NW18_FILM_BUILD_JOBS")
-    if jobs not in (None, "legacy", "1", "2", "4"):
-        parser.error("NW18_FILM_BUILD_JOBS must be legacy, 1, 2, or 4")
+    if jobs not in (None, "legacy", "1", "2", "4", "auto"):
+        parser.error("NW18_FILM_BUILD_JOBS must be legacy, 1, 2, 4, or auto")
     if ((policy == "legacy" and jobs not in (None, "legacy"))
             or (policy != "legacy" and jobs == "legacy")):
         parser.error("ambiguous hosted film build policy")
@@ -964,8 +969,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             repo_root=root, production_path=root / args.production, output_dir=root / args.output_dir,
             template=root / args.template if args.template else None,
             dxc=root / args.dxc if args.dxc else None, probe=root / args.probe if args.probe else None,
-            expected_revision=args.revision, build_workers=None if policy == "legacy" else int(policy),
-            build_jobs=None if jobs in (None, "legacy") else int(jobs),
+            expected_revision=args.revision, build_workers=None if policy == "legacy" else ("auto" if policy == "auto" else int(policy)),
+            build_jobs=None if jobs in (None, "legacy") else ("auto" if jobs == "auto" else int(jobs)),
         )
     except (evidence.EvidenceError, nw05_export.ExportError) as error:
         parser.exit(1, f"{error}: {error.diagnostics}\n")

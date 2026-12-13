@@ -321,9 +321,8 @@ def test_real_dxc_legacy_v1_v2_point_packages_keep_identical_program_bytes(real_
         assert getattr(before[0], field) == getattr(after[0], field)
 
 
-@pytest.mark.skipif(os.name != "nt", reason="pinned Windows spatial export and CPU-only package checker required")
-def test_real_windows_spatial_studio_export_and_native_reader(tmp_path, monkeypatch):
-    """Ordinary linked PE and native package admission; no graphics execution."""
+def _windows_neutral_spatial_studio_export(tmp_path, monkeypatch):
+    """Reusable neutral graph, linked PE and native package admission."""
     from ci import release_inputs
     from native_uhd_smoke import checker_output
     import production_distribution as shipping
@@ -378,7 +377,20 @@ def test_real_windows_spatial_studio_export_and_native_reader(tmp_path, monkeypa
     shipping.verify_build_facts(procedural_facts, {"source": source}, ROOT, native=True)
     assert procedural_facts["tools"] == facts["tools"]
     assert procedural_facts["effective"]["NW_GENERATED_PLAYER_AUDIO"] == "OFF"
+    return (release_inputs, checker_output, shipping, dxc, source, build, facts,
+            checker, procedural_build, procedural_settings, procedural_facts)
 
+
+@pytest.mark.skipif(os.name != "nt", reason="pinned Windows spatial export and CPU-only package checker required")
+def test_real_windows_neutral_spatial_studio_export_and_native_reader(tmp_path, monkeypatch):
+    _windows_neutral_spatial_studio_export(tmp_path, monkeypatch)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="pinned Windows spatial export and CPU-only package checker required")
+def test_real_windows_spatial_studio_export_and_native_reader(tmp_path, monkeypatch):
+    """Explicit authored Candytron export qualification; retained original predicates."""
+    (release_inputs, checker_output, shipping, dxc, source, build, facts,
+     checker, procedural_build, procedural_settings, procedural_facts) = _windows_neutral_spatial_studio_export(tmp_path, monkeypatch)
     originals = projection_witness.authenticated_sources()
     current = projection_witness.current_sources(originals)
     live = ROOT / "samples/candytron/start004.nwgraph"
@@ -641,8 +653,13 @@ def test_real_dxc_mixed_v3_v2_v3_reentry_projects_and_binds_source(
     with pytest.raises(ValueError, match="schedule disagrees with source"):
         delivery.check_raster_program(document, film, replace(model, frame=frame), lowered)
 
-    # The synthetic mixed-source case above remains independent. Export the
-    # unchanged current master and every actual peer at this ordinary profile.
+
+@pytest.mark.parametrize("profile,extent", [("1080p", (1920, 1080)), ("1440p", (2560, 1440)), ("2160p", (3840, 2160))])
+def test_real_dxc_current_candytron_profiles_bind_actual_source(
+        real_dxc, request, tmp_path, monkeypatch, profile, extent):
+    """On-demand exact authored master/peer export; independent of the neutral engine case."""
+    monkeypatch.delenv("NODEWERK_NW03_TEST_DIGEST", raising=False)
+    native_reader = request.getfixturevalue("native_reader")
     originals = projection_witness.authenticated_sources()
     current = projection_witness.current_sources(originals)
     source = projection_witness.stage_current(tmp_path / "candytron-source", originals)

@@ -12,10 +12,12 @@ from urllib.request import Request,urlopen
 
 PRODUCER={"cpu-oracle":"cpu-reference","capability-probe":"windows-native-proofs",
           "generated":"windows-native-proofs","gpu":"windows-native-proofs","canonical":"windows-production",
-          "release-template":"windows-production","local-capability-probe":"windows-production"}
+          "release-template":"windows-production","local-capability-probe":"windows-production",
+          "neutral-common-reader":"windows-native-raster-base"}
 PREFIX={"cpu-oracle":"cpu-oracle","capability-probe":"capability-probe","generated":"nw01-runtime-smoke-inputs",
         "gpu":"nw11-executables","canonical":"canonical-proof",
-        "release-template":"release-template","local-capability-probe":"local-capability-probe"}
+        "release-template":"release-template","local-capability-probe":"local-capability-probe",
+        "neutral-common-reader":"neutral-common-reader"}
 def can_wait(jobs,attempt,producer):
     live=[j for j in jobs if j["name"].split(" / ")[-1]==producer and j.get("run_attempt")==attempt]
     if len(live)==1 and live[0].get("status") in ("in_progress","queued","waiting","pending","requested"):return
@@ -109,7 +111,7 @@ class Api:
 def main():
     p=argparse.ArgumentParser();p.add_argument("roles",nargs="*",choices=None);roles=p.parse_args().roles or ["cpu-oracle"]
     if roles not in (["cpu-oracle"],["capability-probe"],["generated"],["gpu","canonical"],
-                     ["canonical"],["release-template"],["local-capability-probe"]):raise ValueError("unknown fixed handoff")
+                     ["canonical"],["release-template"],["local-capability-probe"],["neutral-common-reader"]):raise ValueError("unknown fixed handoff")
     plan=json.loads(os.environ["PLAN"]);repo=os.environ["GITHUB_REPOSITORY"];run_id=int(os.environ["GITHUB_RUN_ID"])
     attempt=int(os.environ["GITHUB_RUN_ATTEMPT"])
     runtime=roles in (["generated"],["gpu","canonical"])

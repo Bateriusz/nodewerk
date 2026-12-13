@@ -1,0 +1,113 @@
+name: Reusable portable engine shard
+'on':
+  workflow_call:
+    inputs:
+      role:
+        type: string
+        required: true
+      plan:
+        type: string
+        required: true
+      producers:
+        type: string
+        required: true
+      historical_source:
+        type: boolean
+        default: false
+    outputs:
+      upload_id:
+        value: ${{ jobs.shard.outputs.upload_id }}
+      archive_sha:
+        value: ${{ jobs.shard.outputs.archive_sha }}
+      payload_sha:
+        value: ${{ jobs.shard.outputs.payload_sha }}
+permissions:
+  contents: read
+  actions: read
+jobs:
+  shard:
+    name: ${{ inputs.role }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    permissions:
+      contents: read
+      actions: read
+    env:
+      PLAN: ${{ inputs.plan }}
+      CI_REVISION: ${{ fromJSON(inputs.plan).revision }}
+    outputs:
+      upload_id: ${{ steps.nw53-upload.outputs.artifact-id }}
+      archive_sha: ${{ steps.nw53-upload.outputs.artifact-digest }}
+      payload_sha: ${{ steps.nw53-seal.outputs.payload_sha }}
+    steps:
+    - name: Require a closed portable shard role
+      env:
+        SHARD_ROLE: ${{ inputs.role }}
+      run: |
+        case "$SHARD_ROLE" in
+          portable-debris|portable-theta|portable-stairwell) ;;
+          *) exit 1 ;;
+        esac
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ fromJSON(inputs.plan).revision }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Verify planned revision and tree
+      run: python tools/ci/product_plan.py check
+    - name: Detect effective Linux build CPU allocation
+      shell: bash
+      env:
+        HISTORICAL_SOURCE: ${{ inputs.historical_source }}
+      run: |
+        if [[ -f tools/ci/runner_budget.py ]]; then
+          python tools/ci/runner_budget.py --github-env
+        elif [[ "$HISTORICAL_SOURCE" == "true" ]]; then
+          printf 'CMAKE_BUILD_PARALLEL_LEVEL=2\n' >> "$GITHUB_ENV"
+          echo "Historical exact-source checker build budget: 2 slots"
+        else
+          echo "::error::Missing current runner allocation helper"
+          exit 1
+        fi
+    - name: Install pinned portable pytest runner
+      run: python -m pip install -r ci/portable-pytest-requirements.txt
+    - name: Authenticate exact current-attempt portable producers before downloads
+      id: nw53-transfer
+      run: python -m tools.ci.portable_transfer --mode prepare --output build/nw53-input
+      env:
+        PORTABLE_NEEDS: ${{ inputs.producers }}
+        GH_TOKEN: ${{ github.token }}
+    - name: Build exact same-job NW-06 native capability checker
+      if: inputs.role == 'portable-debris'
+      run: |
+        test ! -e build/nw53-host-checker
+        cmake -S . -B build/nw53-host-checker -DCMAKE_BUILD_TYPE=Release -DNW_ENFORCE_PINNED_TOOLCHAIN=OFF
+        cmake --build build/nw53-host-checker --target nw06_capability_check
+    - name: Run CPU-sized pytest shard ${{ inputs.role }}
+      id: nw53-seal
+      run: python -m tools.ci.portable_lane shard --role "$SHARD_ROLE" --input build/nw53-input/portable-prep --output build/nw53-shard
+      env:
+        SHARD_ROLE: ${{ inputs.role }}
+        PORTABLE_PRODUCERS: ${{ steps.nw53-transfer.outputs.producers }}
+    - name: Upload immutable portable ${{ inputs.role }}
+      id: nw53-upload
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ steps.nw53-seal.outputs.name }}
+        path: |
+          build/nw53-shard/audit.json
+          build/nw53-shard/junit.xml
+          build/nw53-shard/allocation.json
+          build/nw53-shard/manifest.json
+          ${{ inputs.role == 'portable-debris' && 'build/nw53-shard/checker.json' || '' }}
+        if-no-files-found: error
+        retention-days: 7
+    - name: Attest portable upload ${{ inputs.role }} ${{ github.run_id }} ${{ github.run_attempt }} ${{ steps.nw53-upload.outputs.artifact-id }} ${{ steps.nw53-upload.outputs.artifact-digest }} ${{ steps.nw53-seal.outputs.payload_sha }}
+      run: test -n "$ARTIFACT_ID" && test -n "$ARCHIVE_SHA" && test -n "$PAYLOAD_SHA"
+      env:
+        ARTIFACT_ID: ${{ steps.nw53-upload.outputs.artifact-id }}
+        ARCHIVE_SHA: ${{ steps.nw53-upload.outputs.artifact-digest }}
+        PAYLOAD_SHA: ${{ steps.nw53-seal.outputs.payload_sha }}

@@ -119,9 +119,7 @@ def test_real_public_samples_preserve_catalog_and_fixture_exclusions(plan):
         assert target["graph"] == samples[slug]["graph"]
 
 
-@pytest.mark.parametrize("identifier", [t["id"] for t in shipping.catalog(ROOT, "HEAD") if t["kind"] == "native"])
-@pytest.mark.parametrize("profile", shipping.PROFILES, ids=lambda p: p["name"])
-def test_native_projection_preserves_authored_content_and_score(plan, tmp_path, identifier, profile):
+def _native_projection_preserves_authored_content_and_score(plan, tmp_path, identifier, profile):
     target = shipping.selected(plan, identifier)
     definition, original, derivation = shipping.native_source(ROOT, plan, target)
     graph, audio, evidence = shipping.project_native(ROOT, plan, target, profile, tmp_path)
@@ -150,6 +148,20 @@ def test_native_projection_preserves_authored_content_and_score(plan, tmp_path, 
         assert evidence["surface_budget_projection"] == {}
     assert old == new
     assert evidence["original_graph_sha256"] == rs.sha(original)
+
+
+@pytest.mark.parametrize("identifier", [t["id"] for t in shipping.catalog(ROOT, "HEAD")
+                                        if t["kind"] == "native" and t["manifest"].startswith("fixtures/")])
+@pytest.mark.parametrize("profile", shipping.PROFILES, ids=lambda p: p["name"])
+def test_native_projection_preserves_authored_content_and_score(plan, tmp_path, identifier, profile):
+    _native_projection_preserves_authored_content_and_score(plan, tmp_path, identifier, profile)
+
+
+@pytest.mark.parametrize("identifier", [t["id"] for t in shipping.catalog(ROOT, "HEAD")
+                                        if t["kind"] == "native" and not t["manifest"].startswith("fixtures/")])
+@pytest.mark.parametrize("profile", shipping.PROFILES, ids=lambda p: p["name"])
+def test_shipping_native_projection_preserves_authored_content_and_score(plan, tmp_path, identifier, profile):
+    _native_projection_preserves_authored_content_and_score(plan, tmp_path, identifier, profile)
 
 
 @pytest.fixture
@@ -188,9 +200,19 @@ def lower_native(graph, audio, work):
     return replace(model, audio_song=audio, flags=model.flags | nwp.AUDIO_EXTENSION_FLAG)
 
 
-@pytest.mark.parametrize("identifier", ["nw14.hotel_corridor.native", "nw15.latchkey"])
+@pytest.mark.parametrize("identifier", ["nw14.hotel_corridor.native"])
 @pytest.mark.parametrize("profile", shipping.PROFILES[1:], ids=lambda p: p["name"])
 def test_independent_native_relowering_rejects_resealed_scene_and_extent(plan, tmp_path, codec_dxc, identifier, profile):
+    _independent_native_relowering_rejects_resealed_scene_and_extent(plan, tmp_path, codec_dxc, identifier, profile)
+
+
+@pytest.mark.parametrize("identifier", ["nw15.latchkey"])
+@pytest.mark.parametrize("profile", shipping.PROFILES[1:], ids=lambda p: p["name"])
+def test_shipping_native_relowering_rejects_resealed_scene_and_extent(plan, tmp_path, codec_dxc, identifier, profile):
+    _independent_native_relowering_rejects_resealed_scene_and_extent(plan, tmp_path, codec_dxc, identifier, profile)
+
+
+def _independent_native_relowering_rejects_resealed_scene_and_extent(plan, tmp_path, codec_dxc, identifier, profile):
     graph, audio, _ = shipping.project_native(ROOT, plan, shipping.selected(plan, identifier), profile, tmp_path)
     model = lower_native(graph, audio, tmp_path)
     shipping._reassemble_native(graph, audio, model, tmp_path)

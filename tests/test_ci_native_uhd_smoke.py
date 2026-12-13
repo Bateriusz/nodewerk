@@ -1,5 +1,6 @@
 """Offline qualification receipt tests; all PE/DXIL here are explicit fixtures."""
 from copy import deepcopy
+from pathlib import Path
 
 import pytest
 
@@ -143,7 +144,8 @@ def reseal(root, receipt):
 def delivery(context, tmp_path, codec_dxc, monkeypatch):
     out = tmp_path / "delivery"
     out.mkdir()
-    image = build_synthetic_pe64(["kernel32.dll", "d3d12.dll"])
+    image = build_synthetic_pe64(["kernel32.dll", "d3d12.dll"],
+                                 rdata_tail=exporter.MANIFEST_BINDING_PLACEHOLDER)
     template = tmp_path / "synthetic-link-boundary.exe"
     template.write_bytes(image)
     monkeypatch.setattr(exporter, "_build_specialized_player", lambda *_, **__: image)
@@ -250,3 +252,133 @@ def test_qualification_rejects_resealed_memory_ceiling(delivery, context):
     digest = reseal(root, receipt)
     with pytest.raises(ValueError, match="memory ceiling"):
         smoke.verify(context["source"], root, digest)
+
+
+def test_neutral_uhd_source_and_independent_artifact_contract(tmp_path, codec_dxc, monkeypatch):
+    from ci import engine_film as engine
+    monkeypatch.chdir(tmp_path)
+    graph, song = engine.stage(Path("relative/input"),
+                               *nwp.NATIVE_UHD_EXTENT, native_uhd=True)
+    assert graph.is_absolute() and graph.parent == tmp_path / "relative/input"
+    assert song.is_file()
+    # Do not let absolute-path normalization follow a linked parent. On
+    # Windows a runner without symlink privileges may deny creating the link;
+    # the portable Linux owner exercises the real filesystem negative.
+    import os
+    target = tmp_path / "link-target"
+    target.mkdir()
+    alias = tmp_path / "linked-parent"
+    try:
+        alias.symlink_to(target, target_is_directory=True)
+    except OSError as exc:
+        if os.name != "nt" or getattr(exc, "winerror", None) != 1314:
+            raise
+    else:
+        with pytest.raises(ValueError, match="missing or linked production directory"):
+            engine.stage(Path("linked-parent/forbidden"), 64, 48)
+        assert not (target / "forbidden").exists()
+    audio = exporter.read_audio_song(str(song), film_document=exporter.nw03.load_graph(graph))
+    image = build_synthetic_pe64(["kernel32.dll", "d3d12.dll"],
+                                 rdata_tail=exporter.MANIFEST_BINDING_PLACEHOLDER)
+    template = tmp_path / "template.exe"
+    template.write_bytes(image)
+    monkeypatch.setattr(exporter, "_build_specialized_player", lambda *_, **__: image)
+    result = exporter.export_graph(graph, tmp_path / "export",
+        settings=exporter.ExportSettings(byte_ceiling=None, player_template=str(template)),
+        dxc_executable="synthetic-codec-test", audio_song_payload=audio)
+    artifact = result.artifacts[nwp.COMMON_PROFILE_ID]
+    raw = (tmp_path / "export" / engine.MANIFEST).read_bytes()
+    model, score = engine.package_contract(graph, song, artifact.executable_bytes,
+        artifact.package_bytes, raw, extent=nwp.NATIVE_UHD_EXTENT)
+    assert score == audio
+    shipping._reassemble_native(graph, audio, model, tmp_path)
+    bad = deepcopy(artifact.manifest)
+    bad["link_metadata"]["memory_budget_bytes"] = 512 * 1024**2
+    exporter._refresh_manifest_sha256(bad)
+    wrong = exporter.optimizer.manifest_bytes(bad)
+    with pytest.raises(ValueError, match="standalone player differs"):
+        engine.package_contract(graph, song, artifact.executable_bytes, artifact.package_bytes,
+            wrong, extent=nwp.NATIVE_UHD_EXTENT)
+    from nw11_production_binding import embedded_payloads
+    pe, package, _ = embedded_payloads(artifact.executable_bytes)
+    with pytest.raises(ValueError, match="memory ceiling"):
+        engine.package_contract(graph, song, exporter.embed_package(pe, package, wrong), package,
+            wrong, extent=nwp.NATIVE_UHD_EXTENT)
+
+
+
+def test_neutral_reconstruction_source_schedule_and_adapter_contract(tmp_path, codec_dxc, monkeypatch):
+    from dataclasses import replace
+    import json
+    from ci import engine_film as engine
+    import nw08_editor
+
+    graph, song = engine.stage(tmp_path / "source", 1920, 1080)
+    document = exporter.nw03.load_graph(graph)
+    audio = exporter.read_audio_song(str(song), film_document=document)
+    image = build_synthetic_pe64(["kernel32.dll", "d3d12.dll"],
+                                 rdata_tail=exporter.MANIFEST_BINDING_PLACEHOLDER)
+    template = tmp_path / "template.exe"
+    template.write_bytes(image)
+    monkeypatch.setattr(exporter, "_build_specialized_player", lambda *_, **__: image)
+    original_compile = exporter.nw03.compile_generated_shader
+
+    def fixture_compile(*args, **kwargs):
+        return {**original_compile(*args, **kwargs),
+                "measured_dxc_version": exporter.nw03.query_dxc_version("synthetic-codec-test")}
+
+    monkeypatch.setattr(exporter.nw03, "compile_generated_shader", fixture_compile)
+    models = {}
+    for mode in engine.MODES:
+        artifact = exporter.export_graph(graph, tmp_path / mode,
+            settings=exporter.ExportSettings(byte_ceiling=None, player_template=str(template),
+                reconstruction_mode=mode, streamline_include_dir=str(tmp_path) if mode != "native" else ""),
+            dxc_executable="synthetic-codec-test", audio_song_payload=audio).artifacts[nwp.COMMON_PROFILE_ID]
+        model = nwp.decode_package(artifact.package_bytes, allow_dev=False)
+        engine.reconstruction_program(graph, audio, model, artifact.manifest, mode, tmp_path)
+        models[mode] = (model, artifact.manifest)
+
+    # A correctly lowered, internally coherent foreign source program cannot
+    # substitute for the selected neutral graph, even with its own metadata.
+    doc = exporter.nw03.load_graph(graph)
+    root, = exporter.nw03._reachable_shader_roots(doc)
+    scene = json.loads(root.params["scene"][0])
+    scene["materials"][0]["emission"] = [0, 0, 1]
+    root.params["scene"] = [json.dumps(scene)]
+    foreign = tmp_path / "foreign.nwgraph"
+    foreign.write_text(nw08_editor.emit_graph_text(doc), encoding="utf-8")
+    actual = exporter.export_graph(foreign, tmp_path / "foreign",
+        settings=exporter.ExportSettings(byte_ceiling=None, player_template=str(template)),
+        dxc_executable="synthetic-codec-test", audio_song_payload=audio).artifacts[nwp.COMMON_PROFILE_ID]
+    with pytest.raises(ValueError, match="independent lowering"):
+        engine.reconstruction_program(graph, audio, nwp.decode_package(actual.package_bytes),
+                                      actual.manifest, "native", tmp_path)
+
+    model, manifest = models["native"]
+    schedule = list(model.frame)
+    i = next(i for i, ins in enumerate(schedule) if ins.opcode == "frame.dispatch")
+    op = schedule[i].operands[0]
+    schedule[i] = replace(schedule[i], operands=(replace(op, value=op.value + 1), *schedule[i].operands[1:]))
+    with pytest.raises(ValueError):
+        engine.reconstruction_program(graph, audio, replace(model, frame=schedule), manifest, "native", tmp_path)
+    bad = deepcopy(manifest)
+    bad["shaders"][0]["specialization_id"] = "foreign-role"
+    with pytest.raises(ValueError, match="shader source/role"):
+        engine.reconstruction_program(graph, audio, model, bad, "native", tmp_path)
+    bad = deepcopy(manifest)
+    bad["audio"]["presentation_cues"] = {"cues": [{"cue_id": "foreign"}]}
+    with pytest.raises(ValueError, match="cue binding"):
+        engine.reconstruction_program(graph, audio, model, bad, "native", tmp_path)
+
+    raw = nwp.encode_package(model)
+    stats = {"package_sha256": engine.sha(raw), "width": 1920, "height": 1080,
+             "frames_rendered": 1, "frames_presented": 0, "session_renders": 1, "fence_retired": True,
+             "adapter_identity_queried": True, "adapter_is_software": True,
+             "adapter_vendor_id": 0x1414, "adapter_device_id": 0x8c,
+             "adapter_luid_low": 1, "adapter_luid_high": 0,
+             "frame_instructions": [ins.opcode for ins in model.frame]}
+    assert engine.common_capture_contract(stats, raw, (1920, 1080))["adapter_is_software"]
+    for key, value in (("adapter_identity_queried", False), ("frame_instructions", []),
+                       ("fence_retired", False), ("package_sha256", "0" * 64)):
+        with pytest.raises(ValueError, match="adapter/schedule"):
+            engine.common_capture_contract({**stats, key: value}, raw, (1920, 1080))

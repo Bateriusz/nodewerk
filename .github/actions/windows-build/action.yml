@@ -3,6 +3,11 @@ description: Verify pinned acquisition, configure MSVC/SDK/LLVM, preserve only v
 runs:
   using: composite
   steps:
+  - name: Detect effective Windows CPU allocation and export CMake/Ninja budget
+    shell: pwsh
+    run: |
+      python tools/ci/runner_budget.py --github-env
+      exit $LASTEXITCODE
   - name: Verify the exact ordinary film benchmark route
     if: env.NW18_FILM_SETUP_REQUEST != '' && env.NW18_FILM_SETUP_REQUEST != 'default'
     shell: pwsh
