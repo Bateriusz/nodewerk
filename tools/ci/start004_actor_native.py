@@ -1,4 +1,4 @@
-"""Explicit current-source start004 actor evidence through the ordinary compiler."""
+"""Frozen #215 actor comparison and current Candytron actor ownership."""
 
 import argparse
 import hashlib
@@ -20,7 +20,11 @@ SOURCE_BYTES = 243376
 SOURCE_SHA256 = "76dc95d8b3f294eab111d4f3b78f59a4596d7fc03a69bfadfe1b5d26c66c7837"
 SOURCE_SEMANTIC_DIGEST = "sha256:v1:cb79f70ab73f7c9405a4b86baa20fe64ccf65bb94fc53d991cb488c48ee5d5e9"
 DIRECT_ROLES = 58
-LINKED_ROLES = 135
+HISTORICAL_LINKED_ROLES = 135
+HISTORICAL_V4_COMMIT = "f332d32f343f79ddfce813f3350940c31e8a2dfb"
+HISTORICAL_V4_TREE = "4dae2d121918be420ed0de76acd2e4b644f3ac75"
+ROOM = "start003.nwgraph"
+ROOM_CUTS = ((523625, 872708, 0), (1876322, 1891321, 349083))
 ACTOR_NODES = frozenset(("actor_surface", "actor_mesh_gpu", "actor_scene", "actor_scene_gpu", "actor_reflect_image",
                          "actor_reflect_image_gpu", "actor_uv_image", "actor_uv_image_gpu", "actor_replace", "actor_smooth"))
 
@@ -38,7 +42,8 @@ def adopted_graph(raw):
     authority = json.loads(AUTHORITY.read_bytes())
     expected = {"source_bytes": SOURCE_BYTES, "source_sha256": SOURCE_SHA256,
                 "historical_v3_sha256": historical.HISTORICAL_V3_CHILD_SHA256,
-                "canonical_semantic_digest": SOURCE_SEMANTIC_DIGEST, "roles": {"direct": DIRECT_ROLES, "linked": LINKED_ROLES},
+                "canonical_semantic_digest": SOURCE_SEMANTIC_DIGEST,
+                "roles": {"direct": DIRECT_ROLES, "linked": HISTORICAL_LINKED_ROLES},
                 "recipe_sha256": hashlib.sha256((FIXTURE / "actor-recipe.json").read_bytes()).hexdigest()}
     need(authority == expected, "actor authority differs from its frozen source and recipe")
     need(set(document.nodes) == set(stock.nodes) | ACTOR_NODES, "unexpected actor source nodes")
@@ -73,23 +78,49 @@ def adopted_graph(raw):
     return document
 
 
-def current_sources(originals):
-    raw = historical.pinned_reference(ROOT / SOURCE, SOURCE_BYTES, SOURCE_SHA256, "actor checkout source changed")
-    adopted_graph(raw)
-    return {**historical.authenticated_companions(originals), historical.STOCK: raw}
+def historical_v4_sources(originals):
+    rows, _ = historical.authenticated_snapshot(HISTORICAL_V4_COMMIT, HISTORICAL_V4_TREE, max_bytes=SOURCE_BYTES)
+    need(len(rows) == 16 and sum(map(len, rows.values())) == 840542 and
+         all(rows[name] == originals[name] for name in historical.PEERS | {historical.MASTER}),
+         "historical v4 companion inventory differs")
+    adopted_graph(rows[historical.STOCK])
+    return rows
 
 
-def stage_current(folder, originals):
-    rows = current_sources(originals)
-    need(len(rows) == 16 and sum(map(len, rows.values())) == 840542, "actor staging inventory differs")
-    folder.mkdir()
-    for name, raw in rows.items():
-        with (folder / name).open("xb") as stream:
-            stream.write(raw)
-    return folder / historical.MASTER
+def current_target(revision, tree):
+    from production_distribution import catalog, git, verify_checkout_sources
+
+    need((git(ROOT, "rev-parse", "HEAD").decode().strip(),
+          git(ROOT, "rev-parse", "HEAD^{tree}").decode().strip()) == (revision, tree),
+         "current Candytron checkout source or tree differs")
+    target, = (target for target in catalog(ROOT, revision) if target["id"] == "sample.candytron")
+    verify_checkout_sources(ROOT, [target])
+    return target
 
 
-def linked_spatial_roles(model, rows):
+def current_film(target, directory):
+    from production_distribution import read_film, verify_sources
+
+    verify_sources(ROOT, target, directory)
+    names = {entry["name"] for entry in target["inputs"].values()}
+    need({p.name for p in (directory / "source").iterdir()} == names, "current staged source inventory differs")
+    document, film = read_film(target, directory)
+    actor = [c for c in film.clips if c.node in historical.TARGETS]
+    room = [c for c in film.clips if c.node in {"clip_03", "clip_09"}]
+    stock = (directory / "source" / historical.STOCK).read_bytes()
+    adopted_graph(stock)
+    need([(c.start, c.end, c.local_start) for c in actor] == [row[:3] for row in historical.CUTS]
+         and all(c.graph.encode() == stock for c in actor), "current actor source or cue origins differ")
+    room_bytes = (directory / "source" / ROOM).read_bytes()
+    need(tuple((c.start, c.end, c.local_start) for c in room) == ROOM_CUTS
+         and all(c.graph.encode() == room_bytes for c in room), "current room source or cue origins differ")
+    need(len(film.clips) == 20 and film.end == film.score_end == 4712621 and not film.titles and film.credit is None
+         and historical.sha(film.score) == "63f1da31492c6f4bae415df090bfdd55fb3c0c82fc4f6eccdc3d4d1ee0c5e023",
+         "current Candytron cue, score or title bounds differ")
+    return document, film
+
+
+def linked_spatial_roles(model, rows, *, historical_comparison=True):
     import nwp_raster as wire
 
     proof = wire.parse_ownership(model)
@@ -98,7 +129,7 @@ def linked_spatial_roles(model, rows):
     need(len(groups) == 1, "linked actor has ambiguous grouped filter ownership")
     bank, = groups
     ids = tuple(op.operands[-1].value for op in bank.body if op.opcode == "frame.dispatch")
-    need(ids == tuple(range(80, 87)) and set(ids) <= bank.shaders and
+    need(len(ids) == 7 and len(set(ids)) == 7 and set(ids) <= bank.shaders and
          tuple(model.shaders[slot-1].entry_point for slot in ids) ==
          ("RasterSpatialSeedCS", *("RasterSpatialTapCS",)*5, "RasterOutputCS"), "linked actor spatial role order differs")
     expected = [[index, SOURCE_SHA256] for index in (1, 7, 10)]
@@ -107,8 +138,23 @@ def linked_spatial_roles(model, rows):
     actor_role = bank.shaders - set(ids)
     need(len(actor_role) == DIRECT_ROLES-len(ids), "linked actor program inventory differs")
     ordinals = tuple(rows[slot-1]["ordinal"] for slot in ids)
-    need(ordinals == tuple(range(71, 78)), "linked actor spatial source ordinals differ")
+    need(len(set(ordinals)) == 7 and (not historical_comparison or
+         (ids == tuple(range(80, 87)) and ordinals == tuple(range(71, 78)))),
+         "linked actor spatial source ordinals differ")
     return ids
+
+
+def current_linked_roles(model, rows, film):
+    from nwp_raster import parse_ownership
+
+    spatial = linked_spatial_roles(model, rows, historical_comparison=False)
+    expected = [[index, historical.sha(film.clips[index].graph.encode())] for index in (2, 8)]
+    rooms = [bank for bank in parse_ownership(model).banks
+             if any(rows[slot - 1]["occurrences"] == expected for slot in bank.shaders)]
+    need(len(rooms) == 1 and len(rooms[0].shaders) == 34 and all(
+         rows[slot - 1]["occurrences"] == expected for slot in rooms[0].shaders),
+         "current room program ownership differs")
+    return spatial
 
 
 NEUTRAL_EXTENT = (96, 96)
@@ -367,8 +413,8 @@ def collect(args, receipt, deadline):
                    reader_receipt_sha256=host.digest(args.reader_receipt), compiler=compiler,
                    actions=historical.actions_identity(revision, tree))
     originals = historical.authenticated_sources()
-    current = current_sources(originals)
-    actual = adopted_graph(current[historical.STOCK])
+    frozen = historical_v4_sources(originals)
+    actual = adopted_graph(frozen[historical.STOCK])
     source_dir = args.out / "source"
     source_dir.mkdir()
     baseline, old_generated = historical_peer_baseline(args, originals, source_dir, revision, tree,
@@ -377,6 +423,8 @@ def collect(args, receipt, deadline):
     packages = {}
     receipt.update(source_sha256={"live": SOURCE_SHA256, "historical-v3": historical.HISTORICAL_V3_CHILD_SHA256},
                    ordinary_role_counts={}, windows_roles={}, negative_controls={}, package_sha256={})
+    receipt["historical_v4_stage"] = {"commit": HISTORICAL_V4_COMMIT, "tree": HISTORICAL_V4_TREE,
+                                     "sha256": {name: historical.sha(raw) for name, raw in frozen.items()}}
 
     receipt["phase"] = "neutral compilation and source replay"
     neutral = neutral_documents(actual)
@@ -413,8 +461,8 @@ def collect(args, receipt, deadline):
 
     receipt["phase"] = "live compilation and source replay"
     sources["actor_direct"] = source_dir / historical.STOCK
-    sources["actor_direct"].write_bytes(current[historical.STOCK])
-    sources["actor_linked"] = stage_current(source_dir / "live-master", originals)
+    sources["actor_direct"].write_bytes(frozen[historical.STOCK])
+    sources["actor_linked"] = historical.stage_snapshot(source_dir / "historical-v4-master", frozen)
     models = {}
     for role in ("actor_direct", "actor_linked"):
         packages[role] = args.out / f"{role}.nwp"
@@ -429,12 +477,13 @@ def collect(args, receipt, deadline):
     direct_roles = tuple(role.generated for role in historical.direct_model(
         historical.compiler.load_graph(sources["actor_direct"]), direct).shaders)
     doc = historical.compiler.load_graph(sources["actor_linked"])
-    historical.check_staged_master(doc, current)
-    film, lowered = historical.canonical_linked_model(doc, originals, linked, historical.STOCK, current[historical.STOCK])
+    historical.check_staged_master(doc, frozen)
+    film, lowered = historical.canonical_linked_model(doc, originals, linked, historical.STOCK, frozen[historical.STOCK])
     linked_roles = lowered[5]
     rows = historical.raster_program_rows(doc, film, linked, lowered)
     spatial = linked_spatial_roles(linked, rows)
-    need((len(direct_roles), len(linked_roles)) == (DIRECT_ROLES, LINKED_ROLES), "live compiler role budget differs")
+    need((len(direct_roles), len(linked_roles)) == (DIRECT_ROLES, HISTORICAL_LINKED_ROLES),
+         "historical actor compiler role budget differs")
     receipt["windows_roles"]["actor_direct"] = replay_roles(direct_roles, direct, range(1, DIRECT_ROLES+1),
                                                            args.dxc, args.out/"replay-live")
     receipt["linked_role_match"] = {

@@ -1,4 +1,4 @@
-# Candytron: editable raster opening and environment studies
+# Candytron: editable raster rooms and environment studies
 
 NW-44 ([issue #113](https://github.com/Bateriusz/nodewerk/issues/113)) takes the
 [original Farbrausch Candytron graph and source](https://github.com/farbrausch/fr_public/tree/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree)
@@ -51,10 +51,11 @@ digest and keep both declarations and the connected endpoint in sync.
 The standard existing lane independently verifies source, score, package
 and ZIP; no sample helper is executed by CI. Enrollment is not qualified
 delivery, final music approval, visual acceptance or release promotion.
-The Bunt integration changed the first child and its descriptive label. The
-start004 room promotion changes only that existing child's contents; the
-current master, other thirteen children, score and delivery inventory remain
-unchanged.
+The Bunt integration populated the first child. The start004 work added a
+room and section actor. The current start003 increment adds a second
+source-derived room and assigns the returning cue its own authored local
+origin. The delivery inventory retains fourteen scene graphs and the
+marker score.
 
 ## Opening cue: procedural Bunt raster, beats 0–8
 
@@ -77,8 +78,8 @@ and one final Present. No playback of a recorded reference is involved.
 The first cue uses the source 4:3 view centered in Full HD at
 `(240,0,1440,1080)`, with black side bars. This is a declared framing adaptation.
 The saved `030` glyph uses original polygon contours written for this
-reconstruction and fixed 4×4 coverage; it does not import Arial or claim exact
-font parity. The following environment children retain their existing framing.
+reconstruction and fixed 4×4 coverage. The start003 and start004 rooms use
+the same 4:3 framing adaptation.
 
 The late multiplier still follows the independently traced source color pass,
 including 1,930 step keys. Its 48 kHz tick maps to source sample
