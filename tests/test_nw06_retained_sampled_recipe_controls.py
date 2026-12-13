@@ -1,7 +1,6 @@
-"""Portable #211 controls. Only the opt-in Linux replay uses actual DXIL."""
+"""Mandatory portable #211 controls using synthetic DXIL."""
 from dataclasses import replace
 from hashlib import blake2s, sha256
-import os
 from pathlib import Path
 import struct
 import sys
@@ -15,8 +14,6 @@ import nwp_package as nwp
 import nwp_retained
 import retained_sampled_recipe_controls as control
 from offline_shader_pack import validate_dxil_container
-from raster_shader_verify import RasterShaderReplay, layout
-from solid_surface_shader_verify import SolidSurfaceReplay
 from test_nw03_package_contract import make_dxil_container
 
 
@@ -73,6 +70,8 @@ def test_literal_stock_program_inventory_and_raw_projection():
     ("frame-alias", "FRAME alias"),
     ("wrong-dense-binding", "dense raw"),
     ("wrong-consumer", "source-selected root or consumer"),
+    ("foreign-output-uav", "complete INIT schedule"),
+    ("duplicate-dispatch", "complete INIT schedule"),
     ("extra-map-bit", "single sampled map"),
 ])
 def test_raw_projection_rejects_resealed_independent_ownership_controls(defect, expected):
@@ -114,6 +113,16 @@ def test_raw_projection_rejects_resealed_independent_ownership_controls(defect, 
     elif defect == "wrong-consumer":
         init[bind+1] = replace(init[bind+1], operands=(*init[bind+1].operands[:3],
                                                        nwp.InstructionOperand("shader_ref", 116)))
+    elif defect == "foreign-output-uav":
+        other_bind, _ = control.raw_operations(init, control.wire.PRODUCER_IDS[1])[-1]
+        destination, foreign = init[bind-1], init[other_bind-1]
+        assert destination.opcode == foreign.opcode == "init.set_descriptor_table"
+        assert destination.operands[:2] == foreign.operands[:2]
+        assert (destination.operands[-1].value, foreign.operands[-1].value) == (101, 117)
+        init[bind-1] = foreign
+    elif defect == "duplicate-dispatch":
+        assert init[bind+1].opcode == "init.dispatch" and init[bind+1].operands[-1].value == 100
+        init.insert(bind+2, init[bind+1])
     elif defect == "extra-map-bit":
         at = next(i for i, p in enumerate(params) if p.type == control.abi.V4_TABLE_TYPE)
         altered = bytearray(params[at].value)
@@ -168,41 +177,3 @@ def test_all_selected_slots_and_same_type_resealed_donor(tmp_path, monkeypatch):
     assert all(len(report) == 102 for report in reports.values())
     with pytest.raises(ValueError, match="828: same-entry"):
         control.compare_stock_programs(resealed_donor(compiled), "neutral", replay)
-
-
-class ExplicitLinuxReplay:
-    """Optional Linux-to-Linux control only; never used by release CI."""
-
-    def __init__(self, tool):
-        self.tool = tool
-        self.comparator = RasterShaderReplay(tool)
-        self.expected = {}
-
-    def verify(self, *, hlsl, slot, actual_dxil, entry_point, target, thread_group, family):
-        role = dict(entry=entry_point, target=target, group=thread_group, family=family)
-        if hlsl not in self.expected:
-            source = self.tool.work / "expected-source.hlsl"
-            code = self.tool.work / "expected-code.dxil"
-            source.write_bytes(hlsl.encode())
-            assert self.tool._run([self.tool.dxc, "-T", target, "-E", entry_point, "-HV", "2021", "-O2",
-                                   "-Qstrip_reflect", "-Qstrip_debug", "-Fo", code.name, source.name]) == b""
-            binary = code.read_bytes()
-            self.expected[hlsl] = self.comparator.signature(binary, code, "linux", layout(binary, target), role)
-        current = self.comparator.signature(actual_dxil, self.tool.work / "actual-code.dxil", "linux",
-                                            layout(actual_dxil, target), role)
-        if current != self.expected[hlsl]:
-            raise ValueError(f"{slot}: real Linux same-entry program differs")
-        return sha256(actual_dxil).hexdigest()
-
-
-@pytest.mark.skipif(not os.environ.get("NW211_LINUX_DXC_ARCHIVE"), reason="explicit local pinned DXC control")
-def test_real_local_linux_comparator_accepts_each_arm_and_rejects_donor(tmp_path, monkeypatch):
-    with SolidSurfaceReplay(archive=Path(os.environ["NW211_LINUX_DXC_ARCHIVE"])) as tools:
-        tools._setup()
-        monkeypatch.setenv("LD_LIBRARY_PATH", str(tools.root / "lib"))
-        compiled = compile_arms(tmp_path, str(tools.dxc), developer=True)
-        replay = ExplicitLinuxReplay(tools)
-        for arm, raw in compiled.items():
-            assert set(control.compare_stock_programs(raw, arm, replay, slot=828)) == {828}
-        with pytest.raises(ValueError, match="828: real Linux same-entry"):
-            control.compare_stock_programs(resealed_donor(compiled), "neutral", replay, slot=828)

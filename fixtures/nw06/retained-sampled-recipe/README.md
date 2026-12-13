@@ -21,10 +21,10 @@ under the same existing verifier tool pin, provide the validated
 
 ```sh
 NW211_LINUX_DXC_ARCHIVE=/path/to/linux_dxc_2024_07_31.x86_64.tar.gz \
-  python -m pytest -q tests/test_nw06_retained_sampled_recipe_controls.py
+  python -m pytest -q tests/nw211_linux_dxc_control.py
 ```
 
-This optional run authenticates the existing pinned DXC archive and compiles both
+The explicitly selected test is not part of default discovery. It authenticates the existing pinned DXC archive and compiles both
 ordinary graphs. It compares Linux-to-Linux, not Windows-to-Linux, in the local
 test adapter. It does not execute a shader, capture any frames, test a PE, or
 qualify the new renderer or production delivery.

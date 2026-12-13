@@ -149,6 +149,12 @@ def check_raw_ownership(leaf, arm):
              and root.bindings[-1] == nwp.RootBinding(wire.RESOURCE_NAME, "srv", 0, 0, dense_index),
              "wrong raw shader/root family, entry or t0 binding")
         result.append((key, rid, shader_id, raw.size, sha256(parameter.value).hexdigest()))
+    # Exact independently lowered INIT comparison includes all the dense
+    # descriptors around each recipe, including same-shaped output UAVs, and
+    # every dispatch occurrence. A correct recipe reference alone does not
+    # authenticate either its destination or unique consumption.
+    need(tuple(leaf.initialization) == trusted.initialization,
+         "complete INIT schedule differs from the selected source")
     return tuple(result)
 
 
