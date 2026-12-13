@@ -41,6 +41,19 @@ The Wz3 records below use the pinned [word-framing/strings](https://github.com/f
 - **Authority and spatial first witness [R]:** choose the editable `kkrieger3383.k` above, compatible code branch and a reproducible environment selection, not the compiled legacy binary. `root_2` store31158→Demo31153→Viewport31147→Load31141→`chaos-scene` 31081→Load31074→`wood.01` store14869→…→Load14800→`s.end.stairs01` 17170 (`final.stairs`). 977-record static subtree with no unresolved/ambiguous names, while larger root has seven references to duplicated `mat.fliesen03`. No silent arbitrary binding. Portal 17164 → `sc.es01` 17161 and `sc.en01` 14794; door-kind box X[-.5,1.5], Y[-1,16], Z[-8,8]. Bend17134→wood stair model; a separate brick material (17836) points to procedural wall store `t.wall.04d` 25047. [Editor representation](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3_kkrieger/werkops.cpp#L2135-L2147) and [sector traversal](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3_kkrieger/genscene.cpp#L1335-L1400) establish actual sectors/portal jobs.
 - **Readiness evidence:** document exact authored location/visibility, coordinates, surface quality and two camera poses straddling a doorway. An explicitly new bounded camera/timing makes this an environment cinematic, not a full game/importer, original game's camera timing, interactive AI, combat, weapons, HUD or another gameplay path. Test transitions for flicker/shadow/reveal and ordinary author/edit/export; reuse any NW42 verified material capability if needed. No assumption to restore a portal engine if visible scoped geometry is faithfully expressible. Propose music/SFX only if live reference, cleared use and intended new timeline warrant them. Keep actors/weapons outside scope.
 
+NW-45's [reviewed point-shadow addition](https://github.com/Bateriusz/nodewerk/issues/114#issuecomment-7663507560)
+maps the roof-only `ShadowEnable(false)` chain
+`17099 → 17094 → 17057 → 17053 → 17046 → 17040` to the ordinary film
+`point_shadow_casters` v1 member. The gallery excludes only
+`outer_es07_shell`; primary visibility, the separate rib, 200 objects,
+six lights, material recipes, camera tracks, thirteen cues and score remain.
+This is reusable per-object point-light occlusion support, without an
+inherited-name/material rule or a new geometry representation. Exact source
+reversal, neutral CPU controls and pinned Linux program distinctions are
+local evidence. Windows native proof, whole-room playback, moving stability
+and owner fidelity acceptance remain distinct obligations of
+[#224](https://github.com/Bateriusz/nodewerk/pull/224) and #114.
+
 ## Other upstream tooling: useful analogies, not observed dependencies
 
 - **RG2:** [editor serialization](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/RG2/frOpGraph.cpp#L653-L824), [exporter](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/RG2/exporter.cpp#L276-L383) and [viewer](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/RG2/Viewer/Viewer.cpp#L256-L309) show typed ports/context, packed graph and a distinct 1/125 s clock. Checked-in examples Flybye/Ein.Schlag (`.tg2`) and Welcome To/Dopplerdefekt (`.rg21`) are not decoded as target production graphs here. An RG2 catalog/format is not evidence that any of the four witnesses require an RG2 operator.

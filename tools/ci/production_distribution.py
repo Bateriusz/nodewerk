@@ -627,6 +627,12 @@ def verify_film(target, root, profile, row):
          "whole-film compiler report disagrees with independent source/package/PE")
     need(same(row, {"role": FILM_ROLE, "extent": profile["extent"], "shared_build": "shared-film-build",
                     "inbox_imports": pe_imports(directory / "nodewerk-player.exe")}), "whole-film delivery role differs")
+    # Descriptors and a source fingerprint do not authenticate actual.blob.
+    # New point-shadow consumers require positive independent program replay
+    # at this exact extent, including every repeated occurrence. Omitted
+    # features provision no replay tool and preserve the historical result.
+    from point_shadow_shader_verify import verify_programs
+    return verify_programs(film, frame, shaders, model, extent)
 
 
 def verify_build_facts(facts, plan, repo, *, native=False):
@@ -694,6 +700,7 @@ def verify(plan, identifier, root, repo=ROOT):
              "packaged derived graph differs from independent source regeneration")
     verify_build_facts(receipt["build_facts"], plan, repo, native=target["kind"] == "native")
     need(set(receipt["profiles"]) == {p["name"] for p in PROFILES}, "missing or unknown production resolution")
+    program_replays = {}
     with tempfile.TemporaryDirectory(prefix="production-reopen-") as temporary:
         scratch = owned_scratch_root(temporary)
         for profile in PROFILES:
@@ -703,12 +710,17 @@ def verify(plan, identifier, root, repo=ROOT):
                 work.mkdir()
                 verify_native(repo, plan, target, root, profile, row, work)
             else:
-                verify_film(target, root, profile, row)
+                proof = verify_film(target, root, profile, row)
+                if proof is not None:
+                    program_replays[profile["name"]] = proof
     # No mutable verification flag is injected into the download: publication
     # authorization comes from this separate successful job and freshness gate.
-    return {"role": ROLE, "plan": plan["id"], "target": identifier, "source": plan["source"],
+    result = {"role": ROLE, "plan": plan["id"], "target": identifier, "source": plan["source"],
             "run": plan["run"], "attempt": plan["attempt"], "receipt_sha256": members.sha(root / RECEIPT),
             "profiles": [p["name"] for p in PROFILES], "status": "offline-verified"}
+    if program_replays:
+        result["point_shadow_programs"] = program_replays
+    return result
 
 
 def main(argv=None):

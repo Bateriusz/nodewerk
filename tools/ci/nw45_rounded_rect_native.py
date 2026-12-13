@@ -202,10 +202,14 @@ def material_comparison_after(live):
 
 def source_pair(root, revision):
     before = rs.git(root, "cat-file", "blob", BEFORE_BLOB)
-    after = rs.git(root, "show", f"{revision}:{SOURCE}")
-    need(digest(before) == BEFORE_SHA and digest(after) == LIVE_AFTER_SHA and
-         (root / SOURCE).read_bytes() == after,
+    live = rs.git(root, "show", f"{revision}:{SOURCE}")
+    need(digest(before) == BEFORE_SHA and (root / SOURCE).read_bytes() == live,
          "room comparison source differs from its authenticated Git bytes")
+    after = live
+    if digest(live) != LIVE_AFTER_SHA:
+        from nw45_point_shadow_source import historical_projection
+        after = historical_projection(live)
+    need(digest(after) == LIVE_AFTER_SHA, "room historical material source drift")
     return before, after
 
 
@@ -760,6 +764,10 @@ def main():
         need(receipt["dxc"][dxc.name]["sha256"] == stock.FIXED_DXC_EXE, "observer DXC executable differs from its pin")
         receipt["dxc_version"] = compiler.query_dxc_version(str(dxc))
         before,after = source_pair(ROOT,revision)
+        live = (ROOT / SOURCE).read_bytes()
+        if live != after:
+            from nw45_point_shadow_source import projection_record
+            receipt["source_projection"] = projection_record(live)
         receipt["room_camera"] = {"position":NEAR_POSITION,"target":NEAR_TARGET,"fov_degrees":52}
         receipt["room_original"] = {"before":digest(before),"before_git_blob":BEFORE_BLOB,"after":digest(after),"path":SOURCE}
         (directory/"room-original-before.nwgraph").write_bytes(before)

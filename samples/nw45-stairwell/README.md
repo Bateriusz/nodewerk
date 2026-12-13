@@ -76,14 +76,13 @@ children, exact local `passage.song.json` score, and the same NWAS SHA-256
 as the master. The score and connected clip lane both end at 2976000 ticks
 (62 seconds, 48 kHz), without a silent presentation coda.
 
-The existing `windows-release-samples` lane exports one FHD Common EXE
-and a named `nw45-stairwell-fhd.zip` with its exact editable source peers.
-The independent CI verdict verifies the actual native package, source
-identity and shader/score contracts. It does not execute this sample
-helper or introduce per-scene build jobs. This enrollment is a delivery
-migration, not a new creative revision or acceptance claim. Actual
-exact-head hosted native/ZIP qualification, real RTX playback and
-reference still/motion comparison remain separate gates.
+Main Production exports the shipping FHD/QHD/UHD artifacts with their
+editable source peers. Explicit sample delivery can also produce a named
+`nw45-stairwell-fhd.zip`. Independent artifact verification checks the
+native package, source identity and shader/score contracts. Ordinary PR
+integration runs neutral engine witnesses; authored gallery captures and
+reference comparisons run through explicit reproduction validation.
+Real RTX playback and reference still/motion acceptance remain separate.
 
 R8 corrects the local color/bump projection of three transverse brick
 walls and eighteen timber braces using the existing stock material
@@ -209,3 +208,21 @@ progress inferred from an RGB difference. The prior owner visual rejection
 remains open; do not extend this recipe to other children as accepted
 reconstruction. The CPU images and Linux diagnostic export establish no
 native image parity, real-time playback or physical RTX performance.
+
+## Roof point-shadow participation
+
+The gallery now declares `point_shadow_casters` version 1 with the single
+exclusion `outer_es07_shell`. This maps the source roof's
+`ShadowEnable(false)` branch while keeping the roof visible to primary rays.
+The separate rib and other objects continue casting. The change does not
+move a light, delete geometry or alter material recipes, cameras, cues or
+score. See the [reusable film contract](../../docs/nw13-procedural-film.md#point-light-shadow-participation)
+and [implementation PR](https://github.com/Bateriusz/nodewerk/pull/224).
+
+Historical material/camera observations authenticate the complete current
+source before reversing exactly this new member to recover their original
+input. Those projections remain evidence for the earlier material/camera
+question; the opted live program requires its own qualification. The
+full-room device-removal/access-violation investigation, five paired physical
+views, motion stability and owner visual acceptance remain open in
+[#114](https://github.com/Bateriusz/nodewerk/issues/114).

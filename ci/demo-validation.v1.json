@@ -4,7 +4,8 @@
     "samples/galloping-horse/proofs_test.py": "Authored sample's own reproduction acceptance controls; explicit local/project validation.",
     "samples/black-hole-gargantua/test_gargantua_project.py": "Authored sample's own reproduction acceptance controls; explicit local/project validation.",
     "samples/in-walks-barbarella/test_barbarella_project.py": "Authored sample's own reproduction acceptance controls; explicit local/project validation.",
-    "samples/candytron/test_candytron_start004_controls.py": "Authored sample's own reproduction acceptance controls; explicit local/project validation."
+    "samples/candytron/test_candytron_start004_controls.py": "Authored sample's own reproduction acceptance controls; explicit local/project validation.",
+    "tests/test_nw45_point_shadow_source.py": "Exact authored NW-45 gallery bytes and thirteen-cue FHD/QHD/UHD comparisons; neutral caster source, editor, codec replay and native checks remain mandatory."
   },
   "functions": {
     "tests/test_ci_production_distribution.py::test_public_bunt_three_profiles_reopen_source_and_all_shader_roots": "Complete authored-demo multi-profile export/replay or source-specific corruption investigation; production retains independent artifact verification.",
@@ -198,6 +199,10 @@
     "tests/test_nw20_whole_film.py::test_linked_raster_profiles_preserve_authority_and_exact_canvas[True-1080p]",
     "tests/test_nw20_whole_film.py::test_linked_raster_profiles_preserve_authority_and_exact_canvas[True-1440p]",
     "tests/test_nw20_whole_film.py::test_linked_raster_profiles_preserve_authority_and_exact_canvas[True-2160p]",
-    "tests/test_nw20_whole_film.py::test_native_profiles_preserve_authored_masks_cues_and_normalized_post"
+    "tests/test_nw20_whole_film.py::test_native_profiles_preserve_authored_masks_cues_and_normalized_post",
+    "tests/test_nw45_point_shadow_source.py::test_exact_gallery_adoption_reverses_one_member_and_keeps_all_content",
+    "tests/test_nw45_point_shadow_source.py::test_thirteen_cue_source_changes_only_three_scheduled_primary_programs[extent0]",
+    "tests/test_nw45_point_shadow_source.py::test_thirteen_cue_source_changes_only_three_scheduled_primary_programs[extent1]",
+    "tests/test_nw45_point_shadow_source.py::test_thirteen_cue_source_changes_only_three_scheduled_primary_programs[extent2]"
   ]
 }

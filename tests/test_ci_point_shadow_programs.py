@@ -1,0 +1,190 @@
+"""Source/slot and resealed-codec controls; real Windows DXIL remains a native gate."""
+from dataclasses import replace
+from hashlib import sha256
+import json
+from pathlib import Path
+import re
+import shutil
+import sys
+from types import SimpleNamespace
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tools/ci")]
+import nw03_compiler as compiler
+import nw20_composition as composition
+import nw20_whole_film as whole
+import nwp_package as nwp
+import point_shadow_shader_verify as proof
+import production_distribution as shipping
+import solid_surface_shader_verify as replay_module
+from test_ci_production_distribution import codec_dxc
+from test_nw03_package_contract import make_dxil_container
+from test_nw13_point_shadow_casters import casters, document, production
+from test_nw20_cube_delivery import pe
+
+
+def film_control(folder, *, selected=True):
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, enabled in (("selected", selected), ("stock", False), ("wrong", True)):
+        child = document(enabled)
+        if name == "wrong":
+            production(child, lambda p: p[casters.KEY].update(exclude=["remaining"]))
+        production(child, lambda p: p["rendering"].update(width=1920, height=1080))
+        child.settings.update(nw05_output_width="1920", nw05_output_height="1080")
+        (folder / (name + ".nwgraph")).write_text(compiler.emit_semantic_graph_text(child), encoding="utf-8")
+    fixture = ROOT / "fixtures/release-samples/solid-surface"
+    master = (fixture / "solid-surface.nwgraph").read_text(encoding="utf-8")
+    children = iter(("selected", "stock", "selected", "stock", "selected"))
+    master = re.sub(r'  param production "[^"\n]+"',
+                    lambda _: '  param production "' + next(children) + '.nwgraph"', master)
+    path = folder / "neutral-film.nwgraph"
+    path.write_text(master, encoding="utf-8")
+    shutil.copyfile(fixture / "step.song.json", folder / "step.song.json")
+    graph = compiler.load_graph(path)
+    return graph, composition.read(graph)
+
+
+def lowered(graph, film, extent):
+    return whole.lower_program(graph, film, whole.overlay_atlas(film, extent), extent)
+
+
+def codec_blob(hlsl, entry):
+    # Explicit portable parser fixture, not a native DXIL compiler or proof.
+    raw = make_dxil_container()
+    return raw[:4] + sha256((hlsl + entry).encode()).digest()[:16] + raw[20:]
+
+
+class CodecReplay:
+    instances = []
+
+    def __init__(self):
+        self.compiled = set()
+        self.checked = []
+        self.instances.append(self)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        pass
+
+    def verify(self, *, hlsl, slot, actual_dxil, entry_point="CSMain"):
+        self.compiled.add((slot, hlsl, entry_point))
+        if actual_dxil != codec_blob(hlsl, entry_point):
+            raise ValueError("codec receiving control: actual program differs from expected source")
+        self.checked.append((slot, entry_point))
+        return {"windows_dxil_sha256": sha256(actual_dxil).hexdigest(),
+                "linux_dxil_sha256": "0" * 64, "canonical_ir_sha256": "1" * 64}
+
+    def verify_layered_compositor(self, **args):
+        return self.verify(**args, entry_point="FilmCompose")
+
+    def metrics(self):
+        return {"distinct_compiles": len(self.compiled), "matched_slots": len(self.checked)}
+
+
+def codec_model(shaders):
+    return SimpleNamespace(capability=SimpleNamespace(toolchain_dxc_version="1.8.2407.7",
+        toolchain_identity="dxc:1.8.2407.7"), shaders=[nwp.ShaderRecord(
+        i, shader.entry_point, shader.target, codec_blob(shader.hlsl, shader.entry_point),
+        1, shader.family, *shader.thread_group) for i, shader in enumerate(shaders, 1)])
+
+
+def test_each_extent_owns_a_cache_but_every_repeated_actual_slot_is_checked(tmp_path, monkeypatch):
+    graph, film = film_control(tmp_path)
+    CodecReplay.instances = []
+    monkeypatch.setattr(replay_module, "SolidSurfaceReplay", CodecReplay)
+    for extent in ((1920, 1080), (2560, 1440), (3840, 2160)):
+        _, _, _, frame, _, shaders, _ = lowered(graph, film, extent)
+        result = proof.verify_programs(film, frame, shaders, codec_model(shaders), extent)
+        assert result["metrics"] == {"distinct_compiles": 4, "matched_slots": 10}
+        assert result["primary_compiles"] == 1 and result["primary_comparisons"] == 3
+        primary = [row for row in result["programs"] if row["entry"] == "CSMain"]
+        assert [row["slot"] for row in primary] == [1, 7, 13]
+        assert [row["binding"]["cue"] for row in primary] == [0, 2, 4]
+        assert [row["binding"]["scene_resource"] for row in primary] == [16, 18, 20]
+        assert len({row["binding"]["child_digest"] for row in primary}) == 1
+    assert len(CodecReplay.instances) == 3
+    assert len({id(instance.compiled) for instance in CodecReplay.instances}) == 3
+
+
+@pytest.mark.parametrize("mutation", ["wrong-cue", "missing-primary", "prepare-marker", "unselected-marker"])
+def test_source_and_schedule_select_roles_before_any_replay(tmp_path, mutation):
+    graph, film = film_control(tmp_path)
+    _, _, _, frame, _, shaders, _ = lowered(graph, film, (1920, 1080))
+    frame, shaders = list(frame), list(shaders)
+    if mutation == "wrong-cue":
+        index = next(i for i, op in enumerate(frame) if op.opcode == "frame.set_descriptor_table"
+                     and tuple(o.value for o in op.operands) == (2, "cbv_srv_uav", 18))
+        op = frame[index]
+        frame[index] = replace(op, operands=(*op.operands[:-1], replace(op.operands[-1], value=17)))
+    elif mutation == "missing-primary":
+        frame = [op for op in frame if not (op.opcode == "frame.dispatch" and op.operands[3].value == 7)]
+    else:
+        index = 1 if mutation == "prepare-marker" else 3
+        shaders[index] = replace(shaders[index], hlsl=shaders[index].hlsl + "\n" + casters.MARKER + "\n")
+    with pytest.raises(ValueError):
+        proof.source_demands(film, frame, shaders)
+
+
+def test_omitted_feature_provisions_no_program_replay(tmp_path, monkeypatch):
+    graph, film = film_control(tmp_path, selected=False)
+    _, _, _, frame, _, shaders, _ = lowered(graph, film, (1920, 1080))
+    def forbidden():
+        raise AssertionError("omitted feature provisioned a replay tool")
+    monkeypatch.setattr(replay_module, "SolidSurfaceReplay", forbidden)
+    assert proof.verify_programs(film, frame, shaders, codec_model(shaders), (1920, 1080)) is None
+
+
+@pytest.mark.parametrize("slot", [1, 7, 13, 2, 3, 16])
+def test_actual_primary_nonconsumer_and_compositor_donors_are_compared(tmp_path, monkeypatch, slot):
+    graph, film = film_control(tmp_path)
+    _, _, _, frame, _, shaders, _ = lowered(graph, film, (1920, 1080))
+    model = codec_model(shaders)
+    actual = model.shaders[slot - 1]
+    model.shaders[slot - 1] = replace(actual, blob=codec_blob("foreign source", actual.entry_point))
+    monkeypatch.setattr(replay_module, "SolidSurfaceReplay", CodecReplay)
+    with pytest.raises(ValueError, match="actual program differs"):
+        proof.verify_programs(film, frame, shaders, model, (1920, 1080))
+
+
+def test_shipping_receives_resealed_wrong_program_after_all_descriptor_checks(tmp_path, codec_dxc, monkeypatch):
+    out = tmp_path / "delivery"
+    graph, film = film_control(out / "source/fixtures/point-proof")
+    target = {"id": "fixture.point-proof", "kind": "film", "graph": "fixtures/point-proof/neutral-film.nwgraph"}
+    def compile_codec(shader, destination, **_):
+        raw = codec_blob(shader.hlsl, shader.entry_point)
+        Path(destination).parent.mkdir(parents=True, exist_ok=True)
+        Path(destination).write_bytes(raw)
+        return {"blob": raw, "is_test_container": False, "hlsl_sha256": shader.hlsl_sha256}
+    monkeypatch.setattr(compiler, "compile_generated_shader", compile_codec)
+    monkeypatch.setattr(replay_module, "SolidSurfaceReplay", CodecReplay)
+    stage = tmp_path / "exported"
+    report = whole.export(graph, stage, dxc="synthetic-codec-test", generic_assets=True, render_profile="1080p")
+    raw = (stage / "film.nwp").read_bytes()
+    model = nwp.decode_package(raw, allow_dev=False)
+    directory = out / "FHD"
+    directory.mkdir()
+    row = {"role": shipping.FILM_ROLE, "extent": [1920, 1080], "inbox_imports": [],
+           "shared_build": "shared-film-build"}
+    def install(payload):
+        image = pe(payload)
+        report.update(delivery_state="whole-film-executable", native_assets_verified=True,
+                      package_bytes=len(payload), package_sha256=sha256(payload).hexdigest(),
+                      executable_bytes=len(image), executable_sha256=sha256(image).hexdigest())
+        for name, value in (("film.nwp", payload), ("nodewerk-player.exe", image),
+                            ("composition.json", shipping.encode(report))):
+            (directory / name).write_bytes(value)
+    install(raw)
+    assert shipping.verify_film(target, out, shipping.PROFILES[0], row)["primary_comparisons"] == 3
+    # Same-count donor into the third repeated primary. Container/PE/report
+    # hashes are all freshly sealed; the source fingerprint stays intact.
+    donor = model.shaders[3].blob
+    rows = [replace(shader, blob=donor) if shader.shader_id == 13 else shader for shader in model.shaders]
+    changed = nwp.encode_package(replace(model, shaders=rows))
+    assert nwp.decode_package(changed, allow_dev=False).capability == model.capability
+    install(changed)
+    with pytest.raises(ValueError, match="actual program differs"):
+        shipping.verify_film(target, out, shipping.PROFILES[0], row)
