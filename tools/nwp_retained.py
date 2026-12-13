@@ -434,7 +434,7 @@ def _validate_bank(package, table, draw_rows, resources, roots, shaders, created
     if version == 4:
         import nwp_retained_v4
         return nwp_retained_v4.validate_bank(package, table, draw_rows, resources, roots, shaders,
-                                             created, uploads, bodies, dimensions)
+                                             created, uploads, bodies, dimensions, recipes)
     if version in (3,5):
         import nwp_retained_v3
         return nwp_retained_v3.validate_bank(package, table, draw_rows, resources, roots, shaders,
@@ -448,13 +448,8 @@ def _validate_bank(package, table, draw_rows, resources, roots, shaders, created
     root_roles=abi.root_roles_v2 if version==2 else abi.root_roles
     roots_for_init = root_roles(len(counts))
     compute = abi.compute_roles(counts, fragments, rows, extent)
-    recipe_specs = {}
-    if recipes:
-        roots_for_init, compute = abi.with_geometry_recipes(roots_for_init, compute)
-        checked = _recipe_bank(recipes, counts, draw_rows)
-        for local, sidecar in checked.items():
-            p.bind("resource_ref", local, sidecar.resource)
-            recipe_specs[local] = (abi.V2_INIT, geometry.wire.SLOT, sidecar.size)
+    roots_for_init, compute, recipe_specs = _bind_geometry(
+        p, recipes, counts, draw_rows, roots_for_init, compute, abi.V2_INIT)
     p.rootspec = {role.id: role for role in roots_for_init}
     init = package.initialization
     table_ref = ("u32", 0), ("string", "cbv_srv_uav"), _reference("resource", table)
@@ -481,11 +476,7 @@ def _validate_bank(package, table, draw_rows, resources, roots, shaders, created
         stage += 10
     cursor.dispatch(compute[stage])
     init_span = set(range(first, cursor.pos)) | {uploads[table]}
-    for local in recipe_specs:
-        rid = p.ids["resource_ref"][local]
-        require(rid in uploads and rid in created["resource_ref"] and created["resource_ref"][rid] < uploads[rid] < first,
-                "retained geometry recipe upload must precede its bank INIT")
-        init_span.add(uploads[rid])
+    _check_geometry_uploads(p, recipe_specs, created, uploads, first, init_span)
 
     require(bodies and all(body == bodies[0][2] for _, _, body in bodies), "retained bank has no reachable body or incompatible re-entry")
     body = bodies[0][2]
@@ -535,6 +526,25 @@ def _validate_bank(package, table, draw_rows, resources, roots, shaders, created
     bank = RetainedBank(table, draw_rows, used["resource_ref"], used["root_signature_ref"], used["shader_ref"], body, *extent,version)
     return bank, init_span, p.bindings
 
+
+
+def _bind_geometry(p, recipes, counts, rows, roots, compute, family):
+    if not recipes:
+        return roots, compute, {}
+    roots, compute = abi.with_geometry_recipes(roots, compute)
+    specs = {}
+    for local, sidecar in _recipe_bank(recipes, counts, rows).items():
+        p.bind("resource_ref", local, sidecar.resource)
+        specs[local] = (family, geometry.wire.SLOT, sidecar.size)
+    return roots, compute, specs
+
+
+def _check_geometry_uploads(p, specs, created, uploads, first, init_span):
+    for local in specs:
+        rid = p.ids["resource_ref"][local]
+        require(rid in uploads and rid in created["resource_ref"] and created["resource_ref"][rid] < uploads[rid] < first,
+                "retained geometry recipe upload must precede its bank INIT")
+        init_span.add(uploads[rid])
 
 
 def _recipe_bank(recipes, counts, draw_rows):
@@ -603,8 +613,8 @@ def parse_ownership(package):
         if param.type != RECIPE_TYPE:
             continue
         sidecar = geometry.decode(param)
-        require(versions.get(sidecar.owner) == 2 and sidecar.resource in resources
-                and geometry.descriptor_shape(resources[sidecar.resource])
+        require(versions.get(sidecar.owner) in (2, 4) and sidecar.resource in resources
+                and geometry.descriptor_shape(resources[sidecar.resource], owner_version=versions[sidecar.owner])
                 and resources[sidecar.resource].size_bytes == sidecar.size
                 and sidecar.resource not in recipe_ids and names.count(param.name) == 1,
                 "invalid retained geometry recipe owner, resource or size")

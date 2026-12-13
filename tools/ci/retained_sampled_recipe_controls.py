@@ -1,12 +1,11 @@
 """Portable #211 source-selected RDL4 controls; not a package admission route.
 
-The exact R1 fixtures use today's stock literal renderer4. The raw projection
-is in-memory only, deliberately rejected by the current reader. This module
-does not extend renderer9, wire admission, delivery or hosted routing.
+The frozen R1 fixtures select literal renderer4. Switch just the renderer
+to exercise the public raw geometry path. Stock and projected controls
+stay independent of the demonstration source and any private media.
 """
 from __future__ import annotations
 
-from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
 import struct
@@ -55,9 +54,14 @@ def source(arm):
     return document, scene
 
 
+def raw_document(arm):
+    document, _ = source(arm)
+    document.nodes["render"].version = "9.0.0"
+    return document
+
+
 def raw_projection(arm):
-    document, scene = source(arm)
-    return retained._lower_assembled(document, replace(scene, geometry_recipes=True), extent=EXTENT)
+    return retained.lower_program(raw_document(arm))
 
 
 def unique(records, key, reason):

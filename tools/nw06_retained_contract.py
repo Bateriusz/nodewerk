@@ -61,8 +61,14 @@ V6_OPERATORS = dict(V5_OPERATORS)
 V8 = "8.0.0"
 V8_OPERATORS = {"nw.render.retained_passes": V2_OPERATORS["nw.render.retained_passes"]}
 
+# The sampled renderer paired with the existing raw producer/receiver sidecars.
+V9 = "9.0.0"
+V9_OPERATORS = dict(V4_OPERATORS)
+
 
 def operator_specs(version):
+    if version == V9:
+        return V9_OPERATORS
     if version == V8:
         return V8_OPERATORS
     if version == V6:

@@ -28,7 +28,8 @@ def test_retained_v2_catalog_matches_authored_ports_and_rejects_other_versions()
     types = {"mesh": "mesh_recipe", "texture": "texture_recipe", "image": "render_image"}
     for version, specs, optional in (("1.0.0", contract.OPERATORS, contract.OPTIONAL_INPUTS),
                                      ("2.0.0", contract.V2_OPERATORS, contract.V2_OPTIONAL_INPUTS),
-                                     ("8.0.0", contract.V8_OPERATORS, contract.V2_OPTIONAL_INPUTS)):
+                                     ("8.0.0", contract.V8_OPERATORS, contract.V2_OPTIONAL_INPUTS),
+                                     ("9.0.0", contract.V9_OPERATORS, contract.V2_OPTIONAL_INPUTS)):
         for identity, (_, _, inputs, parameters) in specs.items():
             row = records[identity, version]
             assert {p["name"]: p["type"] for p in row["parameters"]} == parameters

@@ -133,7 +133,8 @@ def test_ordinary_recipe_package_uses_only_the_explicit_source_renderer():
 
 
 @pytest.mark.parametrize("owner", ["nw11", "nw13"])
-def test_extracted_reader_accepts_legacy_and_recipe_packages(tmp_path, owner):
+def test_extracted_reader_accepts_legacy_and_recipe_packages(tmp_path, owner, monkeypatch):
+    from test_nw06_raster_package import encode_invalid
     import nwp_package as nwp
     from nw11_build_bundle import TOOL_FILES
     from nw13_physical_film import HELPERS
@@ -144,6 +145,8 @@ def test_extracted_reader_accepts_legacy_and_recipe_packages(tmp_path, owner):
     models = {
         "literal.nwp": standalone(document=compiler.load_graph(NEUTRAL)),
         "recipe.nwp": standalone(document=marked),
+        "sampled-raw.nwp": standalone(document=compiler.load_graph(
+            ROOT / "fixtures/nw06/retained-sampled-recipe/neutral-raw.nwgraph")),
     }
     helpers = TOOL_FILES if owner == "nw11" else HELPERS
     archive_path = tmp_path / "reader.zip"
@@ -152,6 +155,13 @@ def test_extracted_reader_accepts_legacy_and_recipe_packages(tmp_path, owner):
             archive.write(ROOT / "tools" / name, "tools/" + name)
         for name, model in models.items():
             archive.writestr(name, nwp.encode_package(model))
+        raw_bank = models["sampled-raw.nwp"]
+        wrong_family = replace(raw_bank, resources=[
+            replace(r, pass_family="compute.nw06.retained_init.v2") if r.resource_id == 150 else r
+            for r in raw_bank.resources])
+        archive.writestr("wrong-family.nwp", encode_invalid(wrong_family, monkeypatch))
+        missing = replace(raw_bank, parameters=[p for p in raw_bank.parameters if p.parameter_id != 151])
+        archive.writestr("missing.nwp", encode_invalid(missing, monkeypatch))
     extracted = tmp_path / "extracted"
     with zipfile.ZipFile(archive_path) as archive:
         archive.extractall(extracted)
@@ -164,14 +174,17 @@ for name in ('nw03_compiler', 'nw06_raster', 'nw06_retained_mesh', 'nw06_retaine
 import nwp_package, nwp_retained, nw06_retained_geometry_wire, nwp_retained_geometry_recipe
 for module in (nwp_package, nwp_retained, nw06_retained_geometry_wire, nwp_retained_geometry_recipe):
     assert pathlib.Path(module.__file__).resolve().is_relative_to(root)
-for name, recipe_ids in (('literal.nwp', []), ('recipe.nwp', [150, 151, 152])):
+for name, version, recipe_ids in (('literal.nwp', 2, []), ('recipe.nwp', 2, [150, 151, 152]),
+                                  ('sampled-raw.nwp', 4, [150, 151, 152])):
     raw = (root / name).read_bytes()
     model = nwp_package.decode_package(raw, allow_dev=True)
     assert nwp_package.encode_package(model) == raw
     bank, = nwp_retained.parse_ownership(model).banks
-    assert bank.version == 2
+    assert bank.version == version
     assert [p.parameter_id for p in model.parameters if p.type == nwp_retained.RECIPE_TYPE] == recipe_ids
     assert set(recipe_ids) <= bank.resources
+for name in ("wrong-family.nwp", "missing.nwp"):
+    assert not nwp_package.validate_package_bytes((root / name).read_bytes())[0]
 """
     command = [sys.executable, "-I", "-B", "-S", "-c", script]
     result = subprocess.run(command, cwd=extracted, capture_output=True, text=True, timeout=30)

@@ -49,15 +49,21 @@ def test_literal_stock_program_inventory_and_raw_projection():
     expected_raw = control.check_raw_ownership(bright, "neutral")
     assert [row[3] for row in expected_raw] == [440, 1364, 3392]
     assert control.check_raw_ownership(black, "neutral-black") == expected_raw
-    assert all(not control.geometry.descriptor_shape(r) for r in bright.resources if r.binding_slot == 14)
+    for r in bright.resources:
+        if r.binding_slot == 14:
+            assert control.geometry.descriptor_shape(r, owner_version=4)
+            assert not control.geometry.descriptor_shape(r, owner_version=2)
     changed = [a.shader_id for a, b in zip(bright.shaders, black.shaders, strict=True)
                if a.generated.hlsl != b.generated.hlsl]
     assert changed == [828]
-    # The source gate must not silently reinterpret the probe as a new
-    # supported selector. None of the three raw V4 descriptors is admitted.
-    literal_doc.nodes["render"].version = "9.0.0"
+    # The only source difference is the public selector. The literal
+    # renderer cannot be coerced into lowering raw recipes privately.
     with pytest.raises(ValueError):
-        control.retained.read(literal_doc)
+        control.retained._lower_assembled(literal_doc, replace(scene, geometry_recipes=True), extent=control.EXTENT)
+    literal_doc.nodes["render"].version = "9.0.0"
+    assert control.retained.read(literal_doc).geometry_recipes
+    assert control.compiler.emit_semantic_graph_text(literal_doc).encode() == (
+        control.FIXTURES / "neutral-raw.nwgraph").read_bytes()
 
 
 @pytest.mark.parametrize("defect, expected", [

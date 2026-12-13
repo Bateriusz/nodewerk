@@ -7,11 +7,12 @@ arm changes only the map's RGB contents; alpha, geometry, receiver, and schedule
 are unchanged. Neither reads an authored demo or original media. These files are
 not production catalog entries.
 
-The isolated test keeps two different boundaries. Ordinary literal renderer4
-packages pass the current reader; the in-memory raw RDL4 probe checks the complete
-source-selected RGR1 owner set, resource family and access order, but the current
-reader still rejects that combination. Thus this increment neither enables
-renderer9 nor claims its wire, player, Studio, lookup, CI, or delivery paths.
+The ordinary renderer4 packages retain their literal geometry. The raw RDL4
+controls select renderer9 using the same fixture documents. The checked-in
+`neutral-raw.nwgraph` is the renderer9 projection of `neutral.nwgraph` used for
+native source validation, SDK and Studio round trips. The tests compare its
+canonical bytes and check the complete source-selected RGR1 owner set, resource
+family and access order.
 
 The program comparison tests cover every ordinary source-selected slot and a
 validly re-encoded same-entry black WorkCS donor. The default tests use synthetic
