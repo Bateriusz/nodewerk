@@ -160,11 +160,16 @@ def test_python_asset_selection_requires_reviewed_immutable_runtime_pin(monkeypa
     release = {"id": delivery.PYTHON_RELEASE, "tag_name": delivery.PYTHON_TAG,
                "immutable": True, "draft": False, "assets": [
         asset(delivery.PYTHON_ASSET, delivery.PYTHON_NAME, runtime.PYTHON_SHA256, delivery.PYTHON_SIZE),
-        asset(delivery.LICENSE_ASSET, delivery.LICENSE_NAME, "b" * 64, 100),
+        asset(delivery.LICENSE_ASSET, delivery.LICENSE_NAME, delivery.LICENSE_SHA256, delivery.LICENSE_SIZE),
     ]}
     monkeypatch.setattr(delivery, "api", lambda url: release)
     install, licenses = delivery.python_assets()
     assert install["sha256"] == runtime.PYTHON_SHA256 and licenses["asset"] == delivery.LICENSE_ASSET
+    assert licenses["sha256"] == delivery.LICENSE_SHA256
+    release["assets"][1]["digest"] = "sha256:" + "0" * 64
+    with pytest.raises(ValueError, match="foreign"):
+        delivery.python_assets()
+    release["assets"][1]["digest"] = "sha256:" + delivery.LICENSE_SHA256
     release["immutable"] = False
     with pytest.raises(ValueError, match="immutable"):
         delivery.python_assets()

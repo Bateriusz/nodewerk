@@ -182,9 +182,10 @@ vectors, and acquire the pinned interpreter/DXC payloads. Runtime acquisition
 uses the reviewed immutable Python 3.12.16+20261210 x64 asset 861536607,
 SHA-256 837f8ea8a504336c523140a13ddb065572d31f7ed59098595b5dde1b549bc05d,
 and exact immutable full companion asset 861536637 for licensing metadata.
-The full companion digest is retrieved from that immutable release, verified
-against downloaded bytes and recorded; freeze its observed digest in review
-before the public release route. DXC is extracted from the NW-01 pinned
+The full companion pin is 44120753 bytes, SHA-256
+94a457f11132c5e6d731a9074f0027fc8d7bc9f15c159b9f9d9b03747bef4b4a.
+Both upstream digests and sizes are checked against downloaded bytes and
+recorded. DXC is extracted from the NW-01 pinned
 archive (reuse verified DXC.zip cache when present). No runner Python copying,
 pip installation, SDK redistribution, Debug CRT or test digest. Preserve
 upstream Python license metadata/texts and DXC license/notices; include only

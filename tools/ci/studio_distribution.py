@@ -37,6 +37,8 @@ PYTHON_ASSET = 861536607
 PYTHON_SIZE = 47669915
 PYTHON_NAME = "cpython-3.12.16+20261210-x86_64-pc-windows-msvc-install_only.tar.gz"
 LICENSE_ASSET = 861536637
+LICENSE_SIZE = 44120753
+LICENSE_SHA256 = "94a457f11132c5e6d731a9074f0027fc8d7bc9f15c159b9f9d9b03747bef4b4a"
 LICENSE_NAME = "cpython-3.12.16+20261210-x86_64-pc-windows-msvc-pgo-full.tar.zst"
 DXC_URL = "https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.8.2407/dxc_2024_07_31.zip"
 SOURCE_DATA = {
@@ -228,11 +230,10 @@ def python_assets():
     result = []
     for asset_id, name, pinned, pinned_size in (
         (PYTHON_ASSET, PYTHON_NAME, runtime.PYTHON_SHA256, PYTHON_SIZE),
-        (LICENSE_ASSET, LICENSE_NAME, None, None),
+        (LICENSE_ASSET, LICENSE_NAME, LICENSE_SHA256, LICENSE_SIZE),
     ):
         # The full companion contributes only licensing and build metadata.
-        # Its exact immutable release asset ID is reviewed; its upstream
-        # digest must be observed and frozen before public release approval.
+        # Its exact immutable asset ID, byte size and digest are reviewed.
         asset = next((a for a in release.get("assets", []) if a.get("id") == asset_id), None)
         require(asset is not None, "immutable Python release lacks selected asset")
         digest = str(asset.get("digest", "")).removeprefix("sha256:")
