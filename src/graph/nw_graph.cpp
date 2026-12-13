@@ -538,6 +538,8 @@ void EncodeCompilerSettings(CanonicalWriter& writer,
     if (settings.nw06_frame_step_denominator) values["nw06_frame_step_denominator"] = std::to_string(*settings.nw06_frame_step_denominator);
     if (settings.nw07_output_width) values["nw07_output_width"] = std::to_string(*settings.nw07_output_width);
     if (settings.nw07_output_height) values["nw07_output_height"] = std::to_string(*settings.nw07_output_height);
+    if (settings.nw07_loop_ticks) values["nw07_loop_ticks"] = std::to_string(*settings.nw07_loop_ticks);
+    if (settings.nw07_loop_seconds) values["nw07_loop_seconds"] = std::to_string(*settings.nw07_loop_seconds);
     writer.MapHeader(static_cast<std::uint32_t>(values.size()));
     for (const auto& [key, value] : values) {
         writer.String(key);
@@ -557,6 +559,8 @@ void EmitRasterSettings(std::ostream& out, const CompilerSettings& settings) {
     if (settings.nw06_frame_step_denominator) out << "setting nw06_frame_step_denominator " << *settings.nw06_frame_step_denominator << "\n";
     if (settings.nw07_output_width) out << "setting nw07_output_width " << *settings.nw07_output_width << "\n";
     if (settings.nw07_output_height) out << "setting nw07_output_height " << *settings.nw07_output_height << "\n";
+    if (settings.nw07_loop_ticks) out << "setting nw07_loop_ticks " << *settings.nw07_loop_ticks << "\n";
+    if (settings.nw07_loop_seconds) out << "setting nw07_loop_seconds " << *settings.nw07_loop_seconds << "\n";
 }
 
 void EncodeResourceDescriptor(CanonicalWriter& writer,
@@ -3144,6 +3148,12 @@ bool ValidateCompilerSettings(const CompilerSettings& settings,
     nw06_range("nw06_frame_step_denominator", settings.nw06_frame_step_denominator, 1u, 0xffffffffu);
     nw06_range("nw07_output_width", settings.nw07_output_width, 1u, 8192u);
     nw06_range("nw07_output_height", settings.nw07_output_height, 1u, 8192u);
+    nw06_range("nw07_loop_ticks", settings.nw07_loop_ticks, 1u, 0xffffffffu);
+    nw06_range("nw07_loop_seconds", settings.nw07_loop_seconds, 1u, 0xffffffffu);
+    if (settings.nw07_loop_ticks && settings.nw07_loop_seconds &&
+        std::uint64_t{*settings.nw07_loop_seconds} * 48000u != *settings.nw07_loop_ticks) {
+        error("nw07_loop_ticks and nw07_loop_seconds must agree at 48000 ticks per second");
+    }
     if (settings.nw06_output_width.has_value() != settings.nw06_output_height.has_value()) {
         error("nw06_output_width and nw06_output_height must be authored together");
     }
@@ -3939,6 +3949,13 @@ bool ApplySetting(const std::string& key, const std::string& value,
         else if (key == "nw05_output_height") settings.output_height = axis;
         else if (key == "nw07_output_width") settings.nw07_output_width = axis;
         else settings.nw07_output_height = axis;
+    } else if (key == "nw07_loop_ticks" || key == "nw07_loop_seconds") {
+        std::uint32_t number = 0;
+        if (!FromCharsU32(value, number) || number == 0u) {
+            return invalid(key + " must be an unsigned ASCII-decimal integer in 1..4294967295");
+        }
+        if (key == "nw07_loop_ticks") settings.nw07_loop_ticks = number;
+        else settings.nw07_loop_seconds = number;
     } else if (key == "nw06_ticks_per_second" || key == "nw06_output_width" ||
                key == "nw06_output_height" || key == "nw06_frames_in_flight" ||
                key == "nw06_frame_step_numerator" || key == "nw06_frame_step_denominator") {

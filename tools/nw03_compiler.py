@@ -1081,10 +1081,15 @@ NW06_SETTING_BOUNDS = {
     "nw06_frame_step_numerator": (1, 0xFFFFFFFF),
     "nw06_frame_step_denominator": (1, 0xFFFFFFFF),
 }
+NW07_LOOP_SETTING_BOUNDS = {
+    "nw07_loop_ticks": (1, 0xFFFFFFFF),
+    "nw07_loop_seconds": (1, 0xFFFFFFFF),
+}
+_AUTHORED_UINT_SETTING_BOUNDS = {**NW06_SETTING_BOUNDS, **NW07_LOOP_SETTING_BOUNDS}
 
 
 def _normalise_nw06_setting(name: str, raw: Any, *, line: int = 0) -> str:
-    minimum, maximum = NW06_SETTING_BOUNDS[name]
+    minimum, maximum = _AUTHORED_UINT_SETTING_BOUNDS[name]
     token = str(raw)
     # Match the native unsigned ASCII-decimal grammar, including leading zeros.
     # Bound before int() so arbitrarily many leading zeros need no big integer.
@@ -1096,15 +1101,23 @@ def _normalise_nw06_setting(name: str, raw: Any, *, line: int = 0) -> str:
     return str(int(digits))
 
 
+def _validate_nw07_loop_pair(settings: dict[str, str], *, line: int = 0) -> None:
+    if ("nw07_loop_ticks" in settings and "nw07_loop_seconds" in settings
+            and int(settings["nw07_loop_ticks"]) != int(settings["nw07_loop_seconds"]) * 48_000):
+        message = "nw07_loop_ticks and nw07_loop_seconds must agree at 48000 ticks per second"
+        raise CompilerError(message, [_diagnostic("invalid_compiler_setting", message, line=line)])
+
+
 def normalise_nw06_settings(settings: dict[str, str]) -> dict[str, str]:
-    """Validate the six authored values; preserve all other keys and absence."""
+    """Validate native NW-06 and NW-07 loop values, preserving absent keys."""
     result = dict(settings)
-    for name in NW06_SETTING_BOUNDS:
+    for name in _AUTHORED_UINT_SETTING_BOUNDS:
         if name in result:
             result[name] = _normalise_nw06_setting(name, result[name])
     if ("nw06_output_width" in result) != ("nw06_output_height" in result):
         message = "nw06_output_width and nw06_output_height must be authored together"
         raise CompilerError(message, [_diagnostic("invalid_compiler_setting", message)])
+    _validate_nw07_loop_pair(result)
     return result
 
 
@@ -1120,12 +1133,12 @@ _NATIVE_PARAMETER_LEXERS = {
 
 def _nw06_setting_tokens(line: str, legacy: list[str], *,
                         parameter_label: str = "") -> tuple[list[str], str]:
-    """Use native tokens only for NW06 settings and explicit versioned params."""
+    """Use native tokens for admitted NW06/NW07 integers and versioned params."""
     tokens: list[str] = []
     token = ""
     quoted = started = False
     def known(row: list[str]) -> bool:
-        return (len(row) >= 2 and row[0] == "setting" and row[1] in NW06_SETTING_BOUNDS
+        return (len(row) >= 2 and row[0] == "setting" and row[1] in _AUTHORED_UINT_SETTING_BOUNDS
                 or bool(parameter_label) and bool(row) and row[0] == "param")
 
     legacy_known = known(legacy)
@@ -1155,7 +1168,7 @@ def _nw06_setting_tokens(line: str, legacy: list[str], *,
                 token, started = "", False
                 if not legacy_known and ((tokens[0] != "setting" and
                         not (parameter_label and tokens[0] == "param")) or
-                        tokens[0] == "setting" and len(tokens) == 2 and tokens[1] not in NW06_SETTING_BOUNDS):
+                        tokens[0] == "setting" and len(tokens) == 2 and tokens[1] not in _AUTHORED_UINT_SETTING_BOUNDS):
                     return legacy, ""
         else:
             token += character
@@ -1164,7 +1177,7 @@ def _nw06_setting_tokens(line: str, legacy: list[str], *,
     candidate = tokens + ([token] if started or token else [])
     unterminated_key = (quoted and len(candidate) == 2 and candidate[0] == "setting"
                         and any(candidate[1].startswith(name + separator)
-                                for name in NW06_SETTING_BOUNDS for separator in " \t\r\n\v\f"))
+                                for name in _AUTHORED_UINT_SETTING_BOUNDS for separator in " \t\r\n\v\f"))
     if not (known(candidate) or known(legacy) or unterminated_key):
         return legacy, ""
     if quoted:
@@ -1291,7 +1304,7 @@ def parse_graph_text(
                 )
                 continue
             name, value = tokens[1], " ".join(tokens[2:])
-            if name in NW06_SETTING_BOUNDS:
+            if name in _AUTHORED_UINT_SETTING_BOUNDS:
                 try:
                     value = _normalise_nw06_setting(name, value, line=line_number)
                 except CompilerError as exc:
@@ -1511,6 +1524,10 @@ def parse_graph_text(
             "nw06_output_width and nw06_output_height must be authored together",
             line=setting_lines.get("nw06_output_width", setting_lines.get("nw06_output_height", 0)),
         ))
+    try:
+        _validate_nw07_loop_pair(settings, line=setting_lines.get("nw07_loop_ticks", 0))
+    except CompilerError as exc:
+        diagnostics.extend(exc.diagnostics)
     if any(item["severity"] == "error" for item in diagnostics):
         return None, diagnostics
     _apply_clamp01_normalisation(nodes)

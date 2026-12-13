@@ -39,6 +39,40 @@ def test_canonical_graph_contains_the_frozen_nw07_content() -> None:
     assert node_map["tonemap"].params["operator"][0] == "aces"
 
 
+def test_nw07_loop_settings_survive_editor_and_semantic_source_roundtrip() -> None:
+    document = nw03.load_graph(GRAPH)
+    assert document.settings["nw07_loop_ticks"] == "960000"
+    assert document.settings["nw07_loop_seconds"] == "20"
+    spelling = document.source_text.replace("nw07_loop_ticks 960000", "nw07_loop_ticks 000960000")
+    normalised, diagnostics = nw03.parse_graph_text(spelling)
+    assert normalised is not None and not [d for d in diagnostics if d["severity"] == "error"]
+    assert normalised.settings == document.settings
+    emitted = nw03.emit_semantic_graph_text(normalised)
+    reopened, diagnostics = nw03.parse_graph_text(emitted)
+    assert reopened is not None and not [d for d in diagnostics if d["severity"] == "error"]
+    assert reopened.settings == document.settings
+    legacy = document.source_text.replace("setting nw07_loop_ticks 960000\n", "").replace(
+        "setting nw07_loop_seconds 20\n", "")
+    parsed, diagnostics = nw03.parse_graph_text(legacy)
+    assert parsed is not None and not [d for d in diagnostics if d["severity"] == "error"]
+    assert "nw07_loop_ticks" not in parsed.settings and "nw07_loop_seconds" not in parsed.settings
+
+
+@pytest.mark.parametrize("old,new", [
+    ("nw07_loop_ticks 960000", "nw07_loop_ticks 0"),
+    ("nw07_loop_ticks 960000", "nw07_loop_ticks 4294967296"),
+    ("nw07_loop_ticks 960000", "nw07_loop_ticks +960000"),
+    ("nw07_loop_seconds 20", "nw07_loop_seconds 20.5"),
+    ("nw07_loop_seconds 20", "nw07_loop_seconds 21"),
+    ("nw07_loop_seconds 20", "nw07_loop_seconds 0\nsetting nw07_loop_seconds 20"),
+])
+def test_nw07_loop_settings_reject_invalid_authored_values(old, new) -> None:
+    source = GRAPH.read_text(encoding="utf-8")
+    parsed, diagnostics = nw03.parse_graph_text(source.replace(old, new))
+    assert parsed is None
+    assert any(d["code"] == "invalid_compiler_setting" for d in diagnostics)
+
+
 def test_canonical_configuration_and_graph_identity() -> None:
     config = export.load_canonical_config(CONFIG)
     result = export.verify_canonical_graph(config)

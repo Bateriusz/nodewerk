@@ -49,13 +49,68 @@ def _copy_probe_sources(stage):
         shutil.copyfile(source, target)
 
 
+def _require_native(session, phase):
+    status = session.semantic_digest_status
+    assert status.canonical and status.provenance == "nw02", json.dumps({
+        "phase": phase, "provenance": status.provenance, "reason": status.reason,
+        "diagnostics": status.diagnostics,
+    }, ensure_ascii=True)
+    return status.digest
+
+
 def _edit(session, output):
-    before = session.semantic_digest
-    assert session.semantic_digest_canonical
-    session.set_parameter("material", "roughness", 0.61)
-    assert session.semantic_digest_canonical and session.semantic_digest != before
+    before = _require_native(session, "before edit")
+    result = session.set_parameter("material", "roughness", 0.61)
+    assert result.valid, result
+    after = _require_native(session, "after edit")
+    assert after != before, "material edit did not change native graph identity"
     session.save(output)
-    return session.semantic_digest
+    assert _require_native(session, "after save") == after
+    return after
+
+
+def _check_native_loop_contract(helper, root):
+    """Use the same real helper that the relocated child will receive."""
+    source = (ROOT / GRAPH).read_text(encoding="utf-8")
+    def run(verb, text, label):
+        graph = root / (label + ".nwgraph")
+        graph.write_text(text, encoding="utf-8", newline="\n")
+        return subprocess.run([str(helper), verb, str(graph)], cwd=helper.parent,
+                              text=True, capture_output=True, timeout=30)
+
+    def valid(verb, text, label):
+        result = run(verb, text, label)
+        assert result.returncode == 0, f"{label}: {result.stdout} {result.stderr}"
+        return result.stdout.strip()
+
+    original = valid("digest", source, "nw07-original")
+    canonical = valid("canonical", source, "nw07-canonical") + "\n"
+    assert "setting nw07_loop_ticks 960000\n" in canonical
+    assert "setting nw07_loop_seconds 20\n" in canonical
+    assert valid("digest", canonical, "nw07-canonical-roundtrip") == original
+    leading = source.replace("nw07_loop_ticks 960000", "nw07_loop_ticks 000960000")
+    assert valid("digest", leading, "nw07-leading-zero") == original
+    longer = source.replace("nw07_loop_ticks 960000", "nw07_loop_ticks 1920000").replace(
+        "nw07_loop_seconds 20", "nw07_loop_seconds 40")
+    assert valid("digest", longer, "nw07-longer-loop") != original
+    without = source.replace("setting nw07_loop_ticks 960000\n", "").replace(
+        "setting nw07_loop_seconds 20\n", "")
+    assert valid("digest", without, "nw07-legacy-no-loop-settings") != original
+    for label, bad in (
+        ("zero", source.replace("nw07_loop_ticks 960000", "nw07_loop_ticks 0")),
+        ("overflow", source.replace("nw07_loop_ticks 960000", "nw07_loop_ticks 4294967296")),
+        ("fraction", source.replace("nw07_loop_seconds 20", "nw07_loop_seconds 20.5")),
+        ("inconsistent", source.replace("nw07_loop_seconds 20", "nw07_loop_seconds 21")),
+        ("unknown", source.replace("nw07_loop_seconds 20", "nw07_not_a_setting 20")),
+    ):
+        result = run("digest", bad, "nw07-bad-" + label)
+        assert result.returncode != 0, f"{label}: native helper admitted invalid graph"
+        report = json.loads(result.stdout)
+        assert report["valid"] is False
+        assert any(row["code"] == "invalid_compiler_setting" for row in report["diagnostics"]), report
+    print(json.dumps({"phase": "native NW-07 loop contract", "digest": original,
+                      "historical_golden_check": "verified during authentic helper build"}), flush=True)
+    return original
 
 
 def _child(stage, workspace):
@@ -115,7 +170,7 @@ def _child(stage, workspace):
             session = nw08_editor.GraphEditorSession.create_nw07_proof(stage / GRAPH)
             edited = _edit(session, workspace / "portable-edited.nwgraph")
             reopened = nw08_editor.GraphEditorSession.open(workspace / "portable-edited.nwgraph")
-            assert reopened.semantic_digest == edited and reopened.semantic_digest_canonical
+            assert _require_native(reopened, "portable reopen") == edited
 
             class CompileOnlyBackend:
                 """Real package-host compiler; never fabricate a preview frame."""
@@ -147,7 +202,12 @@ def _child(stage, workspace):
                     assert not dispatcher.busy
                     outcomes = dispatcher.drain()
                     assert outcomes and not any(o.accepted for o in outcomes)
-                assert backend.bundle is not None and backend.worker_digest == edited
+                assert backend.bundle is not None, json.dumps({
+                    "phase": "portable package-host worker",
+                    "outcomes": [o.error for o in outcomes],
+                    "diagnostics": app.pipeline.last_diagnostics,
+                }, ensure_ascii=True)
+                assert backend.worker_digest == edited
                 assert backend.bundle.package_path.is_file()
                 nwp_package.decode_package(backend.bundle.package_path.read_bytes())
                 result = {"edited_digest": edited, "package_sha256": backend.bundle.package_sha256,
@@ -196,7 +256,9 @@ def test_real_portable_nw02_and_package_host_worker(tmp_path, monkeypatch):
                "golden": {"path": GOLDEN, "sha256": sha(stage / GOLDEN)}}
     (stage / "probe-digest.json").write_text(json.dumps(receipt), encoding="utf-8")
 
+    expected = _check_native_loop_contract(helper, root)
     stock = nw08_editor.GraphEditorSession.create_nw07_proof(ROOT / GRAPH)
+    assert _require_native(stock, "stock original") == expected
     edited = _edit(stock, root / "stock-edited.nwgraph")
     baseline = nw08_preview.RuntimePackageExporter(mode="package-host", dxc_executable=str(dxc),
         allow_test_payloads=False).export(stock.document, root / "stock-export", width=1920, height=1080)
@@ -212,6 +274,7 @@ def test_real_portable_nw02_and_package_host_worker(tmp_path, monkeypatch):
     result = subprocess.run([sys.executable, "-I", "-B", str(child), str(stage), str(workspace)],
                             env=env, cwd=workspace, capture_output=True, text=True, timeout=300)
     assert result.returncode == 0, result.stdout + result.stderr
+    print(result.stdout, end="", flush=True)
     observed = json.loads((workspace / "result.json").read_text(encoding="utf-8"))
     assert observed == {"edited_digest": edited, "package_sha256": baseline.package_sha256,
                         "shader_identity": baseline.shader_identity, "binding_identity": baseline.binding_identity,
