@@ -99,6 +99,15 @@ RETAINED_GEOMETRY_INPUTS = (
     "CMakeLists.txt", "CMakePresets.json", "cmake/**", "benchmarks/toolchain-manifest.v1.json",
     ".github/workflows/ci.yml", ".github/actions/windows-build/**",
 )
+RETAINED_SAMPLING_ROLE = "neutral-retained-sampling.v1"
+RETAINED_SAMPLING_INPUTS = RETAINED_GEOMETRY_INPUTS + (
+    "fixtures/nw06/retained-sampled-recipe/*.nwgraph", "fixtures/nw06/raster-spatial/**",
+    "tools/ci/retained_sampling_*.py", "tools/ci/retained_sampled_recipe_controls.py",
+    "tools/ci/raster_shader_verify.py", "tools/ci/start004_projection_native.py",
+    "tools/ci/production_distribution.py", "tools/ci/nw211_*.py", "tools/ci/runner_budget.py",
+    "tools/nw05_schedule.py", "tools/nw08_authoring_runtime_overlay.py", "tests/test_ci_retained_sampling_native.py",
+    "ci/impact-map.v1.json", "ci/required-portable-nodes.txt",
+)
 SECTION_LOFT_INPUTS = ("fixtures/section_loft/**","tools/section_loft*.py","tests/test_nw29_section_loft*.py",
                        WHOLE_FILM_GRAPH,"fixtures/whole_film/signal.song.json","fixtures/whole_film/sopho-b-control-00.json",
                        "tools/nw03_compiler.py","tools/nw05_*.py","tools/nw08_*.py","tools/nw13_*.py",
@@ -280,6 +289,9 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
     # explicit artifact delivery and the exact historic NW23 comparison route.
     # Do not let an authored-only edit select the expensive full demo build.
     engine_only = not legacy_demo and profile == "none" and nw23_head is None
+    retained_sampling = engine_only and not docs and (
+        fallback or any(_matches(path, RETAINED_SAMPLING_INPUTS) for path in paths))
+    groups["core"] |= retained_sampling
     if engine_only:
         cube_player = False
         # Registered native productions (including old fixture/study manifests)
@@ -353,6 +365,7 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
         record["share_common_reader"] = record["section_loft_contract"] and jobs[NATIVE_RASTER_BASE]
         record["retained_geometry_pair"] = jobs[NATIVE_RASTER_BASE] and (
             fallback or any(_matches(p, RETAINED_GEOMETRY_INPUTS) for p in paths))
+        record["retained_sampling_pair"] = retained_sampling
     jobs.update(dict.fromkeys(NATIVE_HARNESS_JOBS, groups["core"]))
     # Partition only when another expensive owner can overlap. Explicit
     # delivery and historical plans retain their original same-host route.
@@ -524,6 +537,8 @@ def require_job(plan,needs,name):
             payloads.append(("common_reader","common_reader_id"))
         if plan.get("retained_geometry_pair") is True:
             payloads.append(("retained_geometry","retained_geometry_id"))
+        if plan.get("retained_sampling_pair") is True:
+            payloads.extend((("retained_sampling", "retained_sampling_id"), ("retained_sampling_archive", None)))
     elif name==WHOLE_FILM_JOB:
         payloads.extend((("signal","signal_id"), ("rings","rings_id")))
         if plan.get("section_loft_proof") is True:payloads.append(("loft","loft_id"))

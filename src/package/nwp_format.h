@@ -271,7 +271,8 @@ struct ResourceDescriptor {
 
 // Used after package validation to select the raw geometry recipe SRV.
 inline bool IsRetainedGeometryRecipeResource(const ResourceDescriptor& r) noexcept {
-    return r.pass_family == kRetainedInitV2 && r.binding_slot == kRetainedGeometryRecipeSlot &&
+    return (r.pass_family == kRetainedInitV2 || r.pass_family == kRetainedInitV4) &&
+        r.binding_slot == kRetainedGeometryRecipeSlot &&
         r.name == "geometry_recipe" && r.kind == "buffer" && r.usage == "srv" &&
         r.format == "DXGI_FORMAT_R32_UINT" && !r.binding_space && !r.flags &&
         !r.width && !r.height && !r.depth && r.array_size == 1u && r.mip_levels == 1u &&

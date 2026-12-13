@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 import re
 from release_samples import ROLE as EDITABLE_SAMPLES_ROLE, SHARD_ROLES
-from product_plan import (BOUNDED_LOFT_ROLE, COMMON_READER_ROLE, FILM_DXR_ROLE, RETAINED_GEOMETRY_ROLE,
+from product_plan import (BOUNDED_LOFT_ROLE, COMMON_READER_ROLE, FILM_DXR_ROLE, RETAINED_GEOMETRY_ROLE, RETAINED_SAMPLING_ROLE,
                           SECTION_LOFT_ROLE, WHOLE_FILM_ROLE, check, digest)
 FILE = "ci-payload.json"
 NW23_ATTEMPT_ROLES={"nw23-dxr-windows-input.v1","nw23-dxr-verified-comparison.v1"}
@@ -23,15 +23,15 @@ def inventory(root):
 def bind(root,plan,role):
     record={"version":1,"source":plan["revision"],"tree":plan["tree"],"plan":plan["id"],"configuration":role,
             "files":inventory(root)}
-    if role in NW23_ATTEMPT_ROLES | {SECTION_LOFT_ROLE,BOUNDED_LOFT_ROLE,COMMON_READER_ROLE,RETAINED_GEOMETRY_ROLE,WHOLE_FILM_ROLE,FILM_DXR_ROLE,EDITABLE_SAMPLES_ROLE,*SHARD_ROLES.values()}:
+    if role in NW23_ATTEMPT_ROLES | {SECTION_LOFT_ROLE,BOUNDED_LOFT_ROLE,COMMON_READER_ROLE,RETAINED_GEOMETRY_ROLE,RETAINED_SAMPLING_ROLE,WHOLE_FILM_ROLE,FILM_DXR_ROLE,EDITABLE_SAMPLES_ROLE,*SHARD_ROLES.values()}:
         run,attempt=(os.environ.get(name,"") for name in ("GITHUB_RUN_ID","GITHUB_RUN_ATTEMPT"))
         if any(not re.fullmatch(r"[1-9][0-9]{0,19}",value) for value in (run,attempt)):
             raise ValueError("immutable payload requires an exact run and attempt")
         record.update(run=run,attempt=attempt)
-    if role == RETAINED_GEOMETRY_ROLE:
+    if role in {RETAINED_GEOMETRY_ROLE, RETAINED_SAMPLING_ROLE}:
         repository = os.environ.get("GITHUB_REPOSITORY", "")
         if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository):
-            raise ValueError("immutable retained geometry payload requires an exact repository")
+            raise ValueError("immutable retained payload requires an exact repository")
         record["repository"] = repository
     return record
 def main():

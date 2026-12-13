@@ -2001,6 +2001,8 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
         registry.Register(schema);
         auto recipe_schema = schema;
         recipe_schema.version = SemanticVersion{8, 0, 0};
+        registry.Register(recipe_schema);
+        recipe_schema.version = SemanticVersion{9, 0, 0};
         registry.Register(std::move(recipe_schema));
         auto sampled_schema = schema;
         sampled_schema.version = SemanticVersion{4, 0, 0};
@@ -5515,7 +5517,7 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
                     source_node.operator_version == SemanticVersion{2, 0, 0} && input.source_port == "out";
             }
             if (node.operator_id == "nw.render.retained_passes" &&
-                node.operator_version == SemanticVersion{4, 0, 0}) {
+                (node.operator_version == SemanticVersion{4, 0, 0} || node.operator_version == SemanticVersion{9, 0, 0})) {
                 const bool texture = input.port == "texture" || input.port == "texture_aux";
                 sampled_pair = source_node.operator_id == (texture ? "nw.texture.render_once" : "nw.mesh.fragments") &&
                     (source_node.operator_version == SemanticVersion{2, 0, 0} ||
@@ -5534,7 +5536,7 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
             if (source_node.operator_id == "nw.texture.render_once" &&
                 source_node.operator_version == SemanticVersion{3, 0, 0}) {
                 sampled_pair = sampled_pair && node.operator_id == "nw.render.retained_passes" &&
-                    node.operator_version == SemanticVersion{4, 0, 0} &&
+                    (node.operator_version == SemanticVersion{4, 0, 0} || node.operator_version == SemanticVersion{9, 0, 0}) &&
                     (input.port == "texture" || input.port == "texture_aux");
             }
             if (!sampled_pair) {
@@ -5775,12 +5777,14 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
     // Recipe JSON semantics remain checked by the ordinary procedural compiler.
     for (const auto& render : document.nodes) {
         const bool recipe = render.operator_version == SemanticVersion{8, 0, 0};
+        const bool mapped_recipe = render.operator_version == SemanticVersion{9, 0, 0};
         if (render.operator_id != "nw.render.retained_passes" ||
-            (!recipe && render.operator_version != SemanticVersion{4, 0, 0})) continue;
+            (!recipe && !mapped_recipe && render.operator_version != SemanticVersion{4, 0, 0})) continue;
         DiagnosticSource source;
         source.node_id = render.id;
         source.operator_id = render.operator_id;
-        bool valid = true, sampled = false;
+        bool valid = true;
+        std::size_t sampled = 0u;
         std::set<std::string> owned{render.id};
         auto input_node = [&](const NodeDefinition& consumer, std::string_view port) -> const NodeDefinition* {
             for (const auto& edge : consumer.inputs) if (edge.port == port) {
@@ -5805,7 +5809,7 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
             if (!assembly || assembly->operator_id != "nw.mesh.assembly" ||
                 assembly->operator_version != SemanticVersion{2, 0, 0}) valid = false;
             if (producer->operator_version == SemanticVersion{3, 0, 0}) {
-                sampled = true;
+                ++sampled;
                 claim(input_node(*producer, "material_texture"));
             }
         }
@@ -5817,7 +5821,7 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
             const auto image = input_node(present, "image");
             if (image && image->id == render.id) { claim(&present); ++presents; }
         }
-        if (!valid || (recipe ? sampled : !sampled) || presents != 1u || owned.size() != document.nodes.size()) {
+        if (!valid || (recipe ? sampled != 0u : mapped_recipe ? sampled != 1u : !sampled) || presents != 1u || owned.size() != document.nodes.size()) {
             diagnostics.push_back(MakeDiagnostic(DiagnosticCode::PortTypeMismatch,
                 recipe ? "retained recipe renderer requires a closed graph with distinct owned v2 sources and complete receiver pairs" :
                          "sampled retained renderer requires a closed graph with distinct owned sources, a sampled map and complete receiver pairs", source));

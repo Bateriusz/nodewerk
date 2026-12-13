@@ -8,7 +8,8 @@ import sys
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tools/ci")]
+from debris_material_source import historical_projection
 import nw03_compiler as compiler
 import nw06_retained as retained
 import nw06_retained_mesh as mesh
@@ -28,7 +29,8 @@ def test_retained_v2_catalog_matches_authored_ports_and_rejects_other_versions()
     types = {"mesh": "mesh_recipe", "texture": "texture_recipe", "image": "render_image"}
     for version, specs, optional in (("1.0.0", contract.OPERATORS, contract.OPTIONAL_INPUTS),
                                      ("2.0.0", contract.V2_OPERATORS, contract.V2_OPTIONAL_INPUTS),
-                                     ("8.0.0", contract.V8_OPERATORS, contract.V2_OPTIONAL_INPUTS)):
+                                     ("8.0.0", contract.V8_OPERATORS, contract.V2_OPTIONAL_INPUTS),
+                                     ("9.0.0", contract.V9_OPERATORS, contract.V2_OPTIONAL_INPUTS)):
         for identity, (_, _, inputs, parameters) in specs.items():
             row = records[identity, version]
             assert {p["name"]: p["type"] for p in row["parameters"]} == parameters
@@ -55,7 +57,9 @@ def test_retained_v2_catalog_matches_authored_ports_and_rejects_other_versions()
 
 @pytest.fixture(scope="module")
 def product():
-    document = compiler.load_graph(FOLDER / "retained-facades.nwgraph")
+    historical = historical_projection((FOLDER / "retained-facades.nwgraph").read_bytes())
+    document, errors = compiler.parse_graph_text(historical.decode())
+    assert not errors
     return document, retained.read(document)
 
 
@@ -90,8 +94,9 @@ def test_full_clothing_inventory_and_frozen_source_range_order(product):
     assert raw(document,"house_aux")["placements"][11] == raw(selected,"house_aux")["placements"][0]
 
 
-def test_red_promotion_preserves_geometry_and_orders_truthful_pass_partitions(product):
-    document, scene = product
+def test_red_promotion_preserves_geometry_and_orders_truthful_pass_partitions():
+    document = compiler.load_graph(FOLDER / "retained-facades.nwgraph")
+    scene = retained.read(document)
     original = compiler.load_graph(ROOT / "fixtures/nw06/retained-clothing/full-red-v1.nwgraph")
     old_scene = retained.read(original)
     recipe = raw(document,"house")
@@ -204,3 +209,88 @@ def test_projected_source_bends_and_post_uv_receiver_transform(product):
     assert [r.recipe["motion"]["time_scale"] for r in scene.receivers] == [3.125,4]
     assert [r.recipe["motion"]["time_offset"] for r in scene.receivers] == [.5,-.375]
     assert [r.recipe["motion"]["translation"] for r in scene.receivers] == [(8,8,-30),(-28,24,15)]
+
+
+def test_sampled_15704_preserves_all_ordered_material_triangles(product, tmp_path, monkeypatch):
+    import shutil
+    from test_nw06_retained_recipe_native_source import native
+    from hashlib import sha256
+    import struct
+
+    import debris_material_source as selection
+    import nw06_retained_geometry_recipe as wire
+    import nw06_retained_shaders as shaders
+    import nw08_editor as editor
+
+    _, previous = product
+    live = selection.live_document(selection.CHILD.read_bytes())
+    actual = retained.read(live)
+    assert live.nodes["render"].version == "9.0.0" and actual.geometry_recipes
+    materials = raw(live, "retained_aux", "materials")
+    assert materials["version"] == 2
+    assert materials["rows"][16] == dict(id=15704, kind="sampled", state="multiply2",
+                                         texture_input="material_texture", sampling="uv0_clamp_aniso4_v1")
+    assert next(m["kind"] for m in materials["rows"] if m["id"] == 15709) == "flat"
+    pattern = raw(live, "map_15704")
+    assert sha256((json.dumps(pattern, indent=2)+"\n").encode()).hexdigest() == selection.PATTERN_SHA
+    assert live.nodes["retained_aux"].inputs["material_texture"] == ("map_15704", "out")
+    clothing = actual.producers[1]
+    placements = [p["prototype"] for p in clothing.assembly["placements"] if p["material"] == 15704]
+    assert len(placements) == 4 and set(placements) == {15969, 16040, 16111}
+    assert len(clothing.ranges) == 21
+    mapped = clothing.ranges[16]
+    assert (mapped["material"], mapped["source_pass"], mapped["first_index"], mapped["index_count"]) == (
+        15704, 8, 17766, 900)
+    assert clothing.ranges[17]["first_index"] == 18666
+    assert [len(b.faces) for b in actual.receivers] == [632, 576]
+
+    def ranges(producer):
+        return {(r["material"], r["source_pass"]):
+                producer.triangles[r["first_index"]//3:(r["first_index"] + r["index_count"])//3]
+                for r in producer.ranges}
+
+    def sections(payload):
+        for index, (name, _, stride) in enumerate(wire.SECTIONS[wire.PRODUCER]):
+            start, count = struct.unpack_from("<2I", payload, 32+8*index)
+            yield name, payload[start:start+4*count*stride]
+
+    for index, (a,b) in enumerate(zip(previous.producers, actual.producers, strict=True)):
+        assert ranges(a) == ranges(b)
+        prior_shader, prior = shaders.recipe_producer(a, index)
+        shader, payload = shaders.recipe_producer(b, index)
+        assert shader == prior_shader
+        if index:
+            assert len(prior) == len(payload) == 437184
+            assert sha256(payload).hexdigest() == "cb26e77c7a1849bce09e794676e2b510523cdc473ffa11fb7f639685859b6099"
+            after = dict(sections(payload))
+            assert [k for k,v in sections(prior) if v != after[k]] == ["TriangleFace"]
+        else:
+            assert payload == prior
+    assert shaders.recipe_receiver(previous) == shaders.recipe_receiver(actual)
+    monkeypatch.delenv("NODEWERK_NW03_TEST_DIGEST", raising=False)
+    helper = compiler._ensure_nw02_digest_binary()
+    assert helper is not None
+    folder = shutil.copytree(selection.FOLDER, tmp_path / "project")
+    for path in (selection.CHILD, selection.MASTER):
+        assert native(helper, "validate", path).returncode == 0
+        original = editor.GraphEditorSession.open(path)
+        target = folder / path.name
+        original.save(target)
+        reopened = editor.GraphEditorSession.open(target)
+        assert reopened.semantic_digest == original.semantic_digest
+        before, after = native(helper, "digest", path), native(helper, "digest", target)
+        assert before.returncode == after.returncode == 0 and before.stdout.strip()
+        assert before.stdout == after.stdout
+    session = editor.GraphEditorSession.open(folder / selection.CHILD.name)
+    assert session.node("render").version == "9.0.0"
+    recipe = json.loads(session.node("map_15704").params["recipe"][0])
+    recipe["branches"][0]["base_rgba8"][0] += 1
+    session.set_parameter("map_15704", "recipe", [json.dumps(recipe, separators=(",", ":"))])
+    path = folder / selection.CHILD.name
+    session.save(path)
+    reopened = editor.GraphEditorSession.open(path)
+    assert json.loads(reopened.node("map_15704").params["recipe"][0]) == recipe
+    master = editor.GraphEditorSession.open(folder / selection.MASTER.name)
+    assert master.source_path == folder / selection.MASTER.name
+    with pytest.raises(ValueError, match="reviewed input"):
+        historical_projection(path.read_bytes())

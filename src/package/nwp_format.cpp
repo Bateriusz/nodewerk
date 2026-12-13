@@ -1541,7 +1541,8 @@ bool HasRetainedRecords(const Package& package) {
 }
 
 bool RetainedDescriptorShape(const ResourceDescriptor& r) {
-    if (r.pass_family == kRetainedInitV2 && r.binding_slot == kRetainedGeometryRecipeSlot)
+    if ((r.pass_family == kRetainedInitV2 || r.pass_family == kRetainedInitV4) &&
+        r.binding_slot == kRetainedGeometryRecipeSlot)
         return IsRetainedGeometryRecipeResource(r);
     if (r.binding_space || r.flags || r.array_size != 1u || r.mip_levels != 1u || r.depth) return false;
     struct Role { std::string_view name, usage, format; };
@@ -6245,6 +6246,26 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
 #endif
             package.parameters.push_back(std::move(parameter));
         }
+#if NW05_FROZEN_EMBEDDED_SPECIALIZATION && NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+        // The frozen player has already authenticated the entire package.
+        // Still require its compact raw SRVs to agree with the owning draw
+        // table, independent of the serialization order of those parameters.
+        for (const auto& raw : package.parameters) {
+            if (raw.type != kRetainedGeometryRecipeType) continue;
+            const auto owner = ReadU32(raw.value.data() + 16u);
+            const auto table = std::find_if(package.parameters.begin(), package.parameters.end(),
+                [&](const auto& t) { return IsRetainedDrawsType(t.type) && t.value.size() >= 16u &&
+                                            ReadU32(t.value.data() + 12u) == owner; });
+            const auto resource = std::find_if(package.resources.begin(), package.resources.end(),
+                [&](const auto& r) { return r.resource_id == raw.parameter_id; });
+            if (table == package.parameters.end() || resource == package.resources.end()) return false;
+            if (table->type == kRetainedDrawsTypeV4) {
+                if (resource->pass_family != kRetainedInitV4 || table->value.size() < 64u) return false;
+                const auto mask = ReadU32(table->value.data() + 20u);
+                if (mask != 1u && mask != 2u) return false;
+            } else if (table->type != kRetainedDrawsTypeV2 || resource->pass_family != kRetainedInitV2) return false;
+        }
+#endif
         if (!reader.AtEnd()) {
             NW_NWP_DECODE_DIAGNOSTIC(diagnostics, "package_trailing_data",
                           "PARM section has trailing bytes",
