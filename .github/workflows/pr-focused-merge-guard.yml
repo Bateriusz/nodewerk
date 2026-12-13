@@ -29,9 +29,26 @@ jobs:
             ];
             const protectedRoots = [
               ".github/workflows", ".github/actions", ".github/scripts/pr-focused-merge-guard.cjs",
-              "ci/focused-workloads.v1.json", "tools/ci/development.py",
+              // Shared focused admission, collection, resource and process owners.
+              "ci/focused-workloads.v1.json", "ci/portable-pytest-requirements.txt",
+              "ci/native-harness-parallel.v1.json", "tools/ci/development.py",
               "tools/ci/focused_merge_guard.py", "tools/ci/focused_native_setup.py",
-              "tools/ci/portable_xdist.py", "tools/ci/runner_budget.py", "tools/ci/bounded_build.py",
+              "tools/ci/portable_xdist.py", "tools/ci/portable_cpu.py",
+              "tools/ci/portable_lane.py", "tools/ci/portable_tests.py",
+              "tools/ci/portable_partition.py", "tools/ci/native_harness_partition.py",
+              "tools/ci/runner_budget.py", "tools/ci/bounded_build.py",
+              "tools/ci/native_budget.py", "tools/ci/native_build_limits.py",
+              "tools/ci/native_build.py", "tools/ci/linux_owned.py",
+              "tools/ci/production_distribution.py",
+              // Shared hosted provisioning and its exact pin/cache/profiling inputs.
+              "tools/ci/windows_provision.py", "tools/ci/profile_command.py",
+              "tools/ci/profiling.py", "tools/ci/portable_cache_key.py",
+              "tools/ci/film_toolchain.py", "tools/nw01/bootstrap-windows.ps1",
+              "tools/nw01/enter-build-env.ps1", "tools/nw01/doctor.ps1",
+              "tools/nw01/nw01.windows.psm1", "tools/nw01/toolchain-sources.json",
+              "tools/nw01/tool-version-identities.json", "benchmarks/toolchain-manifest.v1.json",
+              // Namespace package initializers can redirect these shared imports.
+              "tools/__init__.py", "tools/ci/__init__.py",
               "agents.md", "docs/engineering-process.md", "docs/engineering-playbook.md",
               "docs/ci/design-contract.md", "docs/ci/preflight.md", "docs/ci-routing.md",
               "docs/ci/workflow-separation.md"

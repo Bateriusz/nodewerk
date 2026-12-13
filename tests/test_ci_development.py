@@ -570,3 +570,97 @@ def test_changed_and_cross_shard_harness_serial_fallback_executes(tmp_path, monk
         sys.modules.pop(module_name, None)
         if original_module is not None:
             sys.modules[module_name] = original_module
+
+
+def test_base_merge_guard_protects_shared_owners_and_keeps_ordinary_tests_admissible():
+    """Execute the actual trusted workflow script, not a copied path matcher."""
+    assert shutil.which("node"), "Node is required for the actual merge guard"
+    workflow = _workflow("pr-focused-merge-guard.yml")
+    assert "pull_request_target:" in workflow and "uses: actions/checkout" not in workflow
+    script = textwrap.dedent(workflow.split("        script: |\n", 1)[1])
+    harness = """
+const assert = require("node:assert/strict");
+const head = "a".repeat(40), base = "b".repeat(40), merge = "c".repeat(40),
+      baseTree = "d".repeat(40), mergeTree = "e".repeat(40);
+const context = {eventName:"pull_request_target", repo:{owner:"example",repo:"nodewerk"},
+  serverUrl:"https://github.com",runId:123,payload:{pull_request:{
+    number:225,head:{sha:head},base:{ref:"main",sha:base}
+  }}};
+const entry = (path, sha = "1") => ({path,mode:"100644",type:"blob",sha:sha.repeat(40)});
+const pr = {state:"open",head:{sha:head},base:{ref:"main",sha:base},
+            mergeable:true,merge_commit_sha:merge};
+async function execute(original, candidate, approvals, expected, message) {
+  const statuses=[], failures=[];
+  process.env.APPROVED_HEAD_BASES=JSON.stringify(approvals);
+  const github={rest:{
+    pulls:{get:async()=>({data:pr})},
+    repos:{createCommitStatus:async(row)=>{
+      assert.equal(row.sha,head); assert.equal(row.context,"pr-focused-merge-guard");
+      statuses.push(row.state);
+    }},
+    git:{
+      getRef:async()=>({data:{object:{sha:base}}}),
+      getCommit:async({commit_sha})=>{
+        assert.ok([base,merge].includes(commit_sha));
+        return {data:commit_sha===base ? {sha:base,tree:{sha:baseTree}} :
+          {sha:merge,tree:{sha:mergeTree},parents:[{sha:base},{sha:head}]}};
+      },
+      getTree:async({tree_sha,recursive})=>{
+        assert.equal(recursive,"true");
+        assert.ok([baseTree,mergeTree].includes(tree_sha));
+        return {data:{sha:tree_sha,truncated:false,tree:tree_sha===baseTree?original:candidate}};
+      }
+    }
+  }};
+  const core={info:()=>{},setFailed:err=>failures.push(String(err))};
+  await (async()=>{ SCRIPT })();
+  assert.deepEqual(statuses,["pending",expected]);
+  if(expected==="failure"){
+    assert.equal(failures.length,1); assert.match(failures[0],message);
+  } else assert.deepEqual(failures,[]);
+}
+const exact=[head+":"+base], staleHead=["9".repeat(40)+":"+base],
+      staleBase=[head+":"+"9".repeat(40)];
+const protectedPaths=[
+  "tools/ci/windows_provision.py","tools/ci/linux_owned.py",
+  "tools/ci/profile_command.py","tools/ci/profiling.py",
+  "tools/ci/runner_budget.py","tools/ci/bounded_build.py",
+  "tools/ci/portable_cpu.py","tools/ci/portable_lane.py",
+  "tools/ci/portable_xdist.py","tools/ci/portable_tests.py",
+  "tools/ci/portable_partition.py","tools/ci/native_harness_partition.py",
+  "tools/ci/native_budget.py","tools/ci/native_build_limits.py",
+  "tools/ci/native_build.py","tools/ci/production_distribution.py",
+  "tools/ci/portable_cache_key.py","tools/ci/film_toolchain.py",
+  "tools/nw01/bootstrap-windows.ps1","tools/nw01/enter-build-env.ps1",
+  "tools/nw01/doctor.ps1","tools/nw01/Nw01.Windows.psm1",
+  "tools/nw01/toolchain-sources.json","tools/nw01/tool-version-identities.json",
+  "benchmarks/toolchain-manifest.v1.json","ci/portable-pytest-requirements.txt",
+  "ci/native-harness-parallel.v1.json","tools/__init__.py","tools/ci/__init__.py"
+];
+const denied=/Protected CI paths require exact owner authorization/;
+for (const path of protectedPaths) {
+  const original=[entry(path)], candidate=[entry(path,"2")];
+  await execute(original,candidate,[],"failure",denied);
+  await execute(original,candidate,staleHead,"failure",denied);
+  await execute(original,candidate,staleBase,"failure",denied);
+  await execute(original,candidate,exact,"success");
+}
+// Add/delete and case-insensitive spelling must also be protected.
+for(const path of ["tools/ci/windows_provision.py","TOOLS/CI/LINUX_OWNED.PY"]){
+  await execute([], [entry(path)], [], "failure",denied);
+  await execute([entry(path)], [], [], "failure",denied);
+  await execute([], [entry(path)], exact, "success");
+}
+const ordinary=["tests/test_ci_development.py","tests/test_new_operator.py",
+  "src/runtime/ordinary.cpp","tools/nw03_compiler.py","ci/required-portable-nodes.txt"];
+await execute(ordinary.map(p=>entry(p)),ordinary.map(p=>entry(p,"2")),[],"success");
+for(const path of [".github/pr-focused/temporary.yml","ci/pr-focused/selection.json",
+                    "tests/pr_focused/test_temp.py","tools/ci/pr_focused/temp.py"]){
+  await execute([], [entry(path)], exact,"failure",/Disposable focused validation paths remain/);
+  await execute([entry(path)], [entry(path)], exact,"failure",/Disposable focused validation paths remain/);
+  await execute([entry(path)], [], [],"success");
+}
+""".replace("SCRIPT", script)
+    result = subprocess.run(["node", "--input-type=module", "-e", harness],
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr

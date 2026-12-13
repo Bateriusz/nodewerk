@@ -172,7 +172,7 @@ See [AGENTS.md](../../AGENTS.md) and [Product CI](../architecture/0011-product-c
 
 - [ ] The focused workload is selected through the neutral template; any isolation admission comes from the reviewed registry, not a task-specific workflow branch. Confirm exact nodes, unchanged transitive inputs (or exact owner authorization), private worker scratch, and CPU/RAM limits; keep shared native state and WARP serial.
 - [ ] Temporary focused-only paths are absent from the prospective final merge tree; reusable regression tests remain.
-- [ ] Any infrastructure delta has exact head/base owner authorization, the base-trusted required guard is configured, and the final candidate has its own integration verdict.
+- [ ] Any infrastructure delta has exact head/base owner authorization, the base-trusted required guard is configured, and the final candidate has its own integration verdict. Check that new or moved shared orchestration, worker/provisioning owners and their policy inputs are in the protected inventory. Execute the actual guard for unauthorized helper-only changes, stale and exact approvals, ordinary test changes, and authorized-but-disposable paths.
 - [ ] Changed-input or mixed harness selectors execute the exact selected nodes serially with their behavior opt-in; a skip is not success.
 - [ ] Hosted timing and cleanup evidence support any claimed speedup; unqualified work is not reported as passed.
 - [ ] Check bounded provisioning children and Linux verifier process groups with failed, stalled and queued-arm controls; a failed owner cannot promote partial output or discard unconfirmed scratch. Verify the live aggregate sampled replay clock and source-scoped production retirement against stale, active and queued runs.
