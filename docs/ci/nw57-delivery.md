@@ -230,6 +230,53 @@ is changed; the actual protected-ref API, release storage and credentials,
 independent verification, clean-host/RTX and final R2 evidence remain
 gates before a public Studio release.
 
+### Candidate packaging and CI warning repair
+
+The first full candidate run
+[49155115244](https://github.com/Bateriusz/nodewerk/actions/runs/49155115244)
+completed the pinned Python acquisition and both native builds but failed on
+DXC license collection; no runnable ZIP was published. The exact upstream
+DXC archive remains pinned to NW-01's existing SHA-256. Require all three
+binary distribution licenses (LICENSE-LLVM.txt, LICENSE-MS.txt,
+LICENSE-MIT.txt) and the x64 compiler/companion DLLs. Keep the consolidated
+ThirdPartyNotices.txt from the verified ZIP when present; otherwise retrieve
+the same release's original file from immutable source commit
+416fab6b5c4ba956a320d9131102304da995edfc and verify its Git blob,
+11256 bytes and SHA-256
+19512a5d0a015ef16d167272c164da49a604614a786206212a80ad486ed0be6d.
+Record the notice provenance and require all four texts in the final
+inventory. Missing binary licenses are a hard failure, not a source fallback.
+The exact three-license layout is independently described by SDL's consumer
+of the same binary ZIP/hash:
+https://discourse.libsdl.org/t/sdl-gpu-shadercross-add-directxshadercompiler-git-submodule-49/55452.
+The pinned ZIP itself was not obtainable in the coordinator environment;
+the next Windows run must observe its actual license inventory.
+
+The three observed runs also exposed redundant MSVC option overrides,
+an ignored standalone Studio toolchain-enforcement option, a pytest
+assert-rewrite warning and obsolete JavaScript action runtimes. Preserve
+/EHs-c- for player targets, inherited /EHsc for nonplayer authoring tools,
+and the existing narrowly scoped quiet package-reader policy without adding
+conflicting /W4 and /W0. The Studio configure includes the authoritative
+ToolchainManifest check rather than accepting an unused flag. Register
+the already-loaded controller plugin before pytest parses -p; workers
+retain the explicit module argument. Use the supported Node 24/ESM
+checkout v7, setup-python v7, github-script v9, upload-artifact v7 and
+cache restore/save v6 on PR Build, PR Focused Tests and the shared Windows
+bootstrap. Preserve permissions, exact checkout, cache keys/admission,
+artifact archive naming and job scheduling; no warning filters or global
+compiler warning suppression. These are targeted upgrades of the observed
+workflow paths, not a repository-wide migration of unrelated workflows.
+External transitive dependency deprecations must be checked in real reruns.
+
+Repeat the exact-head Windows Studio candidate and Linux package policy
+tests, plus the real xdist controller regression
+tests/test_ci_portable_xdist.py::test_real_workers_audit_order_phases_and_private_paths.
+Inspect PR Build and focused logs for D9025, unused CMake variables,
+PytestAssertRewriteWarning, Node 20 and upstream Node deprecations. Do not
+claim a successful ZIP, warning-free run or public Studio qualification
+until observed. Existing R2 rollout holds still apply.
+
 ## Evidence and rollout
 
 Use existing focused Linux tests for the shipping plan/receipt and workflow

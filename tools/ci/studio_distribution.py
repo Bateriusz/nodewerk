@@ -41,6 +41,13 @@ LICENSE_SIZE = 44120753
 LICENSE_SHA256 = "94a457f11132c5e6d731a9074f0027fc8d7bc9f15c159b9f9d9b03747bef4b4a"
 LICENSE_NAME = "cpython-3.12.16+20261210-x86_64-pc-windows-msvc-pgo-full.tar.zst"
 DXC_URL = "https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.8.2407/dxc_2024_07_31.zip"
+DXC_LICENSES = ("LICENSE-LLVM.txt", "LICENSE-MS.txt", "LICENSE-MIT.txt")
+DXC_NOTICE = "ThirdPartyNotices.txt"
+DXC_SOURCE = "416fab6b5c4ba956a320d9131102304da995edfc"
+DXC_NOTICE_BLOB = "be895839bd6bb831214024a957120813e0b4c4d2"
+DXC_NOTICE_SHA256 = "19512a5d0a015ef16d167272c164da49a604614a786206212a80ad486ed0be6d"
+DXC_NOTICE_SIZE = 11256
+DXC_NOTICE_URL = f"https://raw.githubusercontent.com/microsoft/DirectXShaderCompiler/{DXC_SOURCE}/{DXC_NOTICE}"
 SOURCE_DATA = {
     "LICENSE", runtime.GRAPH, runtime.GOLDEN,
     "benchmarks/toolchain-manifest.v1.json", "benchmarks/dependency-inventory.v1.json",
@@ -352,24 +359,63 @@ def python_licenses(archive, stage):
             "metadata_sha256": sha(stage / "licenses/python/PYTHON.json")}
 
 
+def source_dxc_notice():
+    # The binary ZIP's three license files remain mandatory. If it does not
+    # ship the consolidated notice, use the actual matching release source,
+    # never a mutable main branch or a fabricated notice.
+    with request(DXC_NOTICE_URL) as response:
+        raw = response.read(DXC_NOTICE_SIZE + 1)
+    require(len(raw) == DXC_NOTICE_SIZE and hashlib.sha256(raw).hexdigest() == DXC_NOTICE_SHA256
+            and hashlib.sha1(f"blob {len(raw)}\0".encode() + raw).hexdigest() == DXC_NOTICE_BLOB,
+            "DXC source third-party notice differs from pinned release")
+    return raw
+
+
 def extract_dxc(archive, stage):
-    members = {f"bin/x64/{n}": "dxc/" + n for n in ("dxc.exe", "dxcompiler.dll", "dxil.dll")}
+    required = {f"bin/x64/{n}": "dxc/" + n for n in ("dxc.exe", "dxcompiler.dll", "dxil.dll")}
+    required.update({name: "licenses/dxc/" + name for name in DXC_LICENSES})
     with zipfile.ZipFile(archive) as source:
-        names = source.namelist()
-        for name in names:
-            if "/" not in name.rstrip("/") and re.match(r"(?i)(license|thirdpartynotices)", name):
-                members[name] = "licenses/dxc/" + name
-        require(any("license" in n.lower() for n in members if n not in {
-            "bin/x64/dxc.exe", "bin/x64/dxcompiler.dll", "bin/x64/dxil.dll"})
-                and any("thirdpartynotices" in n.lower() for n in members),
-                "DXC archive lacks license or third-party notices")
+        # The pinned 1.8.2407 Windows distribution has these three root
+        # license files (also consumed by SDL's exact same SHA-256 pin).
+        # Windows paths are case-insensitive; reject duplicate aliases
+        # rather than taking the first/last occurrence.
+        available = {}
+        for info in source.infolist():
+            if not info.is_dir():
+                name = runtime.safe_name(info.filename).as_posix()
+                require(name.casefold() not in available, "case-aliased DXC archive member: " + name)
+                available[name.casefold()] = info
+        missing = [name for name in required if name.casefold() not in available]
+        print("DXC required members: " + ", ".join(required), flush=True)
+        print("DXC archive license/notice members: " + ", ".join(
+            info.filename for info in available.values()
+            if re.search(r"(?i)(license|notice)", Path(info.filename).name)), flush=True)
+        require(not missing, "DXC archive missing required members: " + ", ".join(missing))
+        members = dict(required)
+        has_notice = DXC_NOTICE.casefold() in available
+        if has_notice:
+            members[DXC_NOTICE] = "licenses/dxc/" + DXC_NOTICE
         for name, target in members.items():
-            require(names.count(name) == 1, "missing/duplicate pinned DXC member: " + name)
-            runtime.safe_name(name)
-            info = source.getinfo(name)
-            require(not info.is_dir() and not stat.S_ISLNK(info.external_attr >> 16)
-                    and 0 < info.file_size < MAX_ARCHIVE, "invalid pinned DXC member")
+            info = available[name.casefold()]
+            mode = stat.S_IFMT(info.external_attr >> 16)
+            require(not info.is_dir() and mode in (0, stat.S_IFREG)
+                    and not info.flag_bits & 1 and 0 < info.file_size < MAX_ARCHIVE,
+                    "invalid pinned DXC member: " + name)
             write_new(stage / target, source.read(info))
+        if has_notice:
+            info = available[DXC_NOTICE.casefold()]
+            notice = {"kind": "archive", "member": info.filename,
+                      "sha256": sha(stage / "licenses/dxc" / DXC_NOTICE)}
+        else:
+            raw = source_dxc_notice()
+            # Validate at the point of admission as well as transport.
+            require(len(raw) == DXC_NOTICE_SIZE and hashlib.sha256(raw).hexdigest() == DXC_NOTICE_SHA256,
+                    "DXC source third-party notice integrity failure")
+            write_new(stage / "licenses/dxc" / DXC_NOTICE, raw)
+            notice = {"kind": "upstream-source", "commit": DXC_SOURCE, "blob": DXC_NOTICE_BLOB,
+                      "url": DXC_NOTICE_URL, "sha256": DXC_NOTICE_SHA256}
+        print("DXC notices verified: " + notice["kind"], flush=True)
+        return notice
 
 
 def acquire(stage, work):
@@ -392,11 +438,11 @@ def acquire(stage, work):
             archive = cached
         else:
             archive = download(DXC_URL, work / "DXC.zip", runtime.DXC_SHA256)
-        extract_dxc(archive, stage)
+        notice = extract_dxc(archive, stage)
     write_new(work / "acquisition.json", canonical_json({
         "python": {**install, "version": "3.12.16", "license_companion": companion, **licenses},
         "dxc": {"version": "1.8.2407", "url": DXC_URL, "sha256": runtime.DXC_SHA256,
-                "archive_bytes": archive.stat().st_size},
+                "archive_bytes": archive.stat().st_size, "notice": notice},
     }))
 
 
@@ -639,6 +685,8 @@ def seal(stage, identity, acquisition, build, source_origins, crt_origins):
             origin = {"kind": "python", "asset": PYTHON_ASSET, "member": name}
         elif name.startswith("licenses/python/"):
             origin = {"kind": "python-license", "asset": LICENSE_ASSET}
+        elif name == "licenses/dxc/" + DXC_NOTICE:
+            origin = {"kind": "dxc", "notice": acquisition["dxc"]["notice"]}
         elif name.startswith(("dxc/", "licenses/dxc/")):
             origin = {"kind": "dxc", "archive_sha256": runtime.DXC_SHA256}
         elif name in (runtime.HELPER, runtime.HOST):

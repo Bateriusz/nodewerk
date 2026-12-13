@@ -196,3 +196,65 @@ def test_python_tar_rejects_traversal_and_links(tmp_path, kind):
     with pytest.raises(ValueError):
         delivery.extract_python(archive, stage)
     assert not (tmp_path / "outside").exists()
+
+
+def _dxc_zip(path, *, omit=None, notice=False, alias=False):
+    with zipfile.ZipFile(path, "w") as archive:
+        for name in ("bin/x64/dxc.exe", "bin/x64/dxcompiler.dll", "bin/x64/dxil.dll",
+                     *delivery.DXC_LICENSES):
+            if name != omit:
+                archive.writestr(name, name.encode())
+        if notice:
+            archive.writestr(delivery.DXC_NOTICE, b"archive notices")
+        if alias:
+            archive.writestr("license-ms.txt", b"duplicate")
+
+
+def test_dxc_exact_distribution_licenses_and_pinned_source_notice(tmp_path, monkeypatch):
+    archive = tmp_path / "dxc.zip"
+    _dxc_zip(archive)
+    raw = b"synthetic test source notice"
+    monkeypatch.setattr(delivery, "DXC_NOTICE_SIZE", len(raw))
+    monkeypatch.setattr(delivery, "DXC_NOTICE_SHA256", hashlib.sha256(raw).hexdigest())
+    monkeypatch.setattr(delivery, "DXC_NOTICE_BLOB", hashlib.sha1(f"blob {len(raw)}\0".encode() + raw).hexdigest())
+    monkeypatch.setattr(delivery, "request", lambda url: io.BytesIO(raw))
+    stage = tmp_path / "stage"
+    notice = delivery.extract_dxc(archive, stage)
+    assert notice["kind"] == "upstream-source"
+    assert notice["sha256"] == delivery.DXC_NOTICE_SHA256
+    assert (stage / "licenses/dxc" / delivery.DXC_NOTICE).read_bytes() == raw
+    for name in delivery.DXC_LICENSES:
+        assert (stage / "licenses/dxc" / name).read_bytes() == name.encode()
+    assert (stage / "dxc/dxc.exe").read_bytes() == b"bin/x64/dxc.exe"
+
+
+def test_dxc_uses_notice_from_verified_archive_if_present(tmp_path, monkeypatch):
+    archive = tmp_path / "dxc.zip"
+    _dxc_zip(archive, notice=True)
+    monkeypatch.setattr(delivery, "request", lambda url: pytest.fail("unnecessary notice download"))
+    result = delivery.extract_dxc(archive, tmp_path / "stage")
+    assert result == {"kind": "archive", "member": delivery.DXC_NOTICE,
+                      "sha256": hashlib.sha256(b"archive notices").hexdigest()}
+
+
+@pytest.mark.parametrize("name", ["LICENSE-LLVM.txt", "LICENSE-MS.txt", "LICENSE-MIT.txt", "bin/x64/dxil.dll"])
+def test_dxc_missing_license_or_binary_fails_closed(tmp_path, monkeypatch, name):
+    archive = tmp_path / "dxc.zip"
+    _dxc_zip(archive, omit=name, notice=True)
+    monkeypatch.setattr(delivery, "request", lambda url: pytest.fail("incomplete archive must fail"))
+    stage = tmp_path / "stage"
+    with pytest.raises(ValueError, match="missing required members"):
+        delivery.extract_dxc(archive, stage)
+    assert not stage.exists()
+
+
+def test_dxc_rejects_case_alias_and_corrupt_source_notice(tmp_path, monkeypatch):
+    duplicate = tmp_path / "duplicate.zip"
+    _dxc_zip(duplicate, alias=True)
+    with pytest.raises(ValueError, match="case-aliased"):
+        delivery.extract_dxc(duplicate, tmp_path / "duplicate-stage")
+    archive = tmp_path / "dxc.zip"
+    _dxc_zip(archive)
+    monkeypatch.setattr(delivery, "request", lambda url: io.BytesIO(b"x" * delivery.DXC_NOTICE_SIZE))
+    with pytest.raises(ValueError, match="pinned release"):
+        delivery.extract_dxc(archive, tmp_path / "bad-stage")

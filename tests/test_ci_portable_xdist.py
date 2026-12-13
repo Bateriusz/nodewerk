@@ -114,6 +114,7 @@ def run_actual(tmp_path, mode=None, *, nested_test=False):
 def test_real_workers_audit_order_phases_and_private_paths(tmp_path):
     result, audit = run_actual(tmp_path)
     assert result.returncode == 0, result.stdout + result.stderr
+    assert "PytestAssertRewriteWarning" not in result.stdout + result.stderr
     assert set(audit["workers"]) == {"gw0", "gw1"}
     assert audit["tests"][NODES[0]]["reports"][0]["worker"] != audit["tests"][NODES[1]]["reports"][0]["worker"]
     assert [r["when"] for r in audit["tests"][NODES[2]]["reports"]] == ["setup", "teardown"]

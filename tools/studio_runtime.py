@@ -36,6 +36,8 @@ REQUIRED = {
     "tools/nw08_gui.py", "tools/nw08_studio.py", "tools/nw03_compiler.py",
     "benchmarks/toolchain-manifest.v1.json", GRAPH, GOLDEN, HELPER, HOST, PYTHON,
     DXC, "dxc/dxcompiler.dll", "dxc/dxil.dll",
+    "licenses/dxc/LICENSE-LLVM.txt", "licenses/dxc/LICENSE-MS.txt",
+    "licenses/dxc/LICENSE-MIT.txt", "licenses/dxc/ThirdPartyNotices.txt",
     "licenses/python/PYTHON.json", "licenses/python/LICENSE.cpython.txt",
 }
 ORIGINS = {"source", "native", "python", "python-license", "dxc", "vc-runtime", "launcher"}

@@ -49,7 +49,33 @@ if(NW07_CAPTURE_CONTROLS AND NOT NW_BUILD_PROFILE STREQUAL "dev")
         "NW07_CAPTURE_CONTROLS requires NW_BUILD_PROFILE=dev; release players must not contain capture controls")
 endif()
 
+# MSVC's CMake default CXX flags contain /EHsc. A player profile then
+# supplies /EHs-c-, producing D9025 twice for every translation unit.
+# Move only that inherited default to a target-aware directory option:
+# authoring/compiler targets retain /EHsc, player targets get only the
+# existing no-exceptions flag. Do not edit the user/cache toolchain flags.
+if(MSVC)
+    set(_nw_inherited_cxx_flags "${CMAKE_CXX_FLAGS}")
+    string(REGEX REPLACE "(^|[ \t])[-/]EHsc([ \t]|$)" "\\1\\2"
+        CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
+    if(NOT "${_nw_inherited_cxx_flags}" STREQUAL "${CMAKE_CXX_FLAGS}")
+        add_compile_options("$<$<AND:$<COMPILE_LANGUAGE:CXX>,$<NOT:$<BOOL:$<TARGET_PROPERTY:NW_PLAYER_PROFILE>>>>:/EHsc>")
+    endif()
+    unset(_nw_inherited_cxx_flags)
+endif()
+
 function(nw_apply_player_profile target_name)
+    # The package reader already has a deliberately quiet native warning
+    # policy in the root/Studio builds. Select it directly, not by overriding
+    # a previously added /W4 (or -Wall); all other targets keep /WX and /W4.
+    set(_nw_quiet_reader OFF)
+    if(ARGC GREATER 1)
+        if(NOT ARGC EQUAL 2 OR NOT ARGV1 STREQUAL "QUIET_PACKAGE_READER")
+            message(FATAL_ERROR "Unknown player profile option for ${target_name}")
+        endif()
+        set(_nw_quiet_reader ON)
+    endif()
+    set_property(TARGET ${target_name} PROPERTY NW_PLAYER_PROFILE TRUE)
     target_compile_features(${target_name} PRIVATE cxx_std_20)
     target_compile_definitions(${target_name} PRIVATE
         _HAS_EXCEPTIONS=0
@@ -90,8 +116,12 @@ function(nw_apply_player_profile target_name)
         # 1. Disable C++ exceptions (/EHs-c-) and RTTI (/GR-)
         # 2. Preserve platform security mitigations (/GS, /guard:cf)
         # 3. Deterministic reproducible builds (/Brepro)
+        if(_nw_quiet_reader)
+            target_compile_options(${target_name} PRIVATE /W0)
+        else()
+            target_compile_options(${target_name} PRIVATE /W4)
+        endif()
         target_compile_options(${target_name} PRIVATE
-            /W4
             /WX
             /EHs-c-
             /GR-
@@ -242,9 +272,12 @@ function(nw_apply_player_profile target_name)
         endif()
     else()
         # Host simulation / syntax verification flags on non-MSVC hosts
+        if(_nw_quiet_reader)
+            target_compile_options(${target_name} PRIVATE -w)
+        else()
+            target_compile_options(${target_name} PRIVATE -Wall -Wextra)
+        endif()
         target_compile_options(${target_name} PRIVATE
-            -Wall
-            -Wextra
             -Werror
             -fno-exceptions
             -fno-rtti

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from importlib import import_module
 from importlib.metadata import version
 import json
 import math
@@ -282,11 +283,15 @@ def run(*, root: Path, selectors: list[str], owned_nodes: list[str], selected: l
             os.environ.pop("NW56_NEUTRAL_NATIVE_QUALIFICATION")
         os.environ["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
         os.environ[NESTED] = "1"
+        # Register the already imported controller module as an object before
+        # pytest processes -p. Keep -p for fresh xdist worker processes, which
+        # still need to import the collection filter by its canonical name.
+        plugin = import_module(PLUGIN)
         rc = pytest.main(["-q", "-p", "xdist.plugin", "-p", PLUGIN, "-p", "no:cacheprovider",
                           "-o", "addopts=", "--rootdir", str(repository), "-n", str(workers),
                           "--max-worker-restart=0", "--dist=load", "--durations=25", "-rs",
                           "--junitxml", str((output / "junit.xml").resolve()), "--basetemp",
-                          str(Path(scratch.name) / "fixtures"), "--", *selectors], plugins=[audit])
+                          str(Path(scratch.name) / "fixtures"), "--", *selectors], plugins=[plugin, audit])
     finally:
         for name, old in prior.items():
             if old is None:
