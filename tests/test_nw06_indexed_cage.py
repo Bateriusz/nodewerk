@@ -137,6 +137,95 @@ def test_uv_crease_preserves_geometry_and_stencil_sides():
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures/nw06/indexed-cage"
 
 
+def paired_face_recipe(positions, rings, twins, subdivisions):
+    return {"version": 1, "subdivisions": subdivisions, "positions": positions, "uv0": [[0, 0]],
+            "faces": [[[position, 0] for position in face] for face in rings],
+            "twins": twins, "creases": [0] * len(twins)}
+
+
+def test_cyclic_fan_runs_keep_paired_collapses_and_distinct_cycles():
+    raw = paired_face_recipe(
+        [[0, 0, 0], [1, 0, 0], [0, 2, 1]],
+        [[0, 1, 1, 0], [1, 1, 0, 0], [2, 2, 1, 0], [0, 1, 2, 2]],
+        [2, 4, 0, 6, 1, 12, 3, 10, 14, 13, 7, 15, 5, 9, 8, 11],
+        subdivisions=1)
+    topology = cage.read(json.dumps(raw)).topology
+    _, fans = topology.fans()
+    assert tuple(tuple(fans[corner] for corner in face) for face in topology.faces) == (
+        (0, 1, 1, 0), (1, 1, 0, 0), (2, 3, 1, 0), (0, 1, 3, 2))
+    for passes, vertices, indices in ((1, 16, 96), (2, 64, 384)):
+        raw["subdivisions"] = passes
+        geometry = baked(raw)
+        assert (geometry.vertices, geometry.index_count) == (vertices, indices)
+    raw["subdivisions"] = 0
+    with pytest.raises(ValueError, match="repeated topological corner in an emitted triangle"):
+        baked(raw)
+
+    single = paired_face_recipe([[0, 0, 0]], [[0, 0, 0, 0]], [2, 3, 0, 1], subdivisions=1)
+    _, membership = cage.read(json.dumps(single)).topology.fans()
+    assert membership == (0, 0, 0, 0)
+    assert baked(single).index_count == 24
+
+
+def test_indexed_cage_rejects_face_with_disjoint_runs_before_subdivision():
+    import nw03_compiler as compiler
+    import nw06_raster as raster
+
+    raw = paired_face_recipe(
+        [[0, 0, 0], [1, 0, 0], [2, 1, 0], [2, 2, 1], [0, 2, 0]],
+        [[0, 1, 2, 3, 1, 4], [4, 1, 3, 2, 1, 0], [0, 1, 3], [3, 1, 0], [4, 1, 2], [2, 1, 4]],
+        [10, 21, 8, 7, 18, 11, 22, 3, 2, 19, 0, 5, 16, 15, 17, 13, 12, 14, 4, 9, 23, 1, 6, 20],
+        subdivisions=0)
+    graph = compiler.load_graph(FIXTURE / "smooth.nwgraph")
+    for passes in (0, 1, 2):
+        raw["subdivisions"] = passes
+        graph.nodes["cage"].params["recipe"] = [json.dumps(raw)]
+        with pytest.raises(ValueError, match="face 0 repeats a topological fan in disjoint cyclic runs"):
+            raster.lower_program(graph, (96, 96))
+
+
+def test_linked_cage_record_budget_counts_reentry_before_dxc(tmp_path, monkeypatch):
+    from shutil import copytree
+    import nw03_compiler as compiler
+    import nw06_raster as raster
+    import nw20_composition as composition
+    import nw20_whole_film as whole
+    import nwp_package as nwp
+
+    folder = tmp_path / "cage"
+    copytree(FIXTURE, folder)
+    graph = compiler.load_graph(folder / "smooth.nwgraph")
+    spatial = compiler.load_graph(FIXTURE.parent / "raster-spatial/neutral-filter-a.nwgraph")
+    recipe = json.loads(spatial.nodes["render"].params["rgb_filter"][0])
+    tap = recipe["passes"][0]
+
+    def author_filter(count):
+        recipe["passes"] = [dict(tap, weight_code=i % 256) for i in range(count)]
+        graph.nodes["render"].params["rgb_filter"] = [json.dumps(recipe)]
+        (folder / "smooth.nwgraph").write_text(compiler.emit_semantic_graph_text(graph), encoding="utf-8")
+        master = compiler.load_graph(folder / "cage-film.nwgraph")
+        film = composition.read(master)
+        return master, film, whole.overlay_atlas(film)
+
+    class ReachedDxc(Exception):
+        pass
+
+    def stop_at_dxc(*args, **kwargs):
+        raise ReachedDxc
+
+    monkeypatch.setattr(compiler, "resolve_dxc", stop_at_dxc)
+    options = dict(dxc=None, cache_dir=None, optimization="O2", allow_unpinned_dxc=False, stage=tmp_path)
+    overloaded = author_filter(400)
+    assert len(raster.lower_program(graph).frame_body) + 1 == 2036
+    with pytest.raises(ValueError, match=r"linked indexed cage section FRAM has 4126 records, exceeding 4096"):
+        whole.compile_whole(*overloaded, **options)
+
+    legal = author_filter(397)
+    assert len(whole.lower_program(*legal, (1920, 1080))[3]) == nwp.MAX_RECORD_COUNT
+    with pytest.raises(ReachedDxc):
+        whole.compile_whole(*legal, **options)
+
+
 def structural_model(name):
     """Use ordinary source lowering; synthetic DXIL only exercises the package readers."""
     from hashlib import sha256

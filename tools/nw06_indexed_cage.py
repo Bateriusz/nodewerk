@@ -212,7 +212,13 @@ def read(text):
         require(other != h and twin[other] == h and crease[h] == crease[other], "invalid reciprocal twin or crease")
         require(a[0] == d[0] and b[0] == c[0], "twin does not reverse position identities")
         require(crease[h] & UV_CREASE or (a[1] == d[1] and b[1] == c[1]), "uncreased edge changes UV identity")
-    topology.fans()
+    _, unsplit_fans = topology.fans()
+    for face_id, face in enumerate(topology.faces):
+        fans = [unsplit_fans[corner] for corner in face]
+        # Count transitions around the entire ring, including its closing edge.
+        # A ring with a single fan has one run and no transitions.
+        runs = max(1, sum(fan != fans[i - 1] for i, fan in enumerate(fans)))
+        require(runs == len(set(fans)), f"face {face_id} repeats a topological fan in disjoint cyclic runs")
     return Cage(positions, uv, topology, passes)
 
 

@@ -502,6 +502,15 @@ def _lower_raster_program(document,film,atlas,render_extent,raster):
             barrier(OUTPUT),dispatch(((width+7)//8,(height+7)//8,1),len(generated)),
             ins("frame.present",("resource_ref",OUTPUT))]
     frame=[op for block in blocks for op in (*block,*titles)]
+    if any(parameter.type in cage.TYPES for parameter in parameters):
+        # A re-entry reuses its bank, but adds its entire command block to FRAM.
+        sections = ((nwp.SECTION_RESOURCES, resources), (nwp.SECTION_PARAMETERS, parameters),
+                    (nwp.SECTION_INITIALIZATION, init), (nwp.SECTION_FRAME, frame),
+                    (nwp.SECTION_ROOT_SIGNATURES, roots), (nwp.SECTION_SHADERS, generated))
+        for section, records in sections:
+            require(len(records) <= nwp.MAX_RECORD_COUNT,
+                    f"linked indexed cage section {section.strip()} has {len(records)} records, "
+                    f"exceeding {nwp.MAX_RECORD_COUNT}")
     nwp.check_geometry_recipe_parameter_budget(parameters)
     nwp.check_cage_parameter_budget(parameters)
     return resources,parameters,init,frame,tuple(roots),generated,maximum
