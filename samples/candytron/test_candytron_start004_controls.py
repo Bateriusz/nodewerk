@@ -38,7 +38,8 @@ class ClockControls(unittest.TestCase):
 
     def test_source_controls_reject_wrong_origin_pass_or_donor(self):
         cases = [
-            ("candytron.nwgraph", "param local_start 349083", "param local_start 0", "child origins"),
+            ("candytron.nwgraph", "param local_start 349083\n  input previous clip_07.out",
+             "param local_start 0\n  input previous clip_07.out", "child origins"),
             ("candytron.nwgraph", 'param production "bunt.nwgraph"',
              'param production "start003.nwgraph"', "connected Bunt"),
             ("bunt.nwgraph", "param coordinates camera_position", "param coordinates camera_normal",

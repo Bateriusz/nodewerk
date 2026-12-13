@@ -402,10 +402,16 @@ def test_real_windows_spatial_studio_export_and_native_reader(tmp_path, monkeypa
 def windows_actor_studio_export(tmp_path, monkeypatch, *, candidate=None):
     (release_inputs, checker_output, shipping, dxc, source, build, facts,
      checker, procedural_build, procedural_settings, procedural_facts) = _windows_neutral_spatial_studio_export(tmp_path, monkeypatch)
-    originals = projection_witness.authenticated_sources()
-    current = actor_witness.current_sources(originals)
+    tree = shipping.git(ROOT, "rev-parse", "HEAD^{tree}").decode().strip()
+    target = actor_witness.current_target(source, tree)
+    root = shipping.owned_scratch_root(tmp_path)
+    out, work = root / "candytron-delivery", root / "candytron-work"
+    out.mkdir()
+    work.mkdir()
+    shipping.stage_sources(ROOT, target, out)
+    document, film = actor_witness.current_film(target, out)
     live = tmp_path / "current-start004.nwgraph"
-    live.write_bytes(current[projection_witness.STOCK])
+    live.write_bytes((out / "source" / projection_witness.STOCK).read_bytes())
     baseline = editor.GraphEditorSession.open(live)
     assert baseline.semantic_digest_canonical and baseline.semantic_digest == actor_witness.SOURCE_SEMANTIC_DIGEST
     changed_actor = json.loads(baseline.parameter("actor_surface", "recipe")[0])
@@ -505,26 +511,7 @@ def windows_actor_studio_export(tmp_path, monkeypatch, *, candidate=None):
     # the production catalog/source kit and the real CLI film linker, which
     # owns a separate pinned audio-ON build and actual --verify-assets run.
     from film_pe import embedded_package
-    current = actor_witness.current_sources(originals)
-    target = shipping.selected({"targets": shipping.catalog(ROOT, source)}, "sample.candytron")
-    shipping.verify_checkout_sources(ROOT, [target])
-    root = shipping.owned_scratch_root(tmp_path)
-    out, work = root / "candytron-delivery", root / "candytron-work"
-    out.mkdir()
-    work.mkdir()
-    shipping.stage_sources(ROOT, target, out)
-    shipping.verify_sources(ROOT, target, out)
     graph = shipping.film_source(target, out)
-    assert graph.name == projection_witness.MASTER
-    assert graph.read_bytes() == current[projection_witness.MASTER]
-    for name, raw in current.items():
-        assert (graph.parent / name).read_bytes() == raw
-    document, film = shipping.read_film(target, out)
-    dependencies = []
-    composition.read(document, observe_source=dependencies.append)
-    assert len(dependencies) == 15 and {dep.name for dep in dependencies} == set(current) - {projection_witness.MASTER}
-    for dep in dependencies:
-        assert (dep.size, dep.sha256) == (len(current[dep.name]), sha256(current[dep.name]).hexdigest())
     film_build = work / "shared-film-build"
     assert film_build.resolve() != build.resolve() and not film_build.exists()
     assert film_build.resolve() != procedural_build.resolve()
@@ -554,7 +541,7 @@ def windows_actor_studio_export(tmp_path, monkeypatch, *, candidate=None):
         row = {"role": shipping.FILM_ROLE, "extent": profile["extent"], "shared_build": "shared-film-build",
                "inbox_imports": shipping.pe_imports(player)}
         shipping.verify_film(target, out, profile, row)
-        current_candytron_program(document, current, model, tuple(profile["extent"]), report)
+        current_candytron_program(document, film, model, tuple(profile["extent"]), report)
         verified = subprocess.run([str(out / label / "nodewerk-player.exe"), "--verify-assets"], cwd=work, check=True,
                                   capture_output=True, text=True, timeout=30)
         assert not verified.stderr
@@ -583,17 +570,8 @@ def mixed_source(directory):
     return compiler.load_graph(directory / "master.nwgraph")
 
 
-def current_candytron_program(document, current, model, extent, report):
-    """Check the actual sixteen-input master through existing source/ownership readers."""
-    assert Path(document.source_name).name == projection_witness.MASTER
-    assert document.source_text.encode("utf-8") == current[projection_witness.MASTER]
-    dependencies = []
-    film = composition.read(document, observe_source=dependencies.append)
-    assert len(current) == 16 and len(dependencies) == 15
-    assert {dep.name for dep in dependencies} == set(current) - {projection_witness.MASTER}
-    for dep in dependencies:
-        raw = current[dep.name]
-        assert (dep.size, dep.sha256) == (len(raw), sha256(raw).hexdigest())
+def current_candytron_program(document, film, model, extent, report):
+    """Check the already authenticated current film through the ordinary readers."""
     assert (film.width, film.height) == (1920, 1080)
     assert len(film.clips) == 20 and film.end == film.score_end == 4712621
     assert film.titles == () and film.credit is None
@@ -601,7 +579,6 @@ def current_candytron_program(document, current, model, extent, report):
     selected = [(i, clip) for i, clip in enumerate(film.clips) if clip.node in projection_witness.TARGETS]
     assert [i for i, _ in selected] == [1, 7, 10]
     assert [(clip.start, clip.end, clip.local_start) for _, clip in selected] == [row[:3] for row in projection_witness.CUTS]
-    assert all(clip.graph.encode("utf-8") == current[projection_witness.STOCK] for _, clip in selected)
 
     atlas = whole.overlay_atlas(film, extent)
     lowered = whole.lower_program(document, film, atlas, extent)
@@ -614,7 +591,7 @@ def current_candytron_program(document, current, model, extent, report):
         overlay_sha256=sha256(atlas).hexdigest(), score_sha256=sha256(film.score).hexdigest())
     assert model.capability.compiler_fingerprint == "sha256:v1:" + sha256(wire.canonical_json_bytes(fingerprint)).hexdigest()
     assert (len(model.shaders), len(model.resources), len(model.root_signatures),
-            len(model.initialization), len(model.frame)) == (135, 49, 27, 436, 586)
+            len(model.initialization), len(model.frame)) == (163, 60, 37, 555, 662)
     assert model.audio_song == film.score
     assert bool(model.flags & 1) is (sys.platform == "win32")
     assert model.flags & wire.AUDIO_EXTENSION_FLAG
@@ -627,36 +604,82 @@ def current_candytron_program(document, current, model, extent, report):
 
     proof = ownership.parse_ownership(model)
     scratch = [r for r in model.resources if r.pass_family == ownership.SPATIAL]
-    assert len(scratch) == 2 and [(r.width, r.height) for r in scratch] == [(128, 64)] * 2
+    assert len(scratch) == 4 and [(r.width, r.height) for r in scratch] == [(128, 64)] * 4
     scratch_ids = {r.resource_id for r in scratch}
-    owners = [bank for bank in proof.banks if scratch_ids <= bank.resources]
-    assert len(owners) == 1 and len(proof.banks) == 2
-    bank, = owners
+    banks = {len(bank.shaders): bank for bank in proof.banks}
+    assert set(banks) == {28, 34, 58} and len(proof.banks) == 3
+    bank, room = banks[58], banks[34]
+    actor_scratch, room_scratch = scratch_ids & bank.resources, scratch_ids & room.resources
+    assert len(actor_scratch) == len(room_scratch) == 2 and actor_scratch.isdisjoint(room_scratch)
     assert all((part.width, part.height) == extent for part in proof.banks)
-    assert all(scratch_ids.isdisjoint(other.resources) and bank.resources.isdisjoint(other.resources)
-               for other in proof.banks if other != bank)
+    assert all(left.resources.isdisjoint(right.resources) for i, left in enumerate(proof.banks)
+               for right in proof.banks[i + 1:])
     selected_rows = [row for row in rows if row["slot"] in bank.shaders
                      and row["family"] in {ownership.SPATIAL, ownership.OUTPUT}]
     assert [row["slot"] for row in selected_rows] == list(range(80, 87))
     assert [row["entry"] for row in selected_rows] == ["RasterSpatialSeedCS", *(["RasterSpatialTapCS"] * 5), "RasterOutputCS"]
-    occurrences = [[i, sha256(current[projection_witness.STOCK]).hexdigest()] for i, _ in selected]
+    occurrences = [[i, actor_witness.SOURCE_SHA256] for i, _ in selected]
     assert all(row["occurrences"] == occurrences for row in selected_rows)
+    assert actor_witness.current_linked_roles(model, rows, film) == tuple(range(80, 87))
     cues = [(i, tuple(arg.value for arg in op.operands)) for i, op in enumerate(model.frame)
             if op.opcode == "frame.select_cue"]
     assert [values for _, values in cues] == [(clip.start, clip.end, clip.local_start) for clip in film.clips]
     for ordinal, ((start, _), end) in enumerate(zip(cues, [i for i, _ in cues[1:]] + [len(model.frame)], strict=True)):
         body = tuple(model.frame[start + 1:end - 8])
+        used = {arg.value for op in body for arg in op.operands if arg.type == "resource_ref"} & scratch_ids
         if ordinal in (1, 7, 10):
-            assert body == bank.body
+            assert body == bank.body and used == actor_scratch
+        elif ordinal in (2, 8):
+            assert body == room.body and used == room_scratch
         else:
-            assert scratch_ids.isdisjoint(arg.value for op in body for arg in op.operands if arg.type == "resource_ref")
+            assert not used
     assert sum(tuple(model.frame[begin:end]) == bank.body for begin, end in proof.body_spans) == 3
+    assert sum(tuple(model.frame[begin:end]) == room.body for begin, end in proof.body_spans) == 2
     assert report["source"] == projection_witness.MASTER and report["semantic_digest"] == film.digest
     assert report["render_extent"] == list(extent) and report["render_output_bytes"] == 16 * extent[0] * extent[1]
     assert report["package_sha256"] == sha256(wire.encode_package(model)).hexdigest()
     assert report["score_sha256"] == sha256(film.score).hexdigest()
     assert report["clip_count"] == 20 and report["score_end"] == report["presentation_end"] == 4712621
     return film, lowered
+
+
+def check_current_room_authority(source, target, revision, tree):
+    originals = projection_witness.authenticated_sources()
+    frozen = actor_witness.historical_v4_sources(originals)
+    sample = source / "source"
+    master = sample / projection_witness.MASTER
+    room = sample / actor_witness.ROOM
+    selected = b'  param production "start003.nwgraph"\n  param duration 14999\n  param local_start '
+    expected = frozen[projection_witness.MASTER]
+    assert expected.count(selected + b"0\n") == 1
+    assert master.read_bytes() == expected.replace(selected + b"0\n", selected + b"349083\n")
+    assert {name for name, old in frozen.items() if (sample / name).read_bytes() != old} == {
+        projection_witness.MASTER, actor_witness.ROOM}
+    room_doc = compiler.load_graph(room)
+    rendered = raster.read(room_doc)
+    track = projection_witness.descriptor(room_doc)
+    assert (len(rendered.passes), len(rendered.layers), rendered.aspect) == (2, 1, (4, 3))
+    assert rendered.camera["position"] == (1.15625, 1.1953125, -0.9489898681640625)
+    assert rendered.light["range"] == 168.375 and rendered.directional is None
+    assert (track["start_q16"], track["end_q16"]) == (32750, 165614)
+    assert [tuple(w[k] for k in ("local_begin", "local_end", "master_begin")) for w in track["windows"]] == [
+        (0, 349083, 523625), (349083, 364082, 1876322)]
+    layer, = rendered.layers
+    assert (layer.ticks[0], layer.ticks[1474], len(layer.ticks)) == (0, 349199, 2745)
+    assert layer.offsets[1473] == (-65280, -65280, -65280)
+    for wrong_source, wrong_tree in ((actor_witness.HISTORICAL_V4_COMMIT, tree), (revision, actor_witness.HISTORICAL_V4_TREE)):
+        with pytest.raises(ValueError, match="checkout source or tree differs"):
+            actor_witness.current_target(wrong_source, wrong_tree)
+    for path, invalid in ((master, expected), (master, master.read_bytes().replace(selected + b"349083", selected + b"1")),
+                          (room, frozen[actor_witness.ROOM]), (sample / "start01.nwgraph", frozen["start01.nwgraph"] + b"\n")):
+        original = path.read_bytes()
+        try:
+            path.write_bytes(invalid)
+            with pytest.raises(ValueError, match="packaged source differs from planned Git blob"):
+                actor_witness.current_film(target, source)
+        finally:
+            path.write_bytes(original)
+    actor_witness.current_film(target, source)
 
 
 @pytest.mark.parametrize("profile,extent", [("1080p", (1920, 1080)), ("1440p", (2560, 1440)), ("2160p", (3840, 2160))])
@@ -703,25 +726,35 @@ def test_real_dxc_current_candytron_profiles_bind_actual_source(
         real_dxc, request, tmp_path, monkeypatch, profile, extent):
     """On-demand exact authored master/peer export; independent of the neutral engine case."""
     monkeypatch.delenv("NODEWERK_NW03_TEST_DIGEST", raising=False)
+    import production_distribution as shipping
+
     native_reader = request.getfixturevalue("native_reader")
-    originals = projection_witness.authenticated_sources()
-    current = actor_witness.current_sources(originals)
-    source = actor_witness.stage_current(tmp_path / "candytron-source", originals)
-    document = compiler.load_graph(source)
+    revision = shipping.git(ROOT, "rev-parse", "HEAD").decode().strip()
+    tree = shipping.git(ROOT, "rev-parse", "HEAD^{tree}").decode().strip()
+    target = actor_witness.current_target(revision, tree)
+    source = tmp_path / "candytron-source"
+    shipping.stage_sources(ROOT, target, source)
+    document, film = actor_witness.current_film(target, source)
+    if profile == "1080p":
+        check_current_room_authority(source, target, revision, tree)
     output = tmp_path / "candytron-export"
     result = whole.export(document, output, dxc=real_dxc,
                           allow_unpinned_dxc=sys.platform != "win32", render_profile=profile)
     raw = (output / result["package_file"]).read_bytes()
     model = wire.decode_package(raw, allow_dev=sys.platform != "win32")
     assert result["render_profile"] == profile
-    film, lowered = current_candytron_program(document, current, model, extent, result)
+    film, lowered = current_candytron_program(document, film, model, extent, result)
     native_directory = tmp_path / "candytron-native"
     native_directory.mkdir()
     roundtrip(native_reader, native_directory, model)
     if profile == "1080p":
         rows = delivery.raster_program_rows(document, film, model, lowered)
         assert actor_witness.linked_spatial_roles(model, rows) == tuple(range(80, 87))
-        for target, donor in ((81, 82), (78, 76)):
+        room_vs = next(row["slot"] for row in rows if row["entry"] == "RasterVS"
+                       and [occ[0] for occ in row["occurrences"]] == [2, 8])
+        bunt_vs = next(row["slot"] for row in rows if row["entry"] == "RasterVS"
+                       and [occ[0] for occ in row["occurrences"]] == [0])
+        for target, donor in ((81, 82), (78, 76), (room_vs, bunt_vs)):
             expected_blob = model.shaders[target - 1].blob
             projection_witness.require_role_bytes(expected_blob, model.shaders[target - 1].blob)
             rejected = projection_witness.reject_compiled_donor(model, target, donor,
