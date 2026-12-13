@@ -121,6 +121,9 @@ def test_ci_parallel_provisioning_keeps_one_parent_and_exact_tool_checks() -> No
     assert "-Ci -ParallelProvisioning -ProfileTimings" in action
     assert "NW_CI_CPU_SLOTS" in bootstrap and "tools/ci/windows_provision.py" in bootstrap
     assert "--owned-bootstrap toolchain.bootstrap" in action
+    assert "-NoLogo -NoProfile -NonInteractive -File $script" in action
+    assert "Owned bootstrap exited without fresh provenance." in action
+    assert action.index("Owned bootstrap exited without fresh provenance.") < action.index("Save verified portable downloads")
     provision = read("tools/ci/windows_provision.py")
     assert '"portable-provisioning"' in provision and "run_independent_owned" in provision
     assert "quarantined provisioning scratch" in bootstrap

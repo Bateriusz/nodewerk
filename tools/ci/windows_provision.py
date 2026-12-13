@@ -66,7 +66,7 @@ def main():
     for name in TOOLS:
         if name == "llvm" and args.skip_llvm:
             continue
-        argv = [str(args.pwsh), "-NoLogo", "-NoProfile", "-File",
+        argv = [str(args.pwsh), "-NoLogo", "-NoProfile", "-NonInteractive", "-File",
                 str(root / "tools/nw01/bootstrap-windows.ps1"),
                 "-RepoRoot", str(root), "-ToolsRoot", str(args.tools_root),
                 "-Ci", "-ProvisionOnly", name, "-ProvisionReceipt", str(receipt / (name + ".json"))]
