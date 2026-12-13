@@ -4,7 +4,7 @@ A complete **3:47.904** original tabletop-pulp film. A turquoise transit signal 
 
 ![Twelve frames rendered from the picture graph](evidence/storyboard.png)
 
-[Motion extracts: the hinged door, the held/reversed beat, the escape and the reversal](evidence/motion.gif). The storyboard uses 240×135 CPU reference evaluations; the GIF uses 96×54 evaluations enlarged without interpolation. Each extract samples consecutive intervals of the actual timeline, with the presentation time printed on the margin. These are inspection proxies, not captures of native Windows performance. The shipped graph requests 1920×1080.
+[Motion extracts: the hinged door, the held/reversed beat, the escape and the reversal](evidence/motion.gif) · [Escape landmark: approach, exact score cue, and after crossing](evidence/exit-cue.png). The storyboard uses 240×135 CPU reference evaluations; the GIF uses 96×54 evaluations enlarged without interpolation. Each extract samples consecutive intervals of the actual timeline, with the presentation time printed on the margin. These are inspection proxies, not captures of native Windows performance. The shipped graph requests 1920×1080.
 
 ## Build, run and edit
 
@@ -52,9 +52,16 @@ a monitor or audio device; those checks are not FPS or WASAPI measurements.
 | 26–54.140 | Connected lounge revealed; introduce the amber crest before the confrontation. |
 | 54.140–97.240 | First light, reply at 73.010, crossing signals in depth; two guards fall without graphic detail. |
 | 97.240–118.860 | Lead light decelerates. At 101 s all world transforms and the fixed lens hold; at 104 s rewind until 108 s; forward motion resumes from the revisited pose. |
-| 118.860–153 | Action recovers, the heroine looks away, the crest passes the 4.1 m arch at the 140.410 score landmark. Follow the same costume into the corridor. |
+| 118.860–153 | Action recovers, the heroine looks away, the center of the amber crest reaches the plane of the first violet arch at sample 6,739,680 (140.410 s). Follow the same costume into the corridor. |
 | 153–183.580 | The survivor draws his docked prism after leaving the room, counters at 162.000; the heroine falls and remains breathing. |
 | 183.580–227.904 | Quiet room, last guest, original credit at 215.890 over the closing phrase; 224.390 ringing decay. No coda or added silence. |
+
+The escape synchronization check resolves the actual `comet_comet_crest`
+world transform against the static position of `violet_arch_back_0`,
+not just the declared cue label. At 48 kHz, the test brackets the crossing
+within one nominal 60 Hz frame (800 samples) of the unchanged music cue.
+The current authored scene crosses at exactly sample 6,739,680 in the
+deterministic evaluator; physical presentation cadence is separate.
 
 There are 23 contiguous camera shots. Geometry is an editable CSG library of boxes, spheres, scaled discs and toroidal forms; separate limbs, pivoted doors and costume parts use parented object tracks. Emissive rings and flecks are keyed in the same action-time domain instead of integrating stateful particles backwards. Visual rewind can revisit a light path, but editorial events are one-shot and the synthesized score never runs backwards. No extra scene SFX cover the music.
 

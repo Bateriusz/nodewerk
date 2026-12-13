@@ -97,7 +97,26 @@ def inspect(path):
     xs=[pos('light_comma_3',t)[0] for t in (97.24,98.24,99.24,100.24,101)]
     speeds=[(b-a)/d for a,b,d in zip(xs,xs[1:],(1.,1.,1.,.76))]
     require(all(a>b>0 for a,b in zip(speeds,speeds[1:])), 'lead pulse must decelerate')
-    require(pos('comet_pelvis',135)[0]<4.1<pos('comet_pelvis',141)[0] and
+    def at_tick(tag, presentation_tick):
+        action_tick = timing.at(presentation_tick)['action_tick']
+        return scene_api.object_world_position(scene, tag, action_tick)
+    exit_tick = CUES['independent_exit']
+    arch_x = at_tick('violet_arch_back_0', exit_tick)[0]
+    # At 60 Hz one presentation frame is 800 stereo samples; test the actual
+    # crest's world-space crossing, not merely the one-shot cue declaration.
+    lo, hi = exit_tick - RATE//60, exit_tick + RATE//60
+    crest = lambda t: at_tick('comet_comet_crest', t)[0]
+    require(all(crest(t) < arch_x for t in range(125*RATE, lo, RATE//60)) and
+            crest(lo) < arch_x <= crest(hi), 'physical exit missed the score cue by more than one frame')
+    while hi - lo > 1:
+        mid = (lo + hi)//2
+        if crest(mid) < arch_x:
+            lo = mid
+        else:
+            hi = mid
+    crossing = hi
+    require(all(crest(t) >= arch_x for t in range(crossing, 144*RATE, RATE//60)) and
+            pos('comet_pelvis',135)[0]<arch_x<pos('comet_pelvis',142)[0] and
             pos('b_pelvis',141)[0]<2 and pos('comet_pelvis',146)[0]>5, 'independent exit lost')
     require(pos('b_pelvis',161)[1]>.8 and pos('b_pelvis',166)[1]<.3 and pos('comet_pelvis',166)[1]>.8, 'reversal lost')
     local_scale = lambda name, t: scene.objects[name].tracks['transform.scale'].value_at(
@@ -108,7 +127,8 @@ def inspect(path):
     require(scene.objects['comet_comet_crest'].parent=='comet_head', 'escaping character identity lost')
     require(scene.objects['door_hinge'].tracks['transform.rotation'].value_at(22*RATE)[1]>55, 'door failed to swing')
     return dict(graph=GRAPH, extent=list(dispatch.extent), clock=film.rate, score_end=film.score_end,
-        picture_end=film.end, cues=CUES, scene_objects=len(scene.objects), shots=len(scene.shots),
+        picture_end=film.end, cues=CUES, exit_crossing_tick=crossing,
+        exit_arch_x=arch_x, exit_cue_error_samples=crossing-exit_tick, scene_objects=len(scene.objects), shots=len(scene.shots),
         score_sha256=SHA(film.score), pulse_speeds_m_per_second=[round(x,4) for x in speeds],
         freeze_ticks=[4848000,4992000], reverse_ticks=[4992000,5184000], original_titles=len(film.titles))
 

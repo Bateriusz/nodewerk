@@ -14,11 +14,12 @@
     "build.ps1",
     "make_evidence.py",
     "project.py",
-    "test_project.py",
+    "test_barbarella_project.py",
     "verify_roundtrip.py"
   ],
   "evidence": [
     "evidence/authoring.json",
+    "evidence/exit-cue.png",
     "evidence/motion.gif",
     "evidence/storyboard.png"
   ]
