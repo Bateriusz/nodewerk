@@ -1,0 +1,64 @@
+{
+  "graph_digest": "sha256:v1:4f49800354d8c12ca31ad5e757cf9e4386b9c7fe87e138f0bbd4bfb166eab669",
+  "score_sha256": "e47a38f46f6c90cc404092eb0e7cea21aa4efa0a17c6d9a2cd156d5f9facbc99",
+  "rate": 48000,
+  "end": 11717632,
+  "camera_shots": 16,
+  "scene_objects": 444,
+  "stances": 1297,
+  "stance_samples": 11673,
+  "worst_horizontal_metres": 0.033670000023483096,
+  "p95_horizontal_metres": 0.027724302624926166,
+  "stance_centre_height_range": [
+    0.04659008092168914,
+    0.09057306447693328
+  ],
+  "gallop": [
+    {
+      "begin": 2212074,
+      "end": 2246072,
+      "footfalls": [
+        [
+          2212074,
+          "LH"
+        ],
+        [
+          2216494,
+          "RH"
+        ],
+        [
+          2225673,
+          "LF"
+        ],
+        [
+          2230433,
+          "RF"
+        ]
+      ],
+      "suspension_observed_at": 2242247
+    },
+    {
+      "begin": 2246072,
+      "end": 2280070,
+      "footfalls": [
+        [
+          2246072,
+          "LH"
+        ],
+        [
+          2250492,
+          "RH"
+        ],
+        [
+          2259671,
+          "LF"
+        ],
+        [
+          2264431,
+          "RF"
+        ]
+      ],
+      "suspension_observed_at": 2276245
+    }
+  ]
+}
