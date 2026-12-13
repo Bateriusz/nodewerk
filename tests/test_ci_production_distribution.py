@@ -904,12 +904,12 @@ def test_recipe_release_rejects_resealed_source_bytes_and_wrong_fingerprint(tmp_
 
 def test_production_retirement_never_displaces_newer_active_or_queued_runs(tmp_path):
     workflow = (ROOT / ".github/workflows/production.yml").read_text(encoding="utf-8")
-    assert "group: nodewerk-production-main-${{ github.sha }}" in workflow
-    assert "group: nodewerk-production-${{ github.sha }}-${{ matrix.artifact_key }}" in workflow
+    assert "github.event_name == 'push' && 'main' || format('candidate-{0}', github.run_id)" in workflow
+    assert "group: nodewerk-production-" in workflow and "${{ matrix.artifact_key }}" in workflow
     assert "fail-fast: false" in workflow
     assert workflow.index("id: authorize") < workflow.index("name: Retire only older")
     script = workflow.split("name: Retire only older admitted production pushes", 1)[1].split(
-        "script: |\n", 1)[1].split("\n    - uses: actions/checkout", 1)[0]
+        "script: |\n", 1)[1].split("\n  plan:", 1)[0]
     import textwrap
     # Exercise the actual workflow code with mock API results; no network or publication.
     harness = """
@@ -1019,3 +1019,80 @@ def test_linux_owned_production_shared_replay_exhaustion_cancels_active_groups(t
     assert time.monotonic() - started < 8
     assert all(path.exists() for path in accounts)
     assert not marker.exists() and not published.exists()
+
+
+def _candidate_event(event, tmp_path, monkeypatch, targets, profiles):
+    payload = tmp_path / "candidate.json"
+    payload.write_text(json.dumps({"inputs": {"pr": "234", "source": event["GITHUB_SHA"],
+        "targets": json.dumps(targets), "profiles": json.dumps(profiles)}}), encoding="utf-8")
+    values = {**event, "GITHUB_EVENT_NAME": "workflow_dispatch",
+              "GITHUB_REF": "refs/heads/topic", "GITHUB_EVENT_PATH": str(payload)}
+    for key, value in values.items():
+        monkeypatch.setenv(key, value)
+    return values, payload
+
+
+def test_candidate_plan_and_subset_are_replayed_from_dispatch(event, plan, tmp_path, monkeypatch):
+    selected = plan["targets"][-1]
+    _candidate_event(event, tmp_path, monkeypatch, [selected["id"]], ["UHD", "FHD"])
+    candidate = shipping.make_plan(ROOT)
+    assert candidate["role"] == shipping.CANDIDATE_ROLE and candidate["pr"] == 234
+    assert candidate["source_ref"] == "refs/heads/topic"
+    assert candidate["targets"] == [selected]
+    assert [p["name"] for p in candidate["profiles"]] == ["FHD", "UHD"]
+    assert candidate["matrix"] == {"include": [{"id": selected["id"], "artifact_key": selected["artifact_key"]}]}
+    shipping.validate_plan(candidate, ROOT)
+    changed = deepcopy(candidate)
+    changed["profiles"].append(shipping.PROFILES[1])
+    changed["id"] = shipping.digest({k: v for k, v in changed.items() if k != "id"})
+    with pytest.raises(ValueError, match="exact source"):
+        shipping.validate_plan(changed, ROOT)
+    names = shipping.expected_files(candidate, selected, ROOT)
+    assert any(p.startswith("FHD/") for p in names)
+    assert any(p.startswith("UHD/") for p in names)
+    assert not any(p.startswith(("QHD/", "evidence/QHD/")) for p in names)
+    assert b"Premerge candidate PR #234" in shipping.guide(candidate, selected)
+
+
+@pytest.mark.parametrize("bad_selection", ["empty", "unknown", "duplicate", "case", "fixture", "wrong-profile", "duplicate-profile", "empty-profile"])
+def test_candidate_rejects_bad_selection_before_build(event, plan, tmp_path, monkeypatch, bad_selection):
+    ident = plan["targets"][0]["id"]
+    targets, profiles = [ident], ["FHD"]
+    if bad_selection == "empty": targets = []
+    elif bad_selection == "unknown": targets = ["../escape"]
+    elif bad_selection == "duplicate": targets = [ident, ident]
+    elif bad_selection == "case": targets = [ident.upper()]
+    elif bad_selection == "fixture": targets = ["sample." + rs.FIXTURE]
+    elif bad_selection == "wrong-profile": profiles = ["8K"]
+    elif bad_selection == "duplicate-profile": profiles = ["FHD", "FHD"]
+    elif bad_selection == "empty-profile": profiles = []
+    _candidate_event(event, tmp_path, monkeypatch, targets, profiles)
+    with pytest.raises(ValueError):
+        shipping.make_plan(ROOT)
+
+
+def test_candidate_film_build_does_not_link_unselected_extents(event, plan, tmp_path, monkeypatch):
+    from ci import release_inputs
+    target = next(t for t in plan["targets"] if t["kind"] == "film")
+    _candidate_event(event, tmp_path, monkeypatch, [target["id"]], ["FHD"])
+    candidate = shipping.make_plan(ROOT)
+    out, work = tmp_path / "out", tmp_path / "work"
+    out.mkdir(); work.mkdir()
+    shipping.stage_sources(ROOT, target, out)
+    monkeypatch.setattr(shipping, "read_film", lambda *_: None)
+    monkeypatch.setattr(shipping, "pe_imports", lambda *_: ["kernel32.dll"])
+    monkeypatch.setattr(release_inputs, "configuration", lambda *_: {"test": "same-config"})
+    calls = []
+
+    def run(command, **kwargs):
+        calls.append(command[command.index("--render-profile") + 1])
+        player = Path(command[4])
+        player.write_bytes(b"codec-only-placeholder")
+        exported = player.with_suffix(".export")
+        exported.mkdir()
+        (exported / "film.nwp").write_bytes(b"codec-only-placeholder")
+        (exported / "composition.json").write_text("{}")
+    profiles, _ = shipping.build_film(ROOT, candidate, target, out, work,
+                                      tmp_path / "dxc.exe", run_export=run)
+    assert calls == ["1080p"] and list(profiles) == ["FHD"]
+    assert not (out / "QHD").exists() and not (out / "UHD").exists()
