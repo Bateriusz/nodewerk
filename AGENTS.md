@@ -60,3 +60,7 @@ These requirements take effect when the project owner explicitly accepts the
 final adoption revision and it is merged to `main`. No further activation is
 required; until both conditions are met, the existing instructions apply.
 See [adoption and applicability](docs/engineering-process.md#adoption-and-applicability).
+
+### Focused PR validation
+
+Use the neutral PR Focused Tests dispatcher and the disposable namespaces defined in [the CI design contract](docs/ci/design-contract.md). Never merge a task-specific pipeline or disposable proof helper. Retain reusable regression tests, clean temporary paths before final qualification, and use the exact-head/base owner-authorized infrastructure route for shared CI changes. The final integration verdict remains independent of focused evidence.

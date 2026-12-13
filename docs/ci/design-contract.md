@@ -155,7 +155,7 @@ under the [engineering process](../engineering-process.md#adoption-and-applicabi
   multi-group configurations require separate qualification before claiming
   effective allocation. Two reviewed independent harness shards use exactly
   the detected worker count and the same strict xdist collection/result audit
-  as Linux. Arbitrary focused Windows selectors, unclassified residual native
+  as Linux. Unclassified focused Windows selectors, unclassified residual native
   tests and shared-toolchain/WARP tests retain their serial owner until proven
   isolated; build subprocesses within those serial owners can use the runner
   budget. Keep the failed NW-53 Windows observation and obtain a fresh hosted
@@ -677,3 +677,13 @@ exact artifact evidence; chat history alone is not a persistent instruction.
 The draft-specific NW-55 measurement and containment experiment remains in [PR #221](https://github.com/Bateriusz/nodewerk/pull/221); the additional short/full start004 qualification candidate remains in [PR #219](https://github.com/Bateriusz/nodewerk/pull/219) and the pre-refactor #222 history. Neither adds a mandatory integration gate or an experimental workflow to the unified CI. The original source-bound historical proof scripts and qualification/redelivery routes retain their stock behavior. General stage timing, failure attribution, adaptive CPU/RAM budgets and the non-gating attempt report remain part of CI. Do not copy a production-specific measurement or timing envelope into the normal engine contract.
 
 Windows harness isolation is cross-runner: 23 + 12 fixture-control nodes run separately and the residual 10 with native proofs. Preserve exact collection, outcomes, permitted skip, negative controls and JUnit/audit on each owner. New unclassified nodes stay with the residual owner. Preserve the Linux CPU-sized portable execution contract. Measure critical path, queue, provisioning, allocation and runner-minutes before claiming speedup.
+
+### Disposable focused-test lifecycle (NW-56)
+
+PR Focused Tests is a diagnostic environment for the current authenticated PR head, not a second integration suite. Keep the shared workflow neutral. Select existing pytest files or node IDs via dispatch data; never add a branch-, PR-, or task-specific workflow or job to the shared template. Temporary validation-only helpers may live under `tests/pr_focused/`, `tools/ci/pr_focused/`, `ci/pr-focused/` or `.github/pr-focused/` on the working branch. Remove these paths before the final head is submitted; retain genuinely reusable regression tests in their normal test locations. Record evidence with the tested SHA, run/attempt, selectors and outcome. Evidence from a discarded head does not establish integration acceptance of the final head.
+
+Use the reviewed workload registry in `ci/focused-workloads.v1.json` for explicitly isolated Windows workloads. Only an unchanged reviewed workload or an exact owner-authorized infrastructure candidate can select the isolated route; all other Windows selections keep their conservative serial owner. CPU-only admitted workloads require no native SDK bootstrap. Size workers and build children to the runner allocation, and serialize shared mutable state and contentious WARP. Never make a one-off proof a permanent admission rule.
+
+The base-trusted PR Focused Merge Guard compares the exact prospective merge tree against its current base, without checking out or running candidate code. Disposable paths must be absent. Changes to protected CI infrastructure require owner authorization of the exact head/base pair via the repository variable `NW_CI_INFRASTRUCTURE_APPROVALS` (JSON array of `head_sha:base_sha` strings). This is not a PR label or self-approval. A change to either SHA invalidates the authorization. An administrator must enable the `pr-focused-merge-guard` required status check and strict up-to-date branch protection on main after the initial trusted workflow adoption; an unconfigured status is not a merge gate. Do not remove the required status to admit an ordinary PR. No after-merge cleanup is a substitute for this pre-merge gate. Retain the existing ci-verdict requirement and final review.
+
+Measure the actual hosted result (including tool acquisition, execution, receipts, and retirement) before claiming a speedup or promoting an isolation class. The NW-56 smoke selectors demonstrate the generic process-control and private-scratch interfaces; hosted qualification of the new route is still required.

@@ -353,3 +353,7 @@ CI instructions together. Update `AGENTS.md`, the design contract, preflight,
 routing and ADR entry points to describe the actual behavior. Adoption occurs
 with the owner's final acceptance and integration, not while this proposal is
 still a draft. Until then, main's existing CI remains authoritative.
+
+### Focused environment retirement
+
+The shared workflow is a stable dispatcher, not a storage location for per-PR job definitions. Select tests by authenticated dispatch inputs, place validation-only helpers in the disposable namespaces, and remove those helpers before final integration. The independent base-trusted PR Focused Merge Guard rejects residual temporary paths and unapproved protected infrastructure changes. See [CI design contract](design-contract.md) for owner authorization and required-status bootstrap. Do not use the guard as a substitute for ci-verdict or final review.

@@ -30,10 +30,13 @@ struct RasterPart {
 bool ReadRasterPartTable(const ParameterRecord& parameter, std::uint32_t& table,
                          std::vector<RasterPart>& parts) {
     const auto& value = parameter.value;
-    if (value.size() < 16u || ReadU32(value.data()) != 0x32545052u || ReadU32(value.data() + 4u) != 1u) return false;
+    const bool grouped = parameter.type == kRasterGroupedPartsType;
+    if (!IsRasterPartsType(parameter.type) || value.size() < 16u ||
+        ReadU32(value.data()) != (grouped ? 0x33545052u : 0x32545052u) || ReadU32(value.data() + 4u) != 1u) return false;
     const auto count = ReadU32(value.data() + 8u);
     table = ReadU32(value.data() + 12u);
-    if (!table || !count || count > 8u || value.size() != 16u + 64u * count ||
+    if (!table || !count || count > 8u || (grouped && (count < 2u || count > 4u || parameter.parameter_id != table)) ||
+        value.size() != 16u + 64u * count ||
         parameter.name != "nw.buffer.init." + std::to_string(table) || parameter.phase != "initialization" ||
         parameter.component_count != value.size() / 4u || parameter.timeline_start_frame || parameter.timeline_end_frame ||
         parameter.timeline_step || parameter.timeline_interpolation != "none") return false;
@@ -42,6 +45,15 @@ bool ReadRasterPartTable(const ParameterRecord& parameter, std::uint32_t& table,
         for (std::size_t i = 0u; i < words.size(); ++i) words[i] = ReadU32(value.data() + 16u + 64u * row + 4u * i);
         parts.push_back({words[0], words[1], words[2], words[3], words[4], words[5], words[6], words[7],
                          words[8], words[9], words[10], words[11], words[12], words[13], words[14], words[15]});
+    }
+    if (grouped) {
+        std::array<std::uint32_t, 2u> groups{};
+        std::uint32_t previous = 0u;
+        for (const auto& part : parts) {
+            if (part.reserved > 1u || part.reserved < previous || ++groups[part.reserved] > 2u) return false;
+            previous = part.reserved;
+        }
+        if (!groups[0] || !groups[1]) return false;
     }
     return true;
 }

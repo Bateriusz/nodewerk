@@ -1,0 +1,27 @@
+{
+  "schema": "nodewerk-focused-workloads-v1",
+  "workloads": [
+    {
+      "mode": "isolated-cpu",
+      "nodes": [
+        "tests/focused_windows_bounded_build_smoke.py::test_explicit_nw56_windows_process_control",
+        "tests/focused_windows_bounded_build_smoke.py::test_private_focused_worker_scratch"
+      ],
+      "inputs": [
+        "tests/focused_windows_bounded_build_smoke.py",
+        "tools/ci/bounded_build.py",
+        "tools/ci/bounded_build_smoke.py",
+        "tools/ci/runner_budget.py",
+        "tools/ci/portable_cpu.py",
+        "tools/ci/portable_lane.py",
+        "tools/ci/portable_xdist.py",
+        "tools/ci/development.py",
+        "ci/portable-pytest-requirements.txt",
+        "tests/conftest.py",
+        "conftest.py",
+        "pyproject.toml",
+        "pytest.ini"
+      ]
+    }
+  ]
+}

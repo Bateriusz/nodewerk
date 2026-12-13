@@ -2,11 +2,14 @@
 import json
 import os
 from pathlib import Path, PurePosixPath
+from queue import Queue
 import re
 import shutil
 import subprocess
 import sys
 import textwrap
+from threading import Thread
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -71,6 +74,90 @@ def test_focused_executes_selected_nodes_and_ignores_ambient_options(test_root):
     assert record["collected"] == ["tests/test_small.py::test_ok"]
     assert record["results"] == {"tests/test_small.py::test_ok": {
         "setup": "passed", "call": "passed", "teardown": "passed"}}
+
+
+def test_windows_focused_streams_owned_child_before_exit(test_root):
+    (test_root / "work.py").write_text(textwrap.dedent("""\
+        from pathlib import Path
+        import sys
+        import time
+
+        print("child before release", flush=True)
+        while not Path("continue").exists():
+            time.sleep(.025)
+        print("child after release", file=sys.stderr, flush=True)
+        """), encoding="utf-8")
+    (test_root / "tests/test_small.py").write_text(textwrap.dedent("""\
+        from pathlib import Path
+        import subprocess
+        import sys
+        import time
+        import pytest
+        import focused_native_setup as setup
+
+        def test_ok():
+            root = Path.cwd()
+            expires = time.monotonic() + 15
+            work = setup.guard.Deadline(expires - 2, "focused test work")
+            cleanup = setup.guard.Deadline(expires, "focused test retirement")
+            setup.setup_command(work, cleanup, [sys.executable, "work.py"], cwd=root, log=root / "ready.log")
+            with pytest.raises(subprocess.TimeoutExpired):
+                setup.setup_command(work, cleanup, [sys.executable, "-c", "import time; time.sleep(30)"],
+                                    cwd=root, log=root / "slow.log", timeout=.3)
+            setup.setup_command(work, cleanup, [sys.executable, "-c", "raise SystemExit(17)"],
+                                cwd=root, log=root / "failed.log")
+        """), encoding="utf-8")
+    code = textwrap.dedent("""\
+        import os, sys
+        from pathlib import Path
+        from types import SimpleNamespace
+        sys.path.insert(0, os.environ["DEVELOPMENT_MODULE"])
+        import development
+        development.sys = SimpleNamespace(platform="win32")
+        root = Path.cwd()
+        raise SystemExit(development.focused(["tests/test_small.py::test_ok"], root / "out",
+                                             {"role": "focused-tests"}, root))
+        """)
+    with subprocess.Popen([sys.executable, "-c", code], cwd=test_root, stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                          env={**os.environ, "DEVELOPMENT_MODULE": str(ROOT / "tools/ci")}) as process:
+        lines = Queue()
+
+        def collect():
+            for line in process.stdout:
+                lines.put(line.rstrip())
+            lines.put(None)
+
+        reader = Thread(target=collect, daemon=True)
+        reader.start()
+        observed = []
+        deadline = time.monotonic() + 20
+        try:
+            while True:
+                line = lines.get(timeout=max(.01, deadline - time.monotonic()))
+                if line is None:
+                    break
+                observed.append(line)
+                if line == "[ready] child before release" and not (test_root / "continue").exists():
+                    assert process.poll() is None
+                    (test_root / "continue").touch()
+            code = process.wait(timeout=2)
+        finally:
+            if process.poll() is None:
+                process.kill()
+            reader.join(timeout=2)
+        assert code == 1, observed
+    assert any(line.startswith("START focused ready") for line in observed)
+    assert "[ready] child before release" in observed and "[ready] child after release" in observed
+    assert any(line.startswith("END focused ready") and "exit=0" in line for line in observed)
+    assert any(line.startswith("FAIL focused slow") and "reason=timeout" in line for line in observed)
+    assert any(line.startswith("FAIL focused failed") and "exit=17" in line for line in observed)
+    command, *evidence = (test_root / "ready.log").read_text(encoding="utf-8").splitlines()
+    assert json.loads(command) == [sys.executable, "work.py"]
+    assert evidence == ["child before release", "child after release"]
+    receipt = json.loads((test_root / "out/focused-receipt.json").read_text(encoding="utf-8"))
+    assert receipt["collected"] == ["tests/test_small.py::test_ok"]
+    assert receipt["results"]["tests/test_small.py::test_ok"]["call"] == "failed"
 
 
 @pytest.mark.parametrize("source", [
@@ -257,7 +344,13 @@ def _guard(workflow, pr=None, **changes):
 const data = JSON.parse(process.env.PROBE_DATA);
 const context = data.context;
 const github = {rest: {pulls: {get: async () => ({data: data.pr})}, repos: {getCommit: async () => ({data: data.main})}}};
-const core = {setOutput: (key, value) => process.stdout.write(value)};
+const core = {setOutput: (key, value) => {
+  if (key === 'identity') process.stdout.write(value);
+  else if (key === 'infra_approved' && typeof value === 'boolean') {
+    if (process.env.PROBE_APPROVAL) process.stderr.write(String(value));
+  }
+  else if (key !== 'started' || !/^[0-9]{13}$/.test(value)) throw new Error('unexpected authorization output');
+}};
 try { await (async () => { SCRIPT })(); }
 catch (error) { process.stderr.write(error.message); process.exitCode = 1; }
 """.replace("SCRIPT", script)
@@ -334,23 +427,53 @@ def test_windows_focused_restores_stock_selection_and_serial_entry(test_root, mo
 def test_windows_focused_workflow_preserves_auth_validation_and_stock_commands():
     workflow = _workflow("pr-focused-tests.yml")
     assert workflow.index("id: authorize") < workflow.index("uses: actions/checkout")
-    assert workflow.index("development.py select") < workflow.index("uses: ./.github/actions/windows-build")
-    assert "if: inputs.runner == 'windows'" in workflow.split(
-        "uses: ./.github/actions/windows-build", 1)[1].split("    - name:", 1)[0]
+    assert workflow.index("development.py select") < workflow.index("development.py classify")
+    assert workflow.index("development.py classify") < workflow.index("uses: ./.github/actions/windows-build")
+    assert "steps.workload.outputs.mode != 'isolated-cpu'" in workflow
+    assert "steps.workload.outputs.mode == 'native-serial'" in workflow
+    assert "steps.workload.outputs.mode == 'isolated-native'" in workflow
+    assert "python -m pip install -r ci/portable-pytest-requirements.txt" in workflow
     assert "continue-on-error" not in workflow
-    assert "python -m pip install pytest" in workflow.split(
-        "Install the Windows serial test runner", 1)[1].split("    - name:", 1)[0]
-    steps = workflow.split("    - name: Execute only the explicitly selected Windows tests", 1)[1]
-    serial = steps.split("    - name:", 1)[0]
-    assert "if: inputs.runner == 'windows'" in serial
-    assert 'run: python tools/ci/development.py focused --tests-json "$FOCUSED_TESTS_JSON" --output build/pr-focused' in serial
-    parallel = workflow.split("    - name: Execute only the explicitly selected Linux tests", 1)[1].split(
-        "    - name:", 1)[0]
-    assert "if: inputs.runner == 'ubuntu'" in parallel and "focused --hosted-workers" in parallel
-    for arm in (serial, parallel):
-        assert "NW_CI_CONTEXT: ${{ steps.authorize.outputs.identity }}" in arm
+    assert workflow.count("focused --hosted-workers") == 2
+    assert "development.py validate-evidence --output build/pr-focused" in workflow
+    assert "steps.focused_evidence.outcome == 'success'" in workflow
+    assert "!build/pr-focused/evidence/**/.git/**" in workflow
+    assert "test_real_windows_spatial_studio_export_and_native_reader" not in workflow
+    assert "NW_CI_INFRASTRUCTURE_APPROVALS" in workflow
     assert _guard("pr-focused-tests.yml", SELECTED_RUNNER="windows").returncode == 0
     assert _guard("pr-focused-tests.yml", SELECTED_RUNNER="windows", EXPECTED_SOURCE="c" * 40).returncode != 0
+    result = _guard("pr-focused-tests.yml", PROBE_APPROVAL="true",
+                    APPROVED_HEAD_BASES=json.dumps(["a" * 40 + ":" + "b" * 40]))
+    assert result.returncode == 0 and result.stderr == "true"
+    result = _guard("pr-focused-tests.yml", PROBE_APPROVAL="true",
+                    APPROVED_HEAD_BASES=json.dumps(["a" * 40 + ":" + "c" * 40]))
+    assert result.returncode == 0 and result.stderr == "false"
+    assert _guard("pr-focused-tests.yml", APPROVED_HEAD_BASES='["invalid"]').returncode != 0
+
+
+def test_focused_workload_requires_reviewed_exact_selection_and_unchanged_inputs(tmp_path, monkeypatch):
+    node = "tests/test_small.py::test_ok"
+    registry = json.dumps({"schema": "nodewerk-focused-workloads-v1", "workloads": [
+        {"mode": "isolated-cpu", "nodes": [node], "inputs": ["tests/test_small.py"]}]})
+    identity = {"base_sha": "b" * 40}
+    changed = []
+    monkeypatch.delenv("NW_CI_FOCUSED_APPROVED", raising=False)
+    monkeypatch.setattr(dev, "git", lambda root, *args: registry if args[0] == "show" else "\0".join(changed))
+    assert dev.focused_workload(tmp_path, identity, [node], "windows") == "isolated-cpu"
+    assert dev.focused_workload(tmp_path, identity, ["tests/test_small.py"], "windows") == "native-serial"
+    assert dev.focused_workload(tmp_path, identity, [node, "tests/test_other.py::test_x"], "windows") == "native-serial"
+    changed.append("tests/test_small.py")
+    assert dev.focused_workload(tmp_path, identity, [node], "windows") == "native-serial"
+
+
+def test_focused_evidence_rejects_unapproved_hidden_paths(tmp_path):
+    evidence = tmp_path / "evidence"
+    evidence.mkdir()
+    (evidence / ".gitattributes").write_text("* text=auto")
+    dev.validate_focused_evidence(tmp_path)
+    (evidence / ".env").write_text("not for artifacts")
+    with pytest.raises(ValueError, match="hidden"):
+        dev.validate_focused_evidence(tmp_path)
 
 
 def test_windows_focused_cli_invalid_selector_or_role_cannot_start_pytest(test_root, monkeypatch):

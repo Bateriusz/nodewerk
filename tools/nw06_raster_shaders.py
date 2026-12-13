@@ -108,11 +108,28 @@ uint Pack(uint4 code){return code.x|(code.y<<8u)|(code.z<<16u)|(code.w<<24u);}
 """
 
 
-def image(scene,index):
+_SIGNED_FADE="""int4 Fade64(int4 old,int4 target,uint fade){
+    int halfFade=int(fade>>1u);
+    int toward=clamp(halfFade,-32768,32767);
+    int away=clamp(32768-halfFade,-32768,32767);
+    int4 words=((old*away)>>16)+((target*toward)>>16);
+    // Reproduce packed signed sixteen-bit addition and left shift.
+    return ((words*2+32768)&65535)-32768;
+}
+uint Pack(uint4 code){return code.x|(code.y<<8u)|(code.z<<16u)|(code.w<<24u);}
+"""
+
+
+def image(scene,index, *, image_slot=7):
     tex=scene.textures[index];w,h=tex["width"],tex["height"]
+    signed = tex.get("signed_lanes", False)
+    lane = "int4" if signed else "uint4"
+    coverage_max = "131072.0" if signed else "65536.0"
     metadata=[];body=[]
     for li,layer in enumerate(tex["layers"]):
         rgba=u(tuple(x<<7 for x in layer["rgba8"]))
+        if signed:
+            rgba = f"int4({rgba})"
         if layer["type"]=="glow_rect":
             # Every arithmetic boundary stays binary32 in the emitted kernel.
             body.append(f"""{{
@@ -125,7 +142,7 @@ def image(scene,index):
         if(a>0.0){{
             precise float exponent=0.25/{f(layer['power'] or 2**-16)};
             precise float coverage=pow(saturate(a),exponent)*{f(layer['alpha']*65536)};
-            uint factor=(uint)round(clamp(coverage,0.0,65536.0));
+            uint factor=(uint)round(clamp(coverage,0.0,{coverage_max}));
             color=Fade64(color,{rgba},factor);
         }}
     }}""")
@@ -164,15 +181,24 @@ def image(scene,index):
         uint coverage=(covered*255u+8u)/16u;
         color=Fade64(color,{rgba},coverage*257u);
     }}""")
-    return _HEADER+f"RWBuffer<uint> Image : register(u{7+index});\n"+_FADE+"".join(metadata)+_THREAD+f"""void RasterImageCS(uint3 id:SV_DispatchThreadID){{
+    base = u(tuple(x << 7 for x in tex["base_rgba8"]))
+    packed = "color>>7u"
+    if signed:
+        base = f"int4({base})"
+        packed = "uint4(color>>7)&255u"
+    if "gradient_noise2d" in tex:
+        import nw06_raster_noise
+        metadata.insert(0, nw06_raster_noise.hlsl(tex))
+        base = "GradientNoiseBase(pixel)"
+    return _HEADER+f"RWBuffer<uint> Image : register(u{image_slot+index});\n"+(_SIGNED_FADE if signed else _FADE)+"".join(metadata)+_THREAD+f"""void RasterImageCS(uint3 id:SV_DispatchThreadID){{
     uint i=id.x;if(i>={w*h}u)return;uint2 pixel=uint2(i%{w}u,i/{w}u);
-    uint4 color={u(tuple(x<<7 for x in tex['base_rgba8']))};
-    """+"\n    ".join(body)+"\n    Image[i]=Pack(color>>7u);\n}\n"
+    {lane} color={base};
+    """+"\n    ".join(body)+f"\n    Image[i]=Pack({packed});\n}}\n"
 
 
-def mip(scene,index,level):
+def mip(scene,index,level, *, image_slot=7):
     layout=mip_layout(scene.textures[index]);offset,w,h=layout[level];prior,pw,ph=layout[level-1]
-    return _HEADER+f"RWBuffer<uint> Image : register(u{7+index});\n"+_THREAD+f"""void RasterMipCS(uint3 id:SV_DispatchThreadID){{
+    return _HEADER+f"RWBuffer<uint> Image : register(u{image_slot+index});\n"+_THREAD+f"""void RasterMipCS(uint3 id:SV_DispatchThreadID){{
     uint i=id.x;if(i>={w*h}u)return;uint2 p=uint2(i%{w}u,i/{w}u)*2u;
     uint4 total=0;
     for(uint y=0u;y<2u;++y)for(uint x=0u;x<2u;++x){{
@@ -190,6 +216,15 @@ _INTERPOLANTS="""struct RasterVarying {
     float4 position:SV_Position;
     float2 uv0:TEXCOORD0;float3 color0:COLOR0;
     float2 uv1:TEXCOORD1;float3 color1:COLOR1;
+};
+"""
+
+
+_GROUP_INTERPOLANTS="""struct RasterGroupVarying {
+    float4 position:SV_Position;
+    float2 uv:TEXCOORD0;
+    float3 diffuse:COLOR0;
+    float3 specular:COLOR1;
 };
 """
 
@@ -261,9 +296,14 @@ RasterVarying RasterVS(RasterVertex input){
     """+"\n    ".join(materials)+"\n    return outv;\n}\n"
 
 
-def pixel(scene,index):
+def pixel(scene,index, *, grouped=False):
     texture=scene.textures[index];layout=mip_layout(texture);max_level=len(layout)-1
-    return _HEADER+f"Buffer<uint> Image:register(t{index});\n"+_INTERPOLANTS+array("uint3","Mips",(u(row) for row in layout))+f"""
+    slot = 0 if grouped else index
+    varyings = _GROUP_INTERPOLANTS if grouped else _INTERPOLANTS
+    varying_type = "RasterGroupVarying" if grouped else "RasterVarying"
+    uv = "input.uv" if grouped else f"input.uv{index}"
+    color = "texel.rgb*input.diffuse+input.specular" if grouped else f"texel.rgb*input.color{index}"
+    return _HEADER+f"Buffer<uint> Image:register(t{slot});\n"+varyings+array("uint3","Mips",(u(row) for row in layout))+f"""
 float4 Decode(uint code){{return float4(uint4(code,code>>8u,code>>16u,code>>24u)&255u)/255.0;}}
 float4 Bilinear(float2 wrapped,uint level){{
     uint3 mip=Mips[level];precise float2 p=wrapped*float2(mip.yz)-0.5;
@@ -277,8 +317,8 @@ float4 Bilinear(float2 wrapped,uint level){{
     precise float4 top=c00+(c10-c00)*fraction.x,bottom=c01+(c11-c01)*fraction.x;
     return top+(bottom-top)*fraction.y;
 }}
-float4 RasterPS(RasterVarying input):SV_Target{{
-    float2 uv=input.uv{index};bool valid=all(isfinite(uv))&&all(abs(uv)<=4096.0);
+float4 RasterPS({varying_type} input):SV_Target{{
+    float2 uv={uv};bool valid=all(isfinite(uv))&&all(abs(uv)<=4096.0);
     float2 safeUV=valid?uv:float2(0,0);
     // Derivatives execute uniformly even when a neighboring UV is invalid.
     precise float2 dx=ddx(safeUV)*float2({texture['width']},{texture['height']});
@@ -291,7 +331,7 @@ float4 RasterPS(RasterVarying input):SV_Target{{
     uint lo=(uint)floor(lod),hi=min(lo+1u,{max_level}u);
     float4 a=Bilinear(wrapped,lo),b=Bilinear(wrapped,hi);
     precise float4 texel=a+(b-a)*(lod-float(lo));
-    return float4(texel.rgb*input.color{index},1);
+    return float4({color},1);
 }}
 """
 

@@ -4,6 +4,7 @@
   "docs_patterns": [
     "README.md",
     "fixtures/whole_film/README.md",
+    "fixtures/nw06/retained-sampled-recipe/README.md",
     "AGENTS.md",
     "docs/**/*.md",
     "docs/*.md",
@@ -64,6 +65,7 @@
         "shaders/fixture*",
         "fixtures/graphs/**",
         "fixtures/nw06/retained-sampled/*.nwgraph",
+        "fixtures/nw06/retained-sampled-recipe/*.nwgraph",
         "fixtures/nw06/retained-sampled/sampled-controls.json",
         "fixtures/nw06/raster-lighting/**",
         "fixtures/nw06/raster-spatial/**",

@@ -82,7 +82,7 @@ job graph. Record the following in the PR before hosted qualification:
   [capacity and qualification rules](design-contract.md#portable-pytest-capacity-and-qualification).
   Observe the actual Linux hosted allocation and launch count and verify that
   Windows allocation, worker count and exact reviewed independent harness
-  selection; retain the serial shared/native owners and selector surface.
+  selection; admit reviewed isolated Windows workloads and retain serial shared/native owners and the selector surface.
   Verify the detected build budget in every current runner, including nested
   pytest children and explicit benchmark pairs. Exercise restricted,
   unsupported and nested-process cases, deterministic complete partitioning,
@@ -167,3 +167,10 @@ See [AGENTS.md](../../AGENTS.md) and [Product CI](../architecture/0011-product-c
   observed resource allocation on comparable real hosted runs. Verify new
   split owners do not repeat proof execution or add an unnecessary global
   barrier. Offline controls are not hosted qualification or measured speedup.
+
+### Focused lifecycle gate
+
+- [ ] The focused workload is selected through the neutral template; any isolation admission comes from the reviewed registry, not a task-specific workflow branch.
+- [ ] Temporary focused-only paths are absent from the prospective final merge tree; reusable regression tests remain.
+- [ ] Any infrastructure delta has exact head/base owner authorization, the base-trusted required guard is configured, and the final candidate has its own integration verdict.
+- [ ] Hosted timing and cleanup evidence support any claimed speedup; unqualified work is not reported as passed.

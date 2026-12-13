@@ -372,3 +372,7 @@ control detected a real defect, cost needless work, or failed to resolve
 ownership, and propose the smallest update. Changing normative governance
 requires explicit owner adoption; neither a retrospective finding nor this
 process authorizes a follow-up issue or implementation on its own.
+
+### Focused validation and integration handoff
+
+Apply the disposable focused-test lifecycle in [CI design contract](ci/design-contract.md). The author removes temporary validation-only paths before final qualification; the coordinator checks the clean prospective merge tree and verifies the required guard status alongside ci-verdict. Permanent regression tests follow the normal ownership route. Shared CI changes require explicit exact-head/base owner authorization, and no task-specific workflow is retained on main. An owner-authorized exception to intermediate review does not itself constitute final acceptance.

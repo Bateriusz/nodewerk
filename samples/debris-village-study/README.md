@@ -14,11 +14,17 @@ dependencies, runtime forks, optional vendor feature, or media files.
 
 ## Retained red and clothing facades
 
-`retained-facades.nwgraph` is the full editable RDL2 child for source event
+`retained-facades.nwgraph` is the full editable RDL4 child for source event
 109/root 9991 at beats [1136,1184). It keeps the red producer and adds the actual
 clothing producer and its separate fragment receiver. The renderer
-`nw.render.retained_passes@8.0.0` selects data-backed geometry for ordinary
-initialization. The original RDL1 source bytes are retained in
+`nw.render.retained_passes@9.0.0` selects data-backed geometry for ordinary
+initialization. Clothing material 15704 uses the 64×64 procedural pattern
+15720 → 15735 → 15762. Four placements across prototypes 15969, 16040 and
+16111 sample UV0 with clamp addressing and 4× anisotropic filtering. The
+unlit multiply-by-two pass reads depth without writing it, before the darken
+ranges. The producer applies HSCB and builds the mip chain before material
+9985 consumes the finished clothing image. Material 15709 stays flat.
+The original RDL1 source bytes are retained in
 `fixtures/nw06/retained-clothing/full-red-v1.nwgraph`. This compatibility fixture
 is separate from the shipped master and its declared child inventory.
 
@@ -54,7 +60,7 @@ range; the four camera phases each draw both owned receiver ranges.
 The retained child occupies the unchanged terminal interval
 **[5,170,713, 5,875,810)** and lasts **705,097 ticks**. All sixteen earlier child
 files, cue times and the silent score's bytes and endpoint remain unchanged by
-the clothing addition. The master changes only its terminal production path.
+the clothing addition. The material edit changes only the terminal child. The master stays byte-identical.
 The source-selected `retained_level0` output view remains restricted to 512×512;
 selecting image 0 or 1 still executes the same producer and receiver package.
 See the [editable retained operator contract](../../docs/nw06-retained-images.md).
@@ -112,9 +118,10 @@ and bytes remain unchanged.
 
 Seven rows are copied unchanged from red: 15706, 31212, 35365, 40716, 42000, 42232 and
 42253. The following 13 rows are the approved additional palette. Colors are
-exact 8-bit fractions of 255; modulation is 0. Period is `(1/8,1/16)` except 41956,
-which uses `(1,1/8)`. Cutout and darken use their respective existing states;
-all other rows are opaque.
+exact 8-bit fractions of 255. For procedural rows, modulation is zero and
+period is `(1/8,1/16)` except 41956, which uses `(1,1/8)`. Row 15704 uses the
+base and rectangle colors in the sampled image. Cutout, sampled and darken
+use their separate states. The other rows are opaque.
 
 | Material | Pattern | Color0 | Color1 |
 | ---: | --- | --- | --- |
@@ -123,7 +130,7 @@ all other rows are opaque.
 | 12260 | brick | `#8b8274` | `#514c46` |
 | 12262 | brick | `#948b7c` | `#514c46` |
 | 12269 | brick | `#7b756c` | `#514c46` |
-| 15704 | flat | `#c4c0af` | `#c4c0af` |
+| 15704 | sampled, multiply by two | `#282c30` | `#808080` |
 | 15709 | flat | `#a5a18e` | `#a5a18e` |
 | 31100 | flat | `#66645c` | `#66645c` |
 | 31613 | flat | `#59564f` | `#59564f` |
@@ -138,33 +145,63 @@ literal adapted range order is:
 | Draw | Material | Source pass | First index/vertex | Count |
 | ---: | ---: | ---: | ---: | ---: |
 | 0 | 31613 | 0 | 0 | 36 |
-| 1 | 15704 | 8 | 36 | 900 |
-| 2 | 12262 | 8 | 936 | 1,152 |
-| 3 | 15706 | 8 | 2,088 | 2,016 |
-| 4 | 12269 | 8 | 4,104 | 864 |
-| 5 | 12260 | 8 | 4,968 | 864 |
-| 6 | 38677 | 0 | 5,832 | 528 |
-| 7 | 42000 | 4 | 6,360 | 2,616 |
-| 8 | 35365 | 0 | 8,976 | 4,944 |
-| 9 | 38688 | 0 | 13,920 | 150 |
-| 10 | 12050 | 0 | 14,070 | 288 |
-| 11 | 31212 | 0 | 14,358 | 144 |
-| 12 | 15709 | 8 | 14,502 | 6 |
-| 13 | 31100 | 8 | 14,508 | 3,168 |
-| 14 | 11652 | 8 | 17,676 | 96 |
-| 15 | 40716 | 3 | 17,772 | 702 |
-| 16 | 41956 | 8 | 18,474 | 192 |
+| 1 | 12262 | 8 | 36 | 1,152 |
+| 2 | 15706 | 8 | 1,188 | 2,016 |
+| 3 | 12269 | 8 | 3,204 | 864 |
+| 4 | 12260 | 8 | 4,068 | 864 |
+| 5 | 38677 | 0 | 4,932 | 528 |
+| 6 | 42000 | 4 | 5,460 | 2,616 |
+| 7 | 35365 | 0 | 8,076 | 4,944 |
+| 8 | 38688 | 0 | 13,020 | 150 |
+| 9 | 12050 | 0 | 13,170 | 288 |
+| 10 | 31212 | 0 | 13,458 | 144 |
+| 11 | 15709 | 8 | 13,602 | 6 |
+| 12 | 31100 | 8 | 13,608 | 3,168 |
+| 13 | 11652 | 8 | 16,776 | 96 |
+| 14 | 40716 | 3 | 16,872 | 702 |
+| 15 | 41956 | 8 | 17,574 | 192 |
+| 16 | 15704 | 8 | 17,766 | 900 |
 | 17 | 42253 | 0 | 18,666 | 7,848 |
 | 18 | 42232 | 8 | 26,514 | 1,404 |
 | 19 | 42253 | 8 | 27,918 | 192 |
 | 20 | 42235 | 8 | 28,110 | 96 |
 
-The adapted states are opaque through row 14, cutout for 15/16, and darken for
-17–20. Rows retain the approved single clear, depth and blend rules. Source
+The adapted states are opaque through row 13, cutout for 14/15, sampled for 16,
+and darken for 17–20. Rows retain the approved single clear, depth and blend rules. Source
 material 42253 deliberately occurs in two separately owned source-pass ranges.
 The focused portable source tests check these ranges, literal palette values,
 red geometry preservation, selected Multiply2 choices, masked UV 31092, the
 projected bends and the post-UV receiver transform.
+
+### Explicit sampled material check
+
+For #211, select only
+`tests/test_nw06_retained_sampled_recipe_source.py::test_material_receiver_windows`
+in Windows PR Focused Tests at the full current head. The four standalone
+versions preserve the actual clothing geometry. The two producer views show
+the 512×512 base level. The receiver views use a 320×180 canvas and a
+320×160 viewport starting at y=10. The control sets only the two pattern
+RGB triples to zero. A successful observation requires all 94 INIT dispatches
+after the material edit and byte-identical hot and cold control frames.
+
+Before offline verification, obtain the immutable artifact ID, REST metadata
+and ZIP from the exact approved GitHub Actions run and attempt. Compare the
+run, head, base and service archive digest with the independent review record.
+On the same source tree, give the verifier the service SHA-256 without the
+`sha256:` prefix and a fresh output directory.
+
+```sh
+python tools/ci/debris_material_verify.py --run "$RUN" --attempt "$ATTEMPT" \
+  --artifact "$ARTIFACT" --head "$HEAD_SHA" --base "$BASE_SHA" \
+  --digest "$ZIP_SHA256" --metadata artifact.json --zip focused.zip \
+  --output out/material-readback
+```
+
+The receiver checks 880 actual shader slots against 143 independently
+compiled programs. A valid alternate WorkCS in a private receiver copy must
+fail that same comparison. The standalone check leaves full-film verification
+at 1080p, 1440p and 2160p to Production Demos. Physical startup, sustained
+playback and fidelity review remain open under #111.
 
 ### Existing v1 red-only native control
 
@@ -843,7 +880,7 @@ source-driven groups, not a cut-only sequence or an implied missing shot:
 | [1036,1056) | Second Hund base camera, moving city and fixed transit foreground added; original optical shake, luma-dependent grade, glare and capture proof remain open. |
 | [1056,1088) | Hund breakout: base lens, intact translating wordmark and stock directional slab motion. Legacy texture, light, grade, glare and capture proof open. |
 | [1088,1136) | Source-remapped base camera, radial wall study and one quadrant of directional ground lift; the other plates/branches, original texture, post and capture proof remain open. |
-| [1136,1184) | Actual retained red and clothing producers with 1,208 fragment receivers in the unchanged terminal child; other assemblies, camera shake, original material appearance and matched native reference comparison remain open. |
+| [1136,1184) | Actual retained red and clothing producers with 1,208 fragment receivers in the terminal child with sampled material 15704; other assemblies, camera shake, original material appearance and matched native reference comparison remain open. |
 | [1184,1248) | Remaining render-to-target, bridge and tumble work. |
 | [1248,1425) | Sunset and long descent, then explicit fade [1408,1424); verify the 1424–1425 tail from actual master rather than calling it another shot. |
 

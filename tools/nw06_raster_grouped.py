@@ -1,0 +1,196 @@
+"""The primary section group in the closed two-group raster consumer."""
+
+from dataclasses import dataclass
+import math
+
+import nw06_raster_affine as affine
+import nw06_section_surface as section
+
+
+@dataclass(frozen=True)
+class Primary:
+    surface: section.Surface
+    clock: dict | None
+    stages: tuple
+    motion: affine.Affine | None
+    textures: tuple
+    passes: tuple
+
+
+def read_primary(render, source, values, duration, box, camera):
+    from nw06_raster import _material_chain, fail, strict_json, transforms
+
+    mesh = source(render, "mesh", "nw.residency.generate_mesh", "1.0.0")
+    selected = source(mesh, "mesh", "nw.mesh.section_surface", "1.0.0")
+    surface = section.read_text(values[selected.node_id]["recipe"], len(box.positions), len(box.faces) * 6)
+    instances = source(render, "scene", "nw.residency.generate_instances", "1.0.0")
+    scene = source(instances, "scene", "nw.scene.affine")
+    raw = strict_json(values[scene.node_id]["transforms"], scene.node_id)
+    clock = motion = None
+    if scene.version == "3.0.0":
+        motion = affine.read(raw, duration, scene.node_id)
+        stages = motion.stages
+    elif scene.version == "1.0.0":
+        clock, stages = transforms(raw, duration, scene.node_id)
+    else:
+        fail(scene.node_id, "section group requires affine v1 or v3")
+    textures, passes = _material_chain(render, "material", source, values, duration, True)
+    radius = max(math.hypot(*p) for part in surface.parts for p in section.evaluate(surface, part)[0])
+    for stage in stages:
+        scales = stage["scale"]
+        if "x_scale_track" in stage:
+            _, _, start, end = stage["x_scale_track"]
+            scales += (scales[0] + start, scales[0] + end)
+        translation = stage["translation"]
+        extent = math.hypot(*translation)
+        for track in stage.get("tracks", ()):
+            if track.channel == "transform.position":
+                extent = max(extent, *(math.hypot(*(t + x / affine.Q for t, x in zip(translation, endpoint, strict=True)))
+                                       for endpoint in (track.start, track.end)))
+        radius = radius * max(map(abs, scales)) + extent
+        if radius > 128:
+            fail(selected.node_id, "section transform extent exceeds the finite raster domain")
+    if radius + math.hypot(*camera["position"]) > 128:
+        fail(selected.node_id, "section view extent exceeds the finite raster domain")
+    return Primary(surface, clock, stages, motion, tuple(textures), tuple(passes))
+
+
+def instance_shader(group, first_row):
+    instance_slot, args_slot = 9 + group, 17 + group
+    base = 4 + 16 * first_row
+    return f"""Buffer<uint> Parts : register(t8);
+RWBuffer<uint> Instance : register(u{instance_slot});
+RWBuffer<uint> Args : register(u{args_slot});
+[numthreads(64,1,1)]
+void RasterInstanceCS(uint3 id:SV_DispatchThreadID){{
+    uint i=id.x;
+    if(i<20u)Instance[i]=(i==0u||i==5u||i==10u||i==15u)?asuint(1.0):0u;
+    if(i<5u)Args[i]=i==0u?Parts[{base+5}u]:i==1u?Parts[{base+10}u]:
+        i==2u?Parts[{base+4}u]:i==3u?0u:Parts[{base+9}u];
+}}
+"""
+
+
+def _position_shader(primary):
+    from nw06_raster_shaders import _matrix, f, rotation, v
+
+    moves = []
+    functions = ""
+    if primary.motion is not None:
+        functions = affine.hlsl(primary.motion) + """
+float3 AffineOffset(int3 a,int3 b,uint phase){
+    if(phase>=65536u)return 0.0;
+    return float3(AffineInterpolateQ16(a.x,b.x,phase),AffineInterpolateQ16(a.y,b.y,phase),
+                  AffineInterpolateQ16(a.z,b.z,phase))/65536.0;
+}
+float3x3 AffineRotation(float3 turns){
+    precise float3 a=turns*6.283185307179586;
+    float3 s=sin(a),c=cos(a);
+    return float3x3(c.y*c.z,c.y*s.z,-s.y,
+        -c.x*s.z+s.x*s.y*c.z,c.x*c.z+s.x*s.y*s.z,s.x*c.y,
+        s.x*s.z+c.x*s.y*c.z,-s.x*c.z+c.x*s.y*s.z,c.x*c.y);
+}
+"""
+        moves.append("uint phase=AffinePhaseQ16(Tick);")
+    elif any("x_scale_track" in stage for stage in primary.stages):
+        clock = primary.clock
+        n, d, s, b = (clock[key] for key in ("numerator", "denominator", "samples_per_beat", "event_beats"))
+        moves.append(f"""uint tick=min(Tick,Duration);
+    uint sample=(tick/{d}u)*{n}u+((tick%{d}u)*{n}u)/{d}u;
+    uint eventQ16=((sample/{s}u)*65536u+((sample%{s}u)*65536u)/{s}u)/{b}u;""")
+    for i, stage in enumerate(primary.stages):
+        moves.append(f"precise float3 scale{i}={v(stage['scale'])};")
+        if "x_scale_track" in stage:
+            a, b, x, y = stage["x_scale_track"]
+            moves.append(f"scale{i}.x+={f(x)}+({f(y)}-{f(x)})*saturate((float(eventQ16)-{f(a)})/{f(b-a)});")
+        matrix = _matrix(rotation(stage["rotation_turns"]))
+        translation = v(stage["translation"])
+        for track in stage.get("tracks", ()):
+            start = ",".join(str(x) for x in track.start)
+            end = ",".join(str(x) for x in track.end)
+            offset = f"AffineOffset(int3({start}),int3({end}),phase)"
+            if track.channel == "transform.position":
+                translation = f"({translation}+{offset})"
+            else:
+                matrix = f"AffineRotation({v(stage['rotation_turns'])}+{offset})"
+        moves.extend((f"precise float3x3 matrix{i}={matrix};",
+                      f"world=mul(world*scale{i},matrix{i})+{translation};",
+                      f"normal=mul(normal/scale{i},matrix{i});"))
+    return functions, "\n    ".join(moves)
+
+
+def vertex_shader(scene, material):
+    from nw06_raster_shaders import _GROUP_INTERPOLANTS, _HEADER, _matrix, f, projection, rotation, v
+
+    functions, moves = _position_shader(scene.primary)
+    camera = scene.camera
+    view_rotation = _matrix(rotation(camera["euler_radians"], False))
+    near, far = camera["near"], camera["far"]
+    uv = {"uv0": "float3(input.uv,0.0)", "camera_normal": "cameraNormal", "camera_position": "view",
+          "camera_reflection": "(2.0*dot(viewEye,cameraNormal)*cameraNormal-viewEye)"}[material["coordinates"]]
+    shift = v(material["uv_translation"])
+    if projection.FIELD in material:
+        functions += projection.hlsl(material[projection.FIELD], f(material["uv_translation"][0]))
+        y, z = material["uv_translation"][1:]
+        shift = f"float3(ProjectionTranslationX(Tick),{f(y)},{f(z)})"
+    uv_rotation = _matrix(rotation(material["uv_rotation"]))
+    lights = []
+    specular = material["specular_mode"] == "camera_local"
+    for name, light in (("point", scene.light), ("directional", scene.directional)):
+        if light is None:
+            continue
+        if name == "point":
+            toward = f"{v(light['position'])}-world"
+            active = f"distance2>={f(2**-8)}&&distance2<={f(light['range']**2)}"
+        else:
+            toward = v(tuple(-x for x in light["direction"]))
+            active = "true"
+        contribution = f"""{{
+        precise float3 toward={toward};
+        precise float distance2=dot(toward,toward);
+        if({active}){{
+            precise float3 L=FiniteUnit(toward);
+            precise float lambert=max(0.0,dot(normal,L));
+            color+={f(light['amplitude'])}*({v(material['ambient'])}*{v(light['ambient'])}
+                +lambert*{v(material['diffuse'])}*{v(light.get('diffuse', light.get('color')))});
+"""
+        if specular:
+            contribution += f"""            precise float3 H=FiniteUnit(eye+L);
+            if(lambert>0.0&&any(H!=0.0)&&any(eye!=0.0)){{
+                precise float angle=max(0.0,dot(normal,H));
+                precise float highlight=angle>0.0?pow(angle,{f(material['specular_power'])}):0.0;
+                highlights+=highlight*{v(material['specular'])}*{v(light.get('specular', (0.,0.,0.)))}*{f(light['amplitude'])};
+            }}
+"""
+        lights.append(contribution + "        }\n    }")
+    return (_HEADER + _GROUP_INTERPOLANTS + functions + f"""
+cbuffer RasterTime:register(b0){{uint Tick;}};
+Buffer<uint> Instance:register(t2);
+static const uint Duration={scene.duration}u;
+struct RasterVertex{{float3 position:POSITION;float3 normal:NORMAL;float2 uv:TEXCOORD0;}};
+float4 InstanceRow(uint row){{uint i=row*4u;return asfloat(uint4(Instance[i],Instance[i+1u],Instance[i+2u],Instance[i+3u]));}}
+float3 FiniteUnit(float3 value){{
+    precise float square=dot(value,value);
+    return all(isfinite(value))&&isfinite(square)&&square>=1.4551915228366852e-11?value*rsqrt(square):0.0;
+}}
+RasterGroupVarying RasterVS(RasterVertex input){{
+    RasterGroupVarying outv=(RasterGroupVarying)0;
+    precise float4x4 instance=float4x4(InstanceRow(0u),InstanceRow(1u),InstanceRow(2u),InstanceRow(3u));
+    precise float3 world=mul(float4(input.position,1),instance).xyz;
+    precise float3 normal=mul(float4(input.normal,0),instance).xyz;
+    {moves}
+    normal=FiniteUnit(normal);
+    precise float3 view=mul(world-{v(camera['position'])},transpose({view_rotation}));
+    precise float3 cameraNormal=mul(normal,transpose({view_rotation}));
+    precise float3 viewEye=FiniteUnit(-view);
+    precise float3 eye=FiniteUnit({v(camera['position'])}-world);
+    precise float3 color={v(material['emissive'])};
+    precise float3 highlights=0.0;
+    {chr(10).join(lights)}
+    outv.position=float4(view.xy*{v(camera['projection_scale'])},view.z*{f(far/(far-near))}-{f(near*far/(far-near))},view.z);
+    outv.uv=(mul(({uv})*{v(material['uv_scale'])},{uv_rotation})+{shift}).xy;
+    outv.diffuse=saturate(color);
+    outv.specular=saturate(highlights);
+    return outv;
+}}
+""")

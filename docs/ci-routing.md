@@ -9,7 +9,7 @@ retains the integration and historical delivery contracts.
 | Purpose | Trigger | Evidence and scope |
 | --- | --- | --- |
 | PR Build | PR open, reopen or synchronize against main | One cached Windows build of native `nodewerkc`, `nw_procedural_image_player` and `nodewerk-studio-preview`; Python syntax/entry checks. `pr-build` establishes buildability. |
-| PR Focused Tests | Manual dispatch on the exact current source branch of an open same-repository PR | Requested existing pytest paths/node IDs on Linux or Windows. Linux uses CPU-sized workers; Windows keeps its authenticated serial command and prior selector surface. Parameters are data; results identify selection and source. No bespoke per-PR workflow enters main. |
+| PR Focused Tests | Manual dispatch on the exact current source branch of an open same-repository PR | Requested existing pytest paths/node IDs on Linux or Windows. Linux uses CPU-sized workers; reviewed isolated Windows selections use audited workers, and other selections retain the authenticated serial route. Parameters are data; results identify selection and source. No bespoke per-PR workflow enters main. |
 | Integration (`ci.yml`) | Explicit PR `ready_for_review`; manual and weekly regression remain available | Existing source-bound plan, complete portable inventory, selected independent native/runtime checks and `ci-verdict`. Only the PR-associated exact tested merge qualifies that PR. |
 | Diagnostic Artifacts | Manual exact-source dispatch | Compiler/player/Studio diagnostics, selected fixtures, configuration and hashes; no production or physical qualification. |
 | Qualification Artifacts | Manual exact-source/profile dispatch | Selected independent build and verifier routes for qualification material. A new candidate dispatch has its own identity and is not required integration. |
@@ -194,3 +194,5 @@ existing exact authenticated historical NW-23 comparison retain their
 original named contract. Reproduction investigations remain opt-in.
 
 Portable engine shards and the Windows Python harness use role-parameterized reusable workflows. Windows split owners share exact YAML command bodies where identical; role guards and evidence-producing step names remain separate. Do not copy command bodies into another owner.
+
+The shared focused dispatcher is neutral and temporary proof helpers must be removed before the final merge candidate. The owner-authorized infrastructure path, protected paths and branch-protection bootstrap are defined in [CI design contract](ci/design-contract.md). Focused test receipts are not integration approval.

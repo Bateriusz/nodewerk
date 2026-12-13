@@ -63,6 +63,7 @@ NATIVE_WITNESSES = {'start004': 'windows-native-start004', 'channels15': 'window
 # activation. Never infer it from untrusted plan keys or a PR label.
 NW56_MODE_ENV = "NW56_NEUTRAL_NATIVE_QUALIFICATION"
 NW56_LOCAL_MODE = "local-v1"
+NW56_HOSTED_MODE = "hosted-v1"
 NW56_SWATCH = "neutral_rounded_rect_swatches"
 NW56_RELOAD = "neutral_two_light_reload"
 NW56_PROOFS = {
@@ -144,6 +145,21 @@ def nw56_local_qualification(environ=None):
     return True
 
 
+def nw56_qualification(context):
+    """Enable new hosted roles only on current, ordinary engine CI."""
+    if os.environ.get(NW56_MODE_ENV) != NW56_HOSTED_MODE:
+        return nw56_local_qualification()
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        raise ValueError("hosted neutral qualification requires actual Actions")
+    event, expected, _, _, profile = context
+    raw = runner_event()
+    if (event not in {"pull_request", "workflow_dispatch", "schedule"} or
+            expected != os.environ.get("GITHUB_SHA") or
+            (event == "workflow_dispatch" and (raw.get("inputs") or {}).get("source"))):
+        raise ValueError("hosted neutral qualification requires the current source")
+    return NW56_HOSTED_MODE if profile == "none" and (event != "pull_request" or not nw23_policy(event, raw)) else False
+
+
 def nw56_selection(event, paths, *, production_inputs, neutral_paths, bad_diff):
     # Do not let a role-only tools/ci edit select its peer merely because
     # the baseline classifier treats every CI file as infrastructure. Keep
@@ -199,6 +215,15 @@ RETAINED_GEOMETRY_INPUTS = (
     "src/common/**", "src/studio/**", "src/platform/**", "shaders/*fixture*.hlsl",
     "CMakeLists.txt", "CMakePresets.json", "cmake/**", "benchmarks/toolchain-manifest.v1.json",
     ".github/workflows/ci.yml", ".github/actions/windows-build/**",
+)
+RETAINED_SAMPLING_ROLE = "neutral-retained-sampling.v1"
+RETAINED_SAMPLING_INPUTS = RETAINED_GEOMETRY_INPUTS + (
+    "fixtures/nw06/retained-sampled-recipe/*.nwgraph", "fixtures/nw06/raster-spatial/**",
+    "tools/ci/retained_sampling_*.py", "tools/ci/retained_sampled_recipe_controls.py",
+    "tools/ci/raster_shader_verify.py", "tools/ci/start004_projection_native.py",
+    "tools/ci/production_distribution.py", "tools/ci/nw211_*.py", "tools/ci/runner_budget.py",
+    "tools/nw05_schedule.py", "tools/nw08_authoring_runtime_overlay.py", "tests/test_ci_retained_sampling_native.py",
+    "ci/impact-map.v1.json", "ci/required-portable-nodes.txt",
 )
 SECTION_LOFT_INPUTS = ("fixtures/section_loft/**","tools/section_loft*.py","tests/test_nw29_section_loft*.py",
                        WHOLE_FILM_GRAPH,"fixtures/whole_film/signal.song.json","fixtures/whole_film/sopho-b-control-00.json",
@@ -386,7 +411,10 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
     # explicit artifact delivery and the exact historic NW23 comparison route.
     # Do not let an authored-only edit select the expensive full demo build.
     engine_only = not legacy_demo and profile == "none" and nw23_head is None
-    if neutral_qualification and (not engine_only or event not in {"pull_request", "workflow_dispatch"}):
+    retained_sampling = engine_only and not docs and (
+        fallback or any(_matches(path, RETAINED_SAMPLING_INPUTS) for path in paths))
+    groups["core"] |= retained_sampling
+    if neutral_qualification and (not engine_only or event not in {"pull_request", "workflow_dispatch", "schedule"}):
         raise ValueError("NW56 local qualification requires the current ordinary engine-only route")
     neutral_roles = (nw56_selection(event, paths, production_inputs=owned, neutral_paths=neutral_paths,
                                     bad_diff=bad_diff or result.error) if neutral_qualification else {})
@@ -463,11 +491,13 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
         record["share_common_reader"] = record["section_loft_contract"] and jobs[NATIVE_RASTER_BASE]
         record["retained_geometry_pair"] = jobs[NATIVE_RASTER_BASE] and (
             fallback or any(_matches(p, RETAINED_GEOMETRY_INPUTS) for p in paths))
+        record["retained_sampling_pair"] = retained_sampling
     if neutral_roles:
         # Keep independent baseline decisions for loft/shared transfer and
         # retained geometry. A two-light-only change uses the ordinary observed
         # raster reader and core prerequisites on its own host, not a transfer.
-        record.update(neutral_roles, nw56_neutral_qualification=NW56_LOCAL_MODE)
+        record.update(neutral_roles, nw56_neutral_qualification=(
+            NW56_HOSTED_MODE if neutral_qualification == NW56_HOSTED_MODE else NW56_LOCAL_MODE))
         if neutral_roles[NW56_SWATCH]:
             jobs["windows-native-proofs"] = True
         if neutral_roles[NW56_RELOAD]:
@@ -596,7 +626,7 @@ def observed(context, *, conservative=False):
             # Only a diff failure after authentication/continuity keeps the required proof.
             err=DIFF_FALLBACK
     return make(event,paths,rev,tree,base if base and SHA.fullmatch(base) else None,profile,
-                bad_diff=err,nw23_head=observed_nw23,neutral_qualification=nw56_local_qualification())
+                bad_diff=err,nw23_head=observed_nw23,neutral_qualification=nw56_qualification(context))
 
 def check(plan):
     context=facts();expected=observed(context)
@@ -612,7 +642,7 @@ def check(plan):
 
 def nw56_selected_roles(plan):
     selected = tuple(role for role in NW56_PROOFS if plan.get(role) is True)
-    if selected and (plan.get("nw56_neutral_qualification") != NW56_LOCAL_MODE or
+    if selected and (plan.get("nw56_neutral_qualification") not in {NW56_LOCAL_MODE, NW56_HOSTED_MODE} or
                      plan.get("verification_policy") != HOSTED_VERIFICATION_POLICY or
                      plan.get("hosted_render_policy") != "bounded-v1" or plan.get("delivery") != "none" or
                      plan.get("nw45_rounded_rect_proof") is not False):
@@ -670,6 +700,8 @@ def require_job(plan,needs,name):
             payloads.append(("common_reader","common_reader_id"))
         if plan.get("retained_geometry_pair") is True:
             payloads.append(("retained_geometry","retained_geometry_id"))
+        if plan.get("retained_sampling_pair") is True:
+            payloads.extend((("retained_sampling", "retained_sampling_id"), ("retained_sampling_archive", None)))
     elif name==WHOLE_FILM_JOB:
         payloads.extend((("signal","signal_id"), ("rings","rings_id")))
         if plan.get("section_loft_proof") is True:payloads.append(("loft","loft_id"))
@@ -760,6 +792,10 @@ def verdict(plan, needs, *, nw56_evidence=None):
             raise ValueError("unexpected NW56 role evidence for an unselected plan")
         return
     if nw56_evidence is None:
+        if plan.get("nw56_neutral_qualification") == NW56_HOSTED_MODE:
+            from nw56_native_transfer import verify_hosted_roles
+            verify_hosted_roles(plan, needs)
+            return
         raise ValueError("NW56 qualification needs independent role replay, not only successful producer jobs")
     # Lazy import: ordinary production never loads the candidate transfer.
     from nw56_native_transfer import verify_roles

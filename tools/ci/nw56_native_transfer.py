@@ -150,3 +150,60 @@ def verify_roles(plan, needs, evidence):
                 verifier(dest, plan, binding["receipt_sha256"], binding["spatial_sha256"])
             else:
                 verifier(dest, plan, binding["receipt_sha256"], binding["reader_attestation_sha256"])
+
+
+def verify_hosted_roles(plan, needs):
+    """Use only the current run's successful owner steps and service ZIPs."""
+    import json
+    import subprocess
+
+    identity = run_identity()
+    run, attempt, repository = identity
+    need(os.environ.get("GITHUB_ACTIONS") == "true" and bool(os.environ.get("GH_TOKEN")),
+         "hosted NW56 readback requires the current read-only Actions token")
+    def api(endpoint, *flags):
+        return json.loads(subprocess.check_output(
+            ["gh", "api", endpoint, *flags], timeout=30))
+    pages = api(f"repos/{repository}/actions/runs/{run}/attempts/{attempt}/jobs?per_page=100",
+                "--paginate", "--slurp")
+    need(isinstance(pages, list) and pages, "missing exact attempt job inventory")
+    jobs = [job for page in pages for job in page["jobs"]]
+    need(len(jobs) == pages[0]["total_count"], "incomplete exact attempt job inventory")
+    with tempfile.TemporaryDirectory(prefix="nw56-hosted-artifacts-") as directory:
+        evidence = {"jobs": jobs, "artifacts": {}}
+        for role in pp.nw56_selected_roles(plan):
+            owner, _ = pp.NW56_PROOFS[role]
+            binding = pp.nw56_upload_outputs(role, needs[owner]["outputs"])
+            artifact_id = binding["artifact_id"]
+            endpoint = f"repos/{repository}/actions/artifacts/{artifact_id}"
+            metadata = api(endpoint)
+            authenticated(role, plan, needs, jobs, metadata, identity=identity)
+            path = Path(directory) / (role + ".zip")
+            with path.open("xb") as target:
+                subprocess.run(["gh", "api", endpoint + "/zip"], stdout=target,
+                               check=True, timeout=60)
+            evidence["artifacts"][role] = {"archive": str(path), "metadata": metadata}
+        verify_roles(plan, needs, evidence)
+
+
+def emit_upload_attestation(role):
+    import json
+    plan = json.loads(os.environ["PLAN"])
+    pp.check(plan)
+    binding = pp.nw56_upload_outputs(role, {
+        role + "_artifact_id": os.environ["NW56_ARTIFACT_ID"],
+        role + "_archive_sha256": os.environ["NW56_ARCHIVE_SHA"],
+        role + "_receipt_sha256": os.environ["NW56_RECEIPT_SHA"],
+        role + ("_spatial_sha256" if role == pp.NW56_RELOAD else "_reader_attestation_sha256"):
+            os.environ["NW56_READER_SHA"],
+    })
+    name = attestation_step(role, plan, run_identity(), binding)
+    with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+        print("name=" + name, file=output)
+
+
+if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("role", choices=tuple(pp.NW56_PROOFS))
+    emit_upload_attestation(parser.parse_args().role)

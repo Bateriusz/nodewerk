@@ -651,6 +651,21 @@ a different producer. Receiver materials, camera, lights, clocks, output extent,
 grade and output-view restrictions keep RDL2 semantics. `retained_level0`
 requires 512×512 and selects an owned retained image.
 
+### Combining one sampled image and raw geometry
+
+Select `nw.render.retained_passes@9.0.0` to pair the version-4 renderer ports
+with the version-8 raw geometry kernels. Use exactly one
+`nw.texture.render_once@3.0.0` image. A second image, if present, must be
+`nw.texture.render_once@2.0.0`. Either bank can own the sampled image. All
+assemblies and fragment recipes retain version 2. A zero-map or two-map scene
+fails validation under this selector. Version 4 still allows two mapped images.
+
+The compiler emits the RDL4 map and draw schedule plus one private RGR1
+recipe per producer and one for the combined receiver. The geometry kernels
+read typed source records during INIT. Editing the map changes the sampled
+program without changing those records. A geometry edit refreshes the
+affected INIT data even when the geometry kernel itself is unchanged.
+
 ### Sampled draw and initialization
 
 The sampled state is an unlit two-times multiplicative RGB blend:

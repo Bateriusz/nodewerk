@@ -157,8 +157,9 @@ def _limits():
 class SolidSurfaceReplay:
     """One verifier invocation; no work on entry or for unpatterned footage."""
 
-    def __init__(self, *, archive=None):
+    def __init__(self, *, archive=None, expires=None):
         self.archive = archive
+        self.expires = expires
         self.temp = None
         self.tool_ready = False
         self.compiled = {}
@@ -189,22 +190,29 @@ class SolidSurfaceReplay:
         env = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "TMPDIR": str(self.work),
                "LD_LIBRARY_PATH": str(self.root / "lib")}
         with tempfile.TemporaryFile(dir=self.work) as out, tempfile.TemporaryFile(dir=self.work) as err:
+            started = time.monotonic()
+            deadline = started + 90
+            if self.expires is not None:
+                need(started < self.expires, "verification deadline expired before launch")
+                deadline = min(deadline, self.expires)
             try:
                 with subprocess.Popen(args, cwd=self.work, env=env, stdin=subprocess.DEVNULL,
                                       stdout=out, stderr=err, preexec_fn=_limits, start_new_session=True) as p:
-                    deadline = time.monotonic() + 90
                     while True:
                         pid, status, usage = os.wait4(p.pid, os.WNOHANG)
                         if pid:
                             p.returncode = os.waitstatus_to_exitcode(status)
                             self.peak_child_kib = max(self.peak_child_kib, usage.ru_maxrss)
                             break
-                        if time.monotonic() >= deadline:
+                        left = deadline - time.monotonic()
+                        if left <= 0:
                             os.killpg(p.pid, signal.SIGKILL)
-                            raise subprocess.TimeoutExpired(args, 90)
-                        time.sleep(0.01)
+                            raise subprocess.TimeoutExpired(args, deadline - started)
+                        time.sleep(min(0.01, left))
             except (OSError, subprocess.TimeoutExpired) as exc:
                 raise ValueError(f"solid surface replay: {Path(args[0]).name} failed to run") from exc
+            if self.expires is not None:
+                need(time.monotonic() < self.expires, "verification deadline expired during tool invocation")
             err.seek(0)
             # Do not publish arbitrary contents from a malformed download.
             need(p.returncode == 0 and not err.read(1),
@@ -222,7 +230,19 @@ class SolidSurfaceReplay:
         self.root = Path(self.temp.name)
         self.work = self.root / "work"
         self.work.mkdir()
-        _install(self.root, self.archive)
+        if self.expires is None:
+            _install(self.root, self.archive)
+        else:
+            # Include download, redirects, decompression and digest checking in
+            # the same absolute clock. A socket read timeout alone does not
+            # constrain a slow stream. The installer gets no user startup code.
+            install = ("import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); "
+                       "from solid_surface_shader_verify import _install; "
+                       "_install(Path(sys.argv[2]), sys.argv[3] or None)")
+            archive = str(Path(self.archive).resolve()) if self.archive is not None else ""
+            need(self._run([sys.executable, "-I", "-S", "-B", "-c", install,
+                            Path(__file__).resolve().parent, self.root, archive]) == b"",
+                 "unexpected installer output")
         self.dxc = self.root / "bin/dxc"
         self.validator = self.root / "validate-dxil"
         need(self._run([self.dxc, "--version"]) == VERSION, "unexpected DXC version")

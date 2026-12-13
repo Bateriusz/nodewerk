@@ -65,6 +65,7 @@ concurrency:
 # sources establish their own measured budget before building.
 env:
   CMAKE_BUILD_PARALLEL_LEVEL: ${{ inputs.source != '' && '2' || '' }}
+  NW56_NEUTRAL_NATIVE_QUALIFICATION: ${{ inputs.source == '' && 'hosted-v1' || '' }}
 jobs:
   plan:
     runs-on: ubuntu-latest
@@ -1321,7 +1322,7 @@ jobs:
         NW_CI_CURRENT_BUILD_SCHEDULE: ${{ inputs.source == '' && fromJSON(needs.plan.outputs.plan).hosted_render_policy == 'bounded-v1' }}
       run: |
         if ($env:NW_CI_CURRENT_BUILD_SCHEDULE -eq "true") {
-          python tools/ci/independent_builds.py package-fixtures
+          python tools/ci/independent_builds.py package-fixtures --owned-build-window 600 180 420 20
           exit $LASTEXITCODE
         }
         # Mirror the nw07-release preset's pinned MSVC toolchain and release
@@ -2476,6 +2477,7 @@ jobs:
       PLAN: ${{ needs.plan.outputs.plan }}
       CI_REVISION: ${{ fromJSON(needs.plan.outputs.plan).revision }}
       NODEWERK_STRICT_NATIVE: '1'
+      NW_CI_CURRENT_BUILD_SCHEDULE: ${{ inputs.source == '' && 'true' || 'false' }}
     outputs:
       receipt: ${{ steps.receipt.outputs.receipt }}
       signal: ${{ steps.signal.outputs.digest }}
@@ -2502,7 +2504,9 @@ jobs:
       shell: pwsh
       run: |
         $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
-        python tools/ci/profile_command.py tools/nodewerkc.py export fixtures/whole_film/signal.nwgraph build/signal-export/signal.exe --dxc $dxc --film-build-dir build/signal-ninja
+        $owned = @()
+        if ($env:NW_CI_CURRENT_BUILD_SCHEDULE -eq "true") { $owned = @('--film-owned-build-window','600','180','420','20') }
+        python tools/ci/profile_command.py tools/nodewerkc.py export fixtures/whole_film/signal.nwgraph build/signal-export/signal.exe --dxc $dxc --film-build-dir build/signal-ninja @owned
         exit $LASTEXITCODE
     - name: Verify PE resource and run bounded positive and negative native checks
       shell: powershell
@@ -2529,7 +2533,9 @@ jobs:
       run: |
         $ErrorActionPreference = 'Stop'
         $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
-        python tools/ci/profile_command.py tools/nodewerkc.py export fixtures/whole_film/rings.nwgraph build/rings/rings.exe --film-dxr-comparison --dxc $dxc --film-build-dir build/signal-ninja
+        $owned = @()
+        if ($env:NW_CI_CURRENT_BUILD_SCHEDULE -eq "true") { $owned = @('--film-owned-build-window','600','180','420','20') }
+        python tools/ci/profile_command.py tools/nodewerkc.py export fixtures/whole_film/rings.nwgraph build/rings/rings.exe --film-dxr-comparison --dxc $dxc --film-build-dir build/signal-ninja @owned
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         python tools/ci/film_dxr_proof.py stage --player build/rings/rings.exe --ordinary build/signal-export/signal.exe --build-tree build/signal-ninja --directory build/rings-proof
         exit $LASTEXITCODE
@@ -3010,7 +3016,9 @@ jobs:
         HOSTED_POLICY: ${{ fromJSON(needs.plan.outputs.plan).hosted_render_policy }}
       run: |
         if ($env:HOSTED_POLICY -eq 'bounded-v1') {
-          python tools/ci/profile_command.py tools/ci/engine_film.py uhd-build --source $env:CI_REVISION --out build/native-uhd-input --template build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe --dxc (Get-Command dxc.exe).Source
+          $twoArm = @()
+          if ($env:NW56_NEUTRAL_NATIVE_QUALIFICATION -eq "hosted-v1") { $twoArm = @("--two-arm") }
+          python tools/ci/profile_command.py tools/ci/engine_film.py uhd-build --source $env:CI_REVISION --out build/native-uhd-input --template build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe --dxc (Get-Command dxc.exe).Source @twoArm
         } else {
           python tools/ci/native_uhd_smoke.py build --source $env:CI_REVISION --out build/native-uhd-input --template build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe --dxc (Get-Command dxc.exe).Source
         }
@@ -3221,6 +3229,13 @@ jobs:
       common_reader_id: ${{ steps.reader_upload.outputs.artifact-id }}
       retained_geometry: ${{ steps.retained_geometry_seal.outputs.digest }}
       retained_geometry_id: ${{ steps.retained_geometry_upload.outputs.artifact-id }}
+      retained_sampling: ${{ steps.retained_sampling.outputs.digest }}
+      retained_sampling_id: ${{ steps.retained_sampling_upload.outputs.artifact-id }}
+      retained_sampling_archive: ${{ steps.retained_sampling_upload.outputs.artifact-digest }}
+      neutral_two_light_reload_artifact_id: ${{ steps.nw56_lights_upload.outputs.artifact-id }}
+      neutral_two_light_reload_archive_sha256: ${{ steps.nw56_lights_upload.outputs.artifact-digest }}
+      neutral_two_light_reload_receipt_sha256: ${{ steps.nw56_lights.outputs.digest }}
+      neutral_two_light_reload_spatial_sha256: ${{ steps.nw56_spatial.outputs.digest }}
     steps:
     - uses: actions/checkout@v4
       with:
@@ -3305,12 +3320,50 @@ jobs:
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       if: fromJSON(needs.plan.outputs.plan).groups.core
     - name: Verify neutral spatial filtering and native hot reload (four 64x48 frames)
+      id: neutral_spatial
       if: fromJSON(needs.plan.outputs.plan).verification_policy == 'engine-only-v1' && fromJSON(needs.plan.outputs.plan).delivery == 'none'
       shell: pwsh
       run: |
         $dxc = (Get-Command dxc -ErrorAction Stop).Source
         python tools/ci/neutral_spatial_native.py --runtime-build build/clang-cl-dev --dxc $dxc --bootstrap-provenance "$env:RUNNER_TEMP/nw01-bootstrap-provenance.json" --expected-revision $env:CI_REVISION --output "$env:RUNNER_TEMP/neutral-spatial-native"
         exit $LASTEXITCODE
+    - name: Bind prior neutral spatial observation
+      if: fromJSON(needs.plan.outputs.plan).neutral_two_light_reload
+      id: nw56_spatial
+      shell: pwsh
+      run: |
+        $hash = (Get-FileHash -Algorithm SHA256 "$env:RUNNER_TEMP/neutral-spatial-native/receipt.json").Hash.ToLowerInvariant()
+        "digest=$hash" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+    - name: Verify the independent neutral two-light reload
+      if: fromJSON(needs.plan.outputs.plan).neutral_two_light_reload
+      id: nw56_lights
+      shell: pwsh
+      timeout-minutes: 8
+      run: |
+        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        python tools/ci/neutral_two_light_reload.py build "$env:RUNNER_TEMP/nw56-lights" --spatial "$env:RUNNER_TEMP/neutral-spatial-native" --dxc $dxc
+        exit $LASTEXITCODE
+    - name: Upload immutable NW56 neutral_two_light_reload
+      if: fromJSON(needs.plan.outputs.plan).neutral_two_light_reload
+      id: nw56_lights_upload
+      uses: actions/upload-artifact@v4
+      with:
+        name: neutral-two-light-reload-${{ github.run_attempt }}-${{ fromJSON(needs.plan.outputs.plan).id }}-${{ steps.nw56_lights.outputs.digest }}
+        path: ${{ runner.temp }}/nw56-lights/
+        if-no-files-found: error
+        retention-days: 7
+    - name: Bind NW56 owner upload and separately observed reader
+      if: fromJSON(needs.plan.outputs.plan).neutral_two_light_reload
+      id: nw56_lights_attest
+      env:
+        NW56_ARTIFACT_ID: ${{ steps.nw56_lights_upload.outputs.artifact-id }}
+        NW56_ARCHIVE_SHA: ${{ steps.nw56_lights_upload.outputs.artifact-digest }}
+        NW56_RECEIPT_SHA: ${{ steps.nw56_lights.outputs.digest }}
+        NW56_READER_SHA: ${{ steps.nw56_spatial.outputs.digest }}
+      run: python tools/ci/nw56_native_transfer.py neutral_two_light_reload
+    - name: ${{ steps.nw56_lights_attest.outputs.name }}
+      if: fromJSON(needs.plan.outputs.plan).neutral_two_light_reload
+      run: python tools/ci/product_plan.py check
     - name: Retain neutral spatial execution evidence
       if: always() && fromJSON(needs.plan.outputs.plan).verification_policy == 'engine-only-v1' && fromJSON(needs.plan.outputs.plan).delivery == 'none'
       uses: actions/upload-artifact@v4
@@ -3374,6 +3427,36 @@ jobs:
         path: ${{ runner.temp }}/neutral-retained-geometry/evidence/
         if-no-files-found: error
         retention-days: 7
+    - name: Observe neutral retained sampling and full hot reload (three 48x48 frames)
+      id: retained_sampling
+      if: >-
+        ${{ !cancelled() && steps.planned_native_source.outcome == 'success' &&
+        steps.pinned_native_setup.outcome == 'success' && steps.neutral_spatial.outcome == 'success' &&
+        fromJSON(needs.plan.outputs.plan).retained_sampling_pair }}
+      shell: pwsh
+      timeout-minutes: 5
+      run: |
+        python tools/ci/retained_sampling_native.py build "$env:RUNNER_TEMP/neutral-retained-sampling" --spatial "$env:RUNNER_TEMP/neutral-spatial-native"
+        exit $LASTEXITCODE
+    - name: Retain the first failed neutral retained sampling operation
+      if: ${{ !cancelled() && steps.retained_sampling.outcome == 'failure' }}
+      timeout-minutes: 2
+      uses: actions/upload-artifact@v4
+      with:
+        name: failed-retained-sampling-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/neutral-retained-sampling/
+        if-no-files-found: warn
+        retention-days: 7
+    - name: Publish the exact neutral retained sampling evidence
+      id: retained_sampling_upload
+      if: ${{ !cancelled() && steps.retained_sampling.outcome == 'success' }}
+      timeout-minutes: 2
+      uses: actions/upload-artifact@v4
+      with:
+        name: neutral-retained-sampling-${{ github.run_attempt }}-${{ fromJSON(needs.plan.outputs.plan).id }}-${{ steps.retained_sampling.outputs.digest }}
+        path: ${{ runner.temp }}/neutral-retained-sampling/evidence/
+        if-no-files-found: error
+        retention-days: 7
     - name: Record exact-source completion
       id: receipt
       run: python tools/ci/product_plan.py receipt --job windows-native-raster-base
@@ -3392,6 +3475,10 @@ jobs:
       gpu: ${{ steps.gpu.outputs.digest }}
       isolated_wall: ${{ steps.isolated_wall.outputs.artifact-digest }}
       isolated_wall_id: ${{ steps.isolated_wall.outputs.artifact-id }}
+      neutral_rounded_rect_swatches_artifact_id: ${{ steps.nw56_swatches_upload.outputs.artifact-id }}
+      neutral_rounded_rect_swatches_archive_sha256: ${{ steps.nw56_swatches_upload.outputs.artifact-digest }}
+      neutral_rounded_rect_swatches_receipt_sha256: ${{ steps.nw56_swatches.outputs.digest }}
+      neutral_rounded_rect_swatches_reader_attestation_sha256: ${{ steps.nw56_reader.outputs.digest }}
     steps:
     - uses: actions/checkout@v4
       with:
@@ -3408,6 +3495,47 @@ jobs:
       run: python -m pip install pytest
     - uses: ./.github/actions/windows-build
       id: pinned_native_setup
+    - name: Prepare NW56 stock Release swatch reader
+      if: fromJSON(needs.plan.outputs.plan).neutral_rounded_rect_swatches
+      id: nw56_reader
+      shell: pwsh
+      timeout-minutes: 8
+      run: |
+        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        python tools/ci/neutral_rounded_rect_swatches.py prepare-reader --directory "$env:RUNNER_TEMP/nw56-reader" --scratch "$env:RUNNER_TEMP/nw56-reader-build" --dxc $dxc
+        exit $LASTEXITCODE
+    - name: Verify the neutral RoundedRectArray swatches
+      if: fromJSON(needs.plan.outputs.plan).neutral_rounded_rect_swatches
+      id: nw56_swatches
+      shell: pwsh
+      timeout-minutes: 8
+      env:
+        READER_ATTESTATION: ${{ steps.nw56_reader.outputs.digest }}
+      run: |
+        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        python tools/ci/neutral_rounded_rect_swatches.py build --directory "$env:RUNNER_TEMP/nw56-swatches" --scratch "$env:RUNNER_TEMP/nw56-swatches-build" --dxc $dxc --reader-directory "$env:RUNNER_TEMP/nw56-reader" --expected-reader-attestation $env:READER_ATTESTATION
+        exit $LASTEXITCODE
+    - name: Upload immutable NW56 neutral_rounded_rect_swatches
+      if: fromJSON(needs.plan.outputs.plan).neutral_rounded_rect_swatches
+      id: nw56_swatches_upload
+      uses: actions/upload-artifact@v4
+      with:
+        name: neutral-rounded-rect-swatches-${{ github.run_attempt }}-${{ fromJSON(needs.plan.outputs.plan).id }}-${{ steps.nw56_swatches.outputs.digest }}
+        path: ${{ runner.temp }}/nw56-swatches/
+        if-no-files-found: error
+        retention-days: 7
+    - name: Bind NW56 owner upload and separately observed reader
+      if: fromJSON(needs.plan.outputs.plan).neutral_rounded_rect_swatches
+      id: nw56_swatches_attest
+      env:
+        NW56_ARTIFACT_ID: ${{ steps.nw56_swatches_upload.outputs.artifact-id }}
+        NW56_ARCHIVE_SHA: ${{ steps.nw56_swatches_upload.outputs.artifact-digest }}
+        NW56_RECEIPT_SHA: ${{ steps.nw56_swatches.outputs.digest }}
+        NW56_READER_SHA: ${{ steps.nw56_reader.outputs.digest }}
+      run: python tools/ci/nw56_native_transfer.py neutral_rounded_rect_swatches
+    - name: ${{ steps.nw56_swatches_attest.outputs.name }}
+      if: fromJSON(needs.plan.outputs.plan).neutral_rounded_rect_swatches
+      run: python tools/ci/product_plan.py check
     - name: Confirm pinned offline DXC is available
       shell: pwsh
       run: |
@@ -3439,7 +3567,9 @@ jobs:
       if: fromJSON(needs.plan.outputs.plan).groups.gpu && (inputs.source != '' || fromJSON(needs.plan.outputs.plan).hosted_render_policy != 'bounded-v1')
     - name: Build both independent NW-11 arms under the shared runner budget
       if: fromJSON(needs.plan.outputs.plan).groups.gpu && inputs.source == '' && fromJSON(needs.plan.outputs.plan).hosted_render_policy == 'bounded-v1'
-      run: python tools/ci/independent_builds.py nw11
+      env:
+        NW_CI_CURRENT_BUILD_SCHEDULE: 'true'
+      run: python tools/ci/independent_builds.py nw11 --owned-build-window 600 180 420 20
     - name: Launch every artifact in self-check mode
       shell: pwsh
       run: |
@@ -3594,7 +3724,7 @@ jobs:
         $generatedBuild = Join-Path $env:RUNNER_TEMP "nw01-generated-clang-release"
         if (Test-Path -LiteralPath $generatedBuild) { throw "Generated build root was not fresh" }
         if ($env:NW_CI_CURRENT_BUILD_SCHEDULE -eq "true") {
-          python tools/ci/independent_builds.py runtime-template --build-root "$generatedBuild"
+          python tools/ci/independent_builds.py runtime-template --build-root "$generatedBuild" --owned-build-window 600 180 420 20
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         } else {
           python "$proofLauncher" --exec generated.configure cmake --preset clang-cl-release -B "$generatedBuild"
@@ -3622,7 +3752,7 @@ jobs:
         $env:NW09_REQUIRE_REAL_PLAYER = "1"
         $env:NW09_REAL_PLAYER_BUILD_OUTPUT = (Join-Path $nw09Dir "stateful.exe")
         if ($env:NW_CI_CURRENT_BUILD_SCHEDULE -eq "true") {
-          python tools/ci/independent_builds.py runtime-smoke --examples $examplesDir --dxc $dxc
+          python tools/ci/independent_builds.py runtime-smoke --examples $examplesDir --dxc $dxc --nw02-predecessor-window 120 20 --owned-build-window 900 180 600 20
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         } else {
           $env:NW05_RUNTIME_BUNDLE_OUTPUT = $nw05Dir
@@ -3729,7 +3859,11 @@ jobs:
         NW_CI_NW01_PARALLEL_CLEAN: ${{ inputs.source == '' && fromJSON(needs.plan.outputs.plan).hosted_render_policy == 'bounded-v1' && '1' || '0' }}
       run: |
         $proofLauncher = Join-Path $env:RUNNER_TEMP "nw18-native-proof.py"
-        python "$proofLauncher" --exec native.build-checks pwsh ./tools/nw01/run-build-checks.ps1 -SummaryPath "$env:RUNNER_TEMP\nw01-build-checks.json"
+        $owned = @()
+        if ($env:NW_CI_NW01_PARALLEL_CLEAN -eq '1') {
+          $owned = @('-OwnedFixtureWorkSeconds','900','-OwnedFixtureConfigureSeconds','180','-OwnedFixtureBuildSeconds','600','-OwnedFixtureCleanupSeconds','20')
+        }
+        python "$proofLauncher" --exec native.build-checks pwsh ./tools/nw01/run-build-checks.ps1 -SummaryPath "$env:RUNNER_TEMP\nw01-build-checks.json" @owned
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       if: fromJSON(needs.plan.outputs.plan).groups.core && (fromJSON(needs.plan.outputs.plan).hosted_render_policy != 'bounded-v1' || fromJSON(needs.plan.outputs.plan).toolchain_qualification)
     - name: Upload NW-01 build-check evidence
@@ -4781,6 +4915,16 @@ jobs:
       run: |
         python tools/ci/payload.py verify neutral-closed-sections-crop.v1 build/delivered-bounded-loft --expected "$EXPECTED"
         python tools/section_loft_bounded.py verify build/delivered-bounded-loft
+    - name: Authenticate immutable retained sampling ZIP and independently replay its evidence
+      if: fromJSON(needs.plan.outputs.plan).retained_sampling_pair
+      shell: bash
+      timeout-minutes: 2
+      env:
+        GH_TOKEN: ${{ github.token }}
+        EXPECTED_ARTIFACT_ID: ${{ needs.windows-native-raster-base.outputs.retained_sampling_id }}
+        EXPECTED_PAYLOAD: ${{ needs.windows-native-raster-base.outputs.retained_sampling }}
+        EXPECTED_ARCHIVE: ${{ needs.windows-native-raster-base.outputs.retained_sampling_archive }}
+      run: python tools/ci/retained_sampling_native.py receive build/delivered-retained-sampling
     - name: Download the immutable neutral retained geometry evidence
       if: fromJSON(needs.plan.outputs.plan).retained_geometry_pair
       uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
@@ -4884,7 +5028,9 @@ jobs:
         HOSTED_POLICY: ${{ fromJSON(needs.plan.outputs.plan).hosted_render_policy }}
       run: |
         if [[ "$HOSTED_POLICY" == "bounded-v1" ]]; then
-          python tools/ci/engine_film.py uhd-verify --source "$SOURCE" --root build/delivered-native-uhd --receipt-sha256 "$EXPECTED_RECEIPT"
+          two_arm=()
+          if [[ "$NW56_NEUTRAL_NATIVE_QUALIFICATION" == "hosted-v1" ]]; then two_arm+=(--two-arm); fi
+          python tools/ci/engine_film.py uhd-verify --source "$SOURCE" --root build/delivered-native-uhd --receipt-sha256 "$EXPECTED_RECEIPT" "${two_arm[@]}"
         else
           python tools/ci/native_uhd_smoke.py verify --source "$SOURCE" --root build/delivered-native-uhd --receipt-sha256 "$EXPECTED_RECEIPT"
         fi

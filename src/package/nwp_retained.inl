@@ -815,7 +815,7 @@ bool ClaimRetainedRecipes(RetainedProgram& p, const RetainedRecipeBank& recipes,
         const auto upload = uploads.find(id), creation = creations.resources.find(id);
         if (upload == uploads.end() || creation == creations.resources.end() ||
             creation->second >= upload->second || upload->second >= first ||
-            !p.Storage(id, kRetainedInitV2, kRetainedGeometryRecipeSlot)) return false;
+            !p.Storage(id, p.InitFamily(), kRetainedGeometryRecipeSlot)) return false;
         return p.proof.initialization.insert(upload->second).second;
     };
     std::uint32_t placements = 0u;
@@ -894,7 +894,8 @@ bool ParseRetainedOwnership(const Package& package, RasterOwnership& proof) {
     for (const auto& parameter : package.parameters) {
         if (parameter.type != kRetainedGeometryRecipeType) continue;
         RetainedRecipe recipe;
-        if (!ReadRetainedRecipe(parameter, recipe) || !tables.count(recipe.table) || tables.at(recipe.table).version != 2u ||
+        if (!ReadRetainedRecipe(parameter, recipe) || !tables.count(recipe.table) ||
+            (tables.at(recipe.table).version != 2u && tables.at(recipe.table).version != 4u) ||
             !resources.count(recipe.resource) || !IsRetainedGeometryRecipeResource(*resources.at(recipe.resource)) ||
             resources.at(recipe.resource)->size_bytes != parameter.value.size() || !recipe_ids.insert(recipe.resource).second ||
             std::count_if(package.parameters.begin(), package.parameters.end(),
@@ -967,6 +968,7 @@ bool ParseRetainedOwnership(const Package& package, RasterOwnership& proof) {
             auto root_count = 10u + 4u * producers.size() + extra_post_roots;
             if (record.version == 4u) {
                 const auto map_count = (record.maps.map_mask & 1u) + ((record.maps.map_mask >> 1u) & 1u);
+                if (bank_recipes && map_count != 1u) return false;
                 resource_count += 3u * map_count;
                 root_count += 2u * map_count;
                 root_count -= static_cast<std::size_t>(std::count_if(producers.begin(), producers.end(),
