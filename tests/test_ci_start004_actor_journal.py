@@ -510,7 +510,7 @@ def test_live_start004_actor_windows():
     run_actor()
 
 
-def test_actor_focused_selection_is_one_exact_windows_node(monkeypatch):
+def test_actor_focused_selection_is_one_exact_windows_node(monkeypatch, tmp_path):
     import start004_focused as focused
 
     selector = focused.ACTOR_SELECTOR
@@ -520,6 +520,22 @@ def test_actor_focused_selection_is_one_exact_windows_node(monkeypatch):
     monkeypatch.setenv("FOCUSED_TESTS_JSON", json.dumps([selector, focused.STUDIO_SELECTOR]))
     with pytest.raises(ValueError, match="select exactly one"):
         focused.selected_context(selector)
+
+    studio = focused.STUDIO_SELECTOR
+    git = focused.setup.development.git
+    revision = git(focused.ROOT, "rev-parse", "HEAD")
+    tree = git(focused.ROOT, "rev-parse", "HEAD^{tree}")
+    identity = {"role": "focused-tests", "event": "workflow_dispatch", "source_sha": revision,
+                "head_sha": revision, "tree": tree, "base_sha": revision, "run_id": "10", "run_attempt": "1"}
+    receipt = {"schema": "nodewerk-focused-tests-v1", "exit_code": 0, "selection_failure": None,
+               "requested": [studio], "collected": [studio], "results": {studio: dict.fromkeys(
+                   ("setup", "call", "teardown"), "passed")}, "identity": identity}
+    path = tmp_path / "focused.json"
+    for fields, expected in (({}, {"run_id": "10", "run_attempt": "2"}),
+                             ({"tree": "0" * 40}, {"run_id": "10", "run_attempt": "1"})):
+        path.write_text(json.dumps({**receipt, "identity": {**identity, **fields}}), encoding="utf-8")
+        with pytest.raises(ValueError, match="foreign focused source or attempt"):
+            focused.receive_studio(tmp_path, path, expected, None)
 
 
 def test_actor_focused_receiver_checks_retained_paths_and_frame_bytes(tmp_path):

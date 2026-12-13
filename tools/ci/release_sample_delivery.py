@@ -370,7 +370,7 @@ def replay_patterns(root,ident,source,player,work,replay,slug,film):
     if nw20_whole_film.raster_inputs(film):
         model=nwp_package.decode_package(embedded_package(player.read_bytes()),allow_dev=False)
         replay_raster_candidates(film,model,candidates,replay,slug)
-        return
+        return candidates
     if slug==rs.SOLID_SURFACE_FIXTURE:
         need(len(candidates)>=2,"the two patterned surface fixture consumers are required")
     need(bool(candidates),"source-selected patterned film lacks an independently lowered primary")

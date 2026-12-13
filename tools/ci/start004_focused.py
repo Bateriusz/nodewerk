@@ -56,7 +56,8 @@ def preflight(out):
     need(0 <= elapsed < PREFLIGHT_SECONDS, "authenticated Windows preflight exceeded its limit")
     deadline = setup.guard.Deadline(time.monotonic() + PREFLIGHT_SECONDS - elapsed, "focused preflight")
     for revision, tree in ((historical.SOURCE_COMMIT, historical.SOURCE_TREE),
-                           (historical.HISTORICAL_V3_COMMIT, historical.HISTORICAL_V3_TREE)):
+                           (historical.HISTORICAL_V3_COMMIT, historical.HISTORICAL_V3_TREE),
+                           (actor.HISTORICAL_V4_COMMIT, actor.HISTORICAL_V4_TREE)):
         git = partial(setup.native.git, ROOT)
         try:
             actual = deadline.call("resolve historical authority", git, "rev-parse", "--verify", revision + "^{tree}")
@@ -241,9 +242,12 @@ def verify_actor_role(replay, ordinal, generated, actual, proof, slot, recorded)
 
 def verify_actor_programs(root, previous, old, new, replay):
     originals = historical.authenticated_sources()
-    current = actor.current_sources(originals)
+    frozen = actor.historical_v4_sources(originals)
+    need(new["historical_v4_stage"] == {"commit": actor.HISTORICAL_V4_COMMIT, "tree": actor.HISTORICAL_V4_TREE,
+                                      "sha256": {name: historical.sha(raw) for name, raw in frozen.items()}},
+         "wrong historical actor companion identity")
     source = root / "source"
-    live = historical.parse(current[historical.STOCK], historical.STOCK)
+    live = historical.parse(frozen[historical.STOCK], historical.STOCK)
     ordinary = {"a": "actor-a.nwp", "c": "actor-c.nwp", "actor_direct": "actor_direct.nwp",
                 "actor_linked": "actor_linked.nwp"}
     models = {role: historical.nwp.decode_package((root / name).read_bytes(), allow_dev=False)
@@ -256,7 +260,7 @@ def verify_actor_programs(root, previous, old, new, replay):
         need(path.read_bytes() == historical.compiler.emit_semantic_graph_text(graph).encode(), "wrong neutral source projection")
         leaves[role] = historical.direct_model(historical.compiler.load_graph(path), models[role])
     live_path = source / historical.STOCK
-    need(live_path.read_bytes() == current[historical.STOCK], "wrong actor source authority")
+    need(live_path.read_bytes() == frozen[historical.STOCK], "wrong actor source authority")
     leaves["actor_direct"] = historical.direct_model(historical.compiler.load_graph(live_path), models["actor_direct"])
     old_path = previous / "actual-color-linked.nwp"
     need(capture.filehash(old_path) == old["package_sha256"]["actual-color-linked"], "wrong historical peer package")
@@ -265,11 +269,12 @@ def verify_actor_programs(root, previous, old, new, replay):
     historical.check_staged_master(old_master, historical.historical_v3_sources(originals))
     old_film = historical.canonical_linked_model(old_master, originals, old_model, historical.STOCK,
                                                historical.historical_v3_source())[1][5]
-    live_master = historical.compiler.load_graph(source / "live-master" / historical.MASTER)
-    historical.check_staged_master(live_master, current)
+    live_master = historical.compiler.load_graph(source / "historical-v4-master" / historical.MASTER)
+    historical.check_staged_master(live_master, frozen)
     live_model = models["actor_linked"]
     live_film = historical.canonical_linked_model(live_master, originals, live_model, historical.STOCK,
-                                                current[historical.STOCK])[1][5]
+                                                frozen[historical.STOCK])[1][5]
+    need(len(live_film) == actor.HISTORICAL_LINKED_ROLES, "wrong historical actor linked role inventory")
     direct_roles = tuple(role.generated for role in leaves["actor_direct"].shaders)
     need(actor.compare_roles(direct_roles, models["actor_direct"].shaders, live_film[28:86], live_model.shaders[28:86]) == 58
          and actor.compare_roles(old_film[:28] + old_film[62:], old_model.shaders[:28] + old_model.shaders[62:],
@@ -417,8 +422,7 @@ def studio_child(work, candidate):
 
 def receive_studio(root, focused_receipt, expected, archive):
     from film_pe import embedded_package
-    from production_distribution import (PROFILES, catalog, film_source, pe_imports, read_film, selected,
-                                         verify_build_facts, verify_checkout_sources, verify_film, verify_sources)
+    from production_distribution import PROFILES, film_source, pe_imports, verify_build_facts, verify_film
     from release_sample_delivery import replay_patterns
     from solid_surface_shader_verify import SolidSurfaceReplay
 
@@ -433,12 +437,11 @@ def receive_studio(root, focused_receipt, expected, archive):
          "foreign or incomplete Studio proof receipt")
     verify_build_facts(release["build"], identity, ROOT, native=True)
     candidate = root / "candidate"
-    target = selected({"targets": catalog(ROOT, context["source_sha"])}, "sample.candytron")
+    target = actor.current_target(context["source_sha"], context["tree"])
     need({p.name for p in candidate.iterdir()} == {"FHD", "source", "candidate-facts.json"} and
          {p.name for p in (candidate / "FHD").iterdir()} == {"nodewerk-player.exe", "film.nwp", "composition.json"},
          "wrong finished artifact inventory")
-    verify_checkout_sources(ROOT, [target])
-    verify_sources(ROOT, target, candidate)
+    _, film = actor.current_film(target, candidate)
     profile, = [entry for entry in PROFILES if entry["name"] == "FHD"]
     facts = setup.read(candidate / "candidate-facts.json")
     verify_build_facts(facts["build"], identity, ROOT, native=False)
@@ -448,12 +451,14 @@ def receive_studio(root, focused_receipt, expected, archive):
     package = candidate / "FHD/film.nwp"
     need(facts["row"]["inbox_imports"] == pe_imports(player) and embedded_package(player.read_bytes()) == package.read_bytes(),
          "finished stored PE and package differ")
-    _, film = read_film(target, candidate)
+    model = historical.nwp.decode_package(package.read_bytes(), allow_dev=False)
     with TemporaryDirectory(prefix="start004-fhd-replay-") as temporary, SolidSurfaceReplay(archive=archive) as replay:
-        replay_patterns(ROOT, identity, film_source(target, candidate), player, Path(temporary), replay, "candytron", film)
-        need(replay.checked_slots == actor.LINKED_ROLES, "finished PE shader replay is incomplete")
+        rows = replay_patterns(ROOT, identity, film_source(target, candidate), player, Path(temporary),
+                               replay, "candytron", film)
+        need(rows and replay.checked_slots == len(rows) == len(model.shaders), "finished PE shader replay is incomplete")
+        actor.current_linked_roles(model, rows, film)
     return {"identity": context, "status": "passed", "pe_sha256": capture.filehash(player),
-            "package_sha256": capture.filehash(package), "actual_slots": actor.LINKED_ROLES}
+            "package_sha256": capture.filehash(package), "actual_slots": len(rows)}
 
 
 def main():

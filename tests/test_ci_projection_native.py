@@ -189,7 +189,14 @@ def test_authenticated_full_companion_retains_peers_and_exact_three_local_origin
 def test_current_companion_stages_real_names_and_preserves_historical_authority(tmp_path):
     originals = projection.authenticated_sources()
     before = dict(originals)
+    import start004_actor_native as actor
+
     current = projection.historical_v3_sources(originals)
+    frozen = actor.historical_v4_sources(originals)
+    assert frozen[projection.STOCK] != current[projection.STOCK]
+    assert all(frozen[name] == current[name] for name in projection.PEERS | {projection.MASTER})
+    frozen_path = projection.stage_snapshot(tmp_path / "frozen-v4", frozen)
+    projection.check_staged_master(projection.compiler.load_graph(frozen_path), frozen)
     expected_names = projection.PEERS | {projection.MASTER, projection.STOCK}
     assert set(current) == expected_names
     assert sha256(originals[projection.STOCK]).hexdigest() == "48864d448e0d44cf677b56dce2016ace6df8e614b4d45198616d20e39eda60e4"
@@ -218,11 +225,11 @@ def test_current_companion_stages_real_names_and_preserves_historical_authority(
 
 
 @pytest.mark.parametrize("mutation,reason", [
-    ("master-alias", "current linked master differs from historical source"),
-    ("child", "current staged source differs: start004"),
-    ("peer", "current staged source differs: start003"),
-    ("extra", "current staged source inventory differs"),
-    ("missing", "current staged source inventory differs"),
+    ("master-alias", "linked master differs from historical source"),
+    ("child", "historical staged source differs: start004"),
+    ("peer", "historical staged source differs: start003"),
+    ("extra", "historical staged source inventory differs"),
+    ("missing", "historical staged source inventory differs"),
 ])
 def test_current_linked_source_guard_rejects_stage_tampering_before_model_use(tmp_path, mutation, reason):
     originals = projection.authenticated_sources()
@@ -250,10 +257,10 @@ def test_current_linked_source_guard_rejects_stage_tampering_before_model_use(tm
     ("live", None),
     ("live-and-fixture", "historical v3 differs from reviewed fixture"),
     ("fixture", "historical v3 differs from reviewed fixture"),
-    ("master", "checkout peer differs from historical source: candytron"),
-    ("peer", "checkout peer differs from historical source: start003"),
+    ("master", None),
+    ("peer", None),
 ])
-def test_current_sources_reject_unapproved_live_fixture_master_and_peer_edits(tmp_path, monkeypatch, mutation, reason):
+def test_historical_source_ignores_live_edits_and_rejects_resealed_fixtures(tmp_path, monkeypatch, mutation, reason):
     originals = projection.authenticated_sources()
     current = projection.historical_v3_sources(originals)
     sample = tmp_path / "samples/candytron"
@@ -296,8 +303,7 @@ def test_current_sources_reject_unapproved_live_fixture_master_and_peer_edits(tm
         legacy.write_bytes(old_legacy)
         score = sample / "neutral-clock.song.json"
         score.write_bytes(score.read_bytes() + b"\n")
-        with pytest.raises(ValueError, match="checkout peer differs from historical source: neutral-clock.song.json"):
-            projection.historical_v3_sources(originals)
+        assert projection.historical_v3_sources(originals) == current
 
 
 def test_neutral_reduction_and_edit_change_only_authored_extent_and_endpoint(tmp_path):
