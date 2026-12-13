@@ -59,7 +59,9 @@ Select `tests/test_ci_theta_counterorbit_native.py::test_counterorbit_motion_win
 in the existing PR Focused Tests Windows workflow to qualify this change. It
 observes only the five declared local ticks and their matching master ticks
 at FHD. It retains both sets of frames and per-frame statistics for the
-receiver. The source and packed-pose checks run on the received packages,
+receiver. The two samples around the phase reset check the continuing color
+and the visible `outer_3` seam at fixed interior pixels. The source and
+packed-pose checks run on the received packages,
 with independent DXIL matching and exact comparison of each direct/linked
 frame pair. See `python tools/ci/theta_counterorbit_native.py --help` for the
 receiver inputs, including the original Actions archive and its metadata.

@@ -67,6 +67,8 @@ PROTECTED = {
     "white_flash.json": "887e76c5f3f4b51bb3c33c2b2430c49be7d526077e89f9288e89b75a5ba03ec1",
 }
 RGB_TOLERANCE = .015
+SEAM_TICKS = (125216, 125217)
+SEAM_SITE = (218, 420)
 # Frozen from 3x3 interior first-hit neighborhoods. The first and last probes
 # are timing controls. The 114782 static donor misses all three new surfaces.
 PIXELS = {
@@ -74,8 +76,10 @@ PIXELS = {
     114782: ((1892, 308, "outer_1", None, (.190966, .068410, .037068)),
              (1207, 315, "outer_2", None, (.141687, .211510, .207879)),
              (589, 314, "outer_3", None, (.220828, .077204, .042330))),
-    125216: ((1513, 420, "outer_5", "outer_2", (.756397, .219636, .074552)),),
-    125217: ((1513, 420, "outer_5", "outer_2", (.756398, .219636, .074552)),),
+    125216: ((1513, 420, "outer_5", "outer_2", (.756397, .219636, .074552)),
+             (*SEAM_SITE, "outer_3", "outer_0", (.284114, .128268, .067908))),
+    125217: ((1513, 420, "outer_5", "outer_2", (.756398, .219636, .074552)),
+             (*SEAM_SITE, "outer_3", "outer_0", (.205273, .077616, .043021))),
     333912: ((294, 856, "outer_0", "outer_2", (.108344, .167673, .160632)),),
 }
 
@@ -156,9 +160,12 @@ def source_controls(directory):
 def pixel_sources(actual, stock):
     current = film.FrameOracle(actual, actual.nodes["film"])
     original = film.FrameOracle(stock, stock.nodes["film"])
+    seam = {}
     for tick, rows in PIXELS.items():
         for x, y, new_hit, old_hit, expected in rows:
             rgb = []
+            seam_site = tick in SEAM_TICKS and (x, y) == SEAM_SITE
+            radius = 2 if seam_site else 1
             for oracle, first_hit in ((current, new_hit), (original, old_hit)):
                 hits = []
                 trace = oracle.renderer.trace
@@ -169,13 +176,35 @@ def pixel_sources(actual, stock):
                     return result
 
                 with patch.object(oracle.renderer, "trace", check):
-                    rgba, _, _ = oracle.sample(tick, (x - 1, y - 1, x + 2, y + 2))
-                need(hits == [first_hit] * 9, f"noninterior or wrong first-hit cell at {tick}/{x}/{y}")
-                rgb.append(rgba[16:19])
+                    rgba, _, _ = oracle.sample(tick, (x - radius, y - radius, x + radius + 1, y + radius + 1))
+                footprint = (2 * radius + 1)**2
+                need(hits == [first_hit] * footprint, f"noninterior or wrong first-hit cell at {tick}/{x}/{y}")
+                center = 4 * (footprint // 2)
+                rgb.append(rgba[center:center + 3])
+                if seam_site and oracle is current:
+                    seam[tick] = rgba[center:center + 4], (min(rgba[::4]), max(rgba[::4])), expected
             need(max(abs(a - b) for a, b in zip(rgb[0], expected, strict=True)) < .000001,
                  "predeclared CPU pixel value differs")
-            if tick in (114782, 125216, 125217):
+            if tick == 114782 or tick in SEAM_TICKS:
                 need(max(abs(a - b) for a, b in zip(*rgb, strict=True)) > .15, "pixel cannot discriminate stock from motion")
+    before, after = SEAM_TICKS
+    need(seam[before][1][0] - seam[after][1][1] > 2 * RGB_TOLERANCE,
+         "outer_3 seam neighborhoods do not separate the two native tick intervals")
+    for wanted, donor in ((before, after), (after, before)):
+        try:
+            require_pixel(seam[donor][0], seam[wanted][2], wanted, *SEAM_SITE)
+        except ValueError as error:
+            need(str(error) == "Counterorbit observation: native interior pixel differs at "
+                 f"{wanted}/{SEAM_SITE[0]}/{SEAM_SITE[1]}", "seam transplant rejected for an unrelated reason")
+        else:
+            raise ValueError(f"Counterorbit seam transplant from {donor} to {wanted} passed")
+
+
+def require_pixel(rgba, expected, local_tick, x, y):
+    rgb, alpha = rgba[:3], rgba[3]
+    need(alpha == 1 and all(abs(seen - frozen) <= RGB_TOLERANCE for seen, frozen in zip(rgb, expected, strict=True)),
+         f"native interior pixel differs at {local_tick}/{x}/{y}")
+    return list(rgb)
 
 
 def pixel_observation(path, local_tick):
@@ -183,11 +212,8 @@ def pixel_observation(path, local_tick):
     with path.open("rb") as stream:
         for x, y, _, _, expected in PIXELS[local_tick]:
             stream.seek(16 * (y * EXTENT[0] + x))
-            r, g, b, a = struct.unpack("<4f", stream.read(16))
-            rgb = (r, g, b)
-            need(a == 1 and all(abs(seen - frozen) <= RGB_TOLERANCE for seen, frozen in zip(rgb, expected, strict=True)),
-                 f"native interior pixel differs at {local_tick}/{x}/{y}")
-            result.append(list(rgb))
+            rgba = struct.unpack("<4f", stream.read(16))
+            result.append(require_pixel(rgba, expected, local_tick, x, y))
     return result
 
 
