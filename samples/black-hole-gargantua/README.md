@@ -33,7 +33,7 @@ The same film can be checked or exported as a native **package** without startin
 ```powershell
 python project.py prepare .
 python project.py check .\black-hole-gargantua.nwgraph
-python test_project.py -v
+python test_gargantua_project.py -v
 python ..\..\tools\nodewerkc.py export .\black-hole-gargantua.nwgraph .\build\black-hole-gargantua.nwp --dxc 'C:\path\to\pinned\dxc.exe'
 ```
 
