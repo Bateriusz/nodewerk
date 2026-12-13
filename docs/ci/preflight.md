@@ -129,13 +129,20 @@ Record applicable evidence before hosted qualification:
   allowlists and explicitly scoped fixture permissions. When a deadline
   applies, include setup, extraction and cleanup; check overrun and error
   precedence without changing typed optional no-go semantics.
-- [ ] Production plans enumerate registered shipping demos and all FHD/QHD/UHD
-  profiles, exclude fixture-only samples, independently regenerate derived
+- [ ] Automatic main production plans enumerate registered shipping demos and
+  all FHD/QHD/UHD profiles. Manual candidate plans select a nonempty exact
+  subset of that checkout's eligible catalog and extents; independently
+  regenerate selection from the dispatch. Both exclude fixture-only samples, independently regenerate derived
   sources and extent projections, and verify exact package/PE semantics and
   required separate-build provenance. Reject missing/tampered profiles and
   stale main at admission, transfer, verification and publication. Verify
   source-scoped concurrency and cancellation of only older admitted production
   push run numbers; stale reruns and delayed shards cannot cancel newer work.
+  Verify candidate mode, same-source separation, stale/fork/closed PR rejection,
+  selected-profile producer/receiver inventory, and scoped main-only retirement
+  credential denial on candidate refs. The NW-57 protected environment/App
+  service tests and portable Studio readiness probes are not replaced by YAML
+  checks (see [delivery and rollout](nw57-delivery.md)).
   Verify same-attempt immutable transfer IDs,
   independent peer delivery and overall failure. Observe actual postmerge
   current-main delivery; premerge simulation is a different evidence class.
