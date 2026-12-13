@@ -680,7 +680,7 @@ def verify_fhd(out, context, tools, *, archive=None):
          and receipt["role"] == distribution.FILM_ROLE and receipt["donor_compiles"] == 2
          and receipt["ordinary_fhd_exports"] == 1, "unexpected FHD source, toolchain or evidence inventory")
     distribution.verify_sources(ROOT, target, out)
-    verified = distribution.verify_film(target, out, profile, receipt["shipping_row"])
+    verified = distribution.verify_film(target, out, profile, receipt["shipping_row"], archive=archive)
     need(verified["primary_compiles"] == 1 and verified["primary_comparisons"] == 3,
          "ordinary FHD receiving path did not check all authored primary occurrences")
     selected_raw = bounded_file(selected / "film.nwp", nwp.MAX_PACKAGE_BYTES)
@@ -716,7 +716,7 @@ def verify_fhd(out, context, tools, *, archive=None):
             shutil.copytree(private, receiving / profile["name"])
             distribution.verify_sources(ROOT, target, receiving)
             try:
-                distribution.verify_film(target, receiving, profile, receipt["shipping_row"])
+                distribution.verify_film(target, receiving, profile, receipt["shipping_row"], archive=archive)
             except ValueError as error:
                 need("sealed primary differs from independently compiled program" in str(error),
                      "FHD donor failed before the actual source-selected program comparison")

@@ -601,7 +601,7 @@ def _verified_retained_fingerprint(parameters, initialization, roots):
     return sorted(found.values(), key=lambda e: (e["owner_table_id"], e["role"], e["ordinal"], e["resource_id"]))
 
 
-def verify_film(target, root, profile, row):
+def verify_film(target, root, profile, row, *, archive=None):
     import nw20_whole_film as whole
     import nwp_package as nwp
     from film_pe import embedded_package
@@ -667,7 +667,7 @@ def verify_film(target, root, profile, row):
     # at this exact extent, including every repeated occurrence. Omitted
     # features provision no replay tool and preserve the historical result.
     from point_shadow_shader_verify import verify_programs
-    return verify_programs(film, frame, shaders, model, extent)
+    return verify_programs(film, frame, shaders, model, extent, archive=archive)
 
 
 def verify_build_facts(facts, plan, repo, *, native=False):

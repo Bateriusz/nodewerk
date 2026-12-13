@@ -59,7 +59,8 @@ def codec_blob(hlsl, entry):
 class CodecReplay:
     instances = []
 
-    def __init__(self):
+    def __init__(self, *, archive=None):
+        self.archive = archive
         self.compiled = set()
         self.checked = []
         self.instances.append(self)
@@ -107,6 +108,7 @@ def test_each_extent_owns_a_cache_but_every_repeated_actual_slot_is_checked(tmp_
         assert [row["binding"]["scene_resource"] for row in primary] == [16, 18, 20]
         assert len({row["binding"]["child_digest"] for row in primary}) == 1
     assert len(CodecReplay.instances) == 3
+    assert all(instance.archive is None for instance in CodecReplay.instances)
     assert len({id(instance.compiled) for instance in CodecReplay.instances}) == 3
 
 
@@ -178,7 +180,12 @@ def test_shipping_receives_resealed_wrong_program_after_all_descriptor_checks(tm
                             ("composition.json", shipping.encode(report))):
             (directory / name).write_bytes(value)
     install(raw)
-    assert shipping.verify_film(target, out, shipping.PROFILES[0], row)["primary_comparisons"] == 3
+    # Transport-only control: the actual installer independently authenticates
+    # a supplied archive. Both receiving arms must pass the caller's choice.
+    archive = tmp_path / "supplied-toolchain.tar.gz"
+    assert shipping.verify_film(target, out, shipping.PROFILES[0], row,
+                                archive=archive)["primary_comparisons"] == 3
+    assert CodecReplay.instances[-1].archive == archive
     # Same-count donor into the third repeated primary. Container/PE/report
     # hashes are all freshly sealed; the source fingerprint stays intact.
     donor = model.shaders[3].blob
@@ -187,4 +194,5 @@ def test_shipping_receives_resealed_wrong_program_after_all_descriptor_checks(tm
     assert nwp.decode_package(changed, allow_dev=False).capability == model.capability
     install(changed)
     with pytest.raises(ValueError, match="actual program differs"):
-        shipping.verify_film(target, out, shipping.PROFILES[0], row)
+        shipping.verify_film(target, out, shipping.PROFILES[0], row, archive=archive)
+    assert CodecReplay.instances[-1].archive == archive

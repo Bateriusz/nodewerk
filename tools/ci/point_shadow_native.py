@@ -279,7 +279,7 @@ def checked_duration(value, maximum, *, positive=False):
     return type(value) in (int, float) and math.isfinite(value) and (value > 0 if positive else value >= 0) and value <= maximum
 
 
-def verify(bundle, plan):
+def verify(bundle, plan, *, archive=None):
     from solid_surface_shader_verify import SolidSurfaceReplay
 
     expected = identity(plan)
@@ -308,7 +308,7 @@ def verify(bundle, plan):
     need(receipt["prepared"] == dict(distinct_expected_compiles=4, actual_comparisons=6, ordinary_packages=2,
                                      oracle_sha256=digest(encoded(oracle))), "neutral compilation accounting differs")
     cache, models, adapters = {}, [], []
-    with tempfile.TemporaryDirectory(prefix="point-shadow-receiver-") as temporary, SolidSurfaceReplay() as replay:
+    with tempfile.TemporaryDirectory(prefix="point-shadow-receiver-") as temporary, SolidSurfaceReplay(archive=archive) as replay:
         for arm, session in zip(ARMS, receipt["sessions"], strict=True):
             folder = bundle / arm
             need({p.name for p in folder.iterdir()} == ARM_FILES, "unexpected neutral arm evidence inventory")
@@ -371,7 +371,10 @@ def main():
     parser.add_argument("directory", type=Path)
     parser.add_argument("--spatial", type=Path)
     parser.add_argument("--dxc", type=Path)
+    parser.add_argument("--archive", type=Path, help="Pinned Linux DXC archive for independent verify only")
     args = parser.parse_args()
+    if args.archive is not None and args.mode != "verify":
+        parser.error("--archive is only available for verify")
     if args.mode == "prepare":
         prepare(args.directory)
         return
@@ -382,7 +385,7 @@ def main():
             parser.error("build requires --spatial and --dxc")
         build(args.directory.absolute(), args.spatial.resolve(), args.dxc.resolve(), plan)
     else:
-        verify(args.directory, plan)
+        verify(args.directory, plan, archive=args.archive)
 
 
 if __name__ == "__main__":

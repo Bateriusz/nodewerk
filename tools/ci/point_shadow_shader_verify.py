@@ -54,7 +54,7 @@ def source_demands(film, frame, shaders):
     return demands, compositor
 
 
-def verify_programs(film, frame, shaders, model, extent):
+def verify_programs(film, frame, shaders, model, extent, *, archive=None):
     """Check selected primaries and their unchanged preparation/composition roles."""
     from solid_surface_shader_verify import SolidSurfaceReplay
 
@@ -69,7 +69,7 @@ def verify_programs(film, frame, shaders, model, extent):
     cache = {}
     primary_compiles = 0
     # Do not accept a replay/cache from another extent or invocation.
-    with SolidSurfaceReplay() as replay:
+    with SolidSurfaceReplay(archive=archive) as replay:
         for demand in [*demands, None]:
             slot = compositor if demand is None else demand.slot
             expected, actual = shaders[slot - 1], model.shaders[slot - 1]
