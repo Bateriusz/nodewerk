@@ -56,6 +56,12 @@ name: Continuous Integration
       candidate_pr:
         type: string
         default: '0'
+      production_run:
+        type: string
+        default: ''
+      production_attempt:
+        type: string
+        default: ''
 permissions:
   contents: read
 concurrency:
@@ -64,7 +70,7 @@ concurrency:
 # Historical explicit checkouts may predate the runner-budget helper. Current
 # sources establish their own measured budget before building.
 env:
-  CMAKE_BUILD_PARALLEL_LEVEL: ${{ inputs.source != '' && '2' || '' }}
+  CMAKE_BUILD_PARALLEL_LEVEL: ${{ inputs.source != '' && inputs.delivery != 'film-local' && '2' || '' }}
 jobs:
   plan:
     runs-on: ubuntu-latest
@@ -76,23 +82,45 @@ jobs:
       portable-mode: ${{ steps.nw53-mode.outputs.mode }}
     steps:
     - name: Authenticate explicit candidate before checkout or cache access
-      if: inputs.candidate_delivery
+      if: inputs.candidate_delivery || inputs.delivery == 'film-local' || inputs.production_run != '' || inputs.production_attempt != ''
       uses: actions/github-script@v7
       env:
         EXPECTED_SOURCE: ${{ inputs.source }}
         EXPECTED_PR: ${{ inputs.candidate_pr }}
         DELIVERY_PROFILE: ${{ inputs.delivery }}
+        CANDIDATE_DELIVERY: ${{ inputs.candidate_delivery }}
+        PRODUCTION_RUN: ${{ inputs.production_run }}
+        PRODUCTION_ATTEMPT: ${{ inputs.production_attempt }}
       with:
         script: |
           const source = process.env.EXPECTED_SOURCE;
           const number = process.env.EXPECTED_PR;
           const repository = `${context.repo.owner}/${context.repo.repo}`;
+          const local = process.env.DELIVERY_PROFILE === 'film-local';
+          const productionRun = process.env.PRODUCTION_RUN ?? '';
+          const productionAttempt = process.env.PRODUCTION_ATTEMPT ?? '';
           const profiles = ['production', 'film-small', 'film-inspection', 'film-native',
-            'compact', 'gpu', 'work-graphs', 'audio', 'examples'];
+            'compact', 'gpu', 'work-graphs', 'audio', 'examples', 'film-local'];
           if (context.eventName !== 'workflow_dispatch' || !/^[0-9a-f]{40}$/.test(source) ||
               source !== context.sha || !context.ref.startsWith('refs/heads/') ||
               !/^(0|[1-9][0-9]*)$/.test(number) || !profiles.includes(process.env.DELIVERY_PROFILE)) {
             throw new Error('Select the exact source branch, full SHA and an explicit candidate profile');
+          }
+          if (local) {
+            const supplied = context.payload.inputs;
+            const id = (value) => value === value.trim() && /^[1-9][0-9]{0,19}$/.test(value);
+            if (process.env.CANDIDATE_DELIVERY !== 'true' || number !== '0' || context.ref !== 'refs/heads/main' ||
+                process.env.GITHUB_WORKFLOW_REF !== `${repository}/.github/workflows/rtx-artifacts.yml@refs/heads/main` ||
+                context.payload.repository?.full_name !== repository || supplied?.source !== source ||
+                supplied.profile !== 'film-local' || (supplied.pr ?? '0') !== '0' ||
+                (supplied.qualified_run ?? '') !== '' || supplied.production_run !== productionRun ||
+                supplied.production_attempt !== productionAttempt || !id(productionRun) || !id(productionAttempt)) {
+              throw new Error('film-local requires an exact current-main RTX Artifacts dispatch and one Production attempt');
+            }
+          } else if (productionRun !== '' || productionAttempt !== '' ||
+                      (context.payload?.inputs?.production_run ?? '') !== '' ||
+                      (context.payload?.inputs?.production_attempt ?? '') !== '') {
+            throw new Error('Production selection is reserved for film-local');
           }
           let base = source;
           if (number === '0') {
@@ -717,6 +745,10 @@ jobs:
       cube2160p: ${{ steps.cube2160p.outputs.digest }}
       nw23_input: ${{ steps.nw23_input.outputs.digest }}
       nw23_input_id: ${{ steps.uploaded_nw23_input.outputs.artifact-id }}
+      film_local_id: ${{ steps.film-local-upload.outputs.artifact-id }}
+      film_local_archive: ${{ steps.film-local-upload.outputs.artifact-digest }}
+      film_local_index: ${{ steps.film-local-build.outputs.index }}
+      film_local_launcher: ${{ steps.film-local-build.outputs.launcher }}
     steps:
     - uses: actions/checkout@v4
       with:
@@ -728,14 +760,54 @@ jobs:
         python-version: '3.12'
     - name: Verify planned revision and tree
       run: python tools/ci/product_plan.py check
+    - name: Receive exact published Production inputs for local film handoff
+      if: fromJSON(needs.plan.outputs.plan).delivery == 'film-local'
+      shell: pwsh
+      timeout-minutes: 3
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: python tools/ci/film_local_delivery.py inputs
     - name: Install test runner
+      if: fromJSON(needs.plan.outputs.plan).delivery != 'film-local'
       run: python -m pip install pytest
     - uses: ./.github/actions/windows-build
+    - name: Assemble and smoke the sealed local film packet
+      id: film-local-build
+      if: fromJSON(needs.plan.outputs.plan).delivery == 'film-local'
+      shell: pwsh
+      timeout-minutes: 13
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        $token = $env:GH_TOKEN
+        Remove-Item Env:GH_TOKEN, Env:GITHUB_TOKEN -ErrorAction SilentlyContinue
+        python tools/ci/film_local_delivery.py build
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        try {
+          $env:GH_TOKEN = $token
+          $env:FILM_LOCAL_RECHECK = '1'
+          python tools/ci/film_local_delivery.py inputs
+          $status = $LASTEXITCODE
+        } finally {
+          Remove-Item Env:GH_TOKEN, Env:FILM_LOCAL_RECHECK -ErrorAction SilentlyContinue
+        }
+        exit $status
+    - name: Publish one immutable offline local film packet
+      id: film-local-upload
+      if: fromJSON(needs.plan.outputs.plan).delivery == 'film-local'
+      timeout-minutes: 2
+      uses: actions/upload-artifact@v4
+      with:
+        name: film-local-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_id }}-${{ github.run_attempt }}
+        path: build/film-local-packet/
+        include-hidden-files: true
+        if-no-files-found: error
+        retention-days: 14
     - name: Configure NW-07 release build
-      if: fromJSON(needs.plan.outputs.plan).release_template || !fromJSON(needs.plan.outputs.plan).cube_player
+      if: fromJSON(needs.plan.outputs.plan).delivery != 'film-local' && (fromJSON(needs.plan.outputs.plan).release_template || !fromJSON(needs.plan.outputs.plan).cube_player)
       run: cmake --preset nw07-release -DNW_ENFORCE_PINNED_TOOLCHAIN=ON
     - name: Build canonical NW-07 release player template
-      if: fromJSON(needs.plan.outputs.plan).release_template || !fromJSON(needs.plan.outputs.plan).cube_player
+      if: fromJSON(needs.plan.outputs.plan).delivery != 'film-local' && (fromJSON(needs.plan.outputs.plan).release_template || !fromJSON(needs.plan.outputs.plan).cube_player)
       shell: pwsh
       run: |
         $additionalTargets = @()
@@ -1162,7 +1234,7 @@ jobs:
         path: ${{ runner.temp }}/ci-profile/
         if-no-files-found: ignore
         retention-days: 7
-      if: always()
+      if: always() && fromJSON(needs.plan.outputs.plan).delivery != 'film-local'
     - name: Stage verified ordinary NW-23 comparison inputs
       if: fromJSON(needs.plan.outputs.plan).jobs['windows-nw23-proof']
       run: python tools/nw23_dxr.py stage-proof --build build --output build/nw23-proof-input
@@ -4655,6 +4727,11 @@ jobs:
       actions: read
     env:
       PLAN: ${{ needs.plan.outputs.plan }}
+    outputs:
+      film_local_id: ${{ steps.film-local-receive.outputs.id }}
+      film_local_archive: ${{ steps.film-local-receive.outputs.archive }}
+      film_local_index: ${{ steps.film-local-receive.outputs.index }}
+      film_local_launcher: ${{ steps.film-local-receive.outputs.launcher }}
     steps:
     - name: Reject a failed planner before any plan-dependent checkout
       shell: bash
@@ -5023,6 +5100,17 @@ jobs:
         else
           python tools/ci/native_uhd_smoke.py verify --source "$SOURCE" --root build/delivered-native-uhd --receipt-sha256 "$EXPECTED_RECEIPT"
         fi
+    - name: Independently receive the exact offline local film packet
+      id: film-local-receive
+      if: fromJSON(needs.plan.outputs.plan).delivery == 'film-local'
+      timeout-minutes: 7
+      env:
+        GH_TOKEN: ${{ github.token }}
+        FILM_LOCAL_ID: ${{ needs.windows-production.outputs.film_local_id }}
+        FILM_LOCAL_ARCHIVE: ${{ needs.windows-production.outputs.film_local_archive }}
+        FILM_LOCAL_INDEX: ${{ needs.windows-production.outputs.film_local_index }}
+        FILM_LOCAL_LAUNCHER: ${{ needs.windows-production.outputs.film_local_launcher }}
+      run: python tools/ci/film_local_delivery.py receive
     - name: Qualified ${{ fromJSON(needs.plan.outputs.plan).revision }} tree ${{ fromJSON(needs.plan.outputs.plan).tree }}
       run: python tools/ci/product_plan.py check
   candidate-delivery-receipt:
@@ -5043,11 +5131,17 @@ jobs:
         python-version: '3.12'
     - name: Bind successful verification to every immutable candidate archive
       shell: bash
+      timeout-minutes: ${{ inputs.delivery == 'film-local' && 3 || 20 }}
       run: python tools/ci/candidate_receipt.py --source "$SOURCE" --profile "$PROFILE"
       env:
         SOURCE: ${{ inputs.source }}
         PROFILE: ${{ inputs.delivery }}
         GH_TOKEN: ${{ github.token }}
+        PLAN: ${{ needs.plan.outputs.plan }}
+        FILM_LOCAL_ID: ${{ needs.ci-verdict.outputs.film_local_id }}
+        FILM_LOCAL_ARCHIVE: ${{ needs.ci-verdict.outputs.film_local_archive }}
+        FILM_LOCAL_INDEX: ${{ needs.ci-verdict.outputs.film_local_index }}
+        FILM_LOCAL_LAUNCHER: ${{ needs.ci-verdict.outputs.film_local_launcher }}
     - name: Publish the complete verified candidate receipt
       uses: actions/upload-artifact@v4
       with:
@@ -5055,6 +5149,10 @@ jobs:
         path: candidate-receipt.json
         if-no-files-found: error
         retention-days: 14
+    - name: Present the authenticated local film download and command
+      if: inputs.delivery == 'film-local'
+      shell: bash
+      run: cat film-local-summary.md >> "$GITHUB_STEP_SUMMARY"
 
   windows-authoring-compact:
     needs: [plan]

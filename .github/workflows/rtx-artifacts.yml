@@ -13,10 +13,18 @@ name: RTX Artifacts
       profile:
         description: Offline hardware bundle; never starts an RTX runner
         type: choice
-        options: [gpu, compact, work-graphs, film-native]
+        options: [gpu, compact, work-graphs, film-native, film-local]
         required: true
       qualified_run:
         description: Optional exact original PR qualification run; select main for redelivery
+        type: string
+        default: ''
+      production_run:
+        description: Exact successful Production run on current main (film-local only)
+        type: string
+        default: ''
+      production_attempt:
+        description: Exact current attempt of that Production run (film-local only)
         type: string
         default: ''
 permissions:
@@ -25,7 +33,7 @@ permissions:
   pull-requests: read
 jobs:
   candidate:
-    if: inputs.qualified_run == ''
+    if: inputs.qualified_run == '' || inputs.profile == 'film-local' || inputs.production_run != '' || inputs.production_attempt != ''
     uses: ./.github/workflows/ci.yml
     with:
       source: ${{ inputs.source }}
@@ -33,8 +41,10 @@ jobs:
       candidate_delivery: true
       candidate_pr: ${{ inputs.pr }}
       native_cpu_reference: ${{ inputs.profile == 'film-native' }}
+      production_run: ${{ inputs.production_run }}
+      production_attempt: ${{ inputs.production_attempt }}
   historical-redelivery:
-    if: inputs.qualified_run != ''
+    if: inputs.qualified_run != '' && inputs.profile != 'film-local' && inputs.production_run == '' && inputs.production_attempt == ''
     uses: ./.github/workflows/artifact-delivery.yml
     with:
       source: ${{ inputs.source }}

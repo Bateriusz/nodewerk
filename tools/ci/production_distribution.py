@@ -752,9 +752,8 @@ def expected_files(plan, target, repo):
     return names
 
 
-def verify(plan, identifier, root, repo=ROOT):
-    validate_plan(plan, repo)
-    target = selected(plan, identifier)
+def verify_delivery_inventory(plan, target, root, repo):
+    """Check the original producer envelope after validating its actual push plan."""
     root = ordinary_root(root)
     receipt = object_json(members.member(root, RECEIPT).read_bytes())
     expected = {"version": 1, "role": ROLE, "state": "unqualified-build-input", "scope": SCOPE,
@@ -775,6 +774,14 @@ def verify(plan, identifier, root, repo=ROOT):
              "packaged derived graph differs from independent source regeneration")
     verify_build_facts(receipt["build_facts"], plan, repo, native=target["kind"] == "native")
     need(set(receipt["profiles"]) == {p["name"] for p in PROFILES}, "missing or unknown production resolution")
+    return receipt
+
+
+def verify(plan, identifier, root, repo=ROOT):
+    validate_plan(plan, repo)
+    target = selected(plan, identifier)
+    root = ordinary_root(root)
+    receipt = verify_delivery_inventory(plan, target, root, repo)
     program_replays = {}
     remaining = 900
     with tempfile.TemporaryDirectory(prefix="production-reopen-") as temporary:

@@ -12,19 +12,27 @@ import os
 from pathlib import Path
 import re
 import tempfile
+from time import monotonic
 from urllib.request import Request, build_opener
+from zipfile import ZipFile
 
 from delivery_receipt import BASE, NoCredentialRedirect, names, time
+from product_plan import ACTION_ID, FILM_LOCAL, FILM_LOCAL_CALLER
 
 CALLERS = {
     ".github/workflows/qualification-artifacts.yml": frozenset(
         ("production", "film-small", "film-inspection", "audio", "examples")),
-    ".github/workflows/rtx-artifacts.yml": frozenset(
-        ("gpu", "compact", "work-graphs", "film-native")),
+    FILM_LOCAL_CALLER: frozenset(("gpu", "compact", "work-graphs", "film-native", FILM_LOCAL)),
 }
 SHA = re.compile(r"[0-9a-f]{40}")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 VERIFIER = "candidate / ci-verdict"
+LOCAL_ARCHIVE_LIMIT = 512 * 1024**2
+LOCAL_EXPANDED_LIMIT = 1024**3
+LOCAL_MEMBER_LIMIT = 16384
+LOCAL_RECEIPT_SECONDS = 180
+LOCAL_RECEIVE_STEP = "Independently receive the exact offline local film packet"
+LAUNCH_TEMPLATE = Path(__file__).resolve().parents[1] / "launch-template.ps1.in"
 
 
 def _require(condition: bool, message: str):
@@ -63,6 +71,8 @@ def qualify_candidate(repo, run, jobs, commit, source, profile, attempt):
              _object(run.get("repository")).get("full_name") == repo and
              _object(run.get("head_repository")).get("full_name") == repo,
              "foreign repository, event or stale candidate source")
+    if profile == FILM_LOCAL:
+        _require(run.get("head_branch") == "main", "film-local verifier must qualify the exact main dispatch")
     _require(_positive(run.get("id")) and _positive(attempt) and
              type(run.get("run_attempt")) is int and run["run_attempt"] == attempt,
              "wrong candidate run attempt")
@@ -85,6 +95,11 @@ def qualify_candidate(repo, run, jobs, commit, source, profile, attempt):
     _require(len(markers) == 1 and markers[0].get("name") == marker and
              markers[0].get("status") == "completed" and markers[0].get("conclusion") == "success",
              "missing successful exact-source/tree qualification marker")
+    if profile == FILM_LOCAL:
+        observations = [step for step in steps if isinstance(step, dict) and step.get("name") == LOCAL_RECEIVE_STEP]
+        _require(len(observations) == 1 and observations[0].get("status") == "completed" and
+                 observations[0].get("conclusion") == "success" and steps.index(observations[0]) < steps.index(markers[0]),
+                 "missing successful independent film-local receiving before the verdict")
     return {"tree": tree, "workflow_path": path, "verifier_job_id": verifier["id"],
             "verifier_job_status": verifier["status"], "verifier_job_conclusion": verifier["conclusion"],
             "verifier_step": marker}
@@ -96,7 +111,8 @@ def select_artifacts(run: dict, artifacts: list, source: str, profile: str) -> l
     started = time(run["run_started_at"])
     _require(started.tzinfo is not None, "run start lacks a time zone")
     selected = []
-    for name in names(profile, source):
+    outputs = [f"film-local-{source}-{run['id']}-{run['run_attempt']}"] if profile == FILM_LOCAL else names(profile, source)
+    for name in outputs:
         matching = []
         for item in artifacts:
             if not isinstance(item, dict) or item.get("name") != name:
@@ -112,8 +128,10 @@ def select_artifacts(run: dict, artifacts: list, source: str, profile: str) -> l
                  artifact_run.get("id") == run["id"] and
                  isinstance(artifact.get("digest"), str) and DIGEST.fullmatch(artifact["digest"]) is not None,
                  f"expired or unauthenticated candidate artifact {name}")
-        if "head_sha" in artifact_run:
-            _require(artifact_run["head_sha"] == source, "artifact belongs to a different source")
+        if profile == FILM_LOCAL or "head_sha" in artifact_run:
+            _require(artifact_run.get("head_sha") == source, "artifact belongs to a different source")
+        if profile == FILM_LOCAL:
+            _require(artifact_run.get("head_branch") == "main", "film-local artifact did not come from main")
         selected.append(artifact)
     _require(len({item["id"] for item in selected}) == len(selected), "duplicate artifact identity")
     return selected
@@ -138,16 +156,19 @@ def verify_archives(repo: str, run_id: int, artifacts: list[dict], open_api) -> 
 
 
 class GitHubAPI:
-    def __init__(self, repo: str, token: str):
+    def __init__(self, repo: str, token: str, expires=None):
         self.repo = repo
         self.token = token
         self.opener = build_opener(NoCredentialRedirect)
+        self.expires = expires
 
     def open(self, path: str):
         request = Request(BASE + "/repos/" + self.repo + path, headers={
             "Authorization": "Bearer " + self.token, "Accept": "application/vnd.github+json",
             "User-Agent": "nodewerk-candidate-artifact-receipt"})
-        return self.opener.open(request, timeout=30)
+        timeout = min(30, self.expires - monotonic()) if self.expires is not None else 30
+        _require(timeout > 0, "candidate archive recheck reached the transfer deadline")
+        return self.opener.open(request, timeout=timeout)
 
     def get(self, path: str):
         with self.open(path) as response:
@@ -189,6 +210,101 @@ def _write_receipt(output: Path, receipt: dict):
             temporary.unlink(missing_ok=True)
 
 
+def local_pins(env):
+    pins = {part: env.get("FILM_LOCAL_" + part.upper(), "") for part in ("id", "archive", "index", "launcher")}
+    _require(ACTION_ID.fullmatch(pins["id"]) is not None and
+             all(re.fullmatch(r"[0-9a-f]{64}", pins[name]) for name in ("archive", "index", "launcher")),
+             "missing or malformed authenticated film-local verifier outputs")
+    return pins
+
+
+def verify_local_freshness(api, repo, source, production):
+    main = api.get("/git/ref/heads/main")
+    _require(_object(main.get("object")).get("sha") == source, "current main advanced before film-local qualification")
+    run = api.get(f"/actions/runs/{production['production_run']}")
+    _require(type(run.get("id")) is int and run["id"] == int(production["production_run"])
+             and type(run.get("run_attempt")) is int and run["run_attempt"] == int(production["production_attempt"])
+             and run.get("path") == ".github/workflows/production.yml" and run.get("event") == "push"
+             and run.get("head_sha") == source and run.get("head_branch") == "main"
+             and _object(run.get("repository")).get("full_name") == repo
+             and _object(run.get("head_repository")).get("full_name") == repo
+             and run.get("status") == "completed" and run.get("conclusion") == "success",
+             "film-local Production attempt is stale, foreign or unqualified")
+
+
+def stream_local_member(stream, limit, expires, destination=None):
+    digest, length = hashlib.sha256(), 0
+    while True:
+        _require(monotonic() < expires, "film-local archive recheck deadline expired")
+        block = stream.read(1024 * 1024)
+        _require(monotonic() < expires, "film-local archive recheck deadline expired")
+        if not block:
+            break
+        length += len(block)
+        _require(length <= limit, "film-local archive or member exceeds its bound")
+        digest.update(block)
+        if destination is not None:
+            destination.write(block)
+    _require(length > 0, "empty film-local archive or member")
+    return digest.hexdigest(), length
+
+
+def verify_local_archive(repo, run_id, artifact, pins, open_api, template, expires):
+    _require(str(artifact["id"]) == pins["id"] and artifact["digest"] == "sha256:" + pins["archive"],
+             "film-local service artifact differs from independent verifier outputs")
+    size = artifact.get("size_in_bytes")
+    _require(type(size) is int and 0 < size <= LOCAL_ARCHIVE_LIMIT, "film-local archive size exceeds its bound")
+    with tempfile.TemporaryFile() as sealed:
+        with open_api(f"/actions/artifacts/{artifact['id']}/zip") as response:
+            digest, length = stream_local_member(response, size, expires, sealed)
+        _require(digest == pins["archive"] and length == size,
+                 "film-local ZIP bytes differ from the independently received service archive")
+        sealed.seek(0)
+        with ZipFile(sealed) as archive:
+            members = archive.infolist()
+            _require(0 < len(members) <= LOCAL_MEMBER_LIMIT and sum(row.file_size for row in members) <= LOCAL_EXPANDED_LIMIT,
+                     "film-local expanded inventory exceeds its bound")
+            for name, anchor in (("film-local.json", pins["index"]), ("run-local.ps1", pins["launcher"]),
+                                 ("tools/launch-template.ps1.in", hashlib.sha256(template).hexdigest())):
+                matched = [entry for entry in members if entry.filename.casefold() == name.casefold()]
+                _require(len(matched) == 1 and matched[0].filename == name and not matched[0].is_dir(),
+                         "missing unique pinned film-local archive member " + name)
+                with archive.open(matched[0]) as member:
+                    _require(stream_local_member(member, matched[0].file_size, expires) == (anchor, matched[0].file_size),
+                             "film-local archive member differs from its anchor: " + name)
+    return {"name": artifact["name"], "id": artifact["id"], "sha256": digest, "archive_bytes": length,
+            "index_sha256": pins["index"], "launcher_sha256": pins["launcher"],
+            "url": f"https://github.com/{repo}/actions/runs/{run_id}/artifacts/{artifact['id']}"}
+
+
+def local_command(template, source, run, attempt, pins):
+    substitutions = {"source": source, "run": str(run), "attempt": str(attempt),
+                     **{name + "_sha256": pins[name] for name in ("archive", "launcher", "index")}}
+    _require(SHA.fullmatch(source) is not None and ACTION_ID.fullmatch(str(run)) is not None
+             and ACTION_ID.fullmatch(str(attempt)) is not None and
+             all(re.fullmatch(r"[0-9a-f]{64}", pins[name]) for name in ("archive", "index", "launcher")),
+             "invalid quoting anchors for trusted launch template")
+    command = template.decode("utf-8").rstrip("\r\n")
+    _require(len(command.splitlines()) == 1 and command.startswith("& {"), "expected one trusted launch command")
+    markers = set(re.findall(r"<([a-z0-9_]+)>", command))
+    _require(markers == set(substitutions), "unexpected trusted launch template substitutions")
+    return re.sub(r"<([a-z0-9_]+)>", lambda match: substitutions[match[1]], command)
+
+
+def local_summary(path, receipt, command):
+    artifact, = receipt["artifacts"]
+    with path.open("x", encoding="utf-8") as summary:
+        print("## Verified offline local film packet\n", file=summary)
+        print(f"Source `{receipt['source']}`, tree `{receipt['tree']}`, run {receipt['run']}, attempt {receipt['attempt']}.\n",
+              file=summary)
+        print(f"Download [{artifact['name']}]({artifact['url']}) and save the original ZIP as `{artifact['name']}.zip`.\n",
+              file=summary)
+        for field in ("sha256", "index_sha256", "launcher_sha256"):
+            print(f"- `{field}` `{artifact[field]}`", file=summary)
+        print("\nOpen Windows PowerShell in the download folder and paste the complete line.\n", file=summary)
+        print(f"```powershell\n{command}\n```", file=summary)
+
+
 def main(argv: list[str] | None = None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", required=True)
@@ -202,7 +318,19 @@ def main(argv: list[str] | None = None):
              "selected source is not the wrapper workflow SHA")
     _require(re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo) is not None and
              run_id > 0 and attempt > 0, "invalid workflow repository or run identity")
-    api = GitHubAPI(repo, os.environ["GH_TOKEN"])
+    is_local = args.profile == FILM_LOCAL
+    expires = monotonic() + LOCAL_RECEIPT_SECONDS if is_local else None
+    token = os.environ["GH_TOKEN"]
+    api = GitHubAPI(repo, token, expires=expires) if is_local else GitHubAPI(repo, token)
+    if is_local:
+        from product_plan import check
+        plan = json.loads(os.environ["PLAN"])
+        check(plan)
+        _require(plan["delivery"] == args.profile and plan["revision"] == args.source, "foreign film-local plan")
+        production = plan["film_local"]
+        pins = local_pins(os.environ)
+        template = LAUNCH_TEMPLATE.read_bytes()
+        verify_local_freshness(api, repo, args.source, production)
     run = api.get(f"/actions/runs/{run_id}")
     _require(run.get("id") == run_id, "API returned another run")
     jobs = api.all_items(f"/actions/runs/{run_id}/attempts/{attempt}/jobs", "jobs")
@@ -210,7 +338,12 @@ def main(argv: list[str] | None = None):
     decision = qualify_candidate(repo, run, jobs, commit, args.source, args.profile, attempt)
     artifacts = api.all_items(f"/actions/runs/{run_id}/artifacts", "artifacts")
     selected = select_artifacts(run, artifacts, args.source, args.profile)
-    records = verify_archives(repo, run_id, selected, api.open)
+    if is_local:
+        _require(decision["tree"] == plan["tree"], "film-local verifier used a different checkout tree")
+        records = [verify_local_archive(repo, run_id, selected[0], pins, api.open, template, expires)]
+        verify_local_freshness(api, repo, args.source, production)
+    else:
+        records = verify_archives(repo, run_id, selected, api.open)
     receipt = {"schema": "candidate-artifacts-verified.v1", "role": "candidate-artifacts-verified.v1",
                "repository": repo, "source": args.source, "tree": decision["tree"],
                "run": run_id, "attempt": attempt, "profile": args.profile,
@@ -220,8 +353,12 @@ def main(argv: list[str] | None = None):
                             "status": decision["verifier_job_status"],
                             "conclusion": decision["verifier_job_conclusion"], "step": decision["verifier_step"]},
                "artifacts": records}
+    if is_local:
+        receipt["film_local"] = {"plan": plan["id"], **production}
+        command = local_command(template, args.source, run_id, attempt, pins)
+        local_summary(Path("film-local-summary.md"), receipt, command)
     _write_receipt(args.output, receipt)
-    if os.environ.get("GITHUB_STEP_SUMMARY"):
+    if not is_local and os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
             print("## Verified offline candidate artifacts\n", file=summary)
             print(f"Source `{args.source}`, tree `{decision['tree']}`, run {run_id}, attempt {attempt}.\n",

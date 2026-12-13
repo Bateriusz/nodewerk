@@ -1,0 +1,149 @@
+"""Portable service and original-byte custody controls for the manual handoff only."""
+from copy import deepcopy
+from io import BytesIO
+from pathlib import Path
+import json
+import sys
+import time
+from types import SimpleNamespace
+import zipfile
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT/"tools"),str(ROOT/"tools/ci")]
+import film_local_delivery as delivery
+import film_local_receive as verify
+import film_local as local
+from test_film_local_device import ROW, PEER, inventory
+
+CTX = dict(source="1"*40,tree="2"*40,repository=delivery.REPOSITORY,run="100",attempt="1")
+IDENTITY = ("200","2")
+
+
+def service_shape():
+    def run(run_id,attempt,event,path):
+        return dict(id=int(run_id),run_attempt=int(attempt),event=event,path=path,
+                    repository=dict(full_name=CTX["repository"]),head_repository=dict(full_name=CTX["repository"]),
+                    head_sha=CTX["source"],head_branch="main",status="completed",conclusion="success",
+                    run_started_at="2026-01-03T00:00:00Z",updated_at="2026-01-03T00:03:00Z")
+    current = run("100","1","workflow_dispatch",delivery.WORKFLOW)
+    production = run(*IDENTITY,"push",delivery.DISTRIBUTION)
+    success = dict(status="completed",conclusion="success")
+    names = ["plan",*("demo-sample."+s+" / verify-and-publish" for s in local.SLUGS)]
+    jobs = [dict(name=name,run_id=200,run_attempt=2,head_sha=CTX["source"],**success,
+            steps=[dict(name=delivery.PUBLISHED if i else delivery.PLANNED,**success)]) for i,name in enumerate(names)]
+    items = ["production-plan-200-2",
+             *(f"demo-{delivery.production.artifact_key('sample.'+s)}-FHD-QHD-UHD-{CTX['source']}-attempt-2"
+               for s in local.SLUGS)]
+    artifacts = [dict(name=name,expired=False,id=i+1,size_in_bytes=16,digest="sha256:"+"c"*64,
+                 workflow_run=dict(id=200,head_sha=CTX["source"]),created_at="2026-01-03T00:02:00Z")
+                 for i,name in enumerate(items)]
+    repo = {"/git/ref/heads/main":dict(object=dict(sha=CTX["source"])),
+            "/git/commits/"+CTX["source"]:dict(sha=CTX["source"],tree=dict(sha=CTX["tree"])),
+            "/actions/runs/100":current,"/actions/runs/200":production}
+    return repo,jobs,artifacts
+
+
+def authenticate(repo,jobs,artifacts):
+    api = SimpleNamespace(get=repo.__getitem__,all_items=lambda url,key:jobs if key=="jobs" else artifacts)
+    end = time.monotonic()+2
+    delivery.recheck(api,CTX,IDENTITY,end)
+    return delivery.selected_production(api,CTX,IDENTITY,end)
+
+
+def test_one_exact_successful_main_attempt_and_four_publications():
+    repo,jobs,artifacts = service_shape()
+    assert [r["id"] for r in authenticate(repo,jobs,artifacts)] == [1,2,3,4,5]
+    for mutation in (lambda r,j,a:r["/git/ref/heads/main"]["object"].update(sha="3"*40),
+                     lambda r,j,a:r["/actions/runs/200"].update(run_attempt=3),
+                     lambda r,j,a:r["/actions/runs/200"].update(event="workflow_dispatch"),
+                     lambda r,j,a:r["/actions/runs/200"].update(conclusion="cancelled"),
+                     lambda r,j,a:r["/actions/runs/200"]["head_repository"].update(full_name="foreign/repo"),
+                     lambda r,j,a:j[0].update(run_attempt=1),
+                     lambda r,j,a:j[-1]["steps"][0].update(conclusion="skipped"),
+                     lambda r,j,a:j.pop(),
+                     lambda r,j,a:a[0].update(expired=True),
+                     lambda r,j,a:a[2].update(created_at="2025-01-01T00:00:00Z"),
+                     lambda r,j,a:a[-1]["workflow_run"].update(id=100),
+                     lambda r,j,a:a.append(a[-1]),
+                     lambda r,j,a:a[-1].update(name="production-input-foreign")):
+        case = deepcopy((repo,jobs,artifacts))
+        mutation(*case)
+        with pytest.raises(ValueError):
+            authenticate(*case)
+
+
+def test_verified_download_checks_bytes_before_any_extraction(tmp_path):
+    raw = BytesIO()
+    with zipfile.ZipFile(raw,"w") as archive:
+        archive.writestr("a",b"hello")
+    data = raw.getvalue()
+    item = dict(name="fixture",id=17,sha256=local.shared.digest(data),bytes=len(data))
+    api = SimpleNamespace(open=lambda _:BytesIO(data))
+    for changes in (dict(sha256="0"*64),dict(bytes=len(data)+1)):
+        with pytest.raises(ValueError,match="wrong service"):
+            delivery.download(api,dict(item,**changes),tmp_path,time.monotonic()+1)
+        assert not (tmp_path/"17").exists()
+        (tmp_path/"17.zip").unlink()
+    assert (delivery.download(api,item,tmp_path,time.monotonic()+1)/"a").read_bytes()==b"hello"
+
+
+def test_api_secret_does_not_reach_plan_or_build_children(monkeypatch,tmp_path):
+    import product_plan as pp
+    import os
+    import subprocess
+    plan = dict(revision=CTX["source"],tree=CTX["tree"],id="b"*64,delivery="film-local",
+                film_local=dict(production_run="200",production_attempt="2",targets=["sample."+s for s in local.SLUGS]))
+    def child(*args):
+        subprocess.run([sys.executable,"-I","-c","import os;assert not set(os.environ)&{'GH_TOKEN','GITHUB_TOKEN'}"],
+                       check=True)
+        return dict(index="e"*64, launcher="f"*64)
+    monkeypatch.setattr(pp,"check",child)
+    monkeypatch.setattr(delivery,"build",child)
+    for k,v in dict(PLAN=json.dumps(plan),GITHUB_REPOSITORY=CTX["repository"],GITHUB_RUN_ID="100",
+                    GITHUB_RUN_ATTEMPT="1",GITHUB_OUTPUT=str(tmp_path/"out"),GH_TOKEN="fake",
+                    GITHUB_TOKEN="fake").items():
+        monkeypatch.setenv(k,v)
+    delivery.dispatch("build")
+    assert "fake" not in (tmp_path/"out").read_text()
+
+
+def test_choice_only_receiver_reopens_original_inventory_and_emits_no_private_identity(tmp_path,monkeypatch):
+    root = tmp_path / "packet"
+    (root/"tools").mkdir(parents=True)
+    (root/"tools/launch-template.ps1.in").write_bytes((local.HERE/"launch-template.ps1.in").read_bytes())
+    (root/"run-local.ps1").write_bytes(b"fixture")
+    def probe(root,output,deadline,*args):
+        output.mkdir()
+        (output/"stderr.bin").write_bytes(b"")
+        doc = inventory(ROW,PEER)
+        local.save(output/"stdout.bin",doc)
+        local.save(output/"launch.json",dict(argv=[local.PROBE,*args],pid=1,elapsed_ms=1,start_qpc_ms=1,
+                   end_qpc_ms=2,returncode=0,timed_out=False,presentmon=None,presentmon_error=None,
+                   stdout_sha256=local.sha(output/"stdout.bin"),stderr_sha256=local.sha(output/"stderr.bin")))
+        return doc
+    monkeypatch.setattr(local,"probe_call",probe)
+    anchors = dict(archive="d"*64,index="e"*64)
+    doc = dict(CTX,demos=[{"presentation_end":1}]*4)
+    assert local.collect(root,doc,anchors,[None,None])==3
+    folder = next(p for p in tmp_path.glob("private-result-*") if p.is_dir())
+    record,public = verify.replay(root,doc,anchors,folder,time.monotonic()+5)
+    assert public["outcome"]=="choice-required" and public["frames"]==0 and set(public)=={
+            "schema","source","tree","profile","tier","outcome","arms","frames","maximum_anchor_error","films","reason"}
+    for private in (record["nonce"],ROW["adapter_luid"],ROW["adapter_name"],str(tmp_path),anchors["index"]):
+        assert private not in json.dumps(public)
+    record["capture"]["frames_submitted"] = 1
+    local.save(folder/local.RECEIPT,record)
+    with pytest.raises(ValueError,match="preflight-only"):
+        verify.replay(root,doc,anchors,folder,time.monotonic()+1)
+
+
+def test_source_pins_restore_exact_helper_subset_without_ambient_python(tmp_path):
+    import subprocess
+    for target,source in delivery.tracked().items():
+        local.shared.copy_member(tmp_path,target,(ROOT/source).read_bytes())
+    subprocess.run([sys.executable,"-I","-B","-c",
+                 "import sys,importlib,pathlib;sys.path.insert(0,str(pathlib.Path.cwd()/'tools'));"
+                 "import film_local as f;[importlib.import_module(n[:-3]) for n in f.shared.HELPERS]"],
+                 cwd=tmp_path,check=True)
