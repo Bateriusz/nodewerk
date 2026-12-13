@@ -20,7 +20,7 @@ ROOT = historical.ROOT
 ACTOR_SELECTOR = "tests/test_ci_start004_actor_journal.py::test_live_start004_actor_windows"
 STUDIO_SELECTOR = "tests/test_nw06_raster_spatial_source.py::test_real_windows_spatial_studio_export_and_native_reader"
 ACTOR_ROLE = "focused-start004-actor.v1"
-STUDIO_ROLE = "focused-start004-fhd-pe.v1"
+STUDIO_ROLE = "focused-start004-cage-fhd-pe.v2"
 SOURCE_INPUTS = ("samples/candytron", "fixtures/nw06/section-surface",
                  "fixtures/nw06/raster-lighting/source-room-linked.nwgraph",
                  "fixtures/nw06/raster-spatial/source-filter.nwgraph",
