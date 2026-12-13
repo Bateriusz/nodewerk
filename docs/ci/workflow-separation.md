@@ -146,8 +146,11 @@ workflow file or run after the PR closes. Keep disposable orchestration and
 evidence under the [focused lifecycle](design-contract.md#disposable-focused-test-lifecycle-nw-56);
 clean temporary paths and requalify the final candidate before integration.
 The four dispatch inputs are sufficient: PR number, source SHA, runner and
-test list. A changed shared workload registry can be qualified on the same
-authenticated PR branch without additional approval settings. Reviewers
+test list. A new/revised selected workload declaration can be qualified on
+the same authenticated PR branch without additional approval settings;
+unrelated registry edits do not change affected stock-class fallback.
+Admitted source dotfiles must match a complete tracked editable-source kit
+and its current-attempt sealed inventory. Reviewers
 and the coordinator check shared CI changes and disposable path cleanup
 during existing final review, not in another workflow.
 

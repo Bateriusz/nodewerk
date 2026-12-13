@@ -826,15 +826,20 @@ The [shared dispatcher](../../.github/workflows/pr-focused-tests.yml) and
 per-task configuration. Linux uses CPU-sized audited workers. On Windows,
 only exact-node subsets of a reviewed isolation class with unchanged guarded
 inputs may select the stock isolated route. The committed registry on the
-authenticated PR branch determines classification. A PR that introduces or
-changes the shared registry can qualify its declared exact-node workloads
-on its own branch with the same dispatch parameters; this is scheduling
-and validation, not authorization to merge. Ordinary feature PRs leave the
+authenticated PR branch determines classification. A PR can qualify a
+genuinely new or revised selected exact-node declaration on its own branch
+using the same dispatch parameters. Compare the selected declaration
+semantically with its base counterpart (including mode, exact node set and
+case-folded input rules). A registry reformat, reorder or unrelated class
+change never waives the affected-input fallback for an unchanged class.
+Initial adoption may admit new declarations when the base registry is
+confirmed absent; an unreadable base is not initial adoption. This is
+scheduling and validation, not authorization to merge. Ordinary feature PRs leave the
 shared registry unchanged; shared changes use the existing High-risk process.
 CPU-only and harness classes skip native provisioning; the harness behavior
 opt-in is scoped to the selected execution, including serial fallback where
 needed. Native isolation requires the appropriate pinned tools. Unknown,
-changed-input (with an unchanged registry) or cross-class selections use
+changed-input (for an unchanged declaration) or cross-class selections use
 the conservative authenticated serial path; analyze independent internal
 work and pursue reusable isolation where material. Input comparisons cover
 transitive inputs, case-insensitive paths and both sides of renames. The
@@ -843,8 +848,14 @@ effect on other in-flight PRs.
 
 Record the exact repository/PR/head/base, run/attempt, selectors, allocation,
 collection, outcomes and evidence links. Validate output inventory and safe
-artifact paths; retain reusable regressions and durable evidence references
-when discarding temporary orchestration. The shared workflow currently
+artifact paths. A source metadata dotfile is transferable only inside an
+exact registered tracked editable-source kit, with every member matching its
+source Git blob and its path and bytes bound to an enclosing complete
+current-attempt seal and successful selected-test receipt. An allowed
+basename or resealed altered bytes alone do not admit a file. Exclude Git
+metadata and reject other hidden or linked evidence paths. Retain reusable
+regressions and durable evidence references when discarding temporary
+orchestration. The shared workflow currently
 retains focused artifacts for seven days; store required long-lived evidence
 through the approved claim-specific evidence route before expiry. A cleanup
 commit changes the head: do not inherit stale green results or assert source
@@ -888,8 +899,8 @@ gh workflow run pr-focused-tests.yml --ref "$PR_BRANCH" -f pr="$PR_NUMBER" -f so
 
 Set the variables to the open same-repository PR's current branch, number
 and full head SHA. The two exact selectors admit the CPU-only audited worker
-route when the reviewed workload inputs are unchanged or when the branch
-contains the new/changed shared registry under qualification. No native SDK
+route when the reviewed workload inputs are unchanged or when the selected
+workload declaration itself is new/revised compared with base. No native SDK
 setup or separate repository approval is needed. The first witness owns a dependent failure/retirement
 sequence internally rather than racing ordered operations. Inspect
 `focused-receipt.json`, `workers/audit.json`, `workers/junit.xml`, live

@@ -187,6 +187,32 @@ def focused(selected: list[str], output: Path, identity: dict, root: Path = ROOT
 
 
 
+def _focused_declarations(document):
+    """Compare workload declarations semantically, not registry file bytes."""
+    if (not isinstance(document, dict) or set(document) != {"schema", "workloads"} or
+            document["schema"] != "nodewerk-focused-workloads-v1" or not isinstance(document["workloads"], list)):
+        raise ValueError("invalid reviewed focused workload registry")
+    declarations = []
+    for item in document["workloads"]:
+        if (not isinstance(item, dict) or set(item) != {"mode", "nodes", "inputs"} or
+                item["mode"] not in {"isolated-cpu", "isolated-native", "isolated-harness"} or
+                not isinstance(item["nodes"], list) or not item["nodes"] or
+                not all(isinstance(n, str) and "::" in n for n in item["nodes"]) or
+                not isinstance(item["inputs"], list) or not item["inputs"] or
+                not all(isinstance(p, str) and p and "\\" not in p and not p.startswith("/") and
+                        all(part not in {"", ".", ".."} for part in p.rstrip("/").split("/"))
+                        for p in item["inputs"])):
+            raise ValueError("malformed reviewed focused workload")
+        nodes = frozenset(item["nodes"])
+        inputs = frozenset(rule.casefold() for rule in item["inputs"])
+        if len(nodes) != len(item["nodes"]) or len(inputs) != len(item["inputs"]):
+            raise ValueError("duplicate focused workload member")
+        declarations.append((item["mode"], nodes, inputs))
+    if len(set(declarations)) != len(declarations):
+        raise ValueError("duplicate focused workload declaration")
+    return declarations
+
+
 def focused_workload(root, identity, selected, runner):
     """Route exact focused selectors; this is scheduling, not merge authorization."""
     if runner == "ubuntu":
@@ -199,59 +225,140 @@ def focused_workload(root, identity, selected, runner):
     registry = "ci/focused-workloads.v1.json"
     try:
         # The dispatcher runs the authenticated PR's own code read-only.
-        # Classify its committed registry; no separate owner flag or merge gate.
-        document = json.loads(git(root, "show", "HEAD:" + registry))
-        changed = set(git(root, "diff", "--name-only", "--no-renames", "-z", base, "HEAD").split("\0"))
+        candidate = _focused_declarations(json.loads(git(root, "show", "HEAD:" + registry)))
+        changed = {path.casefold() for path in
+                   git(root, "diff", "--name-only", "--no-renames", "-z", base, "HEAD").split("\0")}
+        prior = candidate
+        if registry.casefold() in changed:
+            # Initial adoption is distinct from an unreadable or malformed
+            # base. Only a genuinely absent registry admits all new classes.
+            if git(root, "ls-tree", base, "--", registry):
+                prior = _focused_declarations(json.loads(git(root, "show", base + ":" + registry)))
+            else:
+                prior = []
     except (OSError, ValueError, subprocess.SubprocessError):
         return "native-serial"
-    # A shared registry addition/change is itself an infrastructure candidate
-    # to qualify on its own branch. Ordinary feature PRs leave it unchanged.
-    # For stock classes, changed transitive inputs still trigger serial fallback.
-    registry_candidate = registry in changed
-    if (not isinstance(document, dict) or set(document) != {"schema", "workloads"} or
-            document["schema"] != "nodewerk-focused-workloads-v1" or not isinstance(document["workloads"], list)):
-        raise ValueError("invalid reviewed focused workload registry")
-    for item in document["workloads"]:
-        if (not isinstance(item, dict) or set(item) != {"mode", "nodes", "inputs"} or
-                item["mode"] not in {"isolated-cpu", "isolated-native", "isolated-harness"} or
-                not isinstance(item["nodes"], list) or not item["nodes"] or
-                not all(isinstance(n, str) and "::" in n for n in item["nodes"]) or
-                not isinstance(item["inputs"], list) or not item["inputs"] or
-                not all(isinstance(p, str) and p and "\\" not in p and not p.startswith("/") and
-                        all(part not in {"", ".", ".."} for part in p.rstrip("/").split("/"))
-                        for p in item["inputs"])):
-            raise ValueError("malformed reviewed focused workload")
-        affected = any(path.casefold() == rule.casefold() or
-                       (rule.endswith("/") and path.casefold().startswith(rule.casefold()))
-                       for path in changed for rule in item["inputs"])
-        if selected and set(selected) <= set(item["nodes"]) and (registry_candidate or not affected):
-            return item["mode"]
+    requested = set(selected)
+    matches = [declaration for declaration in candidate if requested and requested <= declaration[1]]
+    if len(matches) != 1:
+        return "native-serial"
+    mode, nodes, inputs = declaration = matches[0]
+    affected = any(path == rule or (rule.endswith("/") and path.startswith(rule))
+                   for path in changed for rule in inputs)
+    # Changing a separate declaration, order or formatting cannot qualify an
+    # affected, unchanged class. The exemption is local to the selected class.
+    if declaration not in prior or not affected:
+        return mode
     return "native-serial"
 
 
-def validate_focused_evidence(output: Path):
-    """Only ordinary files and admitted non-secret source dotfiles are transferred."""
-    if not output.is_dir() or output.is_symlink():
+_SOURCE_DOTFILES = frozenset({".gitattributes", ".gitignore"})
+
+
+def _focused_file_digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def _verify_focused_source_kits(output, evidence, ordinary, hidden, identity, root):
+    """Admit metadata only in an exact, tracked, attempt-sealed source kit."""
+    if not identity or identity.get("role") != "focused-tests":
+        raise ValueError("hidden focused evidence requires an authenticated source")
+    receipt_path = output / "focused-receipt.json"
+    if receipt_path.is_symlink() or not receipt_path.is_file():
+        raise ValueError("hidden focused evidence lacks its selected-test receipt")
+    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    if (receipt.get("schema") != "nodewerk-focused-tests-v1" or receipt.get("identity") != identity
+            or receipt.get("exit_code") != 0 or receipt.get("selection_failure") is not None):
+        raise ValueError("hidden focused evidence has foreign or failed selection")
+    revision = identity["source_sha"]
+    if (git(root, "rev-parse", "HEAD") != revision or
+            git(root, "rev-parse", "HEAD^{tree}") != identity["tree"]):
+        raise ValueError("hidden focused evidence has foreign checkout")
+    catalog = release_samples.catalog(root, revision)
+    checked_seals = set()
+    for kit in {path.parent for path in hidden}:
+        # The source kit's full relative member inventory must match one
+        # registered editable-source closure. The directory can be nested in
+        # any generic focused evidence role; no selector-specific branch.
+        members = {path.relative_to(kit).as_posix(): path for path in ordinary
+                   if path.is_relative_to(kit)}
+        matches = []
+        for sample in catalog.values():
+            expected = {entry["name"]: entry for entry in sample["inputs"].values()}
+            if set(members) != set(expected):
+                continue
+            if any(expected[path.name]["role"] != "repo-metadata"
+                   for path in hidden if path.parent == kit):
+                continue
+            if all(path.read_bytes() == release_samples.git(root, "cat-file", "blob", expected[name]["blob"])
+                   for name, path in members.items()):
+                matches.append(sample)
+        if len(matches) != 1:
+            raise ValueError("hidden focused evidence is not an exact tracked source kit")
+
+        seal_root = kit
+        while seal_root.is_relative_to(evidence) and seal_root / "ci-payload.json" not in ordinary:
+            seal_root = seal_root.parent
+        if not seal_root.is_relative_to(evidence):
+            raise ValueError("hidden focused evidence lacks its enclosing source-bound seal")
+        if seal_root in checked_seals:
+            continue
+        seal_path = seal_root / "ci-payload.json"
+        seal = json.loads(seal_path.read_text(encoding="utf-8"))
+        if not isinstance(seal, dict) or set(seal) != {"role", "identity", "files"}:
+            raise ValueError("hidden focused evidence has malformed seal")
+        bound = seal["identity"]
+        selector = bound.get("selector") if isinstance(bound, dict) else None
+        if (not isinstance(seal["role"], str) or not seal["role"] or not isinstance(selector, str)
+                or bound != {**identity, "selector": selector}
+                or selector not in receipt.get("requested", [])
+                or selector not in receipt.get("collected", [])
+                or receipt.get("results", {}).get(selector) !=
+                    {"setup": "passed", "call": "passed", "teardown": "passed"}):
+            raise ValueError("hidden focused evidence has foreign or unselected seal")
+        actual = {path.relative_to(seal_root).as_posix(): _focused_file_digest(path)
+                  for path in ordinary if path != seal_path and path.is_relative_to(seal_root)}
+        if seal["files"] != actual:
+            raise ValueError("hidden focused evidence differs from sealed upload inventory")
+        checked_seals.add(seal_root)
+
+
+def validate_focused_evidence(output: Path, identity=None, root: Path = ROOT):
+    """Only ordinary files and exact sealed tracked source kits are transferred."""
+    if not output.is_dir() or output.is_symlink() or getattr(output, "is_junction", lambda: False)():
         raise ValueError("missing ordinary focused output")
     evidence = output / "evidence"
     if not evidence.exists():
         return
     if evidence.is_symlink() or getattr(evidence, "is_junction", lambda: False)() or not evidence.is_dir():
         raise ValueError("linked focused evidence root")
+    ordinary, hidden, folded = set(), set(), set()
     for directory, folders, files in os.walk(evidence, followlinks=False):
         for name in list(folders):
             path = Path(directory) / name
+            if path.is_symlink() or getattr(path, "is_junction", lambda: False)():
+                raise ValueError("linked focused evidence directory")
             if name == ".git":
                 folders.remove(name)
                 continue
-            if name.startswith(".") or path.is_symlink() or getattr(path, "is_junction", lambda: False)():
-                raise ValueError("hidden or linked focused evidence directory")
+            if name.startswith("."):
+                raise ValueError("hidden focused evidence directory")
         for name in files:
             path = Path(directory) / name
-            if name.startswith(".") and name not in {".gitattributes", ".gitignore"}:
+            if name.startswith(".") and name not in _SOURCE_DOTFILES:
                 raise ValueError("unapproved hidden focused evidence file")
             if path.is_symlink() or getattr(path, "is_junction", lambda: False)() or not path.is_file():
                 raise ValueError("nonregular focused evidence file")
+            key = path.relative_to(evidence).as_posix().casefold()
+            if key in folded:
+                raise ValueError("case-aliased focused evidence file")
+            folded.add(key)
+            ordinary.add(path)
+            if name in _SOURCE_DOTFILES:
+                hidden.add(path)
+    if hidden:
+        _verify_focused_source_kits(output, evidence, ordinary, hidden, identity, root)
 
 
 def focused_hosted(selected: list[str], output: Path, identity: dict, root: Path = ROOT) -> int:
@@ -548,7 +655,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "validate-evidence":
             if identity["role"] != "focused-tests":
                 raise ValueError("focused evidence requires its authenticated PR dispatch")
-            validate_focused_evidence(args.output)
+            validate_focused_evidence(args.output, identity, ROOT)
             return 0
         if args.command in ("focused", "select", "classify"):
             if identity["role"] != "focused-tests":

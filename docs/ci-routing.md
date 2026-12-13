@@ -140,9 +140,10 @@ independent Windows harness jobs use audited allocated-N pytest. The focused
 dispatcher admits reviewed isolated CPU/native/harness selections via the
 committed PR registry. CPU-only/harness modes skip native provisioning.
 Unclassified, changed-input stock classes and cross-class Windows focused
-workloads retain their conservative serial route; new/changed registry
-candidates can qualify their exact selections with the same dispatch inputs.
-Independent
+workloads retain their conservative serial route; genuinely new/revised
+selected declarations can qualify their exact selections with the same
+dispatch inputs. An unrelated registry edit does not exempt an affected
+unchanged class. Independent
 internal phases should still use the available budget safely. Shared native
 state and contentious WARP remain serial. Nested pytest children have one
 build slot. Manual

@@ -200,7 +200,7 @@ See [AGENTS.md](../../AGENTS.md) and [Product CI](../architecture/0011-product-c
   validation addition as durable regression, general infrastructure or
   disposable task-only orchestration. Select exact nodes through dispatch
   data; check the committed workload registry and unchanged transitive inputs
-  for stock classes (or the new/changed shared registry being qualified),
+  for unchanged classes (or the new/revised selected declaration being qualified),
   private scratch, CPU/RAM/nested budgets and
   justified dependent/shared-state stages. Serial fallback is containment;
   CPU-only/harness workloads must not acquire unused native tools.
@@ -220,10 +220,15 @@ See [AGENTS.md](../../AGENTS.md) and [Product CI](../architecture/0011-product-c
 - [ ] Where the workload/classifier is affected, verify changed-input or
   cross-class harness selectors execute the exact selected nodes serially
   with their behavior opt-in (changed inputs use fallback for stock classes).
-  Verify new/changed registry candidates can qualify exact-node workloads
-  without extra dispatch authorization. A skip is not success. For each focused run,
-  verify actual selected results, safe evidence paths and exact repository/
-  PR/head/base/run/attempt, audited workers where admitted, and failure retention.
+  Verify new/revised selected declarations can qualify exact-node workloads
+  without extra dispatch authorization; unrelated registry edits/reformatting
+  must not admit affected unchanged classes. Confirm initial adoption versus
+  unreadable base. A skip is not success. For each focused run, verify actual
+  selected results, safe evidence paths and exact repository/PR/head/base/run/
+  attempt, audited workers where admitted, and failure retention. Verify
+  admitted source dotfiles are in a complete tracked kit with exact bytes and
+  enclosing current-attempt seal, and reject unrelated, modified/resealed,
+  unsealed or foreign metadata through the generic upload interface.
 - [ ] For initial adoption or material changes to focused scheduling/ownership,
   qualify the canonical focused example on the real shared workflow:
   minimal setup, independent native work with adaptive linker/child budgets,

@@ -460,42 +460,152 @@ def test_windows_focused_workflow_preserves_auth_validation_and_stock_commands()
 
 def test_focused_workload_requires_reviewed_exact_selection_and_unchanged_inputs(tmp_path, monkeypatch):
     node = "tests/test_small.py::test_ok"
-    registry = json.dumps({"schema": "nodewerk-focused-workloads-v1", "workloads": [
-        {"mode": "isolated-cpu", "nodes": [node], "inputs": ["tests/test_small.py"]}]})
+    harness = "tests/test_harness.py::test_ok"
+    added = "tests/test_added.py::test_ok"
     identity = {"base_sha": "b" * 40}
+    name = "ci/focused-workloads.v1.json"
+    base = {"schema": "nodewerk-focused-workloads-v1", "workloads": [
+        {"mode": "isolated-cpu", "nodes": [node], "inputs": ["tests/test_small.py"]},
+        {"mode": "isolated-harness", "nodes": [harness], "inputs": ["tools/", "tests/test_harness.py"]}]}
+    candidate = json.loads(json.dumps(base))
     changed = []
+    base_present = True
     def git_stub(root, *args):
-        if args[0] == "show":
-            assert args == ("show", "HEAD:ci/focused-workloads.v1.json")
-            return registry
+        if args == ("show", "HEAD:" + name):
+            return json.dumps(candidate, indent=2)
+        if args == ("ls-tree", identity["base_sha"], "--", name):
+            return "100644 blob " + "c" * 40 + "\t" + name if base_present else ""
+        if args == ("show", identity["base_sha"] + ":" + name):
+            return json.dumps(base)
         assert args == ("diff", "--name-only", "--no-renames", "-z", identity["base_sha"], "HEAD")
         return "\0".join(changed)
     monkeypatch.setattr(dev, "git", git_stub)
-    assert dev.focused_workload(tmp_path, identity, [node], "windows") == "isolated-cpu"
-    assert dev.focused_workload(tmp_path, identity, [], "windows") == "native-serial"
-    assert dev.focused_workload(tmp_path, identity, ["tests/test_small.py"], "windows") == "native-serial"
-    assert dev.focused_workload(tmp_path, identity, [node, "tests/test_other.py::test_x"], "windows") == "native-serial"
-    changed.append("tests/test_small.py")
-    assert dev.focused_workload(tmp_path, identity, [node], "windows") == "native-serial"
-    # A changed/new shared registry can qualify its exact candidate workload
-    # using ordinary dispatch inputs, without a separate repository approval.
-    changed.append("ci/focused-workloads.v1.json")
-    assert dev.focused_workload(tmp_path, identity, [node], "windows") == "isolated-cpu"
-    assert dev.focused_workload(tmp_path, identity, [node, "tests/test_other.py::test_x"], "windows") == "native-serial"
-    def unavailable(*args):
-        raise subprocess.CalledProcessError(1, ["git"])
-    monkeypatch.setattr(dev, "git", unavailable)
-    assert dev.focused_workload(tmp_path, identity, [node], "windows") == "native-serial"
+    def classify(*nodes):
+        return dev.focused_workload(tmp_path, identity, list(nodes), "windows")
+    assert classify(node) == "isolated-cpu"
+    assert classify(harness) == "isolated-harness"
+    assert classify() == classify("tests/test_small.py") == classify(node, harness) == "native-serial"
+    changed[:] = ["tests/test_small.py", "tools/helper.py"]
+    assert classify(node) == classify(harness) == "native-serial"
+    changed.append(name)
+    # A reformat or reordering is not a new selected declaration.
+    candidate["workloads"].reverse()
+    candidate["workloads"][0]["inputs"].reverse()
+    assert classify(node) == classify(harness) == "native-serial"
+    # Adding a new unrelated class qualifies only that declaration.
+    candidate["workloads"].append({"mode": "isolated-cpu", "nodes": [added], "inputs": ["tools/"]})
+    assert classify(added) == "isolated-cpu"
+    assert classify(node) == classify(harness) == classify(added, harness) == "native-serial"
+    # A genuinely revised selected declaration can itself be qualified.
+    candidate["workloads"][0]["inputs"].append("tests/extra.py")
+    assert classify(harness) == "isolated-harness"
+    assert classify(node) == "native-serial"
+    # The first registry adoption can qualify all declared exact classes.
+    base_present = False
+    assert classify(node) == "isolated-cpu"
+    assert classify(harness) == "isolated-harness"
+    assert classify(node, added) == "native-serial"
+    base_present = True
+    def unreadable_base(root, *args):
+        if args == ("show", identity["base_sha"] + ":" + name):
+            raise subprocess.CalledProcessError(1, ["git"])
+        return git_stub(root, *args)
+    monkeypatch.setattr(dev, "git", unreadable_base)
+    assert classify(added) == "native-serial"
 
 
-def test_focused_evidence_rejects_unapproved_hidden_paths(tmp_path):
-    evidence = tmp_path / "evidence"
-    evidence.mkdir()
-    (evidence / ".gitattributes").write_text("* text=auto")
-    dev.validate_focused_evidence(tmp_path)
-    (evidence / ".env").write_text("not for artifacts")
+def test_focused_evidence_rejects_unapproved_hidden_paths(tmp_path, monkeypatch):
+    import hashlib
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    source = repo / "samples/example"
+    source.mkdir(parents=True)
+    contents = {".gitattributes": b"* text=auto\n", ".gitignore": b"build/\n",
+                "delivery.json": b'{"example": true}\n', "example.nwgraph": b"tracked graph\n"}
+    for name, data in contents.items():
+        (source / name).write_bytes(data)
+    subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(repo), "-c", "user.name=CI", "-c", "user.email=ci@example.invalid",
+                    "-c", "commit.gpgsign=false", "commit", "-qm", "source kit"], check=True)
+    revision = dev.git(repo, "rev-parse", "HEAD")
+    tree = dev.git(repo, "rev-parse", "HEAD^{tree}")
+    inputs = {}
+    for name in contents:
+        path = "samples/example/" + name
+        inputs[path] = {"role": "repo-metadata" if name.startswith(".") else "source",
+                        "name": name, "blob": dev.git(repo, "rev-parse", "HEAD:" + path)}
+    def catalog(root, sha):
+        assert root == repo and sha == revision
+        return {"example": {"inputs": inputs}}
+    monkeypatch.setattr(dev.release_samples, "catalog", catalog)
+    identity = {"role": "focused-tests", "source_sha": revision, "head_sha": revision,
+                "tree": tree, "repository": "example/repo", "run_id": "123", "run_attempt": "1"}
+    selector = "tests/test_small.py::test_ok"
+    output = tmp_path / "output"
+    evidence = output / "evidence"
+    evidence.mkdir(parents=True)
+    receipt = {"schema": "nodewerk-focused-tests-v1", "identity": identity, "exit_code": 0,
+               "selection_failure": None, "requested": [selector], "collected": [selector],
+               "results": {selector: {"setup": "passed", "call": "passed", "teardown": "passed"}}}
+    (output / "focused-receipt.json").write_text(json.dumps(receipt), encoding="utf-8")
+    def validate():
+        dev.validate_focused_evidence(output, identity, repo)
+    def seal(folder, bound=None):
+        record = {"role": "focused-source-example.v1", "identity": bound or {**identity, "selector": selector},
+                  "files": {p.relative_to(folder).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+                            for p in folder.rglob("*") if p.is_file() and p != folder / "ci-payload.json"
+                            and ".git" not in p.relative_to(folder).parts}}
+        (folder / "ci-payload.json").write_text(json.dumps(record), encoding="utf-8")
+
+    # The generic upload handles both an editable-source layout and the
+    # nested source kit layout used by the retained focused native evidence.
+    for role, relative in (("editable-source", "source"), ("start004-studio", "candidate/source")):
+        folder = evidence / role
+        kit = folder / relative
+        kit.mkdir(parents=True)
+        for name, entry in inputs.items():
+            (kit / entry["name"]).write_bytes(dev.release_samples.git(repo, "cat-file", "blob", entry["blob"]))
+        (folder / "ordinary.json").write_text("{}", encoding="utf-8")
+        seal(folder)
+    validate()
+    monkeypatch.setattr(dev, "context", lambda: identity)
+    monkeypatch.setattr(dev, "ROOT", repo)
+    assert dev.main(["validate-evidence", "--output", str(output)]) == 0
+    folder = evidence / "start004-studio"
+    kit = folder / "candidate/source"
+    # A byte-for-byte metadata file outside the exact kit is not admitted.
+    unrelated = folder / ".gitignore"
+    unrelated.write_bytes((kit / ".gitignore").read_bytes())
+    seal(folder)
+    with pytest.raises(ValueError, match="tracked source kit"):
+        validate()
+    unrelated.unlink()
+    # Modified metadata fails even after the surrounding seal is recomputed.
+    original = (kit / ".gitattributes").read_bytes()
+    (kit / ".gitattributes").write_bytes(b"changed metadata\n")
+    seal(folder)
+    with pytest.raises(ValueError, match="tracked source kit"):
+        validate()
+    (kit / ".gitattributes").write_bytes(original)
+    seal(folder, {**identity, "run_attempt": "2", "selector": selector})
+    with pytest.raises(ValueError, match="foreign or unselected seal"):
+        validate()
+    seal(folder)
+    (folder / "ordinary.json").write_text("changed", encoding="utf-8")
+    with pytest.raises(ValueError, match="sealed upload inventory"):
+        validate()
+    seal(folder)
+    (folder / "ci-payload.json").unlink()
+    with pytest.raises(ValueError, match="enclosing source-bound seal"):
+        validate()
+    seal(folder)
+    (evidence / ".env").write_text("not for artifacts", encoding="utf-8")
     with pytest.raises(ValueError, match="hidden"):
-        dev.validate_focused_evidence(tmp_path)
+        validate()
+    (evidence / ".env").unlink()
+    validate()
 
 
 def test_windows_focused_cli_invalid_selector_or_role_cannot_start_pytest(test_root, monkeypatch):
