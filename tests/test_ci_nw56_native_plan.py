@@ -26,15 +26,25 @@ def candidate(paths, event="pull_request", **kwargs):
     return make(paths, event, neutral_qualification=True, **kwargs)
 
 
-def test_current_nw56_local_routes_are_independent_and_preserve_baseline_scope():
-    for path in (B_INPUT, "tools/ci/neutral_rounded_rect_swatches.py"):
+def test_current_nw56_local_routes_are_independent_and_preserve_baseline_scope(tmp_path, monkeypatch):
+    known_swatches = ("tools/film_solid_surface.py", "tools/film_solid_postlight.py",
+                      "tools/film_wire_numeric.py", "tools/film_scene_table.py",
+                      "tools/nw13_geometry.py", "tools/nw20_composition.py",
+                      "tools/ci/film_role_demand.py", "schemas/nw13-scene.v1.json")
+    known_reload = ("tools/nw06_retained.py", "tools/nw06_retained_contract.py",
+                    "tools/nw06_retained_layout.py", "tools/nw06_retained_geometry_recipe.py",
+                    "tools/nw06_retained_shaders.py", "tools/nw06_static_retained.py",
+                    "tools/nw06_raster.py", "tools/nw06_raster_projection.py",
+                    "tools/nw06_multipart_images.py", "tools/nw06_export.py",
+                    "schemas/nw06-operator-contracts.v1.json")
+    for path in (B_INPUT, "tools/ci/neutral_rounded_rect_swatches.py", *known_swatches):
         default, local = make([path]), candidate([path])
         assert pp.nw56_selected_roles(local) == (SWATCH,)
         assert local["jobs"]["windows-native-proofs"] and local["nw45_rounded_rect_proof"] is False
         for key in ("section_loft_contract", "share_common_reader", "retained_geometry_pair", "release_samples"):
             assert local[key] == default[key]
         assert local["id"] != default["id"] and SWATCH not in default and RELOAD not in default
-    for path in (C_INPUT, "tools/ci/neutral_two_light_reload.py"):
+    for path in (C_INPUT, "tools/ci/neutral_two_light_reload.py", *known_reload):
         default, local = make([path]), candidate([path])
         assert pp.nw56_selected_roles(local) == (RELOAD,)
         assert local["groups"]["core"] and local["jobs"][pp.NATIVE_RASTER_BASE]
@@ -43,11 +53,20 @@ def test_current_nw56_local_routes_are_independent_and_preserve_baseline_scope()
     narrow = candidate([C_INPUT])
     assert not narrow["jobs"][pp.WHOLE_FILM_JOB] and not narrow["share_common_reader"]
     assert pp.nw56_selected_roles(candidate([B_INPUT, C_INPUT])) == (SWATCH, RELOAD)
-    assert pp.nw56_selected_roles(candidate(["src/player/package_player.cpp"])) == (SWATCH, RELOAD)
+    assert pp.nw56_selected_roles(candidate(["tools/film_solid_surface.py", "tools/nw06_retained_contract.py"])) == (
+        SWATCH, RELOAD)
+    assert pp.nw56_selected_roles(candidate(["tools/nw06_retained.py", "README.md",
+                                             "tests/test_nw07_core.py"])) == (RELOAD,)
+    assert pp.nw56_selected_roles(candidate(["tools/film_solid_surface.py", "tools/nw07_export.py"])) == (SWATCH,)
+    for shared in ("src/player/package_player.cpp", "tools/film_screen_layers.py", "tools/offline_shader_pack.py"):
+        assert pp.nw56_selected_roles(candidate([shared])) == (SWATCH, RELOAD)
+        assert not pp.nw56_selected_roles(make([shared]))
     assert pp.nw56_selected_roles(candidate(["unknown/new-engine.marker", B_INPUT])) == (SWATCH, RELOAD)
     assert pp.nw56_selected_roles(candidate([], bad_diff=pp.DIFF_FALLBACK)) == (SWATCH, RELOAD)
     assert pp.nw56_selected_roles(candidate([], "workflow_dispatch")) == (SWATCH, RELOAD)
-    assert not pp.nw56_selected_roles(candidate(["tests/test_nw07_core.py"]))
+    for unrelated in ("tests/test_nw07_core.py", "tools/nw07_export.py",
+                      "tests/test_nw13_native_uhd_export.py"):
+        assert not pp.nw56_selected_roles(candidate([unrelated]))
     docs = candidate(["README.md"])
     assert docs["docs_only"] and not any(docs["jobs"].values())
     assert not pp.nw56_selected_roles(docs)
@@ -58,6 +77,12 @@ def test_current_nw56_local_routes_are_independent_and_preserve_baseline_scope()
         make([], "workflow_dispatch", "film-small", neutral_qualification=True)
     assert SWATCH not in make([], "workflow_dispatch", "film-small")
     assert RELOAD not in make([], "workflow_dispatch", legacy_demo=True)
+    # A true classifier/map failure remains comprehensive even when the
+    # changed path is entirely inside one known proof's source closure.
+    monkeypatch.setattr(pp.impact, "DEFAULT_MAP", tmp_path/"missing-impact-map.json")
+    failed_map = candidate(["tools/film_solid_surface.py"])
+    assert failed_map["routing_error"] == "impact map unavailable; comprehensive safety fallback"
+    assert pp.nw56_selected_roles(failed_map) == (SWATCH, RELOAD)
 
 
 def test_local_opt_in_revalidation_never_trusts_plan_keys_or_hosted_env(monkeypatch):

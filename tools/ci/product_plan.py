@@ -70,12 +70,28 @@ NW56_PROOFS = {
     NW56_RELOAD: (NATIVE_RASTER_BASE, "neutral-two-light-reload.v1"),
 }
 NW56_SWATCH_FIXTURE = "fixtures/nw13/neutral-rounded-rect-swatches.nwgraph"
+# Candidate-only input closure. Separate the source paths each role actually
+# depends on from shared compiler/reader inputs, rather than relying on
+# baseline class membership: a correctly classified core/film change need
+# not be a comprehensive fallback.
 NW56_PRIVATE_INPUTS = {
     NW56_SWATCH: (
         NW56_SWATCH_FIXTURE,
         "tools/ci/neutral_rounded_rect_swatches.py", "tools/ci/nw45_rounded_rect_native.py",
-        "tests/test_ci_neutral_rounded_rect_swatches.py", "tools/film_solid_postlight.py",
-        "tests/test_solid_surface_shader_verify.py",
+        "tests/test_ci_neutral_rounded_rect_swatches.py", "tests/test_solid_surface_shader_verify.py",
+        # RoundedRectArray's source predicate, material specialization and
+        # exact one-cue film wire/source lowering used by independent replay.
+        "tools/film_solid_*.py", "tools/film_projected_surface.py",
+        "tools/film_projected_surface_hlsl.py", "tools/film_screen_layers_hlsl.py",
+        "tools/film_surfaces.py", "tools/film_surface_screen.py", "tools/film_scene_table.py",
+        "tools/film_effects.py", "tools/film_media.py", "tools/film_media_wire.py",
+        "tools/film_resources.py", "tools/film_heightfield.py", "tools/film_partition.py",
+        "tools/film_slice_controls.py", "tools/film_wire_numeric.py", "tools/film_wire_transform.py",
+        "tools/film_affine_wire.py", "tools/geometry_dag.py",
+        "tools/nw13_geometry.py", "tools/nw13_render.py", "tools/nw13_scene.py",
+        "tools/ci/film_role_demand.py", "tools/ci/whole_film_proof.py",
+        "tools/nw20_composition.py", "tools/audio_song.py",
+        "schemas/nw13-geometry-graph.v1.json", "schemas/nw13-scene.v1.json",
     ),
     NW56_RELOAD: (
         "fixtures/graphs/channels15/neutral-two-point.nwgraph",
@@ -84,6 +100,14 @@ NW56_PRIVATE_INPUTS = {
         "tools/ci/neutral_two_light_reload.py", "tools/ci/channels15_native.py",
         "tests/test_ci_neutral_two_light_reload.py", "tests/test_ci_channels15_native.py",
         "tools/ci/neutral_spatial_native.py", "tools/ci/common_reader_transfer.py",
+        "tools/ci/debris_retained_geometry*.py",
+        # Source6-to-wire5 and the observed raster reader: ordinary lowering,
+        # shader roles, typed geometry/INIT, runtime extent and reload state.
+        "tools/nw06_retained.py", "tools/nw06_retained_*.py",
+        "tools/nw06_static_retained.py", "tools/nw06_sampled_retained.py",
+        "tools/nw06_raster.py", "tools/nw06_raster_*.py", "tools/nw06_export.py",
+        "tools/nw06_multipart.py", "tools/nw06_multipart_images.py", "tools/nw06_multipart_layout.py",
+        "tools/nw06_timeline.py", "schemas/nw06-operator-contracts*.json",
     ),
 }
 NW56_SHARED_INPUTS = (
@@ -95,7 +119,9 @@ NW56_SHARED_INPUTS = (
     "src/graph/**", "src/common/**", "shaders/nw13/**", "shaders/*fixture*.hlsl",
     "tools/nw03_compiler.py", "tools/nodewerkc.py", "tools/nwp*.py", "tools/nw05_*.py",
     "tools/nw08_authoring_runtime_overlay.py", "tools/nw13_film.py", "tools/nw20_whole_film.py",
-    "benchmarks/toolchain-manifest.v1.json",
+    "tools/film_screen_layers.py", "tools/offline_shader_pack.py", "tools/schema_validator.py",
+    "tools/nw11_toolchain_identity.py", "tools/nw01/toolchain-sources.json",
+    "tools/nw01/tool-version-identities.json", "benchmarks/toolchain-manifest.v1.json",
 )
 
 
@@ -110,20 +136,20 @@ def nw56_local_qualification(environ=None):
 
 
 def nw56_selection(event, paths, *, production_inputs, neutral_paths, bad_diff):
-    # The two candidate modules and fixtures have exact owned paths. Do
-    # not let a role-only tools/ci edit select its peer merely because the
-    # baseline classifier treats every CI file as infrastructure. Preserve
-    # baseline scopes, and classify the residual with the real fail-safe.
-    owned_roles = {role: set(names) for role, names in NW56_PRIVATE_INPUTS.items()}
+    # Do not let a role-only tools/ci edit select its peer merely because
+    # the baseline classifier treats every CI file as infrastructure. Keep
+    # that baseline unchanged and classify the remaining roots normally.
     path_set = {impact.normalize_path(p) for p in paths}
+    owned_roles = {role: {p for p in path_set if _matches(p, patterns)}
+                   for role, patterns in NW56_PRIVATE_INPUTS.items()}
     residual = sorted(path_set - set().union(*owned_roles.values()))
     broad = bool(bad_diff or event != "pull_request" or not path_set)
     if residual and not broad:
         rest = impact.classify(event, residual, impact.DEFAULT_MAP,
                                production_inputs=production_inputs, neutral_paths=neutral_paths)
         broad = rest.full_regression or rest.fail_safe
-    shared = any(_matches(p, NW56_SHARED_INPUTS) for p in residual)
-    return {role: broad or shared or bool(path_set & members) for role, members in owned_roles.items()}
+    shared = any(_matches(p, NW56_SHARED_INPUTS) for p in path_set)
+    return {role: broad or shared or bool(members) for role, members in owned_roles.items()}
 
 
 def native_witness_selected(plan, role):
@@ -354,7 +380,7 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
     if neutral_qualification and (not engine_only or event not in {"pull_request", "workflow_dispatch"}):
         raise ValueError("NW56 local qualification requires the current ordinary engine-only route")
     neutral_roles = (nw56_selection(event, paths, production_inputs=owned, neutral_paths=neutral_paths,
-                                    bad_diff=bad_diff) if neutral_qualification else {})
+                                    bad_diff=bad_diff or result.error) if neutral_qualification else {})
     if engine_only:
         cube_player = False
         # Registered native productions (including old fixture/study manifests)
