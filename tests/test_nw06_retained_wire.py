@@ -273,10 +273,14 @@ def retained_public_reader(tmp_path_factory, pytestconfig):
     if not cxx or sys.platform == "win32":
         pytest.skip("portable C++20 reader; native Windows runs its separate player")
     shared = os.environ.get("NW_CI_PORTABLE_SHARED_ROOT")
-    use_shared = sys.platform == "linux" and hasattr(pytestconfig, "workerinput") and shared
+    controller_worker = "nodewerk_xdist_selection" in getattr(pytestconfig, "workerinput", {})
+    use_shared = sys.platform == "linux" and controller_worker
     if use_shared:
+        if not shared:
+            raise ValueError("missing controller-owned shared reader root")
         root = Path(shared).resolve(strict=True)
-        if not root.is_dir() or root.is_relative_to(ROOT) or root.name != "shared-readers":
+        expected = Path(pytestconfig.option.basetemp).resolve().parent.parent / "shared-readers"
+        if root != expected or not root.is_dir() or root.is_relative_to(ROOT):
             raise ValueError("invalid controller-owned shared reader root")
         import fcntl
     else:

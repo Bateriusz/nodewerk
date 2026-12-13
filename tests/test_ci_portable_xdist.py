@@ -41,6 +41,10 @@ def test_sibling_b(isolated):
     _rendezvous(isolated, "b", "a")
 def _rendezvous(isolated, mine, other):
     root = Path.cwd()
+    shared = Path(os.environ["NW_CI_PORTABLE_SHARED_ROOT"]).resolve(strict=True)
+    assert shared.is_dir()
+    assert shared == Path(tempfile.gettempdir()).resolve().parent.parent / "shared-readers"
+    (root / (mine + ".shared")).write_text(str(shared), encoding="utf-8")
     (root / mine).write_text(str(isolated), encoding="utf-8")
     deadline = time.monotonic() + 5
     while not (root / other).exists():
@@ -48,6 +52,7 @@ def _rendezvous(isolated, mine, other):
             pytest.fail("two independent worker executions did not overlap")
         time.sleep(0.01)
     assert (root / other).read_text(encoding="utf-8") != str(isolated)
+    assert (root / (other + ".shared")).read_text(encoding="utf-8") == str(shared)
 
 def test_setup(skip_setup): pass
 def test_call(): pytest.skip("on call")
@@ -111,6 +116,9 @@ def test_real_workers_audit_order_phases_and_private_paths(tmp_path):
     assert sum(r["subtest"] for r in audit["tests"][NODES[4]]["reports"]) == 2
     assert (tmp_path / "evidence/junit.xml").is_file()
     assert NODES[-1] not in audit["tests"]
+    shared = Path((tmp_path / "a.shared").read_text(encoding="utf-8"))
+    assert shared == Path((tmp_path / "b.shared").read_text(encoding="utf-8"))
+    assert not shared.exists(), "controller-owned reader scratch survived cleanup"
     duplicate = copy.deepcopy(audit)
     duplicate["tests"][NODES[0]]["reports"].append(duplicate["tests"][NODES[0]]["reports"][-1])
     with pytest.raises(ValueError, match="parent phase"):
