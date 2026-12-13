@@ -111,7 +111,7 @@
       "end": 64,
       "scene": "generation2",
       "start": 48,
-      "status": "Six static, unparented stock boxes replace only the outer ring proxies. Upstream mesh.cube (81/91/101), +X 4.625 translation (570), and six post-translation Y repetitions at saved 0x3e29fbe7 turns (577) define their base geometry. No original animated parent, camrot/campos, poundecho, BWSquare UV0/post-light modulation or exact flash/fade is reproduced."
+      "status": "Six editable outer boxes follow the source rotation and pulse (585) and two negative common echoes (589). The unit cube (81/91/101), +X 4.625 translation (570) and six Y repetitions (577) retain the original 0x3e29fbe7 turn step and closure seam. Each proxy carries its color through a cyclic slot assignment. Camera, nine other actors, BWSquare UV0/post-light modulation and exact original flash/fade remain outside this motion checkpoint."
     },
     {
       "end": 80,
@@ -606,6 +606,25 @@
       "start": 4173914
     }
   ],
+  "counterorbit_source": {
+    "upstream": "8c8f82c2ae01133370e649bbc05916e7aceecadd",
+    "project": "werkkzeug3/data/theta/theta_final.k",
+    "sha256": "abe5e5e1cfb4a92635a1ba7a6e607c2b187f582ab87cf909d5d18b36d30c2f48",
+    "event_index": 1,
+    "event_operator": 591,
+    "event_range": [238588, 238700],
+    "event_sha256": "118e56974c1a9afc2d877cd5e14458ebfbabacf1666dbf92441917057e87066c",
+    "motion_trace_sha256": "01c6383f001c5477b3b73d6d6a88f0fde747fa767ff04f3153dd3afcabdcb35e",
+    "affine_reference": "fixtures/graphs/channels15/source-two-group.nwgraph",
+    "affine_reference_sha256": "d9c5360d8cc30ebd150b0ca36405178fb59319c8fc6b9967c698126f16a2db08",
+    "operators": [81, 91, 101, 570, 577, 585, 589],
+    "master_samples": [1001740, 1335653],
+    "local_samples": [0, 333913],
+    "wrap_samples": [41739, 83478, 125217, 166956, 208695, 250434, 292174],
+    "position_keys_per_box": 696,
+    "rotation_keys_per_box": 48,
+    "nfs1_total_keys": 4473
+  },
   "wormhole_source": {
     "upstream": "8c8f82c2ae01133370e649bbc05916e7aceecadd",
     "project": "werkkzeug3/data/theta/theta_final.k",
