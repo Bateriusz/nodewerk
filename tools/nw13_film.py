@@ -357,7 +357,7 @@ def admit_film(document, root, *, portable_scene=False, **dispatch_options):
                 scene.film_convex_fields, recipes, bounds, scene, rendering,
                 budget=prepared.budget, portable=portable_scene)
             scene.film_convex_inverse_norms = {
-                name:certificate[name]["inverse_norm_upper"] for name in scene.film_convex_fields}
+                name:certificate["roots"][name]["inverse_norm_upper"] for name in scene.film_convex_fields}
             workload["convex_field_certificates"] = certificate
         if patterned:
             import film_solid_precision

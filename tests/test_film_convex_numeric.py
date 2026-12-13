@@ -46,8 +46,8 @@ def test_static_matrix_actual_words_and_outward_scale_interval():
     field=fields["box"]
     # Independent diagonal inverse: singular values .5, 2 and 4.
     assert 0<field.scale_min<.5<4<field.scale_max
-    assert report["box"]["field_residual"] < .0015
-    assert all(a>b for a,b in zip(report["box"]["coordinate_padding"],report["box"]["slab_error"]))
+    assert report["roots"]["box"]["field_residual"] < .0015
+    assert all(a>b for a,b in zip(report["roots"]["box"]["coordinate_padding"],report["roots"]["box"]["slab_error"]))
     assert report["proof"]["work"] < args[-1].max_evaluation_steps
     assert report["proof"]["peak_bytes"] < args[-1].max_memory_bytes
 
@@ -61,8 +61,8 @@ def test_static_hierarchy_follows_actual_cached_contraction(portable):
     # The parent's inverse has norm .5; child's world inverse is orthogonal.
     assert fields["box"].scale_min < .5
     assert fields["box"].scale_max > 1
-    assert report["box"]["normal_component_bound"] < 2**120
-    assert report["box"]["inverse_norm_upper"] >= 3**.5
+    assert report["roots"]["box"]["normal_component_bound"] < 2**120
+    assert report["roots"]["box"]["inverse_norm_upper"] >= 3**.5
 
 
 def test_cached_large_turn_does_not_inherit_native_trig_domain():
@@ -183,7 +183,7 @@ def test_closed_shared_face_and_static_empty_bound_remain_distinct():
     right=recipe("right","translate",{"offset":(1,0,0)},box)
     root=recipe("root","intersection",{},left,right)
     fields,report=certify(fixture(root,(box,left,right)))
-    assert not fields["root"].empty and not report["root"]["empty"]
+    assert not fields["root"].empty and not report["roots"]["root"]["empty"]
     right=recipe("right","translate",{"offset":(1.001,0,0)},box)
     root=recipe("root","intersection",{},left,right)
     # An empty intersection has no ordinary Bounds object.  Keep the former
@@ -193,7 +193,7 @@ def test_closed_shared_face_and_static_empty_bound_remain_distinct():
     args[1]={n["id"]:n for n in (box,left,right,root)}
     args[0]={"root":convex.construct("root",args[1],args[-1])}
     fields,report=certify(args)
-    assert fields["root"].empty and report["root"]["empty"]
+    assert fields["root"].empty and report["roots"]["root"]["empty"]
 
 
 def test_unchanged_shader_literal_words_are_used(monkeypatch):
@@ -203,7 +203,7 @@ def test_unchanged_shader_literal_words_are_used(monkeypatch):
     monkeypatch.setattr(nw13_film,"_literal",lambda v:"21.0" if v==20 else actual(v))
     _,report=certify(args)
     assert report["proof"]["world_ray_limit"]==21
-    assert report["box"]["local_ray_limit"]>21
+    assert report["roots"]["box"]["local_ray_limit"]>21
     monkeypatch.setattr(nw13_film,"_literal",lambda v:"1.0e-8" if v==.0015 else actual(v))
     with pytest.raises(ValueError,match="unchanged epsilon"):
         certify(args)

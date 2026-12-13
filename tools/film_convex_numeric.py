@@ -761,14 +761,16 @@ def certify(fields,recipes,bounds,scene,rendering,*,budget,portable=False):
     pi=_pi(p)
     world=_incoming(p,rendering["reflection_bounces"])
     domains,limit=_object_domains(p,scene,fields,rendering,portable,pi,world)
-    updated={};reports={};trig={}
+    updated={};roots={};trig={}
     for name,field in fields.items():
-        updated[name],reports[name]=_root_certificate(p,field,recipes,bounds[name],epsilon,native_epsilon,
+        updated[name],roots[name]=_root_certificate(p,field,recipes,bounds[name],epsilon,native_epsilon,
                                                      limit,domains[name],pi,trig)
-    reports["proof"]={"arithmetic":"directed rational; 192-bit outward dyadic compression",
+    proof={"arithmetic":"directed rational; 192-bit outward dyadic compression",
         "world_ray_norm":[_diagnostic(world,False),_diagnostic(world)],
         "world_ray_limit":_diagnostic(limit),"work":p.work,"peak_bytes":p.peak,"visits":p.visits,
         "incoming_premise":"finite normalization input squared length in [2^-80,2^120]; finite zero-or-normalized reflection normals",
         "cpu_pose_premise":"actual source inverse Frobenius squared checked against inverse_norm_upper squared once per selected object/tick",
         "boundary":"actual local operands and guarded scale; source/prepared angular identity is separate"}
-    return updated,reports
+    # Authored IDs have no reserved metadata names. Keep the two namespaces
+    # disjoint even when a selected root is literally named "proof" or "roots".
+    return updated,{"roots":roots,"proof":proof}

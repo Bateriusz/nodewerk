@@ -157,6 +157,19 @@ def test_mixed_work_is_per_candidate_and_keeps_source_table_abi():
     assert admit(selected)[2]["work_units"] == limit
 
 
+@pytest.mark.parametrize("name", ["proof", "roots"])
+def test_authored_root_ids_do_not_collide_with_certificate_metadata(name):
+    doc = document(single=True, geometry=node(name, "box", {"half_extents":[1,1,1]}))
+    data, _, work = admit(doc)
+    scene = data[3]
+    report = work["convex_field_certificates"]
+    assert set(report) == {"roots", "proof"} and set(report["roots"]) == {name}
+    assert report["proof"]["work"] > 0
+    assert scene.film_convex_inverse_norms[name] == report["roots"][name]["inverse_norm_upper"]
+    hit = oracle(doc).renderer.trace((0,0,3),(0,0,-1))
+    assert hit is not None and hit.distance == 2 and hit.normal == (0,0,1)
+
+
 def test_stable_shallow_ray_resolves_the_unmodified_bounded_march_miss():
     selected = oracle(document(simple=True,single=True)).renderer
     stock = oracle(document(selected=False,simple=True,single=True)).renderer
