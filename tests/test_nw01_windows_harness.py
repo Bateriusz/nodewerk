@@ -119,7 +119,11 @@ def test_ci_parallel_provisioning_keeps_one_parent_and_exact_tool_checks() -> No
     action = read(".github/actions/windows-build/action.yml")
     module = read("tools/nw01/Nw01.Windows.psm1")
     assert "-Ci -ParallelProvisioning -ProfileTimings" in action
-    assert "NW_CI_CPU_SLOTS" in bootstrap and "-ThrottleLimit $workers" in bootstrap
+    assert "NW_CI_CPU_SLOTS" in bootstrap and "tools/ci/windows_provision.py" in bootstrap
+    assert "--owned-bootstrap toolchain.bootstrap" in action
+    provision = read("tools/ci/windows_provision.py")
+    assert '"portable-provisioning"' in provision and "run_independent_owned" in provision
+    assert "quarantined provisioning scratch" in bootstrap
     scoped = bootstrap.split("if ($ProvisionOnly) {", 1)[1].split('Measure-CiProvision "toolchain.msvc-sdk"', 1)[0]
     assert "Invoke-PortableTool $ProvisionOnly" in scoped and "exit 0" in scoped
     assert "Add-NwPathEntry" not in scoped and "Ensure-VisualStudio" not in scoped

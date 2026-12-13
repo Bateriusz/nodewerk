@@ -280,45 +280,33 @@ try {
         $workers = [Math]::Min([int]$env:NW_CI_CPU_SLOTS, $toolNames.Count)
     }
     $bins = [ordered]@{}
-    if ($workers -gt 1) {
-        # These tools have disjoint install roots and archive names. The
-        # activated MSVC environment is inherited read-only by each child.
-        # Only the parent publishes the ordered PATH/provenance after success.
+    if ($ParallelProvisioning) {
+        # The scheduler owns each native process tree and one cancellation
+        # family, including a one-slot runner. Parent bootstrap is bounded too.
         $receiptRoot = Join-Path $env:RUNNER_TEMP ("nw01-provision-" + [guid]::NewGuid().ToString("N"))
         New-Item -ItemType Directory -Path $receiptRoot | Out-Null
-        $scriptFile = $PSCommandPath
         $pwshPath = (Get-Command pwsh -ErrorAction Stop).Source
-        $repoPath = $RepoRoot
-        $toolsPath = $ToolsRoot
-        $cachePath = $DownloadCacheRoot
-        $profileEnabled = [bool]$ProfileTimings
-        Write-Host "[NW-BOOTSTRAP] parallel portable provisioning workers=$workers"
+        $pythonPath = (Get-Command python -ErrorAction Stop).Source
+        $arguments = @((Join-Path $RepoRoot "tools/ci/windows_provision.py"),
+            "--receipt-root", $receiptRoot, "--repo-root", $RepoRoot,
+            "--tools-root", $ToolsRoot, "--pwsh", $pwshPath)
+        if (-not [string]::IsNullOrWhiteSpace($DownloadCacheRoot)) {
+            $arguments += @("--cache-root", $DownloadCacheRoot)
+        }
+        if ($SkipLlvm) { $arguments += "--skip-llvm" }
+        if ($ProfileTimings) { $arguments += "--profile" }
+        Write-Host "[NW-BOOTSTRAP] bounded portable provisioning workers=$workers"
         try {
-            $results = @($toolNames | ForEach-Object -Parallel {
-                $name = $_
-                $exe = $using:pwshPath
-                $receipt = Join-Path $using:receiptRoot "$name.json"
-                $parameters = @("-NoLogo", "-NoProfile", "-File", $using:scriptFile,
-                    "-RepoRoot", $using:repoPath, "-ToolsRoot", $using:toolsPath,
-                    "-Ci", "-ProvisionOnly", $name, "-ProvisionReceipt", $receipt)
-                if (-not [string]::IsNullOrWhiteSpace($using:cachePath)) {
-                    $parameters += @("-DownloadCacheRoot", $using:cachePath)
-                }
-                if ($using:profileEnabled) { $parameters += "-ProfileTimings" }
-                Write-Host "[NW-BOOTSTRAP] START $name"
-                & $exe @parameters 2>&1 | ForEach-Object { Write-Host "[NW-PROVISION $name] $_" }
-                $code = $LASTEXITCODE
-                Write-Host "[NW-BOOTSTRAP] END $name exit=$code"
-                [pscustomobject]@{ Tool = $name; Code = $code; Receipt = $receipt }
-            } -ThrottleLimit $workers)
-            if ($results.Count -ne $toolNames.Count) { throw "Incomplete portable provisioning results." }
+            & $pythonPath @arguments
+            if ($LASTEXITCODE -ne 0) {
+                throw "Owned portable provisioning failed (exit $LASTEXITCODE); see first causal failure above."
+            }
             foreach ($name in $toolNames) {
-                $matches = @($results | Where-Object { $_.Tool -eq $name })
-                if ($matches.Count -ne 1 -or $matches[0].Code -ne 0 -or
-                    -not (Test-Path -LiteralPath $matches[0].Receipt -PathType Leaf)) {
-                    throw "Portable tool provisioning failed: $name"
+                $receipt = Join-Path $receiptRoot "$name.json"
+                if (-not (Test-Path -LiteralPath $receipt -PathType Leaf)) {
+                    throw "Missing portable tool receipt: $name"
                 }
-                $row = Get-Content -LiteralPath $matches[0].Receipt -Raw | ConvertFrom-Json -AsHashtable
+                $row = Get-Content -LiteralPath $receipt -Raw | ConvertFrom-Json -AsHashtable
                 if ($row.source_commit -ne $sourceCommit -or $row.tool -ne $name -or
                     $row.record.expected_version -ne $versions[$name] -or
                     -not (Test-Path -LiteralPath $row.record.executable -PathType Leaf) -or
@@ -328,11 +316,12 @@ try {
                 $provenance.tools[$keys[$name]] = $row.record
                 $bins[$name] = [string]$row.bin
             }
-        } finally {
-            # ForEach-Object -Parallel drains every started invocation before
-            # returning; each child has already returned its native exit code.
-            Remove-Item -LiteralPath $receiptRoot -Recurse -Force
+        } catch {
+            # Never remove scratch on failure or unconfirmed retirement.
+            Write-Host "[NW-BOOTSTRAP] quarantined provisioning scratch: $receiptRoot"
+            throw
         }
+        Remove-Item -LiteralPath $receiptRoot -Recurse -Force
     } else {
         foreach ($name in $toolNames) {
             $bins[$name] = Invoke-PortableTool $name

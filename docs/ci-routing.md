@@ -139,7 +139,11 @@ their serial routes. Nested worker children have one build slot. Manual
 comprehensive dispatch defaults to paired auto; numeric pairs are explicit
 benchmarks. The shared hosted Windows action activates the pinned MSVC
 environment once before disjoint CMake, Ninja, LLVM and DXC provisioning
-processes, throttled by the detected CPU allocation. Only the parent
+processes, throttled by the detected CPU allocation. The composite
+bounds the bootstrap and its nested Jobs, and a single first-fault
+family bounds each provisioner (including acquisition, extraction and
+receipt). Every started child must retire before successful promotion;
+failed scratch is quarantined. Only the parent
 publishes the combined tool provenance/PATH; every archive/version check
 and final independent activation/doctor remains mandatory. Version
 resolution and doctor reuse the banner just observed from the exact
@@ -205,9 +209,11 @@ Source enrollment, Git closure and continuity still fail closed before
 selection. Main Production Demos independently enumerates the unfiltered
 shipping catalog and verifies every complete FHD/QHD/UHD artifact.
 
-Production is latest-main-only: superseded runs are cancelled at workflow
-scope, with the original main freshness checks retained at admission,
-transfer and publication. Native distribution uses one pinned release
+Production is latest-main-only: concurrency is source-scoped, so a
+stale rerun cannot replace a queued or active newer source. Only after
+freshness and merged-PR admission does the planner cancel older
+production push run numbers. Freshness gates remain at transfer and
+publication. Native distribution uses one pinned release
 template and one admitted NW-02 helper per producer. Its twelve distinct
 profile/variant export owners run with CPU/RAM-limited child allocations,
 at most two heavy native owners on the same runner, using the common

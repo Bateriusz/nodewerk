@@ -36,7 +36,7 @@ runs:
     run: |
       $llvm = @()
       if ($env:NW18_FILM_SETUP -eq 'msvc-only') { $llvm += '-SkipLlvm' }
-      python tools/ci/profile_command.py --exec toolchain.bootstrap pwsh ./tools/nw01/bootstrap-windows.ps1 -Ci -ParallelProvisioning -ProfileTimings -ProvenancePath "$env:RUNNER_TEMP\nw01-bootstrap-provenance.json" @llvm
+      python tools/ci/profile_command.py --owned-bootstrap toolchain.bootstrap pwsh ./tools/nw01/bootstrap-windows.ps1 -Ci -ParallelProvisioning -ProfileTimings -ProvenancePath "$env:RUNNER_TEMP\nw01-bootstrap-provenance.json" @llvm
       exit $LASTEXITCODE
   - name: Save verified portable downloads
     uses: actions/cache/save@v4

@@ -986,3 +986,35 @@ if __name__ == "__main__":
     for name, case in cases:
         case()
         print(f"PASS {name}")
+
+
+def test_portable_provisioning_failure_stops_active_sibling_and_queued_tool():
+    from ci import windows_provision
+    owner = runner_budget.OwnedBuilds(10, 4, 8, 0.3)
+    entered = Event()
+    calls = []
+
+    def command(name, family, argv, *, cwd, env, phase):
+        calls.append(name)
+        assert env[runner_budget.ENV] == "1" and phase == "build"
+        if name == "stalled":
+            entered.set()
+            assert family.wait(2)
+            return "retired sibling"
+        assert name == "failed" and entered.wait(2)
+        family.fail(name, "exit", "exact provisioning failure")
+        raise RuntimeError("exact provisioning failure")
+
+    with patch.object(owner, "call", command):
+        report = windows_provision.provision_commands(
+            [("stalled", ["a"]), ("failed", ["b"]), ("queued", ["c"])],
+            cwd=Path.cwd(), total=2, owner=owner)
+    assert [arm.status for arm in report.arms] == ["cancelled", "failed", "not-started"]
+    assert set(calls) == {"stalled", "failed"}
+    assert report.arms[0].fault == report.arms[1].fault == report.arms[2].fault
+    try:
+        report.require_success()
+    except RuntimeError as exc:
+        assert "exact provisioning failure" in str(exc)
+    else:
+        raise AssertionError("partial provisioning must not publish")
