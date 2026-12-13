@@ -828,17 +828,37 @@ give `dy = −4tau + 16tau²`; compare the [directional delay and kinetic
 initializer](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genminmesh.cpp#L3802-L3877).
 This is not 11158's radial delay.
 
-The neutral stock study covers **one quadrant**: x from 0 to 12 and z from
-−16 to 8. Three columns and six rows of shallow, slightly separated concrete
-plates sample that whole quadrant; they are not 18 original faces. Each
-`directional9097_r*_c*` has its own editable position track. A held key at
-release and linear keys through the flight approximate the quadratic path.
-The other quadrants, source per-face random velocity/rotation and original
-material are not reproduced. The wordmark, the radial wall, the camera and
-the existing timing are unchanged. This adds neither an extra cue nor new
-engine behavior.
+The original study covered x from 0 to 12 and z from −16 to 8. The scene
+now covers **all four quadrants** of the transformed footprint with 72
+shallow concrete plates. Open `breakout-wall.nwgraph` and inspect the
+`directional9097_` position tracks. The 18 original tracks are unchanged.
+The new names use `west` for negative source X and `east` for positive X,
+with `lower` below z = 8 and `upper` above it. For column c from 0 to 2
+and row r from 0 to 5, use x = ±(2 + 4c) and z = 8 ± (2 + 4r).
+The X reflection follows the camera basis. The release time depends on
+signed z, so the two upper quadrants can already be airborne at the cut.
 
-**Local evidence on the authored study:** across 129 instants per plate
+The plates reuse `geom_034`, including its 0.065625 vertical half extent.
+Center height is that half extent plus `0.35 × (−11 − eyeY + dy)` with
+eyeY from BlobSpline 9036. The highest upper face reaches about 57.4124,
+so the authored Y bound rises from 40 to 58. Flight tracks use 32 linear
+spans after any initial hold. The wordmark, wall, camera, preceding 253
+object records, cue times and other children are unchanged. This coarse
+sampling omits the original 640-face resolution, random velocities,
+rotations and source material.
+
+**Local checks on the full footprint.** Across integer ticks 0 through
+705097 including the endpoint control, the maximum vertical residual
+against the represented law was below 0.00214 Nodewerk units in each
+quadrant. Reversing the front, using divisor 8, skipping the clock remap
+or flipping the normal failed the comparison. On the FHD CPU reference
+the new west/upper and east/upper plates are first hits at (561,612) and
+(602,577) at tick 0. The west/lower plate is first at (295,449) at tick
+528823. All three rays previously missed. Modeled work rises from
+143,005 to 172,557 units. These checks do not measure GPU time or
+original-release image correspondence.
+
+**Earlier one-quadrant evidence.** Across 129 instants per plate
 (2,322 comparisons), maximum vertical residual against the represented
 trajectory was 0.00214 Nodewerk units. The checking calculation reads both
 serialized points, projects each plate onto their 3D difference vector, and
@@ -879,7 +899,7 @@ source-driven groups, not a cut-only sequence or an implied missing shot:
 | [1020,1036) | Hund base camera/street wordmark study added; camera shake, post, original city detail and corresponding reference proof pending. |
 | [1036,1056) | Second Hund base camera, moving city and fixed transit foreground added; original optical shake, luma-dependent grade, glare and capture proof remain open. |
 | [1056,1088) | Hund breakout: base lens, intact translating wordmark and stock directional slab motion. Legacy texture, light, grade, glare and capture proof open. |
-| [1088,1136) | Source-remapped base camera, radial wall study and one quadrant of directional ground lift; the other plates/branches, original texture, post and capture proof remain open. |
+| [1088,1136) | Source-remapped base camera, radial wall study and all four quadrants of coarse directional ground lift. Original face motion, other branches, texture, post and capture proof remain open. |
 | [1136,1184) | Actual retained red and clothing producers with 1,208 fragment receivers in the terminal child with sampled material 15704; other assemblies, camera shake, original material appearance and matched native reference comparison remain open. |
 | [1184,1248) | Remaining render-to-target, bridge and tumble work. |
 | [1248,1425) | Sunset and long descent, then explicit fade [1408,1424); verify the 1424–1425 tail from actual master rather than calling it another shot. |
