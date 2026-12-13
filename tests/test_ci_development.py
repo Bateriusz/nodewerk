@@ -257,7 +257,10 @@ def _guard(workflow, pr=None, **changes):
 const data = JSON.parse(process.env.PROBE_DATA);
 const context = data.context;
 const github = {rest: {pulls: {get: async () => ({data: data.pr})}, repos: {getCommit: async () => ({data: data.main})}}};
-const core = {setOutput: (key, value) => process.stdout.write(value)};
+const core = {setOutput: (key, value) => {
+  if (key === 'identity') process.stdout.write(value);
+  else if (key !== 'started' || !/^[0-9]{13}$/.test(value)) throw new Error('unexpected authorization output');
+}};
 try { await (async () => { SCRIPT })(); }
 catch (error) { process.stderr.write(error.message); process.exitCode = 1; }
 """.replace("SCRIPT", script)
@@ -343,7 +346,8 @@ def test_windows_focused_workflow_preserves_auth_validation_and_stock_commands()
     steps = workflow.split("    - name: Execute only the explicitly selected Windows tests", 1)[1]
     serial = steps.split("    - name:", 1)[0]
     assert "if: inputs.runner == 'windows'" in serial
-    assert 'run: python tools/ci/development.py focused --tests-json "$FOCUSED_TESTS_JSON" --output build/pr-focused' in serial
+    assert "shell: pwsh" in serial
+    assert 'run: python tools/ci/development.py focused --tests-json "$env:FOCUSED_TESTS_JSON" --output build/pr-focused' in serial
     parallel = workflow.split("    - name: Execute only the explicitly selected Linux tests", 1)[1].split(
         "    - name:", 1)[0]
     assert "if: inputs.runner == 'ubuntu'" in parallel and "focused --hosted-workers" in parallel

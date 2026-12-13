@@ -501,3 +501,41 @@ def test_stock_v1_unchanged_and_rejects_reload(tmp_path):
     with pytest.raises(ValueError, match="acknowledgements differ"):
         obs.replay_outer_expiry("fhd_session", stderr,
                                 events=obs.event_bytes([READY, RENDER, dict(RELOAD, package_sha256=C)]), **kwargs)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="pinned Windows start004 actor observation required")
+def test_live_start004_actor_windows():
+    from start004_focused import run_actor
+
+    run_actor()
+
+
+def test_actor_focused_selection_is_one_exact_windows_node(monkeypatch):
+    import start004_focused as focused
+
+    selector = focused.ACTOR_SELECTOR
+    monkeypatch.setattr(focused.setup, "focused_context", lambda value: {"selector": value})
+    monkeypatch.setenv("FOCUSED_TESTS_JSON", json.dumps([selector]))
+    assert focused.selected_context(selector) == {"selector": selector}
+    monkeypatch.setenv("FOCUSED_TESTS_JSON", json.dumps([selector, focused.STUDIO_SELECTOR]))
+    with pytest.raises(ValueError, match="select exactly one"):
+        focused.selected_context(selector)
+
+
+def test_actor_focused_receiver_checks_retained_paths_and_frame_bytes(tmp_path):
+    import start004_focused as focused
+    from struct import pack
+
+    folder = tmp_path / "control"
+    folder.mkdir()
+    frame = folder / "first.rgba32f"
+    frame.write_bytes(pack("<4f", 0, 0, 0, 1) * 4)
+    row = {"tick": 5, "path": "control/first.rgba32f", **focused.capture.scan_frame(frame, width=2, height=2)}
+    sessions = ({"captures": [row]},)
+    assert list(focused.retained_frames(tmp_path, sessions, {"control": (2, 2)}, {"control": (5,)})) == [(row, frame)]
+    frame.write_bytes(pack("<4f", 1, 0, 0, 1) * 4)
+    with pytest.raises(ValueError, match="changed retained frame bytes"):
+        list(focused.retained_frames(tmp_path, sessions, {"control": (2, 2)}, {"control": (5,)}))
+    row["path"] = "control/../control/first.rgba32f"
+    with pytest.raises(ValueError, match="foreign or reused retained frame path"):
+        list(focused.retained_frames(tmp_path, sessions, {"control": (2, 2)}, {"control": (5,)}))

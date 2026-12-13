@@ -15,6 +15,7 @@ import nw06_raster_affine as affine
 import nw06_raster_noise as noise
 import nw06_retained_mesh as retained_mesh
 from test_nw06_raster_spatial_package import native_reader
+from test_nw06_retained_wire import retained_public_reader
 
 
 CUTS = ((0, 349083, 174542, 0x080000, 0x180000), (349083, 366810, 1858595, 0x553000, 0x560000),
@@ -243,11 +244,12 @@ def test_layered_v2_rejects_bad_alpha(alpha):
         noise.texture_recipe(raw, "image")
 
 
-def test_grouped_package_readers_validate_the_complete_shared_bank(native_reader, tmp_path, monkeypatch):
+def test_grouped_package_readers_validate_the_complete_shared_bank(request, tmp_path, monkeypatch):
     import nw06_raster as raster
     import nwp_package as wire
     from test_nw06_raster_spatial_package import STAGES, make_dxil_container, op, reject, roundtrip, with_capability
 
+    reader = request.getfixturevalue("native_reader" if sys.platform == "win32" else "retained_public_reader")
     leaf = raster.lower_program(grouped_document())
     shaders = [wire.ShaderRecord(role.shader_id, role.generated.entry_point, role.generated.target,
         make_dxil_container(shader_type=STAGES[role.generated.target]), role.root_signature_id,
@@ -257,7 +259,7 @@ def test_grouped_package_readers_validate_the_complete_shared_bank(native_reader
         resources=list(leaf.resources), parameters=list(leaf.parameters),
         root_signatures=list(leaf.roots), initialization=list(leaf.initialization),
         frame=[*leaf.frame_body, op("frame.present", ("resource_ref", 2))], shaders=shaders, flags=0))
-    plan = roundtrip(native_reader, tmp_path, package)
+    plan = roundtrip(reader, tmp_path, package)
     assert {13,14,24,30,31,40,41,50,51,52} <= plan.keys()
     table = package.parameters[-1]
     for name, row, column, value in (("foreign-table", 0, 0, 25), ("wrong-owner", 1, 15, 1),
@@ -267,9 +269,9 @@ def test_grouped_package_readers_validate_the_complete_shared_bank(native_reader
         off = 12 if name == "foreign-table" else 16 + row*64 + column*4
         struct.pack_into("<I", raw, off, value)
         changed = replace(package, parameters=[*package.parameters[:-1], replace(table, value=bytes(raw))])
-        reject(native_reader, tmp_path, changed, monkeypatch, name)
+        reject(reader, tmp_path, changed, monkeypatch, name)
     section_shader = next(record.shader_id for record in shaders if record.entry_point == "RasterSectionCS")
     at = next(i for i, row in enumerate(package.initialization)
               if row.opcode == "init.dispatch" and row.operands[-1].value == section_shader)
-    reject(native_reader, tmp_path, replace(package, initialization=[*package.initialization[:at-3],
+    reject(reader, tmp_path, replace(package, initialization=[*package.initialization[:at-3],
            *package.initialization[at+1:]]), monkeypatch, "missing-section-writer")

@@ -338,10 +338,11 @@ def _windows_neutral_spatial_studio_export(tmp_path, monkeypatch):
     entries = release_inputs.cache_entries(build)
     cmake = Path(entries["CMAKE_COMMAND"][1])
     assert cmake.is_absolute() and cmake.is_file() and cmake.name.lower() == "cmake.exe"
-    subprocess.run([str(cmake), "--build", str(build), "--target", "nw06_capability_check",
-                    "--parallel", "2"], cwd=ROOT, check=True, timeout=300)
-    assert facts == release_inputs.configuration(build)
     checker = build / "nw06_capability_check.exe"
+    if os.environ.get("GITHUB_JOB") != "focused-tests":
+        subprocess.run([str(cmake), "--build", str(build), "--target", "nw06_capability_check",
+                        "--parallel", "2"], cwd=ROOT, check=True, timeout=300)
+    assert facts == release_inputs.configuration(build)
     assert checker.is_file() and not checker.is_symlink()
     # Each ordinary PE specializes manifest-dependent compile flags. Reuse
     # one private generated-player root, preserving the authenticated generic
@@ -390,6 +391,15 @@ def test_real_windows_neutral_spatial_studio_export_and_native_reader(tmp_path, 
 @pytest.mark.skipif(os.name != "nt", reason="pinned Windows spatial export and CPU-only package checker required")
 def test_real_windows_spatial_studio_export_and_native_reader(tmp_path, monkeypatch):
     """Explicit authored Candytron actor and spatial export qualification."""
+    if os.environ.get("GITHUB_JOB") == "focused-tests":
+        from start004_focused import run_studio
+
+        run_studio()
+    else:
+        windows_actor_studio_export(tmp_path, monkeypatch)
+
+
+def windows_actor_studio_export(tmp_path, monkeypatch, *, candidate=None):
     (release_inputs, checker_output, shipping, dxc, source, build, facts,
      checker, procedural_build, procedural_settings, procedural_facts) = _windows_neutral_spatial_studio_export(tmp_path, monkeypatch)
     originals = projection_witness.authenticated_sources()
@@ -515,42 +525,52 @@ def test_real_windows_spatial_studio_export_and_native_reader(tmp_path, monkeypa
     assert len(dependencies) == 15 and {dep.name for dep in dependencies} == set(current) - {projection_witness.MASTER}
     for dep in dependencies:
         assert (dep.size, dep.sha256) == (len(current[dep.name]), sha256(current[dep.name]).hexdigest())
-    profile, = [profile for profile in shipping.PROFILES if profile["name"] == "UHD"]
-    player = work / "UHD/nodewerk-player.exe"
-    player.parent.mkdir()
     film_build = work / "shared-film-build"
     assert film_build.resolve() != build.resolve() and not film_build.exists()
     assert film_build.resolve() != procedural_build.resolve()
-    subprocess.run([sys.executable, str(ROOT / "tools/nodewerkc.py"), "export", str(graph), str(player),
-                    "--render-profile", "2160p", "--dxc", str(dxc), "--film-build-dir", str(film_build)],
-                   cwd=ROOT, check=True)
-    exported = player.with_suffix(".export")
-    for produced, name in ((player, "nodewerk-player.exe"), (exported / "film.nwp", "film.nwp"),
-                           (exported / "composition.json", "composition.json")):
-        assert produced.is_file() and not produced.is_symlink()
-        shipping.write_new(out, "UHD/" + name, produced.read_bytes())
-    film_facts = release_inputs.configuration(film_build)
-    shipping.verify_build_facts(film_facts, {"source": source}, ROOT, native=False)
-    assert film_facts["effective"]["NW_BUILD_AUDIO"] == "ON"
-    assert facts["effective"]["NW_BUILD_AUDIO"] == "OFF" and facts == release_inputs.configuration(build)
-    assert procedural_facts == release_inputs.configuration(procedural_build)
-    report = json.loads((out / "UHD/composition.json").read_bytes())
-    assert report["native_assets_verified"] is True
-    raw = (out / "UHD/film.nwp").read_bytes()
-    assert embedded_package(player.read_bytes()) == raw
-    model = wire.decode_package(raw, allow_dev=False)
-    row = {"role": shipping.FILM_ROLE, "extent": profile["extent"], "shared_build": "shared-film-build",
-           "inbox_imports": shipping.pe_imports(player)}
-    shipping.verify_film(target, out, profile, row)
-    current_candytron_program(document, current, model, (3840, 2160), report)
-    verified = subprocess.run([str(out / "UHD/nodewerk-player.exe"), "--verify-assets"], cwd=work, check=True,
-                              capture_output=True, text=True, timeout=30)
-    assert not verified.stderr
-    assert f"NW_FILM_PACKAGE_SHA256={sha256(raw).hexdigest()} NW_FILM_SCORE_SHA256={sha256(film.score).hexdigest()}" in verified.stdout.splitlines()
-    assert "NW_FILM_ASSETS=verified cues:20 titles:0 score_end:4712621 presentation_end:4712621" in verified.stdout.splitlines()
-    checked = subprocess.run([str(checker), str(out / "UHD/film.nwp")], cwd=ROOT, check=True,
-                             capture_output=True, text=True, timeout=30)
-    assert checked.stdout == checker_output(model) and not checked.stderr
+    labels = ("FHD", "UHD") if candidate is not None else ("UHD",)
+    for label in labels:
+        profile, = [profile for profile in shipping.PROFILES if profile["name"] == label]
+        player = work / label / "nodewerk-player.exe"
+        player.parent.mkdir()
+        subprocess.run([sys.executable, str(ROOT / "tools/nodewerkc.py"), "export", str(graph), str(player),
+                        "--render-profile", profile["render_profile"], "--dxc", str(dxc), "--film-build-dir", str(film_build)],
+                       cwd=ROOT, check=True)
+        exported = player.with_suffix(".export")
+        for produced, name in ((player, "nodewerk-player.exe"), (exported / "film.nwp", "film.nwp"),
+                               (exported / "composition.json", "composition.json")):
+            assert produced.is_file() and not produced.is_symlink()
+            shipping.write_new(out, label + "/" + name, produced.read_bytes())
+        film_facts = release_inputs.configuration(film_build)
+        shipping.verify_build_facts(film_facts, {"source": source}, ROOT, native=False)
+        assert film_facts["effective"]["NW_BUILD_AUDIO"] == "ON"
+        assert facts["effective"]["NW_BUILD_AUDIO"] == "OFF" and facts == release_inputs.configuration(build)
+        assert procedural_facts == release_inputs.configuration(procedural_build)
+        report = json.loads((out / label / "composition.json").read_bytes())
+        assert report["native_assets_verified"] is True
+        raw = (out / label / "film.nwp").read_bytes()
+        assert embedded_package(player.read_bytes()) == raw
+        model = wire.decode_package(raw, allow_dev=False)
+        row = {"role": shipping.FILM_ROLE, "extent": profile["extent"], "shared_build": "shared-film-build",
+               "inbox_imports": shipping.pe_imports(player)}
+        shipping.verify_film(target, out, profile, row)
+        current_candytron_program(document, current, model, tuple(profile["extent"]), report)
+        verified = subprocess.run([str(out / label / "nodewerk-player.exe"), "--verify-assets"], cwd=work, check=True,
+                                  capture_output=True, text=True, timeout=30)
+        assert not verified.stderr
+        assert f"NW_FILM_PACKAGE_SHA256={sha256(raw).hexdigest()} NW_FILM_SCORE_SHA256={sha256(film.score).hexdigest()}" in verified.stdout.splitlines()
+        assert "NW_FILM_ASSETS=verified cues:20 titles:0 score_end:4712621 presentation_end:4712621" in verified.stdout.splitlines()
+        checked = subprocess.run([str(checker), str(out / label / "film.nwp")], cwd=ROOT, check=True,
+                                 capture_output=True, text=True, timeout=30)
+        assert checked.stdout == checker_output(model) and not checked.stderr
+        if label == "FHD":
+            assert candidate is not None and not candidate.exists()
+            for member in sorted((out / "source").iterdir()):
+                shipping.write_new(candidate, "source/" + member.name, member.read_bytes())
+            for member in ("nodewerk-player.exe", "film.nwp", "composition.json"):
+                shipping.write_new(candidate, "FHD/" + member, (out / "FHD" / member).read_bytes())
+            shipping.write_new(candidate, "candidate-facts.json", json.dumps(
+                {"build": film_facts, "row": row}, sort_keys=True).encode())
 
 
 def mixed_source(directory):

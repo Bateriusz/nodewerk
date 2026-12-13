@@ -137,18 +137,19 @@ def reader_build_command(build, build_slots):
     return ["cmake", "--build", build, "--target", "nodewerk-studio-preview", "--parallel", str(build_slots)]
 
 
-def build_reader(repo, runtime, output, identity, *, build_slots=2):
+def build_reader(repo, runtime, output, identity, *, build_slots=2, run=None):
     """Reuse root-generated shaders; legacy qualification defaults to two slots."""
+    run = run or command
     for name in ("compute_fixture_dxil.h", "display_fixture_dxil.h"):
         need((runtime / "shaders/generated" / name).is_file(), "existing runtime header missing: " + name)
     build = output.parent / (output.name + "-reader-build")
     need(not build.exists(), "reader build directory must be fresh")
-    command(["cmake", "-S", repo / "src/studio", "-B", build, "-G", "Ninja",
+    run(["cmake", "-S", repo / "src/studio", "-B", build, "-G", "Ninja",
              "-DCMAKE_BUILD_TYPE=Debug", "-DNW_BUILD_PROFILE=dev",
              "-DCMAKE_TOOLCHAIN_FILE=" + str(repo / "cmake/toolchains/clang-cl-x64.cmake"),
              "-DNW_STUDIO_ROOT=" + str(repo), "-DNW_STUDIO_RUNTIME_BUILD_DIR=" + str(runtime)],
             cwd=repo, log=output / "reader-configure.log", timeout=180)
-    command(reader_build_command(build, build_slots),
+    run(reader_build_command(build, build_slots),
             cwd=repo, log=output / "reader-build.log", timeout=180)
     compiler_files = list((build / "CMakeFiles").glob("*/CMakeCXXCompiler.cmake"))
     need(len(compiler_files) == 1, "ambiguous configured compiler metadata")

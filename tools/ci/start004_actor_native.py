@@ -241,7 +241,7 @@ def capture_neutral(reader, packages, work, receipt, deadline):
         elif len(frames) == 3:
             need(raw == frames[1], "hot and cold neutral C differ")
         frames.append(raw)
-        return dict(path=str(path.relative_to(work)), elapsed_ms=elapsed, stats=stats, **measured)
+        return dict(path=path.relative_to(work).as_posix(), elapsed_ms=elapsed, stats=stats, **measured)
 
     common = dict(frame_limit=11, offline_frame_wait_ms=5000, deadline=deadline, validation=True,
                   observation_roles=SESSIONS, cleanup_seconds=30, graceful_quit_seconds=10, extent=NEUTRAL_EXTENT)
@@ -259,7 +259,7 @@ def capture_live(reader, packages, work, receipt, deadline):
     baselines = {}
     def measure_direct(tick,path,elapsed,stats):
         baselines[tick] = path
-        return dict(path=str(path.relative_to(work)), elapsed_ms=elapsed, stats=stats, **capture.scan_frame(path))
+        return dict(path=path.relative_to(work).as_posix(), elapsed_ms=elapsed, stats=stats, **capture.scan_frame(path))
 
     def compare_linked(tick,path,elapsed,stats):
         source = baselines[LIVE_TICKS[tick]]
@@ -351,13 +351,11 @@ def checked_compiler(reader_receipt, dxc, revision):
 
 
 def collect(args, receipt, deadline):
-    from theta_raster_witness import eligible_reader
-
     host = historical.host
     revision, tree = host.git(ROOT, "rev-parse", "HEAD"), host.git(ROOT, "rev-parse", "HEAD^{tree}")
     need(args.revision == revision and not host.git(ROOT, "status", "--porcelain", "--untracked-files=no"),
          "worktree differs from the exact authored revision")
-    reader, reader_receipt = eligible_reader(args.reader_receipt, revision, tree, args.dxc)
+    reader, reader_receipt = historical.observation_reader(args.reader_receipt, revision, tree, args.dxc)
     reader_sha, dxc_sha = host.digest(reader), host.digest(args.dxc)
     historical_record = read_receipt(args.historical_receipt)
     adapter = historical_record["adapter"]

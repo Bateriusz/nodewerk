@@ -39,6 +39,7 @@ jobs:
         SELECTED_RUNNER: ${{ inputs.runner }}
       with:
         script: |
+          core.setOutput('started', String(Date.now()));
           const source = process.env.EXPECTED_SOURCE;
           const number = process.env.EXPECTED_PR;
           const repository = `${context.repo.owner}/${context.repo.repo}`;
@@ -76,11 +77,12 @@ jobs:
       run: python -m pip install pytest
     - name: Execute only the explicitly selected Windows tests
       if: inputs.runner == 'windows'
-      shell: bash
+      shell: pwsh
       env:
         FOCUSED_TESTS_JSON: ${{ inputs.tests }}
         NW_CI_CONTEXT: ${{ steps.authorize.outputs.identity }}
-      run: python tools/ci/development.py focused --tests-json "$FOCUSED_TESTS_JSON" --output build/pr-focused
+        NW_CI_FOCUSED_STARTED_MS: ${{ steps.authorize.outputs.started }}
+      run: python tools/ci/development.py focused --tests-json "$env:FOCUSED_TESTS_JSON" --output build/pr-focused
     - name: Install the pinned Linux test runner
       if: inputs.runner == 'ubuntu'
       run: python -m pip install -r ci/portable-pytest-requirements.txt
@@ -93,10 +95,13 @@ jobs:
       run: python tools/ci/development.py focused --hosted-workers --tests-json "$FOCUSED_TESTS_JSON" --output build/pr-focused
     - name: Retain selected Windows collection and outcomes
       if: always() && inputs.runner == 'windows'
+      timeout-minutes: ${{ contains(inputs.tests, 'tests/test_ci_start004_actor_journal.py::test_live_start004_actor_windows') && 1 || 2 }}
       uses: actions/upload-artifact@v4
       with:
         name: focused-tests-${{ inputs.pr }}-${{ github.sha }}-${{ github.run_attempt }}
-        path: build/pr-focused/focused-receipt.json
+        path: |
+          build/pr-focused/focused-receipt.json
+          build/pr-focused/evidence/
         if-no-files-found: warn
         retention-days: 7
     - name: Retain selected Linux collection and outcomes

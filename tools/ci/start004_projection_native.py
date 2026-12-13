@@ -81,6 +81,13 @@ def need(condition, reason):
 def actions_identity(revision, tree):
     if os.environ.get("GITHUB_ACTIONS") != "true":
         return {}
+    if os.environ.get("GITHUB_JOB") == "focused-tests":
+        from start004_focused import ACTOR_SELECTOR, selected_context
+
+        context = selected_context(ACTOR_SELECTOR)
+        need((context["source_sha"], context["tree"]) == (revision, tree),
+             "foreign focused observation source")
+        return context
     import product_plan as plan
 
     selected = json.loads(os.environ["PLAN"])
@@ -93,6 +100,22 @@ def actions_identity(revision, tree):
          and all(re.fullmatch(r"[1-9][0-9]{0,19}", context[name]) for name in ("run", "attempt")),
          "invalid observation attempt")
     return context
+
+
+def observation_reader(receipt, revision, tree, dxc):
+    if os.environ.get("GITHUB_JOB") != "focused-tests":
+        return eligible_reader(receipt, revision, tree, dxc)
+    from start004_focused import SETUP_SECONDS, SOURCE_INPUTS, setup
+
+    context = actions_identity(revision, tree)
+    need(receipt.name == "setup.json", "expected completed focused reader build receipt")
+    bound, _ = setup.verify_setup(receipt.parent, context, extra_inputs=SOURCE_INPUTS,
+                                  setup_seconds=SETUP_SECONDS)
+    tools = bound["tools"]
+    need(Path(tools["dxc"]["path"]).resolve() == dxc.resolve(), "focused reader compiler path differs")
+    from debris_retained_geometry import verify_tools
+    verify_tools(tools)
+    return Path(tools["reader"]["path"]), {"status": "reader-built"}
 
 
 def sha(raw):
@@ -849,7 +872,7 @@ def collect(reader, packages, folder, receipt, deadline):
                 receipt["eligibility"] = dict(package_sha256=host.digest(packages[role]),
                     observer="PackagePlayer.readbackPresentedOutput", stats=stats,
                     checked_before_next_render=True, **data)
-            return {**data, "path": str(path.relative_to(folder)), "ordinal": at}
+            return {**data, "path": path.relative_to(folder).as_posix(), "ordinal": at}
         receipt["phase"] = "capture " + role
         capture._capture_session(reader, packages[role], ticks, folder / role, receipt, observed,
             frame_limit=FRAME_LIMIT, extent=SMALL if role.startswith("neutral") else FHD,
@@ -871,7 +894,7 @@ def run(args, receipt):
                           "fixtures/nw06/raster-lighting/source-room-linked.nwgraph",
                           "fixtures/nw06/raster-spatial/source-filter.nwgraph"),
              "worktree differs from the qualified source")
-        reader, info = eligible_reader(args.reader_receipt, revision, tree, args.dxc)
+        reader, info = observation_reader(args.reader_receipt, revision, tree, args.dxc)
         receipt.update(revision=revision, tree=tree, reader_sha256=host.digest(reader), dxc_sha256=host.digest(args.dxc),
                        shared_reader_receipt_sha256=host.digest(args.reader_receipt), shared_raster_status=info["status"],
                        actions=actions_identity(revision, tree))
@@ -918,7 +941,8 @@ def run(args, receipt):
             output = args.out / (role + ".nwp")
             host.command([sys.executable, ROOT / "tools/nodewerkc.py", "compile-package", source, output,
                           "--dxc", args.dxc, "--report", args.out / (role + "-compile.json"),
-                          "--cache-dir", args.out / "shader-cache"], cwd=ROOT, log=args.out / (role + "-compile.log"))
+                          "--cache-dir", getattr(args, "cache_dir", None) or args.out / "shader-cache"],
+                         cwd=ROOT, log=args.out / (role + "-compile.log"))
             packages[role] = output
             models[role] = nwp.decode_package(output.read_bytes(), allow_dev=False)
             if role not in ("linked", "legacy-color-linked", "actual-color-linked"):
@@ -1020,6 +1044,7 @@ def run(args, receipt):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reader-receipt", type=Path, required=True)
+    parser.add_argument("--cache-dir", type=Path)
     parser.add_argument("--revision", required=True)
     parser.add_argument("--dxc", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
