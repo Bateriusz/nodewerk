@@ -104,7 +104,7 @@ def authored_cues(film):
                 # Validate the authored binding against child duration before
                 # using its identity; never select a role by a binary marker.
                 screen.parse(binding,scene["duration_ticks"])
-                features.append(Feature(screen.KEY,1,_digest(binding),screen_hlsl.MARKER,("CSMain",)))
+                features.append(Feature(screen.KEY,binding["version"],_digest(binding),screen_hlsl.MARKER,("CSMain",)))
             if casters.KEY in options:
                 scene=json.loads(root.params["scene"][0])
                 policy=casters.parse(options[casters.KEY],tuple(obj["id"] for obj in scene["objects"]))

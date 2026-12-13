@@ -1,4 +1,4 @@
-"""Typed screen_layers v1 and independent exact-tick RGB reference.
+"""Typed screen_layers and independent exact-tick RGB reference.
 
 No compiler or package admission is implied by parsing this option. The
 caller must enforce the supported film/backend and resource proof contracts.
@@ -61,11 +61,12 @@ class Layer:
         return edge(l,width), edge(t,height), edge(r,width), edge(b,height)
 
 
-def parse(raw, duration):
+def parse(raw, duration, *, max_version=2):
     """Validate the opted-in object and the R2 linear factor certificate."""
     _integer(duration, 1, 0xfffffffe, "child duration")
     _object(raw, ("version", "layers"), KEY)
-    _integer(raw["version"], 1, 1, KEY+".version")
+    version = _integer(raw["version"], 1, max_version, KEY+".version")
+    blends = ("multiply", "add") if version == 1 else ("multiply", "add", "subtract")
     if type(raw["layers"]) is not list or not raw["layers"]:
         raise ValueError(f"{KEY}: expected nonempty layers")
     result = []
@@ -76,7 +77,7 @@ def parse(raw, duration):
         constant = "offset_q16" in row
         _object(row, ("blend", "rect_q16", "base_rgb_q16",
                       "offset_q16" if constant else "offset_track"), label)
-        if row["blend"] not in ("multiply", "add"):
+        if row["blend"] not in blends:
             raise ValueError(f"{label}: unsupported blend")
         rect = _vec(row["rect_q16"], 4, 0, Q, label+".rect")
         if not (rect[0] < rect[2] and rect[1] < rect[3]):
@@ -133,8 +134,10 @@ def apply_pixel(layers, rgb, x, y, width, height, tick):
         c = tuple(max(0.,min(1.,v)) for v in c)
         if layer.blend == "multiply":
             c = tuple(v*f for v,f in zip(c,k,strict=True))
-        else:
+        elif layer.blend == "add":
             c = tuple(min(1.,v+f) for v,f in zip(c,k,strict=True))
+        else:
+            c = tuple(max(0.,v-f) for v,f in zip(c,k,strict=True))
     return c
 
 
