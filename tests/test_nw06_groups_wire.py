@@ -166,6 +166,31 @@ def mutate(model):
     for field, value in ((abi.IMAGE, bank.rows[-2].retained), (abi.ROOT, bank.rows[-2].root),
                          (abi.ARGUMENT, bank.rows[-2].arguments), (abi.IMAGE_INDEX, 0)):
         yield "post " + str(field), word(table, 16+32*(count-1)+field, value)
+    # RGR1 directory offsets are byte addresses. Keep lengths, counts, owners
+    # and the entire schedule intact while replacing only one generated basis.
+    for parameter, section, skip in ((first, 12, 12), (second, 1, 0)):
+        base, = struct.unpack_from("<I", parameter.value, 32 + 8*section)
+        for label, matrix in (
+            ("zero", (0.,)*9),
+            ("repeated unit row", (1.,0.,0., 1.,0.,0., 0.,0.,1.)),
+            ("reflection", (1.,0.,0., 0.,1.,0., 0.,0.,-1.)),
+            ("scaled", (1.,0.,0., 0.,1.,0., 0.,0.,.5)),
+            ("negative zero", (1.,-0.,0., 0.,1.,0., 0.,0.,1.)),
+            ("nonfinite", (1.,0.,0., 0.,1.,0., 0.,0.,float("inf"))),
+        ):
+            body = bytearray(parameter.value)
+            struct.pack_into("<9f", body, base + skip, *matrix)
+            changed = replace(parameter, value=bytes(body))
+            yield f"rotation {section} {label}", replace(
+                model, parameters=[changed if row is parameter else row for row in model.parameters])
+    assembly, = struct.unpack_from("<I", first.value, 32 + 8*12)
+    tiny = bytearray(first.value)
+    struct.pack_into("<3f", tiny, assembly, *([2**-16]*3))
+    yield "collapsed cap", replace(model, parameters=[
+        replace(row, value=bytes(tiny)) if row is first else row for row in model.parameters])
+    yield "position out of bounds", word(first, assembly//4 + 12, 0x43800000)  # +256
+    translation, = struct.unpack_from("<I", first.value, 32 + 8*2)
+    yield "projected UV out of bounds", word(first, translation//4 + 3, 0x45800000)  # +4096 plus x
     yield "role", word(first, 2, 1)
     yield "ordinal", word(second, 3, 0)
     yield "owner", word(first, 4, 1)
@@ -189,18 +214,41 @@ def mutate(model):
 
 
 def test_same_resealed_bytes_through_both_readers(retained_public_reader, tmp_path, monkeypatch):
+    def reject(label, bad):
+        raw = encode_invalid(bad, monkeypatch)
+        ok, diagnostics = wire.validate_package_bytes(raw)
+        assert not ok and diagnostics, label
+        source = tmp_path / "invalid.nwp"
+        source.write_bytes(raw)
+        check = subprocess.run([str(retained_public_reader), str(source), str(tmp_path / "unexpected.nwp"), "roundtrip"],
+                               capture_output=True, timeout=20)
+        assert check.returncode == 3, (label, check.stderr)
+
     for mask in range(4):
         model = standalone(document=document(mask))
         roundtrip(retained_public_reader, model, tmp_path)
         for label, bad in mutate(model):
-            raw = encode_invalid(bad, monkeypatch)
-            ok, diagnostics = wire.validate_package_bytes(raw)
-            assert not ok and diagnostics, label
-            source = tmp_path / "invalid.nwp"
-            source.write_bytes(raw)
-            check = subprocess.run([str(retained_public_reader), str(source), str(tmp_path / "unexpected.nwp"), "roundtrip"],
-                                   capture_output=True, timeout=20)
-            assert check.returncode == 3, (mask, label, check.stderr)
+            reject((mask, label), bad)
+
+    # Keep a legal zero/negative UV mapping and a final projection. Changing
+    # one scale to +4096 overflows the intermediate before projection resets
+    # the UV. A check of final values alone cannot detect this mutation.
+    doc = document()
+    assembly = json.loads(doc.nodes["mesh"].params["recipe"][0])
+    steps = assembly["placements"][0]["steps"]
+    uv = {"op": "uv_srt", "mask": 0, "srt": [-1., 0., 1., 0., 0., 0., 0., 0., 0.]}
+    steps[:0] = [uv]*12
+    doc.nodes["mesh"].params["recipe"] = [json.dumps(assembly)]
+    model = standalone(document=doc)
+    roundtrip(retained_public_reader, model, tmp_path)
+    first = next(p for p in model.parameters if p.type == recipe.TYPE)
+    body = bytearray(first.value)
+    steps_offset, = struct.unpack_from("<I", body, 32 + 8*8)
+    scale_offset, = struct.unpack_from("<I", body, 32)
+    reference, = struct.unpack_from("<I", body, steps_offset + 8)
+    struct.pack_into("<f", body, scale_offset + 12*reference, 4096.)
+    reject("overflow before projection", replace(model, parameters=[
+        replace(row, value=bytes(body)) if row is first else row for row in model.parameters]))
 
 
 def test_group_fingerprint_binds_raw_owner_even_when_kernel_is_shared():

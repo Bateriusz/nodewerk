@@ -27,6 +27,8 @@ RETAINED_WIRE_NODES = (
     "tests/test_nw06_retained_wire.py::test_retained_wire_ownership_requires_complete_init_frame_and_owned_views[rdl3]",
     "tests/test_nw06_retained_wire.py::test_retained_wire_ownership_requires_complete_init_frame_and_owned_views[rdl4]",
     "tests/test_nw06_retained_geometry_recipe.py::test_receiver_primitive_swap_and_malformed_recipe_reject_in_public_readers[neutral]",
+    "tests/test_nw06_groups_wire.py::test_same_resealed_bytes_through_both_readers",
+    "tests/test_nw06_groups_wire.py::test_group_and_source8_banks_relocate_in_distinct_contexts",
 )
 PARTITION_SCHEMA = "nodewerk-portable-partition-v1"
 

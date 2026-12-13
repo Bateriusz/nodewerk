@@ -3221,7 +3221,7 @@ jobs:
       common_reader_id: ${{ steps.reader_upload.outputs.artifact-id }}
       retained_geometry: ${{ steps.retained_geometry_seal.outputs.digest }}
       retained_geometry_id: ${{ steps.retained_geometry_upload.outputs.artifact-id }}
-      retained_groups: ${{ steps.retained_groups_seal.outputs.digest }}
+      retained_groups: ${{ steps.retained_groups.outputs.digest }}
       retained_groups_id: ${{ steps.retained_groups_upload.outputs.artifact-id }}
     steps:
     - uses: actions/checkout@v4
@@ -3394,17 +3394,13 @@ jobs:
         path: ${{ runner.temp }}/neutral-retained-groups/
         if-no-files-found: warn
         retention-days: 7
-    - name: Bind neutral two-group evidence to this source and attempt
-      id: retained_groups_seal
-      if: '!cancelled() && steps.retained_groups.outcome == ''success'''
-      run: python tools/ci/payload.py seal neutral-retained-two-groups.v1 "${{ runner.temp }}/neutral-retained-groups"
     - name: Publish exact neutral two-group evidence
       id: retained_groups_upload
-      if: '!cancelled() && steps.retained_groups_seal.outcome == ''success'''
+      if: '!cancelled() && steps.retained_groups.outcome == ''success'''
       timeout-minutes: 2
       uses: actions/upload-artifact@v4
       with:
-        name: neutral-retained-two-groups-${{ github.run_attempt }}-${{ fromJSON(needs.plan.outputs.plan).id }}-${{ steps.retained_groups_seal.outputs.digest }}
+        name: neutral-retained-two-groups-${{ github.run_attempt }}-${{ fromJSON(needs.plan.outputs.plan).id }}-${{ steps.retained_groups.outputs.digest }}
         path: ${{ runner.temp }}/neutral-retained-groups/
         if-no-files-found: error
         retention-days: 7

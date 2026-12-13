@@ -25,6 +25,9 @@ def test_two_group_workflow_keeps_exact_owner_and_orthogonal_loft(monkeypatch, t
     assert not plan(["fixtures/graphs/channels15/source-two-group.nwgraph"]).get("retained_groups_pair")
     assert not legacy_plan([], "workflow_dispatch").get("retained_groups_pair")
     assert not plan([], "workflow_dispatch", "film-small").get("retained_groups_pair")
+    for path in ("tools/nw08_authoring_runtime_overlay.py", "tools/nw05_schedule.py",
+                 "tests/test_nw06_retained_static_group_wire.py", "tests/test_nw06_retained_groups.py"):
+        assert plan([path])["retained_groups_pair"], path
     comprehensive = plan([], "workflow_dispatch")
     assert comprehensive["retained_groups_pair"] and comprehensive["share_common_reader"]
     for candidate in (p, comprehensive):
@@ -49,12 +52,67 @@ def test_two_group_workflow_keeps_exact_owner_and_orthogonal_loft(monkeypatch, t
     assert "steps.neutral_spatial.outcome == ''success''" in source
     assert "tests/test_nw06_groups_delivery.py::test_real_windows_two_group_studio_export_and_native_reader" in source
     assert "needs.windows-native-raster-base.outputs.retained_groups_id" in source
+    assert "retained_groups: ${{ steps.retained_groups.outputs.digest }}" in source
+    assert "payload.py seal neutral-retained-two-groups.v1" not in source
     assert "verify-hosted build/delivered-retained-groups" in source
     focused = (ROOT / ".github/workflows/pr-focused-tests.yml").read_text()
     windows = focused.split("Retain selected Windows collection and outcomes")[1].split(
         "Retain selected Linux collection and outcomes")[0]
     assert "timeout-minutes: 2" in windows
     assert "build/pr-focused/focused-receipt.json" in windows and "build/pr-focused/evidence/" in windows
+
+
+def test_two_group_neutral_sealing_and_digest_share_terminal_deadline(tmp_path, monkeypatch):
+    p = plan(["tests/test_nw06_groups_wire.py"])
+    for key, value in {"GITHUB_RUN_ID": "42", "GITHUB_RUN_ATTEMPT": "1",
+                       "GITHUB_REPOSITORY": "example/nodewerk"}.items():
+        monkeypatch.setenv(key, value)
+    output = tmp_path / "workflow-output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    bundle = tmp_path / "neutral"
+    bundle.mkdir()
+    (bundle / "receipt.json").write_text("bounded synthetic receipt")
+    clock = [100.0]
+    monkeypatch.setattr(native.guard.time, "monotonic", lambda: clock[0])
+    native.seal_payload(bundle, {}, p, native.guard.Deadline(101, "terminal deadline"))
+    sealed = json.loads((bundle / payload.FILE).read_bytes())
+    assert sealed == payload.bind(bundle, p, pp.RETAINED_GROUPS_ROLE)
+    assert output.read_text() == "digest=" + pp.digest(sealed) + "\n"
+    original = payload.bind
+
+    def slow_inventory(*args):
+        bound = original(*args)
+        clock[0] = 101.0
+        return bound
+
+    (bundle / payload.FILE).unlink()
+    output.unlink()
+    monkeypatch.setattr(payload, "bind", slow_inventory)
+    with pytest.raises(ValueError, match="inventory neutral payload"):
+        native.seal_payload(bundle, {}, p, native.guard.Deadline(101, "terminal deadline"))
+    assert not (bundle / payload.FILE).exists() and not output.exists()
+
+
+def test_two_group_active_tools_reject_modified_dxc_libraries(tmp_path):
+    bound, toolchain = {"tools": {}}, {"files": {}}
+    for name in ("dxc.exe", "dxcompiler.dll", "dxil.dll", "reader.exe", "nw02.exe"):
+        path = tmp_path / name
+        path.write_text(name)
+        row = {"path": str(path), "sha256": native.host.digest(path)}
+        if name in native.shaders.DXC_FILES:
+            toolchain["files"][name] = row
+        if name.endswith(".exe"):
+            bound["tools"][name.removesuffix(".exe")] = row
+    deadline = native.guard.Deadline(native.time.monotonic() + 10, "tool check")
+    assert set(native.active_tools(bound, toolchain, deadline)) == {
+        "dxc", "reader", "nw02", "dxcompiler.dll", "dxil.dll",
+    }
+    for name in ("dxcompiler.dll", "dxil.dll"):
+        path = tmp_path / name
+        path.write_text("substituted " + name)
+        with pytest.raises(ValueError, match=name + " changed"):
+            native.active_tools(bound, toolchain, deadline)
+        path.write_text(name)
 
 
 def synthetic_frame(spec, mode, tick):

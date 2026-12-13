@@ -92,7 +92,8 @@ RETAINED_NATIVE_INPUTS = (
     "tools/ci/neutral_spatial_native.py", "tools/ci/common_reader_transfer.py",
     "tools/ci/bunt_raster_native.py", "tools/ci/payload.py", "tools/ci/product_plan.py",
     "tools/nodewerkc.py", "tools/nw03_compiler.py", "tools/nw06_*.py",
-    "tools/nwp*.py", "tools/nw05_optimizer.py", "schemas/nw06*",
+    "tools/nwp*.py", "tools/nw05_optimizer.py", "tools/nw05_schedule.py",
+    "tools/nw08_authoring_runtime_overlay.py", "schemas/nw06*",
     "src/graph/**", "src/package/**", "src/player/**", "src/core/**",
     "src/common/**", "src/studio/**", "src/platform/**", "shaders/*fixture*.hlsl",
     "CMakeLists.txt", "CMakePresets.json", "cmake/**", "benchmarks/toolchain-manifest.v1.json",
@@ -104,6 +105,7 @@ RETAINED_GROUPS_INPUTS = (
     "tools/ci/channels15_group*.py", "tools/ci/start004_projection_native.py",
     "tools/ci/raster_shader_verify.py", "tools/ci/retained_geometry_native.py",
     "tools/ci/debris_retained_geometry.py", "tests/test_nw06_groups_wire.py",
+    "tests/test_nw06_retained_static_group_wire.py", "tests/test_nw06_retained_groups.py",
     "tests/test_nw06_groups_delivery.py", "tests/test_ci_channels15_groups.py", *RETAINED_NATIVE_INPUTS,
 )
 RETAINED_GEOMETRY_INPUTS = (

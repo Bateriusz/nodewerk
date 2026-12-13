@@ -268,7 +268,35 @@ def retain_failure(out, scratch, deadline):
         deadline.call("retain first-failure evidence", shutil.copyfile, path, target)
 
 
-def observe(out, scratch, bound, tools, context, *, source, started=None):
+def active_tools(bound, toolchain, deadline):
+    observed = dict(bound["tools"])
+    dxc = Path(observed["dxc"]["path"])
+    require(observed["dxc"] == toolchain["files"]["dxc.exe"], "selected DXC differs from pinned toolchain")
+    for name in shaders.DXC_FILES[1:]:
+        registered = toolchain["files"][name]
+        path = dxc.parent / name
+        require(path.resolve() == Path(registered["path"]).resolve() and path.is_file() and not path.is_symlink(),
+                "selected DXC library location differs: " + name)
+        observed[name] = registered
+    guard.verify_tools(observed, deadline)
+    return observed
+
+
+def seal_payload(out, context, plan, deadline):
+    if plan is None:
+        inventory = deadline.call("inventory focused payload", payload.inventory, out)
+        record = {"role": FOCUSED_ROLE, "identity": context, "files": inventory}
+    else:
+        record = deadline.call("inventory neutral payload", payload.bind, out, plan, pp.RETAINED_GROUPS_ROLE)
+    guard.seal(out / payload.FILE, record, deadline)
+    if plan is not None:
+        def output():
+            with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as file:
+                print("digest=" + pp.digest(record), file=file)
+        deadline.call("publish neutral payload digest", output)
+
+
+def observe(out, scratch, bound, tools, context, *, source, started=None, plan=None):
     if started is None:
         started = time.monotonic()
     work = guard.Deadline(started + WORK_SECONDS, "two-group work")
@@ -279,9 +307,10 @@ def observe(out, scratch, bound, tools, context, *, source, started=None):
                "frames_submitted": 0, "frames_captured": 0, "sessions": [],
                "work_seconds_limit": WORK_SECONDS, "cleanup_seconds_limit": CLEANUP_SECONDS}
     print("START two-group source, roles and native runs (340s work / 20s cleanup and seal)", flush=True)
+    active_deadline = work
     try:
         graphs, spec = work.call("authenticate selected graphs and controls", inputs, source)
-        guard.verify_tools(bound["tools"], work)
+        observed = active_tools(bound, tools, work)
         # Bytes can share an ordinary producer cache within one package. The
         # expected cache below starts empty and never reads producer artifacts.
         package_dir = out / "packages"
@@ -289,7 +318,7 @@ def observe(out, scratch, bound, tools, context, *, source, started=None):
         for mode, graph in graphs.items():
             print(f"START ordinary two-group {mode} package", flush=True)
             elapsed = time.monotonic()
-            folder = compile_ordinary(mode, graph, scratch, bound["tools"], work, terminal)
+            folder = compile_ordinary(mode, graph, scratch, observed, work, terminal)
             target = package_dir / mode
             target.mkdir()
             for name in ("package.nwp", "compile.json", "producer.json"):
@@ -305,28 +334,29 @@ def observe(out, scratch, bound, tools, context, *, source, started=None):
         replay.mkdir()
         print("START two-group exact Windows shader slot comparisons", flush=True)
         replay_start = time.monotonic()
+        guard.verify_tools(observed, work)
         def produce(shader, blob, token):
             return shaders.capture_expected_role(shader, blob, token, expected, replay,
                                                  bound["tools"]["dxc"]["path"], partial(bounded_command, work))
         receipt["roles"] = work.call("check all actual and resealed donor slots", shaders.compare_roles,
                                      packages, expected, tools, produce=produce)
+        guard.verify_tools(observed, work)
         print(f"END two-group exact Windows shader slot comparisons ({time.monotonic() - replay_start:.3f}s)",
               flush=True)
         capture_sessions(Path(bound["tools"]["reader"]["path"]),
                          {mode: package_dir / mode / "package.nwp" for mode in graphs}, spec, scratch, out, work, receipt)
-        guard.verify_tools(bound["tools"], work)
+        guard.verify_tools(observed, work)
         work.remaining("finish native observations")
         receipt["work_seconds"] = time.monotonic() - started
         receipt["status"] = "passed"
+        active_deadline = terminal
         guard.seal(out / "receipt.json", receipt, terminal)
-        if source:
-            inventory = terminal.call("inventory focused payload", payload.inventory, out)
-            guard.seal(out / payload.FILE, {"role": FOCUSED_ROLE, "identity": context,
-                                           "files": inventory}, terminal)
+        seal_payload(out, context, plan, terminal)
         print(f"END two-group proof ({time.monotonic() - started:.3f}s including receipt)", flush=True)
     except Exception as error:
-        receipt.update(status="failed", failure=str(error), first_operation=work.operation)
+        receipt.update(status="failed", failure=str(error), first_operation=active_deadline.operation)
         try:
+            (out / payload.FILE).unlink(missing_ok=True)
             retain_failure(out, scratch, terminal)
         except Exception as secondary:
             receipt["secondary_failure"] = str(secondary)
@@ -334,7 +364,7 @@ def observe(out, scratch, bound, tools, context, *, source, started=None):
             guard.save_failure(out / "receipt.json", receipt)
         except Exception as secondary:
             print(f"Secondary two-group receipt error: {secondary}", file=sys.stderr, flush=True)
-        print(f"FAIL two-group {work.operation}: {error}", file=sys.stderr, flush=True)
+        print(f"FAIL two-group {active_deadline.operation}: {error}", file=sys.stderr, flush=True)
         raise
     finally:
         host._command_deadline = previous_deadline
@@ -374,7 +404,7 @@ def hosted(out, spatial, plan):
         work = Path(name)
         try:
             bound, tools = stage_spatial(out, spatial, reader, plan)
-            observe(out, work, bound, tools, context, source=False, started=started)
+            observe(out, work, bound, tools, context, source=False, started=started, plan=plan)
         except Exception as error:
             if not (out / "receipt.json").exists():
                 host.save(out / "receipt.json", {"identity": context, "status": "failed", "failure": str(error)})

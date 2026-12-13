@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 from dataclasses import dataclass
+import math
 import struct
 
 import nw06_retained_geometry_wire as wire
@@ -186,10 +187,127 @@ def _static_group_placements(tables, srt_use):
             "static-group step tail")
 
 
+def _static_group_rotation(words):
+    # A generated Euler basis is a proper rotation, rounded once per
+    # coefficient. Each unit row's rounding error has norm <= 2^-24.
+    # A 2^-22 bound covers both the row dot and the oriented cross product.
+    if 0x80000000 in words or not _values(words, -1, 1):
+        return False
+    a, b, c = (tuple(map(_float, words[i:i+3])) for i in (0, 3, 6))
+    rows = (a, b, c)
+    for i, left in enumerate(rows):
+        for j in range(i + 1):
+            right = rows[j]
+            dot = (left[0]*right[0] + left[1]*right[1]) + left[2]*right[2]
+            if abs(dot - (i == j)) > 2**-22:
+                return False
+    return all(abs(a[(i+1)%3]*b[(i+2)%3] - a[(i+2)%3]*b[(i+1)%3] - c[i]) <= 2**-22
+               for i in range(3))
+
+
 def _static_group_srt(scale, rotation, translation, *, geometry):
     minimum = 2**-16 if geometry else -4096
-    return (_values(scale, minimum, 4096) and _values(rotation, -1, 1)
-            and 0x80000000 not in rotation and _values(translation, -4096, 4096))
+    return (_values(scale, minimum, 4096) and _static_group_rotation(rotation)
+            and _values(translation, -4096, 4096))
+
+
+_F32 = struct.Struct("<f")
+
+
+def _stage(value):
+    """Round a role-3 shader operation to binary32, with signed FTZ."""
+    try:
+        value, = _F32.unpack(_F32.pack(value))
+    except OverflowError as exc:
+        raise ValueError("static-group binary32 overflow") from exc
+    if not math.isfinite(value):
+        raise ValueError("static-group nonfinite geometry")
+    return math.copysign(0., value) if abs(value) < 2**-126 else value
+
+
+def _transform(p, srt, normal=False):
+    r = _stage
+    x, y, z = (r(p[j]/srt[j] if normal else p[j]*srt[j]) for j in range(3))
+    rotated = tuple(r(r(r(x*srt[3+i]) + r(y*srt[6+i])) + r(z*srt[9+i])) for i in range(3))
+    return rotated if normal else tuple(r(rotated[i]+srt[12+i]) for i in range(3))
+
+
+def _face_cross(points, lane):
+    r = _stage
+    a, b = (tuple(r(points[k][i]-points[0][i]) for i in range(3)) for k in (lane-1, lane))
+    return tuple(r(r(a[j]*b[k])-r(a[k]*b[j])) for j, k in ((1, 2), (2, 0), (0, 1)))
+
+
+def _nondegenerate(v):
+    r = _stage
+    a, b, c = (r(x*x) for x in v)
+    require(r(r(a+b)+c) > r(1e-20), "degenerate static-group triangle or normal")
+
+
+def _static_corner(tables, proto, flags, kind, key, ordinal, lane, srt):
+    tess = tables["Tessellation"][proto]
+    r = _stage
+    if kind:
+        index, top, center, cap = key
+        base, _ = tables["RingIndex"][proto]
+        x, z = (0., 0.) if center else map(_float, tables["Ring"][base+index])
+        point = (x, float(top) if flags & 2 else top-.5, z)
+        if cap:
+            sign = 1. if top else -1.
+            return point, (0., sign, 0.), (r(x+.5), r(.5-sign*z), 0.)
+        return point, (2*x, 0., 2*z), (r((ordinal+(lane < 2))/tess[0]), 1.-top, 0.)
+    p = [r(r(key[i]/tess[i])-.5) for i in range(3)]
+    scale = srt[:3] if flags & 8 else (1., 1., 1.)
+    side = key[3]
+    sign = 1. if side & 1 else -1.
+    normal = tuple(sign if i == side//2 else 0. for i in range(3))
+    (u, a), (v, b) = (((2, sign), (1, -1.)), ((0, 1.), (2, -sign)), ((0, -sign), (1, -1.)))[side//2]
+    x = r(r(a*p[u]*scale[u])+r(.5*scale[u]))
+    y = r(r(b*p[v]*scale[v])+r(.5*scale[v]))
+    if flags & 2:
+        x = r(x + {4: scale[2], 1: r(scale[2]+scale[0]), 5: r(2*scale[2]+scale[0])}.get(side, 0.))
+    if flags & 4:
+        p[1] = r(p[1]+.5)
+    return p, normal, (x, y, 0.)
+
+
+def _static_group_geometry(tables):
+    """Stream only the four live lanes of each already bounded face."""
+    srts = [tuple(map(_float, s + r + t)) for s, r, t in
+            zip(tables["Scale"], tables["Rotation"], tables["Translation"], strict=True)]
+    assembly = tuple(map(_float, tables["Assembly"][0]))
+    for proto, first, count in tables["Placement"]:
+        kind, _, flags, index = tables["Primitive"][proto]
+        for face in range(*_face_span(tables, proto)):
+            corner, lanes, ordinal = tables["FaceIndex"][face]
+            basis = [_static_corner(tables, proto, flags, kind, tables["Corner"][corner+i],
+                                    ordinal, i, srts[index]) for i in range(lanes)]
+            points, normals, uv = zip(*basis, strict=True)
+            for step in range(first-1, first+count+1):
+                if step == first-1:
+                    op, transform = 0, srts[index]
+                elif step == first+count:
+                    op, transform = 0, assembly
+                else:
+                    op, _, ref, _ = tables["Step"][step]
+                    transform = srts[ref]
+                if op == 0:
+                    points = [_transform(v, transform) for v in points]
+                    normals = [_transform(v, transform, True) for v in normals]
+                elif op == 1:
+                    uv = [_transform(v, transform) for v in uv]
+                else:
+                    cross = _face_cross(points, 2)
+                    axis = max(range(3), key=lambda i: abs(cross[i]))
+                    sign = 1. if cross[axis] > 0 else -1.
+                    uv = [((sign*z, -y, 0.), (x, -sign*z, 0.), (-sign*x, -y, 0.))[axis]
+                          for x, y, z in (_transform(p, transform) for p in points)]
+            require(all(abs(x) <= 128 for p in points for x in p)
+                    and all(abs(x) <= 4096 for tex in uv for x in tex), "static-group position or UV bounds")
+            for normal in normals:
+                _nondegenerate(normal)
+            for lane in range(2, lanes):
+                _nondegenerate(_face_cross(points, lane))
 
 
 def _validate_static_group(tables):
@@ -209,6 +327,7 @@ def _validate_static_group(tables):
     scale_rotation_translation = tables["Assembly"][0]
     require(_static_group_srt(scale_rotation_translation[:3], scale_rotation_translation[3:12],
                               scale_rotation_translation[12:], geometry=True), "static-group assembly SRT")
+    _static_group_geometry(tables)
 
 
 def _valid_keys(kind, tessellation, ordinal, keys):

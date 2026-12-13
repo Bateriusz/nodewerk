@@ -64,6 +64,18 @@ argument command and a dense draw ID and order.
 
 Each group owns one RGR1 role-3 recipe. Its 15 sections retain the producer
 layout plus a per-prototype ring index and exact canonical ring words.
+Both readers check each role-3 Rotation and Assembly basis independently.
+Generated zero coefficients must be positive zero. In binary64, every row
+dot product must match the identity matrix within 2^-22 and the first two
+rows' cross product must match the third row within 2^-22 per component.
+This allows for rounding the source rotation once to binary32 while rejecting
+collapsed, scaled and reflected bases. Once the reader has checked the
+section sizes and ordered fan coverage, it evaluates up to four live
+corners per face. It rounds each operation to binary32, flushes subnormals
+to signed zero and rejects nonfinite intermediates, even when a subsequent
+projection would replace them. Final positions and UVs obey the same bounds
+as the source. Triangle cross products and transformed normals must have a
+squared length above the binary32 value of 1e-20 before normalization.
 The table and both recipes are uploaded before any INIT dispatch. The
 shared geometry kernel binds vertices u0, indices u1, table t1, recipe t0.
 Each dispatch obtains its destination from that group's ambient row and
