@@ -90,9 +90,20 @@ contract. The R7 playback succeeded but the appearance was not accepted;
 this projection repair does not recreate the original procedural bitmap
 layers. See [R8 evidence and remaining material work](SOURCE-MAP.md#r8-material-projection-repair--stock-route-not-fidelity-approval).
 
+## North-wall course placement
+
+In `end-gallery.nwgraph`, only `north_terminal_masonry` uses the adjusted
+`brick_terminal_north` course. The [source mapping](SOURCE-MAP.md#north-wall-course-placement)
+sets both axes to −0.375 along local X and Y respectively, with phase
+(0.09375, 0.97625). At mid-row the horizontal pitch is now about 1.33
+child units and the row spacing about 0.89. The same six rounded patches
+still supply color. Bump remains zero. The source and authored walls differ
+in height and thickness, so this is a planar placement on the existing wall.
+The other seven brick receivers, lighting, camera paths and score are unchanged.
+
 ## R11 source-shaped north-wall bricks
 
-The saved gallery applies the new rounded rectangle array only to
+R11 introduced the rounded rectangle array on
 `north_terminal_masonry`. The [R10/R11 four-view comparison](evidence/north-wall-cpu-r11.png)
 shows narrower joints and rectangular brick faces in near/grazing views of
 the complete room. At the same 160x90 raster, the far and authored views
@@ -103,7 +114,7 @@ wear, bitmap colors, filtering, relief and full source appearance remain open.
 The owner's rejection of the complete cinematic has not been resolved.
 
 This is the [approved R2 increment](https://github.com/Bateriusz/nodewerk/issues/114#issuecomment-7583517003).
-The selected course now exposes the decoded source's separate flat extent
+The R11 course exposed the decoded source's separate flat extent
 and edge width, with two horizontal copies and three ordered rows. Ground
 becomes RGB (0.25, 0.25, 0.25). R10's prelight endpoints, zero bump, course
 endpoints, unit wash and coordinates remain. All 200 objects, six lamps,
@@ -111,13 +122,13 @@ ordinary material properties, seven other brick receivers, original camera
 tracks, clocks, bloom/tone, other children, thirteen master cues and score
 are unchanged.
 
-The [R11 receipt](evidence/north-wall-cpu-r11.json) binds the saved source,
+The [R11 receipt](evidence/north-wall-cpu-r11.json) binds its historical source,
 Studio Save/Reopen, exact scene and peer controls, four unchanged depth arrays,
 actual compiler bounds and Linux diagnostic export. These are CPU stills at
 160x90, enlarged 2x. Shipping remains Full HD. See the
 [source mapping and numeric scope](SOURCE-MAP.md#r11-source-shaped-rounded-rectangle-array).
 
-The hosted Common proof owns three 160×90 first captures. It checks all
+The historical hosted Common proof covers three 160×90 first captures. It checks all
 144 frozen RGB samples from sixteen arithmetic swatches, followed by two
 ordinary ray captures of the actual north-wall box at source tick 540000.
 Those observers retain the actual near camera, material, six lights and
@@ -220,9 +231,9 @@ score. See the [reusable film contract](../../docs/nw13-procedural-film.md#point
 and [implementation PR](https://github.com/Bateriusz/nodewerk/pull/224).
 
 Historical material/camera observations authenticate the complete current
-source before reversing exactly this new member to recover their original
-input. Those projections remain evidence for the earlier material and camera
-questions. The offline FHD qualification uses the exact Windows focused
+source, reverse the caster declaration and restore the earlier course axes
+and phase. Live shadow comparisons keep the current course in both arms
+and change only the caster setting. The offline FHD qualification uses the exact Windows focused
 selector below. It exports the ordinary finished PE and verifies the actual
 selected programs and both resealed Windows donor PEs independently.
 
@@ -230,7 +241,10 @@ selected programs and both resealed Windows donor PEs independently.
 
 Receive the downloaded `evidence/nw45-point-shadow-fhd` directory with its
 `focused-receipt.json` using `tools/ci/nw45_point_shadow_native.py --offline-fhd`
-and the exact run, attempt, repository and base options. The authored gallery
+and the exact run, attempt, repository and base options. Supply the expected
+PR independently with `--pr` (for example, `--pr 236`). Omitting it selects
+the historical PR 224. The separate capture route accepts only PR 224.
+The authored gallery
 pixel comparator moves to eligible physical Common RTX. The failed hosted
 observations and their original diagnostic selector remain available. Full-room
 paired views, motion stability, presentation, audio and audiovisual acceptance

@@ -180,29 +180,75 @@ def test_offline_fhd_keeps_a_closed_independent_seal_and_selector(tmp_path, monk
     monkeypatch.setattr(setup, "seal", finish)
     monkeypatch.setattr(witness, "observe_pair", lambda *a, **k: pytest.fail("offline proof rendered a frame"))
     monkeypatch.setattr(setup, "build_reader", lambda *a, **k: pytest.fail("offline proof built a reader"))
-    out = tmp_path / "complete"
-    witness.run_offline_fhd(out)
-    assert {p.name for p in out.iterdir()} == {"setup", "fhd", "receipt.json", witness.payload.FILE}
     focused = tmp_path / "focused-receipt.json"
     run = {"schema": "nodewerk-focused-tests-v1", "exit_code": 0, "selection_failure": None,
            "identity": identity, "requested": [selector], "collected": [selector],
            "results": {selector: {"setup": "passed", "call": "passed", "teardown": "passed"}}}
-    focused.write_bytes(encoded(run))
     monkeypatch.setattr(witness, "verify_fhd_setup", lambda path, received: setup.read(path / "offline-test.json"))
     monkeypatch.setattr(witness, "verify_fhd", lambda path, received, tools, archive: {"tools": tools, "archive": archive})
-    assert witness.verify_offline_fhd(out, focused, {"run_id": "123"}, archive="Linux pin") == {
-        "role": witness.FHD_ROLE, "identity": context, "fhd": {"tools": compiler, "archive": "Linux pin"}}
+
+    args = [str(focused), "--run", "123", "--attempt", "1",
+            "--repository", identity["repository"], "--base", identity["base_sha"]]
+    # Use a real sealed boundary for the numeric lookalikes, including True == 1.
+    for number in (224, 1, 236):
+        identity["pr_number"] = context["pr_number"] = number
+        expected = {"run_id": "123", "pr_number": number}
+        out = tmp_path / str(number)
+        witness.run_offline_fhd(out)
+        assert {p.name for p in out.iterdir()} == {"setup", "fhd", "receipt.json", witness.payload.FILE}
+        focused.write_bytes(encoded(run))
+        assert witness.verify_offline_fhd(out, focused, expected, archive="Linux pin") == {
+            "role": witness.FHD_ROLE, "identity": context, "fhd": {"tools": compiler, "archive": "Linux pin"}}
+        if number == 224:
+            witness.main([str(out), *args, "--offline-fhd"])
+        lookalike = True if number == 1 else float(number)
+        focused.write_bytes(encoded({**run, "identity": {**identity, "pr_number": lookalike}}))
+        with pytest.raises(ValueError, match="received offline FHD PR"):
+            witness.verify_offline_fhd(out, focused, expected)
+
+    for invalid in ({}, *({"pr_number": value} for value in (True, False, 236.0, "236", 0, -1, None))):
+        with pytest.raises(ValueError, match="expected offline FHD PR"):
+            witness.verify_offline_fhd(out, tmp_path / "absent", invalid)
+        with monkeypatch.context() as pins:
+            pins.setattr(setup, "focused_context", lambda selected: {"selector": selected, **invalid})
+            with pytest.raises(ValueError, match="positive integer PR"):
+                witness.run_offline_fhd(tmp_path / "invalid")
+        received = {key: value for key, value in identity.items() if key != "pr_number"}
+        focused.write_bytes(encoded({**run, "identity": {**received, **invalid}}))
+        with pytest.raises(ValueError, match="foreign focused|received offline FHD PR"):
+            witness.verify_offline_fhd(out, focused, expected)
+    focused.write_bytes(encoded(run))
+    for wrong in ({"run_id": "124"}, {"pr_number": 224}):
+        with pytest.raises(ValueError, match="foreign focused"):
+            witness.verify_offline_fhd(out, focused, {**expected, **wrong})
+    for key in ("requested", "collected"):
+        focused.write_bytes(encoded({**run, key: [selector, witness.SELECTOR]}))
+        with pytest.raises(ValueError, match="single NW-45 FHD test"):
+            witness.verify_offline_fhd(out, focused, expected)
+    with monkeypatch.context() as pins:
+        pins.setenv("FOCUSED_TESTS_JSON", json.dumps([selector, witness.SELECTOR]))
+        with pytest.raises(ValueError, match="select only"):
+            witness.run_offline_fhd(tmp_path / "multiple")
+
+    args = [str(out), *args]
+    focused.write_bytes(encoded(run))
+    witness.main([*args, "--offline-fhd", "--pr", "236"])
     with pytest.raises(ValueError, match="foreign focused"):
-        witness.verify_offline_fhd(out, focused, {"run_id": "124"})
-    focused.write_bytes(encoded({**run, "requested": [selector, witness.SELECTOR]}))
-    with pytest.raises(ValueError, match="single NW-45 FHD test"):
-        witness.verify_offline_fhd(out, focused, {})
+        witness.main([*args, "--offline-fhd"])
+    with pytest.raises(SystemExit) as failure:
+        witness.main([*args, "--pr", "236"])
+    assert failure.value.code == 2
+    with monkeypatch.context() as pins:
+        pins.setattr(setup, "receive", lambda *args: context)
+        with pytest.raises(ValueError, match="capture belongs to PR #224"):
+            witness.verify_focused(out, focused, expected)
+
     expired = tmp_path / "expired"
     with pytest.raises(ValueError, match="seal offline FHD payload deadline expired"):
         witness.run_offline_fhd(expired)
     assert not (expired / witness.payload.FILE).exists()
     assert setup.read(expired / "receipt.json")["status"] == "failed"
-    assert deadlines == [witness.EVIDENCE_SECONDS] * 2
+    assert deadlines == [witness.EVIDENCE_SECONDS] * 4
     console = capsys.readouterr().out
     for phase in ("private graph helper and compiler", "shipping export and donor checks", "seal offline FHD payload"):
         assert f"START NW-45 FHD {phase}" in console and f"END NW-45 FHD {phase} elapsed=" in console

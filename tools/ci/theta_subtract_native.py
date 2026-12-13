@@ -105,6 +105,12 @@ def verify_sessions(out, receipt, packages):
                  "native readback bytes or frame statistics differ")
 
 
+def graph_helper(tools):
+    helper = tools["nw02"]
+    path = Path(helper["path"])
+    return compiler._verified_nw02_executable(path, path.parent, expected_hash=helper["sha256"])
+
+
 def compile_package(role, graph, output, cache, tools, context, working, deadline, cleanup):
     helper = tools["nw02"]
     focused.guard.verify_tools(tools, deadline)
@@ -126,9 +132,12 @@ def package_phase(scratch, context, tools, deadline, cleanup):
     output = scratch / "evidence" / ARCHIVE_KEY
     output.mkdir()
     projects = source.stage(scratch / "inputs", context["source_sha"])
-    numerical = source.check_sources(projects)
-    for child in ("counterorbit", "orbital_transit"):
-        projects[child] = source.direct_project(projects["linked"].with_name(child + ".nwgraph"), scratch / (child + "-direct"))
+    with graph_helper(tools):
+        numerical = source.check_sources(projects)
+        for child in ("counterorbit", "orbital_transit"):
+            projects[child] = source.direct_project(projects["linked"].with_name(child + ".nwgraph"),
+                                                     scratch / (child + "-direct"))
+    deadline.remaining("finish source replay with the prepared helper")
     seed = scratch / "shader-seed"
     baseline_work = scratch / "baseline-work"
     baseline_work.mkdir()
@@ -230,16 +239,19 @@ def windows_export(role, scratch, cutoff):
     work = Path.cwd()
     cache = work / "cache"
     deadline.call("copy immutable shader seed", shutil.copytree, scratch / "shader-seed", cache)
+    tools = prepared_tools(prepared)
     graph = (source.distribution.film_source(source.target(context["source_sha"]), scratch / "inputs/linked")
              if role == "linked" else scratch / (role + "-direct") / "direct.nwgraph")
     compile_package(role, graph, scratch / "evidence" / ARCHIVE_KEY / (role + ".nwp"), cache,
-                    prepared_tools(prepared), context, work, deadline, cleanup)
+                    tools, context, work, deadline, cleanup)
     if role == "counterorbit":
         master = source.distribution.film_source(source.target(context["source_sha"]), scratch / "inputs/linked")
-        selected = source.wrong_endpoint_program(master, work / "wrong-endpoint")
+        with graph_helper(tools):
+            selected = source.wrong_endpoint_program(master, work / "wrong-endpoint")
+        deadline.remaining("finish wrong-endpoint source replay with the prepared helper")
         compiled = work / "wrong-endpoint.dxil"
         compiler.compile_generated_shader(selected, compiled,
-            dxc_executable=prepared_tools(prepared)["dxc"]["path"], optimization="O2",
+            dxc_executable=tools["dxc"]["path"], optimization="O2",
             pinned_dxc_version=PINNED, allow_unpinned_dxc=False)
         deadline.call("retain valid wrong-endpoint shader", shutil.copyfile, compiled,
                       scratch / "evidence" / ARCHIVE_KEY / compiled.name)
