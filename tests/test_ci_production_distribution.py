@@ -518,28 +518,54 @@ def test_resealed_film_alias_cannot_select_another_source_mask(tmp_path, codec_d
 @pytest.mark.skipif(os.name != "nt", reason="pinned Windows whole-film linker and CPU-only package checker required")
 def test_real_windows_bunt_three_profile_export_and_native_reader(tmp_path):
     """Real DXIL, three ordinary links and native reads; no graphics execution."""
-    from ci import release_inputs
+    from ci import release_inputs, runner_budget
     from native_uhd_smoke import checker_output
     source = rs.git(ROOT, "rev-parse", "HEAD").decode().strip()
     authority = {"source": source}
     target = shipping.selected({"targets": shipping.catalog(ROOT, source)}, "sample.candytron-opening")
     shipping.verify_checkout_sources(ROOT, [target])
-    template = Path(os.environ["NW08A_PLAYER_TEMPLATE"]).resolve(strict=True)
-    dxc = Path(os.environ["NW08A_DXC_EXE"]).resolve(strict=True)
-    build = exporter._cmake_build_root_from_template(template)
+    root = shipping.owned_scratch_root(tmp_path)
+    resolved_dxc = compiler.resolve_dxc(os.environ.get("NW08A_DXC_EXE"))
+    assert resolved_dxc is not None, "pinned Windows DXC is required"
+    dxc = Path(resolved_dxc).resolve(strict=True)
+    hosted = os.environ.get("GITHUB_ACTIONS") == "true"
+    slots = runner_budget.hosted_build_slots() if hosted else runner_budget.build_slots()
+    # Focused dispatch provisions the pinned tools, not integration's
+    # release-template artifact. Reuse an existing authenticated release
+    # tree when supplied; otherwise configure one private CPU-checker root.
+    # Do not build an unused procedural-image player or require WARP.
+    owner = runner_budget.OwnedBuilds(480, 150, 300, 20) if hosted else None
+    family = owner.family() if owner else None
+
+    def setup(name, argv, phase, timeout):
+        if owner:
+            owner.call("focused-production/" + name, family, argv, cwd=ROOT,
+                       env=runner_budget.child_environment(slots), phase=phase)
+        else:
+            subprocess.run(argv, cwd=ROOT, check=True, timeout=timeout,
+                           env=runner_budget.child_environment(slots))
+
+    template = os.environ.get("NW08A_PLAYER_TEMPLATE")
+    if template:
+        build = exporter._cmake_build_root_from_template(Path(template).resolve(strict=True))
+    else:
+        build = root / "release-checker"
+        setup("configure", ["cmake", "--preset", "nw07-release", "-B", str(build),
+                           "-DNW_BUILD_AUDIO=OFF", "-DNW_ENFORCE_PINNED_TOOLCHAIN=ON",
+                           "-DNW_DXC_EXECUTABLE=" + dxc.as_posix(),
+                           "-DNW_CI_SINGLE_LINK_TARGET=nw06_capability_check",
+                           f"-DNW_CI_SINGLE_LINK_THREADS={slots}"], "configure", 150)
     facts = release_inputs.configuration(build)
     shipping.verify_build_facts(facts, authority, ROOT, native=True)
     entries = release_inputs.cache_entries(build)
     cmake = Path(entries["CMAKE_COMMAND"][1])
     assert cmake.is_absolute() and cmake.is_file() and cmake.name.lower() == "cmake.exe"
-    # Build once in the authenticated release tree, before temporary film
-    # assets are generated. No stale film-stage path can cause reconfiguration.
-    subprocess.run([str(cmake), "--build", str(build), "--target", "nw06_capability_check",
-                    "--parallel", "2"], cwd=ROOT, check=True, timeout=300)
+    # Build only the checker before temporary film assets are generated.
+    setup("checker", [str(cmake), "--build", str(build), "--target", "nw06_capability_check",
+                      "--parallel", str(slots)], "build", 300)
     assert facts == release_inputs.configuration(build)
     checker = build / "nw06_capability_check.exe"
     assert checker.is_file() and not checker.is_symlink()
-    root = shipping.owned_scratch_root(tmp_path)
     out, work = root / "delivery", root / "work"
     out.mkdir()
     work.mkdir()

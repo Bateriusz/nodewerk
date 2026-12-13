@@ -149,8 +149,8 @@ def test_native_uhd_qualification_reuses_integration_and_is_required_before_verd
     assert verdict.index("Require immutable native UHD") < verdict.index("Download the exact native UHD")
     assert verdict.index("native_uhd_smoke.py verify") < verdict.index("- name: Qualified ")
     assert "artifact-ids: ${{ needs.windows-film.outputs.native_uhd_id }}" in verdict
-    for selected in (film, verdict):
-        assert "inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).groups.film" in selected
+    assert "inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).groups.film" in film
+    assert "inputs.delivery == '' && fromJSON(needs.plan.outputs.plan || '{}').groups.film" in verdict
     assert "native_uhd_smoke" not in workflow("pr-build.yml")
 
 

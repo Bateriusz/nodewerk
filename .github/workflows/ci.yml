@@ -4756,6 +4756,9 @@ jobs:
     env:
       PLAN: ${{ needs.plan.outputs.plan }}
     steps:
+    # A rejected planner emits no JSON. Step expressions may be expanded
+    # even when the first step fails. Parse only a valid empty fallback;
+    # the failed planner above remains the authoritative red result.
     - name: Reject a failed planner before any plan-dependent checkout
       shell: bash
       env:
@@ -4769,7 +4772,7 @@ jobs:
         fi
     - uses: actions/checkout@v4
       with:
-        ref: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+        ref: ${{ fromJSON(needs.plan.outputs.plan || '{}').revision }}
         fetch-depth: 0
         persist-credentials: false
     - uses: actions/setup-python@v5
@@ -4820,7 +4823,7 @@ jobs:
         PORTABLE_MODE: ${{ needs.plan.outputs.portable-mode }}
         EXPLICIT_SOURCE: ${{ inputs.source != '' }}
     - name: Verify attempt-bound portable aggregate before downstream proof
-      if: needs.plan.outputs.portable-mode == 'v2' && fromJSON(needs.plan.outputs.plan).jobs['portable-contracts']
+      if: needs.plan.outputs.portable-mode == 'v2' && fromJSON(needs.plan.outputs.plan || '{}').jobs['portable-contracts']
       run: |
         python -m pip install -r ci/portable-pytest-requirements.txt
         python -m tools.ci.portable_transfer --mode final --output build/nw53-final
@@ -4828,7 +4831,7 @@ jobs:
         PORTABLE_NEEDS: ${{ toJSON(needs) }}
         GH_TOKEN: ${{ github.token }}
     - name: Retain independent portable timing after verification
-      if: needs.plan.outputs.portable-mode == 'v2' && fromJSON(needs.plan.outputs.plan).jobs['portable-contracts']
+      if: needs.plan.outputs.portable-mode == 'v2' && fromJSON(needs.plan.outputs.plan || '{}').jobs['portable-contracts']
       continue-on-error: true
       uses: actions/upload-artifact@v4
       with:
@@ -4838,15 +4841,15 @@ jobs:
         retention-days: 7
     - uses: actions/download-artifact@v4
       with:
-        name: current-production-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        name: current-production-${{ fromJSON(needs.plan.outputs.plan || '{}').revision }}
         path: build/delivered
-      if: fromJSON(needs.plan.outputs.plan).groups.native
+      if: fromJSON(needs.plan.outputs.plan || '{}').groups.native
     - name: Verify native-common payload
       shell: bash
       run: python tools/ci/payload.py verify native-common "build/delivered" --expected "$EXPECTED"
       env:
-        EXPECTED: ${{ fromJSON(needs.plan.outputs.plan).jobs['windows-production-native'] && needs.windows-production-native.outputs.product || needs.windows-production.outputs.product }}
-      if: fromJSON(needs.plan.outputs.plan).groups.native
+        EXPECTED: ${{ fromJSON(needs.plan.outputs.plan || '{}').jobs['windows-production-native'] && needs.windows-production-native.outputs.product || needs.windows-production.outputs.product }}
+      if: fromJSON(needs.plan.outputs.plan || '{}').groups.native
     - name: Verify every independently selected runnable role, input and hash
       shell: bash
       run: |
@@ -4855,12 +4858,12 @@ jobs:
         python tools/ci/native_production.py verify-set --root build/delivered "${mode[@]}"
       env:
         NATIVE_CPU_REFERENCE: ${{ inputs.native_cpu_reference && github.event_name == 'workflow_dispatch' && inputs.delivery == 'film-native' }}
-      if: fromJSON(needs.plan.outputs.plan).groups.native
+      if: fromJSON(needs.plan.outputs.plan || '{}').groups.native
     - uses: actions/download-artifact@v4
       with:
-        name: the-cube-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        name: the-cube-${{ fromJSON(needs.plan.outputs.plan || '{}').revision }}
         path: build/delivered-cube
-      if: fromJSON(needs.plan.outputs.plan).cube_player && !fromJSON(needs.plan.outputs.plan).cube_target.profiles[0]
+      if: fromJSON(needs.plan.outputs.plan || '{}').cube_player && !fromJSON(needs.plan.outputs.plan || '{}').cube_target.profiles[0]
     - name: Authenticate whole-film Cube payload and independently verify its program
       shell: bash
       run: |
@@ -4868,63 +4871,63 @@ jobs:
         python tools/ci/cube_delivery.py verify --root build/delivered-cube
       env:
         EXPECTED: ${{ needs.windows-production.outputs.cube }}
-      if: fromJSON(needs.plan.outputs.plan).cube_player && !fromJSON(needs.plan.outputs.plan).cube_target.profiles[0]
+      if: fromJSON(needs.plan.outputs.plan || '{}').cube_player && !fromJSON(needs.plan.outputs.plan || '{}').cube_target.profiles[0]
     - uses: actions/download-artifact@v4
-      if: fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
+      if: fromJSON(needs.plan.outputs.plan || '{}').cube_player && fromJSON(needs.plan.outputs.plan || '{}').cube_target.profiles[0] == '1080p'
       with:
-        name: the-cube-1080p-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        name: the-cube-1080p-${{ fromJSON(needs.plan.outputs.plan || '{}').revision }}
         path: build/delivered-profiles/1080p
     - name: Authenticate native Cube payload 1080p
-      if: fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
+      if: fromJSON(needs.plan.outputs.plan || '{}').cube_player && fromJSON(needs.plan.outputs.plan || '{}').cube_target.profiles[0] == '1080p'
       shell: bash
       run: python tools/ci/payload.py verify cube-player-1080p build/delivered-profiles/1080p --expected "$EXPECTED"
       env:
         EXPECTED: ${{ needs.windows-production.outputs.cube1080p }}
     - uses: actions/download-artifact@v4
-      if: fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
+      if: fromJSON(needs.plan.outputs.plan || '{}').cube_player && fromJSON(needs.plan.outputs.plan || '{}').cube_target.profiles[0] == '1080p'
       with:
-        name: the-cube-1440p-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        name: the-cube-1440p-${{ fromJSON(needs.plan.outputs.plan || '{}').revision }}
         path: build/delivered-profiles/1440p
     - name: Authenticate native Cube payload 1440p
-      if: fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
+      if: fromJSON(needs.plan.outputs.plan || '{}').cube_player && fromJSON(needs.plan.outputs.plan || '{}').cube_target.profiles[0] == '1080p'
       shell: bash
       run: python tools/ci/payload.py verify cube-player-1440p build/delivered-profiles/1440p --expected "$EXPECTED"
       env:
         EXPECTED: ${{ needs.windows-production.outputs.cube1440p }}
     - uses: actions/download-artifact@v4
-      if: fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
+      if: fromJSON(needs.plan.outputs.plan || '{}').cube_player && fromJSON(needs.plan.outputs.plan || '{}').cube_target.profiles[0] == '1080p'
       with:
-        name: the-cube-2160p-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        name: the-cube-2160p-${{ fromJSON(needs.plan.outputs.plan || '{}').revision }}
         path: build/delivered-profiles/2160p
     - name: Authenticate native Cube payload 2160p
-      if: fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
+      if: fromJSON(needs.plan.outputs.plan || '{}').cube_player && fromJSON(needs.plan.outputs.plan || '{}').cube_target.profiles[0] == '1080p'
       shell: bash
       run: python tools/ci/payload.py verify cube-player-2160p build/delivered-profiles/2160p --expected "$EXPECTED"
       env:
         EXPECTED: ${{ needs.windows-production.outputs.cube2160p }}
     - name: Independently decode and compare all three actual embedded native film profiles
-      if: fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
+      if: fromJSON(needs.plan.outputs.plan || '{}').cube_player && fromJSON(needs.plan.outputs.plan || '{}').cube_target.profiles[0] == '1080p'
       run: python tools/ci/cube_delivery.py verify-set --root build/delivered-profiles
     - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-      if: fromJSON(needs.plan.outputs.plan).jobs['windows-nw23-proof']
+      if: fromJSON(needs.plan.outputs.plan || '{}').jobs['windows-nw23-proof']
       with:
         artifact-ids: ${{ needs.windows-nw23-proof.outputs.comparison_id }}
         path: build/delivered-nw23-comparison
         merge-multiple: true
     - name: Independently verify the exact paired comparison and ordinary controls
-      if: fromJSON(needs.plan.outputs.plan).jobs['windows-nw23-proof']
+      if: fromJSON(needs.plan.outputs.plan || '{}').jobs['windows-nw23-proof']
       shell: bash
       env:
         EXPECTED: ${{ needs.windows-nw23-proof.outputs.comparison }}
       run: python tools/nw23_dxr.py bundle-receipt --bundle build/delivered-nw23-comparison --expected "$EXPECTED" --ordinary build/delivered-profiles
     - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-      if: fromJSON(needs.plan.outputs.plan).jobs['windows-whole-film-proof']
+      if: fromJSON(needs.plan.outputs.plan || '{}').jobs['windows-whole-film-proof']
       with:
         artifact-ids: ${{ needs.windows-whole-film-proof.outputs.signal_id }}
         path: build/delivered-signal
         merge-multiple: true
     - name: Independently decode and authenticate the exact Signal proof
-      if: fromJSON(needs.plan.outputs.plan).jobs['windows-whole-film-proof']
+      if: fromJSON(needs.plan.outputs.plan || '{}').jobs['windows-whole-film-proof']
       shell: bash
       env:
         EXPECTED: ${{ needs.windows-whole-film-proof.outputs.signal }}
@@ -4932,13 +4935,13 @@ jobs:
         python tools/ci/payload.py verify whole-film-signal.v1 build/delivered-signal --expected "$EXPECTED"
         python tools/ci/whole_film_proof.py verify --directory build/delivered-signal
     - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-      if: fromJSON(needs.plan.outputs.plan).jobs['windows-whole-film-proof']
+      if: fromJSON(needs.plan.outputs.plan || '{}').jobs['windows-whole-film-proof']
       with:
         artifact-ids: ${{ needs.windows-whole-film-proof.outputs.rings_id }}
         path: build/delivered-rings
         merge-multiple: true
     - name: Authenticate immutable Rings ZIP and independently lower its editable source
-      if: fromJSON(needs.plan.outputs.plan).jobs['windows-whole-film-proof']
+      if: fromJSON(needs.plan.outputs.plan || '{}').jobs['windows-whole-film-proof']
       shell: bash
       env:
         EXPECTED: ${{ needs.windows-whole-film-proof.outputs.rings }}
@@ -4946,20 +4949,20 @@ jobs:
         python tools/ci/payload.py verify whole-film-rings-inline-dxr.v1 build/delivered-rings --expected "$EXPECTED"
         python tools/ci/film_dxr_proof.py verify --directory build/delivered-rings
     - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-      if: fromJSON(needs.plan.outputs.plan).section_loft_contract
+      if: fromJSON(needs.plan.outputs.plan || '{}').section_loft_contract
       with:
         artifact-ids: ${{ needs.windows-whole-film-proof.outputs.bounded_loft_id }}
         path: build/delivered-bounded-loft
         merge-multiple: true
     - name: Download the observed neutral Common reader for independent receipt binding
-      if: fromJSON(needs.plan.outputs.plan).share_common_reader
+      if: fromJSON(needs.plan.outputs.plan || '{}').share_common_reader
       uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       with:
         artifact-ids: ${{ needs.windows-native-raster-base.outputs.common_reader_id }}
         path: build/delivered-common-reader
         merge-multiple: true
     - name: Independently authenticate the Common reader and bind its exact bytes to the loft evidence
-      if: fromJSON(needs.plan.outputs.plan).share_common_reader
+      if: fromJSON(needs.plan.outputs.plan || '{}').share_common_reader
       shell: bash
       env:
         EXPECTED: ${{ needs.windows-native-raster-base.outputs.common_reader }}
@@ -4967,7 +4970,7 @@ jobs:
         python tools/ci/payload.py verify neutral-common-reader build/delivered-common-reader --expected "$EXPECTED"
         python tools/ci/common_reader_transfer.py verify build/delivered-common-reader --loft build/delivered-bounded-loft/receipt.json
     - name: Independently re-lower and verify bounded closed-section source and pixels
-      if: fromJSON(needs.plan.outputs.plan).section_loft_contract
+      if: fromJSON(needs.plan.outputs.plan || '{}').section_loft_contract
       shell: bash
       env:
         EXPECTED: ${{ needs.windows-whole-film-proof.outputs.bounded_loft }}
@@ -4975,7 +4978,7 @@ jobs:
         python tools/ci/payload.py verify neutral-closed-sections-crop.v1 build/delivered-bounded-loft --expected "$EXPECTED"
         python tools/section_loft_bounded.py verify build/delivered-bounded-loft
     - name: Authenticate immutable retained sampling ZIP and independently replay its evidence
-      if: fromJSON(needs.plan.outputs.plan).retained_sampling_pair
+      if: fromJSON(needs.plan.outputs.plan || '{}').retained_sampling_pair
       shell: bash
       timeout-minutes: 2
       env:
@@ -4985,14 +4988,14 @@ jobs:
         EXPECTED_ARCHIVE: ${{ needs.windows-native-raster-base.outputs.retained_sampling_archive }}
       run: python tools/ci/retained_sampling_native.py receive build/delivered-retained-sampling
     - name: Download the immutable neutral retained geometry evidence
-      if: fromJSON(needs.plan.outputs.plan).retained_geometry_pair
+      if: fromJSON(needs.plan.outputs.plan || '{}').retained_geometry_pair
       uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       with:
         artifact-ids: ${{ needs.windows-native-raster-base.outputs.retained_geometry_id }}
         path: build/delivered-retained-geometry
         merge-multiple: true
     - name: Authenticate and independently verify the native retained geometry pair
-      if: fromJSON(needs.plan.outputs.plan).retained_geometry_pair
+      if: fromJSON(needs.plan.outputs.plan || '{}').retained_geometry_pair
       shell: bash
       env:
         EXPECTED: ${{ needs.windows-native-raster-base.outputs.retained_geometry }}
@@ -5001,14 +5004,14 @@ jobs:
         python tools/ci/payload.py verify neutral-retained-geometry.v1 build/delivered-retained-geometry --expected "$EXPECTED"
         python tools/ci/retained_geometry_native.py verify build/delivered-retained-geometry
     - name: Download immutable neutral point-shadow evidence
-      if: fromJSON(needs.plan.outputs.plan).point_shadow_pair
+      if: fromJSON(needs.plan.outputs.plan || '{}').point_shadow_pair
       uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       with:
         artifact-ids: ${{ needs.windows-native-raster-base.outputs.point_shadow_id }}
         path: build/delivered-point-shadow
         merge-multiple: true
     - name: Authenticate and independently verify native point-shadow participation
-      if: fromJSON(needs.plan.outputs.plan).point_shadow_pair
+      if: fromJSON(needs.plan.outputs.plan || '{}').point_shadow_pair
       shell: bash
       env:
         EXPECTED: ${{ needs.windows-native-raster-base.outputs.point_shadow }}
@@ -5017,14 +5020,14 @@ jobs:
         python tools/ci/payload.py verify neutral-point-shadow-casters.v1 build/delivered-point-shadow --expected "$EXPECTED"
         python tools/ci/point_shadow_native.py verify build/delivered-point-shadow
     - name: Download the immutable neutral two-group evidence
-      if: fromJSON(needs.plan.outputs.plan).retained_groups_pair
+      if: fromJSON(needs.plan.outputs.plan || '{}').retained_groups_pair
       uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       with:
         artifact-ids: ${{ needs.windows-native-raster-base.outputs.retained_groups_id }}
         path: build/delivered-retained-groups
         merge-multiple: true
     - name: Authenticate and independently verify neutral two-group geometry and shader slots
-      if: fromJSON(needs.plan.outputs.plan).retained_groups_pair
+      if: fromJSON(needs.plan.outputs.plan || '{}').retained_groups_pair
       shell: bash
       env:
         EXPECTED: ${{ needs.windows-native-raster-base.outputs.retained_groups }}
@@ -5033,13 +5036,13 @@ jobs:
         python tools/ci/payload.py verify neutral-retained-two-groups.v1 build/delivered-retained-groups --expected "$EXPECTED"
         python tools/ci/channels15_groups_native.py verify-hosted build/delivered-retained-groups
     - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-      if: fromJSON(needs.plan.outputs.plan).section_loft_proof
+      if: fromJSON(needs.plan.outputs.plan || '{}').section_loft_proof
       with:
         artifact-ids: ${{ needs.windows-whole-film-proof.outputs.loft_id }}
         path: build/delivered-section-loft
         merge-multiple: true
     - name: Independently decode and qualify the exact closed-section player and pixels
-      if: fromJSON(needs.plan.outputs.plan).section_loft_proof
+      if: fromJSON(needs.plan.outputs.plan || '{}').section_loft_proof
       shell: bash
       env:
         EXPECTED: ${{ needs.windows-whole-film-proof.outputs.loft }}
@@ -5047,13 +5050,13 @@ jobs:
         python tools/ci/payload.py verify whole-film-closed-sections.v1 build/delivered-section-loft --expected "$EXPECTED"
         python tools/section_loft_delivery.py verify build/delivered-section-loft
     - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-      if: fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples'] && !fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples-extra']
+      if: fromJSON(needs.plan.outputs.plan || '{}').jobs['windows-release-samples'] && !fromJSON(needs.plan.outputs.plan || '{}').jobs['windows-release-samples-extra']
       with:
         artifact-ids: ${{ needs.windows-release-samples.outputs.samples_id }}
         path: build/delivered-release-samples
         merge-multiple: true
     - name: Independently verify all selected editable sample ZIPs and native resource identities
-      if: fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples'] && !fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples-extra']
+      if: fromJSON(needs.plan.outputs.plan || '{}').jobs['windows-release-samples'] && !fromJSON(needs.plan.outputs.plan || '{}').jobs['windows-release-samples-extra']
       shell: bash
       env:
         EXPECTED: ${{ needs.windows-release-samples.outputs.samples }}
@@ -5061,36 +5064,36 @@ jobs:
         python tools/ci/payload.py verify editable-release-samples.v1 build/delivered-release-samples --expected "$EXPECTED"
         python tools/ci/release_sample_delivery.py verify --out build/delivered-release-samples
     - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-      if: fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples-extra']
+      if: fromJSON(needs.plan.outputs.plan || '{}').jobs['windows-release-samples-extra']
       with:
         artifact-ids: ${{ needs.windows-release-samples.outputs.samples_id }}
         path: build/release-samples-a
         merge-multiple: true
     - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-      if: fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples-extra']
+      if: fromJSON(needs.plan.outputs.plan || '{}').jobs['windows-release-samples-extra']
       with:
         artifact-ids: ${{ needs.windows-release-samples-extra.outputs.samples_id }}
         path: build/release-samples-b
         merge-multiple: true
     - name: Authenticate both release shards and reconstruct the exact full inventory
-      if: fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples-extra']
+      if: fromJSON(needs.plan.outputs.plan || '{}').jobs['windows-release-samples-extra']
       shell: bash
       env:
         RELEASE_NEEDS: ${{ toJSON(needs) }}
       run: python tools/ci/release_sample_rollup.py --a build/release-samples-a --b build/release-samples-b --out build/delivered-release-samples
     - name: Independently verify all sharded editable sample ZIPs and native resource identities
-      if: fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples-extra']
+      if: fromJSON(needs.plan.outputs.plan || '{}').jobs['windows-release-samples-extra']
       run: python tools/ci/release_sample_delivery.py verify --out build/delivered-release-samples
     - name: Publish independently verified complete release sample inventory
-      if: fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples-extra']
+      if: fromJSON(needs.plan.outputs.plan || '{}').jobs['windows-release-samples-extra']
       uses: actions/upload-artifact@v4
       with:
-        name: editable-release-samples-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_attempt }}
+        name: editable-release-samples-${{ fromJSON(needs.plan.outputs.plan || '{}').revision }}-${{ github.run_attempt }}
         path: build/delivered-release-samples/
         if-no-files-found: error
         retention-days: 7
     - name: Require immutable native UHD transfer outputs
-      if: inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).groups.film
+      if: inputs.delivery == '' && fromJSON(needs.plan.outputs.plan || '{}').groups.film
       shell: bash
       env:
         EXPECTED_ARTIFACT_ID: ${{ needs.windows-film.outputs.native_uhd_id }}
@@ -5104,19 +5107,19 @@ jobs:
             raise SystemExit('Missing native UHD producer inventory digest')
         PY
     - name: Download the exact native UHD producer artifact
-      if: inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).groups.film
+      if: inputs.delivery == '' && fromJSON(needs.plan.outputs.plan || '{}').groups.film
       uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       with:
         artifact-ids: ${{ needs.windows-film.outputs.native_uhd_id }}
         path: build/delivered-native-uhd
         merge-multiple: true
     - name: Independently verify native UHD source, packages, PE and attempt
-      if: inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).groups.film
+      if: inputs.delivery == '' && fromJSON(needs.plan.outputs.plan || '{}').groups.film
       shell: bash
       env:
-        SOURCE: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+        SOURCE: ${{ fromJSON(needs.plan.outputs.plan || '{}').revision }}
         EXPECTED_RECEIPT: ${{ needs.windows-film.outputs.native_uhd }}
-        HOSTED_POLICY: ${{ fromJSON(needs.plan.outputs.plan).hosted_render_policy }}
+        HOSTED_POLICY: ${{ fromJSON(needs.plan.outputs.plan || '{}').hosted_render_policy }}
       run: |
         if [[ "$HOSTED_POLICY" == "bounded-v1" ]]; then
           two_arm=()
@@ -5125,7 +5128,7 @@ jobs:
         else
           python tools/ci/native_uhd_smoke.py verify --source "$SOURCE" --root build/delivered-native-uhd --receipt-sha256 "$EXPECTED_RECEIPT"
         fi
-    - name: Qualified ${{ fromJSON(needs.plan.outputs.plan).revision }} tree ${{ fromJSON(needs.plan.outputs.plan).tree }}
+    - name: Qualified ${{ fromJSON(needs.plan.outputs.plan || '{}').revision }} tree ${{ fromJSON(needs.plan.outputs.plan || '{}').tree }}
       run: python tools/ci/product_plan.py check
   candidate-delivery-receipt:
     needs: [plan, ci-verdict]
