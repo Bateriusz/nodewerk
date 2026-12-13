@@ -38,7 +38,7 @@ def node_values(node):
         if typ in ("enum", "string"):
             if len(raw) != 1: fail(key, "expected one quoted value")
             result[key] = raw[0]
-        elif node.version in (contract.V5, contract.V6):
+        elif node.version in (contract.V5, contract.V6, contract.V7):
             # These source versions follow the native Vec2 / Int readers.
             # Quoted whitespace cannot become extra vector components, and
             # a scalar never splits commas. Leave legacy version spelling intact.
@@ -369,7 +369,7 @@ def read(document, *, _sampled=False):
     render_node=nodes.get(render_port[0]) if render_port else None
     if render_node is None or render_node.operator_id not in contract.RENDER_OPERATORS:
         fail("closure", "Present needs the retained renderer")
-    if render_node.version in (contract.V5, contract.V6):
+    if render_node.version in (contract.V5, contract.V6, contract.V7):
         import nw06_retained_motion
         return nw06_retained_motion.read(document)
     if render_node.version == contract.V3:
@@ -503,7 +503,7 @@ def lower_program(document, extent=None):
     if scene.version == 5:
         import nw06_retained_motion
         return nw06_retained_motion.lower_program(document, scene, extent)
-    if scene.version == 3:
+    if scene.version in (3, 6):
         import nw06_static_retained
         return nw06_static_retained.lower_program(document, scene, extent)
     if scene.version == 4:

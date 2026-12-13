@@ -181,19 +181,26 @@ def read(document):
         reached.add(source.node_id)
         return source
 
-    render = upstream(present, 'image', 'nw.render.retained_passes', ('5.0.0', '6.0.0'), 'image')
+    render = upstream(present, 'image', 'nw.render.retained_passes', ('5.0.0', '6.0.0', '7.0.0'), 'image')
     required = {'texture', 'mesh', 'model_transform'}
+    paired = render.version == '7.0.0'
+    if paired:
+        required |= {name + '_aux' for name in required}
     if (set(render.inputs) not in (required, required | {'scene_translation'}) or
             render.frequency != 'frame' or render.residency != 'gpu'):
         retained.fail('motion render', 'expected frame consumer with texture, mesh and model_transform')
     values = retained.node_values(render)
     duration = integer(values['duration_ticks'], 1, 0xfffffffe, 'duration')
-    for port, operator in (('texture', 'nw.texture.channels15'), ('mesh', 'nw.mesh.assembly')):
-        node = upstream(render, port, operator, '2.0.0', 'out')
-        if node.inputs or node.frequency != 'initialization' or node.residency != 'logical':
-            retained.fail(node.node_id, 'recipe must be initialization/logical with no inputs')
+    producers = {}
+    for suffix in ('', '_aux') if paired else ('',):
+        for port, operator in (('texture', 'nw.texture.channels15'), ('mesh', 'nw.mesh.assembly')):
+            version = '3.0.0' if paired and port == 'mesh' else '2.0.0'
+            node = upstream(render, port+suffix, operator, version, 'out')
+            if node.inputs or node.frequency != 'initialization' or node.residency != 'logical':
+                retained.fail(node.node_id, 'recipe must be initialization/logical with no inputs')
+            producers[port+suffix] = node
     affine = {}
-    for port in ('model_transform', 'scene_translation'):
+    for port in ('model_transform', 'model_transform_aux', 'scene_translation'):
         if port not in render.inputs:
             continue
         node = upstream(render, port, 'nw.scene.affine', '2.0.0', 'out')
@@ -208,6 +215,9 @@ def read(document):
         if model['clock'] != common['clock']:
             retained.fail('motion clock', 'model and common translation clocks differ')
         _translation_only(common, 'scene_translation')
+    if paired:
+        from nw06_retained_groups import read_pair
+        return read_pair(document, render, values, producers, affine)
     # Use the unchanged, explicit v3 mesh/image/material/camera admission.
     projected = deepcopy(document)
     # Native-equivalent numeric spellings are already validated above.
@@ -226,14 +236,19 @@ def read(document):
     _camera_bound(base.camera)
     active = mesh.assembly_faces(base.assembly, triangle_limit=abi.MAX_V2_PRODUCER_TRIANGLES)
     radius = static._checked_geometry(base.assembly, active, radius=True)
+    check_radius(model, radius)
+    values = {row.name: getattr(base, row.name) for row in fields(static.StaticScene)}
+    values.update(source_nodes=tuple(sorted(nodes)), version=5, model_transform=model, scene_translation=common)
+    return MotionScene(**values)
+
+
+def check_radius(model, radius):
     for stage in model['stages']:
         translation = tuple(max(abs(lo), abs(hi)) for lo, hi in stage['translation_interval'])
         radius = math.nextafter(max(stage['scale'])*radius+math.hypot(*translation)+1/64, math.inf)
         if radius > 128:
             retained.fail('motion', 'transformed position sphere exceeds 128')
-    values = {row.name: getattr(base, row.name) for row in fields(static.StaticScene)}
-    values.update(source_nodes=tuple(sorted(nodes)), version=5, model_transform=model, scene_translation=common)
-    return MotionScene(**values)
+
 
 
 def evaluate(recipe, tick, duration):

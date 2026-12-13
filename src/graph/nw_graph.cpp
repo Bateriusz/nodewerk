@@ -1913,7 +1913,11 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
         schema.resource_descriptor = MeshDescriptor();
         registry.Register(schema);
         schema.version = SemanticVersion{2, 0, 0};
-        registry.Register(std::move(schema));
+        registry.Register(schema);
+        if (schema.id == "nw.mesh.assembly") {
+            schema.version = SemanticVersion{3, 0, 0};
+            registry.Register(std::move(schema));
+        }
     }
     {
         OperatorSchema schema = BaseOperator(
@@ -1991,6 +1995,13 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
         // Source v6 specializes the existing RDL5 light slots independently;
         // its closed graph shape and runtime ownership remain those of v5.
         schema.version = SemanticVersion{6, 0, 0};
+        registry.Register(schema);
+        schema.version = SemanticVersion{7, 0, 0};
+        schema.inputs.push_back(ResourcePort("texture_aux", LogicalType::TextureRecipe,
+                                            Residency::Logical, TextureDescriptor()));
+        schema.inputs.push_back(ResourcePort("mesh_aux", LogicalType::MeshRecipe,
+                                            Residency::Logical, MeshDescriptor()));
+        schema.inputs.push_back(Port("model_transform_aux", LogicalType::SceneTable, Residency::Cpu));
         registry.Register(std::move(schema));
     }
 
@@ -5524,24 +5535,29 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
                     continue;
                 }
             }
-            // Affine v2 is a finite recipe input of source v5/v6 consumers
-            // with the explicit RDL5 wire ownership. Sharing its logical
-            // scene-table type does not widen older raster or retained contracts.
-            bool motion_pair = true;
-            if (node.operator_id == "nw.render.retained_passes" &&
+            // Neither affine@2 nor assembly@3 may widen earlier graph contracts.
+            const bool paired = node.operator_id == "nw.render.retained_passes" &&
+                node.operator_version == SemanticVersion{7, 0, 0};
+            const bool affine_renderer = paired || (node.operator_id == "nw.render.retained_passes" &&
                 (node.operator_version == SemanticVersion{5, 0, 0} ||
-                 node.operator_version == SemanticVersion{6, 0, 0})) {
-                const auto expected = input.port == "texture" ? "nw.texture.channels15" :
-                    input.port == "mesh" ? "nw.mesh.assembly" : "nw.scene.affine";
+                 node.operator_version == SemanticVersion{6, 0, 0}));
+            bool motion_pair = true;
+            if (affine_renderer) {
+                const bool mesh = input.port == "mesh" || (paired && input.port == "mesh_aux");
+                const bool texture = input.port == "texture" || (paired && input.port == "texture_aux");
+                const auto expected = texture ? "nw.texture.channels15" : mesh ? "nw.mesh.assembly" : "nw.scene.affine";
+                const auto version = paired && mesh ? SemanticVersion{3, 0, 0} : SemanticVersion{2, 0, 0};
                 motion_pair = source_node.operator_id == expected &&
-                    source_node.operator_version == SemanticVersion{2, 0, 0} && input.source_port == "out";
+                    source_node.operator_version == version && input.source_port == "out";
             }
             if (source_node.operator_id == "nw.scene.affine" &&
                 source_node.operator_version == SemanticVersion{2, 0, 0}) {
-                motion_pair = motion_pair && node.operator_id == "nw.render.retained_passes" &&
-                    (node.operator_version == SemanticVersion{5, 0, 0} ||
-                     node.operator_version == SemanticVersion{6, 0, 0}) &&
-                    (input.port == "model_transform" || input.port == "scene_translation");
+                motion_pair = motion_pair && affine_renderer && (input.port == "model_transform" ||
+                    input.port == "scene_translation" || (paired && input.port == "model_transform_aux"));
+            }
+            if (source_node.operator_id == "nw.mesh.assembly" &&
+                source_node.operator_version == SemanticVersion{3, 0, 0}) {
+                motion_pair = motion_pair && paired;
             }
             if (!motion_pair) {
                 diagnostics.push_back(MakeDiagnostic(DiagnosticCode::PortTypeMismatch,
@@ -5709,9 +5725,11 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
                 (schema->version == SemanticVersion{2, 0, 0} || schema->version == SemanticVersion{3, 0, 0}) &&
                 port.id == "light_aux") continue;
             if (schema->id == "nw.render.retained_passes" &&
+                schema->version != SemanticVersion{7, 0, 0} &&
                 (port.id == "texture_aux" || port.id == "mesh_aux")) continue;
             if (schema->id == "nw.render.retained_passes" &&
-                (schema->version == SemanticVersion{5, 0, 0} || schema->version == SemanticVersion{6, 0, 0}) &&
+                (schema->version == SemanticVersion{5, 0, 0} || schema->version == SemanticVersion{6, 0, 0} ||
+                 schema->version == SemanticVersion{7, 0, 0}) &&
                 port.id == "scene_translation") continue;
             if (seen_input_ports.count(port.id) != 0u) {
                 continue;
@@ -5782,7 +5800,18 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
         }
     }
 
-    const bool has_motion_renderer = std::any_of(document.nodes.begin(), document.nodes.end(), [](const auto& node) {
+    const bool has_group_renderer = std::any_of(document.nodes.begin(), document.nodes.end(), [](const auto& node) {
+        return node.operator_id == "nw.render.retained_passes" && node.operator_version == SemanticVersion{7, 0, 0};
+    });
+    if (!has_group_renderer) for (const auto& node : document.nodes) {
+        if (node.operator_id != "nw.mesh.assembly" || node.operator_version != SemanticVersion{3, 0, 0}) continue;
+        DiagnosticSource source;
+        source.node_id = node.id;
+        source.operator_id = node.operator_id;
+        diagnostics.push_back(MakeDiagnostic(DiagnosticCode::PortTypeMismatch,
+            "assembly v3 requires a closed retained renderer v7 source graph", source));
+    }
+    const bool has_motion_renderer = has_group_renderer || std::any_of(document.nodes.begin(), document.nodes.end(), [](const auto& node) {
         return node.operator_id == "nw.render.retained_passes" &&
             (node.operator_version == SemanticVersion{5, 0, 0} || node.operator_version == SemanticVersion{6, 0, 0});
     });
@@ -5792,17 +5821,19 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
         source.node_id = node.id;
         source.operator_id = node.operator_id;
         diagnostics.push_back(MakeDiagnostic(DiagnosticCode::PortTypeMismatch,
-            "affine v2 requires the closed retained renderer v5 or v6 source graph", source));
+            "affine v2 requires the closed retained renderer v5, v6 or v7 source graph", source));
     }
 
-    // Source v5/v6 lower to the same RDL5 ownership, retaining source15 and
-    // geometry initialization in their existing bank. Their distinct affine
+    // Source v5/v6 keep RDL5 ownership. Source v7 adds the second group and
+    // selects RDL6 with assembly v3 for both meshes. The distinct affine
     // recipes are compile-time inputs, never shared scene resources or a second
     // animation runtime. JSON semantics remain Python's.
     for (const auto& render : document.nodes) {
         if (render.operator_id != "nw.render.retained_passes" ||
             (render.operator_version != SemanticVersion{5, 0, 0} &&
-             render.operator_version != SemanticVersion{6, 0, 0})) continue;
+             render.operator_version != SemanticVersion{6, 0, 0} &&
+             render.operator_version != SemanticVersion{7, 0, 0})) continue;
+        const bool paired = render.operator_version == SemanticVersion{7, 0, 0};
         DiagnosticSource source;
         source.node_id = render.id;
         source.operator_id = render.operator_id;
@@ -5818,16 +5849,23 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
         };
         auto claim_recipe = [&](const NodeDefinition* node, std::string_view expected, Residency residency) {
             if (!node || !owned.insert(node->id).second) { valid = false; return; }
-            if (node->operator_id != expected || node->operator_version != SemanticVersion{2, 0, 0} ||
+            const auto version = paired && expected == "nw.mesh.assembly"
+                ? SemanticVersion{3, 0, 0} : SemanticVersion{2, 0, 0};
+            if (node->operator_id != expected || node->operator_version != version ||
                 node->frequency != Frequency::Initialization || node->residency != residency ||
                 !node->inputs.empty() || node->history) valid = false;
         };
         claim_recipe(input_node(render, "texture", "out"), "nw.texture.channels15", Residency::Logical);
         claim_recipe(input_node(render, "mesh", "out"), "nw.mesh.assembly", Residency::Logical);
         claim_recipe(input_node(render, "model_transform", "out"), "nw.scene.affine", Residency::Cpu);
+        if (paired) {
+            claim_recipe(input_node(render, "texture_aux", "out"), "nw.texture.channels15", Residency::Logical);
+            claim_recipe(input_node(render, "mesh_aux", "out"), "nw.mesh.assembly", Residency::Logical);
+            claim_recipe(input_node(render, "model_transform_aux", "out"), "nw.scene.affine", Residency::Cpu);
+        }
         const auto common = input_node(render, "scene_translation", "out");
         if (common) claim_recipe(common, "nw.scene.affine", Residency::Cpu);
-        if (render.inputs.size() != (common ? 4u : 3u)) valid = false;
+        if (render.inputs.size() != (paired ? 6u : 3u) + (common ? 1u : 0u)) valid = false;
         std::size_t presents = 0u;
         for (const auto& present : document.nodes) {
             if (present.operator_id != "nw.render.present" || present.operator_version != SemanticVersion{1, 0, 0}) continue;
