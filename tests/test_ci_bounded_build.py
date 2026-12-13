@@ -158,6 +158,24 @@ def test_assignment_failure_kills_bootstrap_without_gate_release():
     assert not child.released.is_set()
 
 
+def test_pinned_msvc_helper_identity_uses_windows_environment_casing():
+    with TemporaryDirectory() as raw:
+        root = Path(raw).resolve()
+        tools = root / "bin" / "Hostx64" / "x64"
+        tools.mkdir(parents=True)
+        for name in ("cl.exe", "link.exe", "vctip.exe", "mspdbsrv.exe"):
+            (tools / name).write_bytes(b"identity test")
+        expected = frozenset(os.path.normcase(str(tools / name))
+                             for name in ("vctip.exe", "mspdbsrv.exe"))
+        env = {"GITHUB_ACTIONS": "true", "VCTOOLSINSTALLDIR": str(root), "PATH": str(tools)}
+        with patch.object(build.shutil, "which", side_effect=lambda name, **_: str(tools / name)):
+            assert build._hosted_msvc_helpers(env) == expected
+            assert build._hosted_msvc_helpers({k.lower(): v for k, v in env.items()}) == expected
+            assert not build._hosted_msvc_helpers({**env, "GITHUB_ACTIONS": "false"})
+        with patch.object(build.shutil, "which", return_value=str(tools / "vctip.exe")):
+            assert not build._hosted_msvc_helpers(env)
+
+
 def test_zero_exit_with_leaked_descendant_is_not_a_pass():
     child = Child(code=0)
     result = run("arm", build.BuildFamily(), child, Job(leak=True), limits=window(0.15))

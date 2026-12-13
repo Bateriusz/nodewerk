@@ -160,12 +160,15 @@ def _hosted_msvc_helpers(env):
     Do not identify helpers by executable basename alone. The verified build
     environment selects the actual compiler/linker from this directory.
     """
-    if not env or env.get("GITHUB_ACTIONS") != "true" or not env.get("VCToolsInstallDir"):
+    # os.environ is case-insensitive on Windows, but child_environment()
+    # returns a plain dict whose keys are conventionally uppercased.
+    windows_env = {key.upper(): value for key, value in (env or {}).items()}
+    if windows_env.get("GITHUB_ACTIONS") != "true" or not windows_env.get("VCTOOLSINSTALLDIR"):
         return frozenset()
     try:
-        root = (Path(env["VCToolsInstallDir"]) / "bin" / "Hostx64" / "x64").resolve(strict=True)
+        root = (Path(windows_env["VCTOOLSINSTALLDIR"]) / "bin" / "Hostx64" / "x64").resolve(strict=True)
         for name in ("cl.exe", "link.exe"):
-            command = shutil.which(name, path=env.get("PATH", ""))
+            command = shutil.which(name, path=windows_env.get("PATH", ""))
             if command is None or Path(command).resolve(strict=True) != (root / name).resolve(strict=True):
                 return frozenset()
         return frozenset(os.path.normcase(str((root / name).resolve(strict=True)))
