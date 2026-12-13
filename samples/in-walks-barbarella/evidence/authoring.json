@@ -8,23 +8,23 @@
   "roundtrip": "Change a character costume transform, bronze roughness, head key, independent-exit cue +800 samples, and first shot FOV 49 to 41 through GraphEditorSession; save/reopen, export intact parent with CLI and Studio; restore source then repeat.",
   "output": {
     "intact": {
-      "nwp": "fafe04d32c72b6d6352b1373799932fb78f528df874073d4f2b11604e0f8f23f",
+      "nwp": "e4876a9c17c024a2ca1ce6e2d8dbef9f1d51632ff00bd8429e339f1348ccf1dc",
       "bytes": 4203588,
-      "scene": "1969b725ba8d2cf15de17233e1f85f539e064e92165cd1fe869980a905dd454b",
+      "scene": "6792ee8dd6d9cae96a6eadf13bd495b66be4c193fa886b6dde63fb3e01314f38",
       "fov": 49.0,
       "score": "a2d0db4cbc306138b789a4e97fda983aee40ded82552bd124a97fab0d39b4c4a"
     },
     "edited": {
-      "nwp": "9ce1c4c2d55bc87c7728f8a314902b85069c189d77b43d68c1a7eb5e432be117",
+      "nwp": "adb97b913366e82b6608eb08e105f68d71618a3716b1d0659a17163ce6378526",
       "bytes": 4203588,
-      "scene": "01254e96e3e32d1c148ce91de1961ef591c2f732c17a8a045d83710a6783ff5a",
+      "scene": "32e0da2a85f2d8b4b2b1bf72a29d4874a7328514731d625e4b0470946190a686",
       "fov": 41.0,
       "score": "a2d0db4cbc306138b789a4e97fda983aee40ded82552bd124a97fab0d39b4c4a"
     },
     "restored": {
-      "nwp": "fafe04d32c72b6d6352b1373799932fb78f528df874073d4f2b11604e0f8f23f",
+      "nwp": "e4876a9c17c024a2ca1ce6e2d8dbef9f1d51632ff00bd8429e339f1348ccf1dc",
       "bytes": 4203588,
-      "scene": "1969b725ba8d2cf15de17233e1f85f539e064e92165cd1fe869980a905dd454b",
+      "scene": "6792ee8dd6d9cae96a6eadf13bd495b66be4c193fa886b6dde63fb3e01314f38",
       "fov": 49.0,
       "score": "a2d0db4cbc306138b789a4e97fda983aee40ded82552bd124a97fab0d39b4c4a"
     }
@@ -43,7 +43,7 @@
   },
   "generic_export_integration": "442574196060c71c92bacfad44b78ebbe16fd821",
   "comparisons": "For intact, edited, and restored samples Studio and CLI each produced byte-identical NWP. No historical film player or shader branch used in the combined portable export.",
-  "qualified_delivery_baseline": "cb386f7d02c35c23915a924f7d98d0d936e450ae",
+  "qualified_delivery_baseline": "fdb257570bbc84c474d2e947e37087d0357d4cc8",
   "exit_landmark": {
     "landmark_sample": 6739680,
     "first_crossing_sample": 6739680,
@@ -52,5 +52,6 @@
     "frequency_hz": 48000,
     "tolerance_samples_at_nominal_60hz": 800,
     "method": "Amber crest center in world space crosses the first violet arch plane, located from the static authored arch transform. Pure evaluator; not Present or hardware measurements."
-  }
+  },
+  "portable_bvh_integration": "fdb257570bbc84c474d2e947e37087d0357d4cc8"
 }
