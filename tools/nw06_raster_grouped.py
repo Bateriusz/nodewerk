@@ -1,28 +1,79 @@
 """The primary section group in the closed two-group raster consumer."""
 
 from dataclasses import dataclass
+from fractions import Fraction
 import math
 
+import nw06_indexed_cage as indexed
 import nw06_raster_affine as affine
 import nw06_section_surface as section
 
 
 @dataclass(frozen=True)
 class Primary:
-    surface: section.Surface
+    surface: section.Surface | indexed.BakedCage
     clock: dict | None
     stages: tuple
     motion: affine.Affine | None
     textures: tuple
     passes: tuple
 
+    @property
+    def cage(self):
+        return self.surface if isinstance(self.surface, indexed.BakedCage) else None
+
+
+def _indexed_bounds(cage, stages, camera, passes):
+    from nw06_raster_projection import FIELD
+
+    q = indexed.Q
+    # Outward allowance for the existing binary32 shader matrices and arithmetic.
+    matrix = q + q // 65536
+
+    def scale_upper(radius, scale):
+        return (radius * scale + q - 1) // q
+
+    def norm(values):
+        return indexed.length_upper(tuple(math.ceil(abs(Fraction(v)) * q) for v in values))
+
+    radius = cage.radius
+    for stage in stages:
+        scale = tuple(map(Fraction, stage["scale"]))
+        if "x_scale_track" in stage:
+            _, _, start, end = stage["x_scale_track"]
+            scale += (scale[0] + Fraction(start), scale[0] + Fraction(end))
+        translation = tuple(map(Fraction, stage["translation"]))
+        extent = norm(translation)
+        for track in stage.get("tracks", ()):
+            if track.channel == "transform.position":
+                extent = max(extent, *(norm(t + Fraction(x, affine.Q) for t, x in zip(translation, endpoint, strict=True))
+                                       for endpoint in (track.start, track.end)))
+        radius = scale_upper(scale_upper(radius, math.ceil(max(map(abs, scale)) * q)), matrix) + extent
+        indexed.require(radius <= 128*q, "transformed geometry exceeds the bounded raster domain")
+    view = scale_upper(radius + norm(camera["position"]), matrix)
+    indexed.require(view <= 128*q, "view position exceeds the bounded raster domain")
+    coordinate_radius = {"uv0": cage.uv_radius, "camera_position": view, "camera_normal": 2*q,
+                         "camera_reflection": 4*q}
+    for material in passes:
+        radius = coordinate_radius[material["coordinates"]]
+        shift = material["uv_translation"]
+        extent = norm(shift)
+        if FIELD in material:
+            track = material[FIELD]
+            extent = max(extent, *(norm((Fraction(value, affine.Q), *shift[1:]))
+                                   for value in (track.start_q16, track.end_q16)))
+        radius = scale_upper(radius, math.ceil(max(abs(Fraction(x)) for x in material["uv_scale"]) * q))
+        indexed.require(scale_upper(radius, matrix) + extent <= 1024*q, "projected UV exceeds 1024")
+
 
 def read_primary(render, source, values, duration, box, camera):
     from nw06_raster import _material_chain, fail, strict_json, transforms
 
     mesh = source(render, "mesh", "nw.residency.generate_mesh", "1.0.0")
-    selected = source(mesh, "mesh", "nw.mesh.section_surface", "1.0.0")
-    surface = section.read_text(values[selected.node_id]["recipe"], len(box.positions), len(box.faces) * 6)
+    is_cage = render.version == "5.0.0"
+    selected = source(mesh, "mesh", indexed.OPERATOR if is_cage else section.OPERATOR, "1.0.0")
+    recipe = values[selected.node_id]["recipe"]
+    surface = indexed.bake(recipe) if is_cage else section.read_text(recipe, len(box.positions), len(box.faces) * 6)
     instances = source(render, "scene", "nw.residency.generate_instances", "1.0.0")
     scene = source(instances, "scene", "nw.scene.affine")
     raw = strict_json(values[scene.node_id]["transforms"], scene.node_id)
@@ -35,6 +86,9 @@ def read_primary(render, source, values, duration, box, camera):
     else:
         fail(scene.node_id, "section group requires affine v1 or v3")
     textures, passes = _material_chain(render, "material", source, values, duration, True)
+    if is_cage:
+        _indexed_bounds(surface, stages, camera, passes)
+        return Primary(surface, clock, stages, motion, tuple(textures), tuple(passes))
     radius = max(math.hypot(*p) for part in surface.parts for p in section.evaluate(surface, part)[0])
     for stage in stages:
         scales = stage["scale"]

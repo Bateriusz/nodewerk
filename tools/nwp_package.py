@@ -161,6 +161,7 @@ def _buffer_limit(resource, extended, native_uhd=False):
     return MAX_BUFFER_BYTES
 
 import nwp_raster
+import nwp_raster_cage
 import nwp_retained
 
 _CLOSED_RASTER_FAMILIES = nwp_raster.FAMILIES | nwp_retained.FAMILIES
@@ -181,7 +182,7 @@ KNOWN_RESOURCE_USAGES = frozenset(
     {"uav", "srv", "cbv", "sampler", "rtv", "dsv", "readback", "uav_srv", "rtv_srv", "dsv_srv"}
 )
 KNOWN_PARAMETER_TYPES = frozenset(
-    {"float", "float2", "float3", "float4", "uint", "int", "film_scene_v1", "film_overlay_v1", "raster_parts_v2", "raster_parts_v3", nwp_retained.RECIPE_TYPE, *nwp_retained.TYPES}
+    {"float", "float2", "float3", "float4", "uint", "int", "film_scene_v1", "film_overlay_v1", "raster_parts_v2", "raster_parts_v3", "raster_parts_v4", *nwp_raster_cage.TYPES, nwp_retained.RECIPE_TYPE, *nwp_retained.TYPES}
 )
 KNOWN_PARAMETER_PHASES = frozenset({"initialization", "frame", "timeline"})
 KNOWN_TIMELINE_INTERPOLATIONS = frozenset({"none", "linear", "step"})
@@ -1694,6 +1695,14 @@ def check_geometry_recipe_parameter_budget(parameters):
         raise ValueError(f"retained geometry recipes require {size} PARM bytes, above the NWP section bound {MAX_SECTION_BYTES}")
 
 
+def check_cage_parameter_budget(parameters):
+    """Apply the opted-in geometry budget before compiling the shader program."""
+    raw_bytes = sum(len(p.value) for p in parameters if p.type in nwp_raster_cage.TYPES)
+    if raw_bytes and (raw_bytes > nwp_raster_cage.MAX_PAYLOAD_BYTES or len(parameters) > MAX_RECORD_COUNT
+                      or len(_encode_parameters(parameters)) > MAX_SECTION_BYTES):
+        raise ValueError("indexed cage payloads exceed the ordinary package parameter budget")
+
+
 def _decode_parameters(
     payload: bytes, diagnostics: list[dict[str, Any]]
 ) -> list[ParameterRecord] | None:
@@ -1723,13 +1732,20 @@ def _decode_parameters(
         )
         return None
     result = []
+    cage_bytes = 0
     for _ in range(count):
         parameter_id = reader.u32()
         name = reader.string()
         ptype = reader.string()
         phase = reader.string()
         component_count = reader.u32()
-        value = reader.bytes()
+        limit = nwp_raster_cage.VALUE_LIMITS.get(ptype)
+        if limit is None:
+            value = reader.bytes()
+        else:
+            value = reader.bytes(min(limit, nwp_raster_cage.MAX_PAYLOAD_BYTES - cage_bytes))
+            if value is not None:
+                cage_bytes += len(value)
         start = reader.u64()
         end = reader.u64()
         step = reader.u32()
@@ -3202,7 +3218,7 @@ def _validate_parameters(
             if ((not cue_film and parameter.name != fst.PARAMETER)
                     or parameter.phase!="initialization" or not fst.validate(parameter.value)):
                 error("package_film_scene_table","invalid initialization scene table")
-        if parameter.type in ("raster_parts_v2", "raster_parts_v3"):
+        if parameter.type in {"raster_parts_v2", "raster_parts_v3", "raster_parts_v4", *nwp_raster_cage.TYPES}:
             expected_components = len(parameter.value) // 4
             if raster_ownership is None:
                 error("package_raster_parts", "raster part payload requires a closed multipart bank")
@@ -4008,7 +4024,7 @@ def _validate_cue_film(package, scene_tables, diagnostics, *, raster_ownership=N
     cue_roots = [r for r in package.root_signatures
                  if raster_ownership is None or r.root_signature_id not in raster_ownership.root_ids]
     raster_spans = dict(raster_ownership.body_spans) if raster_ownership else {}
-    cue_parameters = [p for p in package.parameters if raster_ownership is None or p.type not in {"raster_parts_v2", "raster_parts_v3", nwp_retained.RECIPE_TYPE, *nwp_retained.TYPES}]
+    cue_parameters = [p for p in package.parameters if raster_ownership is None or p.type not in {"raster_parts_v2", "raster_parts_v3", "raster_parts_v4", *nwp_raster_cage.TYPES, nwp_retained.RECIPE_TYPE, *nwp_retained.TYPES}]
     params = {p.name:p for p in cue_parameters}
     if len({p.name for p in package.parameters}) != len(package.parameters):
         fail(); return

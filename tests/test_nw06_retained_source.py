@@ -489,9 +489,10 @@ def test_retained_new_versions_have_explicit_operator_allowlists():
     ]
     version4 = [row for row in contracts["operators"] if row["operator_version"] == "4.0.0"]
     assert sorted(row["operator_id"] for row in version4) == ["nw.render.raster_passes", "nw.render.retained_passes"]
-    version5 = [row for row in contracts["operators"] if row["operator_version"] == "5.0.0"]
-    assert len(version5) == 1 and version5[0]["operator_id"] == "nw.render.retained_passes"
-    assert {row["port"] for row in version5[0]["inputs"]} == {"texture", "mesh", "model_transform", "scene_translation"}
+    version5 = {row["operator_id"]: row for row in contracts["operators"] if row["operator_version"] == "5.0.0"}
+    assert set(version5) == {"nw.render.raster_passes", "nw.render.retained_passes"}
+    retained5 = version5["nw.render.retained_passes"]
+    assert {row["port"] for row in retained5["inputs"]} == {"texture", "mesh", "model_transform", "scene_translation"}
     affine = {row["operator_version"]: row for row in contracts["operators"] if row["operator_id"] == "nw.scene.affine"}
     for version in ("2.0.0", "3.0.0"):
         assert affine[version]["frequencies"] == ["initialization"]

@@ -61,6 +61,11 @@ document the editable `nw.mesh.assembly`, `nw.mesh.fragments`,
 `nw.texture.render_once` and `nw.render.retained_passes` v1/v2 closure,
 including per-receiver material/clock ownership and pre-mip RGB correction.
 
+The [indexed cage and grouped raster v5](nw06-indexed-cage.md) use an editable
+polygon cage with explicit corner topology and deterministic CPU subdivision.
+The ordinary raster leaf and linked film routes consume its immutable buffers
+through the existing indexed draw and material stages.
+
 ## Source settings and ordinary export
 
 The six typed optional `nw06_*` settings are specified in

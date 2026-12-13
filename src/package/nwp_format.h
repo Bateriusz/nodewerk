@@ -419,12 +419,27 @@ struct Package {
 
 inline constexpr std::string_view kRasterPartsType = "raster_parts_v2";
 inline constexpr std::string_view kRasterGroupedPartsType = "raster_parts_v3";
+inline constexpr std::string_view kRasterCagePartsType = "raster_parts_v4";
+inline constexpr std::string_view kRasterCageVerticesType = "raster_cage_vertices_v1";
+inline constexpr std::string_view kRasterCageIndicesType = "raster_cage_indices_v1";
+constexpr bool IsRasterCagePayload(std::string_view type) noexcept {
+    return type == kRasterCageVerticesType || type == kRasterCageIndicesType;
+}
 constexpr bool IsRasterPartsType(std::string_view type) noexcept {
-    return type == kRasterPartsType || type == kRasterGroupedPartsType;
+    return type == kRasterPartsType || type == kRasterGroupedPartsType || type == kRasterCagePartsType;
+}
+constexpr bool IsRasterInitializationType(std::string_view type) noexcept {
+    return IsRasterPartsType(type) || IsRasterCagePayload(type);
+}
+inline std::string_view RasterCagePayloadType(const ResourceDescriptor& r) noexcept {
+    if (r.pass_family != "compute.nw06.raster_init" || r.usage != "srv") return {};
+    if (r.binding_slot == 29u && r.name == "cage_vertices") return kRasterCageVerticesType;
+    if (r.binding_slot == 30u && r.name == "cage_indices") return kRasterCageIndicesType;
+    return {};
 }
 
 struct RasterDrawArguments {
-    std::uint32_t vertex_shader, argument_resource;
+    std::uint32_t vertex_shader, argument_resource, vertex_resource, index_resource;
 };
 
 // Draw binding projection of immutable part tables. Callers must already

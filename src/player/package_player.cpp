@@ -164,7 +164,6 @@ std::string PipelineFailureDetails(HRESULT hr, ID3D12Device* device) {
 constexpr std::uint32_t kMaxFramesInFlight = 3u;
 #if defined(_WIN32)
 constexpr DWORD kFenceTimeoutMs = 5000u;
-constexpr std::uint64_t kFrameUploadAlignment = 64u * 1024u;
 constexpr std::uint32_t kMaxShaderVisibleDescriptorHeapSize = 1000000u;
 constexpr std::uint32_t kMaxShaderVisibleSamplerHeapSize = 2048u;
 constexpr std::uint32_t kD3d12MaxRootCost = 64u;
@@ -286,14 +285,20 @@ PresentSourceGeometry SelectPresentSourceGeometry(
     return geometry;
 }
 
-#if defined(_WIN32)
+constexpr std::uint64_t kFrameUploadAlignment = 64u * 1024u;
 std::uint64_t RoundUp(std::uint64_t value, std::uint64_t alignment) {
     if (alignment == 0u) return value;
     const std::uint64_t remainder = value % alignment;
     return remainder == 0u ? value : value + (alignment - remainder);
 }
 
-std::uint32_t BytesPerElement(const std::string& format);
+std::uint32_t BytesPerElement(const std::string& format) {
+    if (format == "DXGI_FORMAT_R8G8B8A8_UNORM") return 4u;
+    if (format == "DXGI_FORMAT_R32G32B32A32_FLOAT") return 16u;
+    if (format == "DXGI_FORMAT_R32_UINT") return 4u;
+    if (format == "DXGI_FORMAT_D32_FLOAT") return 4u;
+    return 0u;
+}
 
 std::uint64_t InitialUploadBytes(
     const package::ResourceDescriptor& resource) {
@@ -305,8 +310,11 @@ std::uint64_t InitialUploadBytes(
     }
     const std::uint64_t row_bytes =
         static_cast<std::uint64_t>(resource.width) * bytes_per_element;
-    const std::uint64_t row_pitch = RoundUp(
-        row_bytes, D3D12_TEXTURE_DATA_PITCH_ALIGNMENT);
+    constexpr std::uint64_t pitch_alignment = 256u;
+#if defined(_WIN32)
+    static_assert(pitch_alignment == D3D12_TEXTURE_DATA_PITCH_ALIGNMENT);
+#endif
+    const std::uint64_t row_pitch = RoundUp(row_bytes, pitch_alignment);
     if (row_pitch >
         std::numeric_limits<std::uint64_t>::max() / resource.height) {
         return 0u;
@@ -314,7 +322,7 @@ std::uint64_t InitialUploadBytes(
     return row_pitch * resource.height;
 }
 
-#if NW05_COMPILE_PROCEDURAL_TEXTURE_UPLOAD
+#if defined(_WIN32) && NW05_COMPILE_PROCEDURAL_TEXTURE_UPLOAD
 bool TextureSeedForResource(const package::Package& pkg,
                             std::uint32_t resource_id,
                             std::uint32_t* seed) {
@@ -334,7 +342,7 @@ bool TextureSeedForResource(const package::Package& pkg,
 }
 #endif
 
-std::uint64_t MaximumInitialUploadBytes(const package::Package& pkg) {
+[[maybe_unused]] std::uint64_t MaximumInitialUploadBytes(const package::Package& pkg) {
     std::uint64_t maximum = 0u;
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
     std::uint64_t maximum_history_state = 0u;
@@ -382,7 +390,6 @@ std::uint64_t MaximumInitialUploadBytes(const package::Package& pkg) {
     }
     return RoundUp(maximum, kFrameUploadAlignment);
 }
-#endif
 
 std::size_t CountCbvSrvUavDescriptors(const package::Package& pkg) {
     std::size_t count = 0u;
@@ -1189,13 +1196,6 @@ DXGI_FORMAT MapFormat(const std::string& format) {
     return DXGI_FORMAT_UNKNOWN;
 }
 
-std::uint32_t BytesPerElement(const std::string& format) {
-    if (format == "DXGI_FORMAT_R8G8B8A8_UNORM") return 4u;
-    if (format == "DXGI_FORMAT_R32G32B32A32_FLOAT") return 16u;
-    if (format == "DXGI_FORMAT_R32_UINT") return 4u;
-    if (format == "DXGI_FORMAT_D32_FLOAT") return 4u;
-    return 0u;
-}
 
 D3D12_RESOURCE_DESC MakeResourceDesc(
     const package::ResourceDescriptor& resource) {
@@ -1771,12 +1771,15 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
     const auto raster_arguments = package::RasterArgumentBindings(package_);
     if (!raster_arguments) return false;
-    std::uint32_t graphics_shader = 0u;
+    std::uint32_t graphics_shader = 0u, indexed_vertices = 0u, indexed_indices = 0u;
     auto bind_raster_part = [&](FrameOp& draw) {
         const auto part = std::find_if(raster_arguments->begin(), raster_arguments->end(),
             [&](const auto& entry) { return entry.vertex_shader == graphics_shader; });
         if (part == raster_arguments->end()) return true; // legacy indirect draw
-        if (draw.resource_a != part->argument_resource || draw.max_draw_count != 1u) return false;
+        if (draw.resource_a != part->argument_resource || draw.max_draw_count != 1u ||
+            indexed_vertices != part->vertex_resource || indexed_indices != part->index_resource) return false;
+        draw.draw_vertices = part->vertex_resource;
+        draw.draw_indices = part->index_resource;
         draw.resource_a = part->argument_resource;
         draw.shader_id = part->vertex_shader;
         return true;
@@ -1864,7 +1867,7 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
 #endif
             for (const auto& parameter : package_.parameters) {
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
-                if (package::IsRasterPartsType(parameter.type) ||
+                if (package::IsRasterInitializationType(parameter.type) ||
                     package::IsRetainedDrawsType(parameter.type) ||
                     parameter.type == package::kRetainedGeometryRecipeType) continue;
 #endif
@@ -1986,9 +1989,15 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
             graphics_shader = op.shader_id;
 #endif
         } else if (instruction.opcode == "frame.set_indexed_mesh") {
+            if (operands.size() != 2u || operands[0].type != package::OperandType::ResourceRef ||
+                operands[1].type != package::OperandType::ResourceRef) return false;
             op.type = FrameOp::Type::SetIndexedMesh;
             op.resource_a = operands[0].u32;
             op.resource_b = operands[1].u32;
+#if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+            indexed_vertices = op.resource_a;
+            indexed_indices = op.resource_b;
+#endif
         } else if (instruction.opcode == "frame.set_viewport_scissor") {
             op.type = FrameOp::Type::SetViewportScissor;
             op.viewport_x = operands[0].u32;
@@ -1997,6 +2006,9 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
             op.viewport_height = operands[3].u32;
         } else if (instruction.opcode == "frame.set_render_targets") {
             op.type = FrameOp::Type::SetRenderTargets;
+#if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+            indexed_vertices = indexed_indices = 0u;
+#endif
             op.color_resource = operands[0].u32;
             op.depth_resource = operands[1].u32;
         } else if (instruction.opcode == "frame.execute_indirect") {
@@ -2323,7 +2335,7 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
 #endif
             for (const auto& parameter : package_.parameters) {
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
-                if (package::IsRasterPartsType(parameter.type) ||
+                if (package::IsRasterInitializationType(parameter.type) ||
                     package::IsRetainedDrawsType(parameter.type) ||
                     parameter.type == package::kRetainedGeometryRecipeType) continue;
 #endif
@@ -2753,6 +2765,8 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
                 instruction.operands[1].type != package::OperandType::ResourceRef) return false;
             op.resource_a = instruction.operands[0].u32;
             op.resource_b = instruction.operands[1].u32;
+            indexed_vertices = op.resource_a;
+            indexed_indices = op.resource_b;
             const auto* vertices = FindPackageResource(package_, op.resource_a);
             const auto* indices = FindPackageResource(package_, op.resource_b);
             if (vertices == nullptr || indices == nullptr || vertices == indices ||
@@ -2779,6 +2793,7 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
 #endif
         } else if (NW06_IF_RASTER(type == FrameOp::Type::SetRenderTargets)) {
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+            indexed_vertices = indexed_indices = 0u;
             if (instruction.operands.size() != 2u ||
                 instruction.operands[0].type !=
                     package::OperandType::ResourceRef ||
@@ -5025,7 +5040,7 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                 static_cast<std::size_t>(init_constant_count) * 4u;
             for (const auto& parameter : package_.parameters) {
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
-                if (package::IsRasterPartsType(parameter.type) ||
+                if (package::IsRasterInitializationType(parameter.type) ||
                     package::IsRetainedDrawsType(parameter.type) ||
                     parameter.type == package::kRetainedGeometryRecipeType) continue;
 #endif
@@ -5432,7 +5447,8 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                 upload_target.binding_slot == 8u && upload_target.usage == "srv";
             const bool retained_table = package::IsRetainedInitFamily(upload_target.pass_family) && upload_target.usage == "srv";
             const bool geometry_recipe = package::IsRetainedGeometryRecipeResource(upload_target);
-            if (raster_table || retained_table
+            const auto cage_type = package::RasterCagePayloadType(upload_target);
+            if (raster_table || !cage_type.empty() || retained_table
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
                 || (!state->cues.empty() && upload_target.usage == "srv")
 #endif
@@ -5443,6 +5459,8 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                         if (p.name != name) return false;
                         if (geometry_recipe) return p.type == package::kRetainedGeometryRecipeType &&
                             p.parameter_id == resource_id;
+                        if (!cage_type.empty()) return p.type == cage_type && p.parameter_id == resource_id &&
+                            p.phase == "initialization" && p.component_count == upload_bytes / 4u;
                         if (raster_table) return package::IsRasterPartsType(p.type);
                         if (retained_table) return p.type == (upload_target.pass_family == package::kRetainedInitV6
                             ? package::kRetainedDrawsTypeV6 : upload_target.pass_family == package::kRetainedInitV5
@@ -5600,7 +5618,7 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                     std::size_t offset = 0u;
                     for (const auto& parameter : package_.parameters) {
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
-                        if (package::IsRasterPartsType(parameter.type) ||
+                        if (package::IsRasterInitializationType(parameter.type) ||
                             package::IsRetainedDrawsType(parameter.type) ||
                             parameter.type == package::kRetainedGeometryRecipeType) continue;
 #endif
@@ -6918,6 +6936,7 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
                 for (const auto& pipeline : state->pipelines) {
                     if (pipeline.shader_id != state->graphics_pipeline_shader || !pipeline.explicit_indexed_mesh) continue;
                     if (state->indexed_vertices == 0u || state->indexed_indices == 0u ||
+                        (op.draw_vertices && (op.draw_vertices != state->indexed_vertices || op.draw_indices != state->indexed_indices)) ||
                         pipeline.color_resource != state->bound_color || pipeline.depth_resource != state->bound_depth) {
                         return Fail(ExitCode::PackageValidationFailed, "package_validation", "raster_draw_binding",
                                     "draw", "explicit mesh and matching attachments", "missing or foreign", "renderAtTick",
@@ -8590,27 +8609,37 @@ ExitCode PackagePlayer::initialize(const package::Package& pkg) {
     if (config_.memory_budget_bytes != 0u) {
         const std::uint64_t pixels =
             static_cast<std::uint64_t>(width_) * height_;
-        std::uint64_t upload_ring = 64u * 1024u;
-        for (const auto& instruction : package_.initialization) {
-            if (instruction.opcode != "init.upload_resource" ||
-                instruction.operands.empty() ||
-                instruction.operands[0].type !=
-                    package::OperandType::ResourceRef) {
-                continue;
-            }
-            for (const auto& resource : package_.resources) {
-                if (resource.resource_id == instruction.operands[0].u32) {
-                    const std::uint64_t required_upload =
-#if defined(_WIN32)
-                        InitialUploadBytes(resource);
-#else
-                        resource.size_bytes;
+        std::uint64_t upload_ring = kFrameUploadAlignment;
+#if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+        if (std::any_of(package_.parameters.begin(), package_.parameters.end(),
+                        [](const auto& p) { return p.type == package::kRasterCagePartsType; })) {
+            // Charge the actual aligned ring in every frame slot. A linked
+            // peer or a history reset may be larger than either IA upload.
+            upload_ring = MaximumInitialUploadBytes(package_);
+        } else
 #endif
-                    upload_ring = std::max(
-                        upload_ring,
-                        required_upload != 0u
-                            ? required_upload
-                            : resource.size_bytes);
+        {
+            for (const auto& instruction : package_.initialization) {
+                if (instruction.opcode != "init.upload_resource" ||
+                    instruction.operands.empty() ||
+                    instruction.operands[0].type !=
+                        package::OperandType::ResourceRef) {
+                    continue;
+                }
+                for (const auto& resource : package_.resources) {
+                    if (resource.resource_id == instruction.operands[0].u32) {
+                        const std::uint64_t required_upload =
+#if defined(_WIN32)
+                            InitialUploadBytes(resource);
+#else
+                            resource.size_bytes;
+#endif
+                        upload_ring = std::max(
+                            upload_ring,
+                            required_upload != 0u
+                                ? required_upload
+                                : resource.size_bytes);
+                    }
                 }
             }
         }
