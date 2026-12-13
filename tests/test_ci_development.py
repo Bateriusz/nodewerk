@@ -579,7 +579,7 @@ def test_base_merge_guard_protects_shared_owners_and_keeps_ordinary_tests_admiss
     assert "pull_request_target:" in workflow and "uses: actions/checkout" not in workflow
     script = textwrap.dedent(workflow.split("        script: |\n", 1)[1])
     harness = """
-const assert = require("node:assert/strict");
+import assert from "node:assert/strict";
 const head = "a".repeat(40), base = "b".repeat(40), merge = "c".repeat(40),
       baseTree = "d".repeat(40), mergeTree = "e".repeat(40);
 const context = {eventName:"pull_request_target", repo:{owner:"example",repo:"nodewerk"},
