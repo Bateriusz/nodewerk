@@ -76,14 +76,13 @@ children, exact local `passage.song.json` score, and the same NWAS SHA-256
 as the master. The score and connected clip lane both end at 2976000 ticks
 (62 seconds, 48 kHz), without a silent presentation coda.
 
-The existing `windows-release-samples` lane exports one FHD Common EXE
-and a named `nw45-stairwell-fhd.zip` with its exact editable source peers.
-The independent CI verdict verifies the actual native package, source
-identity and shader/score contracts. It does not execute this sample
-helper or introduce per-scene build jobs. This enrollment is a delivery
-migration, not a new creative revision or acceptance claim. Actual
-exact-head hosted native/ZIP qualification, real RTX playback and
-reference still/motion comparison remain separate gates.
+Main Production exports the shipping FHD/QHD/UHD artifacts with their
+editable source peers. Explicit sample delivery can also produce a named
+`nw45-stairwell-fhd.zip`. Independent artifact verification checks the
+native package, source identity and shader/score contracts. Ordinary PR
+integration runs neutral engine witnesses; authored gallery captures and
+reference comparisons run through explicit reproduction validation.
+Real RTX playback and reference still/motion acceptance remain separate.
 
 R8 corrects the local color/bump projection of three transverse brick
 walls and eighteen timber braces using the existing stock material
@@ -209,3 +208,30 @@ progress inferred from an RGB difference. The prior owner visual rejection
 remains open; do not extend this recipe to other children as accepted
 reconstruction. The CPU images and Linux diagnostic export establish no
 native image parity, real-time playback or physical RTX performance.
+
+## Roof point-shadow participation
+
+The gallery now declares `point_shadow_casters` version 1 with the single
+exclusion `outer_es07_shell`. This maps the source roof's
+`ShadowEnable(false)` branch while keeping the roof visible to primary rays.
+The separate rib and other objects continue casting. The change does not
+move a light, delete geometry or alter material recipes, cameras, cues or
+score. See the [reusable film contract](../../docs/nw13-procedural-film.md#point-light-shadow-participation)
+and [implementation PR](https://github.com/Bateriusz/nodewerk/pull/224).
+
+Historical material/camera observations authenticate the complete current
+source before reversing exactly this new member to recover their original
+input. Those projections remain evidence for the earlier material and camera
+questions. The offline FHD qualification uses the exact Windows focused
+selector below. It exports the ordinary finished PE and verifies the actual
+selected programs and both resealed Windows donor PEs independently.
+
+`tests/test_ci_nw45_point_shadow_native.py::test_nw45_offline_fhd_and_donors_windows`
+
+Receive the downloaded `evidence/nw45-point-shadow-fhd` directory with its
+`focused-receipt.json` using `tools/ci/nw45_point_shadow_native.py --offline-fhd`
+and the exact run, attempt, repository and base options. The authored gallery
+pixel comparator moves to eligible physical Common RTX. The failed hosted
+observations and their original diagnostic selector remain available. Full-room
+paired views, motion stability, presentation, audio and audiovisual acceptance
+remain open in #114. [R3 decision](https://github.com/Bateriusz/nodewerk/issues/114#issuecomment-7669085243)

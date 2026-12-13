@@ -413,7 +413,18 @@ def test_public_retained_and_multipart_films_three_profiles_reopen_source(tmp_pa
     assert shipping.verify(plan, target["id"], out)["status"] == "offline-verified"
 
 
-def test_public_stairwell_three_profiles_reopen_source(tmp_path, codec_dxc, plan):
+def test_public_stairwell_three_profiles_reopen_source(tmp_path, codec_dxc, plan, monkeypatch):
+    # This explicit source/codec exercise uses synthetic containers. Keep its
+    # actual-program predicate source-sensitive without claiming native DXIL.
+    from test_ci_point_shadow_programs import CodecReplay, codec_blob
+    import solid_surface_shader_verify
+    monkeypatch.setattr(solid_surface_shader_verify, "SolidSurfaceReplay", CodecReplay)
+    def compile_source_codec(shader, destination, **_):
+        raw = codec_blob(shader.hlsl, shader.entry_point)
+        Path(destination).parent.mkdir(parents=True, exist_ok=True)
+        Path(destination).write_bytes(raw)
+        return {"blob": raw, "is_test_container": False, "hlsl_sha256": shader.hlsl_sha256}
+    monkeypatch.setattr(compiler, "compile_generated_shader", compile_source_codec)
     target = shipping.selected(plan, "sample.nw45-stairwell")
     target, out, profiles = film_fixture(tmp_path, codec_dxc, plan, target)
     _, film = shipping.read_film(target, out)

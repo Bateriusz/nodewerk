@@ -31,6 +31,8 @@ import nw13_physical_film as members
 ROLE = "production-three-resolution.v1"
 NATIVE_ROLE = "native-projected-shipping.v1"
 FILM_ROLE = "whole-film-shipping.v1"
+POINT_SHADOW_PROGRAMS = "point_shadow_programs"
+RETAINED_SAMPLING_PROGRAMS = "retained_sampling_programs"
 PROFILES = [
     {"name": "FHD", "render_profile": "1080p", "extent": [1920, 1080]},
     {"name": "QHD", "render_profile": "1440p", "extent": [2560, 1440]},
@@ -629,6 +631,18 @@ def _verified_retained_fingerprint(parameters, initialization, roots):
     return sorted(found.values(), key=lambda e: (e["owner_table_id"], e["role"], e["ordinal"], e["resource_id"]))
 
 
+def verify_linked_programs(document, film, model, lowered, extent, *, archive, sampled_remaining):
+    from point_shadow_shader_verify import verify_programs as verify_point_shadows
+    from retained_sampling_shader_verify import verify_programs as verify_retained_sampling
+
+    point = verify_point_shadows(film, lowered[3], lowered[5], model, extent, archive=archive)
+    sampled = verify_retained_sampling(document, film, model, lowered, extent, archive=archive,
+                                       remaining=sampled_remaining)
+    if point is not None and sampled is not None:
+        return {POINT_SHADOW_PROGRAMS: point, RETAINED_SAMPLING_PROGRAMS: sampled}
+    return point if point is not None else sampled
+
+
 def verify_film(target, root, profile, row, *, archive=None, sampled_remaining=900):
     import nw20_whole_film as whole
     import nwp_package as nwp
@@ -690,9 +704,10 @@ def verify_film(target, root, profile, row, *, archive=None, sampled_remaining=9
          "whole-film compiler report disagrees with independent source/package/PE")
     need(same(row, {"role": FILM_ROLE, "extent": profile["extent"], "shared_build": "shared-film-build",
                     "inbox_imports": pe_imports(directory / "nodewerk-player.exe")}), "whole-film delivery role differs")
-    from retained_sampling_shader_verify import verify_programs
+    # Descriptors and a source fingerprint do not authenticate actual.blob.
     lowered = resources, params, init, frame, signature, shaders, maximum
-    return verify_programs(document, film, model, lowered, extent, archive=archive, remaining=sampled_remaining)
+    return verify_linked_programs(document, film, model, lowered, extent, archive=archive,
+                                  sampled_remaining=sampled_remaining)
 
 
 def verify_build_facts(facts, plan, repo, *, native=False):
@@ -760,7 +775,7 @@ def verify(plan, identifier, root, repo=ROOT):
              "packaged derived graph differs from independent source regeneration")
     verify_build_facts(receipt["build_facts"], plan, repo, native=target["kind"] == "native")
     need(set(receipt["profiles"]) == {p["name"] for p in PROFILES}, "missing or unknown production resolution")
-    sampled_replays = {}
+    program_replays = {}
     remaining = 900
     with tempfile.TemporaryDirectory(prefix="production-reopen-") as temporary:
         scratch = owned_scratch_root(temporary)
@@ -772,17 +787,27 @@ def verify(plan, identifier, root, repo=ROOT):
                 verify_native(repo, plan, target, root, profile, row, work)
             else:
                 replay = verify_film(target, root, profile, row, sampled_remaining=remaining)
-                if replay is not None:
-                    sampled_replays[profile["name"]] = replay
-                    remaining -= replay["seconds"]
+                if replay is None:
+                    continue
+                if POINT_SHADOW_PROGRAMS in replay:
+                    by_role = replay
+                elif replay.get("format") == "nodewerk.point-shadow-program-replay":
+                    by_role = {POINT_SHADOW_PROGRAMS: replay}
+                else:
+                    by_role = {RETAINED_SAMPLING_PROGRAMS: replay}
+                for role, proof in by_role.items():
+                    program_replays.setdefault(role, {})[profile["name"]] = proof
+                    if role == RETAINED_SAMPLING_PROGRAMS:
+                        remaining -= proof["seconds"]
     # No mutable verification flag is injected into the download: publication
     # authorization comes from this separate successful job and freshness gate.
     result = {"role": ROLE, "plan": plan["id"], "target": identifier, "source": plan["source"],
             "run": plan["run"], "attempt": plan["attempt"], "receipt_sha256": members.sha(root / RECEIPT),
             "profiles": [p["name"] for p in PROFILES], "status": "offline-verified"}
-    if sampled_replays:
-        need(set(sampled_replays) == {p["name"] for p in PROFILES}, "incomplete sampled film profile inventory")
-        result["retained_sampling_programs"] = sampled_replays
+    if RETAINED_SAMPLING_PROGRAMS in program_replays:
+        need(set(program_replays[RETAINED_SAMPLING_PROGRAMS]) == {p["name"] for p in PROFILES},
+             "incomplete sampled film profile inventory")
+    result.update(program_replays)
     return result
 
 

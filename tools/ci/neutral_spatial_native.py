@@ -90,7 +90,8 @@ def execute(args, receipt):
     native.phase(receipt, "native-capture")
     deadline = time.monotonic() + native.remaining(CAPTURE_SECONDS)
     result = receipt["spatial"] = {"semantic_frames": {}}
-    readbacks = spatial.observe_neutral(reader, packages, out, receipt, deadline, native.capture_session,
+    capture = partial(native.capture_session, warp_only=plan.get("point_shadow_pair") is True)
+    readbacks = spatial.observe_neutral(reader, packages, out, receipt, deadline, capture,
                                        result, {}, frame_budget=FRAME_BUDGET)
     native.need(time.monotonic() <= deadline, "neutral capture phase exceeded budget")
     native.phase(receipt, "independent-negative")

@@ -240,6 +240,15 @@ def test_native_bunt_observer_rejects_invalid_pixels_and_events(tmp_path, monkey
         path.write_bytes(struct.pack("<4f", *bad) + black[16:])
         with pytest.raises(ValueError, match="nonfinite"):
             native.scan_capture(path)
+    path.write_bytes(struct.pack("<4f", 1.46525, 1.284418, 1.103586, 1) + black[16:])
+    assert native.scan_capture(path, linear_rgb=True)["maximum_rgb"] > 1.46
+    for bad in ((float("nan"), 0, 0, 1), (float("inf"), 0, 0, 1), (-.01, 0, 0, 1), (2, 1, 0, .5)):
+        path.write_bytes(struct.pack("<4f", *bad) + black[16:])
+        with pytest.raises(ValueError, match="nonfinite"):
+            native.scan_capture(path, linear_rgb=True)
+    for options in ({"linear_rgb": "yes"}, {"linear_rgb": True, "source_tick": 0}):
+        with pytest.raises(ValueError, match="normalized raster source"):
+            native.scan_capture(path, **options)
     path.write_bytes(black[:-1])
     with pytest.raises(ValueError, match="incomplete"):
         native.scan_capture(path)

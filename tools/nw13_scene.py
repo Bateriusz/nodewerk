@@ -278,6 +278,7 @@ class Scene:
     film_solid_surfaces: dict | None = None
     film_projected_surfaces: dict | None = None
     film_screen_layers: tuple = ()
+    film_point_shadow_casters: Any | None = None
 
     @cached_property
     def contiguous_shots(self):
