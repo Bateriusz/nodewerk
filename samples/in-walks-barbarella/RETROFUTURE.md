@@ -39,7 +39,13 @@ The opening uses the stock section loft for its built-up console shells and
 lower eyelid curves, ordinary solid CSG for the instrument face, and authored
 camera/object tracks. The current retained-material recipe is attractive for
 microvariation but is not assumed to be a drop-in for this solid film lane.
-Neither its scene-family contract nor the engine is modified here.
+A separate no-shipping feasibility control with a
+[solid-surface](../../docs/nw13-procedural-film.md) color-and-bump finish on
+static cockpit trim passed the stock source admission. It is not a
+skin technique: the present solid-material proof requires a supported
+static transform and the patterned route is incompatible with the
+optional DXR comparison. That finish is not in this candidate and the
+admission check is not hardware evidence. The engine is unchanged.
 
 **Scope of the checked-in evidence.** The new optical plate compares exact
 prior and current editable picture at the first film view and the portrait.

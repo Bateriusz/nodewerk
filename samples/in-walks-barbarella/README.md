@@ -23,7 +23,7 @@ Use the Windows x64 release SDK (MSVC, CMake/Ninja, Python and pinned **DXC 1.8.
 & .\build\in-walks-barbarella.exe
 ```
 
-This invokes the stock `nodewerkc.py export in-walks-barbarella.nwgraph <output>.exe`. No demo-specific executable, imported meshes, precomputed frames, source samples or network are needed for playback. The normal renderer is Common D3D12 FL12.0/SM6.0; DXR is not required. In CI, use the *Editable release samples* job on the published head and extract `in-walks-barbarella-fhd.zip`. The top-level EXE is independent; `editable/` contains the offline source project, and `receipt.json` binds the build, executable, source and score. Hosted asset/transport checks are not a physical RTX performance test.
+This invokes the stock `nodewerkc.py export in-walks-barbarella.nwgraph <output>.exe`. No demo-specific executable, imported meshes, precomputed frames, source samples or network are needed for playback. The normal renderer is Common D3D12 FL12.0/SM6.0; DXR is not required. When offered by the [current source-bound product route](../../docs/ci-routing.md), extract the selected, independently verified `in-walks-barbarella-fhd.zip`. PR Build is not an artifact qualification; the generic candidate, integration and current-main production routes have different scopes. An editable ZIP's top-level EXE is independent; `editable/` holds the offline project and `receipt.json` binds the build, executable, source and score. Hosted verification is not a physical RTX performance test.
 
 ## Ten chapters, one continuous edit
 
