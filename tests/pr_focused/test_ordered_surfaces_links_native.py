@@ -2,6 +2,7 @@
 from copy import deepcopy
 from dataclasses import replace
 from hashlib import sha256
+import ast
 import gzip
 import json
 from pathlib import Path
@@ -22,6 +23,68 @@ import ordered_surfaces_links_native as proof
 import ordered_surfaces_source_controls as controls
 import runner_budget
 from test_nw06_retained_wire import standalone
+
+
+def donor_boundaries():
+    # Execute the real donor/restoration expressions without running their
+    # surrounding Windows build/capture orchestration. Do not copy their logic:
+    # reverting either list to a tuple must fail this public-codec regression.
+    tree=ast.parse(Path(proof.__file__).read_text(encoding='utf-8'))
+    packages,=[node for node in tree.body if isinstance(node,ast.FunctionDef) and node.name=='packages']
+    changed,=[node.value for node in ast.walk(packages) if isinstance(node,ast.Assign)
+              and any(isinstance(target,ast.Name) and target.id=='changed' for target in node.targets)]
+    restore,=[node for node in ast.walk(tree) if isinstance(node,ast.Call)
+              and isinstance(node.func,ast.Name) and node.func.id=='need' and len(node.args)==2
+              and isinstance(node.args[1],ast.Constant)
+              and node.args[1].value=='donor changed additional package fields']
+    return tuple(compile(ast.Expression(node),proof.__file__,'eval') for node in (changed,restore))
+
+
+@pytest.fixture(scope='module')
+def donor_public_records():
+    # Structurally valid public records; synthetic DXIL is only a wire control.
+    # The author also replays these same expressions on the retained Windows
+    # source package and actual wrong-endpoint DXIL outside this portable test.
+    raw=proof.nwp.encode_package(standalone(document=controls.front_control()))
+    baseline=proof.nwp.decode_package(raw,allow_dev=False)
+    shader,=[row for row in baseline.shaders if row.shader_id==607]
+    blob=bytearray(shader.blob);blob[-4:]=struct.pack('<I',1)
+    assert bytes(blob)!=shader.blob
+    return raw,baseline,bytes(blob),donor_boundaries()
+
+
+def test_executable_donor_public_roundtrip_and_exact_restoration(donor_public_records):
+    original,baseline,blob,(create,restore)=donor_public_records
+    changed=eval(create,{**vars(proof),'model':baseline,'result':dict(blob=blob)})
+    raw=proof.nwp.encode_package(changed)
+    decoded=proof.nwp.decode_package(raw,allow_dev=False)
+    assert type(changed.shaders) is list and decoded==changed
+    assert raw!=original and proof.nwp.encode_package(decoded)==raw
+    assert [s.shader_id for s,b in zip(decoded.shaders,baseline.shaders,strict=True) if s!=b]==[607]
+    eval(restore,{**vars(proof),'model':decoded,'baseline':baseline})
+    restored=replace(decoded,shaders=[replace(s,blob=b.blob) if s.shader_id==607 else s
+                                     for s,b in zip(decoded.shaders,baseline.shaders,strict=True)])
+    assert restored==baseline and proof.nwp.encode_package(restored)==original
+    # Public model equality intentionally distinguishes unsupported container
+    # representation even when its encoded package happens to be identical.
+    wrong_type=replace(changed,shaders=tuple(changed.shaders))
+    assert wrong_type!=decoded and proof.nwp.encode_package(wrong_type)==raw
+
+
+@pytest.mark.parametrize('poison',['other-program','compiler-identity'])
+def test_donor_restoration_rejects_additional_public_package_changes(donor_public_records,poison):
+    _,baseline,blob,(create,restore)=donor_public_records
+    changed=eval(create,{**vars(proof),'model':baseline,'result':dict(blob=blob)})
+    if poison=='other-program':
+        other=next(s.shader_id for s in changed.shaders if s.shader_id!=607 and s.target=='cs_6_0')
+        changed=replace(changed,shaders=[replace(s,blob=blob) if s.shader_id==other else s for s in changed.shaders])
+    else:
+        capability=replace(changed.capability,compiler_fingerprint='sha256:v1:'+'f'*64)
+        changed=replace(changed,capability=replace(capability,profile_fingerprint=capability.computed_profile_fingerprint()))
+    decoded=proof.nwp.decode_package(proof.nwp.encode_package(changed),allow_dev=False)
+    assert decoded==changed
+    with pytest.raises(ValueError,match='donor changed additional package fields'):
+        eval(restore,{**vars(proof),'model':decoded,'baseline':baseline})
 
 
 @pytest.fixture

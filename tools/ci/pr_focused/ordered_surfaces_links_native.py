@@ -687,7 +687,7 @@ def packages(scratch,cutoff):
     generated,=[r.generated for r in retained.lower_program(authored).shaders if r.shader_id==607]
     result=work.call('compile executable wrong-endpoint donor',compiler.compile_generated_shader,generated,
         donor/'output.dxil',dxc_executable=tools['dxc']['path'])
-    changed=replace(model,shaders=tuple(replace(s,blob=result['blob']) if s.shader_id==607 else s for s in model.shaders))
+    changed=replace(model,shaders=[replace(s,blob=result['blob']) if s.shader_id==607 else s for s in model.shaders])
     raw=nwp.encode_package(changed)
     need(nwp.decode_package(raw,allow_dev=False)==changed,'structurally invalid executable donor')
     (donor/'scene.nwp').write_bytes(raw)
@@ -976,8 +976,8 @@ def receive_worker(evidence,focused_receipt,expected,scratch,archive,original,cu
                 else:
                     raise ValueError('executable wrong endpoint inherited baseline source approval')
                 baseline = nwp.decode_package((evidence/'packages/direct-1080p/scene.nwp').read_bytes(),allow_dev=False)
-                need(replace(model,shaders=tuple(replace(s,blob=b.blob) if s.shader_id == 607 else s
-                    for s,b in zip(model.shaders,baseline.shaders,strict=True))) == baseline,'donor changed additional package fields')
+                need(replace(model,shaders=[replace(s,blob=b.blob) if s.shader_id == 607 else s
+                    for s,b in zip(model.shaders,baseline.shaders,strict=True)]) == baseline,'donor changed additional package fields')
             else:
                 for actual,want in zip(model.shaders,generated,strict=True):
                     verified = verify_program(want,actual.blob)
