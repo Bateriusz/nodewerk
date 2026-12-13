@@ -566,7 +566,9 @@ def test_frozen_reader_retains_bounded_draw_metadata_only_with_indexed_feature(t
     from test_nw06_retained_sampled_wire import sampled_document, maximum_rows_document
     cases = (standalone(), standalone(document=single_receiver_graph()),
              standalone(document=clothing_graph()), standalone(document=sampled_document()),
-             standalone(document=maximum_rows_document()), standalone(document=sampled_document("neutral-raw")))
+             standalone(document=maximum_rows_document()),
+             standalone(document=compiler.load_graph(
+                 ROOT / "fixtures/nw06/retained-sampled-recipe/neutral-raw.nwgraph")))
     src = tmp_path / "frozen.cpp"
     src.write_text(r'''
 #include "package/nwp_format.h"
