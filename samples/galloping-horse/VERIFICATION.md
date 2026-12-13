@@ -81,11 +81,26 @@ cue from each encoded package when DXC is enabled. On the exact
 the package scene table changed from `934ec10af6980df77b943ef8fbbe1285beeb744d54588f32380dca8dfbf2d37b`
 to `c54293553d9245fb7b98db08337089e48ec62fc102fc7f98c297ace6e98b45b4` after
 editing. The verified score and end tick were unchanged.
-See the [edit receipt from that qualification](evidence/studio-edit.json) and the [locomotion
-receipt](evidence/locomotion.json). Reproduce with
-`python samples/galloping-horse/verify_edit.py --dxc <pinned-dxc>`.
-These development measurements used Linux DXC with the qualified diagnostic
-setting described above, not the Windows publishing toolchain.
+The current [Studio edit receipt](evidence/studio-edit.json) reruns the same
+four edits on merged [NW-35](https://github.com/Bateriusz/nodewerk/pull/99),
+engine `c3555618f4ceec5bbefaea2c68ebc5fab5bd1002`. The two native
+scene tables hash to `256a1e032efeadee33abadad256912202da0c0b30b644d7e5887d4cda46044ec`
+before and `809a2bdcb4e1966c6ed5d7f2d6e2e4435531223f4aed35cacf21e8fe1ebf91e7` after.
+The full native packages and visual semantics differ; the score and
+11,717,632-frame exclusive endpoint do not. Reproduce in a disposable staged
+copy with `python samples/galloping-horse/verify_edit.py --dxc <pinned-dxc>`.
+The checked receipt is local Linux DXC evidence, not a hosted Windows or physical RTX run.
+
+The [previous Windows archive verdict](https://github.com/Bateriusz/nodewerk/actions/runs/47638816058/job/146050897788)
+correctly rejected the earlier sample at its strict scene-table check. The
+first Windows and Linux scene tables differed by six bytes across two
+zero-roll static inverse coefficients. The original Windows executable
+still fails that strict comparison when read as package data. On the merged
+engine, both coefficients are exact positive zero; an independent source
+re-lowering matches the entire corrected native scene table. The film graph,
+animation, captures and soundtrack were not changed for this requalification.
+Use only an artifact qualified by the current exact Windows producer and
+independent Linux verdict.
 
 ## Visual evidence and limits
 
