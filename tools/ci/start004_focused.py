@@ -28,6 +28,7 @@ SOURCE_INPUTS = ("samples/candytron", "fixtures/nw06/section-surface",
 PREFLIGHT_SECONDS, SETUP_SECONDS, HISTORY_SECONDS, ACTOR_SECONDS = 150, 150, 390, 420
 RELEASE_SETUP_SECONDS, STUDIO_SECONDS = 210, 690
 HISTORY_BYTES, RETAINED_ACTOR_BYTES = 696827904, 100122624
+ACTOR_RECEIVE_SECONDS, REPLAY_TOOL_SECONDS = 600, 90
 
 
 def need(condition, message):
@@ -73,6 +74,11 @@ def digest_environment(identity, helper, digest):
             "NW_CI_SHARED_DIGEST_SOURCE": identity["source_sha"]}
 
 
+def run_focused_command(work, terminal, arguments, *, log, env):
+    setup.setup_command(work, terminal, arguments, cwd=ROOT, log=log, env=env,
+                        timeout=work.remaining("launch " + log.stem))
+
+
 def run_actor():
     context = selected_context(ACTOR_SELECTOR)
     out = evidence_root("start004-actor")
@@ -96,7 +102,7 @@ def run_actor():
             terminal = setup.guard.Deadline(started + limit, phase + " focused retirement")
             work = setup.guard.Deadline(started + limit - reserve, phase + " focused command")
             args = [sys.executable, module.__file__, *common, *options, "--out", out / phase]
-            setup.setup_command(work, terminal, args, cwd=ROOT, log=out / (phase + ".log"), env=env)
+            run_focused_command(work, terminal, args, log=out / (phase + ".log"), env=env)
             receipt = setup.read(out / phase / "receipt.json")
             need(receipt["status"] == "passed" and receipt["actions"] == context, "failed or foreign " + phase)
             record[phase + "_seconds"] = time.monotonic() - started
@@ -213,9 +219,27 @@ def verify_historical_frames(directory, receipt):
     need(size == HISTORY_BYTES and comparisons == receipt["comparisons"], "wrong historical retained-frame evidence")
 
 
-def verify_actor_programs(root, previous, old, new):
+def verify_actor_role(replay, ordinal, generated, actual, proof, slot, recorded):
     from raster_shader_verify import layout, program
 
+    need(actual == (proof / f"raster-{slot}.dxil").read_bytes() == (proof / "actual.dxil").read_bytes(),
+         "recorded Windows replay differs from exact package role")
+    need((proof / f"raster-{slot}.hlsl").read_text(encoding="utf-8") == generated.hlsl, "replayed Windows HLSL differs")
+    _, shader_digest = layout(actual, generated.target)
+    dumped = (proof / "dump.txt").read_bytes().replace(b"\r\n", b"\n").split(b"\n", 1)[1]
+    checked = program(dumped, "windows", shader_digest, entry=generated.entry_point, target=generated.target,
+                      group=generated.thread_group, family=generated.family)
+    need(recorded == {"hlsl_sha256": generated.hlsl_sha256, "windows_dxil_sha256": historical.sha(actual),
+                      "checked_ir_sha256": historical.sha(checked), "entry": generated.entry_point,
+                      "target": generated.target}, "wrong recorded Windows role receipt")
+    independent = replay.verify(hlsl=generated.hlsl, slot=ordinal, actual_dxil=actual, entry_point=generated.entry_point,
+                                target=generated.target, thread_group=generated.thread_group, family=generated.family)
+    need(independent["windows_dxil_sha256"] == recorded["windows_dxil_sha256"] and
+         independent["canonical_ir_sha256"] == recorded["checked_ir_sha256"],
+         "independent actor program replay differs from the Windows role receipt")
+
+
+def verify_actor_programs(root, previous, old, new, replay):
     originals = historical.authenticated_sources()
     current = actor.current_sources(originals)
     source = root / "source"
@@ -252,6 +276,7 @@ def verify_actor_programs(root, previous, old, new):
                                  live_film[:28] + live_film[86:], live_model.shaders[:28] + live_model.shaders[86:]) == 77,
          "actor linked role correspondence differs")
     changed, _ = actor.changed_role(leaves["a"], leaves["c"], "RasterSectionCS")
+    ordinal = 0
     for role, folder, slots in (("a", "replay-a", range(1, 26)), ("c", "replay-c", (changed,)),
                                 ("actor_direct", "replay-live", range(1, 59))):
         need(set(new["windows_roles"][role]) == {str(slot) for slot in slots}, "wrong fresh replay inventory")
@@ -259,16 +284,8 @@ def verify_actor_programs(root, previous, old, new):
             generated = leaves[role].shaders[slot-1].generated
             proof = root / folder / f"role-{slot}"
             actual = models[role].shaders[slot-1].blob
-            need(actual == (proof / f"raster-{slot}.dxil").read_bytes() == (proof / "actual.dxil").read_bytes(),
-                 "recorded Windows replay differs from exact package role")
-            need((proof / f"raster-{slot}.hlsl").read_text(encoding="utf-8") == generated.hlsl, "replayed Windows HLSL differs")
-            _, shader_digest = layout(actual, generated.target)
-            dumped = (proof / "dump.txt").read_bytes().replace(b"\r\n", b"\n").split(b"\n", 1)[1]
-            checked = program(dumped, "windows", shader_digest, entry=generated.entry_point, target=generated.target,
-                              group=generated.thread_group, family=generated.family)
-            need(new["windows_roles"][role][str(slot)] == {"hlsl_sha256": generated.hlsl_sha256,
-                "windows_dxil_sha256": historical.sha(actual), "checked_ir_sha256": historical.sha(checked),
-                "entry": generated.entry_point, "target": generated.target}, "wrong recorded Windows role receipt")
+            verify_actor_role(replay, ordinal, generated, actual, proof, slot, new["windows_roles"][role][str(slot)])
+            ordinal += 1
     for slot, role in enumerate(leaves["a"].shaders, 1):
         if slot != changed:
             other = leaves["c"].shaders[slot-1]
@@ -276,10 +293,17 @@ def verify_actor_programs(root, previous, old, new):
                  models["a"].shaders[slot-1].blob == models["c"].shaders[slot-1].blob, "nonselected neutral role changed")
 
 
-def receive_actor(root, focused_receipt, expected):
+def receive_actor(root, focused_receipt, expected, archive):
+    from raster_shader_verify import RasterShaderReplay
+    from solid_surface_shader_verify import SolidSurfaceReplay
+
+    started = time.monotonic()
+    terminal = setup.guard.Deadline(started + ACTOR_RECEIVE_SECONDS, "independent focused actor receipt")
     root = root.resolve(strict=True)
-    context = setup.receive(root, focused_receipt, ACTOR_ROLE, ACTOR_SELECTOR, expected)
-    bound, _ = setup.verify_setup(root / "reader", context, extra_inputs=SOURCE_INPUTS, setup_seconds=SETUP_SECONDS)
+    context = terminal.call("authenticate actor payload", setup.receive, root, focused_receipt,
+                            ACTOR_ROLE, ACTOR_SELECTOR, expected)
+    bound, _ = terminal.call("authenticate actor tools", setup.verify_setup, root / "reader", context,
+                             extra_inputs=SOURCE_INPUTS, setup_seconds=SETUP_SECONDS)
     old, new = (setup.read(root / phase / "receipt.json") for phase in ("historical", "actor"))
     run = setup.read(root / "receipt.json")
     need(run["status"] == "passed" and run["identity"] == context and run["phase"] == "complete" and
@@ -292,13 +316,24 @@ def receive_actor(root, focused_receipt, expected):
              row["dxc_sha256"] == bound["tools"]["dxc"]["sha256"], "foreign actor observation receipt")
     need(old["adapter"] == new["adapter"] and new["historical_receipt_sha256"] ==
          capture.filehash(root / "historical/receipt.json"), "historical/native observation handoff differs")
-    verify_historical_frames(root / "historical", old)
+    terminal.call("recheck historical frames", verify_historical_frames, root / "historical", old)
     inventory = setup.read(root / "actor" / actor.INVENTORY)
-    need(inventory["files"] == actor.evidence_inventory(root / "actor", time.monotonic() + 120), "wrong actor command evidence seal")
-    verify_actor_frames(root / "actor", new)
-    verify_actor_programs(root / "actor", root / "historical", old, new)
+    need(inventory["files"] == actor.evidence_inventory(root / "actor", min(terminal.expires, time.monotonic() + 120)),
+         "wrong actor command evidence seal")
+    terminal.call("recheck actor frames", verify_actor_frames, root / "actor", new)
+    # The pinned replay tool retires each Linux child within 90 seconds.
+    work = setup.guard.Deadline(terminal.expires - REPLAY_TOOL_SECONDS, "independent actor program replay")
+    with SolidSurfaceReplay(archive=archive) as tooling:
+        tooling._run = partial(work.call, "run pinned DXC or validator", tooling._run)
+        work.call("replay 84 exact actor slots", verify_actor_programs, root / "actor", root / "historical",
+                  old, new, RasterShaderReplay(tooling))
+        metrics = tooling.metrics()
+    need(metrics["matched_slots"] == 84, "wrong independent actor program inventory")
+    terminal.remaining("finish independent actor replay")
     return {"identity": context, "status": "passed", "historical_frames": historical.FRAME_LIMIT,
-            "actor_frames": actor.FRAME_LIMIT, "actor_replayed_roles": 84}
+            "actor_frames": actor.FRAME_LIMIT, "actor_replayed_roles": metrics["matched_slots"],
+            "actor_expected_compiles": metrics["distinct_compiles"],
+            "receive_seconds": time.monotonic() - started}
 
 
 def release_setup(out, scratch, context):
@@ -354,7 +389,7 @@ def run_studio():
         work = setup.guard.Deadline(terminal.expires - 20, "focused Studio export")
         record["phase"] = "Studio and finished artifact"
         args = [sys.executable, __file__, "studio-child", private / "edit-and-export", out / "candidate"]
-        setup.setup_command(work, terminal, args, cwd=ROOT, log=out / "studio.log", env=env)
+        run_focused_command(work, terminal, args, log=out / "studio.log", env=env)
         setup.guard.verify_tools(identities, work)
         terminal.call("retire private release inputs", scratch.cleanup)
         need(not Path(scratch.name).exists(), "private Studio release root did not retire")
@@ -440,8 +475,7 @@ def main():
         verify.add_argument("--base", required=True)
         verify.add_argument("--pr", required=True, type=int)
         verify.add_argument("--ref", required=True)
-        if name == "verify-studio":
-            verify.add_argument("--dxc-archive", required=True, type=Path)
+        verify.add_argument("--dxc-archive", required=True, type=Path)
     args = parser.parse_args()
     if args.mode == "studio-child":
         studio_child(args.work, args.candidate)
@@ -450,7 +484,7 @@ def main():
                 "source_sha": args.source, "head_sha": args.source, "base_sha": args.base,
                 "pr_number": args.pr, "source_ref": args.ref}
     if args.mode == "verify-actor":
-        receipt = receive_actor(args.evidence, args.focused_receipt, identity)
+        receipt = receive_actor(args.evidence, args.focused_receipt, identity, args.dxc_archive)
     else:
         receipt = receive_studio(args.evidence, args.focused_receipt, identity, args.dxc_archive)
     print(json.dumps(receipt, indent=2, sort_keys=True))

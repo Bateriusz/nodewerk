@@ -539,3 +539,65 @@ def test_actor_focused_receiver_checks_retained_paths_and_frame_bytes(tmp_path):
     row["path"] = "control/../control/first.rgba32f"
     with pytest.raises(ValueError, match="foreign or reused retained frame path"):
         list(focused.retained_frames(tmp_path, sessions, {"control": (2, 2)}, {"control": (5,)}))
+
+
+def test_actor_focused_commands_use_each_work_deadline(tmp_path, monkeypatch):
+    import start004_focused as focused
+
+    monkeypatch.setattr(time, "monotonic", lambda: 10)
+    remaining = []
+
+    class Process:
+        def wait(self, *, timeout):
+            remaining.append(timeout)
+            return 0
+
+        def poll(self):
+            return 0
+
+    monkeypatch.setattr(subprocess, "Popen", lambda *args, **kwargs: Process())
+    for name, limit, reserve in (("historical", focused.HISTORY_SECONDS, 10),
+                                 ("actor", focused.ACTOR_SECONDS, 30), ("studio", focused.STUDIO_SECONDS, 20)):
+        terminal = focused.setup.guard.Deadline(10 + limit, name)
+        work = focused.setup.guard.Deadline(terminal.expires - reserve, name)
+        focused.run_focused_command(work, terminal, ["test-child"], log=tmp_path / f"{name}.log", env={})
+    assert remaining == [380, 390, 670]
+
+
+def test_actor_focused_receiver_compares_actual_program_to_source(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    import raster_shader_verify as shader
+    import start004_focused as focused
+
+    generated = SimpleNamespace(hlsl="authored actor HLSL", hlsl_sha256="source-sha", entry_point="RasterSectionCS",
+                                target="cs_6_0", thread_group=(64, 1, 1), family="source family")
+    normalized = b"typed disassembly from the producer"
+    monkeypatch.setattr(shader, "layout", lambda actual, target: ((), b"checked hash"))
+    monkeypatch.setattr(shader, "program", lambda *args, **kwargs: normalized)
+    (tmp_path / "raster-3.hlsl").write_text(generated.hlsl, encoding="utf-8")
+    (tmp_path / "dump.txt").write_bytes(b"command\r\n" + normalized)
+    calls = []
+
+    def compare(**kwargs):
+        calls.append(kwargs)
+        if kwargs["actual_dxil"] != b"selected":
+            raise ValueError("sealed RasterSectionCS differs from independently compiled program")
+        return {"windows_dxil_sha256": focused.historical.sha(b"selected"),
+                "canonical_ir_sha256": focused.historical.sha(normalized)}
+
+    for actual in (b"selected", b"same-entry donor"):
+        for filename in ("raster-3.dxil", "actual.dxil"):
+            (tmp_path / filename).write_bytes(actual)
+        recorded = {"hlsl_sha256": generated.hlsl_sha256, "windows_dxil_sha256": focused.historical.sha(actual),
+                    "checked_ir_sha256": focused.historical.sha(normalized), "entry": generated.entry_point,
+                    "target": generated.target}
+        comparison = SimpleNamespace(verify=compare)
+        if actual == b"selected":
+            focused.verify_actor_role(comparison, 31, generated, actual, tmp_path, 3, recorded)
+        else:
+            with pytest.raises(ValueError, match="differs from independently compiled program"):
+                focused.verify_actor_role(comparison, 31, generated, actual, tmp_path, 3, recorded)
+    assert calls == [dict(hlsl=generated.hlsl, slot=31, actual_dxil=actual, entry_point=generated.entry_point,
+                          target=generated.target, thread_group=generated.thread_group, family=generated.family)
+                     for actual in (b"selected", b"same-entry donor")]
