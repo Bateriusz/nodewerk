@@ -448,14 +448,16 @@ def test_nw20_ci_builds_one_package_and_authenticates_the_same_executable():
     assert "foreach ($renderProfile in $selected.profiles)" in current and " --verify-assets" in current
     for role in ("1080p","1440p","2160p"):
         name=f"name: the-cube-{role}-"+"${{ fromJSON(needs.plan.outputs.plan).revision }}"
-        assert name in current and name in verdict
+        assert name in current and name.replace(
+            "fromJSON(needs.plan.outputs.plan)", "fromJSON(needs.plan.outputs.plan || '{}')") in verdict
         assert f"payload.py seal cube-player-{role} build/cube-delivery-{role}" in current
         assert f"payload.py verify cube-player-{role} build/delivered-profiles/{role}" in verdict
         assert f"needs.windows-production.outputs.cube{role}" in verdict
     assert "cube_delivery.py verify-set --root build/delivered-profiles" in verdict
     assert "--verify-assets" in section and "tools/ci/cube_delivery.py stage" in section
     assert "payload.py seal cube-player" in section
-    assert all("name: the-cube-${{ fromJSON(needs.plan.outputs.plan).revision }}" in value for value in (section,verdict))
+    assert "name: the-cube-${{ fromJSON(needs.plan.outputs.plan).revision }}" in section
+    assert "name: the-cube-${{ fromJSON(needs.plan.outputs.plan || '{}').revision }}" in verdict
     assert verdict.index("product_plan.py verdict")<verdict.index("actions/download-artifact")<verdict.index("payload.py verify cube-player")<verdict.index("cube_delivery.py verify")
 
 
@@ -526,6 +528,12 @@ def test_nw23_comparison_is_one_shared_link_and_one_scoped_bundle(tmp_path):
     early=verdict.split("    - name: Reject a failed planner before any plan-dependent checkout\n",1)[1].split(
         "    - uses: actions/checkout",1)[0]
     assert "fromJSON" not in early
+    # Actions may expand later step names and environment expressions even
+    # after this shell step fails. A missing planner output must never reach
+    # fromJSON as an empty string; the explicit failure above remains red.
+    verdict_job=verdict.split("\n  candidate-delivery-receipt:\n",1)[0]
+    assert "fromJSON(needs.plan.outputs.plan)" not in verdict_job
+    assert "fromJSON(needs.plan.outputs.plan || '{}')" in verdict_job
     command=early.split("      run: |\n",1)[1]
     command="\n".join(line[8:] for line in command.splitlines())
     shim=tmp_path/"gh"
@@ -613,7 +621,7 @@ def test_nw23_immutable_single_id_is_extracted_to_the_verifier_root(job,producer
         assert "require-job --job windows-production" in steps[index-1]
         assert f"verify-input --inputs {directory}" in steps[index+1]
     else:
-        scope="      if: fromJSON(needs.plan.outputs.plan).jobs['windows-nw23-proof']\n"
+        scope="      if: fromJSON(needs.plan.outputs.plan || '{}').jobs['windows-nw23-proof']\n"
         assert scope in download and scope in steps[index+1]
         assert any("product_plan.py verdict" in previous for previous in steps[:index])
 

@@ -37,7 +37,6 @@ jobs:
         EXPECTED_SOURCE: ${{ inputs.source }}
         EXPECTED_PR: ${{ inputs.pr }}
         SELECTED_RUNNER: ${{ inputs.runner }}
-        FOCUSED_TESTS_JSON: ${{ inputs.tests }}
       with:
         script: |
           core.setOutput('started', String(Date.now()));
@@ -58,19 +57,10 @@ jobs:
             source_sha: source, source_ref: context.ref, pr_number: pr.number,
             head_sha: pr.head.sha, base_sha: pr.base.sha,
             run_id: String(context.runId), run_attempt: process.env.GITHUB_RUN_ATTEMPT}));
-          let selected;
-          try {
-            selected = JSON.parse(process.env.FOCUSED_TESTS_JSON);
-          } catch (error) {
-            // The selection step reports invalid JSON. Its failure keeps the upload default.
-            if (!(error instanceof SyntaxError)) throw error;
-          }
-          core.setOutput('include_hidden_files', process.env.SELECTED_RUNNER === 'windows' &&
-            Array.isArray(selected) && selected.length === 1 &&
-            selected[0] === 'tests/test_nw06_raster_spatial_source.py::test_real_windows_spatial_studio_export_and_native_reader');
     - uses: actions/checkout@v4
       with:
         ref: ${{ github.sha }}
+        fetch-depth: 0
         persist-credentials: false
     - uses: actions/setup-python@v5
       with:
@@ -81,22 +71,34 @@ jobs:
         FOCUSED_TESTS_JSON: ${{ inputs.tests }}
         NW_CI_CONTEXT: ${{ steps.authorize.outputs.identity }}
       run: python tools/ci/development.py select --tests-json "$FOCUSED_TESTS_JSON"
+    - name: Install pinned focused test runner
+      run: python -m pip install -r ci/portable-pytest-requirements.txt
+    - name: Classify reviewed workload before native setup
+      id: workload
+      shell: bash
+      env:
+        FOCUSED_TESTS_JSON: ${{ inputs.tests }}
+        NW_CI_CONTEXT: ${{ steps.authorize.outputs.identity }}
+        SELECTED_RUNNER: ${{ inputs.runner }}
+      run: python tools/ci/development.py classify --tests-json "$FOCUSED_TESTS_JSON" --runner "$SELECTED_RUNNER"
     - uses: ./.github/actions/windows-build
-      if: inputs.runner == 'windows'
-    - name: Install the Windows serial test runner
-      if: inputs.runner == 'windows'
-      run: python -m pip install pytest
+      if: inputs.runner == 'windows' && steps.workload.outputs.mode != 'isolated-cpu' && steps.workload.outputs.mode != 'isolated-harness'
     - name: Execute only the explicitly selected Windows tests
-      if: inputs.runner == 'windows'
+      if: inputs.runner == 'windows' && steps.workload.outputs.mode == 'native-serial'
       shell: pwsh
       env:
         FOCUSED_TESTS_JSON: ${{ inputs.tests }}
         NW_CI_CONTEXT: ${{ steps.authorize.outputs.identity }}
         NW_CI_FOCUSED_STARTED_MS: ${{ steps.authorize.outputs.started }}
       run: python tools/ci/development.py focused --tests-json "$env:FOCUSED_TESTS_JSON" --output build/pr-focused
-    - name: Install the pinned Linux test runner
-      if: inputs.runner == 'ubuntu'
-      run: python -m pip install -r ci/portable-pytest-requirements.txt
+    - name: Execute reviewed isolated Windows workload with audited workers
+      if: inputs.runner == 'windows' && (steps.workload.outputs.mode == 'isolated-cpu' || steps.workload.outputs.mode == 'isolated-native' || steps.workload.outputs.mode == 'isolated-harness')
+      shell: pwsh
+      env:
+        FOCUSED_TESTS_JSON: ${{ inputs.tests }}
+        NW_CI_CONTEXT: ${{ steps.authorize.outputs.identity }}
+        NW_CI_FOCUSED_STARTED_MS: ${{ steps.authorize.outputs.started }}
+      run: python tools/ci/development.py focused --hosted-workers --tests-json "$env:FOCUSED_TESTS_JSON" --output build/pr-focused
     - name: Execute only the explicitly selected Linux tests
       if: inputs.runner == 'ubuntu'
       shell: bash
@@ -104,19 +106,26 @@ jobs:
         FOCUSED_TESTS_JSON: ${{ inputs.tests }}
         NW_CI_CONTEXT: ${{ steps.authorize.outputs.identity }}
       run: python tools/ci/development.py focused --hosted-workers --tests-json "$FOCUSED_TESTS_JSON" --output build/pr-focused
+    - name: Validate focused artifact paths before publication
+      if: always() && inputs.runner == 'windows' && steps.authorize.outcome == 'success'
+      id: focused_evidence
+      env:
+        NW_CI_CONTEXT: ${{ steps.authorize.outputs.identity }}
+      run: python tools/ci/development.py validate-evidence --output build/pr-focused
     - name: Retain selected Windows collection and outcomes
-      if: always() && inputs.runner == 'windows'
-      timeout-minutes: ${{ contains(inputs.tests, 'tests/test_ci_start004_actor_journal.py::test_live_start004_actor_windows') && 1 || 2 }}
+      if: always() && inputs.runner == 'windows' && steps.focused_evidence.outcome == 'success'
+      timeout-minutes: 3
       uses: actions/upload-artifact@v4
       with:
         name: focused-tests-${{ inputs.pr }}-${{ github.sha }}-${{ github.run_attempt }}
         path: |
           build/pr-focused/focused-receipt.json
+          build/pr-focused/workers/audit.json
+          build/pr-focused/workers/junit.xml
           build/pr-focused/evidence/
           !build/pr-focused/evidence/**/.git
           !build/pr-focused/evidence/**/.git/**
-        # Sealed editable source can contain tracked files such as .gitattributes.
-        include-hidden-files: ${{ steps.authorize.outputs.include_hidden_files == 'true' }}
+        include-hidden-files: true
         if-no-files-found: warn
         retention-days: 7
     - name: Retain selected Linux collection and outcomes

@@ -1,8 +1,10 @@
 # Nodewerk CI design contract and lessons
 
-This contract applies before designing, changing, or reviewing any nodewerk CI
-workflow. The unified adaptive policy supersedes conflicting historical
-scheduling and demo-gate examples; historical evidence is not rewritten.
+This is the controlling technical contract for designing, changing or reviewing
+any Nodewerk CI-facing validation, including a test or proof added to an
+existing workflow. The unified adaptive policy and NW-56 governance supersede
+conflicting historical scheduling and demo-gate examples; historical evidence
+is not rewritten. The engineering process owns authorization and review.
 Follow the [preflight checklist](preflight.md), the
 [impact map](../../ci/impact-map.v1.json), the
 [test ownership catalog](../../ci/test-ownership.v1.json), and
@@ -51,9 +53,14 @@ the explicit extent projection, reopen and re-lower every delivered profile,
 and verify source/package/PE closure before publication. Keep the new
 `production-distribution.v2` shipping role separate from historical FHD
 qualification. Check that the selected source is still current main before
-publishing, scope duplicate-attempt cancellation to the same source/demo so a
-stale rerun cannot cancel newer main work, retain independently verified peers if a
-different demo fails, and leave the overall failed run red. Offline shipping
+transferring inputs, starting expensive verification and publishing. Scope
+workflow concurrency to the source and shard concurrency to source/demo.
+After exact current-main and merged-PR admission, retire only older active
+production push run numbers of the same workflow/main branch (reruns retain
+their original number). Recheck freshness before cancellation; never cancel a
+newer push or use global cross-source concurrency. Retain independently
+verified peers if a different demo fails, and leave the overall failed run red.
+Offline shipping
 does not claim visual fidelity, audible synchronization or hardware performance.
 
 Preserve the current hash-verified portable tool cache and exact preinstalled
@@ -69,33 +76,74 @@ separate scheduling decision, never the number of vCPUs on one VM.
 
 ### CI design and change admission
 
-CI is shared infrastructure and must minimize time to trustworthy evidence,
-not maximize the number of jobs or checks. Follow the engineering process
-high-risk route for changes to workflows, coverage, ownership, resource
-policy, deadlines or evidence.
+CI is shared infrastructure and must minimize time to trustworthy evidence
+and total runner work, not maximize the number of jobs or checks.
 
-Before adding or changing any job, step, test or transfer, audit all affected
-automatic and explicit routes and actual first-failure/phase timings. Identify
-its distinct reusable engine or shipping-integrity claim, inputs, output,
-owner and downstream consumers. Reuse existing owners, scripts, reusable
-workflows and shared command definitions instead of copying logic. Perform
-the same checkout, setup, compiler/link, test or proof only once where the
-inputs, semantics and evidence role are identical. A deliberate independent
-build, negative control or separately authenticated role is not redundant.
-Reuse immutable verified artifacts, not foreign CMake state, object trees,
-mutable build caches, previous-head or previous-attempt proof.
+**Controlling rule: design independent CI work to run in parallel at the
+earliest safe point. Justify every material retained serialization by a real
+dependency, resource bound or isolation/evidence contract.** This applies to
+workflows, jobs, steps and runner placement, and equally to operations inside
+scripts and subprocesses, CMake/Ninja target graphs, compiler and LTCG/link
+threads, shader/package compilation, parameterized tests, setup and multi-stage
+proofs inside a single pytest node. This rule covers all affected current-source
+automatic and manual routes, including diagnostic, qualification, RTX and
+postmerge production work. Trace reusable workflow inputs to actual commands:
+a delivery profile defines selected evidence, not an exemption from adaptive
+scheduling. Legacy execution is retained only where required for compatible
+older sources or historical contracts, or justified by actual isolation and
+dependencies. A serial fallback for unclassified work is safe containment,
+not permission to stop designing an isolated solution.
+Do not parallelize ordered state transitions, independent reproducibility
+arms through a shared mutable cache, or contentious WARP captures on one host.
 
-Parallelize independent work at the earliest safe point; do not serialize
-unrelated jobs through a broad barrier. Split an owner only when its work
-is independent and the expected critical-path benefit justifies provisioning,
-queue and transfer cost. Every selected mandatory test executes exactly once,
-apart from explicitly distinct predicates/arms; collection is not execution.
-Do not add per-demo or per-task workflows, a permanent benchmark matrix,
-duplicate diagnostic lanes, or broad new tests merely to debug a failure.
-Use the existing focused/diagnostic/qualification interfaces and attempt
-report. Where analysis justifies the target solution, implement a coherent
-design rather than accumulating overlapping experimental workflows; record
-unproved assumptions and verify them on the actual hosted graph.
+Before adding or changing CI-facing validation, including an otherwise
+Standard task, the author and coordinator must inspect the current shared
+mechanisms and [focused-test reference and qualification status](#focused-test-reference-and-qualification-status).
+Consult the actual implementation on the current base, not an old PR snippet.
+Record a proportionate dependency/resource/reuse analysis in the existing task
+design or acceptance note. An ordinary regression using an existing isolated
+route needs only a short justification; no new governance review is imposed.
+Changes to CI architecture, ownership, scheduling, resource policy, required
+coverage, evidence contracts or governance follow the engineering process
+High-risk route, with independent review and coordinated single-writer
+ownership of shared files.
+
+Audit affected automatic and explicit routes, first-failure and phase timings,
+and identify each distinct reusable claim, input, output, owner and consumer.
+Remove avoidable setup, build/link, shader, test and transfer duplication
+before increasing concurrency. Reuse shared command definitions, the
+minimum pinned toolchain, compatible build targets/configurations, verified
+immutable same-attempt inputs and reviewed evidence transfers. A genuinely
+independent build, negative control or authenticated proof role is not
+redundant. Never share foreign CMake/object trees, concurrently write a
+mutable cache, or reuse previous-head or previous-attempt proof.
+
+Draw the actual dependency graph to target/subprocess/proof-phase level.
+Combine compatible same-tree targets under one build invocation. Schedule
+disjoint independent roots with the existing bounded scheduler, process
+isolation, measured CPU/RAM limits and coordinated outer workers/inner
+compiler/link slots. Begin consumers as soon as the exact prerequisite is
+authenticated; do not introduce unnecessary global barriers. Split an owner
+only if independence and expected critical-path gain justify queue,
+provisioning and transfer cost. Every selected mandatory test executes
+exactly once apart from deliberately distinct predicates/arms.
+
+Use the generic reviewed extension mechanism in the
+[disposable focused-test lifecycle](#disposable-focused-test-lifecycle-nw-56).
+Do not add per-demo, per-task, per-agent or selector-specific workflow forks,
+arbitrary commands as dispatch inputs, copied scheduler/runner helpers,
+permanent benchmark matrices or duplicate diagnostic lanes. Reuse the
+existing focused/diagnostic/qualification interfaces and attempt reports.
+Implement a coherent justified target design, not overlapping permanent
+experiments; record assumptions and validate them on the actual hosted graph.
+
+Independent DESIGN (where required) and FINAL reviewers must examine the
+dependency/resource/reuse analysis and actual implementation, including
+avoidable serialization and duplicated work, tool/setup necessity, target
+and link budgets, isolation, deadlines/retirement, exact results and artifact
+custody. Material unresolved architecture findings block approval; do not
+approve solely because a job is green. Use the existing review record and
+[preflight](preflight.md), not a new sign-off or approval registry.
 
 ### Deadlines, observability and failure handling
 
@@ -123,9 +171,13 @@ inputs within its declared budget, or rerun after a targeted correction.
 Use the non-gating `ci-performance` attempt report and existing job/step
 logs to compare equivalent source/plan/runner/toolchain/cache conditions.
 Record queue-inclusive wall time, critical path, setup, actual stage duration,
-runner-minutes and observed CPU/RAM/worker counts. A timing target is an
-optimization objective, not permission to weaken correctness. Do not claim
-speedup from offline inspection, fewer YAML lines or an unobserved run.
+runner-minutes and observed CPU/RAM/worker counts, including actual overlap,
+cache/runner variability and remaining bottlenecks. Do not prescribe fixed
+pipeline execution-time goals, mandatory wall-clock performance thresholds
+or minimum percentage speedups. Justified work/cleanup/transfer deadlines
+remain mandatory failure-containment controls, not optimization targets.
+Report observed before/after results and uncertainty; do not claim speedup
+from offline inspection, fewer YAML lines or an unobserved run.
 
 ## Portable pytest capacity and qualification
 
@@ -155,11 +207,16 @@ under the [engineering process](../engineering-process.md#adoption-and-applicabi
   multi-group configurations require separate qualification before claiming
   effective allocation. Two reviewed independent harness shards use exactly
   the detected worker count and the same strict xdist collection/result audit
-  as Linux. Arbitrary focused Windows selectors, unclassified residual native
-  tests and shared-toolchain/WARP tests retain their serial owner until proven
-  isolated; build subprocesses within those serial owners can use the runner
-  budget. Keep the failed NW-53 Windows observation and obtain a fresh hosted
-  worker-count/isolation receipt before acceptance.
+  as Linux. The reviewed focused workload registry also admits isolated
+  Windows CPU-only, harness and native selections through the shared
+  dispatcher (subject to exact input guards and actual qualification).
+  Unclassified focused/residual native tests and shared-toolchain/WARP
+  operations retain their conservative serial owner until proven isolated;
+  independent build subprocesses within those owners must still use the
+  available runner budget where safe. Serial fallback is containment, not
+  the default design objective. Keep the failed NW-53 Windows observation
+  and obtain fresh hosted worker-count/isolation receipts before accepting a
+  new route.
 - **Shard the work, not the engine coverage.** Collect and assign a functional
   owner to every node, including new and parameterized nodes. The explicit
   [demo validation policy](../../ci/demo-validation.v1.json) records exact
@@ -207,9 +264,9 @@ under the [engineering process](../engineering-process.md#adoption-and-applicabi
   CPU-sized single job and balanced CPU-sized shards on equivalent source,
   toolchain, runner allocation and coverage. Record worker use, setup,
   queueing, critical paths, runner-minutes, cache outcomes and CPU/memory
-  where measurable. Keep the 10–15 minute portable target an optimization
-  target, not a qualification gate. Do not claim a whole-workflow speedup
-  from portable timing alone.
+  where measurable. Evaluate actual hosted performance against comparable
+  baselines without a prescribed duration or minimum speedup. Do not claim
+  a whole-workflow speedup from portable timing alone.
 
 ## Hosted and physical verification policy
 
@@ -453,8 +510,14 @@ checks the executable again; do not share generated player binaries or build
 trees between independent clean-build arms. Toolchain qualification (NW-01
 clean builds, symbol/closure and recovery checks) runs when its build inputs
 change, or on comprehensive/unknown-diff runs; ordinary native and portable
-functional checks are still required for their own scopes. Explicit legacy delivery profiles and exact historical NW-23
-comparison keep their prior contracts. A build or hosted PASS never
+functional checks are still required for their own scopes.
+
+The current candidate native-artifact export uses the shared bounded
+scheduler and process containment primitives also used by Production Demos,
+not the shipping distribution's artifact owner or receipt format. See
+[current native artifact export](#current-native-artifact-export).
+Historical delivery/redelivery and exact historical NW-23 comparison keep
+their prior contracts. A build or hosted PASS never
 constitutes physical acceptance. Require fresh
 physical evidence when an affected source, renderer/operator, player, shader,
 device/driver or delivery change invalidates the accepted claim; do not make
@@ -554,7 +617,7 @@ retroactive PASS, or waiver of a supported failure follows.
 | Owner | Required evidence | Explicitly not claimed |
 |---|---|---|
 | PR Build | Exact PR synthetic merge; pinned cached tools; real compiler, player and Studio outputs; syntax/entry checks and failure propagation | No full test suite, integration verdict, rendering or physical result |
-| Focused tests | Authenticated current PR branch/head, selected existing tests, nonempty collection and actual outcomes | No whole-repository coverage or integration approval |
+| Focused tests | Authenticated current PR branch/head/base, exact selected existing tests and nonempty collection, actual outcomes, audited workers for admitted isolated workloads, safe current-attempt evidence | No whole-repository coverage or integration approval |
 | Planner / portable | Trusted event and exact checkout/merge/tree, dependency roles, complete selected job/test ownership, malformed/unknown inputs; actual schema/compiler/decoder/export tests | No Windows execution or physical result |
 | Integration Windows native build | Pinned flags and toolchain, neutral engine fixtures, selected independent reproducibility, native package/PE and runtime predicates. Authored Cube and registered production builds are not ordinary integration gates; compatible explicit historical delivery keeps its original contract. | No demo fidelity, shipping catalog completion or physical result |
 | Postmerge production distribution | Exact current-main plan and inputs, all three profiles for each shipping demo, applicable independent builds, independent semantic/package/PE verification and immutable artifact identity | No physical acceptance, PR integration approval or full-resolution hosted raster |
@@ -605,8 +668,9 @@ performance goals. The historical production/film two-worker observation is evid
 old scope, not a current default or a hard budget. Compare exact SHA, plan,
 runner, toolchain, worker and Ninja policy; report confounders. Bound worker
 times inner Ninja with actual linker threads and memory, avoid concurrent
-contentious WARP work on one host. Never set mandatory performance targets for
-shared runners. Do not retry an unchanged red workload as a diagnostic.
+contentious WARP work on one host. Do not prescribe fixed CI performance
+targets; distinguish observed results from containment deadlines. Do not retry
+an unchanged red workload as a diagnostic.
 Reproduce the minimum actual failure locally or in a narrow named probe with
 a hypothesis, discriminating output, stop condition and exact evaluated path.
 Only retry evidenced transient work when useful, or follow a correction.
@@ -672,8 +736,195 @@ For changes in flight, reviewers check both exact code and this contract.
 Reviews, measured runtime and any proposed exceptions belong in the PR and
 exact artifact evidence; chat history alone is not a persistent instruction.
 
+## Current native artifact export
+
+For authenticated current-source Qualification/RTX artifact candidates whose
+plan selects native production, both native export steps in
+[`ci.yml`](../../.github/workflows/ci.yml) select the same
+[`native_production.py`](../../tools/ci/native_production.py) owned route with
+paired automatic allocation. The manual RTX `film-native` profile retains
+all selected Full HD CPU crops and the crop-bearing physical handoff. A
+build-only native export does not construct an oracle or emit reference
+crops. Neither mode runs physical hardware, changes the ordinary integration
+complement or substitutes for the exact required ci-verdict.
+
+Prepare and hash the selected graph/song/score once per target. Reuse the
+same-attempt authenticated NW-02 digest helper, verifying its private copies
+and golden vectors, with distinct CMake, generated-source and shader roots
+for each independent Common, Fallback, DXR and DXR-copy export. The
+[`runner_budget.py`](../../tools/ci/runner_budget.py) allocator and bounded
+Windows process owner run all selected independent export and reference
+operations in one pool, without nested pools. Preserve the existing
+two-heavy-owner memory ceiling and the measured CPU/RAM envelope. The
+current implementation partitions an even admitted slot budget equally
+between two workers when at least two slots are available; an odd or
+single-slot budget uses one worker to keep independent Ninja/LTCG
+configurations identical. This is a resource and reproducibility choice,
+not a fixed runner size or performance target. A reference can overlap
+an independent build, but its own History-dependent ticks remain ordered.
+
+The current implementation prepares target inputs before admitting the
+pool and aggregates after its successful completion. Any material retained
+preparation or final verification serialization remains subject to the
+earliest-safe rule; do not infer overlap of those phases from arm overlap.
+Each child has its own request/result bound to the exact source, tree, plan,
+run, attempt, target and task. The first fault retires active peers and
+prevents queued work in the export family from starting; retain failed
+scratch and causal diagnostics. Compare Common/Fallback and DXR/DXR-copy
+exact executable, package, manifest and dependency identities. Assemble
+only the complete set in plan order and preserve independent final source,
+PE, package, reference and archive verification. Do not equate the
+contained command window with measured performance or claim that all
+parent-side work is bounded by the child window.
+
+### Observed RTX baseline and qualification status
+
+The [RTX Artifacts run 49107877474, windows-production](https://github.com/Bateriusz/nodewerk/actions/runs/49107877474/job/151060783066)
+at source `6bedc27e15585ac4bb442a82414c4e5ecd2355d3` recorded the native export
+step at 16m49s: seven selected targets, 28 serial CMake builds (680.766s),
+28 configurations (36.107s) and at least 188.885s between the first and last
+reported reference ticks per target, summed across targets. The log reported
+one legacy worker; individual builds used four Ninja/link slots on that
+runner. The job succeeded; the overall run did not qualify. These data
+describe the original workload only, not the current candidate's
+performance. The replacement at `b2ea5ac0f680bb1e7aa1efba85cf9274dbbc5589`
+requires fresh exact-source hosted qualification. Compare equivalent
+target/arm/crop counts, actual allocations, overlap, elapsed phases, hashes
+and semantic receipts; do not claim a speedup or physical acceptance from
+the design or synthetic scheduler controls alone.
+
 ## Explicit qualification and Windows harness isolation
 
-The draft-specific NW-55 measurement and containment experiment remains in [PR #221](https://github.com/Bateriusz/nodewerk/pull/221); the additional short/full start004 qualification candidate remains in [PR #219](https://github.com/Bateriusz/nodewerk/pull/219) and the pre-refactor #222 history. Neither adds a mandatory integration gate or an experimental workflow to the unified CI. The original source-bound historical proof scripts and qualification/redelivery routes retain their stock behavior. General stage timing, failure attribution, adaptive CPU/RAM budgets and the non-gating attempt report remain part of CI. Do not copy a production-specific measurement or timing envelope into the normal engine contract.
+The draft-specific NW-55 measurement and containment experiment remains in [PR #221](https://github.com/Bateriusz/nodewerk/pull/221); the additional short/full start004 qualification candidate remains in [PR #219](https://github.com/Bateriusz/nodewerk/pull/219) and the pre-refactor #222 history. Neither adds a mandatory integration gate or an experimental workflow to the unified CI. Older source-bound proof and delivery scripts and historical redelivery retain their original contract; current-source qualification candidates follow the current scheduling policy above. General stage timing, failure attribution, adaptive CPU/RAM budgets and the non-gating attempt report remain part of CI. Do not copy a production-specific measurement or timing envelope into the normal engine contract.
 
 Windows harness isolation is cross-runner: 23 + 12 fixture-control nodes run separately and the residual 10 with native proofs. Preserve exact collection, outcomes, permitted skip, negative controls and JUnit/audit on each owner. New unclassified nodes stay with the residual owner. Preserve the Linux CPU-sized portable execution contract. Measure critical path, queue, provisioning, allocation and runner-minutes before claiming speedup.
+
+### Disposable focused-test lifecycle (NW-56)
+
+PR Focused Tests is a diagnostic environment for the authenticated current
+head of one PR, not a second integration suite or a cumulative workload.
+Every author starts from the clean adopted shared dispatcher on current
+main. Select existing pytest files or node IDs via dispatch data and design
+only the validation needed by the task; never add a task-specific workflow,
+job, PR condition, hard-coded selector branch or arbitrary command input.
+Parallel work, private scratch and dependency graphs inside proof code use
+the existing common scheduler and reviewed worker/transfer interfaces.
+
+Classify validation code before publication: durable, reusable engine
+regression tests follow the normal test ownership/required inventory route;
+general reusable infrastructure changes need the approved High-risk
+infrastructure route; one-off proof machinery and configuration remain
+disposable. Place temporary validation-only helpers in `tests/pr_focused/`,
+`tools/ci/pr_focused/`, `ci/pr-focused/` or `.github/pr-focused/` on the
+working branch (select executable pytest nodes through the dispatcher).
+Remove all such paths before final qualification. Do not carry another PR's
+configuration or proof helpers into a new branch. Use private per-PR,
+per-attempt and per-worker scratch, never another task's mutable evidence.
+
+The [shared dispatcher](../../.github/workflows/pr-focused-tests.yml) and
+[admission registry](../../ci/focused-workloads.v1.json) are generic, not
+per-task configuration. Linux uses CPU-sized audited workers. On Windows,
+only exact-node subsets of a reviewed isolation class with unchanged guarded
+inputs may select the stock isolated route. The committed registry on the
+authenticated PR branch determines classification. A PR can qualify a
+genuinely new or revised selected exact-node declaration on its own branch
+using the same dispatch parameters. Compare the selected declaration
+semantically with its base counterpart (including mode, exact node set and
+case-folded input rules). A registry reformat, reorder or unrelated class
+change never waives the affected-input fallback for an unchanged class.
+Initial adoption may admit new declarations when the base registry is
+confirmed absent; an unreadable base is not initial adoption. This is
+scheduling and validation, not authorization to merge. Ordinary feature PRs leave the
+shared registry unchanged; shared changes use the existing High-risk process.
+CPU-only and harness classes skip native provisioning; the harness behavior
+opt-in is scoped to the selected execution, including serial fallback where
+needed. Native isolation requires the appropriate pinned tools. Unknown,
+changed-input (for an unchanged declaration) or cross-class selections use
+the conservative authenticated serial path; analyze independent internal
+work and pursue reusable isolation where material. Input comparisons cover
+transitive inputs, case-insensitive paths and both sides of renames. The
+coordinator assigns a single writer for common changes and reviews their
+effect on other in-flight PRs.
+
+Record the exact repository/PR/head/base, run/attempt, selectors, allocation,
+collection, outcomes and evidence links. Validate output inventory and safe
+artifact paths. A source metadata dotfile is transferable only inside an
+exact registered tracked editable-source kit, with every member matching its
+source Git blob and its path and bytes bound to an enclosing complete
+current-attempt seal and successful selected-test receipt. An allowed
+basename or resealed altered bytes alone do not admit a file. Exclude Git
+metadata and reject other hidden or linked evidence paths. Retain reusable
+regressions and durable evidence references when discarding temporary
+orchestration. The shared workflow currently
+retains focused artifacts for seven days; store required long-lived evidence
+through the approved claim-specific evidence route before expiry. A cleanup
+commit changes the head: do not inherit stale green results or assert source
+equivalence without an independently reviewed explicit contract. Obtain
+fresh applicable final-head evidence and exact synthetic-merge ci-verdict.
+
+The author keeps the common dispatcher and registry unchanged for ordinary
+feature PRs and removes disposable validation-only paths before final
+qualification. Both independent reviewers check the final diff, including
+new, renamed or relocated one-off helpers, and verify any shared CI change
+is an intentional reusable improvement within the authorized task scope.
+The coordinator confirms the prospective merge tree is clean, durable tests
+and evidence are retained, and the existing exact-head reviews, ci-verdict
+and owner merge authorization are satisfied. This is part of the ordinary
+engineering process, not a separate merge check or approval mechanism.
+No additional workflow, status check or repository setting is required to
+run focused tests or to enforce the focused lifecycle. The existing required
+integration checks and branch rules remain unchanged.
+
+### Focused-test reference and qualification status
+
+Inspect these real shared implementations before designing focused validation.
+They are reusable building blocks, not code to copy into a new scheduler:
+
+| Need | Existing implementation to inspect |
+| --- | --- |
+| Exact-source dispatch, minimal setup and selected results | [PR Focused Tests](../../.github/workflows/pr-focused-tests.yml), [development.py](../../tools/ci/development.py), [reviewed workload registry](../../ci/focused-workloads.v1.json) |
+| Measured allocation, nested build/link slots and private bounded owners | [runner_budget.py](../../tools/ci/runner_budget.py), [bounded_build.py](../../tools/ci/bounded_build.py), [independent_builds.py](../../tools/ci/independent_builds.py) |
+| Exact worker collection, results, scratch and isolation | [portable_xdist.py](../../tools/ci/portable_xdist.py) |
+| Verified same-attempt immutable input reuse with independent consumer verification | [common_reader_transfer.py](../../tools/ci/common_reader_transfer.py) |
+
+The runnable NW-56 candidate focused example is
+[focused_windows_bounded_build_smoke.py](../../tests/focused_windows_bounded_build_smoke.py).
+It contains a bounded real Windows process-control witness (including
+failure/retirement) and an independent CPU-only private-worker scratch
+control. Select both using the existing workflow, not another workflow:
+
+```sh
+gh workflow run pr-focused-tests.yml --ref "$PR_BRANCH" -f pr="$PR_NUMBER" -f source="$PR_HEAD_SHA" -f runner=windows -f tests='["tests/focused_windows_bounded_build_smoke.py::test_explicit_nw56_windows_process_control","tests/focused_windows_bounded_build_smoke.py::test_private_focused_worker_scratch"]'
+```
+
+Set the variables to the open same-repository PR's current branch, number
+and full head SHA. The two exact selectors admit the CPU-only audited worker
+route when the reviewed workload inputs are unchanged or when the selected
+workload declaration itself is new/revised compared with base. No native SDK
+setup or separate repository approval is needed. The first witness owns a dependent failure/retirement
+sequence internally rather than racing ordered operations. Inspect
+`focused-receipt.json`, `workers/audit.json`, `workers/junit.xml`, live
+command markers and actual cleanup, including exact collection and allocation.
+Do not assert that a serial fallback proves worker isolation.
+
+**Observed evidence, not final adoption:** [Linux Focused #17, attempt 1](https://github.com/Bateriusz/nodewerk/actions/runs/49101734596)
+and [Windows Focused #18, attempt 1](https://github.com/Bateriusz/nodewerk/actions/runs/49101810141)
+passed on `c5fb7294430c0940988fd42171a5a5941b1fc63b`. The latter used the
+serial dispatcher; [#19, attempt 1](https://github.com/Bateriusz/nodewerk/actions/runs/49101870308)
+failed on that earlier head. These runs do not qualify the current audited
+Windows route or a complete optimized native focused proof.
+
+The final canonical example must additionally demonstrate real independent
+native build/shader/package preparation with adaptive child/link budgets,
+verified immutable input reuse and a justified dependent/exclusive stage,
+exact aggregation, live phase timing and bounded failing-child retirement.
+Use the building blocks above and the same neutral dispatcher; no new
+permanent benchmark or workflow. Record an actual exact-source hosted
+run/attempt for each asserted behavior, before/after timings and confounders,
+and the two distinct PR workload/cleanup/clean-template acceptance witnesses
+required by [NW-56](https://github.com/Bateriusz/nodewerk/issues/223).
+The complete canonical example and these hosted acceptance records remain
+open until that evidence is obtained. At final adoption, link the accepted
+implementation and representative run/attempt here and directly from AGENTS,
+the playbook and preflight; do not label the candidate example as fully
+qualified or claim measured speedup from the earlier partial observations.

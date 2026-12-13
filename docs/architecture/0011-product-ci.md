@@ -8,8 +8,16 @@ The [development/integration/delivery separation](../ci/workflow-separation.md)
 amends execution cadence from baseline `7577edffcc455b11826f9ccaf5b4a344cf113f13`
 without erasing historical evidence. The unified adaptive design in PR #222
 supersedes historical fixed worker counts, demo-specific integration gates
-and job topology. Current normative routing and capacity are defined in the
-[CI design contract](../ci/design-contract.md) and [routing](../ci-routing.md);
+and job topology. The NW-56 amendment in PR #225 extends this design with
+bounded ownership, early parallelism within individual proofs, the clean
+focused dispatcher/lifecycle and source-scoped latest-main production
+retirement, subject to the existing adoption and qualification requirements.
+It also applies the shared bounded scheduler to current-source native
+artifact candidates, including RTX film-native. Historical-source delivery
+and immutable redelivery preserve their original claims and compatibility.
+The [CI design contract](../ci/design-contract.md), [routing](../ci-routing.md),
+[workflow separation](../ci/workflow-separation.md) and
+[engineering process](../engineering-process.md) own current policy;
 subsequent historical sections record prior observations, not current defaults. Ordinary PR
 open/reopen/synchronize events run **PR Build** (`pr-build`) for real compiler,
 player and Studio compilation. Explicit PR **Ready for review** starts
@@ -21,8 +29,12 @@ Unknown files or unavailable diffs still select conservative comprehensive
 coverage when integration is requested. The verdict consumes native Actions
 job outcomes and source-bound receipts. Do not infer a physical PASS from a
 hosted export or WARP result.
-All workflow changes must follow the [CI design contract](../ci/design-contract.md)
-and [CI preflight checklist](../ci/preflight.md).
+All CI-facing validation must follow the [CI design contract](../ci/design-contract.md#ci-design-and-change-admission)
+and applicable [CI preflight checklist](../ci/preflight.md), including inspection
+of the [focused-test reference and its qualification status](../ci/design-contract.md#focused-test-reference-and-qualification-status).
+Do not treat historical timing objectives as prescribed CI targets. Focused
+validation is dispatched by parameters and its disposable lifecycle is
+checked during ordinary engineering review, without an additional gate.
 
 | Family | Portable obligation (complete collection, exact mandatory engine complement) | Additional actual native mode |
 |---|---|---|
@@ -134,6 +146,11 @@ point remains available with its original source identity contract.
 
 This run rebuilds the same independent arms, generates all planned native Full
 HD CPU crops, verifies them, and packages the crop-bearing physical handoff.
+Current-source candidates follow the
+[native artifact export contract](../ci/design-contract.md#current-native-artifact-export):
+one CPU/RAM-limited pool of independently owned exports and reference tasks,
+with immutable input reuse and unchanged arm/crop predicates. This is not
+postmerge Production Demos distribution.
 It does not run physical hardware. Use the resulting revision and tree for
 validation; a subsequent source change requires new evidence. PR labels and
 ordinary CI do not generate or promote this handoff. A retained historical
@@ -276,7 +293,12 @@ build and cap both worker count and Ninja jobs. Report all proof and operation
 counts, hashes/semantics, route-specific waits and remaining bottlenecks before
 claiming an improvement over the measured reference.
 
-### Bounded offline export trial
+### Historical bounded offline export trial (NW-18)
+
+This section records the original trial, not the current defaults.
+In particular, its explicit-delivery legacy policy does not apply to
+current-source native artifact candidates governed by the NW-56
+[native artifact export contract](../ci/design-contract.md#current-native-artifact-export).
 
 The exact main push baseline qualified at 23m36s and 109.00 aggregate
 runner-minutes. Its production lane was the critical path at 1393s,
@@ -464,9 +486,10 @@ inspect both elapsed and aggregate runner-minutes. Record at least two
 successful comparable warm observations per policy used to justify final
 defaults. Record native-only/selected-scope ordinary PR results separately
 with their exact scope, not as substitutes for comprehensive dispatches.
-Explicit/historical delivery and physical or standalone tools retain
-their original uncapped serial behavior; don't use those as controlled
-trial substitutes. The 19m56s/98.27 reference remains an observation, not a
+At the time of this historical trial, explicit/historical delivery and
+physical or standalone tools retained their original uncapped serial
+behavior; they were not controlled trial substitutes. This does not exempt
+current-source candidate delivery from the adaptive execution policy. The 19m56s/98.27 reference remains an observation, not a
 gate, and these matrix settings are not yet measured results.
 
 ### Opt-in Windows film toolchain provisioning trial

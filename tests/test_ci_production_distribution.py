@@ -518,28 +518,54 @@ def test_resealed_film_alias_cannot_select_another_source_mask(tmp_path, codec_d
 @pytest.mark.skipif(os.name != "nt", reason="pinned Windows whole-film linker and CPU-only package checker required")
 def test_real_windows_bunt_three_profile_export_and_native_reader(tmp_path):
     """Real DXIL, three ordinary links and native reads; no graphics execution."""
-    from ci import release_inputs
+    from ci import release_inputs, runner_budget
     from native_uhd_smoke import checker_output
     source = rs.git(ROOT, "rev-parse", "HEAD").decode().strip()
     authority = {"source": source}
     target = shipping.selected({"targets": shipping.catalog(ROOT, source)}, "sample.candytron-opening")
     shipping.verify_checkout_sources(ROOT, [target])
-    template = Path(os.environ["NW08A_PLAYER_TEMPLATE"]).resolve(strict=True)
-    dxc = Path(os.environ["NW08A_DXC_EXE"]).resolve(strict=True)
-    build = exporter._cmake_build_root_from_template(template)
+    root = shipping.owned_scratch_root(tmp_path)
+    resolved_dxc = compiler.resolve_dxc(os.environ.get("NW08A_DXC_EXE"))
+    assert resolved_dxc is not None, "pinned Windows DXC is required"
+    dxc = Path(resolved_dxc).resolve(strict=True)
+    hosted = os.environ.get("GITHUB_ACTIONS") == "true"
+    slots = runner_budget.hosted_build_slots() if hosted else runner_budget.build_slots()
+    # Focused dispatch provisions the pinned tools, not integration's
+    # release-template artifact. Reuse an existing authenticated release
+    # tree when supplied; otherwise configure one private CPU-checker root.
+    # Do not build an unused procedural-image player or require WARP.
+    owner = runner_budget.OwnedBuilds(480, 150, 300, 20) if hosted else None
+    family = owner.family() if owner else None
+
+    def setup(name, argv, phase, timeout):
+        if owner:
+            owner.call("focused-production/" + name, family, argv, cwd=ROOT,
+                       env=runner_budget.child_environment(slots), phase=phase)
+        else:
+            subprocess.run(argv, cwd=ROOT, check=True, timeout=timeout,
+                           env=runner_budget.child_environment(slots))
+
+    template = os.environ.get("NW08A_PLAYER_TEMPLATE")
+    if template:
+        build = exporter._cmake_build_root_from_template(Path(template).resolve(strict=True))
+    else:
+        build = root / "release-checker"
+        # The capability checker is not an approved isolated LTCG target.
+        # Keep the ordinary one-slot linker policy and bounded Ninja build.
+        setup("configure", ["cmake", "--preset", "nw07-release", "-B", str(build),
+                           "-DNW_BUILD_AUDIO=OFF", "-DNW_ENFORCE_PINNED_TOOLCHAIN=ON",
+                           "-DNW_DXC_EXECUTABLE=" + dxc.as_posix()], "configure", 150)
     facts = release_inputs.configuration(build)
     shipping.verify_build_facts(facts, authority, ROOT, native=True)
     entries = release_inputs.cache_entries(build)
     cmake = Path(entries["CMAKE_COMMAND"][1])
     assert cmake.is_absolute() and cmake.is_file() and cmake.name.lower() == "cmake.exe"
-    # Build once in the authenticated release tree, before temporary film
-    # assets are generated. No stale film-stage path can cause reconfiguration.
-    subprocess.run([str(cmake), "--build", str(build), "--target", "nw06_capability_check",
-                    "--parallel", "2"], cwd=ROOT, check=True, timeout=300)
+    # Build only the checker before temporary film assets are generated.
+    setup("checker", [str(cmake), "--build", str(build), "--target", "nw06_capability_check",
+                      "--parallel", str(slots)], "build", 300)
     assert facts == release_inputs.configuration(build)
     checker = build / "nw06_capability_check.exe"
     assert checker.is_file() and not checker.is_symlink()
-    root = shipping.owned_scratch_root(tmp_path)
     out, work = root / "delivery", root / "work"
     out.mkdir()
     work.mkdir()
@@ -582,6 +608,22 @@ def test_full_receipt_verification_rejects_missing_resealed_and_foreign_members(
     monkeypatch.setattr(shipping, "validate_plan", lambda received, repo: shipping.need(received == plan, "wrong test plan"))
     seal_film_fixture(out, plan, target, profiles)
     assert shipping.verify(plan, target["id"], out)["status"] == "offline-verified"
+
+    # Test the actual parent admission/aggregation path without substituting
+    # production codec doubles into a fresh interpreter.
+    def profile_batch(repo, candidate, item, root, scratch, receipt_sha):
+        assert candidate == plan and item == target and root == out
+        assert shipping.members.sha(root / shipping.RECEIPT) == receipt_sha
+        receipt = shipping.object_json((root / shipping.RECEIPT).read_bytes())
+        proofs = []
+        for profile in shipping.PROFILES:
+            work = scratch / profile["name"]
+            work.mkdir()
+            proofs.append(shipping._profile_replay(repo, candidate, item, root,
+                          profile, receipt["profiles"][profile["name"]], work))
+        return proofs
+    monkeypatch.setattr(shipping, "_parallel_profile_replays", profile_batch)
+    assert shipping.verify(plan, target["id"], out, parallel=True) == shipping.verify(plan, target["id"], out)
     pristine = tmp_path / "pristine"
     shutil.copytree(out, pristine)
     cases = (
@@ -599,6 +641,8 @@ def test_full_receipt_verification_rejects_missing_resealed_and_foreign_members(
         seal_film_fixture(out, plan, target, profiles)
         with pytest.raises(ValueError):
             shipping.verify(plan, target["id"], out)
+        with pytest.raises(ValueError):
+            shipping.verify(plan, target["id"], out, parallel=True)
     shutil.rmtree(out)
     shutil.copytree(pristine, out)
     receipt = shipping.object_json((out / shipping.RECEIPT).read_bytes())
@@ -606,6 +650,49 @@ def test_full_receipt_verification_rejects_missing_resealed_and_foreign_members(
     (out / shipping.RECEIPT).write_bytes(shipping.encode(receipt))
     with pytest.raises(ValueError, match="run/attempt"):
         shipping.verify(plan, target["id"], out)
+
+
+def test_linux_production_verifier_budget_and_shared_archive(tmp_path, monkeypatch):
+    from ci import runner_budget
+    import solid_surface_shader_verify as replay
+    gib = 1024**3
+    assert runner_budget.production_verifier_workers(4, 14*gib, 3) == 2
+    assert runner_budget.production_verifier_workers(2, 30*gib, 3) == 2
+    assert runner_budget.production_verifier_workers(8, 0, 3) == 1
+    assert runner_budget.production_verifier_workers(8, 30*gib, 3) == 3
+    reads = {"/proc/meminfo": "MemAvailable: 14680064 kB\n",
+             "/proc/self/cgroup": "0::/runner\n",
+             "/proc/self/mountinfo": "1 0 0:1 / /sys/fs/cgroup rw - cgroup2 cgroup rw\n",
+             "/sys/fs/cgroup/runner/memory.max": str(8*gib),
+             "/sys/fs/cgroup/runner/memory.current": str(2*gib),
+             "/sys/fs/cgroup/memory.max": "max"}
+    def read(path):
+        if str(path) not in reads:
+            raise FileNotFoundError(path)
+        return reads[str(path)]
+    assert runner_budget.linux_available_memory(read=read) == 6*gib
+    assert runner_budget.production_verifier_workers(4, 6*gib, 3) == 1
+    if sys.platform != "linux":
+        return
+    archive = tmp_path / "official.tar.gz"
+    data = b"pinned official archive test double"
+    monkeypatch.setattr(replay, "ARCHIVE_SIZE", len(data))
+    monkeypatch.setattr(replay, "ARCHIVE_SHA256", replay.sha(data))
+    original = replay._official_archive_bytes
+    downloads = []
+    def acquire(path=None):
+        if path is None:
+            downloads.append(1)
+            return data
+        return original(path)
+    monkeypatch.setattr(replay, "_official_archive_bytes", acquire)
+    assert replay._shared_archive_bytes(archive) == data
+    assert replay._shared_archive_bytes(archive) == data
+    assert downloads == [1]
+    archive.chmod(0o600)
+    archive.write_bytes(b"tampered")
+    with pytest.raises(ValueError, match="archive size/digest"):
+        replay._shared_archive_bytes(archive)
 
 
 @pytest.mark.parametrize("name", ["../escape", "/absolute", "x/../escape", "x\\escape", "C:escape", "aux.exe"])
@@ -648,7 +735,11 @@ def test_film_build_reuses_one_root_serially(tmp_path, monkeypatch, plan):
     monkeypatch.setattr(shipping, "pe_imports", lambda *_: ["kernel32.dll"])
     monkeypatch.setattr(release_inputs, "configuration", lambda *_: {"test": "same-config"})
     calls = []
+    real_run = shipping.subprocess.run
+
     def run(command, **kwargs):
+        if len(command) < 5 or command[2] != "export":
+            return real_run(command, **kwargs)
         calls.append(command)
         player = Path(command[4])
         player.write_bytes(b"codec-only-placeholder")
@@ -662,6 +753,84 @@ def test_film_build_reuses_one_root_serially(tmp_path, monkeypatch, plan):
     assert [c[c.index("--render-profile") + 1] for c in calls] == ["1080p", "1440p", "2160p"]
     assert {c[c.index("--film-build-dir") + 1] for c in calls} == {str(work / "shared-film-build")}
     assert all(c[2] == "export" and c[3] == str(shipping.film_source(target, out)) for c in calls)
+
+    # Exercise the hosted orchestration using the ordinary owned scheduler
+    # interface. The portable test observes dependencies and failure promotion;
+    # Windows CI supplies the actual subprocess retirement and overlap evidence.
+    from ci import runner_budget
+    monkeypatch.setattr(runner_budget, "hosted_build_slots", lambda: 4)
+    stages, batches = [], []
+
+    class Owner:
+        domain = object()
+
+        def family(self):
+            return self.domain
+
+        def call(self, name, family, command, *, cwd, env, phase):
+            assert family is self.domain and phase == "build"
+            assert env["NW_CI_CPU_SLOTS"] == env["CMAKE_BUILD_PARALLEL_LEVEL"]
+            request = Path(command[-1])
+            stage = command[command.index("--stage") + 1]
+            local = request.parent
+            stages.append((stage, local.name))
+            if stage == "helper":
+                (local / "nw_graph_cli.exe").write_bytes(b"test-helper")
+                return
+            assert env["NW_CI_SHARED_DIGEST_SOURCE"] == plan["source"]
+            assert env["NW_CI_SHARED_DIGEST_SHA256"] == rs.sha(b"test-helper")
+            if stage == "prepare":
+                (local / "prepared").mkdir()
+            else:
+                assert (local / "prepared").is_dir()
+                player = local / "nodewerk-player.exe"
+                run([sys.executable, "nodewerkc.py", "export", "source", str(player)])
+                (local / "link-facts.json").write_text(json.dumps(facts))
+
+    def schedule(tasks, *, owner, max_workers, total):
+        assert max_workers == 2 and total == 4
+        batches.append([name for name, _, _ in tasks])
+        for _, _, action in tasks:
+            action(4 // len(tasks), owner.family())
+
+        class Result:
+            def require_success(self):
+                return []
+
+        return Result()
+
+    monkeypatch.setattr(runner_budget, "run_independent_owned", schedule)
+    owned_out, owned_work = tmp_path / "owned-out", tmp_path / "owned-work"
+    owned_out.mkdir(); owned_work.mkdir()
+    shipping.stage_sources(ROOT, target, owned_out)
+    owned_profiles, owned_facts = shipping.build_film(
+        ROOT, plan, target, owned_out, owned_work, tmp_path / "dxc.exe", owner=Owner())
+    assert owned_facts == facts and owned_profiles == profiles
+    assert stages == [("helper", "film-helper"), ("prepare", "FHD"), ("link", "FHD"),
+                      ("prepare", "QHD"), ("link", "QHD"), ("prepare", "UHD"), ("link", "UHD")]
+    assert batches == [["production/film-FHD/prepare"],
+                       ["production/film-FHD/link", "production/film-QHD/prepare"],
+                       ["production/film-QHD/link", "production/film-UHD/prepare"],
+                       ["production/film-UHD/link"]]
+
+    failed_out, failed_work = tmp_path / "failed-out", tmp_path / "failed-work"
+    failed_out.mkdir(); failed_work.mkdir()
+    shipping.stage_sources(ROOT, target, failed_out)
+    stages.clear()
+    batches.clear()
+
+    class FailingOwner(Owner):
+        def call(self, name, family, command, **kwargs):
+            if name == "production/film-QHD/prepare":
+                raise RuntimeError("causal profile failure")
+            super().call(name, family, command, **kwargs)
+
+    with pytest.raises(RuntimeError, match="causal profile failure"):
+        shipping.build_film(ROOT, plan, target, failed_out, failed_work,
+                            tmp_path / "dxc.exe", owner=FailingOwner())
+    assert stages == [("helper", "film-helper"), ("prepare", "FHD"), ("link", "FHD")]
+    assert not any((failed_out / p["name"]).exists() for p in shipping.PROFILES)
+    assert not (failed_out / shipping.RECEIPT).exists()
 
 
 @pytest.mark.parametrize("authored", [False, True], ids=["neutral", "debris-master"])
@@ -731,3 +900,122 @@ def test_recipe_release_rejects_resealed_source_bytes_and_wrong_fingerprint(tmp_
     install(nwp.encode_package(replace(model, capability=cap)))
     with pytest.raises(ValueError, match="shader-source fingerprint"):
         shipping.verify_film(target, out, profile, evidence)
+
+
+def test_production_retirement_never_displaces_newer_active_or_queued_runs(tmp_path):
+    workflow = (ROOT / ".github/workflows/production.yml").read_text(encoding="utf-8")
+    assert "group: nodewerk-production-main-${{ github.sha }}" in workflow
+    assert "group: nodewerk-production-${{ github.sha }}-${{ matrix.artifact_key }}" in workflow
+    assert "fail-fast: false" in workflow
+    assert workflow.index("id: authorize") < workflow.index("name: Retire only older")
+    script = workflow.split("name: Retire only older admitted production pushes", 1)[1].split(
+        "script: |\n", 1)[1].split("\n    - uses: actions/checkout", 1)[0]
+    import textwrap
+    # Exercise the actual workflow code with mock API results; no network or publication.
+    harness = """
+const assert = require('node:assert/strict');
+const run = (id, number, sha, status) => ({
+  id, run_number:number, head_sha:sha, status, workflow_id:7, event:'push', head_branch:'main'
+});
+const a=run(10,1,'a','in_progress'), b=run(20,2,'b','in_progress'),
+      queued=run(30,3,'c','queued'), same=run(40,1,'b','queued');
+async function exercise(current, main, expected, rejects=false) {
+  const cancelled=[];
+  const context={repo:{owner:'example',repo:'repo'},runId:current.id,sha:current.head_sha};
+  const github={rest:{actions:{
+    getWorkflowRun:async()=>({data:current}),
+    listWorkflowRuns:()=>{},
+    cancelWorkflowRun:async({run_id})=>cancelled.push(run_id)
+  },repos:{getCommit:async()=>({data:{sha:main}})}},
+    paginate:async()=>[a,b,queued,same]};
+  const core={info:()=>{}};
+  const execute=async()=>{ SCRIPT };
+  if(rejects) await assert.rejects(execute,/Main moved/); else await execute();
+  assert.deepEqual(cancelled,expected);
+}
+(async()=>{
+  await exercise(a,'b',[],true);  // older rerun cannot affect B or C
+  await exercise(b,'b',[10]);     // new B retires A, not queued C or same-source
+  await exercise(queued,'c',[10,20,40]); // genuinely superseding push
+})().catch(error=>{console.error(error);process.exitCode=1;});
+"""
+    js = tmp_path / "retirement.cjs"
+    js.write_text(harness.replace("SCRIPT", textwrap.dedent(script)), encoding="utf-8")
+    result = subprocess.run(["node", str(js)], capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_linux_owned_production_failed_peer_retires_group_and_queued_profile(tmp_path):
+    if sys.platform != "linux":
+        pytest.skip("actual Linux process group contract")
+    import time
+    from ci.linux_owned import Command, LinuxOwner
+    ready = tmp_path / "ready"
+    queued = tmp_path / "queued"
+    descendant = "import time; time.sleep(60)"
+    stalled = ("import pathlib,subprocess,sys,time; "
+               "p=subprocess.Popen([sys.executable,'-c',sys.argv[2]]); "
+               "pathlib.Path(sys.argv[1]).write_text(str(p.pid)); time.sleep(60)")
+    failed = ("import pathlib,sys,time; p=pathlib.Path(sys.argv[1]); "
+              "exec('while not p.exists():\\n time.sleep(.01)'); sys.exit(7)")
+    def command(name, code, *args):
+        return Command(name, [sys.executable, "-c", code, *map(str, args)], tmp_path, dict(os.environ), 5)
+    started = time.monotonic()
+    promoted = tmp_path / "published"
+    with pytest.raises(RuntimeError, match="failed: command exited 7"):
+        LinuxOwner(8, 2).run([
+            command("stalled", stalled, ready, descendant),
+            command("failed", failed, ready),
+            command("queued", "import pathlib,sys; pathlib.Path(sys.argv[1]).touch()", queued)
+        ], workers=2)
+        promoted.touch()
+    assert time.monotonic() - started < 8
+    assert not queued.exists() and not promoted.exists()
+    assert ready.exists()
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(ready.read_text()), 0)
+
+
+def test_linux_sampled_budget_charges_concurrent_active_replay(tmp_path, monkeypatch):
+    from retained_sampling_shader_verify import sampled_usage, check_sampled_usage, _record_sampling
+    import retained_sampling_shader_verify as replay
+    a, b = tmp_path / "FHD.json", tmp_path / "QHD.json"
+    _record_sampling(a, 100, 450)
+    _record_sampling(b, 350, None)
+    monkeypatch.setattr(replay.time, "monotonic", lambda: 850)
+    assert sampled_usage([a, b]) == (850, True)
+    assert check_sampled_usage([a, b]) == 50
+    monkeypatch.setattr(replay.time, "monotonic", lambda: 900)
+    with pytest.raises(ValueError, match="three-profile verification budget exceeded"):
+        check_sampled_usage([a, b])
+    _record_sampling(b, 350, 900)
+    assert check_sampled_usage([a, b]) == 0
+    with pytest.raises(ValueError, match="three-profile verification budget exceeded"):
+        shipping._collect_profile_replay({}, {"name": "QHD"}, {"seconds": 551}, 550)
+
+
+def test_linux_owned_production_shared_replay_exhaustion_cancels_active_groups(tmp_path):
+    if sys.platform != "linux":
+        pytest.skip("actual Linux process group contract")
+    import time
+    from ci.linux_owned import Command, LinuxOwner
+    from retained_sampling_shader_verify import check_sampled_usage
+    accounts = [tmp_path / (name + ".json") for name in ("FHD", "QHD")]
+    marker = tmp_path / "queued"
+    published = tmp_path / "published"
+    writer = ("import json,pathlib,sys,time; p=pathlib.Path(sys.argv[1]); "
+              "tmp=p.with_suffix('.pending'); "
+              "tmp.write_text(json.dumps({'start':time.monotonic(),'end':None})); "
+              "tmp.replace(p); time.sleep(60)")
+    def command(name, code, path):
+        return Command(name, [sys.executable, "-c", code, str(path)], tmp_path, dict(os.environ), 5)
+    started = time.monotonic()
+    with pytest.raises(ValueError, match="three-profile verification budget exceeded"):
+        LinuxOwner(8, 2).run([
+            command("FHD", writer, accounts[0]), command("QHD", writer, accounts[1]),
+            command("UHD", "import pathlib,sys; pathlib.Path(sys.argv[1]).touch()", marker)
+        ], workers=2, check=lambda: check_sampled_usage(accounts, allowance=0.5))
+        published.touch()
+    assert time.monotonic() - started < 8
+    assert all(path.exists() for path in accounts)
+    assert not marker.exists() and not published.exists()

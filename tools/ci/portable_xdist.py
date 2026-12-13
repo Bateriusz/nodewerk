@@ -265,7 +265,8 @@ def run(*, root: Path, selectors: list[str], owned_nodes: list[str], selected: l
     output.mkdir(parents=True, exist_ok=False)
     scratch = tempfile.TemporaryDirectory(prefix="nw53-pytest-", dir=scratch_base)
     audit = ControllerAudit(all_nodes=owned_nodes, selected=selected, workers=workers)
-    env_flags = ("PYTEST_ADDOPTS", "PYTEST_PLUGINS", "PYTEST_DISABLE_PLUGIN_AUTOLOAD", NESTED, SHARED_ROOT)
+    env_flags = ("PYTEST_ADDOPTS", "PYTEST_PLUGINS", "PYTEST_DISABLE_PLUGIN_AUTOLOAD", NESTED, SHARED_ROOT,
+                 "NW56_NEUTRAL_NATIVE_QUALIFICATION")
     prior = {name: os.environ.get(name) for name in env_flags}
     try:
         # Fresh controller-owned sibling of worker basetemp trees. Reviewed
@@ -275,6 +276,10 @@ def run(*, root: Path, selectors: list[str], owned_nodes: list[str], selected: l
         os.environ[SHARED_ROOT] = str(shared.resolve())
         os.environ.pop("PYTEST_ADDOPTS", None)
         os.environ.pop("PYTEST_PLUGINS", None)
+        # The outer hosted planner has already validated its qualification.
+        # Synthetic planner tests must not inherit that event-specific opt-in.
+        if os.environ.get("NW56_NEUTRAL_NATIVE_QUALIFICATION") == "hosted-v1":
+            os.environ.pop("NW56_NEUTRAL_NATIVE_QUALIFICATION")
         os.environ["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
         os.environ[NESTED] = "1"
         rc = pytest.main(["-q", "-p", "xdist.plugin", "-p", PLUGIN, "-p", "no:cacheprovider",

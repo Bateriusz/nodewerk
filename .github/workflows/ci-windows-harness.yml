@@ -23,6 +23,7 @@ jobs:
     env:
       PLAN: ${{ inputs.plan }}
       CI_REVISION: ${{ fromJSON(inputs.plan).revision }}
+      NW56_NEUTRAL_NATIVE_QUALIFICATION: ${{ !github.event.inputs.source && 'hosted-v1' || '' }}
       NODEWERK_STRICT_NATIVE: '1'
       NW_HARNESS_BEHAVIOR_TESTS: '1'
       HARNESS_ROLE: ${{ inputs.role }}

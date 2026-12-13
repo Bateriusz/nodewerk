@@ -36,8 +36,26 @@ runs:
     run: |
       $llvm = @()
       if ($env:NW18_FILM_SETUP -eq 'msvc-only') { $llvm += '-SkipLlvm' }
-      python tools/ci/profile_command.py --exec toolchain.bootstrap pwsh ./tools/nw01/bootstrap-windows.ps1 -Ci -ProfileTimings -ProvenancePath "$env:RUNNER_TEMP\nw01-bootstrap-provenance.json" @llvm
-      exit $LASTEXITCODE
+      $provenance = Join-Path $env:RUNNER_TEMP "nw01-bootstrap-provenance.json"
+      if (Test-Path -LiteralPath $provenance) { throw "Bootstrap provenance must be fresh." }
+      $pwsh = (Get-Command pwsh -ErrorAction Stop).Source
+      $script = (Resolve-Path "./tools/nw01/bootstrap-windows.ps1").Path
+      python tools/ci/profile_command.py --owned-bootstrap toolchain.bootstrap $pwsh -NoLogo -NoProfile -NonInteractive -File $script -Ci -ParallelProvisioning -ProfileTimings -ProvenancePath $provenance @llvm
+      if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      if (-not (Test-Path -LiteralPath $provenance -PathType Leaf)) { throw "Owned bootstrap exited without fresh provenance." }
+      $record = Get-Content -LiteralPath $provenance -Raw | ConvertFrom-Json -AsHashtable
+      $expected = (& git rev-parse HEAD).Trim()
+      if ($LASTEXITCODE -ne 0 -or $record.source_commit -ne $expected -or $record.schema_version -ne "1") {
+        throw "Foreign or malformed bootstrap provenance."
+      }
+      $required = @("MSVC/Windows SDK", "CMake", "Ninja", "DXC")
+      if ($env:NW18_FILM_SETUP -ne 'msvc-only') { $required += "LLVM clang-cl/lld-link" }
+      foreach ($name in $required) {
+        if (-not $record.tools.Contains($name) -or -not $record.tools[$name].executable -or
+            -not (Test-Path -LiteralPath $record.tools[$name].executable -PathType Leaf)) {
+          throw "Bootstrap did not provision $name."
+        }
+      }
   - name: Save verified portable downloads
     uses: actions/cache/save@v4
     # PR caches are scoped by GitHub to their synthetic merge ref, never main.

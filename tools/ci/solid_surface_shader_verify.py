@@ -7,6 +7,8 @@ This is program equality under one pinned cross-host pair, NOT byte/pixel parity
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 import hashlib
 import io
 import os
@@ -61,7 +63,29 @@ class _ReleaseRedirect(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def _install(root, archive):
+_REPLAY_ARCHIVE = ContextVar("production_replay_archive", default=None)
+_OWNED_GROUP = ContextVar("production_replay_owned_group", default=False)
+
+
+@contextmanager
+def shared_replay_archive(path, *, owned_group=False):
+    """Private, same-verifier-attempt cache of official archive bytes only."""
+    path = Path(path)
+    need(path.is_absolute() and path.parent.is_dir() and path.parent.resolve() == path.parent
+         and not path.is_symlink(), "invalid replay archive cache path")
+    if owned_group:
+        need(sys.platform == "linux" and os.getpgrp() == os.getpid(),
+             "replay must inherit its private verifier process group")
+    token = _REPLAY_ARCHIVE.set(path)
+    group_token = _OWNED_GROUP.set(owned_group)
+    try:
+        yield
+    finally:
+        _OWNED_GROUP.reset(group_token)
+        _REPLAY_ARCHIVE.reset(token)
+
+
+def _official_archive_bytes(archive=None):
     if archive is None:
         opener = urllib.request.build_opener(_ReleaseRedirect())
         with opener.open(URL, timeout=30) as f:
@@ -71,6 +95,36 @@ def _install(root, archive):
             data = f.read(ARCHIVE_SIZE + 1)
     need(len(data) == ARCHIVE_SIZE and sha(data) == ARCHIVE_SHA256,
          "unexpected official Linux DXC archive size/digest")
+    return data
+
+
+def _shared_archive_bytes(cache):
+    # Only the trusted Linux verifier owns this scratch. Serialize acquisition,
+    # atomically publish verified bytes, then independently check every read.
+    import fcntl
+    cache = Path(cache)
+    need(cache.is_absolute() and cache.parent.resolve() == cache.parent
+         and not cache.is_symlink(), "linked replay archive cache")
+    with cache.with_suffix(".lock").open("a+b") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if cache.exists():
+            return _official_archive_bytes(cache)
+        data = _official_archive_bytes()
+        fd, name = tempfile.mkstemp(prefix=".official-", dir=cache.parent)
+        temporary = Path(name)
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(data)
+            temporary.chmod(0o400)
+            os.replace(temporary, cache)
+        finally:
+            temporary.unlink(missing_ok=True)
+        return data
+
+
+def _install(root, archive, cache=None):
+    data = (_shared_archive_bytes(cache) if archive is None and cache is not None
+            else _official_archive_bytes(archive))
     found = set()
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as pkg:
         for member in pkg:
@@ -159,6 +213,7 @@ class SolidSurfaceReplay:
 
     def __init__(self, *, archive=None, expires=None):
         self.archive = archive
+        self.archive_cache = _REPLAY_ARCHIVE.get() if archive is None else None
         self.expires = expires
         self.temp = None
         self.tool_ready = False
@@ -197,7 +252,8 @@ class SolidSurfaceReplay:
                 deadline = min(deadline, self.expires)
             try:
                 with subprocess.Popen(args, cwd=self.work, env=env, stdin=subprocess.DEVNULL,
-                                      stdout=out, stderr=err, preexec_fn=_limits, start_new_session=True) as p:
+                                      stdout=out, stderr=err, preexec_fn=_limits,
+                                      start_new_session=not _OWNED_GROUP.get()) as p:
                     while True:
                         pid, status, usage = os.wait4(p.pid, os.WNOHANG)
                         if pid:
@@ -206,7 +262,12 @@ class SolidSurfaceReplay:
                             break
                         left = deadline - time.monotonic()
                         if left <= 0:
-                            os.killpg(p.pid, signal.SIGKILL)
+                            if _OWNED_GROUP.get():
+                                # The failed worker is retired with its entire group
+                                # by the controller. Never create an escaping session.
+                                p.kill()
+                            else:
+                                os.killpg(p.pid, signal.SIGKILL)
                             raise subprocess.TimeoutExpired(args, deadline - started)
                         time.sleep(min(0.01, left))
             except (OSError, subprocess.TimeoutExpired) as exc:
@@ -226,11 +287,16 @@ class SolidSurfaceReplay:
         need(platform.system() == "Linux" and platform.machine() == "x86_64",
              "pinned proof requires Linux x86_64")
         self.started = time.monotonic()
-        self.temp = tempfile.TemporaryDirectory(prefix="solid-surface-proof-")
-        self.root = Path(self.temp.name)
+        if _OWNED_GROUP.get():
+            # Parent owns the private TMPDIR and removes it only after
+            # confirmed group retirement, not during failed worker unwinding.
+            self.root = Path(tempfile.mkdtemp(prefix="solid-surface-proof-"))
+        else:
+            self.temp = tempfile.TemporaryDirectory(prefix="solid-surface-proof-")
+            self.root = Path(self.temp.name)
         self.work = self.root / "work"
         self.work.mkdir()
-        if self.expires is None:
+        if self.expires is None and self.archive_cache is None:
             _install(self.root, self.archive)
         else:
             # Include download, redirects, decompression and digest checking in
@@ -238,10 +304,11 @@ class SolidSurfaceReplay:
             # constrain a slow stream. The installer gets no user startup code.
             install = ("import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); "
                        "from solid_surface_shader_verify import _install; "
-                       "_install(Path(sys.argv[2]), sys.argv[3] or None)")
+                       "_install(Path(sys.argv[2]), sys.argv[3] or None, sys.argv[4] or None)")
             archive = str(Path(self.archive).resolve()) if self.archive is not None else ""
+            cache = str(self.archive_cache) if self.archive_cache is not None else ""
             need(self._run([sys.executable, "-I", "-S", "-B", "-c", install,
-                            Path(__file__).resolve().parent, self.root, archive]) == b"",
+                            Path(__file__).resolve().parent, self.root, archive, cache]) == b"",
                  "unexpected installer output")
         self.dxc = self.root / "bin/dxc"
         self.validator = self.root / "validate-dxil"

@@ -8,8 +8,8 @@ retains the integration and historical delivery contracts.
 
 | Purpose | Trigger | Evidence and scope |
 | --- | --- | --- |
-| PR Build | PR open, reopen or synchronize against main | One cached Windows build of native `nodewerkc`, `nw_procedural_image_player` and `nodewerk-studio-preview`; Python syntax/entry checks. `pr-build` establishes buildability. |
-| PR Focused Tests | Manual dispatch on the exact current source branch of an open same-repository PR | Requested existing pytest paths/node IDs on Linux or Windows. Linux uses CPU-sized workers; Windows keeps its authenticated serial command and prior selector surface. Parameters are data; results identify selection and source. No bespoke per-PR workflow enters main. |
+| PR Build | PR open, reopen or synchronize against main | One cached Windows owner; shared Release compiler/player root, independent Debug Studio after its required generated headers, Python syntax/entry checks. Adaptive build/link allocation. `pr-build` establishes buildability. |
+| PR Focused Tests | Manual dispatch on the exact current source branch of an open same-repository PR | Requested existing pytest paths/node IDs on Linux or Windows. Linux uses CPU-sized workers; reviewed isolated Windows selections (including exact subsets of the existing independent Python harness shards) use audited workers; CPU-only/harness workloads skip native provisioning, and unknown or changed inputs retain the authenticated serial route. Parameters are data; results identify selection and source. No bespoke per-PR workflow enters main. |
 | Integration (`ci.yml`) | Explicit PR `ready_for_review`; manual and weekly regression remain available | Existing source-bound plan, complete portable inventory, selected independent native/runtime checks and `ci-verdict`. Only the PR-associated exact tested merge qualifies that PR. |
 | Diagnostic Artifacts | Manual exact-source dispatch | Compiler/player/Studio diagnostics, selected fixtures, configuration and hashes; no production or physical qualification. |
 | Qualification Artifacts | Manual exact-source/profile dispatch | Selected independent build and verifier routes for qualification material. A new candidate dispatch has its own identity and is not required integration. |
@@ -74,8 +74,10 @@ Theta, Debris, Bunt or Stairwell production-scene observations. The previous
 mandatory start004 qualification label is not a gate. Experimental start004
 qualification profiles and the budget-comparison matrix are outside this
 candidate; their exact implementations remain in the original draft PRs
-and prior #222 history. The stock explicit qualification/redelivery and
-generic diagnostic tools remain available. Generic NW-04/NW-09 runtime
+and prior #222 history. The explicit qualification/redelivery and generic diagnostic tools remain
+available. Current-source candidates use current adaptive scheduling;
+older-source compatibility and immutable redelivery retain their original
+contracts. Generic NW-04/NW-09 runtime
 contracts remain selected independently. The current core raster owner also runs
 four neutral 64x48 filter captures (off, A→B hot, B cold), with an independent
 scalar oracle, stale-A rejection and exact-source/run/attempt evidence. It does
@@ -133,18 +135,46 @@ build slots. The current native-proofs owner schedules six scoped NW-01
 fixture arms, independent NW-11 builds and isolated runtime-input builds
 without adding runner jobs. Generic/frozen package fixtures run independently;
 the whole-film single-target linker uses its measured child allocation.
-Runtime input workers share one verified NW-02 digest helper. The two independent Windows harness jobs use audited allocated-N
-pytest; unclassified/shared-native and arbitrary Windows focused tests retain
-their serial routes. Nested worker children have one build slot. Manual
+Runtime input workers share one verified NW-02 digest helper. The two
+independent Windows harness jobs use audited allocated-N pytest. The focused
+dispatcher admits reviewed isolated CPU/native/harness selections via the
+committed PR registry. CPU-only/harness modes skip native provisioning.
+Unclassified, changed-input stock classes and cross-class Windows focused
+workloads retain their conservative serial route; genuinely new/revised
+selected declarations can qualify their exact selections with the same
+dispatch inputs. An unrelated registry edit does not exempt an affected
+unchanged class. Independent
+internal phases should still use the available budget safely. Shared native
+state and contentious WARP remain serial. Nested pytest children have one
+build slot. Manual
 comprehensive dispatch defaults to paired auto; numeric pairs are explicit
-benchmarks. Historical source routes retain their compatibility defaults.
+benchmarks. The shared hosted Windows action activates the pinned MSVC
+environment once before disjoint CMake, Ninja, LLVM and DXC provisioning
+processes, throttled by the detected CPU allocation. The composite
+bounds the bootstrap and its nested Jobs, and a single first-fault
+family bounds each provisioner (including acquisition, extraction and
+receipt). Every started child must retire before successful promotion;
+failed scratch is quarantined. Only the parent
+publishes the combined tool provenance/PATH; every archive/version check
+and final independent activation/doctor remains mandatory. Version
+resolution and doctor reuse the banner just observed from the exact
+executable instead of executing the same probe twice. Local and direct
+historical bootstrap retain the serial default.
 
 Use the non-gating attempt report and explicit numeric pairs in an
 ordinary authorized CI dispatch for comparable measurements. No permanent
 benchmark matrix, per-task workflow or duplicated diagnostic lane is admitted.
 New owners must have a distinct claim, an audited nonduplicate workload,
 true dependencies, an appropriate phase/job budget and live console timing.
-No measurement automatically changes policy.
+No measurement automatically changes policy. Current exact-source artifact
+candidates (including RTX film-native) whose plan selects native production
+use the [bounded native export route](ci/design-contract.md#current-native-artifact-export)
+instead of historical serial delivery. This is separate from Production
+Demos shipping, but shares its allocator and process containment primitives.
+Independent native arms and per-target CPU reference can overlap within one
+shared pool. Current RTX film-native retains reference crops; build-only
+does not generate them. Keep the same artifact and reference predicates;
+historic source delivery remains compatible.
 
 The non-gating `ci-performance` owner records actual elapsed time through
 the final verdict, initial queue, aggregate runner-minutes, last upstream
@@ -196,9 +226,58 @@ production targets, the complete Cube player, public editable samples and
 the copied actual Bunt fixture do not enter the ordinary integration build.
 Source enrollment, Git closure and continuity still fail closed before
 selection. Main Production Demos independently enumerates the unfiltered
-shipping catalog and verifies every complete FHD/QHD/UHD artifact. No
-physical claim is inferred. Explicit legacy delivery profiles and the
+shipping catalog and verifies every complete FHD/QHD/UHD artifact.
+
+Production is latest-main-only: concurrency is source-scoped, so a
+stale rerun cannot replace a queued or active newer source. Only after
+freshness and merged-PR admission does the planner cancel older
+production push run numbers. Freshness gates remain at transfer and
+publication. Native distribution uses one pinned release
+template and one admitted NW-02 helper per producer. Its twelve distinct
+profile/variant export owners run with CPU/RAM-limited child allocations,
+at most two heavy native owners on the same runner, using the common
+bounded process-tree scheduler. Never share a mutable export cache or
+generated CMake build directory across owners; independent Common/Fallback
+and DXR/DXR-B reproduction remain required. Whole-film export retains its
+single reusable mutable link tree, so FHD/QHD/UHD links are serialized.
+Preparation of the next extent runs concurrently with the previous link:
+one ordered same-attempt shader-cache writer, one shared-tree writer, and
+sealed profile assets bound to source, plan, run and attempt. The common
+scheduler splits CPU/RAM between these independent stages; shader workers
+and LTCG links respect their child slots. The actual native package check
+and independent Linux reassembly remain required, and CMake emits live output.
+Linux reopens the three profiles in separate processes, sized by detected
+CPU allocation and available RAM (including visible cgroup memory limits).
+The verifier checks the same sealed receipt and source independently and
+retains all native reconstruction and shader replay predicates. One private
+source-derived NW-02 CLI is copied and golden-checked per verifier; the
+same-attempt official DXC archive may be acquired once under a file lock
+and is hash-checked on every read. No compiled replay output is shared
+between profiles. All verifier subprocesses inherit the private owned
+Linux process group (including replay tools), with a shared absolute
+phase window, per-command caps and fault-relative retirement. Charge
+the unchanged aggregate 900-second sampled replay allowance from live
+per-profile clocks, including concurrent active work; a failed or
+over-budget arm cancels queued profiles and retires all active groups
+before releasing scratch.
+Failed or unconfirmed children cannot promote a receipt or release
+possibly still-owned scratch. The independent Linux verifier and full
+three-resolution catalog remain authoritative; no physical claims or
+fixed runtime performance threshold are introduced. Compare actual
+hosted producer/verifier stage timings before claiming a speedup.
+No physical claim is inferred. Explicit legacy delivery profiles and the
 existing exact authenticated historical NW-23 comparison retain their
 original named contract. Reproduction investigations remain opt-in.
 
 Portable engine shards and the Windows Python harness use role-parameterized reusable workflows. Windows split owners share exact YAML command bodies where identical; role guards and evidence-producing step names remain separate. Do not copy command bodies into another owner.
+
+For all new validation (including Standard tasks), apply the
+[controlling CI design rule](ci/design-contract.md#ci-design-and-change-admission)
+and inspect the [focused-test reference](ci/design-contract.md#focused-test-reference-and-qualification-status).
+The shared focused dispatcher remains neutral; the
+[disposable lifecycle](ci/design-contract.md#disposable-focused-test-lifecycle-nw-56)
+owns clean-template onboarding, temporary paths, intentional shared CI
+changes, evidence and cleanup through ordinary review. Focused receipts are
+not integration approval. Evaluate actual hosted critical paths
+without fixed runtime targets; the NW-56 candidate's additional isolation
+and production paths require their own qualification.

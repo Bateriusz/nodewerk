@@ -21,11 +21,13 @@ import tempfile
 import production_distribution as shipping
 import native_uhd_smoke as legacy
 from ci import native_build, release_inputs, runner_budget
+from ci.profiling import stage as profile_stage
 import film_readback
 import nw03_compiler as compiler
 import nw05_export as exporter
 import nw13_artifact_measure as measurement
 import nw13_film as film
+import nw13_history as history
 import nwp_package as nwp
 import nw17_reconstruction as reconstruction
 import dependency_check
@@ -33,6 +35,8 @@ import audio_presentation_cues
 
 ROOT = shipping.ROOT
 ROLE = "neutral-engine-uhd.v1"
+TWO_ARM_ROLE = "neutral-engine-uhd.v2"
+UHD_ARMS = ("stateless", "sampled-history")
 GRAPH = "engine.nwgraph"
 SONG = "engine.song.json"
 PLAYER = "nodewerk-player.exe"
@@ -53,8 +57,9 @@ def sha(raw):
     return hashlib.sha256(raw).hexdigest()
 
 
-def fixture_bytes(width, height, *, native_uhd=False):
-    graph = film_readback.make_tie_graph(width, height, native_uhd=native_uhd).encode("utf-8")
+def fixture_bytes(width, height, *, native_uhd=False, sampled_uhd=False):
+    graph = film_readback.make_tie_graph(width, height, native_uhd=native_uhd,
+                                       sampled_uhd=sampled_uhd).encode("utf-8")
     song = {"format": "nw13.instrument-sequence", "version": 2,
             "tick_rate_hz": 48000, "duration_ticks": 48000,
             "instruments": [{"id": "silent", "waveform": "sine", "seed": 1,
@@ -67,21 +72,25 @@ def fixture_bytes(width, height, *, native_uhd=False):
     return graph, (json.dumps(song, sort_keys=True, indent=2) + "\n").encode()
 
 
-def stage(root, width, height, *, native_uhd=False):
+def fresh_root(root):
     # CLI destinations are commonly relative to the exact checkout.
     # Convert to an absolute path without following a symlink/junction.
     root = Path(root).absolute()
     # Reject a linked ancestor before creating anything through that link.
     need(root.resolve() == root and not root.is_symlink(), "missing or linked production directory")
     root.mkdir(parents=True, exist_ok=False)
-    root = shipping.ordinary_root(root)
-    graph, song = fixture_bytes(width, height, native_uhd=native_uhd)
+    return shipping.ordinary_root(root)
+
+
+def stage(root, width, height, *, native_uhd=False, sampled_uhd=False):
+    root = fresh_root(root)
+    graph, song = fixture_bytes(width, height, native_uhd=native_uhd, sampled_uhd=sampled_uhd)
     shipping.write_new(root, GRAPH, graph)
     shipping.write_new(root, SONG, song)
     return root / GRAPH, root / SONG
 
 
-def identity(source):
+def identity(source, *, two_arm=False):
     plan = json.loads(os.environ["PLAN"])
     need(plan["revision"] == source == os.environ.get("GITHUB_SHA") and
          plan.get("hosted_render_policy") == "bounded-v1" and plan["delivery"] == "none"
@@ -92,11 +101,13 @@ def identity(source):
     run, attempt = (os.environ.get(name, "") for name in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"))
     need(all(re.fullmatch(r"[1-9][0-9]{0,19}", val) for val in (run, attempt)),
          "neutral fixture requires exact run and attempt")
-    return {"role": ROLE, "source": source, "tree": tree, "plan": plan["id"],
+    return {"role": TWO_ARM_ROLE if two_arm else ROLE, "source": source, "tree": tree, "plan": plan["id"],
             "run": run, "attempt": attempt, "repository": os.environ["GITHUB_REPOSITORY"]}
 
 
-def package_contract(graph, song, image, package_raw, manifest_raw, *, extent, mode="native"):
+def package_contract(graph, song, image, package_raw, manifest_raw, *, extent, mode="native", sampled_uhd=False):
+    if sampled_uhd:
+        need(mode == "native" and extent == nwp.NATIVE_UHD_EXTENT, "sampled fixture is only admitted for native UHD")
     package = nwp.decode_package(package_raw, allow_dev=False)
     manifest = shipping.object_json(manifest_raw)
     need(exporter.extract_embedded_package(image) == (package_raw, manifest_raw),
@@ -117,8 +128,11 @@ def package_contract(graph, song, image, package_raw, manifest_raw, *, extent, m
         for name in (*pe["imports"], *pe["delay_imports"])), "neutral PE architecture/imports differ")
     caps = package.capability
     shipping.pinned_dxc_version(caps)
-    need(package.flags == (1 | nwp.AUDIO_EXTENSION_FLAG) and package.dev_metadata is None
-         and not package.stateful and caps.profile_id == nwp.COMMON_PROFILE_ID
+    flags = 1 | nwp.AUDIO_EXTENSION_FLAG
+    if sampled_uhd:
+        flags |= nwp.STATEFUL_EXTENSION_FLAG
+    need(package.flags == flags and package.dev_metadata is None
+         and package.stateful == sampled_uhd and caps.profile_id == nwp.COMMON_PROFILE_ID
          and caps.requirements_digest == nwp.COMMON_REQUIREMENTS_DIGEST
          and not caps.optional_profile_id and not caps.runtime_dxc_dependency
          and not caps.runtime_slang_dependency, "neutral package is not standalone Common release")
@@ -127,6 +141,18 @@ def package_contract(graph, song, image, package_raw, manifest_raw, *, extent, m
                                                      reject_debug_reflection=True)
         need(not validation.get("is_test_container"), "neutral package contains test DXIL")
     document = compiler.load_graph(graph)
+    if sampled_uhd:
+        feedback = history.read_feedback(document)
+        need(feedback is not None and nwp._native_uhd_program(package) and
+             [record.node_id for record in package.history] == [feedback.node_id],
+             "neutral UHD sampled History differs from selected source/ABI")
+        extension = manifest.get("stateful_extension", {})
+        need(manifest.get("format") == "nw09-stateful-link-manifest" and
+             shipping.same(extension.get("history"), [record.to_dict() for record in package.history]) and
+             extension.get("sections") == [nwp.SECTION_HISTORY] and extension.get("checkpoints") == [] and
+             extension.get("package_minor") == package.version_minor and
+             extension.get("checkpoint_byte_cost") == 0 and extension.get("portable_gpu_state_replay") is False,
+             "neutral UHD sampled History manifest differs from package")
     audio = exporter.read_audio_song(str(song), film_document=document)
     need(package.audio_song == audio and manifest["audio"]["song_sha256"] == sha(audio),
          "neutral embedded score differs from source")
@@ -142,8 +168,11 @@ def package_contract(graph, song, image, package_raw, manifest_raw, *, extent, m
     mode_params = [p for p in package.parameters if p.name.startswith(prefixes)]
     guides = [s for s in package.shaders if s.entry_point == reconstruction.GUIDE]
     if spec is None:
+        # The sampled exporter omits the optional marker for ordinary Common;
+        # the established stateless exporter emits an explicit False.
+        optional = manifest.get("optional_artifact", not sampled_uhd)
         need("reconstruction" not in manifest and not manifest.get("film_lowering")
-             and manifest["optional_artifact"] is False and not mode_params and not guides,
+             and optional is False and not mode_params and not guides,
              "Common unexpectedly contains an optional specialization")
     else:
         first_id = max(p.parameter_id for p in package.parameters if not p.name.startswith(prefixes)) + 1
@@ -159,71 +188,142 @@ def package_contract(graph, song, image, package_raw, manifest_raw, *, extent, m
     return package, audio
 
 
-def uhd_build(source, out, template, dxc):
-    context = identity(source)
+def _uhd_package(directory, *, sampled):
+    # All callers first authenticate the enclosing inventory. This same
+    # package boundary must be applied to both real linked arms.
+    return package_contract(directory / GRAPH, directory / SONG,
+        (directory / PLAYER).read_bytes(), (directory / PACKAGE).read_bytes(),
+        (directory / MANIFEST).read_bytes(), extent=nwp.NATIVE_UHD_EXTENT, sampled_uhd=sampled)
+
+
+def _decoder_receipt(model, package, checker, *, bind_bytes):
+    row = {"exit_code": 0, "stdout": legacy.checker_output(model), "stderr": ""}
+    if bind_bytes:
+        row.update(package_sha256=shipping.members.sha(package),
+                   checker_sha256=shipping.members.sha(checker))
+    return row
+
+
+def _build_uhd_arm(directory, work, source, template, dxc, checker, *, sampled, two_arm):
+    graph, song = stage(directory, *nwp.NATIVE_UHD_EXTENT, native_uhd=True, sampled_uhd=sampled)
+    directory = graph.parent
+    audio = exporter.read_audio_song(str(song), film_document=compiler.load_graph(graph))
+    result = measurement._export(graph, work / "export", work / "build", template, dxc, audio,
+                                 revision=source)
+    artifact = result.artifacts[nwp.COMMON_PROFILE_ID]
+    for name, value in ((PLAYER, artifact.executable_bytes), (PACKAGE, artifact.package_bytes),
+                        (MANIFEST, exporter.optimizer.manifest_bytes(artifact.manifest))):
+        shipping.write_new(directory, name, value)
+    model, _ = _uhd_package(directory, sampled=sampled)
+    if not two_arm:
+        # Keep the existing single-arm decoder invocation on the exact bytes
+        # retained in the artifact, rather than a CMake output path.
+        shipping.write_new(directory, CHECKER, checker.read_bytes())
+        checker = directory / CHECKER
+    package = directory / PACKAGE
+    expected = _decoder_receipt(model, package, checker, bind_bytes=two_arm)
+    # This is the actual C++ CPU admission tool, not either UHD player.
+    checked = subprocess.run([str(checker), str(package)],
+                             cwd=ROOT, check=True, capture_output=True, text=True, timeout=30)
+    need(checked.stdout == expected["stdout"] and not checked.stderr and
+         expected == _decoder_receipt(model, package, checker, bind_bytes=two_arm),
+         "neutral native decoder did not admit the actual UHD package")
+    return {"decoder": expected, "imports": shipping.pe_imports(directory / PLAYER)}
+
+
+def _uhd_files(two_arm):
+    if not two_arm:
+        return FILES
+    return {CHECKER, *(f"{role}/{name}" for role in UHD_ARMS for name in FILES - {CHECKER})}
+
+
+def uhd_build(source, out, template, dxc, *, two_arm=False):
+    context = identity(source, two_arm=two_arm)
     need(os.name == "nt", "real Windows engine UHD build required")
     template, dxc = template.resolve(strict=True), dxc.resolve(strict=True)
     root = exporter._cmake_build_root_from_template(template)
     facts = release_inputs.configuration(root)
     shipping.verify_build_facts(facts, context, ROOT, native=True)
     cmake = Path(release_inputs.cache_entries(root)["CMAKE_COMMAND"][1])
+    need(cmake.is_absolute() and cmake.is_file() and cmake.name.lower() == "cmake.exe",
+         "neutral release template must name the actual CMake executable")
     jobs = runner_budget.build_slots()
-    subprocess.run([str(cmake), "--build", str(root), "--target", "nw06_capability_check",
-                    "--parallel", str(jobs)], cwd=ROOT, check=True, timeout=300)
+    with profile_stage("engine-uhd.cpu-decoder-build"):
+        subprocess.run([str(cmake), "--build", str(root), "--target", "nw06_capability_check",
+                        "--parallel", str(jobs)], cwd=ROOT, check=True, timeout=300)
     checker = root / "nw06_capability_check.exe"
     need(checker.is_file() and not checker.is_symlink() and
          release_inputs.configuration(root) == facts, "invalid neutral native decoder or build drift")
-    graph, song = stage(out, *nwp.NATIVE_UHD_EXTENT, native_uhd=True)
-    out = graph.parent
-    audio = exporter.read_audio_song(str(song), film_document=compiler.load_graph(graph))
+    out = Path(out).absolute()
+    if two_arm:
+        out = fresh_root(out)
+        shipping.write_new(out, CHECKER, checker.read_bytes())
+        checker = out / CHECKER
     with tempfile.TemporaryDirectory(prefix="engine-uhd-") as raw:
-        work = Path(raw).resolve()
+        work = shipping.owned_scratch_root(raw)
         with native_build.controlled_exports(ROOT, template, dxc, "engine-uhd.shared-digest-helper", build_jobs=jobs):
-            result = measurement._export(graph, work / "export", work / "build", template, dxc, audio,
-                                         revision=source)
-        artifact = result.artifacts[nwp.COMMON_PROFILE_ID]
-        for name, value in ((PLAYER, artifact.executable_bytes), (PACKAGE, artifact.package_bytes),
-                            (MANIFEST, exporter.optimizer.manifest_bytes(artifact.manifest))):
-            shipping.write_new(out, name, value)
-    shipping.write_new(out, CHECKER, checker.read_bytes())
-    model, _ = package_contract(graph, song, (out / PLAYER).read_bytes(), (out / PACKAGE).read_bytes(),
-                                (out / MANIFEST).read_bytes(), extent=nwp.NATIVE_UHD_EXTENT)
-    checked = subprocess.run([str((out / CHECKER).resolve()), str((out / PACKAGE).resolve())],
-                             cwd=ROOT, check=True, capture_output=True, text=True, timeout=30)
-    need(checked.stdout == legacy.checker_output(model) and not checked.stderr,
-         "neutral native decoder did not admit the actual UHD package")
-    receipt = {**context, "build_facts": facts,
-               "decoder": {"exit_code": 0, "stdout": checked.stdout, "stderr": checked.stderr},
-               "imports": shipping.pe_imports(out / PLAYER), "files": shipping.inventory(out)}
-    need(set(receipt["files"]) == FILES, "unexpected neutral UHD artifact")
+            if two_arm:
+                rows = {}
+                for role in UHD_ARMS:
+                    # Per-role build/cache roots retain distinct observed programs.
+                    with profile_stage("engine-uhd." + role):
+                        rows[role] = _build_uhd_arm(out / role, work / role, source, template, dxc, checker,
+                                                    sampled=role == "sampled-history", two_arm=True)
+                evidence = {"arms": rows}
+            else:
+                evidence = _build_uhd_arm(out, work, source, template, dxc, checker,
+                                          sampled=False, two_arm=False)
+    receipt = {**context, "build_facts": facts, **evidence, "files": shipping.inventory(out)}
+    need(set(receipt["files"]) == _uhd_files(two_arm), "unexpected neutral UHD artifact")
     shipping.write_new(out, RECEIPT, shipping.encode(receipt))
     print("Neutral native UHD package/PE and CPU decoder passed; no production render executed.", flush=True)
 
 
-def uhd_verify(source, root, receipt_sha256):
-    context = identity(source)
+def _verify_uhd_arm(directory, row, work, *, sampled, checker=None):
+    need(isinstance(row, dict) and set(row) == {"decoder", "imports"}, "malformed neutral UHD arm")
+    graph, song = directory / GRAPH, directory / SONG
+    need((graph.read_bytes(), song.read_bytes()) ==
+         fixture_bytes(*nwp.NATIVE_UHD_EXTENT, native_uhd=True, sampled_uhd=sampled),
+         "neutral UHD source differs from independent fixture")
+    model, audio = _uhd_package(directory, sampled=sampled)
+    need(shipping.same(row["imports"], shipping.pe_imports(directory / PLAYER)),
+         "neutral UHD dependency receipt differs")
+    need(shipping.same(row["decoder"], _decoder_receipt(model, directory / PACKAGE, checker,
+                                                        bind_bytes=checker is not None)),
+         "neutral UHD native decoder receipt differs")
+    # Independent compiler-based reconstruction compares the exact serialized
+    # program, including History, resources and all INIT/FRAME commands. It
+    # uses delivered DXIL only as checked bytes; nothing in the PE is executed.
+    shipping._reassemble_native(graph, audio, model, work)
+
+
+def uhd_verify(source, root, receipt_sha256, *, two_arm=False):
+    context = identity(source, two_arm=two_arm)
     root = shipping.ordinary_root(root)
     raw = shipping.members.member(root, RECEIPT).read_bytes()
     need(sha(raw) == receipt_sha256, "neutral receipt differs from independent producer output")
     receipt = shipping.object_json(raw)
-    need(set(receipt) == {*context, "build_facts", "decoder", "imports", "files"} and
-         all(receipt[key] == value for key, value in context.items()), "foreign neutral UHD receipt")
+    proof = {"arms"} if two_arm else {"decoder", "imports"}
+    need(set(receipt) == {*context, "build_facts", "files", *proof} and
+         all(shipping.same(receipt[key], value) for key, value in context.items()), "foreign neutral UHD receipt")
     files = shipping.inventory(root, excluded=(RECEIPT,))
-    need(set(files) == FILES and files == receipt["files"], "neutral UHD artifact inventory differs")
+    need(set(files) == _uhd_files(two_arm) and shipping.same(files, receipt["files"]),
+         "neutral UHD artifact inventory differs")
     shipping.verify_build_facts(receipt["build_facts"], context, ROOT, native=True)
-    graph, song = root / GRAPH, root / SONG
-    need((graph.read_bytes(), song.read_bytes()) == fixture_bytes(*nwp.NATIVE_UHD_EXTENT, native_uhd=True),
-         "neutral UHD source differs from independent fixture")
-    model, audio = package_contract(graph, song, (root / PLAYER).read_bytes(), (root / PACKAGE).read_bytes(),
-                                    (root / MANIFEST).read_bytes(), extent=nwp.NATIVE_UHD_EXTENT)
-    need(receipt["imports"] == shipping.pe_imports(root / PLAYER), "neutral UHD dependency receipt differs")
-    need(receipt["decoder"] == {"exit_code": 0, "stdout": legacy.checker_output(model), "stderr": ""},
-         "neutral UHD native decoder receipt differs")
     shipping.pe_imports(root / CHECKER)
     with tempfile.TemporaryDirectory(prefix="engine-uhd-verify-") as raw:
-        shipping._reassemble_native(graph, audio, model, Path(raw))
+        work = shipping.owned_scratch_root(raw)
+        if two_arm:
+            rows = receipt["arms"]
+            need(isinstance(rows, dict) and set(rows) == set(UHD_ARMS), "neutral UHD arm inventory differs")
+            for role in UHD_ARMS:
+                local = work / role
+                local.mkdir()
+                _verify_uhd_arm(root / role, rows[role], local, sampled=role == "sampled-history",
+                                checker=root / CHECKER)
+        else:
+            _verify_uhd_arm(root, {key: receipt[key] for key in proof}, work, sampled=False)
     print("Independently verified neutral UHD source, package, PE and attempt.", flush=True)
-
 
 def reconstruction_program(graph, audio, model, manifest, mode, work):
     """Independently lower source around validated DXIL; no additional PE link."""
@@ -321,10 +421,12 @@ def main():
     child.add_argument("--out", type=Path, required=True)
     child.add_argument("--template", type=Path, required=True)
     child.add_argument("--dxc", type=Path, required=True)
+    child.add_argument("--two-arm", action="store_true", help="explicit candidate proof: stateless + sampled History")
     child = children.add_parser("uhd-verify")
     child.add_argument("--source", required=True)
     child.add_argument("--root", type=Path, required=True)
     child.add_argument("--receipt-sha256", required=True)
+    child.add_argument("--two-arm", action="store_true", help="require both candidate proof arms")
     child = children.add_parser("stage-reconstruction")
     child.add_argument("--out", type=Path, required=True)
     child = children.add_parser("verify-reconstruction")
@@ -333,9 +435,9 @@ def main():
     child.add_argument("--dxc", type=Path, required=True)
     args = parser.parse_args()
     if args.command == "uhd-build":
-        uhd_build(args.source, args.out, args.template, args.dxc)
+        uhd_build(args.source, args.out, args.template, args.dxc, two_arm=args.two_arm)
     elif args.command == "uhd-verify":
-        uhd_verify(args.source, args.root, args.receipt_sha256)
+        uhd_verify(args.source, args.root, args.receipt_sha256, two_arm=args.two_arm)
     elif args.command == "stage-reconstruction":
         stage(args.out, 1920, 1080)
     else:

@@ -1772,6 +1772,79 @@ def _ci_shared_digest_binary() -> Path | None:
     return path
 
 
+def _probe_windows_nw02_banners(identity, *, command=None, cwd=None) -> bool:
+    cl, link, cl_version, link_version, *_ = identity
+    for phase, tool, version, help_option in (
+            ("cl-banner", cl, cl_version, "/HELP"), ("link-banner", link, link_version, "/?")):
+        if command is None:
+            # Preserve the cached local/historical protocol and its bare tools.
+            probe = subprocess.run([str(tool)], capture_output=True, text=True, errors="replace", timeout=30)
+        else:
+            # LINK /? may return LNK1100 after emitting its help/version.
+            # Only that exact bounded read-only probe admits this status.
+            probe = command(phase, [str(tool), help_option], cwd=cwd, timeout=30)
+            if probe.returncode not in ((0, 1100) if phase == "link-banner" else (0,)):
+                raise CompilerError(f"pinned MSVC {phase} command failed")
+            if phase == "link-banner" and not re.search(
+                    r"(?i)Incremental Linker Version\s+" + re.escape(version) + r"(?![\d.])",
+                    probe.stdout + probe.stderr):
+                return False
+        if not re.search(r"(?<![\d.])" + re.escape(version) + r"(?![\d.])", probe.stdout + probe.stderr):
+            return False
+    return True
+
+
+def _build_private_windows_nw02(identity, sources, root, *, shared=None, command=None):
+    executable = root / "nw_graph_cli.exe"
+    if shared is not None:
+        shutil.copyfile(shared, executable)
+        if hashlib.sha256(executable.read_bytes()).hexdigest() != os.environ["NW_CI_SHARED_DIGEST_SHA256"]:
+            raise CompilerError("shared graph digest copy changed")
+    else:
+        def run(phase, argv):
+            if command is None:
+                return subprocess.run(argv, cwd=root, capture_output=True, text=True, errors="replace",
+                                      timeout=120)
+            return command(phase, argv, cwd=root, timeout=120)
+
+        cl, link, *_ = identity
+        # Compile and link explicitly with the admitted tools, never with an
+        # ambient linker selected by the compiler driver.
+        compiled = run("compile", [str(cl), "/nologo", "/c", "/std:c++20", "/EHsc", "/O2", "/MT",
+                                   "/I", str(sources[0].parent), *map(str, sources)])
+        if compiled.returncode:
+            raise CompilerError("pinned MSVC could not compile NW-02 helper: " + compiled.stderr)
+        linked = run("link", [str(link), "/NOLOGO", "/MACHINE:X64", f"/OUT:{executable}",
+                              *[str(root / (source.stem + ".obj")) for source in sources]])
+        if linked.returncode or not executable.is_file():
+            raise CompilerError("pinned MSVC could not link NW-02 helper: " + linked.stderr)
+
+    with _verified_nw02_executable(executable, root, command=command) as (_, digest):
+        pass
+    return executable, digest
+
+
+def _prepare_hosted_windows_nw02_digest_binary(root, *, command):
+    """Cold, owned build; never reuse an ambient cache or delete failed scratch.
+
+    The caller owns checkout/clock validation and passes its scoped command
+    boundary. Do not bind a failed predecessor into the local global cache.
+    """
+    if os.environ.get("NODEWERK_NW03_TEST_DIGEST") == "1":
+        raise CompilerError("native CI requires the real NW-02 digest protocol")
+    root = Path(root).absolute()
+    if root.resolve() != root:
+        raise CompilerError("linked hosted NW-02 predecessor directory")
+    root.mkdir(exist_ok=False)
+    identity = _active_windows_digest_tools()
+    if identity is None or not _probe_windows_nw02_banners(identity, command=command, cwd=root):
+        raise CompilerError("hosted NW-02 helper requires the exact pinned x64 MSVC toolchain")
+    sources = _nw02_digest_sources()
+    if not all(path.is_file() for path in sources):
+        raise CompilerError("missing hosted NW-02 helper source")
+    return _build_private_windows_nw02(identity, sources, root, command=command)
+
+
 def _ensure_windows_nw02_digest_binary() -> Path | None:
     global _NW02_DIGEST_BINARY, _NW02_WINDOWS_ROOT, _NW02_WINDOWS_IDENTITY, _NW02_WINDOWS_SHA256
     if os.environ.get("NODEWERK_NW03_TEST_DIGEST") == "1" or _NW02_DIGEST_BINARY is False:
@@ -1787,40 +1860,15 @@ def _ensure_windows_nw02_digest_binary() -> Path | None:
                     or hashlib.sha256(executable.read_bytes()).hexdigest() != _NW02_WINDOWS_SHA256):
                 raise CompilerError("stale or foreign private Windows NW-02 helper; enter the pinned build environment and restart the process")
             return executable
-        cl, link, cl_version, link_version, *_ = identity
-        for tool, version in ((cl, cl_version), (link, link_version)):
-            probe = subprocess.run([str(tool)], capture_output=True, text=True, errors="replace", timeout=30)
-            if not re.search(r"(?<![\d.])" + re.escape(version) + r"(?![\d.])", probe.stdout + probe.stderr):
-                return None
+        if not _probe_windows_nw02_banners(identity):
+            return None
         sources = _nw02_digest_sources()
         if not all(path.is_file() for path in sources):
             return None
         private = tempfile.TemporaryDirectory(prefix="nw03-nw02-windows-")
         root = Path(private.name).resolve()
-        executable = root / "nw_graph_cli.exe"
         try:
-            shared = _ci_shared_digest_binary()
-            if shared is not None:
-                shutil.copyfile(shared, executable)
-                if hashlib.sha256(executable.read_bytes()).hexdigest() != os.environ["NW_CI_SHARED_DIGEST_SHA256"]:
-                    raise CompilerError("shared graph digest copy changed")
-            else:
-                # Compile in a fresh private root; invoke the admitted linker
-                # explicitly rather than allowing a driver to resolve ambient link.exe.
-                compile_result = subprocess.run(
-                    [str(cl), "/nologo", "/c", "/std:c++20", "/EHsc", "/O2", "/MT",
-                     "/I", str(sources[0].parent), *map(str, sources)],
-                    cwd=root, capture_output=True, text=True, errors="replace", timeout=120)
-                if compile_result.returncode:
-                    raise CompilerError("pinned MSVC could not compile NW-02 helper: " + compile_result.stderr)
-                link_result = subprocess.run(
-                    [str(link), "/NOLOGO", "/MACHINE:X64", f"/OUT:{executable}",
-                     *[str(root / (source.stem + ".obj")) for source in sources]],
-                    cwd=root, capture_output=True, text=True, errors="replace", timeout=120)
-                if link_result.returncode or not executable.is_file():
-                    raise CompilerError("pinned MSVC could not link NW-02 helper: " + link_result.stderr)
-            with _verified_nw02_executable(executable, root) as (_, digest):
-                pass
+            executable, digest = _build_private_windows_nw02(identity, sources, root, shared=_ci_shared_digest_binary())
         except BaseException:
             private.cleanup()
             raise
@@ -1858,7 +1906,7 @@ def _ensure_nw02_digest_binary() -> Path | None:
 
 
 @contextmanager
-def _verified_nw02_executable(executable, root, *, expected_hash=None):
+def _verified_nw02_executable(executable, root, *, expected_hash=None, command=None):
     """Admit an owned helper for this execution context; never use ambient tools."""
     if os.environ.get("NODEWERK_NW03_TEST_DIGEST") == "1":
         raise CompilerError("native CI requires the real NW-02 digest protocol")
@@ -1869,8 +1917,11 @@ def _verified_nw02_executable(executable, root, *, expected_hash=None):
     if expected_hash is not None and original != expected_hash:
         raise CompilerError("private NW-02 digest helper SHA-256 mismatch")
     golden = json.loads((REPO_ROOT / "fixtures/graphs/golden-field-digests.json").read_bytes())
-    probe = subprocess.run([str(executable), "field-digest"], cwd=root, capture_output=True,
-                           text=True, check=False, timeout=30)
+    args = [str(executable), "field-digest"]
+    if command is None:
+        probe = subprocess.run(args, cwd=root, capture_output=True, text=True, check=False, timeout=30)
+    else:
+        probe = command("golden", args, cwd=root, timeout=30)
     try:
         actual = json.loads(probe.stdout)
     except ValueError as exc:

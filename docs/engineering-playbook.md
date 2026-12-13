@@ -23,6 +23,13 @@ Observed gap or desired discretionary change; evidence and smallest repro:
 Existing route / smaller alternative / proposed contract and trade-off:
 Source authority, consumers (incl. optional/fallback), compatibility:
 Verification plan by claim; negative and legacy witnesses:
+CI-facing (including Standard): shared mechanism/reference inspected;
+dependency graph to test/subprocess/target level, redundant work and minimal
+setup; private/shared state, immutable reuse, effective CPU/RAM and nested
+worker/link allocation; retained serial operations and why; scoped deadlines,
+cleanup and exact selected evidence; comparable hosted measurement plan.
+Focused lifecycle: durable tests vs temporary helpers; clean-template/cleanup
+plan and current-head evidence; shared infrastructure single writer/authority.
 Authority/merge/closure intent; stop or escalate if:
 Relevant prior/concurrent manifestations and the shared invariant, if any:
 High only: independent design verdicts and material objection dispositions:
@@ -56,6 +63,10 @@ remaining work, validation status/evidence, untested claims and blockers; no PII
 Reviewer: exact head, independent role/scope, elapsed work, commands /
 witnesses, findings; each finding has severity, source or artifact link,
 actual/expected consequence, and what would verify a repair.
+CI-facing review: actual independent operations, unnecessary serialization
+and duplication, setup/build/link/worker allocation, isolation, deadlines and
+retirement, exact outcomes, provenance and observed timings; unresolved
+material architecture issues block approval.
 Verdict: APPROVED or REVISE. An approval of one diagnostic arm is not a
 full-head approval. No approval on pending local work or on an old head.
 ```
@@ -79,6 +90,9 @@ repeating separate receipts.
 Before integration: exact current base/head; applicable tested merge/tree;
 independent final Astra and Sol dispositions; required CI jobs/run/attempt;
 claimed artifact/acceptance with identity and verifier; outstanding findings;
+focused: no disposable paths or unintended common CI changes in the
+prospective merge tree, reusable regressions retained, fresh final-head
+qualification and retained evidence links;
 effective owner decision (scope, action, conditions) and proposed issue state.
 Local/reference / hosted / real hardware / owner acceptance (separate):
 If owner waived/deferred a task condition: decision link, exact task/head/artifact,
@@ -147,23 +161,57 @@ checks do not validate the appearance or sound on physical hardware.
 
 **History:** NW-10A, NW-14A, NW-18, NW-23, NW-53 and the consolidated PR #222
 exposed redundant work, opaque timeouts and serialized independent operations.
-**Intervention:** inspect actual job/phase logs and the selected plan first;
-inventory each reusable engine claim, independent build obligation,
-producer/consumer and repeated setup/link/test. Separate authored-demo
-qualification from ordinary engine integration, retain complete collected
-ownership and the reviewed mandatory complement, and keep the shipping
-catalog independently verified after integration.
+Apply the [controlling CI admission rule](ci/design-contract.md#ci-design-and-change-admission)
+even to a Standard task adding a proof; changes to shared CI architecture,
+policy or ownership are High risk.
 
-Design the target graph using detected CPU/RAM, bounded nested parallelism,
-shared authenticated inputs and real dependencies. Give each expensive
-phase and owner a justified deadline, live start/end/failure logs and causal
-failure reporting. Do not create a permanent diagnostic workflow or copy an
-existing job to benchmark a single change. Use existing exact-source dispatch
-and non-gating attempt timing. Hold source, scope, runner/toolchain/cache
-and coverage comparable; measure queue-inclusive latency, critical path,
-runner-minutes and stage costs. Reject wrong-role or stale receipts and keep
-intact peer evidence without turning the overall failure green. Preserve
-inconclusive results. Follow the [CI preflight](ci/preflight.md).
+**Worked pattern:** inspect the [neutral dispatcher](../.github/workflows/pr-focused-tests.yml)
+and [focused reference and qualification status](ci/design-contract.md#focused-test-reference-and-qualification-status).
+The [runnable candidate process/scratch smoke](../tests/focused_windows_bounded_build_smoke.py)
+and [Windows #18 attempt 1](https://github.com/Bateriusz/nodewerk/actions/runs/49101810141)
+illustrate scoped evidence, not final multiworker qualification. Reuse the
+linked common scheduling, audited worker and immutable transfer mechanisms;
+do not copy the example or fork its scheduler.
+
+For a new multi-arm proof, inventory actual targets, shader/package inputs,
+tool requirements, independent reference work and producer/consumer edges.
+Combine compatible same-tree targets; independently build private roots and
+prepare the next inputs while an unrelated owner is working, using adaptive
+CPU/RAM allocations and bounded nested compiler/link workers. Share only
+verified immutable same-attempt helpers; retain independent reference
+compilation and ordered reload/WARP or shared-tree link phases. Aggregate
+exact selected outcomes, not simply worker exit status. Test failed/stalled
+and queued-child handling without relaxing proof predicates. Explain each
+retained serial dependency. A serial focused fallback does not justify
+unnecessarily serial internal preparation.
+
+Trace the actual parameter propagation through each current-source caller of
+a reusable workflow, not just ordinary integration. For example, the
+[RTX native-export baseline](https://github.com/Bateriusz/nodewerk/actions/runs/49107877474/job/151060783066)
+used one legacy worker for seven targets and 28 independent exports despite
+adaptive ordinary CI. The candidate uses the existing
+[bounded arm scheduler](../tools/ci/runner_budget.py) in its
+[native artifact owner](../tools/ci/native_production.py): a shared measured
+pool admits separate Common/Fallback/DXR builds and each target's optional
+CPU reference. Reuse prepared graph/score data and the authenticated digest
+helper, not shader/object caches or player outputs between independent arms.
+Keep History-dependent ticks ordered. Verify equivalent coverage and exact
+results before comparing timings. Treat the observed baseline as a lesson,
+not as a measured result of the replacement.
+
+Keep only the justified permanent regression, use the clean shared workflow
+and dispatch selection for the PR, and retire disposable paths under the
+[focused lifecycle](ci/design-contract.md#disposable-focused-test-lifecycle-nw-56).
+Shared CI changes follow the ordinary High-risk process. Reviewers
+check the analysis and actual code, including material avoidable serial
+work and duplication, not only whether tests are green.
+
+Compare observed hosted job/phase times, allocation, cache/runner/queue
+variation, overlap, runner-minutes and critical path at equivalent coverage.
+Record uncertainty and residual bottlenecks without fixed timing targets
+or minimum speedups. Preserve first causal failures, deadlines/retirement,
+intact peer evidence and claim separation. Follow the
+[CI preflight](ci/preflight.md); a dry run is not hosted qualification.
 
 ### D — Same source, different Windows/Linux bytes (high)
 

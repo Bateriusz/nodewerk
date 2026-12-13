@@ -12,6 +12,7 @@ from contextlib import ExitStack
 from dataclasses import replace
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -20,6 +21,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -292,51 +294,164 @@ def pinned_dxc_version(capability):
     return version
 
 
-def build_native(repo, plan, target, out, work, dxc):
-    from ci.runner_budget import build_slots
-    jobs = build_slots()
-    print(f"Production CMake/Ninja slots: {jobs}", flush=True)
+def _native_arm(repo, plan, graph, audio, arm, arm_work, template, dxc):
     import nw13_artifact_measure as measurement
     import nw13_physical_inspection as inspection
-    from ci import native_build, release_inputs
+    selection = native_selection(graph) if arm.startswith("dxr") else None
+    result = measurement._export(graph, arm_work / "export", arm_work / "build",
+                                 template, dxc, audio, selection=selection, revision=plan["source"])
+    observed = measurement._description(result)
+    inspection.retain_arm_members(arm_work / "export", observed)
+    return observed
+
+
+def _retain_native_arm(out, profile, arm, arm_work, observed):
+    prefix = ("evidence/" if arm == "dxr-b" else "") + profile["name"] + "/" + arm
+    for source, dest in ((members.PLAYER, "nodewerk-player.exe"),
+                         ("common.nwp", "common.nwp"), ("link-manifest.json", "link-manifest.json")):
+        write_new(out, prefix + "/" + dest, (arm_work / "export" / source).read_bytes())
+    if arm.startswith("dxr"):
+        for file in ("film_inline_ray.dxil", "nw13_inline_ray_payload.h"):
+            write_new(out, prefix + "/" + file, (arm_work / "build/ray" / file).read_bytes())
+    return {"directory": prefix, "independent_build": profile["name"] + "/" + arm,
+            "content": observed, "inbox_imports": pe_imports(out / prefix / "nodewerk-player.exe")}
+
+
+def _owned_production_command(owner, family, name, args, repo, slots, phase, *, env=None):
+    from ci.runner_budget import child_environment
+    child = child_environment(slots)
+    child["PYTHONUNBUFFERED"] = "1"
+    if env:
+        child.update(env)
+    return owner.call(name, family, args, cwd=repo, env=child, phase=phase)
+
+
+def _owned_native_arm(request, repo=ROOT):
+    # This internal child never publishes. Its parent owns the process tree,
+    # allocates resources and promotes only the complete independently built set.
+    need(os.name == "nt" and os.environ.get("GITHUB_ACTIONS") == "true",
+         "owned native production requires hosted Windows")
+    from ci import native_build, runner_budget
+    row = object_json(request.read_bytes())
+    plan = row["plan"]
+    need(all(plan[k] == v for k, v in run_identity().items()) and
+         git(repo, "rev-parse", "HEAD").decode().strip() == plan["source"],
+         "native child source/run/attempt differs")
+    profile = next((p for p in PROFILES if p["name"] == row["profile"]), None)
+    arm = row["arm"]
+    arm_work = ordinary_root(request.parent)
+    need(profile is not None and arm in NATIVE_ARMS and arm_work.name == arm
+         and arm_work.parent.name == profile["name"], "invalid native arm scope")
+    graph = members.member(arm_work.parent, "projected.nwgraph")
+    audio = members.member(arm_work.parent, "score.bin").read_bytes()
+    need(members.sha(graph) == row["graph_sha256"] and rs.sha(audio) == row["score_sha256"],
+         "native child inputs changed")
+    template = members.member(arm_work.parent.parent, "release-template/staging/procedural_image_player/nw_procedural_image_player.exe")
+    dxc = Path(row["dxc"]).resolve(strict=True)
+    jobs = runner_budget.build_slots()
+    with native_build.controlled_exports(repo, template, dxc, "production.shared-digest-helper", build_jobs=jobs):
+        observed = _native_arm(repo, plan, graph, audio, arm, arm_work, template, dxc)
+    write_new(arm_work, "arm-result.json", encode({"profile": profile["name"], "arm": arm,
+                                                  "source": plan["source"], "run": plan["run"],
+                                                  "attempt": plan["attempt"], "content": observed}))
+
+
+def build_native(repo, plan, target, out, work, dxc, *, owner=None):
+    from ci import native_build, release_inputs, runner_budget
+    jobs = runner_budget.hosted_build_slots() if owner else runner_budget.build_slots()
+    print(f"Production CMake/Ninja slots: {jobs}", flush=True)
     definition, original, _ = native_source(repo, plan, target)
     if target["graph_authority"] == "derived-from-tracked-json":
         write_new(out, "source/" + definition["graph"], original)
     build = work / "release-template"
-    subprocess.run(["cmake", "--preset", "nw07-release", "-B", str(build),
-                    "-DNW_BUILD_AUDIO=OFF", "-DNW_ENFORCE_PINNED_TOOLCHAIN=ON",
-                    "-DNW_DXC_EXECUTABLE=" + dxc.as_posix()], cwd=repo, check=True)
-    subprocess.run(["cmake", "--build", str(build), "--target", "nw_procedural_image_player",
-                    "--parallel", str(jobs)], cwd=repo, check=True)
+    configure = ["cmake", "--preset", "nw07-release", "-B", str(build),
+                 "-DNW_BUILD_AUDIO=OFF", "-DNW_ENFORCE_PINNED_TOOLCHAIN=ON",
+                 "-DNW_DXC_EXECUTABLE=" + dxc.as_posix()]
+    compile = ["cmake", "--build", str(build), "--target", "nw_procedural_image_player",
+               "--parallel", str(jobs)]
+    if owner:
+        configure += ["-DNW_CI_SINGLE_LINK_TARGET=nw_procedural_image_player",
+                      f"-DNW_CI_SINGLE_LINK_THREADS={jobs}"]
+        family = owner.family()
+        _owned_production_command(owner, family, "production/template-configure", configure, repo, jobs, "configure")
+        _owned_production_command(owner, family, "production/template-build", compile, repo, jobs, "build")
+        # Same verified Release tree; no second configuration or concurrent write.
+        _owned_production_command(owner, family, "production/digest-helper",
+                                  ["cmake", "--build", str(build), "--target", "nw_graph_cli",
+                                   "--parallel", str(jobs)], repo, jobs, "build")
+    else:
+        subprocess.run(configure, cwd=repo, check=True)
+        subprocess.run(compile, cwd=repo, check=True)
     template = build / "staging/procedural_image_player/nw_procedural_image_player.exe"
     build_facts = release_inputs.configuration(build)
     profiles = {}
-    with native_build.controlled_exports(repo, template, dxc, "production.shared-digest-helper", build_jobs=jobs):
+
+    def prepare(profile):
+        local = work / profile["name"]
+        local.mkdir()
+        graph, audio, projection = project_native(repo, plan, target, profile, local)
+        write_new(out, profile["name"] + "/projected.nwgraph", graph.read_bytes())
+        return local, graph, audio, projection
+
+    if not owner:
+        with native_build.controlled_exports(repo, template, dxc, "production.shared-digest-helper", build_jobs=jobs):
+            for profile in PROFILES:
+                local, graph, audio, projection = prepare(profile)
+                arms = {}
+                for arm in NATIVE_ARMS:
+                    arm_work = local / arm
+                    observed = _native_arm(repo, plan, graph, audio, arm, arm_work, template, dxc)
+                    arms[arm] = _retain_native_arm(out, profile, arm, arm_work, observed)
+                assert_independent(arms)
+                profiles[profile["name"]] = {"projection": projection, "arms": arms}
+        return profiles, build_facts
+
+    from nw03_compiler import _verified_nw02_executable
+    helper = build / "nw_graph_cli.exe"
+    # Verify golden vectors once in the owning scope; every process copies and
+    # independently admits the pinned helper via controlled_exports. Each arm
+    # owns its source scratch, shader cache and CMake/Ninja/link directory.
+    with _verified_nw02_executable(helper, work) as (binary, helper_hash):
+        shared = {"NW_CI_SHARED_DIGEST_HELPER": str(binary),
+                  "NW_CI_SHARED_DIGEST_SHA256": helper_hash,
+                  "NW_CI_SHARED_DIGEST_SOURCE": plan["source"]}
+        tasks, prepared = [], {}
         for profile in PROFILES:
-            local = work / profile["name"]
-            local.mkdir()
-            graph, audio, projection = project_native(repo, plan, target, profile, local)
-            write_new(out, profile["name"] + "/projected.nwgraph", graph.read_bytes())
+            local, graph, audio, projection = prepare(profile)
+            prepared[profile["name"]] = (local, projection)
+            write_new(local, "score.bin", audio)
+            for arm in NATIVE_ARMS:
+                arm_work = local / arm
+                arm_work.mkdir()
+                request = arm_work / "request.json"
+                write_new(arm_work, request.name, encode({"plan": plan, "profile": profile["name"],
+                    "arm": arm, "graph_sha256": members.sha(graph), "score_sha256": rs.sha(audio),
+                    "dxc": str(dxc)}))
+                label = profile["name"] + "/" + arm
+                def action(slots, family, request=request, label=label):
+                    _owned_production_command(owner, family, label + "/export",
+                        [sys.executable, "-u", str(repo / "tools/ci/production_distribution.py"),
+                         "native-arm", "--request", str(request)], repo, slots, "build", env=shared)
+                    return object_json(members.member(request.parent, "arm-result.json").read_bytes())
+                tasks.append((label, "production-native", action))
+        # Two heavy native builds is the existing controlled export ceiling;
+        # split CPU/RAM-limited allocation rather than duplicating full runners.
+        rows = runner_budget.run_independent_owned(tasks, owner=owner, max_workers=2, total=jobs).require_success()
+        offset = 0
+        for profile in PROFILES:
+            local, projection = prepared[profile["name"]]
             arms = {}
             for arm in NATIVE_ARMS:
-                # Each independent build has a distinct empty export/link root.
-                arm_work = local / arm
-                selection = native_selection(graph) if arm.startswith("dxr") else None
-                result = measurement._export(graph, arm_work / "export", arm_work / "build",
-                                             template, dxc, audio, selection=selection, revision=plan["source"])
-                observed = measurement._description(result)
-                inspection.retain_arm_members(arm_work / "export", observed)
-                prefix = ("evidence/" if arm == "dxr-b" else "") + profile["name"] + "/" + arm
-                for source, dest in ((members.PLAYER, "nodewerk-player.exe"),
-                                     ("common.nwp", "common.nwp"), ("link-manifest.json", "link-manifest.json")):
-                    write_new(out, prefix + "/" + dest, (arm_work / "export" / source).read_bytes())
-                if arm.startswith("dxr"):
-                    for file in ("film_inline_ray.dxil", "nw13_inline_ray_payload.h"):
-                        write_new(out, prefix + "/" + file, (arm_work / "build/ray" / file).read_bytes())
-                arms[arm] = {"directory": prefix, "independent_build": profile["name"] + "/" + arm,
-                             "content": observed, "inbox_imports": pe_imports(out / prefix / "nodewerk-player.exe")}
+                row = rows[offset]
+                offset += 1
+                need(set(row) == {"profile", "arm", "source", "run", "attempt", "content"}
+                     and row["profile"] == profile["name"] and row["arm"] == arm
+                     and all(row[k] == plan[k] for k in ("source", "run", "attempt")),
+                     "native child result identity differs")
+                arms[arm] = _retain_native_arm(out, profile, arm, local / arm, row["content"])
             assert_independent(arms)
             profiles[profile["name"]] = {"projection": projection, "arms": arms}
+    need(same(build_facts, release_inputs.configuration(build)), "shared native template configuration changed")
     return profiles, build_facts
 
 
@@ -366,7 +481,136 @@ def read_film(target, root):
     return document, composition.read(document)
 
 
-def build_film(repo, plan, target, out, work, dxc):
+def _film_stage_identity(row, repo):
+    need(os.name == "nt" and os.environ.get("GITHUB_ACTIONS") == "true",
+         "owned film stage requires hosted Windows")
+    plan = row["plan"]
+    need(plan["id"] == digest({k: v for k, v in plan.items() if k != "id"}) and
+         all(plan[k] == v for k, v in run_identity().items()) and
+         git(repo, "rev-parse", "HEAD").decode().strip() == plan["source"],
+         "film stage source/run/attempt differs")
+    return plan
+
+
+def _film_stage(request, stage, repo=ROOT):
+    row = object_json(request.read_bytes())
+    plan = _film_stage_identity(row, repo)
+    local = ordinary_root(request.parent)
+    if stage == "helper":
+        import nw03_compiler as compiler
+        need(local.name == "film-helper", "invalid film helper scope")
+        helper = compiler._ensure_windows_nw02_digest_binary()
+        need(helper is not None, "pinned NW-02 helper is unavailable")
+        write_new(local, "nw_graph_cli.exe", helper.read_bytes())
+        return
+    target = selected(plan, row["target"])
+    profile = next((p for p in PROFILES if p["name"] == row["profile"]), None)
+    need(target["kind"] in ("sample", "film") and profile is not None and
+         local.name == profile["name"], "invalid film stage scope")
+    root = ordinary_root(Path(row["source_root"]))
+    verify_sources(repo, target, root)
+    graph = film_source(target, root)
+    dxc = Path(row["dxc"]).resolve(strict=True)
+    import nw05_export
+    # Match the ordinary nodewerkc export defaults; never admit test DXIL.
+    options = dict(settings=nw05_export.ExportSettings(requirements_digest=""),
+                   dxc_executable=str(dxc), optimization="O2",
+                   composition_render_profile=profile["render_profile"])
+    prepared = local / "prepared"
+    identity = {"plan": plan["id"], "target": target["id"], "profile": profile["name"],
+                **{k: plan[k] for k in ("source", "tree", "run", "attempt")},
+                "graph_sha256": members.sha(graph)}
+    if stage == "prepare":
+        # The three preparations are ordered cache writers; the parallel
+        # linker reads only its previously sealed asset directory.
+        result = nw05_export.export_graph(graph, prepared, composition_generic_assets=True,
+                                          cache_dir=local.parent / "film-shader-cache", **options)
+        need(result.report.get("delivery_state") == "whole-film-package" and
+             result.report.get("render_profile") == profile["render_profile"],
+             "film preparer did not emit the requested shipping profile")
+        receipt = {**identity, "files": inventory(prepared)}
+        write_new(local, "prepared-receipt.json", encode(receipt))
+    elif stage == "link":
+        receipt = object_json(members.member(local, "prepared-receipt.json").read_bytes())
+        need(same(receipt, {**identity, "files": inventory(prepared)}),
+             "prepared film source/profile/inventory differs")
+        import film_executable
+        from ci import release_inputs
+        player = local / "nodewerk-player.exe"
+        build = local.parent / "shared-film-build"
+        film_executable.link(graph, player, player.with_suffix(".export"),
+                             build_directory=build, export_options=options,
+                             report_path=None, _prepared_assets=prepared)
+        need(same(receipt, {**identity, "files": inventory(prepared)}),
+             "linker modified the sealed film preparation")
+        write_new(local, "link-facts.json", encode(release_inputs.configuration(build)))
+    else:
+        raise ValueError("unknown owned film stage")
+
+
+def _retain_film_profile(out, profile, player):
+    exported = player.with_suffix(".export")
+    for source, name in ((player, "nodewerk-player.exe"), (exported / "film.nwp", "film.nwp"),
+                         (exported / "composition.json", "composition.json")):
+        write_new(out, profile["name"] + "/" + name, source.read_bytes())
+    return {"role": FILM_ROLE, "extent": profile["extent"],
+            "inbox_imports": pe_imports(player), "shared_build": "shared-film-build"}
+
+
+def _owned_film_pipeline(repo, plan, target, out, work, dxc, owner):
+    from ci import runner_budget
+    jobs = runner_budget.hosted_build_slots()
+    helper_dir = work / "film-helper"
+    helper_dir.mkdir()
+    helper_request = helper_dir / "request.json"
+    write_new(helper_dir, helper_request.name, encode({"plan": plan}))
+    def command(stage, request):
+        return [sys.executable, "-u", str(repo / "tools/ci/production_distribution.py"),
+                "film-stage", "--stage", stage, "--request", str(request)]
+    _owned_production_command(owner, owner.family(), "production/film-helper",
+                              command("helper", helper_request), repo, jobs, "build")
+    helper = members.member(helper_dir, "nw_graph_cli.exe")
+    shared = {"NW_CI_SHARED_DIGEST_HELPER": str(helper), "NW_CI_SHARED_DIGEST_SHA256": members.sha(helper),
+              "NW_CI_SHARED_DIGEST_SOURCE": plan["source"]}
+    requests = {}
+    for profile in PROFILES:
+        local = work / profile["name"]
+        local.mkdir()
+        request = local / "request.json"
+        write_new(local, request.name, encode({"plan": plan, "target": target["id"],
+                    "profile": profile["name"], "source_root": str(out), "dxc": str(dxc)}))
+        requests[profile["name"]] = request
+
+    def task(stage, profile):
+        label = "production/film-" + profile + "/" + stage
+        def invoke(slots, family):
+            _owned_production_command(owner, family, label, command(stage, requests[profile]),
+                                      repo, slots, "build", env=shared)
+        return label, "production-film", invoke
+
+    names = [p["name"] for p in PROFILES]
+    def run(*tasks):
+        runner_budget.run_independent_owned(tasks, owner=owner, max_workers=2, total=jobs).require_success()
+    # Pipeline the sole mutable cache writer with the sole mutable link-tree
+    # writer. No concurrent cache or CMake writers and no repeated packaging.
+    run(task("prepare", names[0]))
+    for current, following in zip(names, names[1:]):
+        run(task("link", current), task("prepare", following))
+    run(task("link", names[-1]))
+
+    profiles, build_facts = {}, None
+    for profile in PROFILES:
+        local = work / profile["name"]
+        facts = object_json(members.member(local, "link-facts.json").read_bytes())
+        need(build_facts is None or same(facts, build_facts), "shared film build changed pinned configuration/tools")
+        build_facts = facts
+        profiles[profile["name"]] = _retain_film_profile(out, profile, local / "nodewerk-player.exe")
+    return profiles, build_facts
+
+
+def build_film(repo, plan, target, out, work, dxc, *, owner=None):
+    if owner:
+        return _owned_film_pipeline(repo, plan, target, out, work, dxc, owner)
     from ci import release_inputs
     read_film(target, out)  # Reject unclosed/missing editable sources before linking.
     build = work / "shared-film-build"
@@ -378,15 +622,10 @@ def build_film(repo, plan, target, out, work, dxc):
         subprocess.run([sys.executable, str(repo / "tools/nodewerkc.py"), "export",
                         str(film_source(target, out)), str(player), "--render-profile", profile["render_profile"],
                         "--dxc", str(dxc), "--film-build-dir", str(build)], cwd=repo, check=True)
-        exported = player.with_suffix(".export")
-        for source, name in ((player, "nodewerk-player.exe"), (exported / "film.nwp", "film.nwp"),
-                             (exported / "composition.json", "composition.json")):
-            write_new(out, profile["name"] + "/" + name, source.read_bytes())
+        profiles[profile["name"]] = _retain_film_profile(out, profile, player)
         facts = release_inputs.configuration(build)
         need(build_facts is None or same(facts, build_facts), "shared film build changed pinned configuration/tools")
         build_facts = facts
-        profiles[profile["name"]] = {"role": FILM_ROLE, "extent": profile["extent"],
-            "inbox_imports": pe_imports(player), "shared_build": "shared-film-build"}
     return profiles, build_facts
 
 
@@ -406,7 +645,7 @@ def guide(plan, target):
     return "\n".join(lines).encode()
 
 
-def build(plan, identifier, out, dxc, repo=ROOT):
+def build(plan, identifier, out, dxc, repo=ROOT, *, owned=False):
     validate_plan(plan, repo)
     need(os.name == "nt", "production executables require the pinned Windows builder")
     target = selected(plan, identifier)
@@ -415,9 +654,24 @@ def build(plan, identifier, out, dxc, repo=ROOT):
     out.mkdir(parents=True)
     ordinary_root(out)
     stage_sources(repo, target, out)
-    with tempfile.TemporaryDirectory(prefix="production-distribution-") as temporary:
-        profiles, build_facts = (build_native if target["kind"] == "native" else build_film)(
-            repo, plan, target, out, owned_scratch_root(temporary), dxc)
+    builder = build_native if target["kind"] == "native" else build_film
+    if owned:
+        from ci.runner_budget import OwnedBuilds
+        need(os.environ.get("GITHUB_ACTIONS") == "true", "owned production requires hosted CI")
+        # Containment budgets, not performance targets; the 45-minute job is
+        # only a backstop. Never remove possibly still-owned scratch on failure.
+        owner = OwnedBuilds(2400, 180, 1200, 20)
+        work = owned_scratch_root(tempfile.mkdtemp(prefix="production-distribution-"))
+        try:
+            profiles, build_facts = builder(repo, plan, target, out, work, dxc, owner=owner)
+        except BaseException:
+            print(f"Production build failed; quarantined scratch: {work}", flush=True)
+            raise
+        else:
+            shutil.rmtree(work)
+    else:
+        with tempfile.TemporaryDirectory(prefix="production-distribution-") as temporary:
+            profiles, build_facts = builder(repo, plan, target, out, owned_scratch_root(temporary), dxc)
     write_new(out, "README.md", guide(plan, target))
     files = inventory(out)
     checksums = "".join(value + "  " + name + "\n" for name, value in files.items()).encode()
@@ -752,7 +1006,160 @@ def expected_files(plan, target, repo):
     return names
 
 
-def verify(plan, identifier, root, repo=ROOT):
+def _profile_replay(repo, plan, target, root, profile, row, work, *, remaining=900):
+    if target["kind"] == "native":
+        verify_native(repo, plan, target, root, profile, row, work)
+        return None
+    return verify_film(target, root, profile, row, sampled_remaining=remaining)
+
+
+def _verify_profile_worker(request, repo=ROOT):
+    """A fresh Linux process owns one resolution's independent replay.
+
+    Native reassembly patches compiler functions, and the DXC verifier uses
+    pre-exec resource limits. Neither may run concurrently in Python threads.
+    """
+    need(sys.platform == "linux" and os.environ.get("GITHUB_ACTIONS") == "true",
+         "parallel production verification requires hosted Linux")
+    local = ordinary_root(request.parent)
+    row = object_json(members.member(local, request.name).read_bytes())
+    plan = row["plan"]
+    need(plan["id"] == digest({k: v for k, v in plan.items() if k != "id"})
+         and all(plan[k] == v for k, v in run_identity().items())
+         and git(repo, "rev-parse", "HEAD").decode().strip() == plan["source"]
+         and git(repo, "rev-parse", "HEAD^{tree}").decode().strip() == plan["tree"],
+         "verification child source/tree/attempt differs")
+    root = ordinary_root(Path(row["root"]))
+    receipt_path = members.member(root, RECEIPT)
+    need(members.sha(receipt_path) == row["receipt"], "verification child receipt differs")
+    receipt = object_json(receipt_path.read_bytes())
+    target = selected(plan, row["target"])
+    profile = next((p for p in PROFILES if p["name"] == row["profile"]), None)
+    need(profile is not None and local.name == profile["name"]
+         and same(receipt["target"], target) and receipt["plan"] == plan["id"]
+         and all(receipt[k] == plan[k] for k in ("source", "tree", "repository", "run", "attempt")),
+         "verification child profile/plan identity differs")
+    from nw03_compiler import _verified_nw02_executable
+    from solid_surface_shader_verify import shared_replay_archive
+    from retained_sampling_shader_verify import account_sampled_replay, SAMPLED_ALLOWANCE
+    helper = members.member(local, "nw_graph_cli")
+    work = local / "proof"
+    work.mkdir()
+    deadline = row["verify_work_end"]
+    need(type(deadline) in (float, int) and math.isfinite(deadline) and
+         time.monotonic() < deadline and os.getpgrp() == os.getpid(),
+         "expired or unowned Linux verification child")
+    accounts = [local.parent / p["name"] / "sampled-clock.json" for p in PROFILES]
+    with _verified_nw02_executable(helper, local, expected_hash=row["helper_sha256"]), \
+            shared_replay_archive(local.parent / "replay-dxc" / "official.tar.gz", owned_group=True), \
+            account_sampled_replay(local / "sampled-clock.json", accounts):
+        proof = _profile_replay(repo, plan, target, root, profile,
+                                receipt["profiles"][profile["name"]], work,
+                                remaining=min(SAMPLED_ALLOWANCE, max(0, deadline - time.monotonic())))
+    need(members.sha(receipt_path) == row["receipt"], "verification child changed receipt")
+    write_new(local, "result.json", encode({"profile": profile["name"], "plan": plan["id"],
+             "source": plan["source"], "run": plan["run"], "attempt": plan["attempt"],
+             "receipt": row["receipt"], "proof": proof}))
+
+
+def _parallel_profile_replays(repo, plan, target, root, scratch, receipt_sha):
+    from ci import runner_budget
+    from ci.linux_owned import Command, LinuxOwner
+    from retained_sampling_shader_verify import check_sampled_usage, sampled_usage
+    import nw03_compiler as compiler
+    need(sys.platform == "linux" and os.environ.get("GITHUB_ACTIONS") == "true",
+         "parallel production verification requires hosted Linux")
+    # 900 aggregate sampled-replay seconds are retained, with a separate
+    # allowance for the helper and other source/package checks. The job
+    # timeout remains a backstop, not the command's containment mechanism.
+    owner = LinuxOwner(1050, 20)
+    slots = runner_budget.build_slots()
+    ram = runner_budget.linux_available_memory()
+    workers = runner_budget.production_verifier_workers(slots, ram, len(PROFILES))
+    print(f"Production Linux verification: CPU={slots} available_RAM={ram} workers={workers}",
+          flush=True)
+    helper_root = scratch / "digest-helper"
+    helper_root.mkdir()
+    helper = helper_root / "nw_graph_cli"
+    cxx = compiler._nw02_digest_compiler()
+    need(cxx is not None, "independent Linux NW-02 compiler unavailable")
+    owner.run([Command("production/verify-helper",
+                       [cxx, "-std=c++20", "-O2", *map(str, compiler._nw02_digest_sources()),
+                        "-o", str(helper)], helper_root,
+                       runner_budget.child_environment(slots), 120)], workers=1)
+    helper_hash = members.sha(members.member(helper_root, helper.name))
+    (scratch / "replay-dxc").mkdir()
+    tasks = []
+    accounts = [scratch / p["name"] / "sampled-clock.json" for p in PROFILES]
+    # At most 'workers' children run concurrently. Use the same conservative
+    # per-child integer quota for every queued slot, never oversubscribe on
+    # an odd total even if the shorter profile finishes first.
+    allocated = max(1, slots // workers)
+    for profile in PROFILES:
+        local = scratch / profile["name"]
+        local.mkdir()
+        private_helper = local / "nw_graph_cli"
+        shutil.copyfile(helper, private_helper)
+        private_helper.chmod(0o500)
+        temp = local / "tmp"
+        temp.mkdir()
+        request = local / "request.json"
+        write_new(local, request.name, encode({"plan": plan, "target": target["id"],
+            "profile": profile["name"], "root": str(root), "receipt": receipt_sha,
+            "helper_sha256": helper_hash, "verify_work_end": owner.work_end}))
+        env = runner_budget.child_environment(allocated)
+        env.update(TMPDIR=str(temp), TMP=str(temp), TEMP=str(temp),
+                   PYTHONDONTWRITEBYTECODE="1", PYTHONUNBUFFERED="1")
+
+        def finish(local=local, profile=profile):
+            result = object_json(members.member(local, "result.json").read_bytes())
+            identity = {"profile": profile["name"], "plan": plan["id"],
+                        "source": plan["source"], "run": plan["run"], "attempt": plan["attempt"],
+                        "receipt": receipt_sha}
+            need(set(result) == {*identity, "proof"} and
+                 all(result[k] == v for k, v in identity.items()),
+                 "verification child result identity differs")
+            proof = result["proof"]
+            sampled = None if proof is None else (
+                proof.get(RETAINED_SAMPLING_PROGRAMS) if POINT_SHADOW_PROGRAMS in proof else
+                None if proof.get("format") == "nodewerk.point-shadow-program-replay" else proof)
+            clock = local / "sampled-clock.json"
+            if sampled is None:
+                need(not clock.exists(), "unexpected sampled replay clock")
+            else:
+                spent, active = sampled_usage([clock])
+                need(clock.is_file() and not active and spent == sampled["seconds"],
+                     "sampled replay result differs from the execution clock")
+            return proof
+
+        tasks.append(Command("production/verify-" + profile["name"],
+            [sys.executable, "-u", str(repo / "tools/ci/production_distribution.py"),
+             "verify-profile", "--request", str(request)], repo, env, 1050, finish))
+    proofs = owner.run(tasks, workers=workers, check=lambda: check_sampled_usage(accounts))
+    need(members.sha(helper) == helper_hash, "independent verifier helper changed")
+    return proofs
+
+
+def _collect_profile_replay(program_replays, profile, replay, remaining):
+    if replay is None:
+        return remaining
+    if POINT_SHADOW_PROGRAMS in replay:
+        by_role = replay
+    elif replay.get("format") == "nodewerk.point-shadow-program-replay":
+        by_role = {POINT_SHADOW_PROGRAMS: replay}
+    else:
+        by_role = {RETAINED_SAMPLING_PROGRAMS: replay}
+    for role, proof in by_role.items():
+        program_replays.setdefault(role, {})[profile["name"]] = proof
+        if role == RETAINED_SAMPLING_PROGRAMS:
+            seconds = proof["seconds"]
+            need(type(seconds) in (float, int) and 0 <= seconds <= remaining,
+                 "three-profile verification budget exceeded")
+            remaining -= seconds
+    return remaining
+
+
+def verify(plan, identifier, root, repo=ROOT, *, parallel=False):
     validate_plan(plan, repo)
     target = selected(plan, identifier)
     root = ordinary_root(root)
@@ -777,28 +1184,31 @@ def verify(plan, identifier, root, repo=ROOT):
     need(set(receipt["profiles"]) == {p["name"] for p in PROFILES}, "missing or unknown production resolution")
     program_replays = {}
     remaining = 900
-    with tempfile.TemporaryDirectory(prefix="production-reopen-") as temporary:
-        scratch = owned_scratch_root(temporary)
-        for profile in PROFILES:
-            row = receipt["profiles"][profile["name"]]
-            if target["kind"] == "native":
+    receipt_sha = members.sha(root / RECEIPT)
+    if parallel:
+        scratch = owned_scratch_root(tempfile.mkdtemp(prefix="production-reopen-"))
+        try:
+            proofs = _parallel_profile_replays(repo, plan, target, root, scratch, receipt_sha)
+            need(len(proofs) == len(PROFILES), "incomplete parallel verification")
+            for profile, proof in zip(PROFILES, proofs, strict=True):
+                remaining = _collect_profile_replay(program_replays, profile, proof, remaining)
+        except BaseException:
+            print(f"Production verification failed; quarantined scratch: {scratch}", flush=True)
+            raise
+        else:
+            shutil.rmtree(scratch)
+    else:
+        with tempfile.TemporaryDirectory(prefix="production-reopen-") as temporary:
+            scratch = owned_scratch_root(temporary)
+            for profile in PROFILES:
                 work = scratch / profile["name"]
                 work.mkdir()
-                verify_native(repo, plan, target, root, profile, row, work)
-            else:
-                replay = verify_film(target, root, profile, row, sampled_remaining=remaining)
-                if replay is None:
-                    continue
-                if POINT_SHADOW_PROGRAMS in replay:
-                    by_role = replay
-                elif replay.get("format") == "nodewerk.point-shadow-program-replay":
-                    by_role = {POINT_SHADOW_PROGRAMS: replay}
-                else:
-                    by_role = {RETAINED_SAMPLING_PROGRAMS: replay}
-                for role, proof in by_role.items():
-                    program_replays.setdefault(role, {})[profile["name"]] = proof
-                    if role == RETAINED_SAMPLING_PROGRAMS:
-                        remaining -= proof["seconds"]
+                proof = _profile_replay(repo, plan, target, root, profile,
+                                        receipt["profiles"][profile["name"]], work, remaining=remaining)
+                remaining = _collect_profile_replay(program_replays, profile, proof, remaining)
+    need(members.sha(root / RECEIPT) == receipt_sha
+         and same(inventory(root, excluded=(RECEIPT,)), actual),
+         "production inputs changed during verification")
     # No mutable verification flag is injected into the download: publication
     # authorization comes from this separate successful job and freshness gate.
     result = {"role": ROLE, "plan": plan["id"], "target": identifier, "source": plan["source"],
@@ -816,6 +1226,13 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="command", required=True)
     planning = sub.add_parser("plan")
     planning.add_argument("--output", type=Path)
+    native_arm = sub.add_parser("native-arm")
+    native_arm.add_argument("--request", required=True, type=Path)
+    verify_profile = sub.add_parser("verify-profile")
+    verify_profile.add_argument("--request", required=True, type=Path)
+    film_stage = sub.add_parser("film-stage")
+    film_stage.add_argument("--request", required=True, type=Path)
+    film_stage.add_argument("--stage", required=True, choices=("helper", "prepare", "link"))
     for command in ("build", "verify"):
         child = sub.add_parser(command)
         child.add_argument("--plan", required=True, type=Path)
@@ -823,8 +1240,20 @@ def main(argv=None):
         child.add_argument("--out" if command == "build" else "--root", required=True, type=Path)
         if command == "build":
             child.add_argument("--dxc", required=True, type=Path)
+            child.add_argument("--owned", action="store_true")
+        else:
+            child.add_argument("--parallel", action="store_true")
     args = parser.parse_args(argv)
     try:
+        if args.command == "verify-profile":
+            _verify_profile_worker(args.request)
+            return
+        if args.command == "film-stage":
+            _film_stage(args.request, args.stage)
+            return
+        if args.command == "native-arm":
+            _owned_native_arm(args.request)
+            return
         if args.command == "plan":
             result = make_plan()
             if args.output:
@@ -832,8 +1261,8 @@ def main(argv=None):
                 args.output.write_bytes(encode(result))
         else:
             plan = object_json(args.plan.read_bytes())
-            result = (build(plan, args.target, args.out, args.dxc) if args.command == "build"
-                      else verify(plan, args.target, args.root))
+            result = (build(plan, args.target, args.out, args.dxc, owned=args.owned) if args.command == "build"
+                      else verify(plan, args.target, args.root, parallel=args.parallel))
         print(json.dumps(result, sort_keys=True, allow_nan=False))
     except (ValueError, KeyError, TypeError, OSError, subprocess.CalledProcessError) as error:
         parser.exit(1, "production distribution rejected: " + str(error) + "\n")
