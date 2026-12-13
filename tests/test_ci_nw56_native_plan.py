@@ -161,6 +161,50 @@ def test_generic_green_or_an_intact_peer_cannot_qualify_nw56_without_exact_outpu
         pp.verdict(plan, wrong)
 
 
+def test_nw56_reload_upload_uses_only_sealed_evidence(tmp_path):
+    import neutral_two_light_reload as lights
+
+    # Exercise the actual workflow upload root with the producer's layout.
+    # A ZIP rooted at nw56-lights/ was rejected twice by the hosted verifier.
+    workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    block = workflow.split("    - name: Upload immutable NW56 " + RELOAD + "\n", 1)[1]
+    block = block.split("\n    - name: ", 1)[0]
+    upload_path, = [line.strip().removeprefix("path: ") for line in block.splitlines()
+                    if line.strip().startswith("path: ")]
+    assert upload_path == "${{ runner.temp }}/nw56-lights/evidence/"
+
+    expected = lights.EVIDENCE_FILES | {lights.RECEIPT}
+    root = tmp_path / "nw56-lights"
+    evidence = root / "evidence"
+    for name in expected:
+        member = evidence / name
+        member.parent.mkdir(parents=True, exist_ok=True)
+        member.write_text(name, encoding="utf-8")
+    scratch = root / "run"
+    scratch.mkdir()
+    (scratch / "failure.log").write_text("transient diagnostic", encoding="utf-8")
+
+    def archive_from(folder, name):
+        archive = tmp_path / name
+        with ZipFile(archive, "w") as package:
+            for member in sorted(folder.rglob("*")):
+                if member.is_file():
+                    package.write(member, member.relative_to(folder).as_posix())
+        return archive, hashlib.sha256(archive.read_bytes()).hexdigest(), archive.stat().st_size
+
+    archive, digest, size = archive_from(root, "old.zip")
+    with pytest.raises(ValueError, match=r"missing=.*extra=.*duplicates=0"):
+        transfer.unpack(archive, tmp_path / "rejected", expected, digest, size)
+    assert not (tmp_path / "rejected").exists()
+
+    folder = tmp_path / upload_path.removeprefix("${{ runner.temp }}/")
+    archive, digest, size = archive_from(folder, "sealed.zip")
+    received = tmp_path / "received"
+    transfer.unpack(archive, received, expected, digest, size)
+    assert {p.relative_to(received).as_posix() for p in received.rglob("*")
+            if p.is_file()} == expected
+
+
 def test_nw56_transport_binds_current_owner_and_digests_then_invokes_both_verifiers(tmp_path, monkeypatch):
     import neutral_rounded_rect_swatches as swatches
     import neutral_two_light_reload as lights

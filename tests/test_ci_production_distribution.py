@@ -550,11 +550,11 @@ def test_real_windows_bunt_three_profile_export_and_native_reader(tmp_path):
         build = exporter._cmake_build_root_from_template(Path(template).resolve(strict=True))
     else:
         build = root / "release-checker"
+        # The capability checker is not an approved isolated LTCG target.
+        # Keep the ordinary one-slot linker policy and bounded Ninja build.
         setup("configure", ["cmake", "--preset", "nw07-release", "-B", str(build),
                            "-DNW_BUILD_AUDIO=OFF", "-DNW_ENFORCE_PINNED_TOOLCHAIN=ON",
-                           "-DNW_DXC_EXECUTABLE=" + dxc.as_posix(),
-                           "-DNW_CI_SINGLE_LINK_TARGET=nw06_capability_check",
-                           f"-DNW_CI_SINGLE_LINK_THREADS={slots}"], "configure", 150)
+                           "-DNW_DXC_EXECUTABLE=" + dxc.as_posix()], "configure", 150)
     facts = release_inputs.configuration(build)
     shipping.verify_build_facts(facts, authority, ROOT, native=True)
     entries = release_inputs.cache_entries(build)

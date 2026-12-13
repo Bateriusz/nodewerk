@@ -97,10 +97,20 @@ def unpack(archive, target, expected, digest, size):
             dirs = {parent.as_posix() for name in expected for parent in PurePosixPath(name).parents
                     if parent.as_posix() != "."}
             names = [entry.filename.removesuffix("/") for entry in rows]
-            need(len(names) == len(set(names)) and
-                 {entry.filename for entry in rows if not entry.is_dir()} == expected and
-                 sum(entry.file_size for entry in rows) <= LIMIT,
-                 "NW56 archive has missing, duplicated, extra or unbounded contents")
+            actual = {entry.filename for entry in rows if not entry.is_dir()}
+            duplicates = len(names) - len(set(names))
+            expanded = sum(entry.file_size for entry in rows)
+            missing, extra = expected - actual, actual - expected
+
+            def describe(members):
+                # Archive names are untrusted: bound and escape diagnostic text.
+                sample = ", ".join(ascii(name[:160]) for name in sorted(members)[:5])
+                return f"{len(members)} [{sample}]"
+
+            need(not duplicates and not missing and not extra and expanded <= LIMIT,
+                 "NW56 archive has missing, duplicated, extra or unbounded contents: "
+                 f"missing={describe(missing)} extra={describe(extra)} "
+                 f"duplicates={duplicates} expanded_bytes={expanded} limit={LIMIT}")
             for entry in rows:
                 mode = stat.S_IFMT(entry.external_attr >> 16)
                 need(not entry.flag_bits & 1 and
@@ -144,8 +154,11 @@ def verify_roles(plan, needs, evidence):
             seen_ids.add(binding["artifact_id"])
             files, verifier = imports[role]
             dest = root / role
-            unpack(Path(item["archive"]), dest, files, binding["archive_sha256"],
-                   item["metadata"]["size_in_bytes"])
+            try:
+                unpack(Path(item["archive"]), dest, files, binding["archive_sha256"],
+                       item["metadata"]["size_in_bytes"])
+            except ValueError as error:
+                raise ValueError(f"{role}: {error}") from error
             if role == pp.NW56_RELOAD:
                 verifier(dest, plan, binding["receipt_sha256"], binding["spatial_sha256"])
             else:

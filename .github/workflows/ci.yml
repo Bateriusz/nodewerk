@@ -3358,7 +3358,8 @@ jobs:
       uses: actions/upload-artifact@v4
       with:
         name: neutral-two-light-reload-${{ github.run_attempt }}-${{ fromJSON(needs.plan.outputs.plan).id }}-${{ steps.nw56_lights.outputs.digest }}
-        path: ${{ runner.temp }}/nw56-lights/
+        # Upload the sealed inventory, never transient run/ diagnostics.
+        path: ${{ runner.temp }}/nw56-lights/evidence/
         if-no-files-found: error
         retention-days: 7
     - name: Bind NW56 owner upload and separately observed reader
