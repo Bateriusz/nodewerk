@@ -134,3 +134,153 @@ def test_both_readers_bind_raw_descriptors_and_reject_resealed_swaps(retained_pu
     i,j = [k for k,op in enumerate(init) if op.opcode == "init.set_descriptor_table" and op.operands[2].value in (150,151)]
     init[i], init[j] = init[j], init[i]
     reject("swapped producer recipes", replace(model, initialization=init))
+
+
+def linked_sampled(tmp_path, middle, extent=(1920,1080)):
+    from shutil import copyfile
+    from test_nw06_retained_film import structural_program
+    import debris_retained_geometry_reference as ordinary
+    import retained_sampled_recipe_controls as controls
+
+    folder = ROOT / "fixtures/whole_film/projection-translation"
+    doc = compiler.load_graph(folder / "neutral-film.nwgraph")
+    copyfile(folder / "neutral-clock.song.json", tmp_path / "neutral-clock.song.json")
+    template = doc.nodes.pop("plate")
+    previous = "clips"
+    a = controls.raw_document("neutral")
+    if middle == 8:
+        b = ordinary.neutral_document()
+        b.nodes["render"].version = "8.0.0"
+    elif middle == 4:
+        b, _ = controls.source("neutral")
+    else:
+        assert middle == 9
+        b = controls.raw_document("neutral-black")
+    for name, child, tick, duration, filename in (("first", a, 1000, 2000, "a.nwgraph"),
+                                                 ("other", b, 0, 37000, "b.nwgraph"),
+                                                 ("again", None, 20000, 1000, "a.nwgraph")):
+        if child is not None:
+            child.settings.update(nw06_output_width="1920", nw06_output_height="1080")
+            (tmp_path / filename).write_bytes(compiler.emit_semantic_graph_text(child).encode())
+        clip = deepcopy(template)
+        clip.node_id = name
+        clip.params = dict(production=[filename], duration=[str(duration)], local_start=[str(tick)], label=[name])
+        clip.inputs = {"previous": (previous, "out")}
+        doc.nodes[name] = clip
+        previous = name
+    doc.nodes["sequence"].inputs["clips"] = (previous, "out")
+    path = tmp_path / "master.nwgraph"
+    path.write_bytes(compiler.emit_semantic_graph_text(doc).encode())
+    return structural_program(compiler.load_graph(path), extent)
+
+
+@pytest.mark.parametrize("middle", [4, 8, 9])
+def test_linker_binds_each_sampled_recipe_to_one_bank_and_reuses_reentry(
+        middle, tmp_path, retained_public_reader, monkeypatch):
+    from production_distribution import _verified_retained_fingerprint
+    from release_sample_delivery import raster_program_rows
+
+    doc, film, lowered, model = linked_sampled(tmp_path, middle)
+    proof = nwp_retained.parse_ownership(model)
+    a,b = proof.banks
+    assert (a.version, b.version) == (4, 2 if middle == 8 else 4)
+    assert a.resources.isdisjoint(b.resources)
+    assert len(proof.body_spans) == 3
+    assert [tuple(model.frame[i:j]) for i,j in proof.body_spans] == [a.body, b.body, a.body]
+    bound = geometry.fingerprint_entries(model.parameters, model.root_signatures, model.initialization)
+    assert bound == _verified_retained_fingerprint(model.parameters, model.initialization, model.root_signatures)
+    assert len(bound) == (3 if middle == 4 else 6)
+    for row in raster_program_rows(doc, film, model, lowered):
+        assert [r[0] for r in row["occurrences"]] == (
+            [0,2] if row["slot"] in a.shaders else [1] if row["slot"] in b.shaders else [])
+    roundtrip(retained_public_reader, model, tmp_path)
+
+    def reject(bad):
+        payload = encode_invalid(bad, monkeypatch)
+        assert not wire.validate_package_bytes(payload)[0]
+        source = tmp_path / "bad.nwp"
+        source.write_bytes(payload)
+        result = subprocess.run([str(retained_public_reader), str(source), str(tmp_path / "rejected.nwp"),
+                                 "roundtrip"], capture_output=True, timeout=20)
+        assert result.returncode == 3 and b"checksum" not in result.stderr.lower()
+
+    for p in model.parameters:
+        if p.type == geometry.TYPE and p.parameter_id in a.resources:
+            payload = bytearray(p.value)
+            struct.pack_into("<I", payload, 16, b.table)
+            reject(replace(model, parameters=[replace(q, value=bytes(payload)) if q is p else q
+                                              for q in model.parameters]))
+    if middle == 9:
+        by_id = {r.resource_id:r for r in model.resources}
+        for slot in (11, 12, 13, 14):
+            def descriptors(bank):
+                return [i for i,op in enumerate(model.initialization)
+                        if op.opcode == "init.set_descriptor_table"
+                        and op.operands[2].value in bank.resources
+                        and by_id[op.operands[2].value].binding_slot == slot]
+            i, j = descriptors(a)[0], descriptors(b)[0]
+            init = list(model.initialization)
+            init[i], init[j] = init[j], init[i]
+            reject(replace(model, initialization=init))
+
+
+def test_geometry_only_edit_refreshes_one_recipe_without_recompiling_a_shader():
+    source = compiler.load_graph(NEUTRAL)
+    before = retained.lower_program(source)
+    assembly = json.loads(source.nodes["house_aux"].params["recipe"][0])
+    assembly["prototypes"][0]["srt"][6] += .125
+    source.nodes["house_aux"].params["recipe"] = [json.dumps(assembly, separators=(",", ":"))]
+    after = retained.lower_program(source)
+    assert before.initialization == after.initialization
+    assert before.shaders == after.shaders
+    assert [b.parameter_id for a,b in zip(before.parameters, after.parameters, strict=True) if a != b] == [151]
+    def fingerprints(leaf):
+        return geometry.fingerprint_entries(leaf.parameters, leaf.roots, leaf.initialization)
+    assert [b["resource_id"] for a,b in zip(fingerprints(before), fingerprints(after), strict=True)
+            if a != b] == [151]
+
+
+@pytest.mark.parametrize("extent", [(1920,1080), (2560,1440), (3840,2160)])
+def test_fresh_per_profile_replay_authenticates_both_work_programs_and_all_returns(tmp_path, monkeypatch, extent):
+    import raster_shader_verify
+    import retained_sampling_shader_verify as verifier
+    from test_nw06_retained_sampled_recipe_controls import source_blob
+    from hashlib import sha256
+
+    class CodecReplay:
+        def __init__(self, tooling):
+            self.tooling = tooling
+            self.keys = set()
+
+        def verify(self, *, hlsl, slot, actual_dxil, entry_point, target, thread_group, family):
+            raster_shader_verify.role_contract(entry_point, target, thread_group, family)
+            if actual_dxil != source_blob(hlsl, target):
+                raise ValueError(f"sealed {entry_point} differs from independently compiled program")
+            self.keys.add((hlsl, entry_point, target, tuple(thread_group), family))
+            self.tooling.compile_count = len(self.keys)
+            self.tooling.checked_slots += 1
+            return {"windows_dxil_sha256": sha256(actual_dxil).hexdigest()}
+
+    monkeypatch.setattr(raster_shader_verify, "RasterShaderReplay", CodecReplay)
+    source, film, lowered, model = linked_sampled(tmp_path, 9, extent)
+    cap = replace(model.capability, toolchain_dxc_version="1.8.2407.7", toolchain_identity="dxc:1.8.2407.7")
+    cap = replace(cap, profile_fingerprint=cap.computed_profile_fingerprint())
+    shaders = [replace(row, blob=source_blob(code.hlsl, code.target))
+               for row, code in zip(model.shaders, lowered[5], strict=True)]
+    model = replace(model, capability=cap, shaders=shaders)
+    checked = verifier.verify_programs(source, film, model, lowered, extent)
+    assert checked["metrics"]["distinct_compiles"] == 69
+    assert checked["metrics"]["matched_slots"] == 204
+    a,b = [r for r in checked["records"] if r["local_slot"] == 828]
+    assert a["entry"] == b["entry"] == "RetainedImageWorkCS"
+    assert [i for i,_ in a["occurrences"]] == [0,2] and [i for i,_ in b["occurrences"]] == [1]
+    assert a["table"] != b["table"] and a["windows_dxil_sha256"] != b["windows_dxil_sha256"]
+    foreign = list(shaders)
+    foreign[a["slot"]-1] = replace(foreign[a["slot"]-1], blob=shaders[b["slot"]-1].blob)
+    sealed = wire.encode_package(replace(model, shaders=foreign))
+    donor = wire.decode_package(sealed, allow_dev=True)
+    assert donor.capability == model.capability
+    with pytest.raises(ValueError, match="sealed RetainedImageWorkCS differs"):
+        verifier.verify_programs(source, film, donor, lowered, extent)
+    with pytest.raises(ValueError, match="budget exceeded"):
+        verifier.verify_programs(source, film, model, lowered, extent, remaining=0)

@@ -57,6 +57,7 @@ struct Options {
     bool headless = true;
     bool session = false;
     bool allow_software_adapter = false;
+    bool software_adapter_only = false;
     bool validation = false;
     bool profile_gpu_stages = false;
     bool observe_native_failure = false;
@@ -74,7 +75,7 @@ void Usage() {
         "[--width N] [--height N] [--capture-dir DIR] "
         "[--memory-budget N] [--stats-json PATH] [--session] "
         "[--allow-software-adapter] [--validation] [--visible] [--profile-gpu-stages] [--observe-native-failure] "
-        "[--offline-frame-wait-ms 1..360000] [--observe-retained-geometry]\n");
+        "[--offline-frame-wait-ms 1..360000] [--observe-retained-geometry] [--software-adapter-only]\n");
 }
 
 bool ParseU64(const char* text, std::uint64_t* value) {
@@ -129,6 +130,8 @@ bool ParseArgs(int argc, char** argv, Options* options) {
             options->session = true;
         } else if (arg == "--allow-software-adapter") {
             options->allow_software_adapter = true;
+        } else if (arg == "--software-adapter-only") {
+            options->software_adapter_only = true;
         } else if (arg == "--validation") {
             options->validation = true;
         } else if (arg == "--profile-gpu-stages") {
@@ -150,6 +153,9 @@ bool ParseArgs(int argc, char** argv, Options* options) {
            (options->headless || (!options->profile_gpu_stages && !options->observe_native_failure)) &&
            (options->offline_frame_wait_ms == 0u ||
             (options->headless && options->session && !options->capture_dir.empty())) &&
+           (!options->software_adapter_only ||
+            (options->headless && options->session && options->validation && options->allow_software_adapter &&
+             !options->capture_dir.empty() && !options->stats_path.empty())) &&
            (!options->observe_retained_geometry ||
             (options->headless && options->session && options->validation &&
              options->allow_software_adapter && options->width == 48u && options->height == 27u &&
@@ -785,7 +791,7 @@ int main(int argc, char** argv) {
     config.profile_gpu_stages = options.profile_gpu_stages;
     config.observe_native_failure = options.observe_native_failure;
     config.observe_retained_geometry = options.observe_retained_geometry;
-    config.diagnostic_software_adapter_only = options.observe_retained_geometry;
+    config.diagnostic_software_adapter_only = options.observe_retained_geometry || options.software_adapter_only;
     if (options.offline_frame_wait_ms != 0u)
         config.offline_frame_wait_ms = options.offline_frame_wait_ms;
     config.profile_history_reuse = options.profile_gpu_stages;

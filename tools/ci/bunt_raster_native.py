@@ -137,18 +137,19 @@ def reader_build_command(build, build_slots):
     return ["cmake", "--build", build, "--target", "nodewerk-studio-preview", "--parallel", str(build_slots)]
 
 
-def build_reader(repo, runtime, output, identity, *, build_slots=2):
+def build_reader(repo, runtime, output, identity, *, build_slots=2, run=None):
     """Reuse root-generated shaders; legacy qualification defaults to two slots."""
+    run = run or command
     for name in ("compute_fixture_dxil.h", "display_fixture_dxil.h"):
         need((runtime / "shaders/generated" / name).is_file(), "existing runtime header missing: " + name)
     build = output.parent / (output.name + "-reader-build")
     need(not build.exists(), "reader build directory must be fresh")
-    command(["cmake", "-S", repo / "src/studio", "-B", build, "-G", "Ninja",
+    run(["cmake", "-S", repo / "src/studio", "-B", build, "-G", "Ninja",
              "-DCMAKE_BUILD_TYPE=Debug", "-DNW_BUILD_PROFILE=dev",
              "-DCMAKE_TOOLCHAIN_FILE=" + str(repo / "cmake/toolchains/clang-cl-x64.cmake"),
              "-DNW_STUDIO_ROOT=" + str(repo), "-DNW_STUDIO_RUNTIME_BUILD_DIR=" + str(runtime)],
             cwd=repo, log=output / "reader-configure.log", timeout=180)
-    command(reader_build_command(build, build_slots),
+    run(reader_build_command(build, build_slots),
             cwd=repo, log=output / "reader-build.log", timeout=180)
     compiler_files = list((build / "CMakeFiles").glob("*/CMakeCXXCompiler.cmake"))
     need(len(compiler_files) == 1, "ambiguous configured compiler metadata")
@@ -211,8 +212,9 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
                     extent=(WIDTH, HEIGHT), frame_budget=16, reload_after_first=None,
                     reload_expected_init_counts=None,
                     offline_frame_wait_ms=None, observe_native_failure=False, observation_role=None,
-                    on_frame=None):
+                    on_frame=None, warp_only=False):
     """Do not enqueue another frame until the current result/capture is valid."""
+    need(type(warp_only) is bool and (not warp_only or validation), "WARP-only sessions require validation")
     need(offline_frame_wait_ms is None or
          (type(offline_frame_wait_ms) is int and 1 <= offline_frame_wait_ms <= 360000), "invalid offline frame wait")
     roles = observation_roles() if offline_frame_wait_ms is not None else {}
@@ -243,6 +245,8 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
             "--capture-dir", str(folder)]
     if validation:
         argv.append("--validation")
+    if warp_only:
+        argv.append("--software-adapter-only")
     if observe_native_failure:
         argv.append("--observe-native-failure")
     if offline_frame_wait_ms is not None:
@@ -300,7 +304,12 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
             proc.stdin.flush()
         succeeded = False
         try:
-            adapter = check_ready(event(), package_sha)
+            ready = event()
+            if warp_only:
+                from debris_retained_geometry import adapter_identity
+                adapter = adapter_identity(ready, package_sha, "ready")
+            else:
+                adapter = check_ready(ready, package_sha)
             previous = receipt.setdefault("adapter", adapter)
             need(previous == adapter, "adapter changed between diagnostic/source sessions")
             for index, tick in enumerate(ticks):
