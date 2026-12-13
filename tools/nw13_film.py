@@ -305,6 +305,8 @@ def admit_film(document, root, *, portable_scene=False, **dispatch_options):
         raise ValueError("expanded whole-film output requires a stateless composition clip")
     scene.film_point_shadow_casters = film_point_shadow_casters.admit(
         settings, scene, dispatch, feedback, emitter, document.settings)
+    if scene.film_point_shadow_casters is not None:
+        film_point_shadow_casters.common_profile(document.profile_id, document.requirements_digest)
     scene.film_projected_surfaces = film_projected_surface.admit(settings, scene, dispatch, feedback, emitter)
     scene.film_solid_surfaces = film_solid_surface.admit(settings, scene, dispatch, feedback, emitter)
     scene.film_screen_layers = film_screen_layers.admit(settings, scene, dispatch, feedback, emitter)

@@ -50,6 +50,26 @@ def compile_options(*, optimization, target="cs_6_0"):
         raise ValueError(f"{KEY}: requires Common cs_6_0 with O2 optimization")
 
 
+def common_profile(profile_id, requirements_digest):
+    from nwp_package import COMMON_PROFILE_ID, COMMON_REQUIREMENTS_DIGEST
+    if profile_id != COMMON_PROFILE_ID or requirements_digest != COMMON_REQUIREMENTS_DIGEST:
+        raise ValueError(f"{KEY}: requires the ordinary Common capability profile")
+
+
+def export_options(document, *, profile_id, requirements_digest, optional_profiles=(),
+                   allow_optional_profiles=False, inline_ray=False, reconstruction=False):
+    import nw03_compiler as compiler
+    from nw13_film import OPERATOR, parse_production
+    roots = compiler._reachable_shader_roots(document)
+    if not any(root.operator_id == OPERATOR and KEY in parse_production(root.params["production"][0])
+               for root in roots):
+        return
+    common_profile(document.profile_id, document.requirements_digest)
+    common_profile(profile_id, requirements_digest)
+    if optional_profiles or allow_optional_profiles or inline_ray or reconstruction:
+        raise ValueError(f"{KEY}: optional capability, inline-ray and reconstruction exports are unsupported")
+
+
 def admit(settings, scene, dispatch, feedback, emitter, graph_settings):
     if KEY not in settings:
         return None

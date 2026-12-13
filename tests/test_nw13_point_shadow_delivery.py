@@ -4,9 +4,104 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import pytest
 
 from test_nw13_point_shadow_casters import ROOT, SOURCE, compiler, film
 import nw08_editor as editor
+
+
+@pytest.mark.parametrize("members", [
+    '"version":0,"version":1,"exclude":["excluded"]',
+    '"version":1,"exclude":["bogus"],"exclude":["excluded"]',
+])
+def test_original_duplicate_policy_is_rejected_before_production_import(tmp_path, members):
+    import nw13_production
+    doc = compiler.load_graph(SOURCE)
+    spec = json.loads(doc.nodes["film"].params["production"][0])
+    spec.update(format="nw13.production", version=1, id="recipe.neutral", graph="neutral.nwgraph",
+                geometry="neutral.geometry.json", scene="neutral.scene.json", song="neutral.song.json")
+    original = json.dumps(spec)[:-1] + ',"point_shadow_casters":{' + members + '}}'
+    manifest = tmp_path / "neutral.production.json"
+    manifest.write_text(original)
+    output = tmp_path / "neutral.nwgraph"
+    with pytest.raises(nw13_production.ProductionError, match="duplicate"):
+        selected = nw13_production.load_production(tmp_path, manifest)
+        nw13_production.import_graph(tmp_path, selected, output)
+    assert not output.exists() and manifest.read_text() == original
+
+
+@pytest.mark.parametrize("members", [
+    '"version":0,"version":1,"exclude":["excluded"]',
+    '"version":1,"exclude":["bogus"],"exclude":["excluded"]',
+])
+def test_studio_budget_edit_cannot_normalize_invalid_original_policy(members):
+    import nw08_studio
+    session = editor.GraphEditorSession.open(SOURCE)
+    root = session.document.nodes["film"]
+    original = root.params["production"][0][:-1] + ',"point_shadow_casters":{' + members + '}}'
+    root.params["production"] = [original]
+    app = nw08_studio.StudioApplication(session=session, pipeline=None)
+    with pytest.raises(editor.EditorError, match="duplicate"):
+        app.set_film_budgets("film", {}, {})
+    assert root.params["production"] == [original]
+
+
+@pytest.mark.parametrize("options", [
+    {"target_profile": "nw.optional.d3d12.wave_ops.v1"},
+    {"optional_profiles": ("nw.optional.d3d12.wave_ops.v1",)},
+    {"allow_optional_profiles": True},
+    {"reconstruction_mode": "dlaa"},
+])
+def test_optional_exports_reject_before_staging_or_compilation(tmp_path, options):
+    import nw05_export
+    path = tmp_path / "saved.nwgraph"
+    saved_selection(path)
+    out = tmp_path / "export"
+    with pytest.raises(nw05_export.ExportError, match="point_shadow_casters"):
+        nw05_export.export_graph(path, out, settings=nw05_export.ExportSettings(**options),
+                                dxc_executable="must-not-be-invoked")
+    assert not out.exists()
+
+
+def test_inline_ray_payload_and_provenance_reject_before_staging(tmp_path):
+    import nw05_export
+    path = tmp_path / "saved.nwgraph"
+    saved_selection(path)
+    out = tmp_path / "export"
+    settings = nw05_export.ExportSettings(player_template="must-not-be-opened.exe",
+                                          film_inline_ray_payload_dir="must-not-be-opened")
+    with pytest.raises(nw05_export.ExportError, match="point_shadow_casters"):
+        nw05_export.export_graph(path, out, settings=settings, film_optional_provenance={"provided": True},
+                                dxc_executable="must-not-be-invoked")
+    assert not out.exists()
+
+
+def test_direct_profile_assembler_cannot_relabel_the_common_caster_package(tmp_path):
+    import nw05_export
+    import nwp_package
+    path = tmp_path / "saved.nwgraph"
+    saved_selection(path)
+    optimized = nw05_export.optimizer.optimize_graph(compiler.load_graph(path))
+    out = tmp_path / "optional.nwp"
+    with pytest.raises(nw05_export.ExportError, match="point_shadow_casters"):
+        nw05_export._compile_profile_package(optimized, out,
+            profile_id=nwp_package.OPTIONAL_PROFILE_WAVE_OPS,
+            requirements_digest=nwp_package.OPTIONAL_PROFILE_WAVE_OPS_DIGEST,
+            generation_modes={}, dxc_executable="must-not-be-invoked", optimization="O2", cache_dir=None,
+            allow_unpinned_dxc=False, allow_test_payloads=False)
+    assert not out.exists()
+
+
+def test_direct_reconstruction_preparation_rejects_before_editing_the_source():
+    import nw17_reconstruction
+    from test_nw13_point_shadow_casters import document, production
+    doc = document()
+    doc.settings.update(nw05_output_width="1920", nw05_output_height="1080")
+    production(doc, lambda p: p["rendering"].update(width=1920, height=1080))
+    original = compiler.emit_semantic_graph_text(doc)
+    with pytest.raises(ValueError, match="point_shadow_casters"):
+        nw17_reconstruction.prepare(doc, "dlaa")
+    assert compiler.emit_semantic_graph_text(doc) == original
 
 
 def saved_selection(path):

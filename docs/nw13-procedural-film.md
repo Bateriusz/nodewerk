@@ -685,8 +685,10 @@ The CPU query and generated primary shader apply the same object selection
 after BVH bounds and self-occlusion checks. No new resource, descriptor,
 package format or runtime mask is added. Only the selected `CSMain`
 translation unit changes; `FilmPrepare`, `FilmRefit` and `FilmCompose`
-retain their original source. Studio edit/save/reopen, standalone compilation
-and whole-film export use this same source contract.
+retain their original source. Studio edit/save/reopen, ordinary standalone
+compilation of otherwise eligible bare sources, and whole-film export use
+this same source contract. Existing solid-surface materials still require
+linked-film export; the authored NW-45 gallery is such a linked source.
 
 Contiguous excluded ordinals coalesce into scalar ranges. Admission charges
 `B = 16 + 4R` for every potentially visited object, multiplied by all scene

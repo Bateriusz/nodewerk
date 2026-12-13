@@ -20,12 +20,13 @@ CHECKER_NODE = "tests/test_nw06_export.py::test_exported_package_passes_native_c
 # Existing role IDs are compatibility identities, not demo owners.
 ANCHORS = {CHECKER_NODE: ROLES[0]}
 # Co-locate cases sharing a freshly built public reader. The chosen shard is
-# still dynamic; the four node IDs remain independent xdist work items.
+# still dynamic; each node remains an independent xdist work item.
 RETAINED_WIRE_NODES = (
     "tests/test_nw06_retained_wire.py::test_retained_wire_ownership_requires_complete_init_frame_and_owned_views[rdl1]",
     "tests/test_nw06_retained_wire.py::test_retained_wire_ownership_requires_complete_init_frame_and_owned_views[rdl2]",
     "tests/test_nw06_retained_wire.py::test_retained_wire_ownership_requires_complete_init_frame_and_owned_views[rdl3]",
     "tests/test_nw06_retained_wire.py::test_retained_wire_ownership_requires_complete_init_frame_and_owned_views[rdl4]",
+    "tests/test_nw06_retained_geometry_recipe.py::test_receiver_primitive_swap_and_malformed_recipe_reject_in_public_readers[neutral]",
 )
 PARTITION_SCHEMA = "nodewerk-portable-partition-v1"
 

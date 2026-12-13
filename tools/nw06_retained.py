@@ -334,6 +334,7 @@ class RetainedScene:
     version: int = 1
     receivers: tuple = ()
     draw_plan: abi.DrawPlanV2 | None = None
+    geometry_recipes: bool = False
 
     @property
     def viewport(self):
@@ -377,7 +378,8 @@ def read(document, *, _sampled=False):
     if render_node.version == contract.V4 and not _sampled:
         import nw06_sampled_retained
         return nw06_sampled_retained.read(document)
-    versions = {"1.0.0": 1, contract.V2: 2}
+    versions = {"1.0.0": 1, contract.V2: 2, contract.V8: 2}
+    geometry_recipes = render_node.version == contract.V8
     if _sampled:
         versions = {contract.V4: 4}
     version = versions.get(render_node.version)
@@ -393,7 +395,8 @@ def read(document, *, _sampled=False):
         pair=n.inputs.get(port)
         if pair is None or pair[0] not in nodes: fail(n.node_id,"missing producer "+port)
         result=nodes[pair[0]]
-        allowed_versions = (render_node.version,)
+        expected_version = contract.V2 if geometry_recipes and expected not in contract.RENDER_OPERATORS else render_node.version
+        allowed_versions = (expected_version,)
         if version == 4:
             allowed_versions = ({"nw.render.retained_passes": (contract.V4,),
                                  "nw.texture.render_once": (contract.V2, contract.V3)}.get(expected, (contract.V2,)))
@@ -490,7 +493,8 @@ def read(document, *, _sampled=False):
                          tuple(row for receiver in receivers for row in receiver.faces),
                          tuple(producers),rv["observed_image"],version,tuple(receivers) if paired else (),
                          (abi.draw_plan_v4(producers, receivers, rv["observed_image"]) if version == 4 else
-                          abi.draw_plan_v2(producers, receivers, rv["observed_image"])) if paired else None)
+                          abi.draw_plan_v2(producers, receivers, rv["observed_image"])) if paired else None,
+                         geometry_recipes=geometry_recipes)
 
 
 def lower_program(document, extent=None):
@@ -511,6 +515,7 @@ def lower_program(document, extent=None):
 def _lower_assembled(document, scene, extent=None):
     """Shared receiver schedule; sampled INIT is selected only by explicit v4."""
     import nw03_compiler as compiler
+    import nw06_retained_geometry_recipe as recipe
     import nw06_retained_layout as abi
     import nw06_retained_shaders as shaders
     import nwp_package as nwp
@@ -544,6 +549,18 @@ def _lower_assembled(document, scene, extent=None):
         producer=scene.producers[index]
         return replace(shader_scene,assembly=producer.assembly,palette=producer.palette,producer_camera=producer.camera,
                        ranges=producer.ranges,triangles=producer.triangles)
+    recipe_shaders = {}
+    recipe_payloads = {}
+    if scene.geometry_recipes:
+        rootspec, computes = abi.with_geometry_recipes(rootspec, computes)
+        recipe_resources = abi.geometry_recipe_resources(computes)
+        for spec in computes:
+            if spec.id not in recipe_resources:
+                continue
+            source, payload = (shaders.recipe_producer(producer_scene(spec.index), spec.index) if spec.role == "producer"
+                               else shaders.recipe_receiver(shader_scene))
+            recipe_shaders[spec.id] = source
+            recipe_payloads[recipe_resources[spec.id]] = payload
     def ins(op,*args):return nwp.Instruction(op,tuple(nwp.InstructionOperand(k,v) for k,v in args))
     def buffer(ident,slot,size):
         name,usage,fmt=(abi.V4_BUFFER_ROLES if v4 else abi.BUFFER_ROLES)[slot]
@@ -575,6 +592,9 @@ def _lower_assembled(document, scene, extent=None):
             resources.extend((buffer(packed,11,texels*4),buffer(work_a,12,iw*ih*branches*8),
                               buffer(work_b,13,iw*ih*branches*8)))
     resources.extend(buffer(row[abi.ARGUMENT],10,20) for row in rows)
+    resources.extend(nwp.ResourceDescriptor(rid, recipe.RESOURCE_NAME, "buffer", abi.UINT, "srv", init_family,
+                                           recipe.SLOT, 0, size_bytes=len(data))
+                     for rid, data in recipe_payloads.items())
     settings=compiler.normalise_nw06_settings(document.settings)
     metadata=(("time",0,"frame"),("nw05.present.width",w,"initialization"),("nw05.present.height",h,"initialization"),
               ("nw06.timeline.ticks_per_second",48000,"frame"),("nw06.timeline.duration_ticks",scene.duration,"frame"),
@@ -583,6 +603,9 @@ def _lower_assembled(document, scene, extent=None):
               ("nw06.timeline.stateless_scene",1,"frame"))
     parameters=[nwp.ParameterRecord(i+1,name,"uint",phase,1,struct.pack("<I",value)) for i,(name,value,phase) in enumerate(metadata)]
     parameters.append(nwp.ParameterRecord(abi.TABLE,f"nw.buffer.init.{abi.TABLE}",abi.V4_TABLE_TYPE if v4 else abi.V2_TABLE_TYPE if v2 else abi.TABLE_TYPE,"initialization",len(table)//4,table))
+    parameters.extend(nwp.ParameterRecord(rid, f"nw.buffer.init.{rid}", recipe.TYPE, "initialization",
+                                         len(data)//4, data) for rid, data in recipe_payloads.items())
+    nwp.check_geometry_recipe_parameter_budget(parameters)
     roots=tuple(_root_signature(r.id,r.family,tuple((name,usage,slot,0,i) for i,(name,usage,slot,_) in enumerate(r.bindings)),
                                 constant_dwords={"time":1},flags=1 if r.graphics else 0) for r in rootspec)
     roles=[]
@@ -592,6 +615,9 @@ def _lower_assembled(document, scene, extent=None):
             thread_group=group,execution_root=scene.node_id,execution_order=len(roles),unfused=True)
         roles.append(RasterShader(ident,root,generated))
     for spec in computes:
+        if spec.id in recipe_shaders:
+            role(spec.id, spec.root, spec.entry, "cs_6_0", init_family, recipe_shaders[spec.id], spec.group)
+            continue
         curve=scene.producers[spec.index].curve if spec.role=="pack" else None
         source={"arguments":lambda:shaders.arguments(rows[spec.index]).replace("uint row=4u+", "uint row=16u+") if v4 else shaders.arguments(rows[spec.index]),
                 "attenuation":shaders.attenuation,
@@ -629,6 +655,7 @@ def _lower_assembled(document, scene, extent=None):
     init.extend(ins("init.create_graphics_pipeline_state",("shader_ref",r[abi.VS]),("shader_ref",r[abi.PS]),("root_signature_ref",r[abi.ROOT]),
                     ("resource_ref",r[abi.TARGET_COLOR]),("resource_ref",r[abi.TARGET_DEPTH]),("u32",r[abi.STATE])) for r in rows)
     init.append(ins("init.upload_resource",("resource_ref",abi.TABLE)))
+    init.extend(ins("init.upload_resource", ("resource_ref", rid)) for rid in recipe_payloads)
     root_by_id={r.id:r for r in rootspec}
     def dispatch(spec):
         phase=spec.phase;result=[ins(phase+".set_root_signature",("root_signature_ref",spec.root))]
@@ -693,6 +720,7 @@ def build_package(document,shader_rows,extent,*,semantic_digest,allow_test_paylo
     import nw03_compiler as compiler
     import nwp_package as nwp
     import nw05_schedule as schedule
+    import nw06_retained_geometry_recipe as recipe
     leaf=lower_program(document,extent);expected={r.shader_id:r for r in leaf.shaders}
     if len(shader_rows)!=len(expected) or {r["shader_id"] for r in shader_rows}!=set(expected):fail("shaders","source-selected inventory differs")
     records=[]
@@ -707,12 +735,16 @@ def build_package(document,shader_rows,extent,*,semantic_digest,allow_test_paylo
     versions={row.get("measured_dxc_version","test") for row in shader_rows}
     if len(versions)!=1:fail("toolchain","inconsistent compiler identities")
     version=versions.pop();release=not allow_test_payloads and compiler.PINNED_DXC_VERSION in version
+    fingerprint = {"graph": semantic_digest,
+                   "roles": [{"id": role.shader_id, "root": role.root_signature_id, "target": role.generated.target,
+                              "family": role.generated.family, "hlsl": role.generated.hlsl_sha256} for role in leaf.shaders]}
+    recipes = recipe.fingerprint_entries(leaf.parameters, leaf.roots, leaf.initialization)
+    if recipes:
+        fingerprint[recipe.FINGERPRINT_KEY] = recipes
     cap=nwp.CapabilityRecord(**derived,emitted_shader_targets=tuple(sorted({s.target for s in records})),
         required_init_instructions=tuple(sorted({op.opcode for op in leaf.initialization})),
         required_frame_instructions=tuple(sorted({op.opcode for op in frame})),toolchain_dxc_version=version,toolchain_identity="dxc:"+version,
-        compiler_fingerprint="sha256:v1:"+hashlib.sha256(nwp.canonical_json_bytes({"graph":semantic_digest,
-            "roles":[{"id":role.shader_id,"root":role.root_signature_id,"target":role.generated.target,
-                      "family":role.generated.family,"hlsl":role.generated.hlsl_sha256} for role in leaf.shaders]})).hexdigest())
+        compiler_fingerprint="sha256:v1:"+hashlib.sha256(nwp.canonical_json_bytes(fingerprint)).hexdigest())
     cap=replace(cap,profile_fingerprint=cap.computed_profile_fingerprint())
     model=nwp.NwpPackage(capability=cap,resources=list(leaf.resources),parameters=list(leaf.parameters),initialization=list(leaf.initialization),
                          frame=frame,shaders=records,root_signatures=list(leaf.roots),flags=1 if release else 0)

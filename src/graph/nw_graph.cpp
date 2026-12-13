@@ -1965,6 +1965,9 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
                                             Residency::Logical, MeshDescriptor()));
         schema.params.push_back(RequiredParam(StringParam("receiver_materials", "")));
         registry.Register(schema);
+        auto recipe_schema = schema;
+        recipe_schema.version = SemanticVersion{8, 0, 0};
+        registry.Register(std::move(recipe_schema));
         auto sampled_schema = schema;
         sampled_schema.version = SemanticVersion{4, 0, 0};
         registry.Register(std::move(sampled_schema));
@@ -5484,6 +5487,16 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
                     (source_node.operator_version == SemanticVersion{2, 0, 0} ||
                      (texture && source_node.operator_version == SemanticVersion{3, 0, 0})) && input.source_port == "out";
             }
+            if (node.operator_id == "nw.render.retained_passes" &&
+                node.operator_version == SemanticVersion{8, 0, 0}) {
+                const bool texture = input.port == "texture" || input.port == "texture_aux";
+                if (source_node.operator_id != (texture ? "nw.texture.render_once" : "nw.mesh.fragments") ||
+                    source_node.operator_version != SemanticVersion{2, 0, 0} || input.source_port != "out") {
+                    diagnostics.push_back(MakeDiagnostic(DiagnosticCode::PortTypeMismatch,
+                        "input '" + node.id + "." + input.port + "' violates the retained recipe producer/version contract", source));
+                    continue;
+                }
+            }
             if (source_node.operator_id == "nw.texture.render_once" &&
                 source_node.operator_version == SemanticVersion{3, 0, 0}) {
                 sampled_pair = sampled_pair && node.operator_id == "nw.render.retained_passes" &&
@@ -5715,12 +5728,13 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
         }
     }
 
-    // RDL4 owns a closed ordinary graph: each producer, assembly, fragment and
-    // sampled map has one identity, and the optional receiver pair is complete.
+    // Both versioned paths own a closed ordinary graph: each producer,
+    // assembly and fragment has one identity and the optional pair is complete.
     // Recipe JSON semantics remain checked by the ordinary procedural compiler.
     for (const auto& render : document.nodes) {
+        const bool recipe = render.operator_version == SemanticVersion{8, 0, 0};
         if (render.operator_id != "nw.render.retained_passes" ||
-            render.operator_version != SemanticVersion{4, 0, 0}) continue;
+            (!recipe && render.operator_version != SemanticVersion{4, 0, 0})) continue;
         DiagnosticSource source;
         source.node_id = render.id;
         source.operator_id = render.operator_id;
@@ -5761,9 +5775,10 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
             const auto image = input_node(present, "image");
             if (image && image->id == render.id) { claim(&present); ++presents; }
         }
-        if (!valid || !sampled || presents != 1u || owned.size() != document.nodes.size()) {
+        if (!valid || (recipe ? sampled : !sampled) || presents != 1u || owned.size() != document.nodes.size()) {
             diagnostics.push_back(MakeDiagnostic(DiagnosticCode::PortTypeMismatch,
-                "sampled retained renderer requires a closed graph with distinct owned sources, a sampled map and complete receiver pairs", source));
+                recipe ? "retained recipe renderer requires a closed graph with distinct owned v2 sources and complete receiver pairs" :
+                         "sampled retained renderer requires a closed graph with distinct owned sources, a sampled map and complete receiver pairs", source));
         }
     }
 

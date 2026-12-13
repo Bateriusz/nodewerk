@@ -34,6 +34,7 @@ import math
 
 from nw06_raster_mesh import QuadMesh, box, add, sub, mul, dot, cross
 from nw06_raster import rotation
+from nw06_retained_geometry_wire import GRADIENTS, Random, permutation
 
 
 def unit(v):
@@ -224,35 +225,6 @@ def assembly_ranges(recipe, material_order, active_faces=None):
         ranges.append(span)
         triangles.extend(rows); first += count
     return tuple(ranges), tuple(triangles)
-
-
-class Random:
-    def __init__(self, seed=1):
-        initial = (seed+17*seed+121*seed+(121*seed//17)) & 0xffffffff
-        self.seed = initial
-        for _ in range(3): self.next(); self.seed ^= initial
-        self.next()
-
-    def next(self):
-        a = (self.seed*0x343fd+0x269ec3) & 0xffffffff
-        self.seed = (a*0x343fd+0x269ec3) & 0xffffffff
-        return ((self.seed >> 10) & 0xffff) | ((a << 6) & 0xffff0000)
-
-    def uniform(self): return (self.next() & 0x3fffffff)/0x40000000
-
-
-@lru_cache(maxsize=1)
-def permutation():
-    rng = Random(); values = [rng.next() % 65536 for _ in range(256)]; order = list(range(256))
-    for i in range(255):
-        for j in range(i+1, 256):
-            if values[i] > values[j]:
-                values[i], values[j] = values[j], values[i]; order[i], order[j] = order[j], order[i]
-    return tuple(order*2)
-
-
-GRADIENTS = ((1,1,0),(-1,1,0),(1,-1,0),(-1,-1,0),(1,0,1),(-1,0,1),(1,0,-1),(-1,0,-1),
-             (0,1,1),(0,-1,1),(0,1,-1),(0,-1,-1),(1,1,0),(-1,1,0),(0,-1,1),(0,-1,-1))
 
 
 def vector_perlin(point):

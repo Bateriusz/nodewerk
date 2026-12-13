@@ -326,6 +326,22 @@ def retained_public_reader(tmp_path_factory, pytestconfig):
     return prepare()
 
 
+def assert_public_roundtrip(reader, package, result, name, data):
+    package.write_bytes(data)
+    run = subprocess.run([str(reader), str(package), str(result), "roundtrip"], capture_output=True,
+                         text=True, timeout=20)
+    assert run.returncode == 0, (name, run.stderr)
+    assert result.read_bytes() == data
+
+
+def test_authored_debris_retained_packages_round_trip_public_reader(tmp_path, retained_public_reader):
+    direct = standalone(document=compiler.load_graph(FOLDER / "retained-facades.nwgraph"))
+    linked = structural_program(compiler.load_graph(FOLDER / "debris-village-study.nwgraph"))[-1]
+    for name, model in (("full-facades", direct), ("full-facades-film", linked)):
+        assert_public_roundtrip(retained_public_reader, tmp_path / "package.nwp", tmp_path / "roundtrip.nwp",
+                                name, wire.encode_package(model))
+
+
 @pytest.mark.parametrize("version", ["rdl1", "rdl2", "rdl3", "rdl4"])
 def test_retained_wire_ownership_requires_complete_init_frame_and_owned_views(tmp_path, monkeypatch, request, version):
     # Independent node IDs let xdist schedule the wire families without
@@ -372,10 +388,6 @@ def test_retained_wire_ownership_requires_complete_init_frame_and_owned_views(tm
                     ("dual-image0", "dual-image1", "dual-receiver-fhd", "wrong-clothing-clock-fhd")}
         v2_cases["single-v2"] = standalone(document=single_receiver_graph())
         v2_cases["mixed-v2-v1-return"] = structural_program(clothing_graph("mixed-return-fhd"))[-1]
-        # The complete authored consumer exercises the larger aggregate capacity
-        # and adjacent repeated-material source-pass ranges through the same reader.
-        v2_cases["full-facades"] = standalone(document=compiler.load_graph(FOLDER / "retained-facades.nwgraph"))
-        v2_cases["full-facades-film"] = structural_program(compiler.load_graph(FOLDER / "debris-village-study.nwgraph"))[-1]
         cases = v2_cases
     elif version == "rdl3":
         static_folder = tmp_path / "static-mixed"
@@ -413,10 +425,8 @@ def test_retained_wire_ownership_requires_complete_init_frame_and_owned_views(tm
     nwp = tmp_path / "package.nwp"
     result = tmp_path / "roundtrip.nwp"
     for name, model in cases.items():
-        nwp.write_bytes(encoded[name] if name in encoded else wire.encode_package(model))
-        run = subprocess.run([str(reader), str(nwp), str(result), "roundtrip"], capture_output=True, text=True, timeout=20)
-        assert run.returncode == 0, (name, run.stderr)
-        assert result.read_bytes() == nwp.read_bytes()
+        assert_public_roundtrip(reader, nwp, result, name,
+                                encoded[name] if name in encoded else wire.encode_package(model))
     if version == "rdl1":
         for model in (direct, linked):
             for name, malformed in mutations(model):

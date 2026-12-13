@@ -9,10 +9,12 @@ from nwp_raster import (
 )
 
 import nw06_retained_layout as abi
+import nwp_retained_geometry_recipe as geometry
 
 INIT, SURFACE, OUTPUT, FAMILIES = abi.INIT, abi.SURFACE, abi.OUTPUT, abi.ALL_FAMILIES
 TYPE = abi.TABLE_TYPE
 TYPES = abi.TABLE_TYPES
+RECIPE_TYPE = geometry.wire.TYPE
 PREFIX = "nw.buffer.init."
 HEADER = struct.Struct("<4I")
 ROW = struct.Struct(f"<{abi.DRAW_WORDS}I")
@@ -110,13 +112,15 @@ def relocate(payload, resource_ids, root_ids, shader_ids):
 
 
 def present(package):
-    return (any(p.type in TYPES for p in package.parameters)
+    return (any(p.type in TYPES or p.type == RECIPE_TYPE for p in package.parameters)
             or any(r.pass_family in FAMILIES for r in package.resources)
             or any(r.family in FAMILIES for r in (*package.root_signatures, *package.shaders))
             or any(i.opcode in INIT_GRAPHICS for i in package.initialization))
 
 
 def descriptor_shape(r):
+    if r.pass_family == abi.V2_INIT and r.binding_slot == geometry.wire.SLOT:
+        return geometry.descriptor_shape(r)
     if r.pass_family in abi.V5_FAMILIES:
         import nwp_retained_v3
         return nwp_retained_v3.descriptor_shape(r, version=5)
@@ -425,7 +429,8 @@ def _check_creation(program, package, created, rows, begin):
         require(created["root_signature_ref"][root] < created["shader_ref"][rid], "retained pipeline precedes its root")
 
 
-def _validate_bank(package, table, draw_rows, resources, roots, shaders, created, uploads, bodies, version=1, dimensions=None):
+def _validate_bank(package, table, draw_rows, resources, roots, shaders, created, uploads, bodies,
+                   version=1, dimensions=None, recipes=None):
     if version == 4:
         import nwp_retained_v4
         return nwp_retained_v4.validate_bank(package, table, draw_rows, resources, roots, shaders,
@@ -441,8 +446,16 @@ def _validate_bank(package, table, draw_rows, resources, roots, shaders, created
     width, height = extent = (color.width, color.height)
     require(width and height and resources[abi.PRESENTED].size_bytes == 16 * width * height, "retained output extent")
     root_roles=abi.root_roles_v2 if version==2 else abi.root_roles
-    p.rootspec = {role.id: role for role in root_roles(len(counts))}
+    roots_for_init = root_roles(len(counts))
     compute = abi.compute_roles(counts, fragments, rows, extent)
+    recipe_specs = {}
+    if recipes:
+        roots_for_init, compute = abi.with_geometry_recipes(roots_for_init, compute)
+        checked = _recipe_bank(recipes, counts, draw_rows)
+        for local, sidecar in checked.items():
+            p.bind("resource_ref", local, sidecar.resource)
+            recipe_specs[local] = (abi.V2_INIT, geometry.wire.SLOT, sidecar.size)
+    p.rootspec = {role.id: role for role in roots_for_init}
     init = package.initialization
     table_ref = ("u32", 0), ("string", "cbv_srv_uav"), _reference("resource", table)
     anchors = [i - 1 for i, op in enumerate(init) if i > 0 and op.opcode == "init.set_descriptor_table" and
@@ -468,6 +481,11 @@ def _validate_bank(package, table, draw_rows, resources, roots, shaders, created
         stage += 10
     cursor.dispatch(compute[stage])
     init_span = set(range(first, cursor.pos)) | {uploads[table]}
+    for local in recipe_specs:
+        rid = p.ids["resource_ref"][local]
+        require(rid in uploads and rid in created["resource_ref"] and created["resource_ref"][rid] < uploads[rid] < first,
+                "retained geometry recipe upload must precede its bank INIT")
+        init_span.add(uploads[rid])
 
     require(bodies and all(body == bodies[0][2] for _, _, body in bodies), "retained bank has no reachable body or incompatible re-entry")
     body = bodies[0][2]
@@ -501,6 +519,7 @@ def _validate_bank(package, table, draw_rows, resources, roots, shaders, created
     require(cursor.pos == len(body), "unexpected command after retained output")
 
     specs = resource_spec(counts, fragments, rows, extent,version)
+    specs.update(recipe_specs)
     require(set(p.ids["resource_ref"]) == {1, 2, *specs}, "incomplete retained storage roles")
     for local, (family, slot, size) in specs.items():
         r = resources[p.ids["resource_ref"][local]]
@@ -515,6 +534,24 @@ def _validate_bank(package, table, draw_rows, resources, roots, shaders, created
         init_span.update(created[kind][rid] for rid in ids)
     bank = RetainedBank(table, draw_rows, used["resource_ref"], used["root_signature_ref"], used["shader_ref"], body, *extent,version)
     return bank, init_span, p.bindings
+
+
+
+def _recipe_bank(recipes, counts, draw_rows):
+    required = {(geometry.wire.PRODUCER, i) for i in range(len(counts))} | {(geometry.wire.RECEIVER, 0)}
+    require(set(recipes) == required, "retained geometry recipe bank roles are incomplete or excess")
+    checked = {}
+    placement_count = 0
+    for i, count in enumerate(counts):
+        producer = recipes[geometry.wire.PRODUCER, i]
+        placement_count += geometry.validate_producer(producer, count//3)
+        checked[geometry.wire.PRODUCER_IDS[i]] = producer
+    require(placement_count <= 2048, "retained geometry recipe aggregate placements")
+    receiver = recipes[geometry.wire.RECEIVER, 0]
+    receiver_counts = tuple(row.vertex_count//24 for row in draw_rows if row.role == abi.AMBIENT_ROLE)
+    geometry.validate_receiver(receiver, receiver_counts)
+    checked[geometry.wire.RECEIVER_ID] = receiver
+    return checked
 
 
 def parse_ownership(package):
@@ -561,6 +598,21 @@ def parse_ownership(package):
         else:
             dimensions[table] = struct.unpack_from("<3I", param.value, 16) if version in (3,5) else None
     require(tables, "retained schedule has no typed draw authority")
+    recipes, recipe_ids = {}, set()
+    for param in package.parameters:
+        if param.type != RECIPE_TYPE:
+            continue
+        sidecar = geometry.decode(param)
+        require(versions.get(sidecar.owner) == 2 and sidecar.resource in resources
+                and geometry.descriptor_shape(resources[sidecar.resource])
+                and resources[sidecar.resource].size_bytes == sidecar.size
+                and sidecar.resource not in recipe_ids and names.count(param.name) == 1,
+                "invalid retained geometry recipe owner, resource or size")
+        bank = recipes.setdefault(sidecar.owner, {})
+        key = (sidecar.role, sidecar.ordinal)
+        require(key not in bank, "duplicate retained geometry recipe bank role")
+        bank[key] = sidecar
+        recipe_ids.add(sidecar.resource)
 
     association = {}
     for rid, rows in tables.items():
@@ -586,14 +638,14 @@ def parse_ownership(package):
             visited[selected.pop()].append((a, b, frame[a:b]))
     uploads = {}
     for i, op in enumerate(package.initialization):
-        if op.opcode == "init.upload_resource" and op.operands and op.operands[0].value in tables:
+        if op.opcode == "init.upload_resource" and op.operands and (op.operands[0].value in tables or op.operands[0].value in recipe_ids):
             rid, = _args(op, op.opcode, ("resource_ref",))
-            require(rid not in uploads, "duplicate retained draw-table upload")
+            require(rid not in uploads, "duplicate retained immutable upload")
             uploads[rid] = i
     created = _creation_records(package)
     banks, owned_resources, owned_roots, owned_shaders, init_use, binds, spans = [], set(), set(), set(), set(), set(), []
     for table, rows in tables.items():
-        bank, bank_init, bank_views = _validate_bank(package, table, rows, resources, roots, shaders, created, uploads, visited[table],versions[table],dimensions[table])
+        bank, bank_init, bank_views = _validate_bank(package, table, rows, resources, roots, shaders, created, uploads, visited[table], versions[table], dimensions[table], recipes.get(table))
         require(not (owned_resources & bank.resources or owned_roots & bank.roots or
                      owned_shaders & bank.shaders or init_use & bank_init), "retained banks overlap")
         banks.append(bank)

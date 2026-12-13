@@ -3290,6 +3290,12 @@ def _compile_profile_package(
         generation_modes=generation_modes,
         apply_accepted_fusions=not has_composed_shader,
     )
+    import film_point_shadow_casters
+    try:
+        film_point_shadow_casters.export_options(document, profile_id=profile_id,
+            requirements_digest=requirements_digest, reconstruction=film_reconstruction)
+    except ValueError as exc:
+        raise ExportError(str(exc)) from exc
     width, height = _graph_render_dimensions(document, optimized)
     film_root = next((document.nodes[node.node_id] for node in optimized.nodes
                       if node.operator_id == "nw.shader.film"), None)
@@ -3755,6 +3761,15 @@ def export_graph(
                     render_profile=composition_render_profile, generic_assets=composition_generic_assets)
     if composition_render_profile is not None or composition_generic_assets:
         raise ExportError("film export settings are supported only for a whole-film composition")
+    import film_point_shadow_casters
+    try:
+        film_point_shadow_casters.export_options(document, profile_id=settings.target_profile,
+            requirements_digest=settings.requirements_digest or nwp.COMMON_REQUIREMENTS_DIGEST,
+            optional_profiles=settings.optional_profiles, allow_optional_profiles=settings.allow_optional_profiles,
+            inline_ray=bool(film_optional_provenance or settings.film_inline_ray_payload_dir),
+            reconstruction=settings.reconstruction_mode != "native")
+    except ValueError as exc:
+        raise ExportError(str(exc)) from exc
     reconstruction = None
     if settings.reconstruction_mode != "native":
         import nw17_reconstruction

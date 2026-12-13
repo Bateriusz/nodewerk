@@ -31,6 +31,18 @@ def test_exact_gallery_adoption_reverses_one_member_and_keeps_all_content(monkey
     assert len(scene.objects) == 200 and len(scene.lights) == 6
     assert scene.film_point_shadow_casters.ids == ("outer_es07_shell",)
     assert scene.film_point_shadow_casters.ordinals == {125}
+    import film_scene_table
+    # This actual source is the non-identity ordinal/BVH counterexample.
+    # Excluding BVH node 125 would affect object 36 and retain the roof.
+    for portable in (False, True):
+        selected, _, _ = film.admit_film(actual, actual.nodes["film"], portable_scene=portable)
+        branches = film_scene_table.flatten(selected[3].film_tree)
+        assert branches[125][-1] == 36
+        assert branches[155][-1] == 125
+        assert list(selected[3].objects)[155] == "paired_ladder_back_1"
+        shader = film.emit(actual, actual.nodes["film"], entry_point="CSMain", portable_scene=portable)
+        assert "(!occlusion || pointShadowCaster(leaf))" in shader
+        assert "pointShadowCaster(node)" not in shader
     assert report["point_shadow_caster_pixel_work"] == 28000
     assert report["work_units"] == 286698
     bad = raw.replace(b"\n", b"\r\n")
