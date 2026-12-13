@@ -241,7 +241,7 @@ def run_independent_owned(tasks, *, owner, max_workers=None, total=None):
             if cause is not None:
                 own = cause.command == name or cause.command.startswith(name + "/")
                 print(f"{'FAIL' if own else 'CANCEL'} CI build {name} elapsed={owner.clock() - began:.3f}s", flush=True)
-                return Arm(name, label, "failed" if own else "cancelled", fault=cause)
+                return Arm(name, label, "failed" if own else "cancelled", value=value, fault=cause)
             print(f"END CI build {name} elapsed={owner.clock() - began:.3f}s", flush=True)
             return Arm(name, label, "succeeded", value=value)
         except BaseException as exc:

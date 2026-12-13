@@ -858,7 +858,15 @@ def _bind_release_report(repo_root, report, report_path, revision, identities):
 NW01_FIXTURE_TARGETS = ("nw_empty_player", "nw_clear_present_fixture", "nw_compute_shader_fixture")
 
 
-def _prepare_hosted_fixture_builds(repo_root, cmake_bin):
+class _OwnedFixtureBuilds(dict):
+    """Existing directory/error mapping plus explicit arm disposition evidence."""
+
+    def __init__(self, values, outcomes):
+        super().__init__(values)
+        self.outcomes = outcomes
+
+
+def _prepare_hosted_fixture_builds(repo_root, cmake_bin, *, owner=None):
     """Build the six independent NW-01 fixture arms before serial attestation.
 
     This narrow hosted owner proves exactly the three fixtures used by the
@@ -867,8 +875,30 @@ def _prepare_hosted_fixture_builds(repo_root, cmake_bin):
     Local Full and historical BuildChecks retain the original default builds.
     """
     from ci import runner_budget
-    revision = source_head(repo_root)
-    assert_checkout_inputs(repo_root, revision)
+    revision = os.environ.get("CI_REVISION", "") if owner is not None else source_head(repo_root)
+    if owner is not None and not re.fullmatch(r"[a-f0-9]{40}", revision):
+        raise ValueError("owned NW-01 fixture builds require the full planned revision")
+    if owner is None:
+        check_checkout = lambda: assert_checkout_inputs(repo_root, revision)
+    else:
+        source_family = owner.family()
+
+        def owned_git(*args):
+            name = "nw01-fixtures/checkout-" + args[0]
+            raw = bytearray()
+
+            def capture(chunk):
+                room = 256 * 1024 - len(raw)
+                raw.extend(chunk[:room])
+                if len(chunk) > room:
+                    raise ValueError("NW-01 checkout evidence exceeds its capture limit")
+
+            owner.call(name, source_family, ["git", "-C", str(repo_root), *args],
+                       cwd=repo_root, env=runner_budget.child_environment(1), phase="source", emit=capture)
+            return raw.decode("utf-8").strip()
+
+        check_checkout = lambda: assert_checkout_inputs(repo_root, revision, git=owned_git)
+    check_checkout()
     specs = (
         ("repro-clean-a", "clang-cl-x64.cmake", "MinSizeRel", "release"),
         ("msvc-release-ltcg-clean-a", "msvc-x64.cmake", "MinSizeRel", "release"),
@@ -878,33 +908,84 @@ def _prepare_hosted_fixture_builds(repo_root, cmake_bin):
         ("msvc-debug-symbols", "msvc-x64.cmake", "Debug", "dev"),
     )
 
-    def build(spec, slots):
+    def build(spec, slots, family=None):
         name, toolchain, config, profile = spec
-        directory = (repo_root / "build" / name).resolve()
+        requested = (repo_root / "build" / name).absolute()
+        directory = requested.resolve()
         try:
-            if directory.exists():
+            if owner is not None:
+                # A failed owned tree might have left held files. Do not
+                # remove/reuse a previous arm, or follow a foreign build root.
+                if directory != requested or requested.is_symlink() or directory.exists():
+                    raise ValueError(f"owned fixture build root is not fresh: {name}")
+            elif directory.exists():
                 shutil.rmtree(directory)
             env = runner_budget.child_environment(slots)
-            subprocess.run(
-                [cmake_bin, "-S", str(repo_root), "-B", str(directory), "-G", "Ninja",
-                 f"-DCMAKE_TOOLCHAIN_FILE={repo_root / 'cmake/toolchains' / toolchain}",
-                 f"-DCMAKE_BUILD_TYPE={config}", f"-DNW_BUILD_PROFILE={profile}",
-                 "-DNW_ENFORCE_PINNED_TOOLCHAIN=ON"],
-                check=True, env=env)
-            subprocess.run([cmake_bin, "--build", str(directory), "--target",
-                            *NW01_FIXTURE_TARGETS, "--parallel", str(slots)],
-                           check=True, env=env)
+
+            def command(phase, argv):
+                if owner is None:
+                    subprocess.run(argv, check=True, env=env)
+                else:
+                    owner.call(f"{name}/{phase}", family, argv, cwd=repo_root, env=env, phase=phase)
+
+            command("configure", [cmake_bin, "-S", str(repo_root), "-B", str(directory), "-G", "Ninja",
+                                  f"-DCMAKE_TOOLCHAIN_FILE={repo_root / 'cmake/toolchains' / toolchain}",
+                                  f"-DCMAKE_BUILD_TYPE={config}", f"-DNW_BUILD_PROFILE={profile}",
+                                  "-DNW_ENFORCE_PINNED_TOOLCHAIN=ON"])
+            command("build", [cmake_bin, "--build", str(directory), "--target",
+                            *NW01_FIXTURE_TARGETS, "--parallel", str(slots)])
             return directory, None
-        except (subprocess.CalledProcessError, OSError, ValueError) as exc:
-            # Preserve per-arm failure attribution in the existing report;
-            # never substitute another arm or retry a failed build.
+        except (subprocess.CalledProcessError, OSError, ValueError, runner_budget.BoundedCommandFailure) as exc:
+            # The historical handoff is an error tuple, not a raised future.
+            # Latch the owned family's failure before returning that tuple.
+            if family is not None:
+                family.fail(name, "fixture-error", str(exc))
             print(f"FAIL NW01 fixture build {name}: {exc}", flush=True)
             return directory, exc
 
-    prepared = runner_budget.run_independent(
-        [(spec[0], lambda slots, spec=spec: build(spec, slots)) for spec in specs])
-    assert_checkout_inputs(repo_root, revision)
-    return dict(prepared)
+    if owner is None:
+        prepared = runner_budget.run_independent(
+            [(spec[0], lambda slots, spec=spec: build(spec, slots)) for spec in specs])
+        check_checkout()
+        return dict(prepared)
+
+    tasks = [(spec[0], "Clang" if spec[1] == "clang-cl-x64.cmake" else "MSVC",
+              lambda slots, family, spec=spec: build(spec, slots, family)) for spec in specs]
+    report = runner_budget.run_independent_owned(tasks, owner=owner)
+    check_checkout()
+    prepared, outcomes = {}, {}
+    for arm in report.arms:
+        directory = (repo_root / "build" / arm.name).resolve()
+        fault = arm.fault
+        detail = None if fault is None else fault.detail
+        outcomes[arm.name] = {"family": arm.family, "status": arm.status,
+                              "causal_arm": fault.command if fault else None,
+                              "phase": fault.phase if fault else None, "reason": detail}
+        if arm.status == "succeeded":
+            if arm.value != (directory, None):
+                raise ValueError("owned NW-01 successful arm did not return its exact build root")
+            prepared[directory] = None
+        else:
+            error = arm.value[1] if arm.value is not None else arm.error
+            if isinstance(error, runner_budget.BoundedCommandFailure) and error.result.cleanup_faults:
+                outcomes[arm.name]["cleanup_faults"] = list(error.result.cleanup_faults)
+            # Known failure in a Clang arm must not abort serial attestation of
+            # the independently successful MSVC family (and vice versa).
+            prepared[directory] = ValueError(f"{arm.name} {arm.status}: {error or detail}")
+    return _OwnedFixtureBuilds(prepared, outcomes)
+
+
+def _debug_not_attested(prepared, arm, reason, *, legacy_skipped=False):
+    if not isinstance(prepared, _OwnedFixtureBuilds):
+        return {"passed": False, "reason": f"Skipped because {reason}",
+                **({"skipped": True} if legacy_skipped else {})}
+    state = prepared.outcomes[arm]
+    if state["status"] == "succeeded":
+        message = f"Fixture built before dependent attestation stopped: {reason}"
+    else:
+        message = f"Fixture build {state['status']}: {state['reason']}"
+    return {"passed": False, "built": state["status"] == "succeeded",
+            "build_status": state["status"], "reason": message}
 
 
 def _require_prepared(prepared, directory):
@@ -2729,6 +2810,7 @@ def run_full_mode(
     repo_root: Path,
     *,
     gpu_fixtures_available: bool = True,
+    owned_fixture_bounds=None,
 ) -> tuple[int, dict[str, Any]]:
     """Execute Mode=Full verification checks and record reproducibility evidence when built."""
     report: dict[str, Any] = {
@@ -2817,8 +2899,18 @@ def run_full_mode(
     # Ordinary current-source BuildChecks schedule all disjoint fixture arms
     # from one measured CPU/RAM pool; comparisons and evidence writes remain serial.
     prepared = None
-    if (not gpu_fixtures_available and clang_prereqs_ready and msvc_prereqs_ready
-            and os.environ.get("NW_CI_NW01_PARALLEL_CLEAN") == "1"):
+    current_fixture_route = (not gpu_fixtures_available and clang_prereqs_ready and msvc_prereqs_ready
+                             and os.environ.get("NW_CI_NW01_PARALLEL_CLEAN") == "1")
+    if owned_fixture_bounds is not None:
+        if not current_fixture_route or os.environ.get("GITHUB_ACTIONS") != "true":
+            raise ValueError("owned NW-01 fixtures require the current hosted BuildChecks route and pinned tools")
+        from ci.runner_budget import OwnedBuilds
+        prepared = _prepare_hosted_fixture_builds(repo_root, cmake_bin, owner=OwnedBuilds(*owned_fixture_bounds))
+        report["checks"]["hosted_fixture_builds"] = {
+            "passed": all(item["status"] == "succeeded" for item in prepared.outcomes.values()),
+            "arms": prepared.outcomes,
+        }
+    elif current_fixture_route:
         prepared = _prepare_hosted_fixture_builds(repo_root, cmake_bin)
     prepared_args = {"_prepared": prepared} if prepared is not None else {}
 
@@ -2842,10 +2934,8 @@ def run_full_mode(
                 "passed": False,
                 "reason": f"Pinned clang-cl Windows build failed: {exc}",
             }
-            report["checks"]["clang_debug_symbols"] = {
-                "passed": False,
-                "reason": "Skipped because the pinned clang-cl release reproducibility build failed",
-            }
+            report["checks"]["clang_debug_symbols"] = _debug_not_attested(
+                prepared, "clang-cl-debug-symbols", "the pinned clang-cl release reproducibility build failed")
             report["checks"]["fixture_validation"] = {
                 "passed": False,
                 "reason": "Skipped because the pinned clang-cl Windows build failed",
@@ -2928,11 +3018,9 @@ def run_full_mode(
                         "reason": f"Measured clang-cl size-ledger recording failed: {exc}",
                     }
             else:
-                report["checks"]["clang_debug_symbols"] = {
-                    "passed": False,
-                    "skipped": True,
-                    "reason": "Skipped because two clang-cl clean-directory hashes did not match",
-                }
+                report["checks"]["clang_debug_symbols"] = _debug_not_attested(
+                    prepared, "clang-cl-debug-symbols", "two clang-cl clean-directory hashes did not match",
+                    legacy_skipped=True)
                 report["checks"]["fixture_validation"] = {
                     "passed": False,
                     "skipped": True,
@@ -2985,10 +3073,8 @@ def run_full_mode(
                 "passed": False,
                 "reason": f"Pinned MSVC/LTCG Windows build failed: {exc}",
             }
-            report["checks"]["msvc_debug_symbols"] = {
-                "passed": False,
-                "reason": "Skipped because the pinned MSVC/LTCG release reproducibility build failed",
-            }
+            report["checks"]["msvc_debug_symbols"] = _debug_not_attested(
+                prepared, "msvc-debug-symbols", "the pinned MSVC/LTCG release reproducibility build failed")
             report["checks"]["msvc_fixture_validation"] = {
                 "passed": False,
                 "skipped": True,
@@ -3054,10 +3140,8 @@ def run_full_mode(
                     }
 
             else:
-                report["checks"]["msvc_debug_symbols"] = {
-                    "passed": False,
-                    "reason": "Skipped because two MSVC/LTCG clean-directory hashes did not match",
-                }
+                report["checks"]["msvc_debug_symbols"] = _debug_not_attested(
+                    prepared, "msvc-debug-symbols", "two MSVC/LTCG clean-directory hashes did not match")
                 report["checks"]["msvc_fixture_validation"] = {
                     "passed": False,
                     "skipped": True,
@@ -3175,6 +3259,8 @@ def run_full_mode(
         check = report["checks"].get(check_name, {})
         if check.get("passed") is False and not check.get("skipped", False):
             concrete_failures.append(check_name)
+    if report["checks"].get("hosted_fixture_builds", {}).get("passed") is False:
+        concrete_failures.append("hosted_fixture_builds")
     if report["checks"].get("size_ledgers", {}).get("contracts_valid") is False:
         concrete_failures.append("size_ledgers_contracts")
     if (
@@ -3786,7 +3872,7 @@ def run_clean_system_mode(
     }
 
 
-def run_build_checks_mode(repo_root: Path) -> tuple[int, dict[str, Any]]:
+def run_build_checks_mode(repo_root: Path, *, owned_fixture_bounds=None) -> tuple[int, dict[str, Any]]:
     """Execute concrete build/schema/dependency checks without requiring target GPU hardware.
 
     This mode exists for GPU-less CI builders. It performs the same build, two-clean-directory
@@ -3794,7 +3880,8 @@ def run_build_checks_mode(repo_root: Path) -> tuple[int, dict[str, Any]]:
     executable failure-injection checks as Full, but explicitly skips physical fixture
     execution and physical-evidence certification. It never claims a passing full baseline.
     """
-    _code, report = run_full_mode(repo_root, gpu_fixtures_available=False)
+    options = {} if owned_fixture_bounds is None else {"owned_fixture_bounds": owned_fixture_bounds}
+    _code, report = run_full_mode(repo_root, gpu_fixtures_available=False, **options)
     report["mode"] = "BuildChecks"
     concrete_failures = report.get("concrete_failures", [])
     required_check_names = (
@@ -3864,7 +3951,12 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Write the verification summary JSON to this path (used by CI to separate logs from results)",
     )
+    parser.add_argument("--owned-fixture-window", type=float, nargs=4,
+                        metavar=("OWNER_WORK", "CONFIGURE_WORK", "BUILD_WORK", "CLEANUP"),
+                        help="explicit current hosted BuildChecks bounds in seconds; not a default")
     args = parser.parse_args(argv)
+    if args.owned_fixture_window is not None and (args.mode != "BuildChecks" or args.record_benchmark is not None):
+        parser.error("--owned-fixture-window applies to current hosted BuildChecks only")
 
     try:
         if args.mode == "ContractsOnly":
@@ -3931,7 +4023,9 @@ def main(argv: list[str] | None = None) -> int:
                 system_environment=sys_env or None,
             )
         elif args.mode == "BuildChecks":
-            code, summary = run_build_checks_mode(args.repo_root)
+            options = ({} if args.owned_fixture_window is None else
+                       {"owned_fixture_bounds": args.owned_fixture_window})
+            code, summary = run_build_checks_mode(args.repo_root, **options)
         elif args.mode == "ContractsOnly":
             schema_res = validate_all_repository_artifacts(args.repo_root)
             dep_res = verify_all_recorded_ledgers(args.repo_root)

@@ -17,6 +17,7 @@ from ci import bounded_build as build
 from ci import independent_builds, runner_budget
 import nw03_compiler as compiler
 import nw09_ci_examples
+import verify_nw01
 
 
 class Child:
@@ -482,6 +483,69 @@ def test_owned_route_rejects_foreign_checkout_and_never_launches_failing_configu
             else:
                 raise AssertionError("failed configuration admitted")
             assert "nw11-experiments/build" not in {row[0] for row in calls}
+
+
+def test_nw01_fixture_failure_as_data_stops_only_its_actual_family():
+    # One measured slot makes queued-path behavior deterministic; the A1/A3
+    # controls exercise active sibling teardown separately.
+    revision = "a" * 40
+    with TemporaryDirectory() as raw:
+        root = Path(raw).resolve()
+        calls = []
+
+        def windows(name, argv, *, cwd, env, family, window, emit=None, **_):
+            calls.append((name, argv, env[runner_budget.ENV]))
+            if name.startswith("nw01-fixtures/checkout-"):
+                assert argv[:3] == ["git", "-C", str(root)]
+                if argv[3] == "rev-parse":
+                    emit((revision + "\n").encode())
+            elif name == "repro-clean-a/configure":
+                (root / "build/repro-clean-a").mkdir(parents=True)
+                fault = family.fail(name, "exit", "exact clang configure failure")
+                return build.Result("failed", 7, fault, ("owned tree retirement not confirmed",),
+                                    False, True, b"")
+            return build.Result("succeeded", 0, None, (), True, True, b"")
+
+        out = io.StringIO()
+        with (patch.dict(os.environ, {"CI_REVISION": revision}), redirect_stdout(out),
+              patch.object(runner_budget, "hosted_build_slots", return_value=1),
+              patch.object(build, "run_command", side_effect=windows)):
+            prepared = verify_nw01._prepare_hosted_fixture_builds(
+                root, "cmake", owner=runner_budget.OwnedBuilds(50, 8, 20, 1))
+
+        assert all(slots == "1" for _, _, slots in calls)
+        actual = {name for name, *_ in calls if not name.startswith("nw01-fixtures/checkout-")}
+        assert actual == {"repro-clean-a/configure",
+                          *(f"{arm}/{phase}" for phase in ("configure", "build") for arm in
+                            ("msvc-release-ltcg-clean-a", "msvc-release-ltcg-clean-b", "msvc-debug-symbols"))}
+        assert len([name for name, *_ in calls if name.startswith("nw01-fixtures/checkout-")]) == 6
+        names = prepared.outcomes
+        assert names["repro-clean-a"]["status"] == "failed"
+        assert names["repro-clean-a"]["cleanup_faults"] == ["owned tree retirement not confirmed"]
+        assert names["repro-clean-b"]["status"] == names["clang-cl-debug-symbols"]["status"] == "not-started"
+        assert names["repro-clean-b"]["causal_arm"] == "repro-clean-a/configure"
+        assert all(item["status"] == "succeeded" for item in names.values() if item["family"] == "MSVC")
+        assert "END CI build repro-clean-a" not in out.getvalue()
+        assert "FAIL CI build repro-clean-a" in out.getvalue()
+        assert (root / "build/repro-clean-a").is_dir()
+        try:
+            verify_nw01._require_prepared(prepared, root / "build/repro-clean-a")
+        except ValueError as exc:
+            assert "exact clang configure failure" in str(exc)
+        else:
+            raise AssertionError("failed family fixture was admitted")
+        verify_nw01._require_prepared(prepared, root / "build/msvc-release-ltcg-clean-a")
+
+
+def test_owned_nw01_retained_debug_evidence_is_not_reported_as_skipped():
+    states = {"clang-cl-debug-symbols": {"status": "succeeded", "reason": None}}
+    evidence = verify_nw01._debug_not_attested(
+        verify_nw01._OwnedFixtureBuilds({}, states), "clang-cl-debug-symbols", "release pair failed")
+    assert evidence["built"] and evidence["build_status"] == "succeeded"
+    assert not evidence["passed"] and "skipped" not in evidence
+    assert "built before dependent attestation stopped" in evidence["reason"]
+    prior = verify_nw01._debug_not_attested({}, "clang-cl-debug-symbols", "release pair failed")
+    assert prior == {"passed": False, "reason": "Skipped because release pair failed"}
 
 
 if __name__ == "__main__":
