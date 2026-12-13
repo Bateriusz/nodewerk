@@ -1,0 +1,26 @@
+{
+  "baseline_commit": "ad4a1be72a5859d532b4b36dbf2e7948391604df",
+  "baseline_graph_sha256": "0c98e54bb53322702569e31c8d9b65c6ab20b0f86013c07f65b96b13db149a87",
+  "current_graph_sha256": "3a0a84c43198455f95e63533e31b44ae8b813cb651fabbcbce58eaaf099b3238",
+  "width": 96,
+  "height": 54,
+  "cpu_reference": true,
+  "world_space_reflection_bounces": [
+    0,
+    1
+  ],
+  "gpu_dispatch": false,
+  "soundtrack_sha256": "a2d0db4cbc306138b789a4e97fda983aee40ded82552bd124a97fab0d39b4c4a",
+  "score_end": 10939392,
+  "comparison_sha256": "8efc0c103fe685546315e8bba1bd153879743fcb0b9e27d4b9f2e3b2fa256bcb",
+  "readings": [
+    {
+      "tick": 63840,
+      "baseline_rgb_sha256": "c8e363641295496b6a88f4f1658e10ddfc9a208aab68f531629be6e3e3600756",
+      "common_rgb_sha256": "81829e7901f64ae198aeef3061ef24c5835df229eb65f431ad7422a42990312c",
+      "one_bounce_rgb_sha256": "31491aff8b5bffb5e837dd8b640de57a4d89d872f2555d13b90f01f0b353075f",
+      "changed_rgb_pixels": 252,
+      "total_pixels": 5184
+    }
+  ]
+}

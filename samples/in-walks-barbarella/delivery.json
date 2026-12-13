@@ -17,14 +17,16 @@
   ],
   "docs": [
     "PROMPT.md",
-    "README.md"
+    "README.md",
+    "RETROFUTURE.md"
   ],
   "tools": [
     "build.ps1",
     "make_evidence.py",
     "project.py",
     "test_barbarella_project.py",
-    "verify_roundtrip.py"
+    "verify_roundtrip.py",
+    "compare_opening.py"
   ],
   "evidence": [
     "evidence/authoring.json",
@@ -39,6 +41,8 @@
     "evidence/the_gilt_leaf.mp4",
     "evidence/still_life.mp4",
     "evidence/the_violet_arcade.mp4",
-    "evidence/after_the_threshold.mp4"
+    "evidence/after_the_threshold.mp4",
+    "evidence/opening-comparison.png",
+    "evidence/opening-comparison.json"
   ]
 }

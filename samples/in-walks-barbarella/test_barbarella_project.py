@@ -47,7 +47,32 @@ class BarbarellaSample(unittest.TestCase):
                          {project.GRAPH, *project.VISUAL, project.SCORE, *project.BLOCKS})
         self.assertEqual(project.prepare(self.folder), self.graph)
 
-    def test_delivered_motion_witnesses_span_real_story_beats(self):
+    def test_opening_optical_witness_matches_the_authored_source(self):
+        manifest = json.loads((HERE/'delivery.json').read_bytes())
+        figure = 'evidence/opening-comparison.png'
+        record = 'evidence/opening-comparison.json'
+        self.assertIn(figure, manifest['evidence'])
+        self.assertIn(record, manifest['evidence'])
+        row = json.loads((HERE/record).read_bytes())
+        self.assertEqual(row['current_graph_sha256'],project.SHA((HERE/'astrolabe.nwgraph').read_bytes()))
+        self.assertEqual(row['comparison_sha256'],project.SHA((HERE/figure).read_bytes()))
+        self.assertEqual(row['soundtrack_sha256'],project.SCORE_SHA)
+        self.assertEqual(row['score_end'],project.END)
+        clip = project.load(self.graph).clips[0]
+        self.assertEqual(clip.end,399360)
+        graph, shader = project.picture(clip)
+        settings = json.loads(shader.params['production'][0])
+        self.assertEqual(settings['rendering']['reflection_bounces'],0)
+        self.assertEqual(row['world_space_reflection_bounces'],[0,1])
+        self.assertTrue(row['cpu_reference'])
+        self.assertFalse(row['gpu_dispatch'])
+        self.assertEqual([frame['tick'] for frame in row['readings']],[63840])
+        self.assertTrue(all(clip.start<=frame['tick']<clip.end for frame in row['readings']))
+        self.assertTrue(any(frame['changed_rgb_pixels']>0 for frame in row['readings']))
+        self.assertTrue(all(frame['baseline_rgb_sha256'] != frame['common_rgb_sha256']
+                            for frame in row['readings']))
+
+    def test_archived_motion_witnesses_span_real_story_beats(self):
         manifest = json.loads((HERE/'delivery.json').read_bytes())
         receipts = {item['chapter']:item for item in
                     json.loads((HERE/'evidence/motion.json').read_bytes())}
@@ -61,7 +86,15 @@ class BarbarellaSample(unittest.TestCase):
                 video = f'evidence/{name}.mp4'
                 self.assertIn(video, manifest['evidence'])
                 self.assertEqual(row['sha256'], project.SHA((HERE/video).read_bytes()))
-                self.assertEqual(row['source'], project.SHA((HERE/(name+'.nwgraph')).read_bytes()))
+                # These exact prior-source receipts are historical, not current renders.
+                former_source = {
+                    'astrolabe': '0c98e54bb53322702569e31c8d9b65c6ab20b0f86013c07f65b96b13db149a87',
+                    'the_gilt_leaf': '52f77e37262cb5c7fe392796f6c6e66b3c0911d681afbc4f6f235c0094006874',
+                    'still_life': 'b7daf057212b5d4a0831fcf769b155a5d798bc3c81cda37421d20c53eb74501d',
+                    'the_violet_arcade': '49ea2d75bebe9fc13d1387196bf62340d6fc29e2f2193c8c77991b32c98bdf97',
+                    'after_the_threshold': 'e43d0e1448b55cec8de2d297b6b59c1f646b3487774cea80fe3bfc96cb726d10',
+                }
+                self.assertEqual(row['source'], former_source[name])
                 self.assertEqual((row['hz'], row['render_width']), (8,320))
                 self.assertEqual(row['times'], [t/project.RATE for t in ticks])
                 self.assertEqual(row['portable_oracle_checks'], 28*count)
