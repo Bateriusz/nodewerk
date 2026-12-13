@@ -2,7 +2,7 @@
 from argparse import ArgumentParser
 from functools import partial
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, mkdtemp
 import os
 import re
 import shutil
@@ -13,6 +13,7 @@ import time
 import bunt_film_native as capture
 import focused_native_setup as setup
 import native_wait_observation as waits
+from screen_layer_subtract_native import owned_environment
 import start004_actor_native as actor
 import start004_projection_native as historical
 
@@ -20,7 +21,7 @@ ROOT = historical.ROOT
 ACTOR_SELECTOR = "tests/test_ci_start004_actor_journal.py::test_live_start004_actor_windows"
 STUDIO_SELECTOR = "tests/test_nw06_raster_spatial_source.py::test_real_windows_spatial_studio_export_and_native_reader"
 ACTOR_ROLE = "focused-start004-actor.v1"
-STUDIO_ROLE = "focused-start004-fhd-pe.v1"
+STUDIO_ROLE = "focused-start004-cage-fhd-pe.v2"
 SOURCE_INPUTS = ("samples/candytron", "fixtures/nw06/section-surface",
                  "fixtures/nw06/raster-lighting/source-room-linked.nwgraph",
                  "fixtures/nw06/raster-spatial/source-filter.nwgraph",
@@ -341,12 +342,12 @@ def receive_actor(root, focused_receipt, expected, archive):
             "receive_seconds": time.monotonic() - started}
 
 
-def release_setup(out, scratch, context):
+def release_setup(out, scratch, context, cutoff):
     from ci import release_inputs
     from production_distribution import verify_build_facts
 
     started = time.monotonic()
-    terminal = setup.guard.Deadline(started + RELEASE_SETUP_SECONDS, "private Studio release setup")
+    terminal = setup.guard.Deadline(cutoff + 20, "private Studio release setup")
     work = setup.guard.Deadline(terminal.expires - 20, "private Studio release tools")
     run = partial(setup.setup_command, work, terminal, cwd=ROOT)
     requested = shutil.which("dxc.exe")
@@ -373,40 +374,55 @@ def release_setup(out, scratch, context):
     verify_build_facts(facts, {"source": context["source_sha"]}, ROOT, native=True)
     setup.guard.seal(out / "release-setup.json", {"identity": context, "build": facts, "tools": identities,
                      "slots": slots, "seconds": time.monotonic()-started}, terminal)
-    return template, checker, dxc, helper, identities, slots
 
 
 def run_studio():
     context = selected_context(STUDIO_SELECTOR)
     out = evidence_root("start004-studio")
     record = {"identity": context, "status": "stopped", "phase": "preflight"}
-    scratch = TemporaryDirectory(prefix="start004-studio-focused-", ignore_cleanup_errors=True)
+    scratch = Path(mkdtemp(prefix="start004-studio-focused-", dir=os.environ["RUNNER_TEMP"])).resolve()
+    need(not scratch.is_relative_to(ROOT), "private Studio scratch lies in the checkout")
     try:
         record["preflight_seconds"] = preflight(out)
-        record["phase"] = "private release inputs"
-        private = Path(scratch.name).resolve()
-        template, checker, dxc, helper, identities, slots = release_setup(out, private, context)
-        env = digest_environment(context, helper, identities["nw02"]["sha256"])
-        env.update(NW08A_PLAYER_TEMPLATE=str(template), NW08A_DXC_EXE=str(dxc),
-                   CMAKE_BUILD_PARALLEL_LEVEL=str(slots))
-        started = time.monotonic()
-        terminal = setup.guard.Deadline(started + STUDIO_SECONDS, "focused Studio retirement and seal")
-        work = setup.guard.Deadline(terminal.expires - 20, "focused Studio export")
-        record["phase"] = "Studio and finished artifact"
-        args = [sys.executable, __file__, "studio-child", private / "edit-and-export", out / "candidate"]
-        run_focused_command(work, terminal, args, log=out / "studio.log", env=env)
-        setup.guard.verify_tools(identities, work)
-        terminal.call("retire private release inputs", scratch.cleanup)
-        need(not Path(scratch.name).exists(), "private Studio release root did not retire")
+        for phase, total in (("release", RELEASE_SETUP_SECONDS), ("export", STUDIO_SECONDS)):
+            record["phase"] = phase
+            started = time.monotonic()
+            work = total - 20
+            owner = setup.runner_budget.OwnedBuilds(work, work, work, 20)
+            private = scratch / (phase + "-phase")
+            private.mkdir()
+            args = [sys.executable, "-B", __file__, "studio-phase", phase, out, scratch, str(owner.work_end)]
+            owner.call("start004-studio/" + phase, owner.family(), args, cwd=private,
+                       env=owned_environment(private, setup.runner_budget.hosted_build_slots()), phase="build")
+        terminal = setup.guard.Deadline(owner.hard_end, "focused Studio retirement and seal")
+        terminal.call("retire private release inputs", shutil.rmtree, scratch)
         record.update(status="passed", phase="complete", studio_seconds=time.monotonic()-started)
         setup.guard.seal(out / "receipt.json", record, terminal)
         setup.seal(out, STUDIO_ROLE, context, terminal)
     except BaseException as exc:
-        record.update(status="stopped", reason=str(exc))
-        setup.guard.save_failure(out / "receipt.json", record)
+        record.update(status="stopped", reason=str(exc), scratch=str(scratch))
+        try:
+            setup.guard.save_failure(out / "receipt.json", record)
+        except Exception as lost:
+            exc.add_note("could not retain Studio first failure: " + str(lost))
         raise
-    finally:
-        scratch.cleanup()
+
+
+def studio_phase(phase, out, scratch, cutoff):
+    context = selected_context(STUDIO_SELECTOR)
+    if phase == "release":
+        release_setup(out, scratch, context, cutoff)
+        return
+    prepared = setup.read(out / "release-setup.json")
+    need(prepared["identity"] == context, "foreign Studio release predecessor")
+    tools = prepared["tools"]
+    work = setup.guard.Deadline(cutoff, "focused Studio export")
+    setup.guard.verify_tools(tools, work)
+    os.environ.update(digest_environment(context, tools["nw02"]["path"], tools["nw02"]["sha256"]))
+    os.environ.update(NW08A_PLAYER_TEMPLATE=tools["template"]["path"], NW08A_DXC_EXE=tools["dxc.exe"]["path"],
+                      CMAKE_BUILD_PARALLEL_LEVEL=str(setup.runner_budget.build_slots()))
+    work.call("edit, reopen and export the current Studio source", studio_child, scratch / "edit-and-export", out / "candidate")
+    setup.guard.verify_tools(tools, work)
 
 
 def studio_child(work, candidate):
@@ -469,6 +485,11 @@ def main():
     child = modes.add_parser("studio-child")
     child.add_argument("work", type=Path)
     child.add_argument("candidate", type=Path)
+    phase = modes.add_parser("studio-phase")
+    phase.add_argument("phase", choices=("release", "export"))
+    phase.add_argument("out", type=Path)
+    phase.add_argument("scratch", type=Path)
+    phase.add_argument("cutoff", type=float)
     for name in ("verify-actor", "verify-studio"):
         verify = modes.add_parser(name)
         verify.add_argument("evidence", type=Path)
@@ -484,6 +505,9 @@ def main():
     args = parser.parse_args()
     if args.mode == "studio-child":
         studio_child(args.work, args.candidate)
+        return
+    if args.mode == "studio-phase":
+        studio_phase(args.phase, args.out, args.scratch, args.cutoff)
         return
     identity = {"repository": args.repository, "run_id": args.run, "run_attempt": args.attempt,
                 "source_sha": args.source, "head_sha": args.source, "base_sha": args.base,

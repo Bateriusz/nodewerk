@@ -199,7 +199,7 @@ def scan_frame(path,*,baseline=None,width=WIDTH,height=HEIGHT):
 def _capture_session(reader,package,ticks,folder,receipt,on_frame,*,frame_limit=NATIVE_FRAME_COUNT,
                      offline_frame_wait_ms=None,
                      observation_role=None,observation_roles=None,deadline=None,extent=None,
-                     validation=False,startup_seconds=None,frame_seconds=None,shutdown_seconds=None,
+                     validation=False,warp_only=False,startup_seconds=None,frame_seconds=None,shutdown_seconds=None,
                      cleanup_seconds=None,graceful_quit_seconds=None,reload_packages=None):
     # Theta also uses this reader helper. The omitted option preserves its
     # existing command line and exact statistics; only Bunt's caller opts in.
@@ -215,6 +215,7 @@ def _capture_session(reader,package,ticks,folder,receipt,on_frame,*,frame_limit=
     need(type(validation) is bool and all(value is None or
          (type(value) in (int,float) and math.isfinite(value) and 0<value<=SESSION_SECONDS)
          for value in limits),"invalid optional session operation limits")
+    need(type(warp_only) is bool and (not warp_only or validation),"WARP-only sessions require validation")
     need((cleanup_seconds is None)==(graceful_quit_seconds is None) and
          (cleanup_seconds is None or graceful_quit_seconds<=cleanup_seconds),
          "cleanup limit must include its bounded graceful quit")
@@ -234,7 +235,7 @@ def _capture_session(reader,package,ticks,folder,receipt,on_frame,*,frame_limit=
     need((offline_frame_wait_ms is None and observation_role is None) or
          (offline_frame_wait_ms is not None and observation_role in roles),"invalid Bunt observation role")
     if reload_packages is not None:
-        need(type(reload_packages) is tuple and len(reload_packages) == 2 and reload_packages[-1] == package
+        need(not warp_only and type(reload_packages) is tuple and len(reload_packages) == 2 and reload_packages[-1] == package
              and reload_packages[0] != package and tuple(ticks) == wait_observation.TWO_LOAD_TICKS
              and observation_role == wait_observation.TWO_LOAD_ROLE and extent == (96,96)
              and offline_frame_wait_ms == 5000 and deadline is not None and cleanup_seconds == 30
@@ -286,6 +287,7 @@ def _capture_session(reader,package,ticks,folder,receipt,on_frame,*,frame_limit=
           "--observe-native-failure","--width",str(extent[0]),"--height",str(extent[1]),
           "--stats-json",str(stats_path),"--capture-dir",str(folder)]
     if validation:argv.append("--validation")
+    if warp_only:argv.append("--software-adapter-only")
     if offline_frame_wait_ms is not None:argv.extend(("--offline-frame-wait-ms",str(offline_frame_wait_ms)))
     time_left()
     if offline_frame_wait_ms is not None:
@@ -311,6 +313,7 @@ def _capture_session(reader,package,ticks,folder,receipt,on_frame,*,frame_limit=
         try:
             ready=event()
             adapter=adapter_identity(ready,package_sha)
+            need(not warp_only or adapter["adapter_is_software"] is True,"reader did not select the requested software adapter")
             need(exact(receipt.setdefault("adapter",adapter),adapter),"adapter changed between direct and linked sessions")
             for count,tick in enumerate(ticks,1):
                 need(receipt["frames_submitted"]<frame_limit,"native proof frame budget exceeded")
