@@ -15,6 +15,7 @@
   "tools": [
     "build.ps1",
     "evidence.py",
+    "horse_motion.py",
     "proofs_test.py",
     "sample.py",
     "verify-build-root.ps1",

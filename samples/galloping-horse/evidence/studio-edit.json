@@ -9,16 +9,16 @@
       1.0
     ],
     "copper_roughness": 0.44,
-    "tail_key_z": -56.0,
-    "child": "sha256:v1:224fd01be5058fcae32b07a27e0a1ab3d143ed7688a834e3658b11cbbf6dc65d",
-    "table": "31df4b62f939375eb2e5f88cdc7b1ca271c5abf1d553bec247c0ce5ebe3d0016",
+    "tail_key_z": -56,
+    "child": "sha256:v1:5b7cecec11a83d8e1616f2795d69ecefaae7c9e792fb51802661ab4ad8888829",
+    "table": "fbaa427e57dc25021512af9efcc95f63a727ce68d0b34b8cf0a5f67469f30be2",
     "fov": 43.0,
-    "package_sha256": "a37712d8361d481b68f3e3f6fd2684e3d9bc687fe63bf359c742264e898628b2",
-    "packed_scene_sha256": "cb1bb51d955717df8318fe15d9b8ac709fced5fff37a493d2876a94fd3a6a0c4",
+    "package_sha256": "c8141441deb5e884167363367b66cfa5e2784384cb24792560417eef1c0ab08a",
+    "packed_scene_sha256": "296fa56c5070e7d0dcf57c54afcb508a5aa1f8bf4e77ce30acde3a3ba8a6cfb8",
     "other_scene_sha256": [
-      "f8f86bded3cfa78ac65d2096b7cb6f07483f9cd6ac78b266b7d917c803eddf52",
-      "cb1a8a72fc71eab42c2f3a4cb2f486c5d909adffe547b5e1a773a7863dd5839e",
-      "3d7ba27102a1bba2c23dd2ad5b173cde21ff1e0a65eb789eb2cec13a53f8d45f"
+      "97dd59d6812cd4cdfe5bd63da97ccff7ef3a2ed4c90bddcda40011c27fdb28cf",
+      "13c80bde158c6e0b9e9a6637c4e7dacdf704c7f2c8631f6460e29e79eb9f0ebf",
+      "617e39e2e51264c3ad22a1850f58554c7f6a2018d4ca1d557f98b94270739a94"
     ]
   },
   "after": {
@@ -30,16 +30,16 @@
       1.0
     ],
     "copper_roughness": 0.57,
-    "tail_key_z": -53.0,
-    "child": "sha256:v1:ebaa69c4f89f976e48ab1d01347231cef66d5a60ba81d33d810bc0eab4d32ae9",
-    "table": "a53654c9a60b743f34a1d515c233d1389996ada754472cdc37fb0ddf6496f039",
+    "tail_key_z": -53,
+    "child": "sha256:v1:740e5263e947403b024d2c6707c4809f92b1c8c8068cd8fd9c34b9ac06a0aa4a",
+    "table": "f2d46d8b183772275adcb1261d30894113be27aa8e8ac0e05b63138db154637f",
     "fov": 39.0,
-    "package_sha256": "177618649489fc8231b3e5088a4c3b10ea2426342439f927a02c1d92ca5dcda5",
-    "packed_scene_sha256": "2c3422cbf94aea35f3ef08de8ebff41662f6e1e8817b8542a3cf9be557176980",
+    "package_sha256": "bda2810f564c6a9d934f568af66e3f082d93aa1ad0398d1e1e41cd6d2a2c3032",
+    "packed_scene_sha256": "80a2020551a11d3df0b5f1aeb4fc9bad70da21c6f7630a864721f988ba1047cd",
     "other_scene_sha256": [
-      "f8f86bded3cfa78ac65d2096b7cb6f07483f9cd6ac78b266b7d917c803eddf52",
-      "cb1a8a72fc71eab42c2f3a4cb2f486c5d909adffe547b5e1a773a7863dd5839e",
-      "3d7ba27102a1bba2c23dd2ad5b173cde21ff1e0a65eb789eb2cec13a53f8d45f"
+      "97dd59d6812cd4cdfe5bd63da97ccff7ef3a2ed4c90bddcda40011c27fdb28cf",
+      "13c80bde158c6e0b9e9a6637c4e7dacdf704c7f2c8631f6460e29e79eb9f0ebf",
+      "617e39e2e51264c3ad22a1850f58554c7f6a2018d4ca1d557f98b94270739a94"
     ]
   }
 }

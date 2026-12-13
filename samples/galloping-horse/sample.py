@@ -49,7 +49,7 @@ def stage(folder):
         "titles": set(),
         "docs": {"PROMPT.md", "README.md", "VERIFICATION.md"},
         "tools": {"sample.py", "build.ps1", "evidence.py", "verify_edit.py",
-                  "proofs_test.py", "verify-build-root.ps1"},
+                  "proofs_test.py", "verify-build-root.ps1", "horse_motion.py"},
         "evidence": {"storyboard.json", "contacts.json", "evidence/views.png", "evidence/five-gaits.gif",
                      "evidence/transitions.gif", "evidence/transition-receipt.json",
                      "evidence/capture-receipt.json", "evidence/locomotion.json", "evidence/studio-edit.json"},
@@ -86,6 +86,7 @@ def inspect_project(folder):
     if len(clip_names) != len(film.clips) or not film.clips or film.clips[0].start != 0 or film.clips[-1].end != FRAMES:
         raise ValueError("the editable reel does not span the soundtrack")
     scenes = []
+    field_nodes = []
     for name, clip in zip(clip_names, film.clips, strict=True):
         child = compiler.load_graph(folder / name)
         linked_child = compiler.parse_graph_text(clip.graph, source_name=str(folder / name))[0]
@@ -94,8 +95,13 @@ def inspect_project(folder):
         roots = compiler._reachable_shader_roots(child)
         if len(roots) != 1:
             raise ValueError(f"{name} must have one render root")
-        scene = nw13_film.admit_film(child, roots[0])[0][3]
+        admitted, _, _ = nw13_film.admit_film(child, roots[0])
+        prepared, _, _, scene, _, _ = admitted
         scenes.append((clip, scene))
+        definitions = nw13_film.geometry_dag.postorder(prepared.root, lambda n: n.get("children", ()), id)
+        # Keep the actual immutable recipes used by the stock renderer; the
+        # measurement never fits new shapes to the authored transforms.
+        field_nodes.append({node["id"]: node for node in definitions})
         expected = [(c["start_tick"] - clip.start, c["end_tick"] - clip.start) for c in board if c["clip"] == name]
         if not expected or (expected[0][0], expected[-1][1]) != (0, clip.end-clip.start) or expected != [(s.start_tick,s.end_tick) for s in scene.shots]:
             raise ValueError(f"edit decision list and {name} disagree")
@@ -164,7 +170,10 @@ def inspect_project(folder):
         slide[leg] = max(sockets) - min(sockets)
         if slide[leg] < .025:
             raise ValueError(f"{leg} lacks the authored fore-aft shoulder translation during trot")
+    import horse_motion
+    ground_and_speed = horse_motion.verify_motion(scenes, board, contacts, field_nodes)
     return {"graph_digest": film.digest, "score_sha256": score, "rate": film.rate, "end": film.end,
+            "ground_and_speed": ground_and_speed,
             "camera_shots": len(board), "children": clip_names, "scene_objects": [len(s.objects) for c,s in scenes], "stances": len(records),
             "stance_samples": 9*len(records), "worst_horizontal_metres": max(records),
             "p95_horizontal_metres": statistics.quantiles(records, n=20)[18],
