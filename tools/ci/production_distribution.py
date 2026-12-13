@@ -574,7 +574,16 @@ def _verified_retained_fingerprint(parameters, initialization, roots):
     """Reconstruct source-derived runtime identities without the exporter helper."""
     recipes = {p.parameter_id: p for p in parameters if p.type == "retained_geometry_recipe_v1"}
     if not recipes:
+        need(not any(p.type == "retained_draws_v6" for p in parameters), "missing static group recipes")
         return []
+    import nwp_retained
+    import nwp_retained_geometry_recipe as geometry
+    import nw06_retained_layout as abi
+    paired = {p.parameter_id: nwp_retained.decode(p.value)[1] for p in parameters if p.type == abi.V6_TABLE_TYPE}
+    expected_groups = {(owner, ordinal) for owner in paired for ordinal in range(2)}
+    pipelines = {op.operands[0].value: op.operands[1].value for op in initialization
+                 if op.opcode == "init.create_pipeline"}
+    views = []
     roots_by_id = {root.root_signature_id: root for root in roots}
     found = {}
     current_root = current_recipe = None
@@ -582,14 +591,33 @@ def _verified_retained_fingerprint(parameters, initialization, roots):
         if op.opcode == "init.set_root_signature":
             current_root = op.operands[0].value
             current_recipe = None
-        elif op.opcode == "init.set_descriptor_table" and op.operands[2].value in recipes:
-            need(current_root in roots_by_id and current_recipe is None, "recipe root or binding is not unique")
-            current_recipe = op.operands[2].value
+            views = []
+        elif op.opcode == "init.set_descriptor_table":
+            index, _, rid = (a.value for a in op.operands)
+            views.append((index, rid))
+            if rid in recipes:
+                need(current_root in roots_by_id and current_recipe is None, "recipe root or binding is not unique")
+                current_recipe = rid
         elif op.opcode == "init.dispatch" and current_recipe is not None:
             p = recipes[current_recipe]
             need(current_recipe not in found, "recipe has more than one dispatch")
             role, ordinal, owner = struct.unpack_from("<3I", p.value, 8)
             root = roots_by_id[current_root]
+            if role == 3 or owner in paired or root.family == abi.V6_INIT:
+                group = geometry.decode(p, static_group=True)
+                key = (owner, ordinal)
+                need(key in expected_groups and root.family == abi.V6_INIT and
+                     pipelines.get(op.operands[3].value) == current_root,
+                     "static group owner, ordinal or pipeline differs")
+                expected_groups.remove(key)
+                ambient = paired[owner][-8+ordinal]
+                need(ambient.role == abi.AMBIENT_ROLE and ambient.reserved[0] == ordinal and
+                     ambient.index_count == 3*len(group.tables["TriangleFace"]) and
+                     views == [(0,ambient.vertex), (1,ambient.index), (2,owner), (3,current_recipe)] and
+                     [a.value for a in op.operands[:3]] == [(ambient.index_count+63)//64, 1, 1] and
+                     [(b.name,b.usage,b.slot,b.space,b.root_parameter) for b in root.bindings] == [
+                         ("vertices","uav",0,0,0), ("indices","uav",1,0,1), ("draw_table","srv",1,0,2),
+                         ("geometry_recipe","srv",0,0,3)], "static group role or range differs")
             found[current_recipe] = {
                 "owner_table_id": owner, "role": role, "ordinal": ordinal, "resource_id": p.parameter_id,
                 "recipe_sha256": rs.sha(p.value), "shader_id": op.operands[3].value,
@@ -597,7 +625,7 @@ def _verified_retained_fingerprint(parameters, initialization, roots):
                 "root_bindings": [[b.name, b.usage, b.slot, b.space, b.root_parameter] for b in root.bindings],
             }
             current_recipe = None
-    need(found.keys() == recipes.keys(), "recipe dispatch inventory differs from independently lowered source")
+    need(not expected_groups and found.keys() == recipes.keys(), "recipe dispatch inventory differs from independently lowered source")
     return sorted(found.values(), key=lambda e: (e["owner_table_id"], e["role"], e["ordinal"], e["resource_id"]))
 
 

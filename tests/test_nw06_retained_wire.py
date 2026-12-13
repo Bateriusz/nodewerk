@@ -574,7 +574,8 @@ def test_frozen_reader_retains_bounded_draw_metadata_only_with_indexed_feature(t
              standalone(document=clothing_graph()), standalone(document=sampled_document()),
              standalone(document=maximum_rows_document()),
              standalone(document=compiler.load_graph(
-                 ROOT / "fixtures/nw06/retained-sampled-recipe/neutral-raw.nwgraph")))
+                 ROOT / "fixtures/nw06/retained-sampled-recipe/neutral-raw.nwgraph")),
+             standalone(document=static_document("neutral-two-group")))
     src = tmp_path / "frozen.cpp"
     src.write_text(r'''
 #include "package/nwp_format.h"
@@ -582,7 +583,7 @@ def test_frozen_reader_retains_bounded_draw_metadata_only_with_indexed_feature(t
 #include <fstream>
 #include <iterator>
 int main(int argc, char** argv) {
-    if (argc != 3) return 2;
+    if (argc != 4) return 2;
     std::ifstream input(argv[1], std::ios::binary);
     std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(input)), {});
     nw::package::Package model;
@@ -592,7 +593,7 @@ int main(int argc, char** argv) {
     if (!parsed) return 3;
     const auto rows = nw::package::ReadRetainedDrawBindings(model);
     if (!rows || rows->size() != std::strtoul(argv[2], nullptr, 10) ||
-        rows->front().phase != 0u || rows->back().phase != 1u) return 4;
+        rows->front().phase != std::strtoul(argv[3], nullptr, 10) || rows->back().phase != 1u) return 4;
     // Exact-SHA frozen decode omits CAP opcode lists. Restore the declared
     // flags here to independently exercise compiled ownership admission.
     model.capability.required_init_instructions.push_back("init.create_graphics_pipeline_state");
@@ -614,7 +615,9 @@ int main(int argc, char** argv) {
         for model in cases:
             nwp.write_bytes(wire.encode_package(model))
             bank, = nwp_retained.parse_ownership(model).banks
-            subprocess.run([str(reader), str(nwp), str(len(bank.rows))], check=True, timeout=20)
+            # RDL6 runs both groups entirely in the frame phase.
+            first_phase = 1 if bank.version == 6 else 0
+            subprocess.run([str(reader), str(nwp), str(len(bank.rows)), str(first_phase)], check=True, timeout=20)
 
 
 def static_document(name="neutral-static-lit"):

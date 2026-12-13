@@ -6,11 +6,13 @@ enum RetainedRecipeSection : std::size_t {
     RecipeWork, RecipeProducerLanes = 11u, RecipeAssembly = 12u,
     RecipeNormalStart = 11u, RecipeNormalFace, RecipeReceiverFirst, RecipeShape,
     RecipeMotionCenter, RecipeDelay, RecipeRotationRate, RecipeBranch,
-    RecipePermutation, RecipeGradients,
+    RecipePermutation, RecipeGradients, RecipeRingIndex = 13u, RecipeRing = 14u,
 };
 
 constexpr std::array<std::uint32_t, 13> kProducerRecipeStrides{3, 9, 3, 3, 4, 3, 3, 4, 4, 3, 2, 3, 15};
 constexpr std::array<std::uint32_t, 21> kReceiverRecipeStrides{3, 9, 3, 3, 4, 3, 3, 4, 4, 3, 2, 1, 1, 1, 2, 3, 4, 3, 46, 1, 3};
+constexpr std::array<std::uint32_t, 15> kStaticGroupRecipeStrides{3, 9, 3, 3, 4, 3, 3, 4, 4, 3, 2, 3, 15, 2, 2};
+#include "nwp_retained_ring.inl"
 
 struct RetainedRecipe {
     struct Section {
@@ -31,7 +33,9 @@ struct RetainedRecipe {
     }
 };
 
-bool ReadRetainedRecipe(const ParameterRecord& parameter, RetainedRecipe& recipe) {
+bool ValidateRetainedStaticGroupRecipe(const RetainedRecipe& recipe);
+
+bool ReadRetainedRecipe(const ParameterRecord& parameter, RetainedRecipe& recipe, bool static_group = false) {
     const auto& bytes = parameter.value;
     if (parameter.type != kRetainedGeometryRecipeType || !parameter.parameter_id ||
         parameter.name != "nw.buffer.init." + std::to_string(parameter.parameter_id) ||
@@ -44,18 +48,21 @@ bool ReadRetainedRecipe(const ParameterRecord& parameter, RetainedRecipe& recipe
     recipe.ordinal = header(3);
     recipe.table = header(4);
     recipe.resource = parameter.parameter_id;
-    if ((recipe.role != 1u && recipe.role != 2u) || recipe.ordinal > (recipe.role == 1u ? 1u : 0u)) return false;
-    const auto count = recipe.role == 1u ? kProducerRecipeStrides.size() : kReceiverRecipeStrides.size();
+    if ((static_group ? recipe.role != 3u : (recipe.role != 1u && recipe.role != 2u)) ||
+        recipe.ordinal > (recipe.role == 2u ? 0u : 1u)) return false;
+    const auto count = static_group ? kStaticGroupRecipeStrides.size() :
+        recipe.role == 1u ? kProducerRecipeStrides.size() : kReceiverRecipeStrides.size();
     std::size_t cursor = 32u + 8u * count;
     if (header(6) != count || cursor > bytes.size()) return false;
     for (std::size_t i = 0; i < count; ++i) {
         const auto offset = header(8u + 2u * i), rows = header(9u + 2u * i);
-        const auto stride = recipe.role == 1u ? kProducerRecipeStrides[i] : kReceiverRecipeStrides[i];
+        const auto stride = static_group ? kStaticGroupRecipeStrides[i] :
+            recipe.role == 1u ? kProducerRecipeStrides[i] : kReceiverRecipeStrides[i];
         if (offset != cursor || rows > (bytes.size() - cursor) / (4u * stride)) return false;
         recipe.sections[i] = {rows, stride, bytes.data() + cursor};
         cursor += std::size_t(rows) * 4u * stride;
     }
-    return cursor == bytes.size();
+    return cursor == bytes.size() && (!static_group || ValidateRetainedStaticGroupRecipe(recipe));
 }
 
 bool RetainedRecipeFloat(std::uint32_t bits, float low, float high) {
@@ -117,6 +124,318 @@ bool RetainedRecipeFaceCorners(const RetainedRecipe& recipe, std::uint32_t face,
         }
     }
     return true;
+}
+
+std::array<RetainedCornerKey, 4> RetainedStaticCylinderCorners(std::uint32_t sides, std::uint32_t face) {
+    const auto i = face % sides, next = (i + 1u) % sides;
+    if (face < sides) return {{{next, 1u, 0u, 0u}, {next, 0u, 0u, 0u}, {i, 0u, 0u, 0u}, {i, 1u, 0u, 0u}}};
+    const bool top = face < 2u * sides;
+    const std::uint32_t y = top ? 1u : 0u, cap = top ? 1u : 2u;
+    const RetainedCornerKey center{0u, y, 1u, cap};
+    return {{center, {top ? next : i, y, 0u, cap}, {top ? i : next, y, 0u, cap}, center}};
+}
+
+bool RetainedStaticBoxCell(const RetainedRecipe& recipe, std::uint32_t face,
+                           const std::array<std::uint32_t, 3>& tessellation,
+                           std::set<std::array<std::uint32_t, 3>>& cells) {
+    if (!RetainedRecipeFaceCorners(recipe, face, 0u, 0u, tessellation)) return false;
+    const auto side = RetainedRecipeCorner(recipe, face, 0u)[3];
+    const auto u = (side / 2u + 1u) % 3u, v = (side / 2u + 2u) % 3u;
+    std::array<int, 4> x{}, y{};
+    for (std::uint32_t i = 0u; i < 4u; ++i) {
+        const auto key = RetainedRecipeCorner(recipe, face, i);
+        x[i] = static_cast<int>(key[u]);
+        y[i] = static_cast<int>(key[v]);
+    }
+    for (std::size_t i = 0; i < x.size(); ++i) {
+        const auto j = (i + 1u) % x.size();
+        if (std::abs(x[j] - x[i]) + std::abs(y[j] - y[i]) != 1) return false;
+    }
+    const auto cross = (x[1] - x[0]) * (y[2] - y[0]) - (y[1] - y[0]) * (x[2] - x[0]);
+    return cross == ((side & 1u) != 0u ? 1 : -1) &&
+        cells.insert({side, static_cast<std::uint32_t>(*std::min_element(x.begin(), x.end())),
+                      static_cast<std::uint32_t>(*std::min_element(y.begin(), y.end()))}).second;
+}
+
+bool RetainedStaticGroupFaces(const RetainedRecipe& recipe, std::vector<std::uint8_t>& srt_use) {
+    std::uint32_t first = 0u, ring = 0u;
+    for (std::uint32_t i = 0u; i < recipe.Count(RecipePrimitive); ++i) {
+        const auto srt = recipe.Word(RecipePrimitive, i, 3u);
+        if (srt >= srt_use.size() || recipe.FaceBegin(i) != first) return false;
+        srt_use[srt] |= 1u;
+        const auto kind = recipe.Word(RecipePrimitive, i), flags = recipe.Word(RecipePrimitive, i, 2u);
+        const std::array tessellation{recipe.Word(RecipeTessellation, i), recipe.Word(RecipeTessellation, i, 1u),
+                                     recipe.Word(RecipeTessellation, i, 2u)};
+        const auto [x, y, z] = tessellation;
+        if (kind == 0u) {
+            if (flags > 15u || std::any_of(tessellation.begin(), tessellation.end(),
+                                          [](auto n) { return n < 1u || n > 32u; })) return false;
+        } else if (kind != 3u || (flags != 0u && flags != 2u) || x < 3u || x > 32u || y != 1u || z != 1u) {
+            return false;
+        }
+        const auto ring_count = kind == 3u ? x : 0u;
+        if (recipe.Word(RecipeRingIndex, i) != ring || recipe.Word(RecipeRingIndex, i, 1u) != ring_count ||
+            ring_count > recipe.Count(RecipeRing) - ring) return false;
+        if (ring_count != 0u) {
+            const auto ring_first = x * (x - 1u) / 2u - 3u;
+            for (std::uint32_t j = 0u; j < ring_count; ++j) {
+                const auto& expected = kRetainedCylinderRingWords[ring_first + j];
+                if (recipe.Word(RecipeRing, ring + j) != expected[0] ||
+                    recipe.Word(RecipeRing, ring + j, 1u) != expected[1]) return false;
+            }
+        }
+        ring += ring_count;
+        const auto face_count = kind == 3u ? 3u * x : 2u * (x * y + x * z + y * z);
+        if (face_count > recipe.Count(RecipeFace) - first) return false;
+        std::set<std::array<std::uint32_t, 3>> cells;
+        for (std::uint32_t ordinal = 0u; ordinal < face_count; ++ordinal) {
+            const auto face = first + ordinal;
+            const auto lanes = kind == 3u && ordinal >= x ? 3u : 4u;
+            if (recipe.Word(RecipeFace, face) != 4u * face ||
+                recipe.Word(RecipeFace, face, 1u) != lanes || recipe.Word(RecipeFace, face, 2u) != ordinal) return false;
+            if (kind == 0u) {
+                if (!RetainedStaticBoxCell(recipe, face, tessellation, cells)) return false;
+            } else {
+                const auto expected = RetainedStaticCylinderCorners(x, ordinal);
+                for (std::uint32_t corner = 0u; corner < 4u; ++corner)
+                    if (RetainedRecipeCorner(recipe, face, corner) != expected[corner]) return false;
+            }
+        }
+        first += face_count;
+    }
+    return first == recipe.Count(RecipeFace) && ring == recipe.Count(RecipeRing);
+}
+
+bool RetainedStaticGroupPlacements(const RetainedRecipe& recipe, std::vector<std::uint8_t>& srt_use) {
+    std::vector<bool> live(recipe.Count(RecipePrimitive));
+    std::uint32_t step = 0u, triangle = 0u;
+    for (std::uint32_t i = 0u; i < recipe.Count(RecipePlacement); ++i) {
+        const auto primitive = recipe.Word(RecipePlacement, i), count = recipe.Word(RecipePlacement, i, 2u);
+        if (primitive >= live.size() || recipe.Word(RecipePlacement, i, 1u) != step ||
+            count > 48u || count > recipe.Count(RecipeStep) - step) return false;
+        live[primitive] = true;
+        for (const auto end = step + count; step < end; ++step) {
+            const auto op = recipe.Word(RecipeStep, step), srt = recipe.Word(RecipeStep, step, 2u);
+            if ((op != 0u && op != 1u && op != 5u) || recipe.Word(RecipeStep, step, 1u) ||
+                recipe.Word(RecipeStep, step, 3u) || srt >= srt_use.size()) return false;
+            srt_use[srt] |= op == 0u ? 1u : 2u;
+        }
+        for (auto face = recipe.FaceBegin(primitive); face < recipe.FaceEnd(primitive); ++face) {
+            for (std::uint32_t corner = 2u; corner < recipe.Word(RecipeFace, face, 1u); ++corner) {
+                if (triangle >= recipe.Count(RecipeWork) || recipe.Word(RecipeWork, triangle) != i ||
+                    recipe.Word(RecipeWork, triangle, 1u) != face || recipe.Word(RecipeProducerLanes, triangle) ||
+                    recipe.Word(RecipeProducerLanes, triangle, 1u) != corner - 1u ||
+                    recipe.Word(RecipeProducerLanes, triangle, 2u) != corner) return false;
+                ++triangle;
+            }
+        }
+    }
+    if (triangle != recipe.Count(RecipeWork) || std::find(live.begin(), live.end(), false) != live.end()) return false;
+    return step != 0u ? step == recipe.Count(RecipeStep) :
+        recipe.Count(RecipeStep) == 1u && recipe.Word(RecipeStep, 0u) == 3u &&
+        !recipe.Word(RecipeStep, 0u, 1u) && !recipe.Word(RecipeStep, 0u, 2u) && !recipe.Word(RecipeStep, 0u, 3u);
+}
+
+bool RetainedStaticGroupRotation(const RetainedRecipe& recipe, RetainedRecipeSection section,
+                                 std::uint32_t row, std::uint32_t first) {
+    if (!RetainedRecipeValues(recipe, section, row, first, 9u, -1.0f, 1.0f)) return false;
+    // Each unit row is rounded once to binary32 (norm error <= 2^-24).
+    // Check orthogonality and right-handedness with binary64 products.
+    std::array<std::array<double, 3>, 3> rows{};
+    constexpr double tolerance = 0x1p-22;
+    for (std::uint32_t i = 0u; i < 3u; ++i) {
+        auto& left = rows[i];
+        for (std::uint32_t j = 0u; j < 3u; ++j) {
+            const auto bits = recipe.Word(section, row, first + 3u * i + j);
+            if (bits == 0x80000000u) return false;
+            left[j] = std::bit_cast<float>(bits);
+        }
+        for (std::uint32_t j = 0u; j <= i; ++j) {
+            const auto& right = rows[j];
+            const auto dot = (left[0]*right[0] + left[1]*right[1]) + left[2]*right[2];
+            if (std::abs(dot - (i == j ? 1.0 : 0.0)) > tolerance) return false;
+        }
+    }
+    for (std::uint32_t i = 0u; i < 3u; ++i) {
+        const auto j = (i + 1u) % 3u, k = (i + 2u) % 3u;
+        if (std::abs(rows[0][j]*rows[1][k] - rows[0][k]*rows[1][j] - rows[2][i]) > tolerance)
+            return false;
+    }
+    return true;
+}
+
+// Stream the already validated role-3 topology in the kernel's operation
+// order. A bounded scale or translation can still collapse a triangle, and
+// a later transform can hide a nonfinite intermediate.
+struct RetainedStaticGeometry {
+    using V = std::array<float, 3>;
+    struct Srt { V scale; std::array<V, 3> rotation; V translation; };
+    struct Lane { V p, n, uv; };
+    const RetainedRecipe& recipe;
+    bool finite = true;
+
+    float Stage(float x) {
+        // Force a rounded binary32 value before any following arithmetic.
+        volatile float rounded = x;
+        const auto bits = std::bit_cast<std::uint32_t>(static_cast<float>(rounded));
+        const auto exponent = bits & 0x7f800000u;
+        if (exponent == 0x7f800000u) {
+            finite = false;
+            return 0.0f;
+        }
+        return std::bit_cast<float>(exponent ? bits : bits & 0x80000000u);
+    }
+    V Load(RetainedRecipeSection section, std::uint32_t row, std::uint32_t start) const {
+        V v{};
+        for (std::uint32_t i = 0u; i < 3u; ++i)
+            v[i] = std::bit_cast<float>(recipe.Word(section, row, start + i));
+        return v;
+    }
+    Srt Transform(std::uint32_t row, bool assembly = false) const {
+        const auto matrix = assembly ? RecipeAssembly : RecipeRotation;
+        const auto start = assembly ? 3u : 0u;
+        return {Load(assembly ? RecipeAssembly : RecipeScale, row, 0u),
+                {Load(matrix, row, start), Load(matrix, row, start + 3u), Load(matrix, row, start + 6u)},
+                Load(assembly ? RecipeAssembly : RecipeTranslation, row, assembly ? 12u : 0u)};
+    }
+    V Apply(V v, const Srt& s, bool normal = false) {
+        V out{};
+        for (std::size_t i = 0; i < 3; ++i)
+            v[i] = Stage(normal ? v[i] / s.scale[i] : v[i] * s.scale[i]);
+        for (std::size_t i = 0; i < 3; ++i) {
+            const auto x = Stage(v[0] * s.rotation[0][i]);
+            const auto y = Stage(v[1] * s.rotation[1][i]);
+            const auto z = Stage(v[2] * s.rotation[2][i]);
+            const auto rotated = Stage(Stage(x + y) + z);
+            out[i] = normal ? rotated : Stage(rotated + s.translation[i]);
+        }
+        return out;
+    }
+    V Cross(const V& origin, V a, V b) {
+        V cross{};
+        for (std::size_t i = 0; i < 3; ++i) {
+            a[i] = Stage(a[i] - origin[i]);
+            b[i] = Stage(b[i] - origin[i]);
+        }
+        for (std::size_t i = 0; i < 3; ++i) {
+            const auto j = (i + 1) % 3, k = (i + 2) % 3;
+            const float left = Stage(a[j] * b[k]), right = Stage(a[k] * b[j]);
+            cross[i] = Stage(left - right);
+        }
+        return cross;
+    }
+    bool Nondegenerate(const V& v) {
+        const float x = Stage(v[0] * v[0]), y = Stage(v[1] * v[1]), z = Stage(v[2] * v[2]);
+        return Stage(Stage(x + y) + z) > 1e-20f && finite;
+    }
+    Lane Basis(std::uint32_t proto, std::uint32_t face, std::uint32_t lane, const Srt& s) {
+        const auto key = RetainedRecipeCorner(recipe, face, lane);
+        const auto flags = recipe.Word(RecipePrimitive, proto, 2u);
+        if (recipe.Word(RecipePrimitive, proto)) {
+            const auto index = recipe.Word(RecipeRingIndex, proto) + key[0];
+            const float x = key[2] ? 0.0f : std::bit_cast<float>(recipe.Word(RecipeRing, index));
+            const float z = key[2] ? 0.0f : std::bit_cast<float>(recipe.Word(RecipeRing, index, 1u));
+            const float top = static_cast<float>(key[1]), sign = key[1] ? 1.0f : -1.0f;
+            const V p{x, top - ((flags & 2u) ? 0.0f : 0.5f), z};
+            if (key[3]) return {p, {0, sign, 0}, {Stage(x + 0.5f), Stage(0.5f - sign*z), 0}};
+            const auto u = static_cast<float>(recipe.Word(RecipeFace, face, 2u) + (lane < 2u ? 1u : 0u));
+            return {p, {2*x, 0, 2*z}, {Stage(u / static_cast<float>(recipe.Word(RecipeTessellation, proto))), 1-top, 0}};
+        }
+        Lane out{};
+        for (std::uint32_t i = 0u; i < 3u; ++i) {
+            const auto divisions = static_cast<float>(recipe.Word(RecipeTessellation, proto, i));
+            out.p[i] = Stage(Stage(static_cast<float>(key[i]) / divisions) - 0.5f);
+        }
+        const auto side = key[3], axis = side / 2u;
+        const auto sign = (side & 1u) ? 1.0f : -1.0f;
+        out.n[axis] = sign;
+        const V scale = (flags & 8u) ? s.scale : V{1, 1, 1};
+        auto component = [&](std::size_t i, float direction) {
+            const auto term = Stage(direction * out.p[i] * scale[i]);
+            return Stage(term + Stage(scale[i] * 0.5f));
+        };
+        if (axis == 0u) out.uv = {component(2, sign), component(1, -1), 0};
+        if (axis == 1u) out.uv = {component(0, 1), component(2, -sign), 0};
+        if (axis == 2u) out.uv = {component(0, -sign), component(1, -1), 0};
+        if (flags & 2u) {
+            if (side == 4u) out.uv[0] = Stage(out.uv[0] + scale[2]);
+            if (side == 1u) out.uv[0] = Stage(out.uv[0] + Stage(scale[2] + scale[0]));
+            if (side == 5u) out.uv[0] = Stage(out.uv[0] + Stage(2*scale[2] + scale[0]));
+        }
+        if (flags & 4u) out.p[1] = Stage(out.p[1] + 0.5f);
+        return out;
+    }
+    bool Check() {
+        const auto assembly = Transform(0u, true);
+        for (std::uint32_t i = 0u; i < recipe.Count(RecipePlacement); ++i) {
+            const auto proto = recipe.Word(RecipePlacement, i);
+            const auto first = recipe.Word(RecipePlacement, i, 1u), count = recipe.Word(RecipePlacement, i, 2u);
+            const auto prototype = Transform(recipe.Word(RecipePrimitive, proto, 3u));
+            for (auto face = recipe.FaceBegin(proto); face < recipe.FaceEnd(proto); ++face) {
+                const auto lanes = recipe.Word(RecipeFace, face, 1u);
+                std::array<Lane, 4> group{};
+                for (std::uint32_t k = 0u; k < lanes; ++k) group[k] = Basis(proto, face, k, prototype);
+                auto position = [&](const Srt& s) {
+                    for (std::uint32_t k = 0u; k < lanes; ++k) {
+                        group[k].p = Apply(group[k].p, s);
+                        group[k].n = Apply(group[k].n, s, true);
+                    }
+                };
+                position(prototype);
+                for (auto step = first; step < first + count; ++step) {
+                    const auto op = recipe.Word(RecipeStep, step);
+                    const auto s = Transform(recipe.Word(RecipeStep, step, 2u));
+                    if (op == 0u) position(s);
+                    else if (op == 1u) {
+                        for (std::uint32_t k = 0u; k < lanes; ++k) group[k].uv = Apply(group[k].uv, s);
+                    } else {
+                        const auto c = Cross(group[0].p, group[1].p, group[2].p);
+                        std::size_t axis = 0;
+                        for (std::size_t j = 1; j < 3; ++j)
+                            if (std::abs(c[j]) > std::abs(c[axis])) axis = j;
+                        const float sign = c[axis] > 0.0f ? 1.0f : -1.0f;
+                        for (std::uint32_t k = 0u; k < lanes; ++k) {
+                            const auto [x, y, z] = Apply(group[k].p, s);
+                            group[k].uv = axis == 0 ? V{sign*z, -y, 0} :
+                                          axis == 1 ? V{x, -sign*z, 0} : V{-sign*x, -y, 0};
+                        }
+                    }
+                    if (!finite) return false;
+                }
+                position(assembly);
+                for (std::uint32_t k = 0u; k < lanes; ++k) {
+                    for (const float x : group[k].p) if (std::abs(x) > 128.0f) return false;
+                    for (const float x : group[k].uv) if (std::abs(x) > 4096.0f) return false;
+                    if (!Nondegenerate(group[k].n)) return false;
+                    if (k >= 2u && !Nondegenerate(Cross(group[0].p, group[k-1u].p, group[k].p))) return false;
+                }
+            }
+        }
+        return finite;
+    }
+};
+
+bool ValidateRetainedStaticGroupRecipe(const RetainedRecipe& recipe) {
+    const auto primitives = recipe.Count(RecipePrimitive), placements = recipe.Count(RecipePlacement);
+    const auto srts = recipe.Count(RecipeScale), work = recipe.Count(RecipeWork), faces = recipe.Count(RecipeFace);
+    if (!primitives || primitives > 64u || !placements || placements > std::min(work, 2048u) || work > 16384u ||
+        !srts || srts > primitives + 48u * placements || srts != recipe.Count(RecipeRotation) ||
+        srts != recipe.Count(RecipeTranslation) || primitives != recipe.Count(RecipeTessellation) ||
+        primitives != recipe.Count(RecipeRingIndex) || !faces || faces > work || recipe.Count(RecipeCorner) != 4u * faces ||
+        recipe.Count(RecipeProducerLanes) != work || recipe.Count(RecipeAssembly) != 1u || recipe.Count(RecipeExtra) != 1u ||
+        recipe.Word(RecipeExtra, 0u) || recipe.Word(RecipeExtra, 0u, 1u) || recipe.Word(RecipeExtra, 0u, 2u)) return false;
+    std::vector<std::uint8_t> srt_use(srts);
+    if (!RetainedStaticGroupFaces(recipe, srt_use) || !RetainedStaticGroupPlacements(recipe, srt_use)) return false;
+    for (std::uint32_t i = 0u; i < srts; ++i) {
+        const auto minimum = (srt_use[i] & 1u) != 0u ? 0x1p-16f : -4096.0f;
+        if (!srt_use[i] || !RetainedRecipeValues(recipe, RecipeScale, i, 0u, 3u, minimum, 4096.0f) ||
+            !RetainedStaticGroupRotation(recipe, RecipeRotation, i, 0u) ||
+            !RetainedRecipeValues(recipe, RecipeTranslation, i, 0u, 3u, -4096.0f, 4096.0f)) return false;
+    }
+    return RetainedRecipeValues(recipe, RecipeAssembly, 0u, 0u, 3u, 0x1p-16f, 4096.0f) &&
+        RetainedStaticGroupRotation(recipe, RecipeAssembly, 0u, 3u) &&
+        RetainedRecipeValues(recipe, RecipeAssembly, 0u, 12u, 3u, -4096.0f, 4096.0f) &&
+        RetainedStaticGeometry{recipe}.Check();
 }
 
 bool RetainedRecipePrimitives(const RetainedRecipe& recipe, std::vector<bool>& used_srts) {

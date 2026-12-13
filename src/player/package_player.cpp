@@ -5439,7 +5439,8 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                         if (geometry_recipe) return p.type == package::kRetainedGeometryRecipeType &&
                             p.parameter_id == resource_id;
                         if (raster_table) return package::IsRasterPartsType(p.type);
-                        if (retained_table) return p.type == (upload_target.pass_family == package::kRetainedInitV5
+                        if (retained_table) return p.type == (upload_target.pass_family == package::kRetainedInitV6
+                            ? package::kRetainedDrawsTypeV6 : upload_target.pass_family == package::kRetainedInitV5
                             ? package::kRetainedDrawsTypeV5 : upload_target.pass_family == package::kRetainedInitV4
                             ? package::kRetainedDrawsTypeV4 : upload_target.pass_family == package::kRetainedInitV3
                             ? package::kRetainedDrawsTypeV3 : upload_target.pass_family == package::kRetainedInitV2
