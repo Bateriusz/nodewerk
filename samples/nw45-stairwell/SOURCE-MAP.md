@@ -390,3 +390,41 @@ author evidence. They are separate from the required stock-reader native
 swatch/room observations, exact-source CI and two independent final reviews.
 Those qualification gates remain open at this checkpoint, along with full
 reference-aligned motion, original material detail and owner acceptance.
+
+## North-wall course placement
+
+The [registration design](https://github.com/Bateriusz/nodewerk/issues/114#issuecomment-7676306395)
+changes only the axes and phase of the existing rounded course. The R11
+images, error bounds and isolated-wall records above describe their original
+source. The carrier and attribution at the top of this map still apply.
+
+In the terminal chamber chain, 17087 is a 16 × 16 × 0.25 cube translated
+by (0, −2, 0.25). Its flags 15 select faceted, wrapped, bottom-origin and
+scale-adjusted UVs. On the negative-Z face the
+[cube mapping](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genmesh.cpp#L3112-L3249)
+uses positive X and negative Y. Wrap adds the 0.25 thickness to U.
+For post-cube coordinates (x,y) that gives UV0 = (x + 8.25, 14 − y).
+17088 links material 17836. [TransEx 17089](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genmesh.cpp#L3543-L3565)
+scales channel 5 (UV0) into itself by 0.75. After 17090 shifts Z by 8,
+[Multiply 17093](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genmesh.cpp#L4091-L4140)
+turns the second copy halfway around Y without a UV offset. With 17097,
+17139 and the child rebase, its inward face has X = −23 − x and Y = 5 + y.
+
+Material 17836 selects wrapped UV0 with flags 0x1002 and scale 0.5
+for the layer 25085 and for the independent lighting texture 25089.
+See [legacy Material11 flags](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/materials/material11.hpp#L85-L102),
+[light and postlight bindings](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genmaterial.cpp#L276-L337)
+and [UV scaling](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/materials/material11.vsh#L181-L195).
+The nominal projected coordinates in child space are
+
+- U = 0.375 × (8.25 − (X + 23))
+- V = 0.375 × (19 − Y)
+
+At the authored center (−23, 5.73, −8) these give (3.09375, 4.97625).
+Removing whole periods gives phase (0.09375, 0.97625) with local axes
+(−0.375, 0, 0) and (0, −0.375, 0). The earlier axes were (−0.88, 0, 0)
+and (0, −1.32, 0) with zero phase. The new placement follows the original
+inward plane over the common XY footprint X [−31, −15], Y [3, 11.85].
+The source face lies at Z −8.125 and reaches Y 19. The authored front
+lies at Z −7.76. The field extends beyond the overlap across the authored
+box. Side faces, bitmap filtering, dirt and lighting normals remain open.

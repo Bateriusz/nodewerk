@@ -678,9 +678,15 @@ def build_fhd_setup(directory, scratch, context, total):
         native._command_deadline = previous
 
 
+def valid_pr(number):
+    # JSON booleans and integral floats compare equal to some integers.
+    return type(number) is int and number > 0
+
+
 def run_offline_fhd(out):
     context = focused.focused_context(FHD_SELECTOR)
-    need(context["pr_number"] == 224 and focused.development.selectors(os.environ["FOCUSED_TESTS_JSON"]) == [FHD_SELECTOR],
+    need(valid_pr(context.get("pr_number")), "offline FHD requires a positive integer PR")
+    need(focused.development.selectors(os.environ["FOCUSED_TESTS_JSON"]) == [FHD_SELECTOR],
          "select only the exact NW-45 offline FHD proof")
     need(out.resolve() == out and not out.exists(), "fresh ordinary offline FHD output required")
     out.mkdir(parents=True)
@@ -902,6 +908,8 @@ def verify_fhd(out, context, tools, *, archive=None):
 
 def verify_focused(out, focused_receipt, expected, *, archive=None):
     context = focused.receive(out, focused_receipt, ROLE, SELECTOR, expected)
+    need(valid_pr(context.get("pr_number")) and context["pr_number"] == 224,
+         "NW-45 capture belongs to PR #224")
     receipt = focused.read(out / "receipt.json")
     need({p.name for p in out.iterdir()} == {"reader", "eligibility", "pair", "fhd", "receipt.json", payload.FILE}
          and receipt["identity"] == context and receipt["status"] == "passed" and receipt["budget_seconds"] == FOCUSED_SECONDS
@@ -938,9 +946,12 @@ def verify_fhd_setup(directory, context):
 
 
 def verify_offline_fhd(out, focused_receipt, expected, *, archive=None):
+    need(valid_pr(expected.get("pr_number")), "expected offline FHD PR must be a positive integer")
     context = focused.receive(out, focused_receipt, FHD_ROLE, FHD_SELECTOR, expected)
+    need(valid_pr(context.get("pr_number")) and context["pr_number"] == expected["pr_number"],
+         "invalid received offline FHD PR")
     run = focused.read(focused_receipt)
-    need(run["requested"] == run["collected"] == [FHD_SELECTOR] and context["pr_number"] == 224,
+    need(run["requested"] == run["collected"] == [FHD_SELECTOR],
          "offline receipt did not select the single NW-45 FHD test")
     receipt = focused.read(out / "receipt.json")
     need({p.name for p in out.iterdir()} == {"setup", "fhd", "receipt.json", payload.FILE}
@@ -967,9 +978,12 @@ def main(argv=None):
     parser.add_argument("--base", required=True)
     parser.add_argument("--archive", type=Path)
     parser.add_argument("--offline-fhd", action="store_true", help="receive the offline FHD and donor role")
+    parser.add_argument("--pr", type=int, default=224, help="expected offline FHD PR (historical default 224)")
     options = parser.parse_args(args)
+    if not options.offline_fhd and options.pr != 224:
+        parser.error("NW-45 capture belongs to PR #224")
     expected = {"run_id": options.run, "run_attempt": options.attempt, "repository": options.repository,
-                "base_sha": options.base, "pr_number": 224}
+                "base_sha": options.base, "pr_number": options.pr}
     verify = verify_offline_fhd if options.offline_fhd else verify_focused
     print(json.dumps(verify(options.evidence, options.focused_receipt, expected, archive=options.archive),
                      indent=2, sort_keys=True))
