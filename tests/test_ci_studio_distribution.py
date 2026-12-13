@@ -391,3 +391,20 @@ def test_studio_dependency_closes_transitive_release_crt_without_reparsing(tmp_p
     assert data["status"] == "complete"
     assert len(data["passes"]) == 3
     assert data["passes"][-1] == audit
+
+
+def test_studio_manifest_accepts_main_role_without_reinterpreting_candidate(tmp_path):
+    root = tmp_path / "install"
+    candidate, _ = fixture_install(root)
+    assert runtime.validate_manifest(candidate) == candidate
+    main = deepcopy(candidate)
+    main["role"] = runtime.MAIN_ROLE
+    main["identity"] = {
+        **candidate["identity"], "role": "studio-main", "event": "push",
+        "source_ref": "refs/heads/main", "pr_number": 0,
+    }
+    assert runtime.validate_manifest(main) == main
+    with pytest.raises(ValueError):
+        runtime.validate_manifest({**candidate, "role": runtime.MAIN_ROLE})
+    with pytest.raises(ValueError):
+        runtime.validate_manifest({**main, "role": runtime.ROLE})

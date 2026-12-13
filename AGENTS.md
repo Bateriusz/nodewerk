@@ -22,7 +22,10 @@ Main Production builds the complete shipping catalog and independently
 verifies each unmodified FHD/QHD/UHD artifact. Manual premerge Production
 Demos uses the same verified export mechanism for an exact open PR and
 explicit subset; its artifacts do not imply integration or shipping approval.
-Follow [NW-57 delivery and rollout](docs/ci/nw57-delivery.md). No hosted export
+Follow [NW-57 delivery and rollout](docs/ci/nw57-delivery.md). Main Studio
+publication is a separate verified job chain within Production Demos, not a
+PR artifact promotion. Never enable protected release/index mutation before
+actual owner/admin service and authority evidence. No hosted export
 or WARP result is physical acceptance.
 
 ## CI cadence

@@ -75,7 +75,7 @@ existing portable cache remains protected by exact hashes, ref isolation and
 the main save guard. The separate `retire-main` job has no checkout and
 receives a short-lived source-repository-only retirement App token from
 environment `production-main-retirement`, restricted to branch main only,
-not tags. Configure `NW_PRODUCTION_RETIREMENT_APP_ID` as an environment
+not tags. Configure `NW_PRODUCTION_RETIREMENT_APP_CLIENT_ID` as an environment
 variable and `NW_PRODUCTION_RETIREMENT_APP_PRIVATE_KEY` as an environment
 secret; grant that App Actions write and Contents read only. Verify effective
 permissions and denial on non-main refs with disposable runs before adopting.
@@ -341,6 +341,186 @@ filter. The controller registers the already-loaded local filter and
 xdist.plugin as objects before processing -p; the worker invocation keeps
 both explicit plugin names. Real-worker regression exercises fresh and
 preloaded xdist paths.
+
+## Main Studio delivery and protected activation
+
+The owner-reported local RTX checklist and the independently received
+candidate archive are recorded in
+[PR #241](https://github.com/Bateriusz/nodewerk/pull/241#issuecomment-7680549403).
+The passing Windows candidate run 49162373892 and Ubuntu run 49162542349
+qualify the reported local/hosted candidate scope, not a future integrated
+source or public publication. All three original DXC licenses, upstream
+notice, Python/Tk and 54 PE images/385 import edges passed the actual
+candidate census. No additional app-local CRT was required.
+
+The automatic route is implemented inside the **existing Production Demos**
+workflow. After exact merged-main admission, the Studio Windows producer
+starts independently of the demo plan/retirement/matrix. It calls the same
+portable producer used for the successful candidate (no second Studio
+compile, full demo build, GPU/WARP execution or extra permanent workflow).
+The main runtime/receipt role is nw57.studio-main.v1 with pr_number=0,
+actual main push event, source SHA/tree/ref/repository/run/attempt; a
+focused candidate retains its original role and cannot be promoted. Main
+ZIP name is nodewerk-studio-win-x64-<source>-<zipSHA256>.zip.
+
+An independent Ubuntu job authenticates the exact successful studio-build
+job from that Actions attempt, the artifact ID/name/API digest/size and
+the actual downloaded outer ZIP. It checks all inner entries, exact Git
+source blobs, manifest, launcher/readme, PE ordinary/delay closure, producer
+receipt and packaged GUI/compiler smoke. It separately acquires the exact
+pinned CPython runtime/license companion and DXC archive/notice, checks
+their hashes and every retained upstream member against the sealed ZIP;
+it never executes archive code. Extra producer-only CRT bytes require a
+reviewed independent redist pin before publication (the qualified payload
+needed none). The verifier retains only the checked ZIP, checksum and
+nw57.studio-verified-main.v1 receipt. No artifact selection by latest name
+or candidate receipt reuse. The verifier's external-byte acquisition is
+independent by design, not another native build. Already-compressed inner
+ZIPs transfer at compression level zero. Stage deadlines and existing
+bounded adaptive owners remain; no fixed latency objective.
+
+The main-only studio-publish job waits for successful independent
+verification and the protected main retirement owner, not for individual
+demo shards. It has read-only GITHUB_TOKEN and two separately minted,
+repository-limited App Contents-write tokens in studio-main-publish.
+The publisher checks the exact verifier job/attempt/artifact and receipt
+hash before acting. It never runs code from the package or checks out a
+candidate. The only approved mutation routes are:
+- create storage manifest Git objects and a source/digest-specific tag
+  (no movement of the storage main branch); create a draft release, append
+  missing exact assets, verify API IDs/names/digests/sizes and authenticated
+  bytes; publish immutable without making it global latest; read back all
+  public bytes, manifest and tag before promoting;
+- create a source index commit whose sole parent is the prior protected
+  index (zero parents on first creation); validate previous source ancestry;
+  atomically update the same-OID main and expected-index refs with force=false.
+  First verified pointer for a source wins, even if a rerun's ZIP bytes
+  differ. A stale/conflicting/ambiguous transaction never blindly retries,
+  force-pushes, deletes or replaces an asset. Re-read the live public index
+  and immutable release; leave any previous good pointer unchanged on
+  rejection. An immutable historical release may remain unindexed when
+  main moved before promotion.
+
+The stable human landing page after first success is
+https://github.com/Bateriusz/nodewerk/blob/studio-downloads/README.md
+with sibling latest.json. The URL is NOT a downloadable link until the
+protected index actually exists and public readback succeeds.
+
+### Owner/admin provisioning — blocking before adoption
+
+The code is intentionally not an assertion that GitHub has the required
+authority semantics. The coordinator observed storage repository 404;
+this session cannot create repositories/Apps/environments/rulesets or
+execute the actual GraphQL probe. Do not merge/adopt this route before
+retirement authority is configured and the R2 protected-service gates
+are independently approved. No settings have been changed by this PR.
+
+1. Create/initialize the public data-only repository
+   Bateriusz/nodewerk-studio-downloads with default branch main, no
+   production workflow/dispatch surface and immutable releases enabled.
+   An owner/admin must check GET /repos/Bateriusz/nodewerk-studio-downloads/immutable-releases
+   returns enabled=true; it requires Administration read, deliberately
+   not granted to the publisher. The publisher separately refuses to
+   promote a published release unless its actual immutable=true and
+   asset/public byte readbacks match.
+2. Create main-only (branch main, no tags) environments
+   production-main-retirement and studio-main-publish. Set narrowly scoped
+   GitHub Apps/installation authority:
+   - retirement: NW_PRODUCTION_RETIREMENT_APP_CLIENT_ID variable,
+     NW_PRODUCTION_RETIREMENT_APP_PRIVATE_KEY environment secret;
+     installation only source repo, Actions write and Contents read.
+   - source index: NW_STUDIO_INDEX_APP_CLIENT_ID,
+     NW_STUDIO_INDEX_APP_PRIVATE_KEY in studio-main-publish; installation
+     scoped to source repository, Contents write, Metadata read.
+   - storage: NW_STUDIO_STORAGE_APP_CLIENT_ID,
+     NW_STUDIO_STORAGE_APP_PRIVATE_KEY in studio-main-publish; installation
+     scoped to data repository, Contents write, Metadata read.
+   Use the Apps' Client IDs (not their numeric App IDs) with the Node 24
+   token action. The publisher checks the issued tokens' actual installation
+   repository lists before mutation. No Workflows/Administration permissions
+   for these publication Apps,
+   no repository-wide private-key secrets, no candidate access. Keep
+   ordinary Actions tokens read-only and preserve the documented residual
+   same-repository workflow-author trust boundary. Do not paste private
+   keys or tokens into comments/chat/logs.
+3. Enforce source main update protection (including real denial of moves
+   by the index App/source Actions token), index creation/update by only
+   the dedicated index App, and separately enforced no-force/no-delete
+   rules for main/index. Do not grant the index App bypass of main or
+   force/delete rules. Protect storage tags/releases and verify actual
+   role/environment/cache authority with negative tests. Owner controls
+   all provisioning; never weaken main rules to get a green run.
+4. Prepare the separate disposable *-nw57-sandbox repository with the
+   actual proposed effective ref/ruleset pattern and scoped App
+   installation. Use tools/ci/nw57_ref_probe.py exactly as described above.
+   Retain six service observations, including wrong beforeOid on a
+   same-OID no-op, first creation, stale creation, fast-forward,
+   competing writer and denial of actual movement of the main-like ref.
+   Compute SHA-256 of the retained observation log and submit independent
+   Astra/Sol review. This is a real GitHub test, not the synthetic
+   publisher transaction tests. If the operation is unsupported, STOP;
+   no REST check/write fallback, no main bypass and no silent change of
+   freshness semantics. First protected real-main promotion must observe
+   the same approved operation without moving main.
+5. Record redistribution approval and the actual supported clean-host/
+   physical acceptance evidence, exact head/base and independent final
+   dispositions. The already successful candidate/owner RTX report is
+   useful but not evidence of a pristine Windows environment or App
+   settings. Reconcile the current main base before integration. Set
+   environment variable NW57_STUDIO_AUTHORITY_RECEIPT only after those
+   checks, as JSON with schema nw57.authority-approval.v1; source and
+   storage full names; sandbox repository; probe_sha256 (actual
+   64-hex digest); probe_cases (all exact six names in
+   tools/ci/studio_publish.py PROBE_CASES); review_evidence (actual source
+   GitHub review link); all eight reviewed booleans from authority():
+   main_protection_verified, index_protection_verified,
+   environment_and_app_scopes_verified, storage_immutability_verified,
+   redistribution_approved, clean_host_approved, local_preview_accepted,
+   independent_review_approved. This gate is an owner/admin attestation,
+   not programmatic proof of effective rules. Never populate it using
+   invented evidence or simply mark every field true.
+6. Only after owner-approved authority verification, review and rollout
+   authorization set repository variable NW57_STUDIO_PUBLICATION_ENABLED=true.
+   With this variable absent, main can build and independently verify
+   the Studio archive but cannot mint publisher credentials or change the
+   public index. The earlier retirement environment is separately mandatory
+   before adoption. Initial production delivery needs actual main push
+   after a merged PR. Check actual run/attempt, storage tag/immutable
+   asset bytes, expected-main CAS and live public link. An interrupted or
+   failed release must not replace the previous pointer.
+
+### Manual demo rollout after adoption
+
+The existing Production Demos manual trigger is registered only when the
+reviewed workflow is on default main. Do not attempt to dispatch the new
+trigger on the draft before registration. After owner-authorized adoption
+and synchronization, re-read each live open same-repository PR's exact
+head SHA and independently review the transitive workflow/action control
+diff before dispatch (normally match adopted control definitions). Use
+the selected PR branch itself, never main with a substituted checkout.
+Three independent runs can proceed in parallel, FHD by default:
+
+| PR | Registered target |
+| --- | --- |
+| #88 | sample.black-hole-gargantua |
+| #91 | sample.in-walks-barbarella |
+| #97 | sample.galloping-horse |
+
+Inputs: pr=<number>, source=<full current PR head>, targets=["<target>"],
+profiles=["FHD"]. Use QHD/UHD only if explicitly requested. The reused
+production native/export/independent replay must retain actual standalone
+EXE, authored audio and receipt for the selected demo/profile. Report the
+exact final immutable candidate artifact links only after actual successful
+verification; do not merge artwork PRs just to obtain downloads.
+
+The exact-head focused verification before adoption includes
+tests/test_ci_studio_release.py, tests/test_ci_studio_distribution.py,
+tests/test_ci_workflow_separation.py and selected candidate-plan tests in
+tests/test_ci_production_distribution.py. Rerun the existing focused
+Windows candidate test for the shared portable producer after the role
+changes. These cannot execute the main-only publisher on an unmerged PR.
+Actual main build/independent replay/publication and actual demo deliveries
+remain post-adoption evidence, not synthetic proof.
 
 ## Evidence and rollout
 

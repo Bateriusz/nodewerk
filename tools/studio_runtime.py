@@ -22,6 +22,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = "studio-runtime.v1.json"
 ROLE = "nw57.studio-validation-candidate.v1"
+MAIN_ROLE = "nw57.studio-main.v1"
 PYTHON_VERSION = (3, 12, 16)
 PYTHON_SHA256 = "837f8ea8a504336c523140a13ddb065572d31f7ed59098595b5dde1b549bc05d"
 DXC_SHA256 = "e2627f004f0f9424d8c71ea1314d04f38c5a5096884ae9217f1f18bd320267b5"
@@ -110,23 +111,38 @@ def hex_string(value, length):
     return isinstance(value, str) and re.fullmatch("[0-9a-f]{" + str(length) + "}", value) is not None
 
 
+def validate_identity(ident, role):
+    require(isinstance(ident, dict)
+            and hex_string(ident.get("source_sha"), 40) and hex_string(ident.get("tree"), 40)
+            and ident.get("head_sha") == ident["source_sha"]
+            and isinstance(ident.get("repository"), str)
+            and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*", ident["repository"])
+            and type(ident.get("pr_number")) is int
+            and all(isinstance(ident.get(k), str) and re.fullmatch(r"[1-9][0-9]{0,19}", ident[k])
+                    for k in ("run_id", "run_attempt")), "foreign Studio identity")
+    if role == ROLE:
+        require(ident.get("role") == "focused-tests" and ident.get("event") == "workflow_dispatch"
+                and ident["pr_number"] > 0 and isinstance(ident.get("source_ref"), str)
+                and ident["source_ref"].startswith("refs/heads/")
+                and ident["source_ref"] != "refs/heads/main", "foreign Studio candidate identity")
+    elif role == MAIN_ROLE:
+        require(set(ident) == {"role", "event", "repository", "source_sha", "tree",
+                               "source_ref", "head_sha", "pr_number", "run_id", "run_attempt"}
+                and ident["role"] == "studio-main" and ident["event"] == "push"
+                and ident["pr_number"] == 0 and ident["source_ref"] == "refs/heads/main",
+                "foreign Studio main identity")
+    else:
+        raise ValueError("foreign Studio runtime role")
+    return ident
+
+
 def validate_manifest(record):
     require(isinstance(record, dict) and set(record) == {
         "schema", "role", "identity", "python", "dxc", "tcl", "tk", "native_digest",
         "build", "files",
-    } and record["schema"] == 1 and record["role"] == ROLE,
+    } and record["schema"] == 1 and record["role"] in (ROLE, MAIN_ROLE),
         "foreign Studio runtime role or schema")
-    ident = record["identity"]
-    require(isinstance(ident, dict) and ident.get("role") == "focused-tests"
-            and ident.get("event") == "workflow_dispatch"
-            and hex_string(ident.get("source_sha"), 40) and hex_string(ident.get("tree"), 40)
-            and ident.get("head_sha") == ident["source_sha"]
-            and type(ident.get("pr_number")) is int and ident["pr_number"] > 0
-            and isinstance(ident.get("repository"), str) and "/" in ident["repository"]
-            and isinstance(ident.get("source_ref"), str) and ident["source_ref"].startswith("refs/heads/")
-            and ident["source_ref"] != "refs/heads/main"
-            and all(isinstance(ident.get(k), str) and re.fullmatch(r"[1-9][0-9]*", ident[k])
-                    for k in ("run_id", "run_attempt")), "foreign Studio candidate identity")
+    ident = validate_identity(record["identity"], record["role"])
     files = record["files"]
     require(isinstance(files, dict) and REQUIRED <= set(files) and MANIFEST not in files
             and 0 < len(files) <= 50000, "incomplete Studio runtime inventory")
@@ -317,7 +333,7 @@ def smoke(record, workspace):
             require(sha(bundle.package_path) == bundle.package_sha256, "package identity differs")
             nwp_package.decode_package(bundle.package_path.read_bytes())
             result = {
-                "role": ROLE, "source": record["identity"]["source_sha"],
+                "role": record["role"], "source": record["identity"]["source_sha"],
                 "python": sys.version.split()[0], "tcl": str(root.tk.call("info", "patchlevel")),
                 "tk": str(root.tk.call("package", "provide", "Tk")),
                 "dxc_version": version, "native_host_started": True, "actual_tk_window": True,

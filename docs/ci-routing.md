@@ -14,7 +14,7 @@ retains the integration and historical delivery contracts.
 | Diagnostic Artifacts | Manual exact-source dispatch | Compiler/player/Studio diagnostics, selected fixtures, configuration and hashes; no production or physical qualification. |
 | Qualification Artifacts | Manual exact-source/profile dispatch | Selected independent build and verifier routes for qualification material. A new candidate dispatch has its own identity and is not required integration. |
 | RTX Artifacts | Manual exact-source/profile dispatch | Selected immutable hardware bundles with their own receipts. Creating a bundle does not run hardware or close a physical gate. |
-| Production Demos | Main update after integration; manual exact open PR branch | Main: complete catalog and FHD/QHD/UHD. Manual: only selected registered demos/extents; separate premerge role. Shared independent offline verification; no hardware claim. |
+| Production Demos | Main update after integration; manual exact open PR branch | Main: complete catalog and FHD/QHD/UHD. Manual: only selected registered demos/extents; separate premerge role. Shared independent offline verification; main-only independent Studio build/verify/publish chain, protected authority/atomic-index gate; no hardware claim. |
 | Physical Validation | Existing explicit trusted-main opt-in | Claim-specific actual physical evidence under the physical validation playbook. |
 
 The explicit RTX Artifacts `film-local` PR profile builds the four selected FHD

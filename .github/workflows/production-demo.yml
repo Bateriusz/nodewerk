@@ -37,7 +37,7 @@ jobs:
       receipt_digest: ${{ steps.receipt.outputs.digest }}
     steps:
     - name: Reject stale production before checkout and Windows setup
-      uses: actions/github-script@v7
+      uses: actions/github-script@v9
       env:
         PRODUCTION_SOURCE: ${{ inputs.source }}
         PRODUCTION_PR: ${{ inputs.pr }}
@@ -69,16 +69,16 @@ jobs:
           } else {
             throw Error('Unsupported production event');
           }
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
       with:
         ref: ${{ inputs.source }}
         fetch-depth: 0
         persist-credentials: false
-    - uses: actions/setup-python@v5
+    - uses: actions/setup-python@v7
       with:
         python-version: '3.12'
     - name: Download the immutable production plan
-      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      uses: actions/download-artifact@v7
       with:
         artifact-ids: ${{ inputs.plan_artifact_id }}
         path: build/production-plan
@@ -113,7 +113,7 @@ jobs:
         python tools/ci/production_distribution.py build --plan production-plan.json --target $env:PRODUCTION_TARGET --out build/production-distribution --dxc (Get-Command dxc).Source --owned
         exit $LASTEXITCODE
     - name: Reject a superseded main before transferring inputs
-      uses: actions/github-script@v7
+      uses: actions/github-script@v9
       env:
         PRODUCTION_SOURCE: ${{ inputs.source }}
         PRODUCTION_PR: ${{ inputs.pr }}
@@ -158,7 +158,7 @@ jobs:
         PY
     - name: Upload unqualified inputs for the independent verifier
       id: upload
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       with:
         name: production-input-${{ inputs.artifact_key }}-${{ github.run_id }}-${{ github.run_attempt }}
         path: build/production-distribution/
@@ -171,7 +171,7 @@ jobs:
     timeout-minutes: 20
     steps:
     - name: Reject a superseded main before independent verification
-      uses: actions/github-script@v7
+      uses: actions/github-script@v9
       env:
         PRODUCTION_SOURCE: ${{ inputs.source }}
         PRODUCTION_PR: ${{ inputs.pr }}
@@ -203,16 +203,16 @@ jobs:
           } else {
             throw Error('Unsupported production event');
           }
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
       with:
         ref: ${{ inputs.source }}
         fetch-depth: 0
         persist-credentials: false
-    - uses: actions/setup-python@v5
+    - uses: actions/setup-python@v7
       with:
         python-version: '3.12'
     - name: Download the immutable production plan
-      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      uses: actions/download-artifact@v7
       with:
         artifact-ids: ${{ inputs.plan_artifact_id }}
         path: build/production-plan
@@ -237,7 +237,7 @@ jobs:
         Path('production-plan.json').write_bytes(raw)
         PY
     - name: Authenticate immutable artifact, source and current attempt
-      uses: actions/github-script@v7
+      uses: actions/github-script@v9
       env:
         ARTIFACT_ID: ${{ needs.build.outputs.artifact_id }}
         ARCHIVE_DIGEST: ${{ needs.build.outputs.archive_digest }}
@@ -259,7 +259,7 @@ jobs:
             throw new Error('Artifact API identity differs from this producer and attempt');
           }
     - name: Download only the authenticated immutable artifact
-      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      uses: actions/download-artifact@v7
       with:
         artifact-ids: ${{ needs.build.outputs.artifact_id }}
         path: build/production-distribution
@@ -280,7 +280,7 @@ jobs:
         PY
         python tools/ci/production_distribution.py verify --parallel --plan production-plan.json --target "$PRODUCTION_TARGET" --root build/production-distribution
     - name: Reject a superseded main before publication
-      uses: actions/github-script@v7
+      uses: actions/github-script@v9
       env:
         PRODUCTION_SOURCE: ${{ inputs.source }}
         PRODUCTION_PR: ${{ inputs.pr }}
@@ -315,7 +315,7 @@ jobs:
     - name: Publish one independently verified three-resolution demo
       if: inputs.pr == '0'
       id: delivered
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       with:
         name: demo-${{ inputs.artifact_key }}-FHD-QHD-UHD-${{ inputs.source }}-attempt-${{ github.run_attempt }}
         path: build/production-distribution/
@@ -325,7 +325,7 @@ jobs:
     - name: Publish independently verified premerge demo
       if: inputs.pr != '0'
       id: candidate-delivered
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       with:
         name: candidate-pr-${{ inputs.pr }}-demo-${{ inputs.artifact_key }}-${{ inputs.extents }}-${{ inputs.source }}-run-${{ github.run_id }}-attempt-${{ github.run_attempt }}
         path: build/production-distribution/

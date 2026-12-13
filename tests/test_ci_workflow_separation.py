@@ -308,7 +308,10 @@ def test_candidate_and_retirement_use_distinct_authority_and_artifact_namespace(
     assert ": write" not in header
     admission, remaining = jobs.split("  retire-main:\n", 1)
     retirement, rest = remaining.split("  plan:\n", 1)
-    assert ": write" not in admission and ": write" not in rest
+    readonly, publisher = rest.split("  studio-publish:\n", 1)
+    assert ": write" not in admission and ": write" not in readonly
+    assert "permission-actions: write" not in publisher and publisher.count("permission-contents: write") == 2
+    assert "environment: studio-main-publish" in publisher
     assert "github.event_name == 'push'" in retirement
     assert "environment: production-main-retirement" in retirement
     assert "permission-actions: write" in retirement and "github-token:" in retirement
@@ -323,3 +326,27 @@ def test_candidate_and_retirement_use_distinct_authority_and_artifact_namespace(
                  "Reject a superseded main before independent verification",
                  "Reject a superseded main before publication"):
         assert script("production-demo.yml", step) == first
+
+
+def test_studio_main_jobs_are_independent_and_never_admit_pr_dispatch():
+    production = workflow("production.yml")
+    build = production.split("  studio-build:\n", 1)[1].split("  studio-verify:\n", 1)[0]
+    verify = production.split("  studio-verify:\n", 1)[1].split("  studio-publish:\n", 1)[0]
+    publish = production.split("  studio-publish:\n", 1)[1]
+    assert "needs: admit" in build and "needs: [admit, studio-build]" in verify
+    assert "needs: [admit, retire-main, studio-verify]" in publish
+    for job in (build, verify, publish):
+        assert "github.event_name == 'push'" in job
+        assert "github.ref == 'refs/heads/main'" in job
+        assert "github.repository == 'Bateriusz/nodewerk'" in job
+        assert job.index("Require exact current merged main Studio source") < job.index("actions/checkout")
+        assert "persist-credentials: false" in job
+    assert "secrets." not in build and "secrets." not in verify
+    assert "environment: studio-main-publish" in publish
+    assert "vars.NW57_STUDIO_PUBLICATION_ENABLED == 'true'" in publish
+    assert publish.index("Check reviewed authority approval") < publish.index("actions/create-github-app-token")
+    assert "repositories: nodewerk-studio-downloads" in publish
+    assert "repositories: nodewerk\n" in publish
+    assert "studio_publish.py verify" in verify and "studio_publish.py publish" in publish
+    assert "studio_distribution.py build-main" in build
+    assert "studio_publish" not in workflow("production-demo.yml")

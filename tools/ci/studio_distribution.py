@@ -306,8 +306,13 @@ def python_licenses(archive, stage):
     # Windows inbox bsdtar understands the zstd full-archive format. Stream
     # only the known metadata/license files to stdout; never extract its
     # unneeded native build objects or trust tar path resolution.
-    tar = Path(os.environ["SystemRoot"]) / "System32/tar.exe"
-    require(tar.is_file(), "Windows inbox tar is required for Python license companion")
+    if os.name == "nt":
+        tar = Path(os.environ["SystemRoot"]) / "System32/tar.exe"
+        require(tar.is_file(), "Windows inbox tar is required for Python license companion")
+    else:
+        # Independent Linux verifier re-acquires the same pinned bytes.
+        tar = shutil.which("tar")
+        require(tar, "Linux tar with zstd support is required for license verification")
     names = subprocess.check_output([str(tar), "-tf", str(archive)], timeout=45).decode("utf-8").splitlines()
     wanted = {"python/PYTHON.json"}
     for name in names:
@@ -685,9 +690,12 @@ LAUNCHER = (
 
 
 def readme(identity):
+    candidate = identity["role"] == "focused-tests"
+    heading = "PREMERGE VALIDATION CANDIDATE" if candidate else "MAIN DISTRIBUTION"
+    source_label = f"PR #{identity['pr_number']}" if candidate else "Integrated main"
     return (
-        "NODEWERK STUDIO - Windows x64 - PREMERGE VALIDATION CANDIDATE\r\n"
-        f"PR #{identity['pr_number']} / {identity['source_sha']}\r\n"
+        f"NODEWERK STUDIO - Windows x64 - {heading}\r\n"
+        f"{source_label} / {identity['source_sha']}\r\n"
         f"Actions run {identity['run_id']} attempt {identity['run_attempt']}\r\n\r\n"
         "1. Extract this ZIP to a new empty directory (not over another version).\r\n"
         "2. Double-click Launch Nodewerk Studio.cmd. No Python, MSVC, SDK, CMake,\r\n"
@@ -700,13 +708,13 @@ def readme(identity):
         "5. Preview requires a supported Windows 11 x64 D3D12 GPU/driver. This\r\n"
         "   package has not been physically qualified. No hosted GPU/WARP claim.\r\n\r\n"
         "Standalone EXE generation still requires the normal developer checkout\r\n"
-        "and pinned developer toolchain. This candidate is the portable editor\r\n"
+        "and pinned developer toolchain. This package is the portable editor\r\n"
         "and native package-host preview, not a complete native build SDK.\r\n"
         "Optional DLSS/DLAA is not included in this Common host. No source artwork\r\n"
         "or sample media library is bundled apart from the neutral proof graph.\r\n"
         "Do not add files to or modify the installation directory; save in your workspace.\r\n"
         "The manifest checks extracted file integrity, not a signature of the ZIP.\r\n"
-        "Verify the ZIP digest in the enclosing CI receipt before extraction.\r\n"
+        "Verify the ZIP digest in the enclosing delivery receipt before extraction.\r\n"
         "Licenses and upstream metadata are under licenses/, LICENSE and any NOTICE file.\r\n"
     )
 
@@ -736,7 +744,7 @@ def seal(stage, identity, acquisition, build, source_origins, crt_origins):
             raise ValueError("unclassified Studio archive member: " + name)
         files[name] = {"size": path.stat().st_size, "sha256": sha(path), "origin": origin}
     record = {
-        "schema": 1, "role": runtime.ROLE, "identity": identity,
+        "schema": 1, "role": delivery_role(identity), "identity": identity,
         "python": acquisition["python"], "dxc": acquisition["dxc"],
         "tcl": one_resource(stage, "init.tcl", "tcl"), "tk": one_resource(stage, "tk.tcl", "tk"),
         "native_digest": {"role": "nw57.portable-digest.v1", "source": identity["source_sha"],
@@ -825,7 +833,7 @@ def clean_child_env(workspace):
     return env
 
 
-def run_smoke(install, workspace):
+def run_smoke(install, workspace, *, role=runtime.ROLE):
     workspace.mkdir(exist_ok=False)
     from ci.runner_budget import OwnedBuilds
     owner = OwnedBuilds(330, 30, 300, 20)
@@ -845,10 +853,43 @@ def run_smoke(install, workspace):
             row = json.loads(line)
         except ValueError:
             continue
-        if isinstance(row, dict) and row.get("role") == runtime.ROLE:
+        if isinstance(row, dict) and row.get("role") == role:
             rows.append(row)
     require(len(rows) == 1, "missing packaged-interpreter smoke receipt")
     return rows[0]
+
+
+def delivery_role(identity):
+    return runtime.MAIN_ROLE if identity.get("role") == "studio-main" else runtime.ROLE
+
+
+def main_identity(root=ROOT, environ=None):
+    """Bind the automatic producer/verifier to actual main push and Git tree.
+
+    The caller additionally authenticates the live Actions run and associated
+    merged PR before build or verification. Never reinterpret a PR receipt.
+    """
+    env = os.environ if environ is None else environ
+    identity = {
+        "role": "studio-main", "event": env.get("GITHUB_EVENT_NAME"),
+        "repository": env.get("GITHUB_REPOSITORY"), "source_sha": env.get("GITHUB_SHA"),
+        "source_ref": env.get("GITHUB_REF"), "head_sha": env.get("GITHUB_SHA"),
+        "pr_number": 0, "run_id": env.get("GITHUB_RUN_ID"),
+        "run_attempt": env.get("GITHUB_RUN_ATTEMPT"),
+        "tree": subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], cwd=root,
+                                       timeout=30, text=True).strip(),
+    }
+    runtime.validate_identity(identity, runtime.MAIN_ROLE)
+    payload = runtime.read_json(Path(env["GITHUB_EVENT_PATH"]).read_bytes())
+    require(payload.get("after") == identity["source_sha"] and payload.get("ref") == "refs/heads/main"
+            and not payload.get("deleted") and payload.get("repository", {}).get("full_name") == identity["repository"],
+            "Studio main event differs from exact push identity")
+    require(subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True,
+                                    timeout=30).strip() == identity["source_sha"]
+            and not subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=no"],
+                                            cwd=root, timeout=30),
+            "Studio main checkout is foreign or modified")
+    return identity
 
 
 def build_candidate(work, evidence):
@@ -856,8 +897,20 @@ def build_candidate(work, evidence):
     require(os.name == "nt" and os.environ.get("GITHUB_ACTIONS") == "true",
             "Studio validation package requires authenticated hosted Windows")
     identity = context(ROOT)
-    require(identity["role"] == "focused-tests" and identity["event"] == "workflow_dispatch",
-            "Studio candidate must originate from manual focused PR tests")
+    runtime.validate_identity(identity, runtime.ROLE)
+    return build_delivery(work, evidence, identity, lambda: context(ROOT))
+
+
+def build_main(work, evidence):
+    require(os.name == "nt" and os.environ.get("GITHUB_ACTIONS") == "true",
+            "Studio main producer requires hosted Windows")
+    identity = main_identity()
+    return build_delivery(work, evidence, identity, main_identity)
+
+
+def build_delivery(work, evidence, identity, current_identity):
+    role = delivery_role(identity)
+    runtime.validate_identity(identity, role)
     work = Path(work).resolve()
     work.mkdir(exist_ok=False)
     stage = work / "staging"
@@ -897,8 +950,8 @@ def build_candidate(work, evidence):
         require(runtime.verify_install(install) == record, "restored install differs")
         digest = sha(archive)
     with phase("packaged-runtime-smoke"):
-        smoke = run_smoke(install, work / "writable Studio workspace")
-        require(smoke.get("source") == identity["source_sha"]
+        smoke = run_smoke(install, work / "writable Studio workspace", role=role)
+        require(smoke.get("role") == role and smoke.get("source") == identity["source_sha"]
                 and smoke.get("python") == "3.12.16"
                 and smoke.get("actual_tk_window") is True and smoke.get("native_host_started") is True
                 and smoke.get("actual_gpu_preview") is False
@@ -906,27 +959,30 @@ def build_candidate(work, evidence):
         require(sha(archive) == digest, "Studio ZIP changed during smoke")
     # Only now expose ordinary files to the existing focused-test artifact
     # collector. No partial ZIP or failed package is ever marked downloadable.
+    candidate = role == runtime.ROLE
     label = (f"nodewerk-studio-pr-{identity['pr_number']}-{identity['source_sha']}"
-             f"-run-{identity['run_id']}-attempt-{identity['run_attempt']}")
+             f"-run-{identity['run_id']}-attempt-{identity['run_attempt']}" if candidate
+             else f"nodewerk-studio-win-x64-{identity['source_sha']}-{digest}")
     out = work / "qualified-candidate"
     out.mkdir()
     filename = label + ".zip"
     target = out / filename
     shutil.move(archive, target)
     write_new(out / "SHA256SUMS.txt", (digest + "  " + filename + "\n").encode("ascii"))
-    write_new(out / "studio-candidate-receipt.json", canonical_json({
-        "schema": 1, "role": runtime.ROLE, "identity": identity, "archive": filename,
+    receipt_name = "studio-candidate-receipt.json" if candidate else "studio-main-receipt.json"
+    write_new(out / receipt_name, canonical_json({
+        "schema": 1, "role": role, "identity": identity, "archive": filename,
         "archive_sha256": digest, "archive_bytes": target.stat().st_size,
         "manifest_sha256": sha(install / runtime.MANIFEST), "smoke": smoke,
         "scope": "same-job ZIP readback and relocated packaged GUI/compile smoke; no GPU or public publication",
         "installation_negative_checks": ["missing-helper", "changed-helper"],
         "publication_readiness": False,
     }))
-    require(context(ROOT) == identity, "checkout changed during Studio candidate build")
+    require(current_identity() == identity, "checkout changed during Studio build")
     evidence = Path(evidence)
     evidence.mkdir(parents=True, exist_ok=True)
-    destination = evidence / label
-    require(not destination.exists(), "Studio candidate evidence already exists")
+    destination = evidence / (label if candidate else "delivery")
+    require(not destination.exists(), "Studio delivery evidence already exists")
     # Same-volume rename if possible; pytest work and repository may be on
     # different drives. Copy to a non-evidence staging directory first.
     upload_staging = evidence.parent / (label + ".pending")
@@ -947,13 +1003,18 @@ def main():
     child.add_argument("--stage", type=Path, required=True)
     helper = sub.add_parser("helper")
     helper.add_argument("--work", type=Path, required=True)
+    producer = sub.add_parser("build-main")
+    producer.add_argument("--work", type=Path, required=True)
+    producer.add_argument("--evidence", type=Path, required=True)
     args = parser.parse_args()
     require(os.name == "nt" and os.environ.get("GITHUB_ACTIONS") == "true",
             "internal Studio producer requires hosted Windows")
     if args.command == "acquire":
         acquire(args.stage, args.work)
-    else:
+    elif args.command == "helper":
         prepare_helper(args.work)
+    else:
+        build_main(args.work, args.evidence)
 
 
 if __name__ == "__main__":

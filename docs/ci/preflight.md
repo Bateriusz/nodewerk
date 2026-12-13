@@ -143,6 +143,10 @@ Record applicable evidence before hosted qualification:
   credential denial on candidate refs. The NW-57 protected environment/App
   service tests and portable Studio readiness probes are not replaced by YAML
   checks (see [delivery and rollout](nw57-delivery.md)).
+  Verify the Studio producer/independent verifier role, exact same-attempt
+  transfer bytes and upstream acquisition, dedicated release-storage scope,
+  immutable asset/public readback and strict main/index CAS. The owner/admin
+  authority receipt and enable variable are gates, not service evidence.
   Verify same-attempt immutable transfer IDs,
   independent peer delivery and overall failure. Observe actual postmerge
   current-main delivery; premerge simulation is a different evidence class.

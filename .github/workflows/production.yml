@@ -39,7 +39,7 @@ jobs:
     steps:
     - name: Require a merged PR and the current main revision or exact open PR
       id: authorize
-      uses: actions/github-script@v7
+      uses: actions/github-script@v9
       with:
         script: |
           if (context.eventName === 'workflow_dispatch') {
@@ -97,14 +97,14 @@ jobs:
     steps:
     - name: Obtain scoped main retirement credential
       id: retire-token
-      uses: actions/create-github-app-token@v2
+      uses: actions/create-github-app-token@v3
       with:
-        app-id: ${{ vars.NW_PRODUCTION_RETIREMENT_APP_ID }}
+        client-id: ${{ vars.NW_PRODUCTION_RETIREMENT_APP_CLIENT_ID }}
         private-key: ${{ secrets.NW_PRODUCTION_RETIREMENT_APP_PRIVATE_KEY }}
         permission-actions: write
         permission-contents: read
     - name: Retire only older admitted production pushes
-      uses: actions/github-script@v7
+      uses: actions/github-script@v9
       with:
         github-token: ${{ steps.retire-token.outputs.token }}
         script: |
@@ -154,12 +154,12 @@ jobs:
       pr: ${{ steps.plan.outputs.pr }}
       extents: ${{ steps.plan.outputs.extents }}
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
       with:
         ref: ${{ github.sha }}
         fetch-depth: 0
         persist-credentials: false
-    - uses: actions/setup-python@v5
+    - uses: actions/setup-python@v7
       with:
         python-version: '3.12'
     - name: Plan exact admitted demos and extents
@@ -181,7 +181,7 @@ jobs:
             print(f"Production source `{plan['source']}`; {len(plan['targets'])} demos; {', '.join(p['name'] for p in plan['profiles'])}.", file=summary)
             print('Offline distribution only; physical rendering and performance are not qualified here.', file=summary)
         PY
-    - uses: actions/upload-artifact@v4
+    - uses: actions/upload-artifact@v7
       id: upload
       with:
         name: production-plan-${{ github.run_id }}-${{ github.run_attempt }}
@@ -208,3 +208,172 @@ jobs:
       artifact_key: ${{ matrix.artifact_key }}
       pr: ${{ needs.plan.outputs.pr }}
       extents: ${{ needs.plan.outputs.extents }}
+
+  studio-build:
+    name: studio-build
+    needs: admit
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Bateriusz/nodewerk' && needs.admit.outputs.eligible == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 30
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      artifact_digest: ${{ steps.upload.outputs.artifact-digest }}
+    steps:
+    - name: Require exact current merged main Studio source
+      uses: actions/github-script@v9
+      with:
+        script: |
+          if (context.eventName !== 'push' || context.ref !== 'refs/heads/main' ||
+              context.payload.deleted || context.payload.after !== context.sha ||
+              context.repo.owner !== 'Bateriusz' || context.repo.repo !== 'nodewerk') {
+            throw Error('Studio delivery requires the integrated source repository main push');
+          }
+          const {data: main} = await github.rest.repos.getCommit({...context.repo, ref: 'main'});
+          if (main.sha !== context.sha) throw Error('Main moved before Studio delivery');
+    - uses: actions/checkout@v7
+      with:
+        ref: ${{ github.sha }}
+        persist-credentials: false
+    - uses: actions/setup-python@v7
+      with:
+        python-version: '3.12'
+    - uses: ./.github/actions/windows-build
+    - name: Build exact integrated Studio with the bounded portable producer
+      shell: pwsh
+      run: |
+        python tools/ci/studio_distribution.py build-main --work "$env:RUNNER_TEMP/nw57-main" --evidence build/studio-main
+        exit $LASTEXITCODE
+    - name: Transfer the main Studio package for independent verification
+      id: upload
+      uses: actions/upload-artifact@v7
+      with:
+        name: studio-build-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+        path: build/studio-main/
+        if-no-files-found: error
+        retention-days: 7
+        compression-level: 0
+
+  studio-verify:
+    name: studio-verify
+    needs: [admit, studio-build]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Bateriusz/nodewerk' && needs.admit.outputs.eligible == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      artifact_digest: ${{ steps.upload.outputs.artifact-digest }}
+      receipt_digest: ${{ steps.verify.outputs.receipt_digest }}
+    steps:
+    - name: Require exact current merged main Studio source
+      uses: actions/github-script@v9
+      with:
+        script: |
+          if (context.eventName !== 'push' || context.ref !== 'refs/heads/main' ||
+              context.payload.deleted || context.payload.after !== context.sha ||
+              context.repo.owner !== 'Bateriusz' || context.repo.repo !== 'nodewerk') {
+            throw Error('Studio delivery requires the integrated source repository main push');
+          }
+          const {data: main} = await github.rest.repos.getCommit({...context.repo, ref: 'main'});
+          if (main.sha !== context.sha) throw Error('Main moved before Studio delivery');
+    - uses: actions/checkout@v7
+      with:
+        ref: ${{ github.sha }}
+        persist-credentials: false
+    - uses: actions/setup-python@v7
+      with:
+        python-version: '3.12'
+    - name: Independently verify exact main Studio source, transfer and pinned upstream bytes
+      id: verify
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+        PRODUCER_ID: ${{ needs.studio-build.outputs.artifact_id }}
+        PRODUCER_DIGEST: ${{ needs.studio-build.outputs.artifact_digest }}
+        PUBLISH_ENABLED: ${{ vars.NW57_STUDIO_PUBLICATION_ENABLED }}
+      run: |
+        python tools/ci/studio_publish.py verify --artifact-id "$PRODUCER_ID" --artifact-digest "$PRODUCER_DIGEST" \
+          --work "$RUNNER_TEMP/nw57-verify" --output build/studio-verified
+        python - <<'PY'
+        import hashlib, os
+        from pathlib import Path
+        raw = Path('build/studio-verified/studio-verified-receipt.json').read_bytes()
+        with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+            print('receipt_digest=' + hashlib.sha256(raw).hexdigest(), file=output)
+        if os.environ.get('PUBLISH_ENABLED') != 'true':
+            with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as summary:
+                print('Studio verified; public promotion disabled pending NW-57 authority and service approval.', file=summary)
+        PY
+    - name: Retain independently verified Studio bytes
+      id: upload
+      uses: actions/upload-artifact@v7
+      with:
+        name: studio-verify-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+        path: build/studio-verified/
+        if-no-files-found: error
+        retention-days: 7
+        compression-level: 0
+
+  studio-publish:
+    name: studio-publish
+    needs: [admit, retire-main, studio-verify]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Bateriusz/nodewerk' && needs.admit.outputs.eligible == 'true' && vars.NW57_STUDIO_PUBLICATION_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: studio-main-publish
+    steps:
+    - name: Require exact current merged main Studio source
+      uses: actions/github-script@v9
+      with:
+        script: |
+          if (context.eventName !== 'push' || context.ref !== 'refs/heads/main' ||
+              context.payload.deleted || context.payload.after !== context.sha ||
+              context.repo.owner !== 'Bateriusz' || context.repo.repo !== 'nodewerk') {
+            throw Error('Studio delivery requires the integrated source repository main push');
+          }
+          const {data: main} = await github.rest.repos.getCommit({...context.repo, ref: 'main'});
+          if (main.sha !== context.sha) throw Error('Main moved before Studio delivery');
+    - uses: actions/checkout@v7
+      with:
+        ref: ${{ github.sha }}
+        persist-credentials: false
+    - uses: actions/setup-python@v7
+      with:
+        python-version: '3.12'
+    - name: Check reviewed authority approval before minting write credentials
+      shell: bash
+      env:
+        NW57_STUDIO_AUTHORITY_RECEIPT: ${{ vars.NW57_STUDIO_AUTHORITY_RECEIPT }}
+      run: |
+        PYTHONPATH=tools/ci python -B -c 'import os, studio_publish; studio_publish.authority(os.environ.get("NW57_STUDIO_AUTHORITY_RECEIPT"))'
+    - name: Obtain source-index-only installation token
+      id: index-token
+      uses: actions/create-github-app-token@v3
+      with:
+        client-id: ${{ vars.NW_STUDIO_INDEX_APP_CLIENT_ID }}
+        private-key: ${{ secrets.NW_STUDIO_INDEX_APP_PRIVATE_KEY }}
+        owner: Bateriusz
+        repositories: nodewerk
+        permission-contents: write
+    - name: Obtain release-storage-only installation token
+      id: storage-token
+      uses: actions/create-github-app-token@v3
+      with:
+        client-id: ${{ vars.NW_STUDIO_STORAGE_APP_CLIENT_ID }}
+        private-key: ${{ secrets.NW_STUDIO_STORAGE_APP_PRIVATE_KEY }}
+        owner: Bateriusz
+        repositories: nodewerk-studio-downloads
+        permission-contents: write
+    - name: Publish immutable verified Studio and atomically promote its index
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+        NW57_INDEX_TOKEN: ${{ steps.index-token.outputs.token }}
+        NW57_STORAGE_TOKEN: ${{ steps.storage-token.outputs.token }}
+        NW57_STUDIO_AUTHORITY_RECEIPT: ${{ vars.NW57_STUDIO_AUTHORITY_RECEIPT }}
+        NW57_STUDIO_PUBLICATION_ENABLED: ${{ vars.NW57_STUDIO_PUBLICATION_ENABLED }}
+        VERIFIED_ID: ${{ needs.studio-verify.outputs.artifact_id }}
+        VERIFIED_DIGEST: ${{ needs.studio-verify.outputs.artifact_digest }}
+        RECEIPT_DIGEST: ${{ needs.studio-verify.outputs.receipt_digest }}
+      run: |
+        python tools/ci/studio_publish.py publish --artifact-id "$VERIFIED_ID" --artifact-digest "$VERIFIED_DIGEST" \
+          --receipt-digest "$RECEIPT_DIGEST" --work "$RUNNER_TEMP/nw57-publish"

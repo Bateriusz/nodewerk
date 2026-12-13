@@ -75,6 +75,13 @@ read-only GITHUB_TOKEN, cache isolation and distinct concurrency scope. Main
 retirement uses a separate main-only protected credential; see the
 [NW-57 authority and rollout contract](nw57-delivery.md). Never activate the
 new retirement route before its environment and scoped App are verified.
+Main Studio delivery is an independent job chain of the same Production Demos
+workflow: one portable Windows producer, separate Linux exact-source/archive/
+upstream verification, then main-only immutable publication and atomic
+expected-main/index promotion. No candidate can enter that chain. Do not
+activate publication before reviewed owner/admin authority, real sandbox
+CAS/denial evidence and redistribution/clean-host approval; no non-atomic
+fallback. See the [NW-57 activation contract](nw57-delivery.md#main-studio-delivery-and-protected-activation).
 
 Preserve the current hash-verified portable tool cache and exact preinstalled
 MSVC/LLVM selection. Each current hosted runner detects its own effective CPU
