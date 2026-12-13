@@ -218,7 +218,7 @@ def windows_phase(phase, scratch, cutoff):
     for role, ticks in TICKS.items():
         capture._capture_session(Path(tools["reader"]["path"]), evidence / "packages" / (role + ".nwp"), ticks,
             frames / role, report, frame_record, observation_role=role, observation_roles=TICKS,
-            frame_limit=FRAMES, deadline=cutoff + actor.CLEANUP_SECONDS, extent=EXTENT, validation=True,
+            frame_limit=FRAMES, deadline=cutoff + actor.CLEANUP_SECONDS, extent=EXTENT, validation=True, warp_only=True,
             offline_frame_wait_ms=5000, cleanup_seconds=actor.CLEANUP_SECONDS, graceful_quit_seconds=10)
     deadline.call("bind all captured ticks and fences", verify_frames, frames, report, packages)
     report["comparison"] = deadline.call("compare FHD actor and linked pixels", images, frames)
