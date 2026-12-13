@@ -10,8 +10,12 @@ from dataclasses import replace
 from decimal import Decimal, localcontext
 from fractions import Fraction
 import math
+import os
 from pathlib import Path
+import platform
+import shutil
 import struct
+import subprocess
 import sys
 
 import pytest
@@ -286,6 +290,67 @@ def test_signed_subnormal_and_cap_cancellation_keep_raw_cylindrical_branch():
     b = prototype.evaluate(prototype.decode(encoded(sphere(27, 20, uv_scale=4,
         uv_offset=(-4.423782229423523e-9, .125, -.125)))))
     assert b[0][6] == 0
+
+
+def test_subnormal_scalar_words_round_nearest_even_without_native_float32_conversion():
+    for sign in (0, 0x80000000):
+        for fraction in (0, 1, 2, 3, 0x3fffff, 0x7ffffe, 0x7fffff, 0x800000):
+            value = math.ldexp(float(fraction), -149)
+            if sign:
+                value = -value
+            assert prototype._bits(value) == sign | fraction
+            assert prototype._float(sign | fraction).hex() == value.hex()
+        for lower in (0, 1, 2, 0x7ffffe, 0x7fffff):
+            midpoint = math.ldexp(lower + .5, -149)
+            expected = lower + (lower & 1)
+            assert prototype._bits(-midpoint if sign else midpoint) == sign | expected
+
+
+def test_public_packet_roundtrip_and_uv_branch_survive_host_ftz_and_daz(tmp_path):
+    """Set real MXCSR on this thread, and always restore the caller's mode."""
+    if platform.machine().lower() not in ("amd64", "x86_64", "x64", "i386", "i686"):
+        pytest.skip("MXCSR is an x86-specific host-mode boundary")
+    import ctypes
+    source = tmp_path / "mode.cpp"
+    source.write_text('''#include <xmmintrin.h>
+#if defined(_WIN32)
+#define API extern "C" __declspec(dllexport)
+#else
+#define API extern "C"
+#endif
+API unsigned get_mode() { return _mm_getcsr(); }
+API void set_mode(unsigned value) { _mm_setcsr(value); }
+''', encoding="utf-8")
+    if os.name == "nt":
+        cc = shutil.which("clang-cl") or shutil.which("cl")
+        assert cc, "the ordinary Windows native compiler is required"
+        library = tmp_path / "mode.dll"
+        command = [cc, "/nologo", "/LD", str(source), "/Fe:" + str(library)]
+    else:
+        cc = shutil.which("c++") or shutil.which("g++") or shutil.which("clang++")
+        assert cc, "the ordinary portable C++ compiler is required"
+        library = tmp_path / "mode.so"
+        command = [cc, "-shared", "-fPIC", str(source), "-o", str(library)]
+    subprocess.run(command, cwd=tmp_path, check=True, capture_output=True, timeout=30)
+    modes = ctypes.CDLL(str(library))
+    modes.get_mode.restype = ctypes.c_uint
+    modes.set_mode.argtypes = [ctypes.c_uint]
+    baseline = modes.get_mode()
+    data = encoded(sphere(27, 20, uv_scale=4,
+        uv_offset=(-math.ldexp(1., -149), .125, -.125)))
+    reference = prototype.evaluate(prototype.decode(data))
+    assert reference[1][6] == 1
+    try:
+        for selected in (0, 0x40, 0x8000, 0x8040):
+            modes.set_mode((baseline & ~0x8040) | selected)
+            # These are the public codec/evaluator paths, not just Offset.
+            packet = prototype.decode(data)
+            assert packet.tables["Control"][0][1] == 0x80000001
+            assert encoded(packet.spec, packet.owner) == data
+            actual = prototype.evaluate(packet)
+            assert actual == reference and actual[1][6] == 1
+    finally:
+        modes.set_mode(baseline)
 
 
 def test_frozen_latitudes_match_independent_high_precision_definition(monkeypatch):

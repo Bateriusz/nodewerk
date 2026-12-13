@@ -57,6 +57,8 @@ SECTIONS = (
 DATA_OFFSET = HEADER.size + DIRECTORY_ENTRY.size * len(SECTIONS)
 _UINT = struct.Struct("<I")
 _FLOAT = struct.Struct("<f")
+_DOUBLE = struct.Struct("<d")
+_DOUBLE_WORD = struct.Struct("<Q")
 
 # Nearest-even binary32 reciprocals for N=8..32; code constants, not packet data.
 CAP_INVERSE_WORDS = (
@@ -95,12 +97,37 @@ def _require(condition, message):
 
 def _bits(value):
     try:
+        # A host float32 cast can flush a subnormal result when MXCSR.FTZ
+        # is set. Controls are wire words, so round the small binary64 input
+        # using integer bits before any float32 arithmetic can consume it.
+        raw = _DOUBLE_WORD.unpack(_DOUBLE.pack(value))[0]
+        exponent = (raw >> 52) & 0x7ff
+        if exponent < 897:  # abs(value) < 2**-126, including signed zero.
+            significand = raw & ((1 << 52) - 1)
+            power = -1074
+            if exponent:
+                significand |= 1 << 52
+                power = exponent - 1075
+            # One subnormal binary32 unit is exactly 2**-149. Integer RNE
+            # also handles the halfway transition to the smallest normal.
+            shift = -149 - power
+            quotient, remainder = divmod(significand, 1 << shift)
+            half = 1 << (shift - 1)
+            quotient += remainder > half or (remainder == half and quotient & 1)
+            return ((raw >> 32) & 0x80000000) | quotient
         return _UINT.unpack(_FLOAT.pack(value))[0]
     except (OverflowError, TypeError, struct.error) as exc:
         raise ValueError("retained prototype: invalid binary32 control") from exc
 
 
 def _float(word):
+    # cvtss2sd may consume a subnormal float32 as zero under MXCSR.DAZ.
+    # Every float32 subnormal is an exactly representable *normal* binary64
+    # number. Construct that value without ever loading it as a float32.
+    fraction = word & 0x7fffff
+    if word & 0x7f800000 == 0 and fraction:
+        value = math.ldexp(float(fraction), -149)
+        return -value if word & 0x80000000 else value
     return _FLOAT.unpack(_UINT.pack(word))[0]
 
 
