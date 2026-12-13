@@ -18,6 +18,8 @@ Generation 11 has authored screen layers. Its direct executable uses the ordinar
 
 The source role determines how the reader extracts the package. Generation 11 uses the unique PE RCDATA/100 resource and records the SHA-256 of empty bytes for the absent footer manifest. Wormhole retains its package footer and manifest. Independent lowering reconstructs Generation 11's resources, silent score, complete schedule, compiler fingerprint and four shader roles including FilmCompose. The existing replay checks their literal DXIL. The on-demand `tests/test_ci_bunt_film_native.py::test_theta_direct_programs_match_ordinary_export_for_both_real_children` selector also runs the pinned offline link and reopens the PE on Windows. The portable branch exercises real composition lowering with structural shader and PE fixtures. Neither branch measures GPU output.
 
+The direct pair shares one 360-second ceiling with 20 seconds reserved for retirement. The existing runner allocator splits measured CPU and memory capacity across private Windows Jobs. Both commands use separate input copies, temporary files, CMake roots and outputs. A single slot serializes the pair. Both executables must finish and both process trees and output pipes must retire before replay or capture. Failure cancels the peer and retains private scratch outside the automatically cleaned reader directory. The explicit Windows link check uses this same owner for Generation 11 alone and needs no Wormhole template or GPU.
+
 | Master tick | Direct source and local tick | Master overlay |
 | --- | --- | --- |
 | 333913 | Generation 11 at 333913 | Inactive |

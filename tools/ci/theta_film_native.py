@@ -1,7 +1,9 @@
 """Five full-resolution comparisons at the two real Theta cuts and an interior tick."""
-from functools import lru_cache
+from functools import lru_cache, partial
 import hashlib
 import json
+import shutil
+import sys
 import tempfile
 from pathlib import Path
 import struct
@@ -98,11 +100,58 @@ def export_generation11(source, output, dxc):
     import film_executable
     import nw05_export
 
-    with tempfile.TemporaryDirectory(dir=output.parent) as stage:
-        graph=direct_project(source,Path(stage))
-        film_executable.link(graph,output,output.with_suffix(".export"),build_directory=None,
-            export_options={"settings":nw05_export.ExportSettings(byte_ceiling=None),"dxc_executable":str(dxc)},
-            report_path=None)
+    # The outer owner retains the editable wrapper and the actual CMake root
+    # until all child processes and output pipes have retired.
+    stage=output.parent/"project"
+    stage.mkdir()
+    graph=direct_project(source,stage)
+    film_executable.link(graph,output,output.with_suffix(".export"),build_directory=output.parent/"build",
+        export_options={"settings":nw05_export.ExportSettings(byte_ceiling=None),"dxc_executable":str(dxc)},
+        report_path=None)
+
+
+def direct_exports(shipping,sources,dxc,*,template):
+    """Compile the two frozen children in private Jobs. Only the focused link omits Wormhole."""
+    from ci import runner_budget
+
+    roles=("generation11",) if template is None else tuple(SOURCE_FILES)
+    # Reserve retirement inside the existing 360-second export allowance.
+    owner=runner_budget.OwnedBuilds(340,120,340,20)
+    # This root must outlive the caller's TemporaryDirectory on any fault.
+    scratch=Path(tempfile.mkdtemp(prefix="theta-export-")).resolve()
+
+    def export(role,slots,family):
+        stage=scratch/role
+        stage.mkdir()
+        source=stage/SOURCE_FILES[role]
+        shutil.copyfile(sources/source.name,source)
+        output=stage/(role+".exe")
+        env=runner_budget.child_environment(slots)
+        for key in ("PYTHONPATH","PYTHONHOME"):
+            env.pop(key,None)
+        env.update(TEMP=str(stage),TMP=str(stage),TMPDIR=str(stage),PYTHONDONTWRITEBYTECODE="1")
+        args=[sys.executable,"-B",str(shipping/native.HELPER),"_export-direct","--source",str(source),
+              "--output",str(output),"--dxc",str(dxc)]
+        if role=="wormhole":
+            args.extend(["--template",str(template),"--build",str(stage/"build")])
+        owner.call("theta/"+role,family,args,cwd=shipping,env=env,phase="build")
+        return role,output
+
+    try:
+        tasks=[("theta/"+role,"theta",partial(export,role)) for role in roles]
+        report=runner_budget.run_independent_owned(tasks,owner=owner,total=runner_budget.hosted_build_slots())
+        paths=dict(report.require_success())
+        need(set(paths)==set(roles),"incomplete direct export pair")
+        images={role:path.read_bytes() for role,path in paths.items()}
+        need(native.direct_payload("generation11",images["generation11"])[0]==
+             (paths["generation11"].with_suffix(".export")/"film.nwp").read_bytes(),
+             "direct film differs from its ordinary package")
+    except BaseException:
+        print("Theta direct export failed, retaining private scratch",scratch,flush=True)
+        raise
+    else:
+        shutil.rmtree(scratch)
+        return images
 
 
 def generation11_program(source, model, version):

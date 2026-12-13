@@ -900,7 +900,11 @@ def export_direct(source,output,template,build,dxc):
         return theta_film_native.export_generation11(source,output,dxc)
     need(template is not None and template.is_file() and build is not None,"ordinary direct template and build required")
     settings=nw05_export.ExportSettings(byte_ceiling=None,player_template=str(template),specialized_build_root=str(build))
-    with nw05_export.bounded_ci_native_build():
+    jobs=nw05_export.CI_NATIVE_BUILD_JOBS
+    if source.stem=="wormhole":
+        from ci.runner_budget import build_slots
+        jobs=min(jobs,build_slots())
+    with nw05_export.bounded_ci_native_build(jobs):
         result=nw05_export.export_graph(source,output.with_suffix(".export"),settings=settings,dxc_executable=str(dxc))
     artifact=result.artifacts[nwp.COMMON_PROFILE_ID]
     need(type(artifact.executable_bytes) is bytes and artifact.executable_bytes,"ordinary direct executable missing")
@@ -1033,13 +1037,19 @@ def produce(root,sdk,ident,cfg,dest,work,freeze,*,dxc,slug=rs.BUNT_FIXTURE,reade
                 template=runtime/"staging/procedural_image_player/nw_procedural_image_player.exe"
                 need(template.is_file() and not template.is_symlink(),"missing ordinary direct player template")
                 image_folder=private/"direct";image_folder.mkdir()
-                env={k:v for k,v in os.environ.items() if k not in ("PYTHONPATH","PYTHONHOME")}
-                env["PYTHONDONTWRITEBYTECODE"]="1"
-                for role,source in case.sources.items():
-                    subprocess.run([sys.executable,"-B",str(shipping/HELPER),"_export-direct","--source",str(sources/source),
-                        "--output",str(image_folder/(role+".exe")),"--template",str(template),"--build",str(private/"direct-build"),
-                        "--dxc",str(dxc)],cwd=shipping,env=env,check=True,timeout=360)
-                images={role:(image_folder/(role+".exe")).read_bytes() for role in case.sources}
+                if slug=="theta":
+                    import theta_film_native
+                    images=theta_film_native.direct_exports(shipping,sources,dxc,template=template)
+                    for role,image in images.items():(image_folder/(role+".exe")).write_bytes(image)
+                else:
+                    # Bunt's three specialized exports reuse one mutable build tree.
+                    env={k:v for k,v in os.environ.items() if k not in ("PYTHONPATH","PYTHONHOME")}
+                    env["PYTHONDONTWRITEBYTECODE"]="1"
+                    for role,source in case.sources.items():
+                        subprocess.run([sys.executable,"-B",str(shipping/HELPER),"_export-direct","--source",str(sources/source),
+                            "--output",str(image_folder/(role+".exe")),"--template",str(template),"--build",str(private/"direct-build"),
+                            "--dxc",str(dxc)],cwd=shipping,env=env,check=True,timeout=360)
+                    images={role:(image_folder/(role+".exe")).read_bytes() for role in case.sources}
                 programs=shipping_programs(shipping,sources,image_folder,slug)
                 direct=program_receipt(programs,images,roles=case.sources)
                 need({k:v["source_sha256"] for k,v in direct.items()}==frozen["direct_source_sha256"],
