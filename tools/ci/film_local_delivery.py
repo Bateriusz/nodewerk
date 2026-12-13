@@ -1,0 +1,950 @@
+"""Authenticated film-local inputs, offline Windows setup and independent Linux reopening."""
+from __future__ import annotations
+
+import argparse
+from contextlib import contextmanager
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT/"tools"),str(ROOT/"tools/ci")]
+import candidate_receipt as service
+import film_local as local
+from film_local import need, sha, exact, read, save, remaining, shared
+import production_distribution as production
+from ci import runner_budget
+
+REPOSITORY = "Bateriusz/nodewerk"
+WORKFLOW = ".github/workflows/rtx-artifacts.yml"
+DISTRIBUTION = ".github/workflows/production.yml"
+INPUT = ROOT / "build/film-local-inputs"
+PACKET = ROOT / "build/film-local-packet"
+PUBLISHED = "Publish one independently verified three-resolution demo"
+PLANNED = "Plan enrolled shipping demos at all three extents"
+ATTACHMENTS = ("receipt.json", "FHD/film.nwp", "FHD/nodewerk-player.exe", "FHD/composition.json")
+PRODUCTION_PLAN = "production-plan.json"
+NATIVE_RETIRE_SECONDS = 20
+PROBE_STREAM_BYTES = 64 * 1024
+
+
+def phase(name):
+    print("START film-local",name, flush=True)
+    return time.monotonic()
+
+
+def stop(name, started, end):
+    remaining(end)
+    elapsed = time.monotonic()-started
+    print(f"END film-local {name} seconds={elapsed:.3f}",flush=True)
+    return elapsed
+
+
+def native_owner(deadline, command_limit=float("inf"), *, clock=time.monotonic):
+    work = deadline - NATIVE_RETIRE_SECONDS - clock()
+    cap = min(work, command_limit)
+    return runner_budget.OwnedBuilds(work, cap, cap, NATIVE_RETIRE_SECONDS,
+                                     clock=clock, hard_end=deadline)
+
+
+def setup_probe(owner, family, label, argv, *, cwd, timeout):
+    stdout, stderr = bytearray(), bytearray()
+
+    def collect(stream, chunk):
+        need(len(stream) + len(chunk) <= PROBE_STREAM_BYTES, "setup probe output exceeds capture bound")
+        stream.extend(chunk)
+
+    args = list(map(str, argv))
+    result = owner.call(f"film-local/setup/{label}", family, args, cwd=cwd,
+                        env=runner_budget.child_environment(1), phase="source", timeout=timeout,
+                        emit=lambda chunk: collect(stdout, chunk), emit_stderr=lambda chunk: collect(stderr, chunk))
+    return subprocess.CompletedProcess(args, result.returncode, stdout.decode(), stderr.decode())
+
+
+@contextmanager
+def handoff_scratch(owns_children):
+    if not owns_children:
+        with tempfile.TemporaryDirectory(prefix="nw114-") as directory:
+            yield Path(directory).resolve()
+        return
+    scratch = production.owned_scratch_root(tempfile.mkdtemp(prefix="nw114-"))
+    try:
+        yield scratch
+    except BaseException:
+        print(f"Film-local owned work failed; retaining scratch: {scratch}", flush=True)
+        raise
+    else:
+        shutil.rmtree(scratch)
+
+
+def context(plan):
+    return dict(schema=local.SCHEMA,role="offline-handoff",repository=REPOSITORY,source=plan["revision"],
+                tree=plan["tree"], plan_id=plan["id"], workflow=WORKFLOW, run=os.environ["GITHUB_RUN_ID"],
+                attempt=os.environ["GITHUB_RUN_ATTEMPT"], pair=local.PAIR)
+
+
+def required_run(api, ctx, production_id=None, *, branch="main"):
+    push = production_id is not None
+    run,attempt = production_id if push else (ctx["run"],ctx["attempt"])
+    record = api.get("/actions/runs/"+run)
+    need(exact(record["id"],int(run)) and exact(record["run_attempt"],int(attempt))
+         and record["event"] == ("push" if push else "workflow_dispatch")
+         and record["path"] == (DISTRIBUTION if push else WORKFLOW)
+         and record["head_sha"] == ctx["source"] and record["head_branch"]==branch
+         and record["head_repository"]["full_name"]==record["repository"]["full_name"]==ctx["repository"]
+         and (not push or (record["status"]=="completed" and record["conclusion"]=="success")),
+         "unqualified workflow, source or attempt")
+    return record
+
+
+def require_publisher(jobs, run, name, step):
+    job, = [j for j in jobs if j["name"]==name]
+    publication, = [s for s in job["steps"] if s["name"]==step]
+    need(exact(job["run_id"],run["id"]) and exact(job["run_attempt"],run["run_attempt"])
+         and job["head_sha"]==run["head_sha"] and job["status"]==publication["status"]=="completed"
+         and job["conclusion"]==publication["conclusion"]=="success","missing qualified production publication")
+
+
+def artifact(run, artifacts, name):
+    created = service.time(run["run_started_at"])
+    record, = [a for a in artifacts if a["name"]==name and service.time(a["created_at"])>=created]
+    linked = record["workflow_run"]
+    need(created.tzinfo is not None and record["expired"] is False
+         and (run["status"]!="completed" or service.time(record["created_at"])<=service.time(run["updated_at"]))
+         and exact(linked["id"],run["id"]) and linked["head_sha"]==run["head_sha"]
+         and type(record["id"]) is int and record["id"]>0
+         and type(record["size_in_bytes"]) is int and 0<record["size_in_bytes"]<=512<<20
+         and service.DIGEST.fullmatch(record["digest"]),"expired or foreign artifact")
+    return dict(name=name,id=record["id"],bytes=record["size_in_bytes"],sha256=record["digest"][7:])
+
+
+def selected_production(api, ctx, identity, deadline):
+    remaining(deadline)
+    head = api.get("/git/commits/"+ctx["source"])
+    need(head["sha"]==ctx["source"] and head["tree"]["sha"]==ctx["tree"],"wrong source tree")
+    run = required_run(api,ctx,identity)
+    run_id, attempt = identity
+    jobs = api.all_items(f"/actions/runs/{run_id}/attempts/{attempt}/jobs","jobs")
+    require_publisher(jobs,run,"plan",PLANNED)
+    current = api.all_items(f"/actions/runs/{run_id}/artifacts","artifacts")
+    selected = [artifact(run,current,f"production-plan-{run_id}-{attempt}")]
+    for slug in local.SLUGS:
+        identifier = "sample."+slug
+        require_publisher(jobs,run,"demo-"+identifier+" / verify-and-publish",PUBLISHED)
+        name = f"demo-{production.artifact_key(identifier)}-FHD-QHD-UHD-{ctx['source']}-attempt-{attempt}"
+        selected.append(artifact(run,current,name))
+    need(len({r["id"] for r in selected})==5,"duplicate Production IDs")
+    remaining(deadline)
+    return selected
+
+
+def recheck(api,ctx,identity,deadline,*,selection=None):
+    if selection is not None and "pr" in selection:
+        candidate = service.verify_local_freshness(api,ctx["repository"],ctx["source"],selection)
+        required_run(api,ctx,branch=candidate["source_ref"].removeprefix("refs/heads/"))
+        head = api.get("/git/commits/"+ctx["source"])
+        need(head["sha"]==ctx["source"] and head["tree"]["sha"]==ctx["tree"],"wrong candidate tree")
+        # A PR candidate must include the current base. Otherwise its artifacts
+        # are not the prospective integrated content; rebase and requalify.
+        production.git(ROOT,"merge-base","--is-ancestor",candidate["base"],ctx["source"])
+        remaining(deadline)
+        return candidate
+    required_run(api,ctx,identity)
+    required_run(api,ctx)
+    need(api.get("/git/ref/heads/main")["object"]["sha"]==ctx["source"],"superseded main")
+    remaining(deadline)
+
+
+def download(api, item, scratch, deadline):
+    path = scratch / (str(item["id"])+".zip")
+    digest = hashlib.sha256()
+    start = phase("download "+item["name"])
+    with api.open(f"/actions/artifacts/{item['id']}/zip") as stream, path.open("xb") as output:
+        while block := stream.read(1<<20):
+            remaining(deadline)
+            need(output.tell()+len(block)<=item["bytes"], "oversize service download")
+            digest.update(block)
+            output.write(block)
+    need(path.stat().st_size==item["bytes"] and digest.hexdigest()==item["sha256"],"wrong service archive bytes")
+    dest = path.with_suffix("")
+    local.extract(path,dest,deadline)
+    stop("download "+item["name"],start,deadline)
+    return dest
+
+
+def attach(plan, slug, src, dest):
+    """Use only the authenticated publisher's bytes. Retain the original build-input state."""
+    from film_pe import embedded_package
+    target = production.selected(plan,"sample."+slug)
+    receipt = production.verify_delivery_inventory(plan,target,src,ROOT)
+    need(target["kind"]=="sample" and target["shipping_role"]==production.FILM_ROLE
+         and target["variant_roles"]==["common"], "unexpected demo role")
+    image = src / "FHD" / local.PLAYER
+    need(exact(receipt["profiles"]["FHD"],dict(role=production.FILM_ROLE,extent=[1920,1080],
+             shared_build="shared-film-build",inbox_imports=production.pe_imports(image)))
+         and embedded_package(image.read_bytes())==(src/"FHD/film.nwp").read_bytes(),
+         "FHD role or embedded package differs")
+    dest.mkdir()
+    (dest/"FHD").mkdir()
+    for path in ATTACHMENTS:
+        shutil.copyfile(src/path,dest/path)
+    return demo_row(dest,slug,target)
+
+
+def demo_row(dest,slug,target):
+    entry, = [item for item in target["inputs"].values() if item["role"]=="graph"]
+    return local.demo(dest,slug,entry["blob"])
+
+
+def inputs(api,ctx,identity,scratch,dest,deadline):
+    start = phase("Production authentication")
+    recheck(api,ctx,identity,deadline)
+    records = selected_production(api,ctx,identity,deadline)
+    folder = download(api,records[0],scratch,deadline)
+    need([p.name for p in folder.iterdir()]==[PRODUCTION_PLAN],"ambiguous production plan")
+    plan = read(folder/PRODUCTION_PLAN)
+    run,attempt = identity
+    push = dict(GITHUB_REPOSITORY=ctx["repository"],GITHUB_SHA=ctx["source"],GITHUB_RUN_ID=run,
+                GITHUB_RUN_ATTEMPT=attempt,GITHUB_EVENT_NAME="push",GITHUB_REF="refs/heads/main")
+    production.validate_plan(plan,ROOT,environ=push)
+    dest.mkdir()
+    shutil.copyfile(folder/PRODUCTION_PLAN,dest/PRODUCTION_PLAN)
+    demos = []
+    for slug,item in zip(local.SLUGS,records[1:],strict=True):
+        demos.append(attach(plan,slug,download(api,item,scratch,deadline),dest/slug))
+    production_info = dict(run=run,attempt=attempt,plan_id=plan["id"],artifacts=records)
+    recheck(api,ctx,identity,deadline)
+    stop("Production authentication",start,deadline)
+    return {"production":production_info,"demos":demos}
+
+
+def verify_native_tools(folder, release):
+    """Treat generated compiler metadata as authoritative even without linker cache entries."""
+    from release_inputs import cache_entries
+    entries = cache_entries(folder)
+    need(entries["CMAKE_BUILD_TYPE"][1]=="Release" and entries["CMAKE_GENERATOR"][1]=="Ninja"
+         and sha(Path(entries["CMAKE_MAKE_PROGRAM"][1]))==release["tools"]["CMAKE_MAKE_PROGRAM"],
+         "foreign reader or probe toolchain")
+    compiler_file, = folder.glob("CMakeFiles/*/CMakeCXXCompiler.cmake")
+    compiler = compiler_file.read_text(encoding="utf-8")
+    cl, = re.findall(r'^set\(CMAKE_CXX_COMPILER "([^";]+)"\)$',compiler,re.M)
+    linkers = re.findall(r'^set\(CMAKE_(?:CXX_COMPILER_)?LINKER "([^";]+)"\)$',compiler,re.M)
+    linkers.extend(entries[k][1] for k in ("CMAKE_LINKER","CMAKE_CXX_COMPILER_LINKER") if k in entries)
+    candidates = [cl] + ([entries["CMAKE_CXX_COMPILER"][1]] if "CMAKE_CXX_COMPILER" in entries else [])
+    need(linkers and all(sha(Path(path))==release["tools"]["CMAKE_LINKER"] for path in linkers)
+         and all(sha(Path(path))==release["tools"]["CMAKE_CXX_COMPILER"] for path in candidates),
+         "wrong Release compiler or linker")
+    return entries
+
+
+def candidate_targets(ctx, slugs=local.SLUGS):
+    """The same registered sources, but only the four explicit FHD films."""
+    catalog = {t["id"]: t for t in production.catalog(ROOT,ctx["source"])}
+    targets = [catalog["sample."+slug] for slug in slugs]
+    need(all(t["kind"]=="sample" and t["shipping_role"]==production.FILM_ROLE
+             and t["variant_roles"]==["common"] for t in targets),"unexpected candidate film roles")
+    production.verify_checkout_sources(ROOT,targets)
+    return targets
+
+
+def candidate_receipt(ctx,candidate,target,toolchain):
+    return dict(version=1,role=service.LOCAL_PR_ROLE,state="unqualified-build-input",
+                scope=production.SCOPE,candidate=candidate,plan=ctx["plan_id"],target=target,
+                toolchain=toolchain,**{k:ctx[k] for k in ("source","tree","repository","run","attempt")})
+
+
+def require_candidate_worker(ctx, candidate):
+    import product_plan as pp
+
+    plan = shared.json_object(os.environ["PLAN"].encode())
+    pp.check(plan)
+    selection = plan["film_local"]
+    need(exact(ctx, context(plan)) and plan["delivery"] == "film-local"
+         and os.environ["GITHUB_REPOSITORY"] == REPOSITORY
+         and set(candidate) == {"role", "pr", "source_ref", "base"}
+         and candidate["role"] == service.LOCAL_PR_ROLE and candidate["pr"] == selection.get("pr")
+         and candidate["source_ref"] == selection.get("source_ref")
+         and shared.HEX40.fullmatch(candidate["base"]), "foreign film-local worker candidate")
+    production.git(ROOT, "merge-base", "--is-ancestor", candidate["base"], ctx["source"])
+
+
+def worker_record(folder, name):
+    member = production.members.member(folder, name)
+    with member.open("rb") as stream:
+        raw = stream.read((4 << 20) + 1)
+    need(len(raw) <= 4 << 20, "oversize film-local worker record")
+    return shared.json_object(raw)
+
+
+def worker_deadline(deadline):
+    need(type(deadline) in (float, int) and math.isfinite(deadline), "invalid film-local worker deadline")
+    return remaining(deadline)
+
+
+def export_candidate_worker(request):
+    from release_sample_delivery import toolchain
+    import nodewerkc
+    import nw03_compiler as compiler
+
+    folder = production.ordinary_root(request.parent.absolute())
+    need(request.name == "request.json", "unexpected film-local worker request path")
+    row = worker_record(folder, request.name)
+    need(set(row) == {"context", "candidate", "target", "helper_sha256", "deadline"}
+         and folder.name in local.SLUGS and row["target"] == "sample." + folder.name,
+         "invalid candidate export request")
+    worker_deadline(row["deadline"])
+    ctx, candidate = row["context"], row["candidate"]
+    require_candidate_worker(ctx, candidate)
+    info = read(INPUT / "inputs.json")
+    need(exact(info["context"], ctx) and exact(info["binding"]["production"], candidate),
+         "candidate input changed before owned export")
+    slug = folder.name
+    target, = candidate_targets(ctx, (slug,))
+    source_helper = production.members.member(folder.parent / "nw02-predecessor", "nw_graph_cli.exe")
+    need(os.environ.get("NW_CI_SHARED_DIGEST_HELPER") == str(source_helper)
+         and os.environ.get("NW_CI_SHARED_DIGEST_SHA256") == row["helper_sha256"] == sha(source_helper)
+         and os.environ.get("NW_CI_SHARED_DIGEST_SOURCE") == ctx["source"], "foreign shared export helper")
+    private = folder / "nw_graph_cli.exe"
+    shutil.copy2(source_helper, private)
+    out = INPUT / "production" / slug
+    out.mkdir()
+    production.stage_sources(ROOT, target, out)
+    dxc = Path(shutil.which("dxc.exe")).resolve(strict=True)
+    cfg = toolchain(ROOT, ctx["source"])
+
+    def run_export(argv, *, cwd, check):
+        need(cwd == ROOT and check and argv[:3] == [sys.executable, str(ROOT / "tools/nodewerkc.py"), "export"],
+             "unexpected ordinary export command")
+        need(nodewerkc.main(argv[2:]) == 0, "ordinary FHD export failed")
+
+    # The canonical digest probes and real editable closure run inside the
+    # same Job as the stock exporter and against the same private helper.
+    with compiler._verified_nw02_executable(private, folder, expected_hash=row["helper_sha256"]):
+        rows, facts = production.build_film(ROOT, ctx, target, out, folder, dxc,
+            profiles_to_build=(production.PROFILES[0],), shared_build=folder.parent / "shared-film-build",
+            run_export=run_export)
+    production.verify_build_facts(facts, ctx, ROOT)
+    record = dict(candidate_receipt(ctx, candidate, target, cfg), profiles=rows, build_facts=facts,
+                  files=production.inventory(out))
+    production.write_new(out, production.RECEIPT, production.encode(record))
+    need(sha(source_helper) == row["helper_sha256"], "shared export helper changed")
+    worker_deadline(row["deadline"])
+    production.write_new(folder, "result.json", production.encode(dict(row, receipt=sha(out / production.RECEIPT))))
+
+
+def build_candidate_films(ctx, selection, scratch, deadline):
+    from independent_builds import prepare_shared_digest_for_checkout
+
+    info = read(INPUT / "inputs.json")
+    candidate = info["binding"]["production"]
+    need(exact(info["context"], ctx) and candidate["pr"] == selection["pr"]
+         and candidate["source_ref"] == selection["source_ref"]
+         and set(info) == {"context", "binding", "seconds"}, "wrong candidate input stage")
+    require_candidate_worker(ctx, candidate)
+    dest = INPUT / "production"
+    dest.mkdir()
+    need(sys.platform == "win32", "candidate export requires hosted Windows")
+    owner = native_owner(deadline)
+    family = owner.family()
+    slots = runner_budget.hosted_build_slots()
+    env = runner_budget.child_environment(slots)
+    env["PYTHONUNBUFFERED"] = "1"
+    env.update(prepare_shared_digest_for_checkout(scratch, (120, NATIVE_RETIRE_SECONDS), ctx["source"], parent=owner))
+    helper_sha = env["NW_CI_SHARED_DIGEST_SHA256"]
+    demos = []
+    for slug, target in zip(local.SLUGS, candidate_targets(ctx), strict=True):
+        started = phase("candidate FHD " + slug)
+        folder = scratch / slug
+        folder.mkdir()
+        row = dict(context=ctx, candidate=candidate, target=target["id"], helper_sha256=helper_sha,
+                   deadline=owner.work_end)
+        request = folder / "request.json"
+        production.write_new(folder, request.name, production.encode(row))
+        owner.call(f"film-local/FHD/{slug}", family, worker_command("export-candidate", request),
+                   cwd=ROOT, env=env, phase="build")
+        out = production.ordinary_root(dest / slug)
+        receipt = sha(out / production.RECEIPT)
+        need(exact(worker_record(folder, "result.json"), dict(row, receipt=receipt)),
+             "foreign or incomplete owned export result")
+        demos.append(demo_row(out, slug, target))
+        stop("candidate FHD " + slug, started, owner.work_end)
+    info["binding"]["demos"] = demos
+    info["files"] = local.files(dest, local.INDEX, owner.work_end)
+    save(INPUT / "inputs.json", info)
+
+
+def verify_candidate_film(ctx, candidate, folder, target, deadline, *, sampled_allowance=900):
+    from release_sample_delivery import toolchain
+
+    started = phase("independent FHD " + target["slug"])
+    folder = production.ordinary_root(folder)
+    record = read(folder / production.RECEIPT)
+    expected = candidate_receipt(ctx, candidate, target, toolchain(ROOT, ctx["source"]))
+    need(set(record) == {*expected, "profiles", "build_facts", "files"}
+         and exact({k: record[k] for k in expected}, expected), "wrong candidate film receipt")
+    files = production.inventory(folder, excluded=(production.RECEIPT,))
+    names = {"source/" + entry["name"] for entry in target["inputs"].values()}
+    names.update(path for path in ATTACHMENTS if path != production.RECEIPT)
+    need(set(files) == names and exact(files, record["files"]), "open or changed candidate film")
+    production.verify_sources(ROOT, target, folder)
+    production.verify_build_facts(record["build_facts"], ctx, ROOT)
+    need(set(record["profiles"]) == {"FHD"}, "candidate must contain only FHD")
+    proof = production.verify_film(target, folder, production.PROFILES[0], record["profiles"]["FHD"],
+                                   sampled_remaining=min(sampled_allowance, remaining(deadline)), expires=deadline)
+    demo = demo_row(folder, target["slug"], target)
+    stop("independent FHD " + target["slug"], started, deadline)
+    return demo, proof
+
+
+def verify_candidate_films(ctx, candidate, root, deadline):
+    """Reopen candidate films directly for offline exact-source inspection."""
+    need({p.name for p in root.iterdir()} == set(local.SLUGS), "wrong candidate film inventory")
+    demos = [verify_candidate_film(ctx, candidate, root / target["slug"], target, deadline)[0]
+             for target in candidate_targets(ctx)]
+    return {"production": candidate, "demos": demos}
+
+
+def worker_command(mode, request):
+    return [sys.executable, "-u", str(Path(__file__).resolve()), mode, "--request", str(request)]
+
+
+def version_rule_hashes(root):
+    # This JSON has no eol attribute. Accept only the two exact checkouts of
+    # the tracked blob (the Windows bootstrap hashes the raw active file).
+    raw = production.git(root,"show","HEAD:tools/nw01/tool-version-identities.json")
+    return {shared.digest(raw),shared.digest(raw.replace(b"\n",b"\r\n"))}
+
+
+def build_tools(scratch, revision, deadline):
+    """Build only the normal Release helper, fixed headers, reader and enumeration probe."""
+    import common_reader_transfer as reader
+    import focused_native_setup as focused
+    import nw03_compiler as compiler
+    import release_inputs
+    from ci.native_budget import host_sample
+    from functools import partial
+
+    start = phase("Release setup")
+    owner = native_owner(min(deadline, start + 480), 360)
+    probe_command = partial(setup_probe, owner, owner.family())
+    host = host_sample()
+    slots = runner_budget.hosted_build_slots()
+    bootstrap = Path(os.environ["RUNNER_TEMP"])/"nw01-bootstrap-provenance.json"
+    dxc = Path(shutil.which("dxc.exe")).resolve()
+    tools = local.native.toolchain(ROOT, bootstrap, dxc, revision, probe=probe_command)
+    runtime, probe, studio = (scratch/name for name in ("runtime","probe","studio"))
+    toolchain = ROOT/"cmake/toolchains/msvc-x64.cmake"
+
+    def compile_target(label, directory, configure, targets, count, family):
+        env = runner_budget.child_environment(count)
+        for step,argv in (("configure",configure),("build",["--build",directory,"--target",*targets,"--parallel",count])):
+            owner.call(f"{label}/{step}", family, ["cmake", *map(str, argv)], cwd=ROOT, env=env, phase=step)
+
+    def runtime_reader_build(count, family):
+        compile_target("runtime-reader/runtime",runtime,["--preset","nw07-release","-B",runtime,"-DNW_ENFORCE_PINNED_TOOLCHAIN=ON"],
+                       ["nw_graph_cli","nw_offline_shaders","nw_offline_display_shader"],count,family)
+        # Studio only needs the already retired runtime tree, not the probe.
+        compile_target("runtime-reader/reader",studio,["-S",ROOT/"src/studio","-B",studio,"-G","Ninja",
+                       "-DCMAKE_BUILD_TYPE=Release","-DNW_BUILD_PROFILE=release","-DNW_CI_FAST_BUILD=OFF",
+                       "-DNW_ENABLE_DLSS=OFF","-DCMAKE_TOOLCHAIN_FILE="+str(toolchain),"-DNW_STUDIO_ROOT="+str(ROOT),
+                       "-DNW_STUDIO_RUNTIME_BUILD_DIR="+str(runtime)],["nodewerk-studio-preview"],count,family)
+
+    def probe_build(count, family):
+        compile_target("probe",probe,["-S",ROOT/"src/nw11","-B",probe,"-G","Ninja","-DCMAKE_BUILD_TYPE=Release",
+                       "-DCMAKE_CXX_COMPILER="+shutil.which("cl.exe")],["nw11_capability_probe"],count,family)
+
+    tasks = (("runtime-reader", "runtime-reader", runtime_reader_build), ("probe", "probe", probe_build))
+    runner_budget.run_independent_owned(tasks, owner=owner, total=slots).require_success()
+    release = release_inputs.configuration(runtime)
+    verify_native_tools(probe,release)
+    entries = verify_native_tools(studio,release)
+    need(all(entries[k][1]==v for k,v in {"NW_BUILD_PROFILE":"release","NW_CI_FAST_BUILD":"OFF",
+         "NW_ENABLE_DLSS":"OFF","NW_ACTIVE_TOOLCHAIN_ID":"msvc-ltcg"}.items()),"wrong Studio profile")
+    executables = {local.device.READER:studio/local.device.READER,local.PROBE:probe/local.PROBE}
+    helper = runtime/"nw_graph_cli.exe"
+    active = {k:dict(path=str(path),sha256=sha(path)) for k,path in {
+          "reader":executables[local.device.READER],"nw02":helper,"dxc":dxc,
+          **{n:dxc.with_name(n) for n in focused.DXC_FILES[1:]}}.items()}
+    focused.recorded_tools({"tools":active},tools)
+    with compiler._verified_nw02_executable(helper,runtime,expected_hash=active["nw02"]["sha256"],
+                                          command=probe_command):
+        remaining(owner.work_end)
+    facts = dict(release=release,bootstrap=tools["bootstrap_sha256"],tools=reader.comparable_tools(tools),
+                 helper=sha(helper),headers={n:sha(runtime/"shaders/generated"/n) for n in focused.RUNTIME_HEADERS},
+                 overlay={n:sha(studio/"generated/nw08-authoring-runtime"/n) for n in ("package_player.cpp","package_player.h")},
+                 slots=slots,cpus=host.logical_cpus,ram=host.ram_total_bytes,available=host.ram_available_bytes,
+                 objects=reader.source_objects(focused.tracked_inputs((local.source.SOURCE,))))
+    facts["setup_seconds"] = stop("Release setup",start,owner.work_end)
+    return executables,active,facts
+
+
+def prepare(scratch,tools,pair,deadline):
+    import debris_retained_geometry as guard
+    start = phase("prepare two ordinary packages")
+    owner = native_owner(min(deadline, start + 120), 100)
+    work = guard.Deadline(owner.work_end, "observer preparation")
+    pair.mkdir()
+    (pair/"end-gallery.nwgraph").write_bytes(production.git(ROOT,"show","HEAD:"+local.source.SOURCE))
+    request = scratch/"prepare.json"
+    save(request,dict(output=str(pair),tools=tools,deadline=work.expires))
+    env = runner_budget.child_environment(runner_budget.hosted_build_slots())
+    env.update(PYTHONUNBUFFERED="1", PYTHONPATH=os.pathsep.join(map(str,(ROOT/"tools",ROOT/"tools/ci"))))
+    command = [sys.executable, ROOT/"tools/ci/nw45_point_shadow_native.py", "prepare", request]
+    owner.call("film-local/prepare", owner.family(), list(map(str, command)), cwd=ROOT, env=env, phase="build")
+    guard.verify_tools(tools,work)
+    return stop("prepare two ordinary packages",start,work.expires)
+
+
+def pair_replay(pair, deadline, *, archive=None):
+    """Fresh five-source Linux replay of all eight actual slots. No hosted-device predicates."""
+    import nw45_point_shadow_native as gallery
+    live = (ROOT/local.source.SOURCE).read_bytes()
+    variants = local.source.reduced_sources(live)
+    oracle = gallery.encoded(gallery.reference(variants))
+    need((pair/"end-gallery.nwgraph").read_bytes()==live and (pair/"oracle.json").read_bytes()==oracle
+         and exact(read(pair/"prepared.json"), dict(producer_compiles=5,expected_compiles=5,
+                         compared_slots=8,oracle_sha256=shared.digest(oracle))),"gallery authority differs")
+    cache,models = {},[]
+    with gallery.SolidSurfaceReplay(archive=archive,expires=deadline) as replay:
+        for arm in local.pixels.ARMS:
+            remaining(deadline)
+            directory = pair/arm
+            path = directory/(arm+".nwgraph")
+            need(path.read_bytes()==variants[arm],"wrong source arm")
+            roles = gallery.observer_roles(path)
+            model = gallery.verify_observer((directory/"scene.nwp").read_bytes(),*roles)
+            models.append(model)
+            rows = []
+            for slot,(shader,actual) in enumerate(zip(roles[3][5],model.shaders,strict=True),1):
+                ordinal = cache.setdefault(gallery.role_key(shader),len(cache))
+                args = dict(hlsl=shader.hlsl,slot=ordinal,actual_dxil=actual.blob)
+                checked = (replay.verify_layered_compositor(**args) if shader.entry_point=="FilmCompose"
+                           else replay.verify(**args,entry_point=shader.entry_point))
+                rows.append(gallery.role_record(slot,shader,actual.blob,checked["canonical_ir_sha256"]))
+            need(exact(gallery.read_records(directory/"programs.json"),rows),"source-selected role mismatch")
+        metrics = replay.metrics()
+    gallery.compare_packages(*models)
+    need(metrics["distinct_compiles"]==5 and metrics["matched_slots"]==8,"incomplete role replay")
+    remaining(deadline)
+    print("END film-local Linux replay 5 fresh programs, 8 actual slots",flush=True)
+    return metrics
+
+
+def imports(packet,slugs=local.SLUGS):
+    names = ["bin/"+local.device.READER,"bin/"+local.PROBE,
+             *(f"production/{s}/FHD/{local.PLAYER}" for s in slugs)]
+    return {name:production.pe_imports(packet/name) for name in names}
+
+
+def tracked():
+    return {"run-local.ps1":"tools/run-local.ps1",**{"tools/"+p:"tools/"+p for p in local.HELPERS}}
+
+
+def stage_helpers(packet,scratch,revision,end):
+    import nw11_pack_python_runtime as runtime
+    for target,source in tracked().items():
+        shared.copy_member(packet,target,shared.source_bytes(ROOT,revision,source))
+    archive = scratch/"runtime.zip"
+    packed = runtime.pack(Path(sys.base_prefix),archive)
+    local.extract(archive,packet/"python",end)
+    items = local.files(packet/"python",local.INDEX,end)
+    need(len(items)==packed["file_count"],"runtime packing differs")
+    return dict(packed,manifest=production.digest(items))
+
+
+def powershell():
+    return Path(os.environ["SystemRoot"])/"System32/WindowsPowerShell/v1.0/powershell.exe"
+
+
+def smoke(packet, scratch, deadline):
+    owner = native_owner(deadline, 120)
+    path = scratch/"sealed release with spaces"
+    shutil.copytree(packet,path)
+    anchors = {"index":sha(packet/local.INDEX),"launcher":sha(packet/"run-local.ps1")}
+    command = [powershell(),"-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",
+               path/"run-local.ps1","-ExpectedIndex",anchors["index"],"-ExpectedArchive","0"*64,"-VerifyOnly"]
+    env = {k:v for k,v in os.environ.items() if k.upper() in
+           ("SYSTEMROOT","WINDIR","TEMP","TMP","SYSTEMDRIVE","COMSPEC","USERPROFILE","LOCALAPPDATA","APPDATA")}
+    env["PATH"] = str(powershell().parent)+os.pathsep+str(Path(os.environ["SystemRoot"])/"System32")
+    owner.call("film-local/verify-only", owner.family(), list(map(str, command)), cwd=path, env=env, phase="build")
+    need(sha(path/local.INDEX)==anchors["index"] and
+         exact(local.files(path,local.INDEX,owner.work_end),read(packet/local.INDEX)["files"]),"smoked files changed")
+    return anchors
+
+
+def build(ctx,scratch,deadline):
+    need(sys.platform=="win32" and sys.version_info[:2]==(3,12),"Windows Python 3.12 required")
+    info = read(INPUT/"inputs.json")
+    need(exact(info["context"],ctx),"wrong authenticated input stage")
+    packet = scratch/"packet"
+    packet.mkdir()
+    executables,tools,facts = build_tools(scratch,ctx["source"],deadline)
+    facts["observer_seconds"] = prepare(scratch,tools,packet/"pair",deadline)
+    start = phase("stage, close and smoke packet")
+    end = min(start+160,deadline)
+    facts["transfer_seconds"] = info["seconds"]
+    (packet/"bin").mkdir()
+    for name,file in executables.items():
+        shutil.copyfile(file,packet/"bin"/name)
+    shutil.copytree(INPUT/"production",packet/"production")
+    need(exact(local.files(packet/"production",local.INDEX,end),info["files"]),"staged Production input changed")
+    facts["imports"] = imports(packet)
+    facts["python"] = stage_helpers(packet,scratch,ctx["source"],end)
+    (packet/"provenance").mkdir()
+    save(packet/"provenance/build.json",facts)
+    doc = dict(ctx,**info["binding"],files=local.files(packet,local.INDEX,end),
+               build=sha(packet/"provenance/build.json"))
+    save(packet/local.INDEX,doc)
+    anchors = smoke(packet,scratch,end)
+    need(not PACKET.exists(),"refusing reused handoff directory")
+    shutil.copytree(packet,PACKET)
+    need(exact(local.files(PACKET,local.INDEX,end),doc["files"]) and sha(PACKET/local.INDEX)==anchors["index"],
+         "post-smoke packet changed")
+    stop("stage, close and smoke packet",start,end)
+    return anchors
+
+
+def verify_build(packet, facts, deadline):
+    import common_reader_transfer as reader
+    import focused_native_setup as focused
+    import nw08_authoring_runtime_overlay as overlay
+    import nw11_pack_python_runtime as runtime
+    import release_inputs
+    need(set(facts)=={"release","bootstrap","tools","helper","headers","overlay","slots","cpus","ram","available",
+                      "objects","setup_seconds","observer_seconds","transfer_seconds","imports","python"},
+         "wrong Release build facts")
+    need(facts["objects"]==reader.source_objects(focused.tracked_inputs((local.source.SOURCE,)))
+         and exact(facts["imports"],imports(packet)), "unbound build source or PE imports")
+    need(all(type(facts[k]) is int and facts[k]>0 for k in ("slots","cpus","ram","available"))
+         and all(type(facts[k]) in (int,float) and 0<facts[k]<=cap for k,cap in
+             (("setup_seconds",460),("observer_seconds",100),("transfer_seconds",160))),
+         "invalid allocation or build deadline")
+    need(set(facts["headers"])==set(focused.RUNTIME_HEADERS)
+         and all(shared.HEX64.fullmatch(v) for v in (facts["bootstrap"],facts["helper"],*facts["headers"].values())),
+         "unmeasured runtime or helper inputs")
+    with tempfile.TemporaryDirectory() as name:
+        dest = Path(name)
+        overlay.generate(ROOT,dest)
+        need(facts["overlay"]=={k:sha(dest/k) for k in ("package_player.cpp","package_player.h")},
+             "generated authoring overlay differs from source")
+    release = facts["release"]
+    need(set(release)=={"effective","tools"} and all(release["effective"].get(k)==v for k,v in
+         {**release_inputs.EXPECTED,"NW_CI_FAST_BUILD":"OFF"}.items()),"wrong production configure")
+    binaries = release["tools"]
+    tools = facts["tools"]
+    need(set(tools)=={"dxc_banner","windows_sdk_version","identity_rules_sha256","files"}
+         and set(tools["files"])=={"cmake.exe","ninja.exe","clang-cl.exe","lld-link.exe",*focused.DXC_FILES}
+         and set(binaries)=={"CMAKE_CXX_COMPILER","CMAKE_LINKER","CMAKE_MAKE_PROGRAM","CMAKE_TOOLCHAIN_FILE","NW_DXC_EXECUTABLE"}
+         and all(shared.HEX64.fullmatch(v) for v in (*binaries.values(),*tools["files"].values()))
+         and tools["identity_rules_sha256"] in version_rule_hashes(ROOT)
+         and tools["files"]["ninja.exe"]==binaries["CMAKE_MAKE_PROGRAM"]
+         and tools["files"]["dxc.exe"]==binaries["NW_DXC_EXECUTABLE"]
+         and binaries["CMAKE_TOOLCHAIN_FILE"]==sha(ROOT/"cmake/toolchains/msvc-x64.cmake"),
+         "unverified release tools")
+    version = read(ROOT/"tools/nw01/tool-version-identities.json")["dxc"]["1.8.2407"]["reported_banner"]
+    need(tools["dxc_banner"]==version+" (416fab6b5); dxil.dll: 1.8(101.8.2407.12)" and
+         re.fullmatch(r"10[.]0[.][0-9]+[.]0",tools["windows_sdk_version"]), "unqualified toolchain")
+    python = packet/"python"
+    items = local.files(python,local.INDEX,deadline)
+    summary = facts["python"]
+    need(set(summary)=={"manifest","format","version","python_version","file_count","archive_bytes"}
+         and summary["format"]=="nw11-python-runtime" and exact(summary["version"],1)
+         and re.fullmatch(r"3[.]12[.][0-9]+",summary["python_version"])
+         and exact(summary["file_count"],len(items)) and summary["manifest"]==production.digest(items)
+         and set(runtime._files(python))=={python/item["path"] for item in items},
+         "wrong isolated Python runtime closure")
+
+
+def verify_packet_metadata(packet,ctx,binding,production_root,anchors,deadline):
+    doc = local.verify(packet,anchors["index"],deadline)
+    need(sha(packet/"run-local.ps1")==anchors["launcher"]
+         and exact({k:doc[k] for k in ctx},ctx)
+         and exact({k:doc[k] for k in binding},binding), "wrong authenticated inputs")
+    expected = {"bin/"+local.device.READER,"bin/"+local.PROBE,"provenance/build.json",*tracked(),
+                "pair/end-gallery.nwgraph","pair/oracle.json","pair/prepared.json"}
+    for arm in local.pixels.ARMS:
+        expected.update(f"pair/{arm}/{name}" for name in (arm+".nwgraph","scene.nwp","programs.json"))
+    for path in local.files(production_root,local.INDEX,deadline):
+        key = "production/"+path["path"]
+        need(sha(packet/key)==path["sha256"],"different Production material")
+        expected.add(key)
+    expected.update("python/"+r["path"] for r in local.files(packet/"python",local.INDEX,deadline))
+    need({r["path"] for r in doc["files"]}==expected,"open packet membership")
+    for path,tracked_path in tracked().items():
+        remaining(deadline)
+        need((packet/path).read_bytes()==shared.source_bytes(ROOT,ctx["source"],tracked_path),
+             "collector or launcher bytes differ from Git: "+path)
+    verify_build(packet,read(packet/"provenance/build.json"),deadline)
+
+
+def verify_packet(packet, ctx, binding, production_root, anchors, deadline):
+    verify_packet_metadata(packet, ctx, binding, production_root, anchors, deadline)
+    pair_replay(packet / "pair", deadline)
+
+
+def gallery_inputs(doc):
+    return [dict(row, path=row["path"].removeprefix("pair/")) for row in doc["files"]
+            if row["path"].startswith("pair/")]
+
+
+def verify_candidate_worker(request):
+    import nw03_compiler as compiler
+    from retained_sampling_shader_verify import account_sampled_replay
+    from solid_surface_shader_verify import shared_replay_archive
+
+    need(sys.platform == "linux" and os.getpgrp() == os.getpid(), "unowned film-local verifier")
+    folder = production.ordinary_root(request.parent.absolute())
+    need(request.name == "request.json", "unexpected film-local worker request path")
+    row = worker_record(folder, request.name)
+    need(set(row) == {"context", "candidate", "target", "role", "artifact", "index", "input", "helper_sha256",
+                      "deadline", "sampled_allowance"} and folder.name == row["target"]
+         and (row["role"], row["target"]) in {("gallery", "gallery"), *(("FHD", slug) for slug in local.SLUGS)}
+         and service.ACTION_ID.fullmatch(row["artifact"]) and shared.HEX64.fullmatch(row["index"])
+         and type(row["sampled_allowance"]) in (int, float) and math.isfinite(row["sampled_allowance"])
+         and row["sampled_allowance"] > 0, "invalid verifier worker request")
+    deadline = row["deadline"]
+    worker_deadline(deadline)
+    ctx, candidate = row["context"], row["candidate"]
+    require_candidate_worker(ctx, candidate)
+    packet = production.ordinary_root(folder.parent.parent / row["artifact"])
+    index = production.members.member(packet, local.INDEX)
+    doc = worker_record(packet, local.INDEX)
+    need(sha(index) == row["index"] and exact({key: doc[key] for key in ctx}, ctx)
+         and exact(doc["production"], candidate) and exact(doc["pair"], local.PAIR),
+         "foreign verifier packet index")
+    helper = production.members.member(folder, "nw_graph_cli")
+    cache = folder.parent / "replay-dxc" / "official.tar.gz"
+    accounts = [folder.parent / slug / "sampled-clock.json" for slug in local.SLUGS]
+    with compiler._verified_nw02_executable(helper, folder, expected_hash=row["helper_sha256"]), \
+            shared_replay_archive(cache, owned_group=True), account_sampled_replay(folder / "sampled-clock.json", accounts):
+        if row["role"] == "gallery":
+            pair = packet / "pair"
+            entries = gallery_inputs(doc)
+            need(row["input"] == production.digest(entries)
+                 and exact(local.files(pair, local.INDEX, deadline), entries), "changed gallery inputs")
+            observed = pair_replay(pair, deadline)
+            demo = None
+        else:
+            slug = row["target"]
+            target, = candidate_targets(ctx, (slug,))
+            out = production.ordinary_root(packet / "production" / slug)
+            receipt = production.members.member(out, production.RECEIPT)
+            need(sha(receipt) == row["input"], "changed candidate receipt")
+            demo, observed = verify_candidate_film(ctx, candidate, out, target, deadline,
+                                                   sampled_allowance=row["sampled_allowance"])
+            need(sha(receipt) == row["input"], "candidate receipt changed during replay")
+    need(sha(index) == row["index"], "packet index changed during replay")
+    worker_deadline(deadline)
+    production.write_new(folder, "result.json", production.encode(dict(row, demo=demo, proof=observed)))
+
+
+def check_worker_result(folder, row, accounts):
+    from retained_sampling_shader_verify import sampled_usage
+
+    result = worker_record(folder, "result.json")
+    need(set(result) == {*row, "demo", "proof"} and exact({key: result[key] for key in row}, row),
+         "foreign or incomplete film-local verifier result")
+    proof = result["proof"]
+    if row["role"] == "gallery":
+        need(result["demo"] is None and isinstance(proof, dict)
+             and proof.get("distinct_compiles") == 5 and proof.get("matched_slots") == 8,
+             "incomplete gallery verifier result")
+    else:
+        demo = result["demo"]
+        need(isinstance(demo, dict) and demo.get("target") == "sample." + row["target"]
+             and demo.get("receipt") == row["input"], "wrong FHD verifier result")
+        sampled = None if proof is None else (
+            proof.get(production.RETAINED_SAMPLING_PROGRAMS) if production.POINT_SHADOW_PROGRAMS in proof else
+            None if proof.get("format") == "nodewerk.point-shadow-program-replay" else proof)
+        account = folder / "sampled-clock.json"
+        need(account in accounts, "unknown candidate replay clock")
+        if sampled is None:
+            need(not account.exists(), "unexpected candidate replay clock")
+        else:
+            spent, active = sampled_usage([account])
+            need(account.is_file() and not active and spent == sampled["seconds"], "unbound candidate replay clock")
+    return result["demo"]
+
+
+def verify_candidate_packet(ctx, candidate, packet, anchors, scratch, end):
+    import nw03_compiler as compiler
+    from ci.linux_owned import Command, LinuxOwner
+    from retained_sampling_shader_verify import check_sampled_usage
+
+    need(sys.platform == "linux" and os.environ.get("GITHUB_ACTIONS") == "true",
+         "owned film-local verification requires hosted Linux")
+    require_candidate_worker(ctx, candidate)
+    packet_deadline, film_deadline = end - NATIVE_RETIRE_SECONDS, end - 260
+    doc = local.verify(packet, anchors["index"], packet_deadline)
+    need(exact({k: doc[k] for k in ctx}, ctx) and exact(doc["production"], candidate)
+         and packet == scratch / anchors["id"], "wrong candidate packet identity")
+    product_root = packet / "production"
+    need({p.name for p in product_root.iterdir()} == set(local.SLUGS), "wrong candidate film inventory")
+    owner = LinuxOwner(remaining(packet_deadline), NATIVE_RETIRE_SECONDS, hard_end=end)
+    sampled_allowance = remaining(film_deadline)
+    work = scratch / "candidate-verifier"
+    work.mkdir()
+    helper_dir = work / "digest-helper"
+    helper_dir.mkdir()
+    helper = helper_dir / "nw_graph_cli"
+    cxx = compiler._nw02_digest_compiler()
+    need(cxx is not None, "independent Linux NW-02 compiler unavailable")
+    slots, ram = runner_budget.build_slots(), runner_budget.linux_available_memory()
+    workers = runner_budget.production_verifier_workers(slots, ram, len(local.SLUGS) + 1)
+    quota = max(1, slots // workers)
+    print(f"Film-local Linux verification: CPU={slots} available_RAM={ram} workers={workers} slots_per_worker={quota}",
+          flush=True)
+    owner.run([Command("film-local/verify-helper",
+                       [cxx, "-std=c++20", "-O2", *map(str, compiler._nw02_digest_sources()), "-o", str(helper)],
+                       helper_dir, runner_budget.child_environment(slots), 120, deadline=film_deadline)], workers=1)
+    helper_hash = sha(production.members.member(helper_dir, helper.name))
+    (work / "replay-dxc").mkdir()
+    accounts = [work / slug / "sampled-clock.json" for slug in local.SLUGS]
+    tasks = []
+    for slug in (*local.SLUGS, "gallery"):
+        gallery = slug == "gallery"
+        deadline = packet_deadline if gallery else film_deadline
+        input_hash = (production.digest(gallery_inputs(doc)) if gallery else
+                      sha(production.members.member(product_root / slug, production.RECEIPT)))
+        row = dict(context=ctx, candidate=candidate, target=slug, role="gallery" if gallery else "FHD",
+                   artifact=anchors["id"], index=anchors["index"], input=input_hash, helper_sha256=helper_hash,
+                   deadline=deadline, sampled_allowance=sampled_allowance)
+        folder = work / slug
+        folder.mkdir()
+        private = folder / helper.name
+        shutil.copyfile(helper, private)
+        private.chmod(0o500)
+        temporary = folder / "tmp"
+        temporary.mkdir()
+        env = runner_budget.child_environment(quota)
+        env.update(TMPDIR=str(temporary), TMP=str(temporary), TEMP=str(temporary),
+                   PYTHONDONTWRITEBYTECODE="1", PYTHONUNBUFFERED="1")
+        request = folder / "request.json"
+        production.write_new(folder, request.name, production.encode(row))
+
+        def finish(folder=folder, row=row):
+            return check_worker_result(folder, row, accounts)
+
+        tasks.append(Command("film-local/verify-" + slug, worker_command("verify-candidate", request),
+                             ROOT, env, remaining(deadline), finish, deadline))
+    results = owner.run(tasks, workers=workers, check=lambda: check_sampled_usage(accounts, allowance=sampled_allowance))
+    need(len(results) == len(tasks) and results[-1] is None and all(row is not None for row in results[:-1])
+         and sha(helper) == helper_hash, "incomplete verifier join")
+    binding = {"production": candidate, "demos": results[:-1]}
+    verify_packet_metadata(packet, ctx, binding, product_root, anchors, packet_deadline)
+
+
+def receive(api,ctx,identity,scratch,started,*,selection=None):
+    download_end = started+180
+    candidate = None
+    if selection is not None and "pr" in selection:
+        candidate = recheck(api,ctx,identity,download_end,selection=selection)
+    branch = candidate["source_ref"].removeprefix("refs/heads/") if candidate else "main"
+    packet_run = required_run(api,ctx,branch=branch)
+    items = api.all_items("/actions/runs/"+ctx["run"]+"/artifacts","artifacts")
+    record = artifact(packet_run,items,f"film-local-{ctx['source']}-{ctx['run']}-{ctx['attempt']}")
+    anchors = {key:os.environ["FILM_LOCAL_"+key.upper()] for key in ("id","archive","index","launcher")}
+    need(str(record["id"])==anchors["id"] and record["sha256"]==anchors["archive"]
+         and all(shared.HEX64.fullmatch(anchors[k]) for k in ("index","launcher")),"wrong uploaded packet")
+    packet = download(api,record,scratch,download_end)
+    if candidate is None:
+        production_root = scratch/"production"
+        binding = inputs(api,ctx,identity,scratch,production_root,download_end)
+        stage = phase("independent Linux packet verification")
+        end = min(started+420,stage+240)
+    else:
+        stage = phase("independent Linux packet verification")
+        end = min(started+1180,stage+1000)
+    api.expires = end
+    if candidate is None:
+        verify_packet(packet,ctx,binding,production_root,anchors,end-20)
+    else:
+        verify_candidate_packet(ctx, candidate, packet, anchors, scratch, end)
+    need(exact(recheck(api,ctx,identity,end,selection=selection),candidate),"candidate changed during verification")
+    stop("independent Linux packet verification",stage,end)
+    return anchors
+
+
+def dispatch(mode):
+    # No subprocess (including Git and the receiving DXC child) inherits the API token.
+    token = os.environ.pop("GH_TOKEN",None)
+    os.environ.pop("GITHUB_TOKEN",None)
+    start = phase(mode)
+    import product_plan as pp
+    plan = shared.json_object(os.environ["PLAN"].encode())
+    pp.check(plan)
+    ctx = context(plan)
+    selection = plan["film_local"]
+    need(plan["delivery"]=="film-local" and os.environ["GITHUB_REPOSITORY"]==REPOSITORY
+         and selection["targets"]==["sample."+slug for slug in local.SLUGS],"wrong authenticated scope")
+    is_candidate = "pr" in selection
+    identity = None if is_candidate else (selection["production_run"],selection["production_attempt"])
+    rechecking = os.environ.get("FILM_LOCAL_RECHECK")=="1"
+    end = start+(20 if rechecking else {"inputs":160,"build":760,"receive":180,"candidate-films":1180}[mode])
+    if mode not in ("build","candidate-films"):
+        need(token,"missing API credential")
+        api = service.GitHubAPI(REPOSITORY,token,expires=end)
+    del token
+    if rechecking:
+        need(mode=="inputs","invalid pre-upload caller")
+        doc = read(PACKET/local.INDEX)
+        need(exact({k:doc[k] for k in ctx},ctx),"wrong pre-upload source")
+        candidate = recheck(api,ctx,identity,end,selection=selection)
+        if is_candidate:
+            need(exact(doc["production"],candidate),"wrong pre-upload candidate binding")
+        else:
+            need((doc["production"]["run"],doc["production"]["attempt"])==identity,
+                 "wrong pre-upload Production binding")
+        stop("pre-upload recheck",start,end)
+        return
+    with handoff_scratch(mode in {"build", "candidate-films"} or (mode == "receive" and is_candidate)) as scratch:
+        if mode=="inputs":
+            INPUT.mkdir(parents=True)
+            if is_candidate:
+                candidate = recheck(api,ctx,identity,end,selection=selection)
+                save(INPUT/"inputs.json",dict(context=ctx,binding={"production":candidate},
+                                             seconds=stop(mode,start,end)))
+            else:
+                binding = inputs(api,ctx,identity,scratch,INPUT/"production",end)
+                table = local.files(INPUT/"production",local.INDEX,end)
+                save(INPUT/"inputs.json",dict(context=ctx,binding=binding,files=table,seconds=stop(mode,start,end)))
+            return
+        if mode=="candidate-films":
+            need(is_candidate,"candidate FHD build requires PR selection")
+            build_candidate_films(ctx,selection,scratch,end)
+            stop(mode,start,end)
+            return
+        if mode=="build":
+            anchors = build(ctx,scratch,end)
+        else:
+            anchors = receive(api,ctx,identity,scratch,start,selection=selection)
+    with Path(os.environ["GITHUB_OUTPUT"]).open("a",encoding="utf-8") as file:
+        for key,value in anchors.items():
+            print(f"{key}={value}",file=file)
+
+
+if __name__=="__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("mode", choices=("inputs", "candidate-films", "build", "receive", "export-candidate", "verify-candidate"))
+    parser.add_argument("--request", type=Path)
+    args = parser.parse_args()
+    mode = args.mode
+    try:
+        workers = {"export-candidate": export_candidate_worker, "verify-candidate": verify_candidate_worker}
+        need((mode in workers) == (args.request is not None), "worker request is only valid for a verifier or export child")
+        if mode in workers:
+            need(not any(os.environ.get(key) for key in ("GH_TOKEN", "GITHUB_TOKEN")), "worker received API credentials")
+            workers[mode](args.request)
+        else:
+            dispatch(mode)
+    except Exception:
+        print("FAIL film-local",mode,flush=True)
+        raise
