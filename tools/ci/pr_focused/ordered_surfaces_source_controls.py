@@ -36,7 +36,7 @@ def stage_sources(original, folder):
     graph.write_text(compiler.emit_semantic_graph_text(document), encoding="utf-8", newline="\n")
     need(sha256(graph.read_bytes()).hexdigest() == SOURCE_SHA, "complete preregistered source changed")
     receipt["source_sha256"] = SOURCE_SHA
-    (folder / "source.json").write_text(json.dumps(receipt, indent=2, sort_keys=True)+"\n", encoding="utf-8")
+    (folder / "source.json").write_text(json.dumps(receipt, indent=2, sort_keys=True)+"\n", encoding="utf-8", newline="\n")
     control = front_control()
     (folder / "front.nwgraph").write_text(compiler.emit_semantic_graph_text(control), encoding="utf-8", newline="\n")
     return graph

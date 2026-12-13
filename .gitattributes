@@ -253,3 +253,5 @@ tools/ci/raster_shader_verify.py text eol=lf
 tools/ci/film_shader_roles.py text eol=lf
 tools/ci/solid_surface_shader_verify.py text eol=lf
 tools/ci/theta_film_native.py text eol=lf
+# Frozen RDL7 stable samples bind exact Git-blob bytes on Windows.
+tools/ci/pr_focused/ordered_surfaces_stable_crops.json text eol=lf
