@@ -80,6 +80,13 @@ contracts remain selected independently. The current core raster owner also runs
 four neutral 64x48 filter captures (off, A→B hot, B cold), with an independent
 scalar oracle, stale-A rejection and exact-source/run/attempt evidence. It does
 not execute the authored Bunt scenes or claim their full qualification.
+On affected retained geometry inputs and comprehensive runs, the same raster
+owner executes the neutral 48×27 literal and recipe pair using that observed
+reader and its existing NW-02 helper. The two WARP sessions run serially and
+capture four ticks each under the 300-second pair deadline. The final verdict
+authenticates the immutable attempt payload and independently replays the
+source, package, raw INIT, frame, and retirement checks. Loft selection is
+independent. The full Debris views remain on the explicit historical route.
 Release samples produce and verify
 neutral fixture archives; public authored samples and Bunt/Theta native-image
 companion archives are not required in the ordinary current hosted plan. Historical exact-source redelivery keeps its
@@ -99,8 +106,9 @@ authenticated artifact waits; canonical-dependent operations remain after
 verification. The authoring owner builds independent generic/frozen package
 fixtures and the NW-17 reconstruction host before waiting for release inputs;
 actual exports, source verification and native/WARP checks remain after the
-authenticated install. The four retained wire families execute independently
-on one dynamically placed Linux shard, sharing one fresh immutable reader.
+authenticated install. The four retained wire families and the neutral recipe
+reader controls execute independently on one dynamically placed Linux shard,
+sharing one fresh immutable reader.
 Exact Debris master qualification is explicit; neutral mixed-bank/source replay
 and negative engine checks remain mandatory. Current ordinary NW-01 clean A/B pairs and bounded Section
 Loft package compilation partition the detected CPU slots; reports,

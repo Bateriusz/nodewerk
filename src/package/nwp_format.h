@@ -179,6 +179,8 @@ inline constexpr std::string_view kRetainedInitV2 = "compute.nw06.retained_init.
 inline constexpr std::string_view kRetainedSurfaceV2 = "graphics.nw06.retained_surface.v2";
 inline constexpr std::string_view kRetainedOutputV2 = "compute.nw06.retained_output.v2";
 inline constexpr std::string_view kRetainedDrawsTypeV2 = "retained_draws_v2";
+inline constexpr std::string_view kRetainedGeometryRecipeType = "retained_geometry_recipe_v1";
+inline constexpr std::uint32_t kRetainedGeometryRecipeSlot = 14u;
 inline constexpr std::string_view kRetainedInitV3 = "compute.nw06.retained_init.v3";
 inline constexpr std::string_view kRetainedSurfaceV3 = "graphics.nw06.retained_surface.v3";
 inline constexpr std::string_view kRetainedOutputV3 = "compute.nw06.retained_output.v3";
@@ -266,6 +268,15 @@ struct ResourceDescriptor {
     std::uint64_t size_bytes = 0;
     std::uint32_t flags = 0;
 };
+
+// Used after package validation to select the raw geometry recipe SRV.
+inline bool IsRetainedGeometryRecipeResource(const ResourceDescriptor& r) noexcept {
+    return r.pass_family == kRetainedInitV2 && r.binding_slot == kRetainedGeometryRecipeSlot &&
+        r.name == "geometry_recipe" && r.kind == "buffer" && r.usage == "srv" &&
+        r.format == "DXGI_FORMAT_R32_UINT" && !r.binding_space && !r.flags &&
+        !r.width && !r.height && !r.depth && r.array_size == 1u && r.mip_levels == 1u &&
+        r.size_bytes >= 136u && r.size_bytes <= kMaxBlobBytes && r.size_bytes % 4u == 0u;
+}
 
 enum class OperandType : std::uint8_t {
     U32 = 1,

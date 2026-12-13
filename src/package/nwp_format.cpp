@@ -8,9 +8,9 @@
 #endif
 
 #include <algorithm>
+#include <bit>
 #include <cctype>
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
-#include <bit>
 #include <charconv>
 #endif
 #include <cstdio>
@@ -1515,7 +1515,9 @@ bool RasterDescriptorShape(const ResourceDescriptor& r) {
 }
 
 bool HasRetainedRecords(const Package& package) {
-    return std::any_of(package.parameters.begin(), package.parameters.end(), [](const auto& p) { return IsRetainedDrawsType(p.type); }) ||
+    return std::any_of(package.parameters.begin(), package.parameters.end(), [](const auto& p) {
+        return IsRetainedDrawsType(p.type) || p.type == kRetainedGeometryRecipeType;
+    }) ||
         std::any_of(package.resources.begin(), package.resources.end(), [](const auto& r) { return IsRetainedFamily(r.pass_family); }) ||
         std::any_of(package.root_signatures.begin(), package.root_signatures.end(), [](const auto& r) { return IsRetainedFamily(r.family); }) ||
         std::any_of(package.shaders.begin(), package.shaders.end(), [](const auto& s) { return IsRetainedFamily(s.family); }) ||
@@ -1523,6 +1525,8 @@ bool HasRetainedRecords(const Package& package) {
 }
 
 bool RetainedDescriptorShape(const ResourceDescriptor& r) {
+    if (r.pass_family == kRetainedInitV2 && r.binding_slot == kRetainedGeometryRecipeSlot)
+        return IsRetainedGeometryRecipeResource(r);
     if (r.binding_space || r.flags || r.array_size != 1u || r.mip_levels != 1u || r.depth) return false;
     struct Role { std::string_view name, usage, format; };
     constexpr std::string_view uint_format = "DXGI_FORMAT_R32_UINT", float_format = "DXGI_FORMAT_R32G32B32A32_FLOAT";
@@ -2504,9 +2508,9 @@ bool ValidateParameters(const std::vector<ParameterRecord>& parameters,
         } else if (parameter.type == kRasterPartsType) {
             expected = static_cast<std::uint32_t>(parameter.value.size() / 4u);
             if (!raster) error("package_raster_parts", "raster part payload requires a closed multipart bank");
-        } else if (IsRetainedDrawsType(parameter.type)) {
+        } else if (IsRetainedDrawsType(parameter.type) || parameter.type == kRetainedGeometryRecipeType) {
             expected = static_cast<std::uint32_t>(parameter.value.size() / 4u);
-            if (!retained) error("package_retained_schedule", "draw table requires a proved retained initialization and frame schedule");
+            if (!retained) error("package_retained_schedule", "retained data requires a proved retained initialization and frame schedule");
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
         } else if (parameter.type == "film_scene_v1") {
             expected=static_cast<std::uint32_t>(parameter.value.size()/4u);
@@ -4235,7 +4239,8 @@ bool ValidateCueFilm(const Package& package, bool& extended, const RasterOwnersh
     std::set<std::string_view> parameter_names;
     for (const auto& p : package.parameters) {
         if (!parameter_names.insert(p.name).second) return false;
-        if (!raster || (p.type != kRasterPartsType && !IsRetainedDrawsType(p.type))) params.emplace(p.name, &p);
+        if (!raster || (p.type != kRasterPartsType && !IsRetainedDrawsType(p.type) &&
+                       p.type != kRetainedGeometryRecipeType)) params.emplace(p.name, &p);
     }
     auto param = [&](std::string_view name) -> const ParameterRecord* {
         const auto it = params.find(name);
@@ -6095,13 +6100,15 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
                 !reader.U32(parameter.component_count)) return false;
 #if NW05_FROZEN_EMBEDDED_SPECIALIZATION
                 // Frozen scalar/vector parameters are at most four words.
-                // The indexed specialization also admits bounded raster part and retained draw metadata.
+                // The indexed specialization also admits bounded immutable raster and retained data.
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
             const std::uint32_t value_limit = parameter.type == kRasterPartsType ? 16u + 64u * 8u :
+                parameter.type == kRetainedGeometryRecipeType ? kMaxBlobBytes :
                 parameter.type == kRetainedDrawsTypeV4 ? kMaxRetainedDrawBytesV4 :
                 IsRetainedDrawsType(parameter.type) ? kMaxRetainedDrawBytes : 16u;
 #else
             constexpr std::uint32_t value_limit = 16u;
+            if (parameter.type == kRetainedGeometryRecipeType) return false;
 #endif
             if (!reader.Blob(parameter.value, value_limit)) return false;
 #else
@@ -6113,6 +6120,15 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
                 !reader.String(parameter.timeline_interpolation)) {
                 return false;
             }
+#if NW05_FROZEN_EMBEDDED_SPECIALIZATION && NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+            if (parameter.type == kRetainedGeometryRecipeType) {
+                RetainedRecipe recipe;
+                const auto resource = std::find_if(package.resources.begin(), package.resources.end(),
+                    [&](const auto& descriptor) { return descriptor.resource_id == parameter.parameter_id; });
+                if (!ReadRetainedRecipe(parameter, recipe) || resource == package.resources.end() ||
+                    !IsRetainedGeometryRecipeResource(*resource) || resource->size_bytes != parameter.value.size()) return false;
+            }
+#endif
             package.parameters.push_back(std::move(parameter));
         }
         if (!reader.AtEnd()) {

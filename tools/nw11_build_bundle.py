@@ -60,6 +60,7 @@ TOOL_FILES = (
     "nw06_multipart_layout.py",
     "nwp_raster_multipart.py",
     "nw06_retained_layout.py", "nwp_retained.py", "nwp_retained_v3.py", "nwp_retained_v4.py",
+    "nw06_retained_geometry_wire.py", "nwp_retained_geometry_recipe.py",
     "offline_shader_pack.py",
 )
 SUPPORT_FILES = (

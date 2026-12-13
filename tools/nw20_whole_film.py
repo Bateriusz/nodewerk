@@ -356,6 +356,7 @@ def _lower_raster_program(document,film,atlas,render_extent,raster):
     """Relocate typed leaf records, with only the clock/output aliases shared."""
     from nw06_export import raster_backend
     import nwp_retained
+    import nw06_retained_geometry_recipe as recipe
     import nwp_raster_multipart as multipart
 
     width,height=render_extent
@@ -415,6 +416,13 @@ def _lower_raster_program(document,film,atlas,render_extent,raster):
                              for s in leaf.shaders)
             parameter_ids={leaf.parameters[0].parameter_id:1}
             for parameter in leaf.parameters[1:]:
+                if parameter.type == recipe.TYPE:
+                    recipe_id = resource_ids[parameter.parameter_id]
+                    parameter_ids[parameter.parameter_id] = recipe_id
+                    parameters.append(replace(parameter, parameter_id=recipe_id,
+                                              name=f"{nwp_retained.PREFIX}{recipe_id}",
+                                              value=recipe.relocate(parameter.value, resource_ids)))
+                    continue
                 if parameter.type == multipart.TYPE:
                     wire = multipart
                 elif parameter.type in nwp_retained.TYPES:
@@ -477,6 +485,7 @@ def _lower_raster_program(document,film,atlas,render_extent,raster):
             barrier(OUTPUT),dispatch(((width+7)//8,(height+7)//8,1),len(generated)),
             ins("frame.present",("resource_ref",OUTPUT))]
     frame=[op for block in blocks for op in (*block,*titles)]
+    nwp.check_geometry_recipe_parameter_budget(parameters)
     return resources,parameters,init,frame,tuple(roots),generated,maximum
 
 
@@ -572,6 +581,10 @@ def compile_whole(document,film,atlas,*,dxc,cache_dir,optimization,allow_unpinne
         "shaders":keys,"overlay_sha256":sha256(atlas).hexdigest(),
         "score_sha256":sha256(film.score).hexdigest(),
     }
+    import nw06_retained_geometry_recipe as recipe
+    recipes = recipe.fingerprint_entries(parameters, roots, init)
+    if recipes:
+        fingerprint[recipe.FINGERPRINT_KEY] = recipes
     promoted=False
     if reference and render_extent==RENDER_PROFILES["2160p"] and optimization=="O2":
         import nw21_whole_uhd_promotion as measured

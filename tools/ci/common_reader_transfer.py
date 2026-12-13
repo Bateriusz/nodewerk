@@ -35,28 +35,34 @@ def read(path):
     return json.loads(path.read_bytes())
 
 
-def identity(plan):
-    need(plan.get("share_common_reader") is True and plan.get("section_loft_contract") is True
-         and plan.get("section_loft_proof") is False and plan["jobs"][pp.NATIVE_RASTER_BASE] is True
-         and plan.get("hosted_render_policy") == "bounded-v1" and plan["delivery"] == "none",
-         "source plan does not authorize shared neutral reader")
+def spatial_identity(plan):
+    need(plan.get("verification_policy") == pp.HOSTED_VERIFICATION_POLICY
+         and plan["jobs"][pp.NATIVE_RASTER_BASE] is True
+         and plan["delivery"] == "none",
+         "source plan does not select the neutral raster owner")
     run,attempt = (os.environ[name] for name in ("GITHUB_RUN_ID","GITHUB_RUN_ATTEMPT"))
     need(all(re.fullmatch(r"[1-9][0-9]{0,19}",v) for v in (run,attempt)), "invalid attempt")
     return dict(revision=plan["revision"], tree=plan["tree"], plan=plan["id"], run=run,
                 attempt=attempt, repository=os.environ["GITHUB_REPOSITORY"])
 
 
-def validate_receipt(folder, reader, plan, *, verify_sources=True):
-    expected=identity(plan)
+def identity(plan):
+    need(plan.get("share_common_reader") is True and plan.get("section_loft_contract") is True
+         and plan.get("section_loft_proof") is False and plan.get("hosted_render_policy") == "bounded-v1",
+         "source plan does not authorize shared neutral reader")
+    return spatial_identity(plan)
+
+
+def validate_spatial_provenance(folder, expected, *, verify_sources):
     receipt=read(folder/"receipt.json")
     need(all(receipt.get(k)==v for k,v in expected.items()) and
          receipt.get("format")=="nodewerk.neutral-spatial-native" and receipt.get("role")=="neutral-spatial-native.v1"
          and receipt.get("status")=="passed" and receipt.get("phase")=="complete"
          and receipt.get("frames_submitted")==receipt.get("frames_captured")==4
          and len(receipt.get("sessions",[]))==3, "foreign or unsuccessful spatial witness")
-    need(reader.is_file() and not reader.is_symlink() and native.digest(reader)==receipt["reader"]["sha256"]
+    need(re.fullmatch(r"[a-f0-9]{64}",receipt["reader"]["sha256"])
          and receipt["reader"]["observer"]=="PackagePlayer.readbackPresentedOutput",
-         "reader bytes differ from successful native observation")
+         "invalid reader identity in successful native observation")
     for name,key in (("toolchain.json","toolchain_sha256"),("source-files.json","source_files_sha256")):
         need(native.digest(folder/name)==receipt[key], "changed spatial provenance: "+name)
     tools=read(folder/"toolchain.json")
@@ -77,6 +83,20 @@ def validate_receipt(folder, reader, plan, *, verify_sources=True):
     need(len(compilers)==1 and compilers[0].replace("\\","/").lower()==
          tools["files"]["clang-cl.exe"]["path"].replace("\\","/").lower(),
          "reader compiler metadata differs")
+    return receipt,tools
+
+
+def validate_observed_reader(folder, reader, expected):
+    receipt,tools=validate_spatial_provenance(folder,expected,verify_sources=True)
+    need(native.digest(reader)==receipt["reader"]["sha256"],
+         "reader bytes differ from successful native observation")
+    return receipt,tools
+
+
+def validate_receipt(folder, reader, plan, *, verify_sources=True):
+    receipt,tools=validate_spatial_provenance(folder,identity(plan),verify_sources=verify_sources)
+    need(native.digest(reader)==receipt["reader"]["sha256"],
+         "reader bytes differ from successful native observation")
     return receipt,tools
 
 

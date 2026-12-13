@@ -1137,7 +1137,7 @@ def _is_non_float_parameter(parameter: nwp.ParameterRecord) -> bool:
     bytes as f16/q16 is meaningless, so declared seed parameters are preserved
     by identity just like explicitly uint-typed metadata.
     """
-    if parameter.type == "uint":
+    if parameter.type in ("uint", "retained_geometry_recipe_v1"):
         return True
     name = parameter.name.casefold()
     return "seed" in name

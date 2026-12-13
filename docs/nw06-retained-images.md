@@ -45,6 +45,37 @@ The v2 `lights` object omits the v1 global `ambient` field because ambient is
 owned by each receiver. It retains exactly the existing directional then
 point light, six shadow faces each, and their fixed shadow contract.
 
+### Geometry data storage (renderer v8)
+
+`nw.render.retained_passes@8.0.0` has the same inputs and artist parameters as
+the version-2 renderer. Its owned assemblies, fragment recipes and
+`render_once` images remain at `@2.0.0`. Select version 8 on the renderer to
+store source-derived procedural geometry records in immutable buffers and
+generate the geometry with small shared INIT kernels. The ordinary editable
+source still defines the complete geometry; no final mesh is baked into the
+package. Source version 7 is reserved for the separate two-group renderer.
+
+The operator preserves RDL2 draw ownership, camera and material behavior,
+receiver-local random sequences and animation clocks. Its buffers retain
+source-live topology and authored transform/step records, including original
+cylinder face ordinals and signed-zero representatives. Existing source
+versions keep their original representation. Selection is explicit and does
+not depend on source size, adapter vendor or a compilation failure.
+
+Use the ordinary Studio save/reopen, source compiler and linked-film export.
+An actual renderer-version edit changes the child source identity and its
+linked package receipts. A recipe-data edit reruns the affected geometry
+initialization even when the shared shader's code remains identical. The
+normal per-role and aggregate package limits still apply and report a
+bounded admission error before shader/PE work when the data cannot fit.
+
+Both readers validate the closed
+[RGR1 storage and ownership contract](nwp-format-v1.md#source-selected-geometry-recipe-storage-rgr1).
+The linked fingerprint and independent shipping source replay bind recipe
+bytes, owner and root bindings. A successful export or structurally valid
+package alone does not establish physical startup, GPU numerical agreement
+or visual fidelity of the authored scene.
+
 ## Editable producer geometry and ranges
 
 Assembly JSON contains `version`, `prototypes`, `placements` and `transform`.

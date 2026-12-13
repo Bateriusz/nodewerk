@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import nullcontext
+from functools import partial
 import json
 import os
 from pathlib import Path
@@ -12,6 +14,7 @@ import time
 
 import bunt_raster_native as native
 import bunt_raster_spatial as spatial
+from common_reader_transfer import spatial_identity
 import runner_budget
 
 ROOT = native.ROOT
@@ -28,16 +31,11 @@ def execute(args, receipt):
     plan = json.loads(os.environ["PLAN"])
     revision = native.git(repo, "rev-parse", "HEAD")
     tree = native.git(repo, "rev-parse", "HEAD^{tree}")
+    expected = spatial_identity(plan)
     native.need(re.fullmatch(r"[0-9a-f]{40}", args.expected_revision) and
-                revision == args.expected_revision == plan["revision"] and tree == plan["tree"] and
-                plan["verification_policy"] == "engine-only-v1" and plan["delivery"] == "none" and
-                plan["jobs"]["windows-native-raster-base"] is True,
-                "neutral spatial source, tree or owner differs from selected plan")
-    run, attempt = (os.environ[name] for name in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"))
-    native.need(all(re.fullmatch(r"[1-9][0-9]{0,19}", val) for val in (run, attempt)),
-                "invalid run identity")
-    receipt.update(revision=revision, tree=tree, plan=plan["id"], run=run, attempt=attempt,
-                   repository=os.environ["GITHUB_REPOSITORY"])
+                revision == args.expected_revision == expected["revision"] and tree == expected["tree"],
+                "neutral spatial source or tree differs from selected plan")
+    receipt.update(expected)
     neutral_files = [spatial.FIXTURES + "/" + name for name in
                      ("neutral-off.nwgraph", "neutral-filter-a.nwgraph", "neutral-filter-b.nwgraph",
                       "neutral-recipe.json", "provenance.json")]
@@ -68,9 +66,20 @@ def execute(args, receipt):
     native.phase(receipt, "compile")
     sys.path[:0] = [str(repo / "tools")]
     import nwp_package as nwp
+    import nw03_compiler as compiler
 
-    packages = spatial.compile_packages(repo, out, closure, args.dxc.resolve(), native.command,
-                                        receipt, neutral_only=True)
+    use_shared_digest = plan.get("retained_geometry_pair") is True
+    digest_scope = (compiler._verified_nw02_executable(runtime / "nw_graph_cli.exe", runtime)
+                    if use_shared_digest else nullcontext())
+    with digest_scope as helper:
+        command = native.command
+        if helper is not None:
+            path, sha = helper
+            receipt["digest_helper"] = {"path": str(path), "sha256": sha}
+            command = partial(command, env={**os.environ, "NW_CI_SHARED_DIGEST_HELPER": str(path),
+                              "NW_CI_SHARED_DIGEST_SHA256": sha, "NW_CI_SHARED_DIGEST_SOURCE": revision})
+        packages = spatial.compile_packages(repo, out, closure, args.dxc.resolve(), command,
+                                            receipt, neutral_only=True)
     receipt["packages"] = []
     for name, path in packages.items():
         model = nwp.decode_package(path.read_bytes())

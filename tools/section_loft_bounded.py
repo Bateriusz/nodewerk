@@ -20,13 +20,11 @@ import subprocess
 import sys
 import tempfile
 import time
-from unittest.mock import patch
 
 import section_loft_delivery as legacy
 import nw08_editor
 import nw03_compiler as compiler
-import nwp_package as nwp
-from ci import engine_film, runner_budget
+from ci import engine_film, rebind_package, runner_budget
 import production_distribution as shipping
 import product_plan
 
@@ -112,30 +110,7 @@ def identity(plan):
 
 def rebind(graph, raw, work):
     """Reconstruct the compiler-only package around validated opaque DXIL."""
-    model = nwp.decode_package(raw,allow_dev=False)
-    require(model.capability.profile_id == nwp.COMMON_PROFILE_ID and not model.capability.optional_profile_id
-            and not model.stateful and model.audio_song is None, "bounded closed-section Common package required")
-    version = shipping.pinned_dxc_version(model.capability)
-    used = []
-    def retain(shader,destination,**_):
-        matches = [s for s in model.shaders if s.entry_point==shader.entry_point and s.target==shader.target]
-        require(len(matches)==1,"missing/ambiguous bounded shader role")
-        record, = matches
-        require((record.family,record.thread_group_x,record.thread_group_y,record.thread_group_z)
-                ==(shader.family,*shader.thread_group),"bounded shader role descriptor differs")
-        validation=compiler.validate_dxil_container(record.blob,allow_test_container=False,reject_debug_reflection=True)
-        require(not validation.get("is_test_container"),"test DXIL in bounded package")
-        used.append(record.shader_id)
-        Path(destination).write_bytes(record.blob)
-        return {"blob":record.blob,"validation":validation,"measured_dxc_version":version,
-                "dxc_executable":"retained-validated-dxil","hlsl_sha256":shader.hlsl_sha256,"is_test_container":False}
-    expected = work/"independent.nwp"
-    with patch.object(compiler,"resolve_dxc",return_value="retained-validated-dxil"), \
-         patch.object(compiler,"query_dxc_version",return_value=version), \
-         patch.object(compiler,"compile_generated_shader",side_effect=retain):
-        compiler.compile_package(graph,expected,dxc_executable="retained-validated-dxil",optimization="O2")
-    require(sorted(used)==sorted(s.shader_id for s in model.shaders) and expected.read_bytes()==raw,
-            "bounded package differs from independently lowered source")
+    rebind_package.rebind(graph, raw, work/"independent.nwp")
 
 
 def compile_cases(work, out, dxc, remaining, slots):
