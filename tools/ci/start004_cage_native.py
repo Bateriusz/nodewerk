@@ -157,14 +157,11 @@ def export_worker(role, scratch, cutoff):
              scratch / "inputs/shipping/source" / (historical.STOCK if role == "direct" else historical.MASTER))
     output = Path.cwd() / (role + ".nwp")
     env = focused.digest_environment(context, Path(tools["nw02"]["path"]), tools["nw02"]["sha256"])
-    cache = Path.cwd() / "cache"
-    if role != "before":
-        deadline.call("copy retired v4 shader seed", shutil.copytree, scratch / "before-export/cache", cache)
     entry = [sys.executable, "-B", str(ROOT / "tools/nodewerkc.py")]
     command = ([*entry, "export", graph, output, "--render-profile", "1080p"] if role == "linked" else
                [*entry, "compile-package", graph, output])
     setup.setup_command(deadline, setup.guard.Deadline(cutoff + actor.CLEANUP_SECONDS, "cage export retirement"),
-                        [*command, "--dxc", tools["dxc"]["path"], "--cache-dir", cache],
+                        [*command, "--dxc", tools["dxc"]["path"]],
                         cwd=Path.cwd(), log=Path.cwd() / "export.log", env=env, timeout=deadline.remaining("launch export"))
     model = nwp.decode_package(output.read_bytes(), allow_dev=False)
     need(model.capability.toolchain_identity == "dxc:" + PIN, "cage capture export did not use pinned DXC")
@@ -198,8 +195,7 @@ def windows_phase(phase, scratch, cutoff):
         args = [sys.executable, "-B", __file__, "_export", role, str(scratch), str(owner.work_end)]
         owner.call(EVIDENCE + "/" + role, family, args, cwd=work, env=owned_environment(work, slots), phase="build")
 
-    export("before", runner_budget.hosted_build_slots(), owner.family())
-    runner_budget.run_independent_owned([(EVIDENCE + "/" + role, ROLE, partial(export, role)) for role in ("direct", "linked")],
+    runner_budget.run_independent_owned([(EVIDENCE + "/" + role, ROLE, partial(export, role)) for role in TICKS],
                                        owner=owner).require_success()
     retained = evidence / "reader-inputs"
     retained.mkdir()
