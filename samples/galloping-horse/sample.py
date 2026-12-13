@@ -40,7 +40,7 @@ def stage(folder):
     folder.mkdir(parents=True, exist_ok=False)
     score_folder = HERE if (HERE / MANIFEST).is_file() else SCORE_DIR
     for name in (GRAPH, CLIP, "delivery.json", "storyboard.json", "contacts.json", "PROMPT.md", "README.md", "VERIFICATION.md",
-                 "sample.py", "build.ps1", "evidence.py", "verify_edit.py", "proofs_test.py"):
+                 "sample.py", "build.ps1", "evidence.py", "verify-build-root.ps1", "verify_edit.py", "proofs_test.py"):
         shutil.copyfile(HERE / name, folder / name)
     evidence = ("views.png", "five-gaits.gif", "transitions.gif", "transition-receipt.json",
                 "capture-receipt.json", "locomotion.json", "studio-edit.json")

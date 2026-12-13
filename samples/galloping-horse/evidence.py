@@ -26,7 +26,7 @@ RATE = 48000
 MOTION = (("stand", 2.3, 10), ("walk", 11.0, 22), ("trot", 29.0, 18),
           ("canter", 41.0, 18), ("gallop", 48.0, 18))
 TRANSITIONS = (("walk-trot", 21.0, 27), ("canter-gallop", 43.0, 27))
-STILLS = (("neutral", 2.4), ("walk-three-quarter", 25.0),
+STILLS = (("neutral", 2.4), ("trot-three-quarter", 25.0),
           ("front", 94.0), ("rear", 116.0), ("gallop-gather", 48.0),
           ("gallop-extend", 48.28), ("last-light", 242.0))
 _renderers = {}

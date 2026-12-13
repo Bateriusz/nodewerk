@@ -17,6 +17,16 @@ manifest and its eleven control blocks from the [score directory](../../producti
 They are not duplicated in Git. A distributed source folder already contains
 that exact closure. To rebuild an extracted copy, set `NODEWERK_ROOT` to an
 installed Nodewerk source checkout, or pass `-RepoRoot` to the build script.
+For example, from a separately extracted editable folder the following command
+uses the SDK named by the environment without requiring `-RepoRoot`:
+
+```powershell
+$env:NODEWERK_ROOT = 'C:\SDK\Nodewerk'
+.\build.ps1 -Output C:\Build\horse-release -Dxc (Get-Command dxc.exe).Source
+```
+
+An explicit `-RepoRoot` overrides the environment. With neither setting,
+the script uses the checkout two levels above its own file.
 
 ```powershell
 python samples/galloping-horse/sample.py stage build/horse-edit
