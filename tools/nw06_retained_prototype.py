@@ -58,6 +58,13 @@ DATA_OFFSET = HEADER.size + DIRECTORY_ENTRY.size * len(SECTIONS)
 _UINT = struct.Struct("<I")
 _FLOAT = struct.Struct("<f")
 
+# Nearest-even binary32 reciprocals for N=8..32; code constants, not packet data.
+CAP_INVERSE_WORDS = (
+    0x3e000000, 0x3de38e39, 0x3dcccccd, 0x3dba2e8c, 0x3daaaaab, 0x3d9d89d9, 0x3d924925, 0x3d888889,
+    0x3d800000, 0x3d70f0f1, 0x3d638e39, 0x3d579436, 0x3d4ccccd, 0x3d430c31, 0x3d3a2e8c, 0x3d321643,
+    0x3d2aaaab, 0x3d23d70a, 0x3d1d89d9, 0x3d17b426, 0x3d124925, 0x3d0d3dcb, 0x3d088889, 0x3d042108, 0x3d000000,
+)
+
 
 @dataclass(frozen=True)
 class PrototypeSpec:
@@ -533,7 +540,7 @@ def _positions(spec, tables, cap_rings):
             angle = (k + (j > 0)) % spec.sectors
             x, z = map(_float, tables["Longitude"][angle])
             positions.append((_stage(x * sine), y, _stage(z * sine)))
-    inverse = _stage(1 / spec.sectors)
+    inverse = _float(CAP_INVERSE_WORDS[spec.sectors - 8])
     for ring in cap_rings:
         center = (0., 0., 0.)
         for vertex in ring:
@@ -541,6 +548,16 @@ def _positions(spec, tables, cap_rings):
                            for x, y in zip(center, positions[vertex], strict=True))
         positions.append(center)
     return positions
+
+
+def _offset(scaled, raw):
+    # Preserve the admitted output-only staged FTZ result without performing
+    # arithmetic on a subnormal control. A finite-domain proof establishes
+    # that it cannot affect a nonzero product or cause normal cancellation.
+    magnitude = raw & 0x7fffffff
+    if 0 < magnitude < 0x00800000:
+        return _float(raw & 0x80000000) if _bits(scaled) & 0x7fffffff == 0 else scaled
+    return _stage(scaled + _float(raw))
 
 
 def _evaluate(spec, tables, cap_rings):
@@ -576,7 +593,7 @@ def _evaluate(spec, tables, cap_rings):
         if spec.kind == "box":
             uv.append((0., 0.))
         else:
-            x, y, z = (_stage(_stage(p * spec.uv_scale) + offset)
+            x, y, z = (_offset(_stage(p * spec.uv_scale), _bits(offset))
                        for p, offset in zip(center, spec.uv_offset, strict=True))
             axis = _stage(_stage(x * x) + _stage(z * z))
             _require(axis > 2**-36, "cylindrical UV projection near its axis")

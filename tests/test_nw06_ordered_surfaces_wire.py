@@ -9,7 +9,9 @@ from copy import deepcopy
 from dataclasses import replace
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
+import shutil
 import struct
 import subprocess
 import sys
@@ -267,6 +269,45 @@ def test_prototype_edits_change_owned_data_but_keep_fixed_init_kernels():
                       and instruction.operands[-1].value in (605, 606)]
         assert len(dispatches) == 2 and all(tuple(a.value for a in instruction.operands[:3]) == (1, 1, 1)
                                           for instruction in dispatches)
+
+
+@pytest.mark.parametrize("near,range_", ((.125, 1/16), (.125, .125), (.5, .5)))
+def test_unshadowed_light_range_is_independent_of_shadow_near(near, range_):
+    doc = document()
+    data = json.loads(doc.nodes["render"].params["lights"][0])
+    data["shadow_near"] = near
+    data["rows"][0].update(shadow=False, range=range_)
+    doc.nodes["render"].params["lights"] = [json.dumps(data)]
+    leaf = retained.lower_program(doc)
+    light = next(role.generated.hlsl for role in leaf.shaders
+                 if role.generated.entry_point == "RetainedLightPS")
+    assert "ShadowLoad" not in light and "Texture2D<float> Shadow" not in light
+    assert "*1.0),0)" in light
+    wire.encode_package(standalone(document=doc))
+    data["rows"][0]["shadow"] = True
+    doc.nodes["render"].params["lights"] = [json.dumps(data)]
+    with pytest.raises(ValueError, match="shadowed light range"):
+        retained.lower_program(doc)
+
+
+def test_frozen_player_ignores_typed_prototypes_when_packing_scalar_constants(tmp_path, direct_models):
+    from test_nw20_whole_player import SOURCES
+    cxx = shutil.which("c++") or shutil.which("clang++")
+    if os.name == "nt" or not cxx:
+        pytest.skip("portable planner; Windows execution has its own native target")
+    package = tmp_path / "neutral.nwp"
+    package.write_bytes(wire.encode_package(direct_models["ordinary"]))
+    binary = tmp_path / "ordered-surface-planner"
+    # One private compilation owns the actual frozen planner for all three
+    # orders; it cannot share the reader-only binary or a mutable object tree.
+    subprocess.run([cxx, "-std=c++20", "-O1", "-DNW_PROFILE_DEV=1",
+                    "-DNW05_FROZEN_EMBEDDED_SPECIALIZATION=1",
+                    "-DNW06_COMPILE_INDEXED_INSTANCED_INDIRECT=1",
+                    "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections",
+                    "-I", "src", "-I", "src/player", "-I", "src/package",
+                    "-I", "src/platform", "tests/nw06_ordered_surfaces_plan.cpp",
+                    *SOURCES[1:-1], "-o", str(binary)], cwd=ROOT, check=True, timeout=180)
+    subprocess.run([str(binary), str(package)], cwd=ROOT, check=True, timeout=20)
 
 
 @pytest.mark.parametrize("change", ("legacy-renderer", "mixed-assembly-version", "shared-image-owner",

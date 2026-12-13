@@ -68,8 +68,8 @@ def lights(raw):
             rgb=retained._rgb(row["rgb"], at+".rgb"), gain=f32(row["gain"], 0, 4, at+".gain"),
             range=f32(row["range"], 1/16, 4096, at+".range"), shadow=row["shadow"]))
     near = f32(raw["shadow_near"], 1/16, .5, at+".shadow_near")
-    if sum(row["shadow"] for row in rows) > 4 or any(near >= row["range"] for row in rows):
-        retained.fail(at, "at most four shadow sets and near strictly inside every light range")
+    if sum(row["shadow"] for row in rows) > 4 or any(row["shadow"] and near >= row["range"] for row in rows):
+        retained.fail(at, "at most four shadow sets and near strictly inside every shadowed light range")
     return dict(rows=tuple(rows), shadow_size=512, shadow_near=near,
                 shadow_bias=f32(raw["shadow_bias"], 0, .0010000000474974513, at+".shadow_bias"))
 

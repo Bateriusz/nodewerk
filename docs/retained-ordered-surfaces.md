@@ -56,6 +56,27 @@ invalid normals, degenerate geometry or a cylindrical projection axis at or
 below `2^-36` squared radius are rejected. Numeric source acceptance does not
 promise bit identity between CPU reference arithmetic and GPU intrinsics.
 
+RDL7 uses bounded quarter-turn sine/cosine polynomials for camera, model and
+instance rotations, and a bounded signed-quadrant polynomial for cylindrical
+U. The sphere cap uses frozen nearest-even reciprocal words for 8–32 sectors.
+Raw subnormal UV offsets preserve the staged signed-zero result without
+feeding a subnormal control into native floating-point arithmetic: a zero
+scaled coordinate takes the offset's sign, and a nonzero coordinate is
+unchanged. True ±0 controls retain ordinary IEEE addition signs. Raw U=0
+and U=1 remain distinct across the cylindrical seam; neither wrapping nor
+seam repair is applied to vertices. The same offset rule is used by both
+packet readers. Source numbers keep the existing finite normal-or-zero
+admission; the wire reader also accepts raw subnormal UV-offset words.
+These operations preserve accepted edits and packet bytes.
+
+The [reviewed numeric correction](https://github.com/Bateriusz/nodewerk/issues/238#issuecomment-7679602848)
+records finite-domain arithmetic, coefficient and operation-error bounds.
+Local initialized normal and UV errors must remain within `2e-5`; precise
+shader annotations alone are not evidence of this bound. Source world and
+projection bounds and the fixed stable-sample/edge qualification have
+separate stated domains. Native INIT observation, source-image fidelity and
+physical acceptance remain distinct evidence obligations.
+
 Topology, stencils, ordered normal fans and frozen ring words are immutable
 typed data. Two fixed 64-thread INIT kernels generate the expanded vertices
 and indices. Editing level, resolution or UV controls changes the packet;
@@ -88,6 +109,8 @@ shadow-enabled light owns six dense private depth faces, including when
 both lit groups disable casting. Empty faces are cleared and read as empty.
 Unshadowed lights have no shadow descriptors. The ordinary main color/depth
 pair is bound and cleared once after all shadow passes.
+Only shadow-enabled rows require `shadow_near < range`; an unshadowed range
+may equal or be below the near distance used by other lights.
 
 The required `instances` parameter has this shape:
 

@@ -8,6 +8,7 @@ cases can use the existing bounded portable pytest owner.
 from collections import Counter
 from dataclasses import replace
 from decimal import Decimal, localcontext
+from fractions import Fraction
 import math
 from pathlib import Path
 import struct
@@ -255,6 +256,36 @@ def test_numeric_uv_axis_has_accepted_and_rejected_neighbors_and_signed_zero():
     for bad in (0x7f800000, 0xff800000, 0x7fc00000):
         with pytest.raises(ValueError, match="control"):
             prototype.decode(word(signed.data, offset // 4, bad))
+
+
+def test_cap_reciprocals_are_nearest_even_binary32_for_every_admitted_sector_count():
+    for sectors, word_ in enumerate(prototype.CAP_INVERSE_WORDS, 8):
+        value = Fraction(prototype._float(word_))
+        exact = Fraction(1, sectors)
+        neighbors = [Fraction(prototype._float(word_ + step)) for step in (-1, 1)]
+        assert all(abs(value-exact) < abs(other-exact) or
+                   abs(value-exact) == abs(other-exact) and word_ % 2 == 0 for other in neighbors)
+
+
+@pytest.mark.parametrize("raw", (0, 0x80000000, 1, 0x80000001, 0x007fffff, 0x807fffff))
+def test_raw_offset_preserves_staged_ftz_signs_without_consuming_subnormal_controls(raw):
+    offset = prototype._float(raw)
+    # Zero, the minimum nonzero scaled source position, and adjacent normal
+    # cancellation controls straddle the proof's relevant arithmetic boundary.
+    values = (0., -0., 4.806013450727769e-19, -4.806013450727769e-19, .5, -.5)
+    for value in values:
+        expected = prototype._stage(value+offset)
+        assert prototype._bits(prototype._offset(value, raw)) == prototype._bits(expected)
+
+
+def test_signed_subnormal_and_cap_cancellation_keep_raw_cylindrical_branch():
+    negative = prototype._float(0x80000001)
+    a = prototype.evaluate(prototype.decode(encoded(sphere(27, 20, uv_scale=4,
+        uv_offset=(negative, .125, -.125)))))
+    assert a[1][0] == 0 and a[1][2] < 0 and a[1][6] == 1
+    b = prototype.evaluate(prototype.decode(encoded(sphere(27, 20, uv_scale=4,
+        uv_offset=(-4.423782229423523e-9, .125, -.125)))))
+    assert b[0][6] == 0
 
 
 def test_frozen_latitudes_match_independent_high_precision_definition(monkeypatch):

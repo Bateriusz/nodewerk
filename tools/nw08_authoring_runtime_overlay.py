@@ -559,12 +559,134 @@ ExitCode PackagePlayer::readbackPresentedOutput(""", "authoring fixed retained g
     return header, cpp
 
 
+def add_retained_surfaces_observation(header: str, cpp: str) -> tuple[str, str]:
+    """Observe complete validated RDL7 INIT banks in the authoring build only.
+
+    This does not change dispatches, package admission, or shipping readback.
+    Resource IDs come from the already validated, possibly relocated tables.
+    Each copy uses the existing fenced readback and restores the source state.
+    """
+    header = replace_once(header, "    bool observe_retained_geometry = false;\n",
+        "    bool observe_retained_geometry = false;\n    bool observe_retained_surfaces = false;\n",
+        "authoring surface observation config")
+    header = replace_once(header, "    const package::Package& package() const noexcept",
+        """    struct SurfaceObservationBuffer {
+        std::uint32_t owner = 0u;
+        std::uint32_t resource = 0u;
+        std::uint64_t bytes = 0u;
+        std::string role;
+    };
+    const std::vector<SurfaceObservationBuffer>& surfaceObservationBuffers() const noexcept {
+        return surface_observation_buffers_;
+    }
+    ExitCode readbackSurfaceObservation(std::size_t index, std::vector<std::uint8_t>* bytes);
+
+    const package::Package& package() const noexcept""", "authoring surface observation API")
+    header = replace_once(header, "    bool PrepareRetainedObservation();\n",
+        """    bool PrepareRetainedObservation();
+    bool PrepareSurfaceObservation();
+    std::vector<SurfaceObservationBuffer> surface_observation_buffers_;
+""", "authoring surface observation private owner")
+    cpp = replace_once(cpp, "    ExitCode code = OpenDeviceAndWindow();\n",
+        """    if (config_.observe_retained_surfaces && !PrepareSurfaceObservation()) {
+        return Fail(ExitCode::PackageValidationFailed, "authoring",
+                    "surface_observation_contract", "RDL7 INIT observation",
+                    "validated bounded surface banks", "different roles or capacities",
+                    "initialize", "surface observation requires complete owned INIT buffers");
+    }
+    ExitCode code = OpenDeviceAndWindow();
+""", "authoring surface observation pre-device admission")
+    cpp = replace_once(cpp, "ExitCode PackagePlayer::readbackPresentedOutput(",
+        r"""bool PackagePlayer::PrepareSurfaceObservation() {
+    if (!config_.headless || !config_.enable_validation ||
+        !config_.allow_software_adapter || !config_.diagnostic_software_adapter_only ||
+        config_.diagnostic_dispatch_cutoff != UINT32_MAX || config_.observe_retained_geometry)
+        return false;
+    surface_observation_buffers_.clear();
+    std::uint64_t total_bytes = 0u;
+    // ValidatePackage has already checked complete RDL7 row/descriptor/INIT
+    // ownership. The observer derives roles rather than assuming local IDs.
+    // Its optional aggregate readback bound is the existing decoded-byte
+    // bound; it neither enlarges nor narrows ordinary package admission.
+    auto add = [&](std::uint32_t owner, std::uint32_t resource_id, std::uint32_t slot,
+                   std::uint64_t byte_count, const std::string& role) {
+        const auto* resource = FindPackageResource(package_, resource_id);
+        if (resource == nullptr || resource->kind != "buffer" ||
+            resource->pass_family != package::kRetainedInitV7 || resource->binding_slot != slot ||
+            resource->size_bytes != byte_count || byte_count == 0u ||
+            byte_count > package::kMaxBufferBytes ||
+            byte_count > package::kMaxDecodedBytes - total_bytes ||
+            std::any_of(surface_observation_buffers_.begin(), surface_observation_buffers_.end(),
+                [&](const auto& prior) { return prior.resource == resource_id; })) return false;
+        total_bytes += byte_count;
+        surface_observation_buffers_.push_back({owner, resource_id, byte_count, role});
+        return true;
+    };
+    for (const auto& parameter : package_.parameters) {
+        if (parameter.type != package::kRetainedDrawsTypeV7) continue;
+        const auto& data = parameter.value;
+        if (data.size() < 128u || data.size() % 128u != 0u) return false;
+        auto word = [&](std::size_t index) {
+            const auto* p = data.data() + 4u * index;
+            return std::uint32_t(p[0]) | (std::uint32_t(p[1]) << 8u) |
+                   (std::uint32_t(p[2]) << 16u) | (std::uint32_t(p[3]) << 24u);
+        };
+        const std::uint32_t count = word(2u), owner = word(3u);
+        if (count == 0u || count > 80u || data.size() != 128u + 128u * count ||
+            owner != parameter.parameter_id || word(0u) != 0x374c4452u || word(1u) != 7u)
+            return false;
+        const std::uint64_t vertices = 3ull * word(26u);
+        if (vertices == 0u || vertices > 3u * 16384u ||
+            !add(owner, word(38u), 2u, vertices * 32u, "vertices") ||
+            !add(owner, word(39u), 3u, vertices * 4u, "indices")) return false;
+        std::array<std::uint32_t, 4> images{};
+        for (std::uint32_t index = 0u; index < count; ++index) {
+            const std::size_t row = 32u + 32u * index;
+            if (!add(owner, word(row + 5u), 7u, 20u, "arguments_" + std::to_string(index)))
+                return false;
+            const std::uint32_t image = word(row + 4u);
+            if (image < images.size()) {
+                const std::uint32_t resource_id = word(row + 22u);
+                if (images[image] != 0u && images[image] != resource_id) return false;
+                images[image] = resource_id;
+            }
+        }
+        for (std::size_t image = 0u; image < images.size(); ++image) {
+            std::uint32_t mip_width = word(8u + 3u * image), mip_height = word(9u + 3u * image);
+            if (mip_width == 0u || mip_height == 0u) return false;
+            std::uint64_t texels = 0u;
+            for (;;) {
+                texels += std::uint64_t(mip_width) * mip_height;
+                if (mip_width == 1u || mip_height == 1u) break;
+                mip_width /= 2u;
+                mip_height /= 2u;
+            }
+            if (!add(owner, images[image], 4u, 4u * texels, "image_" + std::to_string(image)))
+                return false;
+        }
+    }
+    return !surface_observation_buffers_.empty();
+}
+
+ExitCode PackagePlayer::readbackSurfaceObservation(std::size_t index,
+                                                   std::vector<std::uint8_t>* bytes) {
+    if (!config_.observe_retained_surfaces || frames_rendered_ != 0u ||
+        index >= surface_observation_buffers_.size()) return ExitCode::InvalidArguments;
+    const auto& observation = surface_observation_buffers_[index];
+    return ReadbackOutputBuffer(observation.resource, 0u, observation.bytes, bytes);
+}
+
+ExitCode PackagePlayer::readbackPresentedOutput(""", "authoring complete surface INIT readback")
+    return header, cpp
+
+
 def generate(repo_root: Path, output_dir: Path) -> None:
     source_dir = repo_root / "src" / "player"
     header = (source_dir / "package_player.h").read_text(encoding="utf-8")
     cpp = (source_dir / "package_player.cpp").read_text(encoding="utf-8")
     header, cpp = add_native_observation(header, cpp)
     header, cpp = add_retained_geometry_observation(header, cpp)
+    header, cpp = add_retained_surfaces_observation(header, cpp)
 
     header = replace_once(
         header,

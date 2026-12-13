@@ -1869,7 +1869,8 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
                 if (package::IsRasterInitializationType(parameter.type) ||
                     package::IsRetainedDrawsType(parameter.type) ||
-                    parameter.type == package::kRetainedGeometryRecipeType) continue;
+                    (parameter.type == package::kRetainedGeometryRecipeType ||
+                     parameter.type == package::kRetainedPrototypeRecipeType)) continue;
 #endif
 #if NW09_FORCE_STATEFUL_PACKAGE_MODEL
                 if (parameter.type == "film_scene_v1") continue;
@@ -2337,7 +2338,8 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
                 if (package::IsRasterInitializationType(parameter.type) ||
                     package::IsRetainedDrawsType(parameter.type) ||
-                    parameter.type == package::kRetainedGeometryRecipeType) continue;
+                    (parameter.type == package::kRetainedGeometryRecipeType ||
+                     parameter.type == package::kRetainedPrototypeRecipeType)) continue;
 #endif
                 if (parameter.type == "film_scene_v1" || parameter.type == "film_overlay_v1") continue;
 #if NW06_COMPILE_FRAME_PARAMETER_BINDINGS
@@ -5046,7 +5048,8 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
                 if (package::IsRasterInitializationType(parameter.type) ||
                     package::IsRetainedDrawsType(parameter.type) ||
-                    parameter.type == package::kRetainedGeometryRecipeType) continue;
+                    (parameter.type == package::kRetainedGeometryRecipeType ||
+                     parameter.type == package::kRetainedPrototypeRecipeType)) continue;
 #endif
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
                 if (parameter.type == "film_overlay_v1") continue;
@@ -5627,7 +5630,8 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
                         if (package::IsRasterInitializationType(parameter.type) ||
                             package::IsRetainedDrawsType(parameter.type) ||
-                            parameter.type == package::kRetainedGeometryRecipeType) continue;
+                            (parameter.type == package::kRetainedGeometryRecipeType ||
+                     parameter.type == package::kRetainedPrototypeRecipeType)) continue;
 #endif
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
                         if (parameter.type == "film_overlay_v1") continue;

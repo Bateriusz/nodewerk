@@ -223,12 +223,17 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
                     reload_expected_init_counts=None,
                     offline_frame_wait_ms=None, observe_native_failure=False, observation_role=None,
                     on_frame=None, warp_only=False, linear_rgb=False, record_stdout=False,
-                    physical_snapshot=None):
+                    physical_snapshot=None, observe_retained_surfaces=False, on_init=None):
     """Do not enqueue another frame until the current result/capture is valid."""
     need(type(record_stdout) is bool, "invalid stdout transcript selection")
     need(type(warp_only) is bool and (not warp_only or validation), "WARP-only sessions require validation")
     need(type(linear_rgb) is bool and (not linear_rgb or not source),
          "linear-film readback cannot select a normalized raster source control")
+    need(type(observe_retained_surfaces) is bool and
+         (not observe_retained_surfaces or (warp_only and validation and reload_after_first is None
+                                            and offline_frame_wait_ms is None and not source)),
+         "surface INIT observation requires an ordinary validated WARP session")
+    need((on_init is None) == (not observe_retained_surfaces), "surface INIT receiver required")
     need(offline_frame_wait_ms is None or
          (type(offline_frame_wait_ms) is int and 1 <= offline_frame_wait_ms <= 360000), "invalid offline frame wait")
     roles = observation_roles() if offline_frame_wait_ms is not None else {}
@@ -275,11 +280,15 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
         argv.append("--software-adapter-only")
     if observe_native_failure:
         argv.append("--observe-native-failure")
+    if observe_retained_surfaces:
+        argv.append("--observe-retained-surfaces")
     if offline_frame_wait_ms is not None:
         argv.extend(("--offline-frame-wait-ms", str(offline_frame_wait_ms)))
     events, pending = [], queue.Queue()
     body = {"command": argv, "package_sha256": package_sha, "events": events, "captures": [],
             "d3d12_debug_layer_requested": validation, "return_code": None}
+    if observe_retained_surfaces:
+        body["reader_sha256"] = reader_sha
     receipt["sessions"].append(body)
     if offline_frame_wait_ms is not None:
         body["offline_frame_wait_ms"] = offline_frame_wait_ms
@@ -367,6 +376,12 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
             previous = receipt.setdefault("adapter", adapter)
             need(previous == adapter, "adapter changed between diagnostic/source sessions: "
                  f"expected {previous!r}, observed {adapter!r}")
+            if observe_retained_surfaces:
+                time_left()
+                send("surface-init")
+                need(event() == {"event": "surface-init", "ok": True}, "surface INIT readback failed")
+                body["surface_init"] = on_init(folder)
+                time_left()
             for index, tick in enumerate(ticks):
                 if index == 1 and reload_after_first is not None:
                     send("load " + str(edited_path.resolve()))

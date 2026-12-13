@@ -119,7 +119,7 @@ def lower(document, scene, extent=None):
     for row in rows:
         kind, index = row[abi.ROLE], row[layout.PROTOTYPE]
         if kind == abi.SHADOW_ROLE:
-            vs = motion.shadow_vertex(views[index], row[abi.LIGHT_INDEX]-1, row[abi.FACE])
+            vs = surface.shadow_vertex(views[index], row[abi.LIGHT_INDEX]-1, row[abi.FACE])
             ps, ve, pe = shaders.shadow_pixel(), "RetainedShadowVS", "RetainedShadowPS"
         elif kind in (layout.OPAQUE_ROLE, layout.ADDITIVE_ROLE):
             vs, ve = surface_cameras[row[layout.BATCH]], "RetainedCameraVS"

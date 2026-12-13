@@ -47,6 +47,11 @@ constexpr std::array<std::uint32_t, SectionCount> kWidths{
     4u, 3u, 4u, 1u, 2u, 2u, 1u, 1u, 1u, 2u, 3u, 2u, 2u};
 constexpr std::uint32_t kDataOffset = 168u;
 constexpr std::uint32_t kMaximumWelded = 802u;
+// Nearest-even binary32 reciprocals for N=8..32, shared with the fixed INIT kernel.
+constexpr std::array<std::uint32_t, 25u> kCapInverseWords{
+    0x3e000000u, 0x3de38e39u, 0x3dcccccdu, 0x3dba2e8cu, 0x3daaaaabu, 0x3d9d89d9u, 0x3d924925u, 0x3d888889u,
+    0x3d800000u, 0x3d70f0f1u, 0x3d638e39u, 0x3d579436u, 0x3d4ccccdu, 0x3d430c31u, 0x3d3a2e8cu, 0x3d321643u,
+    0x3d2aaaabu, 0x3d23d70au, 0x3d1d89d9u, 0x3d17b426u, 0x3d124925u, 0x3d0d3dcbu, 0x3d088889u, 0x3d042108u, 0x3d000000u};
 using Tables = std::array<std::vector<std::uint32_t>, SectionCount>;
 using Vec3 = std::array<float, 3u>;
 
@@ -466,6 +471,14 @@ struct Geometry {
         return WordFloat(exponent ? bits : bits & 0x80000000u);
     }
 
+    float Offset(float scaled, std::uint32_t raw) {
+        // Never feed an admitted subnormal control into native FP arithmetic.
+        const auto magnitude = raw & 0x7fffffffu;
+        if (magnitude != 0u && magnitude < 0x00800000u)
+            return (FloatWord(scaled) & 0x7fffffffu) == 0u ? WordFloat(raw & 0x80000000u) : scaled;
+        return Stage(double(scaled) + WordFloat(raw));
+    }
+
     Vec3 Subtract(const Vec3& a, const Vec3& b) {
         Vec3 result{};
         for (std::size_t i = 0u; i < result.size(); ++i) result[i] = Stage(double(a[i]) - b[i]);
@@ -527,7 +540,7 @@ struct Geometry {
                                      Stage(double(WordFloat(tables[Longitude][2u * angle + 1u])) * sine)});
             }
         }
-        const auto inverse = Stage(1.0 / sectors);
+        const auto inverse = WordFloat(kCapInverseWords[sectors - 8u]);
         for (std::uint32_t cap = 0u; cap < 2u; ++cap) {
             Vec3 center{};
             for (std::uint32_t i = 0u; i < sectors; ++i) {
@@ -579,7 +592,7 @@ struct Geometry {
                 const auto scale = WordFloat(tables[Control][0]);
                 for (std::size_t k = 0u; k < p.size(); ++k) {
                     const auto product = Stage(double(center[k]) * scale);
-                    p[k] = Stage(double(product) + WordFloat(tables[Control][1u + k]));
+                    p[k] = Offset(product, tables[Control][1u + k]);
                 }
                 const auto x2 = Stage(double(p[0]) * p[0]), z2 = Stage(double(p[2]) * p[2]);
                 if (!finite || Stage(double(x2) + z2) <= 0x1p-36f) return false;

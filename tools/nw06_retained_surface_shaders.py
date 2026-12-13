@@ -11,6 +11,85 @@ import nw06_retained_prototype as prototype
 from nw06_raster_shaders import f, v
 
 
+# RDL7 alone uses the bounded R3 arithmetic. Existing retained versions
+# keep their original shader text and operations. See the ordered-surface
+# numeric contract for coefficient, reduction, FTZ and raw branch bounds.
+_BOUNDED_EULER = r'''
+void Rdl7SinCos(float turns,out precise float sine,out precise float cosine){
+    uint sign=asuint(turns)&0x80000000u;
+    precise float absolute=asfloat(asuint(turns)&0x7fffffffu);
+    precise float quarter=absolute*4.0;
+    uint quadrant=(uint)floor(quarter);
+    precise float base=float(quadrant)*.25;
+    precise float residual=absolute-base;
+    if(residual>.125){residual=residual-.25;quadrant+=1u;}
+    precise float a=residual*asfloat(0x40c90fdbu),z=a*a;
+    precise float sp=asfloat(0xb2d7322bu);
+    sp=asfloat(0x3638ef1du)+z*sp;
+    sp=asfloat(0xb9500d01u)+z*sp;
+    sp=asfloat(0x3c088889u)+z*sp;
+    sp=asfloat(0xbe2aaaabu)+z*sp;
+    sp=1.0+z*sp;
+    precise float s=a*sp;
+    precise float cp=asfloat(0x310f76c7u);
+    cp=asfloat(0xb493f27eu)+z*cp;
+    cp=asfloat(0x37d00d01u)+z*cp;
+    cp=asfloat(0xbab60b61u)+z*cp;
+    cp=asfloat(0x3d2aaaabu)+z*cp;
+    cp=-.5+z*cp;
+    precise float c=1.0+z*cp;
+    uint q=quadrant&3u;
+    if(q==0u){sine=s;cosine=c;}
+    else if(q==1u){sine=c;cosine=-s;}
+    else if(q==2u){sine=-s;cosine=-c;}
+    else{sine=-c;cosine=s;}
+    sine=asfloat(asuint(sine)^sign);
+}
+float3x3 Euler(float3 turns){
+    precise float sx,sy,sz,cx,cy,cz;
+    Rdl7SinCos(turns.x,sx,cx);Rdl7SinCos(turns.y,sy,cy);Rdl7SinCos(turns.z,sz,cz);
+    precise float3 r0=float3(cy*cz,cy*sz,-sy);
+    precise float3 r1=float3(-cx*sz+sx*sy*cz,cx*cz+sx*sy*sz,sx*cy);
+    precise float3 r2=float3(sx*sz+cx*sy*cz,-sx*cz+cx*sy*sz,cx*cy);
+    return float3x3(r0,r1,r2);
+}
+'''
+
+_CYLINDRICAL_U = r'''
+precise float RgpOffset(float scaled,uint raw){
+    uint magnitude=raw&0x7fffffffu;
+    if(magnitude!=0u&&magnitude<0x00800000u){
+        return (asuint(scaled)&0x7fffffffu)==0u?asfloat(raw&0x80000000u):scaled;
+    }
+    precise float result=scaled+asfloat(raw);return result;
+}
+precise float RgpCylindricalU(float x,float z){
+    uint xword=asuint(x),zword=asuint(z);
+    precise float ax=asfloat(xword&0x7fffffffu),az=asfloat(zword&0x7fffffffu);
+    precise float t=min(ax,az)/max(ax,az),r=t;
+    bool transformed=t>.5;
+    if(transformed){precise float numerator=t-1.0,denominator=t+1.0;r=numerator/denominator;}
+    precise float rr=r*r,p=asfloat(0xbd579436u);
+    p=asfloat(0x3d70f0f1u)+rr*p;
+    p=asfloat(0xbd888889u)+rr*p;
+    p=asfloat(0x3d9d89d9u)+rr*p;
+    p=asfloat(0xbdba2e8cu)+rr*p;
+    p=asfloat(0x3de38e39u)+rr*p;
+    p=asfloat(0xbe124925u)+rr*p;
+    p=asfloat(0x3e4ccccdu)+rr*p;
+    p=asfloat(0xbeaaaaabu)+rr*p;
+    p=1.0+rr*p;
+    precise float angle=r*p;
+    if(transformed)angle=asfloat(0x3f490fdbu)+angle;
+    precise float unit=angle/asfloat(0x40c90fdbu);
+    if(ax>az)unit=.25-unit;
+    if((zword&0x80000000u)!=0u){
+        return (xword&0x80000000u)!=0u?1.0-unit:unit;
+    }
+    return (xword&0x80000000u)!=0u?.5+unit:.5-unit;
+}
+'''
+
 def group_kernel():
     from nw06_static_group_shader import kernel
     source = kernel()
@@ -64,9 +143,10 @@ void ExpandPrototype(uint lane,uint bank,bool sphere){
         precise float3 position=Position(welded,bank),normal=PrototypeNormal(alias,bank,sphere);
         precise float2 uv=0;
         if(sphere){
-            precise float3 scaled=position*control.x,q=scaled+control.yzw;
-            precise float angle=atan2(q.x,q.z),turn=angle/6.2831854820251465;
-            uv=float2(.5-turn,-q.y);
+            precise float3 scaled=position*control.x;
+            uint3 offsets=Recipe.Load3(Section(0u)+4u);
+            precise float3 q=float3(RgpOffset(scaled.x,offsets.x),RgpOffset(scaled.y,offsets.y),RgpOffset(scaled.z,offsets.z));
+            uv=float2(RgpCylindricalU(q.x,q.z),-q.y);
         }
         uint destination=first+corner;
         Vertices.Store3(32u*destination,asuint(position));
@@ -113,7 +193,7 @@ void RetainedSphereCS(uint lane:SV_GroupIndex){
     }
     GroupMemoryBarrierWithGroupSync();
     if(lane==0u){
-        precise float inverse=1.0/float(sectors);precise float3 bottom=0,top=0;
+        precise float inverse=asfloat(CapInverse[sectors-8u]);precise float3 bottom=0,top=0;
         [loop]for(uint i=0u;i<sectors;++i){
             uint upper=sectors*stacks+(2u*sectors-2u-i)%sectors;
             precise float3 a=PositionA[i]*inverse,b=PositionA[upper]*inverse;
@@ -130,12 +210,24 @@ void RetainedSphereCS(uint lane:SV_GroupIndex){
 def prototype_kernel(kind):
     if kind not in ("box", "sphere"):
         raise ValueError("unknown retained prototype kernel")
-    return _PROTOTYPE_COMMON + (_BOX if kind == "box" else _SPHERE)
+    constants = "" if kind == "box" else "static const uint CapInverse[25]={" + ",".join(
+        f"0x{word:08x}u" for word in prototype.CAP_INVERSE_WORDS) + "};\n"
+    return constants + _CYLINDRICAL_U + _PROTOTYPE_COMMON + (_BOX if kind == "box" else _SPHERE)
+
+
+def _bounded_euler(source):
+    if source.count(retained.EULER) != 1:
+        raise ValueError("RDL7 Euler anchor changed")
+    return source.replace(retained.EULER, _BOUNDED_EULER)
+
+
+def shadow_vertex(scene, light, face):
+    return _bounded_euler(motion.shadow_vertex(scene, light, face))
 
 
 def camera_vertex(scene, model, batch=None):
     view = replace(scene, version=3, model_transform=model)
-    source = motion.camera_vertex(view)
+    source = _bounded_euler(motion.camera_vertex(view))
     if batch is None:
         return source
     # This source-specialized instance recipe is independent of the fixed

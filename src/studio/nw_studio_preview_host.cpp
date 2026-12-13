@@ -62,6 +62,7 @@ struct Options {
     bool profile_gpu_stages = false;
     bool observe_native_failure = false;
     bool observe_retained_geometry = false;
+    bool observe_retained_surfaces = false;
     std::uint32_t offline_frame_wait_ms = 0u; // Omitted: original policy and statistics.
     std::string capture_dir;
     std::string stats_path;
@@ -75,7 +76,8 @@ void Usage() {
         "[--width N] [--height N] [--capture-dir DIR] "
         "[--memory-budget N] [--stats-json PATH] [--session] "
         "[--allow-software-adapter] [--validation] [--visible] [--profile-gpu-stages] [--observe-native-failure] "
-        "[--offline-frame-wait-ms 1..360000] [--observe-retained-geometry] [--software-adapter-only]\n");
+        "[--offline-frame-wait-ms 1..360000] [--observe-retained-geometry] [--observe-retained-surfaces] "
+        "[--software-adapter-only]\n");
 }
 
 bool ParseU64(const char* text, std::uint64_t* value) {
@@ -140,6 +142,8 @@ bool ParseArgs(int argc, char** argv, Options* options) {
             options->observe_native_failure = true;
         } else if (arg == "--observe-retained-geometry") {
             options->observe_retained_geometry = true;
+        } else if (arg == "--observe-retained-surfaces") {
+            options->observe_retained_surfaces = true;
         } else if (arg == "--offline-frame-wait-ms" && next(&value)) {
             std::uint64_t parsed = 0u;
             if (options->offline_frame_wait_ms != 0u || !ParseU64(value, &parsed) ||
@@ -156,6 +160,11 @@ bool ParseArgs(int argc, char** argv, Options* options) {
            (!options->software_adapter_only ||
             (options->headless && options->session && options->validation && options->allow_software_adapter &&
              !options->capture_dir.empty() && !options->stats_path.empty())) &&
+           (!options->observe_retained_surfaces ||
+            (options->headless && options->session && options->validation && options->allow_software_adapter &&
+             !options->capture_dir.empty() && !options->stats_path.empty() && options->tick == 0u &&
+             !options->observe_retained_geometry && !options->profile_gpu_stages &&
+             options->offline_frame_wait_ms == 0u)) &&
            (!options->observe_retained_geometry ||
             (options->headless && options->session && options->validation &&
              options->allow_software_adapter && options->width == 48u && options->height == 27u &&
@@ -460,9 +469,32 @@ bool CaptureRetainedInit(nw::player::PackagePlayer* player, const std::string& d
     return true;
 }
 
+bool CaptureSurfaceInit(nw::player::PackagePlayer* player, const std::string& directory) {
+    const auto& buffers = player->surfaceObservationBuffers();
+    if (buffers.empty()) return false;
+    std::string manifest = "{\"package_sha256\":\"" + player->package_sha256() +
+        "\",\"all_readbacks_completed\":true,\"buffers\":[";
+    for (std::size_t index = 0u; index < buffers.size(); ++index) {
+        const auto& item = buffers[index];
+        const std::string filename = "surface_" + std::to_string(item.owner) + "_" + item.role + ".bin";
+        std::vector<std::uint8_t> bytes;
+        if (player->readbackSurfaceObservation(index, &bytes) != nw::player::ExitCode::Success ||
+            bytes.size() != item.bytes || !WriteReadback(directory + "/" + filename, bytes)) return false;
+        if (index != 0u) manifest += ",";
+        manifest += "{\"owner\":" + std::to_string(item.owner) +
+            ",\"resource\":" + std::to_string(item.resource) + ",\"bytes\":" + std::to_string(item.bytes) +
+            ",\"role\":\"" + item.role + "\",\"file\":\"" + filename + "\"}";
+    }
+    manifest += "]}\n";
+    std::vector<std::uint8_t> bytes(manifest.size());
+    std::memcpy(bytes.data(), manifest.data(), manifest.size());
+    return WriteReadback(directory + "/surface-init.json", bytes);
+}
+
 int RunSession(const Options& options, nw::player::PackagePlayer* player) {
     std::uint64_t session_renders = 0u;
     bool retained_init_captured = false;
+    bool surface_init_captured = false;
     if (!EnsureDirectory(options.capture_dir)) {
         return 1;
     }
@@ -479,6 +511,21 @@ int RunSession(const Options& options, nw::player::PackagePlayer* player) {
         while (!command.empty() &&
                (command.back() == '\n' || command.back() == '\r')) {
             command.pop_back();
+        }
+        if (options.observe_retained_surfaces) {
+            if (command == "surface-init" && !surface_init_captured && session_renders == 0u) {
+                surface_init_captured = CaptureSurfaceInit(player, options.capture_dir);
+                std::printf("{\"event\":\"surface-init\",\"ok\":%s}\n",
+                            surface_init_captured ? "true" : "false");
+                std::fflush(stdout);
+                if (!surface_init_captured) break;
+                continue;
+            }
+            if (command != "quit" && (!surface_init_captured || command.rfind("render ", 0u) != 0u)) {
+                std::printf("{\"event\":\"error\",\"message\":\"invalid surface observation command\"}\n");
+                std::fflush(stdout);
+                continue;
+            }
         }
         if (options.observe_retained_geometry) {
             if (command == "retained-init" && !retained_init_captured && session_renders == 0u) {
@@ -791,7 +838,9 @@ int main(int argc, char** argv) {
     config.profile_gpu_stages = options.profile_gpu_stages;
     config.observe_native_failure = options.observe_native_failure;
     config.observe_retained_geometry = options.observe_retained_geometry;
-    config.diagnostic_software_adapter_only = options.observe_retained_geometry || options.software_adapter_only;
+    config.observe_retained_surfaces = options.observe_retained_surfaces;
+    config.diagnostic_software_adapter_only = options.observe_retained_geometry ||
+        options.observe_retained_surfaces || options.software_adapter_only;
     if (options.offline_frame_wait_ms != 0u)
         config.offline_frame_wait_ms = options.offline_frame_wait_ms;
     config.profile_history_reuse = options.profile_gpu_stages;
