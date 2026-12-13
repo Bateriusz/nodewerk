@@ -9,12 +9,15 @@ import sys
 from threading import Event
 import time
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest.mock import patch
 
 # Also allow focused execution without pytest or the portable collector.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from ci import bounded_build as build
 from ci import independent_builds, runner_budget
+import film_executable
+import nodewerkc
 import nw03_compiler as compiler
 import nw09_ci_examples
 import verify_nw01
@@ -546,6 +549,94 @@ def test_owned_nw01_retained_debug_evidence_is_not_reported_as_skipped():
     assert "built before dependent attestation stopped" in evidence["reason"]
     prior = verify_nw01._debug_not_attested({}, "clang-cl-debug-symbols", "release pair failed")
     assert prior == {"passed": False, "reason": "Skipped because release pair failed"}
+
+
+def test_whole_film_cmake_default_keeps_existing_runner_and_opt_in_owns_both_phases():
+    with TemporaryDirectory() as raw:
+        root = Path(raw).resolve()
+        target = root / "build"
+        configure = ["cmake", "--preset", "nw07-release", "-B", str(target)]
+        compile = ["cmake", "--build", str(target), "--parallel", "3"]
+        with patch.object(film_executable, "_run") as legacy:
+            film_executable._configure_and_build(configure, compile, cwd=root, build=target, jobs=3,
+                                                 bounds=None, quarantine=[])
+        assert [x.args[0] for x in legacy.call_args_list] == [configure, compile]
+        phases = []
+        family = build.BuildFamily()
+
+        def run(name, actual_family, argv, *, cwd, env, phase):
+            assert actual_family is family and cwd == root
+            assert env[runner_budget.ENV] == "3"
+            assert (target / film_executable._OWNED_CMAKE_MARKER).is_file()
+            phases.append((name, phase, argv))
+
+        bounds = (100, 8, 30, 2)
+        with (patch.object(film_executable, "_owned_film_owner", return_value=(SimpleNamespace(call=run), family)),
+              patch.object(film_executable, "_run", side_effect=AssertionError("unowned execution"))):
+            film_executable._configure_and_build(configure, compile, cwd=root, build=target, jobs=3,
+                                                 bounds=bounds, quarantine=[])
+        assert phases == [("whole-film/configure", "configure", configure), ("whole-film/build", "build", compile)]
+        assert not (target / film_executable._OWNED_CMAKE_MARKER).exists()
+
+
+def test_whole_film_link_preserves_old_outputs_and_keeps_unconfirmed_owned_stage():
+    for retired in (False, True):
+        with TemporaryDirectory() as raw:
+            root = Path(raw).resolve()
+            original = root / "player.exe"
+            original.write_bytes(b"old executable")
+            assets = root / "player.export"
+            assets.mkdir()
+            (assets / "composition.json").write_text("old metadata", encoding="ascii")
+            family = build.BuildFamily()
+            calls = []
+
+            def run(name, actual_family, argv, *, cwd, env, phase):
+                calls.append((name, phase))
+                fault = family.fail(name, "exit", "exact CMake failure")
+                result = build.Result("failed", 2, fault, (), retired, retired, b"")
+                raise runner_budget.BoundedCommandFailure(result)
+
+            def export(graph, output, **_):
+                output.mkdir()
+                (output / "film.nwp").write_bytes(b"not yet linked")
+                return SimpleNamespace(report={"package_file": "film.nwp"})
+
+            with (patch.object(film_executable, "_check_windows"),
+                  patch.object(film_executable.nw05_export, "export_graph", side_effect=export),
+                  patch.object(film_executable.nw03_compiler, "resolve_dxc", return_value=root / "dxc"),
+                  patch.object(film_executable, "_owned_film_owner",
+                               return_value=(SimpleNamespace(call=run), family))):
+                try:
+                    film_executable.link(root / "test.nwgraph", original, assets, build_directory=root / "shared",
+                                         export_options={}, report_path=None, owned_build_bounds=(90, 8, 30, 2))
+                except film_executable.nw05_export.ExportError as exc:
+                    assert "exact CMake failure" in str(exc)
+                else:
+                    raise AssertionError("failed CMake path replaced an artifact")
+            assert calls == [("whole-film/configure", "configure")]
+            assert bool(list(root.glob(".film-link-*"))) == (not retired)
+            marker = root / "shared" / film_executable._OWNED_CMAKE_MARKER
+            assert marker.exists() == (not retired)
+            if not retired:
+                try:
+                    film_executable._check_build_quarantine(root / "shared")
+                except film_executable.nw05_export.ExportError as exc:
+                    assert "quarantined" in str(exc)
+                else:
+                    raise AssertionError("unretired shared directory was readmitted")
+            assert original.read_bytes() == b"old executable"
+            assert (assets / "composition.json").read_text(encoding="ascii") == "old metadata"
+
+
+def test_whole_film_owned_option_rejects_non_executable_output():
+    with TemporaryDirectory() as raw:
+        out, err = io.StringIO(), io.StringIO()
+        graph = film_executable.ROOT / "fixtures/whole_film/signal.nwgraph"
+        with redirect_stdout(out), patch.object(sys, "stderr", err):
+            code = nodewerkc.main(["export", str(graph), str(Path(raw) / "film.nwp"),
+                                   "--film-owned-build-window", "100", "8", "30", "2"])
+    assert code == 1 and "--film-owned-build-window requires a whole-film .exe output" in err.getvalue()
 
 
 if __name__ == "__main__":

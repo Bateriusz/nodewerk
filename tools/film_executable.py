@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -49,6 +50,101 @@ def _run(arguments, *, cwd):
         raise nw05_export.ExportError(f"{Path(arguments[0]).name} failed ({process.returncode}): "
                                       + process.stdout[-8000:])
     return process.stdout.splitlines()
+
+
+_OWNED_CMAKE_MARKER = ".nodewerk-owned-cmake"
+
+
+def _owned_film_owner(bounds):
+    from ci.runner_budget import OwnedBuilds, child_environment
+
+    revision = os.environ.get("CI_REVISION", "")
+    if (os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true" or
+            os.environ.get("NW_CI_CURRENT_BUILD_SCHEDULE") != "true" or
+            not re.fullmatch(r"[a-f0-9]{40}", revision)):
+        raise nw05_export.ExportError("owned whole-film CMake requires the exact current hosted build route")
+    owner = OwnedBuilds(*bounds)
+    family = owner.family()
+    raw = bytearray()
+
+    def capture(chunk):
+        room = 256 - len(raw)
+        raw.extend(chunk[:room])
+        if len(chunk) > room:
+            raise ValueError("unexpected whole-film source response size")
+
+    owner.call("whole-film/source", family, ["git", "rev-parse", "HEAD"], cwd=ROOT,
+               env=child_environment(1), phase="source", emit=capture)
+    if raw.strip() != revision.encode("ascii"):
+        raise nw05_export.ExportError("foreign exact revision for owned whole-film CMake")
+    return owner, family
+
+
+def _check_build_quarantine(build):
+    marker = build / _OWNED_CMAKE_MARKER
+    if marker.is_symlink() or marker.exists():
+        raise nw05_export.ExportError("whole-film build tree is owned or quarantined; use a different verified build directory")
+    return marker
+
+
+def _configure_and_build(configure, compile, *, cwd, build, jobs, bounds, quarantine):
+    if bounds is None:
+        _check_build_quarantine(build)
+        _run(configure, cwd=cwd)
+        _run(compile, cwd=cwd)
+        return
+
+    from ci.runner_budget import BoundedCommandFailure, child_environment
+
+    try:
+        owner, family = _owned_film_owner(bounds)
+    except (BoundedCommandFailure, ValueError) as exc:
+        raise nw05_export.ExportError(str(exc)) from exc
+
+    # A reusable build root must not be used by a later invocation if
+    # a failed command still owns files. Do not remove a previous marker.
+    env = child_environment(jobs)
+    build.mkdir(parents=True, exist_ok=True)
+    marker = _check_build_quarantine(build)
+    try:
+        with marker.open("x", encoding="ascii") as lease:
+            lease.write("Remove only after confirming the old command tree and output pipes have retired.\n")
+    except FileExistsError as exc:
+        raise nw05_export.ExportError("whole-film build tree is already owned or quarantined") from exc
+
+    try:
+        owner.call("whole-film/configure", family, configure, cwd=cwd, env=env, phase="configure")
+        owner.call("whole-film/build", family, compile, cwd=cwd, env=env, phase="build")
+    except BoundedCommandFailure as exc:
+        cleanup = None
+        if exc.result.safe_to_release:
+            try:
+                marker.unlink()
+            except OSError as release:
+                cleanup = release
+                quarantine.append(build)
+        else:
+            quarantine.append(build)
+        # A marker removal failure is secondary to the first process fault.
+        detail = str(exc) + (f"; secondary marker cleanup: {cleanup}" if cleanup else "")
+        raise nw05_export.ExportError(detail) from exc
+    except BaseException:
+        # Without a verified terminal result the workspace is not reusable.
+        quarantine.append(build)
+        raise
+    else:
+        try:
+            marker.unlink()
+        except OSError:
+            quarantine.append(build)
+            raise
+
+
+def _discard_stage(stage, quarantine):
+    if quarantine:
+        print(f"whole-film build scratch retained for unconfirmed retirement: {stage}", flush=True)
+    else:
+        shutil.rmtree(stage, ignore_errors=True)
 
 
 def _publish(files):
@@ -96,7 +192,8 @@ def _publish(files):
                 shutil.rmtree(backup, ignore_errors=True)
 
 
-def link(graph, output, asset_directory, *, build_directory, export_options, report_path, dxr_comparison=False):
+def link(graph, output, asset_directory, *, build_directory, export_options, report_path,
+         dxr_comparison=False, owned_build_bounds=None):
     """Build against a private stage; a failed compile/link/check never replaces the EXE."""
     _check_windows()
     if export_options.get("allow_unpinned_dxc") or export_options.get("allow_test_payloads"):
@@ -124,8 +221,13 @@ def link(graph, output, asset_directory, *, build_directory, export_options, rep
         raise nw05_export.ExportError("the film build tree must be separate from input and output paths")
     output.parent.mkdir(parents=True, exist_ok=True)
     with ExitStack() as cleanup:
-        stage = Path(cleanup.enter_context(tempfile.TemporaryDirectory(prefix=".film-link-", dir=output.parent,
-                                                                          ignore_cleanup_errors=True)))
+        quarantine = []
+        if owned_build_bounds is None:
+            stage = Path(cleanup.enter_context(tempfile.TemporaryDirectory(prefix=".film-link-", dir=output.parent,
+                                                                              ignore_cleanup_errors=True)))
+        else:
+            stage = Path(tempfile.mkdtemp(prefix=".film-link-", dir=output.parent))
+            cleanup.callback(_discard_stage, stage, quarantine)
         if extra is not None:
             extra.parent.mkdir(parents=True,exist_ok=True)
             external_stage = Path(cleanup.enter_context(
@@ -156,12 +258,14 @@ def link(graph, output, asset_directory, *, build_directory, export_options, rep
             link_budget = [f"-DNW_CI_SINGLE_LINK_TARGET={target}",
                            f"-DNW_CI_SINGLE_LINK_THREADS={jobs}"]
             print(f"whole-film build: Ninja={jobs} link-budget={jobs}", flush=True)
-        _run(["cmake","--preset","nw07-release","-B",str(build),"-DNW_BUILD_AUDIO=ON",
-              "-DNW_ENFORCE_PINNED_TOOLCHAIN=ON",f"-DNW_DXC_EXECUTABLE={Path(dxc).resolve().as_posix()}",
-              f"-DNW_FILM_ASSETS={staged_assets.as_posix()}",
-              f"-DNW_FILM_DXR_COMPARISON:BOOL={'ON' if dxr_comparison else 'OFF'}",
-              *(f"-D{key}:PATH=" for key in _LEGACY_SELECTORS), *link_budget], cwd=ROOT)
-        _run(["cmake","--build",str(build),"--target",target,"--parallel",str(jobs)], cwd=ROOT)
+        _configure_and_build(
+            ["cmake","--preset","nw07-release","-B",str(build),"-DNW_BUILD_AUDIO=ON",
+             "-DNW_ENFORCE_PINNED_TOOLCHAIN=ON",f"-DNW_DXC_EXECUTABLE={Path(dxc).resolve().as_posix()}",
+             f"-DNW_FILM_ASSETS={staged_assets.as_posix()}",
+             f"-DNW_FILM_DXR_COMPARISON:BOOL={'ON' if dxr_comparison else 'OFF'}",
+             *(f"-D{key}:PATH=" for key in _LEGACY_SELECTORS), *link_budget],
+            ["cmake","--build",str(build),"--target",target,"--parallel",str(jobs)],
+            cwd=ROOT, build=build, jobs=jobs, bounds=owned_build_bounds, quarantine=quarantine)
         exe = build / (target+".exe")
         if not exe.is_file() or exe.is_symlink():
             raise nw05_export.ExportError("linker did not produce the release executable")
