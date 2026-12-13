@@ -3,6 +3,7 @@
 OPERATORS = {
     "nw.mesh.box": ("mesh", "logical", {}, {
         "tessellation": "int3", "scale": "vec3", "translation": "vec3"}),
+    "nw.mesh.indexed_cage": ("mesh", "logical", {}, {"recipe": "string"}),
     "nw.mesh.section_surface": ("mesh", "logical", {}, {"recipe": "string"}),
     "nw.mesh.subdivide": ("mesh", "logical", {"mesh": ("mesh", "logical")}, {
         "iterations": "int", "alpha": "float", "normals": "enum"}),
@@ -44,7 +45,8 @@ OPTIONAL_PARAMETERS = {
 }
 OPTIONAL_INPUTS = {"nw.material.raster_pass": frozenset({"previous"})}
 INITIALIZATION_ONLY = frozenset({
-    "nw.mesh.box", "nw.mesh.subdivide", "nw.mesh.section_surface", "nw.texture.layered", "nw.scene.affine",
+    "nw.mesh.box", "nw.mesh.subdivide", "nw.mesh.section_surface", "nw.mesh.indexed_cage",
+    "nw.texture.layered", "nw.scene.affine",
     "nw.texture.channels15", "nw.mesh.displaced_pair", "nw.scene.repeated_affine"})
 RASTER_OPERATORS = frozenset(OPERATORS)
 # The image grammar is selected by the authored operator version. Other
@@ -56,7 +58,7 @@ OPERATOR_VERSIONS = {
     "nw.material.raster_pass": frozenset({"1.0.0", "2.0.0"}),
     "nw.texture.channels15": frozenset({"1.0.0", "2.0.0"}),
     "nw.light.directional": frozenset({"1.0.0", "2.0.0", "3.0.0"}),
-    "nw.render.raster_passes": frozenset({"1.0.0", "2.0.0", "3.0.0", "4.0.0"}),
+    "nw.render.raster_passes": frozenset({"1.0.0", "2.0.0", "3.0.0", "4.0.0", "5.0.0"}),
 }
 # Directional v1 is a generic instanced-renderer value. Do not put its ID in
 # RASTER_OPERATORS: doing so would select this closed route for legacy graphs.
@@ -84,9 +86,12 @@ _out, _residency, _inputs, _params = VERSIONED_OPERATORS["nw.render.raster_passe
 VERSIONED_OPERATORS["nw.render.raster_passes", "4.0.0"] = (
     _out, _residency, {**_inputs, **{name + "_aux": _inputs[name] for name in ("mesh", "scene", "material")}}, _params)
 
+GROUPED_VERSIONS = ("4.0.0", "5.0.0")
+VERSIONED_OPERATORS["nw.render.raster_passes", "5.0.0"] = VERSIONED_OPERATORS["nw.render.raster_passes", "4.0.0"]
+
 
 def optional_parameters(node):
-    if (node.operator_id, node.version) == ("nw.render.raster_passes", "4.0.0"):
+    if node.operator_id == "nw.render.raster_passes" and node.version in GROUPED_VERSIONS:
         return frozenset({"screen_layers", "rgb_filter"})
     return OPTIONAL_PARAMETERS.get(node.operator_id, ())
 
@@ -100,7 +105,7 @@ def is_raster_value(node):
 
 
 def optional_inputs(node):
-    if node.operator_id == "nw.render.raster_passes" and node.version in ("2.0.0", "3.0.0", "4.0.0"):
+    if node.operator_id == "nw.render.raster_passes" and node.version in ("2.0.0", "3.0.0", *GROUPED_VERSIONS):
         return frozenset({"light_aux"})
     return OPTIONAL_INPUTS.get(node.operator_id, ())
 
