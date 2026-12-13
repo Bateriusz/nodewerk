@@ -90,7 +90,17 @@
         "NW_ENFORCE_PINNED_TOOLCHAIN": "ON",
         "NW_ENABLE_CRT_ELIMINATION_EXPERIMENT": "OFF",
         "NW_USE_INBOX_UCRT": "ON",
-        "NW07_CAPTURE_CONTROLS": "OFF"
+        "NW07_CAPTURE_CONTROLS": "OFF",
+        "NW_CI_FAST_BUILD": "OFF"
+      }
+    },
+    {
+      "name": "nw07-ci-fast",
+      "displayName": "Hosted neutral engine witnesses (nonshipping, no LTCG)",
+      "inherits": "nw07-release",
+      "binaryDir": "${sourceDir}/build/nw07-ci-fast",
+      "cacheVariables": {
+        "NW_CI_FAST_BUILD": "ON"
       }
     },
     {
@@ -116,6 +126,7 @@
     { "name": "msvc-release-ltcg", "configurePreset": "msvc-release-ltcg" },
     { "name": "msvc-compact-experiment", "configurePreset": "msvc-compact-experiment" },
     { "name": "nw07-release", "configurePreset": "nw07-release" },
+    { "name": "nw07-ci-fast", "configurePreset": "nw07-ci-fast" },
     { "name": "nw07-diagnostics", "configurePreset": "nw07-diagnostics" }
   ]
 }

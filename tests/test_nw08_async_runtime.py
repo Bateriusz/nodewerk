@@ -794,7 +794,8 @@ def test_studio_native_host_links_player_implementation_and_profile() -> None:
     )
     assert "nodewerk-studio-preview" in workflow
     assert "cmake --preset nw07-release -DNW_ENFORCE_PINNED_TOOLCHAIN=ON" in workflow
-    assert "cmake --build --preset nw07-release --target nw_procedural_image_player" in workflow
+    assert "cmake --build --preset nw07-release --target nw_procedural_image_player @additionalTargets" in workflow
+    assert '$additionalTargets += "nw_graph_cli"' in workflow
     assert "build/nw08-runtime" not in workflow
     assert "cmake/toolchains/msvc-x64.cmake" in workflow
     assert "--target nw_procedural_image_player" in workflow

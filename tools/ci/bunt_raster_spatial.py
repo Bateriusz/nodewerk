@@ -59,11 +59,16 @@ def check_output(path, rect, base, recipe, late):
     return {**result, "expected_rgb8_sha256": reference.code_hash(codes), "capture_sha256": sha(Path(path).read_bytes())}
 
 
-def recipes(folder):
+def neutral_recipes(folder):
     neutral = json.loads((folder / "neutral-recipe.json").read_bytes())
     edited = deepcopy(neutral)
     need(neutral["output_gain_code"] == 192, "neutral recipe changed")
     edited["output_gain_code"] = 128
+    return neutral, edited
+
+
+def recipes(folder):
+    neutral, edited = neutral_recipes(folder)
     source = json.loads((folder / "source-recipe.json").read_bytes())
     return neutral, edited, source
 
@@ -89,9 +94,16 @@ def neutral_reload_init_counts(original, edited):
     return (0, 8)
 
 
-def compile_packages(repo, folder, closure, dxc, run, receipt):
-    provenance = json.loads((repo / FIXTURES / "provenance.json").read_bytes())
+def compile_packages(repo, folder, closure, dxc, run, receipt, *, neutral_only=False):
+    provenance_path = repo / FIXTURES / "provenance.json"
+    provenance = json.loads(provenance_path.read_bytes())
+    variants = VARIANTS[:3] if neutral_only else VARIANTS
+    selected = ({name + ".nwgraph" for name in variants} | {"neutral-recipe.json"}
+                if neutral_only else set(provenance["files"]))
+    need(selected <= set(provenance["files"]), "missing frozen spatial source")
     for name, row in provenance["files"].items():
+        if name not in selected:
+            continue
         original = repo / FIXTURES / name
         need(sha(original.read_bytes()) == row["sha256"] == closure[FIXTURES + "/" + name],
              "frozen source/numerical member changed: " + name)
@@ -99,7 +111,7 @@ def compile_packages(repo, folder, closure, dxc, run, receipt):
     shutil.copyfile(repo / FIXTURES / "provenance.json", folder / "spatial-provenance.json")
     paths = {}
     receipt["spatial_sources"] = []
-    for name in VARIANTS:
+    for name in variants:
         source, package = folder / (name + ".nwgraph"), folder / (name + ".nwp")
         started = time.monotonic()
         run([sys.executable, repo / "tools/nodewerkc.py", "compile-package", source, package,
@@ -112,15 +124,12 @@ def compile_packages(repo, folder, closure, dxc, run, receipt):
     return paths
 
 
-def observe(reader, packages, source_off_package, source_off_87270, folder, receipt, deadline, capture):
-    """Validate each output before submitting another frame; reuse the old helper."""
+def observe_neutral(reader, packages, folder, receipt, deadline, capture, result, readbacks, *, frame_budget=30):
+    """Four independent scalar-checked frames in three neutral sessions."""
     import nwp_package as nwp
 
-    neutral_recipe, edited_recipe, source_recipe = recipes(folder)
-    result = receipt["spatial"] = {"scope": "Eight additional ordinary 64x48 captures; no original-driver precision claim",
-                                   "semantic_frames": {}, "status": "capturing"}
-    readbacks = {"source-off-87270": source_off_87270}
-    bases = {87270: input_codes(source_off_87270, SOURCE_RECT, SOURCE_LATE[87270])}
+    neutral_recipe, edited_recipe = neutral_recipes(folder)
+    bases = {}
     initial_frames, initial_sessions = receipt["frames_captured"], len(receipt["sessions"])
 
     def frame_result(name, path, value):
@@ -133,7 +142,7 @@ def observe(reader, packages, source_off_package, source_off_87270, folder, rece
 
     location = folder / "spatial-neutral-off"
     capture(reader, packages["neutral-off"], (0,), location, receipt, deadline,
-            validation=True, frame_budget=30, on_frame=neutral_off)
+            validation=True, frame_budget=frame_budget, on_frame=neutral_off)
     readbacks["neutral-off"] = location / "tick_0.rgba32f"
 
     counter = 0
@@ -152,7 +161,7 @@ def observe(reader, packages, source_off_package, source_off_87270, folder, rece
     expected_init_counts = neutral_reload_init_counts(original_model, edited_model)
     init_dispatches = sum(row.opcode == "init.dispatch" for row in edited_model.initialization)
     capture(reader, packages["neutral-filter-a"], (0, 0), folder / "spatial-neutral-hot", receipt, deadline,
-            validation=True, frame_budget=30, reload_after_first=(packages["neutral-filter-b"], init_dispatches),
+            validation=True, frame_budget=frame_budget, reload_after_first=(packages["neutral-filter-b"], init_dispatches),
             reload_expected_init_counts=expected_init_counts,
             on_frame=hot_frame)
 
@@ -164,7 +173,41 @@ def observe(reader, packages, source_off_package, source_off_87270, folder, rece
         readbacks["neutral-b-cold"] = path
 
     capture(reader, packages["neutral-filter-b"], (0,), folder / "spatial-neutral-cold", receipt, deadline,
-            validation=True, frame_budget=30, on_frame=cold_frame)
+            validation=True, frame_budget=frame_budget, on_frame=cold_frame)
+
+    need(counter == 2 and receipt["frames_captured"] - initial_frames == 4 and
+         len(receipt["sessions"]) - initial_sessions == 3, "neutral capture/session count differs")
+    result["hot_cold_bytes_equal"] = True
+    return readbacks
+
+
+def reject_stale_neutral_output(folder, readbacks):
+    """A real A capture must not pass the independent B oracle."""
+    _, edited = neutral_recipes(folder)
+    base = input_codes(readbacks["neutral-off"], NEUTRAL_RECT, NEUTRAL_LATE)
+    try:
+        check_output(readbacks["neutral-a"], NEUTRAL_RECT, base, edited, NEUTRAL_LATE)
+    except ValueError as exc:
+        need("RGB differs from exact independent reference" in str(exc),
+             "stale A negative failed for an unrelated reason")
+    else:
+        raise ValueError("raster spatial: stale A accepted as edited B")
+    return {"stale_a_rejected_as_b": True}
+
+
+def observe(reader, packages, source_off_package, source_off_87270, folder, receipt, deadline, capture):
+    """Validate each output before submitting another frame; reuse the old helper."""
+    _, _, source_recipe = recipes(folder)
+    result = receipt["spatial"] = {"scope": "Eight additional ordinary 64x48 captures; no original-driver precision claim",
+                                   "semantic_frames": {}, "status": "capturing"}
+    readbacks = {"source-off-87270": source_off_87270}
+    bases = {87270: input_codes(source_off_87270, SOURCE_RECT, SOURCE_LATE[87270])}
+    initial_frames, initial_sessions = receipt["frames_captured"], len(receipt["sessions"])
+
+    def frame_result(name, path, value):
+        result["semantic_frames"][name] = {"file": Path(path).relative_to(folder).as_posix(), **value}
+
+    observe_neutral(reader, packages, folder, receipt, deadline, capture, result, readbacks)
 
     # Acquire the second input first so the subsequent sequence can be checked
     # synchronously, including its middle frame, before another render command.

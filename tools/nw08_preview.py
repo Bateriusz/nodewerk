@@ -750,6 +750,7 @@ class RuntimePackageExporter:
         self.allow_test_payloads = allow_test_payloads
         self.optimization = optimization
         self._export_function = export_function or nw05_export.export_graph
+        self._uses_builtin_export = export_function is None
 
     def selected_audio_payload(self, document: nw03_compiler.GraphDocument) -> bytes | None:
         path = self.settings.audio_song_path
@@ -791,6 +792,8 @@ class RuntimePackageExporter:
             optimization=self.optimization,
             cache_dir=str(self.cache_dir) if self.cache_dir is not None else None,
             allow_test_payloads=self.allow_test_payloads,
+            **({"_package_host_preview": True}
+               if self.mode == "package-host" and self._uses_builtin_export else {}),
             **({"audio_song_payload": audio_song_payload}
                if audio_song_payload is not None else {}),
         )

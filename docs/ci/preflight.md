@@ -3,8 +3,26 @@
 Read the [design contract and lessons](design-contract.md) before proposing a
 job graph. Record the following in the PR before hosted qualification:
 
-- [ ] Responsibility matrix, exact event/plan/paths and selected jobs, true
-  dependencies, deadlines/workloads and clear fail/skip semantics.
+- [ ] Audit the actual workflow graph, prior failures and job/step timing; map
+  every selected job, command, test and artifact to its distinct reusable
+  claim, owner, event/plan/paths and consumers. Identify duplicate setup,
+  builds/links, execution and transfers across all affected routes. Reuse
+  existing shared definitions and verified outputs; justify any additional
+  job/runner with true dependencies, cost and retained independent evidence.
+  Check the actual target closure of each CMake build against the subsequent
+  predicates, including all independent A/B and Debug arms. For same-tree
+  work combine compatible Ninja targets; for disjoint roots check their
+  shared CPU/RAM pool, nested child budgets and exact success results.
+  Verify whole-film/single-target linker budgets and multi-target link caps
+  without changing shipping LTO, hardening or independent proof semantics.
+  No per-task or demo workflow, copied diagnostic lane, or permanent benchmark
+  matrix. Use the existing explicit dispatches and timing report.
+- [ ] Record distinct justified job, phase, command and transfer budgets;
+  start phase clocks at the actual operation, bound cleanup and child
+  retirement, and preserve the first failing command and exit code. Verify
+  live console start/end/elapsed/failure markers and useful long-command
+  progress, not just a final artifact or global timeout. No shipping timeout
+  extension, hidden failure, or unqualified partial receipt.
 - [ ] Check the [separated cadence](workflow-separation.md): normal PR updates
   create only `pr-build`; explicit `ready_for_review` creates required
   integration; unrelated labels create no `ci.yml` check, including after a
@@ -33,7 +51,25 @@ job graph. Record the following in the PR before hosted qualification:
   changing routing. For an owner-approved historical STOP/NARROW, link the
   original result, uncertainty, surviving gates, successor and reopening
   criterion; do not reclassify failure or missing physical evidence as PASS.
-- [ ] For an exceptional mandatory production-scale hosted workload, link
+- [ ] Apply the demo validation lifecycle: inventory all automatic test and
+  artifact producer/verifier entry points, remove product-specific rendering,
+  source-reference and visual acceptance from hosted integration, keep
+  reusable engine contracts and independently verified production artifacts.
+  Document on-demand reproduction and exact physical evidence ownership.
+  Check that a new demo cannot add a mandatory hosted fidelity gate. Verify the
+  complete collected ownership, exact explicit on-demand selector inventory and
+  disjoint mandatory engine complement; no new tests are silently excluded.
+- [ ] Generated native artifacts link once, discover actual PE imports and
+  seal the unique read-only manifest binding; verify deterministic clean
+  builds, runtime rejection and dependency/security invariants. Nonshipping
+  fast functional templates cannot enter release inputs or production export.
+  Inspect linker timings and child CPU budget; no shared independent-arm cache.
+- [ ] For each mandatory capture, identify the reusable predicate, minimum
+  raster, ticks, independent oracle/negative control and measured cost; verify
+  actual captured dimensions. Keep full-raster, demo parity and physical
+  qualification separate and use distinct evidence roles. Check ordinary,
+  explicit and historical source-bound routing before adoption.
+- [ ] For an exceptional mandatory production-scale **synthetic engine** workload, link
   the smaller-witness insufficiency, demonstrated bound/deadline and stop
   condition, independent design reviews and scoped coordinator decision.
   On recurrence, link the prior evidence and record what the coordinator and
@@ -42,6 +78,24 @@ job graph. Record the following in the PR before hosted qualification:
   negative/fork/unknown and mixed paths, historical delivery and exact owners.
 - [ ] Collect the real portable suites against the required node inventory.
   Verify pinned tools, no-exception and /WX flags, imports/ABI, and CRLF/LF.
+- [ ] For portable pytest changes, apply the
+  [capacity and qualification rules](design-contract.md#portable-pytest-capacity-and-qualification).
+  Observe the actual Linux hosted allocation and launch count and verify that
+  Windows allocation, worker count and exact reviewed independent harness
+  selection; retain the serial shared/native owners and selector surface.
+  Verify the detected build budget in every current runner, including nested
+  pytest children and explicit benchmark pairs. Exercise restricted,
+  unsupported and nested-process cases, deterministic complete partitioning,
+  exact execution counts, parent/subtest boundaries, worker loss, reviewed
+  skips and mandatory checker execution. Check every reviewed retained
+  wire-family node is collected once, assigned to the same shard, runs in a
+  private package directory and uses a single fresh immutable reader; fail
+  on a failed/interrupted build or changed reader bytes. Exact authored Debris
+  checks stay collected and explicit, with neutral mutations retained.
+  Reject missing or mismatched
+  same-attempt producers before artifacts and test both current and
+  authenticated historical delivery routes. Measure the portable critical
+  path and the planner-to-verdict wait separately.
 - [ ] Reproduce the actual native fixture and negative control; report what
   could not be run locally. For an affected new native launch or platform
   boundary, test the smallest relevant real operation before costly dependent
@@ -74,3 +128,42 @@ job graph. Record the following in the PR before hosted qualification:
   promote without the owner's explicit decision.
 
 See [AGENTS.md](../../AGENTS.md) and [Product CI](../architecture/0011-product-ci.md).
+
+## Unified CI preflight
+
+- [ ] Verify ordinary current plans contain only engine proofs; authored demo qualification is explicit and independent. No registered native production, historic production CPU/inspection oracle, NW-17 authored film or Asteroid Tunnel showcase in mandatory current integration. Neutral UHD package admission, independently bound PE/decoder and reconstruction ABI remain.
+- [ ] Check the shared NW-02 helper is authenticated against the current source, exact producer payload, local pinned tools and golden vectors before use. No foreign CMake state or independent clean-build arm reuse.
+- [ ] Route NW-01 independent build qualification by build inputs; comprehensive and unknown-diff runs retain it.
+- [ ] Keep the four-frame neutral spatial runtime witness in the current core raster owner; verify source/tool/reader hashes, scalar positive and stale-A negative, exact hot/cold bytes, INIT counts, bounded phase/command and first-failure evidence. Historical authored Bunt qualification remains separate.
+- [ ] Verify current NW-11 integration and GPU delivery select the physical-only
+  Mesh/Ray allocation, retain both exact independent artifact builds/bindings
+  and all four supported Common/fallback command smokes, and require both
+  explicit dispositions at verdict. Verify older source plans retain their
+  original optional route; no PASS or unsupported classification for unrun
+  specialized hardware operations. Check both GPU bundle owners and record
+  pending applicable physical evidence separately.
+- [ ] Check independent neutral NW-17 re-lowering for all three modes, foreign
+  scene/schedule/shader/cue negatives, actual adapter and retired Common command
+  stream. Check the six 96x54 closed-section precision captures retain the
+  original selected FHD rays, pass independent numeric expectations and
+  precision rejection, and require the exact bounded payload at verdict.
+- [ ] Verify the compact build precedes artifact waits, exports follow
+  immutable verification, NW-01 independent A/B arms have disjoint clean
+  roots and partitioned CPU slots, and bounded Section Loft package workers
+  have separate caches with serialized captures. For the selected shared Common
+  reader, check exact source, configuration, local tool hashes, successful
+  spatial observation, immutable attempt-specific transfer and independent
+  loft reader binding; never import a foreign CMake build tree or retry a
+  failed selected transfer. Compare actual hosted phase
+  times, including slower runners, without weakening qualification.
+- [ ] Audit disjoint portable shards, 23 + 12 + residual 10 Windows harness nodes, authenticated reusable-workflow job identities, and exact-source receipts.
+- [ ] If an explicit historical or reproduction qualification is affected,
+  verify its original same-host reader, source/archive inventory, timing,
+  per-frame fences, declared cutoff and process-tree retirement as applicable.
+  Do not restore the retired experimental start004 gate/workflow or its
+  production-specific timing machinery to ordinary CI.
+- [ ] Validate historical delivery with its authenticated source and original contract; only genuinely skipped absent owners may be omitted.
+- [ ] Record queue, setup, phase durations, critical path, runner-minutes and
+  observed resource allocation on comparable real hosted runs. Verify new
+  split owners do not repeat proof execution or add an unnecessary global
+  barrier. Offline controls are not hosted qualification or measured speedup.
