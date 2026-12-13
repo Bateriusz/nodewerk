@@ -504,8 +504,17 @@ checks the executable again; do not share generated player binaries or build
 trees between independent clean-build arms. Toolchain qualification (NW-01
 clean builds, symbol/closure and recovery checks) runs when its build inputs
 change, or on comprehensive/unknown-diff runs; ordinary native and portable
-functional checks are still required for their own scopes. Explicit legacy delivery profiles and exact historical NW-23
-comparison keep their prior contracts. A build or hosted PASS never
+functional checks are still required for their own scopes. Exact current-source
+Qualification/RTX artifact candidates use the same measured bounded native
+process owner as production distribution: prepare each tracked source and
+score once, reuse one authenticated digest helper, and schedule independent
+Common/Fallback/DXR builds and the optional CPU reference across one shared
+CPU/RAM-limited pool. Preserve independent private build/shader roots,
+ordered History ticks, native reference dimensions, strict equal-byte
+comparisons and original final artifact verification. Retire active/queued
+work on the first failure and never seal an incomplete role. Historical
+delivery/redelivery and exact historical NW-23 comparison keep their prior
+contracts. A build or hosted PASS never
 constitutes physical acceptance. Require fresh
 physical evidence when an affected source, renderer/operator, player, shader,
 device/driver or delivery change invalidates the accepted claim; do not make

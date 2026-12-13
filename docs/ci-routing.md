@@ -163,7 +163,11 @@ ordinary authorized CI dispatch for comparable measurements. No permanent
 benchmark matrix, per-task workflow or duplicated diagnostic lane is admitted.
 New owners must have a distinct claim, an audited nonduplicate workload,
 true dependencies, an appropriate phase/job budget and live console timing.
-No measurement automatically changes policy.
+No measurement automatically changes policy. Current exact-source artifact
+candidates (including RTX film-native) use the measured bounded native owner
+instead of historical serial delivery: independent native arms and per-target
+CPU reference can overlap within one shared pool. Keep the same artifact
+and reference predicates; historic source delivery remains compatible.
 
 The non-gating `ci-performance` owner records actual elapsed time through
 the final verdict, initial queue, aggregate runner-minutes, last upstream

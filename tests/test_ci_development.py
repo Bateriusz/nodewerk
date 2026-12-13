@@ -575,3 +575,105 @@ def test_changed_and_cross_shard_harness_serial_fallback_executes(tmp_path, monk
         sys.modules.pop(module_name, None)
         if original_module is not None:
             sys.modules[module_name] = original_module
+
+
+@pytest.mark.parametrize("fault", ["pass", "failed", "foreign", "build-only", "odd-budget"])
+def test_current_artifact_native_exports_flatten_reference_and_independent_arms(tmp_path, monkeypatch, fault):
+    """The actual current candidate owner uses one pool, not nested target pools."""
+    import native_production as prod
+    from ci import runner_budget
+    from contextlib import contextmanager
+    import nw03_compiler
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    template, dxc = repo / "template.exe", repo / "dxc.exe"
+    template.touch()
+    dxc.touch()
+    identity = {"revision": "a" * 40, "tree": "b" * 40, "plan": "c" * 64, "run": "12", "attempt": "1"}
+    targets = [{"id": name, "manifest": name + ".json", "graph_authority": "imported"}
+               for name in ("first", "second")]
+    plan = {"revision": identity["revision"], "tree": identity["tree"], "targets": targets,
+            "delivery": "film-native"}
+    monkeypatch.setattr(prod, "owned_identity", lambda *a: identity)
+    total_slots = 3 if fault == "odd-budget" else 4
+    expected_workers = 1 if fault == "odd-budget" else 2
+    child_slots = total_slots // expected_workers
+    monkeypatch.setattr(runner_budget, "hosted_build_slots", lambda: total_slots)
+    monkeypatch.setattr(prod, "owned_helper", lambda repo, template, scratch, owner, slots: scratch / "helper.exe")
+    @contextmanager
+    def helper(path, root):
+        yield path, "d" * 64
+    monkeypatch.setattr(nw03_compiler, "_verified_nw02_executable", helper)
+    monkeypatch.setattr(prod.inspection, "prepare", lambda repo, manifest, *a, **k:
+                        ({"target": manifest.stem, "native": True, "record": {}}, None, None))
+    monkeypatch.setattr(prod.inspection, "verify_prepared", lambda *a: None)
+    scratch = tmp_path / "owned-scratch"
+    def private_root(**kwargs):
+        scratch.mkdir()
+        return str(scratch)
+    monkeypatch.setattr(prod.tempfile, "mkdtemp", private_root)
+    finished = []
+    calls = []
+    def finish(prepared, output, rows):
+        assert set(rows) == {"common", "fallback", "dxr", "dxr-copy"}
+        finished.append(prepared["target"])
+    monkeypatch.setattr(prod.inspection, "finish", finish)
+    monkeypatch.setattr(prod, "qualify", lambda *a, **k: None)
+    monkeypatch.setattr(prod, "attach_inputs", lambda *a: None)
+    monkeypatch.setattr(prod, "assemble", lambda *a: finished.append("assemble"))
+    monkeypatch.setattr(prod, "verify_set", lambda *a, **k: finished.append("verify"))
+
+    class Owner:
+        def call(self, label, family, argv, *, cwd, env, phase):
+            assert env["NW_CI_CPU_SLOTS"] == str(child_slots)
+            assert env["NW_CI_SHARED_DIGEST_SHA256"] == "d" * 64
+            request = Path(argv[-1])
+            row = json.loads(request.read_text())
+            calls.append(label)
+            result_identity = ({**identity, "attempt": "2"}
+                               if fault == "foreign" and label == "first/common" else identity)
+            prod.handoff.write_json(request.parent / (row["task"] + ".result.json"),
+                {"identity": result_identity, "target": row["target"], "task": row["task"],
+                 "request": prod.handoff.sha(request),
+                 "value": None if row["task"] == "reference" else {"observed": {}, "seconds": 1}})
+    monkeypatch.setattr(runner_budget, "OwnedBuilds", lambda *a: Owner())
+
+    class Report:
+        def require_success(self):
+            if fault == "failed":
+                raise RuntimeError("causal child failure")
+            assert len(calls) == (8 if fault == "build-only" else 10)
+    def pool(tasks, *, owner, max_workers, total):
+        assert max_workers == expected_workers and total == total_slots
+        arms = ("common", "fallback", "dxr", "dxr-copy")
+        if fault != "build-only":
+            arms = ("reference", *arms)
+        expected = [name + "/" + arm for name in ("first", "second") for arm in arms]
+        assert [row[0] for row in tasks] == expected
+        assert {row[1] for row in tasks} == {"native-production"}
+        # Complete out of order; only the final selected target order is published.
+        for _, _, action in reversed(tasks[:1] if fault == "failed" else tasks):
+            action(child_slots, object())
+        return Report()
+    monkeypatch.setattr(runner_budget, "run_independent_owned", pool)
+    def invoke():
+        prod.build_native_set(repo, plan, template, dxc, identity["revision"],
+                              requested_workers="auto", requested_jobs="auto", owned=True,
+                              build_only=fault == "build-only")
+    if fault == "failed":
+        with pytest.raises(RuntimeError, match="causal child failure"):
+            invoke()
+    elif fault == "foreign":
+        with pytest.raises(ValueError, match="foreign or changed independent"):
+            invoke()
+    else:
+        invoke()
+    if fault in {"pass", "build-only", "odd-budget"}:
+        assert finished == ["first", "second", "assemble", "verify"] and not scratch.exists()
+    else:
+        assert not finished and scratch.is_dir()
+        assert not (repo / "build/current-production/production-index.json").exists()
+
+    text = (ROOT / ".github/workflows/ci.yml").read_text()
+    assert text.count("if ($env:NATIVE_OWNED -eq 'true') { $exportMode = @('--owned') }") == 2
+    assert text.count("inputs.candidate_delivery && 'auto' || fromJSON(needs.plan.outputs.plan).delivery != 'none'") == 4

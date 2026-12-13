@@ -741,7 +741,7 @@ jobs:
       run: |
         $additionalTargets = @()
         $plan = $env:PLAN | ConvertFrom-Json
-        if ($plan.hosted_render_policy -eq 'bounded-v1' -and ($plan.groups.studio -or $plan.groups.geometry -or $plan.groups.compact -or $plan.groups.film -or $plan.groups.reconstruction)) {
+        if (($plan.hosted_render_policy -eq 'bounded-v1' -and ($plan.groups.studio -or $plan.groups.geometry -or $plan.groups.compact -or $plan.groups.film -or $plan.groups.reconstruction)) -or ($env:NATIVE_OWNED -eq 'true' -and $plan.groups.native)) {
           $additionalTargets += "nw_graph_cli"
         }
         cmake --build --preset nw07-release --target nw_procedural_image_player @additionalTargets
@@ -754,6 +754,8 @@ jobs:
         "NW08A_PLAYER_TEMPLATE=$template" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
         "NW08A_DXC_EXE=$((Get-Command dxc.exe -ErrorAction Stop).Source)" |
           Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      env:
+        NATIVE_OWNED: ${{ inputs.candidate_delivery }}
     - name: Build shared canonical graph digest CLI once
       if: fromJSON(needs.plan.outputs.plan).hosted_render_policy == 'bounded-v1' && (fromJSON(needs.plan.outputs.plan).groups.studio || fromJSON(needs.plan.outputs.plan).groups.geometry || fromJSON(needs.plan.outputs.plan).groups.compact || fromJSON(needs.plan.outputs.plan).groups.film || fromJSON(needs.plan.outputs.plan).groups.reconstruction)
       shell: pwsh
@@ -845,15 +847,18 @@ jobs:
       run: |
         $referenceMode = @('--build-only')
         if ($env:NATIVE_CPU_REFERENCE -eq 'true') { $referenceMode = @() }
-        python tools/ci/profile_command.py tools/ci/native_production.py native --template build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe --dxc (Get-Command dxc.exe).Source --revision $env:CI_REVISION @referenceMode
+        $exportMode = @()
+        if ($env:NATIVE_OWNED -eq 'true') { $exportMode = @('--owned') }
+        python tools/ci/profile_command.py tools/ci/native_production.py native --template build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe --dxc (Get-Command dxc.exe).Source --revision $env:CI_REVISION @referenceMode @exportMode
         exit $LASTEXITCODE
       if: ${{ !fromJSON(needs.plan.outputs.plan).jobs['windows-production-native'] && (fromJSON(needs.plan.outputs.plan).groups.native) }}
       env:
         NATIVE_CPU_REFERENCE: ${{ inputs.native_cpu_reference && github.event_name == 'workflow_dispatch' && inputs.delivery == 'film-native' }}
-        # Ordinary '1' and '2' share the pinned helper and two Ninja jobs per build.
-        # Preserve the older delivery checkout's supported serial value.
-        NW18_NATIVE_PRODUCTION_WORKERS: ${{ fromJSON(needs.plan.outputs.plan).delivery != 'none' && '1' || (github.event_name == 'workflow_dispatch' && inputs.delivery == '' && inputs.native_production_workers) || 'auto' }}
-        NW18_NATIVE_BUILD_JOBS: ${{ fromJSON(needs.plan.outputs.plan).delivery != 'none' && 'legacy' || (github.event_name == 'workflow_dispatch' && inputs.source == '' && inputs.delivery == '' && inputs.native_build_jobs) || 'auto' }}
+        # Current exact-source artifact candidates use the bounded owner.
+        # Old explicit source checkouts retain their compatible serial values.
+        NATIVE_OWNED: ${{ inputs.candidate_delivery }}
+        NW18_NATIVE_PRODUCTION_WORKERS: ${{ inputs.candidate_delivery && 'auto' || fromJSON(needs.plan.outputs.plan).delivery != 'none' && '1' || (github.event_name == 'workflow_dispatch' && inputs.delivery == '' && inputs.native_production_workers) || 'auto' }}
+        NW18_NATIVE_BUILD_JOBS: ${{ inputs.candidate_delivery && 'auto' || fromJSON(needs.plan.outputs.plan).delivery != 'none' && 'legacy' || (github.event_name == 'workflow_dispatch' && inputs.source == '' && inputs.delivery == '' && inputs.native_build_jobs) || 'auto' }}
     - name: Prove native 1440p headless readback against independent ray controls
       shell: pwsh
       run: python tools/ci/profile_command.py tools/film_readback.py --out build/scalable-readback --template build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe --dxc (Get-Command dxc.exe).Source --revision $env:CI_REVISION
@@ -5451,15 +5456,18 @@ jobs:
       run: |
         $referenceMode = @('--build-only')
         if ($env:NATIVE_CPU_REFERENCE -eq 'true') { $referenceMode = @() }
-        python tools/ci/profile_command.py tools/ci/native_production.py native --template build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe --dxc (Get-Command dxc.exe).Source --revision $env:CI_REVISION @referenceMode
+        $exportMode = @()
+        if ($env:NATIVE_OWNED -eq 'true') { $exportMode = @('--owned') }
+        python tools/ci/profile_command.py tools/ci/native_production.py native --template build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe --dxc (Get-Command dxc.exe).Source --revision $env:CI_REVISION @referenceMode @exportMode
         exit $LASTEXITCODE
       if: fromJSON(needs.plan.outputs.plan).groups.native
       env:
         NATIVE_CPU_REFERENCE: ${{ inputs.native_cpu_reference && github.event_name == 'workflow_dispatch' && inputs.delivery == 'film-native' }}
-        # Ordinary '1' and '2' share the pinned helper and two Ninja jobs per build.
-        # Preserve the older delivery checkout's supported serial value.
-        NW18_NATIVE_PRODUCTION_WORKERS: ${{ fromJSON(needs.plan.outputs.plan).delivery != 'none' && '1' || (github.event_name == 'workflow_dispatch' && inputs.delivery == '' && inputs.native_production_workers) || 'auto' }}
-        NW18_NATIVE_BUILD_JOBS: ${{ fromJSON(needs.plan.outputs.plan).delivery != 'none' && 'legacy' || (github.event_name == 'workflow_dispatch' && inputs.source == '' && inputs.delivery == '' && inputs.native_build_jobs) || 'auto' }}
+        # Current exact-source artifact candidates use the bounded owner.
+        # Old explicit source checkouts retain their compatible serial values.
+        NATIVE_OWNED: ${{ inputs.candidate_delivery }}
+        NW18_NATIVE_PRODUCTION_WORKERS: ${{ inputs.candidate_delivery && 'auto' || fromJSON(needs.plan.outputs.plan).delivery != 'none' && '1' || (github.event_name == 'workflow_dispatch' && inputs.delivery == '' && inputs.native_production_workers) || 'auto' }}
+        NW18_NATIVE_BUILD_JOBS: ${{ inputs.candidate_delivery && 'auto' || fromJSON(needs.plan.outputs.plan).delivery != 'none' && 'legacy' || (github.event_name == 'workflow_dispatch' && inputs.source == '' && inputs.delivery == '' && inputs.native_build_jobs) || 'auto' }}
     - name: Prove native 1440p headless readback against independent ray controls
       shell: pwsh
       run: python tools/ci/profile_command.py tools/film_readback.py --out build/scalable-readback --template build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe --dxc (Get-Command dxc.exe).Source --revision $env:CI_REVISION

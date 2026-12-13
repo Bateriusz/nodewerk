@@ -235,3 +235,8 @@ See [AGENTS.md](../../AGENTS.md) and [Product CI](../architecture/0011-product-c
   partial output or discard unconfirmed scratch. Verify the live aggregate
   sampled replay clock and source-scoped production retirement against stale,
   active and queued runs.
+- [ ] For current explicit native artifact candidates, verify the same selected
+  independent Common/Fallback/DXR exports, reference ticks and dimensions,
+  one exact-source helper and disjoint roots under the measured shared owner.
+  Check first-fault retirement, exact aggregation, actual overlap and live
+  phase timings. Historical delivery must retain its original contract.
