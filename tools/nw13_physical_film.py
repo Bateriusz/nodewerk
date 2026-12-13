@@ -79,7 +79,7 @@ def sha(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def json_object(payload: bytes) -> dict:
+def _json_value(payload: bytes, *, parse_float=float):
     def unique(pairs):
         result = {}
         for key, value in pairs:
@@ -89,9 +89,26 @@ def json_object(payload: bytes) -> dict:
         return result
     def reject(constant):
         raise HandoffError(f"nonfinite JSON number: {constant}")
-    value = json.loads(payload, object_pairs_hook=unique, parse_constant=reject)
+    return json.loads(payload, object_pairs_hook=unique, parse_constant=reject, parse_float=parse_float)
+
+
+def json_object(payload: bytes) -> dict:
+    value = _json_value(payload)
     if not isinstance(value, dict):
         raise HandoffError("expected a JSON object")
+    return value
+
+
+def json_record_array(payload: bytes) -> list[dict]:
+    def finite(token):
+        value = float(token)
+        if not math.isfinite(value):
+            raise HandoffError(f"nonfinite JSON number: {token}")
+        return value
+
+    value = _json_value(payload, parse_float=finite)
+    if not isinstance(value, list) or not all(isinstance(row, dict) for row in value):
+        raise HandoffError("expected a JSON array of records")
     return value
 
 

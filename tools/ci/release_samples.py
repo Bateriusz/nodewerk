@@ -42,7 +42,7 @@ LOCAL_SCORES = frozenset({"theta", "nw45-stairwell", "debris-village-study", "ca
                           "candytron-opening", BUNT_FIXTURE})
 # The raster integration witness uses its own authored marker endpoint.
 FIXTURES.add(BUNT_FIXTURE)
-SOURCE_ONLY_INPUTS = frozenset()
+SOURCE_ONLY_INPUTS = frozenset({"fixtures/release-samples/point-shadow/neutral-stock.nwgraph"})
 LOCAL_SCORE_FIELDS = {"format", "version", "tick_rate_hz", "duration_ticks", "instruments",
                       "patterns", "tracks", "automation", "budget"}
 FIELDS = {"children": {".nwgraph"}, "titles": {".json"}, "docs": {".md"},
@@ -66,6 +66,7 @@ SAMPLE_DELIVERY_INPUTS = (
     "tools/ci/raster_shader_verify.py", "tools/ci/debris_retained_native.py", BUNT_NATIVE_HELPER,
     "tools/ci/native_wait_observation.py",
     "tools/ci/film_shader_roles.py", "tools/ci/film_role_demand.py", POSTLIGHT_NATIVE_HELPER,
+    "tools/ci/point_shadow_shader_verify.py",
 )
 SHARED = ("tools/nodewerkc.py","tools/nw20*.py","tools/nw02*.py","tools/nw03*.py","tools/nw05*.py","tools/nw06*.py",
           "tools/nw07*.py","tools/nw08*.py","tools/nw13*.py","tools/film_*.py","tools/audio_*.py",

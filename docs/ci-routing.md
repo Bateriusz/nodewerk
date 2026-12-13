@@ -87,6 +87,14 @@ capture four ticks each under the 300-second pair deadline. The final verdict
 authenticates the immutable attempt payload and independently replays the
 source, package, raw INIT, frame, and retirement checks. Loft selection is
 independent. The full Debris views remain on the explicit historical route.
+Affected retained two-group changes use the same observed reader in a
+separate serial six-frame 96×96 proof. It checks ordinary seek/re-entry, hot
+reload with all 37 INIT dispatches, cold equivalence and each of the 156
+delivered Windows shader slots. The final verifier reopens the source, typed
+packages and the immutable attempt evidence independently. The larger
+source-derived pair is available through the exact Windows PR Focused Tests
+selector and carries its own sealed evidence. Its private setup is bounded
+separately from the 340-second comparison and 20-second cleanup/seal envelope.
 Release samples produce and verify
 neutral fixture archives; public authored samples and Bunt/Theta native-image
 companion archives are not required in the ordinary current hosted plan. Historical exact-source redelivery keeps its
@@ -188,7 +196,25 @@ production targets, the complete Cube player, public editable samples and
 the copied actual Bunt fixture do not enter the ordinary integration build.
 Source enrollment, Git closure and continuity still fail closed before
 selection. Main Production Demos independently enumerates the unfiltered
-shipping catalog and verifies every complete FHD/QHD/UHD artifact. No
+shipping catalog and verifies every complete FHD/QHD/UHD artifact.
+
+Production is latest-main-only: superseded runs are cancelled at workflow
+scope, with the original main freshness checks retained at admission,
+transfer and publication. Native distribution uses one pinned release
+template and one admitted NW-02 helper per producer. Its twelve distinct
+profile/variant export owners run with CPU/RAM-limited child allocations,
+at most two heavy native owners on the same runner, using the common
+bounded process-tree scheduler. Never share a mutable export cache or
+generated CMake build directory across owners; independent Common/Fallback
+and DXR/DXR-B reproduction remain required. Whole-film export retains its
+single reusable mutable link tree, so FHD/QHD/UHD links are serialized,
+with independently bounded whole-export processes and live CMake output.
+Failed or unconfirmed children cannot promote a receipt or release
+possibly still-owned scratch. The independent Linux verifier and full
+three-resolution catalog remain authoritative; no physical claims or
+fixed runtime performance threshold are introduced. Compare actual
+hosted producer/verifier stage timings before claiming a speedup.
+ No
 physical claim is inferred. Explicit legacy delivery profiles and the
 existing exact authenticated historical NW-23 comparison retain their
 original named contract. Reproduction investigations remain opt-in.

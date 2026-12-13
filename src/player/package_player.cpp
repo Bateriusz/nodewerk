@@ -4129,9 +4129,14 @@ bool PackagePlayer::CheckDeviceRemoved(const char* stage) {
     if (state != nullptr && state->device != nullptr) {
         const HRESULT reason = state->device->GetDeviceRemovedReason();
         if (FAILED(reason)) {
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+            char message[112]{};
+            std::snprintf(message, sizeof(message),
+                          "ID3D12Device::GetDeviceRemovedReason reported removal (HRESULT 0x%08X)",
+                          static_cast<unsigned>(reason));
+#endif
             Fail(ExitCode::DeviceRemoved, "device", "device_removed", "device",
-                 "available", "removed", stage,
-                 "ID3D12Device::GetDeviceRemovedReason reported removal");
+                 "available", "removed", stage, message);
             return true;
         }
     }
@@ -5439,7 +5444,8 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                         if (geometry_recipe) return p.type == package::kRetainedGeometryRecipeType &&
                             p.parameter_id == resource_id;
                         if (raster_table) return package::IsRasterPartsType(p.type);
-                        if (retained_table) return p.type == (upload_target.pass_family == package::kRetainedInitV5
+                        if (retained_table) return p.type == (upload_target.pass_family == package::kRetainedInitV6
+                            ? package::kRetainedDrawsTypeV6 : upload_target.pass_family == package::kRetainedInitV5
                             ? package::kRetainedDrawsTypeV5 : upload_target.pass_family == package::kRetainedInitV4
                             ? package::kRetainedDrawsTypeV4 : upload_target.pass_family == package::kRetainedInitV3
                             ? package::kRetainedDrawsTypeV3 : upload_target.pass_family == package::kRetainedInitV2

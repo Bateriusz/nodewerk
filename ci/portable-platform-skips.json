@@ -1,4 +1,12 @@
 {
+  "tests/test_nw06_groups_wire.py::test_source7_studio_reopens_auxiliary_edit_and_rejects_legacy_edges": "real two-light retained source tests require a C++20 compiler",
+  "tests/test_nw06_groups_wire.py::test_source7_closed_material_clock_and_raw_spelling": "real two-light retained source tests require a C++20 compiler",
+  "tests/test_nw06_groups_delivery.py::test_invalid_auxiliary_edit_retains_last_valid_source_and_undo": "real two-light retained source tests require a C++20 compiler",
+  "tests/test_nw06_groups_wire.py::test_same_resealed_bytes_through_both_readers": "portable C++20 reader; native Windows runs its separate player",
+  "tests/test_nw06_groups_wire.py::test_group_and_source8_banks_relocate_in_distinct_contexts": "portable C++20 reader; native Windows runs its separate player",
+  "tests/test_nw06_groups_delivery.py::test_real_windows_two_group_studio_export_and_native_reader": "pinned Windows group export and CPU-only package checker required",
+  "tests/test_nw06_groups_delivery.py::test_separate_compiler_sdk_exports_real_group_program": "real DXC and C++20 are required for isolated group export",
+  "tests/test_nw06_retained_static_group_wire.py::test_native_static_group_wire_matches_python_admission_and_frozen_ring_bits": "portable C++20 ring reader requires a non-Windows compiler",
   "tests/test_ci_production_distribution.py::test_real_windows_bunt_three_profile_export_and_native_reader": "pinned Windows whole-film linker and CPU-only package checker required",
   "tests/test_ci_diagnostic_command.py::test_real_windows_high_bit_exit_preserves_status_and_unsigned_record[2147483648]": "requires real Windows DWORD process exit status",
   "tests/test_ci_diagnostic_command.py::test_real_windows_high_bit_exit_preserves_status_and_unsigned_record[3221225477]": "requires real Windows DWORD process exit status",

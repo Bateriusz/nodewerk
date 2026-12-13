@@ -2,6 +2,11 @@ name: Production Demos
 'on':
   push:
     branches: [main]
+concurrency:
+  # Only the current main revision can publish. Retire superseded runs before
+  # they occupy more Windows slots or perform independent verification.
+  group: nodewerk-production-main
+  cancel-in-progress: true
 permissions:
   contents: read
   actions: read

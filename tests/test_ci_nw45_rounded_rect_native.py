@@ -25,6 +25,9 @@ def source_control():
     before = subprocess.check_output(["git", "cat-file", "blob", native.BEFORE_BLOB], cwd=ROOT)
     assert native.digest(before) == native.BEFORE_SHA
     after = (ROOT/native.SOURCE).read_bytes()
+    if native.digest(after) != native.LIVE_AFTER_SHA:
+        from nw45_point_shadow_source import historical_projection
+        after = historical_projection(after)
     control, old_course = native.swatch_source(before, native.material_comparison_after(after))
     rows = native.intervals(control,old_course)
     return before,after,control,rows

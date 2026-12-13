@@ -485,7 +485,7 @@ def test_retained_new_versions_have_explicit_operator_allowlists():
     validate_instance(contracts,schema)
     version3 = [row for row in contracts["operators"] if row["operator_version"] == "3.0.0"]
     assert sorted(row["operator_id"] for row in version3) == [
-        "nw.light.directional", "nw.render.retained_passes", "nw.scene.affine", "nw.texture.render_once",
+        "nw.light.directional", "nw.mesh.assembly", "nw.render.retained_passes", "nw.scene.affine", "nw.texture.render_once",
     ]
     version4 = [row for row in contracts["operators"] if row["operator_version"] == "4.0.0"]
     assert sorted(row["operator_id"] for row in version4) == ["nw.render.raster_passes", "nw.render.retained_passes"]
@@ -495,7 +495,7 @@ def test_retained_new_versions_have_explicit_operator_allowlists():
     affine = {row["operator_version"]: row for row in contracts["operators"] if row["operator_id"] == "nw.scene.affine"}
     for version in ("2.0.0", "3.0.0"):
         assert affine[version]["frequencies"] == ["initialization"]
-    for operator, version in (("nw.mesh.assembly", "3.0.0"), ("nw.texture.render_once", "4.0.0"),
+    for operator, version in (("nw.mesh.assembly", "4.0.0"), ("nw.texture.render_once", "4.0.0"),
                               ("nw.texture.channels15", "4.0.0"), ("nw.scene.affine", "4.0.0"),
                               ("nw.texture.render_once", "5.0.0"), ("nw.texture.channels15", "5.0.0")):
         changed=deepcopy(contracts)

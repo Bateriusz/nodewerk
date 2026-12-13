@@ -31,6 +31,8 @@ import nw13_physical_film as members
 ROLE = "production-three-resolution.v1"
 NATIVE_ROLE = "native-projected-shipping.v1"
 FILM_ROLE = "whole-film-shipping.v1"
+POINT_SHADOW_PROGRAMS = "point_shadow_programs"
+RETAINED_SAMPLING_PROGRAMS = "retained_sampling_programs"
 PROFILES = [
     {"name": "FHD", "render_profile": "1080p", "extent": [1920, 1080]},
     {"name": "QHD", "render_profile": "1440p", "extent": [2560, 1440]},
@@ -290,51 +292,164 @@ def pinned_dxc_version(capability):
     return version
 
 
-def build_native(repo, plan, target, out, work, dxc):
-    from ci.runner_budget import build_slots
-    jobs = build_slots()
-    print(f"Production CMake/Ninja slots: {jobs}", flush=True)
+def _native_arm(repo, plan, graph, audio, arm, arm_work, template, dxc):
     import nw13_artifact_measure as measurement
     import nw13_physical_inspection as inspection
-    from ci import native_build, release_inputs
+    selection = native_selection(graph) if arm.startswith("dxr") else None
+    result = measurement._export(graph, arm_work / "export", arm_work / "build",
+                                 template, dxc, audio, selection=selection, revision=plan["source"])
+    observed = measurement._description(result)
+    inspection.retain_arm_members(arm_work / "export", observed)
+    return observed
+
+
+def _retain_native_arm(out, profile, arm, arm_work, observed):
+    prefix = ("evidence/" if arm == "dxr-b" else "") + profile["name"] + "/" + arm
+    for source, dest in ((members.PLAYER, "nodewerk-player.exe"),
+                         ("common.nwp", "common.nwp"), ("link-manifest.json", "link-manifest.json")):
+        write_new(out, prefix + "/" + dest, (arm_work / "export" / source).read_bytes())
+    if arm.startswith("dxr"):
+        for file in ("film_inline_ray.dxil", "nw13_inline_ray_payload.h"):
+            write_new(out, prefix + "/" + file, (arm_work / "build/ray" / file).read_bytes())
+    return {"directory": prefix, "independent_build": profile["name"] + "/" + arm,
+            "content": observed, "inbox_imports": pe_imports(out / prefix / "nodewerk-player.exe")}
+
+
+def _owned_production_command(owner, family, name, args, repo, slots, phase, *, env=None):
+    from ci.runner_budget import child_environment
+    child = child_environment(slots)
+    child["PYTHONUNBUFFERED"] = "1"
+    if env:
+        child.update(env)
+    return owner.call(name, family, args, cwd=repo, env=child, phase=phase)
+
+
+def _owned_native_arm(request, repo=ROOT):
+    # This internal child never publishes. Its parent owns the process tree,
+    # allocates resources and promotes only the complete independently built set.
+    need(os.name == "nt" and os.environ.get("GITHUB_ACTIONS") == "true",
+         "owned native production requires hosted Windows")
+    from ci import native_build, runner_budget
+    row = object_json(request.read_bytes())
+    plan = row["plan"]
+    need(all(plan[k] == v for k, v in run_identity().items()) and
+         git(repo, "rev-parse", "HEAD").decode().strip() == plan["source"],
+         "native child source/run/attempt differs")
+    profile = next((p for p in PROFILES if p["name"] == row["profile"]), None)
+    arm = row["arm"]
+    arm_work = ordinary_root(request.parent)
+    need(profile is not None and arm in NATIVE_ARMS and arm_work.name == arm
+         and arm_work.parent.name == profile["name"], "invalid native arm scope")
+    graph = members.member(arm_work.parent, "projected.nwgraph")
+    audio = members.member(arm_work.parent, "score.bin").read_bytes()
+    need(members.sha(graph) == row["graph_sha256"] and rs.sha(audio) == row["score_sha256"],
+         "native child inputs changed")
+    template = members.member(arm_work.parent.parent, "release-template/staging/procedural_image_player/nw_procedural_image_player.exe")
+    dxc = Path(row["dxc"]).resolve(strict=True)
+    jobs = runner_budget.build_slots()
+    with native_build.controlled_exports(repo, template, dxc, "production.shared-digest-helper", build_jobs=jobs):
+        observed = _native_arm(repo, plan, graph, audio, arm, arm_work, template, dxc)
+    write_new(arm_work, "arm-result.json", encode({"profile": profile["name"], "arm": arm,
+                                                  "source": plan["source"], "run": plan["run"],
+                                                  "attempt": plan["attempt"], "content": observed}))
+
+
+def build_native(repo, plan, target, out, work, dxc, *, owner=None):
+    from ci import native_build, release_inputs, runner_budget
+    jobs = runner_budget.hosted_build_slots() if owner else runner_budget.build_slots()
+    print(f"Production CMake/Ninja slots: {jobs}", flush=True)
     definition, original, _ = native_source(repo, plan, target)
     if target["graph_authority"] == "derived-from-tracked-json":
         write_new(out, "source/" + definition["graph"], original)
     build = work / "release-template"
-    subprocess.run(["cmake", "--preset", "nw07-release", "-B", str(build),
-                    "-DNW_BUILD_AUDIO=OFF", "-DNW_ENFORCE_PINNED_TOOLCHAIN=ON",
-                    "-DNW_DXC_EXECUTABLE=" + dxc.as_posix()], cwd=repo, check=True)
-    subprocess.run(["cmake", "--build", str(build), "--target", "nw_procedural_image_player",
-                    "--parallel", str(jobs)], cwd=repo, check=True)
+    configure = ["cmake", "--preset", "nw07-release", "-B", str(build),
+                 "-DNW_BUILD_AUDIO=OFF", "-DNW_ENFORCE_PINNED_TOOLCHAIN=ON",
+                 "-DNW_DXC_EXECUTABLE=" + dxc.as_posix()]
+    compile = ["cmake", "--build", str(build), "--target", "nw_procedural_image_player",
+               "--parallel", str(jobs)]
+    if owner:
+        configure += ["-DNW_CI_SINGLE_LINK_TARGET=nw_procedural_image_player",
+                      f"-DNW_CI_SINGLE_LINK_THREADS={jobs}"]
+        family = owner.family()
+        _owned_production_command(owner, family, "production/template-configure", configure, repo, jobs, "configure")
+        _owned_production_command(owner, family, "production/template-build", compile, repo, jobs, "build")
+        # Same verified Release tree; no second configuration or concurrent write.
+        _owned_production_command(owner, family, "production/digest-helper",
+                                  ["cmake", "--build", str(build), "--target", "nw_graph_cli",
+                                   "--parallel", str(jobs)], repo, jobs, "build")
+    else:
+        subprocess.run(configure, cwd=repo, check=True)
+        subprocess.run(compile, cwd=repo, check=True)
     template = build / "staging/procedural_image_player/nw_procedural_image_player.exe"
     build_facts = release_inputs.configuration(build)
     profiles = {}
-    with native_build.controlled_exports(repo, template, dxc, "production.shared-digest-helper", build_jobs=jobs):
+
+    def prepare(profile):
+        local = work / profile["name"]
+        local.mkdir()
+        graph, audio, projection = project_native(repo, plan, target, profile, local)
+        write_new(out, profile["name"] + "/projected.nwgraph", graph.read_bytes())
+        return local, graph, audio, projection
+
+    if not owner:
+        with native_build.controlled_exports(repo, template, dxc, "production.shared-digest-helper", build_jobs=jobs):
+            for profile in PROFILES:
+                local, graph, audio, projection = prepare(profile)
+                arms = {}
+                for arm in NATIVE_ARMS:
+                    arm_work = local / arm
+                    observed = _native_arm(repo, plan, graph, audio, arm, arm_work, template, dxc)
+                    arms[arm] = _retain_native_arm(out, profile, arm, arm_work, observed)
+                assert_independent(arms)
+                profiles[profile["name"]] = {"projection": projection, "arms": arms}
+        return profiles, build_facts
+
+    from nw03_compiler import _verified_nw02_executable
+    helper = build / "nw_graph_cli.exe"
+    # Verify golden vectors once in the owning scope; every process copies and
+    # independently admits the pinned helper via controlled_exports. Each arm
+    # owns its source scratch, shader cache and CMake/Ninja/link directory.
+    with _verified_nw02_executable(helper, work) as (binary, helper_hash):
+        shared = {"NW_CI_SHARED_DIGEST_HELPER": str(binary),
+                  "NW_CI_SHARED_DIGEST_SHA256": helper_hash,
+                  "NW_CI_SHARED_DIGEST_SOURCE": plan["source"]}
+        tasks, prepared = [], {}
         for profile in PROFILES:
-            local = work / profile["name"]
-            local.mkdir()
-            graph, audio, projection = project_native(repo, plan, target, profile, local)
-            write_new(out, profile["name"] + "/projected.nwgraph", graph.read_bytes())
+            local, graph, audio, projection = prepare(profile)
+            prepared[profile["name"]] = (local, projection)
+            write_new(local, "score.bin", audio)
+            for arm in NATIVE_ARMS:
+                arm_work = local / arm
+                arm_work.mkdir()
+                request = arm_work / "request.json"
+                write_new(arm_work, request.name, encode({"plan": plan, "profile": profile["name"],
+                    "arm": arm, "graph_sha256": members.sha(graph), "score_sha256": rs.sha(audio),
+                    "dxc": str(dxc)}))
+                label = profile["name"] + "/" + arm
+                def action(slots, family, request=request, label=label):
+                    _owned_production_command(owner, family, label + "/export",
+                        [sys.executable, "-u", str(repo / "tools/ci/production_distribution.py"),
+                         "native-arm", "--request", str(request)], repo, slots, "build", env=shared)
+                    return object_json(members.member(request.parent, "arm-result.json").read_bytes())
+                tasks.append((label, "production-native", action))
+        # Two heavy native builds is the existing controlled export ceiling;
+        # split CPU/RAM-limited allocation rather than duplicating full runners.
+        rows = runner_budget.run_independent_owned(tasks, owner=owner, max_workers=2, total=jobs).require_success()
+        offset = 0
+        for profile in PROFILES:
+            local, projection = prepared[profile["name"]]
             arms = {}
             for arm in NATIVE_ARMS:
-                # Each independent build has a distinct empty export/link root.
-                arm_work = local / arm
-                selection = native_selection(graph) if arm.startswith("dxr") else None
-                result = measurement._export(graph, arm_work / "export", arm_work / "build",
-                                             template, dxc, audio, selection=selection, revision=plan["source"])
-                observed = measurement._description(result)
-                inspection.retain_arm_members(arm_work / "export", observed)
-                prefix = ("evidence/" if arm == "dxr-b" else "") + profile["name"] + "/" + arm
-                for source, dest in ((members.PLAYER, "nodewerk-player.exe"),
-                                     ("common.nwp", "common.nwp"), ("link-manifest.json", "link-manifest.json")):
-                    write_new(out, prefix + "/" + dest, (arm_work / "export" / source).read_bytes())
-                if arm.startswith("dxr"):
-                    for file in ("film_inline_ray.dxil", "nw13_inline_ray_payload.h"):
-                        write_new(out, prefix + "/" + file, (arm_work / "build/ray" / file).read_bytes())
-                arms[arm] = {"directory": prefix, "independent_build": profile["name"] + "/" + arm,
-                             "content": observed, "inbox_imports": pe_imports(out / prefix / "nodewerk-player.exe")}
+                row = rows[offset]
+                offset += 1
+                need(set(row) == {"profile", "arm", "source", "run", "attempt", "content"}
+                     and row["profile"] == profile["name"] and row["arm"] == arm
+                     and all(row[k] == plan[k] for k in ("source", "run", "attempt")),
+                     "native child result identity differs")
+                arms[arm] = _retain_native_arm(out, profile, arm, local / arm, row["content"])
             assert_independent(arms)
             profiles[profile["name"]] = {"projection": projection, "arms": arms}
+    need(same(build_facts, release_inputs.configuration(build)), "shared native template configuration changed")
     return profiles, build_facts
 
 
@@ -364,18 +479,28 @@ def read_film(target, root):
     return document, composition.read(document)
 
 
-def build_film(repo, plan, target, out, work, dxc):
+def build_film(repo, plan, target, out, work, dxc, *, owner=None):
     from ci import release_inputs
     read_film(target, out)  # Reject unclosed/missing editable sources before linking.
     build = work / "shared-film-build"
     profiles = {}
     build_facts = None
+    if owner:
+        from ci.runner_budget import hosted_build_slots
+        jobs, family = hosted_build_slots(), owner.family()
     for profile in PROFILES:
         player = work / profile["name"] / "nodewerk-player.exe"
         player.parent.mkdir()
-        subprocess.run([sys.executable, str(repo / "tools/nodewerkc.py"), "export",
-                        str(film_source(target, out)), str(player), "--render-profile", profile["render_profile"],
-                        "--dxc", str(dxc), "--film-build-dir", str(build)], cwd=repo, check=True)
+        command = [sys.executable, str(repo / "tools/nodewerkc.py"), "export",
+                   str(film_source(target, out)), str(player), "--render-profile", profile["render_profile"],
+                   "--dxc", str(dxc), "--film-build-dir", str(build)]
+        # Only the serialized link stage may mutate the shared film tree.
+        # A parent-owned process covers the entire export, including DXC/CMake.
+        if owner:
+            _owned_production_command(owner, family, "production/film-" + profile["name"],
+                                      command, repo, jobs, "build")
+        else:
+            subprocess.run(command, cwd=repo, check=True)
         exported = player.with_suffix(".export")
         for source, name in ((player, "nodewerk-player.exe"), (exported / "film.nwp", "film.nwp"),
                              (exported / "composition.json", "composition.json")):
@@ -404,7 +529,7 @@ def guide(plan, target):
     return "\n".join(lines).encode()
 
 
-def build(plan, identifier, out, dxc, repo=ROOT):
+def build(plan, identifier, out, dxc, repo=ROOT, *, owned=False):
     validate_plan(plan, repo)
     need(os.name == "nt", "production executables require the pinned Windows builder")
     target = selected(plan, identifier)
@@ -413,9 +538,24 @@ def build(plan, identifier, out, dxc, repo=ROOT):
     out.mkdir(parents=True)
     ordinary_root(out)
     stage_sources(repo, target, out)
-    with tempfile.TemporaryDirectory(prefix="production-distribution-") as temporary:
-        profiles, build_facts = (build_native if target["kind"] == "native" else build_film)(
-            repo, plan, target, out, owned_scratch_root(temporary), dxc)
+    builder = build_native if target["kind"] == "native" else build_film
+    if owned:
+        from ci.runner_budget import OwnedBuilds
+        need(os.environ.get("GITHUB_ACTIONS") == "true", "owned production requires hosted CI")
+        # Containment budgets, not performance targets; the 45-minute job is
+        # only a backstop. Never remove possibly still-owned scratch on failure.
+        owner = OwnedBuilds(2400, 180, 1200, 20)
+        work = owned_scratch_root(tempfile.mkdtemp(prefix="production-distribution-"))
+        try:
+            profiles, build_facts = builder(repo, plan, target, out, work, dxc, owner=owner)
+        except BaseException:
+            print(f"Production build failed; quarantined scratch: {work}", flush=True)
+            raise
+        else:
+            shutil.rmtree(work)
+    else:
+        with tempfile.TemporaryDirectory(prefix="production-distribution-") as temporary:
+            profiles, build_facts = builder(repo, plan, target, out, owned_scratch_root(temporary), dxc)
     write_new(out, "README.md", guide(plan, target))
     files = inventory(out)
     checksums = "".join(value + "  " + name + "\n" for name, value in files.items()).encode()
@@ -574,7 +714,16 @@ def _verified_retained_fingerprint(parameters, initialization, roots):
     """Reconstruct source-derived runtime identities without the exporter helper."""
     recipes = {p.parameter_id: p for p in parameters if p.type == "retained_geometry_recipe_v1"}
     if not recipes:
+        need(not any(p.type == "retained_draws_v6" for p in parameters), "missing static group recipes")
         return []
+    import nwp_retained
+    import nwp_retained_geometry_recipe as geometry
+    import nw06_retained_layout as abi
+    paired = {p.parameter_id: nwp_retained.decode(p.value)[1] for p in parameters if p.type == abi.V6_TABLE_TYPE}
+    expected_groups = {(owner, ordinal) for owner in paired for ordinal in range(2)}
+    pipelines = {op.operands[0].value: op.operands[1].value for op in initialization
+                 if op.opcode == "init.create_pipeline"}
+    views = []
     roots_by_id = {root.root_signature_id: root for root in roots}
     found = {}
     current_root = current_recipe = None
@@ -582,14 +731,33 @@ def _verified_retained_fingerprint(parameters, initialization, roots):
         if op.opcode == "init.set_root_signature":
             current_root = op.operands[0].value
             current_recipe = None
-        elif op.opcode == "init.set_descriptor_table" and op.operands[2].value in recipes:
-            need(current_root in roots_by_id and current_recipe is None, "recipe root or binding is not unique")
-            current_recipe = op.operands[2].value
+            views = []
+        elif op.opcode == "init.set_descriptor_table":
+            index, _, rid = (a.value for a in op.operands)
+            views.append((index, rid))
+            if rid in recipes:
+                need(current_root in roots_by_id and current_recipe is None, "recipe root or binding is not unique")
+                current_recipe = rid
         elif op.opcode == "init.dispatch" and current_recipe is not None:
             p = recipes[current_recipe]
             need(current_recipe not in found, "recipe has more than one dispatch")
             role, ordinal, owner = struct.unpack_from("<3I", p.value, 8)
             root = roots_by_id[current_root]
+            if role == 3 or owner in paired or root.family == abi.V6_INIT:
+                group = geometry.decode(p, static_group=True)
+                key = (owner, ordinal)
+                need(key in expected_groups and root.family == abi.V6_INIT and
+                     pipelines.get(op.operands[3].value) == current_root,
+                     "static group owner, ordinal or pipeline differs")
+                expected_groups.remove(key)
+                ambient = paired[owner][-8+ordinal]
+                need(ambient.role == abi.AMBIENT_ROLE and ambient.reserved[0] == ordinal and
+                     ambient.index_count == 3*len(group.tables["TriangleFace"]) and
+                     views == [(0,ambient.vertex), (1,ambient.index), (2,owner), (3,current_recipe)] and
+                     [a.value for a in op.operands[:3]] == [(ambient.index_count+63)//64, 1, 1] and
+                     [(b.name,b.usage,b.slot,b.space,b.root_parameter) for b in root.bindings] == [
+                         ("vertices","uav",0,0,0), ("indices","uav",1,0,1), ("draw_table","srv",1,0,2),
+                         ("geometry_recipe","srv",0,0,3)], "static group role or range differs")
             found[current_recipe] = {
                 "owner_table_id": owner, "role": role, "ordinal": ordinal, "resource_id": p.parameter_id,
                 "recipe_sha256": rs.sha(p.value), "shader_id": op.operands[3].value,
@@ -597,8 +765,20 @@ def _verified_retained_fingerprint(parameters, initialization, roots):
                 "root_bindings": [[b.name, b.usage, b.slot, b.space, b.root_parameter] for b in root.bindings],
             }
             current_recipe = None
-    need(found.keys() == recipes.keys(), "recipe dispatch inventory differs from independently lowered source")
+    need(not expected_groups and found.keys() == recipes.keys(), "recipe dispatch inventory differs from independently lowered source")
     return sorted(found.values(), key=lambda e: (e["owner_table_id"], e["role"], e["ordinal"], e["resource_id"]))
+
+
+def verify_linked_programs(document, film, model, lowered, extent, *, archive, sampled_remaining):
+    from point_shadow_shader_verify import verify_programs as verify_point_shadows
+    from retained_sampling_shader_verify import verify_programs as verify_retained_sampling
+
+    point = verify_point_shadows(film, lowered[3], lowered[5], model, extent, archive=archive)
+    sampled = verify_retained_sampling(document, film, model, lowered, extent, archive=archive,
+                                       remaining=sampled_remaining)
+    if point is not None and sampled is not None:
+        return {POINT_SHADOW_PROGRAMS: point, RETAINED_SAMPLING_PROGRAMS: sampled}
+    return point if point is not None else sampled
 
 
 def verify_film(target, root, profile, row, *, archive=None, sampled_remaining=900):
@@ -662,9 +842,10 @@ def verify_film(target, root, profile, row, *, archive=None, sampled_remaining=9
          "whole-film compiler report disagrees with independent source/package/PE")
     need(same(row, {"role": FILM_ROLE, "extent": profile["extent"], "shared_build": "shared-film-build",
                     "inbox_imports": pe_imports(directory / "nodewerk-player.exe")}), "whole-film delivery role differs")
-    from retained_sampling_shader_verify import verify_programs
+    # Descriptors and a source fingerprint do not authenticate actual.blob.
     lowered = resources, params, init, frame, signature, shaders, maximum
-    return verify_programs(document, film, model, lowered, extent, archive=archive, remaining=sampled_remaining)
+    return verify_linked_programs(document, film, model, lowered, extent, archive=archive,
+                                  sampled_remaining=sampled_remaining)
 
 
 def verify_build_facts(facts, plan, repo, *, native=False):
@@ -732,7 +913,7 @@ def verify(plan, identifier, root, repo=ROOT):
              "packaged derived graph differs from independent source regeneration")
     verify_build_facts(receipt["build_facts"], plan, repo, native=target["kind"] == "native")
     need(set(receipt["profiles"]) == {p["name"] for p in PROFILES}, "missing or unknown production resolution")
-    sampled_replays = {}
+    program_replays = {}
     remaining = 900
     with tempfile.TemporaryDirectory(prefix="production-reopen-") as temporary:
         scratch = owned_scratch_root(temporary)
@@ -744,17 +925,27 @@ def verify(plan, identifier, root, repo=ROOT):
                 verify_native(repo, plan, target, root, profile, row, work)
             else:
                 replay = verify_film(target, root, profile, row, sampled_remaining=remaining)
-                if replay is not None:
-                    sampled_replays[profile["name"]] = replay
-                    remaining -= replay["seconds"]
+                if replay is None:
+                    continue
+                if POINT_SHADOW_PROGRAMS in replay:
+                    by_role = replay
+                elif replay.get("format") == "nodewerk.point-shadow-program-replay":
+                    by_role = {POINT_SHADOW_PROGRAMS: replay}
+                else:
+                    by_role = {RETAINED_SAMPLING_PROGRAMS: replay}
+                for role, proof in by_role.items():
+                    program_replays.setdefault(role, {})[profile["name"]] = proof
+                    if role == RETAINED_SAMPLING_PROGRAMS:
+                        remaining -= proof["seconds"]
     # No mutable verification flag is injected into the download: publication
     # authorization comes from this separate successful job and freshness gate.
     result = {"role": ROLE, "plan": plan["id"], "target": identifier, "source": plan["source"],
             "run": plan["run"], "attempt": plan["attempt"], "receipt_sha256": members.sha(root / RECEIPT),
             "profiles": [p["name"] for p in PROFILES], "status": "offline-verified"}
-    if sampled_replays:
-        need(set(sampled_replays) == {p["name"] for p in PROFILES}, "incomplete sampled film profile inventory")
-        result["retained_sampling_programs"] = sampled_replays
+    if RETAINED_SAMPLING_PROGRAMS in program_replays:
+        need(set(program_replays[RETAINED_SAMPLING_PROGRAMS]) == {p["name"] for p in PROFILES},
+             "incomplete sampled film profile inventory")
+    result.update(program_replays)
     return result
 
 
@@ -763,6 +954,8 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="command", required=True)
     planning = sub.add_parser("plan")
     planning.add_argument("--output", type=Path)
+    native_arm = sub.add_parser("native-arm")
+    native_arm.add_argument("--request", required=True, type=Path)
     for command in ("build", "verify"):
         child = sub.add_parser(command)
         child.add_argument("--plan", required=True, type=Path)
@@ -770,8 +963,12 @@ def main(argv=None):
         child.add_argument("--out" if command == "build" else "--root", required=True, type=Path)
         if command == "build":
             child.add_argument("--dxc", required=True, type=Path)
+            child.add_argument("--owned", action="store_true")
     args = parser.parse_args(argv)
     try:
+        if args.command == "native-arm":
+            _owned_native_arm(args.request)
+            return
         if args.command == "plan":
             result = make_plan()
             if args.output:
@@ -779,7 +976,7 @@ def main(argv=None):
                 args.output.write_bytes(encode(result))
         else:
             plan = object_json(args.plan.read_bytes())
-            result = (build(plan, args.target, args.out, args.dxc) if args.command == "build"
+            result = (build(plan, args.target, args.out, args.dxc, owned=args.owned) if args.command == "build"
                       else verify(plan, args.target, args.root))
         print(json.dumps(result, sort_keys=True, allow_nan=False))
     except (ValueError, KeyError, TypeError, OSError, subprocess.CalledProcessError) as error:

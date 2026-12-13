@@ -653,3 +653,61 @@ The first product consumer is the north wall in
 [`samples/nw45-stairwell`](../samples/nw45-stairwell/). Its decoded source
 shape is an adaptation of GlowRectOld and ordered TransformMul copies;
 original bitmap quantization/filtering, color detail and bump remain open.
+
+## Point-light shadow participation
+
+An optional versioned member of a film node's `production` JSON controls
+which scene objects participate in point-light occlusion queries:
+
+```json
+"point_shadow_casters": {
+  "version": 1,
+  "exclude": ["roof_shell"]
+}
+```
+
+The named object remains visible to primary rays. Other objects continue
+casting shadows. Names are exact, case-sensitive scene object IDs; material,
+geometry, parent and BVH-node names do not select objects. Exclusions resolve
+to the scene's dense object order. Reordering objects resolves the names again.
+The list must be nonempty and unique, every name must exist, and `version`
+must be the original JSON integer `1`. Unknown or duplicate members and
+numeric spellings such as `1.0` or `1e0` are rejected.
+
+The supported path is ordinary stateless opaque Common, `production-v1`,
+`cs_6_0`, O2, shadows enabled and zero reflection bounces. Every authored
+light must be an actual point light, including with bare or v1 materials.
+History, particles, analytic/projected surfaces, screen layers, participating
+media, DXR, reconstruction and incompatible saved or command-line options
+fail admission. Omission retains the original admission and emitted bytes.
+
+The CPU query and generated primary shader apply the same object selection
+after BVH bounds and self-occlusion checks. No new resource, descriptor,
+package format or runtime mask is added. Only the selected `CSMain`
+translation unit changes; `FilmPrepare`, `FilmRefit` and `FilmCompose`
+retain their original source. Studio edit/save/reopen, ordinary standalone
+compilation of otherwise eligible bare sources, and whole-film export use
+this same source contract. Existing solid-surface materials still require
+linked-film export; the authored NW-45 gallery is such a linked source.
+
+Contiguous excluded ordinals coalesce into scalar ranges. Admission charges
+`B = 16 + 4R` for every potentially visited object, multiplied by all scene
+passes, samples, rays and authored lights, against the existing pixel-work
+limit. The report also records the charge over the existing clipped-halo
+dispatch sample count. This is a conservative admission bound, not a measured
+GPU duration.
+
+Production verification derives selected cues, local times, scene resources
+and scheduled slots from authenticated source at each FHD/QHD/UHD extent.
+It independently compiles and compares the actual delivered Windows programs
+using the existing pinned Windows/Linux normalization. Expected identical
+programs may share a cache within one extent; every actual repeated slot is
+still compared. Selected preparation roles and the shared compositor are
+also checked. Receipts report actual compile and comparison counts. A
+fingerprint or an internally resealed package is insufficient on its own.
+
+The neutral three-box fixture and codec/editor/source controls exercise the
+reusable feature. Native readback and explicit source reproduction are
+separate qualification steps. The first authored consumer, the NW-45 gallery
+roof, retains its pending physical playback and visual acceptance obligations
+in [#114](https://github.com/Bateriusz/nodewerk/issues/114).

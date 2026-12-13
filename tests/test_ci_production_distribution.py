@@ -413,7 +413,18 @@ def test_public_retained_and_multipart_films_three_profiles_reopen_source(tmp_pa
     assert shipping.verify(plan, target["id"], out)["status"] == "offline-verified"
 
 
-def test_public_stairwell_three_profiles_reopen_source(tmp_path, codec_dxc, plan):
+def test_public_stairwell_three_profiles_reopen_source(tmp_path, codec_dxc, plan, monkeypatch):
+    # This explicit source/codec exercise uses synthetic containers. Keep its
+    # actual-program predicate source-sensitive without claiming native DXIL.
+    from test_ci_point_shadow_programs import CodecReplay, codec_blob
+    import solid_surface_shader_verify
+    monkeypatch.setattr(solid_surface_shader_verify, "SolidSurfaceReplay", CodecReplay)
+    def compile_source_codec(shader, destination, **_):
+        raw = codec_blob(shader.hlsl, shader.entry_point)
+        Path(destination).parent.mkdir(parents=True, exist_ok=True)
+        Path(destination).write_bytes(raw)
+        return {"blob": raw, "is_test_container": False, "hlsl_sha256": shader.hlsl_sha256}
+    monkeypatch.setattr(compiler, "compile_generated_shader", compile_source_codec)
     target = shipping.selected(plan, "sample.nw45-stairwell")
     target, out, profiles = film_fixture(tmp_path, codec_dxc, plan, target)
     _, film = shipping.read_film(target, out)
@@ -651,6 +662,52 @@ def test_film_build_reuses_one_root_serially(tmp_path, monkeypatch, plan):
     assert [c[c.index("--render-profile") + 1] for c in calls] == ["1080p", "1440p", "2160p"]
     assert {c[c.index("--film-build-dir") + 1] for c in calls} == {str(work / "shared-film-build")}
     assert all(c[2] == "export" and c[3] == str(shipping.film_source(target, out)) for c in calls)
+
+    # Exercise the actual hosted producer entry with a fake owned process
+    # runner: distinct profile commands, one serialized mutable CMake tree,
+    # one family, explicit child budget, and no new publication on failure.
+    from ci import runner_budget
+    monkeypatch.setattr(runner_budget, "hosted_build_slots", lambda: 2)
+    owned_out, owned_work = tmp_path / "owned-out", tmp_path / "owned-work"
+    owned_out.mkdir(); owned_work.mkdir()
+    shipping.stage_sources(ROOT, target, owned_out)
+    calls.clear()
+
+    class Owner:
+        domain = object()
+
+        def family(self):
+            return self.domain
+
+        def call(self, name, family, command, *, cwd, env, phase):
+            assert family is self.domain and phase == "build"
+            assert env["NW_CI_CPU_SLOTS"] == env["CMAKE_BUILD_PARALLEL_LEVEL"] == "2"
+            assert name == "production/film-" + shipping.PROFILES[len(calls)]["name"]
+            run(command)
+
+    owned_profiles, owned_facts = shipping.build_film(
+        ROOT, plan, target, owned_out, owned_work, tmp_path / "dxc.exe", owner=Owner())
+    assert owned_facts == facts and owned_profiles == profiles
+    assert len(calls) == 3
+    assert {c[c.index("--film-build-dir") + 1] for c in calls} == {str(owned_work / "shared-film-build")}
+
+    failed_out, failed_work = tmp_path / "failed-out", tmp_path / "failed-work"
+    failed_out.mkdir(); failed_work.mkdir()
+    shipping.stage_sources(ROOT, target, failed_out)
+    calls.clear()
+
+    class FailingOwner(Owner):
+        def call(self, name, family, command, **kwargs):
+            if name == "production/film-QHD":
+                raise RuntimeError("causal profile failure")
+            super().call(name, family, command, **kwargs)
+
+    with pytest.raises(RuntimeError, match="causal profile failure"):
+        shipping.build_film(ROOT, plan, target, failed_out, failed_work,
+                            tmp_path / "dxc.exe", owner=FailingOwner())
+    assert len(calls) == 1
+    assert not (failed_out / "UHD").exists()
+    assert not (failed_out / shipping.RECEIPT).exists()
 
 
 @pytest.mark.parametrize("authored", [False, True], ids=["neutral", "debris-master"])

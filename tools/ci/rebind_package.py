@@ -18,7 +18,7 @@ def rebind_raster(graph, raw, output):
     return rebind(graph, raw, output, raster_roles=roles)
 
 
-def rebind(graph, raw, output, *, raster_roles=None):
+def rebind(graph, raw, output, *, raster_roles=None, return_report=False):
     model = nwp.decode_package(raw, allow_dev=False)
     if (model.capability.profile_id != nwp.COMMON_PROFILE_ID or model.capability.optional_profile_id
             or model.stateful or model.audio_song is not None):
@@ -72,4 +72,4 @@ def rebind(graph, raw, output, *, raster_roles=None):
                                           optimization="O2")
     if sorted(used) != sorted(shader.shader_id for shader in model.shaders) or output.read_bytes() != raw:
         raise ValueError("package differs from independently lowered source")
-    return report["source_graph"]
+    return report if return_report else report["source_graph"]

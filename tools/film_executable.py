@@ -34,18 +34,28 @@ def _check_windows():
 def _run(arguments, *, cwd):
     hosted_build = (os.name == "nt" and os.environ.get("GITHUB_ACTIONS") == "true"
                     and Path(arguments[0]).name.lower() in ("cmake", "cmake.exe"))
-    began = time.monotonic()
     if hosted_build:
+        began = time.monotonic()
         print("START whole-film CMake " + " ".join(map(str, arguments)), flush=True)
+        # Production owns this complete export process; emit live Ninja/link
+        # output to that owner rather than waiting until CMake has terminated.
+        # Only a bounded error tail is needed for configure/build (their
+        # return value is not consumed). Other commands keep the full output.
+        tail = ""
+        with subprocess.Popen(arguments, cwd=cwd, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              text=True, encoding="utf-8", errors="replace") as process:
+            for line in process.stdout:
+                print("[whole-film] " + line.rstrip(), flush=True)
+                tail = (tail + line)[-8000:]
+            code = process.wait()
+        print(f"{'FAIL' if code else 'END'} whole-film CMake elapsed={time.monotonic()-began:.3f}s exit={code}", flush=True)
+        if code:
+            raise nw05_export.ExportError(f"{Path(arguments[0]).name} failed ({code}): " + tail)
+        return tail.splitlines()
     process = subprocess.run(arguments, cwd=cwd, stdin=subprocess.DEVNULL,
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                              text=True, encoding="utf-8", errors="replace", check=False)
-    if hosted_build:
-        for line in process.stdout.splitlines():
-            if any(word in line.lower() for word in ("linking", "time", "pass ", "code generation", "no work to do")):
-                print("[whole-film] " + line, flush=True)
-        status = "FAIL" if process.returncode else "END"
-        print(f"{status} whole-film CMake elapsed={time.monotonic()-began:.3f}s exit={process.returncode}", flush=True)
     if process.returncode:
         raise nw05_export.ExportError(f"{Path(arguments[0]).name} failed ({process.returncode}): "
                                       + process.stdout[-8000:])

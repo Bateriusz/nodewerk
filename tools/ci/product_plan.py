@@ -204,17 +204,45 @@ SECTION_LOFT_ROLE = "whole-film-closed-sections.v1"
 BOUNDED_LOFT_ROLE = "neutral-closed-sections-crop.v1"
 COMMON_READER_ROLE = "neutral-common-reader"
 RETAINED_GEOMETRY_ROLE = "neutral-retained-geometry.v1"
-RETAINED_GEOMETRY_INPUTS = (
-    "fixtures/nw06/retained-clothing/dual-receiver-fhd.nwgraph",
-    "tools/ci/*retained_geometry*.py", "tools/ci/neutral_spatial_native.py",
-    "tools/ci/common_reader_transfer.py", "tools/ci/bunt_raster_native.py",
-    "tools/ci/payload.py", "tools/ci/product_plan.py", "tools/ci/rebind_package.py",
+POINT_SHADOW_ROLE = "neutral-point-shadow-casters.v1"
+POINT_SHADOW_INPUTS = (
+    "fixtures/release-samples/point-shadow/**", "tools/ci/point_shadow_*.py",
+    "tools/film_*.py", "tools/nw13_*.py", "tools/nw03_compiler.py", "tools/nw05_export.py",
+    "tools/nw08_studio.py", "tools/nw17_reconstruction.py", "tools/nw20_whole_film.py", "tools/nw23_dxr.py",
+    "tools/nwp*.py", "tools/nodewerkc.py", "tools/ci/production_distribution.py",
+    "tools/ci/rebind_package.py", "tools/ci/common_reader_transfer.py", "tools/ci/neutral_spatial_native.py",
+    "tools/ci/retained_geometry_native.py", "tools/ci/debris_retained_geometry.py", "tools/ci/bunt_raster_native.py",
+    "tools/ci/solid_surface_shader_verify.py", "tools/ci/raster_shader_verify.py", "tools/ci/start004_projection_native.py",
+    "tools/ci/product_plan.py", "tools/ci/payload.py", "tests/test_ci_point_shadow*.py", "tests/test_nw13_point_shadow*.py",
+    "src/graph/**", "src/package/**", "src/player/**", "src/studio/**", "src/core/**", "src/common/**",
+    "src/platform/**", "shaders/**", "schemas/**", "CMakeLists.txt", "CMakePresets.json", "cmake/**",
+    "benchmarks/toolchain-manifest.v1.json", ".github/workflows/ci.yml", ".github/actions/windows-build/**",
+)
+RETAINED_GROUPS_ROLE = "neutral-retained-two-groups.v1"
+RETAINED_NATIVE_INPUTS = (
+    "tools/ci/neutral_spatial_native.py", "tools/ci/common_reader_transfer.py",
+    "tools/ci/bunt_raster_native.py", "tools/ci/payload.py", "tools/ci/product_plan.py",
     "tools/nodewerkc.py", "tools/nw03_compiler.py", "tools/nw06_*.py",
-    "tools/nwp*.py", "tools/nw05_optimizer.py", "tests/test_nw06_retained*.py",
-    "schemas/nw06*", "src/graph/**", "src/package/**", "src/player/**", "src/core/**",
+    "tools/nwp*.py", "tools/nw05_optimizer.py", "tools/nw05_schedule.py",
+    "tools/nw08_authoring_runtime_overlay.py", "schemas/nw06*",
+    "src/graph/**", "src/package/**", "src/player/**", "src/core/**",
     "src/common/**", "src/studio/**", "src/platform/**", "shaders/*fixture*.hlsl",
     "CMakeLists.txt", "CMakePresets.json", "cmake/**", "benchmarks/toolchain-manifest.v1.json",
     ".github/workflows/ci.yml", ".github/actions/windows-build/**",
+)
+RETAINED_GROUPS_INPUTS = (
+    "fixtures/graphs/channels15/neutral-two-group*.nwgraph",
+    "fixtures/graphs/channels15/two-group-lit-spec.json",
+    "tools/ci/channels15_group*.py", "tools/ci/start004_projection_native.py",
+    "tools/ci/raster_shader_verify.py", "tools/ci/retained_geometry_native.py",
+    "tools/ci/debris_retained_geometry.py", "tests/test_nw06_groups_wire.py",
+    "tests/test_nw06_retained_static_group_wire.py", "tests/test_nw06_retained_groups.py",
+    "tests/test_nw06_groups_delivery.py", "tests/test_ci_channels15_groups.py", *RETAINED_NATIVE_INPUTS,
+)
+RETAINED_GEOMETRY_INPUTS = (
+    "fixtures/nw06/retained-clothing/dual-receiver-fhd.nwgraph",
+    "tools/ci/*retained_geometry*.py", "tools/ci/rebind_package.py",
+    "tests/test_nw06_retained*.py", *RETAINED_NATIVE_INPUTS,
 )
 RETAINED_SAMPLING_ROLE = "neutral-retained-sampling.v1"
 RETAINED_SAMPLING_INPUTS = RETAINED_GEOMETRY_INPUTS + (
@@ -322,7 +350,7 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
     release_catalog=release_samples.catalog(production_targets.ROOT)
     release_owned=release_samples.owned(release_catalog)
     removed=release_samples.removed_inputs(release_catalog,paths,production_targets.ROOT,base)
-    neutral_paths |= (set(paths)&release_owned)|set(removed)
+    neutral_paths |= (set(paths)&(release_owned | release_samples.SOURCE_ONLY_INPUTS))|set(removed)
     historical_paths=[p for p in paths if p not in neutral_paths]
     targets,native_inputs,cube=production_targets.resolve(historical_paths)
     target_inputs=set().union(*(set(t["inputs"]) for t in targets))
@@ -486,11 +514,15 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
         )) for path in paths)
         record["section_loft_contract"] = whole_film and (fallback or any(
             _matches(p, SECTION_LOFT_INPUTS + NW20_CUBE_SHARED) for p in paths))
-    jobs[NATIVE_RASTER_BASE] = groups["core"]
+    point_shadow = engine_only and (fallback or any(_matches(p, POINT_SHADOW_INPUTS) for p in paths))
+    jobs[NATIVE_RASTER_BASE] = groups["core"] or point_shadow
     if engine_only:
         record["share_common_reader"] = record["section_loft_contract"] and jobs[NATIVE_RASTER_BASE]
         record["retained_geometry_pair"] = jobs[NATIVE_RASTER_BASE] and (
             fallback or any(_matches(p, RETAINED_GEOMETRY_INPUTS) for p in paths))
+        record["point_shadow_pair"] = point_shadow
+        record["retained_groups_pair"] = jobs[NATIVE_RASTER_BASE] and (
+            fallback or any(_matches(p, RETAINED_GROUPS_INPUTS) for p in paths))
         record["retained_sampling_pair"] = retained_sampling
     if neutral_roles:
         # Keep independent baseline decisions for loft/shared transfer and
@@ -700,6 +732,10 @@ def require_job(plan,needs,name):
             payloads.append(("common_reader","common_reader_id"))
         if plan.get("retained_geometry_pair") is True:
             payloads.append(("retained_geometry","retained_geometry_id"))
+        if plan.get("point_shadow_pair") is True:
+            payloads.append(("point_shadow","point_shadow_id"))
+        if plan.get("retained_groups_pair") is True:
+            payloads.append(("retained_groups","retained_groups_id"))
         if plan.get("retained_sampling_pair") is True:
             payloads.extend((("retained_sampling", "retained_sampling_id"), ("retained_sampling_archive", None)))
     elif name==WHOLE_FILM_JOB:

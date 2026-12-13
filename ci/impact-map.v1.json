@@ -33,6 +33,7 @@
         "tools/nw03*",
         "tools/nw04*",
         "tools/nw05*",
+        "tools/nw08_authoring_runtime_overlay.py",
         "tools/nw06*",
         "tools/nw09*",
         "tests/test_architecture_and_cmake_contracts.py",

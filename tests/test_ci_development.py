@@ -77,6 +77,14 @@ def test_focused_executes_selected_nodes_and_ignores_ambient_options(test_root):
 
 
 def test_windows_focused_streams_owned_child_before_exit(test_root):
+    _check_stream(test_root, "focused_native_setup")
+
+
+def test_windows_focused_streams_owned_two_group_child_before_exit(test_root):
+    _check_stream(test_root, "channels15_groups_native")
+
+
+def _check_stream(test_root, module):
     (test_root / "work.py").write_text(textwrap.dedent("""\
         from pathlib import Path
         import sys
@@ -93,7 +101,7 @@ def test_windows_focused_streams_owned_child_before_exit(test_root):
         import sys
         import time
         import pytest
-        import focused_native_setup as setup
+        import MODULE_TO_TEST as setup
 
         def test_ok():
             root = Path.cwd()
@@ -106,7 +114,7 @@ def test_windows_focused_streams_owned_child_before_exit(test_root):
                                     cwd=root, log=root / "slow.log", timeout=.3)
             setup.setup_command(work, cleanup, [sys.executable, "-c", "raise SystemExit(17)"],
                                 cwd=root, log=root / "failed.log")
-        """), encoding="utf-8")
+        """).replace("MODULE_TO_TEST", module), encoding="utf-8")
     code = textwrap.dedent("""\
         import os, sys
         from pathlib import Path
