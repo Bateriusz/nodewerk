@@ -3219,6 +3219,8 @@ jobs:
       receipt: ${{ steps.receipt.outputs.receipt }}
       common_reader: ${{ steps.reader_seal.outputs.digest }}
       common_reader_id: ${{ steps.reader_upload.outputs.artifact-id }}
+      retained_geometry: ${{ steps.retained_geometry_seal.outputs.digest }}
+      retained_geometry_id: ${{ steps.retained_geometry_upload.outputs.artifact-id }}
     steps:
     - uses: actions/checkout@v4
       with:
@@ -3339,6 +3341,39 @@ jobs:
     - name: Ready neutral-common-reader ${{ fromJSON(needs.plan.outputs.plan).id }} ${{ steps.reader_upload.outputs.artifact-id }} ${{ steps.reader_seal.outputs.digest }}
       if: fromJSON(needs.plan.outputs.plan).share_common_reader
       run: echo "Neutral Common reader ready"
+    - name: Observe the neutral literal and recipe retained geometry pair (eight 48x27 frames)
+      id: retained_geometry
+      if: fromJSON(needs.plan.outputs.plan).retained_geometry_pair
+      shell: pwsh
+      timeout-minutes: 7
+      run: |
+        $dxc = (Get-Command dxc -ErrorAction Stop).Source
+        python tools/ci/retained_geometry_native.py build "$env:RUNNER_TEMP/neutral-retained-geometry" --spatial "$env:RUNNER_TEMP/neutral-spatial-native" --dxc $dxc
+        exit $LASTEXITCODE
+    - name: Retain the first failed neutral retained geometry operation
+      if: failure() && steps.retained_geometry.outcome == 'failure'
+      uses: actions/upload-artifact@v4
+      with:
+        name: failed-retained-geometry-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_attempt }}
+        path: |
+          ${{ runner.temp }}/neutral-retained-geometry/run/observation.json
+          ${{ runner.temp }}/neutral-retained-geometry/run/literal/
+          ${{ runner.temp }}/neutral-retained-geometry/run/recipe/
+        if-no-files-found: warn
+        retention-days: 7
+    - name: Bind neutral retained geometry to this source and attempt
+      id: retained_geometry_seal
+      if: fromJSON(needs.plan.outputs.plan).retained_geometry_pair
+      run: python tools/ci/payload.py seal neutral-retained-geometry.v1 "${{ runner.temp }}/neutral-retained-geometry/evidence"
+    - name: Publish the exact neutral retained geometry evidence
+      id: retained_geometry_upload
+      if: fromJSON(needs.plan.outputs.plan).retained_geometry_pair
+      uses: actions/upload-artifact@v4
+      with:
+        name: neutral-retained-geometry-${{ github.run_attempt }}-${{ fromJSON(needs.plan.outputs.plan).id }}-${{ steps.retained_geometry_seal.outputs.digest }}
+        path: ${{ runner.temp }}/neutral-retained-geometry/evidence/
+        if-no-files-found: error
+        retention-days: 7
     - name: Record exact-source completion
       id: receipt
       run: python tools/ci/product_plan.py receipt --job windows-native-raster-base
@@ -3803,7 +3838,7 @@ jobs:
     - name: Observe start004 projection and neutral controls with the existing PackagePlayer reader
       id: start004_projection_observation
       if: >-
-        inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-native-raster-base":') && (!cancelled() && steps.planned_native_source.outcome == 'success' && steps.pinned_native_setup.outcome == 'success' && fromJSON(needs.plan.outputs.plan).groups.core && (fromJSON(needs.plan.outputs.plan).release_samples.candytron || contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/whole_film/candytron-start004-raster/start004-projection.nwgraph') || contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/whole_film/candytron-start004-raster/source-authority.json') || contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/whole_film/projection-translation/neutral.nwgraph') || contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/whole_film/projection-translation/neutral-film.nwgraph') || contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/whole_film/projection-translation/neutral-clock.song.json')))
+        inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-native-raster-base":') && (!cancelled() && steps.planned_native_source.outcome == 'success' && steps.pinned_native_setup.outcome == 'success' && fromJSON(needs.plan.outputs.plan).groups.core && (fromJSON(needs.plan.outputs.plan).release_samples.candytron || contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/nw06/section-surface/actor-authority.json') || contains(fromJSON(needs.plan.outputs.plan).paths, 'tools/ci/start004_actor_native.py') || contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/whole_film/candytron-start004-raster/start004-projection.nwgraph') || contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/whole_film/candytron-start004-raster/source-authority.json') || contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/whole_film/projection-translation/neutral.nwgraph') || contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/whole_film/projection-translation/neutral-film.nwgraph') || contains(fromJSON(needs.plan.outputs.plan).paths, 'fixtures/whole_film/projection-translation/neutral-clock.song.json')))
       shell: pwsh
       run: |
         "selected=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
@@ -3818,6 +3853,27 @@ jobs:
       with:
         name: start004-projection-native-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_attempt }}
         path: ${{ runner.temp }}/start004-projection-native/
+        if-no-files-found: error
+        retention-days: 7
+    - name: Observe the current start004 actor with the same PackagePlayer reader
+      id: start004_actor_observation
+      if: >-
+        inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-native-raster-base":') && steps.start004_projection_observation.outcome == 'success'
+      shell: pwsh
+      timeout-minutes: 7
+      run: |
+        $dxc = (Get-Command dxc -ErrorAction Stop).Source
+        "attempted=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+        python tools/ci/start004_actor_native.py --reader-receipt "$env:RUNNER_TEMP/bunt-raster-native/receipt.json" --historical-receipt "$env:RUNNER_TEMP/start004-projection-native/receipt.json" --revision $env:CI_REVISION --dxc $dxc --out "$env:RUNNER_TEMP/start004-actor-native"
+        exit $LASTEXITCODE
+    - name: Retain start004 actor observations and their first failure
+      if: >-
+        inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-native-raster-base":') && (always() && steps.start004_actor_observation.outputs.attempted == 'true')
+      uses: actions/upload-artifact@v4
+      timeout-minutes: 1
+      with:
+        name: start004-actor-native-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/start004-actor-native/
         if-no-files-found: error
         retention-days: 7
     - name: Observe Theta source, reload and raster controls with the existing PackagePlayer reader
@@ -4746,6 +4802,22 @@ jobs:
       run: |
         python tools/ci/payload.py verify neutral-closed-sections-crop.v1 build/delivered-bounded-loft --expected "$EXPECTED"
         python tools/section_loft_bounded.py verify build/delivered-bounded-loft
+    - name: Download the immutable neutral retained geometry evidence
+      if: fromJSON(needs.plan.outputs.plan).retained_geometry_pair
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        artifact-ids: ${{ needs.windows-native-raster-base.outputs.retained_geometry_id }}
+        path: build/delivered-retained-geometry
+        merge-multiple: true
+    - name: Authenticate and independently verify the native retained geometry pair
+      if: fromJSON(needs.plan.outputs.plan).retained_geometry_pair
+      shell: bash
+      env:
+        EXPECTED: ${{ needs.windows-native-raster-base.outputs.retained_geometry }}
+      run: |
+        set -e
+        python tools/ci/payload.py verify neutral-retained-geometry.v1 build/delivered-retained-geometry --expected "$EXPECTED"
+        python tools/ci/retained_geometry_native.py verify build/delivered-retained-geometry
     - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       if: fromJSON(needs.plan.outputs.plan).section_loft_proof
       with:

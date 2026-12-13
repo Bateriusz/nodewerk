@@ -200,7 +200,7 @@ def _capture_session(reader,package,ticks,folder,receipt,on_frame,*,frame_limit=
                      offline_frame_wait_ms=None,
                      observation_role=None,observation_roles=None,deadline=None,extent=None,
                      validation=False,startup_seconds=None,frame_seconds=None,shutdown_seconds=None,
-                     cleanup_seconds=None,graceful_quit_seconds=None):
+                     cleanup_seconds=None,graceful_quit_seconds=None,reload_packages=None):
     # Theta also uses this reader helper. The omitted option preserves its
     # existing command line and exact statistics; only Bunt's caller opts in.
     need(offline_frame_wait_ms is None or
@@ -233,6 +233,14 @@ def _capture_session(reader,package,ticks,folder,receipt,on_frame,*,frame_limit=
              tuple(ticks)==roles[observation_role],"capture differs from its declared observation role")
     need((offline_frame_wait_ms is None and observation_role is None) or
          (offline_frame_wait_ms is not None and observation_role in roles),"invalid Bunt observation role")
+    if reload_packages is not None:
+        need(type(reload_packages) is tuple and len(reload_packages) == 2 and reload_packages[-1] == package
+             and reload_packages[0] != package and tuple(ticks) == wait_observation.TWO_LOAD_TICKS
+             and observation_role == wait_observation.TWO_LOAD_ROLE and extent == (96,96)
+             and offline_frame_wait_ms == 5000 and deadline is not None and cleanup_seconds == 30
+             and graceful_quit_seconds == 10, "invalid two-load actor capture selection")
+        return _capture_actor_reload(reader, package, reload_packages[0], folder, receipt, on_frame,
+                                     deadline, frame_limit, validation, frame_seconds)
     folder.mkdir()
     package_sha=filehash(package);reader_sha=filehash(reader)
     stats_path=folder/"stats.json"
@@ -387,6 +395,202 @@ def _capture_session(reader,package,ticks,folder,receipt,on_frame,*,frame_limit=
                     roles=roles,package_sha256=package_sha)
             body["elapsed_ms"]=(time.monotonic_ns()-started)//1000000
             if succeeded:receipt.pop("failure_session",None)
+
+
+
+def _capture_actor_reload(reader, package_a, package_c, folder, receipt, on_frame,
+                          deadline, frame_limit, validation, frame_seconds):
+    """Collect only the reviewed binary A/C/A sequence with original pipe custody."""
+    from time import monotonic_ns
+
+    need(all(path.is_file() and not path.is_symlink() for path in (reader, package_a, package_c)),
+         "nonordinary actor reader or package")
+    folder.mkdir()
+    a_sha, c_sha, reader_sha = (filehash(path) for path in (package_a, package_c, reader))
+    end_ns = int(deadline * 1_000_000_000)
+    work_ns = end_ns - 30_000_000_000
+    started_ns = monotonic_ns()
+    operation_end = work_ns
+    commands_path, stdout_path, stderr_path = (folder / name for name in ("commands.jsonl", "stdout.log", "stderr.log"))
+    stats_path = folder / "stats.json"
+    tick = wait_observation.TWO_LOAD_TICKS[0]
+    frame_path = folder / f"tick_{tick}.rgba32f"
+    body = {"journal_version": 2, "package_sha256": a_sha, "edited_package_sha256": c_sha,
+            "deadline_ns": end_ns, "captures": []}
+    receipt["sessions"].append(body)
+    failure = {"journal_version": 2, "commands": str(commands_path), "stdout": str(stdout_path),
+               "stderr": str(stderr_path), "package_sha256": a_sha, "edited_package_sha256": c_sha}
+    receipt["failure_session"] = failure
+    journal = wait_observation.TwoLoadJournal(commands_path, a_sha, c_sha, end_ns)
+    pending = queue.Queue()
+    captured_stdout = bytearray()
+    observed_stdout = consumed_stdout = 0
+    snapshots = {}
+    expired = succeeded = False
+    current = "a"
+
+    def pump():
+        nonlocal observed_stdout
+        try:
+            while raw := proc.stdout.readline(wait_observation.MAX_LINE + 1):
+                before = observed_stdout
+                observed_stdout += len(raw)
+                left = wait_observation.EVENT_BYTES - len(captured_stdout)
+                captured_stdout.extend(raw[:left])
+                if before < wait_observation.EVENT_BYTES:
+                    pending.put(raw)
+        finally:
+            pending.put(None)
+
+    def time_left():
+        nonlocal expired
+        now = monotonic_ns()
+        if now >= operation_end:
+            expired = True
+            try:
+                journal.deadline(now, os.fstat(errors.fileno()).st_size, consumed_stdout)
+            except (OSError,ValueError) as exc:
+                failure["expiry_record_error"] = str(exc)
+            raise wait_observation.OuterDeadlineExpired()
+        return (operation_end - now) / 1_000_000_000
+
+    def event():
+        nonlocal consumed_stdout
+        try:
+            line = pending.get(timeout=time_left())
+        except queue.Empty:
+            time_left()
+            raise
+        time_left()
+        need(line is not None, "actor reader exited before acknowledgement")
+        consumed_stdout += len(line)
+        need(consumed_stdout <= wait_observation.EVENT_BYTES, "actor stdout exceeds the bounded transcript")
+        return line
+
+    def send(command):
+        need("\n" not in command and "\r" not in command, "invalid actor session command")
+        proc.stdin.write((command + "\n").encode("utf-8"))
+        proc.stdin.flush()
+
+    argv = [str(reader), "--package", str(package_a), "--session", "--allow-software-adapter",
+            "--observe-native-failure", "--width", "96", "--height", "96", "--stats-json", str(stats_path),
+            "--capture-dir", str(folder), "--offline-frame-wait-ms", "5000"]
+    if validation:
+        argv.append("--validation")
+    with tempfile.TemporaryFile(mode="w+b") as errors:
+        time_left()
+        proc = subprocess.Popen(argv, cwd=reader.parent, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=errors, bufsize=0)
+        thread = threading.Thread(target=pump, daemon=True)
+        thread.start()
+        try:
+            adapter = wait_observation.two_load_ready(event(), a_sha)
+            need(exact(receipt.setdefault("adapter", adapter), adapter), "actor adapter changed across sessions")
+            for i, alias in enumerate(("a", "c", "a"), 1):
+                if i > 1:
+                    deadline_for_op = work_ns if frame_seconds is None else min(work_ns,monotonic_ns()+int(frame_seconds*1e9))
+                    operation_end = deadline_for_op
+                    journal.submit_load(alias, os.fstat(errors.fileno()).st_size, deadline_for_op)
+                    time_left()
+                    send(f"load {package_a if alias == 'a' else package_c}")
+                    journal.acknowledge(event())
+                    current = alias
+                need(receipt["frames_submitted"] < frame_limit, "actor frame budget exceeded")
+                deadline_for_op = work_ns if frame_seconds is None else min(work_ns,monotonic_ns()+int(frame_seconds*1e9))
+                operation_end = deadline_for_op
+                journal.submit_render(tick, os.fstat(errors.fileno()).st_size, deadline_for_op)
+                time_left()
+                send(f"render {tick}")
+                receipt["frames_submitted"] += 1
+                receipt["first_pending"] = (frame_path, None)
+                journal.acknowledge(event())
+                expected = a_sha if current == "a" else c_sha
+                snap_stats = folder / f"{i}-{current}-stats.json"
+                snap_frame = folder / f"{i}-{current}-frame.rgba32f"
+                raw_stats = wait_observation._snapshot_bytes(stats_path, 64*1024)
+                raw_frame = wait_observation._snapshot_bytes(frame_path, 96*96*16)
+                need(0 < len(raw_stats) <= 64*1024 and len(raw_frame) == 96*96*16, "actor snapshot extent differs")
+                stats = readback_stats_bytes(raw_stats, adapter, expected, i, offline_frame_wait_ms=5000, extent=(96,96))
+                snap_stats.write_bytes(raw_stats)
+                snap_frame.write_bytes(raw_frame)
+                frame_path.unlink()
+                receipt["first_pending"] = (snap_frame, None)
+                measured = on_frame(tick, snap_frame, (monotonic_ns()-started_ns)//1_000_000, stats)
+                time_left()
+                row = journal.frame(snap_stats, snap_frame)
+                snapshots[i] = (snap_stats, snap_frame)
+                body["captures"].append({**row, **measured})
+                receipt["frames_captured"] += 1
+                receipt.pop("first_pending", None)
+            operation_end = work_ns
+            journal.quit("normal")
+            send("quit")
+            wait_observation.two_load_shutdown(event())
+            need(proc.wait(timeout=time_left()) == 0, "actor reader did not retire")
+            thread.join(timeout=time_left())
+            need(not thread.is_alive() and event_end(pending), "unexpected trailing actor reader event")
+            need(filehash(package_a) == a_sha and filehash(package_c) == c_sha and filehash(reader) == reader_sha,
+                 "actor package or reader changed during reload")
+            body["journal"] = wait_observation.validate_two_load_success(commands_path.read_bytes(), bytes(captured_stdout),
+                snapshots, a_sha256=a_sha, c_sha256=c_sha, end_ns=end_ns, stderr_size=os.fstat(errors.fileno()).st_size)
+            time_left()
+            succeeded = True
+            return body
+        finally:
+            cleanup_errors = []
+            if proc.poll() is None:
+                try:
+                    if expired and "expiry_record_error" not in failure:
+                        journal.quit("cleanup")
+                    if time.monotonic() < deadline:
+                        send("quit")
+                        proc.wait(timeout=max(0.,min(10.,deadline-time.monotonic())))
+                except (OSError,ValueError,subprocess.TimeoutExpired) as exc:
+                    cleanup_errors.append(type(exc).__name__)
+                try:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait(timeout=max(0.,deadline-time.monotonic()))
+                except (OSError,ValueError,subprocess.TimeoutExpired) as exc:
+                    cleanup_errors.append(type(exc).__name__)
+            try:
+                proc.stdin.close()
+            except (OSError,ValueError) as exc:
+                cleanup_errors.append(type(exc).__name__)
+            thread.join(timeout=max(0.,min(1.,deadline-time.monotonic())))
+            stdout = bytes(captured_stdout)
+            failure["return_code"] = proc.returncode
+            failure["stdout_bytes_observed"] = observed_stdout
+            failure["stdout_incomplete"] = thread.is_alive() or observed_stdout > len(stdout)
+            try:
+                if not thread.is_alive():
+                    proc.stdout.close()
+                stdout_path.write_bytes(stdout)
+                stderr_size = os.fstat(errors.fileno()).st_size
+                errors.seek(0)
+                stderr = errors.read(wait_observation.STDERR_BYTES)
+                stderr_path.write_bytes(stderr)
+                failure["stderr_bytes_observed"] = stderr_size
+                if expired and not thread.is_alive() and "expiry_record_error" not in failure:
+                    failure["outer_deadline"] = wait_observation.replay_two_load_outer_expiry(
+                        commands_path.read_bytes(), stdout, stderr, snapshots,
+                        a_sha256=a_sha, c_sha256=c_sha, end_ns=end_ns,
+                        stdout_size=observed_stdout, stderr_size=stderr_size)
+            except (OSError,ValueError) as exc:
+                cleanup_errors.append(str(exc))
+            if cleanup_errors:
+                failure["cleanup_errors"] = cleanup_errors
+            body["elapsed_ms"] = (monotonic_ns() - started_ns) // 1_000_000
+            if succeeded:
+                need(not cleanup_errors, "actor evidence cleanup failed")
+                receipt.pop("failure_session", None)
+
+
+def event_end(pending):
+    try:
+        return pending.get_nowait() is None and pending.empty()
+    except queue.Empty:
+        return False
 
 
 def collect(reader,packages,work,stills,receipt=None):

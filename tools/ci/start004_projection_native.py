@@ -13,6 +13,7 @@ from dataclasses import replace
 from fractions import Fraction
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import struct
@@ -75,6 +76,23 @@ FHD, SMALL = (1920, 1080), (64, 48)
 def need(condition, reason):
     if not condition:
         raise ValueError("start004 projection: " + reason)
+
+
+def actions_identity(revision, tree):
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return {}
+    import product_plan as plan
+
+    selected = json.loads(os.environ["PLAN"])
+    plan.check(selected)
+    need(selected["revision"] == revision and selected["tree"] == tree
+         and os.environ.get("GITHUB_JOB") == "windows-native-proofs", "foreign observation owner or source")
+    context = {"repository": os.environ["GITHUB_REPOSITORY"], "run": os.environ["GITHUB_RUN_ID"],
+               "attempt": os.environ["GITHUB_RUN_ATTEMPT"], "plan": selected["id"]}
+    need(re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", context["repository"])
+         and all(re.fullmatch(r"[1-9][0-9]{0,19}", context[name]) for name in ("run", "attempt")),
+         "invalid observation attempt")
+    return context
 
 
 def sha(raw):
@@ -384,19 +402,35 @@ def linked_model(doc, child, originals, actual, *, current=False):
     name = STOCK if current else NAME
     if current:
         expected = historical_v3_sources(originals)
-        folder = Path(doc.source_name).parent
-        need(Path(doc.source_name).name == MASTER and doc.source_text.encode("utf-8") == originals[MASTER],
-             "current linked master differs from historical source")
-        need({path.name for path in folder.iterdir()} == set(expected), "current staged source inventory differs")
-        for peer, raw in expected.items():
-            path = folder / peer
-            need(path.is_file() and not path.is_symlink() and path.resolve().parent == folder.resolve(),
-                 "current staged source is not an ordinary confined file")
-            with path.open("rb") as stream:
-                need(stream.read(len(raw) + 1) == raw, "current staged source differs: " + peer)
+        check_staged_master(doc, expected)
         expected_child = expected[STOCK]
     else:
         expected_child = compiler.emit_semantic_graph_text(child).encode()
+    film, lowered = canonical_linked_model(doc, originals, actual, name, expected_child)
+    _, _, init, frame, selected, generated, _ = lowered
+    roots = whole.program_roots(selected)
+    ids = binding(roots, init, frame, generated, linked=True)
+    direct = raster.lower_program(child)
+    need(generated[ids[0] - 1].hlsl == next(r.generated.hlsl for r in direct.shaders
+         if "ProjectionTranslationX" in r.generated.hlsl), "linking changed tracked vertex source")
+    rows = raster_program_rows(doc, film, actual, lowered)
+    return generated, ids, {row["slot"]: "shader-" + str(row["ordinal"]) for row in rows}, rows
+
+
+def check_staged_master(doc, expected):
+    folder = Path(doc.source_name).parent
+    need(Path(doc.source_name).name == MASTER and doc.source_text.encode("utf-8") == expected[MASTER],
+         "current linked master differs from historical source")
+    need({path.name for path in folder.iterdir()} == set(expected), "current staged source inventory differs")
+    for peer, raw in expected.items():
+        path = folder / peer
+        need(path.is_file() and not path.is_symlink() and path.resolve().parent == folder.resolve(),
+             "current staged source is not an ordinary confined file")
+        with path.open("rb") as stream:
+            need(stream.read(len(raw) + 1) == raw, "current staged source differs: " + peer)
+
+
+def canonical_linked_model(doc, originals, actual, name, expected_child):
     sources = []
     film = composition.read(doc, observe_source=sources.append)
     baseline = composition.read(parse(originals[MASTER], ROOT / "samples/candytron" / MASTER))
@@ -429,12 +463,7 @@ def linked_model(doc, child, originals, actual, *, current=False):
                        overlay_sha256=sha(atlas), score_sha256=sha(film.score))
     need(actual.capability.compiler_fingerprint == "sha256:v1:" + sha(nwp.canonical_json_bytes(fingerprint)),
          "linked source fingerprint differs")
-    ids = binding(roots, init, frame, generated, linked=True)
-    direct = raster.lower_program(child)
-    need(generated[ids[0] - 1].hlsl == next(r.generated.hlsl for r in direct.shaders
-         if "ProjectionTranslationX" in r.generated.hlsl), "linking changed tracked vertex source")
-    rows = raster_program_rows(doc, film, actual, lowered)
-    return generated, ids, {row["slot"]: "shader-" + str(row["ordinal"]) for row in rows}, rows
+    return film, lowered
 
 
 def spatial_roles(actual, rows=None):
@@ -844,7 +873,8 @@ def run(args, receipt):
              "worktree differs from the qualified source")
         reader, info = eligible_reader(args.reader_receipt, revision, tree, args.dxc)
         receipt.update(revision=revision, tree=tree, reader_sha256=host.digest(reader), dxc_sha256=host.digest(args.dxc),
-                       shared_reader_receipt_sha256=host.digest(args.reader_receipt), shared_raster_status=info["status"])
+                       shared_reader_receipt_sha256=host.digest(args.reader_receipt), shared_raster_status=info["status"],
+                       actions=actions_identity(revision, tree))
         if "adapter" in info:
             receipt["adapter"] = info["adapter"]
         receipt["phase"] = "authenticated source and white witness"

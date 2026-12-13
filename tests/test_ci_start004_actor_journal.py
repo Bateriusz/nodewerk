@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 
 import pytest
 
@@ -82,7 +83,7 @@ for command in sys.stdin:
             for record in fixture['later_wait']:
                 error(bytes.fromhex(record))
         else:
-            package = command.split()[1]
+            package = fixture.get('packages', {}).get(command[5:], command.split()[1])
             out(wire(dict(fixture['reload'], package_sha256=package)))
     if command.startswith('render '):
         if renders == 1 and mode not in ('success', 'snapshot', 'shutdown', 'restore'):
@@ -100,6 +101,95 @@ for command in sys.stdin:
             (folder/'tick_174541.rgba32f').write_bytes(bytes.fromhex(package[:2]) * (96 * 96 * 16))
             out(wire(fixture['render']))
 """
+
+
+@pytest.mark.parametrize("mode", ["success", "load", "late-return", "render"])
+def test_actor_collector_reopens_real_pipe_snapshots(tmp_path, monkeypatch, mode):
+    import bunt_film_native as capture
+
+    a, c, reader = (tmp_path / name for name in ("package A.nwp", "package C.nwp", "reader.exe"))
+    a.write_bytes(b"synthetic package A")
+    c.write_bytes(b"synthetic package C")
+    reader.write_bytes(b"synthetic preview host")
+    folder = tmp_path / "session"
+    fixture = dict(mode=mode, tail="", ready=READY, reload=RELOAD, render=RENDER, adapter=ADAPTER,
+                   packages={str(a): A, str(c): C},
+                   earlier_wait=[line.hex() for line in _wait(3)], later_wait=[line.hex() for line in _wait(7)])
+    spawn = subprocess.Popen
+
+    def fake_reader(argv, **kwargs):
+        assert argv[0] == str(reader)
+        assert argv[argv.index("--capture-dir") + 1] == str(folder)
+        assert argv[argv.index("--offline-frame-wait-ms") + 1] == "5000"
+        return spawn([sys.executable, "-B", "-u", "-c", _PREVIEW, json.dumps(fixture), str(folder)], **kwargs)
+
+    monkeypatch.setattr(capture.subprocess, "Popen", fake_reader)
+    receipt = dict(sessions=[], frames_submitted=0, frames_captured=0)
+
+    def measure(tick, path, elapsed_ms, stats):
+        assert tick == TICK and elapsed_ms >= 0
+        current = stats["package_sha256"]
+        assert path.read_bytes() == bytes.fromhex(current[:2]) * (96 * 96 * 16)
+        return dict(path=path.name, bytes=96 * 96 * 16)
+
+    def run():
+        return capture._capture_session(reader, a, (TICK,)*3, folder, receipt, measure,
+            extent=(96,96), observation_role=obs.TWO_LOAD_ROLE, observation_roles={obs.TWO_LOAD_ROLE: (TICK,)*3},
+            offline_frame_wait_ms=5000, deadline=time.monotonic()+34, cleanup_seconds=30,
+            graceful_quit_seconds=10, reload_packages=(c,a), frame_seconds=0.5)
+
+    if mode == "success":
+        result = run()
+        assert "failure_session" not in receipt
+        assert receipt["frames_submitted"] == receipt["frames_captured"] == 3
+        assert result["journal"]["reloads"] == 2
+        assert [row["current"] for row in result["captures"]] == ["a", "c", "a"]
+        assert all((folder / row["path"]).is_file() for row in result["captures"])
+        assert not (folder / f"tick_{TICK}.rgba32f").exists()
+    else:
+        with pytest.raises(obs.OuterDeadlineExpired):
+            run()
+        failure = receipt["failure_session"]["outer_deadline"]
+        assert receipt["frames_captured"] == 1
+        assert failure["active_operation"]["op"] == ("load" if mode == "load" else "render")
+        assert failure["wait_result"] == ("observed" if mode == "render" else "unavailable")
+        assert failure["cleanup_cannot_change_first_failure"]
+    assert (folder / "stdout.log").read_bytes().startswith(_wire(READY))
+
+
+def test_actor_evidence_seal_hashes_exact_members_under_the_deadline(tmp_path):
+    import start004_actor_native as actor
+
+    raw = tmp_path / "capture.rgba32f"
+    raw.write_bytes(b"presented bytes")
+    started = time.monotonic()
+    actor.seal(tmp_path, started+1, started)
+    manifest = json.loads((tmp_path / actor.INVENTORY).read_bytes())
+    assert manifest["files"] == {"capture.rgba32f": {
+        "bytes": len(raw.read_bytes()), "sha256": hashlib.sha256(raw.read_bytes()).hexdigest()}}
+    assert actor.evidence_inventory(tmp_path, started+1) == manifest["files"]
+    with pytest.raises(ValueError, match="absolute deadline"):
+        actor.evidence_inventory(tmp_path, started)
+
+
+def test_actor_compiler_identity_rechecks_both_active_dlls(tmp_path, monkeypatch):
+    from copy import deepcopy
+    import start004_actor_native as actor
+
+    expected = {"dxc_banner": "pinned identity", "files": {
+        name: {"path": name, "sha256": "a"*64} for name in actor.COMPILER_FILES}}
+    (tmp_path / "toolchain.json").write_text(json.dumps(expected), encoding="utf-8")
+    tool = tmp_path / "dxc.exe"
+    receipt = tmp_path / "receipt.json"
+    observed = deepcopy(expected)
+    monkeypatch.setattr(actor.historical.host, "toolchain", lambda *args: observed)
+    assert actor.checked_compiler(receipt, tool, "sealed-source") == {
+        "banner": expected["dxc_banner"], "files": expected["files"]}
+    for name in ("dxcompiler.dll", "dxil.dll"):
+        observed["files"][name]["sha256"] = "b"*64
+        with pytest.raises(ValueError, match="compiler executable, DLL or banner differs"):
+            actor.checked_compiler(receipt, tool, "sealed-source")
+        observed["files"][name]["sha256"] = "a"*64
 
 
 @dataclass

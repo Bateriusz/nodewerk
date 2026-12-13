@@ -231,7 +231,15 @@ preserve the old compiled-role and output-IR comparisons without adding
 captures. The v3 pair requires exact direct/linked equality and separate
 source/ownership/shader checks. Comparing v3 color against v2 white is only
 cross-version sanity; it cannot isolate the late multiplier or prove filter
-accuracy. The 360-second work deadline and existing fence bounds remain.
+accuracy. The 360-second historical work deadline and existing fence bounds remain.
+
+The explicit Windows source route follows that observation with the actor
+proof on the same reader. It observes the neutral edit and restore first,
+then byte-compares the retained direct frames at each of the three source
+occurrences with the corresponding linked frames. Its four sessions share
+one 360-second deadline, including evidence sealing and cleanup. The
+artifact records the exact source and attempt, compiler and reader identities,
+and the shader replay and frame comparisons.
 
 These are required candidate checks, not a record of a new Windows or native
 pass. Historical point-only and mixed-light results remain bound to their

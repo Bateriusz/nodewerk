@@ -389,16 +389,29 @@ def test_real_windows_neutral_spatial_studio_export_and_native_reader(tmp_path, 
 
 @pytest.mark.skipif(os.name != "nt", reason="pinned Windows spatial export and CPU-only package checker required")
 def test_real_windows_spatial_studio_export_and_native_reader(tmp_path, monkeypatch):
-    """Explicit authored Candytron export qualification; retained original predicates."""
+    """Explicit authored Candytron actor and spatial export qualification."""
     (release_inputs, checker_output, shipping, dxc, source, build, facts,
      checker, procedural_build, procedural_settings, procedural_facts) = _windows_neutral_spatial_studio_export(tmp_path, monkeypatch)
     originals = projection_witness.authenticated_sources()
-    current = projection_witness.historical_v3_sources(originals)
-    live = tmp_path / "historical-start004.nwgraph"
+    current = actor_witness.current_sources(originals)
+    live = tmp_path / "current-start004.nwgraph"
     live.write_bytes(current[projection_witness.STOCK])
     baseline = editor.GraphEditorSession.open(live)
-    assert baseline.semantic_digest_canonical
+    assert baseline.semantic_digest_canonical and baseline.semantic_digest == actor_witness.SOURCE_SEMANTIC_DIGEST
+    changed_actor = json.loads(baseline.parameter("actor_surface", "recipe")[0])
+    leg, = (piece for piece in changed_actor["parts"] if piece["name"] == "far_leg")
+    leg["sections"][2][3] = 1.0
+    assert baseline.set_parameter("actor_surface", "recipe", [json.dumps(changed_actor)]).valid
+    edited_digest = baseline.semantic_digest
+    assert edited_digest != actor_witness.SOURCE_SEMANTIC_DIGEST
+    assert not baseline.set_parameter("actor_surface", "recipe", ["{}"]).valid
+    assert baseline.semantic_digest == edited_digest
+    assert editor.GraphEditorSession.open(baseline.save(tmp_path / "edited-start004.nwgraph")).semantic_digest == edited_digest
+    assert baseline.undo().valid and baseline.semantic_digest == actor_witness.SOURCE_SEMANTIC_DIGEST
     original_document = baseline.document
+    protected_paths = tuple(Path(path) for path in (procedural_settings.player_template, checker, dxc,
+                                                     build/"CMakeCache.txt", procedural_build/"CMakeCache.txt"))
+    protected = [sha256(path.read_bytes()).hexdigest() for path in protected_paths]
 
     def reopen_projection(name, extent):
         projected = deepcopy(original_document)
@@ -420,13 +433,16 @@ def test_real_windows_spatial_studio_export_and_native_reader(tmp_path, monkeypa
     # stays 128x64 while only the two allowed output settings are projected.
     for label, extent in (("FHD", (1920, 1080)), ("QHD", (2560, 1440))):
         reopened = reopen_projection("start004-" + label, extent)
+        private = tmp_path / ("private-actor-" + label)
+        assert not private.exists()
         result = reopened.export(tmp_path / ("windows-start004-" + label),
-            settings=procedural_settings, dxc_executable=str(dxc))
+            settings=replace(procedural_settings, specialized_build_root=str(private)), dxc_executable=str(dxc))
         artifact = result.artifacts[wire.COMMON_PROFILE_ID]
         model = wire.decode_package(artifact.package_bytes, allow_dev=False)
         projection_witness.direct_model(reopened.document, model)
         proof = ownership.parse_ownership(model)
-        assert model.flags == 1 and len(proof.banks) == 1 and len(model.shaders) == 34
+        assert model.flags == 1 and len(proof.banks) == 1 and len(model.shaders) == actor_witness.DIRECT_ROLES
+        assert len(proof.banks[0].parts) == 4
         assert (proof.banks[0].width, proof.banks[0].height) == extent
         assert [(r.width, r.height) for r in model.resources if r.pass_family == ownership.SPATIAL] == [(128, 64)] * 2
         assert [r.size_bytes for r in model.resources if r.name == "output"] == [16 * extent[0] * extent[1]]
@@ -440,12 +456,15 @@ def test_real_windows_spatial_studio_export_and_native_reader(tmp_path, monkeypa
         checked = subprocess.run([str(checker), str(packages[0])], cwd=ROOT, check=True,
                                  capture_output=True, text=True, timeout=30)
         assert checked.stdout == checker_output(model) and not checked.stderr
+        private_facts = release_inputs.configuration(private)
+        shipping.verify_build_facts(private_facts, {"source": source}, ROOT, native=True)
+        assert private_facts["tools"] == facts["tools"]
+        assert [sha256(path.read_bytes()).hexdigest() for path in protected_paths] == protected
         assert facts == release_inputs.configuration(build)
         assert procedural_facts == release_inputs.configuration(procedural_build)
 
-    # The direct UHD negative reaches all 34 real shader compiles before the
-    # ordinary buffer admission fails. Observe calls without replacing their
-    # compiler result or weakening release validation.
+    # The direct UHD transaction reaches real source compilation before
+    # ordinary buffer admission rejects its oversized presented resource.
     reopened = reopen_projection("start004-UHD", (3840, 2160))
     real_compile = compiler.compile_generated_shader
     compiled = []
@@ -457,15 +476,18 @@ def test_real_windows_spatial_studio_export_and_native_reader(tmp_path, monkeypa
         return result
 
     failed_output = tmp_path / "windows-start004-UHD"
+    rejected_build = tmp_path / "private-actor-UHD"
+    assert not rejected_build.exists()
     with monkeypatch.context() as observed:
         observed.setattr(compiler, "compile_generated_shader", observe_compile)
         with pytest.raises(wire.PackageValidationError, match=r"buffer resource 'output' size 132710400 is outside 1\.\.67108864"):
             reopened.export(failed_output,
-                settings=procedural_settings, dxc_executable=str(dxc))
+                settings=replace(procedural_settings, specialized_build_root=str(rejected_build)), dxc_executable=str(dxc))
     expected = [(role.generated.hlsl_sha256, role.generated.entry_point, role.generated.target)
                 for role in raster.lower_program(reopened.document).shaders]
-    assert len(compiled) == 34 and compiled == list(dict.fromkeys(expected))
+    assert len(expected) == actor_witness.DIRECT_ROLES and compiled == list(dict.fromkeys(expected))
     assert not list(failed_output.rglob("*.nwp")) and not list(failed_output.rglob("*.exe"))
+    assert [sha256(path.read_bytes()).hexdigest() for path in protected_paths] == protected
     assert facts == release_inputs.configuration(build)
     assert procedural_facts == release_inputs.configuration(procedural_build)
 

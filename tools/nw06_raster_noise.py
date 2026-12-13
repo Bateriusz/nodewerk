@@ -6,7 +6,7 @@ GenThree generator builds gradient coefficients, never output texels.
 
 from functools import lru_cache
 
-from nw06_retained_mesh import Random, perlin_permutation
+from nw06_retained_geometry_wire import Random, perlin_permutation
 
 
 @lru_cache(maxsize=1)

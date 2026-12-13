@@ -26,6 +26,8 @@ def states(p):
     if p.get("section_loft_proof"):needs[pp.WHOLE_FILM_JOB]["outputs"].update(loft="6"*64,loft_id="106")
     if p.get("section_loft_contract"):needs[pp.WHOLE_FILM_JOB]["outputs"].update(bounded_loft="8"*64,bounded_loft_id="108")
     if p.get("share_common_reader"):needs[pp.NATIVE_RASTER_BASE]["outputs"].update(common_reader="9"*64,common_reader_id="109")
+    if p.get("retained_geometry_pair"):
+        needs[pp.NATIVE_RASTER_BASE]["outputs"].update(retained_geometry="0"*64,retained_geometry_id="110")
     if p.get("nw45_rounded_rect_proof"):
         needs["windows-native-proofs"]["outputs"].update(isolated_wall="7"*64,isolated_wall_id="107")
     needs[pp.release_samples.JOB]["outputs"].update(samples="4"*64,samples_id="104")
@@ -1534,6 +1536,37 @@ def test_neutral_common_reader_transfer_is_exact_attempt_and_required_when_selec
     assert "wait_oracle.py neutral-common-reader" in ci
     assert "common_reader_transfer.py admit" in ci
     assert "needs.windows-native-raster-base.outputs.common_reader_id" in ci
+
+
+def test_retained_geometry_routes_independently_of_loft_and_requires_its_payload():
+    narrow = plan(["tests/test_nw06_retained_geometry_recipe.py"])
+    assert narrow["jobs"][pp.NATIVE_RASTER_BASE]
+    assert narrow["retained_geometry_pair"] and not narrow["share_common_reader"]
+    assert "debris-village-study" not in narrow["release_samples"]
+    assert not plan(["README.md"]).get("retained_geometry_pair")
+    assert not plan(["samples/debris-village-study/retained-facades.nwgraph"]).get("retained_geometry_pair")
+    assert not legacy_plan([], "workflow_dispatch").get("retained_geometry_pair")
+    assert not plan([], "workflow_dispatch", "film-small").get("retained_geometry_pair")
+    comprehensive = plan([], "workflow_dispatch")
+    assert comprehensive["retained_geometry_pair"] and comprehensive["share_common_reader"]
+    for candidate in (narrow, comprehensive):
+        pp.verdict(candidate, states(candidate))
+        for key in ("retained_geometry", "retained_geometry_id"):
+            bad = states(candidate)
+            bad[pp.NATIVE_RASTER_BASE]["outputs"].pop(key)
+            with pytest.raises(ValueError, match="retained_geometry payload"):
+                pp.verdict(candidate, bad)
+        bad = states(candidate)
+        bad[pp.NATIVE_RASTER_BASE]["result"] = "failure"
+        with pytest.raises(ValueError, match="windows-native-raster-base.*failure"):
+            pp.verdict(candidate, bad)
+    ci = (ROOT / ".github/workflows/ci.yml").read_text()
+    producer = ci.split("\n  windows-native-raster-base:\n")[1].split("\n  windows-native-proofs:\n")[0]
+    assert producer.index("neutral_spatial_native.py") < producer.index("retained_geometry_native.py build")
+    assert producer.index("reader_upload") < producer.index("retained_geometry_native.py build")
+    assert "needs.windows-native-raster-base.outputs.retained_geometry_id" in ci
+    assert "payload.py verify neutral-retained-geometry.v1" in ci
+    assert "retained_geometry_native.py verify build/delivered-retained-geometry" in ci
 
 
 def test_release_inputs_transfer_checks_configuration_without_copying_build_tree(tmp_path,monkeypatch):
