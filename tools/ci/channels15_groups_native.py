@@ -221,12 +221,12 @@ def capture_sessions(reader, packages, spec, scratch, evidence, work, receipt):
         loaded = (packages["edited"], 37) if session == "reload" else None
         body = host.capture_session(reader, packages[mode], ticks, run, receipt, work.expires,
                                     validation=True, extent=INPUTS[mode][2], frame_budget=frame_budget,
-                                    reload_after_first=loaded, observe_native_failure=True, on_frame=capture)
+                                    reload_after_first=loaded, observe_native_failure=True, on_frame=capture,
+                                    warp_only=True)
         work.remaining("complete session " + session)
         require(body["return_code"] == 0, "native reader did not retire")
         for i, captured in enumerate(body["captures"]):
             captured["file"] = f"{session}/frame-{i}.rgba32f"
-        guard.adapter_identity(body["events"][0], body["package_sha256"], "ready")
         shutil.copyfile(run / "stats.json", dest / "stats.json")
         results[session] = frames
         print(f"END two-group {session} ({time.monotonic() - started:.3f}s)", flush=True)
@@ -424,7 +424,9 @@ def verify_sessions(bundle, receipt, packages, spec):
         input_sha = host.digest(bundle / "packages" / mode / "package.nwp")
         final_sha = host.digest(bundle / "packages" / frame_mode(name, mode, len(ticks)-1) / "package.nwp")
         require(body["package_sha256"] == input_sha and body["return_code"] == 0
-                and body["d3d12_debug_layer_requested"] is True, "wrong or unsuccessful native session")
+                and body["d3d12_debug_layer_requested"] is True
+                and isinstance(body["command"], list)
+                and body["command"].count("--software-adapter-only") == 1, "wrong or unsuccessful WARP native session")
         events = body["events"]
         identity = guard.adapter_identity(events[0], input_sha, "ready")
         adapter = adapter or identity

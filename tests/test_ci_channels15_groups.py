@@ -174,7 +174,7 @@ def test_two_group_verifier_rejects_a_resealed_partial_reload(tmp_path):
         end = package_files[native.frame_mode(name, mode, len(ticks)-1)]
         ready = {"event": "ready", "package_sha256": start, "adapter_identity_queried": True, **adapter}
         body = {"package_sha256": start, "return_code": 0, "d3d12_debug_layer_requested": True,
-                "captures": [], "events": [ready]}
+                "captures": [], "events": [ready], "command": ["--software-adapter-only"]}
         if name == "reload":
             body["reload"] = {"event": "reload", "ok": True, "requires_device_recreation": False, "exit_code": 0,
                               "package_sha256": end, "reused_resources": 1,
@@ -198,6 +198,11 @@ def test_two_group_verifier_rejects_a_resealed_partial_reload(tmp_path):
         body["stats_sha256"] = native.host.digest(stats_path)
         receipt["sessions"].append(body)
     native.verify_sessions(tmp_path, receipt, package_files, spec)
+    first = receipt["sessions"][0]
+    first["command"] = ["--allow-software-adapter"]
+    with pytest.raises(ValueError, match="unsuccessful WARP"):
+        native.verify_sessions(tmp_path, receipt, package_files, spec)
+    first["command"].append("--software-adapter-only")
     receipt["sessions"][1]["reload"]["skipped_init_dispatches"] = 1
     with pytest.raises(ValueError, match="INIT replay"):
         native.verify_sessions(tmp_path, receipt, package_files, spec)

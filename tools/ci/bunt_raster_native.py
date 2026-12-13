@@ -212,8 +212,9 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
                     extent=(WIDTH, HEIGHT), frame_budget=16, reload_after_first=None,
                     reload_expected_init_counts=None,
                     offline_frame_wait_ms=None, observe_native_failure=False, observation_role=None,
-                    on_frame=None):
+                    on_frame=None, warp_only=False):
     """Do not enqueue another frame until the current result/capture is valid."""
+    need(type(warp_only) is bool and (not warp_only or validation), "WARP-only sessions require validation")
     need(offline_frame_wait_ms is None or
          (type(offline_frame_wait_ms) is int and 1 <= offline_frame_wait_ms <= 360000), "invalid offline frame wait")
     roles = observation_roles() if offline_frame_wait_ms is not None else {}
@@ -244,6 +245,8 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
             "--capture-dir", str(folder)]
     if validation:
         argv.append("--validation")
+    if warp_only:
+        argv.append("--software-adapter-only")
     if observe_native_failure:
         argv.append("--observe-native-failure")
     if offline_frame_wait_ms is not None:
@@ -301,7 +304,12 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
             proc.stdin.flush()
         succeeded = False
         try:
-            adapter = check_ready(event(), package_sha)
+            ready = event()
+            if warp_only:
+                from debris_retained_geometry import adapter_identity
+                adapter = adapter_identity(ready, package_sha, "ready")
+            else:
+                adapter = check_ready(ready, package_sha)
             previous = receipt.setdefault("adapter", adapter)
             need(previous == adapter, "adapter changed between diagnostic/source sessions")
             for index, tick in enumerate(ticks):
