@@ -125,9 +125,13 @@ bool PackagePlayer::surfaceAllocationObservation(std::string* output) {
             ",\"alignment\":"+number(info.Alignment)+"}";
     } else out+="null";
     out+=",\"timestamp_query_heap\":";
+    if(state->timestamp_heap!=state->surface_timestamp_heap_identity)return false;
     if(state->timestamp_heap!=nullptr) {
-        const auto desc=state->timestamp_heap->GetDesc();
-        out+="{\"type\":"+number(desc.Type)+",\"count\":"+number(desc.Count)+
+        // ID3D12QueryHeap has no GetDesc. These are the exact input fields
+        // retained only after successful creation of this live object.
+        const auto& desc=state->surface_timestamp_heap_desc;
+        out+="{\"descriptor_source\":\"successful_create_query_heap\",\"type\":"+
+            number(desc.Type)+",\"count\":"+number(desc.Count)+
             ",\"node_mask\":"+number(desc.NodeMask)+",\"driver_storage_bytes\":null}";
     } else out+="null";
     out+=",\"pipelines\":[";comma=false;
@@ -201,6 +205,17 @@ def generate(repo: Path, directory: Path):
         "    bool PrepareSurfaceObservation();\n    std::string surface_allocation_readbacks_;\n", "allocation fields")
     cpp = first.replace(cpp, "bool PackagePlayer::PrepareSurfaceObservation() {",
         METHOD+"\nbool PackagePlayer::PrepareSurfaceObservation() {", "allocation report")
+    cpp = first.replace(cpp, "    ID3D12QueryHeap* timestamp_heap = nullptr;\n",
+        "    ID3D12QueryHeap* timestamp_heap = nullptr;\n"
+        "    D3D12_QUERY_HEAP_DESC surface_timestamp_heap_desc{};\n"
+        "    ID3D12QueryHeap* surface_timestamp_heap_identity = nullptr;\n",
+        "query heap creation custody fields")
+    cpp = first.replace(cpp,
+        "        state->timestamp_heap != nullptr) {\n",
+        "        state->timestamp_heap != nullptr) {\n"
+        "        state->surface_timestamp_heap_desc = query_heap_desc;\n"
+        "        state->surface_timestamp_heap_identity = state->timestamp_heap;\n",
+        "successful query heap creation custody")
     cpp = first.replace(cpp, "    surface_observation_buffers_.clear();\n",
         "    surface_observation_buffers_.clear();\n    surface_allocation_readbacks_.clear();\n",
         "allocation trace reset")

@@ -118,7 +118,8 @@ def evidence(case, frames):
         tick=2000 if frames else None,frames_rendered=frames,using_aliased_plan=False,**ADAPTER,
         native_resources=[],uploads=[],alias_heap_bytes=0,alias_heap_alignment=0,
         descriptors=[],timestamp_readback=dict(buffer_width=16,bytes=65536,alignment=65536),
-        timestamp_query_heap=dict(type=2,count=2,node_mask=0,driver_storage_bytes=None),
+        timestamp_query_heap=dict(descriptor_source="successful_create_query_heap",
+                                  type=1,count=2,node_mask=0,driver_storage_bytes=None),
         pipelines=[i.operands[0].value for i in model.initialization if i.opcode in
             ("init.create_pipeline","init.create_graphics_pipeline","init.create_graphics_pipeline_state")],
         shader_blob_bytes=sum(len(s.blob) for s in model.shaders),parameter_bytes=sum(len(p.value) for p in model.parameters),
@@ -178,6 +179,7 @@ def test_source_bound_allocation_and_relocated_readback_accounting(cases,name,fr
     "readback-order","readback-state","readback-extent","readback-missing","readback-fence","final-fence",
     "foreign-query","upload-width","upload-query","upload-fence","descriptor-count","pipeline","root-count",
     "shader-bytes","parameter-bytes","opaque-pso","opaque-descriptors","opaque-query","timestamp-width",
+    "query-type","query-descriptor-source",
     "display","display-pipeline","extra-field","wrong-frame","wrong-tick",
 ])
 def test_receiver_rejects_foreign_or_incomplete_accounting(cases,mutation):
@@ -213,6 +215,8 @@ def test_receiver_rejects_foreign_or_incomplete_accounting(cases,mutation):
     elif mutation == "opaque-descriptors":record["descriptor_storage_bytes"] = 0
     elif mutation == "opaque-query":record["timestamp_query_heap"]["driver_storage_bytes"] = 0
     elif mutation == "timestamp-width":record["timestamp_readback"]["buffer_width"] = 32
+    elif mutation == "query-type":record["timestamp_query_heap"]["type"] = 2
+    elif mutation == "query-descriptor-source":record["timestamp_query_heap"]["descriptor_source"] = "GetDesc"
     elif mutation == "display":record["display_texture_bytes"] = 65536
     elif mutation == "display-pipeline":record["display_pipeline"] = False
     elif mutation == "extra-field":record["ignored"] = True

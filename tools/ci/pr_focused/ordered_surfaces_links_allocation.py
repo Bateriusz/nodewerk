@@ -282,8 +282,9 @@ def verify(record, model, initial, *, package_sha, adapter, extent, frames, tick
     if heap is None:
         need(timestamp is None, "timestamp readback without its query heap")
     else:
-        shape(heap, {"type","count","node_mask","driver_storage_bytes"}, "timestamp query heap")
-        need(integer(heap["type"],"query heap type") == 2 and integer(heap["count"],"query count") == 2 and
+        shape(heap, {"descriptor_source","type","count","node_mask","driver_storage_bytes"}, "timestamp query heap")
+        need(heap["descriptor_source"] == "successful_create_query_heap" and
+             integer(heap["type"],"query heap type") == 1 and integer(heap["count"],"query count") == 2 and
              integer(heap["node_mask"],"query node") == 0 and heap["driver_storage_bytes"] is None,
              "foreign timestamp query heap or opaque storage claim")
 
