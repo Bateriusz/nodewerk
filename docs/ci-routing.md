@@ -207,8 +207,13 @@ at most two heavy native owners on the same runner, using the common
 bounded process-tree scheduler. Never share a mutable export cache or
 generated CMake build directory across owners; independent Common/Fallback
 and DXR/DXR-B reproduction remain required. Whole-film export retains its
-single reusable mutable link tree, so FHD/QHD/UHD links are serialized,
-with independently bounded whole-export processes and live CMake output.
+single reusable mutable link tree, so FHD/QHD/UHD links are serialized.
+Preparation of the next extent runs concurrently with the previous link:
+one ordered same-attempt shader-cache writer, one shared-tree writer, and
+sealed profile assets bound to source, plan, run and attempt. The common
+scheduler splits CPU/RAM between these independent stages; shader workers
+and LTCG links respect their child slots. The actual native package check
+and independent Linux reassembly remain required, and CMake emits live output.
 Failed or unconfirmed children cannot promote a receipt or release
 possibly still-owned scratch. The independent Linux verifier and full
 three-resolution catalog remain authoritative; no physical claims or

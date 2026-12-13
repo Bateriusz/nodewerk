@@ -479,37 +479,151 @@ def read_film(target, root):
     return document, composition.read(document)
 
 
+def _film_stage_identity(row, repo):
+    need(os.name == "nt" and os.environ.get("GITHUB_ACTIONS") == "true",
+         "owned film stage requires hosted Windows")
+    plan = row["plan"]
+    need(plan["id"] == digest({k: v for k, v in plan.items() if k != "id"}) and
+         all(plan[k] == v for k, v in run_identity().items()) and
+         git(repo, "rev-parse", "HEAD").decode().strip() == plan["source"],
+         "film stage source/run/attempt differs")
+    return plan
+
+
+def _film_stage(request, stage, repo=ROOT):
+    row = object_json(request.read_bytes())
+    plan = _film_stage_identity(row, repo)
+    local = ordinary_root(request.parent)
+    if stage == "helper":
+        import nw03_compiler as compiler
+        need(local.name == "film-helper", "invalid film helper scope")
+        helper = compiler._ensure_windows_nw02_digest_binary()
+        need(helper is not None, "pinned NW-02 helper is unavailable")
+        write_new(local, "nw_graph_cli.exe", helper.read_bytes())
+        return
+    target = selected(plan, row["target"])
+    profile = next((p for p in PROFILES if p["name"] == row["profile"]), None)
+    need(target["kind"] in ("sample", "film") and profile is not None and
+         local.name == profile["name"], "invalid film stage scope")
+    root = ordinary_root(Path(row["source_root"]))
+    verify_sources(repo, target, root)
+    graph = film_source(target, root)
+    dxc = Path(row["dxc"]).resolve(strict=True)
+    import nw05_export
+    # Match the ordinary nodewerkc export defaults; never admit test DXIL.
+    options = dict(settings=nw05_export.ExportSettings(requirements_digest=""),
+                   dxc_executable=str(dxc), optimization="O2",
+                   composition_render_profile=profile["render_profile"])
+    prepared = local / "prepared"
+    identity = {"plan": plan["id"], "target": target["id"], "profile": profile["name"],
+                **{k: plan[k] for k in ("source", "tree", "run", "attempt")},
+                "graph_sha256": members.sha(graph)}
+    if stage == "prepare":
+        # The three preparations are ordered cache writers; the parallel
+        # linker reads only its previously sealed asset directory.
+        result = nw05_export.export_graph(graph, prepared, composition_generic_assets=True,
+                                          cache_dir=local.parent / "film-shader-cache", **options)
+        need(result.report.get("delivery_state") == "whole-film-package" and
+             result.report.get("render_profile") == profile["render_profile"],
+             "film preparer did not emit the requested shipping profile")
+        receipt = {**identity, "files": inventory(prepared)}
+        write_new(local, "prepared-receipt.json", encode(receipt))
+    elif stage == "link":
+        receipt = object_json(members.member(local, "prepared-receipt.json").read_bytes())
+        need(same(receipt, {**identity, "files": inventory(prepared)}),
+             "prepared film source/profile/inventory differs")
+        import film_executable
+        from ci import release_inputs
+        player = local / "nodewerk-player.exe"
+        build = local.parent / "shared-film-build"
+        film_executable.link(graph, player, player.with_suffix(".export"),
+                             build_directory=build, export_options=options,
+                             report_path=None, _prepared_assets=prepared)
+        need(same(receipt, {**identity, "files": inventory(prepared)}),
+             "linker modified the sealed film preparation")
+        write_new(local, "link-facts.json", encode(release_inputs.configuration(build)))
+    else:
+        raise ValueError("unknown owned film stage")
+
+
+def _retain_film_profile(out, profile, player):
+    exported = player.with_suffix(".export")
+    for source, name in ((player, "nodewerk-player.exe"), (exported / "film.nwp", "film.nwp"),
+                         (exported / "composition.json", "composition.json")):
+        write_new(out, profile["name"] + "/" + name, source.read_bytes())
+    return {"role": FILM_ROLE, "extent": profile["extent"],
+            "inbox_imports": pe_imports(player), "shared_build": "shared-film-build"}
+
+
+def _owned_film_pipeline(repo, plan, target, out, work, dxc, owner):
+    from ci import runner_budget
+    jobs = runner_budget.hosted_build_slots()
+    helper_dir = work / "film-helper"
+    helper_dir.mkdir()
+    helper_request = helper_dir / "request.json"
+    write_new(helper_dir, helper_request.name, encode({"plan": plan}))
+    def command(stage, request):
+        return [sys.executable, "-u", str(repo / "tools/ci/production_distribution.py"),
+                "film-stage", "--stage", stage, "--request", str(request)]
+    _owned_production_command(owner, owner.family(), "production/film-helper",
+                              command("helper", helper_request), repo, jobs, "build")
+    helper = members.member(helper_dir, "nw_graph_cli.exe")
+    shared = {"NW_CI_SHARED_DIGEST_HELPER": str(helper), "NW_CI_SHARED_DIGEST_SHA256": members.sha(helper),
+              "NW_CI_SHARED_DIGEST_SOURCE": plan["source"]}
+    requests = {}
+    for profile in PROFILES:
+        local = work / profile["name"]
+        local.mkdir()
+        request = local / "request.json"
+        write_new(local, request.name, encode({"plan": plan, "target": target["id"],
+                    "profile": profile["name"], "source_root": str(out), "dxc": str(dxc)}))
+        requests[profile["name"]] = request
+
+    def task(stage, profile):
+        label = "production/film-" + profile + "/" + stage
+        def invoke(slots, family):
+            _owned_production_command(owner, family, label, command(stage, requests[profile]),
+                                      repo, slots, "build", env=shared)
+        return label, "production-film", invoke
+
+    names = [p["name"] for p in PROFILES]
+    def run(*tasks):
+        runner_budget.run_independent_owned(tasks, owner=owner, max_workers=2, total=jobs).require_success()
+    # Pipeline the sole mutable cache writer with the sole mutable link-tree
+    # writer. No concurrent cache or CMake writers and no repeated packaging.
+    run(task("prepare", names[0]))
+    for current, following in zip(names, names[1:]):
+        run(task("link", current), task("prepare", following))
+    run(task("link", names[-1]))
+
+    profiles, build_facts = {}, None
+    for profile in PROFILES:
+        local = work / profile["name"]
+        facts = object_json(members.member(local, "link-facts.json").read_bytes())
+        need(build_facts is None or same(facts, build_facts), "shared film build changed pinned configuration/tools")
+        build_facts = facts
+        profiles[profile["name"]] = _retain_film_profile(out, profile, local / "nodewerk-player.exe")
+    return profiles, build_facts
+
+
 def build_film(repo, plan, target, out, work, dxc, *, owner=None):
+    if owner:
+        return _owned_film_pipeline(repo, plan, target, out, work, dxc, owner)
     from ci import release_inputs
     read_film(target, out)  # Reject unclosed/missing editable sources before linking.
     build = work / "shared-film-build"
     profiles = {}
     build_facts = None
-    if owner:
-        from ci.runner_budget import hosted_build_slots
-        jobs, family = hosted_build_slots(), owner.family()
     for profile in PROFILES:
         player = work / profile["name"] / "nodewerk-player.exe"
         player.parent.mkdir()
-        command = [sys.executable, str(repo / "tools/nodewerkc.py"), "export",
-                   str(film_source(target, out)), str(player), "--render-profile", profile["render_profile"],
-                   "--dxc", str(dxc), "--film-build-dir", str(build)]
-        # Only the serialized link stage may mutate the shared film tree.
-        # A parent-owned process covers the entire export, including DXC/CMake.
-        if owner:
-            _owned_production_command(owner, family, "production/film-" + profile["name"],
-                                      command, repo, jobs, "build")
-        else:
-            subprocess.run(command, cwd=repo, check=True)
-        exported = player.with_suffix(".export")
-        for source, name in ((player, "nodewerk-player.exe"), (exported / "film.nwp", "film.nwp"),
-                             (exported / "composition.json", "composition.json")):
-            write_new(out, profile["name"] + "/" + name, source.read_bytes())
+        subprocess.run([sys.executable, str(repo / "tools/nodewerkc.py"), "export",
+                        str(film_source(target, out)), str(player), "--render-profile", profile["render_profile"],
+                        "--dxc", str(dxc), "--film-build-dir", str(build)], cwd=repo, check=True)
+        profiles[profile["name"]] = _retain_film_profile(out, profile, player)
         facts = release_inputs.configuration(build)
         need(build_facts is None or same(facts, build_facts), "shared film build changed pinned configuration/tools")
         build_facts = facts
-        profiles[profile["name"]] = {"role": FILM_ROLE, "extent": profile["extent"],
-            "inbox_imports": pe_imports(player), "shared_build": "shared-film-build"}
     return profiles, build_facts
 
 
@@ -956,6 +1070,9 @@ def main(argv=None):
     planning.add_argument("--output", type=Path)
     native_arm = sub.add_parser("native-arm")
     native_arm.add_argument("--request", required=True, type=Path)
+    film_stage = sub.add_parser("film-stage")
+    film_stage.add_argument("--request", required=True, type=Path)
+    film_stage.add_argument("--stage", required=True, choices=("helper", "prepare", "link"))
     for command in ("build", "verify"):
         child = sub.add_parser(command)
         child.add_argument("--plan", required=True, type=Path)
@@ -966,6 +1083,9 @@ def main(argv=None):
             child.add_argument("--owned", action="store_true")
     args = parser.parse_args(argv)
     try:
+        if args.command == "film-stage":
+            _film_stage(args.request, args.stage)
+            return
         if args.command == "native-arm":
             _owned_native_arm(args.request)
             return

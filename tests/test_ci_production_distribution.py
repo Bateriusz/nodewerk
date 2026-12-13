@@ -663,15 +663,12 @@ def test_film_build_reuses_one_root_serially(tmp_path, monkeypatch, plan):
     assert {c[c.index("--film-build-dir") + 1] for c in calls} == {str(work / "shared-film-build")}
     assert all(c[2] == "export" and c[3] == str(shipping.film_source(target, out)) for c in calls)
 
-    # Exercise the actual hosted producer entry with a fake owned process
-    # runner: distinct profile commands, one serialized mutable CMake tree,
-    # one family, explicit child budget, and no new publication on failure.
+    # Exercise the hosted orchestration using the ordinary owned scheduler
+    # interface. The portable test observes dependencies and failure promotion;
+    # Windows CI supplies the actual subprocess retirement and overlap evidence.
     from ci import runner_budget
-    monkeypatch.setattr(runner_budget, "hosted_build_slots", lambda: 2)
-    owned_out, owned_work = tmp_path / "owned-out", tmp_path / "owned-work"
-    owned_out.mkdir(); owned_work.mkdir()
-    shipping.stage_sources(ROOT, target, owned_out)
-    calls.clear()
+    monkeypatch.setattr(runner_budget, "hosted_build_slots", lambda: 4)
+    stages, batches = [], []
 
     class Owner:
         domain = object()
@@ -681,32 +678,67 @@ def test_film_build_reuses_one_root_serially(tmp_path, monkeypatch, plan):
 
         def call(self, name, family, command, *, cwd, env, phase):
             assert family is self.domain and phase == "build"
-            assert env["NW_CI_CPU_SLOTS"] == env["CMAKE_BUILD_PARALLEL_LEVEL"] == "2"
-            assert name == "production/film-" + shipping.PROFILES[len(calls)]["name"]
-            run(command)
+            assert env["NW_CI_CPU_SLOTS"] == env["CMAKE_BUILD_PARALLEL_LEVEL"]
+            request = Path(command[-1])
+            stage = command[command.index("--stage") + 1]
+            local = request.parent
+            stages.append((stage, local.name))
+            if stage == "helper":
+                (local / "nw_graph_cli.exe").write_bytes(b"test-helper")
+                return
+            assert env["NW_CI_SHARED_DIGEST_SOURCE"] == plan["source"]
+            assert env["NW_CI_SHARED_DIGEST_SHA256"] == rs.sha(b"test-helper")
+            if stage == "prepare":
+                (local / "prepared").mkdir()
+            else:
+                assert (local / "prepared").is_dir()
+                player = local / "nodewerk-player.exe"
+                run([sys.executable, "nodewerkc.py", "export", "source", str(player)])
+                (local / "link-facts.json").write_text(json.dumps(facts))
 
+    def schedule(tasks, *, owner, max_workers, total):
+        assert max_workers == 2 and total == 4
+        batches.append([name for name, _, _ in tasks])
+        for _, _, action in tasks:
+            action(4 // len(tasks), owner.family())
+
+        class Result:
+            def require_success(self):
+                return []
+
+        return Result()
+
+    monkeypatch.setattr(runner_budget, "run_independent_owned", schedule)
+    owned_out, owned_work = tmp_path / "owned-out", tmp_path / "owned-work"
+    owned_out.mkdir(); owned_work.mkdir()
+    shipping.stage_sources(ROOT, target, owned_out)
     owned_profiles, owned_facts = shipping.build_film(
         ROOT, plan, target, owned_out, owned_work, tmp_path / "dxc.exe", owner=Owner())
     assert owned_facts == facts and owned_profiles == profiles
-    assert len(calls) == 3
-    assert {c[c.index("--film-build-dir") + 1] for c in calls} == {str(owned_work / "shared-film-build")}
+    assert stages == [("helper", "film-helper"), ("prepare", "FHD"), ("link", "FHD"),
+                      ("prepare", "QHD"), ("link", "QHD"), ("prepare", "UHD"), ("link", "UHD")]
+    assert batches == [["production/film-FHD/prepare"],
+                       ["production/film-FHD/link", "production/film-QHD/prepare"],
+                       ["production/film-QHD/link", "production/film-UHD/prepare"],
+                       ["production/film-UHD/link"]]
 
     failed_out, failed_work = tmp_path / "failed-out", tmp_path / "failed-work"
     failed_out.mkdir(); failed_work.mkdir()
     shipping.stage_sources(ROOT, target, failed_out)
-    calls.clear()
+    stages.clear()
+    batches.clear()
 
     class FailingOwner(Owner):
         def call(self, name, family, command, **kwargs):
-            if name == "production/film-QHD":
+            if name == "production/film-QHD/prepare":
                 raise RuntimeError("causal profile failure")
             super().call(name, family, command, **kwargs)
 
     with pytest.raises(RuntimeError, match="causal profile failure"):
         shipping.build_film(ROOT, plan, target, failed_out, failed_work,
                             tmp_path / "dxc.exe", owner=FailingOwner())
-    assert len(calls) == 1
-    assert not (failed_out / "UHD").exists()
+    assert stages == [("helper", "film-helper"), ("prepare", "FHD"), ("link", "FHD")]
+    assert not any((failed_out / p["name"]).exists() for p in shipping.PROFILES)
     assert not (failed_out / shipping.RECEIPT).exists()
 
 

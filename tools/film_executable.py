@@ -203,7 +203,7 @@ def _publish(files):
 
 
 def link(graph, output, asset_directory, *, build_directory, export_options, report_path,
-         dxr_comparison=False, owned_build_bounds=None):
+         dxr_comparison=False, owned_build_bounds=None, _prepared_assets=None):
     """Build against a private stage; a failed compile/link/check never replaces the EXE."""
     _check_windows()
     if export_options.get("allow_unpinned_dxc") or export_options.get("allow_test_payloads"):
@@ -245,9 +245,33 @@ def link(graph, output, asset_directory, *, build_directory, export_options, rep
         else:
             external_stage = None
         staged_assets = stage / "assets"
-        result = nw05_export.export_graph(graph, staged_assets,
-                                          composition_generic_assets=True, **export_options)
-        manifest = dict(result.report)
+        if _prepared_assets is None:
+            result = nw05_export.export_graph(graph, staged_assets,
+                                              composition_generic_assets=True, **export_options)
+            manifest = dict(result.report)
+        else:
+            # Only the internal, source/attempt-bound production scheduler may
+            # supply a sealed package from an earlier owned preparation process.
+            # Ordinary CLI exports never accept arbitrary prepared assets.
+            if (os.environ.get("GITHUB_ACTIONS") != "true" or
+                    os.environ.get("GITHUB_EVENT_NAME") != "push" or
+                    os.environ.get("GITHUB_REF") != "refs/heads/main" or dxr_comparison):
+                raise nw05_export.ExportError("prepared whole-film assets require the hosted production route")
+            prepared = Path(_prepared_assets).resolve(strict=True)
+            if not prepared.is_dir() or Path(_prepared_assets).is_symlink():
+                raise nw05_export.ExportError("invalid prepared whole-film directory")
+            shutil.copytree(prepared, staged_assets)
+            manifest = json.loads((staged_assets / "composition.json").read_bytes())
+            if (manifest.get("delivery_state") != "whole-film-package" or
+                    manifest.get("source") != graph_path.name or
+                    manifest.get("render_profile") != export_options.get("composition_render_profile") or
+                    hashlib.sha256((staged_assets / "film.nwp").read_bytes()).hexdigest() != manifest.get("package_sha256")):
+                raise nw05_export.ExportError("prepared whole-film package/profile identity differs")
+            # Resource compiler must read the staged immutable package, not the
+            # preparer's earlier output directory.
+            (staged_assets / "film_assets.rc").write_text(
+                f'#pragma code_page(65001)\n100 RCDATA "{(staged_assets / "film.nwp").as_posix()}"\n',
+                encoding="utf-8", newline="\n")
         package_name = "film.nwp"
         if manifest.get("package_file") != package_name:
             raise nw05_export.ExportError("whole-film exporter did not emit the standard linkage inputs")
