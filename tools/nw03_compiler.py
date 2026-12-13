@@ -3032,6 +3032,9 @@ def _lower_film_shader(document, root, entry_point, target, thread_group, dispat
         if nw13_film.film_point_shadow_casters.KEY in nw13_film.parse_production(root.params["production"][0]):
             nw13_film.film_point_shadow_casters.compile_options(
                 optimization=document.settings.get("optimization", "O2"), target=target)
+        if nw13_film.film_convex_fields.KEY in nw13_film.parse_production(root.params["production"][0]):
+            nw13_film.film_convex_fields.compile_options(
+                optimization=document.settings.get("optimization", "O2"), target=target)
         if target != SHADER_TARGET and nw13_film.film_projected_surface_hlsl.MARKER in hlsl:
             raise ValueError("projected_surface fields require the Common cs_6_0 film target")
         if target != SHADER_TARGET and (
@@ -3715,6 +3718,8 @@ def compile_generated_shader(
 ) -> dict[str, Any]:
     from film_point_shadow_casters import require_shader
     require_shader(shader, optimization)
+    from film_convex_fields import require_shader as require_convex_shader
+    require_convex_shader(shader, optimization)
     if qualified_shader_model and (qualified_shader_model != shader.target or allow_test_payloads):
         raise CompilerError("qualified compile must bind the exact real shader target")
     measured_version = query_dxc_version(dxc_executable)
@@ -4361,6 +4366,8 @@ def _compile_package_work(
             film_data, source_dispatch, film_workload = nw13_film.admit_film(document, root, **film_options)
             if film_data[3].film_point_shadow_casters is not None:
                 nw13_film.film_point_shadow_casters.compile_options(optimization=optimization)
+            if film_data[3].film_convex_fields:
+                nw13_film.film_convex_fields.compile_options(optimization=optimization)
             if film_data[3].film_solid_surfaces:
                 raise ValueError("solid-surface fields require the ordinary linked-film export")
             if film_data[3].film_screen_layers:

@@ -114,3 +114,10 @@ def test_unsupported_csg_and_dag_explosion_fail_before_materialization(monkeypat
         construct(nodes[-1],*nodes[:-1],budget=Budget(max_evaluation_steps=10000))
     with pytest.raises(ValueError,match="memory/evaluation"):
         construct(box,budget=Budget(max_memory_bytes=1024))
+
+
+@pytest.mark.parametrize("operation", ["sphere","cylinder","capsule","torus","union","subtract",
+                                     "smooth_union","repeat","displace","mirror","section_loft","library"])
+def test_nonconvex_and_unimplemented_operators_never_silently_select(operation):
+    with pytest.raises(ValueError,match="unsupported"):
+        construct(recipe("other",operation))

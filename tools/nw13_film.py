@@ -11,6 +11,8 @@ import geometry_dag
 import film_effects
 import film_media
 import film_resources
+import film_convex_fields
+import film_convex_hlsl
 import film_surfaces
 import film_solid_surface
 import film_point_shadow_casters
@@ -203,10 +205,10 @@ def graph_geometry(document, root) -> tuple[dict, dict]:
 
 
 def parse_production(raw):
-    # Resolve both declarations from the same raw source before either opt-in
+    # Resolve declarations from the same raw source before any opt-in
     # can materialize it. Each feature still admits the actual ordinary clip.
     return film_projected_surface.strict_production(
-        raw, extra_keys=(film_screen_layers.KEY, film_point_shadow_casters.KEY))
+        raw, extra_keys=(film_screen_layers.KEY, film_point_shadow_casters.KEY, film_convex_fields.KEY))
 
 
 def section_scene_inputs(document,root):
@@ -312,6 +314,10 @@ def admit_film(document, root, *, portable_scene=False, **dispatch_options):
     scene.film_screen_layers = film_screen_layers.admit(settings, scene, dispatch, feedback, emitter)
     scene.film_media = film_media.compile_media(settings, scene, dispatch, emitter, feedback)
     scene.film_surfaces = film_surfaces.compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback)
+    scene.film_convex_fields = film_convex_fields.prepare(settings, scene, dispatch, prepared, recipes)
+    if scene.film_convex_fields:
+        film_convex_fields.compile_options(optimization=document.settings.get("optimization", "O2"),
+                                          target="cs_" + document.settings.get("shader_model", "6_0"))
     if dispatch.composition_output and scene.film_surfaces and scene.film_surfaces["screen"]:
         scene.film_surfaces["screen"]["reference_scale"] = dispatch.height / 1080
     workload = _workload(dispatch, recipes, scene, rendering, emitter, effects, feedback)
@@ -345,6 +351,14 @@ def admit_film(document, root, *, portable_scene=False, **dispatch_options):
         # receivers geometrically or substitute their canonical transforms.
         packed=scene_table.validate_authored_transforms(scene,cpu_check,portable=portable_scene,
                                                          material_instances=patterned)
+        if scene.film_convex_fields:
+            import film_convex_numeric
+            scene.film_convex_fields, certificate = film_convex_numeric.certify(
+                scene.film_convex_fields, recipes, bounds, scene, rendering,
+                budget=prepared.budget, portable=portable_scene)
+            scene.film_convex_inverse_norms = {
+                name:certificate[name]["inverse_norm_upper"] for name in scene.film_convex_fields}
+            workload["convex_field_certificates"] = certificate
         if patterned:
             import film_solid_precision
             film_solid_precision.certify(scene,rendering,{key:packed[key] for key in patterned},
@@ -596,7 +610,15 @@ def _packed_functions(scene,names):
     # and the marcher call that entry, not copies of its expanded CSG body.
     # All out-of-line DXIL interfaces are scalar.
     cases=[]
-    for i in fields.values():
+    helpers=[]
+    for name,i in fields.items():
+        selected=scene.film_convex_fields.get(name)
+        if selected is not None:
+            helper=f"convexField{i}"
+            helpers.append(film_convex_hlsl.clip_function(helper,selected.planes,
+                selected.scale_min,selected.scale_max,empty=selected.empty))
+            cases.append(f"case {i}u:return {helper}(ox,oy,oz,dx,dy,dz,t,end,scale,rayEnd);")
+            continue
         cases.append(
             f"case {i}u:{{\n"
             "    [loop] for(uint step=0;step<TRACE_STEPS && t<=end;++step){\n"
@@ -613,6 +635,9 @@ def _packed_functions(scene,names):
         f"#define OBJECT_COUNT {len(scene.objects)}u",
         TEMPLATE.with_name("film_camera_table.hlsl").read_text(encoding="utf-8"),
         TEMPLATE.with_name("film_scene_table.hlsl").read_text(encoding="utf-8"),
+        *((film_convex_fields.MARKER,
+           film_convex_fields.selection_function(scene.film_convex_fields,fields),
+           film_convex_hlsl.normal_function(), *helpers) if helpers else ()),
         *(f"[noinline] float packedField{i}(float x,float y,float z)"
           f"{{return {names[name]}(float3(x,y,z));}}" for name,i in fields.items()),
         "float objectFieldScalar(uint field,float x,float y,float z){switch(field){",
@@ -792,6 +817,11 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
         f"float {names[key]}(float3 p){{{_sdf(recipe,names,production=production)}}}"
         for key, recipe in recipes.items() if key in solid_ids
     )
+    if scene.film_convex_fields:
+        fields=_field_ids(scene)
+        for key,selected in scene.film_convex_fields.items():
+            functions,names[key]=film_convex_fields.field_functions(selected,f"convexStock{fields[key]}_")
+            solid_functions += "\n" + functions
     has_loft=any(recipes[key]["operator"]==geometry.section_loft.OP for key in solid_ids)
     if has_loft:
         solid_functions=geometry.section_loft.ELLIPSE_HLSL+"\n"+solid_functions
@@ -865,7 +895,16 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
         normal[axis]=(objectFieldScalar(pose.fieldId,hi.x,hi.y,hi.z)-
                       objectFieldScalar(pose.fieldId,lo.x,lo.y,lo.z))/(hi[axis]-lo[axis]);
     }"""
+        if scene.film_convex_fields:
+            # A selected root keeps the approved ordinary six-point stencil;
+            # unselected lofts retain their existing representable stencil.
+            new="    if(convexFieldSelected(pose.fieldId)){\n"+old+"\n    }else{\n"+new+"\n    }"
         template=_specialize_once(template,old,new)
+    if scene.film_convex_fields:
+        template=_specialize_once(template,
+            "    hit.normal=normalize(mul(normal,(float3x3)pose.inverse));",
+            "    if(convexFieldSelected(pose.fieldId))hit.normal=convexNormal(mul(normal,(float3x3)pose.inverse));\n"
+            "    else hit.normal=normalize(mul(normal,(float3x3)pose.inverse));")
     source = template.replace("/* FILM_SETTINGS */", "\n".join(
         f"#define {key} {val}" for key, val in {
             "FRAME_WIDTH": dispatch.width, "FRAME_HEIGHT": dispatch.height, "TRACE_STEPS": rendering["max_steps"],
@@ -910,6 +949,9 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
                                nwp.MAX_BLOB_BYTES,"reuse keys or split the film")
     if point_shadow_primary:
         source=film_point_shadow_casters.specialize(source,scene.film_point_shadow_casters,entry_point)
+    if scene.film_convex_fields:
+        film_resources.require("convex_fields full generated shader source bytes",len(source.encode("utf-8")),
+                               nwp.MAX_BLOB_BYTES,"reuse geometry roots or split the film")
     return source
 
 
@@ -936,6 +978,8 @@ def emit_reconstruction(document, root, *, entry_point, **dispatch):
         raise ValueError("point_shadow_casters requires Common, not DLSS/DLAA reconstruction")
     if film_screen_layers.KEY in parse_production(root.params["production"][0]):
         raise ValueError("screen_layers requires Common, not DLSS/DLAA reconstruction")
+    if film_convex_fields.KEY in parse_production(root.params["production"][0]):
+        raise ValueError("convex_fields requires the ordinary Common or inline-ray renderer without reconstruction")
     source=emit(document, root, entry_point=entry_point, **dispatch)
     if "#define SURFACE_CENTER " in source:
         raise ValueError("analytic surface reconstruction guides not implemented")
@@ -1162,7 +1206,7 @@ def import_graph(geometry_document, scene_document, production, *, source_name):
     for recipe in geometry_dag.postorder(raw,lambda n:n.get("children",()),id):
         materialize(recipe,*entries[id(recipe)])
     root=raw["id"]
-    settings = {key: production[key] for key in ("rendering", "particles", "effects", "transport_script", "flash", "flashes", "audio_cue_bindings", "analytic_surfaces", "media", film_solid_surface.KEY, film_projected_surface.KEY, film_screen_layers.KEY, film_point_shadow_casters.KEY)
+    settings = {key: production[key] for key in ("rendering", "particles", "effects", "transport_script", "flash", "flashes", "audio_cue_bindings", "analytic_surfaces", "media", film_solid_surface.KEY, film_projected_surface.KEY, film_screen_layers.KEY, film_point_shadow_casters.KEY, film_convex_fields.KEY)
                 if key in production}
     temporal = settings.get("effects", {}).get("temporal_feedback")
     if temporal is not None:

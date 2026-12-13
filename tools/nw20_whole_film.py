@@ -584,6 +584,7 @@ def compile_whole(document,film,atlas,*,dxc,cache_dir,optimization,allow_unpinne
         document,film,atlas,render_extent,observer=observer)
     for shader in generated:
         nw13_film.film_point_shadow_casters.require_shader(shader,optimization)
+        nw13_film.film_convex_fields.require_shader(shader,optimization)
     roots=program_roots(selected)
     root_ids=shader_root_ids(init)
     binary=compiler.resolve_dxc(dxc)
