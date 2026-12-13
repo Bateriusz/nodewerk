@@ -15,7 +15,8 @@ import zipfile
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tools/ci")]
+from debris_material_source import historical_projection
 import nw03_compiler as compiler
 import nw06_retained as retained
 import nw06_retained_geometry_recipe as recipe
@@ -33,9 +34,11 @@ def rows(payload, ordinal, width):
 
 
 def test_source_recipe_shares_producer_kernel_while_preserving_literal_hlsl():
-    scene = retained.read(compiler.load_graph(DEBRIS))
+    raw = historical_projection(DEBRIS.read_bytes())
+    doc, errors = compiler.parse_graph_text(raw.decode())
+    assert not errors
+    scene = retained.read(doc)
     assert scene.geometry_recipes
-    raw = DEBRIS.read_bytes()
     marked = b"nw.render.retained_passes@8.0.0"
     assert raw.count(marked) == 1
     legacy_bytes = raw.replace(marked, b"nw.render.retained_passes@2.0.0")
@@ -105,6 +108,8 @@ def test_receiver_keeps_an_explicit_empty_source_branch_without_neighbors():
 
 
 def recipe_source(path):
+    if path == DEBRIS:
+        return historical_projection(path.read_bytes()).decode()
     return path.read_text().replace("nw.render.retained_passes@2.0.0", "nw.render.retained_passes@8.0.0")
 
 

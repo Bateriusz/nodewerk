@@ -46,11 +46,11 @@ def verified_zip(stream, destination, archive_sha, size, deadline):
     need(read == size and actual.hexdigest() == archive_sha, "downloaded ZIP differs from the service archive SHA-256")
 
 
-def extract(zip_path, output, deadline):
+def extract(zip_path, output, deadline, *, max_files=MAX_FILES, max_size=MAX_EXTRACTED_BYTES):
     output.mkdir()
     with ZipFile(zip_path) as archive:
         members = archive.infolist()
-        need(0 < len(members) <= MAX_FILES and sum(item.file_size for item in members) <= MAX_EXTRACTED_BYTES,
+        need(0 < len(members) <= max_files and sum(item.file_size for item in members) <= max_size,
              "closed archive member or extracted size bound exceeded")
         names = set()
         for item in members:

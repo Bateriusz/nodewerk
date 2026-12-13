@@ -81,7 +81,10 @@
     "tests/test_nw17_common_witness.py::test_unchanged_audio_data_does_not_excuse_foreign_cue_table": "Exact stock Hotel Corridor/Latchkey delivery, source or pixel qualification; the neutral engine fixture owns native UHD admission and reconstruction ABI. Explicit production verification remains available.",
     "tests/test_nw06_retained_film.py::test_actual_master_appends_after_original_sixteen_cues_and_extends_both_score_hashes": "Authored Debris exact cue chronology, original score hashes and complete master inventory; reproduction qualification only.",
     "tests/test_nw06_retained_film.py::test_actual_master_retained_roles_are_relocated_and_owned_by_terminal_source": "Authored Debris exact terminal retained bank counts, shader occurrences and source binding; neutral mixed-bank ownership and source replay remain mandatory.",
-    "tests/test_nw06_retained_film.py::test_actual_master_rejects_stale_draw_upload_and_wrong_light_shadow_face": "Authored Debris complete master mutation controls; corresponding stale-table and cross-light shadow descriptor negatives run on neutral retained v2 fixtures in both readers."
+    "tests/test_nw06_retained_film.py::test_actual_master_rejects_stale_draw_upload_and_wrong_light_shadow_face": "Authored Debris complete master mutation controls; corresponding stale-table and cross-light shadow descriptor negatives run on neutral retained v2 fixtures in both readers.",
+    "tests/test_nw06_retained_film.py::test_sampled_master_preserves_predecessors_and_owns_the_terminal_bank": "Exact Debris 15704 source identity, historical range permutation and complete authored-film adoption. Neutral RDL4 raw ownership and sampler controls stay mandatory.",
+    "tests/test_nw06_retained_clothing.py::test_sampled_15704_preserves_all_ordered_material_triangles": "Exact Debris 15704 source identity, historical range permutation and complete authored-film adoption. Neutral RDL4 raw ownership and sampler controls stay mandatory.",
+    "tests/test_nw06_retained_sampled_recipe_source.py::test_material_receiver_windows": "Explicit authored Debris material 15704 comparison and Windows source qualification. The neutral renderer9 proof remains mandatory."
   },
   "nodes": {
     "tests/test_nw06_raster_lighting.py::test_native_legacy_point_and_instanced_directional_digests_are_unchanged[samples/candytron-opening/bunt.nwgraph-7277003fe7d16384644ac964ee58d3d2320d85c445b050b2eab2b8350e5f7be9]": "Frozen actual Candytron/Bunt source digests; preserve the neutral procedural_scene case.",
@@ -141,12 +144,15 @@
     "tests/test_nw06_retained_clothing.py::test_clothing_palette_matches_frozen_literals_and_shared_red_rows",
     "tests/test_nw06_retained_clothing.py::test_full_clothing_inventory_and_frozen_source_range_order",
     "tests/test_nw06_retained_clothing.py::test_projected_source_bends_and_post_uv_receiver_transform",
+    "tests/test_nw06_retained_clothing.py::test_sampled_15704_preserves_all_ordered_material_triangles",
     "tests/test_nw06_retained_clothing.py::test_source_window_choices_and_masked_uv_are_preserved",
     "tests/test_nw06_retained_film.py::test_actual_master_appends_after_original_sixteen_cues_and_extends_both_score_hashes",
     "tests/test_nw06_retained_film.py::test_actual_master_rejects_stale_draw_upload_and_wrong_light_shadow_face",
     "tests/test_nw06_retained_film.py::test_actual_master_retained_roles_are_relocated_and_owned_by_terminal_source",
+    "tests/test_nw06_retained_film.py::test_sampled_master_preserves_predecessors_and_owns_the_terminal_bank",
     "tests/test_nw06_retained_geometry_recipe.py::test_receiver_primitive_swap_and_malformed_recipe_reject_in_public_readers[debris-master]",
     "tests/test_nw06_retained_geometry_recipe.py::test_source_recipe_shares_producer_kernel_while_preserving_literal_hlsl",
+    "tests/test_nw06_retained_sampled_recipe_source.py::test_material_receiver_windows",
     "tests/test_nw06_retained_wire.py::test_authored_debris_retained_packages_round_trip_public_reader",
     "tests/test_nw06_start004_projection.py::test_emitted_scalar_clock_against_independent_full_lattice",
     "tests/test_nw06_start004_projection.py::test_linked_companion_uses_real_compiler_route_and_preserves_stock_peers",
