@@ -675,19 +675,27 @@ def _root_certificate(p,field,recipes,bound,epsilon,native_epsilon,limit,domains
     updated=replace(field,scale_min=scale_min,scale_max=scale_max)
     inverse_norm=max(x[2] for x in domains)
     inverse_upper=_diagnostic(inverse_norm)
-    if field.empty:
-        return updated,{"empty":True,"plane_count":len(field.planes),"scale_interval":[scale_min,scale_max],
-                        "inverse_norm_upper":inverse_upper}
     padded=bound.expanded(4*float(epsilon))  # exactly the existing pack input
     low=tuple(Q(fp32(x)) for x in padded.minimum)
     high=tuple(Q(fp32(x)) for x in padded.maximum)
     B=tuple(p.value(max(abs(a),abs(b))) for a,b in zip(low,high))
+    if field.empty:
+        # Empty rounded support is a runtime shortcut, not an exemption from
+        # source fidelity. Include the authored envelope that could be lost
+        # during narrowing; the full directed residual proof below must pass
+        # before this root may lower to an immediate miss.
+        B=tuple(p.value(max(b.hi,abs(Q(a)),abs(Q(c))))
+                for b,a,c in zip(B,padded.minimum,padded.maximum))
     D=1+BETA; T=p.value(limit)*Q(scale_max)*(1+BETA)
     _finite(T,"finite local ray end")
     ftz=64*ETA*(1+T)
     J=tuple(BETA*(2*b+D*T)/(1-BETA)+ftz for b in B)
     slack=tuple(min(field.bounds[0][i]-low[i],high[i]-field.bounds[1][i]) for i in range(3))
-    if any(j.hi > s for j,s in zip(J,slack)):
+    # Exact empty K has no hit for a caller slab to exclude. Its authored
+    # Bounds may be the ordinary empty-set point placeholder, while the
+    # individual rounded leaves still span other axes. Keep the full source
+    # residual proof, but do not require padding for nonexistent wire points.
+    if not field.empty and any(j.hi > s for j,s in zip(J,slack)):
         _fail(f"root {field.root!r} has insufficient coordinate padding for caller slabs")
     P=tuple(b+j for b,j in zip(B,J))
     Ep=tuple(U*D*T+U*x+U*U*D*T+ftz for x in P)
@@ -735,6 +743,13 @@ def _root_certificate(p,field,recipes,bound,epsilon,native_epsilon,limit,domains
         if residual.hi > min(epsilon,native_epsilon):
             _fail(f"root {field.root!r} source/canonical endpoint residual exceeds unchanged epsilon")
         residuals.append(residual.hi)
+    if field.empty:
+        return updated,{"empty":True,"plane_count":len(field.planes),
+            "scale_interval":[scale_min,scale_max],"inverse_norm_upper":inverse_upper,
+            "source_plane_error":_diagnostic(max(coefficients)),
+            "field_residual":_diagnostic(max(residuals)),
+            "epsilon":_diagnostic(min(epsilon,native_epsilon),False),
+            "boundary":"exact empty wire support; unchanged-epsilon source residual proved over authored and encoded bounds"}
     return updated,{"empty":False,"plane_count":len(field.planes),
         "scale_interval":[scale_min,scale_max],"local_ray_limit":_diagnostic(T),
         "slab_error":[_diagnostic(x) for x in J],

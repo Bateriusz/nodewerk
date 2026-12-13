@@ -49,9 +49,12 @@ subnormal results to signed zero. It does not normalize planes or simplify
 the hull approximately. Exact inverse maps of the final rounded rows give
 coordinate bounds for every leaf. Their intersection is compared with the
 unchanged padded local bounds. A singular rounded map is rejected. A strictly
-empty outer box lowers directly to miss; an equal bound remains a closed
-contact. Empty hulls whose outer boxes overlap remain subject to the finite
-boundary policy below.
+empty outer box lowers directly to miss only after the source discrepancy
+proof below passes over both authored and encoded bounds. Empty support does
+not exempt a root from the unchanged epsilon; narrowing may not erase a
+regular authored solid. Caller-slab padding is unnecessary for an exact empty
+wire set. An equal bound remains a closed contact. Empty hulls whose outer
+boxes overlap remain subject to the finite boundary policy below.
 
 Planes are embedded as exact hexadecimal float literals in four scalar
 constant arrays. They add no resource, command or player ABI field and need
@@ -108,6 +111,16 @@ For field weight `w` and plane count `P`, selected candidate work is
 per-object weights, followed by the existing ray/light/reflection/sample
 multipliers. Normal work is conservatively charged per candidate even though
 the full sampler runs for the final visible hit. No film budget is increased.
+
+The pinned O2/O3 Common and inline-role audit bounds the completed plane path
+by 47 scalar/control operations. The 128 fixed units cover 60 for guarded
+clipping and endpoints, 46 for selected normalization including the inverse
+transpose with each multiply-add counted as two operations, 11 for the
+existing candidate/world-end predicates, and 11 for generalized indexed
+selection including its consuming branch. The existing six-field sampling
+model, shared pose/slab/dispatch and hit-position plumbing remain the baseline.
+These are conservative admission units, not an instruction count for the
+complete shader or a runtime speed claim.
 
 The declaration enters ordinary independently reconstructed source-role
 demands for CSMain, FilmPrepare and FilmRefit. Authenticated child source and

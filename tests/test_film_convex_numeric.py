@@ -194,6 +194,11 @@ def test_closed_shared_face_and_static_empty_bound_remain_distinct():
     args[0]={"root":convex.construct("root",args[1],args[-1])}
     fields,report=certify(args)
     assert fields["root"].empty and report["roots"]["root"]["empty"]
+    assert report["roots"]["root"]["field_residual"] < .0015
+    # A stale empty wire plan cannot erase a newly expanded authored solid.
+    args[1]["box"]["parameters"]={"half_extents":(1.01,1,1)}
+    with pytest.raises(ValueError,match="source/canonical endpoint residual"):
+        certify(args)
 
 
 def test_unchanged_shader_literal_words_are_used(monkeypatch):

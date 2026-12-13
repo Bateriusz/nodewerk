@@ -277,6 +277,23 @@ def test_rounded_empty_outer_box_lowers_to_immediate_miss():
     assert oracle(doc).renderer.trace((-3,0,0),(1,0,0)) is None
 
 
+def test_empty_rounded_support_cannot_erase_a_regular_authored_solid():
+    midpoint, offset, half = 2**18+1/64, 1/1024, 1/128
+    box = node("box","box",{"half_extents":[half,1,1]})
+    left = node("left","translate",{"offset":[midpoint-offset,0,0]},box)
+    right = node("right","translate",{"offset":[midpoint+offset,0,0]},box)
+    root = node("solid","intersection",{},left,right)
+    doc = document(geometry=root,single=True)
+    edit(doc,"scene",lambda s:s["objects"][0].update(transform={"position":[-midpoint,0,0]}))
+    # Independent authored intersection has a stable interior wider than EPS.
+    assert half-offset > .0015
+    with pytest.raises(ValueError,match="coordinate padding|source/canonical endpoint residual"):
+        admit(doc)
+    edit(doc,"production",lambda p:p.pop(convex.KEY))
+    hit = oracle(doc).renderer.trace((0,0,-2),(0,0,1))
+    assert hit is not None and abs(hit.distance-1) < .0015
+
+
 def test_reversed_visitation_keeps_authored_distance_tie_and_mixed_peer():
     doc = document(simple=True)
     def objects(scene):
