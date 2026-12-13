@@ -91,7 +91,7 @@ assert os.environ.get("NW56_NEUTRAL_NATIVE_QUALIFICATION") == prior_qualificatio
 '''
 
 
-def run_actual(tmp_path, mode=None, *, nested_test=False):
+def run_actual(tmp_path, mode=None, *, nested_test=False, preload_xdist=False):
     (tmp_path / "test_cases.py").write_text(SOURCE, encoding="utf-8")
     env = {**os.environ, "PYTHONPATH": str(ROOT), "PYTEST_ADDOPTS": "--collect-only",
            "NW56_NEUTRAL_NATIVE_QUALIFICATION": "hosted-v1"}
@@ -105,14 +105,18 @@ def run_actual(tmp_path, mode=None, *, nested_test=False):
         env["NODEWERK_XDIST_NESTED"] = "1"
     definitions = {"all_nodes": NODES, "selected": EXPECTED, "skips": SKIPS}
     code = "\n".join(f"{key}={json.dumps(json.dumps(value))}" for key, value in definitions.items())
+    if preload_xdist:
+        # Match the real focused controller after an earlier pytest collection.
+        code += "\nimport xdist.plugin"
     result = subprocess.run([sys.executable, "-B", "-c", code + "\n" + COMMAND],
                             env=env, cwd=tmp_path, capture_output=True, text=True, timeout=20)
     path = tmp_path / "evidence/audit.json"
     return result, json.loads(path.read_text()) if path.is_file() else None
 
 
-def test_real_workers_audit_order_phases_and_private_paths(tmp_path):
-    result, audit = run_actual(tmp_path)
+@pytest.mark.parametrize("preload_xdist", [False, True])
+def test_real_workers_audit_order_phases_and_private_paths(tmp_path, preload_xdist):
+    result, audit = run_actual(tmp_path, preload_xdist=preload_xdist)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "PytestAssertRewriteWarning" not in result.stdout + result.stderr
     assert set(audit["workers"]) == {"gw0", "gw1"}

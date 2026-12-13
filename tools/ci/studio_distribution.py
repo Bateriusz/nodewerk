@@ -19,6 +19,7 @@ from pathlib import Path
 import re
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tarfile
@@ -29,6 +30,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tools/ci")]
 import studio_runtime as runtime
+from ci import studio_dependencies as dependencies
 
 PYTHON_REPOSITORY = "astral-sh/python-build-standalone"
 PYTHON_TAG = "20261210"
@@ -54,24 +56,6 @@ SOURCE_DATA = {
     "benchmarks/nw07/canonical-production.v1.json", "tools/nw01/toolchain-sources.json",
 }
 MODULE_ROOTS = ("tools/studio_runtime.py", "tools/nw08_gui.py", "tools/nw08_studio.py")
-# Explicit Windows 11 system components for the separate Studio authoring role.
-# Do not loosen the much smaller standalone-player dependency contract.
-INBOX = frozenset("""
-advapi32 avrt bcrypt bcryptprimitives cabinet cfgmgr32 clbcatq comctl32 comdlg32
-crypt32 cryptbase cryptnet cryptsp d2d1 d3d12 d3d11 dbghelp dnsapi dsound
-dwmapi dwrite dxgi gdi32 gdi32full hid imm32 iphlpapi kernel32 kernelbase
-ksuser mf mfplat mfreadwrite mfuuid mmdevapi mpr msasn1 msimg32 msvcrt
-mswsock ncrypt netapi32 normaliz ntdll ole32 oleacc oleaut32 powrprof propsys
-psapi rpcrt4 runtimeobject secur32 setupapi shcore shell32 shlwapi sspicli
-ucrtbase user32 userenv usp10 uxtheme version winhttp wininet winmm winscard
-wintrust wldap32 ws2_32 wtsapi32 xaudio2_9 windowscodecs win32u
-""".split())
-INBOX = {name + ".dll" for name in INBOX} | {"winspool.drv"}
-CRT = {
-    "concrt140.dll", "msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll",
-    "msvcp140_atomic_wait.dll", "msvcp140_codecvt_ids.dll",
-    "vcruntime140.dll", "vcruntime140_1.dll", "vcruntime140_threads.dll",
-}
 REDIST_DOC = "https://learn.microsoft.com/visualstudio/releases/2026/redistribution"
 MAX_ARCHIVE = 512 * 1024**2
 MAX_EXPANDED = 1024**3
@@ -533,29 +517,54 @@ def prepare_native(work, stage):
                                 "helper": helper_record}
 
 
-def pe_records(stage):
+def read_pe(path):
     from dependency_check import parse_pe64_sections_and_imports
-    result = {}
-    for name, path in runtime.ordinary_tree(stage).items():
-        if path.suffix.casefold() not in {".exe", ".dll", ".pyd"}:
+    info = parse_pe64_sections_and_imports(path.read_bytes())
+    require(info["machine"] == 0x8664, "foreign native architecture")
+    return {"imports": sorted({dll.lower() for dll in info["imports"]}),
+            "delay_imports": sorted({dll.lower() for dll in info["delay_imports"]})}
+
+
+def scan_pe(stage):
+    """Scan every retained executable/library, without loading or running it."""
+    images = {}
+    errors = {}
+    for name, path in sorted(runtime.ordinary_tree(stage).items()):
+        if path.suffix.casefold() not in {".exe", ".dll", ".pyd", ".drv"}:
             continue
-        info = parse_pe64_sections_and_imports(path.read_bytes())
-        require(info["machine"] == 0x8664, "foreign native architecture: " + name)
-        imports = sorted({dll.lower() for dll in info["imports"] + info["delay_imports"]})
-        require(not any(re.match(r"(?i)(ucrtbased|msvcp\d+d|vcruntime\d+(?:_\d+)?d|concrt\d+d|d3d12sdklayers|dxgidebug)\.dll$", d)
-                        for d in imports), "debug or nonredistributable dependency: " + name)
-        result[name] = imports
-    require({runtime.HELPER, runtime.HOST, runtime.PYTHON, runtime.DXC,
-             "dxc/dxcompiler.dll", "dxc/dxil.dll"} <= set(result), "missing PE closure roots")
-    return result
+        try:
+            images[name] = read_pe(path)
+        except (OSError, ValueError, struct.error) as error:
+            errors[name] = str(error)
+    for name in sorted({runtime.HELPER, runtime.HOST, runtime.PYTHON, runtime.DXC,
+                        "dxc/dxcompiler.dll", "dxc/dxil.dll"} - set(images) - set(errors)):
+        errors[name] = "missing required PE root"
+    return images, errors
 
 
-def local_import(stage, importer, dll):
-    path = stage / importer
-    roots = [path.parent]
-    if importer.startswith("python/"):
-        roots += [stage / "python", stage / "python/DLLs"]
-    return any((base / dll).is_file() for base in roots)
+def print_dependency_census(audit):
+    print(f"Studio dependency census: {len(audit['images'])} PE images, "
+          f"{len(audit['imports'])} import edges, "
+          f"{len(audit['blockers'])} blocked imports, "
+          f"{len(audit['scan_errors'])} scan errors, "
+          f"{len(audit['missing_release_crt'])} missing release CRT members", flush=True)
+    print("Studio required Windows system DLLs: " + ", ".join(audit["required_system_dlls"]), flush=True)
+    print("Studio required Windows API sets: " + ", ".join(audit["required_api_sets"]), flush=True)
+    if audit["missing_release_crt"]:
+        print("Studio missing release CRT: " + ", ".join(audit["missing_release_crt"]), flush=True)
+
+
+def system32_observations(audit):
+    # Diagnostic only: a runner file is not proof of Windows 11 inbox status.
+    # Never expand INBOX or copy a DLL based on this observation.
+    if os.name != "nt":
+        return {}
+    system32 = Path(os.environ["SystemRoot"]) / "System32"
+    names = set(audit["required_system_dlls"])
+    names.update(row["dll"] for row in audit["blockers"]
+                 if row["resolution"] == "unresolved"
+                 and dependencies.IMPORT_NAME.fullmatch(row["dll"]))
+    return {name: (system32 / name).is_file() for name in sorted(names)}
 
 
 def redist_root():
@@ -580,48 +589,78 @@ def redist_root():
     raise ValueError("pinned MSVC 14.44 x64 release redist directory is unavailable")
 
 
-def close_pe_imports(stage):
+def close_pe_imports(stage, *, report_path=None, identity=None):
+    """Resolve the complete staged native closure, then retain a census.
+
+    A blocked dependency cannot be admitted just because the runner has it.
+    Keep the complete report on failure as diagnostic evidence, not a Studio
+    candidate. Reinspect only newly copied CRT images on subsequent passes.
+    The ZIP readback independently scans the entire sealed archive again.
+    """
     copied = {}
-    # Install missing release CRT DLLs only for Python/DXC; native host and
-    # graph helper are required to use the static release CRT.
-    while True:
-        records = pe_records(stage)
-        missing = set()
-        for name, imports in records.items():
-            for dll in imports:
-                require(not (name.startswith("bin/") and dll in CRT),
-                        "Nodewerk native authoring executable must have static CRT: " + name)
-                if dll in INBOX or dll.startswith(("api-ms-win-", "ext-ms-win-")):
-                    continue
-                if local_import(stage, name, dll):
-                    continue
-                require(dll in CRT and name.startswith(("python/", "dxc/")),
-                        f"unresolved non-inbox import {dll} in {name}")
-                missing.add(("python" if name.startswith("python/") else "dxc", dll))
-        if not missing:
-            break
-        redist = redist_root()
-        for family, dll in sorted(missing):
-            target = stage / family / dll
-            source = redist / dll
-            require(source.is_file() and not runtime.linked(source) and not target.exists(),
-                    "unavailable exact release redist DLL: " + dll)
-            shutil.copyfile(source, target)
-            copied[target.relative_to(stage).as_posix()] = {
-                "kind": "vc-runtime", "toolset": os.environ.get("VCToolsVersion", ""),
-                "redist_version": redist.parents[1].name, "source": "Microsoft.VC143.CRT/" + dll,
-                "redistribution_terms": REDIST_DOC, "sha256": sha(target),
+    history = []
+    failure = None
+    status = "failed"
+    try:
+        images, errors = scan_pe(stage)
+        while True:
+            audit = dependencies.classify(images, errors)
+            history.append(audit)
+            print_dependency_census(audit)
+            require(not audit["blockers"] and not audit["scan_errors"],
+                    dependencies.failure_message(audit))
+            pending = audit["missing_release_crt"]
+            if not pending:
+                break
+            redist = redist_root()
+            planned = {}
+            missing = []
+            for name in pending:
+                dll = Path(name).name
+                target = stage / name
+                source = redist / dll
+                if not source.is_file() or runtime.linked(source) or target.exists():
+                    missing.append(name)
+                else:
+                    planned[name] = (source, target)
+            require(not missing, "unavailable exact release redist DLLs: " + ", ".join(missing))
+            for name, (source, target) in planned.items():
+                shutil.copyfile(source, target)
+                copied[name] = {
+                    "kind": "vc-runtime", "toolset": os.environ.get("VCToolsVersion", ""),
+                    "redist_version": redist.parents[1].name,
+                    "source": "Microsoft.VC143.CRT/" + source.name,
+                    "redistribution_terms": REDIST_DOC, "sha256": sha(target),
+                }
+                try:
+                    images[name] = read_pe(target)
+                except (OSError, ValueError, struct.error) as error:
+                    errors[name] = str(error)
+        if copied:
+            notice = ("Microsoft Visual C++ release CRT (x64), unmodified app-local DLLs.\n"
+                      "Source: verified selected Visual Studio installation, Microsoft.VC143.CRT.\n"
+                      "Redistribution is subject to the applicable Microsoft Software License Terms.\n"
+                      "REDIST list: " + REDIST_DOC + "\n")
+            write_new(stage / "licenses/vc-runtime/REDIST-NOTICE.txt", notice.encode("ascii"))
+            copied["licenses/vc-runtime/REDIST-NOTICE.txt"] = {
+                "kind": "vc-runtime", "redistribution_terms": REDIST_DOC,
             }
-    if copied:
-        notice = ("Microsoft Visual C++ release CRT (x64), unmodified app-local DLLs.\n"
-                  "Source: verified selected Visual Studio installation, Microsoft.VC143.CRT.\n"
-                  "Redistribution is subject to the applicable Microsoft Software License Terms.\n"
-                  "REDIST list: " + REDIST_DOC + "\n")
-        write_new(stage / "licenses/vc-runtime/REDIST-NOTICE.txt", notice.encode("ascii"))
-        copied["licenses/vc-runtime/REDIST-NOTICE.txt"] = {
-            "kind": "vc-runtime", "redistribution_terms": REDIST_DOC,
-        }
-    return records, copied
+        status = "complete"
+        return audit, copied
+    except Exception as error:
+        failure = str(error)
+        raise
+    finally:
+        if report_path is not None:
+            report = {
+                "schema": "nw57.studio-dependency-audit.v1", "identity": identity,
+                "status": status, "failure": failure, "passes": history,
+                "app_local_redist": copied,
+                "runner_system32_presence_diagnostic_only": system32_observations(history[-1]) if history else {},
+                "claim": "native import census only; not a runnable Studio package or publication qualification",
+            }
+            write_new(Path(report_path), canonical_json(report))
+            print("Studio native dependency audit retained: " + Path(report_path).name, flush=True)
 
 
 def one_resource(stage, filename, prefix):
@@ -768,7 +807,13 @@ def verify_zip(archive_path, destination, identity, sources):
                     require(hashlib.sha1(f"blob {len(raw)}\0".encode() + raw).hexdigest() == sources[info.filename],
                             "Studio ZIP contains foreign source bytes")
     require(runtime.verify_install(destination) == record, "reopened Studio installation differs")
-    require(pe_records(destination) == record["build"]["pe_imports"], "reopened PE import inventory differs")
+    images, errors = scan_pe(destination)
+    audit = dependencies.classify(images, errors)
+    require(not audit["blockers"] and not audit["scan_errors"] and not audit["missing_release_crt"],
+            "reopened Studio PE dependency closure is incomplete")
+    require(dependencies.combined_imports(audit) == record["build"]["pe_imports"]
+            and audit == record["build"]["pe_dependency_closure"],
+            "reopened PE import inventory or dependency resolution differs")
     return record
 
 
@@ -821,8 +866,10 @@ def build_candidate(work, evidence):
         acquisition, build = prepare_native(work, stage)
     with phase("source-and-dependency-closure"):
         source_origins = stage_sources(stage)
-        imports, crt_origins = close_pe_imports(stage)
-        build["pe_imports"] = imports
+        audit, crt_origins = close_pe_imports(
+            stage, report_path=Path(evidence) / "studio-dependency-audit.json", identity=identity)
+        build["pe_imports"] = dependencies.combined_imports(audit)
+        build["pe_dependency_closure"] = audit
         build["app_local_redist"] = crt_origins
         record = seal(stage, identity, acquisition, build, source_origins, crt_origins)
     with phase("zip-and-readback"):

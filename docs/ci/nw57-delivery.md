@@ -277,6 +277,71 @@ PytestAssertRewriteWarning, Node 20 and upstream Node deprecations. Do not
 claim a successful ZIP, warning-free run or public Studio qualification
 until observed. Existing R2 rollout holds still apply.
 
+### Complete native dependency census
+
+Windows run [49160761796](https://github.com/Bateriusz/nodewerk/actions/runs/49160761796)
+confirmed the three DXC licenses and pinned upstream notice, Python acquisition,
+and successful native builds. It failed on the first unclassified import:
+`msi.dll` in `python/DLLs/_msi.pyd`. The simultaneous
+[Linux run](https://github.com/Bateriusz/nodewerk/actions/runs/49160898186)
+passed 31 tests, with a remaining rewrite warning for the already imported
+`xdist.plugin`. The updated Studio-specific policy is in
+`tools/ci/studio_dependencies.py`; the standalone player dependency
+inventory is unchanged.
+
+Source and binary review:
+- CPython [3.12.16 _msi project](https://github.com/python/cpython/blob/v3.12.16/PCbuild/_msi.vcxproj)
+  links msi.lib, cabinet.lib and rpcrt4.lib; the
+  [core project](https://github.com/python/cpython/blob/v3.12.16/PCbuild/pythoncore.vcxproj)
+  also links pathcch.lib. Reviewed the other PCbuild extension links and
+  common project settings. Admit msi.dll and pathcch.dll as Windows inbox
+  names, not package sidecars.
+- The [pinned Python build](https://github.com/astral-sh/python-build-standalone/blob/20261210/pythonbuild/downloads.json)
+  selects Tcl/Tk binary revision c807be2b19bafc06767b2ed8afec4d5f9a9553b2.
+  Read the actual upstream PE import directories for tcl86t.dll
+  (blob 400e079e5839f9d53fb50f0cc1372eb03bd9b47a), tk86t.dll
+  (803ecdaad88dafd0a00a0e6e23a901d63cf497f2), tix84.dll
+  (0abbfe1fd203caa7b2e930f774abe0e42688dffb) and zlib1.dll
+  (2532af11931676e2fb0950a7308ba89bed9bc514). Their OS names are covered by
+  the reviewed Studio policy. In particular, zlib1.dll is a bundled Tcl
+  dependency, not an inbox Windows DLL. Release CRT imports must resolve
+  app-locally. Reviewed the OpenSSL 3.5.10 VC-WIN64
+  [link configuration](https://github.com/openssl/openssl/blob/openssl-3.5.10/Configurations/10-main.conf)
+  as well.
+- These source and upstream PE observations are not an observation of the
+  complete pinned Python installation archive. The coordinator cannot
+  download that archive in its local environment. The full actual staged
+  dependency list is emitted by the next hosted Windows build.
+
+Scan every staged .exe, .dll, .pyd and .drv, retaining separate normal and
+delay import tables and every importing image. Continue through parse errors
+and classify all edges in one pass. Distinguish the explicit Windows inbox
+names, syntactically valid Windows API-set contracts, parsed local
+package providers, missing approved release CRT files and blocked imports.
+Case-insensitive provider lookup uses only the existing allowed package
+search roots; an unrelated staged image cannot satisfy an import. Reject
+debug/forbidden vendor imports, dynamic CRT on the Nodewerk native host/helper,
+system DLL shadowing, malformed names and unclassified dependencies. Runner
+System32 presence is diagnostic only; it never grants admission or authorizes
+redistribution. The report lists all blocked names/importers together
+instead of reporting a single missing DLL. Approved CRT copying remains
+limited to the pinned release redist directory, with all missing files
+prechecked before each batch; only newly copied PEs are parsed again.
+The final closure, including all observed required system names and
+API sets, is sealed in the Studio manifest. ZIP readback independently
+recomputes the complete classification and rejects any mismatch.
+
+A source/run-bound `studio-dependency-audit.json` is retained under the
+existing focused evidence directory even when closure fails. It records
+all scan passes, blockers, missing CRT members, and diagnostic system-file
+presence. It is not a playable package, physical test or publication
+receipt. Keep the existing single candidate build with independent parallel
+native/input owners. No extra permanent workflow, new render or warning
+filter. The controller registers the already-loaded local filter and
+xdist.plugin as objects before processing -p; the worker invocation keeps
+both explicit plugin names. Real-worker regression exercises fresh and
+preloaded xdist paths.
+
 ## Evidence and rollout
 
 Use existing focused Linux tests for the shipping plan/receipt and workflow

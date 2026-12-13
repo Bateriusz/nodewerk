@@ -55,7 +55,8 @@ def fixture_install(root):
                           "tree": ident["tree"],
                           "helper": {"path": runtime.HELPER, "sha256": files[runtime.HELPER]["sha256"]},
                           "golden": {"path": runtime.GOLDEN, "sha256": files[runtime.GOLDEN]["sha256"]}},
-        "build": {"pe_imports": {}}, "files": files,
+        "build": {"pe_imports": {}, "pe_dependency_closure": delivery.dependencies.classify({}, {})},
+        "files": files,
     }
     (root / runtime.MANIFEST).write_bytes(delivery.canonical_json(record))
     return record, sources
@@ -96,7 +97,7 @@ def test_studio_zip_readback_rejects_extra_foreign_and_nonregular_members(tmp_pa
     delivery.write_zip(stage, zip_path)
     # This unit tests the byte/source manifest verifier only; the focused
     # Windows delivery test invokes the genuine PE inspector.
-    monkeypatch.setattr(delivery, "pe_records", lambda root: {})
+    monkeypatch.setattr(delivery, "scan_pe", lambda root: ({}, {}))
     assert delivery.verify_zip(zip_path, tmp_path / "extracted", record["identity"], sources) == record
     foreign = dict(sources)
     foreign["LICENSE"] = "f" * 40
@@ -258,3 +259,135 @@ def test_dxc_rejects_case_alias_and_corrupt_source_notice(tmp_path, monkeypatch)
     monkeypatch.setattr(delivery, "request", lambda url: io.BytesIO(b"x" * delivery.DXC_NOTICE_SIZE))
     with pytest.raises(ValueError, match="pinned release"):
         delivery.extract_dxc(archive, tmp_path / "bad-stage")
+
+
+def _pe(normal=(), delay=()):
+    return {"imports": sorted(normal), "delay_imports": sorted(delay)}
+
+
+def test_complete_studio_dependency_census_collects_all_imports_and_providers():
+    # Source-reviewed CPython OS imports and actual Tcl binary link names.
+    # These are classification fixtures, not a replacement for the real PE scan.
+    deps = delivery.dependencies
+    images = {
+        "python/python312.dll": _pe(["pathcch.dll", "api-ms-win-crt-runtime-l1-1-0.dll"]),
+        "python/DLLs/_msi.pyd": _pe(["msi.dll", "python312.dll"]),
+        "python/DLLs/tcl86t.dll": _pe(["zlib1.dll", "vcruntime140.dll", "netapi32.dll"]),
+        "python/DLLs/zlib1.dll": _pe(["msvcrt.dll"]),
+        "python/VCRUNTIME140.dll": _pe(["kernel32.dll"]),
+        "python/DLLs/_ssl.pyd": _pe(["libcrypto-3-x64.dll"], ["unknown-a.dll", "msi.dll"]),
+        "python/DLLs/libcrypto-3-x64.dll": _pe(["crypt32.dll", "unknown-b.dll"], ["unknown-a.dll"]),
+        "dxc/dxc.exe": _pe(["dxcompiler.dll", "vcruntime140_1.dll"]),
+        "dxc/dxcompiler.dll": _pe(["kernel32.dll"]),
+    }
+    audit = deps.classify(images, {"python/DLLs/broken.pyd": "invalid PE"})
+    assert audit["required_system_dlls"] == sorted({
+        "pathcch.dll", "msi.dll", "netapi32.dll", "msvcrt.dll", "kernel32.dll", "crypt32.dll"})
+    assert audit["required_api_sets"] == ["api-ms-win-crt-runtime-l1-1-0.dll"]
+    assert audit["missing_release_crt"] == ["dxc/vcruntime140_1.dll"]
+    assert [(r["dll"], r["importer"]) for r in audit["blockers"]] == [
+        ("unknown-a.dll", "python/DLLs/_ssl.pyd"),
+        ("unknown-a.dll", "python/DLLs/libcrypto-3-x64.dll"),
+        ("unknown-b.dll", "python/DLLs/libcrypto-3-x64.dll"),
+    ]
+    rows = {(r["importer"], r["dll"]): r for r in audit["imports"]}
+    assert rows["python/DLLs/_msi.pyd", "python312.dll"]["provider"] == "python/python312.dll"
+    assert rows["python/DLLs/tcl86t.dll", "zlib1.dll"]["provider"] == "python/DLLs/zlib1.dll"
+    assert rows["python/DLLs/tcl86t.dll", "vcruntime140.dll"]["provider"] == "python/VCRUNTIME140.dll"
+    assert rows["python/DLLs/_ssl.pyd", "unknown-a.dll"]["delay"] is True
+    assert rows["python/DLLs/_ssl.pyd", "unknown-a.dll"]["normal"] is False
+    message = deps.failure_message(audit)
+    assert all(v in message for v in ("unknown-a.dll", "unknown-b.dll", "broken.pyd"))
+    assert deps.classify(dict(reversed(list(images.items()))), audit["scan_errors"]) == audit
+
+
+def test_studio_dependency_policy_does_not_admit_system32_or_debug_shortcuts():
+    images = {
+        "bin/nodewerk-studio-preview.exe": _pe(["vcruntime140.dll", "d3d12core.dll"]),
+        "python/python.exe": _pe(["msi.dll", "vcruntime140_1d.dll",
+                                    "api-ms-win-invalid.dll", "../foreign.dll", "foreign.dll"]),
+        "python/msi.dll": _pe(),
+        "dxc/foreign.dll": _pe(),
+    }
+    audit = delivery.dependencies.classify(images, {})
+    reasons = {row["dll"]: row["resolution"] for row in audit["blockers"]}
+    assert reasons == {
+        "vcruntime140.dll": "forbidden-native-dynamic-crt",
+        "d3d12core.dll": "forbidden-debug-or-vendor-runtime",
+        "msi.dll": "forbidden-system-shadow",
+        "vcruntime140_1d.dll": "forbidden-debug-or-vendor-runtime",
+        "api-ms-win-invalid.dll": "unresolved",
+        "../foreign.dll": "invalid-import-name",
+        "foreign.dll": "unresolved",
+    }
+    assert not audit["missing_release_crt"]
+
+
+def test_studio_dependency_scan_retains_other_images_after_bad_pe(tmp_path, monkeypatch):
+    stage = tmp_path / "stage"
+    names = [runtime.HELPER, runtime.HOST, runtime.PYTHON, runtime.DXC,
+             "dxc/dxcompiler.dll", "dxc/dxil.dll", "python/DLLs/bad.pyd"]
+    for name in names:
+        path = stage / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"synthetic PE scan input")
+    def read(path):
+        if path.name == "bad.pyd":
+            raise ValueError("invalid test PE")
+        return _pe(["kernel32.dll"])
+    monkeypatch.setattr(delivery, "read_pe", read)
+    images, errors = delivery.scan_pe(stage)
+    assert set(images) == set(names[:-1])
+    assert errors == {"python/DLLs/bad.pyd": "invalid test PE"}
+    (stage / runtime.HELPER).unlink()
+    _, errors = delivery.scan_pe(stage)
+    assert errors[runtime.HELPER] == "missing required PE root"
+
+
+def test_failed_studio_dependency_closure_retains_full_diagnostic_report(tmp_path, monkeypatch):
+    images = {"python/DLLs/one.pyd": _pe(["unknown-one.dll"], ["unknown-two.dll"]),
+              "python/DLLs/two.pyd": _pe(["unknown-three.dll", "vcruntime140.dll"])}
+    monkeypatch.setattr(delivery, "scan_pe", lambda stage: (images, {"bad.pyd": "invalid PE"}))
+    monkeypatch.setattr(delivery, "redist_root", lambda: pytest.fail("blocked closure must not copy CRT"))
+    report = tmp_path / "evidence" / "audit.json"
+    ident = {"source_sha": "a" * 40, "pr_number": 12}
+    with pytest.raises(ValueError) as err:
+        delivery.close_pe_imports(tmp_path, report_path=report, identity=ident)
+    data = runtime.read_json(report.read_bytes())
+    assert data["status"] == "failed" and data["identity"] == ident
+    assert all(name in str(err.value) and name in data["failure"]
+               for name in ("unknown-one.dll", "unknown-two.dll", "unknown-three.dll", "bad.pyd"))
+    assert data["passes"][0]["missing_release_crt"] == ["python/vcruntime140.dll"]
+    assert data["app_local_redist"] == {}
+
+
+def test_studio_dependency_closes_transitive_release_crt_without_reparsing(tmp_path, monkeypatch):
+    stage = tmp_path / "stage"
+    (stage / "python").mkdir(parents=True)
+    redist = tmp_path / "redist/14.44.1/x64/Microsoft.VC143.CRT"
+    redist.mkdir(parents=True)
+    for dll in ("vcruntime140_1.dll", "vcruntime140.dll"):
+        (redist / dll).write_bytes(dll.encode())
+    images = {"python/python.exe": _pe(["vcruntime140_1.dll"])}
+    scans, parsed = [], []
+    def scan(path):
+        scans.append(path)
+        return images, {}
+    def read(path):
+        parsed.append(path.name)
+        return _pe(["vcruntime140.dll"] if path.name == "vcruntime140_1.dll" else ["kernel32.dll"])
+    monkeypatch.setattr(delivery, "scan_pe", scan)
+    monkeypatch.setattr(delivery, "read_pe", read)
+    monkeypatch.setattr(delivery, "redist_root", lambda: redist)
+    report = tmp_path / "evidence" / "audit.json"
+    audit, copied = delivery.close_pe_imports(stage, report_path=report, identity={"pr_number": 12})
+    assert scans == [stage]
+    assert parsed == ["vcruntime140_1.dll", "vcruntime140.dll"]
+    assert not audit["missing_release_crt"] and not audit["blockers"]
+    assert audit["required_system_dlls"] == ["kernel32.dll"]
+    assert set(copied) == {"python/vcruntime140_1.dll", "python/vcruntime140.dll",
+                           "licenses/vc-runtime/REDIST-NOTICE.txt"}
+    data = runtime.read_json(report.read_bytes())
+    assert data["status"] == "complete"
+    assert len(data["passes"]) == 3
+    assert data["passes"][-1] == audit
