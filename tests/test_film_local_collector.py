@@ -98,6 +98,7 @@ def test_choice_only_pass_seals_fresh_outputs_without_reader(tmp_path,monkeypatc
         return inventory(ROW,PEER)
     monkeypatch.setattr(local,"probe_call",probe)
     doc = dict(source="a"*40,tree="b"*40,run="42",attempt="2")
+    doc["files"] = local.files(root,local.INDEX,time.monotonic()+1)
     for i in range(2):
         assert local.collect(root,doc,dict(index="a"*64,archive="b"*64),[None,None]) == 3
         lines = [line for line in capsys.readouterr().out.splitlines() if line.startswith("& {")]
@@ -106,3 +107,40 @@ def test_choice_only_pass_seals_fresh_outputs_without_reader(tmp_path,monkeypatc
         assert "a"*64 in lines[0] and "b"*64 in lines[0] and local.sha(root/"run-local.ps1") in lines[0]
     assert len(list(tmp_path.glob("private-result-*.zip"))) == 2
     assert launches == [("--adapter-inventory",)] * 2
+    for name in ("tools/launch-template.ps1.in","run-local.ps1"):
+        path = root/name
+        before = path.read_bytes()
+        path.write_text("Write-Output 'UNINDEXED_TEMPLATE'")
+        assert local.collect(root,doc,dict(index="a"*64,archive="b"*64),[None,None]) == 1
+        output = capsys.readouterr().out
+        assert "UNINDEXED_TEMPLATE" not in output and "-AdapterIndex" not in output
+        path.write_bytes(before)
+
+
+def test_all_probe_budgets_and_optional_expiry_leave_required_identity_usable(monkeypatch,tmp_path):
+    from test_nw11_advanced_gpu import _host_observation
+    observed = _host_observation(ROW["device_id"])
+    observed["nvidia_smi_xml"] = observed["nvidia_smi_xml"].replace("<uuid>", "<product_name>RTX</product_name><uuid>")
+    required = {key:observed[key] for key in local.gpu.IDENTITY_FIELDS}
+    clock, calls = [0.], []
+    monkeypatch.setattr(local.time,"monotonic",lambda:clock[0])
+    def probe(root,dest,end,*args):
+        clock[0]+=30
+        return inventory(ROW) if len(args)==1 else snapshot()
+    def telemetry(*args,deadline,checkpoint,**kwargs):
+        assert deadline <= 215 and clock[0]==90
+        clock[0] = deadline+.25
+        record = {"raw":required,"errors":dict.fromkeys(local.gpu.OPERATING_FIELDS,"timeout")}
+        checkpoint(record)
+        return record
+    def gallery(*args):
+        calls.append("gallery")
+        raise ValueError("fixture stop before render")
+    monkeypatch.setattr(local,"probe_call",probe)
+    monkeypatch.setattr(local.gpu,"observe_physical_identity",telemetry)
+    monkeypatch.setattr(local,"run_pair",gallery)
+    doc = dict(source="a"*40,tree="b"*40,run="42",attempt="2")
+    assert local.collect(tmp_path/"packet",doc,dict(index="a"*64,archive="b"*64),[None,None])==1
+    assert calls==["gallery"]
+    record=local.read(next(tmp_path.glob("private-result-*/observation.json")))
+    assert record["failure"]["phase"]=="gallery" and record["identity"]["qualification"] is None

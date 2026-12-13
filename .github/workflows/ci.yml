@@ -727,6 +727,9 @@ jobs:
       run: python tools/ci/product_plan.py receipt --job cpu-reference
       id: receipt
   windows-production:
+    permissions:
+      contents: read
+      actions: read
     needs:
     - plan
     if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['windows-production']

@@ -126,6 +126,7 @@ def test_choice_only_receiver_reopens_original_inventory_and_emits_no_private_id
     monkeypatch.setattr(local,"probe_call",probe)
     anchors = dict(archive="d"*64,index="e"*64)
     doc = dict(CTX,demos=[{"presentation_end":1}]*4)
+    doc["files"] = local.files(root,local.INDEX,time.monotonic()+1)
     assert local.collect(root,doc,anchors,[None,None])==3
     folder = next(p for p in tmp_path.glob("private-result-*") if p.is_dir())
     record,public = verify.replay(root,doc,anchors,folder,time.monotonic()+5)
@@ -147,3 +148,101 @@ def test_source_pins_restore_exact_helper_subset_without_ambient_python(tmp_path
                  "import sys,importlib,pathlib;sys.path.insert(0,str(pathlib.Path.cwd()/'tools'));"
                  "import film_local as f;[importlib.import_module(n[:-3]) for n in f.shared.HELPERS]"],
                  cwd=tmp_path,check=True)
+
+
+def test_release_linker_metadata_without_cache_and_exact_cross_platform_rules(tmp_path):
+    binaries = {"CMAKE_CXX_COMPILER":"cl.exe","CMAKE_LINKER":"link.exe","CMAKE_MAKE_PROGRAM":"ninja.exe"}
+    for name in (*binaries.values(),"other.exe"):
+        (tmp_path/name).write_bytes(name.encode())
+    release = {"tools":{k:local.sha(tmp_path/v) for k,v in binaries.items()}}
+    metadata = tmp_path/"CMakeFiles/4/CMakeCXXCompiler.cmake"
+    metadata.parent.mkdir(parents=True)
+    metadata.write_text(f'set(CMAKE_CXX_COMPILER "{tmp_path}/cl.exe")\nset(CMAKE_LINKER "{tmp_path}/link.exe")\n')
+    cache = tmp_path/"CMakeCache.txt"
+    cache.write_text(f"CMAKE_MAKE_PROGRAM:FILEPATH={tmp_path}/ninja.exe\nCMAKE_BUILD_TYPE:STRING=Release\n"
+                     "CMAKE_GENERATOR:INTERNAL=Ninja\n")
+    delivery.verify_native_tools(tmp_path,release)
+    pristine = cache.read_text()
+    cache.write_text(pristine+f"CMAKE_LINKER:FILEPATH={tmp_path}/other.exe\n")
+    with pytest.raises(ValueError,match="linker"):
+        delivery.verify_native_tools(tmp_path,release)
+    cache.write_text(pristine)
+    metadata.write_text(metadata.read_text()+f'set(CMAKE_CXX_COMPILER_LINKER "{tmp_path}/other.exe")\n')
+    with pytest.raises(ValueError,match="linker"):
+        delivery.verify_native_tools(tmp_path,release)
+    raw = (ROOT/"tools/nw01/tool-version-identities.json").read_bytes().replace(b"\r\n",b"\n")
+    assert delivery.version_rule_hashes(ROOT)=={local.shared.digest(raw),local.shared.digest(raw.replace(b"\n",b"\r\n"))}
+
+
+def test_reopen_complete_synthetic_observation_and_reject_resealed_retirement_swap(tmp_path,monkeypatch):
+    """Real pipes and exits with synthetic process output, never a device test."""
+    import subprocess
+    from test_nw11_advanced_gpu import _host_observation
+    from test_film_local_device import snapshot
+    root = tmp_path/"verified"
+    (root/"bin").mkdir(parents=True)
+    (root/"bin"/local.device.READER).write_bytes(b"fixture")
+    doc = dict(CTX,demos=[dict(clips=[dict(label="first",begin=0,end=10)],presentation_end=10,score_end=10,
+                                    audio_version=2,score_sha256="b"*64)]*4)
+    for arm in local.pixels.ARMS:
+        path = root/"pair"/arm/"scene.nwp"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(arm.encode())
+    saved = _host_observation(ROW["device_id"])
+    saved["nvidia_smi_xml"] = saved["nvidia_smi_xml"].replace("<uuid>","<product_name>RTX</product_name><uuid>")
+    partial = dict(raw={k:saved[k] for k in local.gpu.IDENTITY_FIELDS},
+                   errors=dict.fromkeys(local.gpu.OPERATING_FIELDS,"unavailable"))
+    def telemetry(*args,checkpoint,**kwargs):
+        checkpoint(partial)
+        return partial
+    monkeypatch.setattr(local.gpu,"observe_physical_identity",telemetry)
+    child = subprocess.Popen
+    def launch(argv,**kwargs):
+        name = Path(argv[0]).name
+        if name == local.PROBE:
+            reply = inventory(ROW) if argv[1]==local.device.INVENTORY_FLAG else snapshot()
+            code = "print("+repr(json.dumps(reply))+")"
+        else:
+            assert kwargs["env"]["NODEWERK_ADAPTER_LUID"]==ROW["adapter_luid"]
+            code = "import sys;print('NODEWERK_SELECTED_ADAPTER_LUID="+ROW["adapter_luid"]+"',file=sys.stderr,flush=True)\n"
+            if name == local.PLAYER:
+                assert len(argv)==1
+                code += """print('NW20_PRESENTED_CUE=cue:0 name:"first" tick:0',flush=True)
+print('NW20_AUDIO_FORMAT=NWAS2 NW20_SCORE_SHA256='+'b'*64)
+print('NW20_PLAYBACK=natural tick:10 visible_cues:1 coda:0 presentation_end_tick:10 closing_caption_presented:0')
+print('NW20_LAST_CUE=0 AUDIO_UNDERRUNS=0 AUDIO_CLOCK_DISCONTINUITIES=0')"""
+            else:
+                assert name==local.device.READER
+                package = Path(argv[2])
+                key = dict(local.device.reader_identity(snapshot()),adapter_identity_queried=True,package_sha256=local.sha(package))
+                stats = dict(key, width=160,height=90,session_renders=1,frames_rendered=1,fence_retired=True,
+                             post_initialization_allocation_violation=False)
+                code += f"""import json,struct,pathlib
+def emit(**row): print(json.dumps(row),flush=True)
+emit(event='ready',**{key!r})
+assert input()=='render 540000'
+out=pathlib.Path({argv[11]!r})
+raw=bytearray(struct.pack('<4f',0,0,0,1)*14400)
+for (x,y),rgb in zip({local.source.ANCHORS!r},{local.pixels.RGB[package.parent.name]!r}):
+    struct.pack_into('<3f',raw,16*(y*160+x),*rgb)
+(out/'tick_540000.rgba32f').write_bytes(raw)
+(out/'stats.json').write_text(json.dumps({stats!r}))
+emit(event='rendered',ok=True,tick=540000,capture=True,stats=True,exit_code=0)
+assert input()=='quit'
+emit(event='shutdown',ok=True,fence_retired=True,session_renders=1)"""
+        kwargs["cwd"] = tmp_path
+        return child([sys.executable,"-I","-c",code],**kwargs)
+    monkeypatch.setattr(subprocess,"Popen",launch)
+    monkeypatch.setattr(local,"verify",lambda *a:doc)
+    anchors = dict(archive="d"*64,index="e"*64)
+    assert local.collect(root,doc,anchors,[None,None])==0
+    dest = next(path for path in tmp_path.glob("private-result-*") if path.is_dir())
+    record, summary = verify.replay(root,doc,anchors,dest,time.monotonic()+5)
+    assert summary["outcome"]=="complete" and summary["frames"]==2 and len(summary["films"])==4
+    stats = dest/"selected/stats.json"
+    local.save(stats,dict(local.read(stats),fence_retired=False))
+    record["capture"]["sessions"][1]["stats_sha256"] = local.sha(stats)
+    record["files"]=local.files(dest,local.RECEIPT,time.monotonic()+2)
+    local.save(dest/local.RECEIPT,record)
+    with pytest.raises(ValueError,match="statistics"):
+        verify.replay(root,doc,anchors,dest,time.monotonic()+5)

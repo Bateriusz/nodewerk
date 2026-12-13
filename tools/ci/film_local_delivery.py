@@ -173,6 +173,32 @@ def inputs(api,ctx,identity,scratch,dest,deadline):
     return {"production":production_info,"demos":demos}
 
 
+def verify_native_tools(folder, release):
+    """Treat generated compiler metadata as authoritative even without linker cache entries."""
+    from release_inputs import cache_entries
+    entries = cache_entries(folder)
+    need(entries["CMAKE_BUILD_TYPE"][1]=="Release" and entries["CMAKE_GENERATOR"][1]=="Ninja"
+         and sha(Path(entries["CMAKE_MAKE_PROGRAM"][1]))==release["tools"]["CMAKE_MAKE_PROGRAM"],
+         "foreign reader or probe toolchain")
+    compiler_file, = folder.glob("CMakeFiles/*/CMakeCXXCompiler.cmake")
+    compiler = compiler_file.read_text(encoding="utf-8")
+    cl, = re.findall(r'^set\(CMAKE_CXX_COMPILER "([^";]+)"\)$',compiler,re.M)
+    linkers = re.findall(r'^set\(CMAKE_(?:CXX_COMPILER_)?LINKER "([^";]+)"\)$',compiler,re.M)
+    linkers.extend(entries[k][1] for k in ("CMAKE_LINKER","CMAKE_CXX_COMPILER_LINKER") if k in entries)
+    candidates = [cl] + ([entries["CMAKE_CXX_COMPILER"][1]] if "CMAKE_CXX_COMPILER" in entries else [])
+    need(linkers and all(sha(Path(path))==release["tools"]["CMAKE_LINKER"] for path in linkers)
+         and all(sha(Path(path))==release["tools"]["CMAKE_CXX_COMPILER"] for path in candidates),
+         "wrong Release compiler or linker")
+    return entries
+
+
+def version_rule_hashes(root):
+    # This JSON has no eol attribute. Accept only the two exact checkouts of
+    # the tracked blob (the Windows bootstrap hashes the raw active file).
+    raw = production.git(root,"show","HEAD:tools/nw01/tool-version-identities.json")
+    return {shared.digest(raw),shared.digest(raw.replace(b"\n",b"\r\n"))}
+
+
 def build_tools(scratch, revision, deadline):
     """Build only the normal Release helper, fixed headers, reader and enumeration probe."""
     import common_reader_transfer as reader
@@ -214,14 +240,8 @@ def build_tools(scratch, revision, deadline):
                    "-DNW_ENABLE_DLSS=OFF","-DCMAKE_TOOLCHAIN_FILE="+str(toolchain),"-DNW_STUDIO_ROOT="+str(ROOT),
                    "-DNW_STUDIO_RUNTIME_BUILD_DIR="+str(runtime)],["nodewerk-studio-preview"],slots)
     release = release_inputs.configuration(runtime)
-    for folder in (probe,studio):
-        entries = release_inputs.cache_entries(folder)
-        need(entries["CMAKE_BUILD_TYPE"][1]=="Release" and entries["CMAKE_GENERATOR"][1]=="Ninja"
-             and all(sha(Path(entries[key][1]))==release["tools"][key] for key in
-                     ("CMAKE_MAKE_PROGRAM","CMAKE_LINKER")),"foreign reader or probe toolchain")
-        compiler_file, = folder.glob("CMakeFiles/*/CMakeCXXCompiler.cmake")
-        path, = re.findall(r'^set\(CMAKE_CXX_COMPILER "([^";]+)"\)$',compiler_file.read_text(),re.M)
-        need(sha(Path(path))==release["tools"]["CMAKE_CXX_COMPILER"], "wrong Release compiler")
+    verify_native_tools(probe,release)
+    entries = verify_native_tools(studio,release)
     need(all(entries[k][1]==v for k,v in {"NW_BUILD_PROFILE":"release","NW_CI_FAST_BUILD":"OFF",
          "NW_ENABLE_DLSS":"OFF","NW_ACTIVE_TOOLCHAIN_ID":"msvc-ltcg"}.items()),"wrong Studio profile")
     executables = {local.device.READER:studio/local.device.READER,local.PROBE:probe/local.PROBE}
@@ -403,7 +423,7 @@ def verify_build(packet, facts, deadline):
          and set(tools["files"])=={"cmake.exe","ninja.exe","clang-cl.exe","lld-link.exe",*focused.DXC_FILES}
          and set(binaries)=={"CMAKE_CXX_COMPILER","CMAKE_LINKER","CMAKE_MAKE_PROGRAM","CMAKE_TOOLCHAIN_FILE","NW_DXC_EXECUTABLE"}
          and all(shared.HEX64.fullmatch(v) for v in (*binaries.values(),*tools["files"].values()))
-         and tools["identity_rules_sha256"]==sha(ROOT/"tools/nw01/tool-version-identities.json")
+         and tools["identity_rules_sha256"] in version_rule_hashes(ROOT)
          and tools["files"]["ninja.exe"]==binaries["CMAKE_MAKE_PROGRAM"]
          and tools["files"]["dxc.exe"]==binaries["NW_DXC_EXECUTABLE"]
          and binaries["CMAKE_TOOLCHAIN_FILE"]==sha(ROOT/"cmake/toolchains/msvc-x64.cmake"),

@@ -463,7 +463,7 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
                         operation = "quit_send"
                         send("quit")
                         operation = "quit_wait"
-                        proc.wait(timeout=min(10, cleanup_left()))
+                        proc.wait(timeout=min(5 if physical else 10, cleanup_left()))
             except Exception as exc:
                 cleanup_failed(operation, exc)
             operation = "kill_poll"

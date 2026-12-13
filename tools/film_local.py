@@ -263,10 +263,16 @@ def probe_call(root, output, deadline, *args):
 
 
 def continuation(root, doc, anchors, choices):
-    template = (root / "tools/launch-template.ps1.in").read_text(encoding="ascii").strip()
+    # Never repin executable instructions from mutable local bytes.
+    trusted = {item["path"]:item["sha256"] for item in doc["files"]}
+    name = "tools/launch-template.ps1.in"
+    raw = shared.member(root,name).read_bytes()
+    need(shared.digest(raw) == trusted[name] and sha(shared.member(root,"run-local.ps1")) == trusted["run-local.ps1"],
+         "launcher or template changed during selection")
+    template = raw.decode("ascii").strip()
     for key, value in {"source":doc["source"], "run":doc["run"], "attempt":doc["attempt"],
                        "archive_sha256":anchors["archive"], "index_sha256":anchors["index"],
-                       "launcher_sha256":sha(root / "run-local.ps1")}.items():
+                       "launcher_sha256":trusted["run-local.ps1"]}.items():
         need(re.fullmatch("[0-9a-f]+",value), "unsafe continuation value")
         template = template.replace("<" + key + ">", value)
     for index, expected in choices.items():
@@ -322,7 +328,9 @@ def collect(root, doc, anchors, choice):
             record["status"] = "choice-required"
         else:
             observed = gpu.observe_physical_identity(root / "bin", applications=APPLICATIONS,
-                        deadline=min(end - 20,time.monotonic()+130),
+                        # Keep five seconds for evaluating committed required evidence even
+                        # when every probe consumes 30 s and optional queries time out.
+                        deadline=min(end - 25,time.monotonic()+130),
                         checkpoint=lambda partial: save(dest / "telemetry.json",partial))
             record["identity"] = identify(selection, observed)
             snapshot = selection["snapshot"]
@@ -348,7 +356,11 @@ def collect(root, doc, anchors, choice):
         print("FAIL",phases[-1]["name"],error,flush=True)
     seal(dest,record,time.monotonic()+30)
     if record["status"] == "choice-required":
-        continuation(root,doc,anchors,selection["choices"])
+        try:
+            continuation(root,doc,anchors,selection["choices"])
+        except (ValueError, KeyError, OSError):
+            print("FAIL authenticated selection instructions changed. Retain the original download.",flush=True)
+            return 1
         return 3
     return 0 if record["status"] == "complete" else 1
 
