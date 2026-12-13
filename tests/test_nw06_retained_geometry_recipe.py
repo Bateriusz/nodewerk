@@ -21,6 +21,7 @@ import nw06_retained as retained
 import nw06_retained_geometry_recipe as recipe
 import nw06_retained_mesh as mesh
 import nw06_retained_shaders as shaders
+from test_nw06_retained_wire import retained_public_reader
 
 DEBRIS = ROOT / "samples/debris-village-study/retained-facades.nwgraph"
 NEUTRAL = ROOT / "fixtures/nw06/retained-clothing/dual-receiver-fhd.nwgraph"
@@ -237,7 +238,7 @@ def _neutral_wire_mutations(model):
 
 
 @pytest.mark.parametrize("authored", [False, True], ids=["neutral", "debris-master"])
-def test_receiver_primitive_swap_and_malformed_recipe_reject_in_public_readers(monkeypatch, tmp_path, authored):
+def test_receiver_primitive_swap_and_malformed_recipe_reject_in_public_readers(monkeypatch, tmp_path, request, authored):
     import subprocess
     import nwp_package as nwp
     from test_nw06_raster_package import encode_invalid
@@ -278,10 +279,7 @@ def test_receiver_primitive_swap_and_malformed_recipe_reject_in_public_readers(m
     cxx = shutil.which("c++") or shutil.which("clang++")
     if cxx is None or sys.platform == "win32":
         return  # The existing native C++ validation suite owns this platform.
-    reader = tmp_path / "reader"
-    subprocess.run([cxx, "-std=c++20", "-O1", "-Werror=shadow", "-I", str(ROOT / "src"),
-                    str(ROOT / "tests/nw06_raster_package_contract.cpp"), str(ROOT / "src/package/nwp_format.cpp"),
-                    str(ROOT / "src/player/resource_plan.cpp"), "-o", str(reader)], check=True, timeout=120)
+    reader = request.getfixturevalue(retained_public_reader.__name__)
     path, result = tmp_path / "input.nwp", tmp_path / "result.nwp"
     for valid_model in (model, neutral):
         path.write_bytes(nwp.encode_package(valid_model))
