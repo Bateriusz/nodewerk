@@ -171,6 +171,11 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
     # A shadow ray can be longer than a primary ray. Charge its real finite light range.
     reach=max([rendering["max_distance"],*([l.range for l in scene.lights.values()] if rendering["shadows"] else [])])
     field_weight=cohort(boxes,(fields[o.geometry] for o in objects),reach)
+    convex=getattr(scene,"film_convex_fields",{})
+    field_work=(cohort(boxes,(convex[o.geometry].candidate_work(fields[o.geometry])
+                            if o.geometry in convex else fields[o.geometry]*(rendering["max_steps"]+6)
+                            for o in objects),reach)
+                if convex else field_weight*(rendering["max_steps"]+6))
     import film_effects
     batch,enabled,lights=scene.film_lanes
     emitters=film_effects.lanes(batch)
@@ -254,7 +259,7 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
         for i,c in enumerate(shot_cost))
     history_work=(2*camera_work+len(scene.film_resets).bit_length()+1) if history and history.weight>0 else 0
 
-    steps=rendering["samples"]*(rays*(field_weight*(rendering["max_steps"]+6)+nodes+frame_cohort+frame_limit)
+    steps=rendering["samples"]*(rays*(field_work+nodes+frame_cohort+frame_limit)
                                +(1+rendering["reflection_bounces"])*(light_nodes+light_work)+camera_work)
     # Admission is per output pixel per pass. The dispatched compositor is a
     # separate pass and reads the camera at both current and predecessor time.
@@ -332,4 +337,7 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
                 group_cache_frame_loads_per_group=len(objects) if cache["cache_frames"] else 0,
                 cached_frame_setup_iterations_per_group=frame_setup,
                 max_cached_frame_setup_iterations=0,
-                dispatch_shading_samples=samples,**cache,**media_work)
+                dispatch_shading_samples=samples,**cache,**media_work,
+                **({"convex_field_candidate_work":field_work,
+                    "convex_field_planes":{root:len(field.planes) for root,field in convex.items()}}
+                   if convex else {}))
