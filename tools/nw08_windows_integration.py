@@ -46,6 +46,31 @@ import nwp_package as nwp  # noqa: E402
 
 REPORT_FORMAT = "nw08-windows-integration"
 REPORT_VERSION = 1
+HOSTED_PREVIEW_EXTENT = (320, 180)
+HOSTED_PREVIEW_TICKS = (0, 959_999)
+
+
+def _stage_hosted_preview(work: Path) -> Path:
+    """Project only the neutral fixture raster; leave production and export contracts untouched."""
+    source = editor.NW07_PROOF_GRAPH.read_text(encoding="utf-8")
+    for prefix in ("nw06", "nw07"):
+        for axis, original, bounded in zip(("width", "height"), (1920, 1080), HOSTED_PREVIEW_EXTENT, strict=True):
+            before = f"setting {prefix}_output_{axis} {original}\n"
+            if source.count(before) != 1:
+                raise ValueError(f"hosted preview requires one exact fixture setting: {before.strip()}")
+            source = source.replace(before, f"setting {prefix}_output_{axis} {bounded}\n")
+    graph = work / "hosted-preview.nwgraph"
+    graph.write_text(source, encoding="utf-8", newline="\n")
+    return graph
+
+
+def _preview_kwargs(bounded: bool) -> dict[str, int]:
+    return dict(zip(("width", "height"), HOSTED_PREVIEW_EXTENT, strict=True)) if bounded else {}
+
+
+def _require_preview_extent(frame, bounded: bool) -> None:
+    if bounded and (frame is None or (frame.width, frame.height) != HOSTED_PREVIEW_EXTENT):
+        raise ValueError("bounded hosted preview did not produce the selected raster")
 
 
 def _check(name: str, status: str, detail: Any = None) -> dict[str, Any]:
@@ -513,6 +538,7 @@ def _real_preview(
     cache_dir: str | None,
     preview_mode: str,
     allow_software_adapter: bool = False,
+    bounded_graph: Path | None = None,
 ) -> dict[str, Any]:
     if not player_executable and preview_mode != "embedded-player":
         return _check(
@@ -553,7 +579,7 @@ def _real_preview(
                 )
             },
         )
-    session = editor.GraphEditorSession.create_nw07_proof()
+    session = editor.GraphEditorSession.create_nw07_proof(bounded_graph)
     # Make the preview explicitly consume an edited graph, not merely the
     # frozen proof defaults.
     session.set_parameter("camera", "fov_degrees", "55")
@@ -579,6 +605,7 @@ def _real_preview(
         pipeline = preview.PreviewPipeline(
             session,
             backend=backend,
+            **_preview_kwargs(bounded_graph is not None),
             toolchain=preview.toolchain_identity_for(dxc, optimization="O2"),
         )
         results = []
@@ -604,6 +631,7 @@ def _real_preview(
                     },
                 )
             frame = record.frame
+            _require_preview_extent(frame, bounded_graph is not None)
             expected_physical = execution_kind in {
                 "physical",
                 "documented_gpu_passthrough",
@@ -736,6 +764,7 @@ def _runtime_pipeline(
     execution_kind: str,
     allow_software_adapter: bool = False,
     gpu_budget_bytes: int = 512 * 1024 * 1024,
+    bounded: bool = False,
 ) -> tuple[preview.WindowsRuntimePreviewBackend, preview.PreviewPipeline]:
     session = (
         editor.GraphEditorSession.open(graph)
@@ -757,6 +786,7 @@ def _runtime_pipeline(
             session,
             backend=backend,
             gpu_budget_bytes=gpu_budget_bytes,
+            **_preview_kwargs(bounded),
             toolchain=preview.toolchain_identity_for(dxc, optimization="O2"),
         )
     except Exception:
@@ -875,6 +905,7 @@ def _runtime_device_recreation(
     cache_dir: str | None,
     execution_kind: str,
     allow_software_adapter: bool = False,
+    bounded_graph: Path | None = None,
 ) -> dict[str, Any]:
     unmet = _runtime_requires_real(player_executable, player_template, dxc)
     if unmet is not None:
@@ -882,7 +913,8 @@ def _runtime_device_recreation(
     try:
         backend, pipeline = _runtime_pipeline(
             str(player_executable),
-            graph=None,
+            graph=bounded_graph,
+            bounded=bounded_graph is not None,
             player_template=str(player_template),
             dxc=str(dxc),
             cache_dir=cache_dir,
@@ -902,6 +934,7 @@ def _runtime_device_recreation(
                 "failed",
                 {"reason": "initial real preview failed", "diagnostics": pipeline.last_diagnostics},
             )
+        _require_preview_extent(pipeline.last_valid_frame, bounded_graph is not None)
         initial_epoch = pipeline.device.epoch
         pending = pipeline.submit_preview(tick=100)
         pipeline.handle_device_loss()
@@ -920,6 +953,7 @@ def _runtime_device_recreation(
                 {"reason": "preview after reinitialization failed", "diagnostics": pipeline.last_diagnostics},
             )
         record = pipeline.last_valid_preview
+        _require_preview_extent(pipeline.last_valid_frame, bounded_graph is not None)
         if (
             record is None
             or record.token.device_epoch != generation.epoch
@@ -960,6 +994,7 @@ def _runtime_fence_safe_cache(
     cache_dir: str | None,
     execution_kind: str,
     allow_software_adapter: bool = False,
+    bounded_graph: Path | None = None,
 ) -> dict[str, Any]:
     unmet = _runtime_requires_real(player_executable, player_template, dxc)
     if unmet is not None:
@@ -968,7 +1003,8 @@ def _runtime_fence_safe_cache(
     try:
         backend, pipeline = _runtime_pipeline(
             str(player_executable),
-            graph=None,
+            graph=bounded_graph,
+            bounded=bounded_graph is not None,
             player_template=str(player_template),
             dxc=str(dxc),
             cache_dir=cache_dir,
@@ -990,6 +1026,7 @@ def _runtime_fence_safe_cache(
                 {"reason": "initial real preview failed", "diagnostics": pipeline.last_diagnostics},
             )
         first = pipeline.last_valid_preview
+        _require_preview_extent(pipeline.last_valid_frame, bounded_graph is not None)
         first_epoch = pipeline.device.epoch
         if not pipeline.preview_now(tick=240_000).accepted:
             return _check(
@@ -998,6 +1035,7 @@ def _runtime_fence_safe_cache(
                 {"reason": "timeline scrub preview failed", "diagnostics": pipeline.last_diagnostics},
             )
         scrub = pipeline.last_valid_preview
+        _require_preview_extent(pipeline.last_valid_frame, bounded_graph is not None)
         if scrub is None or first is None:
             return _check(
                 "runtime_fence_safe_cache", "failed", {"reason": "missing records"}
@@ -1022,6 +1060,7 @@ def _runtime_fence_safe_cache(
                 {"reason": "edited-graph preview failed", "diagnostics": pipeline.last_diagnostics},
             )
         edited = pipeline.last_valid_preview
+        _require_preview_extent(pipeline.last_valid_frame, bounded_graph is not None)
         if edited is None:
             return _check(
                 "runtime_fence_safe_cache", "failed", {"reason": "missing edited record"}
@@ -1184,6 +1223,7 @@ def _gui_window_interaction(
     allow_test_payloads: bool = False,
     allow_software_adapter: bool = False,
     hosted_workers: bool = False,
+    bounded_graph: Path | None = None,
 ) -> dict[str, Any]:
     """Build the real Tk window and drive export/preview through it."""
     try:
@@ -1195,6 +1235,8 @@ def _gui_window_interaction(
             {"reason": f"tkinter unavailable: {exc}"},
         )
     application = studio.StudioApplication.create(
+        graph=bounded_graph,
+        **_preview_kwargs(bounded_graph is not None),
         player_executable=player_executable,
         dxc_executable=dxc,
         player_template=player_template,
@@ -1255,6 +1297,7 @@ def _gui_window_interaction(
                         "diagnostics": application.pipeline.last_diagnostics,
                     },
                 )
+            _require_preview_extent(record.frame, bounded_graph is not None)
             details["preview_sha256"] = record.frame.image_sha256
             details["preview_has_image"] = record.frame.has_image
             if not record.frame.has_image:
@@ -1391,8 +1434,13 @@ def main(argv: Sequence[str] | None = None, *, hosted_scope=None, hosted_work_ro
         help="use --tick/--hold-ms on a release player without capture controls",
     )
     parser.add_argument("--capture-tick", action="append", type=int, default=[])
+    parser.add_argument("--hosted-bounded-preview", action="store_true",
+                        help="neutral 320x180 software-adapter preview, not production qualification")
     parser.add_argument("--report", default="build/nw08-windows-integration.json")
     args = parser.parse_args(argv)
+    if args.hosted_bounded_preview and (args.execution_kind != "software_adapter"
+            or args.preview_mode != "package-host" or args.embedded_preview or args.capture_tick):
+        parser.error("bounded preview is only the fixed hosted software-adapter package-host contract")
 
     checks: list[dict[str, Any]] = []
     platform_ok = os.name == "nt" and platform.machine().lower() in {
@@ -1427,6 +1475,7 @@ def main(argv: Sequence[str] | None = None, *, hosted_scope=None, hosted_work_ro
             prefix="nw08-integration-", dir=hosted_work_root,
         )))
         launch_cli = stack.enter_context(hosted_scope(args, work) if hosted_scope else nullcontext())
+        bounded_graph = _stage_hosted_preview(work) if args.hosted_bounded_preview else None
         if args.player_template and args.dxc:
             checks.append(
                 profile_call("studio.gui-cli-export-equivalence", _export_equivalence,
@@ -1456,6 +1505,7 @@ def main(argv: Sequence[str] | None = None, *, hosted_scope=None, hosted_work_ro
                 execution_kind=args.execution_kind,
                 allow_test_payloads=args.allow_test_payloads,
                 allow_software_adapter=args.allow_software_adapter,
+                bounded_graph=bounded_graph,
                 hosted_workers=hosted_scope is not None,
             )
         )
@@ -1477,6 +1527,7 @@ def main(argv: Sequence[str] | None = None, *, hosted_scope=None, hosted_work_ro
                 cache_dir=args.cache_dir,
                 execution_kind=args.execution_kind,
                 allow_software_adapter=args.allow_software_adapter,
+                bounded_graph=bounded_graph,
             )
         )
         checks.append(
@@ -1487,9 +1538,11 @@ def main(argv: Sequence[str] | None = None, *, hosted_scope=None, hosted_work_ro
                 cache_dir=args.cache_dir,
                 execution_kind=args.execution_kind,
                 allow_software_adapter=args.allow_software_adapter,
+                bounded_graph=bounded_graph,
             )
         )
-        ticks = args.capture_tick or [0, 240_000, 480_000, 720_000, 959_999]
+        ticks = HOSTED_PREVIEW_TICKS if args.hosted_bounded_preview else (
+            args.capture_tick or [0, 240_000, 480_000, 720_000, 959_999])
         checks.append(
             profile_call("studio.real-preview", _real_preview,
                 args.preview_executable,
@@ -1501,6 +1554,7 @@ def main(argv: Sequence[str] | None = None, *, hosted_scope=None, hosted_work_ro
                 cache_dir=args.cache_dir,
                 preview_mode=args.preview_mode,
                 allow_software_adapter=args.allow_software_adapter,
+                bounded_graph=bounded_graph,
             )
         )
         checks.append(

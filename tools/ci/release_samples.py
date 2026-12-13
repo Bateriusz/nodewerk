@@ -289,3 +289,33 @@ def select(catalog,paths,*,comprehensive=False,explicit=False):
             or (s==BUNT_FIXTURE and changed.intersection(BUNT_PROOF_INPUTS))
             or (s=="debris-village-study" and changed.intersection(DEBRIS_NATIVE_INPUTS))
             or (s=="theta" and THETA_NATIVE_HELPER in changed)}
+
+# Keep the Bunt and Theta native reader affinity; other samples are independent.
+# This is a conservative structural weight, not a measured runtime prediction.
+SHARD_JOB = "windows-release-samples-extra"
+SHARD_ROLES = {key: ROLE + "." + key for key in ("a", "b")}
+
+def engine_fixture(slug, target):
+    """Only integration fixtures, never a public demo or actual Bunt source replay."""
+    return slug != BUNT_FIXTURE and (slug in FIXTURES or target.get("fixture_only") is True)
+
+
+def partition(targets):
+    native = sorted(set(targets) & {BUNT_FIXTURE, "theta"})
+    units = [(2 * len(native), native)] if native else []
+    units.extend((2 if slug == JOINT_FIXTURE else 1, [slug])
+                 for slug in sorted(set(targets) - set(native)))
+    buckets = [[], []]
+    weights = [0, 0]
+    for weight, slugs in sorted(units, key=lambda row: (-row[0], row[1])):
+        index = min(range(2), key=lambda i: (weights[i], i))
+        buckets[index].extend(slugs)
+        weights[index] += weight
+    return tuple({slug: targets[slug] for slug in sorted(bucket)} for bucket in buckets)
+
+def selected_shard(plan, shard):
+    need(shard in SHARD_ROLES and plan["jobs"].get(SHARD_JOB) is True,
+         "unselected release sample shard")
+    subset = partition(plan["release_samples"])[0 if shard == "a" else 1]
+    need(bool(subset), "empty required release shard")
+    return subset

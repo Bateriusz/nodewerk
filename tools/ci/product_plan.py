@@ -34,17 +34,78 @@ START004_PROJECTION_INPUTS = frozenset({
     "fixtures/whole_film/projection-translation/neutral-film.nwgraph",
     "fixtures/whole_film/projection-translation/neutral-clock.song.json",
 })
+CHANNELS15_INPUTS = frozenset({
+    "fixtures/graphs/channels15/neutral-colors.nwgraph",
+    "fixtures/graphs/channels15/neutral-colors-edited.nwgraph",
+    "fixtures/graphs/channels15/bwsquare-producer-source.nwgraph",
+    "fixtures/graphs/channels15/legacy-route-control.nwgraph",
+    "fixtures/graphs/channels15/source-spec.json",
+    "fixtures/graphs/channels15/neutral-static-lit.nwgraph",
+    "fixtures/graphs/channels15/neutral-static-lit-edited.nwgraph",
+    "fixtures/graphs/channels15/bwsquare-static-source.nwgraph",
+    "fixtures/graphs/channels15/static-lit-spec.json",
+    "fixtures/graphs/channels15/neutral-motion-lit.nwgraph",
+    "fixtures/graphs/channels15/bwsquare-motion-source.nwgraph",
+    "fixtures/graphs/channels15/motion-lit-spec.json",
+    "fixtures/graphs/channels15/neutral-two-point.nwgraph",
+    "fixtures/graphs/channels15/neutral-two-point-edited.nwgraph",
+    "fixtures/graphs/channels15/bwsquare-two-point-source.nwgraph",
+    "fixtures/graphs/channels15/two-light-spec.json",
+})
+NATIVE_HARNESS_JOBS = ('windows-python-harness-a', 'windows-python-harness-b')
+NATIVE_RASTER_BASE = 'windows-native-raster-base'
+HOSTED_VERIFICATION_POLICY = 'engine-only-v1'
+NW11_SPECIALIZED_POLICY = "physical-required-v1"
+NW11_PHYSICAL_REQUIRED = "NOT_RUN/PHYSICAL_REQUIRED"
+NATIVE_WITNESSES = {'start004': 'windows-native-start004', 'channels15': 'windows-native-channels15'}
+
+
+def native_witness_selected(plan, role):
+    if role not in NATIVE_WITNESSES:
+        raise ValueError('unknown native witness')
+    if plan.get('verification_policy') == HOSTED_VERIFICATION_POLICY:
+        return False
+    if role == 'start004':
+        sample, paths = 'candytron', START004_PROJECTION_INPUTS
+    elif role == 'channels15':
+        sample, paths = 'theta', CHANNELS15_INPUTS
+    else:
+        raise ValueError('unknown native witness')
+    if plan['event'] == 'workflow_dispatch' and plan['delivery'] != 'none':
+        # Explicit historical delivery profiles do not select raster witnesses
+        # through paths. Only the ordinary comprehensive dispatch does.
+        return False
+    return plan['groups']['core'] is True and (bool(plan['release_samples'].get(sample)) or bool(paths.intersection(plan['paths'])))
+
+
 NW45_ROUNDED_RECT_SOURCE = "samples/nw45-stairwell/end-gallery.nwgraph"
 NW45_OBSERVER_INPUTS = (NW45_ROUNDED_RECT_SOURCE, "tools/ci/nw45_rounded_rect_native.py",
                         "tests/test_ci_nw45_rounded_rect_native.py", "fixtures/nw13/nw45-isolated-wall-roi.json",
                         release_samples.JOINT_NATIVE_HELPER,
                         "tools/nw11_toolchain_identity.py", ".github/workflows/ci.yml", *release_samples.SHARED)
 SECTION_LOFT_ROLE = "whole-film-closed-sections.v1"
+BOUNDED_LOFT_ROLE = "neutral-closed-sections-crop.v1"
+COMMON_READER_ROLE = "neutral-common-reader"
+RETAINED_GEOMETRY_ROLE = "neutral-retained-geometry.v1"
+RETAINED_GEOMETRY_INPUTS = (
+    "fixtures/nw06/retained-clothing/dual-receiver-fhd.nwgraph",
+    "tools/ci/*retained_geometry*.py", "tools/ci/neutral_spatial_native.py",
+    "tools/ci/common_reader_transfer.py", "tools/ci/bunt_raster_native.py",
+    "tools/ci/payload.py", "tools/ci/product_plan.py", "tools/ci/rebind_package.py",
+    "tools/nodewerkc.py", "tools/nw03_compiler.py", "tools/nw06_*.py",
+    "tools/nwp*.py", "tools/nw05_optimizer.py", "tests/test_nw06_retained*.py",
+    "schemas/nw06*", "src/graph/**", "src/package/**", "src/player/**", "src/core/**",
+    "src/common/**", "src/studio/**", "src/platform/**", "shaders/*fixture*.hlsl",
+    "CMakeLists.txt", "CMakePresets.json", "cmake/**", "benchmarks/toolchain-manifest.v1.json",
+    ".github/workflows/ci.yml", ".github/actions/windows-build/**",
+)
 SECTION_LOFT_INPUTS = ("fixtures/section_loft/**","tools/section_loft*.py","tests/test_nw29_section_loft*.py",
                        WHOLE_FILM_GRAPH,"fixtures/whole_film/signal.song.json","fixtures/whole_film/sopho-b-control-00.json",
                        "tools/nw03_compiler.py","tools/nw05_*.py","tools/nw08_*.py","tools/nw13_*.py",
                        "tools/geometry_dag.py","tools/film_*.py","tools/scene_table*.py","tools/nwp_package.py",
                        "tools/nodewerkc.py","tools/nw20_whole_film.py","tools/nw20_composition.py","tools/nw23_dxr.py",
+                       "tools/ci/common_reader_transfer.py","tools/ci/neutral_spatial_native.py",
+                       "tools/ci/bunt_raster_native.py","tools/ci/runner_budget.py","tools/ci/wait_oracle.py",
                        "tools/audio_*.py","tools/nw02_*.py","tools/nw20_film_assembly.py","tools/ci/cube_delivery.py",
                        "src/core/**","src/platform/**","shaders/display_fixture.hlsl","tools/ci/payload.py","tools/ci/product_plan.py","src/graph/**","src/studio/**",
                        "src/player/**","src/package/**","src/cube/**","src/audio/**","shaders/nw13/**",
@@ -115,7 +176,7 @@ def nw23_policy(event,raw):
             and (pr.get("base") or {}).get("ref")=="main")
 
 
-def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, nw23_head=None):
+def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, nw23_head=None, legacy_demo=False):
     if (event not in EVENTS or not isinstance(paths,(list,tuple)) or not all(type(p) is str for p in paths)
             or not isinstance(revision,str) or not isinstance(tree,str) or not SHA.fullmatch(revision)
             or not SHA.fullmatch(tree) or profile not in PROFILES or base is not None and (not isinstance(base,str) or not SHA.fullmatch(base))):
@@ -154,9 +215,9 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
     elif ordinary_hits and (fallback or not only_authored_or_docs):
         targets,_=production_targets.select([])
     scopes = set(result.scopes)
-    nw20_reference = bool(bad_diff or result.full_regression or result.fail_safe) or any(
+    nw20_reference = legacy_demo and (bool(bad_diff or result.full_regression or result.fail_safe) or any(
         fnmatchcase(path, pattern) for path in paths for pattern in NW20_REFERENCE_INPUTS
-    )
+    ))
     docs = result.docs_only and not bad_diff and not nw20_reference
     if bad_diff or not docs and not scopes and not neutral_paths: scopes = set(impact.SCOPES)
     groups = {"portable": not docs, "cpu": "nw13" in scopes,
@@ -213,6 +274,25 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
                                        explicit=(event=="workflow_dispatch" and profile!="none"))
     if not (event=="workflow_dispatch" and profile!="none"):
         film_samples.update((slug,release_catalog[slug]) for slug in removed.values())
+    # Owner policy: ordinary integration qualifies the reusable engine. The
+    # Production Demos workflow independently enumerates every registered
+    # shipping target after integration. Keep catalog/ancestry validation above,
+    # explicit artifact delivery and the exact historic NW23 comparison route.
+    # Do not let an authored-only edit select the expensive full demo build.
+    engine_only = not legacy_demo and profile == "none" and nw23_head is None
+    if engine_only:
+        cube_player = False
+        # Registered native productions (including old fixture/study manifests)
+        # and the historic hotel inspection/CPU image oracle are delivery or
+        # reproduction work, not generic engine integration. The bounded
+        # film lane owns neutral UHD admission and independent pixel controls.
+        targets = []
+        groups.update(native=False, inspection=False, cpu=False)
+        groups["reconstruction"] = groups["reconstruction"] and (
+            fallback or any(not path.startswith("productions/") and
+                            _matches(path, RECONSTRUCTION_INPUTS) for path in paths))
+        film_samples = {slug: target for slug, target in film_samples.items()
+                        if release_samples.engine_fixture(slug, target)}
     if film_samples:
         groups["portable"]=True
         docs=False
@@ -225,7 +305,7 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
     release_template=any(groups[k] for k in ("canonical","studio","geometry","compact","film","inspection","native","reconstruction"))
     groups["release"] = release_template or cube_player
     jobs = {j:any(groups[k] for k in keys) for j,keys in JOBS.items()}
-    nw45_rounded_rect = (not (event=="workflow_dispatch" and profile!="none") and
+    nw45_rounded_rect = (legacy_demo and not (event=="workflow_dispatch" and profile!="none") and
         NW45_ROUNDED_RECT_SOURCE in release_catalog.get("nw45-stairwell", {}).get("inputs", {}) and
         (all_samples or any(_matches(path,NW45_OBSERVER_INPUTS) for path in paths)))
     jobs["windows-native-proofs"] |= nw45_rounded_rect
@@ -240,10 +320,46 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
               "targets":targets,"groups":groups,"jobs":jobs,"paths":list(paths),"reasons":result.reasons,"docs_only":docs,
               "nw20_reference":nw20_reference,"cube_player":cube_player,
               "cube_target":cube if cube_player else None,"release_template":release_template,
-              "section_loft_proof":whole_film and (fallback or any(_matches(p,SECTION_LOFT_INPUTS + NW20_CUBE_SHARED) for p in paths)),
+              "section_loft_proof":not engine_only and whole_film and (fallback or any(_matches(p,SECTION_LOFT_INPUTS + NW20_CUBE_SHARED) for p in paths)),
               "nw45_rounded_rect_proof":nw45_rounded_rect,
               "nw23_comparison":comparison,"release_samples":film_samples,
               "routing_error":bad_diff or ("impact map unavailable; comprehensive safety fallback" if result.error else None)}
+    if not legacy_demo:
+        record["verification_policy"] = HOSTED_VERIFICATION_POLICY
+        if jobs["gpu-runtime"]:
+            # Applies equally to current integration and explicit GPU artifact
+            # delivery; older source planners retain their original contract.
+            record["nw11_specialized_policy"] = NW11_SPECIALIZED_POLICY
+    if engine_only:
+        # Explicit, source-bound policy; historical plans keep their evidence requirements.
+        record["hosted_render_policy"] = "bounded-v1"
+        # Independent clean toolchain qualification is not a second ordinary
+        # package/runtime test. Keep it when build inputs changed or the
+        # planner cannot establish a narrow diff.
+        record["toolchain_qualification"] = fallback or any(_matches(path, (
+            "CMakeLists.txt", "CMakePresets.json", "cmake/**", "src/**", "include/**",
+            "shaders/**", "fixtures/empty_player/**", "fixtures/clear_present/**", "fixtures/compute_shader/**",
+            "tools/nw01/**", "tools/verify_nw01.py", "tools/build_attestation.py",
+            "tools/evidence_checks.py", "tools/dependency_check.py", "tools/offline_shader_pack.py",
+            "tools/size_ledger.py", "tools/schema_validator.py", "schemas/**",
+            "benchmarks/toolchain-manifest.v1.json", "benchmarks/ledgers/**",
+            ".github/actions/windows-build/**", ".github/workflows/**", "tools/ci/**", "ci/**",
+            "tests/test_nw01_*", "tests/test_ci_*",
+        )) for path in paths)
+        record["section_loft_contract"] = whole_film and (fallback or any(
+            _matches(p, SECTION_LOFT_INPUTS + NW20_CUBE_SHARED) for p in paths))
+    jobs[NATIVE_RASTER_BASE] = groups["core"]
+    if engine_only:
+        record["share_common_reader"] = record["section_loft_contract"] and jobs[NATIVE_RASTER_BASE]
+        record["retained_geometry_pair"] = jobs[NATIVE_RASTER_BASE] and (
+            fallback or any(_matches(p, RETAINED_GEOMETRY_INPUTS) for p in paths))
+    jobs.update(dict.fromkeys(NATIVE_HARNESS_JOBS, groups["core"]))
+    # Partition only when another expensive owner can overlap. Explicit
+    # delivery and historical plans retain their original same-host route.
+    jobs["windows-authoring-compact"] = profile == "none" and groups["compact"] and any(groups[k] for k in ("studio", "geometry", "reconstruction"))
+    jobs["windows-production-native"] = profile == "none" and groups["native"] and (groups["canonical"] or cube_player or groups["inspection"])
+    jobs["windows-native-work-graphs"] = profile == "none" and groups["work_graphs"] and (groups["core"] or groups["gpu"] or nw45_rounded_rect)
+    jobs[release_samples.SHARD_JOB] = profile == "none" and bool(release_samples.partition(film_samples)[1])
     record["id"]=digest(record)
     return record
 
@@ -255,8 +371,10 @@ def validate_dispatch_budgets(inputs):
         value = inputs.get(name)
         if value is None or value == "":
             return default
+        if value == "auto":
+            return value
         if type(value) is not str or not re.fullmatch(r"[0-9]", value):
-            raise ValueError(f"{name} must be a single decimal choice")
+            raise ValueError(f"{name} must be auto or a single decimal choice")
         return int(value)
 
     for workers_key, jobs_key, workers_default in (
@@ -264,7 +382,18 @@ def validate_dispatch_budgets(inputs):
         ("film_build_workers", "film_build_jobs", 1),
     ):
         try:
-            validate_dimensions(choice(workers_key, workers_default), choice(jobs_key, DEFAULT_JOBS))
+            # Missing inputs are auto together. Old programmatic numeric
+            # dispatches which supplied only one dimension keep their prior
+            # default; an explicit mixed auto/numeric pair is rejected.
+            if not inputs.get(workers_key) and not inputs.get(jobs_key):
+                continue
+            workers = choice(workers_key, "auto" if inputs.get(jobs_key) == "auto" else workers_default)
+            jobs = choice(jobs_key, "auto" if inputs.get(workers_key) == "auto" else DEFAULT_JOBS)
+            if workers == jobs == "auto":
+                continue
+            if workers == "auto" or jobs == "auto":
+                raise ValueError("use auto for both dimensions or an explicit numeric benchmark pair")
+            validate_dimensions(workers, jobs)
         except ValueError as error:
             raise ValueError(f"{workers_key} / {jobs_key}: {error}") from None
 
@@ -320,6 +449,7 @@ def observed(context, *, conservative=False):
     if event=="pull_request":
         raw=runner_event()
         if raw is not None:
+            pr=raw["pull_request"]
             if nw23_policy(event,raw):
                 # The mandatory comparison may not disappear when we cannot
                 # authenticate the merge (including in a shallow checkout).
@@ -369,9 +499,13 @@ def require_job(plan,needs,name):
     outputs=needs[name].get("outputs",{})
     if outputs.get("receipt")!=digest([plan["id"],name,plan["revision"],plan["tree"]]):
         raise ValueError(f"{name}: missing or stale completion receipt")
+    if name=="gpu-runtime" and plan.get("nw11_specialized_policy") == NW11_SPECIALIZED_POLICY:
+        for role in ("mesh", "ray"):
+            if outputs.get(role + "_execution") != NW11_PHYSICAL_REQUIRED:
+                raise ValueError(f"{name}: missing or invalid {role} physical-only allocation")
     payloads=[]
     if name=="windows-production":
-        if plan["groups"]["native"]:
+        if plan["groups"]["native"] and not plan["jobs"].get("windows-production-native"):
             payloads.append(("product",None))
         if plan["cube_player"]:
             profiles=plan["cube_target"].get("profiles")
@@ -381,12 +515,20 @@ def require_job(plan,needs,name):
                 payloads.append(("cube",None))
         if plan["jobs"]["windows-nw23-proof"]:
             payloads.append(("nw23_input","nw23_input_id"))
+    elif name=="windows-production-native":
+        payloads.append(("product",None))
     elif name=="windows-nw23-proof":
         payloads.append(("comparison","comparison_id"))
+    elif name==NATIVE_RASTER_BASE:
+        if plan.get("share_common_reader") is True:
+            payloads.append(("common_reader","common_reader_id"))
+        if plan.get("retained_geometry_pair") is True:
+            payloads.append(("retained_geometry","retained_geometry_id"))
     elif name==WHOLE_FILM_JOB:
         payloads.extend((("signal","signal_id"), ("rings","rings_id")))
         if plan.get("section_loft_proof") is True:payloads.append(("loft","loft_id"))
-    elif name==release_samples.JOB:
+        if plan.get("section_loft_contract") is True:payloads.append(("bounded_loft","bounded_loft_id"))
+    elif name in (release_samples.JOB, release_samples.SHARD_JOB):
         payloads.append(("samples","samples_id"))
     elif name=="windows-native-proofs" and plan.get("nw45_rounded_rect_proof") is True:
         payloads.append(("isolated_wall","isolated_wall_id"))
@@ -475,6 +617,8 @@ def main():
                       f'score `{target["score_sha256"]}` / {target["end"]} frames. Hosted offline checks only.',file=f)
             if plan["jobs"][WHOLE_FILM_JOB]:
                 print(f'- Whole-film proof: native exports of `{WHOLE_FILM_GRAPH}` ({WHOLE_FILM_ROLE}) and Rings ({FILM_DXR_ROLE}); hosted software only',file=f)
+            if plan.get("nw11_specialized_policy") == NW11_SPECIALIZED_POLICY:
+                print('- NW-11 Mesh/Ray: offline build/binding on hosted CI; specialized execution assigned to physical RTX.',file=f)
             if plan["nw45_rounded_rect_proof"]:
                 print('- NW-45 Common observation: sixteen rounded-rectangle swatches and both isolated north-wall ray views at 160×90.',file=f)
             if plan["cube_player"]:

@@ -165,7 +165,53 @@ def focused(selected: list[str], output: Path, identity: dict, root: Path = ROOT
     return code
 
 
-def build_commands(output: Path, root: Path = ROOT, *, diagnostic: bool = False) -> list[tuple[str, list[str]]]:
+def focused_hosted(selected: list[str], output: Path, identity: dict, root: Path = ROOT) -> int:
+    # Only the authenticated workflow CLI calls this entry point. The public
+    # in-process focused() helper is used by bounded nested regressions and
+    # deliberately keeps the existing serial contract.
+    if sys.platform != "linux":
+        raise ValueError("hosted allocation is enabled only for Linux focused execution")
+    if os.environ.get("GITHUB_ACTIONS") != "true" or identity.get("role") != "focused-tests":
+        raise ValueError("hosted focused pytest requires the authenticated Actions entry point")
+    sys.path.insert(0, str(root))
+    from tools.ci import portable_cpu, portable_lane, portable_xdist
+    portable_xdist.guard_top_level()
+    output.mkdir(parents=True, exist_ok=False)
+    receipt = {"schema": "nodewerk-focused-tests-v1", "identity": identity,
+               "claim": "only the recorded selected tests; no integration or hardware qualification",
+               "requested": selected, "collected": [], "results": {},
+               "collection_skips": [], "selection_failure": None, "exit_code": 1}
+    started = time.monotonic()
+    try:
+        allocation = portable_cpu.capacity()
+        portable_cpu.validate_record(allocation, platform="linux")
+        receipt["allocation"] = allocation
+        print(f"Focused allocated CPUs: {json.dumps(allocation, sort_keys=True)}", flush=True)
+        collected = sorted(portable_lane.collect(selected, root=root))
+        receipt["collected"] = collected
+        if any(not any(_selected(node, request) for node in collected) for request in selected):
+            raise ValueError("a requested selector collected no tests")
+        if any(not any(_selected(node, request) for request in selected) for node in collected):
+            raise ValueError("pytest collected outside the requested selection")
+        audit = portable_xdist.run(root=root, selectors=selected, owned_nodes=collected,
+                                  selected=collected, output=output / "workers",
+                                  workers=allocation["workers"], allowed_skips={})
+        receipt["results"] = {node: {phase["when"]: phase["outcome"] for phase in item["reports"]
+                                    if not phase["subtest"]}
+                              for node, item in audit["tests"].items()}
+        receipt["actual_workers"] = sorted(audit["workers"])
+        receipt["exit_code"] = 0
+    except (ValueError, OSError) as err:
+        receipt["selection_failure"] = str(err)
+        print(f"hosted focused pytest rejected: {err}", file=sys.stderr)
+    finally:
+        receipt["elapsed_seconds"] = round(time.monotonic() - started, 3)
+        _write(output / "focused-receipt.json", receipt)
+    return receipt["exit_code"]
+
+def build_commands(output: Path, root: Path = ROOT, *, diagnostic: bool = False, jobs: int = 2) -> list[tuple[str, list[str]]]:
+    if type(jobs) is not int or jobs < 1:
+        raise ValueError("invalid build CPU budget")
     runtime = output / "runtime"
     studio = output / "studio"
     commands = [
@@ -174,7 +220,7 @@ def build_commands(output: Path, root: Path = ROOT, *, diagnostic: bool = False)
         ("studio-cli", [sys.executable, "tools/nw08_studio.py", "--help"]),
         ("configure-release", ["cmake", "--preset", "nw07-release", "-B", str(runtime)]),
         ("build-compiler-player", ["cmake", "--build", str(runtime), "--target", "nodewerkc",
-                                   "nw_procedural_image_player", "--parallel", "2"]),
+                                   "nw_procedural_image_player", "--parallel", str(jobs)]),
         ("configure-studio", ["cmake", "-S", "src/studio", "-B", str(studio), "-G", "Ninja",
                               "-DCMAKE_BUILD_TYPE=Debug", "-DNW_BUILD_PROFILE=dev",
                               "-DNW_ENFORCE_PINNED_TOOLCHAIN=ON",
@@ -182,7 +228,7 @@ def build_commands(output: Path, root: Path = ROOT, *, diagnostic: bool = False)
                               f"-DNW_STUDIO_ROOT={root}",
                               f"-DNW_STUDIO_RUNTIME_BUILD_DIR={runtime.resolve()}"]),
         ("build-studio", ["cmake", "--build", str(studio), "--target",
-                          "nodewerk-studio-preview", "--parallel", "2"]),
+                          "nodewerk-studio-preview", "--parallel", str(jobs)]),
         ("native-compiler-entry", [str((runtime / "nodewerkc.exe").resolve()), "validate",
                                    "fixtures/nw03/math_noise.nwgraph"]),
     ]
@@ -192,7 +238,7 @@ def build_commands(output: Path, root: Path = ROOT, *, diagnostic: bool = False)
             ("configure-diagnostics", ["cmake", "--preset", "nw07-diagnostics", "-B", str(sibling)]),
             ("build-diagnostics", ["cmake", "--build", str(sibling), "--target",
                                    "nw_procedural_image_player", "nw_package_player_fixture",
-                                   "nw_clear_present_fixture", "nw_compute_shader_fixture", "--parallel", "2"]),
+                                   "nw_clear_present_fixture", "nw_compute_shader_fixture", "--parallel", str(jobs)]),
         ]
     return commands
 
@@ -253,17 +299,20 @@ def build(output: Path, identity: dict, root: Path = ROOT, *, diagnostic: bool =
     output = output if output.is_absolute() else root / output
     if output.exists():
         raise ValueError("build output must be fresh; old executables cannot satisfy buildability")
+    from runner_budget import build_slots
+    jobs = build_slots()
+    print(f"[development] CMake/Ninja slots: {jobs}", flush=True)
     output.mkdir(parents=True)
     record = {"schema": "nodewerk-development-build-v1", "identity": identity,
               "claim": "diagnostic-build-only" if diagnostic else "buildability-only",
               "configuration": {"runtime": "nw07-release", "studio": "Debug/dev",
-                                "diagnostics": diagnostic, "outer_workers": 1, "ninja_jobs": 2},
+                                "diagnostics": diagnostic, "outer_workers": 1, "ninja_jobs": jobs},
               "toolchain_manifest_sha256": hashlib.sha256(
                   (root / "benchmarks/toolchain-manifest.v1.json").read_bytes()).hexdigest(),
               "commands": [], "outputs": {}, "status": "failure"}
     code = 1
     try:
-        for label, command in build_commands(output, root, diagnostic=diagnostic):
+        for label, command in build_commands(output, root, diagnostic=diagnostic, jobs=jobs):
             print(f"[development] {label}", flush=True)
             start = time.monotonic()
             result = subprocess.run(command, cwd=root, check=False)
@@ -295,6 +344,7 @@ def main(argv: list[str] | None = None) -> int:
     test = sub.add_parser("focused")
     test.add_argument("--tests-json", required=True)
     test.add_argument("--output", type=Path, required=True)
+    test.add_argument("--hosted-workers", action="store_true")
     args = parser.parse_args(argv)
     try:
         identity = context()
@@ -308,6 +358,8 @@ def main(argv: list[str] | None = None) -> int:
             if args.command == "select":
                 print(json.dumps(selection))
                 return 0
+            if args.hosted_workers:
+                return focused_hosted(selection, args.output, identity)
             return focused(selection, args.output, identity)
         expected_role = "diagnostic" if args.diagnostic else "buildability"
         if identity["role"] != expected_role:

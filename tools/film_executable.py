@@ -9,6 +9,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import time
 
 import film_pe
 import nw03_compiler
@@ -30,9 +31,20 @@ def _check_windows():
 
 
 def _run(arguments, *, cwd):
+    hosted_build = (os.name == "nt" and os.environ.get("GITHUB_ACTIONS") == "true"
+                    and Path(arguments[0]).name.lower() in ("cmake", "cmake.exe"))
+    began = time.monotonic()
+    if hosted_build:
+        print("START whole-film CMake " + " ".join(map(str, arguments)), flush=True)
     process = subprocess.run(arguments, cwd=cwd, stdin=subprocess.DEVNULL,
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                              text=True, encoding="utf-8", errors="replace", check=False)
+    if hosted_build:
+        for line in process.stdout.splitlines():
+            if any(word in line.lower() for word in ("linking", "time", "pass ", "code generation", "no work to do")):
+                print("[whole-film] " + line, flush=True)
+        status = "FAIL" if process.returncode else "END"
+        print(f"{status} whole-film CMake elapsed={time.monotonic()-began:.3f}s exit={process.returncode}", flush=True)
     if process.returncode:
         raise nw05_export.ExportError(f"{Path(arguments[0]).name} failed ({process.returncode}): "
                                       + process.stdout[-8000:])
@@ -137,12 +149,19 @@ def link(graph, output, asset_directory, *, build_directory, export_options, rep
             import whole_film_dxr
             comparison = whole_film_dxr.prepare(graph, staged_assets, manifest, dxc,
                                                  export_options.get("optimization","O2"))
+        jobs, link_budget = 2, []
+        if os.name == "nt" and os.environ.get("GITHUB_ACTIONS") == "true":
+            from ci.runner_budget import hosted_build_slots
+            jobs = hosted_build_slots()
+            link_budget = [f"-DNW_CI_SINGLE_LINK_TARGET={target}",
+                           f"-DNW_CI_SINGLE_LINK_THREADS={jobs}"]
+            print(f"whole-film build: Ninja={jobs} link-budget={jobs}", flush=True)
         _run(["cmake","--preset","nw07-release","-B",str(build),"-DNW_BUILD_AUDIO=ON",
               "-DNW_ENFORCE_PINNED_TOOLCHAIN=ON",f"-DNW_DXC_EXECUTABLE={Path(dxc).resolve().as_posix()}",
               f"-DNW_FILM_ASSETS={staged_assets.as_posix()}",
               f"-DNW_FILM_DXR_COMPARISON:BOOL={'ON' if dxr_comparison else 'OFF'}",
-              *(f"-D{key}:PATH=" for key in _LEGACY_SELECTORS)], cwd=ROOT)
-        _run(["cmake","--build",str(build),"--target",target,"--parallel","2"], cwd=ROOT)
+              *(f"-D{key}:PATH=" for key in _LEGACY_SELECTORS), *link_budget], cwd=ROOT)
+        _run(["cmake","--build",str(build),"--target",target,"--parallel",str(jobs)], cwd=ROOT)
         exe = build / (target+".exe")
         if not exe.is_file() or exe.is_symlink():
             raise nw05_export.ExportError("linker did not produce the release executable")

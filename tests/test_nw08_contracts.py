@@ -185,8 +185,21 @@ def test_windows_ci_reuses_pinned_nw07_release_toolchain() -> None:
     assert "cmake --preset nw07-release -DNW_ENFORCE_PINNED_TOOLCHAIN=ON" in workflow
     assert (
         "cmake --build --preset nw07-release "
-        "--target nw_procedural_image_player --parallel 2"
+        "--target nw_procedural_image_player @additionalTargets"
     ) in workflow
+    assert '$additionalTargets += "nw_graph_cli"' in workflow
+    assert "--parallel 2" not in workflow
+    setup = (REPO_ROOT / ".github/actions/windows-build/action.yml").read_text(encoding="utf-8")
+    assert "python tools/ci/runner_budget.py --github-env" in setup
+    presets = json.loads((REPO_ROOT / "CMakePresets.json").read_text(encoding="utf-8"))
+    configs = {item["name"]: item for item in presets["configurePresets"]}
+    assert configs["nw07-release"]["cacheVariables"]["NW_CI_FAST_BUILD"] == "OFF"
+    assert configs["nw07-ci-fast"]["cacheVariables"] == {"NW_CI_FAST_BUILD": "ON"}
+    assert configs["nw07-ci-fast"]["inherits"] == "nw07-release"
+    assert configs["nw07-ci-fast"]["binaryDir"] != configs["nw07-release"]["binaryDir"]
+    film = workflow.split("\n  windows-film:\n", 1)[1].split("\n  windows-native-proofs:\n", 1)[0]
+    assert "--bounded --out build/bounded-engine-readback --template build/nw07-ci-fast/" in film
+    assert "--out build/native-uhd-input --template build/nw07-release/" in film
     assert "build/nw07-release" in workflow
     assert "build/nw08-runtime" not in workflow
     assert "cmake/toolchains/msvc-x64.cmake" in workflow

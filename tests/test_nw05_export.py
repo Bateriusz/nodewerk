@@ -115,6 +115,69 @@ def test_generated_player_uses_export_dimensions_and_reports_failures() -> None:
     assert source.count("player.Report(true)") >= 3
     assert "NW05_SPECIALIZED_IMPLEMENTATION_MISMATCH" in source
     assert "specialized_implementation_mask() != 0u" in source
+    # Exercise the actual post-link primitive on both embedding modes. The
+    # PE builder provides real section/import tables, not a byte-string mock.
+    from test_dependency_closure_and_accounting import build_synthetic_pe64
+    import struct
+    binding = nw05_export.MANIFEST_BINDING_PLACEHOLDER
+    image = build_synthetic_pe64(["kernel32.dll"], rdata_tail=binding)
+    pos = image.index(binding) + 8
+    payload = b'{"manifest":"final"}'
+    for frozen in (False, True):
+        sealed = nw05_export._bind_specialized_manifest(image, payload, frozen=frozen)
+        observed = hashlib.sha256(payload).digest() if frozen else payload
+        assert sealed == image[:pos] + struct.pack("<Q", nw05_export._manifest_fnv64(observed)) + image[pos+8:]
+        assert nw05_export._pe_runtime_dependencies(sealed) == ["kernel32"]
+        with pytest.raises(nw05_export.ExportError, match="missing or duplicate"):
+            nw05_export._bind_specialized_manifest(sealed, payload, frozen=frozen)
+    for invalid in (build_synthetic_pe64(["kernel32.dll"]),
+                    build_synthetic_pe64(["kernel32.dll"], rdata_tail=binding * 2)):
+        with pytest.raises(nw05_export.ExportError, match="missing or duplicate"):
+            nw05_export._bind_specialized_manifest(invalid, payload, frozen=False)
+    # Reject records in non-loaded padding or executable/writable sections.
+    section_header = 0x80 + 24 + 240 + 40
+    for flag in (0x60000040, 0xC0000040):
+        invalid = bytearray(image)
+        struct.pack_into("<I", invalid, section_header + 36, flag)
+        with pytest.raises(nw05_export.ExportError, match="read-only data"):
+            nw05_export._bind_specialized_manifest(bytes(invalid), payload, frozen=False)
+    invalid = bytearray(image)
+    struct.pack_into("<I", invalid, section_header + 8, 1)
+    with pytest.raises(nw05_export.ExportError, match="missing or duplicate"):
+        nw05_export._bind_specialized_manifest(bytes(invalid), payload, frozen=False)
+    for offset in (64, 112 + 8 * 4):
+        invalid = bytearray(image)
+        struct.pack_into("<I", invalid, 0x80 + 24 + offset, 1)
+        with pytest.raises(nw05_export.ExportError, match="checksummed|signed"):
+            nw05_export._bind_specialized_manifest(bytes(invalid), payload, frozen=False)
+    assert "expected_manifest_hash == 0" in source and "const volatile" in source
+
+
+    # A package-host preview must compile the real graph path, not link or
+    # embed an independent executable. Keep this in the existing reviewed
+    # inventory node; synthetic DXIL is only a portable regression fixture.
+    import tempfile
+    from nw08_preview import RuntimePackageExporter
+    from unittest.mock import patch
+    with tempfile.TemporaryDirectory() as raw:
+        root = Path(raw)
+        template = root / "template.exe"
+        template.write_bytes(image)
+        dxc = _make_dxc(root / "toolchain")
+        document = nw03.load_graph(PROCEDURAL)
+        with patch.object(nw05_export, "_build_specialized_player",
+                          side_effect=AssertionError("package-host reached linker")):
+            bundle = RuntimePackageExporter(
+                mode="package-host", player_template=str(template),
+                dxc_executable=str(dxc), allow_test_payloads=True,
+            ).export(document, root / "preview", width=96, height=48)
+        assert bundle.package_path.is_file()
+        assert bundle.executable_path is None
+        assert bundle.export_report["artifact_purpose"] == "package-host-preview"
+        assert not list((root / "preview").rglob("*.exe"))
+        ordinary = _export(root, dxc=dxc)
+        assert ordinary.artifacts[nwp.COMMON_PROFILE_ID].executable_bytes is not None
+        assert "artifact_purpose" not in ordinary.report
 
 
 def test_specialized_runtime_flags_follow_reachable_texture_implementation() -> None:
@@ -1694,6 +1757,18 @@ def test_specialized_player_inherits_native_reader_configuration(tmp_path, monke
     passed = [arg for arg in calls[0] if arg.startswith("-DNW13_NATIVE_UHD_READER=")]
     assert passed == ["-DNW13_NATIVE_UHD_READER=" + effective_reader]
     assert len(calls) == 2
+    assert "-DNW_CI_FAST_BUILD=OFF" in calls[0]
+    if reader == "ON":
+        cache.write_text(cache.read_text(encoding="utf-8") + "NW_CI_FAST_BUILD:BOOL=ON\n", encoding="utf-8")
+        calls.clear()
+        with pytest.raises(nw05_export.ExportError, match="nonshipping functional"):
+            nw05_export._build_specialized_player(template, "// source\n", {}, nwp.COMMON_PROFILE_ID)
+        assert calls == []
+        with nw05_export.ci_functional_build():
+            nw05_export._build_specialized_player(template, "// source\n", {}, nwp.COMMON_PROFILE_ID)
+        assert "-DNW_CI_FAST_BUILD=ON" in calls[0]
+        with pytest.raises(nw05_export.ExportError, match="nonshipping functional"):
+            nw05_export._build_specialized_player(template, "// source\n", {}, nwp.COMMON_PROFILE_ID)
 
 
 @pytest.mark.parametrize("reader", ["ON", "OFF"])

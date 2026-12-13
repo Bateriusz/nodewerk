@@ -26,6 +26,13 @@ option(NW_ENABLE_UNSAFE_SECTION_MERGE_EXPERIMENT
     "Explicit opt-in compact experiment testing /MERGE:.rdata=.text and /ALIGN:16 with /guard:cf and /CETCOMPAT retained"
     OFF)
 
+option(NW_CI_FAST_BUILD
+    "Nonshipping neutral CI witnesses: retain release semantics and hardening, omit LTO"
+    OFF)
+if(NW_CI_FAST_BUILD AND NOT NW_BUILD_PROFILE STREQUAL "release")
+    message(FATAL_ERROR "NW_CI_FAST_BUILD is a separate release-semantics test configuration")
+endif()
+
 option(NW_USE_INBOX_UCRT
     "Link release players to the Windows inbox UCRT while keeping the MSVC C++/compiler runtime static"
     OFF)
@@ -128,7 +135,14 @@ function(nw_apply_player_profile target_name)
             target_compile_options(${target_name} PRIVATE /O1 /Os)
             target_compile_definitions(${target_name} PRIVATE
                 NW_CRT_LINKAGE_STATIC=1)
-            if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+            if(NW_CI_FAST_BUILD)
+                if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+                    target_compile_options(${target_name} PRIVATE -fno-lto)
+                else()
+                    target_compile_options(${target_name} PRIVATE /GL-)
+                    target_link_options(${target_name} PRIVATE /LTCG:OFF)
+                endif()
+            elseif(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
                 target_compile_options(${target_name} PRIVATE -flto=thin)
             else()
                 target_compile_options(${target_name} PRIVATE /GL)
@@ -182,6 +196,48 @@ function(nw_apply_player_profile target_name)
                     /NODEFAULTLIB
                     /ENTRY:mainCRTStartup
                 )
+            endif()
+        endif()
+        # Ninja already schedules independent link targets. Only an explicitly
+        # isolated single-target owner may consume its whole child budget;
+        # multi-target builds use one backend slot to avoid nested CPU multiplication.
+        if("$ENV{GITHUB_ACTIONS}" STREQUAL "true")
+            set(_nw_link_threads 1)
+            if(target_name STREQUAL "nw05_generated_player" AND DEFINED NW_CI_SPECIALIZED_LINK_THREADS)
+                if(NOT NW_CI_SPECIALIZED_LINK_THREADS MATCHES "^[1-9][0-9]*$")
+                    message(FATAL_ERROR "invalid specialized link CPU budget")
+                endif()
+                set(_nw_link_threads "${NW_CI_SPECIALIZED_LINK_THREADS}")
+            endif()
+            if(DEFINED NW_CI_SINGLE_LINK_TARGET AND "${target_name}" STREQUAL "${NW_CI_SINGLE_LINK_TARGET}")
+                if(NOT target_name MATCHES "^(nw_film_player|nw_procedural_image_player|nw_package_player_fixture)$"
+                   OR NOT DEFINED NW_CI_SINGLE_LINK_THREADS
+                   OR NOT NW_CI_SINGLE_LINK_THREADS MATCHES "^[1-9][0-9]*$")
+                    message(FATAL_ERROR "invalid isolated single-target link budget")
+                endif()
+                set(_nw_link_threads "${NW_CI_SINGLE_LINK_THREADS}")
+            endif()
+            if(DEFINED ENV{NW_CI_CPU_SLOTS} AND _nw_link_threads GREATER "$ENV{NW_CI_CPU_SLOTS}")
+                message(FATAL_ERROR "link budget exceeds assigned child CPU slots")
+            endif()
+            if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+                target_link_options(${target_name} PRIVATE /TIME)
+                if(NOT NW_CI_FAST_BUILD AND NOT NW_BUILD_PROFILE STREQUAL "dev")
+                    # MSVC accepts 1..8 code-generation threads.
+                    if(_nw_link_threads GREATER 8)
+                        set(_nw_link_threads 8)
+                    endif()
+                    target_link_options(${target_name} PRIVATE "/CGTHREADS:${_nw_link_threads}")
+                endif()
+            elseif(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+                target_link_options(${target_name} PRIVATE "/threads:${_nw_link_threads}")
+                if(NW_BUILD_PROFILE STREQUAL "release" AND NOT NW_CI_FAST_BUILD)
+                    # Never share across independent roots or untrusted runs.
+                    target_link_options(${target_name} PRIVATE
+                        "/opt:lldltojobs=${_nw_link_threads}"
+                        "/lldltocache:${CMAKE_CURRENT_BINARY_DIR}/thinlto-cache"
+                        "/lldltocachepolicy:cache_size_bytes=512m")
+                endif()
             endif()
         endif()
     else()

@@ -246,7 +246,7 @@ def test_windows_validation_workflow_builds_template_and_records_checks() -> Non
     )
     template_build = workflow.index(
         "cmake --build --preset nw07-release "
-        "--target nw_procedural_image_player"
+        "--target nw_procedural_image_player @additionalTargets"
     )
     case_export = workflow.index("tools/nw08a_presentation_cases.py")
     shared_proof = workflow.index("tools/canonical_export_reproducibility.py")
@@ -261,6 +261,9 @@ def test_windows_validation_workflow_builds_template_and_records_checks() -> Non
     )
     fixture_configure = workflow.index("cmake -S . -B \"build/nw08a-$mode\"")
     assert toolchain < fixture_configure < case_export
+    owner = workflow.split("\n  windows-authoring:\n", 1)[1].split("\n  windows-authoring-compact:\n", 1)[0]
+    assert owner.index("Build generic and frozen package-player fixtures") < owner.index("Locate authenticated release-template")
+    assert owner.index("Install authenticated release inputs") < owner.index("Export and decode presentation packages")
     assert '"-DCMAKE_TOOLCHAIN_FILE=$toolchain"' in workflow
     assert "-DNW_USE_INBOX_UCRT=ON" in workflow
     assert "NW_PLAYER_FROZEN_SPECIALIZATION" in workflow

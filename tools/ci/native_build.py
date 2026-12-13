@@ -6,11 +6,12 @@ from pathlib import Path
 from threading import Event
 import hashlib
 import os
+import shutil
 import subprocess
 
-from ci import release_inputs
+from ci import release_inputs, runner_budget
 from ci.profiling import stage
-from nw03_compiler import verified_parallel_digest_helper
+from nw03_compiler import verified_parallel_digest_helper, _ci_shared_digest_binary
 import nw05_export
 
 
@@ -52,6 +53,17 @@ def build_pinned_digest_helper(repo, template, dxc, private_root, *, reference=N
             if hashlib.file_digest(stream, "sha256").hexdigest() != expected["tools"][key]:
                 raise ValueError(f"private NW-02 helper {key} disagrees with the verified release tools")
 
+    # The producer's pinned helper has already passed source, payload and
+    # local toolchain authentication. Preserve the private root and the
+    # verified_parallel_digest_helper golden-vector/hash checks on each consumer.
+    shared = _ci_shared_digest_binary()
+    if shared is not None:
+        executable = private_root / "nw_graph_cli.exe"
+        shutil.copyfile(shared, executable)
+        if hashlib.sha256(executable.read_bytes()).hexdigest() != os.environ["NW_CI_SHARED_DIGEST_SHA256"]:
+            raise ValueError("shared graph digest copy changed")
+        return executable
+
     # The tracked MSVC toolchain file resolves cl/link by name. Give it only the
     # already approved directories as the higher-priority candidates, and
     # verify the effective CMake settings / executables again before linking.
@@ -65,7 +77,7 @@ def build_pinned_digest_helper(repo, template, dxc, private_root, *, reference=N
     if release_inputs.configuration(build) != expected:
         raise ValueError("private NW-02 helper configuration disagrees with the verified release template")
     subprocess.run([str(cmake), "--build", str(build), "--target", "nw_graph_cli", "--parallel",
-                    str(nw05_export.CI_NATIVE_BUILD_JOBS)],
+                    str(runner_budget.build_slots())],
                    cwd=private_root, env=env, check=True, timeout=240)
     return build / "nw_graph_cli.exe"
 
@@ -80,8 +92,10 @@ def pinned_digest_helper(repo, template, dxc, *, temporary_root=None, reference=
 
 
 @contextmanager
-def controlled_exports(repo, template, dxc, helper_stage, *, build_jobs=nw05_export.CI_NATIVE_BUILD_JOBS):
-    """Use the same verified helper and child job cap for either benchmark mode."""
+def controlled_exports(repo, template, dxc, helper_stage, *, build_jobs=None):
+    """Use the verified helper and a detected or explicitly admitted child job cap."""
+    if build_jobs is None:
+        build_jobs = runner_budget.build_slots()
     with ExitStack() as stack:
         # Record helper admission without including the export workload in
         # its timing. Verification/cleanup still binds the entire scope.

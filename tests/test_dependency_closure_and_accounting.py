@@ -129,6 +129,7 @@ def build_synthetic_pe64(
     pdb_guid: bytes = bytes(range(1, 17)),
     pdb_age: int = 1,
     delay_imported_dlls: list[str] | None = None,
+    rdata_tail: bytes = b"",
 ) -> bytes:
     """Construct a minimal valid PE32+ (x64) binary image with the specified import table."""
     pe_offset = 0x80
@@ -208,6 +209,11 @@ def build_synthetic_pe64(
             )
         current_str_off = delay_name_cursor
 
+    if rdata_tail:
+        current_str_off = (current_str_off + 7) & ~7
+        assert current_str_off + len(rdata_tail) <= rdata_raw_size
+        rdata_buf[current_str_off:current_str_off + len(rdata_tail)] = rdata_tail
+        current_str_off += len(rdata_tail)
     image = bytearray(rdata_raw_ptr + rdata_raw_size)
     image[0:2] = b"MZ"
     struct.pack_into("<I", image, 0x3C, pe_offset)

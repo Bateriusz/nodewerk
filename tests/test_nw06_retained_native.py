@@ -86,26 +86,25 @@ def test_retained_native_stage_remains_selected_after_unrelated_diagnostic_failu
              if step.startswith("name: Observe the retained Debris house and fragment receiver\n")]
     [condition]=re.findall(r"(?m)^      if: (.+(?:\n        .+)*)",stage)
     assert "!cancelled()" in condition
+    assert "inputs.source != ''" in condition
+    assert "!contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs)" in condition
+    assert '"windows-native-raster-base":' in condition
     assert "release_samples['debris-village-study']" in condition
     continued=re.findall(r"(?m)^      continue-on-error: (.+)$",stage)
     assert continued in ([],["false"])
     assert "--reader-receipt" in stage and "--expected-revision" in stage
-    assert "--geometry-pair" in stage and "timeout-minutes: 12" in stage
+    assert "--geometry-pair" not in stage and "timeout-minutes: 12" in stage
     assert "--persistence" not in stage
 
-    def selected(path, *, cancelled=False):
-        plan = product_plan.make("pull_request", [path], "a"*40, "b"*40, "c"*40)
-        expression = condition.removeprefix(">-").strip()
-        expression = expression.replace("!cancelled()", str(not cancelled))
-        expression = expression.replace("fromJSON(needs.plan.outputs.plan).groups.core", str(plan["groups"]["core"]))
-        expression = expression.replace("fromJSON(needs.plan.outputs.plan).release_samples['debris-village-study']",
-                                        str("debris-village-study" in plan["release_samples"]))
-        assert all(term.strip() in {"True", "False"} for term in expression.split("&&"))
-        return plan["jobs"]["windows-native-proofs"] and all(term.strip() == "True" for term in expression.split("&&"))
+    def selected(path):
+        plan = product_plan.make("pull_request", [path], "a"*40, "b"*40, "c"*40, legacy_demo=True)
+        return (plan["jobs"]["windows-native-proofs"] and plan["groups"]["core"]
+                and "debris-village-study" in plan["release_samples"])
 
     for path in ("tools/ci/debris_retained_geometry.py", "tools/ci/debris_retained_geometry_reference.py"):
         assert selected(path)
-        assert not selected(path, cancelled=True)
+        current = product_plan.make("pull_request", [path], "a"*40, "b"*40, "c"*40)
+        assert current["retained_geometry_pair"] and "debris-village-study" not in current["release_samples"]
     assert not selected("README.md")
     assert not selected("samples/theta/theta.nwgraph")
 

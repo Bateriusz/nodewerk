@@ -57,7 +57,10 @@ silently become a requirement on a new path.
   actual job responsibility, coverage and delivery. The
   [physical validation playbook](physical-validation-playbook.md) owns
   trustworthy hardware handoff. This process neither overrides those policies
-  nor adds CI jobs. Historical exact reference-package evidence stays pinned.
+  nor adds CI jobs. These contracts govern engine-only hosted integration,
+  explicit demo qualification, adaptive allocation, scheduling, shared builds
+  and deadline/diagnostic policy. Historical exact reference-package evidence
+  stays pinned.
 
 ## Classify the work
 
@@ -190,39 +193,63 @@ All existing design, review, validation, adoption and merge gates still apply.
 
 ### Development and qualification cadence
 
-The [CI responsibility matrix](ci-routing.md) separates the editing loop from
-integration and delivery. A normal PR update runs the real compiler, player
-and Studio build in **PR Build**. Its `pr-build` result is a buildability
-observation, not a substitute for functional tests, independent review or
-integration qualification. Authors use the manual focused-test workflow for
-the existing tests relevant to the current increment. The selection and exact
-source are evidence; no task-specific workflow file needs to survive the PR.
+The [CI responsibility matrix](ci-routing.md) separates fast editing feedback,
+engine integration, demo reproduction, shipping and physical acceptance.
+Ordinary PR updates run **PR Build** for compiler, player and Studio.
+Use existing manual focused tests for the current increment; selectors and
+exact source are evidence, not a reason to create a per-task workflow.
 
-Once the candidate is ready for its applicable integration scope, the
-coordinator requests it by the explicit draft-to-**Ready for review** transition.
-`ci.yml` then evaluates the actual synthetic merge and returns the existing
-required **ci-verdict**. A PR opened directly as ready still needs this explicit
-transition. A subsequent relevant source or base change invalidates stale
-qualification; request the changed candidate again by returning to draft and
-ready. Labels never start integration, and manual/scheduled regressions provide
-their own evidence rather than replacing the PR-associated check. The
-integration decision still verifies exact head/base/tested merge/tree, run and
-attempt immediately before merging.
+The coordinator requests integration by an explicit draft-to-**Ready for
+review** transition. Only the exact synthetic-merge **ci-verdict** qualifies
+that PR. A PR opened directly as ready still needs the transition. A relevant
+head/base change requires fresh qualification. Labels never trigger integration;
+manual/scheduled results, diagnostics, a fast build and performance reports
+cannot replace it. Verify exact head/base/tested merge/tree/run/attempt before
+integration. Candidate dispatches authenticate the current open same-repository
+PR, base main, branch and full source SHA before executing code or restoring
+cache; never dispatch on main and replace its checkout with PR code.
 
-Diagnostics, qualification material and RTX bundles use their dedicated manual
-workflows and retain their distinct claim boundaries. Candidate execution runs
-under the exact selected PR branch, with an authenticated current open
-same-repository PR, base main and read-only access. It must not be a main
-dispatch that swaps in unreviewed PR code. A prepared bundle does not establish
-physical acceptance or supply a missing integration result. After integration,
-the production workflow builds the current main and publishes each verified
-demo with FHD, QHD and UHD; it does not qualify a PR retrospectively.
+Hosted integration owns the full collected test inventory, the complete
+mandatory engine complement and selected independent native/runtime and
+artifact-integrity predicates. It must not exercise individual authored demo
+fidelity, original-source reference comparisons, repeated full-film readbacks
+or production-specific performance investigations. During demo reproduction
+and requalification, use existing explicit routes, and use eligible physical
+RTX evidence for visual/audio/performance claims. Retire demo-specific
+qualification from ordinary CI; extract reusable positive/negative engine
+predicates. New tests are mandatory unless explicitly reviewed and classified
+as on-demand demo validation. The owner-approved retirement in the
+[demo lifecycle](ci/design-contract.md#demo-validation-lifecycle--owner-policy)
+needs no substitute hosted demo render. Moving a reusable engine obligation
+still requires reviewed equivalent evidence. Do not silently drop coverage
+or rewrite a prior failure.
 
-The cadence change preserves the full portable inventory, existing selected
-native and runtime checks and outstanding physical gates. A further transfer
-of a test obligation requires the existing reviewed replacement procedure.
-Report time to build feedback, explicit integration time and production
-availability separately, with actual source, scope, cache and runner costs.
+Main Production owns the complete current-main shipping catalog and
+independently verified FHD/QHD/UHD artifacts, not demo visual qualification.
+An exported artifact or prepared hardware bundle does not establish hardware
+acceptance. Preserve historical redelivery contracts and exact receipt identity.
+
+CI and workflow changes follow the high-risk route. Before implementation,
+the author and coordinator audit the existing graph, affected ownership,
+recurrent failure classes, actual phase timings, redundant setup/build/link/
+test/transfer work and the critical path. Prefer existing generic workflow,
+harness and evidence definitions. Design the coherent target graph, with
+independent work parallelized, true dependencies retained, effective CPU/RAM
+detected per runner, bounded nested work and independent phase/job deadlines.
+Do not add another permanent experiment, diagnostic workflow or job merely
+to observe one task; use existing scoped dispatches and attempt reports.
+A new required job or duplicated proof needs a named distinct engine claim,
+a reason existing owners cannot supply it, measured cost and review.
+
+Review the [design contract](ci/design-contract.md) and complete the
+[preflight](ci/preflight.md) before qualification. Record live console phase
+start/end/failure attribution and actual deadlines, not only an outer timeout
+or post-run artifact. Diagnose first failures from existing evidence; never
+raise a shipping timeout, reduce the engine predicate or rerun unchanged
+red CI to hide a failure. Compare actual queue-inclusive critical path,
+runner-minutes, setup/cache, CPU/RAM and stage times on comparable attempts.
+Report build feedback, integration and production availability separately.
+Static inspection is not hosted qualification or measured speedup.
 Adoption follows the [same final-revision rule](#adoption-and-applicability).
 
 ## Coordinator decision before full high-risk implementation

@@ -74,13 +74,13 @@ def remaining(limit):
     return seconds
 
 
-def command(args, *, cwd, log, timeout=360):
+def command(args, *, cwd, log, timeout=360, env=None):
     """Keep the actual command and both output streams, including failures."""
     with Path(log).open("w", encoding="utf-8") as out:
         out.write(json.dumps([str(a) for a in args]) + "\n")
         out.flush()
         result = subprocess.run([str(a) for a in args], cwd=cwd, stdout=out,
-                                stderr=subprocess.STDOUT, timeout=remaining(timeout), check=False)
+                                stderr=subprocess.STDOUT, timeout=remaining(timeout), check=False, env=env)
     need(result.returncode == 0, f"command failed ({result.returncode}); see {Path(log).name}")
 
 
@@ -132,8 +132,13 @@ def toolchain(repo, bootstrap_path, dxc, revision):
             "identity_rules_sha256": digest(repo / "tools/nw01/tool-version-identities.json")}
 
 
-def build_reader(repo, runtime, output, identity):
-    """Reuse root-generated shaders; build the stock authoring overlay only."""
+def reader_build_command(build, build_slots):
+    need(type(build_slots) is int and build_slots > 0, "invalid reader build CPU budget")
+    return ["cmake", "--build", build, "--target", "nodewerk-studio-preview", "--parallel", str(build_slots)]
+
+
+def build_reader(repo, runtime, output, identity, *, build_slots=2):
+    """Reuse root-generated shaders; legacy qualification defaults to two slots."""
     for name in ("compute_fixture_dxil.h", "display_fixture_dxil.h"):
         need((runtime / "shaders/generated" / name).is_file(), "existing runtime header missing: " + name)
     build = output.parent / (output.name + "-reader-build")
@@ -143,7 +148,7 @@ def build_reader(repo, runtime, output, identity):
              "-DCMAKE_TOOLCHAIN_FILE=" + str(repo / "cmake/toolchains/clang-cl-x64.cmake"),
              "-DNW_STUDIO_ROOT=" + str(repo), "-DNW_STUDIO_RUNTIME_BUILD_DIR=" + str(runtime)],
             cwd=repo, log=output / "reader-configure.log", timeout=180)
-    command(["cmake", "--build", build, "--target", "nodewerk-studio-preview", "--parallel", "2"],
+    command(reader_build_command(build, build_slots),
             cwd=repo, log=output / "reader-build.log", timeout=180)
     compiler_files = list((build / "CMakeFiles").glob("*/CMakeCXXCompiler.cmake"))
     need(len(compiler_files) == 1, "ambiguous configured compiler metadata")
