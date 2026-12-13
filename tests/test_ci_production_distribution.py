@@ -966,3 +966,30 @@ def test_linux_sampled_budget_charges_concurrent_active_replay(tmp_path, monkeyp
     assert check_sampled_usage([a, b]) == 0
     with pytest.raises(ValueError, match="three-profile verification budget exceeded"):
         shipping._collect_profile_replay({}, {"name": "QHD"}, {"seconds": 551}, 550)
+
+
+def test_linux_owned_production_shared_replay_exhaustion_cancels_active_groups(tmp_path):
+    if sys.platform != "linux":
+        pytest.skip("actual Linux process group contract")
+    import time
+    from ci.linux_owned import Command, LinuxOwner
+    from retained_sampling_shader_verify import check_sampled_usage
+    accounts = [tmp_path / (name + ".json") for name in ("FHD", "QHD")]
+    marker = tmp_path / "queued"
+    published = tmp_path / "published"
+    writer = ("import json,pathlib,sys,time; p=pathlib.Path(sys.argv[1]); "
+              "tmp=p.with_suffix('.pending'); "
+              "tmp.write_text(json.dumps({'start':time.monotonic(),'end':None})); "
+              "tmp.replace(p); time.sleep(60)")
+    def command(name, code, path):
+        return Command(name, [sys.executable, "-c", code, str(path)], tmp_path, dict(os.environ), 5)
+    started = time.monotonic()
+    with pytest.raises(ValueError, match="three-profile verification budget exceeded"):
+        LinuxOwner(8, 2).run([
+            command("FHD", writer, accounts[0]), command("QHD", writer, accounts[1]),
+            command("UHD", "import pathlib,sys; pathlib.Path(sys.argv[1]).touch()", marker)
+        ], workers=2, check=lambda: check_sampled_usage(accounts, allowance=0.5))
+        published.touch()
+    assert time.monotonic() - started < 8
+    assert all(path.exists() for path in accounts)
+    assert not marker.exists() and not published.exists()

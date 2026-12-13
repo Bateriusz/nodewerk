@@ -29,3 +29,34 @@ def test_private_focused_worker_scratch(tmp_path):
     marker = tmp_path / "private.txt"
     marker.write_text("focused-private", encoding="utf-8")
     assert marker.read_text(encoding="utf-8") == "focused-private"
+
+
+def test_explicit_owned_provisioning_failure_retires_nested_windows_children(tmp_path):
+    """Real process control through the provisioning scheduler; no tool installation."""
+    import time
+    import pytest
+    from ci import runner_budget, windows_provision
+    if sys.platform != "win32" or os.environ.get("GITHUB_ACTIONS") != "true":
+        raise ValueError("select this node in Windows PR Focused Tests")
+    # Keep the target intentionally finite even if the owner fails.
+    ready = tmp_path / "child"
+    queued = tmp_path / "queued"
+    stalled = ("import pathlib,subprocess,sys,time; "
+               "p=subprocess.Popen([sys.executable,'-c','import time; time.sleep(60)']); "
+               "pathlib.Path(sys.argv[1]).write_text(str(p.pid)); time.sleep(60)")
+    failed = ("import pathlib,sys,time; p=pathlib.Path(sys.argv[1]); "
+              "exec('while not p.exists():\\n time.sleep(.01)'); sys.exit(7)")
+    def command(name, source, path):
+        return name, [sys.executable, "-I", "-S", "-c", source, str(path)]
+    owner = runner_budget.OwnedBuilds(20, 15, 15, 5)
+    # This explicit negative requires two owned commands, not two pytest workers.
+    report = windows_provision.provision_commands([
+        command("stalled", stalled, ready), command("failed", failed, ready),
+        command("queued", "import pathlib,sys; pathlib.Path(sys.argv[1]).touch()", queued)
+    ], cwd=tmp_path, total=2, owner=owner)
+    assert [arm.status for arm in report.arms] == ["cancelled", "failed", "not-started"]
+    assert ready.exists() and not queued.exists()
+    assert report.arms[0].error.result.safe_to_release
+    assert report.arms[1].error.result.safe_to_release
+    with pytest.raises(RuntimeError, match="command exited 7"):
+        report.require_success()

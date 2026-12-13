@@ -549,15 +549,24 @@ def test_changed_and_cross_shard_harness_serial_fallback_executes(tmp_path, monk
     monkeypatch.delenv("NW_HARNESS_BEHAVIOR_TESTS", raising=False)
     monkeypatch.chdir(tmp_path)
     identity = {"role": "focused-tests", "base_sha": "a" * 40}
-    for i, selection in enumerate(([first], [first, second])):
-        if i:
-            changed.clear()
-            monkeypatch.setenv("NW_HARNESS_BEHAVIOR_TESTS", "previous")
-        assert dev.focused_workload(tmp_path, identity, selection, "windows") == "native-serial"
-        out = tmp_path / str(i)
-        assert dev.focused(selection, out, identity, tmp_path) == 0
-        result = json.loads((out / "focused-receipt.json").read_text())
-        assert sorted(result["collected"]) == sorted(selection)
-        assert all(row["call"] == "passed" for row in result["results"].values())
-        assert "actual_workers" not in result
-        assert os.environ.get("NW_HARNESS_BEHAVIOR_TESTS") == ("previous" if i else None)
+    # The outer portable collector may already have imported the real harness.
+    # Isolate this nested synthetic collection without changing production pytest.
+    module_name = "test_nw01_windows_harness"
+    original_module = sys.modules.pop(module_name, None)
+    try:
+        for i, selection in enumerate(([first], [first, second])):
+            if i:
+                changed.clear()
+                monkeypatch.setenv("NW_HARNESS_BEHAVIOR_TESTS", "previous")
+            assert dev.focused_workload(tmp_path, identity, selection, "windows") == "native-serial"
+            out = tmp_path / str(i)
+            assert dev.focused(selection, out, identity, tmp_path) == 0
+            result = json.loads((out / "focused-receipt.json").read_text())
+            assert sorted(result["collected"]) == sorted(selection)
+            assert all(row["call"] == "passed" for row in result["results"].values())
+            assert "actual_workers" not in result
+            assert os.environ.get("NW_HARNESS_BEHAVIOR_TESTS") == ("previous" if i else None)
+    finally:
+        sys.modules.pop(module_name, None)
+        if original_module is not None:
+            sys.modules[module_name] = original_module
