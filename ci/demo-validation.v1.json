@@ -81,7 +81,8 @@
     "tests/test_nw17_common_witness.py::test_unchanged_audio_data_does_not_excuse_foreign_cue_table": "Exact stock Hotel Corridor/Latchkey delivery, source or pixel qualification; the neutral engine fixture owns native UHD admission and reconstruction ABI. Explicit production verification remains available.",
     "tests/test_nw06_retained_film.py::test_actual_master_appends_after_original_sixteen_cues_and_extends_both_score_hashes": "Authored Debris exact cue chronology, original score hashes and complete master inventory; reproduction qualification only.",
     "tests/test_nw06_retained_film.py::test_actual_master_retained_roles_are_relocated_and_owned_by_terminal_source": "Authored Debris exact terminal retained bank counts, shader occurrences and source binding; neutral mixed-bank ownership and source replay remain mandatory.",
-    "tests/test_nw06_retained_film.py::test_actual_master_rejects_stale_draw_upload_and_wrong_light_shadow_face": "Authored Debris complete master mutation controls; corresponding stale-table and cross-light shadow descriptor negatives run on neutral retained v2 fixtures in both readers."
+    "tests/test_nw06_retained_film.py::test_actual_master_rejects_stale_draw_upload_and_wrong_light_shadow_face": "Authored Debris complete master mutation controls; corresponding stale-table and cross-light shadow descriptor negatives run on neutral retained v2 fixtures in both readers.",
+    "tests/test_nw06_groups_source.py::test_exact_source_group_inputs_and_identity": "Theta final project branches 586 and 585, authenticated project inputs, ordered source transforms and source-only controls."
   },
   "nodes": {
     "tests/test_nw06_raster_lighting.py::test_native_legacy_point_and_instanced_directional_digests_are_unchanged[samples/candytron-opening/bunt.nwgraph-7277003fe7d16384644ac964ee58d3d2320d85c445b050b2eab2b8350e5f7be9]": "Frozen actual Candytron/Bunt source digests; preserve the neutral procedural_scene case.",
@@ -129,6 +130,7 @@
     "tests/test_ci_projection_native.py::test_current_companion_stages_real_names_and_preserves_historical_authority",
     "tests/test_ci_projection_native.py::test_source_white_witness_preserves_every_other_role_and_rejects_spatial_change",
     "tests/test_ci_projection_native.py::test_source_whole_period_clock_and_wrong_compiled_role_controls",
+    "tests/test_nw06_groups_source.py::test_exact_source_group_inputs_and_identity",
     "tests/test_nw06_raster_lighting.py::test_native_legacy_point_and_instanced_directional_digests_are_unchanged[samples/candytron-opening/bunt.nwgraph-7277003fe7d16384644ac964ee58d3d2320d85c445b050b2eab2b8350e5f7be9]",
     "tests/test_nw06_raster_lighting.py::test_native_legacy_point_and_instanced_directional_digests_are_unchanged[samples/candytron/start004.nwgraph-de198a6bc1a716c42278d5d7c71a8400b97c9cc540a05f225c632b0e05f86dfb]",
     "tests/test_nw06_raster_spatial_source.py::test_real_dxc_current_candytron_profiles_bind_actual_source[1080p-extent0]",

@@ -26,10 +26,15 @@ import release_sample_delivery as delivery
 from test_nw06_raster_package import encode_invalid
 from test_nw06_retained_film import structural_program
 from test_nw06_retained_two_light_source_native import native_helper, native, save_source
-from test_nw06_retained_two_light_wire import native_reader, roundtrip
-from test_nw06_retained_wire import standalone
+from test_nw06_retained_two_light_wire import roundtrip
+from test_nw06_retained_wire import standalone, retained_public_reader
 
 GRAPHS = ROOT / "fixtures/graphs/channels15"
+
+
+@pytest.fixture(autouse=True)
+def require_canonical_identity(monkeypatch):
+    monkeypatch.delenv("NODEWERK_NW03_TEST_DIGEST", raising=False)
 
 
 def document(mask=None, name="neutral-two-group"):
@@ -183,17 +188,17 @@ def mutate(model):
     yield "duplicate shadow clear", replace(model, frame=frame)
 
 
-def test_same_resealed_bytes_through_both_readers(native_reader, tmp_path, monkeypatch):
+def test_same_resealed_bytes_through_both_readers(retained_public_reader, tmp_path, monkeypatch):
     for mask in range(4):
         model = standalone(document=document(mask))
-        roundtrip(native_reader, model, tmp_path)
+        roundtrip(retained_public_reader, model, tmp_path)
         for label, bad in mutate(model):
             raw = encode_invalid(bad, monkeypatch)
             ok, diagnostics = wire.validate_package_bytes(raw)
             assert not ok and diagnostics, label
             source = tmp_path / "invalid.nwp"
             source.write_bytes(raw)
-            check = subprocess.run([str(native_reader), str(source), str(tmp_path / "unexpected.nwp"), "roundtrip"],
+            check = subprocess.run([str(retained_public_reader), str(source), str(tmp_path / "unexpected.nwp"), "roundtrip"],
                                    capture_output=True, timeout=20)
             assert check.returncode == 3, (mask, label, check.stderr)
 
@@ -258,7 +263,7 @@ def test_linker_keeps_private_group_owners_and_reuses_return_body(tmp_path, exte
     encoded = wire.encode_package(model)
     assert wire.encode_package(wire.decode_package(encoded, allow_dev=True)) == encoded
 
-def test_group_and_source8_banks_relocate_in_distinct_contexts(native_reader, tmp_path):
+def test_group_and_source8_banks_relocate_in_distinct_contexts(retained_public_reader, tmp_path):
     middle = compiler.load_graph(ROOT / "fixtures/nw06/retained-clothing/dual-receiver-fhd.nwgraph")
     middle.nodes["render"].version = "8.0.0"
     source, film, lowered, model = linked(tmp_path, middle, (1920,1080))
@@ -268,4 +273,4 @@ def test_group_and_source8_banks_relocate_in_distinct_contexts(native_reader, tm
     assert sorted(e["role"] for e in entries) == [1,1,2,3,3,3,3]
     assert entries == recipe.fingerprint_entries(model.parameters, model.root_signatures, model.initialization)
     delivery.check_raster_program(source, film, model, lowered)
-    roundtrip(native_reader, model, tmp_path)
+    roundtrip(retained_public_reader, model, tmp_path)

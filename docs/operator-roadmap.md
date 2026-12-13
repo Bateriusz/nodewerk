@@ -169,6 +169,16 @@ The next review pass should:
 The earlier NW-12A showcase continues to use its existing engine vocabulary.
 This roadmap expands NW-13 without making completion of NW-12A depend on it.
 
+## Retained cylinders and shared depth
+
+The [two-group receiver](nw06-retained-groups.md) covers a finite subset of
+the original cylinder and assembly workflow. An analytic Y-axis cylinder
+does not supply a tessellated seam or per-face UV projection. Assembly v3
+provides these for closed 3–32 sided rings. Two groups can move independently,
+choose separate images and shadow participation, and resolve depth before
+lighting. Additional actors, general deformation and full event timing remain
+outside this operator.
+
 ## Sources and reproducibility
 
 The historical inventory uses the existing Farbrausch submodule at

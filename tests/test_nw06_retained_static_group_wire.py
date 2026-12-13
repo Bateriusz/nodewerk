@@ -122,7 +122,7 @@ def test_static_group_wire_checks_frozen_rings_and_closed_role_context():
 def test_native_static_group_wire_matches_python_admission_and_frozen_ring_bits(tmp_path):
     cxx = shutil.which("c++") or shutil.which("clang++")
     if cxx is None or sys.platform == "win32":
-        return  # The Windows native harness owns the MSVC build.
+        pytest.skip("portable C++20 ring reader requires a non-Windows compiler")
     driver = tmp_path / "read_recipe.cpp"
     driver.write_text(r'''
 #include <fstream>
