@@ -8,16 +8,22 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import math
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
+import time
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
+from ci import bounded_build
 from ci.runner_budget import child_environment, hosted_build_slots, run_independent
+
+NW02_CAPTURE_LIMIT = 64 * 1024  # per structured stream; not a command lifetime
 NW11_TARGETS = (
     "nw11_capability_probe", "nw11_common_baseline", "nw11_common_analytic",
     "nw11_fallback_common", "nw11_fallback_analytic", "nw11_optional_mesh", "nw11_optional_ray",
@@ -68,10 +74,108 @@ def shared_digest_environment():
         raise ValueError("the verified current-source NW-02 digest helper is unavailable")
     source = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     digest = hashlib.sha256(binary.read_bytes()).hexdigest()
+    return _shared_digest_values(binary, digest, source)
+
+
+def _shared_digest_values(binary, digest, source):
     print(f"CI shared NW-02 digest helper source={source} sha256={digest}", flush=True)
     return {"NW_CI_SHARED_DIGEST_HELPER": str(binary),
             "NW_CI_SHARED_DIGEST_SHA256": digest,
             "NW_CI_SHARED_DIGEST_SOURCE": source}
+
+
+class _Nw02Predecessor:
+    """Explicit hosted admission only; never ambient or a new default."""
+
+    def __init__(self, work_seconds, cleanup_seconds, *, clock=time.monotonic):
+        if not all(math.isfinite(x) and x > 0 for x in (work_seconds, cleanup_seconds)):
+            raise ValueError("invalid explicit NW-02 predecessor bounds")
+        self.family = bounded_build.BuildFamily(clock=clock)
+        self.work_end = clock() + work_seconds
+        self.hard_end = self.work_end + cleanup_seconds
+        self.cleanup = cleanup_seconds
+        self.env = child_environment(1)
+
+    def call(self, phase, argv, *, cwd, timeout):
+        name = f"nw02-predecessor/{phase}"
+        start = self.family.clock()
+        window_end = min(self.work_end, start + timeout)
+        window = bounded_build.Window(window_end, window_end + self.cleanup,
+                                      self.hard_end, self.cleanup)
+        structured = phase not in {"compile", "link"}
+        output = [bytearray(), bytearray()]
+        overflow = [False, False]
+
+        def sink(stream, chunk):
+            if structured:
+                room = NW02_CAPTURE_LIMIT - len(output[stream])
+                output[stream].extend(chunk[:room])
+                overflow[stream] |= len(chunk) > room
+            else:
+                console = (sys.stdout, sys.stderr)[stream].buffer
+                console.write(chunk)
+                console.flush()
+
+        limit = max(0.0, window.work_end - start)
+        print(f"START CI {name} work={limit:.3f}s cleanup={self.cleanup:.3f}s", flush=True)
+        try:
+            result = bounded_build.run_command(
+                name, argv, cwd=cwd, env=self.env, family=self.family, window=window,
+                emit=lambda chunk: sink(0, chunk), emit_stderr=lambda chunk: sink(1, chunk))
+            if result.status != "succeeded" or not result.safe_to_release:
+                detail = result.primary.detail if result.primary is not None else result.status
+                errors = "; ".join(result.cleanup_faults)
+                raise ValueError(detail + (f"; secondary cleanup: {errors}" if errors else ""))
+            if any(overflow):
+                raise ValueError("NW-02 predecessor output exceeded its structured capture bound")
+            stdout, stderr = output if structured else (result.tail, result.stderr_tail)
+        except BaseException as exc:
+            self.family.fail(name, "owner-command", str(exc))
+            print(f"FAIL CI {name} elapsed={self.family.clock() - start:.3f}s", flush=True)
+            raise
+        print(f"RETIRED CI {name} exit={result.returncode} elapsed={self.family.clock() - start:.3f}s", flush=True)
+        return subprocess.CompletedProcess(argv, result.returncode, stdout.decode("utf-8", "replace"),
+                                           stderr.decode("utf-8", "replace"))
+
+    def verify_checkout(self, expected, stage):
+        source = self.call(f"source-{stage}", ["git", "rev-parse", "HEAD"], cwd=ROOT, timeout=30)
+        if source.returncode or source.stdout.strip() != expected:
+            raise ValueError("foreign exact revision for NW-02 predecessor")
+        tracked = self.call(f"tracked-{stage}", ["git", "diff", "--quiet", "--no-ext-diff", expected, "--"],
+                            cwd=ROOT, timeout=30)
+        if tracked.returncode:
+            raise ValueError("tracked NW-02 predecessor checkout differs from the planned revision")
+
+
+def _bounded_shared_digest_environment(scratch, bounds):
+    import nw03_compiler
+
+    source = os.environ.get("CI_REVISION", "")
+    if (os.environ.get("GITHUB_ACTIONS") != "true" or
+            os.environ.get("NW_CI_CURRENT_BUILD_SCHEDULE") != "true" or
+            not re.fullmatch(r"[a-f0-9]{40}", source)):
+        raise ValueError("bounded NW-02 predecessor requires the exact current hosted build route")
+    owner = _Nw02Predecessor(*bounds)
+    root = scratch.resolve(strict=True) / "nw02-predecessor"
+    began = owner.family.clock()
+    print("START CI nw02-predecessor", flush=True)
+    try:
+        owner.verify_checkout(source, "before")
+        binary, digest = nw03_compiler._prepare_hosted_windows_nw02_digest_binary(root, command=owner.call)
+        owner.verify_checkout(source, "after")
+        if (binary != root / "nw_graph_cli.exe" or binary.is_symlink() or not binary.is_file() or
+                hashlib.sha256(binary.read_bytes()).hexdigest() != digest):
+            raise ValueError("private NW-02 helper drifted before handoff")
+        if owner.family.clock() >= owner.work_end:
+            raise ValueError("NW-02 predecessor exhausted its work deadline before handoff")
+    except BaseException as exc:
+        owner.family.fail("nw02-predecessor", "handoff", str(exc))
+        print(f"FAIL CI nw02-predecessor elapsed={owner.family.clock() - began:.3f}s", flush=True)
+        # Never clean failed owned scratch or offer a helper to the worker pool.
+        # The enclosing runner owns its disposal, including unconfirmed retirement.
+        raise
+    print(f"END CI nw02-predecessor verified elapsed={owner.family.clock() - began:.3f}s", flush=True)
+    return _shared_digest_values(binary, digest, source)
 
 
 def nw11():
@@ -116,7 +220,7 @@ def package_fixtures():
                      for mode in ("generic", "frozen")], max_workers=2)
 
 
-def runtime_smoke(examples, dxc):
+def runtime_smoke(examples, dxc, *, helper_bounds=None):
     # All four pytest nodes run build-only with private scratch/build state.
     # Their named artifact destinations are distinct; the existing manifest,
     # payload seal and runtime consumer still check the complete bundle.
@@ -130,7 +234,8 @@ def runtime_smoke(examples, dxc):
     scratch.mkdir(exist_ok=False)
     staged = scratch / "examples"
     staged.mkdir()
-    shared = shared_digest_environment()
+    shared = (shared_digest_environment() if helper_bounds is None
+              else _bounded_shared_digest_environment(scratch, helper_bounds))
     import nw09_ci_examples
 
     def test(node, index, slots):
@@ -167,7 +272,11 @@ def main():
     parser.add_argument("--example", choices=("particles", "feedback"))
     parser.add_argument("--build-root", type=Path)
     parser.add_argument("--dxc")
+    parser.add_argument("--nw02-predecessor-window", type=float, nargs=2, metavar=("WORK_SECONDS", "CLEANUP_SECONDS"),
+                        help="explicit current-route NW-02 predecessor bounds; no default activation")
     args = parser.parse_args()
+    if args.nw02_predecessor_window is not None and args.recipe != "runtime-smoke":
+        parser.error("--nw02-predecessor-window applies to runtime-smoke only")
     if os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true":
         parser.error("independent build recipes require hosted Windows")
     if args.recipe == "nw11":
@@ -182,7 +291,7 @@ def main():
         if args.examples is None or not args.dxc:
             parser.error("runtime-smoke/engine-example require --examples and --dxc")
         if args.recipe == "runtime-smoke":
-            runtime_smoke(args.examples, args.dxc)
+            runtime_smoke(args.examples, args.dxc, helper_bounds=args.nw02_predecessor_window)
         else:
             if not args.example or not os.environ.get("NW_CI_SHARED_DIGEST_HELPER"):
                 parser.error("engine-example requires a named fixture and admitted shared digest helper")

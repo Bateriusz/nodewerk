@@ -1,15 +1,22 @@
 """Portable controls for the hosted build primitive (not Windows proof)."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from hashlib import sha256
 import io
 import os
 from pathlib import Path
 import sys
 from threading import Event
 import time
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 # Also allow focused execution without pytest or the portable collector.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from ci import bounded_build as build
+from ci import independent_builds
+import nw03_compiler as compiler
+import nw09_ci_examples
 
 
 class Child:
@@ -198,6 +205,139 @@ def test_retirement_cutoff_is_failure_relative_and_capped_by_owner():
     late = build.Fault("cause", "exit", "nonzero", 13.0)
     assert owner_window.retirement_end(early) == 6.0
     assert owner_window.retirement_end(late) == 15.0
+
+
+def test_split_structured_stdout_never_reclassifies_stderr_as_stdout():
+    child = Child(code=0, output=io.BytesIO(b"golden JSON stdout"))
+    child.error_output = io.BytesIO(b"stderr diagnostic")
+    stdout, stderr = bytearray(), bytearray()
+    result = build._run("golden", ["unused"], None, None, build.BuildFamily(), window(),
+                        stdout.extend, emit_stderr=stderr.extend,
+                        job_factory=Job, child_factory=lambda *_: child)
+    assert result.status == "succeeded" and result.safe_to_release
+    assert stdout == result.tail == b"golden JSON stdout"
+    assert stderr == result.stderr_tail == b"stderr diagnostic"
+
+
+@contextmanager
+def _mock_hosted(root, *, fail_phase=None, stderr_golden=False, wrong_checkout=False):
+    stdout = (compiler.REPO_ROOT / "fixtures/graphs/golden-field-digests.json").read_bytes()
+    source = "e" * 40
+    binary_bytes = b"synthetic NW-02 helper test double"
+    compiler_tool, linker_tool = root / "pinned/cl.exe", root / "pinned/link.exe"
+    env = {"GITHUB_ACTIONS": "true", "NW_CI_CURRENT_BUILD_SCHEDULE": "true", "CI_REVISION": source,
+           "RUNNER_TEMP": str(root), "NW05_REAL_PLAYER_TEMPLATE": "fixture",
+           "NW05_RUNTIME_BUNDLE_OUTPUT": "fixture", "NW09_REAL_PLAYER_BUILD_OUTPUT": "fixture",
+           "NW09_REQUIRE_REAL_PLAYER": "1"}
+    calls = []
+
+    def command(name, argv, *, cwd, env, family, window, emit, emit_stderr):
+        phase = name.split("/")[-1]
+        calls.append((phase, argv, cwd, window))
+        if fail_phase == phase:
+            fault = family.fail(name, "exit", f"injected {phase} failure")
+            return build.Result("failed", 2, fault, ("owned tree retirement not confirmed",),
+                                False, True, b"")
+        if phase.startswith("source-"):
+            emit(((("f" * 40) if wrong_checkout else source) + "\n").encode())
+        elif phase.startswith("tracked-"):
+            assert argv == ["git", "diff", "--quiet", "--no-ext-diff", source, "--"]
+        elif phase == "cl-banner":
+            assert argv == [str(compiler_tool), "/HELP"]
+            emit_stderr(b"Microsoft (R) C/C++ Optimizing Compiler Version 19.44.35230 for x64\n")
+        elif phase == "link-banner":
+            assert argv == [str(linker_tool), "/?"]
+            emit(b"Microsoft (R) Incremental Linker Version 14.44.35230.0\n")
+        elif phase == "compile":
+            assert argv[0] == str(compiler_tool) and "/c" in argv and "/MT" in argv
+            assert str(compiler.REPO_ROOT / "src/graph/nw_graph.cpp") in argv
+        elif phase == "link":
+            assert argv[0] == str(linker_tool) and "/MACHINE:X64" in argv
+            (cwd / "nw_graph_cli.exe").write_bytes(binary_bytes)
+        elif phase == "golden":
+            assert argv == [str(cwd / "nw_graph_cli.exe"), "field-digest"]
+            (emit_stderr if stderr_golden else emit)(stdout)
+        else:
+            raise AssertionError(f"unexpected predecessor command {phase}")
+        return build.Result("succeeded", 0, None, (), True, True, b"")
+
+    pool, publish = [], []
+    with (patch.dict(os.environ, env, clear=True),
+          patch.object(compiler, "_active_windows_digest_tools",
+                       return_value=(compiler_tool, linker_tool, "19.44.35230", "14.44.35230.0")),
+          patch.object(compiler, "_ci_shared_digest_binary", side_effect=AssertionError("foreign shared cache")),
+          patch.object(build, "run_command", side_effect=command),
+          patch.object(independent_builds, "run_independent", side_effect=lambda *a, **k: pool.append((a, k))),
+          patch.object(nw09_ci_examples, "publish_engine_examples", side_effect=lambda *a: publish.append(a))):
+        yield calls, pool, publish, binary_bytes
+
+
+def test_runtime_smoke_admits_real_helper_entry_points_before_any_mocked_pool():
+    with TemporaryDirectory() as raw:
+        root = Path(raw).resolve()
+        with _mock_hosted(root) as (calls, pool, publish, binary_bytes):
+            independent_builds.runtime_smoke(root / "outputs", "dxc", helper_bounds=(90, 2))
+        phases = [phase for phase, *_ in calls]
+        assert phases == ["source-before", "tracked-before", "cl-banner", "link-banner", "compile",
+                          "link", "golden", "source-after", "tracked-after"]
+        cap = {row[3].owner_hard_end for row in calls}
+        assert len(cap) == 1
+        assert all(w.hard_end <= w.owner_hard_end and w.cleanup_reserve == 2 for _, _, _, w in calls)
+        assert len(pool) == len(publish) == 1
+        path = root / "runtime-smoke-parallel/nw02-predecessor/nw_graph_cli.exe"
+        assert path.read_bytes() == binary_bytes
+        tasks = pool[0][0][0]
+        with patch.object(independent_builds, "command") as downstream:
+            # One example is sufficient to check that proof-bearing variables
+            # are handed to the scheduled workers, not stored globally.
+            action = next(action for name, action in tasks if name.startswith("nw09-"))
+            action(1)
+        receipt = downstream.call_args.kwargs["extra_env"]
+        assert receipt == {"NW_CI_SHARED_DIGEST_HELPER": str(path),
+                           "NW_CI_SHARED_DIGEST_SHA256": sha256(binary_bytes).hexdigest(),
+                           "NW_CI_SHARED_DIGEST_SOURCE": "e" * 40}
+
+
+def test_predecessor_compile_or_link_fault_admits_no_pool_and_keeps_scratch():
+    for phase in ("compile", "link"):
+        with TemporaryDirectory() as raw:
+            root = Path(raw).resolve()
+            with _mock_hosted(root, fail_phase=phase) as (calls, pool, publish, _):
+                try:
+                    independent_builds.runtime_smoke(root / "outputs", "dxc", helper_bounds=(90, 2))
+                except ValueError as exc:
+                    assert f"injected {phase} failure" in str(exc)
+                    assert "owned tree retirement not confirmed" in str(exc)
+                else:
+                    raise AssertionError("failed predecessor admitted the pool")
+            assert calls[-1][0] == phase and not pool and not publish
+            assert (root / "runtime-smoke-parallel/nw02-predecessor").is_dir()
+
+
+def test_runtime_smoke_rejects_stderr_only_golden_and_wrong_checkout():
+    for options, final_phase, error in (
+            ({"stderr_golden": True}, "golden", "did not return golden field digests"),
+            ({"wrong_checkout": True}, "source-before", "foreign exact revision")):
+        with TemporaryDirectory() as raw:
+            root = Path(raw).resolve()
+            with _mock_hosted(root, **options) as (calls, pool, publish, _):
+                try:
+                    independent_builds.runtime_smoke(root / "outputs", "dxc", helper_bounds=(90, 2))
+                except (ValueError, compiler.CompilerError) as exc:
+                    assert error in str(exc)
+                else:
+                    raise AssertionError("bad predecessor admitted the pool")
+            assert calls[-1][0] == final_phase and not pool and not publish
+
+
+def test_runtime_smoke_default_does_not_activate_the_explicit_hosted_bounds():
+    with TemporaryDirectory() as raw:
+        root = Path(raw).resolve()
+        with (_mock_hosted(root) as (calls, pool, publish, _),
+              patch.object(independent_builds, "shared_digest_environment", return_value={"legacy": "1"}) as legacy):
+            independent_builds.runtime_smoke(root / "outputs", "dxc")
+        assert legacy.call_count == len(pool) == len(publish) == 1
+        assert not calls and not (root / "runtime-smoke-parallel/nw02-predecessor").exists()
 
 
 if __name__ == "__main__":

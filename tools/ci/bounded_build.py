@@ -71,6 +71,7 @@ class Result:
     tree_empty: bool
     output_retired: bool
     tail: bytes
+    stderr_tail: bytes = b""
 
     @property
     def safe_to_release(self):
@@ -199,11 +200,12 @@ class _WindowsJob:
 
 
 class _WindowsChild:
-    def __init__(self, argv, cwd, env):
+    def __init__(self, argv, cwd, env, *, separate_stderr=False):
         self.process = subprocess.Popen(
             [sys.executable, "-I", "-S", "-c", GATE, *map(os.fspath, argv)],
             cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT, close_fds=True, bufsize=0)
+            stderr=subprocess.PIPE if separate_stderr else subprocess.STDOUT,
+            close_fds=True, bufsize=0)
 
     @property
     def handle(self):
@@ -212,6 +214,10 @@ class _WindowsChild:
     @property
     def output(self):
         return self.process.stdout
+
+    @property
+    def error_output(self):
+        return self.process.stderr
 
     def release_gate(self):
         if self.process.stdin.write(b"G") != 1:
@@ -269,15 +275,21 @@ def _console(raw):
     sys.stdout.buffer.flush()
 
 
-def run_command(name, argv, *, cwd, env, family, window, emit=_console):
-    """Run one hosted Windows command. Never fall back to an unowned child."""
+def run_command(name, argv, *, cwd, env, family, window, emit=_console, emit_stderr=None):
+    """Run one hosted Windows command. Never fall back to an unowned child.
+
+    Structured stdout can request a separate bounded stderr pump. Both pipes
+    must retire in the same envelope; a sink cannot hold up the exit observer.
+    """
     if sys.platform != "win32":
         raise RuntimeError("bounded hosted build command must run on Windows")
-    return _run(name, argv, cwd, env, family, window, emit,
-                job_factory=_WindowsJob, child_factory=_WindowsChild)
+    return _run(name, argv, cwd, env, family, window, emit, emit_stderr=emit_stderr,
+                job_factory=_WindowsJob,
+                child_factory=lambda *args: _WindowsChild(*args, separate_stderr=emit_stderr is not None))
 
 
-def _run(name, argv, cwd, env, family, window, emit, *, job_factory, child_factory):
+def _run(name, argv, cwd, env, family, window, emit, *,
+         job_factory, child_factory, emit_stderr=None):
     token = object()
     cause = family.first_fault
     if cause is not None:
@@ -286,7 +298,8 @@ def _run(name, argv, cwd, env, family, window, emit, *, job_factory, child_facto
         family.fail(name, "admission", "work deadline before bootstrap creation")
         return Result("failed", None, family.first_fault, (), True, True, b"")
 
-    job = child = output = None
+    job = child = None
+    outputs = {}
     assigned = admitted = closed_handle = False
     tree_empty = True
     code = None
@@ -314,7 +327,9 @@ def _run(name, argv, cwd, env, family, window, emit, *, job_factory, child_facto
         tree_empty = False
         job.assign(child)
         assigned = True
-        output = _Output(child.output, emit, family.clock)
+        outputs["stdout"] = _Output(child.output, emit, family.clock)
+        if emit_stderr is not None:
+            outputs["stderr"] = _Output(child.error_output, emit_stderr, family.clock)
         admitted = family._admit(token, name, job, child, window)
         child.close_gate()
         if not admitted:
@@ -329,8 +344,10 @@ def _run(name, argv, cwd, env, family, window, emit, *, job_factory, child_facto
                 if family.clock() >= window.work_end:
                     fail("work-deadline", "command exceeded work deadline")
                     break
-                if output.error is not None:
-                    fail("live-output", output.error)
+                output_error = next((f"{stream}: {out.error}" for stream, out in outputs.items()
+                                     if out.error is not None), None)
+                if output_error is not None:
+                    fail("live-output", output_error)
                     break
                 if code == 0:
                     close_exited_handle()
@@ -388,22 +405,24 @@ def _run(name, argv, cwd, env, family, window, emit, *, job_factory, child_facto
                 tree_empty = closed_handle
             if not tree_empty:
                 cleanup.append("owned tree retirement not confirmed")
-            if output is None:
-                # Factory or assignment may fail before the pump starts.
-                clean("close unread bootstrap output", lambda: child.output.close())
+            # Assignment may fail before either pump starts.
+            if "stdout" not in outputs:
+                clean("close unread bootstrap stdout", child.output.close)
+            if emit_stderr is not None and "stderr" not in outputs:
+                clean("close unread bootstrap stderr", child.error_output.close)
         if job is not None:
             clean("close job", job.close)
-        if output is not None:
-            while not output.done.is_set():
+        for stream, out in outputs.items():
+            while not out.done.is_set():
                 remaining = window.retirement_end(family.first_fault) - family.clock()
                 if remaining <= 0:
                     break
-                output.done.wait(min(POLL_INTERVAL, remaining))
-            if (not output.done.is_set() or
-                    output.finished_at > window.retirement_end(family.first_fault)):
-                cleanup.append("output retirement not confirmed within cutoff")
-            elif output.error is not None:
-                cleanup.append(f"output pump: {output.error}")
+                out.done.wait(min(POLL_INTERVAL, remaining))
+            if (not out.done.is_set() or
+                    out.finished_at > window.retirement_end(family.first_fault)):
+                cleanup.append(f"{stream} retirement not confirmed within cutoff")
+            elif out.error is not None:
+                cleanup.append(f"{stream} pump: {out.error}")
         if cleanup and family.first_fault is None:
             fail("retirement", cleanup[0])
         cause = family._complete(token)
@@ -411,4 +430,6 @@ def _run(name, argv, cwd, env, family, window, emit, *, job_factory, child_facto
     status = ("succeeded" if cause is None else "failed" if cause.command == name
               else "not-started" if declined and not cleanup else "cancelled")
     return Result(status, code, cause, tuple(cleanup), tree_empty,
-                  output is None or output.done.is_set(), b"" if output is None else output.tail)
+                  all(out.done.is_set() for out in outputs.values()),
+                  outputs["stdout"].tail if "stdout" in outputs else b"",
+                  outputs["stderr"].tail if "stderr" in outputs else b"")
