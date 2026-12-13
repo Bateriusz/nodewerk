@@ -201,7 +201,7 @@ def run_history_cache(root,template,dxc):
 
 
 
-def make_tie_graph(width=96, height=64, *, native_uhd=False):
+def make_tie_graph(width=96, height=64, *, native_uhd=False, sampled_uhd=False):
     """Two genuinely coincident faces with distinct materials and stable IDs."""
     if native_uhd and (width, height) != nwp.NATIVE_UHD_EXTENT:
         raise ValueError("the engine UHD fixture requires the exact admitted extent")
@@ -223,6 +223,10 @@ def make_tie_graph(width=96, height=64, *, native_uhd=False):
               "effects":{}}
     if native_uhd:
         settings["rendering"]["resource_budget"] = {"max_surface_bytes": nwp.NATIVE_UHD_SURFACE_BYTES}
+    if sampled_uhd:
+        if not native_uhd:
+            raise ValueError("the sampled tie fixture is an offline native UHD proof only")
+        settings["effects"]["temporal_feedback"] = {"weight": 0.25, "depth_tolerance": 0.05}
     return film.import_graph(geo,scene,settings,source_name="stable-hit-order.nwgraph")
 
 
