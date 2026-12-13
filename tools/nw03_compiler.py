@@ -1183,7 +1183,8 @@ def _nw06_setting_tokens(line: str, legacy: list[str], *,
     if quoted:
         return candidate, "unterminated quoted string"
     if known(legacy) and not known(candidate):
-        directive = parameter_label if legacy[0] == "param" else "NW06 setting"
+        directive = (parameter_label if legacy[0] == "param" else
+                     "NW07 loop setting" if legacy[1] in NW07_LOOP_SETTING_BOUNDS else "NW06 setting")
         return candidate, directive + " directive requires native ASCII token separators"
     return candidate, ""
 

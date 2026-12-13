@@ -97,6 +97,25 @@ the protected `studio-downloads` index are proposed, not provisioned or live.
 
 ## Studio readiness spike
 
+The initial Windows probe at head `9f1782f78856bd723ce2aada1c9debc530606ada`
+([run 49152726477](https://github.com/Bateriusz/nodewerk/actions/runs/49152726477))
+failed before portable launch: the stock NW-07 graph could not obtain a
+canonical digest. Its two authored loop settings were rejected by native
+NW-02's closed compiler-setting parser. The repair admits
+`nw07_loop_ticks` and `nw07_loop_seconds` as optional positive unsigned
+32-bit decimal declarations in both the native and Python graph readers;
+if both exist, they must agree at the fixed 48,000 ticks/second. Their
+authored values participate in semantic identity and native text/JSON
+serialization. Absent keys remain absent, preserving the historical
+encoding and golden-vector contract; the frozen NW-07 source itself is
+unchanged. The focused probe now checks real native admission, canonical
+and authoring output, JSON, changed loop identity, leading-zero spelling,
+invalid declarations, and stock/portable edit/save/reopen identities.
+The Python grammar regressions are in `tests/test_nw07_production.py`.
+The original failing log did not print the native diagnostic; the cause
+was identified by source inspection. Successful repeat hosted tests remain
+required; no clean-host or physical GPU evidence is claimed.
+
 The current draft includes a manifest-bound real NW-02 helper scope and
 ordinary GUI worker propagation/retirement. It does not redistribute Python,
 Tcl/Tk or DXC and does not publish an executable Studio package. The focused

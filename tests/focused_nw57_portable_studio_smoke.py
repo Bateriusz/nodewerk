@@ -87,7 +87,16 @@ def _check_native_loop_contract(helper, root):
     canonical = valid("canonical", source, "nw07-canonical") + "\n"
     assert "setting nw07_loop_ticks 960000\n" in canonical
     assert "setting nw07_loop_seconds 20\n" in canonical
-    assert valid("digest", canonical, "nw07-canonical-roundtrip") == original
+    # Canonical text uses structural-hash node IDs, not editable source.
+    # Inspect the canonical form, then separately test the authoring writer
+    # and public JSON view; the real editor save/reopen below checks digest
+    # equality without relying on the diagnostic canonical-text grammar.
+    authored = valid("migrate", source, "nw07-authoring-serialization") + "\n"
+    assert "setting nw07_loop_ticks 960000\n" in authored
+    assert "setting nw07_loop_seconds 20\n" in authored
+    view = json.loads(valid("export-json", source, "nw07-json"))
+    assert view["compiler_settings"]["nw07_loop_ticks"] == 960000
+    assert view["compiler_settings"]["nw07_loop_seconds"] == 20
     leading = source.replace("nw07_loop_ticks 960000", "nw07_loop_ticks 000960000")
     assert valid("digest", leading, "nw07-leading-zero") == original
     longer = source.replace("nw07_loop_ticks 960000", "nw07_loop_ticks 1920000").replace(
