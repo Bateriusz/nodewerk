@@ -174,6 +174,41 @@ class Gargantua(unittest.TestCase):
             with self.subTest(rejection=rejection):
                 self.check_saved_optical_edit(edit=edit,rejection=rejection)
 
+    def test_canonical_camera_accepts_exact_exclusive_cut_but_rejects_last_tick_change(self):
+        end=project.BENCH+5*project.RATE
+        def split(scene,tick,*,lens_change=False,blend=0):
+            shots=scene["cameras"][0]["shots"]
+            shot,=shots
+            projection=shot["projection"]
+            if lens_change:
+                projection=dict(projection,fov_degrees=28.)
+            shots[:]=[dict(shot,end_tick=tick,id="before-cut"),
+                      dict(shot,start_tick=tick,id="after-cut",projection=projection,
+                           transition="smoothstep" if blend else "cut",transition_ticks=blend)]
+            scene["cuts"].append(tick)
+
+        # Each edited boundary touches the interval independently, but does
+        # not change any camera pose or projection inside the comparison.
+        for tick, lens_change in ((project.BENCH,False),(end,True)):
+            with self.subTest(valid_boundary=tick):
+                valid=self.check_saved_optical_edit(edit=lambda s:split(s,tick,lens_change=lens_change))
+                self.assertAlmostEqual(valid["silhouette_fraction"],.28,5)
+                self.assertEqual(valid["camera_fov_degrees"],36.)
+        self.check_saved_optical_edit(edit=lambda s:split(s,end-1,lens_change=True),
+                                     rejection="canonical camera needs one unbroken shot")
+        self.check_saved_optical_edit(edit=lambda s:split(s,project.BENCH-100,blend=200),
+                                     rejection="canonical camera must not be in a blended transition")
+
+        def move_before_boundary(scene):
+            track=scene["cameras"][0]["shots"][0]["position_track"]["keys"]
+            # The last included integer tick is between encoded frames. It
+            # must still be checked when a track ramps into the boundary.
+            track[3:3]=[dict(track[2],tick=end-2)]
+            track[4]["interpolation"]="linear"
+            track[4]["value"]=[.15,1.2494377,10.9661737]
+        self.check_saved_optical_edit(edit=move_before_boundary,
+                                     rejection="canonical camera pose or optics changed")
+
     def test_prepare_does_not_replace_an_edit(self):
         target=self.folder/"horizon.nwgraph"
         original=target.read_bytes()
