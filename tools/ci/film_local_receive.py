@@ -24,7 +24,7 @@ def plain_number(value):
     return type(value) in (float,int) and math.isfinite(value)
 
 
-def probe(folder, *args):
+def probe(folder, phase, *args, after_ms=0):
     launch = read(folder / "launch.json")
     need(set(launch) == {"argv","pid","elapsed_ms","start_qpc_ms","end_qpc_ms","returncode","timed_out",
                          "presentmon","presentmon_error","stdout_sha256","stderr_sha256"}
@@ -40,7 +40,9 @@ def probe(folder, *args):
          and max(0,launch["elapsed_ms"]-.001) <= launch["end_qpc_ms"]-launch["start_qpc_ms"] <= 30000
          and all(launch[k+"_sha256"] == sha(folder / (k+".bin")) for k in ("stdout","stderr")),
          "unverified probe invocation")
-    return read(folder / "stdout.bin")
+    need(max(after_ms, phase["start_qpc_ms"]) <= launch["start_qpc_ms"]
+         < launch["end_qpc_ms"] <= phase["stop_qpc_ms"], "probe outside its phase or out of sequence")
+    return read(folder / "stdout.bin"), launch["end_qpc_ms"]
 
 
 def transcript(path):
@@ -138,9 +140,11 @@ def replay(root, doc, anchors, dest, deadline, prior=None):
          "wrong completion or first failure")
     limits = [240,120,*(math.ceil(d["presentation_end"]/48000)+60 for d in doc["demos"]),60]
     for i,phase in enumerate(phases):
-        need(set(phase)=={"name","start","stop"} and phase["name"]==PHASES[i]
-             and plain_number(phase["start"]) and plain_number(phase["stop"])
-             and (not i or phases[i-1]["stop"] <= phase["start"])
+        need(set(phase)=={"name","start","stop","start_qpc_ms","stop_qpc_ms"} and phase["name"]==PHASES[i]
+             and all(plain_number(phase[k]) for k in ("start","stop","start_qpc_ms","stop_qpc_ms"))
+             and (not i or (phases[i-1]["stop"] <= phase["start"]
+                            and phases[i-1]["stop_qpc_ms"] <= phase["start_qpc_ms"]))
+             and 0 <= phase["stop_qpc_ms"]-phase["start_qpc_ms"] <= limits[i]*1000
              and 0 <= phase["stop"]-phase["start"] <= limits[i],"invalid or expired phase")
     done = len(phases)-int(failed)
     stage_files(root,dest,rec,status,done)
@@ -159,7 +163,12 @@ def replay(root, doc, anchors, dest, deadline, prior=None):
         if not done:
             return rec,summary
     calls = iter(("inventory","index","luid"))
-    selected = device.select(lambda *args:probe(dest/next(calls),*args),index=index,expected=expected)
+    previous_end = 0
+    def preflight(*args):
+        nonlocal previous_end
+        result,previous_end = probe(dest/next(calls),phases[0],*args,after_ms=previous_end)
+        return result
+    selected = device.select(preflight,index=index,expected=expected)
     need(exact(selected,rec["selection"]) and (selected["status"]=="choice-required") == (status=="choice-required"),
          "fresh probes do not substantiate selection")
     if status=="choice-required":
@@ -200,7 +209,8 @@ def replay(root, doc, anchors, dest, deadline, prior=None):
         summary["films"][slug] = dict(completed=True,cues=len(row["clips"]),discontinuities=0,underruns=0)
     need(exact(rec["films"],results),"unverified playback claims")
     if done==7:
-        need(exact(snapshot,probe(dest/"final","--adapter-luid",adapter["adapter_luid"])),"hardware changed")
+        final,_ = probe(dest/"final",phases[-1],"--adapter-luid",adapter["adapter_luid"])
+        need(exact(snapshot,final),"hardware changed")
     return rec,summary
 
 

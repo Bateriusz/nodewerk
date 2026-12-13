@@ -110,7 +110,8 @@ def test_film_local_workflows_use_existing_owners_and_keep_credentials_out_of_bu
     assert "inputs.qualified_run != '' && inputs.profile != 'film-local'" in wrapper
     ci = workflow("ci.yml")
     native = ci.split("\n  windows-production:\n", 1)[1].split("\n  windows-nw23-proof:\n", 1)[0]
-    assert native.startswith("    permissions:\n      contents: read\n      actions: read\n    needs:")
+    assert native.splitlines().count("    permissions:") == 1
+    assert native.endswith("    permissions:\n      contents: read\n      actions: read")
     assert "\npermissions:\n  contents: read\n  actions: read\n" in wrapper
     assert native.index("film_local_delivery.py inputs") < native.index(".github/actions/windows-build")
     assert native.index("Remove-Item Env:GH_TOKEN, Env:GITHUB_TOKEN") < native.index("film_local_delivery.py build")

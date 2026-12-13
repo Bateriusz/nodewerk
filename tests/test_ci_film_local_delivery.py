@@ -124,12 +124,14 @@ def test_choice_only_receiver_reopens_original_inventory_and_emits_no_private_id
     (root/"tools/launch-template.ps1.in").write_bytes((local.HERE/"launch-template.ps1.in").read_bytes())
     (root/"run-local.ps1").write_bytes(b"fixture")
     def probe(root,output,deadline,*args):
+        start = time.perf_counter()*1000
         output.mkdir()
         (output/"stderr.bin").write_bytes(b"")
         doc = inventory(ROW,PEER)
         local.save(output/"stdout.bin",doc)
-        local.save(output/"launch.json",dict(argv=[local.PROBE,*args],pid=1,elapsed_ms=1,start_qpc_ms=1,
-                   end_qpc_ms=2,returncode=0,timed_out=False,presentmon=None,presentmon_error=None,
+        end = time.perf_counter()*1000
+        local.save(output/"launch.json",dict(argv=[local.PROBE,*args],pid=1,elapsed_ms=end-start,start_qpc_ms=start,
+                   end_qpc_ms=end,returncode=0,timed_out=False,presentmon=None,presentmon_error=None,
                    stdout_sha256=local.sha(output/"stdout.bin"),stderr_sha256=local.sha(output/"stderr.bin")))
         return doc
     monkeypatch.setattr(local,"probe_call",probe)
@@ -145,8 +147,8 @@ def test_choice_only_receiver_reopens_original_inventory_and_emits_no_private_id
         assert private not in json.dumps(public)
     launch = folder/"inventory/launch.json"
     valid = local.read(launch)
-    for changes in (dict(pid=False),dict(pid=0),dict(elapsed_ms=True),dict(start_qpc_ms=False),dict(end_qpc_ms=60002),
-                    dict(start_qpc_ms=3),dict(elapsed_ms=10),dict(end_qpc_ms=0)):
+    for changes in (dict(pid=False),dict(pid=0),dict(elapsed_ms=True),dict(start_qpc_ms=False),dict(end_qpc_ms=valid["start_qpc_ms"]+60001),
+                    dict(start_qpc_ms=valid["end_qpc_ms"]+1),dict(elapsed_ms=valid["elapsed_ms"]+10),dict(end_qpc_ms=0)):
         local.save(launch,dict(valid,**changes))
         altered = dict(record, files=local.files(folder,local.RECEIPT,time.monotonic()+2))
         local.save(folder/local.RECEIPT,altered)
@@ -283,6 +285,25 @@ emit(event='shutdown',ok=True,fence_retired=True,session_renders=1)"""
     session["stats_sha256"] = local.sha(stock/"stats.json")
     with pytest.raises(ValueError,match="unverified hardware events"):
         reopen_partial()
+    # Same adapter, command, stdout and hashes cannot prove a fresh post-playback launch.
+    def reject_probe_transplant():
+        record["files"]=local.files(dest,local.RECEIPT,time.monotonic()+2)
+        local.save(dest/local.RECEIPT,record)
+        with pytest.raises(ValueError,match="probe outside its phase or out of sequence"):
+            verify.replay(root,doc,anchors,dest,time.monotonic()+5)
+    (dest/"final").rename(tmp_path/"original-final")
+    shutil.copytree(dest/"luid",dest/"final")
+    assert local.read(dest/"final/launch.json")["end_qpc_ms"] < record["phases"][-1]["start_qpc_ms"]
+    reject_probe_transplant()
+    shutil.rmtree(dest/"final")
+    (tmp_path/"original-final").rename(dest/"final")
+    # An index probe overlapping inventory is still inside the correct phase.
+    index = dest/"index/launch.json"
+    original = local.read(index)
+    donor = local.read(dest/"inventory/launch.json")
+    local.save(index,dict(original,**{k:donor[k] for k in ("elapsed_ms","start_qpc_ms","end_qpc_ms")}))
+    reject_probe_transplant()
+    local.save(index,original)
     stats = dest/"selected/stats.json"
     local.save(stats,dict(local.read(stats),fence_retired=False))
     record["capture"]["sessions"][1]["stats_sha256"] = local.sha(stats)

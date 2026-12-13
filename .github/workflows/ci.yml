@@ -727,9 +727,6 @@ jobs:
       run: python tools/ci/product_plan.py receipt --job cpu-reference
       id: receipt
   windows-production:
-    permissions:
-      contents: read
-      actions: read
     needs:
     - plan
     if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['windows-production']
@@ -5152,7 +5149,7 @@ jobs:
         path: candidate-receipt.json
         if-no-files-found: error
         retention-days: 14
-    - name: Present the authenticated local film download and command
+    - name: Present the authenticated local film download and operator hold
       if: inputs.delivery == 'film-local'
       shell: bash
       run: cat film-local-summary.md >> "$GITHUB_STEP_SUMMARY"

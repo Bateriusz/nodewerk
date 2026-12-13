@@ -309,11 +309,14 @@ def collect(root, doc, anchors, choice):
     def start(name, seconds):
         print("START", name, flush=True)
         now = time.monotonic()
-        phases.append(dict(name=name,start=now,stop=None))
+        # Use the probe helper's high-resolution clock for launch containment.
+        # Windows Python 3.12 need not share an epoch with time.monotonic().
+        phases.append(dict(name=name,start=now,stop=None,start_qpc_ms=time.perf_counter()*1000,stop_qpc_ms=None))
         return now + seconds
 
     def finish(end):
         remaining(end)
+        phases[-1]["stop_qpc_ms"] = time.perf_counter()*1000
         phases[-1]["stop"] = time.monotonic()
         print("END", phases[-1]["name"], flush=True)
 
@@ -351,6 +354,7 @@ def collect(root, doc, anchors, choice):
             finish(end)
             record["status"] = "complete"
     except Exception as error:
+        phases[-1]["stop_qpc_ms"] = time.perf_counter()*1000
         phases[-1]["stop"] = time.monotonic()
         record["failure"] = {"phase":phases[-1]["name"], "error":repr(error)}
         print("FAIL",phases[-1]["name"],error,flush=True)
