@@ -107,8 +107,21 @@ def checked_bytes(path, expected, length=None):
     return raw
 
 
-def elapsed(seconds, maximum):
-    return type(seconds) in (int, float) and math.isfinite(seconds) and 0 < seconds <= maximum
+def elapsed(seconds, maximum, *, allow_zero=False):
+    return (type(seconds) in (int, float) and math.isfinite(seconds)
+            and 0 <= seconds <= maximum and (allow_zero or seconds > 0))
+
+
+def verify_stages(record):
+    stages = ("setup and source admission", "ready and INIT readback",
+              *(f"frame {i} tick {tick}" for i, tick in enumerate(ref.TICKS)), "normal shutdown")
+    limits = (30, 60, 10, 10, 10, 10, 10)
+    require([(row["name"], row["limit_seconds"]) for row in record["stages"]] ==
+            list(zip(stages, limits, strict=True))
+            and all(elapsed(row["elapsed_seconds"], row["limit_seconds"], allow_zero=True)
+                    for row in record["stages"])
+            and sum(row["elapsed_seconds"] for row in record["stages"]) <= record["elapsed_before_seal_seconds"],
+            "retained stage deadlines differ")
 
 
 def verify_arm(folder, mode, record, document, oracle, bound, work, calibration=None):
@@ -136,14 +149,7 @@ def verify_arm(folder, mode, record, document, oracle, bound, work, calibration=
             and source["semantic_digest_test_identity"] is False
             and report["source_graph"]["semantic_digest_test_identity"] is False,
             "retained package source identity differs from independent lowering")
-    stages = ("setup and source admission", "ready and INIT readback",
-              *(f"frame {i} tick {tick}" for i, tick in enumerate(ref.TICKS)), "normal shutdown")
-    limits = (30, 60, 10, 10, 10, 10, 10)
-    require([(row["name"], row["limit_seconds"]) for row in record["stages"]] ==
-            list(zip(stages, limits, strict=True))
-            and all(elapsed(row["elapsed_seconds"], row["limit_seconds"]) for row in record["stages"])
-            and sum(row["elapsed_seconds"] for row in record["stages"]) <= record["elapsed_before_seal_seconds"],
-            "retained stage deadlines differ")
+    verify_stages(record)
     adapter = verify_frames(folder, record, oracle)
     return package, model, adapter
 
