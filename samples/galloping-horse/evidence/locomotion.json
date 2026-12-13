@@ -36,7 +36,7 @@
         "metres_per_second": 0.0,
         "left_hind_stride_metres": null,
         "fore_hind_extension_p95_metres": 1.0699999925850507,
-        "fixed_ground_pixels_per_second_1080": 281.30523291641543
+        "fixed_ground_pixels_per_second_1080": 163.17803533460489
       },
       {
         "shot": "Blue grama",
@@ -44,7 +44,7 @@
         "metres_per_second": 1.4499999999999957,
         "left_hind_stride_metres": 1.3551458333333324,
         "fore_hind_extension_p95_metres": 1.7725709006850088,
-        "fixed_ground_pixels_per_second_1080": 495.37426842731924
+        "fixed_ground_pixels_per_second_1080": 504.7953048746931
       },
       {
         "shot": "The first fence",
@@ -52,7 +52,7 @@
         "metres_per_second": 3.400000000000034,
         "left_hind_stride_metres": 2.085900007324586,
         "fore_hind_extension_p95_metres": 1.8630182514696716,
-        "fixed_ground_pixels_per_second_1080": 1203.2970504340342
+        "fixed_ground_pixels_per_second_1080": 943.924536341611
       },
       {
         "shot": "A change of lead",
@@ -60,7 +60,7 @@
         "metres_per_second": 5.000000000000071,
         "left_hind_stride_metres": 2.7787096155437325,
         "fore_hind_extension_p95_metres": 2.0060718118334764,
-        "fixed_ground_pixels_per_second_1080": 2240.3119315915324
+        "fixed_ground_pixels_per_second_1080": 1078.994007993879
       },
       {
         "shot": "Match the stride",
@@ -68,7 +68,7 @@
         "metres_per_second": 9.150000000000205,
         "left_hind_stride_metres": 4.644578926754832,
         "fore_hind_extension_p95_metres": 2.356450502969402,
-        "fixed_ground_pixels_per_second_1080": 3734.296888537179
+        "fixed_ground_pixels_per_second_1080": 1299.8563557806062
       },
       {
         "shot": "Over the draw",
@@ -505,7 +505,7 @@
     "prairie-moon-run.nwgraph"
   ],
   "scene_objects": [
-    1393,
+    523,
     857,
     2564,
     2564,
