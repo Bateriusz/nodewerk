@@ -511,10 +511,16 @@ def test_retained_studio_overlay_replays_the_whole_init_chain(tmp_path):
     source = (tmp_path / "package_player.cpp").read_text()
     site = source.index("const bool authoring_retained_dispatch")
     guard = source[site:source.index("++authoring_skipped_init_dispatches_", site)]
-    assert "package::IsRetainedInitFamily(init_root_record->family)" in guard
-    assert "authoring_reload_in_progress_ && !multipart_init && !authoring_retained_dispatch" in guard
-    assert "authoring_signature_unchanged && authoring_root_reused" in guard
-    assert "authoring_pipeline_reused && authoring_resources_clean" in guard
+    declaration, condition = guard.split("if (", 1)
+    assert " ".join(declaration.split()) == (
+        "const bool authoring_retained_dispatch = init_root_record != nullptr && "
+        "package::IsRetainedInitFamily(init_root_record->family);"
+    )
+    assert {part.strip() for part in condition.split(") {", 1)[0].split("&&")} == {
+        "authoring_reload_in_progress_", "!complete_raster_init", "!authoring_retained_dispatch",
+        "authoring_signature_unchanged", "authoring_root_reused", "authoring_pipeline_reused",
+        "authoring_resources_clean",
+    }
 
 
 def test_retained_cue_cannot_use_private_sdf_observer_extent(tmp_path, monkeypatch):
