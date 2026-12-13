@@ -111,7 +111,7 @@ def run_windows_text(
     return result
 
 
-def windows_virtualization_probe() -> dict[str, Any]:
+def windows_virtualization_probe(*, timeout: float = 15) -> dict[str, Any]:
     """Collect physical-host identity plus Hyper-V/VBS state on Windows."""
     if os.name != "nt":
         return {
@@ -146,7 +146,7 @@ def windows_virtualization_probe() -> dict[str, Any]:
         ),
     ]
     try:
-        completed = run_windows_text(command, timeout=15, check=False)
+        completed = run_windows_text(command, timeout=timeout, check=False)
     except (OSError, subprocess.TimeoutExpired, UnicodeError) as exc:
         return {
             "available": False,
