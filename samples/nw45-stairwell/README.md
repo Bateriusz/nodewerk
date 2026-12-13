@@ -241,7 +241,10 @@ selected programs and both resealed Windows donor PEs independently.
 
 Receive the downloaded `evidence/nw45-point-shadow-fhd` directory with its
 `focused-receipt.json` using `tools/ci/nw45_point_shadow_native.py --offline-fhd`
-and the exact run, attempt, repository and base options. The authored gallery
+and the exact run, attempt, repository and base options. Supply the expected
+PR independently with `--pr` (for example, `--pr 236`). Omitting it selects
+the historical PR 224. The separate capture route accepts only PR 224.
+The authored gallery
 pixel comparator moves to eligible physical Common RTX. The failed hosted
 observations and their original diagnostic selector remain available. Full-room
 paired views, motion stability, presentation, audio and audiovisual acceptance
