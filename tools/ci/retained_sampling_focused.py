@@ -203,7 +203,8 @@ def run_focused(out):
         request = scratch / "request.json"
         work.write(request, guard.encoded({"output": str(out), "tools": bound["tools"], "deadline": work.expires}))
         cleanup = guard.Deadline(min(work.expires+TERMINAL_SECONDS, total.expires), "source compiler failure retirement")
-        focused.setup_command(work, cleanup, [sys.executable, __file__, "--prepare", request], cwd=ROOT, log=out/"compile.log")
+        focused.setup_command(work, cleanup, [sys.executable, __file__, "--prepare", request],
+                              cwd=ROOT, log=out/"compile.log", timeout=SOURCE_SECONDS)
         receipt["source_sha256"] = source_hashes(out / "packages", work)
         work.remaining("authenticate exact compiled source arms")
         receipt["phase_seconds"]["source"] = time.monotonic() - source_begin

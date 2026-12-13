@@ -180,3 +180,57 @@ def test_focused_sampling_checks_archive_attempt_head_and_slot_inventory(tmp_pat
         verify.archive.extract(archive, tmp_path / "neutral", deadline)
     verify.archive.extract(archive, tmp_path / "focused", deadline, max_files=448, max_size=256*1024**2)
     assert len(list((tmp_path / "focused/evidence/expected").iterdir())) == 286
+
+
+def test_explicit_sampling_source_uses_400_seconds_without_borrowing_cleanup(tmp_path, monkeypatch):
+    """Drive the real focused wrapper and timeout loop on a controlled clock."""
+    from types import SimpleNamespace
+
+    clock = SimpleNamespace(now=0)
+    clock.monotonic = lambda: clock.now
+    runner = focused.focused
+    for module in (runner, focused.guard, focused):
+        monkeypatch.setattr(module, "time", clock)
+    monkeypatch.setattr(runner, "focused_context", lambda selector: {"pr_number": 226})
+    monkeypatch.setattr(runner, "build_reader", lambda *args, **kwargs: ({"tools": {}}, None))
+    monkeypatch.setattr(runner, "seal", lambda *args: None)
+    monkeypatch.setattr(focused, "source_hashes", lambda *args: {})
+    monkeypatch.setattr(focused, "observe", lambda *args: None)
+    retired = []
+    monkeypatch.setattr(focused.guard, "cleanup_process",
+                        lambda proc, deadline, receipt, tree: retired.append(
+                            (clock.now, proc.poll(), deadline.expires, tree)))
+
+    class SourceProcess:
+        def __init__(self, argv, **kwargs):
+            assert argv[-2] == "--prepare"
+            assert json.loads(Path(argv[-1]).read_bytes())["deadline"] == 400
+            self.argv = argv
+            self.code = None
+
+        def wait(self, timeout):
+            clock.now = min(clock.now + timeout, clock.finish)
+            if clock.now < clock.finish:
+                raise subprocess.TimeoutExpired(self.argv, timeout)
+            self.code = 0
+            return self.code
+
+        def poll(self):
+            return self.code
+
+    monkeypatch.setattr(runner.subprocess, "Popen", SourceProcess)
+    clock.finish = 375
+    out = tmp_path / "within-source-phase"
+    focused.run_focused(out)
+    success = json.loads((out / "receipt.json").read_bytes())
+    assert success["status"] == "passed" and success["phase_seconds"]["source"] == 375
+    assert retired == [(375, 0, 420, True)]
+
+    clock.now, clock.finish = 0, 401
+    out = tmp_path / "over-source-phase"
+    with pytest.raises(subprocess.TimeoutExpired):
+        focused.run_focused(out)
+    failure = json.loads((out / "receipt.json").read_bytes())
+    assert failure["status"] == "failed" and failure["elapsed_seconds"] == 400
+    assert retired[-1] == (400, None, 420, True)
+    assert not (out / focused.payload.FILE).exists()
