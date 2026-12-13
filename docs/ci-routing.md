@@ -214,6 +214,15 @@ sealed profile assets bound to source, plan, run and attempt. The common
 scheduler splits CPU/RAM between these independent stages; shader workers
 and LTCG links respect their child slots. The actual native package check
 and independent Linux reassembly remain required, and CMake emits live output.
+Linux reopens the three profiles in separate processes, sized by detected
+CPU allocation and available RAM (including visible cgroup memory limits).
+The verifier checks the same sealed receipt and source independently and
+retains all native reconstruction and shader replay predicates. One private
+source-derived NW-02 CLI is copied and golden-checked per verifier; the
+same-attempt official DXC archive may be acquired once under a file lock
+and is hash-checked on every read. No compiled replay output is shared
+between profiles. Preserve the aggregate sampled replay allowance and
+drain active verification processes before releasing scratch.
 Failed or unconfirmed children cannot promote a receipt or release
 possibly still-owned scratch. The independent Linux verifier and full
 three-resolution catalog remain authoritative; no physical claims or

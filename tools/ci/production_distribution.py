@@ -1004,7 +1004,129 @@ def expected_files(plan, target, repo):
     return names
 
 
-def verify(plan, identifier, root, repo=ROOT):
+def _profile_replay(repo, plan, target, root, profile, row, work, *, remaining=900):
+    if target["kind"] == "native":
+        verify_native(repo, plan, target, root, profile, row, work)
+        return None
+    return verify_film(target, root, profile, row, sampled_remaining=remaining)
+
+
+def _verify_profile_worker(request, repo=ROOT):
+    """A fresh Linux process owns one resolution's independent replay.
+
+    Native reassembly patches compiler functions, and the DXC verifier uses
+    pre-exec resource limits. Neither may run concurrently in Python threads.
+    """
+    need(sys.platform == "linux" and os.environ.get("GITHUB_ACTIONS") == "true",
+         "parallel production verification requires hosted Linux")
+    local = ordinary_root(request.parent)
+    row = object_json(members.member(local, request.name).read_bytes())
+    plan = row["plan"]
+    need(plan["id"] == digest({k: v for k, v in plan.items() if k != "id"})
+         and all(plan[k] == v for k, v in run_identity().items())
+         and git(repo, "rev-parse", "HEAD").decode().strip() == plan["source"]
+         and git(repo, "rev-parse", "HEAD^{tree}").decode().strip() == plan["tree"],
+         "verification child source/tree/attempt differs")
+    root = ordinary_root(Path(row["root"]))
+    receipt_path = members.member(root, RECEIPT)
+    need(members.sha(receipt_path) == row["receipt"], "verification child receipt differs")
+    receipt = object_json(receipt_path.read_bytes())
+    target = selected(plan, row["target"])
+    profile = next((p for p in PROFILES if p["name"] == row["profile"]), None)
+    need(profile is not None and local.name == profile["name"]
+         and same(receipt["target"], target) and receipt["plan"] == plan["id"]
+         and all(receipt[k] == plan[k] for k in ("source", "tree", "repository", "run", "attempt")),
+         "verification child profile/plan identity differs")
+    from nw03_compiler import _verified_nw02_executable
+    from solid_surface_shader_verify import shared_replay_archive
+    helper = members.member(local, "nw_graph_cli")
+    work = local / "proof"
+    work.mkdir()
+    with _verified_nw02_executable(helper, local, expected_hash=row["helper_sha256"]), \
+            shared_replay_archive(local.parent / "replay-dxc" / "official.tar.gz"):
+        proof = _profile_replay(repo, plan, target, root, profile,
+                                receipt["profiles"][profile["name"]], work)
+    need(members.sha(receipt_path) == row["receipt"], "verification child changed receipt")
+    write_new(local, "result.json", encode({"profile": profile["name"], "plan": plan["id"],
+             "source": plan["source"], "run": plan["run"], "attempt": plan["attempt"],
+             "receipt": row["receipt"], "proof": proof}))
+
+
+def _parallel_profile_replays(repo, plan, target, root, scratch, receipt_sha):
+    from ci import runner_budget
+    import nw03_compiler as compiler
+    need(sys.platform == "linux" and os.environ.get("GITHUB_ACTIONS") == "true",
+         "parallel production verification requires hosted Linux")
+    slots = runner_budget.build_slots()
+    ram = runner_budget.linux_available_memory()
+    workers = runner_budget.production_verifier_workers(slots, ram, len(PROFILES))
+    print(f"Production Linux verification: CPU={slots} available_RAM={ram} workers={workers}",
+          flush=True)
+    # One freshly built, source-derived NW-02 helper. Every child checks a
+    # private copy against the hash and golden vectors before using it.
+    helper_root = scratch / "digest-helper"
+    helper_root.mkdir()
+    helper = helper_root / "nw_graph_cli"
+    cxx = compiler._nw02_digest_compiler()
+    need(cxx is not None and compiler._compile_nw02_digest_binary(
+        cxx, compiler._nw02_digest_sources(), helper, cwd=helper_root),
+        "independent Linux NW-02 helper build failed")
+    (scratch / "replay-dxc").mkdir()
+    with compiler._verified_nw02_executable(helper, helper_root) as (binary, helper_hash):
+        tasks = []
+        for profile in PROFILES:
+            local = scratch / profile["name"]
+            local.mkdir()
+            private_helper = local / "nw_graph_cli"
+            shutil.copyfile(binary, private_helper)
+            private_helper.chmod(0o500)
+            temp = local / "tmp"
+            temp.mkdir()
+            request = local / "request.json"
+            write_new(local, request.name, encode({"plan": plan, "target": target["id"],
+                "profile": profile["name"], "root": str(root), "receipt": receipt_sha,
+                "helper_sha256": helper_hash}))
+            def action(allocated, request=request, local=local, temp=temp, profile=profile):
+                env = runner_budget.child_environment(allocated)
+                env.update(TMPDIR=str(temp), TMP=str(temp), TEMP=str(temp),
+                           PYTHONDONTWRITEBYTECODE="1", PYTHONUNBUFFERED="1")
+                # The existing replay command budgets and outer job deadline
+                # remain unchanged; drain every started profile before cleanup.
+                subprocess.run([sys.executable, "-u", str(repo / "tools/ci/production_distribution.py"),
+                                "verify-profile", "--request", str(request)],
+                               cwd=repo, env=env, check=True)
+                result = object_json(members.member(local, "result.json").read_bytes())
+                identity = {"profile": profile["name"], "plan": plan["id"],
+                            "source": plan["source"], "run": plan["run"], "attempt": plan["attempt"],
+                            "receipt": receipt_sha}
+                need(set(result) == {*identity, "proof"} and
+                     all(result[k] == v for k, v in identity.items()),
+                     "verification child result identity differs")
+                return result["proof"]
+            tasks.append(("production/verify-" + profile["name"], action))
+        return runner_budget.run_independent(tasks, max_workers=workers, total=slots)
+
+
+def _collect_profile_replay(program_replays, profile, replay, remaining):
+    if replay is None:
+        return remaining
+    if POINT_SHADOW_PROGRAMS in replay:
+        by_role = replay
+    elif replay.get("format") == "nodewerk.point-shadow-program-replay":
+        by_role = {POINT_SHADOW_PROGRAMS: replay}
+    else:
+        by_role = {RETAINED_SAMPLING_PROGRAMS: replay}
+    for role, proof in by_role.items():
+        program_replays.setdefault(role, {})[profile["name"]] = proof
+        if role == RETAINED_SAMPLING_PROGRAMS:
+            seconds = proof["seconds"]
+            need(type(seconds) in (float, int) and 0 <= seconds <= remaining,
+                 "three-profile verification budget exceeded")
+            remaining -= seconds
+    return remaining
+
+
+def verify(plan, identifier, root, repo=ROOT, *, parallel=False):
     validate_plan(plan, repo)
     target = selected(plan, identifier)
     root = ordinary_root(root)
@@ -1029,28 +1151,24 @@ def verify(plan, identifier, root, repo=ROOT):
     need(set(receipt["profiles"]) == {p["name"] for p in PROFILES}, "missing or unknown production resolution")
     program_replays = {}
     remaining = 900
+    receipt_sha = members.sha(root / RECEIPT)
     with tempfile.TemporaryDirectory(prefix="production-reopen-") as temporary:
         scratch = owned_scratch_root(temporary)
-        for profile in PROFILES:
-            row = receipt["profiles"][profile["name"]]
-            if target["kind"] == "native":
+        if parallel:
+            proofs = _parallel_profile_replays(repo, plan, target, root, scratch, receipt_sha)
+            need(len(proofs) == len(PROFILES), "incomplete parallel verification")
+            for profile, proof in zip(PROFILES, proofs, strict=True):
+                remaining = _collect_profile_replay(program_replays, profile, proof, remaining)
+        else:
+            for profile in PROFILES:
                 work = scratch / profile["name"]
                 work.mkdir()
-                verify_native(repo, plan, target, root, profile, row, work)
-            else:
-                replay = verify_film(target, root, profile, row, sampled_remaining=remaining)
-                if replay is None:
-                    continue
-                if POINT_SHADOW_PROGRAMS in replay:
-                    by_role = replay
-                elif replay.get("format") == "nodewerk.point-shadow-program-replay":
-                    by_role = {POINT_SHADOW_PROGRAMS: replay}
-                else:
-                    by_role = {RETAINED_SAMPLING_PROGRAMS: replay}
-                for role, proof in by_role.items():
-                    program_replays.setdefault(role, {})[profile["name"]] = proof
-                    if role == RETAINED_SAMPLING_PROGRAMS:
-                        remaining -= proof["seconds"]
+                proof = _profile_replay(repo, plan, target, root, profile,
+                                        receipt["profiles"][profile["name"]], work, remaining=remaining)
+                remaining = _collect_profile_replay(program_replays, profile, proof, remaining)
+    need(members.sha(root / RECEIPT) == receipt_sha
+         and same(inventory(root, excluded=(RECEIPT,)), actual),
+         "production inputs changed during verification")
     # No mutable verification flag is injected into the download: publication
     # authorization comes from this separate successful job and freshness gate.
     result = {"role": ROLE, "plan": plan["id"], "target": identifier, "source": plan["source"],
@@ -1070,6 +1188,8 @@ def main(argv=None):
     planning.add_argument("--output", type=Path)
     native_arm = sub.add_parser("native-arm")
     native_arm.add_argument("--request", required=True, type=Path)
+    verify_profile = sub.add_parser("verify-profile")
+    verify_profile.add_argument("--request", required=True, type=Path)
     film_stage = sub.add_parser("film-stage")
     film_stage.add_argument("--request", required=True, type=Path)
     film_stage.add_argument("--stage", required=True, choices=("helper", "prepare", "link"))
@@ -1081,8 +1201,13 @@ def main(argv=None):
         if command == "build":
             child.add_argument("--dxc", required=True, type=Path)
             child.add_argument("--owned", action="store_true")
+        else:
+            child.add_argument("--parallel", action="store_true")
     args = parser.parse_args(argv)
     try:
+        if args.command == "verify-profile":
+            _verify_profile_worker(args.request)
+            return
         if args.command == "film-stage":
             _film_stage(args.request, args.stage)
             return
@@ -1097,7 +1222,7 @@ def main(argv=None):
         else:
             plan = object_json(args.plan.read_bytes())
             result = (build(plan, args.target, args.out, args.dxc, owned=args.owned) if args.command == "build"
-                      else verify(plan, args.target, args.root))
+                      else verify(plan, args.target, args.root, parallel=args.parallel))
         print(json.dumps(result, sort_keys=True, allow_nan=False))
     except (ValueError, KeyError, TypeError, OSError, subprocess.CalledProcessError) as error:
         parser.exit(1, "production distribution rejected: " + str(error) + "\n")

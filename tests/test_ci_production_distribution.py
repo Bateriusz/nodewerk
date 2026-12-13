@@ -582,6 +582,22 @@ def test_full_receipt_verification_rejects_missing_resealed_and_foreign_members(
     monkeypatch.setattr(shipping, "validate_plan", lambda received, repo: shipping.need(received == plan, "wrong test plan"))
     seal_film_fixture(out, plan, target, profiles)
     assert shipping.verify(plan, target["id"], out)["status"] == "offline-verified"
+
+    # Test the actual parent admission/aggregation path without substituting
+    # production codec doubles into a fresh interpreter.
+    def profile_batch(repo, candidate, item, root, scratch, receipt_sha):
+        assert candidate == plan and item == target and root == out
+        assert shipping.members.sha(root / shipping.RECEIPT) == receipt_sha
+        receipt = shipping.object_json((root / shipping.RECEIPT).read_bytes())
+        proofs = []
+        for profile in shipping.PROFILES:
+            work = scratch / profile["name"]
+            work.mkdir()
+            proofs.append(shipping._profile_replay(repo, candidate, item, root,
+                          profile, receipt["profiles"][profile["name"]], work))
+        return proofs
+    monkeypatch.setattr(shipping, "_parallel_profile_replays", profile_batch)
+    assert shipping.verify(plan, target["id"], out, parallel=True) == shipping.verify(plan, target["id"], out)
     pristine = tmp_path / "pristine"
     shutil.copytree(out, pristine)
     cases = (
@@ -599,6 +615,8 @@ def test_full_receipt_verification_rejects_missing_resealed_and_foreign_members(
         seal_film_fixture(out, plan, target, profiles)
         with pytest.raises(ValueError):
             shipping.verify(plan, target["id"], out)
+        with pytest.raises(ValueError):
+            shipping.verify(plan, target["id"], out, parallel=True)
     shutil.rmtree(out)
     shutil.copytree(pristine, out)
     receipt = shipping.object_json((out / shipping.RECEIPT).read_bytes())
@@ -606,6 +624,49 @@ def test_full_receipt_verification_rejects_missing_resealed_and_foreign_members(
     (out / shipping.RECEIPT).write_bytes(shipping.encode(receipt))
     with pytest.raises(ValueError, match="run/attempt"):
         shipping.verify(plan, target["id"], out)
+
+
+def test_linux_production_verifier_budget_and_shared_archive(tmp_path, monkeypatch):
+    from ci import runner_budget
+    import solid_surface_shader_verify as replay
+    gib = 1024**3
+    assert runner_budget.production_verifier_workers(4, 14*gib, 3) == 2
+    assert runner_budget.production_verifier_workers(2, 30*gib, 3) == 2
+    assert runner_budget.production_verifier_workers(8, 0, 3) == 1
+    assert runner_budget.production_verifier_workers(8, 30*gib, 3) == 3
+    reads = {"/proc/meminfo": "MemAvailable: 14680064 kB\n",
+             "/proc/self/cgroup": "0::/runner\n",
+             "/proc/self/mountinfo": "1 0 0:1 / /sys/fs/cgroup rw - cgroup2 cgroup rw\n",
+             "/sys/fs/cgroup/runner/memory.max": str(8*gib),
+             "/sys/fs/cgroup/runner/memory.current": str(2*gib),
+             "/sys/fs/cgroup/memory.max": "max"}
+    def read(path):
+        if str(path) not in reads:
+            raise FileNotFoundError(path)
+        return reads[str(path)]
+    assert runner_budget.linux_available_memory(read=read) == 6*gib
+    assert runner_budget.production_verifier_workers(4, 6*gib, 3) == 1
+    if sys.platform != "linux":
+        return
+    archive = tmp_path / "official.tar.gz"
+    data = b"pinned official archive test double"
+    monkeypatch.setattr(replay, "ARCHIVE_SIZE", len(data))
+    monkeypatch.setattr(replay, "ARCHIVE_SHA256", replay.sha(data))
+    original = replay._official_archive_bytes
+    downloads = []
+    def acquire(path=None):
+        if path is None:
+            downloads.append(1)
+            return data
+        return original(path)
+    monkeypatch.setattr(replay, "_official_archive_bytes", acquire)
+    assert replay._shared_archive_bytes(archive) == data
+    assert replay._shared_archive_bytes(archive) == data
+    assert downloads == [1]
+    archive.chmod(0o600)
+    archive.write_bytes(b"tampered")
+    with pytest.raises(ValueError, match="archive size/digest"):
+        replay._shared_archive_bytes(archive)
 
 
 @pytest.mark.parametrize("name", ["../escape", "/absolute", "x/../escape", "x\\escape", "C:escape", "aux.exe"])

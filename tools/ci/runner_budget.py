@@ -72,6 +72,60 @@ def hosted_build_slots():
     return effective
 
 
+def linux_available_memory(*, read=lambda path: Path(path).read_text(encoding="utf-8")):
+    """Conservative available RAM on Linux, including visible v2 ancestor caps.
+
+    An unobservable hierarchy does not authorize multiple heavy verifier
+    workers. CPU-only workloads use the separate portable CPU allocator.
+    """
+    try:
+        info = read("/proc/meminfo")
+        match = re.search(r"(?m)^MemAvailable:\s*([0-9]+)\s+kB$", info)
+        if not match:
+            return 0
+        available = int(match[1]) * 1024
+        membership = read("/proc/self/cgroup")
+        if any("memory" in line.split(":", 2)[1].split(",")
+               for line in membership.splitlines()):
+            return 0  # v1 memory hierarchy not measured by this v2 policy
+        current = portable_cpu._memberships(membership).get("v2")
+        if current is None:
+            return 0
+        mounts = {prefix for mode, base, prefix in portable_cpu._mounts(read("/proc/self/mountinfo"))
+                  if mode == "v2" and str(base) == "/"}
+        if len(mounts) != 1:
+            return 0
+        mount, = mounts
+        for rel in (current, *current.parents):
+            path = Path(str(mount / rel.relative_to("/")))
+            try:
+                maximum = read(path / "memory.max").strip()
+            except FileNotFoundError:
+                if str(rel) == "/":
+                    continue  # root has no memory.max limit
+                if ("memory" not in read(path / "cgroup.controllers").split()
+                        and "memory" not in read(path.parent / "cgroup.subtree_control").split()):
+                    continue
+                return 0
+            if maximum != "max":
+                limit = int(maximum)
+                used = int(read(path / "memory.current").strip())
+                if limit < 0 or used < 0:
+                    return 0
+                available = min(available, max(0, limit - used))
+        return available
+    except (OSError, ValueError, IndexError):
+        return 0
+
+
+def production_verifier_workers(cpu_slots, available_bytes, profiles):
+    """One private Python verifier + at most one 4-GiB replay tool per worker."""
+    if type(cpu_slots) is not int or cpu_slots < 1 or type(profiles) is not int or profiles < 1:
+        raise ValueError("invalid production verifier allocation")
+    gib = 1024**3
+    return max(1, min(cpu_slots, profiles, (max(0, available_bytes) - 2*gib) // (5*gib)))
+
+
 def _pool_budget(tasks, max_workers, total):
     if not tasks:
         raise ValueError("independent build batch is empty")

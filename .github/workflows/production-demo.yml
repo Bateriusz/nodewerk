@@ -191,7 +191,7 @@ jobs:
         if not re.fullmatch('[0-9a-f]{64}', expected) or actual != expected:
             raise SystemExit('Downloaded inventory differs from the independent producer receipt')
         PY
-        python tools/ci/production_distribution.py verify --plan production-plan.json --target "$PRODUCTION_TARGET" --root build/production-distribution
+        python tools/ci/production_distribution.py verify --parallel --plan production-plan.json --target "$PRODUCTION_TARGET" --root build/production-distribution
     - name: Reject a superseded main before publication
       uses: actions/github-script@v7
       env:
