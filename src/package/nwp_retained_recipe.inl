@@ -36,7 +36,14 @@ struct RetainedRecipe {
 
 bool ValidateRetainedStaticGroupRecipe(const RetainedRecipe& recipe);
 
-bool ReadRetainedRecipe(const ParameterRecord& parameter, RetainedRecipe& recipe, bool static_group = false) {
+// Construct this context only after authenticating the typed RDL8 owner header.
+// Default/legacy calls keep the original ordinal limits.
+struct RetainedRecipeOwnerContext {
+    std::uint32_t table = 0u, geometries = 0u;
+};
+
+bool ReadRetainedRecipe(const ParameterRecord& parameter, RetainedRecipe& recipe, bool static_group = false,
+                        const RetainedRecipeOwnerContext* composition = nullptr) {
     const auto& bytes = parameter.value;
     recipe.deformed = parameter.type == kRetainedDeformedRecipeType;
     if (!IsRetainedGeometryRecipeType(parameter.type) || (recipe.deformed && !static_group) || !parameter.parameter_id ||
@@ -51,8 +58,11 @@ bool ReadRetainedRecipe(const ParameterRecord& parameter, RetainedRecipe& recipe
     recipe.ordinal = header(3);
     recipe.table = header(4);
     recipe.resource = parameter.parameter_id;
-    if ((static_group ? recipe.role != 3u : (recipe.role != 1u && recipe.role != 2u)) ||
-        recipe.ordinal > (recipe.role == 2u ? 0u : 1u)) return false;
+    if (static_group ? recipe.role != 3u : (recipe.role != 1u && recipe.role != 2u)) return false;
+    if (composition) {
+        if (!static_group || composition->table != recipe.table || !composition->geometries ||
+            composition->geometries > 4u || recipe.ordinal >= composition->geometries) return false;
+    } else if (recipe.ordinal > (recipe.role == 2u ? 0u : 1u)) return false;
     const auto count = static_group ? kStaticGroupRecipeStrides.size() :
         recipe.role == 1u ? kProducerRecipeStrides.size() : kReceiverRecipeStrides.size();
     std::size_t cursor = 32u + 8u * count;
