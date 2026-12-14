@@ -176,6 +176,13 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
                             if o.geometry in convex else fields[o.geometry]*(rendering["max_steps"]+6)
                             for o in objects),reach)
                 if convex else field_weight*(rendering["max_steps"]+6))
+    fracture=scene.film_quad_fracture
+    if fracture:
+        from film_quad_fracture import CANDIDATE_WORK, SELECTOR_WORK
+        stock=objects[:fracture.first_object]
+        field_work=sum(convex[o.geometry].candidate_work(fields[o.geometry]) if o.geometry in convex else
+                       fields[o.geometry]*(rendering["max_steps"]+6) for o in stock)
+        field_work+=len(fracture.ranks)*CANDIDATE_WORK+len(objects)*SELECTOR_WORK
     import film_effects
     batch,enabled,lights=scene.film_lanes
     emitters=film_effects.lanes(batch)
@@ -219,6 +226,9 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
     # the production renderer now reads prepared records instead.
     cost=frame_work(scene)
     frame_cohort=cohort(boxes,(cost[o.id] for o in objects),reach)
+    if fracture:
+        nodes=2*len(objects)-1
+        frame_cohort=sum(cost.values())
     frame_limit=max(cost.values())
     cache=group_cache_plan(radius,len(objects),len(scene.lights),
                            max((e.count for e in emitters),default=0),
@@ -232,7 +242,8 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
     frame_setup=0
     from film_scene_table import prepared_layout,refit_groups
     prepared_bytes,prepared_groups=prepared_layout(len(objects),len(scene.lights),bool(history),
-                                                   particle_count=total_particles)
+                                                   particle_count=total_particles,
+                                                   fracture_count=len(fracture.ranks) if fracture else 0)
     refit_grid=refit_groups(len(objects),bool(history))
     # Count actual internal subtree scans, including original leaf slots.
     # The authored median-split tree bounds this sum by O(N log N).
@@ -301,6 +312,7 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
     size+=scalar_map_tail_size(surfaces,directory=partition is not None)
     if partition: size+=partition.table_bytes
     if media is not None: size+=media.size
+    if fracture: size+=fracture.size
     available=min(policy_["max_scene_bytes"],nwp.MAX_BLOB_BYTES)
     schedule,indices,tests=film_effects.emitter_schedule(emitters,enabled,available-size)
     scene.film_emitter_schedule=schedule,indices

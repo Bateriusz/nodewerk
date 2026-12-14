@@ -11,6 +11,7 @@ import geometry_dag
 import film_effects
 import film_media
 import film_resources
+import film_quad_fracture
 import film_convex_fields
 import film_convex_hlsl
 import film_surfaces
@@ -207,8 +208,11 @@ def graph_geometry(document, root) -> tuple[dict, dict]:
 def parse_production(raw):
     # Resolve declarations from the same raw source before any opt-in
     # can materialize it. Each feature still admits the actual ordinary clip.
-    return film_projected_surface.strict_production(
-        raw, extra_keys=(film_screen_layers.KEY, film_point_shadow_casters.KEY, film_convex_fields.KEY))
+    settings = film_projected_surface.strict_production(
+        raw, extra_keys=(film_screen_layers.KEY, film_point_shadow_casters.KEY, film_convex_fields.KEY, film_quad_fracture.KEY))
+    if film_quad_fracture.KEY in settings:
+        film_quad_fracture.check_source_json(raw)
+    return settings
 
 
 def section_scene_inputs(document,root):
@@ -240,11 +244,22 @@ def admit_film(document, root, *, portable_scene=False, **dispatch_options):
     production=settings["rendering"].get("work_profile")=="production-v1"
     prepared=(geometry_dag.prepare(tree, recipes.values(), budget) if production else
               geometry.prepare({"schema_version": 1, "root": counted_tree(tree), "budget": budget},historical=True))
+    fracture = None
+    if film_quad_fracture.KEY in settings:
+        carrier = next((o.get("geometry") for o in scene_doc.get("objects",[])
+                        if isinstance(o,dict) and o.get("geometry") in recipes
+                        and o["geometry"] not in settings.get(film_convex_fields.KEY,{}).get("roots",[])),None)
+        if not production or carrier is None:
+            film_quad_fracture.fail("requires the ordinary production route and an ordinary stock field")
+        scene_doc, fracture = film_quad_fracture.lower(
+            settings[film_quad_fracture.KEY],scene_doc,carrier,prepared.budget,
+            min(film_resources.policy(settings["rendering"])["max_scene_bytes"],nwp.MAX_BLOB_BYTES))
     needed={obj.get("geometry") for obj in scene_doc.get("objects",()) if isinstance(obj,dict)}
     bounds={key:geometry.bounds_node(value) for key,value in recipes.items() if key in needed and value["operator"]!=LIBRARY}
     scene = scenes.compile_scene(scene_doc, geometry_bounds={
         key: (value.minimum, value.maximum) for key, value in bounds.items()
     })
+    scene.film_quad_fracture = fracture
     if portable_scene and production:
         # Keep the authored declaration check intact. Runtime swept volumes
         # are a distinct proof of the actual encoded transforms.
@@ -315,6 +330,8 @@ def admit_film(document, root, *, portable_scene=False, **dispatch_options):
     scene.film_media = film_media.compile_media(settings, scene, dispatch, emitter, feedback)
     scene.film_surfaces = film_surfaces.compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback)
     scene.film_convex_fields = film_convex_fields.prepare(settings, scene, dispatch, prepared, recipes)
+    if fracture:
+        film_quad_fracture.admit(scene,settings,feedback,emitter,document.settings)
     if scene.film_convex_fields:
         film_convex_fields.compile_options(optimization=document.settings.get("optimization", "O2"),
                                           target="cs_" + document.settings.get("shader_model", "6_0"))
@@ -359,6 +376,9 @@ def admit_film(document, root, *, portable_scene=False, **dispatch_options):
             scene.film_convex_inverse_norms = {
                 name:certificate["roots"][name]["inverse_norm_upper"] for name in scene.film_convex_fields}
             workload["convex_field_certificates"] = certificate
+        if fracture:
+            workload["quad_fracture_proof"] = film_quad_fracture.proof(
+                fracture,prepared,rendering,workload.get("convex_field_certificates",{}).get("proof",{}))
         if patterned:
             import film_solid_precision
             film_solid_precision.certify(scene,rendering,{key:packed[key] for key in patterned},
@@ -656,6 +676,9 @@ def _packed_functions(scene,names):
 def _swept_candidate_bounds(scene, bounds, epsilon):
     """Shared outward-padded authored-order bounds for both broad phases."""
     for obj in scene.objects.values():
+        if scene.film_quad_fracture and obj.id in scene.film_quad_fracture.boxes:
+            yield scene.film_quad_fracture.boxes[obj.id]
+            continue
         local = bounds[obj.geometry].expanded(8 * epsilon)
         box=(local.minimum,local.maximum)
         matrix=(scene.film_portable_transforms or {}).get(obj.id)
@@ -943,6 +966,10 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
         "" if production else _qualification_particle_code(emitter,scene),
     ))).replace("/* FILM_PREPARATION */",TEMPLATE.with_name("film_prepare.hlsl").read_text(encoding="utf-8") if production else "").replace("/* TILE_PARTICLES */",TEMPLATE.with_name("film_tile_particles.hlsl").read_text(encoding="utf-8")
                  if emitter else "void applyDust(uint lane,uint2 group,int2 corner,uint t,uint stateBase,Camera cam){}").replace("FILM_ENTRY", entry_point)
+    if scene.film_quad_fracture:
+        source=film_quad_fracture.specialize(source,scene.film_quad_fracture,TEMPLATE.parent)
+        film_resources.require("quad fracture generated shader bytes",len(source.encode("utf-8")),
+                               nwp.MAX_BLOB_BYTES,"reuse geometry or split the film")
     source=film_media.specialize(source,scene.film_media)
     source=film_surfaces.specialize(source,scene.film_surfaces,_literal,entry_point)
     source=film_solid_surface.specialize(source,scene)
@@ -1212,7 +1239,7 @@ def import_graph(geometry_document, scene_document, production, *, source_name):
     for recipe in geometry_dag.postorder(raw,lambda n:n.get("children",()),id):
         materialize(recipe,*entries[id(recipe)])
     root=raw["id"]
-    settings = {key: production[key] for key in ("rendering", "particles", "effects", "transport_script", "flash", "flashes", "audio_cue_bindings", "analytic_surfaces", "media", film_solid_surface.KEY, film_projected_surface.KEY, film_screen_layers.KEY, film_point_shadow_casters.KEY, film_convex_fields.KEY)
+    settings = {key: production[key] for key in ("rendering", "particles", "effects", "transport_script", "flash", "flashes", "audio_cue_bindings", "analytic_surfaces", "media", film_solid_surface.KEY, film_projected_surface.KEY, film_screen_layers.KEY, film_point_shadow_casters.KEY, film_convex_fields.KEY, film_quad_fracture.KEY)
                 if key in production}
     temporal = settings.get("effects", {}).get("temporal_feedback")
     if temporal is not None:
