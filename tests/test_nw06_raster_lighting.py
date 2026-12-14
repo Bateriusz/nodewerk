@@ -5,6 +5,7 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import re
 import shutil
 import struct
 import subprocess
@@ -487,6 +488,137 @@ def test_duplicate_light_class_cannot_be_hidden_by_distinct_node_ids(kind):
         document.nodes["point"] = deepcopy(document.nodes["directional"])
         document.nodes["point"].node_id = "point"
     with pytest.raises(ValueError, match="duplicate " + kind): raster.read(document)
+
+
+def two_point_document():
+    return compiler.load_graph(ROOT / "fixtures/nw06/indexed-cage/two-points.nwgraph")
+
+
+def test_grouped_v6_binds_two_points_in_both_vertex_paths(native_helper, tmp_path):
+    document = two_point_document()
+    assert compiler.validate_graph_document(document) == []
+    path = tmp_path / "two-points.nwgraph"
+    path.write_text(compiler.emit_semantic_graph_text(document))
+    result = native(native_helper, "validate", path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    scene = raster.read(document)
+    assert scene.directional is None
+    assert (scene.light["position"], scene.light_aux["position"]) == ((-1, .5, -2.5), (1, -.5, -2.5))
+    current = raster.lower_program(document)
+
+    legacy = deepcopy(document)
+    legacy.nodes["render"].version = "5.0.0"
+    del legacy.nodes["render"].inputs["light_aux"]
+    del legacy.nodes["light_b"]
+    one_point = raster.lower_program(legacy)
+    for section in ("resources", "parameters", "roots", "initialization", "frame_body", "projection_windows"):
+        assert getattr(current, section) == getattr(one_point, section)
+    differences = [(a.generated, b.generated) for a, b in zip(current.shaders, one_point.shaders, strict=True)
+                   if a.generated.hlsl != b.generated.hlsl]
+    assert [a.target for a, _ in differences] == ["vs_6_0", "vs_6_0"]
+    primary, room = (a.hlsl for a, _ in differences)
+    for hlsl in (primary, room):
+        assert hlsl.index(shaders.v(scene.light["position"])) < hlsl.index(shaders.v(scene.light_aux["position"]))
+    assert primary.count("precise float3 toward=") == 2
+    assert primary.count("highlights+=") == 2 and primary.count("saturate(highlights)") == 1
+    assert primary.count("precise float3 color=") == 1 and primary.count("saturate(color)") == 1
+    assert "inRangeAux" in room and "lambertAux" in room and room.count("outv.color0=saturate(") == 1
+
+    session = editor.GraphEditorSession.open(path)
+    original = session.semantic_digest
+    assert session.set_parameter("light_b", "amplitude", ["0"]).valid
+    reopened = editor.GraphEditorSession.open(session.save(tmp_path / "zero-b.nwgraph"))
+    assert reopened.semantic_digest != original
+    assert raster.read(reopened.document).light_aux["amplitude"] == 0
+    assert reopened.set_parameter("light_b", "amplitude", [".5"]).valid
+    assert reopened.semantic_digest == original
+
+
+def test_grouped_v6_source_rejects_missing_shared_wrong_and_unowned_points(native_helper, tmp_path):
+    path = tmp_path / "invalid.nwgraph"
+    for mutation, reason in (
+        ("light", "missing a connection"),
+        ("light_aux", "missing a connection"),
+        ("shared", "distinct point producers"),
+        ("point-v1", "requires a point@2.0.0 producer"),
+        ("directional", "requires a point@2.0.0 producer"),
+        ("third", "unowned light producer"),
+        ("legacy", "complementary point and directional classes"),
+    ):
+        document = two_point_document()
+        render = document.nodes["render"]
+        if mutation in ("light", "light_aux"):
+            del render.inputs[mutation]
+        elif mutation == "shared":
+            render.inputs["light_aux"] = render.inputs["light"]
+            del document.nodes["light_b"]
+        elif mutation == "point-v1":
+            document.nodes["light_b"].version = "1.0.0"
+            del document.nodes["light_b"].params["specular"]
+        elif mutation == "directional":
+            document.nodes["light_b"] = replace(load().nodes["directional"], node_id="light_b")
+        elif mutation == "third":
+            document.nodes["light_c"] = replace(document.nodes["light_b"], node_id="light_c")
+        else:
+            render.version = "5.0.0"
+        with pytest.raises(ValueError):
+            raster.read(document)
+        path.write_text(compiler.emit_semantic_graph_text(document))
+        result = native(native_helper, "validate", path)
+        assert result.returncode == 1, (mutation, result.stdout, result.stderr)
+        assert reason in result.stdout + result.stderr
+
+
+def test_grouped_v6_certifies_continuous_room_distance_for_each_point():
+    for port, light in (("light", "light"), ("light_aux", "light_b")):
+        for units in (127, 128, 129):
+            document = two_point_document()
+            document.nodes[light].params["position"] = ["2", ".5", str(-.5 - units / 1024)]
+            if units < 128:
+                with pytest.raises(ValueError, match=rf"{port}: continuous vertex distance below 1/8"):
+                    raster.read(document)
+            else:
+                raster.read(document)
+        track = {"start_q16": 0, "end_q16": 65536, "offset_start": 0, "offset_end": 1}
+        motion = document.nodes["panel_motion"]
+        recipe = json.loads(motion.params["transforms"][0])
+        recipe["stages"][0]["x_scale_track"] = track
+        motion.params["transforms"] = [json.dumps(recipe)]
+        document.nodes[light].params["position"] = ["2.25", ".5", "-.5"]
+        with pytest.raises(ValueError, match=rf"{port}: continuous vertex distance below 1/8"):
+            raster.read(document)
+
+
+def test_grouped_v6_emits_independent_inclusive_point_distance_gates():
+    few = (15, 16, 17, 511, 512, 513)
+    squared = tuple((numerator / 256) ** 2 for numerator in few)
+    expected = ((False, True, True, True, True, False),
+                (False, True, True, True, True, True))
+    packed_float = r"asfloat\(0x([0-9a-f]{8})u\)"
+
+    def check_gates(gates, selected):
+        assert len(gates) == 2
+        for slot, (lower, upper) in enumerate(gates):
+            lo, hi = (struct.unpack("<f", struct.pack("<I", int(word, 16)))[0] for word in (lower, upper))
+            assert (lo, hi) == (2**-8, 4 if slot == selected else 64)
+            assert tuple(lo <= value <= hi for value in squared) == expected[slot != selected]
+
+    for selected, name in enumerate(("light", "light_b")):
+        document = two_point_document()
+        document.nodes[name].params["range"] = ["2"]
+        scene = raster.read(document)
+        leaf = raster.lower_program(document)
+        primary, room = (row.generated.hlsl for row in leaf.shaders if row.generated.target == "vs_6_0")
+        for hlsl in (primary, room):
+            assert hlsl.index(shaders.v(scene.light["position"])) < hlsl.index(shaders.v(scene.light_aux["position"]))
+        check_gates(re.findall(rf"if\(distance2>={packed_float}&&distance2<={packed_float}\)", primary), selected)
+        room_gates = []
+        for suffix in ("", "Aux"):
+            lower = re.search(rf"bool validLight{suffix}=.*&&distance2{suffix}>={packed_float};", room)
+            upper = re.search(rf"float inRange{suffix}=validLight{suffix}&&distance2{suffix}<={packed_float}\?", room)
+            assert lower and upper
+            room_gates.append((lower[1], upper[1]))
+        check_gates(room_gates, selected)
 
 
 def test_version_and_source_boundaries_are_explicit():

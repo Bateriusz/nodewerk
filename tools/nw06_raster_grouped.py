@@ -68,9 +68,10 @@ def _indexed_bounds(cage, stages, camera, passes):
 
 def read_primary(render, source, values, duration, box, camera):
     from nw06_raster import _material_chain, fail, strict_json, transforms
+    from nw06_raster_contract import INDEXED_VERSIONS
 
     mesh = source(render, "mesh", "nw.residency.generate_mesh", "1.0.0")
-    is_cage = render.version == "5.0.0"
+    is_cage = render.version in INDEXED_VERSIONS
     selected = source(mesh, "mesh", indexed.OPERATOR if is_cage else section.OPERATOR, "1.0.0")
     recipe = values[selected.node_id]["recipe"]
     surface = indexed.bake(recipe) if is_cage else section.read_text(recipe, len(box.positions), len(box.faces) * 6)
@@ -190,7 +191,8 @@ def vertex_shader(scene, material):
     uv_rotation = _matrix(rotation(material["uv_rotation"]))
     lights = []
     specular = material["specular_mode"] == "camera_local"
-    for name, light in (("point", scene.light), ("directional", scene.directional)):
+    for name, light in (("point", scene.light), ("point", scene.light_aux),
+                        ("directional", scene.directional)):
         if light is None:
             continue
         if name == "point":
