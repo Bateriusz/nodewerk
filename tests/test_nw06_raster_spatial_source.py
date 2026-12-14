@@ -34,6 +34,7 @@ import release_sample_delivery as delivery
 import bunt_raster_spatial as spatial_witness
 import start004_projection_native as projection_witness
 import start004_actor_native as actor_witness
+import start003_actor_source as start003_source
 
 FIXTURES = ROOT / "fixtures/nw06/raster-spatial"
 
@@ -595,7 +596,7 @@ def current_candytron_program(document, film, model, extent, report):
         overlay_sha256=sha256(atlas).hexdigest(), score_sha256=sha256(film.score).hexdigest())
     assert model.capability.compiler_fingerprint == "sha256:v1:" + sha256(wire.canonical_json_bytes(fingerprint)).hexdigest()
     assert (len(model.shaders), len(model.resources), len(model.root_signatures),
-            len(model.initialization), len(model.frame)) == (actor_witness.CURRENT_LINKED_ROLES, 62, 36, 553, 665)
+            len(model.initialization), len(model.frame)) == (actor_witness.CURRENT_LINKED_ROLES, 69, 42, 650, 697)
     assert model.audio_song == film.score
     assert bool(model.flags & 1) is (sys.platform == "win32")
     assert model.flags & wire.AUDIO_EXTENSION_FLAG
@@ -610,9 +611,9 @@ def current_candytron_program(document, film, model, extent, report):
     scratch = [r for r in model.resources if r.pass_family == ownership.SPATIAL]
     assert len(scratch) == 4 and [(r.width, r.height) for r in scratch] == [(128, 64)] * 4
     scratch_ids = {r.resource_id for r in scratch}
-    banks = {len(bank.shaders): bank for bank in proof.banks}
-    assert set(banks) == {28, 34, actor_witness.CURRENT_DIRECT_ROLES} and len(proof.banks) == 3
-    bank, room = banks[actor_witness.CURRENT_DIRECT_ROLES], banks[34]
+    assert sorted(len(bank.shaders) for bank in proof.banks) == [28, 57, 57]
+    bank = actor_witness.authored_bank(proof, rows, film, (1, 7, 10), actor_witness.CURRENT_SOURCE_SHA256)
+    room = actor_witness.authored_bank(proof, rows, film, start003_source.OCCURRENCES, start003_source.SOURCE_SHA256)
     actor_scratch, room_scratch = scratch_ids & bank.resources, scratch_ids & room.resources
     assert len(actor_scratch) == len(room_scratch) == 2 and actor_scratch.isdisjoint(room_scratch)
     assert all((part.width, part.height) == extent for part in proof.banks)
@@ -659,7 +660,7 @@ def check_current_room_authority(source, target, revision, tree):
     assert master.read_bytes() == expected.replace(selected + b"0\n", selected + b"349083\n")
     assert {name for name, old in frozen.items() if (sample / name).read_bytes() != old} == {
         projection_witness.MASTER, actor_witness.ROOM, projection_witness.STOCK}
-    room_doc = compiler.load_graph(room)
+    room_doc = start003_source.current_graph(room.read_bytes())
     rendered = raster.read(room_doc)
     track = projection_witness.descriptor(room_doc)
     assert (len(rendered.passes), len(rendered.layers), rendered.aspect) == (2, 1, (4, 3))
@@ -675,7 +676,8 @@ def check_current_room_authority(source, target, revision, tree):
         with pytest.raises(ValueError, match="checkout source or tree differs"):
             actor_witness.current_target(wrong_source, wrong_tree)
     for path, invalid in ((master, expected), (master, master.read_bytes().replace(selected + b"349083", selected + b"1")),
-                          (room, frozen[actor_witness.ROOM]), (sample / projection_witness.STOCK, frozen[projection_witness.STOCK]),
+                          (room, start003_source.frozen_room()[actor_witness.ROOM]),
+                          (sample / projection_witness.STOCK, frozen[projection_witness.STOCK]),
                           (sample / "start01.nwgraph", frozen["start01.nwgraph"] + b"\n")):
         original = path.read_bytes()
         try:
