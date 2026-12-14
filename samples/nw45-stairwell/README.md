@@ -34,13 +34,13 @@ source motion reproduction. This is a match of written poses across the
 cut, not proof of equal adjacent render frames. New original score events
 for the R4 child start at 1632000. Those and all earlier events are
 unchanged; the final coda score starts at 2256000 and ends at 2976000.
-The last three windows preserve the previous 47-second four-child edit
-unchanged and begin by transforming its last camera point and forward
-vector into the original assembled sibling frame. The first point sits
-below the actual 14790 visibility bounds; the camera rises before the
-new stock opening. This is authored editorial continuity at a cut, not
-proof of uninterrupted physical movement through the original level or
-of the source portal's inherited visibility and other behavior.
+The last three windows begin by transforming the end-gallery terminal
+eye, target and forward vector into the assembled sibling frame. The
+gallery-to-side cut remains at 2256000. The incoming point sits below the
+source 14790 visibility bounds and the camera rises before the stock
+opening. The original viewport follows the player's GameCam. The preview
+controls, hard cut and editorial pose match belong to this film. Original
+collision, continuous visibility and interactive motion remain open.
 
 The score is compiled from editable procedural note/instrument controls,
 not a reconstruction of the original music or use of source recordings.
@@ -96,9 +96,8 @@ layers. See [R8 evidence and remaining material work](SOURCE-MAP.md#r8-material-
 The [source mapping](SOURCE-MAP.md#terminal-masonry-envelope) records their
 shared dimensions, mirrored placement and nominal inward planes. The north
 slab keeps its registered six-cell course with axes −0.375 along local X
-and Y and phase (0.09375, 0) at its new center. The other brick recipes,
-lights, camera paths, master and score remain as authored. Earlier course
-and room observations refer to their original geometry and source identities.
+and Y and phase (0.09375, 0) at its new center. Earlier course and room
+observations refer to their original geometry and source identities.
 The terminal gallery now includes the complete 36-piece timber assembly
 from the selected source branch. It retains the four earlier supports and
 adds 32 editable companions. All fourteen below-slab probe rays now have a
@@ -107,6 +106,17 @@ remain the first owner at their probe sites, and four have a closer timber
 companion. The [source mapping](SOURCE-MAP.md#terminal-timber-supports)
 records the full-room comparisons, remaining drawable families and
 historical appearance work.
+
+## Lower terminal timber and preview handoff
+
+The gallery also includes all 36 drawable members of lower source body
+16996, across both placements. They use editable stock geometry and the
+analytic timber material. Their source disables volume shadows, represented
+by the existing point-shadow exclusion. The authored eye and target move
+together at two gallery controls and at the first side control to clear
+the lower body. The last displayed gallery tick and the terminal key are
+distinct samples. See the [lower-body source and camera mapping](SOURCE-MAP.md#lower-terminal-timber-and-preview-handoff)
+for the exact controls and scope.
 
 ## R11 source-shaped north-wall bricks
 
