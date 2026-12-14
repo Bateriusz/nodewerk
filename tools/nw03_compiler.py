@@ -1109,10 +1109,12 @@ _NATIVE_PARAMETER_LEXERS = {
     ("nw.light.directional", "2.0.0"): "directional v2 parameter",
     ("nw.render.raster_passes", "3.0.0"): "raster v3 parameter",
     ("nw.render.raster_passes", "6.0.0"): "raster v6 parameter",
+    ("nw.render.raster_passes", "7.0.0"): "raster v7 parameter",
     ("nw.scene.affine", "2.0.0"): "affine v2 parameter",
     ("nw.render.retained_passes", "5.0.0"): "retained v5 parameter",
     ("nw.render.retained_passes", "7.0.0"): "retained v7 parameter",
     ("nw.render.retained_passes", "10.0.0"): "retained v10 parameter",
+    ("nw.render.retained_passes", "11.0.0"): "retained v11 parameter",
     ("nw.render.retained_passes", "6.0.0"): "retained v6 parameter",
 }
 
@@ -2527,7 +2529,9 @@ def validate_graph_document(document: GraphDocument) -> list[dict[str, Any]]:
                         node.version == _retained_contract.V9 and
                         node.operator_id in _retained_contract.V9_OPERATORS or
                         node.version == _retained_contract.V10 and
-                        node.operator_id in _retained_contract.V10_OPERATORS)
+                        node.operator_id in _retained_contract.V10_OPERATORS or
+                        node.version == _retained_contract.V11 and
+                        node.operator_id in _retained_contract.V11_OPERATORS)
         if (node.version not in _raster_contract.OPERATOR_VERSIONS.get(node.operator_id, ("1.0.0",))
                 and not retained_v2 and not retained_new):
             diagnostics.append(
@@ -2802,10 +2806,14 @@ def validate_graph_document(document: GraphDocument) -> list[dict[str, Any]]:
         if not any(n.operator_id == "nw.render.retained_passes" and n.version == "10.0.0"
                    for n in document.nodes.values()):
             diagnostics.append(_diagnostic("invalid_retained_source", "assembly v4 requires retained_passes v10"))
+    if any(n.operator_id == "nw.mesh.assembly" and n.version == "5.0.0" for n in document.nodes.values()):
+        if not any(n.operator_id == "nw.render.retained_passes" and n.version == "11.0.0"
+                   for n in document.nodes.values()):
+            diagnostics.append(_diagnostic("invalid_retained_source", "assembly v5 requires retained_passes v11"))
     # affine@2 is a CPU recipe for the explicit retained@5/@6/@7 closure. Merely
     # admitting its registry version must not widen old instance consumers.
     if any(n.operator_id == "nw.scene.affine" and n.version == "2.0.0" for n in document.nodes.values()):
-        if not any(n.operator_id == "nw.render.retained_passes" and n.version in ("5.0.0", "6.0.0", "7.0.0", "10.0.0")
+        if not any(n.operator_id == "nw.render.retained_passes" and n.version in ("5.0.0", "6.0.0", "7.0.0", "10.0.0", "11.0.0")
                    for n in document.nodes.values()):
             diagnostics.append(_diagnostic("invalid_retained_source", "affine v2 requires retained_passes v5, v6 or v7"))
     if not diagnostics and any(n.operator_id=="nw.geom.section_loft" for n in document.nodes.values()):

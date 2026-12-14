@@ -833,9 +833,11 @@ bool RetainedStaticInit(const Package& package, RetainedProgram& p, std::uint32_
     if (!cursor.InitCompute("RetainedAttenuationCS", attenuation_root, {{"attenuation", "uav", 0u, attenuation}}, 32u * 32u * 32u) ||
         !p.Storage(attenuation, p.InitFamily(), 1u, 32u * 32u * 32u * 4u)) return false;
     if (recipes && maps) {
+        if (recipes->producers[0].deformed != recipes->producers[1].deformed) return false;
         for (auto i = 0u; i < 2u; ++i) {
             auto recipe = recipes->producers[i].resource;
-            if (!cursor.InitCompute("RetainedStaticGroupCS", geometry_root, {{"vertices", "uav", 0u, vertex},
+            const auto entry = recipes->producers[i].deformed ? kRetainedDeformedEntry : "RetainedStaticGroupCS";
+            if (!cursor.InitCompute(entry, geometry_root, {{"vertices", "uav", 0u, vertex},
                 {"indices", "uav", 1u, index}, {"draw_table", "srv", 1u, table}, {"geometry_recipe", "srv", 0u, recipe}},
                 rows[rows.size() - 8u + i].index_count)) return false;
         }
@@ -1057,11 +1059,12 @@ bool ParseRetainedOwnership(const Package& package, RasterOwnership& proof) {
     std::map<std::uint32_t, RetainedRecipeBank> recipes;
     std::set<std::uint32_t> recipe_ids;
     for (const auto& parameter : package.parameters) {
-        if (parameter.type != kRetainedGeometryRecipeType) continue;
+        if (!IsRetainedGeometryRecipeType(parameter.type)) continue;
         RetainedRecipe recipe;
         if (parameter.value.size() < 32u) return false;
         const auto owner = tables.find(ReadU32(parameter.value.data() + 16u));
         if (owner == tables.end() || (owner->second.version != 2u && owner->second.version != 4u && owner->second.version != 6u && owner->second.version != 7u) ||
+            (parameter.type == kRetainedDeformedRecipeType && owner->second.version != 6u) ||
             !ReadRetainedRecipe(parameter, recipe, owner->second.version == 6u || owner->second.version == 7u) ||
             !resources.count(recipe.resource) || !IsRetainedGeometryRecipeResource(*resources.at(recipe.resource)) ||
             resources.at(recipe.resource)->size_bytes != parameter.value.size() || !recipe_ids.insert(recipe.resource).second ||

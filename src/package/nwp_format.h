@@ -180,6 +180,11 @@ inline constexpr std::string_view kRetainedSurfaceV2 = "graphics.nw06.retained_s
 inline constexpr std::string_view kRetainedOutputV2 = "compute.nw06.retained_output.v2";
 inline constexpr std::string_view kRetainedDrawsTypeV2 = "retained_draws_v2";
 inline constexpr std::string_view kRetainedGeometryRecipeType = "retained_geometry_recipe_v1";
+inline constexpr std::string_view kRetainedDeformedRecipeType = "retained_geometry_recipe_v2";
+inline constexpr std::string_view kRetainedDeformedEntry = "RetainedStaticGroupDeformedCS";
+inline constexpr bool IsRetainedGeometryRecipeType(std::string_view type) {
+    return type == kRetainedGeometryRecipeType || type == kRetainedDeformedRecipeType;
+}
 inline constexpr std::uint32_t kRetainedGeometryRecipeSlot = 14u;
 inline constexpr std::string_view kRetainedInitV3 = "compute.nw06.retained_init.v3";
 inline constexpr std::string_view kRetainedSurfaceV3 = "graphics.nw06.retained_surface.v3";

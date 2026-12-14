@@ -186,6 +186,9 @@ def test_source6_catalog_retains_v5_ports_and_no_unrelated_version_admission():
     before = deepcopy(rows["nw.render.retained_passes", "5.0.0"])
     before["operator_version"] = "6.0.0"
     assert rows["nw.render.retained_passes", "6.0.0"] == before
-    assert contract.V6_OPERATORS == contract.V5_OPERATORS
+    # Assembly@5 is independent of the renderer's source-only v6 extension.
+    assert contract.V6_OPERATORS == {
+        "nw.render.retained_passes": contract.V5_OPERATORS["nw.render.retained_passes"],
+    }
     for operator in ("nw.mesh.assembly", "nw.mesh.fragments", "nw.texture.render_once"):
         assert (operator, "6.0.0") not in rows

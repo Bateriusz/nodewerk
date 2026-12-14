@@ -54,8 +54,9 @@ delivery, final music approval, visual acceptance or release promotion.
 The Bunt integration populated the first child. The start004 work adds a
 room and a source-derived editable actor. The start003 increment adds a second
 source-derived room and assigns the returning cue its own authored local
-origin. The delivery inventory retains fourteen scene graphs and the
-marker score.
+origin. Its grouped raster v6 graph adds the editable key-3 actor and its
+two source lamps in both occurrences. The delivery inventory retains fourteen
+scene graphs and the marker score. [start003 source mapping](SOURCE-MAP.md#start003-room-actor-and-returning-cue)
 
 ## Opening cue: procedural Bunt raster, beats 0–8
 

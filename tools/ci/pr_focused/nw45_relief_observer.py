@@ -1,19 +1,17 @@
-"""Frozen four-package source and diagnostic lowering for the explicit NW-45 run."""
+"""Frozen neutral pair and diagnostic lowering for the explicit NW-45 run."""
 from dataclasses import replace
 from hashlib import sha256
-import json
 import re
 import struct
 from pathlib import Path
 
 import film_role_demand as demands
 import nw20_whole_film as whole
-import nw45_point_shadow_source as authority
 import nw45_rounded_rect_native as legacy
 
 ROOT = Path(__file__).resolve().parents[3]
 FIXTURE = ROOT / "fixtures/nw13/neutral-rounded-rect-swatches.nwgraph"
-ENSEMBLE = ("neutral-ordinary","neutral-strip","wall-off-ordinary","wall-on-ordinary")
+ENSEMBLE = ("neutral-ordinary","neutral-strip")
 EXTENT = (160,90)
 ENTRIES = ("CSMain","FilmPrepare","FilmRefit","FilmCompose")
 need = legacy.need
@@ -21,8 +19,6 @@ FIXTURE_SHA = '3ffeec12cbf504879d66ecafa5508f72e991951bbc49a295e972e59370b85688'
 SOURCE_SHA = (
     '1bc4d5abc683c586230245f32e9e4edba1f40dd62f17f5f167f405bfc48da6fb',
     '1bc4d5abc683c586230245f32e9e4edba1f40dd62f17f5f167f405bfc48da6fb',
-    'cfeb7929bde394e0433a0e4ba6284360892d841cc4db4e9eb4dd4aa78aca9c51',
-    '009636adbde9c05eb377d5637b8fd3fa32d505531170a1b5f3894b7188ad2568',
 )
 # Synthetic panel authoring inputs only. Received readback values and
 # independent numeric expectations belong to the downstream reviewer.
@@ -43,19 +39,6 @@ NEUTRAL_RECIPE = (
     ((61, 77), ((0.125, 0, 0), (0.125, 0.125, 0)), (0.498555087, 0.558128198), 0.45, (0, 0), (0, 0)),
     ((98, 77), ((0.125, 0, 0), (0, 0.125, 0)), (0.561444913, 0.499573112), 0.45, (0, 0), (0, 0)),
     ((136, 77), ((3.5, 1.1, 0), (0.9, 2, 0)), (0.557828579, 0.533233716), 0.45, (0, 0), (0, 0)),
-)
-WALL_OBJECTS = (
-    'outer_es07_shell',
-    'gallery_rib_11',
-    'gallery_rib_10',
-    'es07_closing_wall',
-    'south_terminal_pier_4',
-    'south_terminal_masonry',
-    'terminal_reveal_panel',
-    'north_terminal_masonry',
-    'north_terminal_pier_4',
-    'paired_ladder_back_1',
-    'south_terminal_pier_5',
 )
 FIELDS = (
     'magic', 'schema', 'case', 'x', 'y',
@@ -95,31 +78,6 @@ def neutral_source():
             flat_half=[.1,.1],inverse_edge=[8,8],columns=1,rows=1,column_step=[0,0],row_step=[0,0],
             low=[1,1,1],high=[1,1,1])
     return rewrite(raw,scene,settings)
-
-
-def wall_source(raw):
-    _,_,original,_=legacy.parsed(raw)
-    small=legacy.room_observer(raw)
-    _,_,scene,settings=legacy.parsed(small)
-    scene["cameras"]=original["cameras"]
-    ids=WALL_OBJECTS
-    scene["objects"]=[row for row in scene["objects"] if row["id"] in ids]
-    need(len(scene["objects"])==len(ids)==11 and len(scene["lights"])==6,"source wall context changed")
-    used={row["material"] for row in scene["objects"]}
-    scene["materials"]=[row for row in scene["materials"] if row["id"] in used]
-    solid=settings["solid_surface"]
-    solid["materials"]={name:row for name,row in solid["materials"].items() if name in used}
-    return rewrite(small,scene,settings)
-
-
-def sources():
-    live=(ROOT / authority.SOURCE).read_bytes()
-    need(digest(live)==authority.RELIEF_SHA,"unexpected live editable wall source")
-    neutral=neutral_source()
-    result=(neutral,neutral,wall_source(authority.prior_gallery(live)),wall_source(live))
-    need(tuple(map(digest,result))==SOURCE_SHA,
-         "ordinary observer source no longer matches reviewed matrix")
-    return dict(zip(ENSEMBLE,result,strict=True))
 
 
 def once(source,old,new):
@@ -263,11 +221,11 @@ def instrument(source):
     return body+suffix
 
 
-def build_lowerings(directory, arms=ENSEMBLE):
-    controls=sources()
-    siblings={}
-    for arm in arms:
-        raw=controls[arm]
+def build_lowerings(directory):
+    raw=neutral_source()
+    need(len(raw)==14156 and (digest(raw),)*2==SOURCE_SHA,"neutral graph identity changed")
+    ordinary,strip=ENSEMBLE
+    for arm in ENSEMBLE:
         folder=directory/arm
         folder.mkdir(parents=True,exist_ok=True)
         child=folder/"source.nwgraph"
@@ -275,28 +233,22 @@ def build_lowerings(directory, arms=ENSEMBLE):
             need(child.read_bytes()==raw,"received source differs from authenticated derivation")
         else:
             child.write_bytes(raw)
-        document,program=legacy.observer_source(child)
-        atlas=whole.overlay_atlas(program,EXTENT,observer=True)
-        lowering=whole.lower_program(document,program,atlas,EXTENT,observer=True)
-        _,_,_,frame,_,generated,_=lowering
-        roles=demands.resolve(frame,generated,tuple(demands.authored_cues(program)),
-                             known_markers=demands.known_material_markers())
-        tick=tick_for(arm)
-        cue,=program.clips
-        need(tuple(s.entry_point for s in generated)==ENTRIES and
-             tuple(r.entry for r in roles)==("FilmPrepare","FilmRefit","CSMain") and
-             [i.operands[0].value for i in frame if i.opcode=="frame.present"]==[whole.OUTPUT] and
-             cue.start==cue.local_start==0 and cue.start<=tick<cue.end and atlas[4:8]==bytes(4),
-             "native scope differs from ordinary single-cue SDF present")
-        if arm.startswith("neutral-"):
-            check_neutral_layout(raw,generated[0].hlsl)
-        if arm=="neutral-strip":
-            primary,*rest=generated
-            shader=replace(primary,hlsl=instrument(primary.hlsl))
-            lowering=(*lowering[:5],[shader,*rest],lowering[6])
-        siblings[arm]=(document,program,atlas,lowering)
-    return siblings
-
-
-def tick_for(arm):
-    return 0 if arm.startswith("neutral-") else 470000
+    document,program=legacy.observer_source(directory/ordinary/"source.nwgraph")
+    atlas=whole.overlay_atlas(program,EXTENT,observer=True)
+    lowering=whole.lower_program(document,program,atlas,EXTENT,observer=True)
+    _,_,_,frame,_,generated,_=lowering
+    roles=demands.resolve(frame,generated,tuple(demands.authored_cues(program)),
+                          known_markers=demands.known_material_markers())
+    cue,=program.clips
+    need(tuple(s.entry_point for s in generated)==ENTRIES and
+         tuple(r.entry for r in roles)==("FilmPrepare","FilmRefit","CSMain") and
+         [i.operands[0].value for i in frame if i.opcode=="frame.present"]==[whole.OUTPUT] and
+         cue.start==cue.local_start==0 and cue.end>0 and atlas[4:8]==bytes(4),
+         "native scope differs from ordinary single-cue SDF present")
+    primary,*rest=generated
+    check_neutral_layout(raw,primary.hlsl)
+    shader=replace(primary,hlsl=instrument(primary.hlsl))
+    need(shader.hlsl_sha256=="cb9f0aaa4fe503914226080f2872661356745788fa4b262a0b33c37444887489",
+         "neutral diagnostic shader source changed")
+    diagnostic=(*lowering[:5],[shader,*rest],lowering[6])
+    return {ordinary:(document,program,atlas,lowering),strip:(document,program,atlas,diagnostic)}

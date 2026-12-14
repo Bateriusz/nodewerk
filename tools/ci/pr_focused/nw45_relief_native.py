@@ -1,7 +1,7 @@
-"""Disposable producer for the exact four ordinary/diagnostic NW-45 readbacks."""
+"""Disposable producer for the two changed neutral NW-45 readbacks."""
+from dataclasses import replace
 from functools import partial
 from hashlib import sha256
-import json
 import os
 from pathlib import Path
 import sys
@@ -24,11 +24,9 @@ from start004_projection_native import compile_windows_source
 import nw45_relief_observer as observer
 
 ROOT=observer.ROOT
-ROLE="nw45-rounded-relief-explicit-v1"
-SELECTOR="tests/pr_focused/nw45_relief_focus.py::test_four_source_programs_windows"
-EXTRA=(observer.FIXTURE.relative_to(ROOT).as_posix(),observer.authority.SOURCE,"tests/pr_focused/nw45_relief_focus.py","tools/ci/pr_focused")
-DRED_SELECTOR="tests/pr_focused/nw45_relief_dred_focus.py::test_archived_ordinary_dred_windows"
-DRED_ARMS=("wall-off-ordinary","wall-on-ordinary","neutral-ordinary")
+ROLE="nw45-relief-neutral-pair-v1"
+SELECTOR="tests/pr_focused/nw45_relief_focus.py::test_two_changed_neutral_programs_windows"
+EXTRA=(observer.FIXTURE.relative_to(ROOT).as_posix(),"tests/pr_focused/nw45_relief_focus.py","tools/ci/pr_focused")
 SETUP,PREPARE,CAPTURE,SEAL=480,180,180,60
 TOTAL=SETUP+PREPARE+CAPTURE+SEAL
 LIMIT=64*1024*1024
@@ -84,7 +82,7 @@ def stage_tools(scratch, directory, context, started):
 def prepare_reader(packet):
     request=focused.read(packet)
     focused.build_reader(Path(request["out"])/"reader",Path(request["scratch"]),request["context"],
-                         extra_inputs=proof_inputs(request["context"]),expires=request["expires"],
+                         extra_inputs=EXTRA,expires=request["expires"],
                          prepared_runtime=tuple(request["prepared_runtime"]))
 
 
@@ -105,10 +103,10 @@ def prepare_programs(packet):
     scratch.mkdir()
     with compiler._verified_nw02_executable(Path(helper["path"]),Path(helper["path"]).parent,
                                            expected_hash=helper["sha256"]):
-        arms, count = compile_scope(request["context"])
-        programs=observer.build_lowerings(out,arms)
+        need(request["context"]["selector"]==SELECTOR,"unknown neutral producer")
+        programs=observer.build_lowerings(out)
         unique={key(shader):shader for _,_,_,lower in programs.values() for shader in lower[5]}
-        need(len(unique)==count,"ordinary/diagnostic case no longer has its exact DXC owner count")
+        need(len(unique)==5,"ordinary/diagnostic case no longer has its exact DXC owner count")
         tasks=[]
         for i,(identity,shader) in enumerate(unique.items()):
             label="relief-shader-"+str(i)
@@ -140,6 +138,7 @@ def prepare_programs(packet):
                   "entry":entry,"target":target}
             stamp=sha256(nwp.canonical_json_bytes(meta)).hexdigest()
             cache.store(stamp,blob,meta)
+        models=[]
         for arm,(document,program,atlas,lower) in programs.items():
             stats={}
             stage=scratch/arm
@@ -154,10 +153,20 @@ def prepare_programs(packet):
             need(stats=={"shader_cache_hits":4,"shader_dxil_compiles":0,"unique_shader_sources":4},
                  "stock observer was not assembled from the exact owned roles")
             model=prior.verify_observer(blob,document,program,atlas,lower)
+            models.append(model)
             (out/arm/"scene.nwp").write_bytes(blob)
             save(out/arm/"roles.json",program_identity(model,lower))
             need(time.monotonic()<owner.work_end,"observer assembly exceeded the preparation deadline")
+        require_pair(*models)
     guard.verify_tools(active,tool_work)
+
+
+def require_pair(ordinary, strip):
+    prior.compare_packages(ordinary,strip)
+    a,b=ordinary.capability,strip.capability
+    need(a==replace(b,compiler_fingerprint=a.compiler_fingerprint,profile_fingerprint=a.profile_fingerprint)
+         and a.compiler_fingerprint!=b.compiler_fingerprint,
+         "changed capability requirements or identical source fingerprints")
 
 
 def program_identity(model, lower):
@@ -168,30 +177,28 @@ def program_identity(model, lower):
 
 def capture_programs(directory, bound, total, receipt):
     limit=min(time.monotonic()+CAPTURE,total-SEAL)
-    for arm in observer.ENSEMBLE:
+    for count,arm in enumerate(observer.ENSEMBLE,1):
         folder=directory/arm
-        tick=observer.tick_for(arm)
+        tick=0
         begin=time.monotonic()
         end=min(begin+50,limit-10)
         print(f"START NW-45 {arm} tick={tick} remaining={end-begin:.3f}s",flush=True)
         need(end>begin,"capture owner expired before session launch")
         native.capture_session(Path(bound["tools"]["reader"]["path"]),folder/"scene.nwp",[tick],
-                               folder/"capture",receipt,end,extent=observer.EXTENT,frame_budget=4,
+                               folder/"capture",receipt,end,extent=observer.EXTENT,frame_budget=2,
                                validation=True,warp_only=True,linear_rgb=True)
-        need((folder/"capture/stderr.log").stat().st_size<=LOG_LIMIT,"reader log exceeded the arm budget")
+        need(receipt["frames_submitted"]==receipt["frames_captured"]==len(receipt["sessions"])==count,
+             "incomplete neutral session")
+        capture=folder/"capture"
+        need(all((capture/name).stat().st_size<=LOG_LIMIT for name in ("stderr.log","events.json","stats.json")),
+             "reader log exceeded the arm budget")
+        package=native.digest(folder/"scene.nwp")
+        prior.require_session(capture,receipt["sessions"][-1],original=package,final=package,
+                              extent=observer.EXTENT,ticks=(tick,),filenames=("tick_0.rgba32f",),
+                              adapter=receipt["adapter"],linear_rgb=True)
+        need(time.monotonic()<end,"neutral session exceeded its deadline")
         print(f"END NW-45 {arm} elapsed={time.monotonic()-begin:.3f}s",flush=True)
-    need(receipt["frames_submitted"]==receipt["frames_captured"]==4,"incomplete ordinary observer run")
     return receipt
-
-
-def compile_scope(context):
-    selector = context["selector"]
-    need(selector in (SELECTOR,DRED_SELECTOR),"unknown NW-45 focused producer")
-    return (DRED_ARMS,10) if selector==DRED_SELECTOR else (observer.ENSEMBLE,11)
-
-
-def proof_inputs(context):
-    return EXTRA + (DRED_SELECTOR.split("::")[0],) if context["selector"]==DRED_SELECTOR else EXTRA
 
 
 def prepare_fixture(out, tmp_path, context, started):
@@ -214,7 +221,7 @@ def prepare_fixture(out, tmp_path, context, started):
                            directory=ROOT,logs=None,slots=slots,timeout=PREPARE if name=="programs" else None)
         tasks.append((name,"relief-"+name,dispatch))
     runner_budget.run_independent_owned(tasks,owner=shared).require_success()
-    bound,_=focused.verify_setup(out/"reader",context,extra_inputs=proof_inputs(context))
+    bound,_=focused.verify_setup(out/"reader",context,extra_inputs=EXTRA)
     return bound
 
 
@@ -224,12 +231,12 @@ def produce(tmp_path):
     context=focused.focused_context(SELECTOR)
     need(focused.development.selectors(os.environ["FOCUSED_TESTS_JSON"])==[SELECTOR],
          "select exactly this reviewed producer")
-    out=ROOT/"build/pr-focused/evidence/nw45-rounded-relief"
+    out=ROOT/"build/pr-focused/evidence/nw45-relief-neutral-pair"
     out.mkdir(parents=True)
     report={"identity":context,"status":"failed"}
     try:
         bound=prepare_fixture(out,tmp_path,context,started)
-        work=guard.Deadline(min(time.monotonic()+CAPTURE,total-SEAL),"NW-45 four captures")
+        work=guard.Deadline(min(time.monotonic()+CAPTURE,total-SEAL),"NW-45 neutral pair")
         guard.verify_tools(bound["tools"],work)
         sessions=report["sessions"]=dict(sessions=[],frames_submitted=0,frames_captured=0)
         capture_programs(out/"programs",bound,total,sessions)

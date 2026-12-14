@@ -8,6 +8,6 @@ sys.path[:0]=[str(ROOT/"tools"),str(ROOT/"tools/ci"),str(ROOT/"tools/ci/pr_focus
 from nw45_relief_native import produce
 
 
-def test_four_source_programs_windows(tmp_path, capsys):
+def test_two_changed_neutral_programs_windows(tmp_path, capsys):
     with capsys.disabled():
         produce(tmp_path)

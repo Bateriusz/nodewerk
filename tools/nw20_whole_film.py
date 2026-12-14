@@ -434,7 +434,7 @@ def _lower_raster_program(document,film,atlas,render_extent,raster):
                     parameters.append(replace(parameter, parameter_id=prototype_id,
                         name=f"{nwp_retained.PREFIX}{prototype_id}", value=bytes(payload)))
                     continue
-                if parameter.type == recipe.TYPE:
+                if parameter.type in recipe.TYPES:
                     recipe_id = resource_ids[parameter.parameter_id]
                     parameter_ids[parameter.parameter_id] = recipe_id
                     parameters.append(replace(parameter, parameter_id=recipe_id,

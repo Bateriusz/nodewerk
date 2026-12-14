@@ -830,23 +830,68 @@ def verify_native(repo, plan, target, root, profile, row, work, *, expected_arms
             need(not lowering, "Common/Fallback unexpectedly contains optional lowering")
 
 
-def _verified_retained_fingerprint(parameters, initialization, roots):
-    """Reconstruct source-derived runtime identities without the exporter helper."""
-    recipes = {p.parameter_id: p for p in parameters if p.type == "retained_geometry_recipe_v1"}
-    if not recipes:
-        need(not any(p.type == "retained_draws_v6" for p in parameters), "missing static group recipes")
-        return []
+def _verified_retained_fingerprints(parameters, initialization, roots):
+    """Bind each independently lowered geometry record to its actual INIT."""
+    import nw06_retained_layout as abi
+    import nw06_retained_prototype as prototype
+    import nw06_retained_surface_layout as surface
     import nwp_retained
     import nwp_retained_geometry_recipe as geometry
-    import nw06_retained_layout as abi
-    paired = {p.parameter_id: nwp_retained.decode(p.value)[1] for p in parameters if p.type == abi.V6_TABLE_TYPE}
-    expected_groups = {(owner, ordinal) for owner in paired for ordinal in range(2)}
-    pipelines = {op.operands[0].value: op.operands[1].value for op in initialization
-                 if op.opcode == "init.create_pipeline"}
-    views = []
+    import nwp_retained_v7
+
+    typed = [p for p in parameters if p.type in (*geometry.wire.TYPES, prototype.TYPE)]
+    recipes = {p.parameter_id: p for p in typed}
+    need(len(recipes) == len(typed), "duplicate retained geometry parameter")
+    expected = {}
+    owners = {}
+    for p in parameters:
+        if p.type not in (abi.V6_TABLE_TYPE, abi.V7_TABLE_TYPE):
+            continue
+        owner, rows = nwp_retained.decode(p.value)
+        need(nwp_retained.table_version(p.value) == (6 if p.type == abi.V6_TABLE_TYPE else 7),
+             "grouped draw type/version differs")
+        need(owner == p.parameter_id and owner not in owners, "foreign or duplicate grouped draw owner")
+        owners[owner] = p.type
+        if p.type == abi.V6_TABLE_TYPE:
+            for ordinal, row in enumerate(rows[-8:-6]):
+                need(row.role == abi.AMBIENT_ROLE and row.reserved[0] == ordinal,
+                     "RDL6 ambient geometry role differs")
+                expected[owner, 3, ordinal] = (abi.V6_INIT, row)
+            need(all((owner, 3, ordinal) in expected for ordinal in (0, 1)), "missing RDL6 geometry rows")
+            continue
+        header = nwp_retained_v7.read_header(p.value)
+        triangle_counts = header[20:24]
+        ambient = 6*header[7].bit_count()*header[24].bit_count()
+        for ordinal in range(4):
+            key = (owner, 3 if ordinal < 2 else 4, ordinal)
+            if ordinal < 2:
+                selected = rows[ambient+ordinal:ambient+ordinal+1]
+                role = abi.AMBIENT_ROLE
+            else:
+                role = surface.OPAQUE_ROLE if ordinal == 2 else surface.ADDITIVE_ROLE
+                selected = tuple(row for row in rows if row.role == role and row.reserved[0] == ordinal)
+            need(selected and all(row.role == role and row.reserved[0] == ordinal and
+                 row.first_index == 3*sum(triangle_counts[:ordinal]) and row.index_count == 3*triangle_counts[ordinal] and
+                 (row.vertex, row.index) == (selected[0].vertex, selected[0].index) for row in selected),
+                 "RDL7 retained group or prototype range differs")
+            expected[key] = (abi.V7_INIT, selected[0])
+
+    if not recipes:
+        need(not expected, "missing static group or prototype recipes")
+        return [], []
+
     roots_by_id = {root.root_signature_id: root for root in roots}
-    found = {}
+    pipeline_ops = [op for op in initialization if op.opcode == "init.create_pipeline"]
+    pipelines = {op.operands[0].value: op.operands[1].value for op in pipeline_ops}
+    created_roots = [op.operands[0].value for op in initialization if op.opcode == "init.create_root_signature"]
+    need(len(roots_by_id) == len(roots) and len(created_roots) == len(set(created_roots)) and
+         len(pipelines) == len(pipeline_ops), "duplicate retained root or pipeline identity")
+    groups, prototypes = [], []
+    group_versions = {}
+    found = set()
+    views = []
     current_root = current_recipe = None
+
     for op in initialization:
         if op.opcode == "init.set_root_signature":
             current_root = op.operands[0].value
@@ -856,37 +901,66 @@ def _verified_retained_fingerprint(parameters, initialization, roots):
             index, _, rid = (a.value for a in op.operands)
             views.append((index, rid))
             if rid in recipes:
-                need(current_root in roots_by_id and current_recipe is None, "recipe root or binding is not unique")
+                need(current_root in roots_by_id and current_recipe is None,
+                     "recipe root or binding is not unique")
                 current_recipe = rid
         elif op.opcode == "init.dispatch" and current_recipe is not None:
-            p = recipes[current_recipe]
             need(current_recipe not in found, "recipe has more than one dispatch")
-            role, ordinal, owner = struct.unpack_from("<3I", p.value, 8)
+            p = recipes[current_recipe]
             root = roots_by_id[current_root]
-            if role == 3 or owner in paired or root.family == abi.V6_INIT:
-                group = geometry.decode(p, static_group=True)
-                key = (owner, ordinal)
-                need(key in expected_groups and root.family == abi.V6_INIT and
-                     pipelines.get(op.operands[3].value) == current_root,
-                     "static group owner, ordinal or pipeline differs")
-                expected_groups.remove(key)
-                ambient = paired[owner][-8+ordinal]
-                need(ambient.role == abi.AMBIENT_ROLE and ambient.reserved[0] == ordinal and
-                     ambient.index_count == 3*len(group.tables["TriangleFace"]) and
-                     views == [(0,ambient.vertex), (1,ambient.index), (2,owner), (3,current_recipe)] and
-                     [a.value for a in op.operands[:3]] == [(ambient.index_count+63)//64, 1, 1] and
+            shader_id = op.operands[3].value
+            is_prototype = p.type == prototype.TYPE
+            if is_prototype:
+                packet = nwp_retained_v7.read_prototype(p).packet
+                role, ordinal, owner = 4, packet.ordinal, packet.owner
+            else:
+                need(len(p.value) >= geometry.wire.HEADER.size, "truncated geometry recipe header")
+                role, ordinal, owner = struct.unpack_from("<3I", p.value, 8)
+                need(p.type != geometry.wire.DEFORMED_TYPE or owners.get(owner) == abi.V6_TABLE_TYPE,
+                     "deformed geometry requires an RDL6 owner")
+            if is_prototype or role == 3 or owner in owners or root.family in (abi.V6_INIT, abi.V7_INIT):
+                if is_prototype:
+                    count = packet.triangles
+                    label = "retained_prototype"
+                    dispatch = [1, 1, 1]
+                else:
+                    group = geometry.decode(p, static_group=True)
+                    need(group_versions.setdefault(owner, p.type) == p.type, "mixed static recipe versions")
+                    count = len(group.tables["TriangleFace"])
+                    label = "geometry_recipe"
+                    dispatch = [(3*count+63)//64, 1, 1]
+                key = (owner, role, ordinal)
+                need(key in expected, "static group or prototype owner, role or ordinal differs")
+                family, row = expected.pop(key)
+                need(root.family == family and pipelines.get(shader_id) == current_root and
+                     row.index_count == 3*count and
+                     views == [(0,row.vertex), (1,row.index), (2,owner), (3,current_recipe)] and
+                     [a.value for a in op.operands[:3]] == dispatch and
                      [(b.name,b.usage,b.slot,b.space,b.root_parameter) for b in root.bindings] == [
                          ("vertices","uav",0,0,0), ("indices","uav",1,0,1), ("draw_table","srv",1,0,2),
-                         ("geometry_recipe","srv",0,0,3)], "static group role or range differs")
-            found[current_recipe] = {
-                "owner_table_id": owner, "role": role, "ordinal": ordinal, "resource_id": p.parameter_id,
-                "recipe_sha256": rs.sha(p.value), "shader_id": op.operands[3].value,
+                         (label,"srv",0,0,3)], "static group or prototype range, root or pipeline differs")
+            row = {
+                "owner_table_id": owner, "ordinal": ordinal, "resource_id": p.parameter_id,
+                "recipe_sha256": rs.sha(p.value), "shader_id": shader_id,
                 "root_id": root.root_signature_id, "root_sha256": rs.sha(root.blob),
                 "root_bindings": [[b.name, b.usage, b.slot, b.space, b.root_parameter] for b in root.bindings],
             }
-            current_recipe = None
-    need(not expected_groups and found.keys() == recipes.keys(), "recipe dispatch inventory differs from independently lowered source")
-    return sorted(found.values(), key=lambda e: (e["owner_table_id"], e["role"], e["ordinal"], e["resource_id"]))
+            if is_prototype:
+                prototypes.append(row)
+            else:
+                groups.append({**row, "role": role})
+            found.add(current_recipe)
+            # A dispatch does not clear the root's effective recipe bindings.
+            # Keep them until a new root selection to reject a bare duplicate.
+    need(not expected and found == recipes.keys(),
+         "recipe dispatch inventory differs from independently lowered source")
+    return (sorted(groups, key=lambda e: (e["owner_table_id"], e["role"], e["ordinal"], e["resource_id"])),
+            sorted(prototypes, key=lambda e: (e["owner_table_id"], e["ordinal"], e["resource_id"])))
+
+
+def _verified_retained_fingerprint(parameters, initialization, roots):
+    entries, _ = _verified_retained_fingerprints(parameters, initialization, roots)
+    return entries
 
 
 def verify_linked_programs(document, film, model, lowered, extent, *, archive, sampled_remaining, expires=None):
@@ -932,9 +1006,11 @@ def verify_film(target, root, profile, row, *, archive=None, sampled_remaining=9
                    "scenes": [c.sources for c in film.clips],
                    "shaders": [(s.hlsl_sha256, s.entry_point, s.target) for s in shaders],
                    "overlay_sha256": rs.sha(atlas), "score_sha256": rs.sha(film.score)}
-    recipe_entries = _verified_retained_fingerprint(params, init, whole.program_roots(signature))
+    recipe_entries, prototype_entries = _verified_retained_fingerprints(params, init, whole.program_roots(signature))
     if recipe_entries:
         fingerprint["retained_geometry_recipes_v1"] = recipe_entries
+    if prototype_entries:
+        fingerprint["retained_prototypes_v1"] = prototype_entries
     if whole.uses_reference_lowering(document) and profile["render_profile"] == "2160p":
         import nw21_whole_uhd_promotion as promotion
         shaders, promoted = promotion.specialize(shaders, fingerprint, frame, resources, params)

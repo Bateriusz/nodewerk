@@ -20,6 +20,7 @@ import native_wait_observation as waits
 import nw03_compiler as compiler
 import nw20_whole_film as whole
 import nwp_package as nwp
+import nwp_raster
 import nwp_raster_cage as cage
 import payload
 from raster_shader_verify import RasterShaderReplay
@@ -262,7 +263,8 @@ def produce():
 
 
 def source_negatives(document, film, model, lowered, *, allow_dev=False):
-    vertex, = (i for i, p in enumerate(model.parameters) if p.type == cage.VERTEX_TYPE)
+    vertex, = (i for i, p in enumerate(model.parameters) if p.type == cage.VERTEX_TYPE and
+               (len(p.value), historical.sha(p.value)) == actor.CURRENT_CAGE[0])
     parameters = list(model.parameters)
     data = bytearray(parameters[vertex].value)
     lane = next(i for i in range(0, len(data), 32) if 0x00800000 <=
@@ -294,6 +296,7 @@ def programs(folder, staged, master, film, replay):
         if role == "linked":
             rows = raster_program_rows(master, film, model, lowered)
             actor.current_linked_roles(model, rows, film)
+            bank = actor.authored_bank(nwp_raster.parse_ownership(model), rows, film, (1, 7, 10), actor.CURRENT_SOURCE_SHA256)
             generated = lowered[5]
             settings = master.semantic_identity()
             fingerprint = dict(graph=settings.digest, dxil=model.capability.toolchain_dxc_version, optimization="O2",
@@ -303,7 +306,7 @@ def programs(folder, staged, master, film, replay):
             need(not settings.is_test and model.capability.compiler_fingerprint ==
                  "sha256:v1:" + historical.sha(nwp.canonical_json_bytes(fingerprint)), "linked cage compiler fingerprint differs")
             negatives = source_negatives(master, film, model, lowered)
-            linked_cage = tuple(p.value for p in model.parameters if p.type in cage.TYPES)
+            linked_cage = actor.cage_pair(model, bank)
             rings[role] = cage_upload_ring(model)
         else:
             leaf = historical.direct_model(compiler.load_graph(graph), model)
