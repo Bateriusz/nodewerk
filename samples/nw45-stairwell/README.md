@@ -99,6 +99,9 @@ slab keeps its registered six-cell course with axes −0.375 along local X
 and Y and phase (0.09375, 0) at its new center. The other brick recipes,
 lights, camera paths, master and score remain as authored. Earlier course
 and room observations refer to their original geometry and source identities.
+At the sampled camera positions, some rays that previously hit below the
+source slabs now see the background. The original roof, stepped fixtures
+and connected-room coverage along those rays still need comparison.
 
 ## R11 source-shaped north-wall bricks
 

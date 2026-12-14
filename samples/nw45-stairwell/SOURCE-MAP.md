@@ -444,3 +444,8 @@ At the new north center the same formula gives unwrapped course coordinates
 course. The south slab keeps its existing `brick` recipe. The geometry
 update changes hits on the two slabs without moving any other authored
 object, camera, cut or light. [Scoped source intake](https://github.com/Bateriusz/nodewerk/issues/114#issuecomment-7695054123)
+
+In the fixed FHD CPU comparison, 14 rays that previously hit below Y 3
+now reach the background. Those rays clear the source slab envelope.
+Their visibility against the original roof, stepped fixtures and connected
+rooms has yet to be verified. No geometry was added to cover the reveals.
