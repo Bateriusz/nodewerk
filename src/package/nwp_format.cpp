@@ -1,4 +1,5 @@
 #include "nwp_format.h"
+#include "mesh_half_edges.h"
 #if NW_PACKAGE_AUDIO
 #include "../audio/nwas_wire.h"
 #include "../audio/trajectory_bank.h"
