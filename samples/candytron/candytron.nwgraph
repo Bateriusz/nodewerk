@@ -55,7 +55,7 @@ node clip_07 nw.film.clip@1.0.0 frequency=initialization residency=logical
   param label "07 start01 - environment witness"
   param production "start01.nwgraph"
   param duration 14999
-  param local_start 0
+  param local_start 349083
   input previous clip_06.out
 
 node clip_08 nw.film.clip@1.0.0 frequency=initialization residency=logical
@@ -76,7 +76,7 @@ node clip_10 nw.film.clip@1.0.0 frequency=initialization residency=logical
   param label "10 start01 - environment witness"
   param production "start01.nwgraph"
   param duration 16364
-  param local_start 0
+  param local_start 364082
   input previous clip_09.out
 
 node clip_11 nw.film.clip@1.0.0 frequency=initialization residency=logical

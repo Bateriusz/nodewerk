@@ -11,8 +11,9 @@ at `8c8f82c2ae01133370e649bbc05916e7aceecadd`.
 | 1,930 late-color steps | [Layer after the viewport](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L1504-L1520), [Spline 13](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L3551-L3557), [cubic consumer](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/genmisc.cpp#L454-L511) | Converted finite editable keys; not five live cubic controls |
 | `start004.nwgraph`, clips 02/08/11 | Source-selected subdivision and three room SRT stages, fixed camera, two ordered materials, point/directional lights and rational-clock projected X; finite v3 RGB branch added before the retained Spline 11 step layer | Ordinary editable source under the existing child name; actor/material, complete effects, original-driver and font fidelity remain open |
 | `start003.nwgraph`, clips 03/09 | Source-selected room, fixed 4:3 camera, editable key-3 actor cage, Label 43/Spline 6 motion, two source point lamps, Spline 8 projected X and Spline 7 late color | Editable grouped raster v6 through the ordinary compiler. Original-driver image fidelity remains open |
+| `start01.nwgraph`, clips 04/07/10 | Source-selected room, fixed 4:3 view, editable key-4 actor cage, Label 44/Spline 3 rotation, two directional lamps, Spline 5 projected X and Spline 4 late color | Editable grouped raster v8 with three independent cue origins. Original-driver image fidelity remains open |
 | `start02.nwgraph`, clips 05/12 | Source-selected room, fixed 4:3 view, editable key-5 actor cage, Label 45/Spline 0 translation, two source point lamps, Spline 2 projected X, Spline 1 late color and the initial FXColor addition | Editable grouped raster v7 through the ordinary compiler. Original-driver image fidelity remains open |
-| Other twelve clips and ten children | Existing authored environment, camera and color studies | Geometry, actors, textures and effects are still incomplete |
+| Other nine clips and nine children | Existing authored environment, camera and color studies | Geometry, actors, textures and effects are still incomplete |
 | `neutral-clock.song.json` | Independently authored marker score, endpoint 4,712,621 | Transport aid, not the original soundtrack |
 
 The complete original demo is not implemented. Existing timing coverage is not
@@ -113,6 +114,60 @@ float-bit equality, original-driver image fidelity or a completed film.
 The temporary focused proof is retired after receiving. Its original source,
 failed observation and separate R2 result remain preserved with the review
 evidence. The shipping graphs, master and score are unchanged by that cleanup.
+
+## start01 room, key-4 actor and three cues
+
+The original Babe model and animation are credited to **gizmo** for
+Farbrausch. The Candytron data at
+`8c8f82c2ae01133370e649bbc05916e7aceecadd` is licensed under **CC BY 3.0**.
+The source selects fixed keys `[4,4]` at phase zero and static material 43.
+This adaptation retains an editable control cage with fixed posed and
+transformed positions, pre-skin UV0, source winding and reciprocal topology.
+The two stock subdivision passes produce 14,840 vertices and 89,040 indices
+from 884 control positions and 970 faces. The source comparison paired all
+14,840 oriented quads. Maximum measured errors were 0.000000987 units for XYZ,
+0.000000954 for UV and 0.016871° for normals. Stock triangulation changes
+3,710 quad diagonals.
+[Selected chain](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L2944-L3000) ·
+[Credits](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/fr030_final_readme.txt#L24-L32) ·
+[License](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/LICENSE) ·
+[Adaptation scope](https://github.com/Bateriusz/nodewerk/issues/113#issuecomment-7697070137)
+
+The authoring graph uses half-scale world coordinates for the actor, room
+and camera. It halves the first scale and every translation in each affine
+chain, halves the camera position and clip distances, and doubles only the
+camera-position material scale. The source Label 44 track rotates the actor.
+The world conversion preserves the projected positions, clip ratios, UVs and
+directional lighting in the CPU expression comparison. It keeps the actual
+room within the existing finite bounds. The unscaled source pose is the
+basis of the cage comparison above.
+
+The fixed source viewport retains centered 4:3 content. Both source
+directional lamps reach each mesh group. The room keeps the two ordered
+procedural materials, including camera-position projection with the
+independently authored `030` polygon glyph. Grouped raster v8 applies the
+128×64 pool filter with the source black initial addition, input gain
+256/255, five four-tap passes at weight codes 64/91/64/64/102, subtract tint
+`(191,134,210)`, output gain 160/255 and additive recombination. A separate
+late layer multiplies by the RGB converted from Spline 4 into 4,322 step
+keys. Spline 3 rotates the Label 44 actor and Spline 5 moves projected X
+from Q16 32750 to −112659. The editable color/clock conversion and
+4:3 framing are documented adaptations. Original x87 bytes, original-driver
+appearance and exact font reproduction remain open.
+
+| Master cue | Source beats | Master ticks | Room local ticks |
+| --- | --- | --- | --- |
+| `clip_04` | [40, 56) | [872708, 1221791) | [0, 349083) |
+| `clip_07` | [84.5, 85.1875) | [1843596, 1858595) | [349083, 364082) |
+| `clip_10` | [86.6875, 87.4375) | [1891321, 1907685) | [364082, 380446) |
+
+Derive source time from the absolute master sample clock before evaluating
+each callback’s independent phase. Clip 07’s first displayed tick
+quantizes to Q16 phase 1. Its source window still has a separate reset
+origin. The two returning clips change only their local start values.
+[First callback](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L4185-L4191) ·
+[Clip 07 callback](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L4249-L4255) ·
+[Clip 10 callback](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L4417-L4423)
 
 ## start02 room, key-5 actor and returning cue
 
