@@ -21,12 +21,12 @@ def linked(folder):
     child = compiler.parse_graph_text(comp.clips[0].graph, source_name=str(folder/sample.CLIP))[0]
     _, _, _, scene, _, _ = nw13_film.read_film(child, compiler._reachable_shader_roots(child)[0])
     table = nw20_whole_film.scene_program(comp.clips[0], 0, 16, 1)[0]
-    bound = json.loads(child.nodes["film"].params["scene"][0])
-    copper = next(m for m in bound["materials"] if m["id"] == "copper")
-    tail = next(o for o in bound["objects"] if o["id"] == "tail_root")
+    bound = json.loads(child.nodes["picture"].params["scene"][0])
+    bay = next(m for m in bound["materials"] if m["id"] == "bay")
+    tail = next(o for o in bound["objects"] if o["id"] == "tail")
     return dict(graph=top.semantic_digest(), score=sha256(comp.score).hexdigest(),
-                ribcage_scale=list(map(float, child.nodes["ribcage_solid"].params["scale"])),
-                copper_roughness=copper["roughness"], tail_key_z=tail["tracks"][0]["keys"][0]["value"][2],
+                barrel_section=json.loads(child.nodes["barrel"].params["sections"][0])[3][3],
+                bay_roughness=bay["roughness"], tail_key_z=tail["tracks"][0]["keys"][0]["value"][2],
                 child=child.semantic_digest(), table=sha256(table).hexdigest(),
                 fov=scene.shots[0].fov_degrees)
 
@@ -79,15 +79,15 @@ def main():
             first.update(native(dst, "before", args))
 
         child = nw08_editor.GraphEditorSession.open(dst/sample.CLIP)
-        solid = child.node("ribcage_solid")
-        old_scale = list(solid.params["scale"])
-        child.set_parameter("ribcage_solid", "scale", [float(old_scale[0]) * 1.05, *old_scale[1:]])
-        model = json.loads(child.node("film").params["scene"][0])
-        model["cameras"][0]["shots"][0]["projection"]["fov_degrees"] = 39
-        next(m for m in model["materials"] if m["id"] == "copper")["roughness"] = .57
-        tail = next(o for o in model["objects"] if o["id"] == "tail_root")
+        sections = json.loads(child.node("barrel").params["sections"][0])
+        sections[3][3] *= 1.05
+        child.set_parameter("barrel", "sections", [json.dumps(sections)])
+        model = json.loads(child.node("picture").params["scene"][0])
+        model["cameras"][0]["shots"][0]["projection"]["fov_degrees"] = 42
+        next(m for m in model["materials"] if m["id"] == "bay")["roughness"] = .57
+        tail = next(o for o in model["objects"] if o["id"] == "tail")
         tail["tracks"][0]["keys"][0]["value"][2] += 3
-        child.set_parameter("film", "scene", [json.dumps(model, sort_keys=True, separators=(",",":"))])
+        child.set_parameter("picture", "scene", [json.dumps(model, sort_keys=True, separators=(",",":"))])
         changed_id = child.semantic_identity()
         child.save(dst/sample.CLIP)
         again = nw08_editor.GraphEditorSession.open(dst/sample.CLIP)
@@ -96,9 +96,9 @@ def main():
         last = linked(dst)
         if not (first["score"] == last["score"] == sample.SCORE and
                 first["graph"] == last["graph"] and first["child"] != last["child"] and
-                first["table"] != last["table"] and first["fov"] == 43 and last["fov"] == 39 and
-                last["ribcage_scale"] == [first["ribcage_scale"][0] * 1.05, *first["ribcage_scale"][1:]] and
-                first["copper_roughness"] != last["copper_roughness"] == .57 and
+                first["table"] != last["table"] and first["fov"] == 39 and last["fov"] == 42 and
+                last["barrel_section"] == first["barrel_section"] * 1.05 and
+                first["bay_roughness"] != last["bay_roughness"] == .57 and
                 last["tail_key_z"] == first["tail_key_z"] + 3):
             raise RuntimeError("saved visual edits did not reach actual compiled scene data")
         if args.dxc:

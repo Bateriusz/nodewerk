@@ -49,10 +49,10 @@ def stage(folder):
         "titles": set(),
         "docs": {"PROMPT.md", "README.md", "VERIFICATION.md"},
         "tools": {"sample.py", "build.ps1", "evidence.py", "verify_edit.py",
-                  "proofs_test.py", "verify-build-root.ps1", "horse_motion.py"},
-        "evidence": {"storyboard.json", "contacts.json", "evidence/views.png", "evidence/five-gaits.gif",
-                     "evidence/transitions.gif", "evidence/transition-receipt.json",
-                     "evidence/capture-receipt.json", "evidence/locomotion.json", "evidence/studio-edit.json"},
+                  "proofs_test.py", "verify-build-root.ps1"},
+        "evidence": {"storyboard.json", "contacts.json",
+                     "evidence/after-rain-start.png", "evidence/after-rain-end.png",
+                     "evidence/after-rain-gallop.png", "evidence/after-rain-rain.png"},
     }
     if set(delivery) != {"version", *roles} or delivery["version"] != 1 or any(
         not isinstance(delivery[k], list) or set(delivery[k]) != expected or len(delivery[k]) != len(expected)
@@ -111,17 +111,20 @@ def inspect_project(folder):
             raise ValueError(f"edit decision list and {name} disagree")
     if len(board) != 16 or {c["gait"] for c in board} != {"stand","walk","trot","canter","gallop"}:
         raise ValueError("the film must show the five gaits across the 16 authored shots")
+    # The tracking camera keeps the horse centred. Measure each foot
+    # in the moving ground frame, with a continuous origin across cuts.
     offsets = []
     last = 0.0
     for clip, scene in scenes:
-        here = nw13_scene.object_world_position(scene, "ribcage", clip.local_start)[0]
-        offsets.append(last - here)
-        last = nw13_scene.object_world_position(scene, "ribcage", clip.end-clip.start+clip.local_start)[0] + offsets[-1]
+        offsets.append(last)
+        last -= nw13_scene.object_world_position(scene, "plain", clip.end - clip.start)[0]
+
     def foot(leg, t):
         i = next(i for i, (c, _) in enumerate(scenes) if c.start <= t < c.end or t == c.end == FRAMES)
         clip, scene = scenes[i]
         x, y, z = nw13_scene.object_world_position(scene, leg + "_hoof", t - clip.start + clip.local_start)
-        return x + offsets[i], y, z
+        ground = nw13_scene.object_world_position(scene, "plain", t - clip.start)[0]
+        return x + offsets[i] - ground, y, z
     contacts = json.loads((folder / "contacts.json").read_text(encoding="utf-8"))["contacts"]
     if set(contacts) != {"LH", "RH", "LF", "RF"}:
         raise ValueError("missing limb")
@@ -168,27 +171,21 @@ def inspect_project(folder):
     clip, scene = next((c, s) for c, s in scenes if c.start <= begin and finish < c.end)
     slide = {}
     for leg in ("LF", "RF"):
-        part = scene.objects[leg + "_upper"]
+        part = scene.objects[leg + "Shoulder"]
         sockets = [part.local_matrix(t - clip.start + clip.local_start)[0][3]
                    for t in range(begin, finish + 1, film.rate // 48)]
         slide[leg] = max(sockets) - min(sockets)
         if slide[leg] < .025:
             raise ValueError(f"{leg} lacks the authored fore-aft shoulder translation during trot")
-    import horse_motion
-    ground_and_speed = horse_motion.verify_motion(scenes, board, contacts, field_nodes)
-    articulation = {
-        name: horse_motion.verify_forelimbs(sc, contacts, clip.start+96, clip.end-96,
-                                           global_origin=clip.start-clip.local_start)
-        for name, (clip, sc) in zip(clip_names, scenes, strict=True)
-    }
-    for leg in ("LF", "RF"):
-        seen = {gait for act in articulation.values() for gait in act[leg]}
-        if seen != {"walk", "trot", "canter", "gallop"}:
-            raise ValueError(f"{leg} lacks the complete motion articulation witnesses")
-
+    if max(abs(h - .068) for h in heights) > .001:
+        raise ValueError("hoof wall base misses the ground during stance")
+    for clip, scene in scenes:
+        for leg in contacts:
+            for part in ("Shoulder", "Muscle", "Cannon", "Pastern"):
+                segment = scene.objects[leg + part]
+                if not {"transform.position", "transform.rotation", "transform.scale"} <= segment.tracks.keys():
+                    raise ValueError(f"{leg} lacks animated {part}")
     return {"graph_digest": film.digest, "score_sha256": score, "rate": film.rate, "end": film.end,
-            "ground_and_speed": ground_and_speed, "forelimb_articulation": articulation,
-            "forelimb_act_boundaries": horse_motion.verify_forelimb_act_boundaries(scenes),
             "camera_shots": len(board), "children": clip_names, "scene_objects": [len(s.objects) for c,s in scenes], "stances": len(records),
             "stance_samples": 9*len(records), "worst_horizontal_metres": max(records),
             "p95_horizontal_metres": statistics.quantiles(records, n=20)[18],

@@ -1,21 +1,8 @@
-# Galloping Horse
+# Galloping Horse — After the Rain
 
-At dawn, a deep-bay horse crosses a mixed-grass prairie backed by eroded sandstone. The camera drops to hoof height, accelerates with the gait and pulls out across the draw. Coyotes work the far bank, vultures quarter the air and dry brush rolls off the trail. The later movements pass through cottonwood shade and a squall before drawing back into moonlight.
+The bay leaves the ridge at sunrise, accelerates across open country, runs through two passages of rain and comes to rest in the opening composition. The 16 shots share the 11,717,632-sample NW-24 clock at 48 kHz. The [master](galloping-horse.nwgraph) links five editable Full HD scenes. [Storyboard](storyboard.json) gives every global cut in samples.
 
-**Full-clock reauthoring study:** all four acts have new editable body contour, environment, secondary wildlife, materials, lighting and camera tracks. The proven planted motion control, clock, and original procedural NW-24 audio remain unchanged. The entire edit is technically reproducible, but this is not final photoreal likeness or Windows/RTX acceptance. The original delivery and evidence stay pinned at [the comparison revision](https://github.com/Bateriusz/nodewerk/tree/0d9c0c10616e6987673c65b8fe811d234d894d1b/samples/galloping-horse).
-
-This is one **4:04.117, 1920×1080** procedural film. The editable [master](galloping-horse.nwgraph) binds the accepted NW-24 score and five [Studio](../../tools/nodewerk_studio.py) child graphs. The children share a world-space gait across cuts; each owns its actual geometry, animation, lights and materials. The film does not switch player processes, depend on rendered clips, or play an external audio file.
-
-[16 rendered shots](evidence/views.png) · [Five gaits in motion](evidence/five-gaits.gif) · [Three gait transitions](evidence/transitions.gif) · [Authoring brief and references](PROMPT.md) · [Verification](VERIFICATION.md)
-
-| Film time | Editable act | Camera and environment |
-|---|---|---|
-| 0:00–1:13 | [Before the hoof](prairie.nwgraph) | Close shoulder and head, grass-level walk, front-quarter trot, a rising lead-change reveal and a sustained low-to-wide gallop past the Badlands shelf. Rolling brush, a coyote pair and banking vultures supply separate depth cues. |
-| 1:13–2:11.72 | [Grass sea](prairie-grass-sea.nwgraph) | High-sun shale draw, diagonal drop and front-quarter chase. The lens passes grasses and bank wildlife at different depths before the rear-quarter reveal. |
-| 2:11.72–3:38 | [Cloudburst](prairie-cloudburst.nwgraph) / [Through the cloudburst](prairie-cloudburst-final.nwgraph) | Low near-bank approach and wet-coat tracking in continuous procedural rain. Finite, phase-continuous tiles and reflected puddles supply distinct layers. |
-| 3:38–4:04.117 | [Moon run](prairie-moon-run.nwgraph) | Copper fill and blue moonlight separate the final canter, trot and walk. Late face framing widens into a long moonlit retreat. |
-
-The two Cloudburst children meet at the existing 3:04 cut. The second keeps the authored local clock, weather and light trajectories; it is not a second player. Each [shot](storyboard.json) has a named camera position and target track, and a distinct score interval. The public NW-24 score remains unchanged: **11,717,632 stereo frames at 48 kHz**. There is no requirement to download a model, reference MP3, texture or image sequence.
+The camera follows the horse. Each leg has separate transforms for four segments and a hoof. World travel is measured relative to the moving plain. The centre of the hoof wall sits 68 mm above ground in stance.
 
 ## Open in Studio
 
@@ -27,9 +14,7 @@ python tools/nodewerk_studio.py gui --graph build/horse-edit/galloping-horse.nwg
 python samples/galloping-horse/sample.py inspect build/horse-edit
 ```
 
-Open the matching child graph to change a shot: e.g. edit a section of `badlands_rib_profile` or change the complete torso proportions with `ribcage_solid`, rotate the `head_poll` using its animation track, change the tail motion or move the camera. The `film` node owns the scene and settings; the connected field operators are geometric data. Save the child in place, reopen the parent and re-export it. The storyboard and contact ledger do not drive playback. Changing the motion or terrain calls for a refreshed contact check. The inspector compares the stock implicit hoof sole with the authored terrain and measures travel per stride on the 48 kHz score clock; it does not infer a gait from camera speed.
-
-Each foreleg now has a separately animated upper arm, forearm and cannon below the moving shoulder. The forearm turns at the elbow; the lower cannon folds backward at the carpus after lift, uncurls before strike, and is nearly aligned with the forearm under load. The fetlock and hoof are distinct from the carpus. A matching three-quarter view exposes the two separate leg planes where they overlap in silhouette in a side view. Each joint can be adjusted in Studio without a runtime rig plug-in.
+Open a child graph and edit the sections of barrel, crest or face. The picture node owns the materials, objects, shot tracks and lights. Run python samples/galloping-horse/verify_edit.py to exercise a linked Studio edit in a temporary project.
 
 ## Compile or play
 
@@ -39,17 +24,6 @@ On Windows use the pinned [release toolchain](../../docs/ci/preflight.md) and a 
 .\samples\galloping-horse\build.ps1 -Output .\build\horse-release -Dxc (Get-Command dxc.exe).Source
 & .\build\horse-release\galloping-horse.exe
 ```
-
-From an extracted editable source folder:
-
-```powershell
-$env:NODEWERK_ROOT = 'C:\SDK\Nodewerk'
-.\build.ps1 -Output C:\Build\horse-release -Dxc (Get-Command dxc.exe).Source
-```
-
-The builder invokes stock `nodewerkc export`. An explicit `-RepoRoot` overrides the environment; otherwise it falls back to the checkout two levels above the script. Supply a **new output directory**. The resulting standalone EXE contains the music, programs and visual resources and needs no SDK or Internet at playback. In the [Windows release lane](../../docs/ci/editable-release-samples.md), a green, verified ZIP for the exact published head is distinct from a local native-package proof.
-
-For a reproducible view for Common/DXR comparison, use **global tick 2,304,000** (48 s, first-act gallop). Compare the same camera, source and export. The rain/puddle shot is a separate workload, not evidence that inline DXR is universally faster.
 
 ### Optional ray-tracing comparison
 
