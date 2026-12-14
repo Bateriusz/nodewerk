@@ -14,6 +14,10 @@ select compiler or runtime behavior. The old v1/v2 routes do not admit this
 parameter and retain their existing generated programs. This increment does
 not promote the Candytron production child or qualify original-film fidelity.
 
+Grouped raster v4/v5/v6 also admit the unchanged optional recipe v1.
+Raster v7 adds the explicitly selected pre-gain addition described below;
+the previous source versions keep their existing programs and admission.
+
 ## Editable source and domain
 
 The new version requires exactly one string value named `rgb_filter`. Its
@@ -84,6 +88,44 @@ and release-toolchain prerequisites. Developer Linux package compilation is
 separate evidence and does not stand in for a Windows executable.
 
 ## Exact sampling and RGB8 stores
+
+### Grouped raster v7 and recipe v2
+
+`nw.render.raster_passes@7.0.0` requires recipe version2 and a required
+`input_add_rgb8` array of three integer codes in `0..255`, in R/G/B order.
+The remaining fields and their bounds are identical to recipe v1. V7 retains
+v6's generated indexed-cage primary, generated subdivided-box auxiliary,
+separate scene/material chains, and two required distinct point@2 lights.
+It does not add a directional-light route or another geometry consumer.
+
+For an exact sampled code `B/D`, addition `a` and input gain `g`, the seed is
+`R(min(B+a*D,255*D)*g,255*D)`. Clamp the addition before gain; there is no
+extra RGB8 store between sampling, addition and gain. All later stores,
+subtraction, output gain, recombination and late layers retain their order.
+Moving the constant after the spatial passes is not generally equivalent:
+the intervening pair stores and saturation discard information.
+
+The ordinary source version selects the recipe grammar. Earlier versions
+reject recipe2 and the new field, including an all-zero addition. V7 rejects
+an omitted filter, recipe1, a missing addition, extra fields, booleans,
+noninteger or nonfinite values. The native ASCII string grammar and ordinary
+Studio edit/save/reopen path apply; native NW02 still treats nested JSON as
+opaque and the procedural compiler owns its semantic admission.
+
+The new seed reuses the existing two-uint32 arithmetic. With `D<=2^28`,
+the temporary sum is at most `510*D<2^37`; the clamp restores `255*D`, so
+gain and quantization retain their original bounds. No shader-int64 feature,
+new resource, root, dispatch, wire format or player path is needed. Zero
+addition emits the old seed text exactly. Existing v1 recipes keep every
+generated role unchanged.
+
+Grouped INIT uses convention `.v3`, whose ordinary hot reload replays the
+complete INIT bank. Its expectation differs from the legacy v1-root neutral
+gain-edit example below; v7 must not select that example's skipped-INIT
+override. Source-specific scene adoption and native qualification remain
+separate evidence recorded with the implementing PR.
+
+### Shared exact sequence
 
 Every intermediate texel is an RGB8 integer code. For a nonnegative numerator
 `n` and positive denominator `d`, the declared store is
