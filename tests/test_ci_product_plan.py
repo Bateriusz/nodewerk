@@ -1178,6 +1178,7 @@ def test_reviewed_linux_skip_uses_literal_parameter_id_and_reason():
 
 def test_oracle_rendezvous_never_consumes_foreign_attempt_or_missing_hash():
     from wait_oracle import authenticated
+    from wait_oracle import marker as producer_marker
     plan="b"*64;sha="a"*64;role="cpu-oracle"
     marker=f"Ready {role} {plan} 44 {sha}"
     j={"name":"cpu-reference","run_id":12,"run_attempt":2,"conclusion":None,"status":"in_progress","steps":[{"name":marker,"conclusion":"success"}]}
@@ -1186,6 +1187,8 @@ def test_oracle_rendezvous_never_consumes_foreign_attempt_or_missing_hash():
     assert check([j],[a])=={"id":"44","name":a["name"],"digest":sha}
     assert check([{**j,"run_attempt":1}],[a]) is None
     assert check([{k:v for k,v in j.items() if k != "run_attempt"}],[a]) is None
+    assert check([{**j,"run_attempt":2.0}],[a]) is None
+    assert producer_marker(role,[{**j,"run_attempt":True}],run_id=12,attempt=1,plan_id=plan) is None
     assert check([{**j,"steps":[]}],[a]) is None
     assert check([j],[{**a,"id":45}]) is None
     for bad in ({**a,"expired":True},{**a,"name":"other"},{**a,"digest":"missing"},{**a,"workflow_run":{"id":13}}):
@@ -1459,6 +1462,13 @@ def test_gpu_readiness_entry_requires_both_original_exact_artifact_ids(tmp_path,
     assert not out.exists()
 
     jobs[0]["conclusion"] = None
+    for invalid_attempt in (True, 1.0, None, "1", 0, -1):
+        reads.clear()
+        pages.append({"total_count":2,"jobs":[{**jobs[0],"run_attempt":invalid_attempt},jobs[1]]})
+        with pytest.raises(ValueError,match="malformed job run_attempt"):
+            wait.main()
+        assert len(reads) == 1 and "/attempts/1/jobs?" in reads[0] and not out.exists()
+
     stale = {**jobs[0], "steps":[{"name":f"Ready gpu {p} 999 {a}","conclusion":"success"}]}
     pages.append({"total_count":2,"jobs":[stale]})
     monkeypatch.setattr(wait.time,"monotonic",lambda:clock[0])

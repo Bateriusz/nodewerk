@@ -27,7 +27,8 @@ def can_wait(jobs,attempt,producer):
 def marker(role,jobs,*,run_id,attempt,plan_id):
     """Positive admission needs the exact producer's successful step AND GitHub's archive receipt."""
     producer=PRODUCER[role]
-    owners=[j for j in jobs if j.get("run_id")==run_id and j.get("run_attempt")==attempt and j["name"].split(" / ")[-1]==producer]
+    owners=[j for j in jobs if j.get("run_id")==run_id and type(j.get("run_attempt")) is int
+            and j["run_attempt"]==attempt>0 and j["name"].split(" / ")[-1]==producer]
     if len(owners)>1:raise ValueError("duplicate producer in attempt")
     if not owners:return None
     owner=owners[0]
@@ -127,6 +128,8 @@ class Api:
                         raise ValueError("malformed job identity in Actions inventory")
                     if type(job.get("run_id")) is not int or job["run_id"] != run:
                         raise ValueError("foreign job in attempt listing")
+                    if "run_attempt" in job and (type(job["run_attempt"]) is not int or job["run_attempt"] <= 0):
+                        raise ValueError("malformed job run_attempt in Actions inventory")
                     ids.add(job["id"])
                 if total is None:
                     total = data["total_count"]
