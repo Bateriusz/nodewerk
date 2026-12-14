@@ -224,10 +224,11 @@ def instrument(source):
     return body+suffix
 
 
-def build_lowerings(directory):
+def build_lowerings(directory, arms=ENSEMBLE):
     controls=sources()
     siblings={}
-    for arm,raw in controls.items():
+    for arm in arms:
+        raw=controls[arm]
         folder=directory/arm
         folder.mkdir(parents=True,exist_ok=True)
         child=folder/"source.nwgraph"

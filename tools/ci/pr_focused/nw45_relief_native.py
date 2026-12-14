@@ -27,6 +27,8 @@ ROOT=observer.ROOT
 ROLE="nw45-rounded-relief-explicit-v1"
 SELECTOR="tests/pr_focused/nw45_relief_focus.py::test_four_source_programs_windows"
 EXTRA=(observer.FIXTURE.relative_to(ROOT).as_posix(),observer.authority.SOURCE,"tests/pr_focused/nw45_relief_focus.py","tools/ci/pr_focused")
+DRED_SELECTOR="tests/pr_focused/nw45_relief_dred_focus.py::test_archived_ordinary_dred_windows"
+DRED_ARMS=("wall-off-ordinary","wall-on-ordinary","neutral-ordinary")
 SETUP,PREPARE,CAPTURE,SEAL=480,180,180,60
 TOTAL=SETUP+PREPARE+CAPTURE+SEAL
 LIMIT=64*1024*1024
@@ -82,7 +84,7 @@ def stage_tools(scratch, directory, context, started):
 def prepare_reader(packet):
     request=focused.read(packet)
     focused.build_reader(Path(request["out"])/"reader",Path(request["scratch"]),request["context"],
-                         extra_inputs=EXTRA,expires=request["expires"],
+                         extra_inputs=proof_inputs(request["context"]),expires=request["expires"],
                          prepared_runtime=tuple(request["prepared_runtime"]))
 
 
@@ -103,9 +105,10 @@ def prepare_programs(packet):
     scratch.mkdir()
     with compiler._verified_nw02_executable(Path(helper["path"]),Path(helper["path"]).parent,
                                            expected_hash=helper["sha256"]):
-        programs=observer.build_lowerings(out)
+        arms, count = compile_scope(request["context"])
+        programs=observer.build_lowerings(out,arms)
         unique={key(shader):shader for _,_,_,lower in programs.values() for shader in lower[5]}
-        need(len(unique)==11,"ordinary/diagnostic case no longer has its exact DXC owner count")
+        need(len(unique)==count,"ordinary/diagnostic case no longer has its exact DXC owner count")
         tasks=[]
         for i,(identity,shader) in enumerate(unique.items()):
             label="relief-shader-"+str(i)
@@ -181,6 +184,40 @@ def capture_programs(directory, bound, total, receipt):
     return receipt
 
 
+def compile_scope(context):
+    selector = context["selector"]
+    need(selector in (SELECTOR,DRED_SELECTOR),"unknown NW-45 focused producer")
+    return (DRED_ARMS,10) if selector==DRED_SELECTOR else (observer.ENSEMBLE,11)
+
+
+def proof_inputs(context):
+    return EXTRA + (DRED_SELECTOR.split("::")[0],) if context["selector"]==DRED_SELECTOR else EXTRA
+
+
+def prepare_fixture(out, tmp_path, context, started):
+    scratch=tmp_path/"native"
+    scratch.mkdir()
+    prepared=stage_tools(scratch,out/"reader",context,started)
+    packets=tmp_path/"owners"
+    packets.mkdir()
+    args=dict(out=str(out),scratch=str(scratch),context=context,prepared_runtime=(started,*prepared))
+    setup_end=started+SETUP
+    programs_end=setup_end+PREPARE
+    shared=runner_budget.OwnedBuilds(max(1,programs_end-time.monotonic()-20),120,
+                                   max(1,programs_end-time.monotonic()-20),20,hard_end=programs_end)
+    tasks=[]
+    for name,cutoff in (("reader",setup_end),("programs",programs_end)):
+        request=packets/(name+".json")
+        save(request,dict(args,expires=cutoff))
+        def dispatch(slots,family,*,name=name,request=request):
+            return process(shared,family,name,[sys.executable,Path(__file__),name,request],
+                           directory=ROOT,logs=None,slots=slots,timeout=PREPARE if name=="programs" else None)
+        tasks.append((name,"relief-"+name,dispatch))
+    runner_budget.run_independent_owned(tasks,owner=shared).require_success()
+    bound,_=focused.verify_setup(out/"reader",context,extra_inputs=proof_inputs(context))
+    return bound
+
+
 def produce(tmp_path):
     started=time.monotonic()
     total=started+TOTAL
@@ -191,26 +228,7 @@ def produce(tmp_path):
     out.mkdir(parents=True)
     report={"identity":context,"status":"failed"}
     try:
-        scratch=tmp_path/"native"
-        scratch.mkdir()
-        prepared=stage_tools(scratch,out/"reader",context,started)
-        packets=tmp_path/"owners"
-        packets.mkdir()
-        args=dict(out=str(out),scratch=str(scratch),context=context,prepared_runtime=(started,*prepared))
-        setup_end=started+SETUP
-        programs_end=setup_end+PREPARE
-        shared=runner_budget.OwnedBuilds(max(1,programs_end-time.monotonic()-20),120,
-                                       max(1,programs_end-time.monotonic()-20),20,hard_end=programs_end)
-        tasks=[]
-        for name,cutoff in (("reader",setup_end),("programs",programs_end)):
-            request=packets/(name+".json")
-            save(request,dict(args,expires=cutoff))
-            def dispatch(slots,family,*,name=name,request=request):
-                return process(shared,family,name,[sys.executable,Path(__file__),name,request],
-                               directory=ROOT,logs=None,slots=slots,timeout=PREPARE if name=="programs" else None)
-            tasks.append((name,"relief-"+name,dispatch))
-        runner_budget.run_independent_owned(tasks,owner=shared).require_success()
-        bound,_=focused.verify_setup(out/"reader",context,extra_inputs=EXTRA)
+        bound=prepare_fixture(out,tmp_path,context,started)
         work=guard.Deadline(min(time.monotonic()+CAPTURE,total-SEAL),"NW-45 four captures")
         guard.verify_tools(bound["tools"],work)
         sessions=report["sessions"]=dict(sessions=[],frames_submitted=0,frames_captured=0)
