@@ -8648,6 +8648,7 @@ ExitCode PackagePlayer::initialize(const package::Package& pkg) {
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
         if (std::any_of(package_.parameters.begin(), package_.parameters.end(),
                         [](const auto& p) { return p.type == package::kRasterCagePartsType ||
+                            p.type == package::kRasterGeneratedPartsType ||
                             p.type == package::kRetainedDrawsTypeV7 || p.type == package::kRetainedDrawsTypeV8; })) {
             // Charge the actual aligned ring in every frame slot. A linked
             // peer or a history reset may be larger than either IA upload.
