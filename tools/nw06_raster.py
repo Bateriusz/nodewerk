@@ -162,7 +162,7 @@ def _point_light(values, label):
 
 
 def _lights(render, nodes, values):
-    """Bind the ordered point pair in v6 and preserve legacy class ownership."""
+    """Resolve the selected source version's ordered lights."""
     required = contract.operator_spec(render)[2]
     optional = contract.optional_inputs(render)
     object_exact(render.inputs, tuple(k for k in required if k not in optional), render.node_id, optional)
@@ -176,7 +176,20 @@ def _lights(render, nodes, values):
             if port == "light_aux" and node_id == render.inputs["light"][0]:
                 fail(port, label + " requires distinct point producers")
             lights.append(_point_light(values[node_id], port))
-        return lights[0], None, lights[1]
+        return lights[0], None, lights[1], ()
+
+    if render.version == contract.TWO_DIRECTIONAL_VERSION:
+        directional_pair = []
+        for port in ("light", "light_aux"):
+            node_id, output = render.inputs[port]
+            if output != "out" or nodes[node_id].operator_key != "nw.light.directional@3.0.0":
+                fail(port, "raster v8 requires a directional@3.0.0 producer")
+            if port == "light_aux" and node_id == render.inputs["light"][0]:
+                fail(port, "raster v8 requires distinct directional producers")
+            light = _directional(values[node_id])
+            light["specular"] = _rgb(values[node_id]["specular"], "light.specular")
+            directional_pair.append(light)
+        return None, None, None, tuple(directional_pair)
 
     point = directional = None
     grouped = render.version in contract.GROUPED_VERSIONS
@@ -196,7 +209,7 @@ def _lights(render, nodes, values):
                 directional["specular"] = _rgb(values[node_id]["specular"], "light.specular")
         else:
             fail(render.node_id, "unexpected producer on " + port)
-    return point, directional, None
+    return point, directional, None, ()
 
 
 def texture_recipe(raw, label, *, glow_alpha_max=1):
@@ -347,6 +360,7 @@ class RasterScene:
     rgb_filter: spatial.Recipe | None = None
     primary: object | None = None
     light_aux: dict | None = None
+    directional_pair: tuple[dict, ...] = ()
 
     @property
     def viewport(self):
@@ -486,7 +500,7 @@ def read(document):
     camera["projection_scale"]=vector(camera["projection_scale"],2,.25,8,"camera.projection")
     camera["near"]=f32(camera["near"],.0625,1,"camera.near");camera["far"]=f32(camera["far"],2,1024,"camera.far")
     if camera["far"]<2*camera["near"]: fail("camera","far must be at least twice near")
-    light,directional,light_aux = _lights(render,nodes,values)
+    light,directional,light_aux,directional_pair = _lights(render,nodes,values)
     textures, passes = _material_chain(render, "material_aux" if grouped else "material", source, values, duration, False)
     primary = None
     if grouped:
@@ -511,7 +525,7 @@ def read(document):
             fail(n.node_id,"requires parameter-free initialization residency")
     rgb_filter = spatial.read_recipe(strict_json(rv["rgb_filter"], "rgb_filter"),
                                      version=2 if render.version == contract.PREFILTER_VERSION else 1) if "rgb_filter" in rv else None
-    scene=RasterScene(render.node_id,tuple(sorted(nodes)),width,height,duration,aspect,tess,scale,trans,iterations,alpha,grid,levels,tuple(textures),stages,clock,camera,light,tuple(passes),layers,directional,rgb_filter,primary,light_aux)
+    scene=RasterScene(render.node_id,tuple(sorted(nodes)),width,height,duration,aspect,tess,scale,trans,iterations,alpha,grid,levels,tuple(textures),stages,clock,camera,light,tuple(passes),layers,directional,rgb_filter,primary,light_aux,directional_pair)
     if min(scene.viewport[2:])<1: fail("viewport","aspect produces an empty viewport")
     _admit_geometry(scene)
     return scene

@@ -65,6 +65,25 @@ The source map records the Farbrausch CC BY 3.0 data license, gizmo model and
 animation credit, and measured geometry adaptation.
 [Start02 source mapping](SOURCE-MAP.md#start02-room-key-5-actor-and-returning-cue)
 
+Start01 replaces the corridor study in clips 04, 07 and 10 with the
+source-selected room, editable key-4 actor, two directional lamps and grouped
+raster v8. All three cues keep their global cuts and restart the original
+actor, projected material and late color at their own local origins. The
+source map records the cage attribution and the half-scale world-coordinate
+conversion used to fit the established raster domain.
+[Start01 source mapping](SOURCE-MAP.md#start01-room-key-4-actor-and-three-cues)
+
+The three neutral 96×96 software-rendered controls in
+[focused attempt 49289785392/1](https://github.com/Bateriusz/nodewerk/actions/runs/49289785392/attempts/1)
+completed and showed both directional lights on the actor and room mesh
+groups. Independent offline checks verified the actual Windows FHD direct
+and complete master packages, including the three source clocks. Both that
+attempt and [49282651959/1](https://github.com/Bateriusz/nodewerk/actions/runs/49282651959/attempts/1)
+stopped at the first authored frame when its completion fence failed to
+retire in time. Authored direct and linked image comparisons, native
+playback and physical performance remain open under the
+[R3 evidence disposition](https://github.com/Bateriusz/nodewerk/issues/113#issuecomment-7699841646).
+
 ## Opening cue: procedural Bunt raster, beats 0–8
 
 The first child, `bunt.nwgraph`, is byte-identical to the editable leaf in

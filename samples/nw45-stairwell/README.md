@@ -99,13 +99,14 @@ slab keeps its registered six-cell course with axes −0.375 along local X
 and Y and phase (0.09375, 0) at its new center. The other brick recipes,
 lights, camera paths, master and score remain as authored. Earlier course
 and room observations refer to their original geometry and source identities.
-At the sampled camera positions, some rays that previously hit below the
-source slabs reach the background. The four editable terminal timber supports
-now give eight of those fourteen fixed CPU rays a new primary surface. Six
-still see background. The supports can also cover earlier room surfaces,
-including the north slab at the center sample of tick 540000. The
-[source mapping](SOURCE-MAP.md#terminal-timber-supports) records the source
-shapes, the ray changes and the remaining appearance work.
+The terminal gallery now includes the complete 36-piece timber assembly
+from the selected source branch. It retains the four earlier supports and
+adds 32 editable companions. All fourteen below-slab probe rays now have a
+timber surface in the authored CPU scene. Four of the earlier supports
+remain the first owner at their probe sites, and four have a closer timber
+companion. The [source mapping](SOURCE-MAP.md#terminal-timber-supports)
+records the full-room comparisons, remaining drawable families and
+historical appearance work.
 
 ## R11 source-shaped north-wall bricks
 
