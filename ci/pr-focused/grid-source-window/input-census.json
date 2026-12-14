@@ -1,0 +1,95 @@
+{
+  "analytic": {
+    "draws": 9,
+    "extent": [
+      256,
+      144
+    ],
+    "resources": 24,
+    "roles": 36,
+    "source": "a9051fb81a8ec9eafe8cd183f29300c06cd96c86713fe7406f7e7638a7bc2ebe",
+    "stored": 84,
+    "submitted": 216,
+    "unique": 28,
+    "version": 9,
+    "view": 84,
+    "viewport": [
+      0,
+      0,
+      256,
+      128
+    ]
+  },
+  "analytic-linked": {
+    "child": "f9cb0fa542c13975abf1afa1dc8fba3b7e0819bc6ac0a68ad26890bd7991c9ca",
+    "clock": [
+      [
+        0,
+        146089,
+        41738
+      ]
+    ],
+    "resources": 25,
+    "roles": 37,
+    "score": "b9f558dea3c144090efbee647dba40efbf2802688874406483a175cf1c871d35",
+    "source": "08bca31a7de0c3ea568896223b9ee72af031be9206e56f33b96c43791b6def69",
+    "unique": 29
+  },
+  "finite-far": {
+    "draws": 5,
+    "extent": [
+      256,
+      144
+    ],
+    "resources": 18,
+    "roles": 22,
+    "source": "3d8143e95385161e9455dd05f6adaadae1f91e431260cce11d5e49e01193aa11",
+    "stored": 60,
+    "submitted": 168,
+    "unique": 18,
+    "version": 8,
+    "view": 60,
+    "viewport": [
+      0,
+      8,
+      256,
+      128
+    ]
+  },
+  "grid-foreground": {
+    "draws": 69,
+    "extent": [
+      256,
+      144
+    ],
+    "resources": 105,
+    "roles": 228,
+    "source": "699247f7a57caf11ded68ecf78fbb877fd2fac4a141c8889b77a811ace5365d5",
+    "stored": 4268,
+    "submitted": 152260,
+    "unique": 156,
+    "version": 9,
+    "view": 6620,
+    "viewport": [
+      0,
+      0,
+      256,
+      128
+    ]
+  },
+  "grid-linked": {
+    "child": "4bc24c0844a827c1ed9bc302509bc58d64eb82b90aba0b9ab619ebe2e9580eca",
+    "clock": [
+      [
+        0,
+        146089,
+        41738
+      ]
+    ],
+    "resources": 106,
+    "roles": 229,
+    "score": "b9f558dea3c144090efbee647dba40efbf2802688874406483a175cf1c871d35",
+    "source": "bcb9b688683d2b2d1fb98d3bd7d0112d5a7a2a5a308bec1aa649042667a9e396",
+    "unique": 157
+  }
+}
