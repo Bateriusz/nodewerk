@@ -180,6 +180,20 @@ def vertex_shader(scene, material, *, group=None):
     from nw06_raster_shaders import _GROUP_INTERPOLANTS, _HEADER, _matrix, f, projection, rotation, v
 
     functions, moves = _position_shader(scene.primary if group is None else group)
+    repeated = group is not None and hasattr(group, "translation")
+    if repeated:
+        from nw06_raster_generated import translation_hlsl
+
+        functions += translation_hlsl(group.translation)
+        moves += f"\n    world+=GroupOffset(OffsetPhaseQ16(min(Tick,{scene.duration-1}u)));"
+    instance_semantic = "uint instance_id:SV_InstanceID;" if repeated else ""
+    instance_base = "input.instance_id*5u+" if repeated else ""
+    normal_source = (
+        """precise float3x3 cofactors=float3x3(cross(instance[1].xyz,instance[2].xyz),
+        cross(instance[2].xyz,instance[0].xyz),cross(instance[0].xyz,instance[1].xyz));
+    precise float3 normal=mul(input.normal,cofactors);""" if repeated else
+        "precise float3 normal=mul(float4(input.normal,0),instance).xyz;"
+    )
     camera = scene.camera
     if "look_at" in camera:
         from nw06_raster_motion import camera_hlsl
@@ -236,7 +250,7 @@ def vertex_shader(scene, material, *, group=None):
 cbuffer RasterTime:register(b0){{uint Tick;}};
 Buffer<uint> Instance:register(t2);
 static const uint Duration={scene.duration}u;
-struct RasterVertex{{float3 position:POSITION;float3 normal:NORMAL;float2 uv:TEXCOORD0;}};
+struct RasterVertex{{float3 position:POSITION;float3 normal:NORMAL;float2 uv:TEXCOORD0;{instance_semantic}}};
 float4 InstanceRow(uint row){{uint i=row*4u;return asfloat(uint4(Instance[i],Instance[i+1u],Instance[i+2u],Instance[i+3u]));}}
 float3 FiniteUnit(float3 value){{
     precise float square=dot(value,value);
@@ -244,9 +258,9 @@ float3 FiniteUnit(float3 value){{
 }}
 RasterGroupVarying RasterVS(RasterVertex input){{
     RasterGroupVarying outv=(RasterGroupVarying)0;
-    precise float4x4 instance=float4x4(InstanceRow(0u),InstanceRow(1u),InstanceRow(2u),InstanceRow(3u));
+    precise float4x4 instance=float4x4(InstanceRow({instance_base}0u),InstanceRow({instance_base}1u),InstanceRow({instance_base}2u),InstanceRow({instance_base}3u));
     precise float3 world=mul(float4(input.position,1),instance).xyz;
-    precise float3 normal=mul(float4(input.normal,0),instance).xyz;
+    {normal_source}
     {moves}
     normal=FiniteUnit(normal);
     precise float3 view=mul(world-{eye_position},{view_rotation});

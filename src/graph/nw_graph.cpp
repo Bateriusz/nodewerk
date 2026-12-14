@@ -1735,6 +1735,9 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
             RequiredParam(VectorParam("scale", ParamType::Vec3)),
             RequiredParam(VectorParam("translation", ParamType::Vec3))};
         schema.resource_descriptor = MeshDescriptor();
+        registry.Register(schema);
+        schema.version = SemanticVersion{2, 0, 0};
+        schema.params.push_back(RequiredParam(EnumParam("uv_layout", "", {"position", "cube_faces"})));
         registry.Register(std::move(schema));
     }
     {
@@ -1752,6 +1755,10 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
             RequiredParam(FloatParam("alpha", 0.0, true, 0.0, 1.0)),
             RequiredParam(EnumParam("normals", "", {"smooth_sine"}))};
         schema.resource_descriptor = MeshDescriptor();
+        registry.Register(schema);
+        schema.version = SemanticVersion{2, 0, 0};
+        schema.params[0] = RequiredParam(IntParam("iterations", 0, true, 0.0, 3.0));
+        schema.params[2] = RequiredParam(EnumParam("normals", "", {"smooth_sine", "zero"}));
         registry.Register(std::move(schema));
     }
     {
@@ -1778,6 +1785,9 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
         schema.version = SemanticVersion{2, 0, 0};
         registry.Register(schema);
         schema.version = SemanticVersion{3, 0, 0};
+        registry.Register(schema);
+        schema.version = SemanticVersion{5, 0, 0};
+        schema.inputs = {Port("bank", LogicalType::SceneTable, Residency::Cpu)};
         registry.Register(std::move(schema));
     }
     {
@@ -1884,6 +1894,7 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
         }
         if (version == SemanticVersion{9, 0, 0}) {
             schema.inputs.push_back(Port("light_extra", LogicalType::Light, Residency::Cpu));
+            schema.inputs.push_back(Port("scene_extra", LogicalType::SceneTable, Residency::Gpu));
         }
         const bool grouped = version == SemanticVersion{4, 0, 0} ||
             version == SemanticVersion{5, 0, 0} || version == SemanticVersion{6, 0, 0} ||
@@ -1933,6 +1944,8 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
             {ResourcePort("height", LogicalType::TextureRecipe, Residency::Logical, TextureDescriptor())}, false);
         register_recipe("nw.scene.repeated_affine", "Repeated affine instances and animated root",
             Port("out", LogicalType::SceneTable, Residency::Cpu), {}, false);
+        register_recipe("nw.scene.repeated_affine", "Source-ordered nested affine instance bank",
+            Port("out", LogicalType::SceneTable, Residency::Cpu), {}, false, SemanticVersion{2, 0, 0});
         register_recipe("nw.camera.tracked", "Tracked position and rotation curves",
             Port("out", LogicalType::Camera, Residency::Cpu), {}, true);
         register_recipe("nw.camera.tracked", "Source-clock tracked eye and fixed look-at target",
@@ -5600,6 +5613,15 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
             }
             const NodeDefinition& source_node =
                 document.nodes[source_it->second];
+            const bool source_repeat = source_node.operator_id == "nw.scene.repeated_affine" &&
+                source_node.operator_version == SemanticVersion{2, 0, 0};
+            const bool bank_port = node.operator_id == "nw.scene.affine" &&
+                node.operator_version == SemanticVersion{5, 0, 0} && input.port == "bank";
+            if (source_repeat != bank_port) {
+                diagnostics.push_back(MakeDiagnostic(DiagnosticCode::PortTypeMismatch,
+                    "repeated affine v2 requires the generated draw's affine v5 bank port", source));
+                continue;
+            }
             if (source_node.operator_id == "nw.camera.tracked" && input.port == "camera" &&
                 ((ordered_light_raster && source_node.operator_version != SemanticVersion{2, 0, 0}) ||
                  (!ordered_light_raster && source_node.operator_version == SemanticVersion{2, 0, 0}))) {
@@ -5925,7 +5947,9 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
             }
         }
         for (const auto& port : schema->inputs) {
-            if (ordered_light_raster && port.id == "light_extra") continue;
+            if (ordered_light_raster && (port.id == "light_extra" || port.id == "scene_extra")) continue;
+            if (schema->id == "nw.scene.affine" && schema->version == SemanticVersion{5, 0, 0} &&
+                port.id == "bank") continue;
             if (schema->id == "nw.render.retained_passes" && schema->version == SemanticVersion{12, 0, 0} &&
                 port.id != "geometry_0" && port.id != "image_0" && port.id != "model_0") continue;
             // Legacy authored films can opt in to a distinct coda. The score endpoint
@@ -5972,15 +5996,45 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
         return nullptr;
     };
     for (const auto& node : document.nodes) {
+        const bool generated = node.operator_id == "nw.render.raster_passes" &&
+            node.operator_version == SemanticVersion{9, 0, 0} && mesh_input(&node, "scene_extra");
         const bool indexed_raster = node.operator_id == "nw.render.raster_passes" &&
             (node.operator_version == SemanticVersion{5, 0, 0} || node.operator_version == SemanticVersion{6, 0, 0} ||
              node.operator_version == SemanticVersion{7, 0, 0} || node.operator_version == SemanticVersion{8, 0, 0} ||
-             node.operator_version == SemanticVersion{9, 0, 0});
+             (node.operator_version == SemanticVersion{9, 0, 0} && !generated));
         auto is = [](const NodeDefinition* value, std::string_view id) {
             return value && value->operator_id == id && value->operator_version == SemanticVersion{1, 0, 0};
         };
         bool valid = true;
-        if (indexed_raster) {
+        if (generated) {
+            const auto versioned = [](const NodeDefinition* value, std::string_view id, std::uint32_t version) {
+                return value && value->operator_id == id && value->operator_version == SemanticVersion{version, 0, 0};
+            };
+            const auto camera = mesh_input(&node, "camera");
+            valid = versioned(camera, "nw.camera.tracked", 2);
+            for (const auto port : {"mesh", "mesh_aux"}) {
+                const auto bridge = mesh_input(&node, port);
+                const auto subdivide = mesh_input(bridge, "mesh");
+                valid &= is(bridge, "nw.residency.generate_mesh") &&
+                    versioned(subdivide, "nw.mesh.subdivide", 2) &&
+                    versioned(mesh_input(subdivide, "mesh"), "nw.mesh.box", 2);
+            }
+            const NodeDefinition* shared_bank = nullptr;
+            for (const auto port : {"scene", "scene_extra", "scene_aux"}) {
+                const auto bridge = mesh_input(&node, port);
+                const auto transform = mesh_input(bridge, "scene");
+                const auto bank = mesh_input(transform, "bank");
+                valid &= is(bridge, "nw.residency.generate_instances") &&
+                    versioned(transform, "nw.scene.affine", 5);
+                if (std::string_view(port) == "scene_aux") {
+                    valid &= bank == nullptr;
+                } else {
+                    valid &= versioned(bank, "nw.scene.repeated_affine", 2);
+                    if (shared_bank) valid &= shared_bank == bank;
+                    shared_bank = bank;
+                }
+            }
+        } else if (indexed_raster) {
             const auto primary = mesh_input(&node, "mesh");
             const auto room = mesh_input(&node, "mesh_aux");
             const auto smooth = mesh_input(room, "mesh");
@@ -6003,7 +6057,8 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
             source.node_id = node.id;
             source.operator_id = node.operator_id;
             diagnostics.push_back(MakeDiagnostic(DiagnosticCode::PortTypeMismatch,
-                node.operator_version == SemanticVersion{9, 0, 0}
+                generated ? "raster v9 generated groups require shared carrier instances, a room and a tracked camera"
+                    : node.operator_version == SemanticVersion{9, 0, 0}
                     ? "raster v9 requires a generated indexed cage and a generated subdivided box"
                     : node.operator_version == SemanticVersion{8, 0, 0}
                     ? "raster v8 requires a generated indexed cage and a generated subdivided box"

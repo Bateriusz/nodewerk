@@ -19,13 +19,40 @@ class Segment:
 class PositionCurve:
     keys: tuple
     segments: tuple[Segment, ...]
+    fraction_bits: int | None = None
+    base: tuple = (0., 0., 0.)
+
+    def offset_bounds(self, box):
+        delta = 0 if self.fraction_bits is None else 0.5 * 2**-self.fraction_bits
+        return tuple((lo + base - delta, hi + base + delta)
+                     for (lo, hi), base in zip(box, self.base, strict=True))
 
     @property
     def bounds(self):
         boxes = (tuple((v, v) for v in self.keys[0][1]),
                  tuple((v, v) for v in self.keys[-1][1]),
                  *(segment.bounds for segment in self.segments))
-        return tuple((min(b[i][0] for b in boxes), max(b[i][1] for b in boxes)) for i in range(3))
+        return self.offset_bounds(tuple((min(b[i][0] for b in boxes), max(b[i][1] for b in boxes))
+                                        for i in range(3)))
+
+    def subsegment_bounds(self):
+        """Outward hulls of the emitted cubics on 1/64-width intervals."""
+        for _, endpoint in (self.keys[0], self.keys[-1]):
+            yield self.offset_bounds(tuple((v, v) for v in endpoint))
+        for segment in self.segments:
+            for step in range(64):
+                t = (step + .5) / 64
+                bounds = []
+                for a, b, c, d in zip(*segment.coefficients, strict=True):
+                    mid = ((d*t + c)*t + b)*t + a
+                    radius = abs(b + (2*c + 3*d*t)*t)/128 + abs(c + 3*d*t)/128**2 + abs(d)/128**3
+                    radius += _rounding_bound((a, b, c, d))
+                    bounds.append((mid-radius, mid+radius))
+                yield self.offset_bounds(bounds)
+
+
+def _rounding_bound(coefficients):
+    return (1 + sum(map(abs, coefficients))) * 2**-19
 
 
 def _curve_segment(keys, index, label):
@@ -49,12 +76,12 @@ def _curve_segment(keys, index, label):
         # precise Horner operations round before use. Bound all intermediate
         # magnitudes by the coefficient L1 norm and allow for FTZ and host
         # hull calculation with an outward binary32 margin.
-        error = (1 + sum(map(abs, (c0, c1, c2, c3)))) * 2**-19
+        error = _rounding_bound((c0, c1, c2, c3))
         bounds.append((min(hull) - error, max(hull) + error))
     return Segment(begin, end, tuple(zip(*coefficients, strict=True)), tuple(bounds))
 
 
-def read_curve(raw, label):
+def read_curve(raw, label, *, fraction_bits=None, base=None):
     from nw06_raster import fail, integer, vector
 
     if type(raw) is not list or not 1 <= len(raw) <= 8:
@@ -69,7 +96,11 @@ def read_curve(raw, label):
         keys.append((key, vector(row[1], 3, -64, 64, label)))
     keys = tuple(keys)
     segments = tuple(_curve_segment(keys, i, label) for i in range(len(keys) - 1))
-    return PositionCurve(keys, segments)
+    fraction_bits = None if fraction_bits is None else integer(fraction_bits, 0, 18, label + ".fraction_bits")
+    base = (0., 0., 0.) if base is None else vector(base, 3, -64, 64, label + ".position_base")
+    if fraction_bits is not None and any(not (component * 2**fraction_bits).is_integer() for component in base):
+        fail(label, "quantized curve base must lie on its fixed-point grid")
+    return PositionCurve(keys, segments, fraction_bits, base)
 
 
 @dataclass(frozen=True)
@@ -100,19 +131,22 @@ def view_radius(camera, point):
 
 
 def read_camera(raw, duration, label):
-    from nw06_raster import fail, f32, object_exact, vector
+    from nw06_raster import fail, f32, integer, object_exact, vector
 
-    object_exact(raw, ("clock", "windows", "position", "target", "projection_scale", "near", "far"), label)
+    object_exact(raw, ("clock", "windows", "position", "target", "projection_scale", "near", "far"), label,
+                 ("fraction_bits", "position_base"))
     clock, windows = read_windows(raw["clock"], raw["windows"], duration, label)
     if any(row.local_begin != beginning for row, beginning in
            zip(windows, (0, *(row.local_end for row in windows[:-1])), strict=True)) or windows[-1].local_end != duration:
         fail(label, "camera clock must cover the visible interval without gaps")
-    position = read_curve(raw["position"], label + ".position")
+    fraction_bits = integer(raw["fraction_bits"], 0, 18, label + ".fraction_bits") if "fraction_bits" in raw else None
+    base = list(vector(raw["position_base"], 3, -64, 64, label + ".position_base")) if "position_base" in raw else None
+    position = read_curve(raw["position"], label + ".position", fraction_bits=fraction_bits, base=base)
     target = vector(raw["target"], 3, -64, 64, label + ".target")
-    for box in (position.bounds, *(segment.bounds for segment in position.segments)):
+    boxes = tuple(position.offset_bounds(segment.bounds) for segment in position.segments) or (position.bounds,)
+    for box in (position.bounds, *boxes):
         if any(lo < -64 or hi > 64 for lo, hi in box):
             fail(label, "packed eye curve exceeds the finite position domain")
-    boxes = tuple(segment.bounds for segment in position.segments) or (position.bounds,)
     for box in boxes:
         horizontal = hypot(*(_minimum_abs(box[i][0] - target[i], box[i][1] - target[i]) for i in (0, 2)))
         # World up and the view direction must remain independent after
@@ -129,7 +163,13 @@ def read_camera(raw, duration, label):
 
 
 def curve_hlsl(curve, name):
-    from nw06_raster_shaders import v
+    from nw06_raster_shaders import f, v
+
+    def result(value):
+        if curve.fraction_bits is not None:
+            factor = 2**curve.fraction_bits
+            value = f"(round({value}*{f(factor)})*{f(1/factor)})"
+        return value if not any(curve.base) else f"({value}+{v(curve.base)})"
 
     cases = []
     for seg in curve.segments:
@@ -137,13 +177,13 @@ def curve_hlsl(curve, name):
         cases.append(f"""    if(phase<{seg.end}u){{
         precise float t=float(phase-{seg.begin}u)/{seg.end - seg.begin}.0;
         precise float3 value=((({c3}*t+{c2})*t+{c1})*t)+{c0};
-        return value;
+        return {result('value')};
     }}""")
     first, last = curve.keys[0][0], curve.keys[-1][1]
     return f"""float3 {name}(uint phase){{
-    if(phase<={first}u)return {v(curve.keys[0][1])};
+    if(phase<={first}u)return {result(v(curve.keys[0][1]))};
 """ + "\n".join(cases) + f"""
-    return {v(last)};
+    return {result(v(last))};
 }}
 """
 
