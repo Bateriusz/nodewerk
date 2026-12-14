@@ -70,7 +70,7 @@ def test_real_helper_admits_two_light_sources_and_semantic_roundtrip(native_help
 def invalid_document(case):
     document = two_light_document()
     versions = {
-        "old-renderer": ("render", "3.0.0"), "unknown-renderer": ("render", "13.0.0"),
+        "old-renderer": ("render", "3.0.0"), "unknown-renderer": ("render", "14.0.0"),
         "unknown-renderer-minor": ("render", "6.0.1"),
         "old-image": ("pattern", "1.0.0"), "old-assembly": ("mesh", "1.0.0"),
         "old-model": ("motion", "1.0.0"), "old-common": ("common", "1.0.0"),

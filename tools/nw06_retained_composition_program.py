@@ -1,4 +1,4 @@
-"""Ordinary source12/RDL8 leaf lowering with live owned resources only."""
+"""Ordinary retained composition leaves with live owned resources only."""
 from dataclasses import replace
 import hashlib
 import struct
@@ -27,7 +27,10 @@ def lower(document, scene, extent=None):
     if min(scene.viewport[2:]) < 1:
         retained.fail("viewport", "aspect produces an empty viewport")
     w, h = scene.width, scene.height
-    plan = scene.plan
+    aperture = scene.aperture
+    plan = scene.plan.with_aperture(aperture) if aperture is not None else scene.plan
+    init_family, surface_family, output_family = plan.families
+    prefix = f"RetainedV{plan.version}"
     rows, table = plan.draws, plan.encode()
     dimensions = tuple((image["width"], image["height"], len(image["branches"])) for image in scene.image)
     chains = tuple(tuple(images.source15_stages(image)) for image in scene.image)
@@ -40,11 +43,11 @@ def lower(document, scene, extent=None):
 
     def buffer(ident, slot, size):
         name, usage, fmt = abi.V3_BUFFER_ROLES[slot]
-        return nwp.ResourceDescriptor(ident, name, "buffer", fmt, usage, layout.INIT, slot, 0, size_bytes=size)
+        return nwp.ResourceDescriptor(ident, name, "buffer", fmt, usage, init_family, slot, 0, size_bytes=size)
 
     def target(ident, slot, width, height):
         name, usage, fmt = abi.V3_TARGET_ROLES[slot]
-        return nwp.ResourceDescriptor(ident, name, "texture2d", fmt, usage, layout.SURFACE, slot, 0,
+        return nwp.ResourceDescriptor(ident, name, "texture2d", fmt, usage, surface_family, slot, 0,
                                       width=width, height=height, size_bytes=4*width*height)
 
     resources = [
@@ -52,7 +55,7 @@ def lower(document, scene, extent=None):
                                size_bytes=compiler.PARAMETER_BUFFER_BYTES),
         nwp.ResourceDescriptor(abi.PRESENTED, "output", "buffer", abi.UINT, "uav", compiler.PASS_FAMILY, 0, 0,
                                size_bytes=16*w*h),
-        nwp.ResourceDescriptor(abi.TABLE, "draw_table", "buffer", abi.UINT, "srv", layout.INIT, 8, 0, size_bytes=len(table)),
+        nwp.ResourceDescriptor(abi.TABLE, "draw_table", "buffer", abi.UINT, "srv", init_family, 8, 0, size_bytes=len(table)),
         buffer(abi.ATTENUATION, 1, 32**3*4), buffer(abi.VERTICES, 2, vertices*32), buffer(abi.INDICES, 3, vertices*4),
     ]
     for i, (iw, ih, branches) in enumerate(dimensions):
@@ -60,10 +63,11 @@ def lower(document, scene, extent=None):
         texels = sum(x*y for _, x, y in abi.static_mip_layout(iw, ih))
         resources.extend((buffer(image, 4, 4*texels), buffer(image+1, 5, 8*iw*ih*branches),
                           buffer(image+2, 6, 8*iw*ih*branches)))
-    resources.extend(nwp.ResourceDescriptor(rid, geometry.RESOURCE_NAME, "buffer", abi.UINT, "srv", layout.INIT,
+    resources.extend(nwp.ResourceDescriptor(rid, geometry.RESOURCE_NAME, "buffer", abi.UINT, "srv", init_family,
         geometry.SLOT, 0, size_bytes=len(data)) for rid, data in recipes.items())
     depths = layout.shadow_depths(scene.shadow_mask)
-    resources.extend((target(abi.COLOR, 0, w, h), target(abi.DEPTH, 1, w, h)))
+    storage = aperture.storage if aperture is not None else (w, h)
+    resources.extend((target(abi.COLOR, 0, *storage), target(abi.DEPTH, 1, *storage)))
     if depths:
         resources.append(target(abi.SHADOW_COLOR, 2, 512, 512))
         resources.extend(target(depth, 3, 512, 512) for depth in depths)
@@ -77,7 +81,8 @@ def lower(document, scene, extent=None):
                 ("nw06.timeline.stateless_scene", 1, "frame"))
     parameters = [nwp.ParameterRecord(i+1, name, "uint", phase, 1, struct.pack("<I", value))
                   for i, (name, value, phase) in enumerate(metadata)]
-    parameters.append(nwp.ParameterRecord(abi.TABLE, f"nw.buffer.init.{abi.TABLE}", layout.TABLE_TYPE,
+    table_type = abi.V9_TABLE_TYPE if aperture is not None else layout.TABLE_TYPE
+    parameters.append(nwp.ParameterRecord(abi.TABLE, f"nw.buffer.init.{abi.TABLE}", table_type,
                                           "initialization", len(table)//4, table))
     parameters.extend(nwp.ParameterRecord(rid, f"nw.buffer.init.{rid}",
         geometry.DEFORMED_TYPE if scene.assembly[i].get("deformed") else geometry.TYPE,
@@ -97,31 +102,31 @@ def lower(document, scene, extent=None):
 
     for spec in computes:
         source = {
-            "arguments": lambda: shaders.arguments(rows[spec.index]),
+            "arguments": lambda: shaders.arguments(rows[spec.index], plan.version),
             "attenuation": inherited.attenuation,
-            "group": lambda: shaders.geometry_kernel(plan.geometries[spec.index][2] == 2),
+            "group": lambda: shaders.geometry_kernel(plan.geometries[spec.index][2] == 2, plan.version),
             "chain": lambda: chains[spec.index][spec.level].source,
             "output": lambda: shaders.output(scene),
         }[spec.role]()
-        role(spec.id, spec.root, spec.entry, "cs_6_0", layout.INIT if spec.phase == "init" else layout.OUTPUT,
+        role(spec.id, spec.root, spec.entry, "cs_6_0", init_family if spec.phase == "init" else output_family,
              source, spec.group)
     cameras = tuple(shaders.camera_vertex(scene, i) for i in range(len(scene.batches)))
     for row in rows:
         kind, batch = row[abi.ROLE], row[layout.BATCH]
         if kind == abi.SHADOW_ROLE:
             vs = shaders.shadow_vertex(scene, batch, row[abi.LIGHT_INDEX]-1, row[abi.FACE])
-            ps, ve, pe = inherited.shadow_pixel(), "RetainedV8ShadowVS", "RetainedShadowPS"
+            ps, ve, pe = inherited.shadow_pixel(), prefix+"ShadowVS", "RetainedShadowPS"
         else:
-            vs, ve = cameras[batch], "RetainedV8CameraVS"
+            vs, ve = cameras[batch], prefix+"CameraVS"
             if kind == abi.AMBIENT_ROLE:
-                ps, pe = shaders.base_pixel(batch), "RetainedV8BasePS"
+                ps, pe = shaders.base_pixel(batch, plan.version), prefix+"BasePS"
             elif kind == abi.LIGHT_ROLE:
-                ps, pe = shaders.light_pixel(scene, row[abi.LIGHT_INDEX]-1), "RetainedV8LightPS"
+                ps, pe = shaders.light_pixel(scene, row[abi.LIGHT_INDEX]-1), prefix+"LightPS"
             else:
                 iw, ih, _ = dimensions[row[abi.IMAGE_INDEX]]
-                ps, pe = shaders.post_pixel(iw, ih, batch), "RetainedV8PostPS"
-        role(row[abi.VS], row[abi.ROOT], ve, "vs_6_0", layout.SURFACE, vs)
-        role(row[abi.PS], row[abi.ROOT], pe, "ps_6_0", layout.SURFACE, ps)
+                ps, pe = shaders.post_pixel(iw, ih, batch, plan.version), prefix+"PostPS"
+        role(row[abi.VS], row[abi.ROOT], ve, "vs_6_0", surface_family, vs)
+        role(row[abi.PS], row[abi.ROOT], pe, "ps_6_0", surface_family, ps)
     init = [ins("init.create_resource", ("resource_ref", r.resource_id)) for r in resources]
     init.extend(ins("init.create_root_signature", ("root_signature_ref", r.root_signature_id)) for r in roots)
     init.extend(ins("init.create_pipeline", ("shader_ref", r.shader_id), ("root_signature_ref", r.root_signature_id))
@@ -189,6 +194,6 @@ def lower(document, scene, extent=None):
 
 
 def fingerprint_entries(parameters):
-    """Optional v8-only source provenance. Runtime readers still prove owners."""
+    """Composition source provenance. Runtime readers still prove owners."""
     return sorted((dict(owner_table_id=p.parameter_id, table_sha256=hashlib.sha256(p.value).hexdigest())
-                   for p in parameters if p.type == layout.TABLE_TYPE), key=lambda row: row["owner_table_id"])
+                   for p in parameters if p.type in layout.TABLE_TYPES), key=lambda row: row["owner_table_id"])
