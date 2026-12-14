@@ -445,7 +445,45 @@ course. The south slab keeps its existing `brick` recipe. The geometry
 update changes hits on the two slabs without moving any other authored
 object, camera, cut or light. [Scoped source intake](https://github.com/Bateriusz/nodewerk/issues/114#issuecomment-7695054123)
 
-In the fixed FHD CPU comparison, 14 rays that previously hit below Y 3
-now reach the background. Those rays clear the source slab envelope.
-Their visibility against the original roof, stepped fixtures and connected
-rooms has yet to be verified. No geometry was added to cover the reveals.
+In the slab-only increment's fixed FHD CPU comparison, 14 rays that
+previously hit below Y 3 reached the background. Those rays clear the
+source slab envelope.
+
+## Terminal timber supports
+
+The drawable fixture branch `17098 → 17095 → 17009 → 17003 → 16980`
+includes Cube `16952` through the `o.r1.wood.side01` and
+`o.r1.wood.block02` stores. It is a bottom-origin closed box of nominal
+dimensions (2, 4, 1). The selected path uses the 16948 offset, 16980 Z
+scale and placement, 16997 Z offset, 17003 repeat and 17098 translated
+half-turn pair under scene transform 17139. The UV transforms 16956 and
+16971, and the collision data, contribute no drawable positions. Use the
+existing `box_es07_timber_support` node with half extents (1, 2, 3) and
+four placements in source order. The two repeated placements retain a
+180-degree Y rotation. [Scoped source intake](https://github.com/Bateriusz/nodewerk/issues/114#issuecomment-7697260293)
+
+| Support | Child X range | Child Z range |
+|---|---|---|
+| 0 | [−23.0009996891, −21.0009996891] | [3, 9] |
+| 1 | [−23.0009996891, −21.0009996891] | [−8.875, −2.875] |
+| 2 | [−24.9990003109, −22.9990003109] | [−9, −3] |
+| 3 | [−24.9990003109, −22.9990003109] | [2.875, 8.875] |
+
+All span Y [2.5, 6.5]. The existing analytic `timber` material represents
+the source `mat.wood.00` wood without claiming its original color, UV or
+bump response. The source's ShadowEnable(0) excludes this family from
+shadow volumes while preserving ordinary material rendering. The four
+editable instances join `outer_es07_shell` in the existing point-shadow
+exclusion. Each remains visible to primary rays. The six lights and the
+previous 200 object definitions remain as authored.
+
+The roof and es06 drawable bounds miss the fourteen previously exposed
+below-slab rays. The four supports take eight of those rays. Six still
+reach the background. In the 385-ray full-room FHD CPU comparison, 58
+rays have a new, closer support as their first owner and 327 retain their
+prior owner and depth. At tick 540000, the center ray now reaches a support
+at 5.875 world-distance units instead of the north slab at 11.330. All
+941 eligible point-light checks at the former receiver positions retained
+their original first shadow owner. These observations describe the
+authored geometry and caster policy. The complete historical fixture,
+remaining reveals and appearance acceptance are still open.
