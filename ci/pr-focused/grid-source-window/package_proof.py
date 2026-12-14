@@ -11,6 +11,8 @@ import bunt_raster_native as native
 import focused_native_setup as focused
 from dependency_check import parse_pe64_sections_and_imports
 import nw03_compiler as compiler
+import nw05_optimizer as optimizer
+import nw06_export as export
 import nw06_retained as retained
 import nw06_retained_composition_program as composition_program
 import nw06_retained_geometry_recipe as geometry_recipe
@@ -19,7 +21,6 @@ import nw20_whole_film as whole
 import nwp_package as nwp
 from release_sample_delivery import check_raster_program, raster_role_sources
 from source_inputs import ROOT
-from start004_projection_native import direct_model
 
 ARMS = ("grid-foreground", "grid-linked", "analytic", "analytic-linked", "finite-far")
 LINKED = frozenset(("grid-linked", "analytic-linked"))
@@ -170,6 +171,27 @@ def verify_portable_packages(packages, scratch, deadline):
         checked[role] = native.digest(original)
         need(roundtrip.read_bytes() == original.read_bytes(), "portable C++ changed the original " + role)
     return {"sha256": native.digest(reader), "roundtripped": checked}
+
+
+def direct_model(document, actual):
+    """Rebuild the complete ordinary retained package around its original DXIL."""
+    optimized = optimizer.optimize_graph(document)
+    materialized = optimized.materialize_document(apply_accepted_fusions=False)
+    backend = export.raster_backend(materialized)
+    need(backend is retained, "direct source selected a different ordinary renderer")
+    scene = backend.read(materialized)
+    extent = (scene.width, scene.height)
+    leaf = backend.lower_program(materialized, extent)
+    need(len(actual.shaders) == len(leaf.shaders), "direct source role count differs")
+    rows = [dict(shader_id=role.shader_id, entry_point=role.generated.entry_point,
+                 target=role.generated.target, family=role.generated.family,
+                 hlsl_sha256=role.generated.hlsl_sha256, blob=record.blob,
+                 measured_dxc_version=actual.capability.toolchain_dxc_version)
+            for role, record in zip(leaf.shaders, actual.shaders, strict=True)]
+    expected = backend.build_package(materialized, rows, extent,
+                                     semantic_digest=optimized.ir_sha256(), allow_test_payloads=False)
+    need(expected == actual, "ordinary direct package differs from canonical retained source program")
+    return leaf
 
 
 def bind_source(arm, source, model):
