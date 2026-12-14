@@ -405,6 +405,27 @@ linked-film contract. A raster-only cue film has no unused SDF prepared
 workspace. Legacy all-SDF and old NW-06 rules are unchanged when no new raster
 record or instruction is supplied.
 
+`raster_parts_v5` carries the `RPT5` generated indexed draw table. The
+16-byte header identifies table version 1, record count and table resource
+ID. Three to six 64-byte records follow in draw order. Each record contains
+its draw ordinal, argument/vertex/index resource IDs, first index and count,
+first vertex and count, instance resource ID, first instance and count,
+vertex/pixel shader and graphics root IDs, material resource ID, and owner
+ordinal. Both carrier owners must use the same complete prototype, instance
+range and ordered material resources. Their argument buffers and graphics
+roots are private. The third owner binds a separate prototype, one-instance
+bank, private arguments and its own material passes. Each owner has one or
+two rows. All first offsets are zero.
+
+Each prototype produces its own position chain and final mesh in INIT. A
+third subdivision uses position slot 7 while slots 3 and 4 retain the
+indexed mesh ABI. Instance banks use slots 9 and 10. Arguments use slots
+17 through 19, with each writer reading the same table at slot 8. The
+readers verify all sizes and dispatches, distinct argument and transform
+roles, shared read-only bindings, ordered initialization, mesh switches,
+and the complete reached graph. Linked export relocates every typed resource,
+root and shader reference in the table along with the ordinary program.
+
 Retained RDL1, RDL2, RDL3 and RDL4 camera color and depth attachments obey the same exact master
 extent rule. Their producer-image and shadow attachments retain their separate
 512×512 roles; equal byte area does not substitute for matching camera width

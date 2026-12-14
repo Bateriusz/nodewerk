@@ -152,12 +152,19 @@ class QuadMesh:
             stencils.append(tuple(terms))
         for fi in range(fc):
             self.faces[fi].update(t=-1, c=len(self.positions))
+            uvs = self.faces[fi].get("uvs")
+            if uvs is not None:
+                uvs[len(self.positions)] = tuple(sum(uvs[v][axis] for v in faces[fi]) / 4 for axis in (0, 1))
             self.positions.append(centers[fi])
             stencils.append(tuple((v, .25) for v in faces[fi]))
         for h in range(0, ec*2, 2):
             a, b = self.get(h, "v"), self.get(h ^ 1, "v")
             f0, f1 = self.get(h, "f"), self.get(h ^ 1, "f")
             va = len(self.positions)
+            for f in (f0, f1):
+                uvs = self.faces[f].get("uvs")
+                if uvs is not None:
+                    uvs[va] = tuple((uvs[a][axis] + uvs[b][axis]) / 2 for axis in (0, 1))
             terms = [(a, .5-alpha/4), (b, .5-alpha/4)]
             terms.extend((v, alpha/16) for f in (f0, f1) for v in faces[f])
             stencils.append(tuple(terms))
@@ -174,6 +181,10 @@ class QuadMesh:
             self._bridge(self.next_vertex(temp[0]), temp[0], self.faces[fi]["c"])
             for h in temp[1:]: self._split(self.get(self.get(self.get(h, "p"), "p"), "p"), h)
         self.positions[:] = [tuple(sum(old[v][k]*w for v, w in terms) for k in range(3)) for terms in stencils]
+        for fi, face in enumerate(self.faces):
+            uvs = face.get("uvs")
+            if uvs is not None:
+                face["uvs"] = {v: uvs[v] for v in self.corners(fi)}
         self.verify()
         return tuple(stencils)
 
@@ -200,6 +211,7 @@ class MeshLevel:
     positions: tuple
     faces: tuple
     stencils: tuple
+    corner_uvs: tuple = ()
 
     def normal_pairs(self):
         pairs = [[] for _ in self.positions]
@@ -223,19 +235,48 @@ class MeshLevel:
         return tuple(result), min_edge, min_normal
 
 
-def derive(tessellation, scale, translation, iterations, alpha):
+def _cube_uvs(mesh):
+    """Source Cube maps UV independently of its welded position topology."""
+    for face_id, face in enumerate(mesh.faces):
+        vertices = mesh.corners(face_id)
+        axis, = [a for a in range(3) if abs(mesh.positions[vertices[0]][a]) == .5
+                 and all(mesh.positions[i][a] == mesh.positions[vertices[0]][a] for i in vertices)]
+        side = 2 * mesh.positions[vertices[0]][axis]
+        face["uvs"] = {
+            i: (.5 + side*z, .5-y) if axis == 0 else
+               (.5+x, .5-side*z) if axis == 1 else (.5-side*x, .5-y)
+            for i in vertices for x, y, z in (mesh.positions[i],)
+        }
+
+
+def derive(tessellation, scale, translation, iterations, alpha, *, uv_layout=None):
     expected = 2*(tessellation[0]*tessellation[1]+tessellation[0]*tessellation[2]+tessellation[1]*tessellation[2]) * 4**iterations
     if expected > 4096: raise ValueError("raster mesh: final quad count exceeds 4096")
     mesh = box(tessellation)
     grid = tuple(tuple(round((p[k]+.5)*tessellation[k]) for k in range(3)) for p in mesh.positions)
+    if uv_layout == "cube_faces":
+        _cube_uvs(mesh)
+    position_uvs = tuple(p[:2] for p in mesh.positions) if uv_layout == "position" else ()
     mesh.positions[:] = [tuple(p[k]*scale[k]+translation[k] for k in range(3)) for p in mesh.positions]
     levels, stencil = [], ()
     for i in range(iterations+1):
-        level = MeshLevel(tuple(mesh.positions), tuple(mesh.corners(f) for f in range(len(mesh.faces))), stencil)
+        faces = tuple(mesh.corners(f) for f in range(len(mesh.faces)))
+        if position_uvs:
+            corner_uvs = tuple(tuple(position_uvs[v] for v in corners) for corners in faces)
+        elif uv_layout == "cube_faces":
+            corner_uvs = tuple(tuple(face["uvs"][v] for v in corners)
+                               for face, corners in zip(mesh.faces, faces, strict=True))
+        else:
+            corner_uvs = ()
+        level = MeshLevel(tuple(mesh.positions), faces, stencil, corner_uvs)
         if max(abs(x) for p in level.positions for x in p) > 8: raise ValueError("raster mesh: position outside [-8,8]")
         level.normals()
         levels.append(level)
-        if i < iterations: stencil = mesh.subdivide(alpha)
+        if i < iterations:
+            stencil = mesh.subdivide(alpha)
+            if position_uvs:
+                position_uvs = tuple(tuple(sum(position_uvs[v][axis]*weight for v, weight in terms)
+                                           for axis in (0, 1)) for terms in stencil)
     return grid, tuple(levels)
 
 

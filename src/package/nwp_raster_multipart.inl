@@ -31,12 +31,15 @@ bool ReadRasterPartTable(const ParameterRecord& parameter, std::uint32_t& table,
                          std::vector<RasterPart>& parts) {
     const auto& value = parameter.value;
     const bool cage = parameter.type == kRasterCagePartsType;
-    const bool grouped = cage || parameter.type == kRasterGroupedPartsType;
+    const bool generated = parameter.type == kRasterGeneratedPartsType;
+    const bool grouped = cage || generated || parameter.type == kRasterGroupedPartsType;
     if (!IsRasterPartsType(parameter.type) || value.size() < 16u ||
-        ReadU32(value.data()) != (cage ? 0x34545052u : grouped ? 0x33545052u : 0x32545052u) || ReadU32(value.data() + 4u) != 1u) return false;
+        ReadU32(value.data()) != (generated ? 0x35545052u : cage ? 0x34545052u : grouped ? 0x33545052u : 0x32545052u) ||
+        ReadU32(value.data() + 4u) != 1u) return false;
     const auto count = ReadU32(value.data() + 8u);
     table = ReadU32(value.data() + 12u);
-    if (!table || !count || count > 8u || (grouped && (count < 2u || count > 4u || parameter.parameter_id != table)) ||
+    if (!table || !count || count > 8u ||
+        (grouped && (count < (generated ? 3u : 2u) || count > (generated ? 6u : 4u) || parameter.parameter_id != table)) ||
         value.size() != 16u + 64u * count ||
         parameter.name != "nw.buffer.init." + std::to_string(table) || parameter.phase != "initialization" ||
         parameter.component_count != value.size() / 4u || parameter.timeline_start_frame || parameter.timeline_end_frame ||
@@ -48,13 +51,13 @@ bool ReadRasterPartTable(const ParameterRecord& parameter, std::uint32_t& table,
                          words[8], words[9], words[10], words[11], words[12], words[13], words[14], words[15]});
     }
     if (grouped) {
-        std::array<std::uint32_t, 2u> groups{};
+        std::array<std::uint32_t, 3u> groups{};
         std::uint32_t previous = 0u;
         for (const auto& part : parts) {
-            if (part.reserved > 1u || part.reserved < previous || ++groups[part.reserved] > 2u) return false;
+            if (part.reserved > (generated ? 2u : 1u) || part.reserved < previous || ++groups[part.reserved] > 2u) return false;
             previous = part.reserved;
         }
-        if (!groups[0] || !groups[1]) return false;
+        if (!groups[0] || !groups[1] || (generated && !groups[2])) return false;
     }
     return true;
 }

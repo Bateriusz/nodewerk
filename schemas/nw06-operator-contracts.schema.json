@@ -92,7 +92,8 @@
             "nw.mesh.assembly", "nw.mesh.fragments", "nw.texture.render_once",
             "nw.render.retained_passes", "nw.texture.channels15", "nw.scene.affine",
             "nw.light.directional", "nw.render.raster_passes", "nw.light.point",
-            "nw.material.raster_pass", "nw.texture.layered"
+            "nw.material.raster_pass", "nw.texture.layered", "nw.camera.tracked",
+            "nw.mesh.box", "nw.mesh.subdivide", "nw.scene.repeated_affine"
           ] } }
         },
         "else": {
@@ -106,15 +107,15 @@
           "then": { "properties": { "operator_id": { "enum": ["nw.mesh.assembly", "nw.render.retained_passes", "nw.render.raster_passes", "nw.scene.affine"] } } }
         }, {
           "if": { "properties": { "operator_version": { "const": "5.0.0" } } },
-          "then": { "properties": { "operator_id": { "enum": ["nw.mesh.assembly", "nw.render.retained_passes", "nw.render.raster_passes"] } } }
+          "then": { "properties": { "operator_id": { "enum": ["nw.mesh.assembly", "nw.render.retained_passes", "nw.render.raster_passes", "nw.scene.affine"] } } }
         }, {
           "if": { "properties": { "operator_version": { "const": "6.0.0" } } },
           "then": { "properties": { "operator_id": { "enum": ["nw.render.retained_passes", "nw.render.raster_passes"] } } }
         }, {
-          "if": { "properties": { "operator_version": { "enum": ["7.0.0", "8.0.0"] } } },
+          "if": { "properties": { "operator_version": { "enum": ["7.0.0", "8.0.0", "9.0.0"] } } },
           "then": { "properties": { "operator_id": { "enum": ["nw.render.retained_passes", "nw.render.raster_passes"] } } }
         }, {
-          "if": { "properties": { "operator_version": { "enum": ["9.0.0", "10.0.0", "11.0.0", "12.0.0", "13.0.0"] } } },
+          "if": { "properties": { "operator_version": { "enum": ["10.0.0", "11.0.0", "12.0.0", "13.0.0"] } } },
           "then": { "properties": { "operator_id": { "const": "nw.render.retained_passes" } } }
         }],
         "additionalProperties": true

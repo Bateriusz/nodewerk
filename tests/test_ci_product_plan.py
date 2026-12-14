@@ -214,6 +214,18 @@ def test_raster_lighting_fixtures_keep_existing_core_owner_without_shipping_enro
     with pytest.raises(ValueError, match="unregistered authored input"):
         plan(["fixtures/nw06/indexed-cage/unreviewed-two-points.nwgraph"])
 
+def test_generated_raster_fixture_has_core_owner_without_shipping_enrollment():
+    folder = "fixtures/nw06/raster-generated/"
+    fixture = folder + "repeated-box.nwgraph"
+    current = plan([fixture])
+    assert current["groups"]["core"] and current["jobs"]["portable-contracts"]
+    assert current["routing_error"] is None
+    assert not current["targets"] and current["cube_target"] is None
+    assert all(fixture not in sample["inputs"] for sample in current["release_samples"].values())
+    with pytest.raises(ValueError, match="unregistered authored input"):
+        plan([folder + "unreviewed.nwgraph"])
+
+
 def test_raster_spatial_inputs_keep_the_bounded_core_owner_and_nonshipping_authority():
     folder = "fixtures/nw06/raster-spatial/"
     graphs = [folder + name + ".nwgraph" for name in (
