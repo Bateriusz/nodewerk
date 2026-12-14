@@ -110,15 +110,15 @@ def capture_checks(directory, packages, receipt, *, receive=False):
                             ticks=ticks, filenames=filenames, adapter=receipt["adapter"])
         # The stock capture owner already scanned, hashed and retired every frame.
         # Only the independent receiver repeats that whole-file verification.
-        frames[name] = tuple(capture["sha256"] for capture in session["captures"])
+        frames[name] = [capture["sha256"] for capture in session["captures"]]
         if name in DIRECT:
             path = folder / filenames[0]
             actual = tuple(code_at(path, x, y) for x, y in SITES)
             need(all(abs(a - b) <= 2 for rgb, expected in zip(actual, EXPECTED[name], strict=True)
                      for a, b in zip(rgb, expected, strict=True)), f"{name} exceeds two RGB8 codes")
             need(code_at(path, 960, 540) == (0, 0, 0), f"{name} changed the clear control")
-            codes[name] = actual
-    need(frames["linked"] == (frames["both"][0], frames["exchange"][0], frames["both"][0]),
+            codes[name] = [list(rgb) for rgb in actual]
+    need(frames["linked"] == [frames["both"][0], frames["exchange"][0], frames["both"][0]],
          "direct and linked occurrence frames differ")
     for name in DIRECT[1:]:
         need(all(max(abs(a - b) for a, b in zip(rgb, both, strict=True)) >= 15
@@ -143,7 +143,7 @@ def worker(phase, scratch, cutoff):
     if phase in ARMS:
         helper, dxc = (bound["tools"][name] for name in ("nw02", "dxc"))
         source = scratch / "sources" / (phase + ".nwgraph")
-        package = directory / "packages" / (phase + ".nwp")
+        package = Path.cwd() / "program.nwp"
         env = {**os.environ, "NW_CI_SHARED_DIGEST_HELPER": helper["path"],
                "NW_CI_SHARED_DIGEST_SHA256": helper["sha256"], "NW_CI_SHARED_DIGEST_SOURCE": context["source_sha"]}
         cleanup = focused.guard.Deadline(cutoff + focused.CLEANUP_SECONDS, phase + " retirement")
@@ -152,6 +152,7 @@ def worker(phase, scratch, cutoff):
         focused.setup_command(deadline, cleanup, argv, cwd=Path.cwd(), env=env,
                               log=Path.cwd() / "compiler.log", timeout=SOURCE_SECONDS)
         release_package(package, phase)
+        shutil.copyfile(package, directory / "packages" / (phase + ".nwp"))
         return
 
     need(phase == "capture", "unknown grouped v6 worker phase")
