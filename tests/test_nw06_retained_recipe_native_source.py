@@ -38,7 +38,7 @@ def test_recipe_renderer_native_registry_and_source_identity(native_helper, tmp_
         assert catalog.returncode == 0, catalog.stderr
         operators = json.loads(catalog.stdout)["operators"]
         old, = [row for row in operators if row["id"] == RENDERER and row["version"] == "2.0.0"]
-        recipe, = [row for row in operators if row["version"] == "8.0.0"]
+        recipe, = [row for row in operators if row["id"] == RENDERER and row["version"] == "8.0.0"]
         assert {k: v for k, v in recipe.items() if k not in ("version", "contract_digest")} == {
             k: v for k, v in old.items() if k not in ("version", "contract_digest")}
         assert {row["version"] for row in operators if row["id"] == RENDERER} == {

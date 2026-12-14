@@ -237,7 +237,11 @@ def structural_model(name):
     from test_nw06_raster_spatial_package import with_capability, STAGES, op
     from test_nw03_package_contract import make_dxil_container
 
-    graph = compiler.load_graph(FIXTURE / (name + ".nwgraph"))
+    if name == "two-directionals":
+        from test_nw06_raster_lighting import two_directional_document
+        graph = two_directional_document()
+    else:
+        graph = compiler.load_graph(FIXTURE / (name + ".nwgraph"))
     kwargs = {}
     if name == "cage-film":
         film = composition.read(graph)
@@ -269,7 +273,8 @@ def test_ordinary_direct_and_linked_cage_bank_roundtrip(native_reader, tmp_path)
 
     direct, _, _, _ = structural_model("smooth")
     linked, graph, film, lowered = structural_model("cage-film")
-    for model in (direct, linked):
+    directional, _, _, _ = structural_model("two-directionals")
+    for model in (direct, linked, directional):
         roundtrip(native_reader, tmp_path, model)
     proof = nwp_raster.parse_ownership(linked)
     assert len(proof.banks) == 2 and len(proof.body_spans) == 3

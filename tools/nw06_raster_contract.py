@@ -58,7 +58,7 @@ OPERATOR_VERSIONS = {
     "nw.material.raster_pass": frozenset({"1.0.0", "2.0.0"}),
     "nw.texture.channels15": frozenset({"1.0.0", "2.0.0"}),
     "nw.light.directional": frozenset({"1.0.0", "2.0.0", "3.0.0"}),
-    "nw.render.raster_passes": frozenset({"1.0.0", "2.0.0", "3.0.0", "4.0.0", "5.0.0", "6.0.0", "7.0.0"}),
+    "nw.render.raster_passes": frozenset({"1.0.0", "2.0.0", "3.0.0", "4.0.0", "5.0.0", "6.0.0", "7.0.0", "8.0.0"}),
 }
 # Directional v1 is a generic instanced-renderer value. Do not put its ID in
 # RASTER_OPERATORS: doing so would select this closed route for legacy graphs.
@@ -88,8 +88,9 @@ VERSIONED_OPERATORS["nw.render.raster_passes", "4.0.0"] = (
 
 TWO_POINT_VERSION = "6.0.0"
 PREFILTER_VERSION = "7.0.0"
+TWO_DIRECTIONAL_VERSION = "8.0.0"
 TWO_POINT_VERSIONS = (TWO_POINT_VERSION, PREFILTER_VERSION)
-INDEXED_VERSIONS = ("5.0.0", *TWO_POINT_VERSIONS)
+INDEXED_VERSIONS = ("5.0.0", *TWO_POINT_VERSIONS, TWO_DIRECTIONAL_VERSION)
 GROUPED_VERSIONS = ("4.0.0", *INDEXED_VERSIONS)
 for _version in INDEXED_VERSIONS:
     VERSIONED_OPERATORS["nw.render.raster_passes", _version] = VERSIONED_OPERATORS["nw.render.raster_passes", "4.0.0"]
