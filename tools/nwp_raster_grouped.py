@@ -1,4 +1,4 @@
-"""RPT3 table and two-group surface ownership for the ordinary package."""
+"""Versioned indexed draw tables and ordinary raster surface ownership."""
 
 from dataclasses import dataclass
 import struct
@@ -7,10 +7,12 @@ from nwp_raster import FLOAT4, INIT, SURFACE, UINT, _exact, _root, _shader, requ
 
 TYPE = "raster_parts_v3"
 CAGE_TYPE = "raster_parts_v4"
-TYPES = frozenset((TYPE, CAGE_TYPE))
+GENERATED_TYPE = "raster_parts_v5"
+TYPES = frozenset((TYPE, CAGE_TYPE, GENERATED_TYPE))
 PREFIX = "nw.buffer.init."
 MAGIC = 0x33545052
 CAGE_MAGIC = 0x34545052
+GENERATED_MAGIC = 0x35545052
 HEADER = struct.Struct("<4I")
 ROW = struct.Struct("<16I")
 
@@ -43,18 +45,24 @@ class Draw:
 def decode(payload, table_type=TYPE):
     require(len(payload) >= HEADER.size, "truncated RPT3 header")
     magic, version, count, table = HEADER.unpack_from(payload)
-    require(magic == (CAGE_MAGIC if table_type == CAGE_TYPE else MAGIC) and version == 1 and 2 <= count <= 4 and table
+    expected_magic = {TYPE: MAGIC, CAGE_TYPE: CAGE_MAGIC, GENERATED_TYPE: GENERATED_MAGIC}[table_type]
+    minimum, maximum = (3, 6) if table_type == GENERATED_TYPE else (2, 4)
+    require(magic == expected_magic and version == 1 and minimum <= count <= maximum and table
             and len(payload) == HEADER.size + ROW.size * count, "invalid RPT3 identity or extent")
     draws = tuple(Draw(*row) for row in ROW.iter_unpack(payload[HEADER.size:]))
     groups = tuple(row.group for row in draws)
-    require(groups in ((0, 1), (0, 0, 1), (0, 1, 1), (0, 0, 1, 1)), "invalid RPT3 group order")
+    if table_type == GENERATED_TYPE:
+        require(groups == tuple(sorted(groups)) and set(groups) == {0, 1, 2}
+                and all(groups.count(g) <= 2 for g in range(3)), "invalid generated raster draw order")
+    else:
+        require(groups in ((0, 1), (0, 0, 1), (0, 1, 1), (0, 0, 1, 1)), "invalid RPT3 group order")
     return table, draws
 
 
 def relocate(payload, resource_ids, root_ids, shader_ids, table_type=TYPE):
     table, draws = decode(payload, table_type)
     local = resource_ids[table]
-    result = bytearray(HEADER.pack(CAGE_MAGIC if table_type == CAGE_TYPE else MAGIC, 1, len(draws), local))
+    result = bytearray(HEADER.pack(HEADER.unpack_from(payload)[0], 1, len(draws), local))
     for row in draws:
         result.extend(ROW.pack(row.draw_id, resource_ids[row.arguments], resource_ids[row.vertex], resource_ids[row.index],
                                row.first_index, row.index_count, row.first_vertex, row.vertex_count,
@@ -83,9 +91,25 @@ def storage_shape(r):
             and 20 <= size <= 87381*4 and size % 4 == 0)
 
 
-def storage(resources, rid, slot=None):
+def generated_shape(r):
+    slot, size = r.binding_slot, r.size_bytes
+    if slot == 3:
+        return (r.name, r.usage, r.format) == ("vertices", "uav", FLOAT4) and 8*32 <= size <= 16384*32 and size % 32 == 0
+    if slot == 7:
+        return (r.name, r.usage, r.format) == ("position3", "uav_srv", UINT) and 8*12 <= size <= 4098*12 and size%12 == 0
+    if slot == 8:
+        return (r.name, r.usage, r.format) == ("parts", "srv", UINT) and 208 <= size <= 400 and (size-16)%64 == 0
+    if slot in (9, 10):
+        return (r.name, r.usage, r.format) == (f"instance_bank{slot-9}", "uav_srv", UINT) and 80 <= size <= 64*1024**2 and size%80 == 0
+    if 17 <= slot <= 19:
+        return (r.name, r.usage, r.format, size) == (f"draw_args{slot-17}", "uav", UINT, 20)
+    return storage_shape(r)
+
+
+def storage(resources, rid, slot=None, generated=False):
     r = resources.get(rid)
-    require(r is not None and r.pass_family == INIT and r.kind == "buffer" and storage_shape(r)
+    require(r is not None and r.pass_family == INIT and r.kind == "buffer" and
+            (generated_shape(r) if generated else storage_shape(r))
             and (slot is None or r.binding_slot == slot)
             and (r.width, r.height, r.depth, r.array_size, r.mip_levels, r.binding_space, r.flags) == (0, 0, 0, 1, 1, 0, 0),
             "foreign RPT3 resource")
@@ -103,7 +127,7 @@ def tables(parameters, resources):
                 and (parameter.timeline_start_frame, parameter.timeline_end_frame,
                      parameter.timeline_step, parameter.timeline_interpolation) == (0, 0, 0, "none")
                 and sum(p.name == parameter.name for p in parameters) == 1
-                and storage(resources, table, 8).size_bytes == len(parameter.value) and table not in result,
+                and storage(resources, table, 8, parameter.type == GENERATED_TYPE).size_bytes == len(parameter.value) and table not in result,
                 "RPT3 parameter does not own its exact storage")
         result[table] = draws
         for draw in draws:
@@ -112,9 +136,30 @@ def tables(parameters, resources):
     return result, root_index
 
 
-def frame_prefix(body, draws, color, depth, vertex, index, resources, roots, pipelines, bindings, *, cage=False):
+def frame_prefix(body, draws, color, depth, vertex, index, resources, roots, pipelines, bindings, *, cage=False, generated=False):
     primary, auxiliary = draws[0], next(row for row in draws if row.group == 1)
-    if cage:
+    if generated:
+        owners = tuple(next(row for row in draws if row.group == i) for i in range(3))
+        carrier, repeat, room = owners
+        require((vertex, index) == (carrier.vertex, carrier.index)
+                and (carrier.vertex, carrier.index, carrier.instance) == (repeat.vertex, repeat.index, repeat.instance)
+                and len({carrier.vertex, carrier.index, room.vertex, room.index}) == 4
+                and len({row.arguments for row in owners}) == 3
+                and carrier.instance != room.instance
+                and carrier.instance_count == repeat.instance_count > 1 and room.instance_count == 1,
+                "generated raster has foreign prototype, arguments or repeated bank ownership")
+        for owner in owners:
+            require(not (owner.first_index or owner.first_vertex or owner.first_instance)
+                    and storage(resources, owner.vertex, 3, True).size_bytes == 32*owner.vertex_count
+                    and storage(resources, owner.index, 4, True).size_bytes == 4*owner.index_count,
+                    "generated raster draw must own its complete indexed prototype")
+            slot = 10 if owner.group == 2 else 9
+            require(storage(resources, owner.instance, slot, True).size_bytes == 80*owner.instance_count,
+                    "generated raster draw exceeds its instance bank")
+        require(tuple(row.material for row in draws if row.group == 0) ==
+                tuple(row.material for row in draws if row.group == 1),
+                "generated carrier owners disagree on the immutable materials")
+    elif cage:
         from nwp_raster_cage import VERTEX_SLOT, INDEX_SLOT, descriptor_shape
 
         for rid, slot in ((vertex, VERTEX_SLOT), (index, INDEX_SLOT)):
@@ -137,28 +182,38 @@ def frame_prefix(body, draws, color, depth, vertex, index, resources, roots, pip
                 and primary.first_vertex + primary.vertex_count == vertex_capacity
                 and primary.first_index + primary.index_count == index_capacity,
                 "RPT3 groups do not partition the shared bank")
-    require(len(body) >= 4 + int(cage) + 6*len(draws) + 6, "truncated grouped raster frame")
+    require(len(body) >= 4 + int(cage or generated) + 6*len(draws) + 6, "truncated grouped raster frame")
     draw_shaders = set()
     at = 3 if cage else 4
     previous_group = None
+    previous_pair = (vertex, index)
     for i, draw in enumerate(draws):
-        owner = (primary, auxiliary)[draw.group]
-        mesh = (owner.vertex, owner.index) if cage else (vertex, index)
+        owner = owners[draw.group] if generated else (primary, auxiliary)[draw.group]
+        mesh = (owner.vertex, owner.index) if cage or generated else (vertex, index)
         require(draw.draw_id == i and draw.geometry == owner.geometry and (draw.vertex, draw.index) == mesh
-                and draw.first_instance == 0 and draw.instance_count == 1 and draw.vertex_count and draw.index_count
+                and draw.first_instance == 0 and (generated or draw.instance_count == 1) and draw.vertex_count and draw.index_count
                 and draw.first_index % 3 == draw.index_count % 3 == 0,
                 "grouped raster pass replaces its group's owned ranges")
         if cage and previous_group != draw.group:
             _exact(body[at], "frame.set_indexed_mesh", ("resource_ref", mesh[0]), ("resource_ref", mesh[1]))
             previous_group = draw.group
             at += 1
-        storage(resources, draw.instance, 9 + draw.group)
-        storage(resources, draw.arguments, 17 + draw.group)
-        storage(resources, draw.material, 25 + i)
+        if generated and (draw.vertex, draw.index) != previous_pair:
+            _exact(body[at], "frame.set_indexed_mesh", ("resource_ref", draw.vertex), ("resource_ref", draw.index))
+            at += 1
+            previous_pair = (draw.vertex, draw.index)
+        if generated:
+            storage(resources, draw.arguments, 17 + draw.group, True)
+            image = storage(resources, draw.material, generated=True)
+            require(25 <= image.binding_slot <= 28, "generated draw uses a foreign material image")
+        else:
+            storage(resources, draw.instance, 9 + draw.group)
+            storage(resources, draw.arguments, 17 + draw.group)
+            storage(resources, draw.material, 25 + i)
         require(draw.vs in pipelines and pipelines[draw.vs][:4] == (draw.ps, draw.root, color, depth)
                 and draw.vs not in draw_shaders and draw.ps not in draw_shaders,
                 "RPT3 pass uses a foreign graphics pipeline")
-        require(draw.group == 0 or pipelines[draw.vs][4] & 3 != 2, "legacy auxiliary material cannot use smooth blending")
+        require(generated or draw.group == 0 or pipelines[draw.vs][4] & 3 != 2, "legacy auxiliary material cannot use smooth blending")
         draw_shaders.update((draw.vs, draw.ps))
         require(draw.root in roots, "missing RPT3 graphics root")
         _root(roots[draw.root], SURFACE, [("time", "cbv", 0), ("material", "srv", 0), ("instance", "srv", 2)], version=3)
@@ -173,7 +228,7 @@ def frame_prefix(body, draws, color, depth, vertex, index, resources, roots, pip
     return at, draw_shaders, primary, auxiliary
 
 
-def prove_initialization(table, upload, draws, init_blocks, resources, roots, shaders, bindings, *, cage_uploads=()):
+def prove_initialization(table, upload, draws, init_blocks, resources, roots, shaders, bindings, *, cage_uploads=(), generated=False):
     primary, auxiliary = draws[0], next(row for row in draws if row.group == 1)
     vertex, index = (auxiliary.vertex, auxiliary.index) if cage_uploads else (primary.vertex, primary.index)
     used_resources, used_roots, used_shaders, used_blocks = set(), set(), set(), set()
@@ -193,7 +248,7 @@ def prove_initialization(table, upload, draws, init_blocks, resources, roots, sh
                 "RPT3 initializer size or dispatch count differs")
         descriptors = []
         for parameter, (rid, slot) in enumerate(zip(bound, slots, strict=True)):
-            r = storage(resources, rid, slot)
+            r = storage(resources, rid, slot, generated)
             descriptors.append((r.name, "srv" if slot == 8 else "uav", slot))
             bindings.add((root, parameter, rid))
         _root(roots[root], INIT, descriptors, version=3)
@@ -205,40 +260,57 @@ def prove_initialization(table, upload, draws, init_blocks, resources, roots, sh
         used_blocks.add(start)
         order.append(start)
 
-    final = single("RasterMeshCS", lambda bound: len(bound) == 3 and bound[1:] == (vertex, index))
-    position = storage(resources, final[2][0])
-    level = position.binding_slot
-    require(0 <= level <= 2 and auxiliary.vertex_count == auxiliary.index_count // 6 + 2
-            and auxiliary.index_count % 6 == 0 and position.size_bytes == auxiliary.vertex_count*12,
-            "RPT3 box topology differs from its final range")
-    subdivisions = []
-    for slot in range(level, 0, -1):
-        block = single("RasterSubdivideCS", lambda bound: len(bound) == 2 and bound[1] == position.resource_id)
-        prior = storage(resources, block[2][0], slot-1)
-        current_count = position.size_bytes // 12
-        require(current_count == 4*(prior.size_bytes//12-2)+2, "RPT3 box subdivision recurrence differs")
-        subdivisions.append((block, slot, current_count))
-        position = prior
-    seed_count = position.size_bytes // 12
-    require(any(2*(a*b+a*c+b*c)+2 == seed_count for a in range(1,17) for b in range(1,17) for c in range(1,17)),
-            "RPT3 seed is not an admitted box tessellation")
-    consume(single("RasterSeedCS", lambda bound: bound == (position.resource_id,)), "RasterSeedCS", (0,), seed_count)
-    for block, slot, count in reversed(subdivisions):
-        consume(block, "RasterSubdivideCS", (slot-1, slot), count)
-    consume(final, "RasterMeshCS", (level, 3, 4), max(auxiliary.vertex_count, auxiliary.index_count))
-    for owner in (auxiliary, primary):
-        if owner.group == 0 and not cage_uploads:
-            consume(single("RasterSectionCS", lambda bound: bound == (vertex, index)),
-                    "RasterSectionCS", (3, 4), max(primary.vertex_count, primary.index_count))
-        private = (table, owner.instance, owner.arguments)
-        consume(single("RasterInstanceCS", lambda bound: bound == private),
-                "RasterInstanceCS", (8, 9+owner.group, 17+owner.group), 20)
-    for slot, draw in enumerate(draws, 25):
-        image = draw.material
+    def mesh_bank(vertex, index, vertices, indices):
+        final = single("RasterMeshCS", lambda bound: len(bound) == 3 and bound[1:] == (vertex, index))
+        position = storage(resources, final[2][0], generated=generated)
+        slots = (0, 1, 2, 7) if generated else (0, 1, 2)
+        require(position.binding_slot in slots and indices % 6 == 0, "box topology uses a foreign position level")
+        welded = indices // 6 + 2
+        require((welded <= vertices <= 4*(indices//6) if generated else vertices == welded)
+                and position.size_bytes == welded*12, "box topology differs from its final range")
+        subdivisions = []
+        level = slots.index(position.binding_slot)
+        for i in range(level, 0, -1):
+            block = single("RasterSubdivideCS", lambda bound: len(bound) == 2 and bound[1] == position.resource_id)
+            prior = storage(resources, block[2][0], slots[i-1], generated)
+            current_count = position.size_bytes // 12
+            require(current_count == 4*(prior.size_bytes//12-2)+2, "box subdivision recurrence differs")
+            subdivisions.append((block, (slots[i-1], slots[i]), current_count))
+            position = prior
+        seed_count = position.size_bytes // 12
+        require(any(2*(a*b+a*c+b*c)+2 == seed_count for a in range(1,17) for b in range(1,17) for c in range(1,17)),
+                "seed is not an admitted box tessellation")
+        consume(single("RasterSeedCS", lambda bound: bound == (position.resource_id,)), "RasterSeedCS", (0,), seed_count)
+        for block, bindings_for_level, count in reversed(subdivisions):
+            consume(block, "RasterSubdivideCS", bindings_for_level, count)
+        consume(final, "RasterMeshCS", (slots[level], 3, 4), max(vertices, indices))
+
+    if generated:
+        room = next(draw for draw in draws if draw.group == 2)
+        for owner in (primary, room):
+            mesh_bank(owner.vertex, owner.index, owner.vertex_count, owner.index_count)
+        for slot, owner in enumerate((primary, room), 9):
+            consume(single("RasterInstanceBankCS", lambda bound: bound == (owner.instance,)),
+                    "RasterInstanceBankCS", (slot,), owner.instance_count)
+        for owner in (primary, auxiliary, room):
+            consume(single("RasterArgumentsCS", lambda bound: bound == (table, owner.arguments)),
+                    "RasterArgumentsCS", (8, 17+owner.group), 5)
+        images = tuple(dict.fromkeys(draw.material for draw in draws))
+    else:
+        mesh_bank(vertex, index, auxiliary.vertex_count, auxiliary.index_count)
+        for owner in (auxiliary, primary):
+            if owner.group == 0 and not cage_uploads:
+                consume(single("RasterSectionCS", lambda bound: bound == (vertex, index)),
+                        "RasterSectionCS", (3, 4), max(primary.vertex_count, primary.index_count))
+            private = (table, owner.instance, owner.arguments)
+            consume(single("RasterInstanceCS", lambda bound: bound == private),
+                    "RasterInstanceCS", (8, 9+owner.group, 17+owner.group), 20)
+        images = tuple(draw.material for draw in draws)
+    for slot, image in enumerate(images, 25):
         blocks = [block for block in init_blocks if block[2] == (image,)]
         require(2 <= len(blocks) <= 9 and len({block[1] for block in blocks}) == 1,
                 "RPT3 material lacks one complete private mip chain")
-        counts = mip_counts(storage(resources, image, slot).size_bytes, tuple(block[4] for block in blocks))
+        counts = mip_counts(storage(resources, image, slot, generated).size_bytes, tuple(block[4] for block in blocks))
         for level, (block, count) in enumerate(zip(blocks, counts, strict=True)):
             consume(block, "RasterImageCS" if level == 0 else "RasterMipCS", (slot,), count)
     uploads = (upload, *cage_uploads, order[0])

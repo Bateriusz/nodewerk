@@ -177,7 +177,7 @@ def _lights(render, nodes, values):
             if port == "light_aux" and node_id == render.inputs["light"][0]:
                 fail(port, label + " requires distinct point producers")
             lights.append(_point_light(values[node_id], port))
-        return lights[0], None, lights[1], ()
+        return lights[0], None, lights[1], (), ()
 
     if render.version == contract.TWO_DIRECTIONAL_VERSION:
         directional_pair = []
@@ -190,7 +190,29 @@ def _lights(render, nodes, values):
             light = _directional(values[node_id])
             light["specular"] = _rgb(values[node_id]["specular"], "light.specular")
             directional_pair.append(light)
-        return None, None, None, tuple(directional_pair)
+        return None, None, None, tuple(directional_pair), ()
+
+    if render.version == contract.ORDERED_LIGHT_VERSION:
+        occupied = tuple(port for port in contract.LIGHT_PORTS if port in render.inputs)
+        if occupied != contract.LIGHT_PORTS[:len(occupied)]:
+            fail(render.node_id, "ordered lights require contiguous inputs")
+        ordered = []
+        producers = set()
+        for port in occupied:
+            node_id, output = render.inputs[port]
+            node = nodes[node_id]
+            if output != "out" or node.operator_key not in ("nw.light.point@2.0.0", "nw.light.directional@3.0.0"):
+                fail(port, "raster v9 requires point@2.0.0 or directional@3.0.0")
+            if node_id in producers:
+                fail(port, "raster v9 requires distinct light producers")
+            producers.add(node_id)
+            if node.operator_id == "nw.light.point":
+                ordered.append(("point", _point_light(values[node_id], port)))
+            else:
+                light = _directional(values[node_id])
+                light["specular"] = _rgb(values[node_id]["specular"], port + ".specular")
+                ordered.append(("directional", light))
+        return None, None, None, (), tuple(ordered)
 
     point = directional = None
     grouped = render.version in contract.GROUPED_VERSIONS
@@ -210,7 +232,7 @@ def _lights(render, nodes, values):
                 directional["specular"] = _rgb(values[node_id]["specular"], "light.specular")
         else:
             fail(render.node_id, "unexpected producer on " + port)
-    return point, directional, None, ()
+    return point, directional, None, (), ()
 
 
 def texture_recipe(raw, label, *, glow_alpha_max=1):
@@ -362,6 +384,8 @@ class RasterScene:
     primary: object | None = None
     light_aux: dict | None = None
     directional_pair: tuple[dict, ...] = ()
+    ordered_lights: tuple[tuple[str, dict], ...] = ()
+    generated_groups: tuple = ()
 
     @property
     def viewport(self):
@@ -379,7 +403,10 @@ class RasterScene:
 
 
 def _admit_geometry(scene):
-    camrot = rotation(scene.camera["euler_radians"], False)
+    from nw06_raster_motion import view_radius
+
+    moving_camera = "look_at" in scene.camera
+    camrot = None if moving_camera else rotation(scene.camera["euler_radians"], False)
     ends = []
     for phase in (0.,1.):
         world = []
@@ -388,9 +415,13 @@ def _admit_geometry(scene):
                 p = transform_point(p, stage, phase)
                 if max(map(abs,p)) > 128: fail("scene", "intermediate position outside [-128,128]")
             world.append(p)
-            delta = mesh.sub(p, scene.camera["position"])
-            view = tuple(mesh.dot(delta,r) for r in camrot)
-            if max(map(abs,view)) > 128: fail("camera", "view position outside [-128,128]")
+            if moving_camera:
+                camera_radius = view_radius(scene.camera, p)
+                if camera_radius > 128: fail("camera", "tracked view position outside [-128,128]")
+            else:
+                delta = mesh.sub(p, scene.camera["position"])
+                view = tuple(mesh.dot(delta,r) for r in camrot)
+                if max(map(abs,view)) > 128: fail("camera", "view position outside [-128,128]")
             for pas in scene.passes:
                 if pas["coordinates"] == "camera_position":
                     translation = pas["uv_translation"]
@@ -400,10 +431,17 @@ def _admit_geometry(scene):
                         extrema += tuple((value / projection.Q, *translation[1:])
                                          for value in (track.start_q16, track.end_q16))
                     for shift in extrema:
-                        uv = transform_point(view, dict(scale=pas["uv_scale"], rotation_turns=pas["uv_rotation"], translation=shift), 0)
-                        if max(map(abs,uv)) > 1024: fail("UV", "position projection exceeds 1024")
+                        if moving_camera:
+                            uv_radius = camera_radius * max(map(abs, pas["uv_scale"])) * (1 + 2**-16) + math.hypot(*shift)
+                            if uv_radius > 1024: fail("UV", "position projection exceeds 1024")
+                        else:
+                            uv = transform_point(view, dict(scale=pas["uv_scale"], rotation_turns=pas["uv_rotation"], translation=shift), 0)
+                            if max(map(abs,uv)) > 1024: fail("UV", "position projection exceeds 1024")
         ends.append(world)
-    for label, point in (("light", scene.light), ("light_aux", scene.light_aux)):
+    points = [("light", scene.light), ("light_aux", scene.light_aux)]
+    points.extend((port, light) for port, (kind, light) in zip(contract.LIGHT_PORTS, scene.ordered_lights)
+                  if kind == "point")
+    for label, point in points:
         if point is None:
             continue
         for a,b in zip(*ends,strict=True):
@@ -481,33 +519,55 @@ def read(document):
     if math.gcd(*aspect)!=1: fail("content_aspect","expected reduced rational")
     width,height=effective_render_extent(document)
     integer(width,2,8192,"output width");integer(height,2,8192,"output height")
-    mg=source(render,"mesh_aux" if grouped else "mesh","nw.residency.generate_mesh", "1.0.0" if grouped else None)
-    subdiv=source(mg,"mesh","nw.mesh.subdivide", "1.0.0" if grouped else None)
-    box=source(subdiv,"mesh","nw.mesh.box", "1.0.0" if grouped else None)
-    bv,sv=values[box.node_id],values[subdiv.node_id]
-    tess=vector(bv["tessellation"],3,1,16,"tessellation",True)
-    scale=vector(bv["scale"],3,-2,2,"mesh.scale")
-    if min(map(abs,scale))<.125: fail("mesh.scale","magnitude below 1/8")
-    trans=vector(bv["translation"],3,-4,4,"mesh.translation")
-    iterations=integer(sv["iterations"],0,2,"iterations"); alpha=f32(sv["alpha"],0,1,"alpha")
-    if sv["normals"]!="smooth_sine": fail("normals","expected smooth_sine")
-    grid,levels=mesh.derive(tess,scale,trans,iterations,alpha)
-    sg=source(render,"scene_aux" if grouped else "scene","nw.residency.generate_instances", "1.0.0" if grouped else None)
-    affine=source(sg,"scene","nw.scene.affine", "1.0.0" if grouped else None)
-    clock,stages=transforms(strict_json(values[affine.node_id]["transforms"],affine.node_id),duration,affine.node_id)
-    camera=values[source(render,"camera","nw.camera.fixed").node_id].copy()
-    camera["position"]=vector(camera["position"],3,-64,64,"camera.position")
-    camera["euler_radians"]=vector(camera["euler_radians"],3,-16*math.pi,16*math.pi,"camera.euler_radians")
-    camera["projection_scale"]=vector(camera["projection_scale"],2,.25,8,"camera.projection")
-    camera["near"]=f32(camera["near"],.0625,1,"camera.near");camera["far"]=f32(camera["far"],2,1024,"camera.far")
-    if camera["far"]<2*camera["near"]: fail("camera","far must be at least twice near")
-    light,directional,light_aux,directional_pair = _lights(render,nodes,values)
-    textures, passes = _material_chain(render, "material_aux" if grouped else "material", source, values, duration, False)
+    generated_groups = ()
+    if render.version == contract.ORDERED_LIGHT_VERSION and "scene_extra" in render.inputs:
+        from nw06_raster_generated import read_groups
+
+        generated_groups = read_groups(render, source, values, duration)
+        room = generated_groups[-1]
+        tess, scale, trans = room.box.tessellation, room.box.mesh_scale, room.box.mesh_translation
+        iterations, alpha, grid, levels = room.box.iterations, 1, room.box.grid, room.box.levels
+        clock, stages = {}, room.stages
+    else:
+        mg=source(render,"mesh_aux" if grouped else "mesh","nw.residency.generate_mesh", "1.0.0" if grouped else None)
+        subdiv=source(mg,"mesh","nw.mesh.subdivide", "1.0.0")
+        box=source(subdiv,"mesh","nw.mesh.box", "1.0.0")
+        bv,sv=values[box.node_id],values[subdiv.node_id]
+        tess=vector(bv["tessellation"],3,1,16,"tessellation",True)
+        scale=vector(bv["scale"],3,-2,2,"mesh.scale")
+        if min(map(abs,scale))<.125: fail("mesh.scale","magnitude below 1/8")
+        trans=vector(bv["translation"],3,-4,4,"mesh.translation")
+        iterations=integer(sv["iterations"],0,2,"iterations"); alpha=f32(sv["alpha"],0,1,"alpha")
+        if sv["normals"]!="smooth_sine": fail("normals","expected smooth_sine")
+        grid,levels=mesh.derive(tess,scale,trans,iterations,alpha)
+        sg=source(render,"scene_aux" if grouped else "scene","nw.residency.generate_instances", "1.0.0" if grouped else None)
+        affine=source(sg,"scene","nw.scene.affine", "1.0.0")
+        clock,stages=transforms(strict_json(values[affine.node_id]["transforms"],affine.node_id),duration,affine.node_id)
+    camera_node = nodes[render.inputs["camera"][0]] if "camera" in render.inputs else None
+    if render.version == contract.ORDERED_LIGHT_VERSION and camera_node and camera_node.operator_id == "nw.camera.tracked":
+        from nw06_raster_motion import read_camera
+
+        tracked = source(render, "camera", "nw.camera.tracked", "2.0.0")
+        camera = read_camera(strict_json(values[tracked.node_id]["recipe"], tracked.node_id), duration, tracked.node_id)
+    else:
+        camera=values[source(render,"camera","nw.camera.fixed").node_id].copy()
+        camera["position"]=vector(camera["position"],3,-64,64,"camera.position")
+        camera["euler_radians"]=vector(camera["euler_radians"],3,-16*math.pi,16*math.pi,"camera.euler_radians")
+        camera["projection_scale"]=vector(camera["projection_scale"],2,.25,8,"camera.projection")
+        camera["near"]=f32(camera["near"],.0625,1,"camera.near");camera["far"]=f32(camera["far"],2,1024,"camera.far")
+        if camera["far"]<2*camera["near"]: fail("camera","far must be at least twice near")
+    light,directional,light_aux,directional_pair,ordered_lights = _lights(render,nodes,values)
+    if generated_groups:
+        textures, passes = generated_groups[-1].textures, generated_groups[-1].passes
+    else:
+        textures, passes = _material_chain(render, "material_aux" if grouped else "material", source, values, duration, False)
     primary = None
     if grouped:
-        from nw06_raster_grouped import read_primary
-        primary = read_primary(render, source, values, duration, levels[-1], camera)
-        for name in ("light", "light_aux"):
+        if not generated_groups:
+            from nw06_raster_grouped import read_primary
+
+            primary = read_primary(render, source, values, duration, levels[-1], camera)
+        for name in contract.LIGHT_PORTS:
             if name in render.inputs:
                 light_id, _ = render.inputs[name]
                 if light_id in seen:
@@ -525,10 +585,17 @@ def read(document):
         if n.operator_id.startswith("nw.residency.") and (n.frequency!="initialization" or n.params):
             fail(n.node_id,"requires parameter-free initialization residency")
     rgb_filter = spatial.read_recipe(strict_json(rv["rgb_filter"], "rgb_filter"),
-                                     version=2 if render.version == contract.PREFILTER_VERSION else 1) if "rgb_filter" in rv else None
-    scene=RasterScene(render.node_id,tuple(sorted(nodes)),width,height,duration,aspect,tess,scale,trans,iterations,alpha,grid,levels,tuple(textures),stages,clock,camera,light,tuple(passes),layers,directional,rgb_filter,primary,light_aux,directional_pair)
+                                     version=2 if render.version in (contract.PREFILTER_VERSION, contract.ORDERED_LIGHT_VERSION) else 1) if "rgb_filter" in rv else None
+    scene=RasterScene(render.node_id,tuple(sorted(nodes)),width,height,duration,aspect,tess,scale,trans,iterations,alpha,grid,levels,tuple(textures),stages,clock,camera,light,tuple(passes),layers,directional,rgb_filter,primary,light_aux,directional_pair,ordered_lights,generated_groups)
     if min(scene.viewport[2:])<1: fail("viewport","aspect produces an empty viewport")
-    _admit_geometry(scene)
+    if generated_groups:
+        if "look_at" not in camera:
+            fail(render.node_id, "generated draw groups require a tracked look-at camera")
+        from nw06_raster_generated import admit_groups
+
+        admit_groups(generated_groups, camera, ordered_lights)
+    else:
+        _admit_geometry(scene)
     return scene
 
 
@@ -630,7 +697,13 @@ def lower_program(document, extent=None):
     w,h=scene.width,scene.height
     primary = scene.primary
     cage = primary.cage if primary is not None else None
-    if primary is not None:
+    if scene.generated_groups:
+        import nw06_raster_generated as generated
+        import nw06_raster_grouped as grouped
+
+        models, instance_banks, textures, draws = generated.draw_layout(scene.generated_groups)
+        draw_scene = replace(scene, textures=textures, passes=tuple(row.material for row in draws))
+    elif primary is not None:
         import nw06_raster_grouped as grouped
         draw_scene = replace(scene, textures=primary.textures + scene.textures, passes=primary.passes + scene.passes)
     else:
@@ -638,8 +711,9 @@ def lower_program(document, extent=None):
     if scene.rgb_filter is not None:
         # The actual program retains the existing per-section record ceiling.
         # Bound before emitting P separate source-specialized shader strings.
-        frame_records = 14 + (6 if primary else 3)*len(draw_scene.textures) + 5*(len(scene.rgb_filter.passes)+1) + 1
+        frame_records = 14 + (6 if primary or scene.generated_groups else 3)*len(draw_scene.passes) + 5*(len(scene.rgb_filter.passes)+1) + 1
         frame_records += int(cage is not None)
+        frame_records += int(bool(scene.generated_groups))
         if frame_records > nwp.MAX_RECORD_COUNT:
             fail("rgb_filter.passes", "complete FRAME program exceeds the existing record limit")
     def ins(op,*args):return nwp.Instruction(op,tuple(nwp.InstructionOperand(k,v) for k,v in args))
@@ -647,20 +721,40 @@ def lower_program(document, extent=None):
         return nwp.ResourceDescriptor(id_,name,"buffer",fmt,usage,family,slot,0,size_bytes=size)
     resources=[buffer(1,"params",compiler.PARAMETER_BUFFER_BYTES,0,"cbv",compiler.PASS_FAMILY,"DXGI_FORMAT_R32G32B32A32_FLOAT"),
                buffer(2,"output",16*w*h,0,"uav",compiler.PASS_FAMILY)]
-    resources.extend(buffer(10+i,f"position{i}",12*len(level.positions),i) for i,level in enumerate(scene.levels))
-    vertex_count = len(scene.levels[-1].positions)
-    index_count = len(scene.levels[-1].faces) * 6
-    total_vertices = vertex_count + (primary.surface.vertices if primary and cage is None else 0)
-    total_indices = index_count + (primary.surface.index_count if primary and cage is None else 0)
-    resources.extend((buffer(13,"vertices",32*total_vertices,3,"uav",fmt="DXGI_FORMAT_R32G32B32A32_FLOAT"),
-                      buffer(14,"indices",4*total_indices,4,"uav")))
+    if scene.generated_groups:
+        mesh_resources = []
+        for mesh_index, box in enumerate(models):
+            first = 100 + mesh_index * 10
+            levels = tuple((f"position{i}", generated.POSITION_SLOTS[i], first+i) for i in range(len(box.levels)))
+            vertices, indices = ("vertices", 3, first+4), ("indices", 4, first+5)
+            mesh_resources.append((levels, vertices, indices))
+            for binding, level in zip(levels, box.levels, strict=True):
+                name, slot, rid = binding
+                resources.append(buffer(rid, name, 12*len(level.positions), slot))
+            resources.extend((buffer(first+4, "vertices", 32*len(box.vertices), 3, "uav", fmt="DXGI_FORMAT_R32G32B32A32_FLOAT"),
+                              buffer(first+5, "indices", 4*len(box.indices), 4, "uav")))
+    else:
+        resources.extend(buffer(10+i,f"position{i}",12*len(level.positions),i) for i,level in enumerate(scene.levels))
+        vertex_count = len(scene.levels[-1].positions)
+        index_count = len(scene.levels[-1].faces) * 6
+        total_vertices = vertex_count + (primary.surface.vertices if primary and cage is None else 0)
+        total_indices = index_count + (primary.surface.index_count if primary and cage is None else 0)
+        resources.extend((buffer(13,"vertices",32*total_vertices,3,"uav",fmt="DXGI_FORMAT_R32G32B32A32_FLOAT"),
+                          buffer(14,"indices",4*total_indices,4,"uav")))
     image_id, image_slot = 17, 7
     if cage is not None:
         from nwp_raster_cage import VERTEX_SLOT, INDEX_SLOT, VERTEX_TYPE, INDEX_TYPE, VERTEX_NAME, INDEX_NAME
         cage_vertex, cage_index = 60, 61
         resources.extend((buffer(cage_vertex, VERTEX_NAME, len(cage.vertex_bytes), VERTEX_SLOT, "srv", fmt="DXGI_FORMAT_R32G32B32A32_FLOAT"),
                           buffer(cage_index, INDEX_NAME, len(cage.index_bytes), INDEX_SLOT, "srv")))
-    if primary:
+    if scene.generated_groups:
+        image_id, image_slot = 50, 25
+        resources.append(buffer(24, "parts", 16 + 64 * len(draws), 8, "srv"))
+        for bank_index, bank in enumerate(instance_banks):
+            resources.append(buffer(30+bank_index, f"instance_bank{bank_index}", 80*bank.count, 9+bank_index))
+        for group in range(len(scene.generated_groups)):
+            resources.append(buffer(40+group, f"draw_args{group}", 20, 17+group, "uav"))
+    elif primary:
         image_id, image_slot = 50, 25
         resources.append(buffer(24,"parts",16 + 64 * len(draw_scene.passes),8,"srv"))
         for group in range(2):
@@ -701,17 +795,36 @@ def lower_program(document, extent=None):
     def generation(bindings,entry,source,count,root_id=None):
         if root_id is None:
             descriptors = [(name, "srv" if resource == 24 else "uav", slot) for name,slot,resource in bindings]
-            root_id = root(contract.INIT_FAMILY,descriptors,version=3 if primary else 1)
+            root_id = root(contract.INIT_FAMILY,descriptors,version=3 if primary or scene.generated_groups else 1)
         shader_id=role(root_id,entry,"cs_6_0",contract.INIT_FAMILY,source)
         dispatches.append(ins("init.set_root_signature",("root_signature_ref",root_id)))
         dispatches.extend(ins("init.set_descriptor_table",("u32",i),("string","cbv_srv_uav"),("resource_ref",resource)) for i,(_,_,resource) in enumerate(bindings))
         dispatches.append(ins("init.dispatch",("u32",(count+63)//64),("u32",1),("u32",1),("shader_ref",shader_id)))
         return root_id
-    generation([("position0",0,10)],"RasterSeedCS",shaders.seed(scene),len(scene.grid))
-    for i in range(1,len(scene.levels)):
-        generation([(f"position{i-1}",i-1,9+i),(f"position{i}",i,10+i)],"RasterSubdivideCS",shaders.subdivide(scene,i),len(scene.levels[i].positions))
-    generation([(f"position{scene.iterations}",scene.iterations,10+scene.iterations),("vertices",3,13),("indices",4,14)],
-               "RasterMeshCS",shaders.final_mesh(scene),max(len(scene.levels[-1].positions),index_count))
+    if scene.generated_groups:
+        for box, (levels, vertices, indices) in zip(models, mesh_resources, strict=True):
+            generation([levels[0]], "RasterSeedCS", shaders.seed(box), len(box.grid))
+            for i in range(1, len(levels)):
+                generation(levels[i-1:i+1], "RasterSubdivideCS", shaders.subdivide(box, i, slots=generated.POSITION_SLOTS),
+                           len(box.levels[i].positions))
+            generation((levels[-1], vertices, indices), "RasterMeshCS",
+                       shaders.final_mesh(box, position_slot=levels[-1][1], mapped_vertices=box.vertices,
+                                          mapped_indices=box.indices, zero_normals=box.normals == "zero"),
+                       max(len(box.vertices), len(box.indices)))
+        for i, bank in enumerate(instance_banks):
+            generation([(f"instance_bank{i}", 9+i, 30+i)], "RasterInstanceBankCS",
+                       generated.instance_hlsl(bank, 9+i), bank.count)
+        first_rows = {group: next(i for i, row in enumerate(draws) if row.group == group)
+                      for group in range(len(scene.generated_groups))}
+        for group, first_row in first_rows.items():
+            generation([("parts", 8, 24), (f"draw_args{group}", 17+group, 40+group)],
+                       "RasterArgumentsCS", generated.arguments_hlsl(group, first_row), 5)
+    else:
+        generation([("position0",0,10)],"RasterSeedCS",shaders.seed(scene),len(scene.grid))
+        for i in range(1,len(scene.levels)):
+            generation([(f"position{i-1}",i-1,9+i),(f"position{i}",i,10+i)],"RasterSubdivideCS",shaders.subdivide(scene,i),len(scene.levels[i].positions))
+        generation([(f"position{scene.iterations}",scene.iterations,10+scene.iterations),("vertices",3,13),("indices",4,14)],
+                   "RasterMeshCS",shaders.final_mesh(scene),max(len(scene.levels[-1].positions),index_count))
     if primary:
         def group_instance(group, first_row):
             generation([("parts",8,24),(f"instance{group}",9+group,30+group),(f"args{group}",17+group,40+group)],
@@ -722,19 +835,24 @@ def lower_program(document, extent=None):
                        grouped.section.shader(primary.surface,vertex_count,index_count),
                        max(primary.surface.vertices,primary.surface.index_count))
         group_instance(0, 0)
-    else:
+    elif not scene.generated_groups:
         generation([("instance",5,15),("args",6,16)],"RasterInstanceCS",shaders.instance(scene),20)
     for i,texture in enumerate(draw_scene.textures):
         bindings=[(f"image{i}",image_slot+i,image_id+i)]
         image_root=generation(bindings,"RasterImageCS",shaders.image(draw_scene,i,image_slot=image_slot),texture["width"]*texture["height"])
         for level,(_,mw,mh) in enumerate(mip_layout(texture)[1:],1):
             generation(bindings,"RasterMipCS",shaders.mip(draw_scene,i,level,image_slot=image_slot),mw*mh,image_root)
-    if not primary:
+    if not (primary or scene.generated_groups):
         graphics_root=root(contract.SURFACE_FAMILY,[("time","cbv",0),*((f"image{i}","srv",i) for i in range(len(scene.textures))),("instance","srv",2)],True)
         vertex=shaders.vertex(scene)
     table_rows = []
     for i,pas in enumerate(draw_scene.passes):
-        if primary:
+        if scene.generated_groups:
+            row = draws[i]
+            graphics_root = root(contract.SURFACE_FAMILY, [("time", "cbv", 0), ("material", "srv", 0), ("instance", "srv", 2)], True, version=3)
+            surface_vertex = grouped.vertex_shader(scene, pas, group=scene.generated_groups[row.group])
+            surface_pixel = shaders.pixel(draw_scene, row.texture, grouped=True)
+        elif primary:
             graphics_root = root(contract.SURFACE_FAMILY, [("time","cbv",0),("material","srv",0),("instance","srv",2)], True, version=3)
             group = int(i >= len(primary.passes))
             if group == 0:
@@ -743,9 +861,14 @@ def lower_program(document, extent=None):
                 first_vertex, vertices = (vertex_count, primary.surface.vertices) if cage is None else (0, cage.vertices)
                 first_index, indices = (index_count, primary.surface.index_count) if cage is None else (0, cage.index_count)
             else:
-                local = replace(scene, passes=(pas,), textures=(draw_scene.textures[i],))
-                surface_vertex = shaders.vertex(local, tracked_pass=projection.FIELD in pas)
-                surface_pixel = shaders.pixel(local, 0)
+                if scene.ordered_lights:
+                    room = replace(primary, stages=scene.stages, motion=None, clock=scene.clock)
+                    surface_vertex = grouped.vertex_shader(scene, pas, group=room)
+                    surface_pixel = shaders.pixel(draw_scene, i, grouped=True)
+                else:
+                    local = replace(scene, passes=(pas,), textures=(draw_scene.textures[i],))
+                    surface_vertex = shaders.vertex(local, tracked_pass=projection.FIELD in pas)
+                    surface_pixel = shaders.pixel(local, 0)
                 first_vertex, vertices = 0, vertex_count
                 first_index, indices = 0, index_count
         else:
@@ -755,13 +878,20 @@ def lower_program(document, extent=None):
         ps=role(graphics_root,"RasterPS","ps_6_0",contract.SURFACE_FAMILY,surface_pixel,(1,1,1))
         state={"replace":0,"add":1,"smooth":2}[pas["blend"]]|{"off":0,"read":4,"read_write":12}[pas["depth"]]|{"back":0,"front":16,"none":32}[pas["cull"]]
         pipelines.append(ins("init.create_graphics_pipeline_state",("shader_ref",vs),("shader_ref",ps),("root_signature_ref",graphics_root),("resource_ref",20),("resource_ref",21),("u32",state)))
-        if primary:
+        if scene.generated_groups:
+            _, vertices, indices = mesh_resources[row.mesh]
+            table_rows.append((i, 40+row.group, vertices[2], indices[2], 0, len(models[row.mesh].indices), 0,
+                               len(models[row.mesh].vertices), 30+row.bank, 0, instance_banks[row.bank].count,
+                               vs, ps, graphics_root, image_id+row.texture, row.group))
+        elif primary:
             mesh_pair = (cage_vertex, cage_index) if cage is not None and group == 0 else (13, 14)
             table_rows.append((i,40+group,*mesh_pair,first_index,indices,first_vertex,vertices,
                                30+group,0,1,vs,ps,graphics_root,image_id+i,group))
-    if primary:
+    if primary or scene.generated_groups:
         import nwp_raster_grouped as wire
         magic, table_type = (wire.MAGIC, wire.TYPE) if cage is None else (wire.CAGE_MAGIC, wire.CAGE_TYPE)
+        if scene.generated_groups:
+            magic, table_type = wire.GENERATED_MAGIC, wire.GENERATED_TYPE
         words = (magic, 1, len(table_rows), 24, *(value for row in table_rows for value in row))
         parameters += (nwp.ParameterRecord(24, "nw.buffer.init.24", table_type, "initialization",
                                            len(words), struct.pack(f"<{len(words)}I", *words)),)
@@ -791,7 +921,7 @@ def lower_program(document, extent=None):
     init.extend(ins("init.create_root_signature",("root_signature_ref",r.root_signature_id)) for r in roots)
     init.extend(ins("init.create_pipeline",("shader_ref",r.shader_id),("root_signature_ref",r.root_signature_id)) for r in roles if r.generated.target=="cs_6_0")
     init.extend(pipelines)
-    if primary:
+    if primary or scene.generated_groups:
         init.append(ins("init.upload_resource",("resource_ref",24)))
     if cage is not None:
         init.extend(ins("init.upload_resource", ("resource_ref", rid)) for rid in (cage_vertex, cage_index))
@@ -799,14 +929,16 @@ def lower_program(document, extent=None):
     frame=[ins("frame.set_timeline",("u32",1),("u64",0)),
            ins("frame.set_render_targets",("resource_ref",20),("resource_ref",21)),
            ins("frame.set_viewport_scissor",*(("u32",v) for v in scene.viewport))]
-    if cage is None:
+    if cage is None and not scene.generated_groups:
         frame.append(ins("frame.set_indexed_mesh", ("resource_ref", 13), ("resource_ref", 14)))
-    if primary:
+    if primary or scene.generated_groups:
         last_group = None
+        last_mesh = None
         for row in table_rows:
-            if cage is not None and row[15] != last_group:
+            if (cage is not None and row[15] != last_group) or (scene.generated_groups and row[2:4] != last_mesh):
                 frame.append(ins("frame.set_indexed_mesh", ("resource_ref", row[2]), ("resource_ref", row[3])))
                 last_group = row[15]
+                last_mesh = row[2:4]
             frame.extend((ins("frame.set_graphics_root_signature",("root_signature_ref",row[13])),
                           ins("frame.set_graphics_root_constants",("u32",0),("resource_ref",1),("u32",1)),
                           ins("frame.set_graphics_descriptor_table",("u32",1),("string","cbv_srv_uav"),("resource_ref",row[14])),
@@ -837,8 +969,11 @@ def lower_program(document, extent=None):
                   ins("frame.dispatch",("u32",(w+7)//8),("u32",(h+7)//8),("u32",1),("shader_ref",output_shader))))
     tracks = tuple(p[projection.FIELD] for p in draw_scene.passes if projection.FIELD in p)
     windows = tuple(row for track in tracks for row in track.windows)
+    if "look_at" in scene.camera:
+        windows += scene.camera["look_at"].windows
     if primary and primary.motion:
         windows += primary.motion.windows
+    windows += tuple(window for group in scene.generated_groups for window in group.translation.windows)
     return RasterLeafProgram(tuple(resources),parameters,tuple(roots),tuple(roles),tuple(init),tuple(frame),scene.duration,
                              projection_windows=tuple(dict.fromkeys(windows)))
 

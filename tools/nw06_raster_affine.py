@@ -95,10 +95,10 @@ def read(raw, duration, label):
     return Affine(clock, windows, tuple(stages))
 
 
-def hlsl(affine):
-    n, d, s = affine.clock.numerator, affine.clock.denominator, affine.clock.samples_per_beat
+def phase_hlsl(clock, windows, name):
+    n, d, s = clock.numerator, clock.denominator, clock.samples_per_beat
     arms = []
-    for row in affine.windows:
+    for row in windows:
         width = row.cut_end_q16 - row.cut_begin_q16
         divisor = gcd(width, Q)
         arms.append(f"""    if(tick>={row.local_begin}u && tick<{row.local_end}u){{
@@ -107,6 +107,10 @@ def hlsl(affine):
         uint beat=(sample/{s}u)*65536u+((sample%{s}u)*65536u)/{s}u;
         return ((beat-{row.cut_begin_q16}u)*{Q//divisor}u)/{width//divisor}u;
     }}""")
+    return f"uint {name}(uint tick){{\n" + "\n".join(arms) + "\n    return 65536u;\n}\n"
+
+
+def hlsl(affine):
     return """int AffineInterpolateQ16(int start,int end,uint phase){
     int delta=end-start;
     uint distance=uint(abs(delta));
@@ -118,5 +122,4 @@ def hlsl(affine):
     if(remainder>32768u||(remainder==32768u&&(value&1)!=0))value+=sign;
     return value;
 }
-uint AffinePhaseQ16(uint tick){
-""" + "\n".join(arms) + "\n    return 65536u;\n}\n"
+""" + phase_hlsl(affine.clock, affine.windows, "AffinePhaseQ16")
