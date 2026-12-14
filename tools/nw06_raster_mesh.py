@@ -26,6 +26,7 @@ POSSIBILITY OF SUCH DAMAGE.
 """
 from copy import deepcopy
 from dataclasses import dataclass
+from functools import lru_cache
 import math
 
 
@@ -236,3 +237,42 @@ def derive(tessellation, scale, translation, iterations, alpha):
         levels.append(level)
         if i < iterations: stencil = mesh.subdivide(alpha)
     return grid, tuple(levels)
+
+
+def _skip(m, h, count):
+    for _ in range(abs(count)): h = m.get(h, "n" if count >= 0 else "p")
+    return h
+
+
+def _multi_split(m, e, splits):
+    a = m.positions[m.get(e, "v")]
+    b = m.positions[m.get(m.get(e, "n"), "v")]
+    for i in range(splits):
+        v = len(m.positions); t = (i+1)/(splits+1)
+        m.positions.append(add(a, mul(sub(b, a), t)))
+        m._bridge(m.next_vertex(e ^ 1), m.previous_vertex(e ^ 1), v)
+        e = m.get(e, "n"); m.edges[e//2]["selected"] = True
+
+
+def _quad_split(m, e, splits, offs, offt):
+    if not splits: return
+    e1 = _skip(m, e, offs); e2 = _skip(m, e1, 2)
+    for q in (e1, e2):
+        if not m.edges[q//2].get("selected", False):
+            m.edges[q//2]["selected"] = True; _multi_split(m, q, splits)
+    for _ in range(splits):
+        e2 = _skip(m, e, offt+1)
+        m._split(e2, _skip(m, e2, -3)); e = _skip(m, e2, -offt)
+
+
+@lru_cache(maxsize=64)
+def grid(u, v):
+    """Old GenMesh Grid face/Face.Edge order, both sides before deletion."""
+    m = QuadMesh()
+    m.positions = [(x, 0., y) for x, y, _ in m.positions]
+    _quad_split(m, m.faces[0]["e"], v-1, 0, 0)
+    _quad_split(m, m.faces[1]["e"], v-1, 0, 2)
+    for e in m.edges: e["selected"] = False
+    for i in range(v*2): _quad_split(m, m.faces[i]["e"], u-1, -1, 1)
+    m.verify()
+    return m

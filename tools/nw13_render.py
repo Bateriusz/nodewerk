@@ -92,6 +92,8 @@ class Hit:
     material: str
     local_point: tuple[float, float, float]
     local_normal: tuple[float, float, float] | None = None
+    quad_ordinal: int | None = None
+    uv: tuple[float,float] | None = None
 
 
 @dataclass
@@ -182,6 +184,8 @@ class Renderer:
         self.action_tick = 0
         self.surface_camera_position = None
         self.objects_by_tick: dict[int, list[RenderObject]] = {}
+        self.fracture_tick = None
+        self.fracture_ranks = ()
         self.light_gain: Mapping[str, float] = {}
 
     def _objects_at(self, tick: int) -> list[RenderObject]:
@@ -189,6 +193,8 @@ class Renderer:
             return self.objects_by_tick[tick]
         objects: list[RenderObject] = []
         for obj in self.scene.objects.values():
+            if self.scene.film_quad_fracture and obj.id in self.scene.film_quad_fracture.boxes:
+                continue
             node = self.geometry_index.get(obj.geometry)
             if node is None:
                 raise RenderError(f"scene object '{obj.id}' references unknown geometry '{obj.geometry}'")
@@ -352,6 +358,26 @@ class Renderer:
             )
             best = Hit(world_distance, position, world_normal, obj.object_id, obj.material, local_point,normal)
             best_key = key
+            if point_occlusion and self.scene.film_quad_fracture:
+                return best
+        if self.scene.film_quad_fracture:
+            from film_quad_runtime import intersect, prepare
+            recipe = self.scene.film_quad_fracture
+            if self.fracture_tick != self.action_tick:
+                self.fracture_ranks = prepare(recipe,self.action_tick)
+                self.fracture_tick = self.action_tick
+            for index, (identifier,rank) in enumerate(zip(recipe.boxes,self.fracture_ranks,strict=True),recipe.first_object):
+                if identifier==ignore:
+                    continue
+                candidate = intersect(rank,origin,ray,0.,limit,occlusion=point_occlusion)
+                if candidate is None or (candidate.distance,index)>=best_key:
+                    continue
+                material = self.scene.objects[identifier].material
+                best = Hit(candidate.distance,candidate.position,candidate.normal,identifier,material,
+                           candidate.position,candidate.normal,candidate.ordinal,candidate.uv)
+                best_key = candidate.distance,index
+                if point_occlusion:
+                    return best
         return best
 
     def _local_normal(self, node: Mapping[str, Any], point: Sequence[float]) -> tuple[float, float, float]:

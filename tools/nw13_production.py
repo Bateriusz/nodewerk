@@ -59,7 +59,8 @@ def load_production(repo_root: Path, path: str | Path) -> dict[str, Any]:
         # duplicate members or turn an invalid policy into a different source.
         document = (nw13_film.parse_production(raw)
                     if any(key in document for key in (nw13_film.film_point_shadow_casters.KEY,
-                                                       nw13_film.film_convex_fields.KEY)) else
+                                                       nw13_film.film_convex_fields.KEY,
+                                                       nw13_film.film_quad_fracture.KEY)) else
                     nw13_film.film_projected_surface.authored_production(raw, document))
     except ValueError as exc:
         raise ProductionError(str(exc)) from exc
