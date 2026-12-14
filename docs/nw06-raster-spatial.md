@@ -125,6 +125,13 @@ gain-edit example below; v7 must not select that example's skipped-INIT
 override. Source-specific scene adoption and native qualification remain
 separate evidence recorded with the implementing PR.
 
+The [v2 source tests](../tests/test_nw06_raster_prefilter_source.py) cover
+ordinary Studio editing, canonical identity, linked ownership and extracted
+reader/source SDKs. The [independent arithmetic vectors](../fixtures/nw06/raster-prefilter/vectors.json)
+contain synthetic RGB8 arrays with frozen Fraction-derived stage hashes;
+their regression test rejects nineteen incorrect order/store rules. These
+portable controls make no GPU or authored-scene fidelity claim.
+
 ### Shared exact sequence
 
 Every intermediate texel is an RGB8 integer code. For a nonnegative numerator
