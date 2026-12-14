@@ -5,9 +5,11 @@ one procedural box prototype, one procedural sphere prototype and ordered
 opaque/additive instance batches. It lowers to RDL7. Earlier source and wire
 versions keep their existing contracts.
 
-This capability implements the [reviewed Counterorbit R2 design](https://github.com/Bateriusz/nodewerk/issues/238#issuecomment-7678601254).
-The first implementation is a Draft. A compiled package is not evidence that
-an original shot has passed image, numeric or native qualification.
+This capability implements the [reviewed Counterorbit R2 design](https://github.com/Bateriusz/nodewerk/issues/238#issuecomment-7678601254)
+and its bounded-arithmetic correction. The complete authored example is
+[`samples/theta/counterorbit.nwgraph`](../samples/theta/counterorbit.nwgraph).
+Source reconstruction, Common native execution, original-renderer image
+comparison and physical playback have separate evidence scopes.
 
 ## Source graph
 
@@ -173,7 +175,7 @@ route. The player charges the largest actual aligned initialization upload
 in every frame slot; retained prototypes do not obtain a special memory
 exemption.
 
-## Explicit source exercise and evidence boundary
+## Authored source and evidence boundary
 
 The opt-in helper `tools/ci/theta_ordered_surfaces_source.py` accepts the
 pinned original `theta_final.k` and writes a normal editable graph plus scalar
@@ -185,21 +187,36 @@ python tools/ci/theta_ordered_surfaces_source.py --project /private/theta_final.
 
 It preserves the qualified two lit groups, source clock/camera/common echo,
 adds four opaque bodies and 91 shells, all five materials, four images and
-eight submitted point lights, and imports the current #237 subtract keys.
+eight authored point lights, and preserves the #237 subtract keys. It reads
+those same keys from the shipping retained renderer when regenerating the
+adopted graph; it does not depend on the earlier six-box film representation.
 Its checked direct inventory is 102/13/760/393/20/212
-RES/PARM/INIT/frame-body/RSIG/SHDR. This helper is explicit source qualification;
-it does not run as mandatory demo CI or replace the shipping graph.
+RES/PARM/INIT/frame-body/RSIG/SHDR. The ordinary sample and master consume the
+saved graph directly. The helper is an optional source comparison; it is not
+part of playback or mandatory demo CI. The adjacent
+[`counterorbit.source.json`](../samples/theta/counterorbit.source.json) records
+the source hashes, authored inventory, source-pass mapping and representation
+residuals. The sample's delivery manifest includes this receipt.
 
 Original pass 0 ties depend on an allocator-derived sort key. The Common order
-is explicit opaque-before-additive. The reviewed geometric separation proves
-why the particular source body/background swap is independent; actual numeric
-and image qualification must still certify the world/depth envelopes. Original
+is explicit opaque-before-additive. The reviewed geometric separation and
+bounded emitted arithmetic cover the particular body/background swap. The
+frozen stable-depth samples and full complementary-order captures are separate
+native checks; no general clipped-edge interpolation bound is inferred from
+scalar floating-point bounds. Original
 frustum/importance light culling is distinct from the eight authored Common
 contributions. Repeated source matrices and the compact affine Euler
 representation have a measured residual, not an asserted exact match.
 
-Full source acceptance additionally needs captured INIT geometry, independent
+Full-source qualification binds captured INIT geometry, independent
 numeric/source controls, ordinary and edited native frames, direct/linked
-clock and title/subtract joins, executable donor rejection, ordinary profile
-exports and the reviewed exact-source receipts. Draft compilation and portable
-reader success do not complete those gates.
+clock and title/subtract joins, executable donor rejection and ordinary profile
+exports. The [PR 242 receipts](https://github.com/Bateriusz/nodewerk/pull/242)
+identify each exact source commit, base, run and attempt. The temporary native
+observers and receivers remain available at those qualification revisions;
+they do not become shipping runtime code or mandatory demo CI. Earlier
+six-box and subtract-only receipts retain their original source scope.
+
+These records do not establish original-player pixel identity, physical RTX
+playback, recovery of the original soundtrack or completion of the later
+unbuilt Theta film.

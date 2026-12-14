@@ -100,6 +100,24 @@ def repeated_y(turns, count):
     return tuple(result)
 
 
+def authored_screen_layers(path):
+    """Keep the existing authored fade authority across full-source adoption.
+
+    The historical production stores it inside production JSON; the retained
+    renderer exposes the same value directly. Neither path infers new keys or
+    coefficients from native pixels.
+    """
+    document = compiler.load_graph(path)
+    render = document.nodes.get("render")
+    if render is not None and render.operator_id == "nw.render.retained_passes" and render.version == "10.0.0":
+        need("film" not in document.nodes and "screen_layers" in render.params,
+             "ambiguous or missing retained subtract authority")
+        return json.loads(render.params["screen_layers"][0])
+    film = document.nodes.get("film")
+    need(film is not None and "production" in film.params, "missing historical subtract authority")
+    return json.loads(film.params["production"][0])["screen_layers"]
+
+
 def source_graph(project):
     records, receipts = source_records(project)
     w = lambda i: records[i][0]
@@ -187,9 +205,7 @@ def source_graph(project):
     original_lights["rows"]=light_rows;set_json("lights",original_lights)
     # The current editable #237 source remains the authority for local tick
     # subtraction. This does not infer a curve from its rendered appearance.
-    legacy=compiler.load_graph(ROOT/"samples/theta/counterorbit.nwgraph")
-    production=json.loads(legacy.nodes["film"].params["production"][0])
-    set_json("screen_layers",production["screen_layers"])
+    set_json("screen_layers",authored_screen_layers(ROOT/"samples/theta/counterorbit.nwgraph"))
     scene=retained.read(doc);program=retained.lower_program(doc)
     counts=tuple(map(len,(program.resources,program.parameters,program.initialization,program.frame_body,program.roots,program.shaders)))
     need(counts==(102,13,760,393,20,212),"actual six-array source ledger differs")

@@ -1,4 +1,8 @@
-"""Explicit Counterorbit FHD source, direct/linked execution and receiving proof."""
+"""Historical six-box Counterorbit direct/linked FHD execution and receiving.
+
+Run from the source revision recorded by its original receipt. Its packed-pose
+and pixel oracles do not qualify the later complete RDL7 Counterorbit sample.
+"""
 
 import argparse
 from contextlib import contextmanager

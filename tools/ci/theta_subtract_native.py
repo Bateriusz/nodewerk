@@ -1,4 +1,8 @@
-"""Explicit FHD Theta fade readback and independent source/program receiving."""
+"""Historical PR 237 FHD fade readback and independent source/program receiving.
+
+Run from that proof's recorded source revision. The complete RDL7 Counterorbit
+sample has separate full-source, direct/linked and subtract-join receipts.
+"""
 
 import argparse
 from dataclasses import replace
