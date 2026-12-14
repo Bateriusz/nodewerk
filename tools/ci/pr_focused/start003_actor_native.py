@@ -39,8 +39,9 @@ PREP_RETIRE_SECONDS = focused.CLEANUP_SECONDS
 OUTER_SECONDS, AUTHORED_SECONDS, RETIRE_SECONDS = 420, 360, 30
 SOURCE_SECONDS = 150
 RECEIVE_SECONDS, TOOL_RESERVE = 600, 90
-COUNTS = {controls.DIRECT: (57, 22, 16, 228, 66), controls.MASTER: (185, 69, 42, 650, 697),
-          "room-baseline": (34, 15, 10, 131, 50)}
+# Direct bodies have 66 and 50 records before ordinary export appends Present.
+COUNTS = {controls.DIRECT: (57, 22, 16, 228, 67), controls.MASTER: (185, 69, 42, 650, 697),
+          "room-baseline": (34, 15, 10, 131, 51)}
 
 
 def need(ok, message):
@@ -60,6 +61,9 @@ def release_package(path, name):
     counts = tuple(map(len, (model.shaders, model.resources, model.root_signatures, model.initialization, model.frame)))
     need(counts[0] == controls.ROLE_COUNTS[name] and counts == COUNTS.get(name, counts),
          f"{name} differed from the frozen package role and record inventory: {counts}")
+    if name != controls.MASTER:
+        present = [i for i, record in enumerate(model.frame) if record.opcode == "frame.present"]
+        need(present == [len(model.frame) - 1], f"{name} needs exactly one terminal Present")
     return model
 
 
