@@ -67,7 +67,11 @@ def decode(payload):
     require(len(payload) >= HEADER.size, "truncated retained draw table")
     magic, version, count, table = HEADER.unpack_from(payload)
     header_size = 128 if version == 7 else 64 if version in (4,6) else 32 if version in (3,5) else HEADER.size
-    if version == 7:
+    if version == 8:
+        import nwp_retained_v8
+        shape = nwp_retained_v8.read_header(payload)
+        count, header_size = shape.header[4], 4*shape.header[23]
+    elif version == 7:
         import nwp_retained_v7
         nwp_retained_v7.read_header(payload)
     elif version == 4:
@@ -111,6 +115,9 @@ def relocate(payload, resource_ids, root_ids, shader_ids):
     table, rows = decode(payload)
     rid = resource_ids[table]
     magic,version,_,_=HEADER.unpack_from(payload)
+    if version == 8:
+        import nwp_retained_v8
+        return nwp_retained_v8.relocate(payload, resource_ids, root_ids, shader_ids)
     result = bytearray(HEADER.pack(magic, version, len(rows), rid))
     if version in (3,4,5,6,7):
         result.extend(payload[16:128 if version == 7 else 64 if version in (4,6) else 32])
@@ -134,6 +141,9 @@ def present(package):
 
 
 def descriptor_shape(r):
+    if r.pass_family in abi.V8_FAMILIES:
+        import nwp_retained_v8
+        return nwp_retained_v8.descriptor_shape(r)
     if r.pass_family in abi.V7_FAMILIES:
         import nwp_retained_v7
         return nwp_retained_v7.descriptor_shape(r)
@@ -214,6 +224,7 @@ class Program:
         self.resources, self.roots, self.shaders = resources, roots, shaders
         self.version=version
         self.init_family,self.surface_family,self.output_family = (
+            (abi.V8_INIT,abi.V8_SURFACE,abi.V8_OUTPUT) if version == 8 else
             (abi.V7_INIT,abi.V7_SURFACE,abi.V7_OUTPUT) if version == 7 else
             (abi.V6_INIT,abi.V6_SURFACE,abi.V6_OUTPUT) if version == 6 else
             (abi.V5_INIT,abi.V5_SURFACE,abi.V5_OUTPUT) if version == 5 else
@@ -326,7 +337,11 @@ class Program:
     def check_root(self, local):
         role = self.rootspec[local]
         actual = self.ids["root_signature_ref"][local]
-        _root(self.roots[actual], role.family, tuple((name, access, slot) for name, access, slot, _ in role.bindings))
+        if self.version == 8:
+            import nwp_retained_v8
+            nwp_retained_v8.check_root(self.roots[actual], role)
+        else:
+            _root(self.roots[actual], role.family, tuple((name, access, slot) for name, access, slot, _ in role.bindings))
         return role, actual
 
     def graphics_shader(self, row, stage):
@@ -336,6 +351,10 @@ class Program:
               "RetainedOpaquePS", "RetainedAdditivePS")[role]
         if self.version == 4 and role == abi.PRODUCER_ROLE and row[abi.STATE] == abi.SAMPLED_MULTIPLY2:
             ps = "RetainedSampledProducerPS"
+        if self.version == 8:
+            require(1 <= role <= 4, "RDL8 graphics role")
+            vs = "RetainedV8ShadowVS" if role == abi.SHADOW_ROLE else "RetainedV8CameraVS"
+            ps = ("", "RetainedShadowPS", "RetainedV8BasePS", "RetainedV8LightPS", "RetainedV8PostPS")[role]
         root = self.ids["root_signature_ref"][row[abi.ROOT]]
         sid = self.ids["shader_ref"][row[abi.VS if stage == "vs" else abi.PS]]
         _shader(self.shaders[sid], self.surface_family, root, vs if stage == "vs" else ps, f"{stage}_6_0", (1, 1, 1))
@@ -455,6 +474,10 @@ def _check_creation(program, package, created, rows, begin):
 
 def _validate_bank(package, table, draw_rows, resources, roots, shaders, created, uploads, bodies,
                    version=1, dimensions=None, recipes=None):
+    if version == 8:
+        import nwp_retained_v8
+        return nwp_retained_v8.validate_bank(package, table, draw_rows, resources, roots, shaders,
+                                             created, uploads, bodies, dimensions, recipes)
     if version == 7:
         import nwp_retained_v7
         return nwp_retained_v7.validate_bank(package, table, draw_rows, resources, roots, shaders,
@@ -623,14 +646,19 @@ def parse_ownership(package):
         table, rows = decode(param.value)
         version=table_version(param.value)
         require(param.type=={1:TYPE, 2:abi.V2_TABLE_TYPE, 3:abi.V3_TABLE_TYPE, 4:abi.V4_TABLE_TYPE,
-                            5:abi.V5_TABLE_TYPE, 6:abi.V6_TABLE_TYPE, 7:abi.V7_TABLE_TYPE}[version],"retained draw type/version mismatch")
+                            5:abi.V5_TABLE_TYPE, 6:abi.V6_TABLE_TYPE, 7:abi.V7_TABLE_TYPE,
+                            8:abi.V8_TABLE_TYPE}[version],"retained draw type/version mismatch")
         require(table not in tables and names.count(param.name) == 1 and param.name == PREFIX + str(table) and
                 (param.phase, param.component_count * 4, param.timeline_start_frame, param.timeline_end_frame,
                  param.timeline_step, param.timeline_interpolation) == ("initialization", len(param.value), 0, 0, 0, "none"),
                 "invalid retained draw table association or phase")
         tables[table] = rows
         versions[table]=version
-        if version == 7:
+        if version == 8:
+            import nwp_retained_v8
+            require(param.parameter_id == table, "RDL8 parameter ID differs from owning table")
+            dimensions[table] = nwp_retained_v8.read_header(param.value)
+        elif version == 7:
             import nwp_retained_v7
             require(param.parameter_id == table, "RDL7 parameter ID differs from owning table")
             dimensions[table] = nwp_retained_v7.read_header(param.value)
@@ -665,10 +693,11 @@ def parse_ownership(package):
             continue
         require(len(param.value) >= geometry.wire.HEADER.size, "truncated geometry recipe header")
         owner = geometry.wire.HEADER.unpack_from(param.value)[4]
-        paired = versions.get(owner) in (6, 7)
-        require(param.type == RECIPE_TYPE or versions.get(owner) == 6, "deformed geometry requires an RDL6 owner")
-        sidecar = geometry.decode(param, static_group=paired)
-        require(versions.get(sidecar.owner) in (2, 4, 6, 7) and sidecar.resource in resources
+        paired = versions.get(owner) in (6, 7, 8)
+        context = geometry.CompositionOwner(owner, dimensions[owner].header[5]) if versions.get(owner) == 8 else None
+        require(param.type == RECIPE_TYPE or versions.get(owner) in (6, 8), "deformed geometry requires an RDL6 owner or an RDL8 owner")
+        sidecar = geometry.decode(param, static_group=paired, composition_owner=context)
+        require(versions.get(sidecar.owner) in (2, 4, 6, 7, 8) and sidecar.resource in resources
                 and geometry.descriptor_shape(resources[sidecar.resource], owner_version=versions[sidecar.owner])
                 and resources[sidecar.resource].size_bytes == sidecar.size
                 and sidecar.resource not in recipe_ids and names.count(param.name) == 1,
@@ -681,7 +710,7 @@ def parse_ownership(package):
 
     association = {}
     for rid, rows in tables.items():
-        anchor = abi.AMBIENT_ROLE if versions[rid] in (6, 7) else abi.SHADOW_ROLE
+        anchor = abi.AMBIENT_ROLE if versions[rid] in (6, 7, 8) else abi.SHADOW_ROLE
         first_argument = next((row.arguments for row in rows if row.phase==1 and row.role==anchor),None)
         require(first_argument is not None,"retained draw bank has no anchor")
         require(first_argument not in association, "two retained banks share an argument resource")
