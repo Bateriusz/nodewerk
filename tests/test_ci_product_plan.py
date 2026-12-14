@@ -1178,6 +1178,7 @@ def test_reviewed_linux_skip_uses_literal_parameter_id_and_reason():
 
 def test_oracle_rendezvous_never_consumes_foreign_attempt_or_missing_hash():
     from wait_oracle import authenticated
+    from wait_oracle import marker as producer_marker
     plan="b"*64;sha="a"*64;role="cpu-oracle"
     marker=f"Ready {role} {plan} 44 {sha}"
     j={"name":"cpu-reference","run_id":12,"run_attempt":2,"conclusion":None,"status":"in_progress","steps":[{"name":marker,"conclusion":"success"}]}
@@ -1185,6 +1186,9 @@ def test_oracle_rendezvous_never_consumes_foreign_attempt_or_missing_hash():
     def check(jobs,artifacts):return authenticated(role,jobs,artifacts,run_id=12,attempt=2,plan_id=plan)
     assert check([j],[a])=={"id":"44","name":a["name"],"digest":sha}
     assert check([{**j,"run_attempt":1}],[a]) is None
+    assert check([{k:v for k,v in j.items() if k != "run_attempt"}],[a]) is None
+    assert check([{**j,"run_attempt":2.0}],[a]) is None
+    assert producer_marker(role,[{**j,"run_attempt":True}],run_id=12,attempt=1,plan_id=plan) is None
     assert check([{**j,"steps":[]}],[a]) is None
     assert check([j],[{**a,"id":45}]) is None
     for bad in ({**a,"expired":True},{**a,"name":"other"},{**a,"digest":"missing"},{**a,"workflow_run":{"id":13}}):
@@ -1430,14 +1434,22 @@ def test_gpu_readiness_entry_requires_both_original_exact_artifact_ids(tmp_path,
     import wait_oracle as wait
     a="a"*64;p="b"*64;rid=131;attempt=1
     roles=[("gpu",31,"windows-native-proofs"),("canonical",32,"windows-production")]
-    jobs=[{"name":job,"run_id":rid,"run_attempt":attempt,"status":"in_progress","conclusion":None,
+    jobs=[{"id":100+i,"name":job,"run_id":rid,"run_attempt":attempt,"status":"in_progress","conclusion":None,
            "steps":[{"name":f"Ready {role} {p} {i} {a}","conclusion":"success"}]} for role,i,job in roles]
     artifacts=[{"id":i,"name":f"{wait.PREFIX[role]}-{attempt}-{p}-{a}","expired":False,"digest":"sha256:"+"d"*64,"workflow_run":{"id":rid}} for role,i,job in roles]
     reads=[]
+    pages=[]
+    late=[]
+    clock=[10.]
     def api(req,timeout):
-        reads.append(req.full_url);is_job="/jobs?" in req.full_url
+        reads.append(req.full_url)
         assert req.get_header("Authorization")=="Bearer fixture"
-        payload={"total_count":2,"jobs":jobs} if is_job else next(a for a in artifacts if str(a["id"])==req.full_url.split("/")[-1])
+        if late and late[0] in req.full_url:
+            clock[0] = 2710.
+        if "/jobs?" in req.full_url:
+            payload = pages.pop(0) if pages else {"total_count":2,"jobs":jobs}
+        else:
+            payload = next(a for a in artifacts if str(a["id"]) == req.full_url.split("/")[-1])
         return io.BytesIO(json.dumps(payload).encode())
     out=tmp_path/"outputs";monkeypatch.setattr(wait,"urlopen",api);monkeypatch.setattr(sys,"argv",["wait","gpu","canonical"])
     for k,v in {"GITHUB_OUTPUT":str(out),"GITHUB_REPOSITORY":"repo/nodewerk","GITHUB_RUN_ID":str(rid),"GITHUB_RUN_ATTEMPT":"1",
@@ -1447,6 +1459,50 @@ def test_gpu_readiness_entry_requires_both_original_exact_artifact_ids(tmp_path,
     assert len(reads)==3 and "/attempts/1/jobs" in reads[0] and reads[1].endswith("/artifacts/31") and reads[2].endswith("/artifacts/32")
     out.unlink();jobs[0]["conclusion"]="failure"
     with pytest.raises(ValueError,match="failed/cancelled"):wait.main()
+    assert not out.exists()
+
+    jobs[0]["conclusion"] = None
+    for invalid_attempt in (True, 1.0, None, "1", 0, -1):
+        reads.clear()
+        pages.append({"total_count":2,"jobs":[{**jobs[0],"run_attempt":invalid_attempt},jobs[1]]})
+        with pytest.raises(ValueError,match="malformed job run_attempt"):
+            wait.main()
+        assert len(reads) == 1 and "/attempts/1/jobs?" in reads[0] and not out.exists()
+
+    stale = {**jobs[0], "steps":[{"name":f"Ready gpu {p} 999 {a}","conclusion":"success"}]}
+    pages.append({"total_count":2,"jobs":[stale]})
+    monkeypatch.setattr(wait.time,"monotonic",lambda:clock[0])
+    monkeypatch.setattr(wait.random,"uniform",lambda a,b:0.5)
+    sleeps=[]
+    monkeypatch.setattr(wait.time,"sleep",sleeps.append)
+    reads.clear()
+    wait.main()
+    assert sleeps == [2.5]
+    assert len(reads) == 4 and reads[0] == reads[1]
+    assert reads[2].endswith("/artifacts/31") and reads[3].endswith("/artifacts/32")
+    assert "gpu_id=31" in out.read_text()
+    out.unlink()
+
+    for endpoint, requests in (("/jobs?",1),("/artifacts/32",3)):
+        late[:] = [endpoint]
+        reads.clear()
+        clock[0] = 10.
+        with pytest.raises(ValueError,match="readiness deadline"):
+            wait.main()
+        assert len(reads) == requests and not out.exists()
+
+    # Expiry after valid authentication must also prevent output.
+    late.clear()
+    clock[0] = 10.
+    authenticate = wait.authenticated
+    def authenticate_at_cutoff(role,*args,**kwargs):
+        result = authenticate(role,*args,**kwargs)
+        if role == "canonical":
+            clock[0] = 2710.
+        return result
+    monkeypatch.setattr(wait,"authenticated",authenticate_at_cutoff)
+    with pytest.raises(ValueError,match="readiness deadline"):
+        wait.main()
     assert not out.exists()
 
 def test_readiness_api_conditional_rate_and_network_retries(monkeypatch):
@@ -1483,6 +1539,71 @@ def test_readiness_api_conditional_rate_and_network_retries(monkeypatch):
     with pytest.raises(urllib.error.HTTPError):api.get("/forbidden")
     events.append(err(429,{"Retry-After":"1000"}))
     with pytest.raises(ValueError,match="deadline"):api.get("/too-late")
+
+    prefix = "/actions/runs/12/attempts/2/jobs?per_page=100&page="
+    neighbor = "/actions/runs/12/attempts/1/jobs?per_page=100&page=1"
+    unrelated = ('"unrelated"',{"value":1})
+    def job(ident):
+        return {"id":ident,"run_id":12,"name":f"job-{ident}"}
+    def page(total, ids):
+        return Resp(json.dumps({"total_count":total,"jobs":[job(i) for i in ids]}).encode())
+    api = wait.Api("owner/repo","fake",900)
+    api.cached.update({prefix+"1":('"old-first"',{}),prefix+"2":('"old-second"',{}),
+                       neighbor:unrelated,"/actions/artifacts/44":unrelated})
+    events.extend([
+        page(101, range(1,101)),page(100,()),        # decreased total across pages
+        page(101, range(1,101)),page(101,(100,)),     # duplicated row across pages
+        page(101, range(1,101)),page(101,(101,)),
+    ])
+    requests.clear()
+    sleeps.clear()
+    assert api.jobs(12,2) == [job(i) for i in range(1,102)]
+    assert [item.full_url.rsplit("=",1)[1] for item in requests] == ["1","2"]*3
+    assert [item.get_header("If-none-match") for item in requests] == ['"old-first"','"old-second"',None,None,None,None]
+    assert sleeps == [2.5,4.5]
+    assert api.cached[neighbor] == api.cached["/actions/artifacts/44"] == unrelated
+
+    # A complete conditional response, including an empty inventory, is still an ordinary poll.
+    events.extend([err(304),err(304),page(0,())])
+    assert len(api.jobs(12,2)) == 101
+    assert [item.get_header("If-none-match") for item in requests[-2:]] == ['"subject"','"subject"']
+    assert api.jobs(12,2) == []
+
+    requests.clear()
+    sleeps.clear()
+    events.extend(page(2,(1,)) for _ in range(3))
+    with pytest.raises(ValueError,match="incomplete Actions job inventory"):
+        api.jobs(12,2)
+    assert len(requests) == 3 and all(req.full_url.endswith("page=1") for req in requests)
+    assert sleeps == [2.5,4.5] and not events
+
+    # Malformed data or a foreign run is a terminal identity failure, not a snapshot retry.
+    for data in ({"total_count":True,"jobs":[]},{"total_count":-1,"jobs":[]},
+                 {"total_count":1,"jobs":{}},{"total_count":1,"jobs":[job(True)]},
+                 {"total_count":1,"jobs":[job(0)]},{"total_count":1,"jobs":[[12]]},
+                 {"total_count":1,"jobs":[{**job(1),"run_id":13}]}):
+        events.append(Resp(json.dumps(data).encode()))
+        before = len(sleeps)
+        with pytest.raises(ValueError,match="malformed|foreign"):
+            api.jobs(12,2)
+        assert len(sleeps) == before and not events
+    events.append(page(2,(1,)))
+    before = len(sleeps)
+    with pytest.raises(ValueError,match="deadline"):
+        wait.Api("owner/repo","fake",11).jobs(12,2)
+    assert len(sleeps) == before and not events
+
+    # Even a valid 304 after the absolute cutoff may not revive cached evidence.
+    clock = [10.]
+    monkeypatch.setattr(wait.time,"monotonic",lambda:clock[0])
+    def late_304(req,timeout):
+        assert req.get_header("If-none-match") == '"subject"'
+        clock[0] = 11.
+        raise err(304)
+    late_api = wait.Api("owner/repo","fake",11)
+    late_api.cached["/cached"] = ('"subject"',{"ok":True})
+    monkeypatch.setattr(wait,"urlopen",late_304)
+    with pytest.raises(ValueError,match="deadline"):late_api.get("/cached")
 
 def test_parallel_production_lanes_have_unique_owners_and_required_receipts():
     import re

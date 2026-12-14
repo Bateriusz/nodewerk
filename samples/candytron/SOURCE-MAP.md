@@ -94,6 +94,25 @@ reopens its three historical authorities and 135-role v4 composition from
 Git. The pre-adoption Studio receipt independently authenticated its enrolled
 source kit and 163-role whole linked program with the section actor.
 
+### Scoped native observation and R2 receiving
+
+The original focused observation stopped on the isolated-room float-bit
+comparison and retains that result. A separate receiving result accepted the
+same archived observation under the reviewed High R2 criterion: each complete
+room-frame pair must have finite normalized RGB, an absolute difference no
+greater than `1/255` per channel, at most one RGB8 code after nearest-even
+conversion, and exact opaque alpha. The direct/master joins, actor and light
+contrasts, source and resource checks retain their original predicates.
+[R2 decision](https://github.com/Bateriusz/nodewerk/issues/113#issuecomment-7687125566) ·
+[Astra receiving](https://github.com/Bateriusz/nodewerk/pull/248#pullrequestreview-6324616172) ·
+[Sol receiving](https://github.com/Bateriusz/nodewerk/pull/248#pullrequestreview-6324639682)
+
+This acceptance covers the reviewed sampled observations; it does not claim
+float-bit equality, original-driver image fidelity or a completed film.
+The temporary focused proof is retired after receiving. Its original source,
+failed observation and separate R2 result remain preserved with the review
+evidence. The shipping graphs, master and score are unchanged by that cleanup.
+
 ## start004 projected-material clock: portable source witness
 
 From the repository root, run `python -B samples/candytron/verify_start004_clock.py`
@@ -199,7 +218,7 @@ triangle union in viewport `(240,0,1440,1080)`. This measure uses geometry,
 camera and motion only. [Source pilot](https://github.com/Bateriusz/nodewerk/issues/234#issuecomment-7675874285) · [Adoption bounds](https://github.com/Bateriusz/nodewerk/issues/113#issuecomment-7676772689)
 
 The separate v5 current authority authenticates the staged shipping source,
-the 57-role direct graph and the 162-role linked master. It binds the same
+the 57-role direct graph and the 185-role linked master. It binds the same
 immutable cage pair to the three existing `start004` occurrences. The frozen
 v4 direct, linked and pre-adoption current master receipts keep their 58,
 135 and 163 roles and their original source identities.
