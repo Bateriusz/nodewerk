@@ -111,7 +111,7 @@
       "end": 64,
       "scene": "generation2",
       "start": 48,
-      "status": "Six editable outer boxes follow the source rotation and pulse (585) and two negative common echoes (589). The unit cube (81/91/101), +X 4.625 translation (570) and six Y repetitions (577) retain the original 0x3e29fbe7 turn step and closure seam. Each proxy carries its color through a cyclic slot assignment. The subtractive fade closes the cue over beats [62,64). The camera, nine other actors, BWSquare UV0/post-light modulation and original title flash remain separate."
+      "status": "Complete editable retained Counterorbit source: 46 static placements, four opaque bodies and 91 shells, five material roles, four procedural images and eight authored point lights. Original source clock, common echo, camera and material/model mappings are explicit. Existing [62,64) subtract fade, master flash, 11 cues, two titles and marker score remain. Allocator-dependent pass0 ties, source light culling, compact Euler representation, original pixels and physical GPU behavior keep their separate documented evidence boundaries."
     },
     {
       "end": 80,
@@ -603,18 +603,110 @@
     "sha256": "abe5e5e1cfb4a92635a1ba7a6e607c2b187f582ab87cf909d5d18b36d30c2f48",
     "event_index": 1,
     "event_operator": 591,
-    "event_range": [238588, 238700],
+    "event_range": [
+      238588,
+      238700
+    ],
     "event_sha256": "118e56974c1a9afc2d877cd5e14458ebfbabacf1666dbf92441917057e87066c",
-    "motion_trace_sha256": "01c6383f001c5477b3b73d6d6a88f0fde747fa767ff04f3153dd3afcabdcb35e",
     "affine_reference": "fixtures/graphs/channels15/source-two-group.nwgraph",
     "affine_reference_sha256": "d9c5360d8cc30ebd150b0ca36405178fb59319c8fc6b9967c698126f16a2db08",
-    "operators": [81, 91, 101, 570, 577, 585, 589],
-    "master_samples": [1001740, 1335653],
-    "local_samples": [0, 333913],
-    "wrap_samples": [41739, 83478, 125217, 166956, 208695, 250434, 292174],
-    "position_keys_per_box": 696,
-    "rotation_keys_per_box": 48,
-    "nfs1_total_keys": 4473
+    "operators": [
+      81,
+      82,
+      85,
+      91,
+      94,
+      95,
+      101,
+      104,
+      107,
+      117,
+      119,
+      123,
+      164,
+      166,
+      167,
+      178,
+      179,
+      219,
+      221,
+      568,
+      569,
+      570,
+      573,
+      574,
+      576,
+      577,
+      581,
+      582,
+      584,
+      585,
+      589
+    ],
+    "master_samples": [
+      1001740,
+      1335653
+    ],
+    "local_samples": [
+      0,
+      333913
+    ],
+    "wrap_samples": [
+      41739,
+      83478,
+      125217,
+      166956,
+      208695,
+      250434,
+      292174
+    ],
+    "historical_six_box_proxy": {
+      "motion_trace_sha256": "01c6383f001c5477b3b73d6d6a88f0fde747fa767ff04f3153dd3afcabdcb35e",
+      "position_keys_per_box": 696,
+      "rotation_keys_per_box": 48,
+      "nfs1_total_keys": 4473,
+      "scope": "Earlier six-box proxy qualification; these track counts and motion trace do not describe the current complete retained graph."
+    },
+    "authored_graph": "counterorbit.nwgraph",
+    "authored_graph_sha256": "18c9109b947e719fa214a68fc94f0e7ca20179ced9d9803fd0570ae98ebbfc74",
+    "source_receipt": "counterorbit.source.json",
+    "source_receipt_sha256": "5048287a9bdd3957e7753bb54b10b2f7f7ed69c80b377e76dd48fe3a46376332",
+    "renderer": "nw.render.retained_passes@10.0.0",
+    "geometry_placements": 141,
+    "static_group_placements": [
+      40,
+      6
+    ],
+    "opaque_bodies": 4,
+    "background_shells": 7,
+    "foreground_shell_batches": [
+      21,
+      21,
+      21,
+      21
+    ],
+    "materials": [
+      307,
+      310,
+      164,
+      221,
+      219
+    ],
+    "images": [
+      1024,
+      1024,
+      512,
+      512
+    ],
+    "authored_lights": 8,
+    "source_order_policy": "opaque, additive pass0, additive pass1",
+    "adaptations": [
+      "Original allocator-dependent pass0 ties are represented by explicit Common order; source body/background independence and observed complete-order behavior have separate qualification scopes.",
+      "Original frustum/importance light culling is distinct from the fixed eight authored Common contributions.",
+      "Repeated source matrices have a bounded representation residual in compact Euler controls.",
+      "No original-player pixel, physical GPU or original-soundtrack claim."
+    ],
+    "qualification": "https://github.com/Bateriusz/nodewerk/pull/242"
   },
   "wormhole_source": {
     "upstream": "8c8f82c2ae01133370e649bbc05916e7aceecadd",

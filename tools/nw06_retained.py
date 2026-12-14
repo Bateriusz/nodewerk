@@ -27,18 +27,21 @@ def node_values(node):
     if node.operator_id not in specs:
         fail(node.node_id, "unsupported retained operator version")
     output, residency, _, spec = specs[node.operator_id]
-    object_exact(node.params, tuple(spec), node.node_id)
+    optional = contract.V10_OPTIONAL_PARAMETERS if node.version == contract.V10 else frozenset()
+    object_exact(node.params, tuple(key for key in spec if key not in optional or key in node.params), node.node_id)
     if node.residency != residency: fail(node.node_id, "incorrect typed residency")
     if node.operator_id in contract.INITIALIZATION_ONLY and node.frequency != "initialization":
         fail(node.node_id, "recipe must be initialization-only")
     if node.frequency not in ("initialization", "frame"): fail(node.node_id, "unsupported frequency")
     result = {}
     for key, typ in spec.items():
+        if key in optional and key not in node.params:
+            continue
         raw = node.params[key]
         if typ in ("enum", "string"):
             if len(raw) != 1: fail(key, "expected one quoted value")
             result[key] = raw[0]
-        elif node.version in (contract.V5, contract.V6, contract.V7):
+        elif node.version in (contract.V5, contract.V6, contract.V7, contract.V10):
             # These source versions follow the native Vec2 / Int readers.
             # Quoted whitespace cannot become extra vector components, and
             # a scalar never splits commas. Leave legacy version spelling intact.
@@ -369,6 +372,9 @@ def read(document, *, _sampled=False):
     render_node=nodes.get(render_port[0]) if render_port else None
     if render_node is None or render_node.operator_id not in contract.RENDER_OPERATORS:
         fail("closure", "Present needs the retained renderer")
+    if render_node.version == contract.V10:
+        import nw06_retained_surfaces
+        return nw06_retained_surfaces.read(document)
     if render_node.version in (contract.V5, contract.V6, contract.V7):
         import nw06_retained_motion
         return nw06_retained_motion.read(document)
@@ -503,6 +509,9 @@ def read(document, *, _sampled=False):
 def lower_program(document, extent=None):
     """Ordinary relocatable INIT producer and stateless FRAME receiver leaf."""
     scene=read(document)
+    if scene.version == 7:
+        import nw06_retained_surfaces
+        return nw06_retained_surfaces.lower_program(document, scene, extent)
     if scene.version == 5:
         import nw06_retained_motion
         return nw06_retained_motion.lower_program(document, scene, extent)
@@ -749,6 +758,9 @@ def build_package(document,shader_rows,extent,*,semantic_digest,allow_test_paylo
     recipes = recipe.fingerprint_entries(leaf.parameters, leaf.roots, leaf.initialization)
     if recipes:
         fingerprint[recipe.FINGERPRINT_KEY] = recipes
+    if any(p.type == nwp.nwp_retained.PROTOTYPE_TYPE for p in leaf.parameters):
+        from nw06_retained_surface_program import fingerprint_entries
+        fingerprint["retained_prototypes_v1"] = fingerprint_entries(leaf.parameters, leaf.roots, leaf.initialization)
     cap=nwp.CapabilityRecord(**derived,emitted_shader_targets=tuple(sorted({s.target for s in records})),
         required_init_instructions=tuple(sorted({op.opcode for op in leaf.initialization})),
         required_frame_instructions=tuple(sorted({op.opcode for op in frame})),toolchain_dxc_version=version,toolchain_identity="dxc:"+version,
