@@ -225,6 +225,7 @@
     "fixtures/nw06/indexed-cage/clock.song.json",
     "fixtures/nw06/indexed-cage/creased.nwgraph",
     "fixtures/nw06/indexed-cage/smooth.nwgraph",
+    "fixtures/nw06/indexed-cage/two-points.nwgraph",
     "fixtures/nw06/noise_torus_instances.nwgraph",
     "fixtures/nw06/procedural_scene.nwgraph",
     "fixtures/nw06/raster-lighting/bunt-prefix.nwgraph",
