@@ -1,4 +1,4 @@
-"""RDL8 wrappers around qualified geometry, motion, lighting and sampling math."""
+"""Composition wrappers around qualified geometry, motion, lighting and sampling math."""
 from dataclasses import replace
 
 import nw06_retained_motion as motion
@@ -14,14 +14,14 @@ def _once(source, old, new, at):
     return source.replace(old, new)
 
 
-def arguments(row):
+def arguments(row, version=8):
     source = retained.arguments(row)
     source = _once(source, "DrawTable:register(t0)", "DrawTable:register(t8)", "argument binding")
     source = _once(source, "uint row=4u+", "uint row=DrawTable[23u]+", "argument directory")
-    return _once(source, "void RetainedArgsCS(", "void RetainedV8ArgsCS(", "argument entry")
+    return _once(source, "void RetainedArgsCS(", f"void RetainedV{version}ArgsCS(", "argument entry")
 
 
-def geometry_kernel(deformed):
+def geometry_kernel(deformed, version=8):
     if deformed:
         from nw06_static_deform_shader import kernel
     else:
@@ -33,7 +33,7 @@ def geometry_kernel(deformed):
     source = _once(source, "DrawTable[row+9u]", "DrawTable[row+4u]", "geometry count")
     source = _once(source, "DrawTable[row+8u]", "DrawTable[row+3u]", "geometry span")
     return _once(source, "void RetainedStaticGroupDeformedCS(" if deformed else "void RetainedStaticGroupCS(",
-                   "void RetainedV8DeformedGroupCS(" if deformed else "void RetainedV8StaticGroupCS(", "geometry entry")
+                   f"void RetainedV{version}{'Deformed' if deformed else 'Static'}GroupCS(", "geometry entry")
 
 
 def model_bank(scene, batch):
@@ -65,21 +65,21 @@ def _model_source(source, scene, batch):
 def camera_vertex(scene, batch):
     source = _model_source(motion.camera_vertex(scene), scene, batch)
     return _once(source, "RetainedCameraVS(RetainedVertex input)",
-                  "RetainedV8CameraVS(RetainedVertex input,uint instance:SV_InstanceID)", "camera entry")
+                  f"RetainedV{scene.version}CameraVS(RetainedVertex input,uint instance:SV_InstanceID)", "camera entry")
 
 
 def shadow_vertex(scene, batch, light, face):
     source = _model_source(motion.shadow_vertex(scene, light, face), scene, batch)
     return _once(source, "RetainedShadowVS(RetainedVertex input)",
-                  "RetainedV8ShadowVS(RetainedVertex input,uint instance:SV_InstanceID)", "shadow entry")
+                  f"RetainedV{scene.version}ShadowVS(RetainedVertex input,uint instance:SV_InstanceID)", "shadow entry")
 
 
 def _material_row(batch):
     return f"uint material=DrawTable[DrawTable[21u]+8u*{batch}u+2u];uint row=DrawTable[20u]+16u*material;\n"
 
 
-def base_pixel(batch):
-    return retained.HEADER+retained.VARYING+TABLE+"float4 RetainedV8BasePS(RetainedVarying i):SV_Target0{\n"+_material_row(batch)+"""
+def base_pixel(batch, version=8):
+    return retained.HEADER+retained.VARYING+TABLE+f"float4 RetainedV{version}BasePS(RetainedVarying i):SV_Target0{{\n"+_material_row(batch)+"""
     return float4(asfloat(uint3(DrawTable[row+5u],DrawTable[row+6u],DrawTable[row+7u])),1);
 }
 """
@@ -89,10 +89,10 @@ def light_pixel(scene, light):
     # v3 selects the already qualified static/world point-light coordinates.
     # RDL8's complete model bank has produced those same varying coordinates.
     source = retained.light_pixel(replace(scene, version=3), light)
-    return _once(source, "RetainedLightPS(", "RetainedV8LightPS(", "light entry")
+    return _once(source, "RetainedLightPS(", f"RetainedV{scene.version}LightPS(", "light entry")
 
 
-def post_pixel(width, height, batch):
+def post_pixel(width, height, batch, version=8):
     # Both filtering branches preserve the existing qualified function bodies.
     # The table selects the sampler uniformly per draw, independent of DXIL.
     aniso = retained.static_post_pixel(width, height)
@@ -106,7 +106,7 @@ def post_pixel(width, height, batch):
     uint2 pixel=uint2(floor(frac(safe)*float2({width}u,{height}u)))&uint2({width-1}u,{height-1}u);
     return Decode(Image[pixel.x+{width}u*pixel.y]);
 }}
-float4 RetainedV8PostPS(RetainedVarying i):SV_Target0{{
+float4 RetainedV{version}PostPS(RetainedVarying i):SV_Target0{{
 """+_material_row(batch)+"""    uint sampling=DrawTable[row+3u];float4 sampled;
     if(sampling==2u)sampled=SamplePoint(i.uv);
     else{
@@ -121,4 +121,29 @@ float4 RetainedV8PostPS(RetainedVarying i):SV_Target0{{
 
 
 def output(scene):
-    return _once(surface.output(scene), "void RetainedOutputCS(", "void RetainedV8OutputCS(", "output entry")
+    source = _once(surface.output(scene), "void RetainedOutputCS(", f"void RetainedV{scene.version}OutputCS(", "output entry")
+    aperture = scene.aperture
+    if aperture is None:
+        return source
+    x, y, width, height = aperture.destination
+    aw, ah = aperture.viewport[2:]
+    if (aw, ah) == (width, height):
+        sample = 'return Color.Load(int3(local,0)).rgb;'
+    else:
+        sample = f'''precise float2 cell=float2(local)+0.5;
+    precise float2 normalized=cell/float2({width}u,{height}u);
+    precise float2 scaled=normalized*float2({aw}u,{ah}u);
+    precise float2 p=scaled-0.5;
+    float2 lower=floor(p);precise float2 fraction=p-lower;
+    int2 maximum=int2({aw-1},{ah-1});int2 lo=clamp(int2(lower),0,maximum),hi=clamp(int2(lower)+1,0,maximum);
+    precise float3 a=Color.Load(int3(lo,0)).rgb,b=Color.Load(int3(hi.x,lo.y,0)).rgb;
+    precise float3 c=Color.Load(int3(lo.x,hi.y,0)).rgb,d=Color.Load(int3(hi,0)).rgb;
+    precise float3 top=a+(b-a)*fraction.x,bottom=c+(d-c)*fraction.x;
+    precise float3 result=top+(bottom-top)*fraction.y;return result;'''
+    marker = '[numthreads(8,8,1)]'
+    source = _once(source, marker, f'float3 SampleSourceWindow(uint2 local){{\n    {sample}\n}}\n'+marker, 'source sampling')
+    clip = f'''if(any(id.xy<uint2({x}u,{y}u))||any(id.xy>=uint2({x+width}u,{y+height}u))){{
+        Output.Store4(16u*(id.x+{scene.width}u*id.y),asuint(float4(0,0,0,1)));return;
+    }}
+    float3 c=SampleSourceWindow(id.xy-uint2({x}u,{y}u));'''
+    return _once(source, 'float3 c=Color.Load(int3(id.xy,0)).rgb;', clip, 'presentation aperture')

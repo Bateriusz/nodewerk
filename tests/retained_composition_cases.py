@@ -78,13 +78,13 @@ def moving_composition_document():
     return document
 
 
-def linked_composition(folder):
+def linked_composition(folder, make_document=moving_composition_document):
     """Ordinary FHD A/B/A with two source-selected banks and a neutral score."""
     from hashlib import sha256
     import nw13_audio
     from test_nw06_retained_film import structural_program
     folder.mkdir(parents=True, exist_ok=True)
-    first = moving_composition_document()
+    first = make_document()
     first.nodes["render"].params["duration_ticks"] = ["4000"]
     sibling = deepcopy(first)
     recipe = json.loads(sibling.nodes["model3"].params["transforms"][0])

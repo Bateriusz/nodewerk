@@ -1,4 +1,4 @@
-"""Source12's finite live geometry/image/model/material/batch closure.
+"""Finite live geometry/image/model/material/batch closure.
 
 This consumer reuses qualified producer grammars without widening them. The
 source-selected composition table is independent of the source-specialized
@@ -10,8 +10,11 @@ import math
 import struct
 
 import nw06_retained as retained
+from nw06_retained_aperture import Aperture
+import nw06_retained_layout as abi
 import nw06_retained_composition_layout as layout
 import nw06_retained_motion as motion
+import nw06_retained_scalar_curve as scalar_curve
 import nw06_retained_surfaces as surfaces
 import nw06_static_group as group
 from nw06_multipart import image_recipe
@@ -50,9 +53,15 @@ class CompositionScene:
 
     @property
     def viewport(self):
+        if self.aperture is not None:
+            return self.aperture.viewport
         a, b = self.aspect
         w, h = min(self.width, self.height*a//b), min(self.height, self.width*b//a)
         return ((self.width-w)//2, (self.height-h)//2, w, h)
+
+    @property
+    def aperture(self):
+        return Aperture(self.camera['storage'], (self.width, self.height), self.aspect) if self.version == 9 else None
 
 
 def _program_json(text):
@@ -115,6 +124,23 @@ def surface_program(text, geometry_count, image_count, model_count):
     return tuple(materials), tuple(batches)
 
 
+def scalar_work(models, camera, plan):
+    lanes = tuple(tuple(term['curve'] for stage in recipe['stages'] for term in stage['terms']
+                        if term['interpolation'] == 'cubic') for recipe in models)
+    bank = (*camera['position'], *camera['rotation_turns'], *(curve for model in lanes for curve in model))
+    if len(bank) > scalar_curve.MAX_BANK_LANES or sum(len(curve.keys) for curve in bank) > scalar_curve.MAX_BANK_KEYS:
+        retained.fail('composition motion', 'aggregate scalar lane or key budget exceeded')
+    camera_visits = model_visits = 0
+    for row in plan.draws:
+        batch = plan.batches[row[layout.BATCH]]
+        selected = plan.instances[batch[3]:batch[3]+batch[4]]
+        corners = row[abi.INDEX_COUNT]
+        model_visits += corners * sum(len(lanes[index]) for index in selected)
+        if row[abi.ROLE] != abi.SHADOW_ROLE:
+            camera_visits += len(camera['position'] + camera['rotation_turns']) * corners * len(selected)
+    return camera_visits, model_visits
+
+
 def read(document):
     nodes = document.nodes
     presents = [node for node in nodes.values() if node.operator_id == "nw.render.present"]
@@ -137,7 +163,8 @@ def read(document):
         reached.add(node.node_id)
         return node
 
-    render = upstream(present, "image", "nw.render.retained_passes", ("12.0.0",), "image", "gpu")
+    render = upstream(present, "image", "nw.render.retained_passes", ("12.0.0", "13.0.0"), "image", "gpu")
+    source_aperture = render.version == "13.0.0"
     ports = {}
     for prefix, maximum in (("geometry", 4), ("image", 4), ("model", 8)):
         selected = tuple(f"{prefix}_{i}" for i in range(maximum) if f"{prefix}_{i}" in render.inputs)
@@ -164,10 +191,13 @@ def read(document):
     for port in (*ports["model"], "scene_translation"):
         if port not in render.inputs:
             continue
-        node = upstream(render, port, "nw.scene.affine", ("2.0.0",), residency="cpu")
+        versions = ("2.0.0", "4.0.0") if source_aperture and port != "scene_translation" else ("2.0.0",)
+        node = upstream(render, port, "nw.scene.affine", versions, residency="cpu")
         if set(node.params) != {"transforms"} or len(node.params["transforms"]) != 1:
             retained.fail(port, "one affine transforms string required")
-        affine[port] = motion.recipe(strict_json(node.params["transforms"][0], port), duration, port)
+        version = 4 if node.version == "4.0.0" else 2
+        parse = motion.scalar_json if version == 4 else strict_json
+        affine[port] = motion.recipe(parse(node.params["transforms"][0], port), duration, port, version=version)
     if reached != set(nodes):
         retained.fail("composition closure", "dead source or foreign dependency")
     models = tuple(affine[port] for port in ports["model"])
@@ -175,7 +205,8 @@ def read(document):
         retained.fail("composition clocks", "all live model and common clocks must agree")
     stages = [stage for track in affine.values() for stage in track["stages"]]
     terms = [term for stage in stages for term in stage["terms"]]
-    if len(stages) > 32 or len(terms) > 32 or sum(len(term["keys"]) for term in terms) > 256:
+    if (len(stages) > 32 or len(terms) > 32 or
+            sum(len(term["keys"]) for term in terms if term['interpolation'] == 'linear') > 256):
         retained.fail("composition motion", "aggregate live affine budget exceeded")
     common = affine.get("scene_translation")
     if common is not None:
@@ -187,12 +218,18 @@ def read(document):
                        len(g["prototypes"]), len(g["placements"]), 2 if g.get("deformed") else 1) for g in geometries),
                        tuple((image["width"], image["height"], len(image["branches"])) for image in images),
                        materials, batches, len(models), len(lights["rows"]), shadow_mask)
+    if source_aperture:
+        camera = motion.scalar_camera(motion.scalar_json(values["camera"], "camera"))
+        if scalar_curve.LANE_WORK * sum(scalar_work(models, camera, plan)) > scalar_curve.MAX_WORK:
+            retained.fail('composition motion', 'additional scalar evaluation exceeds the admitted work budget')
     # Count/work gates precede expensive exact finite geometry evaluation.
     radii = tuple(group.checked_radius(g) for g in geometries)
     for batch in batches:
         for model in set(batch.models):
             motion.check_radius(models[model], radii[batch.geometry])
-    camera = retained.camera(strict_json(values["camera"], "camera")); motion._camera_bound(camera)
+    if not source_aperture:
+        camera = retained.camera(strict_json(values["camera"], "camera"))
+        motion._camera_bound(camera)
     grade = strict_json(values["grade"], "grade"); object_exact(grade, ("c0", "c1", "gain"), "grade")
     grade = dict(c0=retained._rgb(grade["c0"], "grade"), c1=retained._rgb(grade["c1"], "grade"),
                  gain=f32(grade["gain"], 0, 4, "grade"))
@@ -210,5 +247,9 @@ def read(document):
                 or layers[0].rect != (0, 0, 65536, 65536) or layers[0].interpolation != "linear"
                 or len(set(layers[0].base)) != 1 or any(len(set(row)) != 1 for row in layers[0].offsets)):
             retained.fail("screen_layers", "one full-frame linear same-channel subtract v2 layer required")
-    return CompositionScene(render.node_id, tuple(sorted(nodes)), width, height, duration, aspect,
-                            geometries, images, models, common, materials, batches, camera, lights, grade, plan, layers)
+    scene = CompositionScene(render.node_id, tuple(sorted(nodes)), width, height, duration, aspect, geometries, images,
+                             models, common, materials, batches, camera, lights, grade, plan, layers,
+                             version=9 if source_aperture else 8)
+    if source_aperture:
+        Aperture(camera['storage'], (width, height), aspect)
+    return scene

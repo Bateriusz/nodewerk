@@ -439,7 +439,8 @@ def fixture_raster_shader_negatives(model,candidates,replay):
     from dataclasses import replace
     for entry in ("RasterSeedCS","RasterMipCS","RasterPS",
                   "RetainedArgsCS","RetainedMipCS","RetainedProducerPS","RetainedLightPS","RetainedShadowVS",
-                  "RetainedV8ArgsCS","RetainedV8ShadowVS","RetainedV8CameraVS","RetainedV8LightPS","RetainedV8PostPS"):
+                  "RetainedV8ArgsCS","RetainedV8ShadowVS","RetainedV8CameraVS","RetainedV8LightPS","RetainedV8PostPS",
+                  "RetainedV9ArgsCS","RetainedV9ShadowVS","RetainedV9CameraVS","RetainedV9LightPS","RetainedV9PostPS"):
         selected=[row for row in candidates if row["entry"]==entry]
         if len(selected)<2:continue
         target=selected[0]

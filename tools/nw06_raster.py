@@ -49,14 +49,15 @@ def vector(raw, size, low, high, label, integers=False):
     return tuple(fn(x, low, high, f"{label}[{i}]") for i, x in enumerate(raw))
 
 
-def strict_json(text, label):
+def strict_json(text, label, *, parse_float=float, parse_int=int):
     def pairs(items):
         out = {}
         for key, value in items:
             if key in out: fail(label, f"duplicate key {key}")
             out[key] = value
         return out
-    try: return json.loads(text, object_pairs_hook=pairs, parse_constant=lambda x: fail(label, f"nonfinite {x}"))
+    try: return json.loads(text, object_pairs_hook=pairs, parse_constant=lambda x: fail(label, f"nonfinite {x}"),
+                           parse_float=parse_float, parse_int=parse_int)
     except (json.JSONDecodeError, RecursionError) as exc: fail(label, f"invalid JSON: {exc}")
 
 

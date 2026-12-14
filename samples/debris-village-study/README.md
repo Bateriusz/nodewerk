@@ -822,7 +822,7 @@ the superseded study with its −4Y and Z=0 launch assumptions. The active
 next source camera is 9056 [1088,1136), with authored local interval
 [.125,.75] and separate post 10524.
 
-## Breakout [1088,1136): source-remapped camera and radial wall study
+## Breakout [1088,1136): source-remapped camera and fracture assemblies
 
 In the pinned [author project](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/data/debris/debris_9241.k),
 event 68 runs camera 9056 on lane 6 with local interval [.125,.75]. The
@@ -835,21 +835,20 @@ the two source shakers, on the same reflected-X, 0.35-unit basis and
 centered FHD comparison aperture as the existing study. The half-open
 cue maps to [4,465,616, 5,170,713) ticks; its local duration is 705,097.
 
-The active radial wall is 9041 → 9968 → 9967 → 9962 → 9956 → 11201 →
-11196 → 11185 → 11172 → **Explode 11158**. It is not the superficially
-similar radial branch 9955: its wrapping transform 9964 is hidden, as is
-ground primitive 9963. The two planes bundled by 11146 serve as placement
-references for a newly authored stock wall pair. For each of 180 stock
-tile centers `p` in the explosion's own space, the represented delay is
+One radial wall follows 9041 → 9968 → 9967 → 9962 → 9956 → 11201 →
+11196 → 11185 → 11172 → **Explode 11158**. The separate branch 9955
+is hidden by wrapping transform 9964, as is ground primitive 9963.
+The first wall study used the two planes bundled by 11146 as placement
+references for a stock wall pair. For each of its 180 stock tile centers
+`p` in the explosion's own space, the represented delay was
 `0.125 + 0.25 * distance(p, (-10.125,7,-2.5))^0.75`. Reachable
 transform 11185 supplies time `4 * (.125 + .625 * u)` for normalized
 cue progress `u`. Flight time is clamped at zero before release and
 the local Y displacement is `-24 * flight_time^2`. The outer 9962
 negative quarter turn and +32 Z place both planes after their motion.
 The [original radial offset and kinetic law](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genminmesh.cpp#L3836-L3875)
-are analytical reference only. The tile centers, shallow solid geometry,
-rotation axes/rates, colors and texture-free surfaces are new stock
-authoring choices, not original faces, per-face rotation or randomness.
+guided the coarse study. Its tile centers, shallow solid geometry,
+rotation axes/rates, colors and texture-free surfaces were stock choices.
 
 The independent text branch uses the previously drawn solid lowercase
 strokes, not the legacy Font3D outline or font file. Its source instance
@@ -857,7 +856,7 @@ passes from 9106 through the animated 9115 and **outer** translation
 9129, giving the source anchor `(-32, -11.125, -40t)` at local source
 time `t`. Surrounding street/facade volumes and point lighting use
 stock proxies for separate roles under 9050. The independent 9097 ground
-lift is described below. The radial explosions under 9966 remain absent.
+lift and the subsequent radial wall and stair adoption are described below.
 The parent executes a
 separate post event 10524 → 10523 → 10522 (Color Correction 10521 and
 Glare 10518). No substitute grade, glare, native shake, procedural source
@@ -942,9 +941,10 @@ rotation. The back is .875 of the front in both dimensions and rotates
 with the fragment. The peak pivot Y at rank 74 is 83.420802 rounded up.
 Including radius .55125 and interpolation and key rounding allowances
 keeps support below 83.975, so authored maximum Y increases from 67 to 84.
-The other bounds and 235 peer objects are unchanged. The scene charges
-2,829,365 of 4,194,304 modeled work units. All 640 pieces still use the
-study's concrete material. Source texture and matched image proof remain open.
+At the ground-only stage, the other bounds and 235 peer objects stayed
+unchanged. That stage charged 2,829,365 of 4,194,304 modeled work units.
+All 640 pieces still use the study's concrete material. Source texture and
+matched image proof remain open.
 
 **Historical 72-plate study.** Its centers were x = ±(2 + 4c) and
 z = 8 ± (2 + 4r) for columns 0–2 and rows 0–5. The nonrotating boxes
@@ -976,6 +976,56 @@ Studio and the CLI exported identical NWP bytes from those same resaved
 files. These checks do **not** establish native execution, original-image
 fidelity, a physical RTX result, or completion of the full remake.
 
+### Radial wall and stair assemblies in camera 9056
+
+The editable `breakout-wall.nwgraph` adapts four original Explode groups
+from the [Farbrausch CC BY 3.0 author project](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/data/debris/debris_9241.k)
+under `9041 → 9968 → 9967`. It replaces 180 coarse wall tiles with 1,636
+procedural ranks. Each rank follows the source winding, ordered release and
+per-face pose. The retained 640 ground fragments and all 55 other stock
+objects keep their existing controls and order. The score, camera, lights
+and master interval `[4465616,5170713)` are unchanged.
+
+| Source draw order | Fracture group | Ranks | Editable recipe |
+|---|---|---:|---|
+| 1 | `radial11162` | 864 | Two walls with separate finite noise selections and amplitudes |
+| 2 | `radial11151` | 144 | 4+5+3 stair repeats, each with an outer and .98-scale inverted inner box |
+| 3 | `radial11152` | 180 | 5+4+3+3 paired stair repeats, with source normal speed 4 |
+| 4 | `radial11158` | 448 | The two wall branches formerly represented by the coarse tiles |
+
+Each group resets seed 1 and consumes seven draws per rank. At local tick
+`k`, the four action clocks are `.5 + 2.5 × k/705097`. The independent
+9097 ground uses `.5 + 1.25 × k/705097`, and the retained panel uses the
+original scene time minus `.5`. The first three groups keep the outer
+−.012 Y turn under 9966. The last uses the −.25 Y turn and +32 source Z
+under 9962. The world chart uses the existing 9036-eye origin, .35 scale
+and X reflection.
+
+Wall pairs retain their distinct selected Perlin coordinates, zero
+frequency axes and amplitudes. Reusing the 11158 values for 11162 changes
+its geometry and release order. The original 0–2 fan remains ordered,
+including the opposing normals at 11158 ranks 48/385 and 11162 rank 827.
+The stairs keep zero extrusion, .95 rear scaling and the coplanar edge
+strips, with outer and inverted ranks interleaved at each repeat. A closed
+field box or a single two-sided plane loses those surfaces. The source
+wall/stair UV controls keep the applicable grid scale, displaced-position
+projection and cube-side transforms. The Common renderer uses the study's
+untextured `wall_iron` and `concrete`. Original `m.walled.01` and
+`m.stairs.01` texture/bump shading remain open. The sample ships editable
+recipes and attribution. [Editable ordered-quad contract](../../docs/quad-fracture.md) ·
+[Original mesh operators](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genmesh.cpp#L3112-L3221) ·
+[Original release and draws](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genminmesh.cpp#L3778-L3876)
+
+The authored child has 2,331 logical objects and 4,661 tree nodes. It keeps
+ordinary Common shadows, three point lights, 120 steps, one sample and
+220 world units of ray length. This child explicitly sets its existing
+`max_pixel_iterations` policy to 34,899,729, the modeled charge for the
+stock and ordered-fracture paths together. All shared defaults and scene
+and geometry limits still apply. The model includes every possible
+candidate on the immutable fallback and measures no frame time. Authored
+FHD linked images, original materials, shake, post effects, playback and
+physical performance remain open.
+
 ## Remaining source groups and a production route
 
 The connected stock study covers the source interval [784,1136), including the explicit fade plateau. The appended retained-house slice extends the connected timeline to beat 1184 with the declared omissions above. The connected study also realizes the saturated portion of the independent fade through beat 1020; the independent fade's partial interval attenuates the stock greeting study in the display domain. This is not a percentage of complete fidelity. Treat the
@@ -994,7 +1044,7 @@ source-driven groups, not a cut-only sequence or an implied missing shot:
 | [1020,1036) | Hund base camera/street wordmark study added; camera shake, post, original city detail and corresponding reference proof pending. |
 | [1036,1056) | Second Hund base camera, moving city and fixed transit foreground added; original optical shake, luma-dependent grade, glare and capture proof remain open. |
 | [1056,1088) | Hund breakout with base lens, intact translating wordmark and 1,280 tapered pieces with seeded motion. Legacy texture, light, grade, glare and capture proof open. |
-| [1088,1136) | Source-remapped base camera, radial wall study and 640 tapered ground fragments with seeded motion. Other branches, texture, post and capture proof remain open. |
+| [1088,1136) | Source-remapped base camera, all four ordered radial wall/stair assemblies and 640 tapered ground fragments. Other branches, original materials, post effects and matched captures remain open. |
 | [1136,1184) | Actual retained red and clothing producers with 1,208 fragment receivers in the terminal child with sampled material 15704; other assemblies, camera shake, original material appearance and matched native reference comparison remain open. |
 | [1184,1248) | Remaining render-to-target, bridge and tumble work. |
 | [1248,1425) | Sunset and long descent, then explicit fade [1408,1424); verify the 1424–1425 tail from actual master rather than calling it another shot. |
