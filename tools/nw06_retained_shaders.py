@@ -652,14 +652,15 @@ def light_pixel(scene,index,receiver=0):
     else:
         c4=rotation(row["rotation_turns"])[2]
         illumination=v(mesh.unit(c4))
-    body="""
+    if row.get("shadow", True) is not False:
+        body="""
 float ShadowLoad(uint face,int2 pixel){
     if(face==0u)return Shadow0.Load(int3(pixel,0));if(face==1u)return Shadow1.Load(int3(pixel,0));
     if(face==2u)return Shadow2.Load(int3(pixel,0));if(face==3u)return Shadow3.Load(int3(pixel,0));
     if(face==4u)return Shadow4.Load(int3(pixel,0));return Shadow5.Load(int3(pixel,0));}
 """
-    body+=array("float3","Forward",(v(row[0]) for row in FACES))+array("float3","Up",(v(row[1]) for row in FACES))
-    body+=f"""float Visible(float3 world){{
+        body+=array("float3","Forward",(v(row[0]) for row in FACES))+array("float3","Up",(v(row[1]) for row in FACES))
+        body+=f"""float Visible(float3 world){{
     float3 p=world-{v(origin)},a=abs(p);uint axis=a.x>=a.y&&a.x>=a.z?0u:(a.y>=a.z?1u:2u);uint face=2u*axis+(p[axis]<0?1u:0u);
     float3 forward=Forward[face],up=Up[face],right=cross(up,forward);float z=dot(p,forward);
     if(z<{f(near)}||z>{f(far)})return 1.0;
@@ -669,11 +670,9 @@ float ShadowLoad(uint face,int2 pixel){
     int2 pixel=clamp(int2(floor(uv*512.0)),0,511);return depth<=ShadowLoad(face,pixel)+{f(scene.lights['shadow_bias'])}?1.0:0.0;
 }}
 """
-    shadow_bindings="".join(f"Texture2D<float> Shadow{i}:register(t{2+i});\n" for i in range(6))
-    visibility="Visible(i.world)"
-    if row.get("shadow", True) is False:
-        # Source6 keeps the existing owned shadow resources/draws. Only this
-        # light's pixel specialization omits their reads and uses visibility1.
+        shadow_bindings="".join(f"Texture2D<float> Shadow{i}:register(t{2+i});\n" for i in range(6))
+        visibility="Visible(i.world)"
+    else:
         body=""
         shadow_bindings=""
         visibility="1.0"

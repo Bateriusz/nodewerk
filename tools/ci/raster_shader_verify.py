@@ -92,6 +92,15 @@ def role_contract(entry, target, group, family):
             expected = (*original[:2], original[2]+".v6")
         elif entry in (image_entries - {"RetainedStaticCS"}) | {"RetainedStaticGroupCS"}:
             expected = ("cs_6_0", (64,1,1), retained.V6_INIT)
+    if family in retained.V7_FAMILIES:
+        original = ROLES.get(entry)
+        if entry in static_entries and original is not None:
+            expected = (*original[:2], original[2]+".v7")
+        elif entry in (image_entries - {"RetainedStaticCS"}) | {
+                "RetainedStaticGroupCS", "RetainedBoxCS", "RetainedSphereCS"}:
+            expected = ("cs_6_0", (64,1,1), retained.V7_INIT)
+        elif entry in {"RetainedOpaquePS", "RetainedAdditivePS"}:
+            expected = ("ps_6_0", (1,1,1), retained.V7_SURFACE)
     need(expected==(target,tuple(group),family),
          "unsupported entry, target, thread group or family")
     return entry.encode("ascii")

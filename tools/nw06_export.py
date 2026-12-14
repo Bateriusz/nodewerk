@@ -288,6 +288,11 @@ def _compile_raster_shaders(document, extent, *, dxc_executable, optimization,
                             allow_unpinned_dxc, allow_test_payloads, working_directory):
     raster=raster_backend(document)
     leaf=raster.lower_program(document,extent)
+    if any(p.type == "retained_draws_v7" for p in leaf.parameters):
+        # Direct output retains the ordinary 64 MiB common-profile limit.
+        # Linked-film lowering has its separate existing cue-buffer authority.
+        if any(r.resource_id == leaf.output_id and r.size_bytes > 64*1024*1024 for r in leaf.resources):
+            raise nw03.CompilerError("RDL7 direct output exceeds the existing 64 MiB buffer limit")
     binary=None if allow_test_payloads else nw03.resolve_dxc(dxc_executable)
     if not allow_test_payloads and not binary:
         raise nw03.CompilerError("procedural raster export requires offline DXC")

@@ -43,7 +43,8 @@ V3_OPERATORS = {
 }
 
 V4 = "4.0.0"
-V4_OPERATORS = {"nw.render.retained_passes": V2_OPERATORS["nw.render.retained_passes"]}
+V4_OPERATORS = {"nw.render.retained_passes": V2_OPERATORS["nw.render.retained_passes"],
+                "nw.mesh.assembly": OPERATORS["nw.mesh.assembly"]}
 
 
 V5 = "5.0.0"
@@ -71,9 +72,24 @@ V8_OPERATORS = {"nw.render.retained_passes": V2_OPERATORS["nw.render.retained_pa
 # The sampled renderer paired with the existing raw producer/receiver sidecars.
 V9 = "9.0.0"
 V9_OPERATORS = dict(V4_OPERATORS)
+V9_OPERATORS.pop("nw.mesh.assembly")
+
+# RDL7 explicitly adds procedural body/shell owners and ordered surfaces.
+V10 = "10.0.0"
+V10_OPERATORS = {"nw.render.retained_passes": (*V7_OPERATORS["nw.render.retained_passes"][:2], {
+    **V7_OPERATORS["nw.render.retained_passes"][2],
+    "body": ("mesh", "logical"), "shell": ("mesh", "logical"),
+    "texture_add": ("texture", "logical"), "texture_add_aux": ("texture", "logical"),
+    **{f"model_{i}": ("scene", "cpu") for i in range(8)}}, {
+    **V7_OPERATORS["nw.render.retained_passes"][3], "instances": "string", "screen_layers": "string"})}
+V10_OPTIONAL_INPUTS = {"nw.render.retained_passes": frozenset(
+    ("scene_translation", *(f"model_{i}" for i in range(8))))}
+V10_OPTIONAL_PARAMETERS = frozenset(("screen_layers",))
 
 
 def operator_specs(version):
+    if version == V10:
+        return V10_OPERATORS
     if version == V9:
         return V9_OPERATORS
     if version == V8:

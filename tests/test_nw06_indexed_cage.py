@@ -217,7 +217,7 @@ def test_linked_cage_record_budget_counts_reentry_before_dxc(tmp_path, monkeypat
     options = dict(dxc=None, cache_dir=None, optimization="O2", allow_unpinned_dxc=False, stage=tmp_path)
     overloaded = author_filter(400)
     assert len(raster.lower_program(graph).frame_body) + 1 == 2036
-    with pytest.raises(ValueError, match=r"linked indexed cage section FRAM has 4126 records, exceeding 4096"):
+    with pytest.raises(ValueError, match=r"linked indexed bank section FRAM has 4126 records, exceeding 4096"):
         whole.compile_whole(*overloaded, **options)
 
     legal = author_filter(397)

@@ -284,15 +284,21 @@ def test_actual_raster_source_has_closed_ownership_and_public_roundtrip():
 def test_multipart_ranges_linked_relocation_and_plan(monkeypatch):
     import nw05_schedule as schedule
     import nwp_raster as raster
+    import nwp_retained as retained
     from nwp_raster_multipart import TYPE, decode
 
     direct = raster_source_model("theta/wormhole.nwgraph")
     linked = theta_linked_model()
     banks = []
-    for model in (direct, linked):
+    for model, mixed in ((direct, False), (linked, True)):
         table = next(p for p in model.parameters if p.type == TYPE)
         rid, rows = decode(table.value)
-        proof = raster.parse_ownership(model)
+        assert retained.present(model) is mixed
+        retained_proof = retained.parse_ownership(model) if mixed else None
+        proof = raster.parse_ownership(model, retained_proof)
+        if retained_proof is not None:
+            assert retained_proof.banks and retained_proof.init_indices.isdisjoint(proof.init_indices)
+            assert retained_proof.shader_ids.isdisjoint(proof.shader_ids)
         assert len(proof.banks) == 1 and proof.banks[0].parts == rows
         assert rid == table.parameter_id and table.name == f"nw.buffer.init.{rid}"
         assert proof.part_table_ids == frozenset({rid}) and len(table.value) == 208

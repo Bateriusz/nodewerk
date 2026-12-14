@@ -193,6 +193,7 @@ def test_exact_windows_setup_and_consumer_paths_select_all_enrolled_only(monkeyp
         "tools/nw01/toolchain-sources.json", "tools/nw01/tool-version-identities.json",
         "tools/ci/portable_cache_key.py", "tools/ci/profile_command.py", "tools/ci/profiling.py",
         "tools/nw11_pe_dependencies.py", "tools/ci/cube_delivery.py", "tools/ci/whole_film_proof.py",
+        "tools/nwp_retained_v7.py",
     )
     for path in paths:
         assert (ROOT/path).is_file()
