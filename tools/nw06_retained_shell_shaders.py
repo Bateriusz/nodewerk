@@ -26,11 +26,13 @@ import nw06_retained_shell_wire as wire
 
 _BINDINGS = '''RWByteAddressBuffer Vertices:register(u0);
 RWBuffer<uint> Indices:register(u1);
-RWBuffer<float4> ShellInput:register(u2);
-RWBuffer<float4> ShellOutput:register(u3);
+RWByteAddressBuffer ShellInput:register(u2);
+RWByteAddressBuffer ShellOutput:register(u3);
 Buffer<uint> DrawTable:register(t8);
 Buffer<uint> ShellRecipe:register(t0);
 uint ShellAliases(){return ShellRecipe[16u+8u*(ShellRecipe[4u]-1u)+2u];}
+precise float4 ShellLoad(uint index){return asfloat(ShellInput.Load4(16u*index));}
+void ShellStore(uint index,float4 value){ShellOutput.Store4(16u*index,asuint(value));}
 '''
 
 
@@ -46,14 +48,14 @@ void RetainedV10ShellSeedCS(uint3 id:SV_DispatchThreadID){
         if(i<count)value=float4(asfloat(uint3(ShellSeed[at],ShellSeed[at+1u],ShellSeed[at+2u])),0);
         else value=float4(asfloat(uint2(ShellSeed[at+3u],ShellSeed[at+4u])),0,0);
     }
-    ShellOutput[i]=value;
+    ShellStore(i,value);
 }
 '''
 
 
 _STENCIL = '''
 precise float4 ShellRead(uint row,uint index,uint plane){
-    return ShellInput[ShellRecipe[row+2u+index]+plane];
+    return ShellLoad(ShellRecipe[row+2u+index]+plane);
 }
 precise float4 ShellFace(uint row,uint first,uint plane){
     precise float4 sum=0;
@@ -98,7 +100,7 @@ void RetainedV10ShellStep{level}CS(uint3 id:SV_DispatchThreadID){{
     uint plane=i<count?0u:ShellAliases(),alias=i%count;
     uint first=ShellRecipe[directory+(i<count?4u:5u)];
     uint row=ShellRecipe[11u]+24u*(first+alias);
-    ShellOutput[plane+alias]=ShellStencil(row,plane);
+    ShellStore(plane+alias,ShellStencil(row,plane));
 }}
 '''
 
@@ -106,7 +108,7 @@ void RetainedV10ShellStep{level}CS(uint3 id:SV_DispatchThreadID){{
 def emit():
     return _BINDINGS+'''
 precise float3 ShellPosition(uint alias){
-    precise float3 first=ShellInput[alias].xyz*asfloat(ShellRecipe[8u]);
+    precise float3 first=ShellLoad(alias).xyz*asfloat(ShellRecipe[8u]);
     return first*asfloat(ShellRecipe[9u]);
 }
 [numthreads(64,1,1)]
@@ -122,7 +124,7 @@ void RetainedV10ShellEmitCS(uint3 id:SV_DispatchThreadID){
     precise float normalSquare=dot(crossValue,crossValue);
     precise float3 normal=crossValue*rsqrt(normalSquare);
     precise float3 position=lane==0u?a:(lane==1u?b:c);
-    precise float2 uv=ShellInput[ShellAliases()+aliases[lane]].xy;
+    precise float2 uv=ShellLoad(ShellAliases()+aliases[lane]).xy;
     uint destination=DrawTable[row+3u]+i,at=32u*destination;
     Vertices.Store3(at,asuint(position));Vertices.Store3(at+12u,asuint(normal));
     Vertices.Store2(at+24u,asuint(uv));Indices[destination]=destination;
