@@ -102,10 +102,10 @@
           "if": { "properties": { "operator_version": { "const": "3.0.0" } } },
           "then": { "properties": { "operator_id": { "enum": ["nw.render.retained_passes", "nw.texture.render_once", "nw.scene.affine", "nw.light.directional", "nw.mesh.assembly"] } } }
         }, {
-          "if": { "properties": { "operator_version": { "enum": ["4.0.0", "5.0.0"] } } },
+          "if": { "properties": { "operator_version": { "enum": ["4.0.0", "5.0.0", "6.0.0"] } } },
           "then": { "properties": { "operator_id": { "enum": ["nw.render.retained_passes", "nw.render.raster_passes"] } } }
         }, {
-          "if": { "properties": { "operator_version": { "enum": ["6.0.0", "7.0.0", "8.0.0", "9.0.0"] } } },
+          "if": { "properties": { "operator_version": { "enum": ["7.0.0", "8.0.0", "9.0.0"] } } },
           "then": { "properties": { "operator_id": { "const": "nw.render.retained_passes" } } }
         }],
         "additionalProperties": true

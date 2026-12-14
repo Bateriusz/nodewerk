@@ -1865,7 +1865,7 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
     }
     for (const SemanticVersion version : {SemanticVersion{1, 0, 0}, SemanticVersion{2, 0, 0},
                                          SemanticVersion{3, 0, 0}, SemanticVersion{4, 0, 0},
-                                         SemanticVersion{5, 0, 0}}) {
+                                         SemanticVersion{5, 0, 0}, SemanticVersion{6, 0, 0}}) {
         OperatorSchema schema = BaseOperator(
             "nw.render.raster_passes", OperatorKind::GpuPass,
             "Closed indexed LDR raster passes with explicit generated inputs",
@@ -1880,7 +1880,9 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
         if (version != SemanticVersion{1, 0, 0}) {
             schema.inputs.push_back(Port("light_aux", LogicalType::Light, Residency::Cpu));
         }
-        if (version == SemanticVersion{4, 0, 0} || version == SemanticVersion{5, 0, 0}) {
+        const bool grouped = version == SemanticVersion{4, 0, 0} ||
+            version == SemanticVersion{5, 0, 0} || version == SemanticVersion{6, 0, 0};
+        if (grouped) {
             schema.inputs.push_back(ResourcePort("mesh_aux", LogicalType::MeshRecipe, Residency::Gpu, MeshDescriptor()));
             schema.inputs.push_back(Port("scene_aux", LogicalType::SceneTable, Residency::Gpu));
             schema.inputs.push_back(Port("material_aux", LogicalType::Material, Residency::Cpu));
@@ -1893,7 +1895,7 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
             OptionalAuthoredParam(StringParam("screen_layers", ""))};
         if (version == SemanticVersion{3, 0, 0}) {
             schema.params.push_back(RequiredParam(StringParam("rgb_filter", "")));
-        } else if (version == SemanticVersion{4, 0, 0} || version == SemanticVersion{5, 0, 0}) {
+        } else if (grouped) {
             schema.params.push_back(OptionalAuthoredParam(StringParam("rgb_filter", "")));
         }
         schema.produces_resource = true;
@@ -4307,11 +4309,13 @@ ParseResult ParseGraphText(std::string_view text,
             }
             if (node.operator_id == "nw.render.raster_passes" &&
                 (node.operator_version == SemanticVersion{3, 0, 0} || node.operator_version == SemanticVersion{4, 0, 0} ||
-                 node.operator_version == SemanticVersion{5, 0, 0}) &&
+                 node.operator_version == SemanticVersion{5, 0, 0} || node.operator_version == SemanticVersion{6, 0, 0}) &&
                 spec->type == ParamType::String && values.size() != 1u) {
                 result.diagnostics.push_back(MakeDiagnostic(
                     DiagnosticCode::InvalidParameterType,
-                    "raster v3 parameter '" + spec->id + "' requires exactly one string value",
+                    (node.operator_version == SemanticVersion{6, 0, 0}
+                        ? "raster v6 parameter '" : "raster v3 parameter '") +
+                        spec->id + "' requires exactly one string value",
                     source));
                 if (line_end == std::string_view::npos) break;
                 continue;
@@ -5491,7 +5495,9 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
         ValidateResourceBounds(node, *schema, diagnostics);
 
         std::set<std::string> seen_input_ports;
-        std::set<std::string> raster_light_classes;
+        std::set<std::string> raster_light_bindings;
+        const bool two_point_raster = node.operator_id == "nw.render.raster_passes" &&
+            node.operator_version == SemanticVersion{6, 0, 0};
         for (const auto& input : node.inputs) {
             DiagnosticSource source;
             source.node_id = node.id;
@@ -5683,12 +5689,18 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
                     (input.port == "light" || input.port == "light_aux");
                 std::string light_error;
                 if (raster_port) {
-                    if (!(point_v1 || (raster_mixed && directional_v2) ||
+                    if (two_point_raster) {
+                        if (!point_v2) {
+                            light_error = "raster v6 requires a point@2.0.0 producer";
+                        } else if (!raster_light_bindings.insert(source_node.id).second) {
+                            light_error = "raster v6 requires distinct point producers";
+                        }
+                    } else if (!(point_v1 || (raster_mixed && directional_v2) ||
                           (grouped_raster && (point_v2 || directional_v3)))) {
                         light_error = grouped_raster ? raster_label + " light port requires point v1/v2 or directional v2/v3" : raster_mixed
                             ? raster_label + " light ports require point@1.0.0 or directional@2.0.0"
                             : "raster v1 light port requires point@1.0.0";
-                    } else if (!raster_light_classes.insert(source_node.operator_id).second) {
+                    } else if (!raster_light_bindings.insert(source_node.operator_id).second) {
                         light_error = raster_label + " light ports require complementary point and directional classes";
                     }
                 } else if (point_v2 || directional_v3) {
@@ -5783,13 +5795,26 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
                 diagnostics.push_back(std::move(diagnostic));
             }
         }
+        if (two_point_raster && raster_light_bindings.size() == 2u) {
+            for (const auto& light : document.nodes) {
+                if ((light.operator_id == "nw.light.point" || light.operator_id == "nw.light.directional") &&
+                    raster_light_bindings.count(light.id) == 0u) {
+                    DiagnosticSource source;
+                    source.node_id = light.id;
+                    source.operator_id = light.operator_id;
+                    diagnostics.push_back(MakeDiagnostic(
+                        DiagnosticCode::PortTypeMismatch, "raster v6 contains an unowned light producer", source));
+                }
+            }
+        }
         for (const auto& port : schema->inputs) {
             // Legacy authored films can opt in to a distinct coda. The score endpoint
             // alone is sufficient for a normal full-length film.
             if (schema->id == "nw.film.compose" && port.id == "coda") continue;
             if (schema->id == "nw.material.raster_pass" && port.id == "previous") continue;
             if (schema->id == "nw.render.raster_passes" &&
-                schema->version != SemanticVersion{1, 0, 0} && port.id == "light_aux") continue;
+                schema->version != SemanticVersion{1, 0, 0} && schema->version != SemanticVersion{6, 0, 0} &&
+                port.id == "light_aux") continue;
             if (schema->id == "nw.render.retained_passes" &&
                 schema->version != SemanticVersion{7, 0, 0} &&
                 (port.id == "texture_aux" || port.id == "mesh_aux")) continue;
@@ -5812,7 +5837,7 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
         }
     }
 
-    // The cage is an immutable IA source only for the primary v5 mesh.
+    // The cage is an immutable IA source only for the indexed raster primary.
     // The ordinary procedural compiler validates the nested recipe.
     auto mesh_input = [&](const NodeDefinition* consumer, std::string_view port) -> const NodeDefinition* {
         if (consumer) for (const auto& edge : consumer->inputs) if (edge.port == port && edge.source_port == "out") {
@@ -5822,13 +5847,13 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
         return nullptr;
     };
     for (const auto& node : document.nodes) {
-        const bool v5 = node.operator_id == "nw.render.raster_passes" &&
-            node.operator_version == SemanticVersion{5, 0, 0};
+        const bool indexed_raster = node.operator_id == "nw.render.raster_passes" &&
+            (node.operator_version == SemanticVersion{5, 0, 0} || node.operator_version == SemanticVersion{6, 0, 0});
         auto is = [](const NodeDefinition* value, std::string_view id) {
             return value && value->operator_id == id && value->operator_version == SemanticVersion{1, 0, 0};
         };
         bool valid = true;
-        if (v5) {
+        if (indexed_raster) {
             const auto primary = mesh_input(&node, "mesh");
             const auto room = mesh_input(&node, "mesh_aux");
             const auto smooth = mesh_input(room, "mesh");
@@ -5843,7 +5868,7 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
                 valid &= is(&node, "nw.residency.generate_mesh") && input.port == "mesh";
             } else if (is(upstream, "nw.residency.generate_mesh") &&
                        is(mesh_input(upstream, "mesh"), "nw.mesh.indexed_cage")) {
-                valid &= v5 && input.port == "mesh";
+                valid &= indexed_raster && input.port == "mesh";
             }
         }
         if (!valid) {
@@ -5851,7 +5876,9 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
             source.node_id = node.id;
             source.operator_id = node.operator_id;
             diagnostics.push_back(MakeDiagnostic(DiagnosticCode::PortTypeMismatch,
-                "raster v5 requires a generated indexed cage and a generated subdivided box", source));
+                node.operator_version == SemanticVersion{6, 0, 0}
+                    ? "raster v6 requires a generated indexed cage and a generated subdivided box"
+                    : "raster v5 requires a generated indexed cage and a generated subdivided box", source));
         }
     }
 

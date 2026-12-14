@@ -1108,6 +1108,7 @@ def normalise_nw06_settings(settings: dict[str, str]) -> dict[str, str]:
 _NATIVE_PARAMETER_LEXERS = {
     ("nw.light.directional", "2.0.0"): "directional v2 parameter",
     ("nw.render.raster_passes", "3.0.0"): "raster v3 parameter",
+    ("nw.render.raster_passes", "6.0.0"): "raster v6 parameter",
     ("nw.scene.affine", "2.0.0"): "affine v2 parameter",
     ("nw.render.retained_passes", "5.0.0"): "retained v5 parameter",
     ("nw.render.retained_passes", "7.0.0"): "retained v7 parameter",

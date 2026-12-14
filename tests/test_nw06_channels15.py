@@ -32,13 +32,17 @@ def test_operator_schema_admits_v2_only_for_channels15():
     other["operator_version"] = "2.0.0"
     with pytest.raises(SchemaValidationError, match="1.0.0"):
         validate_instance(changed, schema)
-    # Grouped raster uses directional v3 and raster passes v4 or v5.
+    # Grouped raster uses directional v3 and raster passes v4 through v6.
     for operator, versions, rejected in (
         ("nw.light.directional", ["2.0.0", "3.0.0"], ("4.0.0", "5.0.0")),
-        ("nw.render.raster_passes", ["1.0.0", "2.0.0", "4.0.0", "5.0.0"], ("3.0.0", "6.0.0")),
+        ("nw.render.raster_passes", ["1.0.0", "2.0.0", "4.0.0", "5.0.0", "6.0.0"], ("3.0.0", "7.0.0")),
     ):
         declared = [row for row in contracts["operators"] if row["operator_id"] == operator]
         assert sorted(row["operator_version"] for row in declared) == versions
+        if operator == "nw.render.raster_passes":
+            v6 = next(row for row in declared if row["operator_version"] == "6.0.0")
+            assert {row["port"]: row.get("optional", False) for row in v6["inputs"] if row["logical_type"] == "light"} == {
+                "light": False, "light_aux": False}
         for version in rejected:
             changed = deepcopy(contracts)
             other = next(row for row in changed["operators"] if row["operator_id"] == operator)
