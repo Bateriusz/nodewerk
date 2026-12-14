@@ -81,9 +81,10 @@ class Unsupported(Exception):
 
 class Snapshot:
     """Typed, ordered, length-delimited full inputs; no digest-only key."""
-    def __init__(self):
+    def __init__(self, *, prototype_tables=None):
         self.data = bytearray()
         self.active = set()
+        self.prototype_tables = prototype_tables
 
     def add(self, raw):
         if len(self.data)+len(raw) > MAX_BYTES:
@@ -94,6 +95,26 @@ class Snapshot:
         if not 0 <= count <= MAX_BYTES:
             raise Unsupported()
         self.add(_Q.pack(count))
+
+    def prototype_rows(self, rows, depth):
+        # A table row and its words consume two levels in the generic encoding.
+        if (depth > 62 or type(rows) is not tuple or not 0 < len(rows) <= 16_384
+                or type(rows[0]) is not tuple or not 1 <= len(rows[0]) <= 4):
+            return False
+        width = len(rows[0])
+        words = []
+        for row in rows:
+            if (type(row) is not tuple or len(row) != width
+                    or any(type(word) is not int or not 0 <= word <= 0xffffffff for word in row)):
+                return False
+            words.extend(row)
+        self.add(b'w')
+        self.size(len(rows))
+        self.size(width)
+        if len(self.data) + _I.size*len(words) > MAX_BYTES:
+            raise Unsupported()
+        self.add(struct.pack(f'<{len(words)}I', *words))
+        return True
 
     def value(self, value, depth=0):
         if depth > 64:
@@ -136,7 +157,9 @@ class Snapshot:
                 self.add({tuple:b'(', list:b'[', dict:b'{'}[kind]); self.size(len(value))
                 for item in (value.items() if kind is dict else value):
                     if kind is dict:
-                        self.value(item[0], depth+1); self.value(item[1], depth+1)
+                        self.value(item[0], depth+1)
+                        if value is not self.prototype_tables or not self.prototype_rows(item[1], depth+1):
+                            self.value(item[1], depth+1)
                     else:
                         self.value(item, depth+1)
             finally:
@@ -145,9 +168,9 @@ class Snapshot:
             raise Unsupported()
 
 
-def snapshot(value):
+def snapshot(value, *, prototype_tables=None):
     try:
-        builder = Snapshot(); builder.value(value)
+        builder = Snapshot(prototype_tables=prototype_tables); builder.value(value)
         return bytes(builder.data)
     except (Unsupported, UnicodeError, RecursionError, OverflowError, ValueError, TypeError, AttributeError, struct.error):
         return None
@@ -354,7 +377,8 @@ class Reuse:
             try:
                 bound = signature.bind(*args, **kwargs)
                 values = tuple(bound.arguments.values())
-                key = snapshot((name, values))
+                prototype_tables = values[1] if name == 'prototype_evaluate' and len(values) == 3 else None
+                key = snapshot((name, values), prototype_tables=prototype_tables)
                 if key is not None and name == 'static_group':
                     tables, = values
                     sections = recipe.wire.SECTIONS[recipe.wire.STATIC_GROUP]
@@ -377,7 +401,7 @@ class Reuse:
                 raise
             count['computations'] += 1
             self.guard()
-            current = snapshot((name, values)) if key is not None else None
+            current = snapshot((name, values), prototype_tables=prototype_tables) if key is not None else None
             packed = pack_result(name, result) if key is not None and current == key else None
             if key is not None and current == key and packed is not None and len(self.cache) < MAX_ENTRIES:
                 candidate = dict(self.cache); candidate[key] = packed

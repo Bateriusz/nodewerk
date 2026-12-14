@@ -88,6 +88,86 @@ def test_raw_table_words_and_cap_ring_order_are_complete_inputs():
         calls=4, computations=3, hits=1, failures=0, bypasses=0, stored=3)
 
 
+def test_packed_prototype_rows_retain_word_shape_order_and_table_scope():
+    rows = ((0, 0xffffffff), (1, 0x80000000))
+    packed = memo.Snapshot()
+    assert packed.prototype_rows(rows, 62)
+    assert packed.data == b'w' + struct.pack('<QQ4I', 2, 2, 0, 0xffffffff, 1, 0x80000000)
+    tables = {'A': rows, 'B': ((0,),)}
+    values = (tables, rows)
+    key = memo.snapshot(values, prototype_tables=tables)
+    assert key.endswith(memo.snapshot(rows))
+    assert key != memo.snapshot(values)
+    copied = deepcopy(tables)
+    assert key == memo.snapshot((copied, rows), prototype_tables=copied)
+    variants = [dict(reversed(list(tables.items()))),
+                dict(tables, A=((0, 0xffffffff, 1, 0x80000000),)),
+                dict(tables, A=tuple(reversed(rows))), dict(tables, A=rows[:-1]),
+                dict(tables, A=((0, 0xffffffff), (1, 0x7fffffff)))]
+    keys = [memo.snapshot((variant, rows), prototype_tables=variant) for variant in variants]
+    assert len(set(keys + [key])) == len(keys)+1
+
+
+def test_nonpacked_rows_use_exact_generic_snapshot():
+    class IntegerSubclass(int):
+        pass
+
+    class TupleSubclass(tuple):
+        pass
+
+    for rows in ((), ((-1,),), ((0x100000000,),), ((True,),), ((1.,),),
+                 ((IntegerSubclass(1),),), (TupleSubclass((1,)),), TupleSubclass(((1,),)),
+                 ((1,), (2, 3)), ((1, 2, 3, 4, 5),), ((1,),)*16_385,
+                 [[1]], ([1],), (memoryview(bytearray(4)).toreadonly(),)):
+        builder = memo.Snapshot()
+        assert not builder.prototype_rows(rows, 0) and builder.data == b''
+        tables = {'A': rows}
+        assert memo.snapshot(tables, prototype_tables=tables) == memo.snapshot(tables)
+    assert not memo.Snapshot().prototype_rows(((1,),), 63)
+
+
+def test_packed_rows_obey_byte_limit_before_packing(monkeypatch):
+    monkeypatch.setattr(memo, 'MAX_BYTES', 45)
+    original = struct.pack
+
+    def bounded(format_, *values):
+        assert format_ != '<4I', 'packing must not allocate a row that exceeds the byte bound'
+        return original(format_, *values)
+
+    monkeypatch.setattr(struct, 'pack', bounded)
+    tables = {'A': ((1, 2, 3, 4),)}
+    assert memo.snapshot(tables, prototype_tables=tables) is None
+    tables['A'] = ((1,),)
+    assert memo.snapshot(tables, prototype_tables=tables) is not None
+
+
+@pytest.mark.parametrize('mutable_row', [False, True])
+def test_prototype_table_mutation_cannot_populate_a_prior_key(monkeypatch, mutable_row):
+    spec = sphere(); tables, _, rings = prototype._tables(spec)
+    original = prototype._evaluate
+
+    def mutating(spec, tables, rings):
+        result = original(spec, tables, rings)
+        row, = tables['Control']
+        if mutable_row:
+            row[1] ^= 1
+        else:
+            tables['Control'] = ((row[0], row[1]^1, *row[2:]),)
+        return result
+
+    monkeypatch.setattr(prototype, '_evaluate', mutating)
+    if mutable_row:
+        shared = list(tables['Control'][0])
+        tables['Control'] = (shared,)
+    with memo.Reuse(ROOT, IDENTITY) as reuse:
+        first = prototype._evaluate(spec, tables, rings)
+        if mutable_row:
+            assert tables['Control'][0] is shared
+        assert prototype._evaluate(spec, tables, rings) == first
+    assert reuse.receipt()['boundaries']['prototype_evaluate'] == dict(
+        calls=2, computations=2, hits=0, failures=0, bypasses=2, stored=0)
+
+
 def test_raw_signed_subnormal_uv_and_public_owner_canonical_checks_remain_live():
     negative = sphere(27,20,uv_scale=4,uv_offset=(-math.ldexp(1.,-149),.125,-.125))
     positive = replace(negative,uv_offset=(math.ldexp(1.,-149),.125,-.125))
