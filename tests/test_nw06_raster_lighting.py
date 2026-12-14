@@ -5,6 +5,7 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import re
 import shutil
 import struct
 import subprocess
@@ -586,6 +587,38 @@ def test_grouped_v6_certifies_continuous_room_distance_for_each_point():
         document.nodes[light].params["position"] = ["2.25", ".5", "-.5"]
         with pytest.raises(ValueError, match=rf"{port}: continuous vertex distance below 1/8"):
             raster.read(document)
+
+
+def test_grouped_v6_emits_independent_inclusive_point_distance_gates():
+    few = (15, 16, 17, 511, 512, 513)
+    squared = tuple((numerator / 256) ** 2 for numerator in few)
+    expected = ((False, True, True, True, True, False),
+                (False, True, True, True, True, True))
+    packed_float = r"asfloat\(0x([0-9a-f]{8})u\)"
+
+    def check_gates(gates, selected):
+        assert len(gates) == 2
+        for slot, (lower, upper) in enumerate(gates):
+            lo, hi = (struct.unpack("<f", struct.pack("<I", int(word, 16)))[0] for word in (lower, upper))
+            assert (lo, hi) == (2**-8, 4 if slot == selected else 64)
+            assert tuple(lo <= value <= hi for value in squared) == expected[slot != selected]
+
+    for selected, name in enumerate(("light", "light_b")):
+        document = two_point_document()
+        document.nodes[name].params["range"] = ["2"]
+        scene = raster.read(document)
+        leaf = raster.lower_program(document)
+        primary, room = (row.generated.hlsl for row in leaf.shaders if row.generated.target == "vs_6_0")
+        for hlsl in (primary, room):
+            assert hlsl.index(shaders.v(scene.light["position"])) < hlsl.index(shaders.v(scene.light_aux["position"]))
+        check_gates(re.findall(rf"if\(distance2>={packed_float}&&distance2<={packed_float}\)", primary), selected)
+        room_gates = []
+        for suffix in ("", "Aux"):
+            lower = re.search(rf"bool validLight{suffix}=.*&&distance2{suffix}>={packed_float};", room)
+            upper = re.search(rf"float inRange{suffix}=validLight{suffix}&&distance2{suffix}<={packed_float}\?", room)
+            assert lower and upper
+            room_gates.append((lower[1], upper[1]))
+        check_gates(room_gates, selected)
 
 
 def test_version_and_source_boundaries_are_explicit():
