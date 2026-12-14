@@ -31,7 +31,7 @@ from solid_surface_shader_verify import SolidSurfaceReplay, shared_replay_archiv
 from start004_focused import digest_environment
 
 ROOT, HERE = controls.ROOT, Path(__file__).resolve()
-SELECTOR = "tests/pr_focused/start003_actor_native.py::test_start003_actor_windows"
+SELECTOR = "tests/pr_focused/start003_actor_observation.py::test_start003_actor_windows"
 ROLE = "focused-start003-actor.v1"
 EXTRA_INPUTS = ("samples/candytron", SELECTOR.split("::")[0])
 PREFLIGHT_SECONDS = SETUP_SECONDS = 150
