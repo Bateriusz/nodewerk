@@ -27,7 +27,8 @@ def node_values(node):
     if node.operator_id not in specs:
         fail(node.node_id, "unsupported retained operator version")
     output, residency, _, spec = specs[node.operator_id]
-    optional = contract.V10_OPTIONAL_PARAMETERS if node.version == contract.V10 else frozenset()
+    optional = (contract.V12_OPTIONAL_PARAMETERS if node.version == contract.V12 else
+                contract.V10_OPTIONAL_PARAMETERS if node.version == contract.V10 else frozenset())
     object_exact(node.params, tuple(key for key in spec if key not in optional or key in node.params), node.node_id)
     if node.residency != residency: fail(node.node_id, "incorrect typed residency")
     if node.operator_id in contract.INITIALIZATION_ONLY and node.frequency != "initialization":
@@ -41,7 +42,7 @@ def node_values(node):
         if typ in ("enum", "string"):
             if len(raw) != 1: fail(key, "expected one quoted value")
             result[key] = raw[0]
-        elif node.version in (contract.V5, contract.V6, contract.V7, contract.V10, contract.V11):
+        elif node.version in (contract.V5, contract.V6, contract.V7, contract.V10, contract.V11, contract.V12):
             # These source versions follow the native Vec2 / Int readers.
             # Quoted whitespace cannot become extra vector components, and
             # a scalar never splits commas. Leave legacy version spelling intact.
@@ -372,6 +373,9 @@ def read(document, *, _sampled=False):
     render_node=nodes.get(render_port[0]) if render_port else None
     if render_node is None or render_node.operator_id not in contract.RENDER_OPERATORS:
         fail("closure", "Present needs the retained renderer")
+    if render_node.version == contract.V12:
+        import nw06_retained_composition
+        return nw06_retained_composition.read(document)
     if render_node.version == contract.V10:
         import nw06_retained_surfaces
         return nw06_retained_surfaces.read(document)
@@ -509,6 +513,9 @@ def read(document, *, _sampled=False):
 def lower_program(document, extent=None):
     """Ordinary relocatable INIT producer and stateless FRAME receiver leaf."""
     scene=read(document)
+    if scene.version == 8:
+        import nw06_retained_composition_program
+        return nw06_retained_composition_program.lower(document, scene, extent)
     if scene.version == 7:
         import nw06_retained_surfaces
         return nw06_retained_surfaces.lower_program(document, scene, extent)
