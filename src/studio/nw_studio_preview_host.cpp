@@ -26,7 +26,6 @@
 #include "audio/wasapi_output.h"
 
 #include <cerrno>
-#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -159,9 +158,7 @@ bool ParseArgs(int argc, char** argv, Options* options) {
              !options->capture_dir.empty() && !options->stats_path.empty())) &&
            (!options->observe_retained_geometry ||
             (options->headless && options->session && options->validation &&
-             options->allow_software_adapter &&
-             ((options->width == 48u && options->height == 27u) ||
-              (options->width == 1920u && options->height == 1080u)) &&
+             options->allow_software_adapter && options->width == 48u && options->height == 27u &&
              options->tick == 0u && !options->capture_dir.empty() && !options->stats_path.empty() &&
              !options->profile_gpu_stages && !options->observe_native_failure &&
              options->offline_frame_wait_ms == 0u));
@@ -463,24 +460,9 @@ bool CaptureRetainedInit(nw::player::PackagePlayer* player, const std::string& d
     return true;
 }
 
-bool CaptureCompositionInit(nw::player::PackagePlayer* player, const std::string& directory) {
-    constexpr const char* names[] = {"table", "vertices", "indices"};
-    using Role = nw::player::PackagePlayer::CompositionProofResource;
-    for (std::size_t owner = 0u; owner < player->compositionProofOwners(); ++owner) {
-        for (std::size_t i = 0u; i < std::size(names); ++i) {
-            std::vector<std::uint8_t> bytes;
-            const auto code = player->readbackCompositionProofInit(owner, static_cast<Role>(i), &bytes);
-            const std::string path = directory + "/owner_" + std::to_string(owner) + "_" + names[i] + ".bin";
-            if (code != nw::player::ExitCode::Success || !WriteReadback(path, bytes)) return false;
-        }
-    }
-    return true;
-}
-
-int RunSession(const Options& options, nw::player::PackagePlayer* player, double startup_ms) {
+int RunSession(const Options& options, nw::player::PackagePlayer* player) {
     std::uint64_t session_renders = 0u;
     bool retained_init_captured = false;
-    const std::size_t composition_owners = player->compositionProofOwners();
     if (!EnsureDirectory(options.capture_dir)) {
         return 1;
     }
@@ -500,24 +482,9 @@ int RunSession(const Options& options, nw::player::PackagePlayer* player, double
         }
         if (options.observe_retained_geometry) {
             if (command == "retained-init" && !retained_init_captured && session_renders == 0u) {
-                retained_init_captured = composition_owners == 0u
-                    ? CaptureRetainedInit(player, options.capture_dir)
-                    : CaptureCompositionInit(player, options.capture_dir);
-                if (composition_owners != 0u && retained_init_captured) {
-                    const auto& timing = player->compositionProofTimings();
-                    std::printf("{\"event\":\"retained-init\",\"ok\":true,"
-                                "\"owners\":%zu,\"startup_ms\":%.9f,\"init_ms\":%.9f,"
-                                "\"compute_creations\":%u,\"graphics_creations\":%u,"
-                                "\"compute_creation_ms\":%.9f,\"graphics_creation_ms\":%.9f,"
-                                "\"retired_init_dispatches\":%u}\n",
-                                composition_owners, startup_ms, timing.initialization_ms,
-                                timing.compute_creations,timing.graphics_creations,
-                                timing.compute_creation_ms,timing.graphics_creation_ms,
-                                timing.retired_init_dispatches);
-                } else {
-                    std::printf("{\"event\":\"retained-init\",\"ok\":%s}\n",
-                                retained_init_captured ? "true" : "false");
-                }
+                retained_init_captured = CaptureRetainedInit(player, options.capture_dir);
+                std::printf("{\"event\":\"retained-init\",\"ok\":%s}\n",
+                            retained_init_captured ? "true" : "false");
                 std::fflush(stdout);
                 if (!retained_init_captured) break;
                 continue;
@@ -717,14 +684,8 @@ int RunSession(const Options& options, nw::player::PackagePlayer* player, double
             continue;
         }
         constexpr std::uint64_t retained_ticks[] = {0u, 634587u, 705096u, 0u};
-        constexpr std::uint64_t composition_linked_ticks[] = {800u, 2400u, 4000u};
-        const bool observed_tick_valid = composition_owners == 2u
-            ? session_renders < std::size(composition_linked_ticks) && tick == composition_linked_ticks[session_renders]
-            : (composition_owners == 1u
-                ? ((session_renders == 0u && (tick == 0u || tick == 800u)) ||
-                   (session_renders == 1u && player->last_tick() == 0u && tick == 800u))
-                : session_renders < std::size(retained_ticks) && tick == retained_ticks[session_renders]);
-        if (options.observe_retained_geometry && !observed_tick_valid) {
+        if (options.observe_retained_geometry &&
+            (session_renders >= std::size(retained_ticks) || tick != retained_ticks[session_renders])) {
             std::printf("{\"event\":\"error\",\"message\":\"invalid retained observation tick\"}\n");
             std::fflush(stdout);
             continue;
@@ -784,16 +745,10 @@ int RunSession(const Options& options, nw::player::PackagePlayer* player, double
             continue;
         }
         const bool captured = CaptureFrame(player, options.capture_dir, tick);
-        bool diagnostic_captured = true;
-        if (composition_owners != 0u) {
-            std::vector<std::uint8_t> pixel;
-            diagnostic_captured = player->readbackCompositionProofAlpha(&pixel) == nw::player::ExitCode::Success &&
-                pixel.size() == 4u && WriteReadback(options.capture_dir + "/pre_output_" + std::to_string(tick) + ".rgba8", pixel);
-        } else if (options.observe_retained_geometry) {
-            diagnostic_captured = CaptureRetainedRole(player, RetainedRole::Poses, options.capture_dir + "/pose_" +
-                                                      std::to_string(session_renders - 1u) + ".bin");
-        }
-        if (!diagnostic_captured) std::fputs("retained frame diagnostic readback failed\n", stderr);
+        const bool pose_captured = !options.observe_retained_geometry ||
+            CaptureRetainedRole(player, RetainedRole::Poses, options.capture_dir + "/pose_" +
+                                std::to_string(session_renders - 1u) + ".bin");
+        if (!pose_captured) std::fputs("retained frame pose readback failed\n", stderr);
         const TimingSnapshot timing = CaptureTimings(*player);
         const bool stats_ok =
             WriteStats(options, *player, player->allocation_stats(),
@@ -802,7 +757,7 @@ int RunSession(const Options& options, nw::player::PackagePlayer* player, double
         std::printf(
             "{\"event\":\"rendered\",\"ok\":%s,\"tick\":%llu,"
             "\"capture\":%s,\"stats\":%s,\"exit_code\":0}\n",
-            (captured && diagnostic_captured && stats_ok) ? "true" : "false",
+            (captured && pose_captured && stats_ok) ? "true" : "false",
             static_cast<unsigned long long>(tick),
             captured ? "true" : "false", stats_ok ? "true" : "false");
         std::fflush(stdout);
@@ -847,12 +802,8 @@ int main(int argc, char** argv) {
     // realizations and to guarantee that readback never races presentation.
     config.wait_for_gpu_each_frame = true;
     nw::player::PackagePlayer player(config);
-    const bool measure_composition = options.observe_retained_geometry && options.width == 1920u;
-    const auto startup_begin = measure_composition ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     const nw::player::ExitCode initialized =
         player.initializeFromFile(options.package_path.c_str());
-    const double startup_ms = measure_composition ? std::chrono::duration<double, std::milli>(
-        std::chrono::steady_clock::now() - startup_begin).count() : 0.0;
     if (initialized != nw::player::ExitCode::Success) {
         if (report_capture_fence_timeout && initialized == nw::player::ExitCode::ExecutionFenceTimeout) {
             std::fputs("NW_STUDIO_CAPTURE_FENCE_TIMEOUT=initialize\n", stderr);
@@ -869,7 +820,7 @@ int main(int argc, char** argv) {
         return static_cast<int>(initialized);
     }
     if (options.session) {
-        return RunSession(options, &player, startup_ms);
+        return RunSession(options, &player);
     }
     const nw::player::ExitCode rendered = player.renderAtTick(options.tick);
     if (rendered != nw::player::ExitCode::Success) {
