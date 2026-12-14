@@ -28,11 +28,22 @@ procedurally. `inverted`, `outer` and `reflect_x` select ordered winding and
 the uniform-scale world chart. Attach the recipe to a graph with an ordinary
 stock field to retain ordinary film field and material ownership.
 
+Composed placement controls must fit the packed coefficient domain of
+65,536 in magnitude. The check runs on the rounded composed matrices,
+including each selected UV sequence, during admission and Studio preflight.
+
 NFS version 5 owns an NQF1 tail of group, placement and rank spans. Each
 prepared rank has 24 position, normal and UV slots. Preparation computes
 its padded world extrema from those same positions. Refit reduces the
 prepared leaves along the existing balanced preorder tree. The immutable
-swept hierarchy covers the admitted interval independently. The sample
+swept hierarchy covers the admitted interval independently. Both package
+readers regenerate canonical rank and corner order, including the declared
+inversion, and verify exact alias ownership. Each immutable fracture leaf
+must enclose the sweep regenerated from the packed controls. The readers
+use the final packed shot endpoint as the maximum fracture action tick.
+Fracture preparation clamps its action to that same endpoint. An ordinary
+authored action clock stays inside the interval already, including held and
+reversed spans and incoming linked-cue local ticks. The sample
 query sees the same frozen interval for every candidate, orders closest
 hits by distance, logical object and triangle, and stops a shadow query at
 its first valid blocker. The front cap uses triangles 012 and 023, the back

@@ -130,6 +130,7 @@ class PreparedRank:
 
 def prepare(recipe, action):
     """One bounded preparation per action tick, sharing unposed input normals."""
+    action = min(action,recipe.duration)
     inputs = []
     for row in recipe.ranks:
         pl = recipe.placements[row[0]]

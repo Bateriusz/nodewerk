@@ -487,7 +487,7 @@ def validate(data):
         if at!=len(data): return False
     elif ver==5:
         from film_quad_fracture import valid_tail
-        if not valid_tail(data,at,n,m,starts[0],starts[3],b,extra): return False
+        if not valid_tail(data,at,n,m,starts[0],starts[3],b,extra,starts[9]): return False
     elif ver==4:
         from film_media_wire import valid_tail
         if not valid_tail(data,at): return False

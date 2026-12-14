@@ -165,6 +165,75 @@ def _exercise_readers(tmp_path, cases, *, check_adapter=False):
                    check=True)
 
 
+
+def _fracture_wire_cases(tmp_path):
+    import film_quad_fracture as quad
+    import film_scene_table as table
+    import nw08_editor as editor
+    from test_film_quad_fracture import FIXTURE, admit, collapse_fracture_leaf
+
+    child=compiler.load_graph(FIXTURE)
+    film=child.nodes["film"]
+    options=json.loads(film.params["production"][0])
+    placements=options[quad.KEY]["groups"][0]["placements"]
+    placements[0]["tessellation"]=[3,1,2]
+    placements.append(dict(kind="box",tessellation=[2,3,2],inverted=1,material="solid"))
+    film.params["production"]=[json.dumps(options)]
+    generated,_=compiler.lower_to_fused_hlsl(child)
+    roles=tuple(replace(generated[0],entry_point=role) for role in ("CSMain","FilmPrepare","FilmRefit"))
+    _,dispatch,_=admit(child)
+    # Share the C++ decoder build with the ordinary cue ownership controls.
+    # Shader containers are synthetic, tables and schedules use normal lowering.
+    compiled={role.specialization_key:{"blob":make_dxil_container()} for role in roles}
+    direct=nwp.encode_package(compiler._build_package(
+        child,roles,compiled,semantic_digest=child.semantic_identity().digest,
+        dxc_identity="dxc:portable wire fixture",dxc_version="portable wire fixture",
+        optimization="O2",release=False,film_dispatch=dispatch))
+    path=make_two_clips(tmp_path/"fracture-source")
+    doc=compiler.load_graph(path)
+    scene=json.loads(film.params["scene"][0])
+    scene["duration_ticks"]=6000
+    shot=scene["cameras"][0]["shots"][0]
+    shot["end_tick"]=6000
+    shot["projection"]["aspect"]=16/9
+    film.params["scene"]=[json.dumps(scene)]
+    options["rendering"].update(width=1920,height=1080)
+    film.params["production"]=[json.dumps(options)]
+    child.settings.update(nw05_output_width="1920",nw05_output_height="1080")
+    selected=path.with_name("fracture.nwgraph")
+    selected.write_text(editor.emit_graph_text(child),encoding="utf-8")
+    doc.nodes["clip_4"].params["production"]=[selected.name]
+    path.write_text(editor.emit_graph_text(doc),encoding="utf-8")
+    doc=compiler.load_graph(path)
+    film=composition.read(doc)
+    linked=whole.compile_whole(doc,film,whole.overlay_atlas(film),dxc=None,cache_dir=None,
+                               optimization="O2",allow_unpinned_dxc=True,stage=tmp_path)[0]
+
+    for route, data, resource in (("direct",direct,6),("linked",linked,17)):
+        model=nwp.decode_package(data,allow_dev=True)
+        scene,=(p for p in model.parameters if p.type=="film_scene_v1" and p.value[4]==quad.SCENE_VERSION)
+        assert scene.parameter_id==resource
+        header=table.HEADER.unpack_from(scene.value)
+        tail=header[28]+4*header[29]
+        _,_,_,first,groups,placements,_,_=quad.HEADER.unpack_from(scene.value,tail)
+        place=tail+quad.HEADER.size+groups*quad.GROUP.size
+        rank=place+placements*quad.PLACEMENT.size
+        def reorder_ring(value, order):
+            src=quad.RANK.unpack_from(value,rank)
+            changed=bytearray(value)
+            quad.RANK.pack_into(changed,rank,*src[:4],*(src[4+i] for i in order),
+                                *(x for i in order for x in src[8+4*i:12+4*i]))
+            return bytes(changed)
+        yield f"fracture-{route}",data,None
+        for label, change in (
+                ("collapsed",lambda b:collapse_fracture_leaf(b,first)),
+                ("reversed",lambda b:reorder_ring(b,(0,3,2,1))),
+                ("rotated-start",lambda b:reorder_ring(b,(1,2,3,0))),
+                ("noise-domain",lambda b:_set_u32(b,place+168,struct.unpack("<I",struct.pack("<f",65.))[0])),
+                ("composed-uv",lambda b:_set_u32(b,place+192,0x48800000))):
+            yield (f"fracture-{route}-{label}",_with_param(data,model,scene.name,change),
+                   "package_film_scene_table")
+
 def test_whole_film_package_rejects_bad_cues_and_atlas_in_both_readers(tmp_path, monkeypatch):
     data, clean, one_scene_data = _wire_test_packages(tmp_path, monkeypatch)
     model = nwp.decode_package(data, allow_dev=True)
@@ -218,6 +287,7 @@ def test_whole_film_package_rejects_bad_cues_and_atlas_in_both_readers(tmp_path,
         ("frame_duration", _with_param(data, model, "nw13.film.duration_ticks",
                                        lambda b: _set_u32(b, 0, 12345)), category),
     ]
+    cases.extend(_fracture_wire_cases(tmp_path))
     _exercise_readers(tmp_path, cases)
 
 

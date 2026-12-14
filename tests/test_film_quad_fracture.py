@@ -179,3 +179,89 @@ def test_ordered_box_caps_hard_seams_and_strip_visibility():
     diagonal=tuple((a+b)*.5 for a,b in zip(rank.vertices[0].position,rank.vertices[2].position,strict=True))
     hit=runtime.intersect(rank,(diagonal[0],diagonal[1],diagonal[2]+.125),(0.,-0.,-1.),0.,.25)
     assert hit is not None and hit.ordinal==0 and hit.distance==.125
+
+
+def fracture_leaf_offset(blob, object_id):
+    header=film.scene_table.HEADER.unpack_from(blob)
+    branches=film.scene_table.BRANCH
+    return next(header[10]+i*branches.size for i in range(header[5])
+                if branches.unpack_from(blob,header[10]+i*branches.size)[-1]==object_id)
+
+
+def collapse_fracture_leaf(blob, first):
+    out=bytearray(blob)
+    offset=fracture_leaf_offset(blob,first)
+    out[offset+16:offset+28]=blob[offset:offset+12]
+    return bytes(out)
+
+
+def test_stock_extent_uses_certified_immutable_fracture_fallback():
+    import math
+    from film_convex_runtime import _div, _sub, f32
+
+    doc=compiler.load_graph(FIXTURE)
+    root=doc.nodes["film"]
+    raw=json.loads(root.params["scene"][0])
+    raw["bounds"]["maximum"][0]=400000
+    raw["objects"][1]["transform"]["position"][0]=300000
+    root.params["scene"]=[json.dumps(raw)]
+    scene,wire,_=unpack(doc,portable=True)
+    source=film.emit(doc,root,entry_point="CSMain")
+    assert "#define REFIT_COORD_LIMIT 0.0\n" in source
+    assert "action=min(action,word(lastShot+4u));" in source
+    recipe=scene.film_quad_fracture
+    assert runtime.prepare(recipe,recipe.duration+100)==runtime.prepare(recipe,recipe.duration)
+    rank=runtime.prepare(recipe,0)[0]
+    slope=math.tan(math.radians(26))
+    ray=((2*21.5/64-1)*slope*4/3,(1-2*18.5/48)*slope,-1.)
+    length=math.sqrt(sum(v*v for v in ray))
+    direction=tuple(f32(v/length) for v in ray)
+    origin=(0.,0.,4.)
+    begin,end=f32(.1/-direction[2]),20.
+    hit=runtime.intersect(rank,origin,direction,begin,end)
+    assert hit is not None and hit.ordinal==0 and hit.distance==pytest.approx(3.19193649,abs=1e-6)
+
+    def swept_candidates(data):
+        header=film.scene_table.HEADER.unpack_from(data)
+        index=0
+        while index<header[5]:
+            row=film.scene_table.BRANCH.unpack_from(data,header[10]+32*index)
+            lo,hi=begin,end
+            for a,b,o,d in zip(row[:3],row[4:7],origin,direction,strict=True):
+                x,y=_div(_sub(a,o),d),_div(_sub(b,o),d)
+                lo,hi=max(lo,min(x,y)),min(hi,max(x,y))
+            if lo>hi:
+                index=row[3]
+            else:
+                if row[-1]!=quad.NONE:
+                    yield row[-1]
+                index+=1
+
+    assert film.scene_table.validate(wire)
+    assert recipe.first_object in set(swept_candidates(wire))
+    collapsed=collapse_fracture_leaf(wire,recipe.first_object)
+    assert recipe.first_object not in set(swept_candidates(collapsed))
+    assert not film.scene_table.validate(collapsed)
+
+
+def test_uv_composition_boundary_and_studio_rollback(tmp_path):
+    doc=compiler.load_graph(FIXTURE)
+    session=editor.GraphEditorSession(doc)
+    application=studio.StudioApplication(session=session,pipeline=SimpleNamespace(apply_edit=lambda value:value))
+    raw=json.loads(doc.nodes["film"].params["production"][0])
+    placement=raw[quad.KEY]["groups"][0]["placements"][0]
+    placement["uv"]=[[512,512,512,0,0,0,0,0,0],[128,128,128,0,0,0,0,0,0]]
+    assert application.set_parameter("film","production",[json.dumps(raw)]).valid
+    saved=compiler.load_graph(session.save(tmp_path/"uv-limit.nwgraph"))
+    scene,wire,_=unpack(saved)
+    assert max(map(abs,scene.film_quad_fracture.placements[0][48:120]))==quad.COEFFICIENT_LIMIT
+    assert film.scene_table.validate(wire)
+    digest=session.semantic_digest
+    for scale in (129,512):
+        placement["uv"][1][:3]=[scale]*3
+        with pytest.raises(editor.EditorError,match="composed placement coefficient"):
+            application.set_parameter("film","production",[json.dumps(raw)])
+        edit(saved,lambda p:p.update({quad.KEY:raw[quad.KEY]}))
+        with pytest.raises(ValueError,match="composed placement coefficient"):
+            admit(saved)
+    assert session.semantic_digest==digest and unpack(session.document)[1]==wire

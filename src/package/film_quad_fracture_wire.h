@@ -9,6 +9,9 @@
 #include <span>
 #include <vector>
 
+#include "film_quad_topology.h"
+#include "film_quad_sweep.h"
+
 namespace nw::package::filmwire {
 inline constexpr std::uint32_t kFractureSceneVersion = 5u;
 inline constexpr std::uint64_t kFractureGroupBytes = 96u;
@@ -87,12 +90,13 @@ inline bool ValidFractureContent(std::span<const std::uint8_t> scene, std::size_
         for (;p<end;p+=4u) if (!(std::abs(std::bit_cast<float>(u(p)))<=bound)) return false;
         return true;
     };
-    auto motion=[&](std::uint64_t group) {
+    auto motion=[&](std::uint64_t group,std::array<double,19>& values) {
         constexpr float limits[][2]={{0,8},{0,8},{0,4},{0,1},{-512,512},{-512,512},{-512,512},
             {0,64},{0,2},{0,64},{0,64},{-8,8},{-8,8},{-8,8},{0,16},{0,16},{0,16},{-16,16},{-32,32}};
         for (unsigned i=0;i<19u;++i) {
             const auto v=std::bit_cast<float>(u(group+16u+4u*i));
             if (!(limits[i][0]<=v && v<=limits[i][1])) return false;
+            values[i]=v;
         }
         return true;
     };
@@ -117,15 +121,28 @@ inline bool ValidFractureContent(std::span<const std::uint8_t> scene, std::size_
     };
     if (s(60u) || s(68u) || s(108u) || s(116u) || !ValidFractureTables(tail.last(kFractureTableBytes)))
         return false;
+    const auto shot_count=s(84u);
+    if (!shot_count) return false;
+    const auto duration=s(s(80u)+84ull*(shot_count-1u)+4u);
+    if (!duration || duration==none) return false;
     const auto first=s(8u)-layout.ranks;
     const std::uint64_t groups=32u, placements=groups+kFractureGroupBytes*layout.groups;
     const auto ranks=placements+kFracturePlacementBytes*layout.placements;
     std::uint32_t nextPlacement=0, nextRank=0;
+    std::uint64_t work=0;
+    constexpr std::uint64_t work_limit=4u*1024u*1024u;
+    if (512ull*layout.placements+96ull*layout.ranks>work_limit) return false;
+    std::vector<QuadSweep> placement_bounds;
+    std::vector<QuadLatticeRow> canonical;
+    std::array<std::uint32_t,5> prior_shape{};
+
     for (std::uint32_t g=0;g<layout.groups;++g) {
         const auto group=groups+g*kFractureGroupBytes;
         const auto gp=u(group), count=u(group+4u), groupRank=nextRank;
-        if (gp!=nextPlacement || !count || count>layout.placements-gp || !u(group+12u) ||
-            u(group+92u) || !motion(group)) return false;
+        const auto ticks=u(group+12u);
+        std::array<double,19> group_motion{};
+        if (gp!=nextPlacement || !count || count>layout.placements-gp || !ticks ||
+            ticks==none || u(group+92u) || !motion(group,group_motion)) return false;
         for (std::uint32_t p=gp;p<gp+count;++p) {
             const auto place=placements+p*kFracturePlacementBytes;
             const auto rank=u(place+4u), size=u(place+8u), bits=u(place+12u);
@@ -137,56 +154,45 @@ inline bool ValidFractureContent(std::span<const std::uint8_t> scene, std::size_
                 (flags&~14u) || material>=s(16u) || u(place+40u) || u(place+44u) ||
                 !finite(place+48u,place+552u,65536.0f) ||
                 !chart(place,(bits&8u)!=0) || u(place+544u) || u(place+548u)) return false;
-            const auto expected=(bits&1u) ? y*z*std::popcount(sides&3u)+x*z*std::popcount((sides>>2u)&3u)+
-                                         x*y*std::popcount((sides>>4u)&3u) : x*z*std::popcount(sides);
-            if (size!=expected) return false;
+            const QuadLatticePoint dims{x,y,z};
+            const unsigned kind=bits&1u;
+            if (size!=QuadLatticeCount(kind,dims,sides)) return false;
+            const std::array<std::uint32_t,5> shape{x,y,z,sides,bits&3u};
+            work+=512u+96ull*size;
+            if (shape!=prior_shape) {
+                work+=128ull*QuadLatticeCount(kind,dims,kind?63u:3u);
+                if (work>work_limit || !QuadLattice().Ordered(kind,dims,sides,(bits&2u)!=0,canonical))
+                    return false;
+                prior_shape=shape;
+            }
+            if (work>work_limit) return false;
+            std::array<double,126> controls{};
+            for (unsigned i=0;i<controls.size();++i)
+                controls[i]=std::bit_cast<float>(u(place+48u+4u*i));
+            for (unsigned i=0;i<3u;++i)
+                if (std::abs(controls[24u+i])>512 || controls[27u+i]<0 || controls[27u+i]>512 ||
+                    std::abs(controls[30u+i])>64 || std::abs(controls[33u+i])>4 ||
+                    std::abs(controls[121u+i])>512) return false;
+            QuadSweep sweep;
+            if (!ProveQuadSweep(controls,group_motion,dims,kind!=0,duration,ticks,sweep)) return false;
+            placement_bounds.push_back(sweep);
             struct Corner { std::uint32_t coordinate,rank,side,slot; };
             std::vector<Corner> corners;
             corners.reserve(std::size_t(size)*4u);
-            std::vector<std::array<std::uint32_t,5>> faces;
-            faces.reserve(size);
             for (std::uint32_t r=rank;r<rank+size;++r) {
                 const auto row=ranks+r*kFractureRankBytes;
                 const auto side=u(row+8u);
-                if (u(row)!=p || u(row+4u)!=r-groupRank || side>=6u || !(sides&(1u<<side)) ||
-                    u(row+12u)) return false;
-                std::array<std::uint32_t,5> face{};
+                const auto& expected=canonical[r-rank];
+                if (u(row)!=p || u(row+4u)!=r-groupRank || side!=expected[0] || u(row+12u)) return false;
                 for (unsigned i=0;i<4u;++i) {
                     const auto c=u(row+16u+4u*i);
-                    if ((c&1023u)>x || ((c>>10u)&1023u)>y || (c>>20u)>z) return false;
+                    if (c!=expected[i+1u]) return false;
                     corners.push_back({c,r,side,i});
-                    face[i]=c;
                 }
-                const auto axis=(bits&1u)?side/2u:1u;
-                const std::uint32_t dims[]={x,y,z};
-                const auto fixed=(bits&1u) && (side&1u) ? dims[axis] : 0u;
-                std::uint32_t points[4][3]{};
-                for (unsigned i=0;i<4u;++i) {
-                    const auto c=face[i];
-                    points[i][0]=c&1023u;points[i][1]=(c>>10u)&1023u;points[i][2]=c>>20u;
-                    if (points[i][axis]!=fixed) return false;
-                }
-                for (unsigned j=0;j<3u;++j) {
-                    if (j==axis) continue;
-                    const auto range=std::minmax({points[0][j],points[1][j],points[2][j],points[3][j]});
-                    if (range.second-range.first!=1u) return false;
-                }
-                for (unsigned i=0;i<4u;++i) {
-                    unsigned edges=0;
-                    for (unsigned j=0;j<3u;++j)
-                        edges+=static_cast<unsigned>(std::abs(int(points[i][j])-int(points[(i+1u)&3u][j])));
-                    if (edges!=1u) return false;
-                }
-                std::sort(face.begin(),face.begin()+4);
-                if (std::adjacent_find(face.begin(),face.begin()+4)!=face.begin()+4) return false;
-                face[4]=side;
-                faces.push_back(face);
                 const std::uint64_t object=s(28u)+140ull*(first+r);
                 if (s(object)!=none || s(object+8u)!=material || s(object+72u)!=none) return false;
                 for (unsigned q=48u;q<72u;q+=4u) if (s(object+q)) return false;
             }
-            std::sort(faces.begin(),faces.end());
-            if (std::adjacent_find(faces.begin(),faces.end())!=faces.end()) return false;
             std::stable_sort(corners.begin(),corners.end(),[](const Corner& a,const Corner& b) {
                 return a.side<b.side || (a.side==b.side && a.coordinate<b.coordinate);
             });
@@ -211,9 +217,15 @@ inline bool ValidFractureContent(std::span<const std::uint8_t> scene, std::size_
         const auto at=tree+32ull*i;
         const auto end=s(at+12u),leaf=s(at+28u);
         if (leaf!=none) {
-            if (leaf>=first)
-                for (unsigned axis=0;axis<12u;axis+=4u)
-                    if (!(std::abs(f(at+axis))<=512.0f && std::abs(f(at+16u+axis))<=512.0f)) return false;
+            if (leaf>=first) {
+                if (leaf-first>=layout.ranks) return false;
+                const auto& sweep=placement_bounds[u(ranks+kFractureRankBytes*(leaf-first))];
+                for (unsigned axis=0;axis<3u;++axis) {
+                    const auto low=f(at+4u*axis),high=f(at+16u+4u*axis);
+                    if (!(low>=-512.0f && low<=sweep.low[axis] &&
+                          high<=512.0f && high>=sweep.high[axis])) return false;
+                }
+            }
             continue;
         }
         if (i+1u>=end || end>nodes) return false;

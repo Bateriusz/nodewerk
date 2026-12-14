@@ -28,6 +28,9 @@ PREPARED_TAIL_BYTES = 16
 LEAF_PAD = 2**-7
 HIT_PAD = 2**-10
 DOMAIN = 512
+COEFFICIENT_LIMIT = 65536
+TOPOLOGY_WORK_LIMIT = 4*1024**2
+WIRE_SWEEP_PAD = 2**-12
 MAX_REACH = 256
 # Integrated DXIL charges include scalar/control/address instructions and
 # four read words per buffer load. The widest audited candidate/slab paths
@@ -103,8 +106,9 @@ def affine_interval(matrix, low, high, *, pad=2**-10):
     return tuple(lows),tuple(highs)
 
 
-def _topology(kind, tess, sides, inverted):
-    mesh = grid(tess[0],tess[2]) if kind == 0 else box(tess)
+def _topology(kind, tess, sides, inverted, *, cache_grid=True):
+    make_grid = grid if cache_grid else grid.__wrapped__
+    mesh = make_grid(tess[0],tess[2]) if kind == 0 else box(tess)
     for face in range(len(mesh.faces)):
         p = tuple(mesh.positions[i] for i in mesh.corners(face))
         if kind == 0:
@@ -227,6 +231,7 @@ def _swept_box(tess, kind, before, after, amplitude, frequency, outer, motion, a
 @dataclass(frozen=True)
 class Recipe:
     first_object: int
+    duration: int
     groups: tuple
     placements: tuple
     ranks: tuple
@@ -324,7 +329,7 @@ def lower(raw, scene_doc, carrier, budget, scene_limit):
             scratch = max(scratch,complete*2048)
             projected = HEADER.size+TABLE_BYTES+(group_index+1)*GROUP.size+(len(placements)+repeat)*PLACEMENT.size+(len(ranks)+repeat*count)*RANK.size
             if (projected>scene_limit or (len(ranks)+repeat*count)>0xfffffffe//14
-                    or visits>scene_limit//20 or work>budget.max_evaluation_steps
+                    or visits>scene_limit//20 or work>min(budget.max_evaluation_steps,TOPOLOGY_WORK_LIMIT)
                     or projected+scratch>budget.max_memory_bytes):
                 fail("ordered topology exceeds existing scene/geometry budgets")
             topology = tuple(_topology(kind,tess,sides,inverted))
@@ -335,6 +340,12 @@ def lower(raw, scene_doc, carrier, budget, scene_limit):
                 if flags & 4:
                     before = compose(before,affine((*IDENTITY[:6],0,.5,0)))
                 low,high = _swept_box(tess,kind,before,after,amp,freq,outer,motion,duration,ticks)
+                # Give the emitted binary32 bounds room for the reader's
+                # independently evaluated binary64 interval and wire rounding.
+                low=tuple(v-WIRE_SWEEP_PAD for v in low)
+                high=tuple(v+WIRE_SWEEP_PAD for v in high)
+                if max(map(abs,(*low,*high)))>DOMAIN:
+                    fail("packed swept piece exceeds the accepted ray coordinate domain")
                 placement_index, first_rank = len(placements),len(ranks)
                 alias = defaultdict(list)
                 for local,(side,points) in enumerate(topology):
@@ -356,12 +367,15 @@ def lower(raw, scene_doc, carrier, budget, scene_limit):
                 # size, before bottom alignment/placement. UV transform is
                 # applied after source UV or displaced-position selection.
                 uv_scale = tuple(row["before"][0][:3]) if flags & 8 and row.get("before") else (1,1,1)
-                placements.append((group_index,first_rank,count,kind|(inverted<<1)|(uv_position<<2)|(reflect<<3),
+                place=(group_index,first_rank,count,kind|(inverted<<1)|(uv_position<<2)|(reflect<<3),
                                    *tess,sides,flags,materials[row["material"]],0,0,
                                    *_vectors(before),*_vectors(after),*center,*half,*freq,*amp,
-                                   *(v for matrix in uv for v in _vectors(matrix)),*_vectors(outer),scale,*vector(uv_scale),0,0))
+                                   *(v for matrix in uv for v in _vectors(matrix)),*_vectors(outer),scale,*vector(uv_scale),0,0)
+                if not _valid_placement_controls(place[12:]):
+                    fail("composed placement coefficient exceeds the packed finite domain")
+                placements.append(place)
         groups.append((group_first,len(placements)-group_first,seed,ticks,*motion,0))
-    recipe = Recipe(first,tuple(groups),tuple(placements),tuple(ranks),boxes,work,visits,scratch)
+    recipe = Recipe(first,duration,tuple(groups),tuple(placements),tuple(ranks),boxes,work,visits,scratch)
     return {**scene_doc,"objects":objects},recipe
 
 
@@ -496,20 +510,19 @@ def span(data, start, objects):
 
 
 
-def _valid_quad_lattice(corners, tess, kind, side):
-    points=tuple((c&1023,(c>>10)&1023,c>>20) for c in corners)
-    axis=side//2 if kind else 1
-    fixed=tess[axis] if kind and side&1 else 0
-    if not all(p[axis]==fixed for p in points):
-        return False
-    for j in range(3):
-        if j==axis:
-            continue
-        coords=[p[j] for p in points]
-        if max(coords)>tess[j] or max(coords)-min(coords)!=1:
-            return False
-    return all(sum(abs(x-y) for x,y in zip(p,q,strict=True))==1
-               for p,q in zip(points,points[1:]+points[:1],strict=True))
+
+def _valid_placement_controls(controls):
+    limits = ((24,512,512),(27,0,512),(30,64,64),(33,4,4),(121,512,512))
+    return (all(math.isfinite(f) and abs(f)<=COEFFICIENT_LIMIT for f in controls)
+            and all(-negative<=value<=positive for offset,negative,positive in limits
+                    for value in controls[offset:offset+3]))
+
+
+def _wire_sweep(controls,tess,kind,motion,duration,ticks):
+    def matrix(at):
+        return tuple(controls[at+i:at+i+4] for i in (0,4,8))
+    return _swept_box(tess,kind,matrix(0),matrix(12),controls[33:36],controls[30:33],
+                      matrix(108),motion,duration,ticks)
 
 
 def _valid_wire_motion(motion):
@@ -531,10 +544,14 @@ def _valid_wire_chart(controls, reflected):
     determinant=sum(a*b for a,b in zip(axes[0],cross(axes[1],axes[2]),strict=True))
     return (determinant<0)==reflected
 
-def valid_tail(data,start,objects,materials,object_start,tree_start,nodes,extras):
+def valid_tail(data,start,objects,materials,object_start,tree_start,nodes,extras,shot_start):
     try:
         gcount,pcount,rcount = span(data,start,objects)
-        if any(extras[i] for i in (1,2,7,8)) or data[-TABLE_BYTES:] != FIXED_TABLE:
+        if (512*pcount+96*rcount>TOPOLOGY_WORK_LIMIT or not extras[4]
+                or any(extras[i] for i in (1,2,7,8)) or data[-TABLE_BYTES:] != FIXED_TABLE):
+            return False
+        duration,=struct.unpack_from("<I",data,shot_start+84*(extras[4]-1)+4)
+        if not 0<duration<=0xfffffffe:
             return False
         groups = start+HEADER.size
         placements = groups+GROUP.size*gcount
@@ -544,14 +561,16 @@ def valid_tail(data,start,objects,materials,object_start,tree_start,nodes,extras
         placement_rows = tuple(PLACEMENT.iter_unpack(memoryview(data)[placements:ranks]))
         rank_rows = tuple(RANK.iter_unpack(memoryview(data)[ranks:ranks+RANK.size*rcount]))
         next_group = next_placement = next_rank = 0
-        group_first_rank = 0
+        group_first_rank = work = 0
+        placement_bounds=[]
+        prior_shape = None
         for pi,row in enumerate(placement_rows):
             gi,rank,count,bits,x,y,z,sides,flags,material,unused0,unused1,*controls = row
             if (gi>=gcount or pi!=next_placement or rank!=next_rank or not count or count>rcount-rank
                     or bits>15 or min(x,y,z)<1 or max(x,y,z)>1023 or not sides
                     or sides>(63 if bits&1 else 3) or (not bits&1 and (y!=1 or flags))
                     or flags&~14 or material>=materials or unused0 or unused1
-                    or not all(math.isfinite(f) and abs(f)<=65536 for f in controls)
+                    or not _valid_placement_controls(controls)
                     or not _valid_wire_chart(controls,bool(bits&8))
                     or struct.unpack_from("<2I",data,placements+pi*PLACEMENT.size+544)!=(0,0)
                     or count!=_expected_count(bits&1,(x,y,z),sides)):
@@ -560,22 +579,30 @@ def valid_tail(data,start,objects,materials,object_start,tree_start,nodes,extras
                 if gi!=next_group:
                     return False
                 gfirst,gspan,seed,ticks,*motion,zero = group_rows[gi]
-                if not gspan or gfirst+gspan>pcount or not ticks or zero or not _valid_wire_motion(motion):
+                if not gspan or gfirst+gspan>pcount or not 0<ticks<=0xfffffffe or zero or not _valid_wire_motion(motion):
                     return False
                 next_group+=1
                 group_first_rank=rank
             if gi+1!=next_group or not group_rows[gi][0]<=pi<sum(group_rows[gi][:2]):
                 return False
+            kind, tess = bits&1, (x,y,z)
+            shape = kind,tess,sides,bool(bits&2)
+            work += 512+96*count
+            if shape!=prior_shape:
+                work += 128*_expected_count(kind,tess,63 if kind else 3)
+                if work>TOPOLOGY_WORK_LIMIT:
+                    return False
+                canonical=tuple((side,*map(_lattice_word,points)) for side,points in _topology(*shape,cache_grid=False))
+                prior_shape=shape
+            if work>TOPOLOGY_WORK_LIMIT or len(canonical)!=count:
+                return False
+            placement_bounds.append(_wire_sweep(controls,tess,kind,motion,duration,ticks))
             actual = defaultdict(list)
-            unique = set()
             for r in range(rank,rank+count):
                 p,ordinal,side,zero,*slot = rank_rows[r]
                 corners = slot[:4]
-                if (p!=pi or ordinal!=r-group_first_rank or zero or side>=6 or not sides&(1<<side)
-                        or len(set(corners))!=4 or (side,tuple(sorted(corners))) in unique):
-                    return False
-                unique.add((side,tuple(sorted(corners))))
-                if not _valid_quad_lattice(corners,(x,y,z),bits&1,side):
+                if (p!=pi or ordinal!=r-group_first_rank or zero
+                        or (side,*corners)!=canonical[r-rank]):
                     return False
                 for corner in corners:
                     actual[side,corner].append(r)
@@ -600,8 +627,13 @@ def valid_tail(data,start,objects,materials,object_start,tree_start,nodes,extras
             at = tree_start+32*i
             lo0,lo1,lo2,end,hi0,hi1,hi2,leaf = struct.unpack_from("<3fI3fI",data,at)
             if leaf!=NONE:
-                if leaf>=first and max(map(abs,(lo0,lo1,lo2,hi0,hi1,hi2)))>DOMAIN:
-                    return False
+                if leaf>=first:
+                    if leaf>=objects or max(map(abs,(lo0,lo1,lo2,hi0,hi1,hi2)))>DOMAIN:
+                        return False
+                    low,high=placement_bounds[rank_rows[leaf-first][0]]
+                    if not all(a<=b and c>=d for a,b,c,d in zip(
+                            (lo0,lo1,lo2),low,(hi0,hi1,hi2),high,strict=True)):
+                        return False
                 continue
             if i+1>=end or end>nodes:
                 return False

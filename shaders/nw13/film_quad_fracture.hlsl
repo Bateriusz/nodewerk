@@ -109,6 +109,9 @@ void fractureStore(uint address,float3 position,float3 normal,float2 uv){
     preparedScene.Store4(address+16u,asuint(float4(normal.yz,uv)));
 }
 void fracturePrepare(uint base,uint rank,uint action,inout SceneBranch branch){
+    // The recipe bound is proved against the last packed shot endpoint.
+    uint lastShot=word(80u)+84u*(word(84u)-1u);
+    action=min(action,word(lastShot+4u));
     uint row=fractureRank(rank);
     uint place=fracturePlacement(word(row));
     uint group=fractureGroup(word(place));
