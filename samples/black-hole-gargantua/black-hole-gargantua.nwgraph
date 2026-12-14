@@ -10,21 +10,21 @@ node clock nw.film.clock@1.0.0 frequency=initialization residency=logical
 node start nw.film.clip_begin@1.0.0 frequency=initialization residency=logical
 
 node across-the-current nw.film.clip@1.0.0 frequency=initialization residency=logical
-  param label "The Bent Horizon"
+  param label "Light in Orbit"
   param production "horizon.nwgraph"
   param duration 10444800
   param local_start 0
   input previous start.out
 
 node the-lattice nw.film.clip@1.0.0 frequency=initialization residency=logical
-  param label "Orbital Rendezvous"
+  param label "The Narrow Passage"
   param production "labyrinth.nwgraph"
   param duration 6276000
   param local_start 0
   input previous across-the-current.out
 
 node afterlight nw.film.clip@1.0.0 frequency=initialization residency=logical
-  param label "The Last Image"
+  param label "Redshift"
   param production "afterlight.nwgraph"
   param duration 4981313
   param local_start 0

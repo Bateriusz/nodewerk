@@ -1,4 +1,4 @@
-# Black Hole Gargantua: The Bent Horizon
+# Black Hole Gargantua: Light in Orbit
 
 A new procedural orbital film for Nodewerk, inspired by the look of
 Gargantua and Endurance in *Interstellar*. The score is the approved NW-25
@@ -8,31 +8,27 @@ children, one score and no prerecorded picture or audio.
 
 | Picture chapter | Editable graph | Score clock range (48 kHz, end exclusive) |
 | --- | --- | --- |
-| The Bent Horizon | [horizon.nwgraph](horizon.nwgraph) | 0–10,444,800 |
-| Orbital Rendezvous | [labyrinth.nwgraph](labyrinth.nwgraph) | 10,444,800–16,720,800 |
-| The Last Image | [afterlight.nwgraph](afterlight.nwgraph) | 16,720,800–21,702,113 |
+| Light in Orbit | [horizon.nwgraph](horizon.nwgraph) | 0–10,444,800 |
+| The Narrow Passage | [labyrinth.nwgraph](labyrinth.nwgraph) | 10,444,800–16,720,800 |
+| Redshift | [afterlight.nwgraph](afterlight.nwgraph) | 16,720,800–21,702,113 |
 
 Picture and score conclude at the same tick, **7:32.127354**, with no added
-silent tail. The fifteen new camera tracks alternate between a steep look
-through the disk plane, a nearly edge-on silhouette, open wheel flybys,
-axial and side inspections, and withdrawal. Chapter transitions cut the
-camera, not the vehicle’s position or the continuous score.
+silent tail. Nine camera moves follow the shadow as the line of sight crosses
+the disk. Six shots retain the orbital flyby paths with revised framing.
+The original ship and orbit carry through the three chapters.
 
-The outer module wheel, sparse trusses and docking axis give the ship a
-recognizable outline. The accretion disk is two genuine stock emitting and
-absorbing annular volumes plus moving emissive solid strata. The lifted
-primary image and dimmer secondary image are authored, camera-facing bands
-for this visual design, not computed gravitationally lensed images of those
-volumes. See the [creative brief](PROMPT.md) and [actual CPU frames and
-evidence limits](evidence/README.md).
+![Six timeline samples](evidence/light-in-orbit.png)
 
-The second art pass adds independently seeded fine perturbations to
-selected bright strata, a softer highlight falloff and more neutral
-ivory rather than uniform sculpted bands. The dark shadow and sharp
-equatorial plane remain separate. The wheel now uses real open rectangle
-CSG portals, four-bay radial trusses and a bore through its lofted
-docking spine. See [matched refinement frames](evidence/refinement.png)
-for what the stock renderer actually shows.
+The six CPU previews above sample the master at ticks 2700000, 3900000,
+5500000, 10300000, 15900000 and 21000000. Reproduce them with project.py
+capture at 144 × 81. Older captures in the evidence directory document the
+previous composition.
+
+Two moving volumes model emission and absorption. The disk includes 24
+differentially rotating strands and 36 orbiting highlights. The apparent
+upper and lower arcs use displaced, clipped tori in a frame following the
+camera. This geometric approximation does not solve Kerr geodesics.
+The Common film path uses bloom and Reinhard tone mapping.
 
 ## Open, inspect or build
 
