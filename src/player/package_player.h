@@ -520,6 +520,9 @@ private:
         std::uint64_t byte_count = 0u;
         std::uint64_t tick_value = 0u;
         std::uint32_t max_draw_count = 1u;
+        // IA resources proved by the typed raster row for this indirect draw.
+        std::uint32_t draw_vertices = 0u;
+        std::uint32_t draw_indices = 0u;
         bool descriptor_is_srv = false;
         std::string heap_name;
         std::array<std::uint32_t, package::kMaxRootSignatureDwordCost>

@@ -10,6 +10,7 @@ from copy import deepcopy
 from dataclasses import replace
 
 import start004_projection_native as historical
+import start003_actor_source as start003
 import nw06_raster as raster
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -23,8 +24,16 @@ DIRECT_ROLES = 58
 HISTORICAL_LINKED_ROLES = 135
 HISTORICAL_V4_COMMIT = "f332d32f343f79ddfce813f3350940c31e8a2dfb"
 HISTORICAL_V4_TREE = "4dae2d121918be420ed0de76acd2e4b644f3ac75"
-ROOM = "start003.nwgraph"
-ROOM_CUTS = ((523625, 872708, 0), (1876322, 1891321, 349083))
+CURRENT_SOURCE_BYTES = 388579
+CURRENT_SOURCE_SHA256 = "7e8cd5e81913b59c34b58957448530993e468130b98f4bf60c4198e443302b8b"
+CURRENT_SEMANTIC_DIGEST = "sha256:v1:1f7a8849db780c1b7d92ae226a01f22bb9acbff96884e306aa098a605857b27b"
+CURRENT_DIRECT_ROLES = 57
+CURRENT_LINKED_ROLES = 185
+CURRENT_RECIPE_SHA256 = "0d3013c2a5ed1decc592c20f54a86719befb6a9db5502c8376dad47088ac5d37"
+CURRENT_CAGE = ((474880, "dac7ed2b701fbbd088e2a7fd900572029855929a35c6b41381c48d460528574a"),
+                (356160, "7dcd5ca91b77e05fb18478251cd6b63135f038d91cd30cfba835c227e71aa65e"))
+ROOM = start003.SOURCE
+ROOM_CUTS = start003.CUTS
 ACTOR_NODES = frozenset(("actor_surface", "actor_mesh_gpu", "actor_scene", "actor_scene_gpu", "actor_reflect_image",
                          "actor_reflect_image_gpu", "actor_uv_image", "actor_uv_image_gpu", "actor_replace", "actor_smooth"))
 
@@ -87,6 +96,41 @@ def historical_v4_sources(originals):
     return rows
 
 
+def frozen_actor_source():
+    rows, _ = historical.authenticated_snapshot(HISTORICAL_V4_COMMIT, HISTORICAL_V4_TREE, max_bytes=SOURCE_BYTES)
+    return rows[historical.STOCK]
+
+
+def current_graph(raw):
+    need(len(raw) == CURRENT_SOURCE_BYTES and historical.sha(raw) == CURRENT_SOURCE_SHA256,
+         "current child differs from the authorized indexed cage source")
+    current = historical.parse(raw, SOURCE)
+    frozen = adopted_graph(frozen_actor_source())
+    recipe, = current.nodes["actor_surface"].params["recipe"]
+    need(historical.sha(recipe.encode()) == CURRENT_RECIPE_SHA256
+         and current.nodes["actor_surface"].operator_key == "nw.mesh.indexed_cage@1.0.0"
+         and current.nodes["render"].version == "5.0.0", "current actor recipe or operators differ")
+    body = json.loads(recipe)
+    need((len(body["positions"]), len(body["uv0"]), len(body["faces"]), len(body["twins"]), body["subdivisions"])
+         == (884, 884, 970, 3710, 2) and not any(body["creases"]), "current cage topology inventory differs")
+    identity = current.semantic_identity()
+    need(not identity.is_test and identity.digest == CURRENT_SEMANTIC_DIGEST, "current actor semantic identity differs")
+    restored = deepcopy(current)
+    surface, old = restored.nodes["actor_surface"], frozen.nodes["actor_surface"]
+    surface.operator_id = old.operator_id
+    surface.params["recipe"] = old.params["recipe"]
+    restored.nodes["render"].version = frozen.nodes["render"].version
+    need(all(getattr(restored, key) == getattr(frozen, key) for key in
+             ("schema_version", "profile_id", "requirements_digest", "settings", "nodes", "layout")),
+         "another symbolic field changed in the current actor scene")
+    scene = raster.read(current)
+    cage = scene.primary.cage
+    need((cage.vertices, cage.index_count) == (14840, 89040) and
+         tuple((len(raw), historical.sha(raw)) for raw in (cage.vertex_bytes, cage.index_bytes)) == CURRENT_CAGE,
+         "ordinary actor bake differs from the authenticated source cage")
+    return current
+
+
 def current_target(revision, tree):
     from production_distribution import catalog, git, verify_checkout_sources
 
@@ -108,12 +152,15 @@ def current_film(target, directory):
     actor = [c for c in film.clips if c.node in historical.TARGETS]
     room = [c for c in film.clips if c.node in {"clip_03", "clip_09"}]
     stock = (directory / "source" / historical.STOCK).read_bytes()
-    adopted_graph(stock)
-    need([(c.start, c.end, c.local_start) for c in actor] == [row[:3] for row in historical.CUTS]
+    current_graph(stock)
+    need([index for index, c in enumerate(film.clips) if c.node in historical.TARGETS] == [1, 7, 10]
+         and [(c.start, c.end, c.local_start) for c in actor] == [row[:3] for row in historical.CUTS]
          and all(c.graph.encode() == stock for c in actor), "current actor source or cue origins differ")
     room_bytes = (directory / "source" / ROOM).read_bytes()
-    need(tuple((c.start, c.end, c.local_start) for c in room) == ROOM_CUTS
-         and all(c.graph.encode() == room_bytes for c in room), "current room source or cue origins differ")
+    start003.current_graph(room_bytes)
+    need(tuple(index for index, c in enumerate(film.clips) if c.node in {"clip_03", "clip_09"}) == start003.OCCURRENCES
+         and tuple((c.start, c.end, c.local_start) for c in room) == ROOM_CUTS
+         and all(c.graph.encode() == room_bytes for c in room), "current start003 source or cue origins differ")
     need(len(film.clips) == 20 and film.end == film.score_end == 4712621 and not film.titles and film.credit is None
          and historical.sha(film.score) == "63f1da31492c6f4bae415df090bfdd55fb3c0c82fc4f6eccdc3d4d1ee0c5e023",
          "current Candytron cue, score or title bounds differ")
@@ -144,16 +191,50 @@ def linked_spatial_roles(model, rows, *, historical_comparison=True):
     return ids
 
 
-def current_linked_roles(model, rows, film):
-    from nwp_raster import parse_ownership
+def authored_bank(proof, rows, film, indices, source_sha):
+    occurrences = [[index, source_sha] for index in indices]
+    need(all(historical.sha(film.clips[index].graph.encode()) == source_sha for index in indices),
+         "current actor occurrence or role inventory differs")
+    banks = [bank for bank in proof.banks if any(rows[slot-1]["occurrences"] == occurrences for slot in bank.shaders)]
+    need(len(banks) == 1, "current actor cage bank is missing or ambiguous")
+    bank, = banks
+    need(all(rows[slot-1]["slot"] == slot and rows[slot-1]["occurrences"] == occurrences for slot in bank.shaders),
+         "current actor bank is not restricted to its source occurrences")
+    return bank
 
-    spatial = linked_spatial_roles(model, rows, historical_comparison=False)
-    expected = [[index, historical.sha(film.clips[index].graph.encode())] for index in (2, 8)]
-    rooms = [bank for bank in parse_ownership(model).banks
-             if any(rows[slot - 1]["occurrences"] == expected for slot in bank.shaders)]
-    need(len(rooms) == 1 and len(rooms[0].shaders) == 34 and all(
-         rows[slot - 1]["occurrences"] == expected for slot in rooms[0].shaders),
-         "current room program ownership differs")
+
+def cage_pair(model, bank):
+    import nwp_raster_cage as cage
+
+    parameters = [p for p in model.parameters if p.type in cage.TYPES and p.parameter_id in bank.resources]
+    typed = {p.type: p.value for p in parameters}
+    need(len(parameters) == len(typed) == 2 and set(typed) == cage.TYPES, "current actor cage pair is incomplete")
+    return typed[cage.VERTEX_TYPE], typed[cage.INDEX_TYPE]
+
+
+def current_linked_roles(model, rows, film):
+    import nwp_raster as wire
+    import nwp_raster_cage as cage
+
+    proof = wire.parse_ownership(model)
+    need(len(rows) == len(model.shaders) == CURRENT_LINKED_ROLES and len(proof.banks) == 3 and
+         sum(p.type in cage.TYPES for p in model.parameters) == 4, "current linked program inventory differs")
+    bank = authored_bank(proof, rows, film, (1, 7, 10), CURRENT_SOURCE_SHA256)
+    return_bank = authored_bank(proof, rows, film, start003.OCCURRENCES, start003.SOURCE_SHA256)
+    need(len(bank.parts) == len(return_bank.parts) == 4 and len(bank.shaders) == CURRENT_DIRECT_ROLES and
+         len(return_bank.shaders) == start003.ROLES and bank.resources.isdisjoint(return_bank.resources),
+         "current actor banks or independent resource ownership differ")
+    for group, expected in ((bank, CURRENT_CAGE), (return_bank, start003.CAGE)):
+        need(tuple((len(raw), historical.sha(raw)) for raw in cage_pair(model, group)) == expected,
+             "current linked actor is missing its exact source cage pair")
+    spatial = tuple(op.operands[-1].value for op in bank.body if op.opcode == "frame.dispatch")
+    need(len(spatial) == len(set(spatial)) == 7 and set(spatial) <= bank.shaders
+         and tuple(model.shaders[slot-1].entry_point for slot in spatial) ==
+         ("RasterSpatialSeedCS", *("RasterSpatialTapCS",)*5, "RasterOutputCS")
+         and all(model.shaders[slot-1].entry_point != "RasterSectionCS" for slot in bank.shaders),
+         "current actor shader or spatial role order differs")
+    need(tuple(rows[slot-1]["ordinal"] for slot in spatial) == tuple(range(70, 77)),
+         "current actor spatial source ordinals differ")
     return spatial
 
 

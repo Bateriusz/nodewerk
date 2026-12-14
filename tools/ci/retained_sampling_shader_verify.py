@@ -1,4 +1,8 @@
-"""Source-selected raw RDL4 programs in a delivered whole-film package."""
+"""Source-selected raw RDL4 and retained composition programs in delivered films.
+
+Both exact consumer versions use one existing retained replay owner/cache and
+the same aggregate allowance. Every actual slot is checked on cache hits.
+"""
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import replace
@@ -87,19 +91,22 @@ def demands(document, film, model, lowered, extent):
 
     selected = {}
     for cue, child in whole.raster_inputs(film).items():
-        if any(n.operator_id == "nw.render.retained_passes" and n.version == "9.0.0"
-               for n in child.nodes.values()):
+        consumers = [n for n in child.nodes.values() if n.operator_id == "nw.render.retained_passes"
+                     and n.version in ("9.0.0", "12.0.0", "13.0.0")]
+        if consumers:
+            require(len(consumers) == 1, "multiple retained replay consumers")
             source = film.clips[cue].graph
-            selected.setdefault(source, (child, []))[1].append(cue)
+            version = {"9.0.0": 4, "12.0.0": 8, "13.0.0": 9}[consumers[0].version]
+            selected.setdefault(source, (child, [], version))[1].append(cue)
     if not selected:
         return []
     rows = raster_program_rows(document, film, model, lowered)
     owners = {struct.unpack_from("<I", p.value, 16)[0] for p in model.parameters
-              if p.type == "retained_geometry_recipe_v1"}
-    banks = {b.table:b for b in nwp_retained.parse_ownership(model).banks if b.version == 4 and b.table in owners}
-    require(len(banks) == len(selected), "raw RDL4 bank count differs from the source")
+              if p.type in nwp_retained.RECIPE_TYPES}
+    banks = {b.table:b for b in nwp_retained.parse_ownership(model).banks if b.version in (4,8,9) and b.table in owners}
+    require(len(banks) == len(selected), "source-selected retained bank count differs from the source")
     result = []
-    for source, (doc, cues) in selected.items():
+    for source, (doc, cues, version) in selected.items():
         leaf = retained.lower_program(doc, extent=extent)
         for cue in cues:
             c = film.clips[cue]
@@ -109,8 +116,8 @@ def demands(document, film, model, lowered, extent):
         matches = [b for b in banks.values() if set(slots) == set(b.shaders)]
         require(len(matches) == 1 and len(slots) == len(leaf.shaders), "incomplete source bank occurrences")
         bank = banks.pop(matches[0].table)
-        require((bank.width, bank.height) == extent and len(bank.roots) == len(leaf.roots),
-                "bank extent or root count differs from source")
+        require(bank.version == version and (bank.width, bank.height) == extent and len(bank.roots) == len(leaf.roots),
+                "bank version, extent or root count differs from source")
         root_map = {r.root_signature_id:i for r,i in zip(leaf.roots, sorted(bank.roots), strict=True)}
         for slot, local in zip(slots, leaf.shaders, strict=True):
             row = model.shaders[slot-1]
@@ -120,7 +127,7 @@ def demands(document, film, model, lowered, extent):
                     linked == replace(code, specialization_id=f"cue_{cues[0]:02d}.{code.specialization_id}"),
                     "wrong relocation or linked source program")
             result.append((bank.table, occurrences, local.shader_id, code, row))
-    require(not banks, "foreign raw RDL4 owner")
+    require(not banks, "foreign source-selected retained owner")
     return result
 
 

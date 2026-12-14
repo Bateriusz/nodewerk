@@ -15,7 +15,7 @@ import nw06_retained_geometry_wire as wire
 from nw06_static_retained import _cross32, _primitive32, _rounded, _srt32, _sub32
 
 
-def parse_assembly(text, at):
+def parse_assembly(text, at, *, deformed=False):
     def pairs(items):
         result = {}
         for key, value in items:
@@ -31,7 +31,7 @@ def parse_assembly(text, at):
                          parse_constant=lambda s: fail(at, "nonfinite " + s))
     except (RecursionError, json.JSONDecodeError) as err:
         fail(at, "invalid assembly JSON: " + str(err))
-    return assembly(raw, at)
+    return assembly(raw, at, deformed=deformed)
 
 
 def _srt(values, at, *, uv=False):
@@ -56,9 +56,10 @@ def _steps(raw, at):
     return tuple(steps)
 
 
-def assembly(raw, at="assembly3"):
+def assembly(raw, at="assembly3", *, deformed=False):
     object_exact(raw, ("version", "prototypes", "placements", "transform"), at)
-    integer(raw["version"], 3, 3, at + ".version")
+    version = 5 if deformed else 3
+    integer(raw["version"], version, version, at + ".version")
     prototypes, costs = [], {}
     for row in _list(raw["prototypes"], 1, MAX_PROTOTYPES, at):
         object_exact(row, ("id", "kind", "tessellation", "flags", "srt"), at)
@@ -69,6 +70,8 @@ def assembly(raw, at="assembly3"):
         tess = vector(row["tessellation"], 3, 1, 32, at + ".tessellation", True)
         x, y, z = tess
         flags = integer(row["flags"], 0, 15, at + ".flags")
+        if deformed and (kind != "box" or not flags & 1):
+            fail(at, "assembly5 requires creased boxes")
         if kind == "box":
             costs[ident] = 4 * (x*y + x*z + y*z)
         elif kind == "cylinder" and x >= 3 and y == z == 1 and flags in (0, 2):
@@ -91,12 +94,17 @@ def assembly(raw, at="assembly3"):
         material = integer(row["material"], 0, 65535, at + ".material")
         source_pass = integer(row["source_pass"], 0, 65535, at + ".source_pass")
         ranges.add((material, source_pass))
-        placements.append(dict(prototype=ref, steps=_steps(row["steps"], at)))
+        if deformed:
+            from nw06_static_deform import steps
+            cooked = steps(row["steps"], at, _srt)
+        else:
+            cooked = _steps(row["steps"], at)
+        placements.append(dict(prototype=ref, steps=cooked))
     if used != costs.keys() or len(ranges) != 1:
         fail(at, "all prototypes must be live in one material/source-pass range")
     material, source_pass = ranges.pop()
     return dict(prototypes=tuple(prototypes), placements=tuple(placements), transform=_srt(raw["transform"], at),
-                material=material, source_pass=source_pass, triangles=count)
+                material=material, source_pass=source_pass, triangles=count, **({"deformed": True} if deformed else {}))
 
 
 def check_totals(groups):
@@ -122,8 +130,7 @@ def topology(primitive):
             yield (center, (a, y, 0, side), (b, y, 0, side), center), 3
 
 
-def payload(group, ordinal, owner):
-    """Emit every live prototype and fan in source order without a mesh bake."""
+def tables_for_group(group):
     rows = {name: [] for name, _, _ in wire.SECTIONS[wire.STATIC_GROUP]}
     transforms = {}
 
@@ -157,14 +164,34 @@ def payload(group, ordinal, owner):
         proto, faces = prototypes[placement["prototype"]]
         rows["Placement"].append((proto, len(rows["Step"]), len(placement["steps"])))
         for step in placement["steps"]:
-            rows["Step"].append((opcodes[step["op"]], 0, srt_index(step["srt"]), 0))
+            kind = step["op"]
+            if kind == "bend":
+                extra = len(rows["Extra"])
+                rows["Extra"].append((0, 0, 0))
+                rows["Step"].append((6, srt_index(step["a"]), srt_index(step["b"]), extra))
+            elif kind == "perlin_displace":
+                extra = len(rows["Extra"])
+                rows["Extra"].extend((recipe._words(step["domain_scale"]), recipe._words(step["amplitude"])))
+                rows["Step"].append((7, extra, extra+1, 0))
+            else:
+                rows["Step"].append((opcodes[kind], 0, srt_index(step["srt"]), 0))
         for face in faces:
             for lane in range(2, rows["FaceIndex"][face][1]):
                 rows["TriangleFace"].append((instance, face))
                 rows["TriangleCorners"].append((0, lane-1, lane))
     if not rows["Step"]:
         rows["Step"].append((3, 0, 0, 0))
-    return recipe.pack(wire.STATIC_GROUP, ordinal, owner, rows)
+    return rows
+
+
+def payload(group, ordinal, owner):
+    """Emit every live prototype and fan in source order without a mesh bake."""
+    rows = tables_for_group(group)
+    deformed = group.get("deformed", False)
+    if deformed:
+        from nwp_retained_geometry_recipe import evaluate_deformed_group
+        evaluate_deformed_group(rows, measure=True)
+    return recipe.pack(wire.STATIC_GROUP, ordinal, owner, rows, deformed=deformed)
 
 
 def _normal_srt(normal, transform):
@@ -239,6 +266,9 @@ def evaluate_face(p, face, keys_and_count, steps, transform):
 
 
 def checked_radius(group):
+    if group.get("deformed"):
+        from nwp_retained_geometry_recipe import evaluate_deformed_group
+        return evaluate_deformed_group(tables_for_group(group), measure=True)[0]
     prototypes = {p["id"]: (p, tuple(topology(p))) for p in group["prototypes"]}
     radius = 0.
     for placement in group["placements"]:

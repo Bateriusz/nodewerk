@@ -89,7 +89,7 @@ def validate_bank(package, table, actual_rows, resources, roots, shaders, create
     color = resources[p.ids["resource_ref"][abi.COLOR]]
     extent = (color.width, color.height)
     require(min(extent) >= 2 and resources[abi.PRESENTED].size_bytes == 16*extent[0]*extent[1], f"RDL{version} output extent")
-    compute = (abi.group_computes(rows, ranges, (), extent) if version == 6 else
+    compute = (abi.group_computes(rows, ranges, (), extent, deformed=next(iter(sidecars.values())).deformed) if version == 6 else
                abi.static_computes(rows, vertices, (), extent))
     init = package.initialization
     table_ref = ("u32",0), ("string","cbv_srv_uav"), _reference("resource",table)
@@ -161,6 +161,7 @@ def validate_bank(package, table, actual_rows, resources, roots, shaders, create
 def _group_recipes(p, recipes, ranges):
     role = geometry.wire.STATIC_GROUP
     require(recipes and set(recipes) == {(role,0), (role,1)}, "RDL6 requires both static group roles")
+    require(recipes[role,0].deformed == recipes[role,1].deformed, "RDL6 mixed static recipe versions")
     sidecars = {}
     for i, local in enumerate(abi.PRODUCER_IDS):
         recipe = recipes[role,i]
@@ -174,7 +175,13 @@ def _group_recipes(p, recipes, ranges):
 
 
 def _image_chain(cursor, init, shaders, version, bank, width, height, branches):
-    image = abi.V6_IMAGES[bank]
+    if version in (8, 9):
+        image, root = 100+3*bank, 60+bank
+    elif version == 7:
+        import nw06_retained_surface_layout as surface
+        image, root = surface.IMAGES[bank], surface.IMAGE_ROOTS[bank]
+    else:
+        image, root = abi.V6_IMAGES[bank], abi.V6_IMAGE_ROOTS[bank]
     ordinal = 0
 
     def next_entry():
@@ -194,7 +201,8 @@ def _image_chain(cursor, init, shaders, version, bank, width, height, branches):
     def stage(entry, count):
         nonlocal ordinal
         require(ordinal < 29, f"RDL{version} image stage capacity")
-        role = abi.ComputeRole(100+40*bank+ordinal, abi.V6_IMAGE_ROOTS[bank], entry, "init", (64,1,1),
+        shader = 700+32*bank+ordinal if version in (8, 9) else 100+40*bank+ordinal
+        role = abi.ComputeRole(shader, root, entry, "init", (64,1,1),
                                ((count+63)//64,1,1), (image+1,image+2,image), "image", ordinal)
         cursor.dispatch(role)
         ordinal += 1

@@ -161,6 +161,7 @@ def _buffer_limit(resource, extended, native_uhd=False):
     return MAX_BUFFER_BYTES
 
 import nwp_raster
+import nwp_raster_cage
 import nwp_retained
 
 _CLOSED_RASTER_FAMILIES = nwp_raster.FAMILIES | nwp_retained.FAMILIES
@@ -181,7 +182,7 @@ KNOWN_RESOURCE_USAGES = frozenset(
     {"uav", "srv", "cbv", "sampler", "rtv", "dsv", "readback", "uav_srv", "rtv_srv", "dsv_srv"}
 )
 KNOWN_PARAMETER_TYPES = frozenset(
-    {"float", "float2", "float3", "float4", "uint", "int", "film_scene_v1", "film_overlay_v1", "raster_parts_v2", "raster_parts_v3", nwp_retained.RECIPE_TYPE, *nwp_retained.TYPES}
+    {"float", "float2", "float3", "float4", "uint", "int", "film_scene_v1", "film_overlay_v1", "raster_parts_v2", "raster_parts_v3", "raster_parts_v4", "raster_parts_v5", *nwp_raster_cage.TYPES, *nwp_retained.RECIPE_TYPES, nwp_retained.PROTOTYPE_TYPE, *nwp_retained.TYPES}
 )
 KNOWN_PARAMETER_PHASES = frozenset({"initialization", "frame", "timeline"})
 KNOWN_TIMELINE_INTERPOLATIONS = frozenset({"none", "linear", "step"})
@@ -1687,11 +1688,19 @@ def _encode_parameters(parameters: Sequence[ParameterRecord]) -> bytes:
 
 def check_geometry_recipe_parameter_budget(parameters):
     """Reject an opted-in recipe over the existing PARM bound before DXC."""
-    if not any(parameter.type == nwp_retained.RECIPE_TYPE for parameter in parameters):
+    if not any(parameter.type in (*nwp_retained.RECIPE_TYPES, nwp_retained.PROTOTYPE_TYPE) for parameter in parameters):
         return
     size = len(_encode_parameters(parameters))
     if size > MAX_SECTION_BYTES:
         raise ValueError(f"retained geometry recipes require {size} PARM bytes, above the NWP section bound {MAX_SECTION_BYTES}")
+
+
+def check_cage_parameter_budget(parameters):
+    """Apply the opted-in geometry budget before compiling the shader program."""
+    raw_bytes = sum(len(p.value) for p in parameters if p.type in nwp_raster_cage.TYPES)
+    if raw_bytes and (raw_bytes > nwp_raster_cage.MAX_PAYLOAD_BYTES or len(parameters) > MAX_RECORD_COUNT
+                      or len(_encode_parameters(parameters)) > MAX_SECTION_BYTES):
+        raise ValueError("indexed cage payloads exceed the ordinary package parameter budget")
 
 
 def _decode_parameters(
@@ -1723,13 +1732,20 @@ def _decode_parameters(
         )
         return None
     result = []
+    cage_bytes = 0
     for _ in range(count):
         parameter_id = reader.u32()
         name = reader.string()
         ptype = reader.string()
         phase = reader.string()
         component_count = reader.u32()
-        value = reader.bytes()
+        limit = nwp_raster_cage.VALUE_LIMITS.get(ptype)
+        if limit is None:
+            value = reader.bytes()
+        else:
+            value = reader.bytes(min(limit, nwp_raster_cage.MAX_PAYLOAD_BYTES - cage_bytes))
+            if value is not None:
+                cage_bytes += len(value)
         start = reader.u64()
         end = reader.u64()
         step = reader.u32()
@@ -3202,7 +3218,7 @@ def _validate_parameters(
             if ((not cue_film and parameter.name != fst.PARAMETER)
                     or parameter.phase!="initialization" or not fst.validate(parameter.value)):
                 error("package_film_scene_table","invalid initialization scene table")
-        if parameter.type in ("raster_parts_v2", "raster_parts_v3"):
+        if parameter.type in {"raster_parts_v2", "raster_parts_v3", "raster_parts_v4", "raster_parts_v5", *nwp_raster_cage.TYPES}:
             expected_components = len(parameter.value) // 4
             if raster_ownership is None:
                 error("package_raster_parts", "raster part payload requires a closed multipart bank")
@@ -3210,7 +3226,7 @@ def _validate_parameters(
             expected_components = len(parameter.value) // 4
             if retained_ownership is None:
                 error("package_retained_schedule", "draw table requires a proved retained initialization and frame schedule")
-        if parameter.type == nwp_retained.RECIPE_TYPE:
+        if parameter.type in (*nwp_retained.RECIPE_TYPES, nwp_retained.PROTOTYPE_TYPE):
             expected_components = len(parameter.value) // 4
             if retained_ownership is None or parameter.parameter_id not in retained_ownership.resource_ids:
                 error("package_retained_schedule", "geometry recipe requires a proved retained INIT owner")
@@ -3980,6 +3996,7 @@ def _film_overlay_clock(blob):
 
 
 def _validate_cue_film(package, scene_tables, diagnostics, *, raster_ownership=None):
+    from film_quad_wire import SCENE_VERSION as FRACTURE_VERSION
     from film_scene_table import SHOT, prepared_layout_from_blob, refit_groups_from_blob, particle_groups_from_blob
     from film_surface_screen import entry_groups, known_sequence, scratch_bytes
 
@@ -4008,7 +4025,7 @@ def _validate_cue_film(package, scene_tables, diagnostics, *, raster_ownership=N
     cue_roots = [r for r in package.root_signatures
                  if raster_ownership is None or r.root_signature_id not in raster_ownership.root_ids]
     raster_spans = dict(raster_ownership.body_spans) if raster_ownership else {}
-    cue_parameters = [p for p in package.parameters if raster_ownership is None or p.type not in {"raster_parts_v2", "raster_parts_v3", nwp_retained.RECIPE_TYPE, *nwp_retained.TYPES}]
+    cue_parameters = [p for p in package.parameters if raster_ownership is None or p.type not in {"raster_parts_v2", "raster_parts_v3", "raster_parts_v4", "raster_parts_v5", *nwp_raster_cage.TYPES, *nwp_retained.RECIPE_TYPES, nwp_retained.PROTOTYPE_TYPE, *nwp_retained.TYPES}]
     params = {p.name:p for p in cue_parameters}
     if len({p.name for p in package.parameters}) != len(package.parameters):
         fail(); return
@@ -4188,7 +4205,8 @@ def _validate_cue_film(package, scene_tables, diagnostics, *, raster_ownership=N
             mesh_at = 13
         mesh = shader_at(body[mesh_at],full)
         post = body[mesh_at+1:]
-        if mesh is None or mesh.entry_point != "CSMain" or len(post) % 3 or (particles and post):
+        fracture = struct.unpack_from("<I",blob,4)[0]==FRACTURE_VERSION
+        if mesh is None or mesh.entry_point != "CSMain" or len(post) % 3 or ((particles or fracture) and post):
             fail(); return
         entries = []
         for j in range(0,len(post),3):
@@ -4459,6 +4477,8 @@ def prepared_scene_commands(groups, shader_id, *, refit_groups=None, particle_gr
 
 
 def _validate_prepared_scene(package,scene_tables,diagnostics):
+    from film_quad_wire import SCENE_VERSION as FRACTURE_VERSION
+
     resources=[r for r in package.resources if r.name=="film_prepared"]
     shaders=[s for s in package.shaders if s.entry_point=="FilmPrepare"]
     refit_shaders=[s for s in package.shaders if s.entry_point=="FilmRefit"]
@@ -4466,14 +4486,16 @@ def _validate_prepared_scene(package,scene_tables,diagnostics):
     post=[s for s in package.shaders if s.entry_point.startswith("FilmSurface")]
     refit=bool(refit_shaders)
     particles=bool(particle_shaders)
-    if not resources and not post and not (scene_tables and (shaders or refit_shaders or particle_shaders)):
+    fracture=any(len(p.value)>=8 and struct.unpack_from("<I",p.value,4)[0]==FRACTURE_VERSION for p in scene_tables)
+    if not fracture and not resources and not post and not (scene_tables and (shaders or refit_shaders or particle_shaders)):
         return # existing NWP packages and internal compile-only History stage
     def error():
         diagnostics.append(package_diagnostic("package_film_prepared_scene",
             "prepared GPU scene requires exact storage, dispatch shape and ordered UAV dependency",
             section=SECTION_FRAME))
     if (len(resources)!=1 or len(shaders)!=1 or len(scene_tables)!=1 or len(refit_shaders)>1 or
-            len(particle_shaders)>1 or (particles and not refit)):
+            len(particle_shaders)>1 or (particles and not refit)
+            or (fracture and (not refit or post or particles or package.history))):
         error();return
     from film_scene_table import prepared_layout_from_blob,refit_groups_from_blob,particle_groups_from_blob
     try:

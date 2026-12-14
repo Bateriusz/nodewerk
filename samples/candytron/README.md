@@ -51,11 +51,44 @@ digest and keep both declarations and the connected endpoint in sync.
 The standard existing lane independently verifies source, score, package
 and ZIP; no sample helper is executed by CI. Enrollment is not qualified
 delivery, final music approval, visual acceptance or release promotion.
-The Bunt integration populated the first child. The start004 work added a
-room and section actor. The current start003 increment adds a second
+The Bunt integration populated the first child. The start004 work adds a
+room and a source-derived editable actor. The start003 increment adds a second
 source-derived room and assigns the returning cue its own authored local
-origin. The delivery inventory retains fourteen scene graphs and the
-marker score.
+origin. Its grouped raster v6 graph adds the editable key-3 actor and its
+two source lamps in both occurrences. The delivery inventory retains fourteen
+scene graphs and the marker score. [start003 source mapping](SOURCE-MAP.md#start003-room-actor-and-returning-cue)
+
+Start02 replaces the earlier room approximation in clips 05 and 12 with the
+source-selected room, editable key-5 actor, two point lamps and grouped raster v7
+filter. Its short return restarts the source clock at its own local origin.
+The source map records the Farbrausch CC BY 3.0 data license, gizmo model and
+animation credit, and measured geometry adaptation.
+[Start02 source mapping](SOURCE-MAP.md#start02-room-key-5-actor-and-returning-cue)
+
+Start01 replaces the corridor study in clips 04, 07 and 10 with the
+source-selected room, editable key-4 actor, two directional lamps and grouped
+raster v8. All three cues keep their global cuts and restart the original
+actor, projected material and late color at their own local origins. The
+source map records the cage attribution and the half-scale world-coordinate
+conversion used to fit the established raster domain.
+[Start01 source mapping](SOURCE-MAP.md#start01-room-key-4-actor-and-three-cues)
+
+Clip 06 replaces the `start` corridor study with the animated look-at room
+and two independently moving carriers. The carriers share one editable
+72-placement bank, procedural mesh and material. Three ordered lights, the
+projected room pass, the RGB pre-add and the late multiply run through the
+existing raster and linked-film entry points. [Clip 06 source mapping](SOURCE-MAP.md#start-clip-06-room-and-repeated-carriers)
+
+The three neutral 96×96 software-rendered controls in
+[focused attempt 49289785392/1](https://github.com/Bateriusz/nodewerk/actions/runs/49289785392/attempts/1)
+completed and showed both directional lights on the actor and room mesh
+groups. Independent offline checks verified the actual Windows FHD direct
+and complete master packages, including the three source clocks. Both that
+attempt and [49282651959/1](https://github.com/Bateriusz/nodewerk/actions/runs/49282651959/attempts/1)
+stopped at the first authored frame when its completion fence failed to
+retire in time. Authored direct and linked image comparisons, native
+playback and physical performance remain open under the
+[R3 evidence disposition](https://github.com/Bateriusz/nodewerk/issues/113#issuecomment-7699841646).
 
 ## Opening cue: procedural Bunt raster, beats 0–8
 
@@ -118,11 +151,24 @@ introduced the reviewed static directional plus point source through v2.
 [Issue #203](https://github.com/Bateriusz/nodewerk/issues/203) adopts the finite
 source RGB filter through `nw.render.raster_passes@3.0.0`, using the shared
 operator from [PR #202](https://github.com/Bateriusz/nodewerk/pull/202).
-The live child uses `nw.render.raster_passes@4.0.0` for two independent
-groups. The section actor uses the source-derived reflection and UV0
-materials, occurrence-local transforms and the reviewed specular rows.
-The auxiliary group retains the projected raster room.
-The live child has 243,376 bytes and SHA-256
+The current child uses `nw.render.raster_passes@5.0.0` for two independent
+groups. The primary `actor_surface` node is an editable `nw.mesh.indexed_cage`
+with the static Babe key 10 pose and two subdivision passes. Its reflection
+and UV0 materials, the occurrence-local Label 42 transforms and the reviewed
+specular rows remain the same. The auxiliary group retains the projected
+raster room. In Studio, select `actor_surface` and edit the `recipe` parameter.
+
+The cage derives from the mesh in Farbrausch's *fr-030: Candytron*, with
+modeling and animation credited to gizmo. The conversion poses the source
+geometry in object space and preserves the visible face rings and UV0.
+Nodewerk derives normals and chooses triangulation through its generic cage
+operator. The editable source carries the cage rather than the original
+packed mesh or already triangulated geometry.
+[Pinned mesh and project notice](https://github.com/farbrausch/fr_public/tree/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data) · [Original credits](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/fr030_final_readme.txt#L24-L32) · [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)
+
+The current child has 388,579 bytes and SHA-256
+`7e8cd5e81913b59c34b58957448530993e468130b98f4bf60c4198e443302b8b`.
+The historical v4 section actor child has 243,376 bytes and SHA-256
 `76dc95d8b3f294eab111d4f3b78f59a4596d7fc03a69bfadfe1b5d26c66c7837`.
 The historical v3 child has 229,136 bytes and SHA-256
 `168adfbb4a36140a6b7a5280df357a7a38ed7e74a41a1398f0b50d644b8f7617`.

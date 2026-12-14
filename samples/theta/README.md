@@ -36,6 +36,11 @@ event ranges, raw record hashes and operator paths are in
 | Beats | Event | Editable child | Effect |
 | --- | --- | --- | --- |
 | 0–8 | 43 | generation11 | Multiply by elapsed phase |
+| 62–66 | 17, 18 | counterorbit → grid_cascade | Fade to black, then fade in |
+| 78–82 | 16, 15 | grid_cascade → red_wells | Fade to black, then fade in |
+| 110–114 | 72, 71 | red_wells → interlock | Fade to black, then fade in |
+| 126–130 | 75, 74 | interlock → tripod_array | Fade to black, then fade in |
+| 158–162 | 77, 76 | tripod_array → orbital_transit | Fade to black, then fade in |
 | 200–208 | 11 | orbital_transit | Screen with three channel gains |
 | 208–210 | 12 | long_runway | Release white |
 | 221–223 | 14 | long_runway | Rise to white |
@@ -43,7 +48,9 @@ event ranges, raw record hashes and operator paths are in
 | 224–228 | 13 | highway_lattice | Release white |
 | 286–288 | 28 | highway_lattice | Rise to white |
 
-Open the child's `film` node and edit `production.screen_layers`. Subtract
+For film-production children, open `film` and edit `production.screen_layers`.
+Counterorbit and Grid Cascade expose the same authored layer directly as
+`render.screen_layers` on their retained renderer. Subtract
 the child's start sample from each master boundary `ceil(beat*480000/23)`.
 The opening uses one full-frame multiply. Its last key holds identity at
 the later Generation 11 return. For Screen, multiply the display color
@@ -58,8 +65,20 @@ in Q16 and use `65536-q` for its Screen multiplier. The eight-unit offset
 is 1/32 of one output code and keeps complementary factors off byte
 boundaries. Allow the layer to clamp **after** interpolation, or the
 three colors will reach white together. The clock conversion and byte
-rounding are approximations. The independently scheduled subtractive
-fades at ops 524 and 529 remain open.
+rounding are approximations.
+
+Each of the six middle children has one full-frame version-2 Subtract
+layer. The outgoing store 529 uses the source `KV_TIME` phase. Incoming
+store 524 uses its complement. The original byte store truncates `255 ×
+phase`, so the authored Q16 endpoint is 65,280. The five outgoing ranges
+end at their respective child cuts and the five incoming ranges start at
+local tick zero. The same layer holds a zero offset in the intervening
+ticks. Orbital Transit applies its existing Multiply and Add in order
+before Subtract. The ten ranges cover 417,390 samples on the authored
+48 kHz clock, with a measured error of at most one subtraction code
+against the rational phase and separate binary32 phase models. The stock
+title and display paths saturate RGB. The neutral control concerns
+displayed RGB, while raw HDR intermediates can differ.
 
 The old transit title and the runway's moving white card are removed.
 The two earlier overlays, scene actors, camera paths, cuts, marker score
@@ -67,49 +86,123 @@ and endpoint stay in place. The seven events change the color treatment
 only. Geometry, music, native playback and full-reference comparison
 remain separate work.
 
-## Generation 2: six-box Counterorbit motion
+## Generation 2: complete editable Counterorbit source
 
-At beats [48,64), open `counterorbit.nwgraph` and inspect `gen2_unit_box` and
-the six `outer_0` through `outer_5` objects. These replace just the six outer
-torus proxies. The source unit cube has its origin at the bottom (op 81,
-flag 4), so its center is at Y = 0.5. Op 570 moves it +4.625 along X. Op 577
-emits the first copy at zero rotation, then advances the Y rotation by the
-stored binary32 `0x3e29fbe7` turns. The six-copy rotation leaves an original
-seam of about 1.44 degrees.
+At beats `[48,64)`, `counterorbit.nwgraph` now uses the ordinary retained
+renderer with all 141 geometry placements, five material roles, four
+procedural images and eight authored point lights. It contains two lit static
+groups with 40 and six placements, four opaque bodies, seven background
+shells and four groups of 21 foreground shells. The box and sphere are
+editable procedural prototypes generated during initialization. No finished
+mesh, stored bitmap or original project container is embedded in the graph.
 
-At 48 kHz, the child spans local samples `[0,333913)` and master samples
-`[1001740,1335653)`. For local tick `t`, compute
-`q = 2 + floor((5888t + 1370)/1875)` and `p = fract(8q/1048576)`.
-Op 585 supplies the `roundabout` rotation and `basspound2` vertical pulse.
-The boxes receive op 589's negative `poundecho` and its negative 0.3-weighted
-half-period echo once. Each colored proxy follows a cyclic source slot
-`(j + floor(q/131072)) mod 6`. This preserves the six original placements as
-a set and keeps the proxy colors on their trajectories through the phase
-wraps. It does not assign a permanent original source-copy index to each color.
+Open these nodes in Studio:
 
-Each box has 696 linear position keys and 48 rotation keys. The position
-tracks use short chords between orbit samples. The other nine actors, camera,
-substitute materials, cuts, flash and marker score remain at their previous
-settings. The original lighting, textures, remaining animated branches,
-soundtrack and full-scene playback are still outside this checkpoint.
-`timeline.json` identifies the pinned final-project event and review inputs.
+| Editable content | Nodes or parameters |
+| --- | --- |
+| Two static assemblies and their source motion | `mesh`, `mesh_aux`, `motion`, `motion_aux`, `common` |
+| Subdivided body and sphere topology/UV controls | `body.recipe`, `shell.recipe` |
+| Surface scale, rotation and motion | `surface_motion_0` through `surface_motion_4` |
+| Shell count, extrusion, repeated rotation and batch scale | `render.instances` |
+| Five material roles and eight point-light rows | `render.receiver_materials`, `render.lights` |
+| Four procedural material images | `pattern`, `pattern_aux`, `sparkles0`, `sparkles1` |
+| Camera, content aspect, grade and final subtract curve | `render.camera`, `content_aspect`, `grade`, `screen_layers` |
 
-To regenerate the tracks to a new file from the pinned affine reference:
+The child retains local samples `[0,333913)` and master samples
+`[1001740,1335653)` on the 48 kHz score clock. For local tick `t`, its source
+clock is `q = 2 + floor((5888t + 1370)/1875)`. The original repeating pulse
+uses `p = fract(8q/1048576)`. Common echo, per-group motion, camera and the
+new surface models share this exact rational clock. The subtract curve is
+the existing authored version-2 layer: its local interval is
+`[292174,333913)`, with Q16 endpoint 65,280. The 11 master cues, two title
+layers, cross-cut flash, marker score and total picture/score endpoint remain
+unchanged. Content aspect is 4:3 inside the FHD output; the viewport is
+`(240,0,1440,1080)`.
+
+[`counterorbit.source.json`](counterorbit.source.json) binds the pinned
+original records, the two-group reference, topology counts, source material
+roles, repeated-matrix representation and complete authored inventory.
+[`timeline.json`](timeline.json) retains the original event, clock and open
+reference-fidelity boundaries. To regenerate this same ordinary graph and
+its receipt from an independently obtained pinned original project:
 
 ```sh
-python tools/ci/theta_counterorbit_source.py /tmp/counterorbit.nwgraph
+python tools/ci/theta_ordered_surfaces_source.py --project /private/theta_final.k --out /tmp/counterorbit.nwgraph
 ```
 
-Select `tests/test_ci_theta_counterorbit_native.py::test_counterorbit_motion_windows`
-in the existing PR Focused Tests Windows workflow to qualify this change. It
-observes only the five declared local ticks and their matching master ticks
-at FHD. It retains both sets of frames and per-frame statistics for the
-receiver. The two samples around the phase reset check the continuing color
-and the visible `outer_3` seam at fixed interior pixels. The source and
-packed-pose checks run on the received packages,
-with independent DXIL matching and exact comparison of each direct/linked
-frame pair. See `python tools/ci/theta_counterorbit_native.py --help` for the
-receiver inputs, including the original Actions archive and its metadata.
+The supplied graph is 55,780 bytes with SHA-256
+`18c9109b947e719fa214a68fc94f0e7ca20179ced9d9803fd0570ae98ebbfc74`.
+The ordinary compiler and master export use it directly; the helper is an
+optional source comparison and is not part of playback or mandatory demo CI.
+The generic source/wire contract and neutral example are documented in
+[Editable retained ordered surfaces](../../docs/retained-ordered-surfaces.md).
+Direct FHD/QHD and linked FHD/QHD/UHD use the ordinary package routes. A direct
+UHD child exceeds the existing 64 MiB output-buffer bound; the linked master
+is the supported UHD route.
+
+The Common adapter uses an explicit opaque, additive-pass-0, additive-pass-1
+order. The original pass-0 ties depend on an allocator-derived key, and its
+frustum/importance light culling is distinct from the fixed eight authored
+contributions here. The repeated source matrices have a documented residual
+when represented by compact Euler controls. Shader arithmetic, initialized
+geometry, fixed stable depth samples, complete complementary order images,
+source edits, title/subtract joins and ordinary exports have distinct evidence
+scopes in [PR 242](https://github.com/Bateriusz/nodewerk/pull/242).
+These do not establish original-player pixel identity, physical GPU behavior,
+the original soundtrack or completion of the later unbuilt film.
+
+The earlier six-box proxy and subtract-only native receipts remain bound to
+their historical source revisions. Their preserved helpers and pixel oracles
+must not be applied to this different complete graph or relabeled as its
+qualification. The complete-source observation sources and receiver commands
+are retained at the exact qualification revisions linked from PR 242; future
+requalification uses the existing explicit focused route with reviewed
+current-source proofs.
+
+## Grid Cascade: source-derived foreground
+
+At beats `[64,80)`, `grid_cascade.nwgraph` now contains the source-derived
+foreground: displaced UV grids, the box, a bent white strip, the moving camera
+and model curves, common scene translation, and three shadowed point lights.
+The foreground uses 25 weighted placements and six model owners. Its ordinary
+retained renderer keeps the original 1024×512 source storage and fits the 2:1
+content into the saved FHD output.
+
+The star texture and inward sky shell are still absent; those are Stage B.
+The original Color/Blur/Merge post effects are Stage C. This foreground is a
+bounded reconstruction increment, with complete-cue rendered fidelity,
+continuous playback, soundtrack/audio and physical GPU acceptance still open.
+
+Open these nodes in Studio:
+
+| Editable content | Nodes or parameters |
+| --- | --- |
+| Displaced grids, box and bent white strip | `displaced_grid.recipe`, `box_1485.recipe`, `white_strip_bend.recipe` |
+| Foreground model curves | `rotated_0` through `rotated_2`, `pseudoramp_0`, `pseudoramp_1` |
+| Common scene translation | `source_scene_offset.transforms` |
+| Procedural material images | `grid_image.recipe`, `white_flat_equivalent.recipe` |
+| Camera curves, source window, lights and material roles | `render.camera`, `render.lights`, `render.surface_program` |
+| Incoming and outgoing subtractive fades | `render.screen_layers` |
+
+The existing master selects local samples `[0,333913)` at master samples
+`[1335653,1669566)`. At local tick `t`, the source clock is
+`q = 2 + floor((5888t + 1114)/1875)`. Camera and model scalar curves use that
+same clock. The incoming `[64,66)` and outgoing `[78,80)` subtractive fades
+are unchanged. The other children, all 11 master cue clocks, the two titles,
+marker score and 6,010,435-sample endpoint are unchanged.
+
+The adopted graph is 29,333 bytes with SHA-256
+`4bc24c0844a827c1ed9bc302509bc58d64eb82b90aba0b9ab619ebe2e9580eca`.
+It is the preserved Stage A input, with FHD output settings, rather than a new
+camera fit or resampled trajectory. `timeline.json` records its pinned original
+project and Event 53/1530 provenance under `grid_cascade_source`.
+[PR 265](https://github.com/Bateriusz/nodewerk/pull/265) contains the reusable
+engine qualification and original Windows package/shader reception. The actual
+Grid packages were checked without capturing Grid pixels; the compact analytic
+and finite-camera software observations retain their separate scope. The
+[source-adoption acceptance note](https://github.com/Bateriusz/nodewerk/issues/112#issuecomment-7706883002)
+defines this foreground increment. [Issue 112](https://github.com/Bateriusz/nodewerk/issues/112)
+remains open for the missing sky, post effects and complete reconstruction.
 
 ## Attribution and license for this sample and its packaged content
 
@@ -164,8 +257,8 @@ alongside any score or peer change; the connected visual end must equal the
 score duration with no silent coda.
 
 Ordinary pull request integration qualifies the reusable engine. Use the
-explicit Windows selector above for the Counterorbit readbacks. Production
-Demos builds the integrated editable source and independently reopens the FHD,
+explicit qualification revisions linked above for the Counterorbit readbacks.
+Production Demos builds the integrated editable source and independently reopens the FHD,
 QHD and UHD artifacts. Original-release comparison and physical RTX playback
 remain separate acceptance steps.
 
@@ -213,5 +306,5 @@ executables are included. The generation8 roads, two independent moving streams,
 authored stock scene. Its separate photographic landmark is intentionally
 unfilled. The alternative landmark and faithful source particles remain
 outside this study. A wider rights/visual
-decision, original title glyph fidelity, the distinct scene-material targets and later retained surface, and
-remaining beats all stay open.
+decision, original title glyph fidelity, remaining scene-material differences,
+later retained surfaces and the unbuilt beats all stay open.

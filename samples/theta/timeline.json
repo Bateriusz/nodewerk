@@ -1,6 +1,6 @@
 {
   "base": "c496d506a5c781a56355662e2b206c731ba213c0",
-  "cap": "Two white master title intervals share the existing mask asset. The opening fade and the later Screen transitions use child-local screen_layers without atlas entries.",
+  "cap": "Two white master title intervals share the existing mask asset. The opening fade, ten subtractive fades and later Screen transitions use child-local screen_layers without atlas entries.",
   "clips": [
     {
       "beat_end": 16,
@@ -111,37 +111,37 @@
       "end": 64,
       "scene": "generation2",
       "start": 48,
-      "status": "Six editable outer boxes follow the source rotation and pulse (585) and two negative common echoes (589). The unit cube (81/91/101), +X 4.625 translation (570) and six Y repetitions (577) retain the original 0x3e29fbe7 turn step and closure seam. Each proxy carries its color through a cyclic slot assignment. Camera, nine other actors, BWSquare UV0/post-light modulation and exact original flash/fade remain outside this motion checkpoint."
+      "status": "Complete editable retained Counterorbit source: 46 static placements, four opaque bodies and 91 shells, five material roles, four procedural images and eight authored point lights. Original source clock, common echo, camera and material/model mappings are explicit. Existing [62,64) subtract fade, master flash, 11 cues, two titles and marker score remain. Allocator-dependent pass0 ties, source light culling, compact Euler representation, original pixels and physical GPU behavior keep their separate documented evidence boundaries."
     },
     {
       "end": 80,
       "scene": "cp1, roataiont1",
       "start": 64,
-      "status": "included unmodified middle .nwgraph; original UV grids, rot1/camera trajectories and overlays outstanding"
+      "status": "The source-derived Grid Cascade foreground uses the retained renderer with displaced UV grids, the box and bent white strip, original camera/model scalar curves, common scene translation and three shadowed point lights. The incoming [64,66) and outgoing [78,80) subtractive fades are unchanged. Stage B star texture/shell and Stage C original Color/Blur/Merge remain absent; full-cue rendered fidelity, playback/audio and physical GPU acceptance remain open."
     },
     {
       "end": 112,
       "scene": "generation4",
       "start": 80,
-      "status": "included unmodified middle .nwgraph; source geometry/material/particle programs, camera and fade pending"
+      "status": "The authored Red Wells uses the incoming [80,82) and outgoing [110,112) subtractive fades. Original geometry, material, particles and camera remain open."
     },
     {
       "end": 128,
       "scene": "cp2a + alternating cp2b/c",
       "start": 112,
-      "status": "included unmodified middle .nwgraph; CP2 camera and rotation splines, UV/material/particle branches and fades pending"
+      "status": "The authored Interlock uses the incoming [112,114) and outgoing [126,128) subtractive fades. Original camera and rotation splines, UVs, material and particles remain open."
     },
     {
       "end": 160,
       "scene": "cp3a",
       "start": 128,
-      "status": "included unmodified middle .nwgraph; full tetra mesh/camera splines, timed offset, surface content and fades pending"
+      "status": "The authored Tripod Array uses the incoming [128,130) and outgoing [158,160) subtractive fades. Original tetra mesh, camera splines, timed offset and surface content remain open."
     },
     {
       "end": 208,
       "scene": "generation6",
       "start": 160,
-      "status": "Authored Gen6 orbital racks, three traffic proxies and a source-bounded camera with the three-channel Screen rise over [200,208). Original geometry, particles and subtractive fade remain open."
+      "status": "Authored Gen6 orbital racks, three traffic proxies and a source-bounded camera with the incoming [160,162) subtractive fade and the existing three-channel Screen rise over [200,208). Original geometry and particles remain open."
     },
     {
       "end": 224,
@@ -603,18 +603,110 @@
     "sha256": "abe5e5e1cfb4a92635a1ba7a6e607c2b187f582ab87cf909d5d18b36d30c2f48",
     "event_index": 1,
     "event_operator": 591,
-    "event_range": [238588, 238700],
+    "event_range": [
+      238588,
+      238700
+    ],
     "event_sha256": "118e56974c1a9afc2d877cd5e14458ebfbabacf1666dbf92441917057e87066c",
-    "motion_trace_sha256": "01c6383f001c5477b3b73d6d6a88f0fde747fa767ff04f3153dd3afcabdcb35e",
     "affine_reference": "fixtures/graphs/channels15/source-two-group.nwgraph",
     "affine_reference_sha256": "d9c5360d8cc30ebd150b0ca36405178fb59319c8fc6b9967c698126f16a2db08",
-    "operators": [81, 91, 101, 570, 577, 585, 589],
-    "master_samples": [1001740, 1335653],
-    "local_samples": [0, 333913],
-    "wrap_samples": [41739, 83478, 125217, 166956, 208695, 250434, 292174],
-    "position_keys_per_box": 696,
-    "rotation_keys_per_box": 48,
-    "nfs1_total_keys": 4473
+    "operators": [
+      81,
+      82,
+      85,
+      91,
+      94,
+      95,
+      101,
+      104,
+      107,
+      117,
+      119,
+      123,
+      164,
+      166,
+      167,
+      178,
+      179,
+      219,
+      221,
+      568,
+      569,
+      570,
+      573,
+      574,
+      576,
+      577,
+      581,
+      582,
+      584,
+      585,
+      589
+    ],
+    "master_samples": [
+      1001740,
+      1335653
+    ],
+    "local_samples": [
+      0,
+      333913
+    ],
+    "wrap_samples": [
+      41739,
+      83478,
+      125217,
+      166956,
+      208695,
+      250434,
+      292174
+    ],
+    "historical_six_box_proxy": {
+      "motion_trace_sha256": "01c6383f001c5477b3b73d6d6a88f0fde747fa767ff04f3153dd3afcabdcb35e",
+      "position_keys_per_box": 696,
+      "rotation_keys_per_box": 48,
+      "nfs1_total_keys": 4473,
+      "scope": "Earlier six-box proxy qualification; these track counts and motion trace do not describe the current complete retained graph."
+    },
+    "authored_graph": "counterorbit.nwgraph",
+    "authored_graph_sha256": "18c9109b947e719fa214a68fc94f0e7ca20179ced9d9803fd0570ae98ebbfc74",
+    "source_receipt": "counterorbit.source.json",
+    "source_receipt_sha256": "5048287a9bdd3957e7753bb54b10b2f7f7ed69c80b377e76dd48fe3a46376332",
+    "renderer": "nw.render.retained_passes@10.0.0",
+    "geometry_placements": 141,
+    "static_group_placements": [
+      40,
+      6
+    ],
+    "opaque_bodies": 4,
+    "background_shells": 7,
+    "foreground_shell_batches": [
+      21,
+      21,
+      21,
+      21
+    ],
+    "materials": [
+      307,
+      310,
+      164,
+      221,
+      219
+    ],
+    "images": [
+      1024,
+      1024,
+      512,
+      512
+    ],
+    "authored_lights": 8,
+    "source_order_policy": "opaque, additive pass0, additive pass1",
+    "adaptations": [
+      "Original allocator-dependent pass0 ties are represented by explicit Common order; source body/background independence and observed complete-order behavior have separate qualification scopes.",
+      "Original frustum/importance light culling is distinct from the fixed eight authored Common contributions.",
+      "Repeated source matrices have a bounded representation residual in compact Euler controls.",
+      "No original-player pixel, physical GPU or original-soundtrack claim."
+    ],
+    "qualification": "https://github.com/Bateriusz/nodewerk/pull/242"
   },
   "wormhole_source": {
     "upstream": "8c8f82c2ae01133370e649bbc05916e7aceecadd",
@@ -722,12 +814,184 @@
         "samples": [5968696, 6010435],
         "source_bytes": [241560, 241668],
         "event_sha256": "93af8060f0f7a5bccd62de6942b36be50e607eff2ff58bcf86a17a109d39e1a9"
+      },
+      {
+        "event": 17,
+        "ops": [529, 515, 493],
+        "beats": [62, 64],
+        "samples": [1293914, 1335653],
+        "source_bytes": [240352, 240460],
+        "event_sha256": "613e42639c8e7812893396d49046c6958b6de2dec8a1077f35b628757858eb0e",
+        "child": "counterorbit",
+        "local_samples": [292174, 333913]
+      },
+      {
+        "event": 18,
+        "ops": [524, 516, 492],
+        "beats": [64, 66],
+        "samples": [1335653, 1377392],
+        "source_bytes": [240460, 240568],
+        "event_sha256": "9be2018451b7a98bca910a4588a2de7c0b5edadd4e025f4aac2cb72a188d7c2a",
+        "child": "grid_cascade",
+        "local_samples": [0, 41739]
+      },
+      {
+        "event": 16,
+        "ops": [529, 515, 493],
+        "beats": [78, 80],
+        "samples": [1627827, 1669566],
+        "source_bytes": [240244, 240352],
+        "event_sha256": "e36fa01f8c90cff5b0bf616ae21168160fe5b1a323cd2bad627536ba8c29bc3e",
+        "child": "grid_cascade",
+        "local_samples": [292174, 333913]
+      },
+      {
+        "event": 15,
+        "ops": [524, 516, 492],
+        "beats": [80, 82],
+        "samples": [1669566, 1711305],
+        "source_bytes": [240136, 240244],
+        "event_sha256": "677404b9efd6fcca0d50adf9a5f67e594ba87a4930127cc346d686914ad180b8",
+        "child": "red_wells",
+        "local_samples": [0, 41739]
+      },
+      {
+        "event": 72,
+        "ops": [529, 515, 493],
+        "beats": [110, 112],
+        "samples": [2295653, 2337392],
+        "source_bytes": [246308, 246416],
+        "event_sha256": "f447ff67aca961d6e39c9aec46fa4ca2289eee493bda2ed98840772c4bbe866b",
+        "child": "red_wells",
+        "local_samples": [626087, 667826]
+      },
+      {
+        "event": 71,
+        "ops": [524, 516, 492],
+        "beats": [112, 114],
+        "samples": [2337392, 2379131],
+        "source_bytes": [246200, 246308],
+        "event_sha256": "5f511bb7c38f858c94437164dfcbbe636db63b60c9ba13be2f5fa0493dcacb0d",
+        "child": "interlock",
+        "local_samples": [0, 41739]
+      },
+      {
+        "event": 75,
+        "ops": [529, 515, 493],
+        "beats": [126, 128],
+        "samples": [2629566, 2671305],
+        "source_bytes": [246628, 246736],
+        "event_sha256": "86c342b58b77df57199cc3ca844febfbc649cdb789439f07d3b25523cdaa1c50",
+        "child": "interlock",
+        "local_samples": [292174, 333913]
+      },
+      {
+        "event": 74,
+        "ops": [524, 516, 492],
+        "beats": [128, 130],
+        "samples": [2671305, 2713044],
+        "source_bytes": [246520, 246628],
+        "event_sha256": "46ff78b8792cac6bdb508aa4295ce90287e91123ecdd98658dce191f30fd5e98",
+        "child": "tripod_array",
+        "local_samples": [0, 41739]
+      },
+      {
+        "event": 77,
+        "ops": [529, 515, 493],
+        "beats": [158, 160],
+        "samples": [3297392, 3339131],
+        "source_bytes": [246844, 246952],
+        "event_sha256": "e1aaaa5e0a6b691a03074e0ac7ba101a3d106549b9c808c321c0c84d4aba4498",
+        "child": "tripod_array",
+        "local_samples": [626087, 667826]
+      },
+      {
+        "event": 76,
+        "ops": [524, 516, 492],
+        "beats": [160, 162],
+        "samples": [3339131, 3380870],
+        "source_bytes": [246736, 246844],
+        "event_sha256": "f721013ae5f1d034844f33d9ac9af22cb11b0b52f7c64b9d05d65d6854754560",
+        "child": "orbital_transit",
+        "local_samples": [0, 41739]
       }
     ],
     "flash_11_rgb_gain": [
       2.0299999713897705,
       1.619999885559082,
       1.409999966621399
+    ]
+  },
+  "grid_cascade_source": {
+    "upstream": "8c8f82c2ae01133370e649bbc05916e7aceecadd",
+    "project": "werkkzeug3/data/theta/theta_final.k",
+    "sha256": "abe5e5e1cfb4a92635a1ba7a6e607c2b187f582ab87cf909d5d18b36d30c2f48",
+    "event_index": 53,
+    "event_operator": 1530,
+    "event_range": [
+      244328,
+      244432
+    ],
+    "event_sha256": "2218d8d9ea852d5d924a9d77edc22b64e80ab6d847eea41880ac4654d24e6bb2",
+    "authored_graph": "grid_cascade.nwgraph",
+    "authored_graph_bytes": 29333,
+    "authored_graph_sha256": "4bc24c0844a827c1ed9bc302509bc58d64eb82b90aba0b9ab619ebe2e9580eca",
+    "canonical_source_identity": "sha256:v1:156def70a9631f53730338680afc5803c4b8d7fa0d14ef6af0f68ee1b21698d5",
+    "renderer": "nw.render.retained_passes@13.0.0",
+    "master_samples": [
+      1335653,
+      1669566
+    ],
+    "local_samples": [
+      0,
+      333913
+    ],
+    "source_clock": {
+      "numerator": 5888,
+      "denominator": 1875,
+      "remainder": 1114,
+      "offset": 2,
+      "span": 1048576
+    },
+    "source_storage": [
+      1024,
+      512
+    ],
+    "output_extent": [
+      1920,
+      1080
+    ],
+    "content_aspect": [
+      2,
+      1
+    ],
+    "geometry_owners": 3,
+    "weighted_placements": 25,
+    "model_owners": 6,
+    "images": 2,
+    "materials": 2,
+    "shadowed_point_lights": 3,
+    "stored_triangles": 4268,
+    "view_triangles": 6620,
+    "submitted_triangles": 152260,
+    "draws": 69,
+    "preserved_fades": [
+      [
+        64,
+        66
+      ],
+      [
+        78,
+        80
+      ]
+    ],
+    "qualification": "https://github.com/Bateriusz/nodewerk/pull/265",
+    "source_adoption": "https://github.com/Bateriusz/nodewerk/issues/112#issuecomment-7706883002",
+    "scope": "Source/CPU/package reconstruction using the qualified Stage A engine. Original Windows Grid packages and shader roles were received; actual full Grid native pixels were not captured. Compact analytic/finite-camera observations retain their separate scope.",
+    "remaining": [
+      "Original seeded stars and subdivided inward shell (Stage B).",
+      "Original Color/Blur/Merge post effects (Stage C).",
+      "Complete-cue rendered fidelity, continuous playback, soundtrack/audio and physical GPU acceptance."
     ]
   }
 }

@@ -141,6 +141,7 @@ def test_omitted_feature_provisions_no_program_replay(tmp_path, monkeypatch):
 
 
 def test_linked_delivery_keeps_both_program_receipts_and_archive(tmp_path, monkeypatch):
+    import quad_fracture_shader_verify as fracture_replay
     import retained_sampling_shader_verify as sampled_replay
 
     archive = tmp_path / "pinned.tar.gz"
@@ -148,29 +149,58 @@ def test_linked_delivery_keeps_both_program_receipts_and_archive(tmp_path, monke
     document, film, model = object(), object(), object()
     data = tuple(object() for _ in range(7))
     point_receipt = {"format": "nodewerk.point-shadow-program-replay", "primary_comparisons": 3}
+    fracture_receipt = {"records": ["fracture slot"], "seconds": 1.0}
     sampled_receipt = {"records": ["retained slot"], "seconds": 2.0}
     calls = []
 
-    def point(expected_film, frame, shaders, actual, size, *, archive):
-        calls.append(("point", expected_film, frame, shaders, actual, size, archive))
+    def point(expected_film, frame, shaders, actual, size, *, archive, **options):
+        calls.append(("point", expected_film, frame, shaders, actual, size, archive, options))
         return point_result
+
+    def fracture(expected_film, frame, shaders, actual, size, *, archive, expires):
+        calls.append(("fracture", expected_film, frame, shaders, actual, size, archive, expires))
+        return fracture_result
 
     def sampled(expected_doc, expected_film, actual, lowered, size, *, archive, remaining):
         calls.append(("sampled", expected_doc, expected_film, actual, lowered, size, archive, remaining))
         return sampled_result
 
     monkeypatch.setattr(proof, "verify_programs", point)
+    monkeypatch.setattr(fracture_replay, "verify_programs", fracture)
     monkeypatch.setattr(sampled_replay, "verify_programs", sampled)
+    monkeypatch.setattr(shipping, "time", SimpleNamespace(monotonic=lambda: 1000))
     for point_result, sampled_result, expected in (
         (point_receipt, sampled_receipt, {shipping.POINT_SHADOW_PROGRAMS: point_receipt,
                                          shipping.RETAINED_SAMPLING_PROGRAMS: sampled_receipt}),
         (point_receipt, None, point_receipt), (None, sampled_receipt, sampled_receipt), (None, None, None),
     ):
+        fracture_result = None
         calls.clear()
         assert shipping.verify_linked_programs(document, film, model, data, extent, archive=archive,
                                                sampled_remaining=800) == expected
-        assert calls == [("point", film, data[3], data[5], model, extent, archive),
+        assert calls == [("point", film, data[3], data[5], model, extent, archive, {}),
+                         ("fracture", film, data[3], data[5], model, extent, archive, None),
                          ("sampled", document, film, model, data, extent, archive, 800)]
+
+        fracture_result = fracture_receipt
+        expected = {shipping.QUAD_FRACTURE_PROGRAMS: fracture_receipt}
+        if point_result is not None:
+            expected[shipping.POINT_SHADOW_PROGRAMS] = point_receipt
+        if sampled_result is not None:
+            expected[shipping.RETAINED_SAMPLING_PROGRAMS] = sampled_receipt
+        calls.clear()
+        assert shipping.verify_linked_programs(document, film, model, data, extent, archive=archive,
+                                               sampled_remaining=800, expires=1700) == expected
+        assert calls == [("point", film, data[3], data[5], model, extent, archive, {"expires": 1700}),
+                         ("fracture", film, data[3], data[5], model, extent, archive, 1700),
+                         ("sampled", document, film, model, data, extent, archive, 700)]
+
+    calls.clear()
+    with pytest.raises(ValueError, match="film replay exceeded its verification deadline"):
+        shipping.verify_linked_programs(document, film, model, data, extent, archive=archive,
+                                        sampled_remaining=800, expires=1000)
+    assert calls == [("point", film, data[3], data[5], model, extent, archive, {"expires": 1000}),
+                     ("fracture", film, data[3], data[5], model, extent, archive, 1000)]
 
 
 @pytest.mark.parametrize("slot", [1, 7, 13, 2, 3, 16])

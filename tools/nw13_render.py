@@ -20,6 +20,8 @@ from film_wire_numeric import TRANSFORM_PIVOT_EPSILON
 import nw13_geometry as geometry
 import film_surfaces
 import film_solid_surface
+import film_convex_fields
+import film_convex_runtime
 import nw13_particles as particles
 import nw13_scene as scene_module
 
@@ -90,6 +92,8 @@ class Hit:
     material: str
     local_point: tuple[float, float, float]
     local_normal: tuple[float, float, float] | None = None
+    quad_ordinal: int | None = None
+    uv: tuple[float,float] | None = None
 
 
 @dataclass
@@ -180,6 +184,8 @@ class Renderer:
         self.action_tick = 0
         self.surface_camera_position = None
         self.objects_by_tick: dict[int, list[RenderObject]] = {}
+        self.fracture_tick = None
+        self.fracture_ranks = ()
         self.light_gain: Mapping[str, float] = {}
 
     def _objects_at(self, tick: int) -> list[RenderObject]:
@@ -187,19 +193,36 @@ class Renderer:
             return self.objects_by_tick[tick]
         objects: list[RenderObject] = []
         for obj in self.scene.objects.values():
+            if self.scene.film_quad_fracture and obj.id in self.scene.film_quad_fracture.boxes:
+                continue
             node = self.geometry_index.get(obj.geometry)
             if node is None:
                 raise RenderError(f"scene object '{obj.id}' references unknown geometry '{obj.geometry}'")
             world = scene_module.world_matrix(self.scene, obj.id, tick)
             inverse = invert_matrix(world)
+            if obj.geometry in self.scene.film_convex_fields:
+                # The CPU retains host source-pose arithmetic. Check its
+                # actual binary64 inverse once per pose against the admitted
+                # Frobenius envelope, without a host-libm accuracy premise.
+                from fractions import Fraction
+                values = [value for row in inverse[:3] for value in row[:3]]
+                upper = self.scene.film_convex_inverse_norms[obj.geometry]
+                if (not all(map(math.isfinite,values)) or
+                        sum(Fraction(value)**2 for value in values) > Fraction(upper)**2):
+                    raise RenderError("convex_fields CPU pose exceeds the certified inverse-norm domain")
             local_bounds = self.geometry_bounds[obj.geometry]
             local_center = local_bounds.center
             center = scene_module.transform_point(world, local_center)
+            sphere_bounds = (self.field_domains[obj.geometry] if obj.geometry in self.scene.film_convex_fields
+                             else local_bounds)
             # Use the world-space distance from the transformed bound corners.
+            # Selected canonical geometry is admitted within the unchanged
+            # stored padded local domain. Include that same domain in the CPU
+            # sphere so an earlier unpadded source bound cannot exclude it.
             radius = 0.0
-            for x in (local_bounds.minimum[0], local_bounds.maximum[0]):
-                for y in (local_bounds.minimum[1], local_bounds.maximum[1]):
-                    for z in (local_bounds.minimum[2], local_bounds.maximum[2]):
+            for x in (sphere_bounds.minimum[0], sphere_bounds.maximum[0]):
+                for y in (sphere_bounds.minimum[1], sphere_bounds.maximum[1]):
+                    for z in (sphere_bounds.minimum[2], sphere_bounds.maximum[2]):
                         radius = max(radius, _length(_sub(scene_module.transform_point(world, (x, y, z)), center)))
             objects.append(RenderObject(obj.id, node, world, inverse, center, radius, obj.material, local_bounds))
         self.objects_by_tick = {tick: objects}
@@ -242,6 +265,33 @@ class Renderer:
             distance = following
         return None
 
+    def _convex_node(self, selected, origin, direction, scale, limit):
+        """Selected policy at the existing source-pose local-ray boundary.
+
+        The source world-matrix/inverse path is unchanged. The selected scalar
+        query uses binary32 operands, the ordinary stored padded local bounds,
+        and one world division after returning local t.
+        """
+        fp = film_convex_runtime
+        origin, direction = tuple(map(fp.f32, origin)), tuple(map(fp.f32, direction))
+        begin, end = 0.0, fp.f32(3.4028234663852886e38)
+        domain = self.field_domains[selected.root]
+        for axis in range(3):
+            low, high = map(fp.f32, (domain.minimum[axis], domain.maximum[axis]))
+            if direction[axis] == 0:
+                if origin[axis] < low or origin[axis] > high:
+                    return None
+            else:
+                a = fp._div(fp._sub(low, origin[axis]), direction[axis])
+                b = fp._div(fp._sub(high, origin[axis]), direction[axis])
+                begin, end = max(begin, min(a,b)), min(end, max(a,b))
+        distance = fp.intersect(selected.planes, origin, direction, begin, end, scale, limit,
+            scale_min=selected.scale_min, scale_max=selected.scale_max, empty=selected.empty)
+        if distance is None:
+            return None
+        point = tuple(fp._add(x, fp._mul(v,distance)) for x,v in zip(origin,direction))
+        return fp.world_distance(distance, scale), point
+
     def trace(self, origin: Sequence[float], direction: Sequence[float], *, ignore: str | None = None,
               max_distance: float | None = None, point_occlusion: bool = False) -> Hit | None:
         ray = _normalize(direction)
@@ -267,12 +317,18 @@ class Renderer:
             scale = _length(raw_local)
             local_limit = min(limit * scale, sphere[1] * scale + 1.0)
             surface = self.scene.film_surfaces
+            selected = self.scene.film_convex_fields.get(obj.node["id"])
             if surface is not None:
                 intersection = film_surfaces.intersect(surface, surface["objects"][obj.object_id],
                     self.action_tick, local_origin, raw_local, origin, ray, 0., limit)
                 if intersection is None:
                     continue
                 world_distance, local_point, normal = intersection
+            elif selected is not None:
+                intersection = self._convex_node(selected, local_origin, local_direction, scale, limit)
+                if intersection is None:
+                    continue
+                world_distance, local_point = intersection
             else:
                 march = self._march_node(obj.node, local_origin, local_direction, local_limit)
                 if march is None:
@@ -280,12 +336,21 @@ class Renderer:
                 local_distance, local_point = march
                 world_distance = local_distance / scale
             key = (world_distance, self.object_indices[obj.object_id])
-            if not world_distance < limit or key >= best_key:
+            ray_end = film_convex_runtime.f32(limit) if selected is not None else limit
+            if not world_distance < ray_end or key >= best_key:
                 continue
-            if surface is None:
+            if selected is not None:
+                normal = film_convex_fields.gradient(selected, local_point, self.epsilon)
+            elif surface is None:
                 normal = self._local_normal(obj.node, local_point)
             inverse_transpose = tuple(tuple(row) for row in zip(*obj.inverse[:3]))
-            world_normal = _normalize(transform_direction(inverse_transpose, normal))  # type: ignore[arg-type]
+            if selected is not None:
+                # Preserve raw differences through inverse transpose. Local
+                # metadata reuses the same six samples and cannot add work.
+                world_normal = film_convex_runtime.normal(transform_direction(inverse_transpose, normal))
+                normal = film_convex_runtime.normal(normal)
+            else:
+                world_normal = _normalize(transform_direction(inverse_transpose, normal))  # type: ignore[arg-type]
             position = (
                 origin[0] + ray[0] * world_distance,
                 origin[1] + ray[1] * world_distance,
@@ -293,6 +358,26 @@ class Renderer:
             )
             best = Hit(world_distance, position, world_normal, obj.object_id, obj.material, local_point,normal)
             best_key = key
+            if point_occlusion and self.scene.film_quad_fracture:
+                return best
+        if self.scene.film_quad_fracture:
+            from film_quad_runtime import intersect, prepare
+            recipe = self.scene.film_quad_fracture
+            if self.fracture_tick != self.action_tick:
+                self.fracture_ranks = prepare(recipe,self.action_tick)
+                self.fracture_tick = self.action_tick
+            for index, (identifier,rank) in enumerate(zip(recipe.boxes,self.fracture_ranks,strict=True),recipe.first_object):
+                if identifier==ignore:
+                    continue
+                candidate = intersect(rank,origin,ray,0.,limit,occlusion=point_occlusion)
+                if candidate is None or (candidate.distance,index)>=best_key:
+                    continue
+                material = self.scene.objects[identifier].material
+                best = Hit(candidate.distance,candidate.position,candidate.normal,identifier,material,
+                           candidate.position,candidate.normal,candidate.ordinal,candidate.uv)
+                best_key = candidate.distance,index
+                if point_occlusion:
+                    return best
         return best
 
     def _local_normal(self, node: Mapping[str, Any], point: Sequence[float]) -> tuple[float, float, float]:

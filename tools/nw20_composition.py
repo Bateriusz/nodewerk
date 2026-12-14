@@ -208,7 +208,10 @@ def _source_graph(read_peer, name, width, height):
         return _linked_graph(read_peer, name, width, height)
     original = read_peer(name, ".production.json")
     spec = _json(original)
-    spec = nw13_film.film_projected_surface.authored_production(original,spec)
+    if nw13_film.film_quad_fracture.KEY in spec:
+        spec = nw13_film.parse_production(original.decode("utf-8"))
+    else:
+        spec = nw13_film.film_projected_surface.authored_production(original,spec)
     stem = name.removesuffix(".production.json")
     identifier = spec.get("id", "")
     require(spec.get("format") == "nw13.production" and spec.get("version") == 1

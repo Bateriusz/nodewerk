@@ -28,7 +28,8 @@ def need(condition, message):
 ROLES = {
     **{entry:("cs_6_0",(64,1,1),nwp_raster.INIT) for entry in (
         "RasterSeedCS","RasterSubdivideCS","RasterMeshCS","RasterSectionCS","RasterInstanceCS","RasterImageCS","RasterMipCS",
-        "RasterWorkCS","RasterFilterCS","RasterStoreCS","RasterDisplaceCS","RasterBoundsCS","RasterCenterCS","RasterArgsCS")},
+        "RasterWorkCS","RasterFilterCS","RasterStoreCS","RasterDisplaceCS","RasterBoundsCS","RasterCenterCS","RasterArgsCS",
+        "RasterInstanceBankCS","RasterArgumentsCS")},
     "RasterVS":("vs_6_0",(1,1,1),nwp_raster.SURFACE),
     "RasterPS":("ps_6_0",(1,1,1),nwp_raster.SURFACE),
     "RasterOutputCS":("cs_6_0",(8,8,1),nwp_raster.OUTPUT),
@@ -90,8 +91,33 @@ def role_contract(entry, target, group, family):
         original = ROLES.get(entry)
         if entry in static_entries and original is not None:
             expected = (*original[:2], original[2]+".v6")
-        elif entry in (image_entries - {"RetainedStaticCS"}) | {"RetainedStaticGroupCS"}:
+        elif entry in (image_entries - {"RetainedStaticCS"}) | {"RetainedStaticGroupCS", "RetainedStaticGroupDeformedCS"}:
             expected = ("cs_6_0", (64,1,1), retained.V6_INIT)
+    if family in retained.V7_FAMILIES:
+        original = ROLES.get(entry)
+        if entry in static_entries and original is not None:
+            expected = (*original[:2], original[2]+".v7")
+        elif entry in (image_entries - {"RetainedStaticCS"}) | {
+                "RetainedStaticGroupCS", "RetainedBoxCS", "RetainedSphereCS"}:
+            expected = ("cs_6_0", (64,1,1), retained.V7_INIT)
+        elif entry in {"RetainedOpaquePS", "RetainedAdditivePS"}:
+            expected = ("ps_6_0", (1,1,1), retained.V7_SURFACE)
+    if family in retained.V8_FAMILIES | retained.V9_FAMILIES:
+        if family in retained.V9_FAMILIES:
+            prefix, init, surface, output = "RetainedV9", retained.V9_INIT, retained.V9_SURFACE, retained.V9_OUTPUT
+        else:
+            prefix, init, surface, output = "RetainedV8", retained.V8_INIT, retained.V8_SURFACE, retained.V8_OUTPUT
+        expected = {
+            prefix+"ArgsCS": ("cs_6_0", (1,1,1), init),
+            prefix+"OutputCS": ("cs_6_0", (8,8,1), output),
+            **{name: ("cs_6_0", (64,1,1), init) for name in
+               (image_entries - {"RetainedStaticCS"}) | {
+                   "RetainedAttenuationCS", prefix+"StaticGroupCS", prefix+"DeformedGroupCS"}},
+            **{name: ("vs_6_0", (1,1,1), surface) for name in
+               (prefix+"CameraVS", prefix+"ShadowVS")},
+            **{name: ("ps_6_0", (1,1,1), surface) for name in
+               (prefix+"BasePS", prefix+"LightPS", prefix+"PostPS", "RetainedShadowPS")},
+        }.get(entry)
     need(expected==(target,tuple(group),family),
          "unsupported entry, target, thread group or family")
     return entry.encode("ascii")

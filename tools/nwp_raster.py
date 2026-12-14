@@ -41,7 +41,9 @@ def advertised(capability):
 
 
 def present(package, other=None):
-    own = (any(p.type in ("raster_parts_v2", "raster_parts_v3") for p in package.parameters)
+    from nwp_raster_cage import TYPES
+
+    own = (any(p.type in {"raster_parts_v2", "raster_parts_v3", "raster_parts_v4", "raster_parts_v5", *TYPES} for p in package.parameters)
            or any(r.pass_family in FAMILIES for r in package.resources)
            or any(r.family in FAMILIES for r in (*package.root_signatures, *package.shaders)))
     if own:
@@ -93,12 +95,14 @@ def _v1_descriptor_shape(resource):
 
 def descriptor_shape(resource):
     from nwp_raster_multipart import storage_shape
-    from nwp_raster_grouped import storage_shape as grouped_shape
+    from nwp_raster_grouped import generated_shape, storage_shape as grouped_shape
+    from nwp_raster_cage import descriptor_shape as cage_shape
 
     r = resource
-    return (_v1_descriptor_shape(r) or _spatial_descriptor_shape(r) or
+    return (_v1_descriptor_shape(r) or _spatial_descriptor_shape(r) or cage_shape(r) or
             (r.pass_family == INIT and r.kind == "buffer" and not (r.width or r.height or r.depth)
-             and not (r.binding_space or r.flags) and r.array_size == r.mip_levels == 1 and (storage_shape(r) or grouped_shape(r))))
+             and not (r.binding_space or r.flags) and r.array_size == r.mip_levels == 1 and
+             (storage_shape(r) or grouped_shape(r) or generated_shape(r))))
 
 
 def _spatial_descriptor_shape(r):
@@ -199,6 +203,7 @@ def parse_ownership(package, other=None):
     """Return a proof for every supplied new record, or raise RasterError."""
     import nwp_raster_multipart as multipart
     import nwp_raster_grouped as grouped
+    import nwp_raster_cage as cage
 
     require(present(package, other) and advertised(package.capability), "raster closure requires its capability opcode")
     require(not package.history and not package.release_checkpoints, "stateless raster closure contains history")
@@ -229,6 +234,11 @@ def parse_ownership(package, other=None):
 
     part_tables, table_by_root = multipart.tables(package.parameters, resources)
     group_tables, group_by_root = grouped.tables(package.parameters, resources)
+    cage_tables = {p.parameter_id for p in package.parameters if p.type == grouped.CAGE_TYPE}
+    generated_tables = {p.parameter_id for p in package.parameters if p.type == grouped.GENERATED_TYPE}
+    cage_payloads = cage.validate_ids(package.parameters, resources)
+    upload_ids = part_tables.keys() | group_tables.keys() | cage_payloads.keys()
+    require(not (cage_payloads.keys() & (part_tables.keys() | group_tables.keys())), "overlapping cage payload IDs")
     require(not (part_tables.keys() & group_tables.keys() or table_by_root.keys() & group_by_root.keys()),
             "raster table versions overlap ownership")
     uploads = {}
@@ -250,7 +260,7 @@ def parse_ownership(package, other=None):
             require(rid in resources and rid not in created_resources, "missing or duplicate resource creation")
             created_resources.add(rid)
             if rid in new_resources: claimed_init.add(i)
-        elif op.opcode == "init.upload_resource" and len(op.operands) == 1 and op.operands[0].value in part_tables.keys() | group_tables.keys():
+        elif op.opcode == "init.upload_resource" and len(op.operands) == 1 and op.operands[0].value in upload_ids:
             rid, = _args(op, op.opcode, ("resource_ref",))
             require(rid in created_resources and rid not in uploads, "raster table upload must follow unique creation")
             uploads[rid] = i
@@ -353,9 +363,11 @@ def parse_ownership(package, other=None):
         require(width and height and x <= c.width and y <= c.height and width <= c.width - x and height <= c.height - y,
                 "raster viewport outside current attachments")
         vertex, index = _args(body[3], "frame.set_indexed_mesh", ("resource_ref", "resource_ref"))
-        resource(vertex, 3); resource(index, 4)
         gr, = _args(body[4], "frame.set_graphics_root_signature", ("root_signature_ref",))
         require(gr in new_roots and roots[gr].family == SURFACE, "missing graphics surface root")
+        cage_bank = group_by_root.get(gr) in cage_tables
+        if not cage_bank:
+            resource(vertex, 3); resource(index, 4)
         if roots[gr].convention == SURFACE + ".v2":
             table = table_by_root.get(gr)
             require(table is not None and part_tables[table][0].root == gr, "frame does not start with the first declared part")
@@ -366,14 +378,19 @@ def parse_ownership(package, other=None):
             continue
         table = None
         draws = ()
+        generated = False
         if roots[gr].convention == SURFACE + ".v3":
             table = group_by_root.get(gr)
             require(table is not None and group_tables[table][0].root == gr,
-                    "RPT3 frame does not start with the first declared draw")
+                    "grouped frame does not start with the first declared draw")
             draws = group_tables[table]
+            generated = table in generated_tables
             at, draw_shaders, primary, auxiliary = grouped.frame_prefix(
-                body, draws, color, depth, vertex, index, resources, roots, pipelines, binding_views)
+                body, draws, color, depth, vertex, index, resources, roots, pipelines, binding_views,
+                cage=cage_bank, generated=generated)
             images = tuple(row.material for row in draws)
+            if generated:
+                images = tuple(dict.fromkeys(images))
             instance, arguments = primary.instance, primary.arguments
             count = len(images)
         else:
@@ -472,9 +489,16 @@ def parse_ownership(package, other=None):
         binding_views.update(((out_root, 0, 1), (out_root, 1, color), (out_root, output_tables, 2)))
         surface_resources = frozenset((vertex, index, arguments, color, depth, instance, *images, *spatial_resources))
         expected_resource_count = 6 + count + len(spatial_resources)
-        if table is not None:
+        if generated:
+            room = next(row for row in draws if row.group == 2)
+            surface_resources |= {table, auxiliary.arguments, room.arguments, room.instance, room.vertex, room.index}
+            expected_resource_count += 6
+        elif table is not None:
             surface_resources |= {table, auxiliary.arguments, auxiliary.instance}
             expected_resource_count += 3
+            if cage_bank:
+                surface_resources |= {auxiliary.vertex, auxiliary.index}
+                expected_resource_count += 2
         require(len(surface_resources) == expected_resource_count, "bank aliases distinct storage roles")
         preliminary = (out_root, surface_resources, frozenset((*draw_shaders, out_shader, *spatial_shaders)),
                        vertex, index, arguments, color, depth, tuple(images), instance, c.width, c.height, body, spatial_root, table, draws)
@@ -487,15 +511,22 @@ def parse_ownership(package, other=None):
 
     used_resources, used_roots, used_shaders, used_blocks = set(), set(), set(), set()
     result_banks = []
-    used_group_tables = set()
+    used_group_tables, used_cage_payloads = set(), set()
     for gr, info in sorted(banks.items()):
         out_root, owned, shader_set, vertex, index, args, color, depth, images, instance, width, height, body, spatial_root, table, draws = info
         bank_resources, bank_roots, bank_shaders = set(owned), {gr, out_root}, set(shader_set)
         if spatial_root is not None: bank_roots.add(spatial_root)
         if table is not None:
             require(table not in used_group_tables, "RPT3 table owns more than one bank")
+            cage_uploads = ()
+            if table in cage_tables:
+                primary = draws[0]
+                cage.validate_pair(cage_payloads, vertex, index, primary.vertex_count, primary.index_count)
+                cage_uploads = uploads.get(vertex), uploads.get(index)
+                used_cage_payloads.update((vertex, index))
             group_owned, group_roots, group_shaders, group_blocks = grouped.prove_initialization(
-                table, uploads.get(table), draws, init_blocks, resources, roots, shaders, binding_views)
+                table, uploads.get(table), draws, init_blocks, resources, roots, shaders, binding_views,
+                cage_uploads=cage_uploads, generated=table in generated_tables)
             used_group_tables.add(table)
             bank_resources.update(group_owned)
             bank_roots.update({*group_roots, *(draw.root for draw in draws)})
@@ -583,7 +614,8 @@ def parse_ownership(package, other=None):
         result_banks.append(RasterBank(gr, out_root, frozenset(bank_resources), frozenset(bank_roots),
             frozenset(bank_shaders), vertex, index, args, color, depth, images, instance, width, height, body))
     require(set(multipart_banks) == set(part_tables) and used_group_tables == set(group_tables)
-            and set(uploads) == part_tables.keys() | group_tables.keys(), "orphan raster part table or missing upload")
+            and used_cage_payloads == set(cage_payloads) and set(uploads) == upload_ids,
+            "orphan raster part table, cage payload or missing upload")
     for table, bank in multipart_banks.items():
         owned, bank_roots, bank_shaders, bank_blocks = multipart.prove_initialization(
             bank, uploads[table], init_blocks, resources, roots, shaders, binding_views)

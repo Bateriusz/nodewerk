@@ -13,6 +13,7 @@ from nw06_static_retained import render_fields
 @dataclass(frozen=True)
 class GroupScene(motion.MotionScene):
     version: int = 6
+    deformed: bool = False
 
     @property
     def caster_mask(self):
@@ -20,6 +21,7 @@ class GroupScene(motion.MotionScene):
 
 
 def read_pair(document, render, values, producers, affine):
+    deformed = render.version == '11.0.0'
     if values["sampling"] != "uv0_wrap_aniso4_v1" or values["output_view"] != "receiver":
         retained.fail("sampling", "expected the static UV0 receiver contract")
     fields = render_fields(document, render, values, True)
@@ -45,7 +47,7 @@ def read_pair(document, render, values, producers, affine):
                 type(row["casts_shadow"]) is not bool):
             retained.fail(at, "expected fixed group roles and a boolean caster flag")
         mesh, texture = (producers[port] for port in ports[:2])
-        assembly = group.parse_assembly(retained.node_values(mesh)["recipe"], mesh.node_id)
+        assembly = group.parse_assembly(retained.node_values(mesh)["recipe"], mesh.node_id, deformed=deformed)
         material = integer(row["id"], 0, 65535, at+".id")
         if material != assembly["material"] or any(r.material == material for r in receivers):
             retained.fail(at, "material must identify precisely its own range")
@@ -59,4 +61,4 @@ def read_pair(document, render, values, producers, affine):
     return GroupScene(**fields, assembly=tuple(groups), image=tuple(images), ranges=tuple(
         (3*g["triangles"], g["material"], g["source_pass"]) for g in groups),
         triangles=tuple(g["triangles"] for g in groups), receivers=tuple(receivers),
-        model_transform=models, scene_translation=affine.get("scene_translation"))
+        model_transform=models, scene_translation=affine.get("scene_translation"), deformed=deformed)

@@ -43,7 +43,8 @@ V3_OPERATORS = {
 }
 
 V4 = "4.0.0"
-V4_OPERATORS = {"nw.render.retained_passes": V2_OPERATORS["nw.render.retained_passes"]}
+V4_OPERATORS = {"nw.render.retained_passes": V2_OPERATORS["nw.render.retained_passes"],
+                "nw.mesh.assembly": OPERATORS["nw.mesh.assembly"]}
 
 
 V5 = "5.0.0"
@@ -71,9 +72,50 @@ V8_OPERATORS = {"nw.render.retained_passes": V2_OPERATORS["nw.render.retained_pa
 # The sampled renderer paired with the existing raw producer/receiver sidecars.
 V9 = "9.0.0"
 V9_OPERATORS = dict(V4_OPERATORS)
+V9_OPERATORS.pop("nw.mesh.assembly")
+
+# RDL7 explicitly adds procedural body/shell owners and ordered surfaces.
+V10 = "10.0.0"
+V10_OPERATORS = {"nw.render.retained_passes": (*V7_OPERATORS["nw.render.retained_passes"][:2], {
+    **V7_OPERATORS["nw.render.retained_passes"][2],
+    "body": ("mesh", "logical"), "shell": ("mesh", "logical"),
+    "texture_add": ("texture", "logical"), "texture_add_aux": ("texture", "logical"),
+    **{f"model_{i}": ("scene", "cpu") for i in range(8)}}, {
+    **V7_OPERATORS["nw.render.retained_passes"][3], "instances": "string", "screen_layers": "string"})}
+V10_OPTIONAL_INPUTS = {"nw.render.retained_passes": frozenset(
+    ("scene_translation", *(f"model_{i}" for i in range(8))))}
+V10_OPTIONAL_PARAMETERS = frozenset(("screen_layers",))
+
+V11 = "11.0.0"
+V11_OPERATORS = dict(V7_OPERATORS)
+V5_OPERATORS["nw.mesh.assembly"] = OPERATORS["nw.mesh.assembly"]
+
+# Live owned directories and true lit instance batches. Producer versions stay
+# explicit: assembly@3/@5, channels15@2 and affine@2 are not inferred from this
+# consumer's version.
+V12 = "12.0.0"
+V12_OPERATORS = {"nw.render.retained_passes": ("image", "gpu", {
+    **{f"geometry_{i}": ("mesh", "logical") for i in range(4)},
+    **{f"image_{i}": ("texture", "logical") for i in range(4)},
+    **{f"model_{i}": ("scene", "cpu") for i in range(8)},
+    "scene_translation": ("scene", "cpu")}, {
+    "duration_ticks": "int", "content_aspect": "int2", "camera": "string",
+    "lights": "string", "grade": "string", "output_view": "enum",
+    "surface_program": "string", "screen_layers": "string"})}
+V12_OPTIONAL_INPUTS = {"nw.render.retained_passes": frozenset(
+    ("scene_translation", *(f"geometry_{i}" for i in range(1, 4)),
+     *(f"image_{i}" for i in range(1, 4)), *(f"model_{i}" for i in range(1, 8))))}
+V12_OPTIONAL_PARAMETERS = frozenset(("screen_layers",))
+V13 = "13.0.0"
 
 
 def operator_specs(version):
+    if version in (V12, V13):
+        return V12_OPERATORS
+    if version == V11:
+        return V11_OPERATORS
+    if version == V10:
+        return V10_OPERATORS
     if version == V9:
         return V9_OPERATORS
     if version == V8:

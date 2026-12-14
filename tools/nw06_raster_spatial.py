@@ -20,16 +20,19 @@ class Recipe:
     passes: tuple[TapPass, ...]
     subtract_rgb8: tuple
     output_gain_code: int
+    input_add_rgb8: tuple | None = None
 
 
-def read_recipe(raw, label="rgb_filter"):
+def read_recipe(raw, label="rgb_filter", *, version=1):
     # The ordinary raster strict JSON decoder owns text, duplicate keys and
     # nonfinite tokens. This function owns the finite semantic descriptor.
     from nw06_raster import fail, integer, object_exact, vector
     from nwp_package import MAX_BUFFER_BYTES
-    object_exact(raw, ("version", "pool_extent", "input_gain_code", "passes",
-                       "subtract_rgb8", "output_gain_code"), label)
-    integer(raw["version"], 1, 1, label + ".version")
+    integer(version, 1, 2, label + ".selected version")
+    fields = ("version", "pool_extent", "input_gain_code", "passes", "subtract_rgb8", "output_gain_code")
+    object_exact(raw, fields + (("input_add_rgb8",) if version == 2 else ()), label)
+    integer(raw["version"], version, version, label + ".version")
+    addition = vector(raw["input_add_rgb8"], 3, 0, 255, label + ".input_add_rgb8", True) if version == 2 else None
     extent = vector(raw["pool_extent"], 2, 1, 8192, label + ".pool_extent", True)
     # The generic Common texture reader already enforces this per-resource
     # byte bound. Diagnose it at the authored field before emitting shaders;
@@ -53,7 +56,7 @@ def read_recipe(raw, label="rgb_filter"):
                         for value in offsets)
         passes.append(TapPass(offsets, integer(row["weight_code"], 0, 255,
                                                at + ".weight_code")))
-    return Recipe(extent, input_gain, tuple(passes), subtract, output_gain)
+    return Recipe(extent, input_gain, tuple(passes), subtract, output_gain, addition)
 
 
 # All products used below have explicit full-domain bounds. A resample's
@@ -91,6 +94,17 @@ uint3 SpatialCodes(float3 value){return uint3(floor(value*255.0+0.5));}
 struct SpatialNumerator{uint3 lo;uint3 hi;};
 """
 
+# Emitted only for a nonzero v2 addition. With D<=2**28, both operands
+# are <=255D and the sum is <=510D (high limb<=31). Clamping before gain
+# restores the existing <2**52 product / <2**53 doubled quantizer bounds.
+PRE_ADD_HLSL = """uint2 SpatialPreAdd(uint2 code,uint divisor,uint addition){
+    uint2 sum=SpatialAdd(code,SpatialMul32x16(divisor,addition));
+    uint2 cap=SpatialMul32x16(divisor,255u);
+    bool atCap=sum.y>cap.y||(sum.y==cap.y&&sum.x>=cap.x);
+    return atCap?cap:sum;
+}
+"""
+
 
 def resample_hlsl(texture, source_extent, destination_extent, origin=(0, 0)):
     """Four explicit loads; exact center map with reduced 2*extent axes."""
@@ -124,10 +138,16 @@ def seed(scene):
     pw, ph = recipe.pool_extent
     x, y, width, height = scene.viewport
     denominator = 4 * pw * ph
+    value = "uint2(sample.lo[channel],sample.hi[channel])"
+    pre_add = ""
+    if recipe.input_add_rgb8 is not None and any(recipe.input_add_rgb8):
+        addition = "uint3(" + ",".join(f"{code}u" for code in recipe.input_add_rgb8) + ")"
+        value = f"SpatialPreAdd({value},{denominator}u,{addition}[channel])"
+        pre_add = PRE_ADD_HLSL
     return """// nodewerk raster v3 exact frame-local RGB8 seed.
 Texture2D<float4> SpatialInput:register(t0);
 RWTexture2D<float4> SpatialOutput:register(u0);
-""" + WIDE_HLSL + resample_hlsl("SpatialInput", (width, height), (pw, ph), (x, y)) + f"""
+""" + WIDE_HLSL + resample_hlsl("SpatialInput", (width, height), (pw, ph), (x, y)) + pre_add + f"""
 [numthreads(8,8,1)]
 void RasterSpatialSeedCS(uint3 id:SV_DispatchThreadID){{
     uint2 pixel=id.xy;if(pixel.x>={pw}u||pixel.y>={ph}u)return;
@@ -135,7 +155,7 @@ void RasterSpatialSeedCS(uint3 id:SV_DispatchThreadID){{
     uint2 denominator=SpatialMul32x16({denominator}u,255u);
     uint3 codes;
     [unroll]for(uint channel=0u;channel<3u;++channel)
-        codes[channel]=SpatialQ8(SpatialMulWide16(uint2(sample.lo[channel],sample.hi[channel]),{recipe.input_gain_code}u),denominator);
+        codes[channel]=SpatialQ8(SpatialMulWide16({value},{recipe.input_gain_code}u),denominator);
     SpatialOutput[pixel]=float4(float3(codes)/255.0,1);
 }}
 """

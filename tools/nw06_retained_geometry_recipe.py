@@ -7,8 +7,8 @@ import struct
 import nw06_retained_mesh as mesh
 from nw06_raster import rotation
 from nw06_retained_geometry_wire import (
-    DIRECTORY_ENTRY, HEADER, MAGIC, MAX_BYTES, PRODUCER,
-    PRODUCER_IDS, RECEIVER, RECEIVER_ID, RESOURCE_NAME, SECTIONS, SLOT, TYPE, VERSION,
+    DEFORMED_MAGIC, DEFORMED_VERSION, DIRECTORY_ENTRY, HEADER, MAGIC, MAX_BYTES, PRODUCER,
+    PRODUCER_IDS, RECEIVER, RECEIVER_ID, RESOURCE_NAME, SECTIONS, SLOT, STATIC_GROUP, TYPE, TYPES, VERSION,
 )
 
 FINGERPRINT_KEY = "retained_geometry_recipes_v1"
@@ -233,7 +233,9 @@ def receiver_tables(scene):
     return tables
 
 
-def pack(role, ordinal, owner, tables):
+def pack(role, ordinal, owner, tables, *, deformed=False):
+    if deformed and role != STATIC_GROUP:
+        raise ValueError("deformed geometry requires the static group role")
     inventory = SECTIONS[role]
     offset = HEADER.size + DIRECTORY_ENTRY.size * len(inventory)
     directory, data = bytearray(), bytearray()
@@ -248,7 +250,8 @@ def pack(role, ordinal, owner, tables):
         for row in rows:
             data.extend(row_format.pack(*row))
         offset = end
-    return HEADER.pack(MAGIC, VERSION, role, ordinal, owner, offset, len(inventory), 0) + directory + data
+    magic, version = (DEFORMED_MAGIC, DEFORMED_VERSION) if deformed else (MAGIC, VERSION)
+    return HEADER.pack(magic, version, role, ordinal, owner, offset, len(inventory), 0) + directory + data
 
 
 
@@ -261,7 +264,7 @@ def relocate(data, resource_ids):
 
 def fingerprint_entries(parameters, roots, initialization):
     """Record authored data and its exact INIT kernel/root, not a cache key."""
-    payloads = {p.parameter_id: p.value for p in parameters if p.type == TYPE}
+    payloads = {p.parameter_id: p.value for p in parameters if p.type in TYPES}
     if not payloads:
         return []
     roots_by_id = {root.root_signature_id: root for root in roots}

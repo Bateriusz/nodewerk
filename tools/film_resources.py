@@ -171,6 +171,18 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
     # A shadow ray can be longer than a primary ray. Charge its real finite light range.
     reach=max([rendering["max_distance"],*([l.range for l in scene.lights.values()] if rendering["shadows"] else [])])
     field_weight=cohort(boxes,(fields[o.geometry] for o in objects),reach)
+    convex=getattr(scene,"film_convex_fields",{})
+    field_work=(cohort(boxes,(convex[o.geometry].candidate_work(fields[o.geometry])
+                            if o.geometry in convex else fields[o.geometry]*(rendering["max_steps"]+6)
+                            for o in objects),reach)
+                if convex else field_weight*(rendering["max_steps"]+6))
+    fracture=scene.film_quad_fracture
+    if fracture:
+        from film_quad_fracture import CANDIDATE_WORK, SELECTOR_WORK
+        stock=objects[:fracture.first_object]
+        field_work=sum(convex[o.geometry].candidate_work(fields[o.geometry]) if o.geometry in convex else
+                       fields[o.geometry]*(rendering["max_steps"]+6) for o in stock)
+        field_work+=len(fracture.ranks)*CANDIDATE_WORK+len(objects)*SELECTOR_WORK
     import film_effects
     batch,enabled,lights=scene.film_lanes
     emitters=film_effects.lanes(batch)
@@ -208,12 +220,14 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
     require("particle projections",projections,policy_["max_particle_projections"],"stagger cue lanes, split emitters, or select a measured projection budget")
     require("particle coverage candidates",coverage,policy_["max_particle_coverage_tests"],"reduce active sprite overlap, tile halo, or select a measured coverage budget")
     rays=(1+rendering["reflection_bounces"])*(1+(active_lights if rendering["shadows"] else 0))
-    nodes=tested_nodes(scene.film_tree,reach)
+    nodes=2*len(objects)-1 if fracture else tested_nodes(scene.film_tree,reach)
     light_nodes=tested_nodes(scene.film_light_tree,0)
     # Keep the former candidate/normal reconstruction envelope conservative;
     # the production renderer now reads prepared records instead.
     cost=frame_work(scene)
     frame_cohort=cohort(boxes,(cost[o.id] for o in objects),reach)
+    if fracture:
+        frame_cohort=sum(cost.values())
     frame_limit=max(cost.values())
     cache=group_cache_plan(radius,len(objects),len(scene.lights),
                            max((e.count for e in emitters),default=0),
@@ -227,7 +241,8 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
     frame_setup=0
     from film_scene_table import prepared_layout,refit_groups
     prepared_bytes,prepared_groups=prepared_layout(len(objects),len(scene.lights),bool(history),
-                                                   particle_count=total_particles)
+                                                   particle_count=total_particles,
+                                                   fracture_count=len(fracture.ranks) if fracture else 0)
     refit_grid=refit_groups(len(objects),bool(history))
     # Count actual internal subtree scans, including original leaf slots.
     # The authored median-split tree bounds this sum by O(N log N).
@@ -254,7 +269,10 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
         for i,c in enumerate(shot_cost))
     history_work=(2*camera_work+len(scene.film_resets).bit_length()+1) if history and history.weight>0 else 0
 
-    steps=rendering["samples"]*(rays*(field_weight*(rendering["max_steps"]+6)+nodes+frame_cohort+frame_limit)
+    if fracture:
+        from film_quad_fracture import SLAB_WORK
+    node_work=nodes*(SLAB_WORK if fracture else 1)
+    steps=rendering["samples"]*(rays*(field_work+node_work+frame_cohort+frame_limit)
                                +(1+rendering["reflection_bounces"])*(light_nodes+light_work)+camera_work)
     # Admission is per output pixel per pass. The dispatched compositor is a
     # separate pass and reads the camera at both current and predecessor time.
@@ -296,6 +314,7 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
     size+=scalar_map_tail_size(surfaces,directory=partition is not None)
     if partition: size+=partition.table_bytes
     if media is not None: size+=media.size
+    if fracture: size+=fracture.size
     available=min(policy_["max_scene_bytes"],nwp.MAX_BLOB_BYTES)
     schedule,indices,tests=film_effects.emitter_schedule(emitters,enabled,available-size)
     scene.film_emitter_schedule=schedule,indices
@@ -332,4 +351,9 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
                 group_cache_frame_loads_per_group=len(objects) if cache["cache_frames"] else 0,
                 cached_frame_setup_iterations_per_group=frame_setup,
                 max_cached_frame_setup_iterations=0,
-                dispatch_shading_samples=samples,**cache,**media_work)
+                dispatch_shading_samples=samples,**cache,**media_work,
+                **(dict(fracture.frame_counts(),quad_fracture_slab_work=node_work,
+                        quad_fracture_ray_candidates=len(objects)) if fracture else {}),
+                **({"convex_field_candidate_work":field_work,
+                    "convex_field_planes":{root:len(field.planes) for root,field in convex.items()}}
+                   if convex else {}))

@@ -45,15 +45,19 @@ PRESENTMON_HASH = timing.PRESENTMON_260_SHA256
 PLAYER = "nw_common_d3d12_fl12_0_sm6_0_v1.exe"
 ARMS = {"common": "independent-a", "fallback": "fallback", "dxr": "inline-ray/independent-a"}
 HELPERS = (
-    "audio_capture_media.py", "audio_physical_validation.py", "audio_presentation_cues.py", "audio_song.py", "film_scene_table.py", "film_wire_numeric.py", "film_affine_wire.py", "film_media_wire.py",
+    "audio_capture_media.py", "audio_physical_validation.py", "audio_presentation_cues.py", "audio_song.py", "film_scene_table.py", "film_quad_wire.py", "film_wire_numeric.py", "film_affine_wire.py", "film_media_wire.py",
     "film_surface_screen.py",
     "hardware_evidence_devices.py", "hardware_evidence_host.py", "nw11_contract.py",
     "nw11_pe_dependencies.py", "nw11_production_binding.py", "nw13_evidence.py",
     "nw13_physical_film.py", "nw13_work_graph_protocol.py", "nwp_package.py", "nwp_raster.py",
     "nw06_raster_spatial.py",
     "nw06_multipart_layout.py", "nwp_raster_multipart.py", "nwp_raster_grouped.py",
+    "nwp_raster_cage.py", "nw06_indexed_cage.py",
     "nw06_retained_layout.py", "nwp_retained.py", "nwp_retained_v3.py", "nwp_retained_v4.py",
     "nw06_retained_geometry_wire.py", "nwp_retained_geometry_recipe.py",
+    "nw06_retained_surface_layout.py", "nw06_retained_prototype.py", "nwp_retained_v7.py",
+    "nw06_retained_composition_layout.py", "nw06_retained_aperture.py", "nwp_retained_v8.py",
+    "nw06_raster_mesh.py",
     "offline_shader_pack.py", "presentation_metrics.py", "validation_gpu_telemetry.py",
 )
 HEX40 = re.compile(r"[0-9a-f]{40}")

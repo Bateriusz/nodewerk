@@ -1,4 +1,8 @@
-"""Regenerate the six editable Counterorbit box tracks from pinned #206 motion."""
+"""Historical six-box Counterorbit regeneration from pinned #206 motion.
+
+Run with the source revision recorded by its original receipt. The complete
+RDL7 sample uses theta_ordered_surfaces_source.py and a different source oracle.
+"""
 
 from argparse import ArgumentParser
 from bisect import bisect_left

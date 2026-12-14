@@ -34,6 +34,7 @@ import release_sample_delivery as delivery
 import bunt_raster_spatial as spatial_witness
 import start004_projection_native as projection_witness
 import start004_actor_native as actor_witness
+import start003_actor_source as start003_source
 
 FIXTURES = ROOT / "fixtures/nw06/raster-spatial"
 
@@ -413,17 +414,21 @@ def windows_actor_studio_export(tmp_path, monkeypatch, *, candidate=None):
     live = tmp_path / "current-start004.nwgraph"
     live.write_bytes((out / "source" / projection_witness.STOCK).read_bytes())
     baseline = editor.GraphEditorSession.open(live)
-    assert baseline.semantic_digest_canonical and baseline.semantic_digest == actor_witness.SOURCE_SEMANTIC_DIGEST
+    original_digest = actor_witness.CURRENT_SEMANTIC_DIGEST
+    assert baseline.semantic_digest_canonical and baseline.semantic_digest == original_digest
+    original_cage = raster.read(baseline.document).primary.cage
     changed_actor = json.loads(baseline.parameter("actor_surface", "recipe")[0])
-    leg, = (piece for piece in changed_actor["parts"] if piece["name"] == "far_leg")
-    leg["sections"][2][3] = 1.0
+    changed_actor["positions"][491][0] += 1 / 4096
     assert baseline.set_parameter("actor_surface", "recipe", [json.dumps(changed_actor)]).valid
     edited_digest = baseline.semantic_digest
-    assert edited_digest != actor_witness.SOURCE_SEMANTIC_DIGEST
+    assert edited_digest != original_digest
     assert not baseline.set_parameter("actor_surface", "recipe", ["{}"]).valid
     assert baseline.semantic_digest == edited_digest
-    assert editor.GraphEditorSession.open(baseline.save(tmp_path / "edited-start004.nwgraph")).semantic_digest == edited_digest
-    assert baseline.undo().valid and baseline.semantic_digest == actor_witness.SOURCE_SEMANTIC_DIGEST
+    edited = editor.GraphEditorSession.open(baseline.save(tmp_path / "edited-start004.nwgraph"))
+    assert edited.semantic_digest == edited_digest
+    edited_cage = raster.read(edited.document).primary.cage
+    assert edited_cage.index_bytes == original_cage.index_bytes and edited_cage.vertex_bytes != original_cage.vertex_bytes
+    assert baseline.undo().valid and baseline.semantic_digest == original_digest
     original_document = baseline.document
     protected_paths = tuple(Path(path) for path in (procedural_settings.player_template, checker, dxc,
                                                      build/"CMakeCache.txt", procedural_build/"CMakeCache.txt"))
@@ -457,7 +462,7 @@ def windows_actor_studio_export(tmp_path, monkeypatch, *, candidate=None):
         model = wire.decode_package(artifact.package_bytes, allow_dev=False)
         projection_witness.direct_model(reopened.document, model)
         proof = ownership.parse_ownership(model)
-        assert model.flags == 1 and len(proof.banks) == 1 and len(model.shaders) == actor_witness.DIRECT_ROLES
+        assert model.flags == 1 and len(proof.banks) == 1 and len(model.shaders) == actor_witness.CURRENT_DIRECT_ROLES
         assert len(proof.banks[0].parts) == 4
         assert (proof.banks[0].width, proof.banks[0].height) == extent
         assert [(r.width, r.height) for r in model.resources if r.pass_family == ownership.SPATIAL] == [(128, 64)] * 2
@@ -501,7 +506,7 @@ def windows_actor_studio_export(tmp_path, monkeypatch, *, candidate=None):
                 settings=replace(procedural_settings, specialized_build_root=str(rejected_build)), dxc_executable=str(dxc))
     expected = [(role.generated.hlsl_sha256, role.generated.entry_point, role.generated.target)
                 for role in raster.lower_program(reopened.document).shaders]
-    assert len(expected) == actor_witness.DIRECT_ROLES and compiled == list(dict.fromkeys(expected))
+    assert len(expected) == actor_witness.CURRENT_DIRECT_ROLES and compiled == list(dict.fromkeys(expected))
     assert not list(failed_output.rglob("*.nwp")) and not list(failed_output.rglob("*.exe"))
     assert [sha256(path.read_bytes()).hexdigest() for path in protected_paths] == protected
     assert facts == release_inputs.configuration(build)
@@ -591,7 +596,7 @@ def current_candytron_program(document, film, model, extent, report):
         overlay_sha256=sha256(atlas).hexdigest(), score_sha256=sha256(film.score).hexdigest())
     assert model.capability.compiler_fingerprint == "sha256:v1:" + sha256(wire.canonical_json_bytes(fingerprint)).hexdigest()
     assert (len(model.shaders), len(model.resources), len(model.root_signatures),
-            len(model.initialization), len(model.frame)) == (163, 60, 37, 555, 662)
+            len(model.initialization), len(model.frame)) == (actor_witness.CURRENT_LINKED_ROLES, 69, 42, 650, 697)
     assert model.audio_song == film.score
     assert bool(model.flags & 1) is (sys.platform == "win32")
     assert model.flags & wire.AUDIO_EXTENSION_FLAG
@@ -606,9 +611,9 @@ def current_candytron_program(document, film, model, extent, report):
     scratch = [r for r in model.resources if r.pass_family == ownership.SPATIAL]
     assert len(scratch) == 4 and [(r.width, r.height) for r in scratch] == [(128, 64)] * 4
     scratch_ids = {r.resource_id for r in scratch}
-    banks = {len(bank.shaders): bank for bank in proof.banks}
-    assert set(banks) == {28, 34, 58} and len(proof.banks) == 3
-    bank, room = banks[58], banks[34]
+    assert sorted(len(bank.shaders) for bank in proof.banks) == [28, 57, 57]
+    bank = actor_witness.authored_bank(proof, rows, film, (1, 7, 10), actor_witness.CURRENT_SOURCE_SHA256)
+    room = actor_witness.authored_bank(proof, rows, film, start003_source.OCCURRENCES, start003_source.SOURCE_SHA256)
     actor_scratch, room_scratch = scratch_ids & bank.resources, scratch_ids & room.resources
     assert len(actor_scratch) == len(room_scratch) == 2 and actor_scratch.isdisjoint(room_scratch)
     assert all((part.width, part.height) == extent for part in proof.banks)
@@ -616,11 +621,11 @@ def current_candytron_program(document, film, model, extent, report):
                for right in proof.banks[i + 1:])
     selected_rows = [row for row in rows if row["slot"] in bank.shaders
                      and row["family"] in {ownership.SPATIAL, ownership.OUTPUT}]
-    assert [row["slot"] for row in selected_rows] == list(range(80, 87))
+    assert [row["slot"] for row in selected_rows] == list(range(79, 86))
     assert [row["entry"] for row in selected_rows] == ["RasterSpatialSeedCS", *(["RasterSpatialTapCS"] * 5), "RasterOutputCS"]
-    occurrences = [[i, actor_witness.SOURCE_SHA256] for i, _ in selected]
+    occurrences = [[i, actor_witness.CURRENT_SOURCE_SHA256] for i, _ in selected]
     assert all(row["occurrences"] == occurrences for row in selected_rows)
-    assert actor_witness.current_linked_roles(model, rows, film) == tuple(range(80, 87))
+    assert actor_witness.current_linked_roles(model, rows, film) == tuple(range(79, 86))
     cues = [(i, tuple(arg.value for arg in op.operands)) for i, op in enumerate(model.frame)
             if op.opcode == "frame.select_cue"]
     assert [values for _, values in cues] == [(clip.start, clip.end, clip.local_start) for clip in film.clips]
@@ -654,8 +659,8 @@ def check_current_room_authority(source, target, revision, tree):
     assert expected.count(selected + b"0\n") == 1
     assert master.read_bytes() == expected.replace(selected + b"0\n", selected + b"349083\n")
     assert {name for name, old in frozen.items() if (sample / name).read_bytes() != old} == {
-        projection_witness.MASTER, actor_witness.ROOM}
-    room_doc = compiler.load_graph(room)
+        projection_witness.MASTER, actor_witness.ROOM, projection_witness.STOCK}
+    room_doc = start003_source.current_graph(room.read_bytes())
     rendered = raster.read(room_doc)
     track = projection_witness.descriptor(room_doc)
     assert (len(rendered.passes), len(rendered.layers), rendered.aspect) == (2, 1, (4, 3))
@@ -671,7 +676,9 @@ def check_current_room_authority(source, target, revision, tree):
         with pytest.raises(ValueError, match="checkout source or tree differs"):
             actor_witness.current_target(wrong_source, wrong_tree)
     for path, invalid in ((master, expected), (master, master.read_bytes().replace(selected + b"349083", selected + b"1")),
-                          (room, frozen[actor_witness.ROOM]), (sample / "start01.nwgraph", frozen["start01.nwgraph"] + b"\n")):
+                          (room, start003_source.frozen_room()[actor_witness.ROOM]),
+                          (sample / projection_witness.STOCK, frozen[projection_witness.STOCK]),
+                          (sample / "start01.nwgraph", frozen["start01.nwgraph"] + b"\n")):
         original = path.read_bytes()
         try:
             path.write_bytes(invalid)
@@ -749,12 +756,14 @@ def test_real_dxc_current_candytron_profiles_bind_actual_source(
     roundtrip(native_reader, native_directory, model)
     if profile == "1080p":
         rows = delivery.raster_program_rows(document, film, model, lowered)
-        assert actor_witness.linked_spatial_roles(model, rows) == tuple(range(80, 87))
+        spatial = actor_witness.current_linked_roles(model, rows, film)
+        assert spatial == tuple(range(79, 86))
+        first_slot, second_slot = spatial[1:3]
         room_vs = next(row["slot"] for row in rows if row["entry"] == "RasterVS"
                        and [occ[0] for occ in row["occurrences"]] == [2, 8])
         bunt_vs = next(row["slot"] for row in rows if row["entry"] == "RasterVS"
                        and [occ[0] for occ in row["occurrences"]] == [0])
-        for target, donor in ((81, 82), (78, 76), (room_vs, bunt_vs)):
+        for target, donor in ((first_slot, second_slot), (77, 75), (room_vs, bunt_vs)):
             expected_blob = model.shaders[target - 1].blob
             projection_witness.require_role_bytes(expected_blob, model.shaders[target - 1].blob)
             rejected = projection_witness.reject_compiled_donor(model, target, donor,
@@ -764,7 +773,7 @@ def test_real_dxc_current_candytron_profiles_bind_actual_source(
             assert rejected["structural_admission"] and rejected["source_replay_rejected"]
         for mutation in ("wrong-occurrence", "foreign-child", "omitted-occurrence", "wrong-source-ordinal"):
             changed_rows = deepcopy(rows)
-            target = changed_rows[80]
+            target = changed_rows[first_slot-1]
             if mutation == "wrong-occurrence":
                 target["occurrences"][0][0] = 0
             elif mutation == "foreign-child":
@@ -773,21 +782,21 @@ def test_real_dxc_current_candytron_profiles_bind_actual_source(
                 target["occurrences"].pop()
             else:
                 target["ordinal"] += 1
-            with pytest.raises(ValueError, match="linked actor (spatial source occurrences|spatial source ordinals) differ"):
-                actor_witness.linked_spatial_roles(model, changed_rows)
+            with pytest.raises(ValueError, match="current actor (bank is not restricted|spatial source ordinals differ)"):
+                actor_witness.current_linked_roles(model, changed_rows, film)
 
         # Retain actual compiled shader bytes while independently exercising
         # both ordinary package readers on wrong roots and missing/reordered
         # first-occurrence filter stages. No test DXIL or extra export is used.
         first_tap = next(i for i, row in enumerate(model.frame)
-                         if row.opcode == "frame.dispatch" and row.operands[-1].value == 81)
+                         if row.opcode == "frame.dispatch" and row.operands[-1].value == first_slot)
         second_tap = next(i for i, row in enumerate(model.frame)
-                          if row.opcode == "frame.dispatch" and row.operands[-1].value == 82)
+                          if row.opcode == "frame.dispatch" and row.operands[-1].value == second_slot)
         begin, middle, end = first_tap - 4, second_tap - 4, second_tap + 1
         assert middle - begin == end - middle == 5
         frame = list(model.frame)
         records = list(model.shaders)
-        records[80] = replace(records[80], root_signature_id=records[85].root_signature_id)
+        records[first_slot-1] = replace(records[first_slot-1], root_signature_id=records[spatial[-1]-1].root_signature_id)
         mutations = (
             ("wrong-filter-root", replace(model, shaders=records)),
             ("omitted-filter-stage", replace(model, frame=frame[:begin] + frame[middle:])),

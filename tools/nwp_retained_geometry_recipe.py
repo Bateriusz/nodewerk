@@ -36,12 +36,20 @@ class Recipe:
     resource: int
     size: int
     tables: dict
+    deformed: bool = False
+
+
+@dataclass(frozen=True)
+class CompositionOwner:
+    """Context constructed after authenticating the typed RDL8 directory."""
+    table: int
+    geometries: int
 
 
 def descriptor_shape(resource, *, owner_version=None):
     # Shape can be checked early. Once an owner is known its exact INIT
     # family is compulsory, including after whole-film relocation.
-    families = {2: abi.V2_INIT, 4: abi.V4_INIT, 6: abi.V6_INIT}
+    families = {2: abi.V2_INIT, 4: abi.V4_INIT, 6: abi.V6_INIT, 7: abi.V7_INIT, 8: abi.V8_INIT, 9: abi.V9_INIT}
     family = resource.pass_family if owner_version is None else families.get(owner_version)
     return (family in families.values() and (resource.pass_family, resource.binding_slot, resource.binding_space, resource.name,
              resource.kind, resource.usage, resource.format, resource.width, resource.height,
@@ -51,18 +59,27 @@ def descriptor_shape(resource, *, owner_version=None):
             and resource.size_bytes % 4 == 0)
 
 
-def decode(parameter, *, static_group=False):
+def decode(parameter, *, static_group=False, composition_owner=None):
     payload = parameter.value
+    deformed = parameter.type == wire.DEFORMED_TYPE
+    require(not deformed or static_group, "deformed recipe requires a grouped owner")
     require((parameter.type, parameter.name, parameter.phase, parameter.timeline_start_frame,
              parameter.timeline_end_frame, parameter.timeline_step, parameter.timeline_interpolation) ==
-            (wire.TYPE, f"nw.buffer.init.{parameter.parameter_id}", "initialization", 0, 0, 0, "none")
+            (wire.DEFORMED_TYPE if deformed else wire.TYPE, f"nw.buffer.init.{parameter.parameter_id}", "initialization", 0, 0, 0, "none")
             and parameter.parameter_id > 0 and wire.HEADER.size <= len(payload) <= wire.MAX_BYTES
             and parameter.component_count * 4 == len(payload), "retained geometry recipe parameter shape")
     magic, version, role, ordinal, owner, size, count, zero = wire.HEADER.unpack_from(payload)
     roles = (wire.STATIC_GROUP,) if static_group else (wire.PRODUCER, wire.RECEIVER)
-    require(magic == wire.MAGIC and version == wire.VERSION and role in roles and owner
-            and not zero and size == len(payload) and ordinal <= (0 if role == wire.RECEIVER else 1),
+    expected = (wire.DEFORMED_MAGIC, wire.DEFORMED_VERSION) if deformed else (wire.MAGIC, wire.VERSION)
+    require((magic, version) == expected and role in roles and owner and not zero and size == len(payload),
             "retained geometry recipe header")
+    if composition_owner is None:
+        require(ordinal <= (0 if role == wire.RECEIVER else 1), "retained geometry recipe header ordinal")
+    else:
+        require(type(composition_owner) is CompositionOwner and static_group
+                and type(composition_owner.table) is int and composition_owner.table == owner
+                and type(composition_owner.geometries) is int and 1 <= composition_owner.geometries <= 4
+                and ordinal < composition_owner.geometries, "retained geometry recipe RDL8 owner context")
     sections = wire.SECTIONS[role]
     cursor = wire.HEADER.size + wire.DIRECTORY_ENTRY.size * len(sections)
     require(count == len(sections) and cursor <= size, "retained geometry recipe directory length")
@@ -75,9 +92,9 @@ def decode(parameter, *, static_group=False):
         tables[name] = Rows(memoryview(payload)[cursor:end], rows, layout)
         cursor = end
     require(cursor == size, "retained geometry recipe contains trailing bytes")
-    recipe = Recipe(owner, role, ordinal, parameter.parameter_id, size, tables)
+    recipe = Recipe(owner, role, ordinal, parameter.parameter_id, size, tables, deformed)
     if static_group:
-        _validate_static_group(tables)
+        _validate_static_group(tables, deformed=deformed)
     return recipe
 
 
@@ -165,19 +182,38 @@ def _static_group_faces(tables, srt_use):
     require(face_cursor == len(faces) and ring_cursor == len(ring), "static-group face or ring tail")
 
 
-def _static_group_placements(tables, srt_use):
+def _static_group_placements(tables, srt_use, *, deformed=False):
     placements, steps = tables["Placement"], tables["Step"]
     work, lanes = tables["TriangleFace"], tables["TriangleCorners"]
     step_cursor = triangle = 0
+    extra = 1
     live = set()
     for i, (primitive, first, count) in enumerate(placements):
         require(primitive < len(tables["Primitive"]) and first == step_cursor
-                and count <= 48 and count <= len(steps) - first, "static-group placement or step span")
+                and count <= (12 if deformed else 48) and count <= len(steps) - first, "static-group placement or step span")
         live.add(primitive)
+        nonlinear = False
         for j in range(first, first + count):
-            op, mask, srt, reserved = steps[j]
-            require(op in (0, 1, 5) and mask == reserved == 0 and srt < len(srt_use), "static-group step")
-            srt_use[srt] |= 1 if op == 0 else 2
+            op, a, b, c = steps[j]
+            if deformed and op in (6, 7):
+                require(not nonlinear, "one nonlinear step per static-group placement")
+                nonlinear = True
+                if op == 6:
+                    require(max(a, b) < len(srt_use) and c == extra < len(tables["Extra"])
+                            and _values(tables["Extra"][c], -128, 128) and tables["Extra"][c][2] == 0,
+                            "static-group Bend endpoints or extent")
+                    srt_use[a] |= 1
+                    srt_use[b] |= 1
+                    extra += 1
+                else:
+                    require(a == extra and b == extra+1 < len(tables["Extra"]) and c == 0
+                            and _values(tables["Extra"][a], .25, 8)
+                            and _values(tables["Extra"][b], -1/64, 1/64), "static-group Perlin operands")
+                    extra += 2
+            else:
+                require(op in (0, 1, 5) and (op != 5 or not nonlinear) and a == c == 0
+                        and b < len(srt_use), "static-group step")
+                srt_use[b] |= 1 if op == 0 else 2
         step_cursor += count
         begin, end = _face_span(tables, primitive)
         for face in range(begin, end):
@@ -188,6 +224,7 @@ def _static_group_placements(tables, srt_use):
     require(len(live) == len(tables["Primitive"]) and triangle == len(work), "static-group unused primitive or triangle tail")
     require(len(steps) == step_cursor if step_cursor else len(steps) == 1 and steps[0] == (3, 0, 0, 0),
             "static-group step tail")
+    require(extra == len(tables["Extra"]), "static-group extra tail")
 
 
 def _static_group_rotation(words):
@@ -313,24 +350,31 @@ def _static_group_geometry(tables):
                 _nondegenerate(_face_cross(points, lane))
 
 
-def _validate_static_group(tables):
+def _validate_static_group(tables, *, deformed=False):
     p, q, srts = (len(tables[k]) for k in ("Primitive", "Placement", "Scale"))
     work = len(tables["TriangleFace"])
     require(0 < p <= 64 and 0 < q <= min(2048, work) and 0 < work <= 16384
             and 0 < srts <= p + 48*q and srts == len(tables["Rotation"]) == len(tables["Translation"])
             and p == len(tables["Tessellation"]) == len(tables["RingIndex"])
             and 0 < len(tables["FaceIndex"]) <= work and len(tables["Corner"]) == 4*len(tables["FaceIndex"])
-            and len(tables["TriangleCorners"]) == work and len(tables["Assembly"]) == len(tables["Extra"]) == 1
+            and len(tables["TriangleCorners"]) == work and len(tables["Assembly"]) == 1
+            and 1 <= len(tables["Extra"]) <= (1+2*q if deformed else 1)
             and tables["Extra"][0] == (0, 0, 0), "static-group section counts or sentinel")
     srt_use = [0] * srts
     _static_group_faces(tables, srt_use)
-    _static_group_placements(tables, srt_use)
+    if deformed:
+        require(all(kind == 0 and flags & 1 for kind, _, flags, _ in tables["Primitive"]),
+                "deformed groups require creased boxes")
+    _static_group_placements(tables, srt_use, deformed=deformed)
     for use, scale, rotation, translation in zip(srt_use, tables["Scale"], tables["Rotation"], tables["Translation"], strict=True):
         require(use and _static_group_srt(scale, rotation, translation, geometry=bool(use & 1)), "static-group SRT or use")
     scale_rotation_translation = tables["Assembly"][0]
     require(_static_group_srt(scale_rotation_translation[:3], scale_rotation_translation[3:12],
                               scale_rotation_translation[12:], geometry=True), "static-group assembly SRT")
-    _static_group_geometry(tables)
+    if deformed:
+        evaluate_deformed_group(tables)
+    else:
+        _static_group_geometry(tables)
 
 
 def _valid_keys(kind, tessellation, ordinal, keys):
@@ -518,3 +562,173 @@ def validate_receiver(recipe, counts):
     require(len(tables["Permutation"]) == 512 and len(tables["Gradients"]) == 16
             and list(tables["Permutation"]) == [(p,) for p in wire.permutation()]
             and list(tables["Gradients"]) == expected_gradients, "geometry recipe receiver noise constants")
+
+
+def _deformed_floats(words):
+    return struct.unpack(f"<{len(words)}f", struct.pack(f"<{len(words)}I", *words))
+
+
+def _deformed_error(message):
+    raise ValueError(f"retained assembly5: {message}")
+
+
+def _deformed_sub(a, b):
+    return tuple(_stage(x-y) for x, y in zip(a, b, strict=True))
+
+
+def _deformed_cross(a, b):
+    return tuple(_stage(_stage(a[j]*b[k])-_stage(a[k]*b[j]))
+                 for j, k in ((1, 2), (2, 0), (0, 1)))
+
+
+def _deformed_dot(a, b):
+    x, y, z = (_stage(u*v) for u, v in zip(a, b, strict=True))
+    return _stage(_stage(x+y)+z)
+
+
+def _deformed_bend_bounds(points):
+    values = [p[1] for p in points.values()]
+    lo = min(values, key=lambda y: (y, math.copysign(1, y)))
+    hi = max(values, key=lambda y: (y, math.copysign(1, y)))
+    if _stage(hi-lo) < 2**-10:
+        _deformed_error("measured Bend extent below 2^-10")
+    return lo, hi, 0.
+
+
+def _deformed_perlin(p):
+    if max(map(abs, p)) > 1024:
+        _deformed_error("Perlin sample outside [-1024,1024]")
+    base = tuple(math.floor(x) for x in p)
+    frac = tuple(_stage(x-i) for x, i in zip(p, base, strict=True))
+    weights = tuple(_stage(_stage(_stage(t*t)*t)*_stage(10+_stage(t*_stage(_stage(6*t)-15)))) for t in frac)
+    x, y, z = (i & 255 for i in base)
+    perm = wire.permutation()
+    result = [0., 0., 0.]
+    for dz in range(2):
+        for dy in range(2):
+            for dx in range(2):
+                a, b, c = tuple(t if i else _stage(1-t) for i, t in zip((dx, dy, dz), weights, strict=True))
+                w = _stage(_stage(a*b)*c)
+                g = wire.GRADIENTS[perm[perm[perm[x+dx]+y+dy]+z+dz] & 15]
+                for i in range(3):
+                    result[i] = _stage(result[i]+_stage(w*g[i]))
+    return tuple(result)
+
+
+def _deformed_step(p, op, values):
+    if op == 6:
+        a, b, interval = values
+        t = min(1., max(0., _stage(_stage(p[1]-interval[0])/_stage(interval[1]-interval[0]))))
+        return tuple(_stage(x+_stage(_stage(y-x)*t)) for x, y in zip(_transform(p, a), _transform(p, b), strict=True))
+    domain, amplitude = values
+    noise = _deformed_perlin(tuple(_stage(x*y) for x, y in zip(p, domain, strict=True)))
+    return tuple(_stage(x+_stage(y*n)) for x, y, n in zip(p, amplitude, noise, strict=True))
+
+
+def _deformed_basis(key, tess, flags, matrix):
+    p = tuple(_stage(_stage(k/n)-.5) for k, n in zip(key[:3], tess, strict=True))
+    x, y, z = p
+    side = key[3]
+    sign = 1 if side & 1 else -1
+    sx, sy, sz = matrix[:3] if flags & 8 else (1., 1., 1.)
+    if side//2 == 0:
+        u, v = _stage(_stage(sign*z*sz)+_stage(sz*.5)), _stage(_stage(-y*sy)+_stage(sy*.5))
+    elif side//2 == 1:
+        u, v = _stage(_stage(x*sx)+_stage(sx*.5)), _stage(_stage(-sign*z*sz)+_stage(sz*.5))
+    else:
+        u, v = _stage(_stage(-sign*x*sx)+_stage(sx*.5)), _stage(_stage(-y*sy)+_stage(sy*.5))
+    if flags & 2 and side in (1, 4, 5):
+        offset = {1: _stage(sz+sx), 4: sz, 5: _stage(_stage(2*sz)+sx)}
+        u = _stage(u + offset[side])
+    if flags & 4:
+        p = (x, _stage(y+.5), z)
+    return _transform(p, matrix), (u, v, 0.)
+
+
+def evaluate_deformed_group(tables, measure=False):
+    """Evaluate live placements once per unique side alias; return radius and frames."""
+    srts = tuple(_deformed_floats(a+b+c) for a, b, c in zip(tables["Scale"], tables["Rotation"], tables["Translation"], strict=True))
+    outer = _deformed_floats(tables["Assembly"][0])
+    extra = list(tables["Extra"])
+    radius = 0.
+    evaluated = []
+    for proto, start, count in tables["Placement"]:
+        _, first, flags, srt_id = tables["Primitive"][proto]
+        end = (tables["Primitive"][proto+1][1] if proto+1 < len(tables["Primitive"]) else len(tables["FaceIndex"]))
+        faces = [tuple(tables["Corner"][i+j] for j in range(4)) for i, _, _ in
+                 (tables["FaceIndex"][row] for row in range(first, end))]
+        values = {key: _deformed_basis(key, tables["Tessellation"][proto], flags, srts[srt_id]) for face in faces for key in face}
+        points = {key: value[0] for key, value in values.items()}
+        uv = {key: value[1] for key, value in values.items()}
+        bypass = points
+        for op, a, b, c in (tables["Step"][i] for i in range(start, start+count)):
+            if op == 0:
+                points = {key: _transform(p, srts[b]) for key, p in points.items()}
+                bypass = {key: _transform(p, srts[b]) for key, p in bypass.items()}
+            elif op == 1:
+                uv = {key: _transform(p, srts[b]) for key, p in uv.items()}
+            elif op == 5:
+                assigned = {}
+                for face in faces:
+                    p0, p1, p2 = (points[k] for k in face[:3])
+                    n = _deformed_cross(_deformed_sub(p1, p0), _deformed_sub(p2, p0))
+                    axis = max(range(3), key=lambda k: abs(n[k]))
+                    sign = 1 if n[axis] > 0 else -1
+                    for key in face:
+                        x, y, z = _transform(points[key], srts[b])
+                        projected = ((sign*z, -y, 0.), (x, -sign*z, 0.), (-sign*x, -y, 0.))[axis]
+                        bits = struct.pack("<3f", *projected)
+                        if assigned.setdefault(key, bits) != bits:
+                            _deformed_error("cubic projection disagrees across a crease-side alias")
+                        uv[key] = projected
+            else:
+                if op == 6:
+                    actual = _deformed_bend_bounds(points)
+                    words = struct.unpack("<3I", struct.pack("<3f", *actual))
+                    if measure:
+                        extra[c] = words
+                    elif extra[c] != words:
+                        _deformed_error("stale measured Bend extent")
+                    operands = srts[a], srts[b], actual
+                elif op == 7:
+                    operands = _deformed_floats(extra[a]), _deformed_floats(extra[b])
+                else:
+                    _deformed_error("foreign step")
+                points = {key: _deformed_step(p, op, operands) for key, p in points.items()}
+        points = {key: _transform(p, outer) for key, p in points.items()}
+        bypass = {key: _transform(p, outer) for key, p in bypass.items()}
+        radius = max(radius, *(math.hypot(*p) for p in points.values()))
+        if any(max(map(abs, p)) > 128 for p in points.values()) or any(max(map(abs, p)) > 4096 for p in uv.values()):
+            _deformed_error("executed position or UV out of bounds")
+        normals = _deformed_normals(faces, points, bypass)
+        evaluated.append((points, uv, normals))
+    if measure:
+        tables["Extra"][:] = extra
+    return math.nextafter(radius, math.inf), evaluated
+
+
+def _deformed_normals(faces, points, bypass):
+    normal = defaultdict(lambda: (0., 0., 0.))
+    for face in sorted(faces, key=lambda f: (f[0][3], min(f))):
+        for lane, key in enumerate(face):
+            a = _deformed_sub(points[face[(lane+1)%4]], points[key])
+            b = _deformed_sub(points[face[(lane-1)%4]], points[key])
+            aa, bb = _deformed_dot(a, a), _deformed_dot(b, b)
+            if min(aa, bb) < 2**-24:
+                _deformed_error("edge below squared length bound")
+            weight = _stage(1/_stage(aa*bb))
+            n = _deformed_cross(a, b)
+            normal[key] = tuple(_stage(s+_stage(x*weight)) for s, x in zip(normal[key], n, strict=True))
+        for j in (1, 2):
+            fan = (face[0], face[j], face[j+1])
+            a, b = (_deformed_cross(_deformed_sub(state[fan[1]], state[fan[0]]), _deformed_sub(state[fan[2]], state[fan[0]]))
+                    for state in (points, bypass))
+            if _deformed_dot(a, b) <= 0:
+                _deformed_error("triangle collapses or reverses during deformation")
+    for key, n in normal.items():
+        square = _deformed_dot(n, n)
+        if square < 2**-20:
+            _deformed_error("corner normal below squared length bound")
+        inverse = _stage(1/_stage(math.sqrt(square)))
+        normal[key] = tuple(_stage(x*inverse) for x in n)
+    return normal
