@@ -4,6 +4,8 @@ from pathlib import Path
 import sys
 import time
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/ci/pr_focused"))
 
 import grouped_v6_points_native as proof
@@ -65,3 +67,26 @@ def test_grouped_v6_linked_export_stages_only_the_verified_nwp(tmp_path, monkeyp
     assert {path.name for path in packages.iterdir()} == {"linked.nwp"}
     assert (packages / "linked.nwp").read_bytes() == b"ordinary package"
     assert (work / "program.export/composition.json").is_file()
+
+
+def test_grouped_v6_capture_failure_reports_original_arm(tmp_path, monkeypatch, capsys):
+    folder = tmp_path / "linked"
+    digest = "a" * 64
+    first_error = RuntimeError("the reader stopped after its first frame")
+
+    def capture(reader, package, ticks, folder, receipt, cutoff, **kwargs):
+        folder.mkdir()
+        (folder / "stderr.log").write_text("OLD_PREFIX\n" + "a" * 2048 + "\nactual reader error\n")
+        receipt["sessions"].append({"return_code": 41, "events": [{"event": "render", "tick": ticks[0]}]})
+        raise first_error
+
+    monkeypatch.setattr(proof.native, "capture_session", capture)
+    ticks = (800, 2400, 4000)
+    with pytest.raises(RuntimeError) as failed:
+        proof.capture_arm(tmp_path / "reader.exe", tmp_path / "linked.nwp", digest, ticks,
+                          folder, {"sessions": []}, time.monotonic()+10)
+    assert failed.value is first_error
+    seen = capsys.readouterr().out
+    assert f"START grouped v6 capture linked ticks={ticks} package={digest}" in seen
+    assert "FAIL grouped v6 capture linked" in seen and 'exit=41 last_event={"event": "render", "tick": 800}' in seen
+    assert "actual reader error" in seen and "OLD_PREFIX" not in seen and "END grouped" not in seen

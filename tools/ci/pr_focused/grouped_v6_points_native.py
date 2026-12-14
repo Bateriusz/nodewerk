@@ -127,6 +127,30 @@ def capture_checks(directory, packages, receipt, *, receive=False):
     return {"codes": codes, "frame_sha256": frames}
 
 
+def capture_arm(reader, package, digest, ticks, folder, receipt, cutoff):
+    started = time.monotonic()
+    label = f"grouped v6 capture {folder.name} ticks={ticks} package={digest}"
+    existing = len(receipt["sessions"])
+    focused.command_notice(f"START {label}")
+    try:
+        native.capture_session(reader, package, ticks, folder, receipt, cutoff, validation=True,
+                               extent=EXTENT, frame_budget=FRAME_COUNT, warp_only=True)
+    except BaseException:
+        try:
+            sessions = receipt["sessions"]
+            session = sessions[-1] if len(sessions) > existing else {}
+            events = session.get("events", ())
+            last = json.dumps(events[-1])[:focused.COMMAND_TAIL_BYTES] if events else "unavailable"
+            focused.command_notice(f"FAIL {label} elapsed={time.monotonic()-started:.3f}s "
+                                   f"exit={session.get('return_code')} last_event={last}")
+            focused.command_progress(folder / "stderr.log", folder.name + "-stderr", 0)
+        except Exception:
+            pass  # Failure reporting cannot replace the original reader error.
+        raise
+    focused.command_notice(f"END {label} elapsed={time.monotonic()-started:.3f}s "
+                           f"exit={receipt['sessions'][-1]['return_code']}")
+
+
 def worker(phase, scratch, cutoff):
     context = focused.focused_context(SELECTOR)
     directory = scratch / "evidence"
@@ -173,9 +197,8 @@ def worker(phase, scratch, cutoff):
     for name in ARMS:
         package = directory / "packages" / (name + ".nwp")
         packages[name] = native.digest(package)
-        native.capture_session(inputs / "nodewerk-studio-preview.exe", package, TICKS[name], frames / name,
-                               receipt, cutoff, validation=True, extent=EXTENT, frame_budget=FRAME_COUNT,
-                               warp_only=True)
+        capture_arm(inputs / "nodewerk-studio-preview.exe", package, packages[name], TICKS[name],
+                    frames / name, receipt, cutoff)
     receipt["comparison"] = capture_checks(frames, packages, receipt)
     receipt["packages"] = packages
     native.save(directory / "receipt.json", receipt)
