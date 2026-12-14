@@ -4,6 +4,7 @@ from copy import deepcopy
 from dataclasses import replace
 import json
 from pathlib import Path
+import shutil
 import struct
 import subprocess
 import sys
@@ -14,15 +15,19 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT/'tools'), str(ROOT/'tools/ci')]
 import nw03_compiler as compiler
 import nw06_retained as retained
+import nw06_retained_composition as composition
 import nw06_retained_layout as abi
 import nw06_retained_motion as motion
 import nw06_retained_scalar_curve as curve
+import nw08_editor as editor
 import nwp_package as wire
 import nwp_retained
 import raster_shader_verify as replay_roles
 import retained_sampling_shader_verify as replay
 from retained_composition_cases import linked_composition, moving_composition_document, put
 from test_nw06_raster_package import encode_invalid
+from test_nw06_groups_delivery import isolated
+from test_nw06_retained_composition_source_native import native, native_helper, save
 from test_nw06_retained_wire import assert_public_roundtrip, retained_public_reader, standalone
 
 
@@ -109,6 +114,48 @@ def test_curve_edits_are_bound_to_actual_shader_roles():
     assert compiler.validate_graph_document(invalid)
 
 
+def test_source_window_counts_every_live_vertex_curve_before_lowering(monkeypatch):
+    document = source_window_document()
+    scene = retained.read(document)
+    camera, models = composition.scalar_work(scene.models,scene.camera,scene.plan)
+    assert camera == 6*sum(row[abi.INDEX_COUNT]*row[abi.INSTANCE_COUNT] for row in scene.plan.draws
+                           if row[abi.ROLE] != abi.SHADOW_ROLE)
+    assert models == sum(row[abi.INDEX_COUNT] for row in scene.plan.draws if row[composition.layout.BATCH] == 1)
+    work = curve.LANE_WORK*(camera+models)
+    monkeypatch.setattr(curve,'MAX_WORK',work)
+    assert retained.read(document).version == 9
+    monkeypatch.setattr(curve,'MAX_WORK',work-1)
+    with pytest.raises(ValueError,match='scalar evaluation exceeds'):
+        retained.lower_program(document)
+
+
+def test_studio_and_native_graph_preserve_selected_scalar_and_its_owner(native_helper,tmp_path):
+    document = source_window_document()
+    path = save(tmp_path,document,'window')
+    result = native(native_helper,'validate',path)
+    assert result.returncode == 0, result.stdout+result.stderr
+    session = editor.GraphEditorSession.open(path)
+    original = session.semantic_digest
+    assert session.semantic_digest_canonical
+    camera = json.loads(document.nodes['render'].params['camera'][0])
+    del camera['position']['z']
+    assert not session.set_parameter('render','camera',[json.dumps(camera)]).valid
+    assert session.semantic_digest == original and not session.undo_available
+    camera = json.loads(document.nodes['render'].params['camera'][0])
+    camera['position']['z'][0][1] -= .125
+    changed = session.set_parameter('render','camera',[json.dumps(camera)])
+    assert changed.valid and session.semantic_digest != original
+    assert set(changed.invalidated_nodes) == {'render','present'}
+    saved = session.save(tmp_path/'window-edited.nwgraph')
+    assert editor.GraphEditorSession.open(saved).semantic_digest == session.semantic_digest
+    assert session.undo().valid and session.semantic_digest == original
+
+    owner = document.nodes['render'].inputs.pop('model_4')
+    document.nodes['render'].inputs.update(model_4=document.nodes['render'].inputs.pop('model_5'),scene_translation=owner)
+    result = native(native_helper,'validate',save(tmp_path,document,'foreign-scalar-owner'))
+    assert result.returncode == 1 and 'port_type_mismatch' in result.stdout, result.stdout+result.stderr
+
+
 def test_both_readers_bind_the_storage_and_presentation_in_direct_and_relocated_banks(
         retained_public_reader, tmp_path, monkeypatch):
     direct = standalone(document=source_window_document())
@@ -119,11 +166,21 @@ def test_both_readers_bind_the_storage_and_presentation_in_direct_and_relocated_
         assert_public_roundtrip(retained_public_reader,tmp_path/f'{name}.nwp',tmp_path/f'{name}-copy.nwp',name,raw)
         assert [bank.version for bank in nwp_retained.parse_ownership(model).banks] == [9]*bank_count
         table = next(p for p in model.parameters if p.type == abi.V9_TABLE_TYPE)
+        malformed_models = []
         for tag,index,value in (('legacy-magic',0,abi.V8_DRAW_MAGIC),('storage-area',25,1024),
                                 ('present-width',26,1111),('unreduced',29,2),('reserved',31,1)):
             payload = bytearray(table.value)
             struct.pack_into('<I',payload,index*4,value)
-            changed = replace(model,parameters=[replace(p,value=bytes(payload)) if p==table else p for p in model.parameters])
+            params = [replace(p,value=bytes(payload)) if p==table else p for p in model.parameters]
+            malformed_models.append((tag,replace(model,parameters=params)))
+        commands = list(model.frame)
+        index = next(i for i,op in enumerate(commands) if op.opcode == 'frame.set_viewport_scissor'
+                     and tuple(a.value for a in op.operands[2:]) != (512,512))
+        viewport = commands[index]
+        commands[index] = replace(viewport,operands=(*viewport.operands[:2],
+            replace(viewport.operands[2],value=viewport.operands[2].value-1),viewport.operands[3]))
+        malformed_models.append(('wrong-active-window',replace(model,frame=commands)))
+        for tag,changed in malformed_models:
             raw = encode_invalid(changed, monkeypatch)
             with pytest.raises(wire.PackageValidationError):
                 wire.decode_package(raw,allow_dev=True)
@@ -135,3 +192,27 @@ def test_both_readers_bind_the_storage_and_presentation_in_direct_and_relocated_
     demands = replay.demands(document,film,linked,lowered,(1920,1080))
     assert len(demands) == len(linked.shaders)-1
     assert len({table for table,*_ in demands}) == 2
+
+    from nw11_build_bundle import TOOL_FILES
+    from nw13_physical_film import HELPERS
+    script = '''import importlib.util, pathlib, sys
+root = pathlib.Path.cwd()
+sys.path.insert(0,str(root/'tools'))
+for name in ('nw03_compiler','nw06_retained_motion','nw06_retained_scalar_curve'):
+    assert importlib.util.find_spec(name) is None
+import nwp_package,nwp_retained
+for path,count in ((root/'direct.nwp',1),(root/'linked.nwp',2)):
+    raw=path.read_bytes()
+    model=nwp_package.decode_package(raw,allow_dev=True)
+    assert nwp_package.encode_package(model)==raw
+    assert [row.version for row in nwp_retained.parse_ownership(model).banks]==[9]*count
+'''
+    for owner,modules in (('nw11',TOOL_FILES),('nw13',HELPERS)):
+        extracted = tmp_path/owner
+        (extracted/'tools').mkdir(parents=True)
+        for module in modules:
+            shutil.copyfile(ROOT/'tools'/module,extracted/'tools'/module)
+        for name in ('direct.nwp','linked.nwp'):
+            shutil.copyfile(tmp_path/name,extracted/name)
+        checked = isolated(extracted,script)
+        assert checked.returncode == 0, (owner,checked.stderr)

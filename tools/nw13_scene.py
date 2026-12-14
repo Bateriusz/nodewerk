@@ -279,6 +279,7 @@ class Scene:
     film_projected_surfaces: dict | None = None
     film_screen_layers: tuple = ()
     film_point_shadow_casters: Any | None = None
+    film_quad_fracture: Any = None
     film_convex_fields: dict = field(default_factory=dict)
     film_convex_inverse_norms: dict = field(default_factory=dict)
 

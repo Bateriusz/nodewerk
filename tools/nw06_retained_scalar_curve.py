@@ -125,8 +125,11 @@ def shader(curve, name):
     times = ','.join(bits(t) for t, _ in curve.keys)
     last = len(curve.keys) - 1
     steps = (last - 1).bit_length()
-    columns = '\n'.join(f'static const uint {name}C{i}[{last}]={{{",".join(map(bits,column))}}};'
-                        for i, column in enumerate(zip(*curve.coefficients, strict=True)))
+    columns = []
+    for i, column in enumerate(zip(*curve.coefficients, strict=True)):
+        values = ','.join(f'asfloat({bits(value)})' for value in column)
+        columns.append(f'static const float {name}C{i}[{last}]={{{values}}};')
+    coefficient_source = '\n'.join(columns)
     # Once adjacent, mid==first and key[first]<=phase, so additional iterations
     # leave the bracket intact. Positive binary32 values are ordered by
     # signed integer bits, and either signed zero precedes an interior phase.
@@ -142,7 +145,7 @@ def shader(curve, name):
     # least 2^-39. At start zero, a nonzero phase is already normal. Dividing
     # either numerator by a gap <=1 cannot flush a nonzero result.
     return f"""static const uint {name}Times[{last+1}]={{{times}}};
-{columns}
+{coefficient_source}
 float {name}(float phase){{
     if(phase<=asfloat({name}Times[0]))return asfloat({bits(curve.keys[0][1])});
     if(phase>=asfloat({name}Times[{last}]))return asfloat({bits(curve.keys[-1][1])});
@@ -150,9 +153,9 @@ float {name}(float phase){{
     precise float numerator=phase-a;
     precise float denominator=b-a;
     precise float t=numerator/denominator;
-    precise float p=RetainedScalarFTZ(asfloat({name}C0[first])*t);
-    p=RetainedScalarFTZ(p+asfloat({name}C1[first]));p=RetainedScalarFTZ(p*t);
-    p=RetainedScalarFTZ(p+asfloat({name}C2[first]));p=RetainedScalarFTZ(p*t);
-    return RetainedScalarFTZ(p+asfloat({name}C3[first]));
+    precise float p=RetainedScalarFTZ({name}C0[first]*t);
+    p=RetainedScalarFTZ(p+{name}C1[first]);p=RetainedScalarFTZ(p*t);
+    p=RetainedScalarFTZ(p+{name}C2[first]);p=RetainedScalarFTZ(p*t);
+    return RetainedScalarFTZ(p+{name}C3[first]);
 }}
 """
