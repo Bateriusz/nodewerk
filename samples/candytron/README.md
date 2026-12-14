@@ -58,6 +58,13 @@ origin. Its grouped raster v6 graph adds the editable key-3 actor and its
 two source lamps in both occurrences. The delivery inventory retains fourteen
 scene graphs and the marker score. [start003 source mapping](SOURCE-MAP.md#start003-room-actor-and-returning-cue)
 
+Start02 replaces the earlier room approximation in clips 05 and 12 with the
+source-selected room, editable key-5 actor, two point lamps and grouped raster v7
+filter. Its short return restarts the source clock at its own local origin.
+The source map records the Farbrausch CC BY 3.0 data license, gizmo model and
+animation credit, and measured geometry adaptation.
+[Start02 source mapping](SOURCE-MAP.md#start02-room-key-5-actor-and-returning-cue)
+
 ## Opening cue: procedural Bunt raster, beats 0–8
 
 The first child, `bunt.nwgraph`, is byte-identical to the editable leaf in
