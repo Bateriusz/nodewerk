@@ -1548,7 +1548,7 @@ bool RasterDescriptorShape(const ResourceDescriptor& r) {
 
 bool HasRetainedRecords(const Package& package) {
     return std::any_of(package.parameters.begin(), package.parameters.end(), [](const auto& p) {
-        return IsRetainedDrawsType(p.type) || p.type == kRetainedGeometryRecipeType || p.type == kRetainedPrototypeRecipeType;
+        return IsRetainedDrawsType(p.type) || IsRetainedGeometryRecipeType(p.type) || p.type == kRetainedPrototypeRecipeType;
     }) ||
         std::any_of(package.resources.begin(), package.resources.end(), [](const auto& r) { return IsRetainedFamily(r.pass_family); }) ||
         std::any_of(package.root_signatures.begin(), package.root_signatures.end(), [](const auto& r) { return IsRetainedFamily(r.family); }) ||
@@ -2547,7 +2547,7 @@ bool ValidateParameters(const std::vector<ParameterRecord>& parameters,
         } else if (IsRasterInitializationType(parameter.type)) {
             expected = static_cast<std::uint32_t>(parameter.value.size() / 4u);
             if (!raster) error("package_raster_parts", "raster part payload requires a closed multipart bank");
-        } else if (IsRetainedDrawsType(parameter.type) || parameter.type == kRetainedGeometryRecipeType || parameter.type == kRetainedPrototypeRecipeType) {
+        } else if (IsRetainedDrawsType(parameter.type) || IsRetainedGeometryRecipeType(parameter.type) || parameter.type == kRetainedPrototypeRecipeType) {
             expected = static_cast<std::uint32_t>(parameter.value.size() / 4u);
             if (!retained) error("package_retained_schedule", "retained data requires a proved retained initialization and frame schedule");
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
@@ -4404,7 +4404,7 @@ bool ValidateCueFilm(const Package& package, bool& extended, const RasterOwnersh
     for (const auto& p : package.parameters) {
         if (!parameter_names.insert(p.name).second) return false;
         if (!raster || (!IsRasterInitializationType(p.type) && !IsRetainedDrawsType(p.type) &&
-                       p.type != kRetainedGeometryRecipeType && p.type != kRetainedPrototypeRecipeType)) params.emplace(p.name, &p);
+                       !IsRetainedGeometryRecipeType(p.type) && p.type != kRetainedPrototypeRecipeType)) params.emplace(p.name, &p);
     }
     auto param = [&](std::string_view name) -> const ParameterRecord* {
         const auto it = params.find(name);
@@ -6269,13 +6269,13 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
             // Frozen scalar/vector parameters are at most four words.
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
             std::uint32_t value_limit = IsRasterPartsType(parameter.type) ? 16u + 64u * 8u :
-                (parameter.type == kRetainedGeometryRecipeType || parameter.type == kRetainedPrototypeRecipeType) ? kMaxBlobBytes :
+                (IsRetainedGeometryRecipeType(parameter.type) || parameter.type == kRetainedPrototypeRecipeType) ? kMaxBlobBytes :
                 parameter.type == kRetainedDrawsTypeV7 ? kMaxRetainedDrawBytesV7 :
                 (parameter.type == kRetainedDrawsTypeV4 || parameter.type == kRetainedDrawsTypeV6) ? kMaxRetainedDrawBytesV4 :
                 IsRetainedDrawsType(parameter.type) ? kMaxRetainedDrawBytes : 16u;
 #else
             constexpr std::uint32_t value_limit = 16u;
-            if (parameter.type == kRetainedGeometryRecipeType || parameter.type == kRetainedPrototypeRecipeType || IsRasterCagePayload(parameter.type) ||
+            if (IsRetainedGeometryRecipeType(parameter.type) || parameter.type == kRetainedPrototypeRecipeType || IsRasterCagePayload(parameter.type) ||
                 parameter.type == kRasterCagePartsType) return false;
 #endif
 #else
@@ -6311,11 +6311,12 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
                     parameter.component_count * 4ull != parameter.value.size() ||
                     !ReadRetainedPrototypeRecipe(parameter.value.data(), parameter.value.size(), &packet, nullptr)) return false;
             }
-            if (parameter.type == kRetainedGeometryRecipeType) {
+            if (IsRetainedGeometryRecipeType(parameter.type)) {
                 RetainedRecipe recipe;
                 const auto resource = std::find_if(package.resources.begin(), package.resources.end(),
                     [&](const auto& descriptor) { return descriptor.resource_id == parameter.parameter_id; });
                 if (resource == package.resources.end() ||
+                    (parameter.type == kRetainedDeformedRecipeType && resource->pass_family != kRetainedInitV6) ||
                     !ReadRetainedRecipe(parameter, recipe, resource->pass_family == kRetainedInitV6 || resource->pass_family == kRetainedInitV7) ||
                     !IsRetainedGeometryRecipeResource(*resource) || resource->size_bytes != parameter.value.size()) return false;
             }
@@ -6329,7 +6330,7 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
         // table, independent of the serialization order of those parameters.
         for (const auto& raw : package.parameters) {
             const bool prototype = raw.type == kRetainedPrototypeRecipeType;
-            if (raw.type != kRetainedGeometryRecipeType && !prototype) continue;
+            if (!IsRetainedGeometryRecipeType(raw.type) && !prototype) continue;
             const auto owner = ReadU32(raw.value.data() + (prototype ? 8u : 16u));
             const auto table = std::find_if(package.parameters.begin(), package.parameters.end(),
                 [&](const auto& t) { return IsRetainedDrawsType(t.type) && t.value.size() >= 16u &&

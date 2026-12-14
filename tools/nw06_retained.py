@@ -41,7 +41,7 @@ def node_values(node):
         if typ in ("enum", "string"):
             if len(raw) != 1: fail(key, "expected one quoted value")
             result[key] = raw[0]
-        elif node.version in (contract.V5, contract.V6, contract.V7, contract.V10):
+        elif node.version in (contract.V5, contract.V6, contract.V7, contract.V10, contract.V11):
             # These source versions follow the native Vec2 / Int readers.
             # Quoted whitespace cannot become extra vector components, and
             # a scalar never splits commas. Leave legacy version spelling intact.
@@ -375,7 +375,7 @@ def read(document, *, _sampled=False):
     if render_node.version == contract.V10:
         import nw06_retained_surfaces
         return nw06_retained_surfaces.read(document)
-    if render_node.version in (contract.V5, contract.V6, contract.V7):
+    if render_node.version in (contract.V5, contract.V6, contract.V7, contract.V11):
         import nw06_retained_motion
         return nw06_retained_motion.read(document)
     if render_node.version == contract.V3:

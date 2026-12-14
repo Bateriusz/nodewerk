@@ -21,6 +21,7 @@ struct RetainedRecipe {
     };
     std::array<Section, kReceiverRecipeStrides.size()> sections{};
     std::uint32_t table = 0u, role = 0u, ordinal = 0u, resource = 0u;
+    bool deformed = false;
 
     std::uint32_t Count(RetainedRecipeSection section) const { return sections[section].count; }
     std::uint32_t Word(RetainedRecipeSection section, std::uint32_t row, std::uint32_t word = 0u) const {
@@ -37,13 +38,15 @@ bool ValidateRetainedStaticGroupRecipe(const RetainedRecipe& recipe);
 
 bool ReadRetainedRecipe(const ParameterRecord& parameter, RetainedRecipe& recipe, bool static_group = false) {
     const auto& bytes = parameter.value;
-    if (parameter.type != kRetainedGeometryRecipeType || !parameter.parameter_id ||
+    recipe.deformed = parameter.type == kRetainedDeformedRecipeType;
+    if (!IsRetainedGeometryRecipeType(parameter.type) || (recipe.deformed && !static_group) || !parameter.parameter_id ||
         parameter.name != "nw.buffer.init." + std::to_string(parameter.parameter_id) ||
         parameter.phase != "initialization" || parameter.timeline_start_frame || parameter.timeline_end_frame ||
         parameter.timeline_step || parameter.timeline_interpolation != "none" || bytes.size() % 4u ||
         parameter.component_count != bytes.size() / 4u || bytes.size() < 32u || bytes.size() > kMaxBlobBytes) return false;
     auto header = [&](std::size_t index) { return ReadU32(bytes.data() + index * 4u); };
-    if (header(0) != 0x31524752u || header(1) != 1u || !header(4) || header(5) != bytes.size() || header(7)) return false;
+    if (header(0) != (recipe.deformed ? 0x32524752u : 0x31524752u) ||
+        header(1) != (recipe.deformed ? 2u : 1u) || !header(4) || header(5) != bytes.size() || header(7)) return false;
     recipe.role = header(2);
     recipe.ordinal = header(3);
     recipe.table = header(4);
@@ -208,17 +211,36 @@ bool RetainedStaticGroupFaces(const RetainedRecipe& recipe, std::vector<std::uin
 
 bool RetainedStaticGroupPlacements(const RetainedRecipe& recipe, std::vector<std::uint8_t>& srt_use) {
     std::vector<bool> live(recipe.Count(RecipePrimitive));
-    std::uint32_t step = 0u, triangle = 0u;
+    std::uint32_t step = 0u, triangle = 0u, extra = 1u;
     for (std::uint32_t i = 0u; i < recipe.Count(RecipePlacement); ++i) {
         const auto primitive = recipe.Word(RecipePlacement, i), count = recipe.Word(RecipePlacement, i, 2u);
         if (primitive >= live.size() || recipe.Word(RecipePlacement, i, 1u) != step ||
-            count > 48u || count > recipe.Count(RecipeStep) - step) return false;
+            count > (recipe.deformed ? 12u : 48u) || count > recipe.Count(RecipeStep) - step) return false;
         live[primitive] = true;
+        bool nonlinear = false;
         for (const auto end = step + count; step < end; ++step) {
-            const auto op = recipe.Word(RecipeStep, step), srt = recipe.Word(RecipeStep, step, 2u);
-            if ((op != 0u && op != 1u && op != 5u) || recipe.Word(RecipeStep, step, 1u) ||
-                recipe.Word(RecipeStep, step, 3u) || srt >= srt_use.size()) return false;
-            srt_use[srt] |= op == 0u ? 1u : 2u;
+            const auto op = recipe.Word(RecipeStep, step), a = recipe.Word(RecipeStep, step, 1u);
+            const auto b = recipe.Word(RecipeStep, step, 2u), c = recipe.Word(RecipeStep, step, 3u);
+            if (recipe.deformed && (op == 6u || op == 7u)) {
+                if (nonlinear) return false;
+                nonlinear = true;
+                if (op == 6u) {
+                    if (a >= srt_use.size() || b >= srt_use.size() || c != extra || c >= recipe.Count(RecipeExtra) ||
+                        !RetainedRecipeValues(recipe, RecipeExtra, c, 0u, 3u, -128.0f, 128.0f) ||
+                        recipe.Word(RecipeExtra, c, 2u)) return false;
+                    srt_use[a] |= 1u;
+                    srt_use[b] |= 1u;
+                    ++extra;
+                } else {
+                    if (a != extra || b != extra+1u || b >= recipe.Count(RecipeExtra) || c ||
+                        !RetainedRecipeValues(recipe, RecipeExtra, a, 0u, 3u, 0.25f, 8.0f) ||
+                        !RetainedRecipeValues(recipe, RecipeExtra, b, 0u, 3u, -0x1p-6f, 0x1p-6f)) return false;
+                    extra += 2u;
+                }
+            } else {
+                if ((op != 0u && op != 1u && op != 5u) || (op == 5u && nonlinear) || a || c || b >= srt_use.size()) return false;
+                srt_use[b] |= op == 0u ? 1u : 2u;
+            }
         }
         for (auto face = recipe.FaceBegin(primitive); face < recipe.FaceEnd(primitive); ++face) {
             for (std::uint32_t corner = 2u; corner < recipe.Word(RecipeFace, face, 1u); ++corner) {
@@ -230,7 +252,8 @@ bool RetainedStaticGroupPlacements(const RetainedRecipe& recipe, std::vector<std
             }
         }
     }
-    if (triangle != recipe.Count(RecipeWork) || std::find(live.begin(), live.end(), false) != live.end()) return false;
+    if (triangle != recipe.Count(RecipeWork) || extra != recipe.Count(RecipeExtra) ||
+        std::find(live.begin(), live.end(), false) != live.end()) return false;
     return step != 0u ? step == recipe.Count(RecipeStep) :
         recipe.Count(RecipeStep) == 1u && recipe.Word(RecipeStep, 0u) == 3u &&
         !recipe.Word(RecipeStep, 0u, 1u) && !recipe.Word(RecipeStep, 0u, 2u) && !recipe.Word(RecipeStep, 0u, 3u);
@@ -415,6 +438,13 @@ struct RetainedStaticGeometry {
     }
 };
 
+std::array<std::uint32_t, 256> RetainedRecipePermutation();
+constexpr float kRetainedRecipeGradients[16][3]{
+    {1,1,0}, {-1,1,0}, {1,-1,0}, {-1,-1,0}, {1,0,1}, {-1,0,1}, {1,0,-1}, {-1,0,-1},
+    {0,1,1}, {0,-1,1}, {0,1,-1}, {0,-1,-1}, {1,1,0}, {-1,1,0}, {0,-1,1}, {0,-1,-1}};
+
+#include "nwp_retained_deformed_geometry.inl"
+
 bool ValidateRetainedStaticGroupRecipe(const RetainedRecipe& recipe) {
     const auto primitives = recipe.Count(RecipePrimitive), placements = recipe.Count(RecipePlacement);
     const auto srts = recipe.Count(RecipeScale), work = recipe.Count(RecipeWork), faces = recipe.Count(RecipeFace);
@@ -422,10 +452,14 @@ bool ValidateRetainedStaticGroupRecipe(const RetainedRecipe& recipe) {
         !srts || srts > primitives + 48u * placements || srts != recipe.Count(RecipeRotation) ||
         srts != recipe.Count(RecipeTranslation) || primitives != recipe.Count(RecipeTessellation) ||
         primitives != recipe.Count(RecipeRingIndex) || !faces || faces > work || recipe.Count(RecipeCorner) != 4u * faces ||
-        recipe.Count(RecipeProducerLanes) != work || recipe.Count(RecipeAssembly) != 1u || recipe.Count(RecipeExtra) != 1u ||
+        recipe.Count(RecipeProducerLanes) != work || recipe.Count(RecipeAssembly) != 1u || !recipe.Count(RecipeExtra) ||
+        recipe.Count(RecipeExtra) > (recipe.deformed ? 1u + 2u*placements : 1u) ||
         recipe.Word(RecipeExtra, 0u) || recipe.Word(RecipeExtra, 0u, 1u) || recipe.Word(RecipeExtra, 0u, 2u)) return false;
     std::vector<std::uint8_t> srt_use(srts);
     if (!RetainedStaticGroupFaces(recipe, srt_use) || !RetainedStaticGroupPlacements(recipe, srt_use)) return false;
+    if (recipe.deformed) for (std::uint32_t i = 0; i < primitives; ++i) {
+        if (recipe.Word(RecipePrimitive, i) || !(recipe.Word(RecipePrimitive, i, 2u) & 1u)) return false;
+    }
     for (std::uint32_t i = 0u; i < srts; ++i) {
         const auto minimum = (srt_use[i] & 1u) != 0u ? 0x1p-16f : -4096.0f;
         if (!srt_use[i] || !RetainedRecipeValues(recipe, RecipeScale, i, 0u, 3u, minimum, 4096.0f) ||
@@ -435,7 +469,7 @@ bool ValidateRetainedStaticGroupRecipe(const RetainedRecipe& recipe) {
     return RetainedRecipeValues(recipe, RecipeAssembly, 0u, 0u, 3u, 0x1p-16f, 4096.0f) &&
         RetainedStaticGroupRotation(recipe, RecipeAssembly, 0u, 3u) &&
         RetainedRecipeValues(recipe, RecipeAssembly, 0u, 12u, 3u, -4096.0f, 4096.0f) &&
-        RetainedStaticGeometry{recipe}.Check();
+        (recipe.deformed ? RetainedDeformedGeometry{{recipe}}.Check() : RetainedStaticGeometry{recipe}.Check());
 }
 
 bool RetainedRecipePrimitives(const RetainedRecipe& recipe, std::vector<bool>& used_srts) {
@@ -590,12 +624,9 @@ bool RetainedRecipeNoise(const RetainedRecipe& recipe) {
     static const auto permutation = RetainedRecipePermutation();
     for (std::uint32_t i = 0; i < recipe.Count(RecipePermutation); ++i)
         if (recipe.Word(RecipePermutation, i) != permutation[i % permutation.size()]) return false;
-    constexpr float gradients[16][3]{
-        {1,1,0}, {-1,1,0}, {1,-1,0}, {-1,-1,0}, {1,0,1}, {-1,0,1}, {1,0,-1}, {-1,0,-1},
-        {0,1,1}, {0,-1,1}, {0,1,-1}, {0,-1,-1}, {1,1,0}, {-1,1,0}, {0,-1,1}, {0,-1,-1}};
     for (std::uint32_t i = 0; i < recipe.Count(RecipeGradients); ++i)
         for (std::uint32_t j = 0; j < 3u; ++j)
-            if (recipe.Word(RecipeGradients, i, j) != std::bit_cast<std::uint32_t>(gradients[i][j])) return false;
+            if (recipe.Word(RecipeGradients, i, j) != std::bit_cast<std::uint32_t>(kRetainedRecipeGradients[i][j])) return false;
     return true;
 }
 

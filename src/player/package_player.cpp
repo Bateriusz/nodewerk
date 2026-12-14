@@ -1869,7 +1869,7 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
                 if (package::IsRasterInitializationType(parameter.type) ||
                     package::IsRetainedDrawsType(parameter.type) ||
-                    (parameter.type == package::kRetainedGeometryRecipeType ||
+                    (package::IsRetainedGeometryRecipeType(parameter.type) ||
                      parameter.type == package::kRetainedPrototypeRecipeType)) continue;
 #endif
 #if NW09_FORCE_STATEFUL_PACKAGE_MODEL
@@ -2338,7 +2338,7 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
                 if (package::IsRasterInitializationType(parameter.type) ||
                     package::IsRetainedDrawsType(parameter.type) ||
-                    (parameter.type == package::kRetainedGeometryRecipeType ||
+                    (package::IsRetainedGeometryRecipeType(parameter.type) ||
                      parameter.type == package::kRetainedPrototypeRecipeType)) continue;
 #endif
                 if (parameter.type == "film_scene_v1" || parameter.type == "film_overlay_v1") continue;
@@ -5048,7 +5048,7 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
                 if (package::IsRasterInitializationType(parameter.type) ||
                     package::IsRetainedDrawsType(parameter.type) ||
-                    (parameter.type == package::kRetainedGeometryRecipeType ||
+                    (package::IsRetainedGeometryRecipeType(parameter.type) ||
                      parameter.type == package::kRetainedPrototypeRecipeType)) continue;
 #endif
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
@@ -5466,7 +5466,7 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                     [&](const auto& p) {
                         if (p.name != name) return false;
                         if (prototype_recipe) return p.type == package::kRetainedPrototypeRecipeType && p.parameter_id == resource_id;
-                        if (geometry_recipe) return p.type == package::kRetainedGeometryRecipeType &&
+                        if (geometry_recipe) return package::IsRetainedGeometryRecipeType(p.type) &&
                             p.parameter_id == resource_id;
                         if (!cage_type.empty()) return p.type == cage_type && p.parameter_id == resource_id &&
                             p.phase == "initialization" && p.component_count == upload_bytes / 4u;
@@ -5630,7 +5630,7 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
                         if (package::IsRasterInitializationType(parameter.type) ||
                             package::IsRetainedDrawsType(parameter.type) ||
-                            (parameter.type == package::kRetainedGeometryRecipeType ||
+                            (package::IsRetainedGeometryRecipeType(parameter.type) ||
                      parameter.type == package::kRetainedPrototypeRecipeType)) continue;
 #endif
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION

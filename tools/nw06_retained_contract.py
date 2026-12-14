@@ -86,8 +86,14 @@ V10_OPTIONAL_INPUTS = {"nw.render.retained_passes": frozenset(
     ("scene_translation", *(f"model_{i}" for i in range(8))))}
 V10_OPTIONAL_PARAMETERS = frozenset(("screen_layers",))
 
+V11 = "11.0.0"
+V11_OPERATORS = dict(V7_OPERATORS)
+V5_OPERATORS["nw.mesh.assembly"] = OPERATORS["nw.mesh.assembly"]
+
 
 def operator_specs(version):
+    if version == V11:
+        return V11_OPERATORS
     if version == V10:
         return V10_OPERATORS
     if version == V9:
