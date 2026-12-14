@@ -2,7 +2,7 @@
 from types import SimpleNamespace
 
 import film_quad_fracture as fracture
-from film_role_demand import authored_cues, known_material_markers, require, resolve_scene_block
+from film_role_demand import SharedCommonReplay, authored_cues, known_material_markers, require, resolve_scene_block
 
 ENTRIES = frozenset(("CSMain","FilmPrepare","FilmRefit"))
 
@@ -46,6 +46,7 @@ def source_demands(film, frame, shaders):
 def verify_roles(shaders, actual, roles, replay):
     require(len(shaders)==len(actual),"quad fracture package shader inventory differs from source")
     programs, cache = [], {}
+    distinct,reused = 0,0
     for slot, entry in roles:
         expected, compiled = shaders[slot-1],actual[slot-1]
         require(entry in ENTRIES and expected.entry_point==entry and expected.target=="cs_6_0"
@@ -55,16 +56,16 @@ def verify_roles(shaders, actual, roles, replay):
                     (slot,entry,expected.target,expected.family,*expected.thread_group),
                 f"quad fracture role {entry} differs from its independently lowered slot")
         key = expected.hlsl_sha256,entry
-        ordinal = cache.setdefault(key,len(cache))
-        result = replay.verify(hlsl=expected.hlsl,slot=ordinal,actual_dxil=compiled.blob,entry_point=entry)
+        cache.setdefault(key,len(cache))
+        result,compiles,reused_slot = replay.verify(slot,expected,compiled)
+        distinct += compiles
+        reused += reused_slot
         programs.append(dict(slot=slot,entry=entry,hlsl_sha256=expected.hlsl_sha256,**result))
-    metrics = replay.metrics()
-    require(metrics["distinct_compiles"]==len(cache) and metrics["matched_slots"]==len(programs),
-            "quad fracture replay compiled/matched role counts differ")
+    metrics = replay.metrics(distinct,len(programs),reused,len(cache))
     return programs,metrics
 
 
-def verify_programs(film, frame, shaders, model, extent, *, archive=None, expires=None):
+def verify_programs(film, frame, shaders, model, extent, *, archive=None, expires=None, shared=None):
     from solid_surface_shader_verify import SolidSurfaceReplay
 
     demands = source_demands(film,frame,shaders)
@@ -73,8 +74,12 @@ def verify_programs(film, frame, shaders, model, extent, *, archive=None, expire
     require(model.capability.toolchain_dxc_version=="1.8.2407.7" and
             model.capability.toolchain_identity=="dxc:1.8.2407.7",
             "quad fracture release replay requires the pinned actual Windows DXC")
-    with SolidSurfaceReplay(archive=archive,expires=expires) as replay:
-        programs,metrics = verify_roles(shaders,model.shaders,((d.slot,d.entry) for d in demands),replay)
+    roles = ((d.slot,d.entry) for d in demands)
+    if shared is None:
+        with SolidSurfaceReplay(archive=archive,expires=expires) as replay:
+            programs,metrics = verify_roles(shaders,model.shaders,roles,SharedCommonReplay(replay))
+    else:
+        programs,metrics = verify_roles(shaders,model.shaders,roles,shared)
     for row,demand in zip(programs,demands,strict=True):
         authored = demand.authored
         feature = next(f for f in authored.features if f.name==fracture.KEY)

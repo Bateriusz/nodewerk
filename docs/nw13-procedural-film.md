@@ -711,3 +711,84 @@ reusable feature. Native readback and explicit source reproduction are
 separate qualification steps. The first authored consumer, the NW-45 gallery
 roof, retains its pending physical playback and visual acceptance obligations
 in [#114](https://github.com/Bateriusz/nodewerk/issues/114).
+
+Version 2 additionally names the point lights that can issue an occlusion
+query. The `exclude` and `lights` arrays can be empty. Every entry must be a
+unique, exact ID of the appropriate scene type.
+
+```json
+"point_shadow_casters": {
+  "version": 2,
+  "exclude": ["street_tile"],
+  "lights": ["key_lamp"]
+}
+```
+
+Unselected lights still contribute with their authored shading controls.
+The compiled light predicate acts before issuing a shadow ray. Both the
+refitted and immutable BVHs apply the object predicate before dispatching
+stock, finite-receiver or ordered fracture leaf intersections. The selected
+ray keeps its finite segment and the hit object's self-ignore. The admission
+report counts the peak active selected lights for shadow traversal, all
+authored lights for shading and selection, and the per-leaf object predicate
+for each selected shadow ray. Version 1 retains its separate eligibility and
+work calculation.
+
+## Finite receivers and camera optics
+
+`finite_receivers` is an opt-in `production` member for static, one-sided
+rectangles. Each owner is an ordinary box object whose bounds enclose the
+plane. The plane passes through the local origin normal to `axis`. `front`
+is the sign of that normal. The two remaining axes in X/Y/Z order map to U
+and V, from `uv_min` at their negative extents to `uv_max` at their positive
+extents. The visible branch intersects the plane once, tests the rectangle
+and finite ray interval, and supplies the owner's material, transformed
+normal and UV0. Edges are inclusive, ray ends are exclusive, and equal
+distance uses the authored object order. Box sides and thickness have no
+visible surface. Source admission checks binary32 local extents and actual
+packed static transforms against the conservative world bounds.
+
+```json
+"finite_receivers": {
+  "version": 1,
+  "objects": [{"object":"street_tile","axis":"y","front":1,"uv_min":[3,0],"uv_max":[99,96]}]
+}
+```
+
+Each of the 1–32 owner rows must be excluded by version 2 of
+`point_shadow_casters`. The initial path supports opaque stock materials and
+ordered fracture alongside the planes. The plane's UV metadata is available
+to the intersection and CPU oracle. The flat stock material uses its own
+color and response controls. Work includes a bounded per-stock-candidate
+selector and the finite intersection branch (inverse pose, segment and
+rectangle comparisons, stable depth/ID, transformed normal and affine UV).
+
+`camera_optics` gives one fixed, unblended shot a fitted content aspect and
+camera-local Euler motion. The example uses ticks at the film's 48 kHz
+presentation rate. `phase` contains offset, span and exact shot duration.
+For `0 < t < 1` each axis uses `sin(2πf(1−t)) × (a t)²`, in radians, before
+the base camera basis. The camera's authored FOV/near/far stay in effect.
+The normalized phase range is closed, frequencies are 0–160 and absolute
+amplitudes are at most .125. The shot must fit the current finite 256-unit
+primary reach, including whole-shot object bounds.
+
+```json
+"camera_optics": {
+  "version": 1, "mode": "reverse_sine_squared", "content_aspect": [2,1],
+  "phase": [0,0.9,2400], "amplitude": [0,0,0.125], "frequency": [0,0,5]
+}
+```
+
+Use a reduced aspect pair, for instance `[2,1]` for 2:1, and give the base
+shot the same aspect. The fitted integer rectangle is derived at each output
+extent. Black opaque bars retain empty depth. `FilmPrepare` evaluates the
+optic pose once per prepared tick and `CSMain` resolves aperture rays.
+`FilmRefit` and the whole-film compositor retain their ordinary roles. The
+CPU oracle uses the same camera-local orientation and fit for full frames and
+crops. These options require stateless opaque Common, `production-v1`, `cs_6_0`
+and O2. They add no source-free package bank or player pipeline.
+
+Production resolves these roles from the authenticated child and actual cue
+schedule. Common optics, caster and fracture proof share one pinned replay
+per extent. The program and delivered DXIL identity must match before a
+previously verified slot can satisfy a second source feature's receipt.

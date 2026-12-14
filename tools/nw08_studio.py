@@ -213,14 +213,19 @@ class StudioApplication:
     def set_parameter(self, node_id: str, name: str, value: Any) -> EditResult:
         node = self.session.node(node_id)
         if node.operator_id == "nw.shader.film" and name in ("scene","production"):
-            from nw13_film import admit_film, film_quad_fracture
+            from nw13_film import admit_film, film_camera_optics, film_finite_receivers, film_point_shadow_casters, film_quad_fracture
 
             def selected(tokens):
                 try:
                     options = json.loads(tokens[0]) if len(tokens)==1 else None
                 except (TypeError, ValueError):
                     return False
-                return isinstance(options,dict) and film_quad_fracture.KEY in options
+                if not isinstance(options,dict):
+                    return False
+                casters=options.get(film_point_shadow_casters.KEY)
+                return (any(feature in options for feature in
+                            (film_quad_fracture.KEY,film_camera_optics.KEY,film_finite_receivers.KEY)) or
+                        (isinstance(casters,dict) and casters.get("version")==2))
 
             tokens = [value] if isinstance(value,str) else value
             enabled = selected(node.params.get("production",()))
@@ -276,9 +281,7 @@ class StudioApplication:
         # for an unrelated budget edit; the rewritten token is too late.
         try:
             settings = (nw13_film.parse_production(raw)
-                        if any(key in settings for key in (nw13_film.film_point_shadow_casters.KEY,
-                                                          nw13_film.film_convex_fields.KEY,
-                                                          nw13_film.film_quad_fracture.KEY)) else
+                        if any(key in settings for key in nw13_film.STRICT_SOURCE_KEYS) else
                         nw13_film.film_projected_surface.authored_production(raw, settings))
         except ValueError as exc:
             raise EditorError(str(exc)) from exc

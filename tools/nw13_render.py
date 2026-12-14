@@ -300,10 +300,10 @@ class Renderer:
         limit = self.max_distance if max_distance is None else min(self.max_distance, max_distance)
         best: Hit | None = None
         best_key = (limit, -1)  # Exclusive ray end; all authored IDs are nonnegative.
+        policy = self.scene.film_point_shadow_casters
         for obj in self._objects_at(self.action_tick):
             if ignore is not None and obj.object_id == ignore:
                 continue
-            policy = self.scene.film_point_shadow_casters
             if point_occlusion and policy is not None and self.object_indices[obj.object_id] in policy.ordinals:
                 continue
             sphere = self._ray_sphere(origin, ray, obj.center, obj.radius + self.epsilon)
@@ -318,7 +318,15 @@ class Renderer:
             local_limit = min(limit * scale, sphere[1] * scale + 1.0)
             surface = self.scene.film_surfaces
             selected = self.scene.film_convex_fields.get(obj.node["id"])
-            if surface is not None:
+            receiver = self.scene.film_finite_receivers.get(obj.object_id)
+            uv = None
+            if receiver is not None:
+                from film_finite_receivers import intersect as intersect_receiver
+                intersection = intersect_receiver(receiver,local_origin,raw_local,0.,limit)
+                if intersection is None:
+                    continue
+                world_distance,local_point,normal,uv = intersection
+            elif surface is not None:
                 intersection = film_surfaces.intersect(surface, surface["objects"][obj.object_id],
                     self.action_tick, local_origin, raw_local, origin, ray, 0., limit)
                 if intersection is None:
@@ -341,7 +349,7 @@ class Renderer:
                 continue
             if selected is not None:
                 normal = film_convex_fields.gradient(selected, local_point, self.epsilon)
-            elif surface is None:
+            elif surface is None and receiver is None:
                 normal = self._local_normal(obj.node, local_point)
             inverse_transpose = tuple(tuple(row) for row in zip(*obj.inverse[:3]))
             if selected is not None:
@@ -356,7 +364,7 @@ class Renderer:
                 origin[1] + ray[1] * world_distance,
                 origin[2] + ray[2] * world_distance,
             )
-            best = Hit(world_distance, position, world_normal, obj.object_id, obj.material, local_point,normal)
+            best = Hit(world_distance, position, world_normal, obj.object_id, obj.material, local_point,normal,uv=uv)
             best_key = key
             if point_occlusion and self.scene.film_quad_fracture:
                 return best
@@ -368,6 +376,8 @@ class Renderer:
                 self.fracture_tick = self.action_tick
             for index, (identifier,rank) in enumerate(zip(recipe.boxes,self.fracture_ranks,strict=True),recipe.first_object):
                 if identifier==ignore:
+                    continue
+                if point_occlusion and policy is not None and index in policy.ordinals:
                     continue
                 candidate = intersect(rank,origin,ray,0.,limit,occlusion=point_occlusion)
                 if candidate is None or (candidate.distance,index)>=best_key:
@@ -451,6 +461,7 @@ class Renderer:
             eye,basis,tick=projection
             base=color_at(layers,base,eye,basis,hit.position,hit.normal,tick)
         color = [0.025 + base[0] * 0.04, 0.025 + base[1] * 0.04, 0.025 + base[2] * 0.04]
+        policy = self.scene.film_point_shadow_casters
         for light in self.scene.lights.values():
             intensity = light.intensity * self.light_gain.get(light.id, 1.0)
             if intensity == 0.0:
@@ -473,7 +484,8 @@ class Renderer:
                     continue
             falloff = (1.0 - distance / light.range) ** 2
             attenuation = falloff * intensity / (1.0 + distance * distance)
-            shadow = 0.0 if self._shadowed(hit.position, at, hit.object_id) else 1.0
+            casts = policy is None or policy.lights is None or light.id in policy.lights
+            shadow = 0.0 if casts and self._shadowed(hit.position, at, hit.object_id) else 1.0
             for channel in range(3):
                 color[channel] += base[channel] * light.color[channel] * ndotl * attenuation * shadow
             half_vector = _normalize((direction[0] - view_direction[0], direction[1] - view_direction[1], direction[2] - view_direction[2]))
@@ -554,18 +566,23 @@ class Renderer:
                 raise RenderError("projected_surface requires an in-range integer presentation tick")
             projection=(camera.position,(right,up,forward),tick)
         tangent = math.tan(math.radians(camera.fov_degrees) * 0.5)
+        optics = self.scene.film_camera_optics
+        left,top,content_width,content_height = optics.rectangle(width,height) if optics else (0,0,width,height)
         image = [0.0] * (region_width * region_height * 4)
         depth = [math.inf] * (region_width * region_height)
         for row, y in enumerate(range(y0, y1)):
             for column, x in enumerate(range(x0, x1)):
                 local_pixel=row*region_width+column
                 pixel=local_pixel*4
+                image[pixel + 3] = 1.0
+                if optics and not (left <= x < left+content_width and top <= y < top+content_height):
+                    continue
                 if medium:
                     total=film_media.RADIANCE_ZERO
                 for sample in range(self.samples):
                     sx,sy=(.5,.5) if self.samples==1 else ((sample+.5)/self.samples,(.5+sample*.61803398875)%1)
-                    ny=(1.0-2.0*(y+sy)/height)*tangent
-                    nx = (2.0 * (x + sx) / width - 1.0) * tangent * camera.aspect
+                    ny=(1.0-2.0*(y-top+sy)/content_height)*tangent
+                    nx = (2.0 * (x-left+sx) / content_width - 1.0) * tangent * camera.aspect
                     direction = _normalize((
                         forward[0] + right[0] * nx + up[0] * ny,
                         forward[1] + right[1] * nx + up[1] * ny,
@@ -591,7 +608,6 @@ class Renderer:
                         for c in range(3): image[pixel+c]+=color[c]/self.samples
                 if medium:
                     image[pixel:pixel+3]=film_media.mean_radiance(total,self.samples)
-                image[pixel + 3] = 1.0
         return image, depth
 
     def depth_camera(self, tick: int, *, action_tick: int | None = None) -> particles.CameraDepth:

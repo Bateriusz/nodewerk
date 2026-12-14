@@ -286,12 +286,12 @@ def check_source_json(raw):
 
 def admit(scene, settings, feedback, emitter, compiler_settings):
     rendering = settings["rendering"]
-    unsupported = ("analytic_surfaces","media","solid_surface","projected_surface","screen_layers",
-                   "point_shadow_casters")
+    unsupported = ("analytic_surfaces","media","solid_surface","projected_surface","screen_layers")
+    casters = scene.film_point_shadow_casters
     if (feedback is not None or emitter is not None or rendering["reflection_bounces"]
             or settings.get("effects") or any(key in settings for key in unsupported)
             or scene.film_surfaces or scene.film_solid_surfaces or scene.film_projected_surfaces
-            or scene.film_media or scene.film_screen_layers or scene.film_point_shadow_casters):
+            or scene.film_media or scene.film_screen_layers or (casters is not None and casters.lights is None)):
         fail("requires untextured stateless Common film without effects or reflections")
     if compiler_settings.get("shader_model","6_0") != "6_0" or compiler_settings.get("optimization","O2") not in ("O2","O3"):
         fail("requires the qualified Common shader model and optimization")

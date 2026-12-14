@@ -21,7 +21,7 @@ There are no imported visual or audio assets.
 | 1632000–1840000 | Turn back and cross 17138 from sc.es05 into sc.es06 | end-gallery.nwgraph |
 | 1840000–2048000 | The last bowed stair flight in sc.es06 | end-gallery.nwgraph |
 | 2048000–2256000 | Cross translated 17133 and reveal the wider sc.es07 roof | end-gallery.nwgraph |
-| 2256000–2484000 | Orient toward source side threshold 14790, lift and enter | wood-side.nwgraph |
+| 2256000–2484000 | Pass beneath the shared timber, then rise through the side opening | wood-side.nwgraph |
 | 2484000–2708000 | Pass the fixed frame of the separate sc.en03i placement | wood-side.nwgraph |
 | 2708000–2976000 | Circle the Endlight chamber's basin and stationary grate | wood-side.nwgraph |
 
@@ -37,16 +37,44 @@ unchanged; the final coda score starts at 2256000 and ends at 2976000.
 The last three windows begin by transforming the end-gallery terminal
 eye, target and forward vector into the assembled sibling frame. The
 gallery-to-side cut remains at 2256000. The incoming point sits below the
-source 14790 visibility bounds and the camera rises before the stock
-opening. The original viewport follows the player's GameCam. The preview
-controls, hard cut and editorial pose match belong to this film. Original
-collision, continuous visibility and interactive motion remain open.
+source 14790 visibility bounds. The side child carries the gallery's terminal
+timber and two masonry slabs through the same coordinate chart. Its first
+camera travels beneath that structure, rises near the opening and rejoins the
+existing exit pose. Four nearby authored step and edge positions follow the
+revised path. The original viewport follows the player's GameCam. The camera
+rail, hard cut and pose match belong to this film. Original collision,
+continuous source visibility and interactive motion remain open.
 
 The score is compiled from editable procedural note/instrument controls,
 not a reconstruction of the original music or use of source recordings.
 
 See [source coverage and material limits](SOURCE-MAP.md) for what is actually
 mapped and where native/reference evidence is still required.
+
+## Inspect the terminal vault
+
+The gallery contains 34 editable stock solid cells for the terminal vault,
+profile plates and two posts. Its authored motion still passes beneath the
+existing timber. The separate inspection pose looks above that foreground
+and shows the vault's planar chord and the two plate profiles with the full
+room in view. See the [terminal vault source mapping](SOURCE-MAP.md#terminal-vault-in-the-gallery).
+
+Open `end-gallery.nwgraph` in Studio and use Save As to create a local
+inspection copy. In the `film` node's `scene` parameter, find
+`cameras[0].shots[2]` (`the_terminal_gallery`). Remove `position_track`
+and `target_track` from that shot and enter these static values. Save and
+reopen the copy, then scrub to local tick `540000`.
+
+| Field | Inspection value |
+|---|---|
+| `position` | `[-21.5, 10.5, -3.5]` |
+| `target` | `[-26.5, 16, -0.5]` |
+| `up`, vertical FOV, aspect | `[0, 1, 0]`, 61°, 16:9 |
+| Near and far | 0.07 and 39 |
+
+Use the linked master for the authored rail, the original 13 windows and
+the score. The inspection copy is an editable local view of the same
+gallery and has no master link.
 
 ## Ordinary Windows follow-on
 

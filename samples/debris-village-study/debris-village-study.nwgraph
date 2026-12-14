@@ -91,7 +91,7 @@ node rise nw.film.clip@1.0.0 frequency=initialization residency=logical
   param production rise.nwgraph
   input previous stairs.out
 node score nw.film.score@1.0.0 frequency=initialization residency=logical
-  param sha256 e2f0b43a141aeb03953dbd7df130fed6536f0065ceacdbfc3f23a298ccde5441
+  param sha256 1df4795499e625f37aedfde01bad337916844bc2458c3ceaa3483ab627e6c06f
   param source silent-clock.song.json
 node breakout_wall nw.film.clip@1.0.0 frequency=initialization residency=logical
   param duration 705097
@@ -99,8 +99,14 @@ node breakout_wall nw.film.clip@1.0.0 frequency=initialization residency=logical
   param local_start 0
   param production breakout-wall.nwgraph
   input previous hund_breakout.out
+node bridge_under nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param duration 470065
+  param label "Bridge underpass: flat street and breaking deck"
+  param local_start 0
+  param production bridge-under.nwgraph
+  input previous red_house_fragments.out
 node sequence nw.film.compose@1.0.0 frequency=initialization residency=logical
-  input clips red_house_fragments.out
+  input clips bridge_under.out
   input clock clock.out
   input score score.out
   input titles titles.out
