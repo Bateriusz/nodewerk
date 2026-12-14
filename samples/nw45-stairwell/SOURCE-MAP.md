@@ -588,7 +588,36 @@ uses the original half-turn. The authored gallery maximum Y is 25.3125,
 including space for the stock packed bounds. [Source taper operation](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genmesh.cpp#L4175-L4244)
 
 The current gallery and rebased wood-side eye paths and near rectangles
-stay below the new members. The original lights, inherited masks and
-visibility logic still require historical comparison. Remaining source
-work includes the terminal luminaires and vault, adjacent es06 geometry,
-original timber appearance and full playback.
+stay below the upper and tapered members. The original lights, inherited
+masks and visibility logic still require historical comparison.
+
+## Shared terminal closure in the side child
+
+The side child uses the established `(X,Y,Z) → (Z,Y−4.625,−22.5−X)` chart
+for the gallery's 96 source-derived timber owners and two terminal masonry
+slabs. The transfer retains the gallery's instance order and reuses the
+editable local shape recipes and independent transforms. The 84 excluded
+timbers remain primary surfaces. The 12 upper timbers and two masonry slabs
+participate in point-light occlusion. The existing seven side lights keep
+their authored positions, colors and other controls.
+
+The two slab materials retain their respective gallery local coordinates.
+`brick_terminal_north` carries the version 3 rounded-rectangle course.
+`brick_terminal_south` uses the ordinary gallery brick recipe under a
+separate side material ID, so the existing side `brick` receivers retain
+their previous color and bump projections.
+
+The former first side rail crosses lower timbers 35 and 33 at local ticks
+7,631–48,759 and 80,487–90,311 respectively, rounded outward. The revised
+authored rail keeps the cut pose, the tick 228000 exit pose and both lenses.
+It follows a shallow path until Z 8.7 and rises after the source treads.
+The two `side_ascent_tread` and `side_ascent_edge` pairs 06 and 07 move
+down by 0.07 and 0.23 units respectively. The later side shots and the
+2,976,000-tick master and score retain their existing timing.
+
+The placement and finite geometry are source-derived. The camera and the
+four step and edge adjustments are editorial. Probes of the nominal lamp
+bodies in the revised first view met the shared closure before reaching a
+lamp. The original glow material and fixture visibility, terminal vault,
+adjacent es06 geometry, timber appearance and full playback remain open.
+[Approved source design](https://github.com/Bateriusz/nodewerk/issues/114#issuecomment-7713197501)
