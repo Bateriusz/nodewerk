@@ -51,6 +51,31 @@ not a reconstruction of the original music or use of source recordings.
 See [source coverage and material limits](SOURCE-MAP.md) for what is actually
 mapped and where native/reference evidence is still required.
 
+## Inspect the terminal vault
+
+The gallery contains 34 editable stock solid cells for the terminal vault,
+profile plates and two posts. Its authored motion still passes beneath the
+existing timber. The separate inspection pose looks above that foreground
+and shows the vault's planar chord and the two plate profiles with the full
+room in view. See the [terminal vault source mapping](SOURCE-MAP.md#terminal-vault-in-the-gallery).
+
+Open `end-gallery.nwgraph` in Studio and use Save As to create a local
+inspection copy. In the `film` node's `scene` parameter, find
+`cameras[0].shots[2]` (`the_terminal_gallery`). Remove `position_track`
+and `target_track` from that shot and enter these static values. Save and
+reopen the copy, then scrub to local tick `540000`.
+
+| Field | Inspection value |
+|---|---|
+| `position` | `[-21.5, 10.5, -3.5]` |
+| `target` | `[-26.5, 16, -0.5]` |
+| `up`, vertical FOV, aspect | `[0, 1, 0]`, 61°, 16:9 |
+| Near and far | 0.07 and 39 |
+
+Use the linked master for the authored rail, the original 13 windows and
+the score. The inspection copy is an editable local view of the same
+gallery and has no master link.
+
 ## Ordinary Windows follow-on
 
 Use a pinned [Windows SDK developer shell](https://github.com/Bateriusz/nodewerk/blob/c496d506a5c781a56355662e2b206c731ba213c0/docs/whole-film-export.md).
