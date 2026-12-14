@@ -618,6 +618,48 @@ down by 0.07 and 0.23 units respectively. The later side shots and the
 The placement and finite geometry are source-derived. The camera and the
 four step and edge adjustments are editorial. Probes of the nominal lamp
 bodies in the revised first view met the shared closure before reaching a
-lamp. The original glow material and fixture visibility, terminal vault,
-adjacent es06 geometry, timber appearance and full playback remain open.
+lamp. The original glow material and fixture visibility, adjacent es06
+geometry, timber appearance and full playback remain open.
 [Approved source design](https://github.com/Bateriusz/nodewerk/issues/114#issuecomment-7713197501)
+
+
+## Terminal vault in the gallery
+
+The terminal path `17099 → 17094 → 17057` supplies nine drawable source
+owners. The gallery represents their finite outer forms as 34 editable
+stock CSG cells in the established `(-15.5,+5,0)` gallery coordinates.
+The original editable project reference and CC BY 3.0 attribution appear
+at the top of this map. The changed form is a Nodewerk solid representation
+with the existing authored `vault_wood` surface field and film camera.
+[Approved High design](https://github.com/Bateriusz/nodewerk/issues/114#issuecomment-7715629266)
+
+| Source primitive | Owner ordinals | Stock cells |
+|---|---|---|
+| 15852 through Mesh_Bend 15928 | 01, 02, 05, 06 | Three affine cells per plate. Each middle cell spans two coplanar lattice strips. |
+| 15875 through Mesh_Bend 15973 | 00, 04 | Six finite affine cells per plate. |
+| 9323 through Mesh_Bend2 9338 | 08 | Eight annular chord cells with finite axial ends and an open inner span. |
+| 17014 | 03, 07 | One rigid box per post. |
+
+The `terminal_vault_owner_XX_cell_YY` IDs keep instance order and the
+logical owner relationship. The 25 internal interfaces share opposing
+canonical planes. The stock box constraints give finite selected
+`convex_fields` version 1 boundaries. Four sources contribute the three
+mode-3 spans, and two contribute the six mode-7 spans. The halfpipe uses
+its finite chord stations. Gallery scene Z bounds reach ±9.6, covering
+nominal vault span ±9.5625 and the measured outward swept candidate
+extent ±9.58620625.
+
+Six source owners use `mat.wood.00b` and three use `mat.wood.00`. Both are
+represented by the authored analytic material. ShadowEnable 17053 disables
+source volume shadows. All 34 gallery cell IDs participate in primary
+rays and join the existing point-shadow exclusion. The established
+96 timber owners, masonry slabs, old staging surfaces and six lights
+retain their scene roles.
+
+The full gallery and side camera screens found no first-hit vault surface
+on the bounded held-shot samples. The separate [editable inspection pose](README.md#inspect-the-terminal-vault)
+looks above those occluders. It keeps all gallery objects, materials and
+lights. The master keeps its camera rails, ship lenses, cuts, other child
+sources, and 2,976,000-tick score. Adjacent `17112` geometry, nonplanar
+lamp bodies, cylinder caps, original UV, bitmap and bump behavior,
+collision and historical GameCam remain independent work.
