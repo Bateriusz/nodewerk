@@ -512,7 +512,7 @@ def _lower_raster_program(document,film,atlas,render_extent,raster):
             barrier(OUTPUT),dispatch(((width+7)//8,(height+7)//8,1),len(generated)),
             ins("frame.present",("resource_ref",OUTPUT))]
     frame=[op for block in blocks for op in (*block,*titles)]
-    if any(parameter.type in cage.TYPES or parameter.type in (nwp_retained.abi.V7_TABLE_TYPE,
+    if any(parameter.type in cage.TYPES or parameter.type in (grouped.GENERATED_TYPE, nwp_retained.abi.V7_TABLE_TYPE,
             nwp_retained.abi.V8_TABLE_TYPE) for parameter in parameters):
         # A re-entry reuses its bank, but adds its entire command block to FRAM.
         sections = ((nwp.SECTION_RESOURCES, resources), (nwp.SECTION_PARAMETERS, parameters),

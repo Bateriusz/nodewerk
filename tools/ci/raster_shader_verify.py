@@ -28,7 +28,8 @@ def need(condition, message):
 ROLES = {
     **{entry:("cs_6_0",(64,1,1),nwp_raster.INIT) for entry in (
         "RasterSeedCS","RasterSubdivideCS","RasterMeshCS","RasterSectionCS","RasterInstanceCS","RasterImageCS","RasterMipCS",
-        "RasterWorkCS","RasterFilterCS","RasterStoreCS","RasterDisplaceCS","RasterBoundsCS","RasterCenterCS","RasterArgsCS")},
+        "RasterWorkCS","RasterFilterCS","RasterStoreCS","RasterDisplaceCS","RasterBoundsCS","RasterCenterCS","RasterArgsCS",
+        "RasterInstanceBankCS","RasterArgumentsCS")},
     "RasterVS":("vs_6_0",(1,1,1),nwp_raster.SURFACE),
     "RasterPS":("ps_6_0",(1,1,1),nwp_raster.SURFACE),
     "RasterOutputCS":("cs_6_0",(8,8,1),nwp_raster.OUTPUT),
