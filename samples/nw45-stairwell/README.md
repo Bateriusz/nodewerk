@@ -100,8 +100,12 @@ and Y and phase (0.09375, 0) at its new center. The other brick recipes,
 lights, camera paths, master and score remain as authored. Earlier course
 and room observations refer to their original geometry and source identities.
 At the sampled camera positions, some rays that previously hit below the
-source slabs now see the background. The original roof, stepped fixtures
-and connected-room coverage along those rays still need comparison.
+source slabs reach the background. The four editable terminal timber supports
+now give eight of those fourteen fixed CPU rays a new primary surface. Six
+still see background. The supports can also cover earlier room surfaces,
+including the north slab at the center sample of tick 540000. The
+[source mapping](SOURCE-MAP.md#terminal-timber-supports) records the source
+shapes, the ray changes and the remaining appearance work.
 
 ## R11 source-shaped north-wall bricks
 

@@ -57,6 +57,7 @@ def authored_cues(film):
     import film_screen_layers_hlsl as screen_hlsl
     import film_point_shadow_casters as casters
     import film_convex_fields as convex
+    import film_quad_fracture as fracture
 
     cache={}
     for clip in film.clips:
@@ -123,6 +124,11 @@ def authored_cues(film):
                                        {obj["geometry"] for obj in scene["objects"]})
                 features.append(Feature(convex.KEY,1,_digest(canonical),convex.MARKER,
                                         ("CSMain","FilmPrepare","FilmRefit")))
+            if fracture.KEY in options:
+                binding=options[fracture.KEY]
+                require(binding.get("version")==fracture.VERSION,"unsupported authored quad fracture version")
+                features.append(Feature(fracture.KEY,fracture.VERSION,_digest(binding),fracture.MARKER,
+                                        ("CSMain","FilmPrepare","FilmRefit")))
             cache[identity]=root.node_id,tuple(features)
         root,features=cache[identity]
         yield CueDemand(clip.start,clip.end,clip.local_start,identity,root,features)
@@ -134,7 +140,8 @@ def known_material_markers():
     from film_screen_layers_hlsl import MARKER as SCREEN
     from film_point_shadow_casters import MARKER as CASTERS
     from film_convex_fields import MARKER as CONVEX
-    return frozenset((SOLID,POSTLIGHT,ROUNDED,PROJECTED,SCREEN,CASTERS,CONVEX))
+    from film_quad_fracture import MARKER as FRACTURE
+    return frozenset((SOLID,POSTLIGHT,ROUNDED,PROJECTED,SCREEN,CASTERS,CONVEX,FRACTURE))
 
 
 def require(condition,reason):
