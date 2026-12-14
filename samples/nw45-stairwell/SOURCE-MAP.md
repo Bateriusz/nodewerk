@@ -51,9 +51,9 @@ because all three inputs below share it:
   maps stair-store (x,y,z) to assembly (z,y+.25,17−x). Inverse mapping
   of 14790 thus lands at stair-store X[−108,−97], Y[31.125,44.125],
   Z[−4,4]. The new child's published asset space is side-local
-  `(x,y−7.5,z+44.5)`. The previous last camera becomes (1.65,.415,.77),
-  with its correctly turned forward vector. That point is 1.085 units
-  below the original portal AABB; the camera gains height in the next
+  `(x,y−7.5,z+44.5)`. The current gallery terminal camera becomes
+  (1.65,.29,.77), with its correctly turned forward vector. That point
+  is 1.21 units below the original portal AABB. The camera gains height in the next
   authored motion. The camera path and new solid opening do not imply
   original continuous overlap visibility or historical collision.
 - **Interior** `14827→14814→14801→14795`. 14814 places sc.en03i at
@@ -521,6 +521,43 @@ can block the tested light rays when included.
 
 The ordinary FHD master export includes all 13 cues and the same
 2,976,000-tick score. The three linked gallery windows share the
-qualified gallery program. The tapered 60-piece timber sibling, terminal
-luminaires and vault, adjacent es06 work, original UV and texture response,
-whole-scene appearance and native playback remain open.
+qualified gallery program. The 60-piece timber sibling remained outside
+that earlier increment. Terminal luminaires and vault, adjacent es06 work,
+original UV and texture response, whole-scene appearance and native playback
+remain open.
+
+## Lower terminal timber and preview handoff
+
+The 36-member lower body follows `16996 → 16990 → 17002 → 17005 → 17007 →
+17008 → 17009 → 17091 → 17095 → 17098`. Its nominal gallery bounds are
+X [−31, −15], Y [2, 8.5] and Z [−3.75, 3.75]. Five editable shape recipes
+cover the body. The lower 15889 shear uses the existing centered timber
+recipe with its depth scaled by 1.5. The subdivided 15907 treads have
+affine faces and use a closed box. The remaining boxes come from 16952,
+15901 and 16958. Independent instances retain the source order, offsets
+and half-turns in both placements. [Approved source design](https://github.com/Bateriusz/nodewerk/issues/114#issuecomment-7701013875)
+
+Six members use source `mat.wood.00` and 30 use `mat.wood.drrty01b0`.
+All use the gallery's analytic `timber` surrogate and stay visible to
+primary rays. The source disables volume shadows for the whole lower body.
+Its 36 instance IDs join the existing point-shadow exclusion. Exact source
+UV and texture response, the 12 upper 16999 members and the 12 tapered
+16998 members remain open.
+
+The original gameplay viewport takes the eye from the player-driven
+GameCam. The new choreography adjusts the authored eye and target by the
+same translation at each affected control. [Player camera](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/kkriegergame.cpp#L1744-L1762) · [Viewport selection](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genoverlay.cpp#L1008-L1094)
+
+| Child and local tick | Eye and target translation |
+|---|---|
+| End gallery 586000 | (0, −0.30, −0.05) |
+| End gallery 624000 | (0, −0.125, 0) |
+| Wood side 0 and first-shot defaults | (0, −0.125, 0) |
+
+At the hard cut at master tick 2256000, the gallery terminal control maps
+into the incoming side control by `(X,Y,Z) → (Z,Y−4.625,−22.5−X)`.
+Gallery local tick 623999 is the last selected pose. The outgoing and
+incoming lenses differ and keep their original clipping distances. The
+eye-path clearance concerns the new lower body. Near-plane coverage uses
+finite camera samples. Continuous frustum clearance, gameplay collision
+and historical rendering require separate evidence.
