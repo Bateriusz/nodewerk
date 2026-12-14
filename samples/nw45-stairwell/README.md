@@ -118,6 +118,16 @@ the lower body. The last displayed gallery tick and the terminal key are
 distinct samples. See the [lower-body source and camera mapping](SOURCE-MAP.md#lower-terminal-timber-and-preview-handoff)
 for the exact controls and scope.
 
+## Upper and tapered terminal timber
+
+The gallery also includes the 12 upper and 12 tapered timber members in
+both source placements. The upper members reuse the support, upright and
+shear profiles. Finite stock box intersections form six editable tapered
+profiles. The upper members cast point shadows and the tapered members
+use the source's caster exclusion. The gallery extends to Y 25.3125 to
+contain the taller profiles. The existing camera route clears both groups.
+See the [source geometry and caster mapping](SOURCE-MAP.md#upper-and-tapered-terminal-timber).
+
 ## R11 source-shaped north-wall bricks
 
 R11 introduced the rounded rectangle array on
