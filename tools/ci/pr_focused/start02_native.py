@@ -5,7 +5,7 @@ from functools import partial
 from hashlib import sha256
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import shutil
 from struct import iter_unpack, pack
 import sys
@@ -41,6 +41,7 @@ INPUTS = (SOURCE, PLAN, SELECTOR.split("::")[0], "tools/ci/pr_focused/start02_na
 DIRECT_SHA = "dec22e042d66738bdcf37e64931238ca58bd2564c4d6201a0361deb00fe6c2b1"
 MASTER_SHA = "316aec2f27123b4bdef0380e7d26a48c4582e6d7b491fba0e62a35f19516ad74"
 ARMS = ("direct", "linked", "isolated")
+EXPORT_ARMS = ("linked", "direct", "isolated")
 FHD = (1920, 1080)
 TICKS = {"direct": (174541, 359992), "linked": (1396332, 1930866), "isolated": (174541, 359992)}
 PIN = "1.8.2407.7"
@@ -89,6 +90,8 @@ def compare_images(directory, plan):
 
         direct, linked, isolated = image("direct", local), image("linked", master), image("isolated", local)
         need(direct == linked, "linked pixels differ at master tick " + str(master))
+        need(any(r > 0 or g > 0 or b > 0 for r, g, b, _ in iter_unpack("<4f", direct)),
+             "black authored frame at positive source tick " + str(local))
         for value in (direct, isolated):
             need(all(value[y*stride:y*stride+len(black_bar)] == black_bar and
                      value[(y+1)*stride-len(black_bar):(y+1)*stride] == black_bar for y in range(height)),
@@ -118,15 +121,32 @@ def compare_images(directory, plan):
     return result
 
 
-def check_sessions(frames, receipt):
+def check_sessions(frames, receipt, bound):
     need(receipt["frames_submitted"] == receipt["frames_captured"] == 6 and len(receipt["sessions"]) == 3,
          "wrong frozen frame/session count")
+    reader = PureWindowsPath(bound["tools"]["reader"]["path"])
+    need(reader.is_absolute() and reader.name == "nodewerk-studio-preview.exe"
+         and reader.parent.name == "reader-evidence-reader-build", "wrong authenticated reader path")
+    # The stock reader build and evidence directories are siblings on the
+    # producer. The receiver's extracted paths do not describe that invocation.
+    producer = reader.parent.parent / "evidence"
+    for role, session in zip(ARMS, receipt["sessions"], strict=True):
+        ticks = TICKS[role]
+        directory = producer / "frames" / role
+        package = producer / "packages" / (role + ".nwp")
+        command = [str(reader), "--package", str(package), "--session", "--allow-software-adapter",
+                   "--width", str(FHD[0]), "--height", str(FHD[1]), "--stats-json", str(directory / "stats.json"),
+                   "--capture-dir", str(directory), "--validation", "--software-adapter-only"]
+        need(session["command"] == command and "offline_frame_wait_ms" not in session,
+             "foreign native command for " + role)
+        need([capture["file"] for capture in session["captures"]] ==
+             [str(directory / f"tick_{tick}.rgba32f") for tick in ticks], "foreign capture path for " + role)
+        cold = receipt["cold_first_checked_seconds"][role]
+        need(session["return_code"] == 0 and type(cold) in (int, float) and 0 < cold <= CAPTURE_SECONDS,
+             "invalid cold-frame or return receipt for " + role)
     for role, session in zip(ARMS, receipt["sessions"], strict=True):
         ticks = TICKS[role]
         digest = receipt["packages"][role]
-        need("--offline-frame-wait-ms" not in session["command"] and session["return_code"] == 0
-             and 0 < receipt["cold_first_checked_seconds"][role] <= CAPTURE_SECONDS,
-             "ordinary wait or cold-frame receipt differs")
         require_session(frames / role, session, original=digest, final=digest, extent=FHD, ticks=ticks,
                         filenames=tuple(f"tick_{tick}.rgba32f" for tick in ticks), adapter=receipt["adapter"])
 
@@ -240,8 +260,8 @@ def produce():
         phase = "source"
         started = time.monotonic()
         cutoff = min(started + SOURCE_SECONDS, owner.work_end - SEAL_SECONDS)
-        tasks = [("start02/" + name, ROLE, partial(run, name, cutoff=cutoff, cleanup=CLEANUP_SECONDS)) for name in ARMS]
-        runner_budget.run_independent_owned(tasks, owner=owner).require_success()
+        tasks = [("start02/" + name, ROLE, partial(run, name, cutoff=cutoff, cleanup=CLEANUP_SECONDS)) for name in EXPORT_ARMS]
+        runner_budget.run_independent_owned(tasks, owner=owner, max_workers=2).require_success()
         timings["source_seconds"] = time.monotonic() - started
         phase = "capture"
         started = time.monotonic()
@@ -334,7 +354,7 @@ def receive_worker(evidence, focused_receipt, expected, archive, scratch, cutoff
     need(set(expected) == keys, "complete expected focused identity required")
     context = deadline.call("authenticate attempt", focused.receive, evidence, focused_receipt, ROLE, SELECTOR, expected)
     selected = focused.read(focused_receipt)
-    need(selected["requested"] == selected["collected"] == [SELECTOR]
+    need(selected["requested"] == selected["collected"] == [SELECTOR] and set(selected["results"]) == {SELECTOR}
          and {p.name for p in evidence.iterdir()} == {payload.FILE, "receipt.json", "packages", "frames", "reader", "reader-inputs"}
          and {p.name for p in (evidence / "frames").iterdir()} == set(ARMS)
          and {p.name for p in (evidence / "packages").iterdir()} == {arm+suffix for arm in ARMS for suffix in (".nwp", ".log", ".json")},
@@ -357,7 +377,7 @@ def receive_worker(evidence, focused_receipt, expected, archive, scratch, cutoff
         need(row["source_sha256"] == native.digest(source) and row["package_sha256"] == receipt["packages"][arm]
              and row["compiler_retired"] is True and type(row["slots"]) is int and row["slots"] > 0
              and 0 < row["elapsed_seconds"] <= SOURCE_SECONDS, "foreign export arms")
-    deadline.call("verify native capture sessions", check_sessions, evidence / "frames", receipt)
+    deadline.call("verify native capture sessions", check_sessions, evidence / "frames", receipt, bound)
     comparison = deadline.call("independently compare frames", compare_images, evidence / "frames", plan)
     with shared_replay_archive(scratch / "dxc.tar.gz", owned_group=True), SolidSurfaceReplay(
             archive=archive, expires=cutoff) as tooling:
