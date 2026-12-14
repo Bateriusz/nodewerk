@@ -12,6 +12,9 @@ SCENE_VERSION = 5
 NONE = 0xffffffff
 MAGIC = 0x3146514e  # NQF1
 VERSION = 1
+SOURCE_MAGIC = 0x3246514e  # NQF2
+SOURCE_VERSION = 2
+RELEASE = struct.Struct("<If")
 PREPARED_VERSION = 1
 HEADER = struct.Struct("<8I")
 GROUP = struct.Struct("<4I19fI")
@@ -47,7 +50,13 @@ def affine_interval(matrix, low, high, *, pad=2**-10):
     return tuple(lows),tuple(highs)
 
 
-def _topology(kind, tess, sides, inverted, *, cache_grid=True):
+def _topology(kind, tess, sides, inverted, *, cache_grid=True, source_topology=0):
+    if source_topology == 1:
+        from film_quad_source import minmesh_cells
+
+        for corners in minmesh_cells(tess[0], tess[2]):
+            yield 0, corners
+        return
     make_grid = grid if cache_grid else grid.__wrapped__
     mesh = make_grid(tess[0],tess[2]) if kind == 0 else box(tess)
     for face in range(len(mesh.faces)):
@@ -76,7 +85,8 @@ def _expected_count(kind, tess, sides):
                for side in range(6) if sides & (1<<side))
 
 
-def _swept_box(tess, kind, before, after, amplitude, frequency, outer, motion, action_end, ticks):
+def _swept_box(tess, kind, before, after, amplitude, frequency, outer, motion, action_end, ticks,
+               *, release_advance=0.):
     primitive_low = (-.5, 0 if kind == 0 else -.5, -.5)
     primitive_high = (.5, 0 if kind == 0 else .5, .5)
     low, high = affine_interval(before, primitive_low, primitive_high)
@@ -93,7 +103,7 @@ def _swept_box(tess, kind, before, after, amplitude, frequency, outer, motion, a
                  +2.02*abs(amplitude[j])+2**-9 for j in range(3))
     span = tuple(sum(abs(after[j][k])*span[k] for k in range(3))+2**-9 for j in range(3))
     start, time_span, extrusion = motion[:3]
-    duration = 1.001*(start+time_span*(action_end/ticks))+2**-10
+    duration = 1.001*(start+time_span*(action_end/ticks)+release_advance)+2**-10
     # DXIL sine/cosine guarantees their error in [-100*pi,+100*pi].
     if max(map(abs,motion[11:14]))*duration*1.001>50:
         fail("kinetic Euler arguments exceed the finite native sin/cos domain")
@@ -125,8 +135,10 @@ def span(data, start, objects):
     if not HEADER.size<=len(data)-start or start<120:
         fail("truncated ordered quad directory")
     magic,version,prepared,first,groups,placements,ranks,reserved = HEADER.unpack_from(data,start)
-    end = start+HEADER.size+groups*GROUP.size+placements*PLACEMENT.size+ranks*RANK.size+TABLE_BYTES
-    if ((magic,version,prepared,reserved)!=(MAGIC,VERSION,PREPARED_VERSION,0)
+    layouts = {(MAGIC, VERSION):0, (SOURCE_MAGIC, SOURCE_VERSION):RELEASE.size}
+    pair = magic, version
+    end = start+HEADER.size+groups*GROUP.size+placements*PLACEMENT.size+ranks*(RANK.size+layouts.get(pair,0))+TABLE_BYTES
+    if (pair not in layouts or prepared != PREPARED_VERSION or reserved
             or not 0<groups<=placements<=ranks or not 0<first<objects or ranks!=objects-first
             or ranks>0xfffffffe//14 or end!=len(data)):
         fail("invalid ordered quad directory or extent")
@@ -140,11 +152,11 @@ def _valid_placement_controls(controls):
                     for value in controls[offset:offset+3]))
 
 
-def _wire_sweep(controls,tess,kind,motion,duration,ticks):
+def _wire_sweep(controls,tess,kind,motion,duration,ticks,release_advance=0.):
     def matrix(at):
         return tuple(controls[at+i:at+i+4] for i in (0,4,8))
     return _swept_box(tess,kind,matrix(0),matrix(12),controls[33:36],controls[30:33],
-                      matrix(108),motion,duration,ticks)
+                      matrix(108),motion,duration,ticks,release_advance=release_advance)
 
 
 def _valid_wire_motion(motion):
@@ -166,10 +178,25 @@ def _valid_wire_chart(controls, reflected):
     determinant=sum(a*b for a,b in zip(axes[0],cross(axes[1],axes[2]),strict=True))
     return (determinant<0)==reflected
 
+def _source_release_advance(mode, releases):
+    advance = 0.
+    for enabled, offset in releases:
+        offset_word, = struct.unpack("<I",struct.pack("<f",offset))
+        if enabled not in (0, 1) or offset_word == 0x80000000 or not -8. <= offset <= (0. if mode == 1 else 8.):
+            fail("invalid packed source release offset")
+        if not enabled and (mode != 1 or offset_word):
+            fail("invalid packed disabled source release")
+        if enabled:
+            advance = max(advance, offset)
+    return advance
+
+
 def valid_tail(data,start,objects,materials,object_start,tree_start,nodes,extras,shot_start):
     try:
         gcount,pcount,rcount = span(data,start,objects)
-        if (512*pcount+96*rcount>TOPOLOGY_WORK_LIMIT or not extras[4]
+        source_version = struct.unpack_from("<I",data,start+4)[0] == SOURCE_VERSION
+        replay_work = 128 if source_version else 96
+        if (512*pcount+replay_work*rcount>TOPOLOGY_WORK_LIMIT or not extras[4]
                 or any(extras[i] for i in (1,2,7,8)) or data[-TABLE_BYTES:] != FIXED_TABLE):
             return False
         duration,=struct.unpack_from("<I",data,shot_start+84*(extras[4]-1)+4)
@@ -181,17 +208,23 @@ def valid_tail(data,start,objects,materials,object_start,tree_start,nodes,extras
         first = objects-rcount
         group_rows = tuple(GROUP.iter_unpack(memoryview(data)[groups:placements]))
         placement_rows = tuple(PLACEMENT.iter_unpack(memoryview(data)[placements:ranks]))
-        rank_rows = tuple(RANK.iter_unpack(memoryview(data)[ranks:ranks+RANK.size*rcount]))
+        release_start = ranks+RANK.size*rcount
+        rank_rows = tuple(RANK.iter_unpack(memoryview(data)[ranks:release_start]))
+        release_rows = tuple(RELEASE.iter_unpack(memoryview(data)[release_start:-TABLE_BYTES])) if source_version else ()
         next_group = next_placement = next_rank = 0
         group_first_rank = work = 0
         placement_bounds=[]
         prior_shape = None
         for pi,row in enumerate(placement_rows):
-            gi,rank,count,bits,x,y,z,sides,flags,material,unused0,unused1,*controls = row
+            gi,rank,count,bits,x,y,z,sides,flags,material,source_topology,unused,*controls = row
             if (gi>=gcount or pi!=next_placement or rank!=next_rank or not count or count>rcount-rank
                     or bits>15 or min(x,y,z)<1 or max(x,y,z)>1023 or not sides
                     or sides>(63 if bits&1 else 3) or (not bits&1 and (y!=1 or flags))
-                    or flags&~14 or material>=materials or unused0 or unused1
+                    or flags&~14 or material>=materials or unused
+                    or (source_version and (source_topology not in (1,2) or sides != source_topology
+                                            or bits&3 or (source_topology==1 and not bits&4)
+                                            or any(controls[33:36])))
+                    or (not source_version and source_topology)
                     or not _valid_placement_controls(controls)
                     or not _valid_wire_chart(controls,bool(bits&8))
                     or struct.unpack_from("<2I",data,placements+pi*PLACEMENT.size+544)!=(0,0)
@@ -200,25 +233,32 @@ def valid_tail(data,start,objects,materials,object_start,tree_start,nodes,extras
             if pi == group_rows[gi][0]:
                 if gi!=next_group:
                     return False
-                gfirst,gspan,seed,ticks,*motion,zero = group_rows[gi]
-                if not gspan or gfirst+gspan>pcount or not 0<ticks<=0xfffffffe or zero or not _valid_wire_motion(motion):
+                gfirst,gspan,seed,ticks,*motion,mode = group_rows[gi]
+                if (not gspan or gfirst+gspan>pcount or not 0<ticks<=0xfffffffe or not _valid_wire_motion(motion)
+                        or (source_version and (mode not in (1,2) or
+                             struct.unpack_from("<4I",data,groups+gi*GROUP.size+44) != (0,0,0,0)))
+                        or (not source_version and mode)):
                     return False
                 next_group+=1
                 group_first_rank=rank
             if gi+1!=next_group or not group_rows[gi][0]<=pi<sum(group_rows[gi][:2]):
                 return False
+            if source_topology != mode:
+                return False
             kind, tess = bits&1, (x,y,z)
             shape = kind,tess,sides,bool(bits&2)
-            work += 512+96*count
-            if shape!=prior_shape:
+            topology_key = shape,source_topology
+            work += 512+replay_work*count
+            if topology_key!=prior_shape:
                 work += 128*_expected_count(kind,tess,63 if kind else 3)
                 if work>TOPOLOGY_WORK_LIMIT:
                     return False
-                canonical=tuple((side,*map(_lattice_word,points)) for side,points in _topology(*shape,cache_grid=False))
-                prior_shape=shape
+                canonical=tuple((side,*map(_lattice_word,points)) for side,points in _topology(*shape,cache_grid=False,source_topology=source_topology))
+                prior_shape=topology_key
             if work>TOPOLOGY_WORK_LIMIT or len(canonical)!=count:
                 return False
-            placement_bounds.append(_wire_sweep(controls,tess,kind,motion,duration,ticks))
+            advance = _source_release_advance(mode,release_rows[rank:rank+count]) if source_version else 0.
+            placement_bounds.append(_wire_sweep(controls,tess,kind,motion,duration,ticks,advance))
             actual = defaultdict(list)
             for r in range(rank,rank+count):
                 p,ordinal,side,zero,*slot = rank_rows[r]

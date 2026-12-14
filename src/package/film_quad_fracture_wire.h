@@ -17,6 +17,7 @@ inline constexpr std::uint32_t kFractureSceneVersion = 5u;
 inline constexpr std::uint64_t kFractureGroupBytes = 96u;
 inline constexpr std::uint64_t kFracturePlacementBytes = 552u;
 inline constexpr std::uint64_t kFractureRankBytes = 96u;
+inline constexpr std::uint64_t kFractureReleaseBytes = 8u;
 inline constexpr std::uint64_t kFractureTableBytes = 2304u;
 
 inline std::uint32_t FractureWord(std::span<const std::uint8_t> data, std::size_t p) noexcept {
@@ -26,19 +27,22 @@ inline std::uint32_t FractureWord(std::span<const std::uint8_t> data, std::size_
 
 struct FractureLayout {
     std::uint32_t groups = 0, placements = 0, ranks = 0;
+    bool ordered_source = false;
     std::uint64_t prepared_bytes() const noexcept { return 768ull * ranks + 16u; }
 };
 
 inline FractureLayout ReadFractureLayout(std::span<const std::uint8_t> tail, std::uint32_t objects) noexcept {
-    if (tail.size() < 32u || FractureWord(tail,0u) != 0x3146514eu ||
-        FractureWord(tail,4u) != 1u || FractureWord(tail,8u) != 1u || FractureWord(tail,28u)) return {};
+    if (tail.size() < 32u || FractureWord(tail,8u) != 1u || FractureWord(tail,28u)) return {};
+    const auto version=FractureWord(tail,4u);
+    const auto ordered=version==2u && FractureWord(tail,0u)==0x3246514eu;
+    if (!ordered && (version!=1u || FractureWord(tail,0u)!=0x3146514eu)) return {};
     const auto first=FractureWord(tail,12u), groups=FractureWord(tail,16u);
     const auto placements=FractureWord(tail,20u), ranks=FractureWord(tail,24u);
     if (!first || first>=objects || !groups || groups>placements || placements>ranks ||
         ranks != objects-first || ranks>0xfffffffeu/14u ||
         tail.size()!=32u+kFractureGroupBytes*groups+kFracturePlacementBytes*placements+
-                     kFractureRankBytes*ranks+kFractureTableBytes) return {};
-    return {groups,placements,ranks};
+                     (kFractureRankBytes+(ordered?kFractureReleaseBytes:0u))*ranks+kFractureTableBytes) return {};
+    return {groups,placements,ranks,ordered};
 }
 
 inline std::array<std::uint32_t,256> FracturePermutation() {
@@ -80,6 +84,17 @@ inline bool ValidFractureTables(std::span<const std::uint8_t> data) noexcept {
         if (FractureWord(data,2048u+i*4u)!=static_cast<std::uint32_t>(gradients[i/4u][i%4u])) return false;
     return true;
 }
+
+inline void OrderedMinMeshGrid(const QuadLatticePoint& dimensions,std::vector<QuadLatticeRow>& rows) {
+    const auto width=dimensions[0],length=dimensions[2];
+    const auto word=[](std::uint32_t x,std::uint32_t z){return x|(z<<20u);};
+    rows.clear();
+    rows.reserve(std::size_t(width)*length);
+    for (std::uint32_t z=0;z<length;++z)
+        for (std::uint32_t x=width;x>0;--x)
+            rows.push_back({0u,word(x,z),word(x,z+1u),word(x-1u,z+1u),word(x-1u,z)});
+}
+
 
 inline bool ValidFractureContent(std::span<const std::uint8_t> scene, std::size_t start, FractureLayout layout) {
     constexpr std::uint32_t none=0xffffffffu;
@@ -128,21 +143,25 @@ inline bool ValidFractureContent(std::span<const std::uint8_t> scene, std::size_
     const auto first=s(8u)-layout.ranks;
     const std::uint64_t groups=32u, placements=groups+kFractureGroupBytes*layout.groups;
     const auto ranks=placements+kFracturePlacementBytes*layout.placements;
+    const auto releases=ranks+kFractureRankBytes*layout.ranks;
+    const unsigned rank_work=layout.ordered_source?128u:96u;
     std::uint32_t nextPlacement=0, nextRank=0;
     std::uint64_t work=0;
     constexpr std::uint64_t work_limit=4u*1024u*1024u;
-    if (512ull*layout.placements+96ull*layout.ranks>work_limit) return false;
+    if (512ull*layout.placements+std::uint64_t(rank_work)*layout.ranks>work_limit) return false;
     std::vector<QuadSweep> placement_bounds;
     std::vector<QuadLatticeRow> canonical;
-    std::array<std::uint32_t,5> prior_shape{};
+    std::array<std::uint32_t,6> prior_shape{};
 
     for (std::uint32_t g=0;g<layout.groups;++g) {
         const auto group=groups+g*kFractureGroupBytes;
         const auto gp=u(group), count=u(group+4u), groupRank=nextRank;
-        const auto ticks=u(group+12u);
+        const auto ticks=u(group+12u),mode=u(group+92u);
         std::array<double,19> group_motion{};
         if (gp!=nextPlacement || !count || count>layout.placements-gp || !ticks ||
-            ticks==none || u(group+92u) || !motion(group,group_motion)) return false;
+            ticks==none || !motion(group,group_motion) ||
+            (layout.ordered_source ? (mode<1u || mode>2u || u(group+44u) || u(group+48u) ||
+                                       u(group+52u) || u(group+56u)) : mode!=0u)) return false;
         for (std::uint32_t p=gp;p<gp+count;++p) {
             const auto place=placements+p*kFracturePlacementBytes;
             const auto rank=u(place+4u), size=u(place+8u), bits=u(place+12u);
@@ -151,18 +170,21 @@ inline bool ValidFractureContent(std::span<const std::uint8_t> scene, std::size_
             if (u(place)!=g || rank!=nextRank || !size || size>layout.ranks-rank || bits>15u ||
                 !(std::min)({x,y,z}) || (std::max)({x,y,z})>1023u || !sides ||
                 ((bits&1u)? sides>63u : (sides>3u || y!=1u || flags)) ||
-                (flags&~14u) || material>=s(16u) || u(place+40u) || u(place+44u) ||
+                (flags&~14u) || material>=s(16u) || u(place+40u)!=mode || u(place+44u) ||
+                (layout.ordered_source && ((bits&3u) || sides!=mode || (mode==1u && !(bits&4u)) ||
+                                           u(place+180u) || u(place+184u) || u(place+188u))) ||
                 !finite(place+48u,place+552u,65536.0f) ||
                 !chart(place,(bits&8u)!=0) || u(place+544u) || u(place+548u)) return false;
             const QuadLatticePoint dims{x,y,z};
             const unsigned kind=bits&1u;
             if (size!=QuadLatticeCount(kind,dims,sides)) return false;
-            const std::array<std::uint32_t,5> shape{x,y,z,sides,bits&3u};
-            work+=512u+96ull*size;
+            const std::array<std::uint32_t,6> shape{x,y,z,sides,bits&3u,mode};
+            work+=512u+std::uint64_t(rank_work)*size;
             if (shape!=prior_shape) {
                 work+=128ull*QuadLatticeCount(kind,dims,kind?63u:3u);
-                if (work>work_limit || !QuadLattice().Ordered(kind,dims,sides,(bits&2u)!=0,canonical))
-                    return false;
+                if (work>work_limit) return false;
+                if (mode==1u) OrderedMinMeshGrid(dims,canonical);
+                else if (!QuadLattice().Ordered(kind,dims,sides,(bits&2u)!=0,canonical)) return false;
                 prior_shape=shape;
             }
             if (work>work_limit) return false;
@@ -173,8 +195,19 @@ inline bool ValidFractureContent(std::span<const std::uint8_t> scene, std::size_
                 if (std::abs(controls[24u+i])>512 || controls[27u+i]<0 || controls[27u+i]>512 ||
                     std::abs(controls[30u+i])>64 || std::abs(controls[33u+i])>4 ||
                     std::abs(controls[121u+i])>512) return false;
+            double release_advance=0.;
+            if (layout.ordered_source) {
+                for (std::uint32_t r=rank;r<rank+size;++r) {
+                    const auto release=releases+kFractureReleaseBytes*r;
+                    const auto enabled=u(release),offset_word=u(release+4u);
+                    const auto offset=std::bit_cast<float>(offset_word);
+                    if (enabled>1u || offset_word==0x80000000u || !(-8.f<=offset && offset<=(mode==1u?0.f:8.f)) ||
+                        (!enabled && (mode!=1u || offset_word))) return false;
+                    if (enabled) release_advance=(std::max)(release_advance,double(offset));
+                }
+            }
             QuadSweep sweep;
-            if (!ProveQuadSweep(controls,group_motion,dims,kind!=0,duration,ticks,sweep)) return false;
+            if (!ProveQuadSweep(controls,group_motion,dims,kind!=0,duration,ticks,sweep,release_advance)) return false;
             placement_bounds.push_back(sweep);
             struct Corner { std::uint32_t coordinate,rank,side,slot; };
             std::vector<Corner> corners;

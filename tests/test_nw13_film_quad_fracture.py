@@ -416,3 +416,66 @@ def test_camera_optics_preserves_roll_black_aperture_and_role_ownership(tmp_path
     edit(doc,lambda p:p["camera_optics"].update(phase=[0,.9,2399]))
     with pytest.raises(ValueError,match="exact binary32 tick domain"):
         admit(doc)
+
+
+@pytest.mark.parametrize("profile,side", [
+    ({"kind":"bitmap_gradient","extent":512,"colors":[0,255],"distance":1},1),
+    ({"kind":"towards","target":[0,0,-1],"distance":.125,"radius":.25},2),
+])
+def test_source_release_roundtrips_and_rejects_foreign_topology_or_rank(profile,side):
+    doc=compiler.load_graph(FIXTURE)
+    def use_source(raw):
+        recipe=raw[quad.KEY]
+        recipe["version"]=2
+        group=recipe["groups"][0]
+        del group["motion"]["delay"]
+        group["motion"]["center"]=[0,0,1]
+        group["release"]=profile
+        group["placements"]=[dict(kind="grid",tessellation=[2,1,2],sides=side,material="solid",
+                                  uv_position=1,uv=[[1,1,1,0,0,0,0,0,0]])]
+    edit(doc,use_source)
+
+    for portable in (False,True):
+        scene,wire,_=unpack(doc,portable=portable)
+        assert film.scene_table.validate(wire)
+        recipe=scene.film_quad_fracture
+        assert len(recipe.releases)==len(recipe.ranks)==4
+        assert [release[0] for release in recipe.releases]==[True]*4
+        header=film.scene_table.HEADER.unpack_from(wire)
+        tail=header[28]+4*header[29]
+        group=tail+quad.HEADER.size
+        placement=group+quad.GROUP.size
+        ranks=placement+quad.PLACEMENT.size
+        release=ranks+len(recipe.ranks)*quad.RANK.size
+        for offset,value in ((tail+4,1),(group+92,3-side),(placement+40,3-side),
+                             (ranks+16,0xffffffff),(release,2),(release+4,0x7fc00000)):
+            assert not film.scene_table.validate(word(wire,offset,value))
+        assert not film.scene_table.validate(wire[:-quad.RELEASE.size])
+        start=runtime.prepare(recipe,0)
+        start_time=recipe.groups[0][4]
+        assert [rank.elapsed for rank in start]==[max(0.,runtime.add(start_time,offset))
+                                                 for _,offset in recipe.releases]
+        source=film.emit(doc,doc.nodes["film"],entry_point="CSMain")
+        assert "fractureSourceSinCos" in source
+        assert "max(0.0,time+asfloat(word(release+4u)))" in source
+
+
+def test_source_black_release_preserves_the_grid_as_static_geometry():
+    doc=compiler.load_graph(FIXTURE)
+    def use_source(raw):
+        raw[quad.KEY]["version"]=2
+        group=raw[quad.KEY]["groups"][0]
+        del group["motion"]["delay"]
+        group["release"]=dict(kind="bitmap_gradient",extent=512,colors=[0,0],distance=1)
+        for placement in group["placements"]:
+            placement.pop("noise")
+            placement.update(uv_position=1,uv=[[1,1,1,0,0,0,0,0,0]])
+    edit(doc,use_source)
+    scene,wire,_=unpack(doc)
+    recipe=scene.film_quad_fracture
+    assert recipe.releases==((False,0.),)*len(recipe.ranks)
+    assert runtime.prepare(recipe,0)==runtime.prepare(recipe,recipe.duration)
+    header=film.scene_table.HEADER.unpack_from(wire)
+    tail=header[28]+4*header[29]
+    release=tail+quad.HEADER.size+quad.GROUP.size+quad.PLACEMENT.size+len(recipe.ranks)*quad.RANK.size
+    assert not film.scene_table.validate(word(wire,release+4,0x80000000))

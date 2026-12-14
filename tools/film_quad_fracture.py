@@ -7,12 +7,14 @@ from film_convex_runtime import f32
 from film_quad_wire import (
     COEFFICIENT_LIMIT, DOMAIN, FIXED_TABLE, GROUP, HEADER, HIT_PAD, KEY, LEAF_PAD, MAGIC, MAX_REACH,
     NONE, PLACEMENT, PREPARED_RANK_BYTES, PREPARED_TAIL_BYTES, PREPARED_VERSION, RANK, SCENE_VERSION,
-    TABLE_BYTES, TOPOLOGY_WORK_LIMIT, VERSION, VERTICES, VERTEX_BYTES, WIRE_SWEEP_PAD,
-    _expected_count, _lattice_word, _swept_box, _topology, _valid_placement_controls,
+    RELEASE, SOURCE_MAGIC, SOURCE_VERSION, TABLE_BYTES, TOPOLOGY_WORK_LIMIT, VERSION,
+    VERTICES, VERTEX_BYTES, WIRE_SWEEP_PAD,
+    _expected_count, _lattice_word, _source_release_advance, _swept_box, _topology, _valid_placement_controls,
     affine_interval, fail, span, valid_tail,
 )
 from nw06_raster import rotation
 from nw06_retained_geometry_wire import Random
+from film_quad_source import BitmapGradient, Towards, source_affine, source_grid_positions, transform_point
 
 MARKER = "// Ordered quad-fracture NQF1 / prepared layout 1."
 
@@ -64,12 +66,12 @@ def compose(a, b):
                        for axis in range(4)) for row in a)
 
 
-def transform_sequence(raw):
+def transform_sequence(raw, matrix=affine):
     if not isinstance(raw, list) or len(raw)>8:
         fail("expected at most eight ordered SRT controls per stage")
     result = affine()
     for control in raw:
-        result = compose(affine(control), result)
+        result = compose(matrix(control), result)
     return result
 
 
@@ -96,9 +98,50 @@ def _motion(row):
     return Random(uint(row["seed"])).seed, ticks, controls
 
 
-def _placement_controls(row, repetition):
-    before = transform_sequence(row.get("before",[]))
-    after = transform_sequence(row.get("after",[]))
+def _read_release(raw, center):
+    if type(raw) is not dict:
+        fail("source release requires a closed bitmap_gradient or towards recipe")
+    if raw.get("kind") == "bitmap_gradient":
+        record(raw, ("kind", "extent", "colors", "distance"))
+        extent = uint(raw["extent"], 1024, 128)
+        if extent & (extent - 1):
+            fail("gradient extent must be a power of two")
+        colors = raw["colors"]
+        if type(colors) is not list or len(colors) != 2:
+            fail("gradient requires two ordered byte endpoints")
+        return BitmapGradient(extent, *(uint(value, 255) for value in colors), scalar(raw["distance"], 8, 0))
+    if raw.get("kind") == "towards":
+        record(raw, ("kind", "target", "distance", "radius"))
+        target = vector(raw["target"])
+        if math.dist(center, target) < 2**-12:
+            fail("towards endpoints must be distinct in the finite source chart")
+        return Towards(center, target, scalar(raw["distance"], 64, 0), scalar(raw["radius"], 64, 2**-12))
+    fail("unsupported source release recipe")
+
+
+def _release_rows(release, topology, points, placement):
+    before = [source_affine(vector(row, 9)) for row in placement.get("before", [])]
+    matrices = placement.get("uv", []) if release.topology == 1 else placement.get("after", [])
+    steps = [source_affine(vector(row, 9)) for row in matrices]
+    if release.topology == 1 and (not steps or placement.get("uv_position", 0) != 1):
+        fail("bitmap release requires source position projection into ordered UV stages")
+    transformed = {}
+    for lattice, point in points.items():
+        for matrix in before:
+            point = transform_point(point, matrix)
+        for index, matrix in enumerate(steps):
+            if index and release.topology == 1:
+                point = (*point[:2], 0.)
+            point = transform_point(point, matrix)
+        transformed[lattice] = point
+    return tuple(release.release(tuple(transformed[p] for p in corners)) for _, corners in topology)
+
+
+
+def _placement_controls(row, repetition, source_order=False):
+    matrix = (lambda controls: source_affine(vector(controls, 9))) if source_order else affine
+    before = transform_sequence(row.get("before",[]), matrix)
+    after = transform_sequence(row.get("after",[]), matrix)
     repeat = vector(row.get("repeat_step",[0,0,0]))
     after = compose(after, affine((*IDENTITY[:6],*(f32(v*repetition) for v in repeat))))
     n = record(row.get("noise",{}), (), ("center","half_size","frequency","amplitude"))
@@ -116,7 +159,7 @@ def _placement_controls(row, repetition):
             uv_steps.append((uint(step["mask"],63),step["srt"]))
         else:
             uv_steps.append((0,step))
-    uv = tuple(transform_sequence([srt for mask,srt in uv_steps if not mask or mask&(1<<side)])
+    uv = tuple(transform_sequence([srt for mask,srt in uv_steps if not mask or mask&(1<<side)], matrix)
                for side in range(6))
     reflect = uint(row.get("reflect_x",0),1)
     outer = vector(row.get("outer",IDENTITY),9)
@@ -141,10 +184,12 @@ class Recipe:
     work: int
     visits: int
     scratch: int
+    releases: tuple = ()
 
     @property
     def size(self):
-        return HEADER.size+GROUP.size*len(self.groups)+PLACEMENT.size*len(self.placements)+RANK.size*len(self.ranks)+TABLE_BYTES
+        return (HEADER.size+GROUP.size*len(self.groups)+PLACEMENT.size*len(self.placements)
+                +RANK.size*len(self.ranks)+RELEASE.size*len(self.releases)+TABLE_BYTES)
 
     def frame_counts(self):
         points = noisy_points = aliases = jumps = 0
@@ -162,33 +207,45 @@ class Recipe:
                     quad_fracture_prepared_vertices=VERTICES*len(self.ranks))
 
     def wire(self):
-        return b"".join((HEADER.pack(MAGIC,VERSION,PREPARED_VERSION,self.first_object,
+        magic, version = (SOURCE_MAGIC,SOURCE_VERSION) if self.releases else (MAGIC,VERSION)
+        return b"".join((HEADER.pack(magic,version,PREPARED_VERSION,self.first_object,
                                       len(self.groups),len(self.placements),len(self.ranks),0),
                         *(GROUP.pack(*row) for row in self.groups),
                         *(PLACEMENT.pack(*row) for row in self.placements),
-                        *(RANK.pack(*row) for row in self.ranks), FIXED_TABLE))
+                        *(RANK.pack(*row) for row in self.ranks),
+                        *(RELEASE.pack(enabled,offset or 0.) for enabled,offset in self.releases),
+                        FIXED_TABLE))
 
 
 def lower(raw, scene_doc, carrier, budget, scene_limit):
     """Expand procedural logical roles. The graph retains only authored recipes."""
     record(raw, ("version","groups"))
-    if uint(raw["version"]) != VERSION or not isinstance(raw["groups"],list) or not raw["groups"]:
-        fail("expected a nonempty version-one group array")
+    version = uint(raw["version"], SOURCE_VERSION, VERSION)
+    source_order = version == SOURCE_VERSION
+    if not isinstance(raw["groups"],list) or not raw["groups"]:
+        fail("expected a nonempty ordered fracture group array")
     objects = list(scene_doc["objects"])
     first = len(objects)
     duration = uint(scene_doc["duration_ticks"],0xfffffffe,1)
     materials = {row["id"]:i for i,row in enumerate(scene_doc["materials"])}
     names = {row["id"] for row in objects}
-    groups, placements, ranks, boxes = [], [], [], {}
+    groups, placements, ranks, releases, boxes = [], [], [], [], {}
     seen = set()
     visits = work = scratch = 0
     for group_index, group in enumerate(raw["groups"]):
-        record(group,("id","motion","placements"))
+        record(group,("id","motion","placements","release") if source_order else ("id","motion","placements"))
         name = group["id"]
         if not isinstance(name,str) or not name or ":" in name or name in seen:
             fail("group identifiers must be unique nonempty names without ':'")
         seen.add(name)
-        seed,ticks,motion = _motion(group["motion"])
+        raw_motion = group["motion"]
+        release = None
+        if source_order:
+            record(raw_motion, ("seed", "clock", "center", "rates", "extrusion", "shrink"),
+                   ("random_speed", "normal_speed", "gravity"))
+            release = _read_release(group["release"], vector(raw_motion["center"]))
+            raw_motion = {**raw_motion, "delay":[0,0,0,0]}
+        seed,ticks,motion = _motion(raw_motion)
         source_placements = group["placements"]
         if not isinstance(source_placements,list) or not source_placements:
             fail("group requires at least one placement")
@@ -206,33 +263,45 @@ def lower(raw, scene_doc, carrier, budget, scene_limit):
             tess = tuple(uint(x,1023,1) for x in ts)
             if kind==0 and tess[1]!=1:
                 fail("grid has one Y lattice plane")
-            sides = uint(row.get("sides",1 if kind==0 else 63),3 if kind==0 else 63,1)
+            topology_id = release.topology if source_order else 0
+            sides = uint(row.get("sides",topology_id or (1 if kind==0 else 63)),3 if kind==0 else 63,1)
             flags = uint(row.get("flags",0),14)
             if (flags & ~14) or (kind==0 and flags):
                 fail("invalid UV or bottom-alignment flags")
             inverted = uint(row.get("inverted",0),1)
             uv_position = uint(row.get("uv_position",0),1)
             repeat = uint(row.get("repeat",1),minimum=1)
+            if source_order and (kind or inverted or sides != topology_id or row.get("noise") or repeat != 1):
+                fail("source release requires its selected ordered grid side without deformation or repeat")
             count = _expected_count(kind,tess,sides)
             complete = _expected_count(kind,tess,3 if kind==0 else 63)
             visits += repeat*(1+count*5)+complete
             # One prospective compact topology followed by exact row and alias
             # walks, plus bounded fixed-cost recipe and interval arithmetic.
-            work += repeat*(512+count*96)+complete*128
+            work += repeat*(512+count*(128 if source_order else 96))+complete*128
             scratch = max(scratch,complete*2048)
-            projected = HEADER.size+TABLE_BYTES+(group_index+1)*GROUP.size+(len(placements)+repeat)*PLACEMENT.size+(len(ranks)+repeat*count)*RANK.size
+            rank_bytes = RANK.size + (RELEASE.size if source_order else 0)
+            projected = (HEADER.size+TABLE_BYTES+(group_index+1)*GROUP.size+(len(placements)+repeat)*PLACEMENT.size
+                         +(len(ranks)+repeat*count)*rank_bytes)
             if (projected>scene_limit or (len(ranks)+repeat*count)>0xfffffffe//14
                     or visits>scene_limit//20 or work>min(budget.max_evaluation_steps,TOPOLOGY_WORK_LIMIT)
                     or projected+scratch>budget.max_memory_bytes):
                 fail("ordered topology exceeds existing scene/geometry budgets")
-            topology = tuple(_topology(kind,tess,sides,inverted))
+            topology = tuple(_topology(kind,tess,sides,inverted,source_topology=topology_id))
             if len(topology)!=count:
                 fail("generated face count differs from the lattice recipe")
             for copy in range(repeat):
-                before,after,center,half,freq,amp,uv,outer,scale,reflect = _placement_controls(row,copy)
+                before,after,center,half,freq,amp,uv,outer,scale,reflect = _placement_controls(row,copy,source_order)
+                advance = 0.
+                if source_order:
+                    points = source_grid_positions(topology_id,tess[0],tess[2])
+                    owned_releases = _release_rows(release,topology,points,row)
+                    advance = _source_release_advance(topology_id,owned_releases)
+                    releases.extend(owned_releases)
                 if flags & 4:
                     before = compose(before,affine((*IDENTITY[:6],0,.5,0)))
-                low,high = _swept_box(tess,kind,before,after,amp,freq,outer,motion,duration,ticks)
+                low,high = _swept_box(tess,kind,before,after,amp,freq,outer,motion,duration,ticks,
+                                       release_advance=advance)
                 # Give the emitted binary32 bounds room for the reader's
                 # independently evaluated binary64 interval and wire rounding.
                 low=tuple(v-WIRE_SWEEP_PAD for v in low)
@@ -261,14 +330,14 @@ def lower(raw, scene_doc, carrier, budget, scene_limit):
                 # applied after source UV or displaced-position selection.
                 uv_scale = tuple(row["before"][0][:3]) if flags & 8 and row.get("before") else (1,1,1)
                 place=(group_index,first_rank,count,kind|(inverted<<1)|(uv_position<<2)|(reflect<<3),
-                                   *tess,sides,flags,materials[row["material"]],0,0,
+                                   *tess,sides,flags,materials[row["material"]],topology_id,0,
                                    *_vectors(before),*_vectors(after),*center,*half,*freq,*amp,
                                    *(v for matrix in uv for v in _vectors(matrix)),*_vectors(outer),scale,*vector(uv_scale),0,0)
                 if not _valid_placement_controls(place[12:]):
                     fail("composed placement coefficient exceeds the packed finite domain")
                 placements.append(place)
-        groups.append((group_first,len(placements)-group_first,seed,ticks,*motion,0))
-    recipe = Recipe(first,duration,tuple(groups),tuple(placements),tuple(ranks),boxes,work,visits,scratch)
+        groups.append((group_first,len(placements)-group_first,seed,ticks,*motion,release.topology if source_order else 0))
+    recipe = Recipe(first,duration,tuple(groups),tuple(placements),tuple(ranks),boxes,work,visits,scratch,tuple(releases))
     return {**scene_doc,"objects":objects},recipe
 
 
@@ -347,6 +416,34 @@ def proof(recipe, prepared, rendering, convex):
     return dict(work=work,visits=visits,peak_bytes=memory,accepted_hit_slab_reserve=float(reserve))
 
 
+def _source_initializer(initializer, shaders, change):
+    first = "uint fractureBase()"
+    source_euler = (shaders/"film_quad_source_motion.hlsl").read_text(encoding="utf-8")
+    initializer = change(initializer,first,source_euler+"\n"+first)
+    initializer = change(initializer,
+                         "uint table=fractureRank(word(fractureBase()+24u));",
+                         "uint count=word(fractureBase()+24u);uint table=fractureRank(count)+8u*count;")
+    initializer = change(initializer,"    lattice=p;",
+                         """    if(word(place+40u)==1u)
+        p.x=0.5-float(tess.x-coord.x)/float(tess.x);
+    lattice=p;""")
+    old_release = initializer[initializer.index("    precise float3 offset=center-"):initializer.index("    precise float3 velocity=")]
+    initializer = change(initializer,old_release,
+                         """    uint release=fractureRank(word(fractureBase()+24u))+8u*rank;
+    precise float time=asfloat(word(group+16u))+asfloat(word(group+20u))*(float(action)/float(word(group+12u)));
+    precise float elapsed=word(release)?max(0.0,time+asfloat(word(release+4u))):0.0;
+""")
+    initializer = change(initializer,
+                         "    pose.y+=asfloat(word(group+88u))*elapsed*elapsed;",
+                         """    precise float elapsedSquared=elapsed*elapsed;
+    pose.y+=asfloat(word(group+88u))*elapsedSquared;""")
+    return change(initializer,"    sincos((2.0*rate-1.0)*vectorAt(group+60u)*elapsed*6.283185307179586,sn,cs);",
+                  """    precise float3 angularRate=(2.0*rate-1.0)*vectorAt(group+60u);
+    precise float3 angle=(angularRate*6.283185482025146484375)*elapsed;
+    [unroll] for(uint axis=0;axis<3u;++axis)fractureSourceSinCos(angle[axis],sn[axis],cs[axis]);""")
+
+
+
 def specialize(source, recipe, shaders):
     """Select the additional ABI only in generated fracture translation units."""
     import nw13_film
@@ -363,6 +460,8 @@ def specialize(source, recipe, shaders):
     initialize = (shaders/"film_quad_fracture.hlsl").read_text(encoding="utf-8")
     if initialize.splitlines()[0]!=MARKER:
         fail("initializer marker differs from its declared Common role")
+    if recipe.releases:
+        initialize = _source_initializer(initialize,shaders,change)
     intersect = (shaders/"film_quad_trace.hlsl").read_text(encoding="utf-8")
     marker = "[numthreads(GROUP_X,GROUP_Y,1)]\nvoid FilmPrepare"
     source = change(source,marker,initialize+"\n"+marker)
