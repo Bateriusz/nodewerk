@@ -6,8 +6,8 @@
 `release.nwgraph`, `greet-06.nwgraph`, `greet-02.nwgraph`,
 `greet-03.nwgraph`, `parking-01.nwgraph`, `greet-04.nwgraph`,
 `greet-lines-04.nwgraph`, `fade-black.nwgraph`, `hund-street.nwgraph` and
-`hund-lookout.nwgraph`, `hund-breakout.nwgraph`, `breakout-wall.nwgraph` and
-`retained-facades.nwgraph` are ordinary editable Common
+`hund-lookout.nwgraph`, `hund-breakout.nwgraph`, `breakout-wall.nwgraph`,
+`retained-facades.nwgraph` and `bridge-under.nwgraph` are ordinary editable Common
 film graphs: editable solid/placement controls, materials, lights, sampled
 cameras and viewport. Keep the master, linked scenes and score together. There are no external asset
 dependencies, runtime forks, optional vendor feature, or media files.
@@ -1026,9 +1026,35 @@ candidate on the immutable fallback and measures no frame time. Authored
 FHD linked images, original materials, shake, post effects, playback and
 physical performance remain open.
 
+## Bridge underpass and breaking deck
+
+`bridge-under.nwgraph` follows source event 111 and camera root 3539 from
+beats [1184,1216) of the pinned [Farbrausch author project](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/data/debris/debris_9241.k).
+It adds local ticks **[0,470,065)** at master ticks **[5,875,810,6,345,875)**.
+The authored chart uses the source camera origin, X reflection and scale 1/16.
+
+- Slab 3816 supplies the opaque unlit surface. Grid 13465 under 3822 supplies
+  four ordered, one-sided affine street charts with the source UV limits.
+- Explode 3737 supplies all 224 ranked quads from the 8×28 deck grid. Scene
+  3779 supplies the identity event clock. Each rank keeps the ordered seed 1
+  draws, radial release, extrusion and shrink controls.
+- Five source point lights keep their order and relative values. Source light
+  3810 can shadow the moving deck. The four street patches and slab stay
+  outside its caster set. The declared worst-pixel cost is 2,104,897 units
+  under the existing 4,194,304-unit limit.
+- The fixed source camera basis and near/far interval use the original 2:1
+  content fit, with the reverse sine-squared shake including roll. The FHD
+  content rectangle is 1920×960 at y=60. Its controls are editable in Studio.
+
+The Common surfaces use flat adapted materials. The source's animated
+textures, material and shadow-volume parity, 3741 second deck, separate 3613
+geometry and BoneTrain, road markings, Glare and the original soundtrack
+remain open. The linked study preserves those scope boundaries for the
+following tumble and Hund return.
+
 ## Remaining source groups and a production route
 
-The connected stock study covers the source interval [784,1136), including the explicit fade plateau. The appended retained-house slice extends the connected timeline to beat 1184 with the declared omissions above. The connected study also realizes the saturated portion of the independent fade through beat 1020; the independent fade's partial interval attenuates the stock greeting study in the display domain. This is not a percentage of complete fidelity. Treat the
+The connected study runs from beat 784 through the bridge-under cut at beat 1216, including the explicit fade plateau and the retained-house slice at [1136,1184). The connected study also realizes the saturated portion of the independent fade through beat 1020; the independent fade's partial interval attenuates the stock greeting study in the display domain. This is not a percentage of complete fidelity. Treat the
 remaining cameras and independently scheduled effect/runtime roots as
 source-driven groups, not a cut-only sequence or an implied missing shot:
 
@@ -1046,7 +1072,8 @@ source-driven groups, not a cut-only sequence or an implied missing shot:
 | [1056,1088) | Hund breakout with base lens, intact translating wordmark and 1,280 tapered pieces with seeded motion. Legacy texture, light, grade, glare and capture proof open. |
 | [1088,1136) | Source-remapped base camera, all four ordered radial wall/stair assemblies and 640 tapered ground fragments. Other branches, original materials, post effects and matched captures remain open. |
 | [1136,1184) | Actual retained red and clothing producers with 1,208 fragment receivers in the terminal child with sampled material 15704; other assemblies, camera shake, original material appearance and matched native reference comparison remain open. |
-| [1184,1248) | Remaining render-to-target, bridge and tumble work. |
+| [1184,1216) | Bridge-under slab, four street charts, ordered deck breakup and optical shake. The remaining bridge geometry, original materials, train and effects are open. |
+| [1216,1248) | Tumble, Hund return and the other active source groups. |
 | [1248,1425) | Sunset and long descent, then explicit fade [1408,1424); verify the 1424–1425 tail from actual master rather than calling it another shot. |
 
 Verify the greeting, display-domain fade and black plateau against reference playback before a fidelity decision; current claims concern only the stock renderer's compositing boundary. Introduce only
@@ -1058,10 +1085,10 @@ The draft is now enrolled under the [version 2 editable film delivery contract](
 introduced by [PR #126](https://github.com/Bateriusz/nodewerk/pull/126)
 ([issue #125](https://github.com/Bateriusz/nodewerk/issues/125)).
 The canonical master basename follows the sample slug, and `delivery.json`
-declares all seventeen linked graphs and the silent 48 kHz score.
+declares all eighteen linked graphs and the silent 48 kHz score.
 The declared NWAS SHA-256 is the same as the master's score node:
-`e2f0b43a141aeb03953dbd7df130fed6536f0065ceacdbfc3f23a298ccde5441`.
-The connected clip duration and source score endpoint are both **5,875,810 ticks** (122.412708 seconds). The retained-house increment preserves all sixteen earlier child graph blobs, appends the terminal 705,097-tick slice, and changes only the silent score's duration and its two declared compiled identities. Earlier Hund and fade edits remain historical partial-study evidence.
+`1df4795499e625f37aedfde01bad337916844bc2458c3ceaa3483ab627e6c06f`.
+The connected clip duration and source score endpoint are both **6,345,875 ticks** (132.205729 seconds). The bridge-under addition preserves the preceding seventeen child graph blobs and cue clocks, including the 705,097-tick retained-house slice. It extends the silent score and updates both declared compiled identities. Earlier Hund and fade edits remain historical partial-study evidence.
 The migration itself preserved the then-existing camera/scene/audio/master bytes; the subsequent two-shot increment appended two children. The earlier fade increment shortened only the selected camera window at saturation and appended the plateau. The following Hund cameras were appended at their real cut boundaries; each later addition retains preceding linked child blobs, including the shaped fade. After a sample edit the ordinary Windows producer and independent Linux archive
 verifier must establish exact-head compilation and qualification.
 A technically qualified partial study is not the final soundtrack, the
