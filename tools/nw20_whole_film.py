@@ -512,7 +512,8 @@ def _lower_raster_program(document,film,atlas,render_extent,raster):
             barrier(OUTPUT),dispatch(((width+7)//8,(height+7)//8,1),len(generated)),
             ins("frame.present",("resource_ref",OUTPUT))]
     frame=[op for block in blocks for op in (*block,*titles)]
-    if any(parameter.type in cage.TYPES or parameter.type == nwp_retained.abi.V7_TABLE_TYPE for parameter in parameters):
+    if any(parameter.type in cage.TYPES or parameter.type in (nwp_retained.abi.V7_TABLE_TYPE,
+            nwp_retained.abi.V8_TABLE_TYPE) for parameter in parameters):
         # A re-entry reuses its bank, but adds its entire command block to FRAM.
         sections = ((nwp.SECTION_RESOURCES, resources), (nwp.SECTION_PARAMETERS, parameters),
                     (nwp.SECTION_INITIALIZATION, init), (nwp.SECTION_FRAME, frame),
@@ -628,6 +629,9 @@ def compile_whole(document,film,atlas,*,dxc,cache_dir,optimization,allow_unpinne
     if any(p.type == "retained_prototype_v1" for p in parameters):
         from nw06_retained_surface_program import fingerprint_entries
         fingerprint["retained_prototypes_v1"] = fingerprint_entries(parameters, roots, init)
+    if any(p.type == "retained_draws_v8" for p in parameters):
+        from nw06_retained_composition_program import fingerprint_entries, FINGERPRINT_KEY
+        fingerprint[FINGERPRINT_KEY] = fingerprint_entries(parameters)
     promoted=False
     if reference and render_extent==RENDER_PROFILES["2160p"] and optimization=="O2":
         import nw21_whole_uhd_promotion as measured
