@@ -90,7 +90,7 @@ bool ReadRetainedCompositionHeader(const ParameterRecord& parameter, RetainedCom
         const auto extent = im.shape.width;
         if (word(at) != i || !im.resource || !im.work_a || !im.work_b || extent < 2u || extent > 1024u ||
             extent != im.shape.height || (extent & (extent - 1u)) || im.shape.branches != 1u ||
-            word(at + 7u) != std::bit_width(extent)) return false;
+            word(at + 7u) != static_cast<std::uint32_t>(std::bit_width(extent))) return false;
         im.shape.packed_texels = 0u;
         for (auto side = extent; side; side /= 2u) im.shape.packed_texels += side * side;
         image_bytes += 16ull * extent * extent + 4ull * im.shape.packed_texels;
