@@ -261,14 +261,21 @@ def model_sources(name, model):
 
 def ownership_views(model, name):
     import nwp_retained
+    import nwp_retained_v8
+    import nw06_retained_layout as abi
     import nw06_retained_shell_wire as shell
     import nw06_retained_dots as dots
     banks = nwp_retained.parse_ownership(model).banks
     need(len(banks) == 1 and banks[0].version == 10, "actual RDLA owner")
     table = banks[0].table
+    parameter, = [p for p in model.parameters if p.parameter_id == table and p.type == abi.V10_TABLE_TYPE]
+    shape = nwp_retained_v8.read_header(parameter.value, version=banks[0].version)
+    shell_row, = [row for row in shape.geometries if row[2] == 3]
+    dots_row, = [row for row in shape.images if row[6] == 2]
+    ordinals = {shell.TYPE: shell_row[0], dots.TYPE: dots_row[0]}
     for kind in (shell.TYPE, dots.TYPE):
         parameter, = [p for p in model.parameters if p.type == kind]
-        need(struct.unpack_from("<2I", parameter.value, 8) == (table,3), "typed recipe owner")
+        need(struct.unpack_from("<2I", parameter.value, 8) == (table,ordinals[kind]), "typed recipe owner")
         need(any(op.opcode == "init.upload_resource" and op.operands[0].value == parameter.parameter_id
                  for op in model.initialization), "typed INIT upload")
     resources = {x.resource_id: x for x in model.resources}
@@ -278,7 +285,7 @@ def ownership_views(model, name):
         need(v["resource"] in resources and v["offset"]+v["length"] <= resources[v["resource"]].size_bytes,
              "owned raw view range: " + key)
     need(len(model.frame) == 42 and model.frame[-1].opcode == "frame.present", "complete FRAME cutoff")
-    return {"owner": table, "version":10, "views": views, "cutoff":len(model.frame)-1,
+    return {"owner": table, "version":10, "recipe_ordinals":ordinals, "views": views, "cutoff":len(model.frame)-1,
             "frame_order":[x.opcode for x in model.frame],
             "logical_resource_bytes":sum(x.size_bytes for x in model.resources)}
 
