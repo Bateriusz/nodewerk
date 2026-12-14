@@ -3996,7 +3996,7 @@ def _film_overlay_clock(blob):
 
 
 def _validate_cue_film(package, scene_tables, diagnostics, *, raster_ownership=None):
-    from film_quad_fracture import SCENE_VERSION as FRACTURE_VERSION
+    from film_quad_wire import SCENE_VERSION as FRACTURE_VERSION
     from film_scene_table import SHOT, prepared_layout_from_blob, refit_groups_from_blob, particle_groups_from_blob
     from film_surface_screen import entry_groups, known_sequence, scratch_bytes
 
@@ -4477,7 +4477,7 @@ def prepared_scene_commands(groups, shader_id, *, refit_groups=None, particle_gr
 
 
 def _validate_prepared_scene(package,scene_tables,diagnostics):
-    from film_quad_fracture import SCENE_VERSION as FRACTURE_VERSION
+    from film_quad_wire import SCENE_VERSION as FRACTURE_VERSION
 
     resources=[r for r in package.resources if r.name=="film_prepared"]
     shaders=[s for s in package.shaders if s.entry_point=="FilmPrepare"]

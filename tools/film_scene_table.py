@@ -82,7 +82,7 @@ def prepared_layout(objects, lights, history, *, refit=True, particle_count=0, f
             raise ValueError("particle preparation requires refit layout")
         stride+=particle_bytes(particle_count)
     if fracture_count:
-        from film_quad_fracture import PREPARED_RANK_BYTES, PREPARED_TAIL_BYTES
+        from film_quad_wire import PREPARED_RANK_BYTES, PREPARED_TAIL_BYTES
         if not refit or history or particle_count:
             raise ValueError("quad fracture preparation requires one ordinary refit state")
         stride+=PREPARED_RANK_BYTES*fracture_count+PREPARED_TAIL_BYTES
@@ -119,7 +119,7 @@ def prepared_layout_from_blob(blob, history, *, refit=True, particles=True):
                 if not i+1<split<end or abs((split-i-1)-(end-split))>2:
                     raise ValueError("refit tree is not median split")
     count=particle_count_from_blob(blob) if particles else 0
-    from film_quad_fracture import SCENE_VERSION, span
+    from film_quad_wire import SCENE_VERSION, span
     fracture_count=span(blob,header[28]+4*header[29],header[2])[2] if header[1]==SCENE_VERSION else 0
     return prepared_layout(header[2],header[13],history,refit=refit,particle_count=count,fracture_count=fracture_count)
 
@@ -486,7 +486,7 @@ def validate(data):
     if ver==1:
         if at!=len(data): return False
     elif ver==5:
-        from film_quad_fracture import valid_tail
+        from film_quad_wire import valid_tail
         if not valid_tail(data,at,n,m,starts[0],starts[3],b,extra,starts[9]): return False
     elif ver==4:
         from film_media_wire import valid_tail
