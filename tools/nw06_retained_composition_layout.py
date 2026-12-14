@@ -14,7 +14,7 @@ from nw06_retained_aperture import Aperture
 VERSION, MAGIC, TABLE_TYPE = 8, 0x384c4452, 'retained_draws_v8'
 INIT, SURFACE, OUTPUT = (name + '.v8' for name in (abi.INIT, abi.SURFACE, abi.OUTPUT))
 FAMILIES = frozenset((INIT, SURFACE, OUTPUT))
-TABLE_TYPES = frozenset((TABLE_TYPE, abi.V9_TABLE_TYPE))
+TABLE_TYPES = frozenset((TABLE_TYPE, abi.V9_TABLE_TYPE, abi.V10_TABLE_TYPE))
 HEADER_WORDS = 32
 TABLE_SLOT, RECIPE_SLOT = 8, 14
 GEOMETRY, BATCH, MATERIAL_ORDINAL = 27, 29, 30
@@ -71,14 +71,17 @@ class TablePlan:
 
     @property
     def families(self):
+        if self.version == 10:
+            return abi.V10_INIT, abi.V10_SURFACE, abi.V10_OUTPUT
         return (abi.V9_INIT, abi.V9_SURFACE, abi.V9_OUTPUT) if self.version == 9 else (INIT, SURFACE, OUTPUT)
 
     @property
     def aperture(self):
-        return Aperture(self.header[24:26], self.header[26:28], self.header[28:30]) if self.version == 9 else None
+        return Aperture(self.header[24:26], self.header[26:28], self.header[28:30]) if self.version in (9,10) else None
 
     def with_aperture(self, aperture):
-        return replace(self, header=(abi.V9_DRAW_MAGIC, 9, *self.header[2:24], *aperture.header_words()))
+        magic,version = (abi.V10_DRAW_MAGIC,10) if self.version == 10 else (abi.V9_DRAW_MAGIC,9)
+        return replace(self, header=(magic, version, *self.header[2:24], *aperture.header_words()))
 
     def encode(self):
         words = (*self.header, *(v for rows in (self.geometries, self.images, self.materials,
@@ -121,6 +124,17 @@ def recipe_id(ordinal):
     return 150 + ordinal
 
 
+def dots_recipe_id(ordinal):
+    return 160 + ordinal
+
+
+def shell_shape(row):
+    levels={48:1,192:2,768:3}.get(row[4]//3)
+    if row[2]!=3 or levels is None or row[4]%3:
+        raise ValueError('RDL10 canonical shell directory shape')
+    return levels,6*((1<<levels)+1)**2
+
+
 def shadow_depths(mask):
     return tuple(range(40, 40 + 6*mask.bit_count()))
 
@@ -129,13 +143,15 @@ def light_root(ordinal, mask):
     return 83 + (mask & ((1 << ordinal)-1)).bit_count() if mask & (1 << ordinal) else 82
 
 
-def plan(geometries, dimensions, materials, batches, model_count, light_count, shadow_mask, *, table=abi.TABLE):
+def plan(geometries, dimensions, materials, batches, model_count, light_count, shadow_mask, *, table=abi.TABLE, version=8):
     """Validate the finite directories and construct their canonical draw bank.
 
     Geometry counts are independently checked against actual recipe packets by
     each package reader. This planner never accepts baked runtime vertices.
     """
     g, i, k, b = map(len, (geometries, dimensions, materials, batches))
+    if version not in (8,10):
+        raise ValueError('composition planner requires an explicit RDL8 or RDL10 source')
     _uint(light_count, 1, 8, 'lights')
     for value, low, high, at in ((g,1,4,'geometries'), (i,1,4,'images'), (k,1,4,'materials'),
             (b,1,12,'batches'), (model_count,1,8,'models'),
@@ -148,8 +164,10 @@ def plan(geometries, dimensions, materials, batches, model_count, light_count, s
     for ordinal, row in enumerate(geometries):
         for value, low, high, at in ((row.triangles,1,16384,'triangles'), (row.material,0,65535,'material'),
                 (row.source_pass,0,65535,'source pass'), (row.prototypes,1,64,'prototypes'),
-                (row.placements,1,2048,'placements'), (row.version,1,2,'recipe version')):
+                (row.placements,1,2048,'placements'), (row.version,1,3 if version == 10 else 2,'recipe version')):
             _uint(value, low, high, at)
+        if row.version == 3 and (row.source_pass or row.prototypes != 1 or row.placements != 1 or row.triangles not in (48,192,768)):
+            raise ValueError('RDL10 shell geometry directory')
         count = 3*row.triangles
         geo.append((ordinal, recipe_id(ordinal), row.version, cursor, count, cursor, count,
                     row.material, row.source_pass, row.prototypes, row.placements, 0))
@@ -163,13 +181,13 @@ def plan(geometries, dimensions, materials, batches, model_count, light_count, s
             raise ValueError('RDL8 image dimensions')
         w, h, branches = dimension
         _uint(w, 2, 1024, 'image width'); _uint(h, 2, 1024, 'image height')
-        _uint(branches, 1, 1, 'image branch')
+        _uint(branches, 1, 2 if version == 10 else 1, 'image producer' if version == 10 else 'image branch')
         if w != h or w & (w-1):
             raise ValueError('RDL8 square power-of-two image')
         levels = abi.static_mip_layout(w, h)
         image_bytes += 16*w*h + 4*sum(x*y for _, x, y in levels)
         rid = image_id(ordinal)
-        image_rows.append((ordinal, rid, rid+1, rid+2, w, h, 1, len(levels)))
+        image_rows.append((ordinal, rid, rid+1, rid+2, w, h, branches, len(levels)))
     if image_bytes > 64*1024*1024:
         raise ValueError('RDL8 aggregate image capacity')
     seen_materials = set()
@@ -210,6 +228,20 @@ def plan(geometries, dimensions, materials, batches, model_count, light_count, s
     if (used_geo != set(range(g)) or used_materials != set(range(k)) or used_models != set(range(model_count))
             or {row.image for row in materials} != set(range(i)) or not lit_batches):
         raise ValueError('RDL8 every directory owner must be live and a batch lit')
+    if version == 10:
+        shell = [j for j,row in enumerate(geometries) if row.version == 3]
+        dots = [j for j,row in enumerate(dimensions) if row[2] == 2]
+        if len(shell) != 1 or len(dots) != 1:
+            raise ValueError('RDL10 exactly one live shell and ordered Dots owner required')
+        owners = [row for row in batches if row.geometry == shell[0]]
+        if len(owners) != 1:
+            raise ValueError('RDL10 shell has one batch owner')
+        owner = owners[0]; material = materials[owner.material]
+        if (tuple(owner.models) != (0,) or owner.casts_shadow or
+                (material.role,material.image,material.sampler,material.cull) != (UNLIT,dots[0],POINT,BACK) or
+                sum(row.material == owner.material for row in batches) != 1 or
+                sum(row.image == dots[0] for row in materials) != 1):
+            raise ValueError('RDL10 shell/Dots/material/identity-model ownership')
     submitted = 6*shadow_mask.bit_count()*cast_work + 2*view + light_count*lit_work
     draw_count = 6*shadow_mask.bit_count()*len(caster_batches) + 2*b + light_count*len(lit_batches)
     if placements > 2048 or view > 131072 or submitted > 262144 or draw_count > 80:
@@ -244,7 +276,7 @@ def plan(geometries, dimensions, materials, batches, model_count, light_count, s
     assert len(rows) == draw_count
     offsets = (32, 32+12*g, 32+12*g+8*i, 32+12*g+8*i+16*k,
                32+12*g+8*i+16*k+8*b, 32+12*g+8*i+16*k+8*b+len(palette))
-    header = (MAGIC, VERSION, offsets[-1]+32*draw_count, table, draw_count, g, i, k,
+    header = (abi.V10_DRAW_MAGIC if version == 10 else MAGIC, version, offsets[-1]+32*draw_count, table, draw_count, g, i, k,
               model_count, b, len(palette), light_count, shadow_mask, caster_mask,
               stored, placements, view, submitted, *offsets, *(0,)*8)
     return TablePlan(header, tuple(geo), tuple(image_rows), tuple(material_rows),
@@ -260,6 +292,11 @@ def roots(table):
             ('draw_table','srv',8,abi.TABLE), ('geometry_recipe','srv',0,0))),
         abi.RootRole(52, init, (('attenuation','uav',0,abi.ATTENUATION),)),
     ]
+    if table.version == 10:
+        import nw06_retained_shell_wire as shell
+        result.append(abi.RootRole(shell.ROOT,init,(('vertices','uav',0,abi.VERTICES),
+            ('indices','uav',1,abi.INDICES),('shell_input','uav',2,0),('shell_output','uav',3,0),
+            ('draw_table','srv',8,abi.TABLE),('subdivided_shell_recipe','srv',0,0))))
     tick_table = (('time','cbv',0,abi.CLOCK), ('draw_table','srv',8,abi.TABLE))
     result.append(abi.RootRole(80, surface, tick_table, True))
     if shadow and casters:
@@ -275,8 +312,10 @@ def roots(table):
         result.append(abi.RootRole(ident, surface, bindings, True))
     for i, row in enumerate(table.images):
         image = row[1]
-        result.extend((abi.RootRole(60+i, init, (('image_work_a','uav',6,image+1),
-                ('image_work_b','uav',7,image+2), ('image','uav',8,image))),
+        bindings=(('image_work_a','uav',6,image+1),('image_work_b','uav',7,image+2),('image','uav',8,image))
+        if table.version == 10 and row[6] == 2:
+            bindings+=(('ordered_dots_recipe','srv',0,dots_recipe_id(i)),)
+        result.extend((abi.RootRole(60+i, init, bindings),
             abi.RootRole(90+i, surface, (*tick_table, ('image','srv',1,image)), True)))
     result.append(abi.RootRole(99, output, (('time','cbv',0,abi.CLOCK),
                   ('color','srv',0,abi.COLOR), ('output','uav',0,abi.PRESENTED))))
@@ -292,6 +331,20 @@ def computes(table, chains, extent):
     result.append(abi.ComputeRole(600,52,'RetainedAttenuationCS','init',(64,1,1),(512,1,1),
                                   (abi.ATTENUATION,), 'attenuation'))
     for i, row in enumerate(table.geometries):
+        if table.version == 10 and row[2] == 3:
+            import nw06_retained_shell_wire as shell
+            levels,aliases=shell_shape(row)
+            def shell_role(ident,entry,count,role,source,target,level=0):
+                result.append(abi.ComputeRole(ident,shell.ROOT,entry,'init',(64,1,1),((count+63)//64,1,1),
+                    (abi.VERTICES,abi.INDICES,source,target,abi.TABLE,row[1]),role,i,level))
+            shell_role(610,prefix+'ShellSeedCS',2*aliases,'shell_seed',shell.WORK_B,shell.WORK_A)
+            source,target=shell.WORK_A,shell.WORK_B
+            for level in range(1,levels+1):
+                count=12*((1<<level)+1)**2
+                shell_role(610+level,prefix+f'ShellStep{level}CS',count,'shell_step',source,target,level)
+                source,target=target,source
+            shell_role(614,prefix+'ShellEmitCS',row[4],'shell_emit',source,target)
+            continue
         entry = prefix+('StaticGroupCS' if row[2] == 1 else 'DeformedGroupCS')
         result.append(abi.ComputeRole(601+i,51,entry,'init',(64,1,1),((row[4]+63)//64,1,1),
             (abi.VERTICES,abi.INDICES,abi.TABLE,row[1]), 'group', i))
@@ -300,8 +353,11 @@ def computes(table, chains, extent):
             raise ValueError('RDL8 image stage count')
         image = image_id(i)
         for j, stage in enumerate(stages):
-            result.append(abi.ComputeRole(700+32*i+j,60+i,stage.entry,'init',(64,1,1),
-                ((stage.threads+63)//64,1,1), (image+1,image+2,image), 'chain', i, j))
+            dots = table.version == 10 and table.images[i][6] == 2
+            group = 1 if dots and j == 1 else 64
+            resources=(image+1,image+2,image)+((dots_recipe_id(i),) if dots else ())
+            result.append(abi.ComputeRole(700+32*i+j,60+i,stage.entry,'init',(group,1,1),
+                ((stage.threads+group-1)//group,1,1), resources, 'chain', i, j))
     w, h = extent
     result.append(abi.ComputeRole(900,99,prefix+'OutputCS','frame',(8,8,1),
         ((w+7)//8,(h+7)//8,1), (abi.CLOCK,abi.COLOR,abi.PRESENTED), 'output'))

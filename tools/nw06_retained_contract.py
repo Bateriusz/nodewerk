@@ -5,6 +5,7 @@ This contract is independent of the Bunt v1 and multipart-unlit variants.
 
 OPERATORS = {
     "nw.mesh.assembly": ("mesh", "logical", {}, {"recipe": "string"}),
+    "nw.mesh.subdivided_shell": ("mesh", "logical", {}, {"recipe": "string"}),
     "nw.mesh.fragments": ("mesh", "logical", {}, {"recipe": "string"}),
     "nw.texture.render_once": ("texture", "logical", {"mesh": ("mesh", "logical")}, {
         "materials": "string", "camera": "string", "mips": "enum"}),
@@ -19,7 +20,7 @@ RENDER_OPERATORS = frozenset({"nw.render.retained_passes"})
 OPTIONAL_INPUTS = {"nw.render.retained_passes": frozenset({"texture_aux"})}
 V2 = "2.0.0"
 V2_OPERATORS = {
-    **OPERATORS,
+    **{key:value for key,value in OPERATORS.items() if key != 'nw.mesh.subdivided_shell'},
     "nw.texture.render_once": (*OPERATORS["nw.texture.render_once"][:3], {
         **OPERATORS["nw.texture.render_once"][3], "rgb_curve": "string"}),
     "nw.render.retained_passes": (*OPERATORS["nw.render.retained_passes"][:2], {
@@ -107,10 +108,11 @@ V12_OPTIONAL_INPUTS = {"nw.render.retained_passes": frozenset(
      *(f"image_{i}" for i in range(1, 4)), *(f"model_{i}" for i in range(1, 8))))}
 V12_OPTIONAL_PARAMETERS = frozenset(("screen_layers",))
 V13 = "13.0.0"
+V14 = "14.0.0"
 
 
 def operator_specs(version):
-    if version in (V12, V13):
+    if version in (V12, V13, V14):
         return V12_OPERATORS
     if version == V11:
         return V11_OPERATORS

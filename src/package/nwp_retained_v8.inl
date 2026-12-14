@@ -7,6 +7,7 @@ bool RetainedCompositionRows(RetainedProgram& p, std::uint32_t table, const std:
                              RetainedSurfaceIds& ids) {
     if (!ids.Resource(10u, table) || !p.Storage(table, p.InitFamily(), 8u, 4ull * shape.words) ||
         rows.size() != shape.draws) return false;
+    p.shell_geometry=shape.shell_ordinal;
     for (auto i = 0u; i < recipes.size(); ++i) {
         const auto& recipe = recipes[i];
         if (i >= shape.geometry_count) {
@@ -14,6 +15,11 @@ bool RetainedCompositionRows(RetainedProgram& p, std::uint32_t table, const std:
             continue;
         }
         const auto& geometry = shape.geometries[i];
+        if(geometry.version==3u) {
+            if(recipe.resource || shape.version!=10u || i!=shape.shell_ordinal ||
+               geometry.recipe!=shape.shell_resource || !ids.Resource(150u+i,shape.shell_resource))return false;
+            continue;
+        }
         if (!recipe.resource || recipe.resource != geometry.recipe || recipe.role != 3u || recipe.ordinal != i ||
             recipe.table != table || (recipe.deformed ? 2u : 1u) != geometry.version ||
             recipe.Count(RecipeWork) * 3ull != geometry.vertices || recipe.Count(RecipePrimitive) != geometry.primitives ||
@@ -24,6 +30,8 @@ bool RetainedCompositionRows(RetainedProgram& p, std::uint32_t table, const std:
         if (!ids.Resource(100u + 3u * i, image.resource) || !ids.Resource(101u + 3u * i, image.work_a) ||
             !ids.Resource(102u + 3u * i, image.work_b)) return false;
     }
+    if(shape.version==10u && (!shape.shell_resource || !shape.dots_resource ||
+       !ids.Resource(160u+shape.dots_ordinal,shape.dots_resource)))return false;
     std::uint32_t at = 0u;
     auto row = [&](std::uint32_t batch, std::uint32_t role, std::uint32_t root, std::uint32_t state,
                    std::uint32_t light = 0u, std::uint32_t face = 0u, std::uint32_t depth = 21u) {
@@ -67,9 +75,9 @@ bool RetainedCompositionRows(RetainedProgram& p, std::uint32_t table, const std:
     const auto color = p.Storage(ids.R(20u), p.SurfaceFamily(), 0u);
     const auto depth = p.Storage(ids.R(21u), p.SurfaceFamily(), 1u);
     if (!color || !depth || color->width != depth->width || color->height != depth->height) return false;
-    if (shape.version == 9u && (color->width != shape.storage_width || color->height != shape.storage_height)) return false;
-    const auto width = shape.version == 9u ? shape.present_width : color->width;
-    const auto height = shape.version == 9u ? shape.present_height : color->height;
+    if ((shape.version == 9u || shape.version == 10u) && (color->width != shape.storage_width || color->height != shape.storage_height)) return false;
+    const auto width = (shape.version == 9u || shape.version == 10u) ? shape.present_width : color->width;
+    const auto height = (shape.version == 9u || shape.version == 10u) ? shape.present_height : color->height;
     if (p.resources.at(2u)->size_bytes != 16ull * width * height) return false;
     for (const auto& r : rows) if (!p.Storage(r.arguments, p.InitFamily(), 7u, 20u)) return false;
     return true;
@@ -82,7 +90,8 @@ bool RetainedCompositionInit(const Package& package, RetainedProgram& p, std::ui
                              std::size_t& first, std::uint32_t& attenuation) {
     using T = RasterType;
     const auto& init = package.initialization;
-    if (shape.version == 9u) {
+    const auto prefix="RetainedV"+std::to_string(shape.version);
+    if ((shape.version == 9u || shape.version == 10u)) {
         auto extent = [&](std::string_view name, std::uint32_t value) {
             const ParameterRecord* found = nullptr;
             for (const auto& parameter : package.parameters) if (parameter.name == name) {
@@ -107,7 +116,7 @@ bool RetainedCompositionInit(const Package& package, RetainedProgram& p, std::ui
     std::uint32_t args_root = 0u, attenuation_root = 0u, geometry_root = 0u;
     for (const auto& r : rows) {
         auto arguments = r.arguments;
-        if (!cursor.InitCompute(shape.version == 9u ? "RetainedV9ArgsCS" : "RetainedV8ArgsCS", args_root,
+        if (!cursor.InitCompute(prefix+"ArgsCS", args_root,
                 {{"draw_table", "srv", 8u, table}, {"arguments", "uav", 0u, arguments}}, 1u, 1u) ||
             !shader(500u + r.id)) return false;
     }
@@ -116,11 +125,36 @@ bool RetainedCompositionInit(const Package& package, RetainedProgram& p, std::ui
         !ids.Root(52u, attenuation_root) || !ids.Resource(11u, attenuation) || !shader(600u) ||
         !p.Storage(attenuation, p.InitFamily(), 1u, 131072u)) return false;
     auto vertex = ids.R(12u), index = ids.R(13u);
+    auto uploaded=[&](std::uint32_t recipe,std::uint32_t slot) {
+        return creations.resources.count(recipe) && uploads.count(recipe) &&
+            creations.resources.at(recipe)<uploads.at(recipe) && uploads.at(recipe)<first &&
+            p.Storage(recipe,p.InitFamily(),slot) && p.proof.initialization.insert(uploads.at(recipe)).second;
+    };
     for (auto i = 0u; i < shape.geometry_count; ++i) {
         const auto& geometry = shape.geometries[i];
         auto recipe = geometry.recipe;
-        const auto entry = shape.version == 9u ? (geometry.version == 1u ? "RetainedV9StaticGroupCS" : "RetainedV9DeformedGroupCS") :
-            (geometry.version == 1u ? "RetainedV8StaticGroupCS" : "RetainedV8DeformedGroupCS");
+        if(geometry.version==3u) {
+            std::uint32_t root=0u,work_a=0u,work_b=0u;
+            auto stage=[&](std::uint32_t ident,const std::string& entry,std::uint32_t count,
+                           std::uint32_t& input,std::uint32_t& output) {
+                return cursor.InitCompute(entry,root,{{"vertices","uav",0u,vertex},{"indices","uav",1u,index},
+                    {"shell_input","uav",2u,input},{"shell_output","uav",3u,output},
+                    {"draw_table","srv",8u,table},{"subdivided_shell_recipe","srv",0u,recipe}},count) && shader(ident);
+            };
+            if(!stage(610u,prefix+"ShellSeedCS",2u*shape.shell_aliases,work_b,work_a) ||
+               !ids.Resource(164u,work_a) || !ids.Resource(165u,work_b))return false;
+            auto input=work_a,output=work_b;
+            for(auto level=1u;level<=shape.shell_levels;++level) {
+                const auto edge=(1u<<level)+1u;
+                if(!stage(610u+level,prefix+"ShellStep"+std::to_string(level)+"CS",12u*edge*edge,input,output))return false;
+                std::swap(input,output);
+            }
+            if(!stage(614u,prefix+"ShellEmitCS",geometry.vertices,input,output) || !ids.Root(54u,root) ||
+               !p.Storage(work_a,p.InitFamily(),16u,32ull*shape.shell_aliases) ||
+               !p.Storage(work_b,p.InitFamily(),17u,32ull*shape.shell_aliases) || !uploaded(recipe,15u))return false;
+            continue;
+        }
+        const auto entry = prefix+(geometry.version == 1u ? "StaticGroupCS" : "DeformedGroupCS");
         if (!cursor.InitCompute(entry, geometry_root, {{"vertices", "uav", 0u, vertex}, {"indices", "uav", 1u, index},
                 {"draw_table", "srv", 8u, table}, {"geometry_recipe", "srv", 0u, recipe}}, geometry.vertices) ||
             !shader(601u + i) || !creations.resources.count(recipe) || !uploads.count(recipe) ||
@@ -132,6 +166,23 @@ bool RetainedCompositionInit(const Package& package, RetainedProgram& p, std::ui
     for (auto i = 0u; i < shape.image_count; ++i) {
         const auto start = cursor.pos;
         const auto& image = shape.images[i];
+        if(shape.version==10u && i==shape.dots_ordinal) {
+            auto work_a=image.work_a,work_b=image.work_b,resource=image.resource,recipe=shape.dots_resource;
+            std::uint32_t root=0u,ordinal=0u;
+            auto stage=[&](std::string_view entry,std::uint32_t count,std::uint32_t group=64u) {
+                return cursor.InitCompute(entry,root,{{"image_work_a","uav",6u,work_a},{"image_work_b","uav",7u,work_b},
+                    {"image","uav",8u,resource},{"ordered_dots_recipe","srv",0u,recipe}},count,group) && shader(700u+32u*i+ordinal++);
+            };
+            const auto pixels=image.shape.width*image.shape.height;
+            if(!stage("RetainedV10DotsClear15CS",pixels) || !stage("RetainedV10DotsScatter15CS",1u,1u) ||
+               !stage("RetainedImageStore15CS",pixels))return false;
+            for(auto extent=image.shape.width/2u;extent;extent/=2u)
+                if(!stage("RetainedImageMip15CS",extent*extent))return false;
+            if(!ids.Root(60u+i,root) || !p.Storage(resource,p.InitFamily(),4u,4ull*image.shape.packed_texels) ||
+               !p.Storage(work_a,p.InitFamily(),5u,8ull*pixels) || !p.Storage(work_b,p.InitFamily(),6u,8ull*pixels) ||
+               !uploaded(recipe,18u))return false;
+            continue;
+        }
         if (!RetainedImageChain(cursor, image.shape, image.resource) || cursor.pos <= start ||
             (cursor.pos - start) % 5u || (cursor.pos - start) / 5u > 29u ||
             !ids.Root(60u + i, init[start].operands[0].u32) ||
@@ -172,7 +223,7 @@ bool RetainedCompositionFrame(const std::vector<Instruction>& frame, RetainedPro
         }
     }
     for (auto i = 0u; i < shadow_count; ++i) if (!cursor.Barrier(8u, depths[i])) return false;
-    if (!cursor.Targets("frame", ambient, true, shape.version == 9u ? &shape : nullptr)) return false;
+    if (!cursor.Targets("frame", ambient, true, (shape.version == 9u || shape.version == 10u) ? &shape : nullptr)) return false;
     std::set<std::uint32_t> sampled;
     for (; at < rows.size(); ++at) {
         const auto& row = rows[at]; auto root = row.root;
@@ -198,17 +249,17 @@ bool RetainedCompositionFrame(const std::vector<Instruction>& frame, RetainedPro
     std::uint32_t output_root = 0u;
     auto color = ids.R(20u);
     const auto descriptor = p.resources.at(color);
-    const auto width = shape.version == 9u ? shape.present_width : descriptor->width;
-    const auto height = shape.version == 9u ? shape.present_height : descriptor->height;
+    const auto width = (shape.version == 9u || shape.version == 10u) ? shape.present_width : descriptor->width;
+    const auto height = (shape.version == 9u || shape.version == 10u) ? shape.present_height : descriptor->height;
     if (!cursor.Root("frame", p.OutputFamily(), false, output_root,
             {{"time", "cbv", 0u, clock}, {"color", "srv", 0u, color}, {"output", "uav", 0u, output}}) ||
         !ids.Root(99u, output_root) || !cursor.Barrier(4u, output) ||
-        !cursor.Dispatch("frame", p.OutputFamily(), shape.version == 9u ? "RetainedV9OutputCS" : "RetainedV8OutputCS",
+        !cursor.Dispatch("frame", p.OutputFamily(), "RetainedV"+std::to_string(shape.version)+"OutputCS",
                          output_root, (width + 7u) / 8u, (height + 7u) / 8u, 8u, 8u) ||
         !RetainedSurfaceIds::Bind(ids.shaders, 900u, frame[cursor.pos - 1u].operands[3].u32) || cursor.pos != end) return false;
-    const auto expected_resources = 6u + shape.geometry_count + 3u * shape.image_count + shape.draws +
+    const auto expected_resources = 6u + (shape.version==10u?3u:0u) + shape.geometry_count + 3u * shape.image_count + shape.draws +
         (shadow_count ? 1u + shadow_count : 0u);
-    const auto expected_roots = 5u + 2u * shape.image_count + shadow_lights +
+    const auto expected_roots = 5u + (shape.version==10u?1u:0u) + 2u * shape.image_count + shadow_lights +
         (shape.lights > shadow_lights ? 1u : 0u) + (shape.shadow_mask && shape.caster_mask ? 1u : 0u);
     if (p.proof.resources.size() != expected_resources || ids.resources.size() != expected_resources + 3u ||
         p.proof.roots.size() != expected_roots || ids.roots.size() != expected_roots ||

@@ -453,7 +453,7 @@ def _source_camera_vertex(scene):
 
 def camera_vertex(scene):
     import nw06_retained_shaders as shaders
-    if scene.version == 9:
+    if scene.version in (9,10):
         return _source_camera_vertex(scene)
     near, far = scene.camera['near'], scene.camera['far']
     source = shaders.HEADER+shaders.TIME+shaders.VERTEX+shaders.VARYING+shaders.UNIT+shaders.EULER
@@ -478,7 +478,7 @@ def shadow_vertex(scene, light, face):
     forward, up = shaders.FACES[face]
     right = mesh.cross(up, forward)
     source = shaders.HEADER+shaders.TIME+shaders.VERTEX+shaders.UNIT+shaders.EULER
-    if scene.version == 9:
+    if scene.version in (9,10):
         source += scalar_curve.FTZ_HLSL
     source += _clock_hlsl(scene)+_recipe_hlsl(scene.model_transform, 'Model')
     return source+f'''float4 RetainedShadowVS(RetainedVertex input):SV_Position{{

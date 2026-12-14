@@ -13,12 +13,19 @@ The [coordinator implementation decision](https://github.com/Bateriusz/nodewerk/
 releases this work after the source-window engine integration. The bounded
 foreground adoption in #271 is a separate source-only increment.
 
-The first implementation increment provides canonical Python recipe encoding,
-bounded C++ recipe decoding, source-order subdivision and integer scatter shader
-generation. The new operators and RDLA packet family are not registered by this
-increment. Ordinary graph lowering, full package ownership, runtime bindings,
-source-free SDK inventories and Studio/catalog integration remain implementation
-work. This foundation is not a render qualification or a final review candidate.
+The engine increment registers `nw.mesh.subdivided_shell@1.0.0`,
+`nw.texture.channels15@3.0.0` and `nw.render.retained_passes@14.0.0` through the
+ordinary Python/native catalogs and Studio graph path. Source14 lowers to RDLA
+version 10. Python and C++ package ownership bind the typed recipes, exact roots,
+uploads, scratch-buffer parity and ordered INIT dispatches. Runtime upload and
+state selection use the existing player path; both source-free reader inventories
+include the new wire decoders.
+
+Native rendering is still unqualified. The actual Grid source14 graph adoption
+will follow engine qualification in the same PR, preserving its moving camera,
+foreground, other children and score. This increment is not a final review
+candidate or a full-cue fidelity claim. The later post-processing stage remains
+outside Stage B.
 
 ## Canonical recipes
 
@@ -45,9 +52,13 @@ the entire bounded canonical topology. The packet cap is 160 KiB.
 
 Scale one is exactly a positive power of two from 1 through 512. Scale two is
 finite and within 1 through 64 before binary32 quantization. Scaling is two
-separate rounded operations. Source ingress will additionally require a
-scene-specific outward camera/geometry/depth certificate; a valid recipe alone
-does not establish that it safely encloses a particular scene.
+separate rounded operations. Source ingress additionally checks a scene-specific
+outward geometry/camera and analytic depth envelope. It uses exact rational
+triangle support planes and outward bounds on the existing binary32 Euler
+polynomial. It preserves physical seam gaps and makes no watertightness claim.
+The source admission reserve is distinct from fixed-function reciprocal-W,
+interpolation and D32 behavior, which remain native qualification obligations.
+A valid recipe alone does not establish that it safely encloses a scene.
 
 RDI1 is exactly 64 bytes. Its header owns the retained table and image ordinal;
 its controls are a square power-of-two extent from 2 through 1024, density
@@ -66,9 +77,9 @@ parallel, and mip levels depend on the preceding complete level.
 
 ## Compatibility, qualification and cost
 
-The intended consumer is retained source version 14, RDLA version 10. Its image
+The consumer is retained source version 14, RDLA version 10. Its image
 directory producer-kind word is explicit; existing v8/v9 branch-count meanings
-must remain unchanged. The full implementation must bind recipes to their
+remain unchanged. The implementation binds recipes to their
 owner, ordinal, resource, exact INIT chain, root and shader role, including
 ping-pong parity and source/compiler fingerprints. A structurally valid recipe
 is only one part of that contract. Older producer and consumer combinations
@@ -93,11 +104,29 @@ owner zero; the decoder was unchanged. Existing source/tool artifacts were
 reused. No device, runtime export,
 native dispatch or physical session was requested by this increment.
 
-Remaining qualification includes both ordinary source-free package readers,
-negative ownership and adjacent consumers, shared source/HLSL/recipe replay,
-complete source exports at FHD/QHD/UHD, and a separately reviewed minimal native
-plan for new runtime boundaries. Common tool setup and reader builds will be
-shared when their exact source identities match. Independent receiving arms
-remain independent. Native dispatch, source adoption and final integration
-retain their separate reviewed gates; no full-cue fidelity or physical claim
-follows from these recipe-unit checks.
+The engine intake passed 77 focused predicates in 7.32 seconds using one
+source-bound NW02 helper and one source-bound public C++ package reader. It
+covered the three depths, 21 resealed packet/ownership/execution mutations,
+native source exclusions, Studio edit/save/undo, linked A/B/A ownership, both
+extracted source-free reader inventories and the existing shared deformed-owner
+controls. These packages contain synthetic shader containers for grammar checks.
+All 19 new or changed actual shader roles separately compiled with the preserved
+DXC toolchain. The first emit compile rejected a reserved HLSL identifier; the
+corrected kernel alone was recompiled. That failure remains in the evidence.
+
+The independent translation units in each private shared build used two bounded
+workers and a dependent link. A private NW02 build initially added a warning
+policy that the existing helper does not use; four pre-existing shadow warnings
+stopped that build. The correction restored the stock helper warning policy,
+reused its successful unchanged CLI object and rebuilt only the failed graph
+unit. Neither engine code nor shipping warnings were weakened to resolve it.
+Reader requests reused immutable binaries only after their source and binary
+hashes matched. Runtime work remains serial only where dispatch output, ordered
+scatter, mip dependencies or device-session isolation require it.
+
+Remaining qualification includes frozen-feature admission, legacy byte
+compatibility, shared complete source/HLSL/recipe replay, complete source exports
+at FHD/QHD/UHD and a separately reviewed minimal native plan for the new runtime
+boundaries. Independent receiving arms remain independent. Native dispatch and
+final integration retain their reviewed gates; no full-cue fidelity or physical
+claim follows from structural and shader compilation checks.

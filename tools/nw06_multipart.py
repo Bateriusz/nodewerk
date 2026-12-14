@@ -36,7 +36,7 @@ def transform(value):
 
 
 def image_recipe(value, version="1.0.0"):
-    if version not in contract.OPERATOR_VERSIONS["nw.texture.channels15"]:
+    if version not in ("1.0.0", "2.0.0"):
         fail("image", "unsupported channels15 operator version")
     colored = version == "2.0.0"
     object_exact(value, ("width","height","branches","blur","transforms"), "image")
