@@ -131,10 +131,18 @@ def _certify_instance(course, profile, inverse, phase, steps, eye, world):
     weights, weight_errors = [], []
     for i,edge in enumerate((du,dv)):
         width, _ = _product(point(4),point(edge))
-        gradient, _ = _product(width,point(count))
-        # Four ordered sums precede the exact quarter scale.
-        total, _ = _product(gradient,point(4))
-        weights.append(_product(total,point(Q(1,4)))[0])
+        # Caps and the two independent UV derivatives can have either sign.
+        # Do not credit cancellation of the effective axes in a finite bound.
+        component = _bounds(_abs(width))
+        gradient, _ = _product(component,point(count))
+        accumulation = count*_abs(width)*(count-1)*_U/(1-(count-1)*_U)+(count-1)*_FTZ
+        gradient = precision._wide(gradient,accumulation)
+        # Bound the three ordered additions, exact quarter, and fade.
+        pair, _ = _sum(gradient,gradient)
+        three, _ = _sum(pair,gradient)
+        four, _ = _sum(three,gradient)
+        mean, _ = _product(four,point(Q(1,4)))
+        weights.append(_product(mean,(Q(0),Q(1)))[0])
         diagonal, cross = 12*edge*edge, 8*du*dv
         cell_rounding = 4*edge*(24+4*(du+dv))*_U
         accumulated = (_abs(gradient)+1)*(count+16)*_U/(1-(count+16)*_U)
@@ -143,11 +151,12 @@ def _certify_instance(course, profile, inverse, phase, steps, eye, world):
     gradient, error = [], Q(0)
     for j in range(3):
         uv = tuple(axis[j][0] for axis in axes)
-        g, ge = _sum(*(_product(v,w)[0] for v,w in zip(uv,weights,strict=True)))
+        terms = tuple(_product(v,w) for v,w in zip(uv,weights,strict=True))
+        g, ge = _sum(terms[0][0],terms[1][0])
         scaled,se = _product(g,point(profile.height))
         gradient.append(scaled)
-        error += se + abs(Q(profile.height))*(ge + sum(
-            _abs(v)*e + _abs(w)*a[j][1] + _abs(v)*_abs(w)*4*_U
+        error += se + abs(Q(profile.height))*(ge + sum(rounding for _,rounding in terms) + sum(
+            _abs(v)*e + (_abs(w)+e)*a[j][1]
             for v,w,e,a in zip(uv,weights,weight_errors,axes,strict=True)))
     projection_error, unit_error = _normalization(tuple(gradient), n_error)
     # For a live computed path use the unit comparison (chord <=2). At a

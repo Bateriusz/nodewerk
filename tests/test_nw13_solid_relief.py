@@ -174,6 +174,24 @@ def test_relief_rejects_ambiguous_inputs_and_reserves_work_before_expanding(tmp_
         with pytest.raises(ValueError,match=error):
             film.admit_film(doc,doc.nodes["film"])
 
+    # Opposite, non-collinear axes can subtract equal positive bounds while
+    # adding the actual opposite signed U and V slopes. Exercise the actual
+    # admitted source: rejecting on the product envelope cannot rely on
+    # cancellation between these independently signed channels.
+    mutated=copy.deepcopy(enabled)
+    slot=mutated["solid_surface"]["materials"]["layered"]
+    slot["postlight"]["course"].update(axes=[[1,0,0],[-1,1/1024,0]],phase=[.56,.44])
+    slot["rounded_relief"].update(inverse_edge=[4,4],height=1_000_000)
+    q=Q(1)-2*(Q(6,100)*4)**2
+    slope=4*q*(Q(6,100)*4)*4
+    assert 2*slope*slot["rounded_relief"]["height"]>6_000_000
+    doc=child(tmp_path,"opposed-axes-overflow",template,scene,mutated)
+    with pytest.raises(ValueError,match="tangent projection cannot certify"):
+        film.admit_film(doc,doc.nodes["film"])
+    slot["rounded_relief"]["height"]=32
+    doc=child(tmp_path,"opposed-axes-valid",template,scene,mutated)
+    assert film.admit_film(doc,doc.nodes["film"])[2]["solid_surface_relief_bounds"]
+
 
 def test_relief_negative_shading_cosine_still_queries_the_geometric_caster(tmp_path, monkeypatch):
     template,scene,settings,enabled,_ = _documents(tmp_path)

@@ -69,10 +69,15 @@ def historical_projection(raw):
 
 
 def projection_record(raw):
-    projected = historical_projection(raw)
-    return dict(live_source_sha256=LIVE_SHA, historical_source_sha256=sha256(projected).hexdigest(),
-                removed_member="point_shadow_casters", restored_course_fields=["axes", "phase"],
-                scope="historical material/camera comparison only")
+    prior = prior_gallery(raw)
+    projected = historical_projection(prior)
+    record = dict(live_source_sha256=LIVE_SHA, historical_source_sha256=sha256(projected).hexdigest(),
+                  removed_member="point_shadow_casters", restored_course_fields=["axes", "phase"],
+                  scope="historical material/camera comparison only")
+    if prior != raw:
+        record.update(live_source_sha256=RELIEF_SHA, prior_source_sha256=LIVE_SHA,
+                      removed_relief_member="rounded_relief", restored_solid_surface_version=3)
+    return record
 
 
 EXTENT = (160, 90)

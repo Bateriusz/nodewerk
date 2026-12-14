@@ -22,12 +22,8 @@ import nw45_rounded_rect_native as native
 
 @pytest.fixture(scope="module")
 def source_control():
-    before = subprocess.check_output(["git", "cat-file", "blob", native.BEFORE_BLOB], cwd=ROOT)
-    assert native.digest(before) == native.BEFORE_SHA
-    after = (ROOT/native.SOURCE).read_bytes()
-    if native.digest(after) != native.LIVE_AFTER_SHA:
-        from nw45_point_shadow_source import historical_projection
-        after = historical_projection(after)
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    before, after = native.source_pair(ROOT, revision)
     control, old_course = native.swatch_source(before, native.material_comparison_after(after))
     rows = native.intervals(control,old_course)
     return before,after,control,rows
@@ -35,6 +31,16 @@ def source_control():
 
 def test_live_gallery_target_preserves_frozen_material_witnesses(source_control, monkeypatch):
     before, after, control, _ = source_control
+    from nw45_point_shadow_source import LIVE_SHA, PREVIOUS_SHA, RELIEF_SHA, prior_gallery, projection_record
+    live = (ROOT/native.SOURCE).read_bytes()
+    receipt = projection_record(live)
+    assert receipt["live_source_sha256"] == native.digest(live) == RELIEF_SHA
+    assert receipt["prior_source_sha256"] == native.digest(prior_gallery(live)) == LIVE_SHA
+    assert receipt["historical_source_sha256"] == native.digest(after) == PREVIOUS_SHA
+    old_receipt = projection_record(prior_gallery(live))
+    assert old_receipt == dict(live_source_sha256=LIVE_SHA, historical_source_sha256=PREVIOUS_SHA,
+                               removed_member="point_shadow_casters", restored_course_fields=["axes","phase"],
+                               scope="historical material/camera comparison only")
     historical = subprocess.check_output(
         ["git", "show", f"f34a48da10bf7c118a6ff5a118e65a49961279cf:{native.SOURCE}"], cwd=ROOT)
     assert native.digest(after) == "35f903f6c1739a428852acdab7a516a511fe54ef4a9f6deeb4a5171dff167b41"
