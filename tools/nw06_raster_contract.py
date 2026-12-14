@@ -52,7 +52,7 @@ RASTER_OPERATORS = frozenset(OPERATORS)
 # The image grammar is selected by the authored operator version. Other
 # operators retain their original v1 contract, including multipart/RPT2.
 OPERATOR_VERSIONS = {
-    "nw.scene.affine": frozenset({"1.0.0", "2.0.0", "3.0.0"}),
+    "nw.scene.affine": frozenset({"1.0.0", "2.0.0", "3.0.0", "4.0.0"}),
     "nw.texture.layered": frozenset({"1.0.0", "2.0.0"}),
     "nw.light.point": frozenset({"1.0.0", "2.0.0"}),
     "nw.material.raster_pass": frozenset({"1.0.0", "2.0.0"}),
@@ -74,7 +74,7 @@ VERSIONED_OPERATORS = {
                           "light_aux": ("light", "cpu")},
         {**OPERATORS["nw.render.raster_passes"][3], "rgb_filter": "string"}),
 }
-for _operator, _version in (("nw.scene.affine", "3.0.0"), ("nw.texture.layered", "2.0.0")):
+for _operator, _version in (("nw.scene.affine", "3.0.0"), ("nw.scene.affine", "4.0.0"), ("nw.texture.layered", "2.0.0")):
     VERSIONED_OPERATORS[_operator, _version] = OPERATORS[_operator]
 for _operator, _version, _fields in (
         ("nw.light.point", "2.0.0", {"specular": "vec3"}),

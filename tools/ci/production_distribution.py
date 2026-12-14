@@ -845,26 +845,26 @@ def _verified_retained_fingerprints(parameters, initialization, roots):
     expected = {}
     owners = {}
     compositions = {}
+    versions = {abi.V6_TABLE_TYPE: 6, abi.V7_TABLE_TYPE: 7, abi.V8_TABLE_TYPE: 8, abi.V9_TABLE_TYPE: 9}
     for p in parameters:
-        if p.type not in (abi.V6_TABLE_TYPE, abi.V7_TABLE_TYPE, abi.V8_TABLE_TYPE):
+        if p.type not in versions:
             continue
         owner, rows = nwp_retained.decode(p.value)
-        need(nwp_retained.table_version(p.value) == {
-            abi.V6_TABLE_TYPE: 6, abi.V7_TABLE_TYPE: 7, abi.V8_TABLE_TYPE: 8}[p.type],
+        need(nwp_retained.table_version(p.value) == versions[p.type],
              "grouped draw type/version differs")
         need(owner == p.parameter_id and owner not in owners, "foreign or duplicate grouped draw owner")
         owners[owner] = p.type
-        if p.type == abi.V8_TABLE_TYPE:
+        if p.type in (abi.V8_TABLE_TYPE, abi.V9_TABLE_TYPE):
             import nwp_retained_v8
-            shape = nwp_retained_v8.read_header(p.value)
+            shape = nwp_retained_v8.read_header(p.value, versions[p.type])
             compositions[owner] = shape
             for ordinal, directory in enumerate(shape.geometries):
                 selected = tuple(row for row in rows if row.role == abi.AMBIENT_ROLE and row.reserved[0] == ordinal)
                 need(selected and all((row.first_index, row.index_count, row.material, row.reserved[1]) ==
                      (directory[5], directory[6], directory[7], directory[8]) and
                      (row.vertex, row.index) == (selected[0].vertex, selected[0].index) for row in selected),
-                     "RDL8 live geometry range differs from its owner directory")
-                expected[owner, 3, ordinal] = (abi.V8_INIT, selected[0])
+                     "retained composition live geometry range differs from its owner directory")
+                expected[owner, 3, ordinal] = (shape.families[0], selected[0])
             continue
         if p.type == abi.V6_TABLE_TYPE:
             for ordinal, row in enumerate(rows[-8:-6]):
@@ -930,9 +930,9 @@ def _verified_retained_fingerprints(parameters, initialization, roots):
             else:
                 need(len(p.value) >= geometry.wire.HEADER.size, "truncated geometry recipe header")
                 role, ordinal, owner = struct.unpack_from("<3I", p.value, 8)
-                need(p.type != geometry.wire.DEFORMED_TYPE or owners.get(owner) in (abi.V6_TABLE_TYPE, abi.V8_TABLE_TYPE),
-                     "deformed geometry requires an RDL6 owner or an explicit RDL8 owner")
-            if is_prototype or role == 3 or owner in owners or root.family in (abi.V6_INIT, abi.V7_INIT, abi.V8_INIT):
+                need(p.type != geometry.wire.DEFORMED_TYPE or owners.get(owner) in (abi.V6_TABLE_TYPE, abi.V8_TABLE_TYPE, abi.V9_TABLE_TYPE),
+                     "deformed geometry requires an RDL6, RDL8 or RDL9 owner")
+            if is_prototype or role == 3 or owner in owners or root.family in (abi.V6_INIT, abi.V7_INIT, abi.V8_INIT, abi.V9_INIT):
                 if is_prototype:
                     count = packet.triangles
                     label = "retained_prototype"
@@ -947,7 +947,7 @@ def _verified_retained_fingerprints(parameters, initialization, roots):
                         directory = composition.geometries[ordinal]
                         need((group.resource, 2 if group.deformed else 1, len(group.tables["Primitive"]),
                              len(group.tables["Placement"])) == (directory[1], directory[2], directory[9], directory[10]),
-                             "RDL8 geometry packet type/resource/count differs")
+                             "retained composition geometry packet type/resource/count differs")
                     count = len(group.tables["TriangleFace"])
                     label = "geometry_recipe"
                     dispatch = [(3*count+63)//64, 1, 1]
@@ -960,7 +960,7 @@ def _verified_retained_fingerprints(parameters, initialization, roots):
                      [a.value for a in op.operands[:3]] == dispatch and
                      [(b.name,b.usage,b.slot,b.space,b.root_parameter) for b in root.bindings] == [
                          ("vertices","uav",0,0,0), ("indices","uav",1,0,1),
-                         ("draw_table","srv",8 if family == abi.V8_INIT else 1,0,2),
+                         ("draw_table","srv",8 if family in (abi.V8_INIT, abi.V9_INIT) else 1,0,2),
                          (label,"srv",0,0,3)], "static group or prototype range, root or pipeline differs")
             row = {
                 "owner_table_id": owner, "ordinal": ordinal, "resource_id": p.parameter_id,
@@ -987,20 +987,20 @@ def _verified_retained_fingerprint(parameters, initialization, roots):
 
 
 def _verified_composition_fingerprints(parameters):
-    """Independently validate source-derived v8 table identities; legacy omits them."""
+    """Independently validate source-derived composition table identities."""
     import nw06_retained_layout as abi
     import nwp_retained_v8
     entries, owners = [], set()
     for p in parameters:
-        if p.type != abi.V8_TABLE_TYPE:
+        if p.type not in (abi.V8_TABLE_TYPE, abi.V9_TABLE_TYPE):
             continue
-        shape = nwp_retained_v8.read_header(p.value)
+        shape = nwp_retained_v8.read_header(p.value, 9 if p.type == abi.V9_TABLE_TYPE else 8)
         owner = shape.header[3]
         need(owner == p.parameter_id and owner not in owners and
              (p.name, p.phase, p.component_count*4, p.timeline_start_frame, p.timeline_end_frame,
               p.timeline_step, p.timeline_interpolation) ==
              (f"nw.buffer.init.{owner}", "initialization", len(p.value), 0, 0, 0, "none"),
-             "RDL8 composition parameter owner or shape differs")
+             "retained composition parameter owner or shape differs")
         owners.add(owner)
         entries.append({"owner_table_id": owner, "table_sha256": rs.sha(p.value)})
     return sorted(entries, key=lambda row: row["owner_table_id"])

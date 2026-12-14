@@ -106,10 +106,11 @@ V12_OPTIONAL_INPUTS = {"nw.render.retained_passes": frozenset(
     ("scene_translation", *(f"geometry_{i}" for i in range(1, 4)),
      *(f"image_{i}" for i in range(1, 4)), *(f"model_{i}" for i in range(1, 8))))}
 V12_OPTIONAL_PARAMETERS = frozenset(("screen_layers",))
+V13 = "13.0.0"
 
 
 def operator_specs(version):
-    if version == V12:
+    if version in (V12, V13):
         return V12_OPERATORS
     if version == V11:
         return V11_OPERATORS

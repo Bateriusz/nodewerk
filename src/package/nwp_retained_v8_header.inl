@@ -1,4 +1,4 @@
-// RDL8's finite directories. Validate all offsets and liveness before reading
+// Finite retained composition directories. Validate offsets and liveness before reading
 // draws or admitting the owner context used by its RGR1/RGR2 packets.
 struct RetainedCompositionGeometry {
     std::uint32_t recipe = 0u, version = 0u, first = 0u, vertices = 0u;
@@ -19,12 +19,16 @@ struct RetainedCompositionBatch {
 };
 
 struct RetainedCompositionShape {
+    std::uint32_t version = 0u;
     std::uint32_t table = 0u, words = 0u, draws = 0u;
     std::uint32_t geometry_count = 0u, image_count = 0u, material_count = 0u;
     std::uint32_t model_count = 0u, batch_count = 0u, instance_count = 0u;
     std::uint32_t lights = 0u, shadow_mask = 0u, caster_mask = 0u;
     std::uint32_t stored_triangles = 0u, placements = 0u, view_triangles = 0u, submitted_triangles = 0u;
     std::uint32_t draw_offset = 0u;
+    std::uint32_t storage_width = 0u, storage_height = 0u;
+    std::uint32_t present_width = 0u, present_height = 0u;
+    std::uint32_t active_width = 0u, active_height = 0u;
     std::array<RetainedCompositionGeometry, 4u> geometries{};
     std::array<RetainedCompositionImage, 4u> images{};
     std::array<RetainedCompositionMaterial, 4u> materials{};
@@ -34,13 +38,15 @@ struct RetainedCompositionShape {
 
 bool ReadRetainedCompositionHeader(const ParameterRecord& parameter, RetainedCompositionShape& shape) {
     const auto& bytes = parameter.value;
-    if (parameter.type != kRetainedDrawsTypeV8 || !parameter.parameter_id ||
+    const bool aperture = parameter.type == kRetainedDrawsTypeV9;
+    shape.version = aperture ? 9u : 8u;
+    if ((!aperture && parameter.type != kRetainedDrawsTypeV8) || !parameter.parameter_id ||
         parameter.name != "nw.buffer.init." + std::to_string(parameter.parameter_id) ||
         parameter.phase != "initialization" || parameter.timeline_start_frame || parameter.timeline_end_frame ||
         parameter.timeline_step || parameter.timeline_interpolation != "none" || bytes.size() < 128u ||
         bytes.size() > kMaxRetainedDrawBytesV8 || bytes.size() % 4u || parameter.component_count != bytes.size() / 4u) return false;
     auto word = [&](std::size_t n) { return ReadU32(bytes.data() + 4u * n); };
-    if (word(0) != 0x384c4452u || word(1) != 8u || word(2) != bytes.size() / 4u ||
+    if (word(0) != (aperture ? 0x394c4452u : 0x384c4452u) || word(1) != shape.version || word(2) != bytes.size() / 4u ||
         word(3) != parameter.parameter_id) return false;
     shape.table = word(3); shape.words = word(2); shape.draws = word(4);
     shape.geometry_count = word(5); shape.image_count = word(6); shape.material_count = word(7);
@@ -66,7 +72,21 @@ bool ReadRetainedCompositionHeader(const ParameterRecord& parameter, RetainedCom
     if (word(18) != geometry || word(19) != image || word(20) != material ||
         word(21) != batch || word(22) != instance || word(23) != draw || total != shape.words) return false;
     shape.draw_offset = draw;
-    for (auto i = 24u; i < 32u; ++i) if (word(i)) return false;
+    for (auto i = aperture ? 30u : 24u; i < 32u; ++i) if (word(i)) return false;
+    if (aperture) {
+        shape.storage_width = word(24); shape.storage_height = word(25);
+        shape.present_width = word(26); shape.present_height = word(27);
+        const auto w = shape.storage_width, h = shape.storage_height;
+        const auto pw = shape.present_width, ph = shape.present_height;
+        const auto a = word(28), b = word(29);
+        if (w < 2u || w > 1024u || h < 2u || h > 1024u || !std::has_single_bit(w) || !std::has_single_bit(h) ||
+            w * h > 524288u || pw < 2u || pw > 8192u || ph < 2u || ph > 8192u ||
+            !a || a > 65535u || !b || b > 65535u || std::gcd(a, b) != 1u) return false;
+        const auto fitted_width = (std::min)(pw, ph * a / b), fitted_height = (std::min)(ph, pw * b / a);
+        if (!fitted_width || !fitted_height) return false;
+        shape.active_width = (std::min)(fitted_width, w);
+        shape.active_height = (std::min)(fitted_height, h);
+    }
     std::uint64_t triangles = 0u, primitives = 0u, image_bytes = 0u;
     for (auto i = 0u; i < shape.geometry_count; ++i) {
         const auto at = geometry + 12u * i;
