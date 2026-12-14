@@ -441,6 +441,64 @@ def main():
         print(json.dumps(receive(args.evidence, args.receipt, expected, args.output, args.dxc_archive), sort_keys=True))
 
 
+def seal_evidence(stage, output, scratch, context, owner, phase_start, timings):
+    terminal = focused.guard.Deadline(min(phase_start + EVIDENCE_SECONDS, owner.work_end),
+                                      "retired pre-filter custody")
+    focused.command_notice(f"START prefilter evidence seal work_seconds={max(0., terminal.expires-phase_start):.3f}")
+    try:
+        receipt = terminal.call("read captured receipt", focused.read, stage / "receipt.json")
+        receipt.update(status="passed", **timings)
+        terminal.call("record completed native phases", native.save, stage / "receipt.json", receipt)
+        terminal.call("copy retired evidence", shutil.copytree, stage, output, dirs_exist_ok=True)
+        terminal.call("remove retired private scratch", shutil.rmtree, scratch)
+        terminal.call("seal retired evidence", focused.seal, output, ROLE, context, terminal)
+    except BaseException as first:
+        focused.command_notice(f"FAIL prefilter evidence seal elapsed={time.monotonic()-phase_start:.3f}s reason={first}")
+        raise
+    # Timing stays in the phase log; a successful sealed payload is immutable.
+    focused.command_notice(f"END prefilter evidence seal elapsed={time.monotonic()-phase_start:.3f}s")
+
+
+def retain_failure(first, phase, phase_start, stage, output, scratch, owner):
+    observed = time.monotonic()
+    cleanup = focused.guard.Deadline(min(owner.hard_end, observed + focused.CLEANUP_SECONDS),
+                                     "prefilter failure custody")
+    record = {"status": "stopped", "phase": phase, "reason": str(first),
+              "phase_elapsed_seconds": observed - phase_start, "secondary_errors": [],
+              "stage_copy": "pending" if stage.is_dir() else "not_needed"}
+
+    def note(operation, error):
+        detail = operation + ": " + str(error)
+        record["secondary_errors"].append(detail)
+        first.add_note(detail)
+
+    def stopped_record():
+        record["surviving_paths"] = {name: str(path) for name, path in
+            (("output", output), ("stage", stage), ("scratch", scratch)) if path.is_dir()}
+        record["success_seal_present"] = (output / payload.FILE).is_file()
+        try:
+            cleanup.call("record stopped evidence", focused.guard.save_failure, output / "failure.json", record)
+        except BaseException as secondary:
+            note("stopped evidence record failed", secondary)
+
+    # Retain the causal failure before a best-effort copy can fail or expire.
+    stopped_record()
+    if stage.is_dir():
+        try:
+            cleanup.call("retain stopped partial evidence", shutil.copytree, stage, output, dirs_exist_ok=True)
+            record["stage_copy"] = "copied"
+        except BaseException as secondary:
+            record["stage_copy"] = "failed"
+            note("partial evidence copy failed", secondary)
+    try:
+        cleanup.call("invalidate unsuccessful seal", (output / payload.FILE).unlink, missing_ok=True)
+    except BaseException as secondary:
+        note("unsuccessful seal invalidation failed", secondary)
+    # This is a stopped receipt, never an edit to a successful sealed result.
+    stopped_record()
+    first.add_note("surviving evidence paths: " + json.dumps(record["surviving_paths"], sort_keys=True))
+
+
 def produce():
     need(sys.platform == "win32" and focused.development.selectors(os.environ["FOCUSED_TESTS_JSON"]) == [SELECTOR],
          "select exactly the frozen native pre-filter proof")
@@ -479,23 +537,12 @@ def produce():
         phase, began = "serial WARP capture", time.monotonic()
         run("capture", 1, owner.family(), min(began + NATIVE_SECONDS, owner.work_end - EVIDENCE_SECONDS))
         capture_seconds = time.monotonic() - began
-        phase = "closed evidence seal"
-        receipt = focused.read(stage / "receipt.json")
-        receipt.update(status="passed", setup_seconds=setup_seconds, source_seconds=source_seconds,
-                       capture_seconds=capture_seconds)
-        native.save(stage / "receipt.json", receipt)
-        terminal = focused.guard.Deadline(owner.work_end, "retired pre-filter custody")
-        terminal.call("copy retired evidence", shutil.copytree, stage, output, dirs_exist_ok=True)
-        terminal.call("remove retired private scratch", shutil.rmtree, scratch)
-        focused.seal(output, ROLE, context, terminal)
+        phase, began = "closed evidence seal", time.monotonic()
+        seal_evidence(stage, output, scratch, context, owner, began,
+                      {"setup_seconds": setup_seconds, "source_seconds": source_seconds,
+                       "capture_seconds": capture_seconds})
     except BaseException as first:
-        cleanup = focused.guard.Deadline(min(owner.hard_end, time.monotonic() + reserve), "prefilter failure custody")
-        try:
-            cleanup.call("retain stopped partial evidence", shutil.copytree, stage, output, dirs_exist_ok=True)
-            focused.guard.save_failure(output / "failure.json", {"status": "stopped", "phase": phase,
-                                       "reason": str(first), "scratch": str(scratch)})
-        except Exception as secondary:
-            first.add_note("partial evidence remains at " + str(scratch) + ": " + str(secondary))
+        retain_failure(first, phase, began, stage, output, scratch, owner)
         raise
 
 
