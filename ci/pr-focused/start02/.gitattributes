@@ -1,2 +1,0 @@
-# The focused observer checks the exact authored byte stream on every host.
-inputs.json text eol=lf
