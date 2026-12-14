@@ -10,6 +10,7 @@ import struct
 from film_wire_numeric import FLOAT32_MAX, FLOAT32_NORMAL_MIN, fp32
 import film_wire_transform
 import film_solid_postlight as postlight
+import film_solid_relief as relief
 
 
 KEY = "solid_surface"
@@ -31,6 +32,7 @@ class Surface:
     color: tuple[Field, tuple[float, ...], tuple[float, ...]] | None
     bump: tuple[Field, float] | None
     postlight: postlight.Recipe | None = None
+    relief: relief.Profile | None = None
 
 
 def strict_production(raw, *, extra_keys=()):
@@ -55,7 +57,7 @@ def strict_production(raw, *, extra_keys=()):
         selected = next((key for key in keys if key in value), None)
         if selected is not None:
             raise ValueError(f"{selected}: duplicate authored JSON field {duplicates[0]!r}")
-    if isinstance(value,dict) and isinstance(binding:=value.get(KEY),dict) and binding.get("version") in (2,3):
+    if isinstance(value,dict) and isinstance(binding:=value.get(KEY),dict) and binding.get("version") in (2,3,4):
         # Keep the original decimal before authoring parsers can round a
         # tiny nonzero to zero or move a binary32 midpoint. Only postlight
         # uses this policy; existing v1 fields retain their parser unchanged.
@@ -67,7 +69,7 @@ def strict_production(raw, *, extra_keys=()):
             def exact(node,path,rgb=None,count=False):
                 if isinstance(node,dict):
                     return {k:exact(v,f"{path}.{k}",k in ("ground","low","high"),
-                                    binding["version"]==3 and k in ("columns","rows"))
+                                    binding["version"] in (3,4) and k in ("columns","rows"))
                             for k,v in node.items()}
                 if isinstance(node,list):
                     return [exact(v,path,rgb) for v in node]
@@ -81,10 +83,13 @@ def strict_production(raw, *, extra_keys=()):
                         raise ValueError(f"{path}: expected linear RGB in [0,1]")
                     return canonical
                 return node
+            keys = ("postlight", "rounded_relief") if binding["version"] == 4 else ("postlight",)
             for name,row in rows.items():
-                if isinstance(row,dict) and "postlight" in row:
-                    binding["materials"][name]["postlight"] = exact(row["postlight"],
-                                                                    f"{KEY} v{binding['version']} material {name!r}.postlight")
+                if isinstance(row,dict):
+                    for key in keys:
+                        if key in row:
+                            binding["materials"][name][key] = exact(
+                                row[key], f"{KEY} v{binding['version']} material {name!r}.{key}")
     return value
 
 
@@ -131,17 +136,20 @@ def postlight_bindings(raw, material_ids, used):
     _object(raw, ("version", "materials"), KEY)
     rows = raw["materials"]
     version=raw["version"]
-    if type(version) is not int or version not in (2,3):
+    if type(version) is not int or version not in (2,3,4):
         raise ValueError(f"{KEY}: unsupported version")
     if type(rows) is not dict or not rows or rows.keys()-set(material_ids) or rows.keys()-set(used):
         raise ValueError(f"{KEY} v{version}: expected nonempty bindings to used materials")
     result = {}
+    fields = {"bump","color","postlight"}
+    if version == 4:
+        fields.add("rounded_relief")
     for name in material_ids:
         if name not in rows:
             continue
         row = rows[name]
         label = f"{KEY} v{version} material {name!r}"
-        if type(row) is not dict or not row or set(row)-{"bump","color","postlight"}:
+        if type(row) is not dict or not row or set(row)-fields:
             raise ValueError(f"{label}: expected color, bump, and/or postlight")
         if "postlight" not in row:
             continue
@@ -156,7 +164,7 @@ def postlight_bindings(raw, material_ids, used):
             config = value[key]
             sub = f"{label}.{key}"
             fields = ("axes","phase","low","high")
-            if (version==3 and key=="course" and isinstance(config,dict)
+            if (version in (3,4) and key=="course" and isinstance(config,dict)
                     and config.get("pattern")=="rounded_rect_array"):
                 _object(config, fields+("pattern","flat_half","inverse_edge","columns","rows",
                                         "column_step","row_step"), sub)
@@ -186,8 +194,28 @@ def postlight_bindings(raw, material_ids, used):
         result[name] = postlight.Recipe(rgb(value,"ground"),course,layer("wash"),stagger)
     if not result:
         raise ValueError(f"{KEY} v{version}: expected at least one reachable postlight recipe")
-    if version==3 and not any(isinstance(r.course,postlight.RoundedRectArray) for r in result.values()):
-        raise ValueError(f"{KEY} v3: expected at least one reachable rounded_rect_array")
+    if version in (3,4) and not any(isinstance(r.course,postlight.RoundedRectArray) for r in result.values()):
+        raise ValueError(f"{KEY} v{version}: expected at least one reachable rounded_rect_array")
+    return result
+
+
+def relief_bindings(raw, post):
+    if raw["version"] != 4:
+        return {}
+    result = {}
+    for name, row in raw["materials"].items():
+        if "rounded_relief" not in row:
+            continue
+        tag = f"{KEY} v4 material {name!r}.rounded_relief"
+        if name not in post or not isinstance(post[name].course, postlight.RoundedRectArray):
+            raise ValueError(f"{tag}: requires a rounded_rect_array course")
+        if "bump" in row:
+            _object(row["bump"], ("axes","phase","height"), f"{KEY} v4 material {name!r}.bump")
+            if _scalar(row["bump"]["height"], tag + ".bump.height"):
+                raise ValueError(f"{tag}: cannot bind with a live quartic bump")
+        result[name] = relief.read(row["rounded_relief"], tag)
+    if not result:
+        raise ValueError(f"{KEY} v4: expected at least one reachable rounded_relief binding")
     return result
 
 
@@ -196,9 +224,9 @@ def admit(settings, scene, dispatch, feedback, emitter):
         return None
     raw = settings[KEY]
     _object(raw, ("version","materials"), KEY)
-    if type(raw["version"]) is not int or raw["version"] not in (1,2,3):
+    if type(raw["version"]) is not int or raw["version"] not in (1,2,3,4):
         raise ValueError(f"{KEY}: unsupported version")
-    layered = raw["version"] in (2,3)
+    layered = raw["version"] in (2,3,4)
     if layered and (settings["rendering"]["reflection_bounces"] or
                     ("projected_surface" in settings or "screen_layers" in settings) or
                     any(light.type != "point" for light in scene.lights.values())):
@@ -214,13 +242,19 @@ def admit(settings, scene, dispatch, feedback, emitter):
     for obj in scene.objects.values():
         by_mat.setdefault(obj.material, []).append(obj)
     post = postlight_bindings(raw,tuple(scene.materials),by_mat) if layered else {}
+    relieved = relief_bindings(raw, post)
+    permitted = {"color","bump"}
+    if layered:
+        permitted.add("postlight")
+    if raw["version"] == 4:
+        permitted.add("rounded_relief")
     result = {}
     for material in scene.materials:  # exactly the ordering in film_scene_table.pack
         if material not in rows:
             continue
         rawmat = rows[material]
         name = f"{KEY} material {material!r}"
-        if not isinstance(rawmat,dict) or not rawmat or not set(rawmat)<=({"color","bump","postlight"} if layered else {"color","bump"}):
+        if not isinstance(rawmat,dict) or not rawmat or set(rawmat)-permitted:
             raise ValueError(f"{name}: expected color and/or bump")
         color=bump=None
         if "color" in rawmat:
@@ -242,7 +276,7 @@ def admit(settings, scene, dispatch, feedback, emitter):
         if bump and not bump[1]:
             bump=None
         if color or bump or material in post:
-            result[material]=Surface(color,bump,post.get(material))
+            result[material]=Surface(color,bump,post.get(material),relieved.get(material))
     if rows.keys()-scene.materials.keys():
         raise ValueError(f"{KEY}: unknown solid material {sorted(rows.keys()-scene.materials.keys())[0]!r}")
     return result
@@ -450,7 +484,8 @@ def _shader_source(scene):
         mid=(a+b)//2
         return f"if(index<{rows[mid][0]}u){{{branch(a,mid)}}}else{{{branch(mid,b)}}}"
 
-    marker=(ROUNDED_RECT_MARKER if _rounded_layers(scene) else
+    marker=(relief.MARKER if any(recipe.relief is not None for _,recipe in rows) else
+            ROUNDED_RECT_MARKER if _rounded_layers(scene) else
             POSTLIGHT_MARKER if any(recipe.postlight for _,recipe in rows) else MARKER)
     return "\n".join((marker,
         "#ifdef INLINE_RAY",
@@ -467,7 +502,8 @@ def _shader_source(scene):
         "}",
         "float solidPulse(float f){float k=f*(1-f);return 16*k*k;}",
         "float solidSlope(float f){return 32*f*(1-f)*(1-2*f);}",
-        *([_BUMP_HLSL] if any(recipe.bump for _,recipe in rows) else []),
+        *([_BUMP_HLSL] if any(recipe.bump or (recipe.relief and recipe.relief.height)
+                              for _,recipe in rows) else []),
         *routines,"void solidSurface(Hit hit,uint stateBase,inout float3 base,inout float3 shadingNormal){",
         "uint index=word(sceneObject(hit.objectId)+8u);",branch(0,len(rows)),"}"))
 
@@ -524,25 +560,32 @@ def normal_ok(n):
 def specialize(source, scene):
     if not scene.film_solid_surfaces:
         return source
-    rounded=_rounded_layers(scene)
+    rounded = _rounded_layers(scene)
+    selected = relief.bindings(scene)
     if rounded:
-        # Reserve the complete prospective HLSL, including the actual ordinary
-        # shader and all specialization insertions, before emitting any cells.
+        # Reserve the entire staged HLSL before expanding either rounded
+        # array. The two expansions share the scene's static layout.
         from film_resources import require
         from nwp_package import MAX_BLOB_BYTES
-        small=_specialize_source(source,scene,_postlight_shader(scene,expand_arrays=False))
-        needed=len(small.encode("ascii"))+sum(rounded_rect_source_bytes(r) for r in rounded)
-        require("solid-surface complete shader source bytes",needed,MAX_BLOB_BYTES,
+        small = _specialize_source(source, scene, _postlight_shader(scene, expand_arrays=False),
+                                   relief.shader_source(selected, expand_arrays=False))
+        needed = (len(small.encode("ascii")) + sum(rounded_rect_source_bytes(r) for r in rounded) +
+                  sum(relief.array_bytes(course) for _, course, _ in selected))
+        require("solid-surface complete shader source bytes", needed, MAX_BLOB_BYTES,
                 "reuse material recipes or split the film scene")
-        result=_specialize_source(source,scene,_postlight_shader(scene))
-        assert len(result.encode("ascii"))==needed
+        result = _specialize_source(source, scene, _postlight_shader(scene),
+                                    relief.shader_source(selected, expand_arrays=True))
+        assert len(result.encode("ascii")) == needed
         return result
-    return _specialize_source(source,scene,_postlight_shader(scene))
+    return _specialize_source(source, scene, _postlight_shader(scene))
 
 
-def _specialize_source(source, scene, post):
+def _specialize_source(source, scene, post, relief_source=""):
     from nw13_film import _specialize_once
-    source=_specialize_once(source,"float3 direct(",_shader_source(scene)+"\n"+(post+"\n" if post else "")+"float3 direct(")
+    material = _shader_source(scene) + "\n" + (post+"\n" if post else "")
+    if relief_source:
+        material += relief_source + "\n"
+    source=_specialize_once(source,"float3 direct(",material+"float3 direct(")
     source=_specialize_once(source,"    Material m=materialAt(hit.objectId);\n    float3 color=",
         "    Material m=materialAt(hit.objectId);\n    float3 shadingNormal=hit.normal;\n"
         "    solidSurface(hit,stateBase,m.base,shadingNormal);\n    float3 color=")
@@ -564,7 +607,7 @@ def _specialize_source(source, scene, post):
         source=_specialize_once(source,"    return color;\n}\nfloat3 sceneSample(",
             "    if(postSelected) return color*postlightFactor(postSlot,asuint(hit.position),stateBase,hit.objectId);\n"
             "    return color;\n}\nfloat3 sceneSample(")
-    return source
+    return relief.specialize(source) if relief_source else source
 
 
 def admit_work(scene, rendering, report, policy):
@@ -589,6 +632,12 @@ def admit_work(scene, rendering, report, policy):
     if rounded:
         cost += shape_work*rendering["samples"]
         code_bytes += sum(rounded_rect_source_bytes(r) for r in rounded)
+    selected = relief.bindings(scene)
+    if selected:
+        relief_work = max(384 + 256*r.rows*r.columns + 16*r.rows for _,r,_ in selected) + 8*len(scene.lights)
+        cost += relief_work * rendering["samples"]
+        code_bytes += len(relief.shader_source(selected,expand_arrays=False).encode("ascii")) + 1
+        code_bytes += sum(relief.array_bytes(r) for _,r,_ in selected)
     from film_resources import require
     from nwp_package import MAX_BLOB_BYTES
     require("solid-surface generated shader source bytes",code_bytes,MAX_BLOB_BYTES,
@@ -597,6 +646,10 @@ def admit_work(scene, rendering, report, policy):
     require("worst pixel iterations with solid-surface shading",total,policy["max_pixel_iterations"],
             "reuse materials or adjust the measured film work budget")
     result=dict(report,work_units=total,solid_surface_shading_work=cost,solid_surface_code_bytes=code_bytes)
+    if selected:
+        result.update(solid_surface_relief_work_per_hit=relief_work,
+                      solid_surface_relief_dispatch_work=relief_work*rendering["samples"]
+                          *report["scene_samples_per_pass"]*report["max_scene_passes"])
     if rounded:
         result.update(solid_surface_rounded_rect_work_per_hit=shape_work,
                       solid_surface_rounded_rect_dispatch_work=(shape_work*rendering["samples"]

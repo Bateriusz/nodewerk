@@ -370,6 +370,14 @@ def admit_film(document, root, *, portable_scene=False, **dispatch_options):
             rounded_bounds=film_solid_postlight_proof.certify(scene,settings,dispatch,packed)
             if rounded_bounds:
                 workload["solid_surface_rounded_rect_bounds"]=rounded_bounds
+            if any(recipe.relief is not None for recipe in scene.film_solid_surfaces.values()):
+                import film_solid_relief_precision
+                relief_bounds = film_solid_relief_precision.certify(
+                    scene, rendering, dispatch, packed,
+                    native_limit=film_solid_surface.fp32(float(_literal(ray_length))),
+                    native_epsilon=film_solid_surface.fp32(float(_literal(epsilon))))
+                if relief_bounds:
+                    workload["solid_surface_relief_bounds"] = relief_bounds
     elif workload["work_units"] > workload["work_limit"]:
         raise ValueError(f"film per-frame work {workload['work_units']} exceeds the {dispatch.profile} "
                          f"evaluation budget {workload['work_limit']} for {dispatch.width}x{dispatch.height}")
@@ -992,7 +1000,7 @@ def emit_reconstruction(document, root, *, entry_point, **dispatch):
     if film_projected_surface_hlsl.MARKER in source:
         raise ValueError("projected_surface fields require Common, not DLSS/DLAA reconstruction")
     if any(marker in source for marker in (film_solid_surface.MARKER,film_solid_surface.POSTLIGHT_MARKER,
-                                          film_solid_surface.ROUNDED_RECT_MARKER)):
+                                          film_solid_surface.ROUNDED_RECT_MARKER,film_solid_surface.relief.MARKER)):
         raise ValueError("solid-surface fields require Common, not DLSS/DLAA reconstruction")
     if "#define MEDIA_COUNT " in source:
         raise ValueError("film media is only qualified for Common, not DLSS/DLAA reconstruction")

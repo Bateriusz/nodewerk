@@ -654,6 +654,45 @@ The first product consumer is the north wall in
 shape is an adaptation of GlowRectOld and ordered TransformMul copies;
 original bitmap quantization/filtering, color detail and bump remain open.
 
+## Rounded-course relief for ordinary solids
+
+Set `solid_surface.version` to 4 and add `rounded_relief` to a used material
+that has a `rounded_rect_array` postlight course. The relief uses the
+course's local axes, phase and array offsets. The following fields control
+the independent height shape.
+
+```json
+"rounded_relief": {
+  "height": 0.45,
+  "flat_half": [0, 0],
+  "inverse_edge": [3, 5],
+  "phase_offset": [0, 0.03125]
+}
+```
+
+Height is signed. Zero copies the geometric normal through to shading.
+Each relative phase component is in [−.5,.5) periods. The finite binary32
+half-width and inverse edge must satisfy the same per-axis support rule as
+the color course. The height sums squared rounded caps, so its slope is
+continuous through the support edge and the periodic seam. It can vary
+inside a flat part of the color course. A live legacy `bump` and
+`rounded_relief` cannot be combined on the same material.
+
+The primary hit and the resolved camera determine two one-pixel
+differentials on the tangent plane. Each existing ray sample uses four
+equally weighted gradient taps over that footprint. Relief fades as a
+footprint grows from half a transition width to one transition width and
+as ray incidence falls from 1/128 to 1/256. The normal only affects
+diffuse and specular shading. The geometric hit, depth and shadow query
+continue to use the original ray and geometric normal. This follows the
+same stateless, world-static Common scope as postlight v3.
+
+One live branch reserves `384+256*rows*columns+16*rows` work units plus
+eight per point light and shaded sample. The compiler bounds the complete
+shader and the footprint and normal arithmetic before export. The reported
+same-input normal bound is independent of hit agreement between CPU and
+Common. The opt-in change adds no player package sections or resources.
+
 ## Point-light shadow participation
 
 An optional versioned member of a film node's `production` JSON controls

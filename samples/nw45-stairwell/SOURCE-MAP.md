@@ -428,3 +428,13 @@ inward plane over the common XY footprint X [−31, −15], Y [3, 11.85].
 The source face lies at Z −8.125 and reaches Y 19. The authored front
 lies at Z −7.76. The field extends beyond the overlap across the authored
 box. Side faces, bitmap filtering, dirt and lighting normals remain open.
+
+## North-wall relief adaptation
+
+The selected `brick_terminal_north` material uses rounded-course relief v4
+with height 0.45, flat half-widths (0, 0), inverse edges (3, 5), and relative
+phase (0, 0.03125). The profile is an editable adaptation of the observed
+registered V-mortar response. Its phase is independent of the source-derived
+course placement above. This increment addresses local shading relief.
+Original height-chain reconstruction, historical bitmap filtering, RGB
+fidelity and physical acceptance remain open.

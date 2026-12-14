@@ -7,6 +7,40 @@ LIVE_SHA = "c8243839e61587d46d457cc9ecab373e35000bfa5a256d122ee1c6666490db0d"
 STOCK_SHA = "38dbc4f440e8178011131bdcad0fd5d77bd38423de19cfd00d3d37137620e526"
 MEMBER = br',\"point_shadow_casters\":{\"version\":1,\"exclude\":[\"outer_es07_shell\"]}'
 
+RELIEF_SHA = "dde673d85ad81999ec673c572b81aeef696072531b1a18ca88a465d3baa4380d"
+_RELIEF_ROW = br'\"brick_terminal_north\":{'
+_RELIEF_MEMBER = (br'\"rounded_relief\":{\"flat_half\":[0,0],\"height\":0.45,'
+                  br'\"inverse_edge\":[3,5],\"phase_offset\":[0,0.03125]},')
+_SHADOW_TAIL = br',\"point_shadow_casters\"'
+
+
+def prior_gallery(raw):
+    """Project the exact adopted relief child to the frozen shadow proof."""
+    digest = sha256(raw).hexdigest()
+    if digest == LIVE_SHA:
+        return raw
+    if digest != RELIEF_SHA:
+        raise ValueError("NW-45 live relief source drift")
+    line = next((line for line in raw.splitlines() if line.startswith(b"  param production ")), b"")
+    old_version = br',\"version\":3}' + _SHADOW_TAIL
+    new_version = br',\"version\":4}' + _SHADOW_TAIL
+    anchors = ((new_version, old_version), (_RELIEF_ROW + _RELIEF_MEMBER, _RELIEF_ROW))
+    if any(line.count(old) != 1 or raw.count(old) != 1 for old,_ in anchors):
+        raise ValueError("NW-45 relief requires unique scoped source tokens")
+    projected = raw
+    for old, new in anchors:
+        projected = projected.replace(old, new, 1)
+    if sha256(projected).hexdigest() != LIVE_SHA:
+        raise ValueError("NW-45 relief source differs beyond the selected material and version")
+    restored = projected
+    for old,new in anchors:
+        if restored.count(new) != 1:
+            raise ValueError("NW-45 relief cannot restore unique live source tokens")
+        restored = restored.replace(new,old,1)
+    if restored != raw:
+        raise ValueError("NW-45 relief cannot round-trip the exact live child")
+    return projected
+
 
 def stock_projection(raw):
     # Authenticate all original bytes before locating or removing the one
@@ -54,7 +88,13 @@ TOLERANCE = .004
 
 def full_source_variants(raw):
     """The two source-derived donor policies at the full gallery extent."""
-    stock = stock_projection(raw)
+    prior = prior_gallery(raw)
+    stock = stock_projection(prior)
+    # Current shipping-receiver negatives must retain the current relief
+    # to isolate exactly the source-selected caster policy. Historical
+    # c824 inputs continue to yield their original byte-pinned donor arms.
+    if raw != prior:
+        stock = raw.replace(MEMBER,b"",1)
     wrong = raw.replace(MEMBER, MEMBER.replace(ROOF.encode(), RIB.encode()), 1)
     return {"stock": stock, "wrong-mask": wrong}
 
@@ -63,7 +103,7 @@ def reduced_sources(raw):
     """Derive the registered three-object source and all predeclared counterexamples."""
     from nw45_rounded_rect_native import encode, parsed, rewrite
 
-    stock = stock_projection(raw)
+    stock = stock_projection(prior_gallery(raw))
     selected = {}
     for name in ("stock", "selected", "global-off", "rib-roof", "removed"):
         _, _, scene, production = parsed(stock)

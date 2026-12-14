@@ -207,8 +207,8 @@ def source_pair(root, revision):
          "room comparison source differs from its authenticated Git bytes")
     after = live
     if digest(live) != LIVE_AFTER_SHA:
-        from nw45_point_shadow_source import historical_projection
-        after = historical_projection(live)
+        from nw45_point_shadow_source import historical_projection, prior_gallery
+        after = historical_projection(prior_gallery(live))
     need(digest(after) == LIVE_AFTER_SHA, "room historical material source drift")
     return before, after
 
