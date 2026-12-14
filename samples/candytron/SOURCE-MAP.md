@@ -10,7 +10,7 @@ at `8c8f82c2ae01133370e649bbc05916e7aceecadd`.
 | `030` glyph material | Original camera-position projection and ordered second material pass | Fresh polygon contours substitute for Arial; full font fidelity remains open |
 | 1,930 late-color steps | [Layer after the viewport](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L1504-L1520), [Spline 13](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L3551-L3557), [cubic consumer](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/genmisc.cpp#L454-L511) | Converted finite editable keys; not five live cubic controls |
 | `start004.nwgraph`, clips 02/08/11 | Source-selected subdivision and three room SRT stages, fixed camera, two ordered materials, point/directional lights and rational-clock projected X; finite v3 RGB branch added before the retained Spline 11 step layer | Ordinary editable source under the existing child name; actor/material, complete effects, original-driver and font fidelity remain open |
-| `start003.nwgraph`, clips 03/09 | Source-selected room transform, fixed 4:3 camera, two material passes, one in-range point lamp, Spline 8 projected X and Spline 7 late color | Editable room through raster v3. Original actor, complete two-light shot and rendered fidelity remain open |
+| `start003.nwgraph`, clips 03/09 | Source-selected room, fixed 4:3 camera, editable key-3 actor cage, Label 43/Spline 6 motion, two source point lamps, Spline 8 projected X and Spline 7 late color | Editable grouped raster v6 through the ordinary compiler. Original-driver image fidelity remains open |
 | Other fourteen clips and eleven children | Existing authored environment, camera and color studies | Geometry, actors, textures and effects are still incomplete |
 | `neutral-clock.song.json` | Independently authored marker score, endpoint 4,712,621 | Transport aid, not the original soundtrack |
 
@@ -29,7 +29,7 @@ Project data attribution: Farbrausch and contributors, [CC BY 3.0](https://githu
 The procedural mesh adaptation retains its separate BSD notice in
 `tools/nw06_raster_mesh.py`.
 
-## start003 room and returning cue
+## start003 room, actor and returning cue
 
 The editable room uses the `fightclubraum` subdivision and two material
 passes, the replacement room transform and the post-assembly Y translation
@@ -57,25 +57,61 @@ and clamping. The original x87 byte equivalence remains unverified.
 [First callback](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L4193-L4200) ·
 [Returning callback](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L4409-L4416)
 
-The room uses the exact long-range source point-light inputs. For the other
-source point light, the nearest of 258 transformed room vertices is
-16.09085 units away versus its 14.375-unit range. The modeled light input
-was identical at 1,426 sampled visible room points with and without that
-light. These observations cover the room vertices and the sampled viewing
-model. The original key3 actor and Spline 6 motion, the complete two-point
-scene, and original-driver image comparisons remain open. The finite raster
-filter maps the ordered color, blur, tint and additive merge branch using
-the stock taps and a gain code of 216 for the source tint stage. Exact
-effect parity remains open.
+The far and near point rows use the stock v2 light operator. The renderer
+evaluates both points on the actor. The nearest transformed room vertex is
+16.09085 units from the near point, beyond its 14.375-unit range. The earlier
+room-only study sampled 1,426 visible room points with identical modeled
+light input. The finite raster filter preserves the ordered color, blur,
+tint and additive merge branch with stock taps and gain code 216 for the
+source tint stage. Exact effect parity and original-driver comparisons remain open.
 
-Authored SHA-256 is `95a5f7b90d422a2f8c37bfed9221f4acce89fce067bb881f50b9e809314b7b16`
-for `start003.nwgraph` and
-`d834d96ead86a2f9b9c5c6ac811e486b3b244e0eae487dd2aa2d70eeefd83a41`
-for the master. The only master field changed is `clip_09.local_start`.
+The actor is derived from the fixed key-3 pose of Candytron’s Babe mesh,
+originally modeled and animated by gizmo for Farbrausch. The pinned program
+selects keys `[3,3]` with phase zero, static material global 43 and Label 43.
+The editable recipe preserves source-wound control faces and pre-skin UVs
+with positions extracted after the fixed pose. It uses the stock cage’s
+round-to-nearest-even subdivision and two levels. The resulting oriented
+quads correspond to the source at the measured geometry tolerance, with
+3,710 changed triangulation diagonals. The source mesh and Candytron project
+data are provided under CC BY 3.0 at the pinned revision above. [Credits](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/fr030_final_readme.txt#L24-L32) · [License](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/LICENSE) · [Owner scope](https://github.com/Bateriusz/nodewerk/issues/113#issuecomment-7683855446)
+
+Each callback starts Label 43/Spline 6 at its own local phase zero. The
+stock affine v3 interpolation keeps the fixed cage and changes the actor
+transform. The source arithmetic comparison over both half-open windows
+measured at most one Q16 turn unit per rotation lane. The room projection,
+late multiplier and master clocks retain the prior authored inputs.
+
+The current `start003.nwgraph` SHA-256 is
+`d7beaeafe0491a44d2dcba6e849d2d3f8eb56be6eeff295a1d0d2192f9702dbc`.
+The historical room-only graph SHA-256 is
+`95a5f7b90d422a2f8c37bfed9221f4acce89fce067bb881f50b9e809314b7b16`.
+The master SHA-256 remains
+`d834d96ead86a2f9b9c5c6ac811e486b3b244e0eae487dd2aa2d70eeefd83a41`.
+The earlier room increment set `clip_09.local_start`; the authored actor
+increment leaves the master byte-identical.
 The original marker score ends at tick 4,712,621. The #215 source comparison
 reopens its three historical authorities and 135-role v4 composition from
 Git. The pre-adoption Studio receipt independently authenticated its enrolled
 source kit and 163-role whole linked program with the section actor.
+
+### Scoped native observation and R2 receiving
+
+The original focused observation stopped on the isolated-room float-bit
+comparison and retains that result. A separate receiving result accepted the
+same archived observation under the reviewed High R2 criterion: each complete
+room-frame pair must have finite normalized RGB, an absolute difference no
+greater than `1/255` per channel, at most one RGB8 code after nearest-even
+conversion, and exact opaque alpha. The direct/master joins, actor and light
+contrasts, source and resource checks retain their original predicates.
+[R2 decision](https://github.com/Bateriusz/nodewerk/issues/113#issuecomment-7687125566) ·
+[Astra receiving](https://github.com/Bateriusz/nodewerk/pull/248#pullrequestreview-6324616172) ·
+[Sol receiving](https://github.com/Bateriusz/nodewerk/pull/248#pullrequestreview-6324639682)
+
+This acceptance covers the reviewed sampled observations; it does not claim
+float-bit equality, original-driver image fidelity or a completed film.
+The temporary focused proof is retired after receiving. Its original source,
+failed observation and separate R2 result remain preserved with the review
+evidence. The shipping graphs, master and score are unchanged by that cleanup.
 
 ## start004 projected-material clock: portable source witness
 
@@ -182,7 +218,7 @@ triangle union in viewport `(240,0,1440,1080)`. This measure uses geometry,
 camera and motion only. [Source pilot](https://github.com/Bateriusz/nodewerk/issues/234#issuecomment-7675874285) · [Adoption bounds](https://github.com/Bateriusz/nodewerk/issues/113#issuecomment-7676772689)
 
 The separate v5 current authority authenticates the staged shipping source,
-the 57-role direct graph and the 162-role linked master. It binds the same
+the 57-role direct graph and the 185-role linked master. It binds the same
 immutable cage pair to the three existing `start004` occurrences. The frozen
 v4 direct, linked and pre-adoption current master receipts keep their 58,
 135 and 163 roles and their original source identities.
