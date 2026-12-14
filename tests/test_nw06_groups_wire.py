@@ -270,15 +270,17 @@ def test_group_fingerprint_binds_raw_owner_even_when_kernel_is_shared():
                 distribution._verified_retained_fingerprint(bad.parameters, bad.initialization, bad.root_signatures)
 
 
-def linked(tmp_path, middle, extent):
+def linked(tmp_path, middle, extent, *, first=None, edited=None):
     folder = ROOT / "fixtures/whole_film/projection-translation"
     master = compiler.load_graph(folder / "neutral-film.nwgraph")
     shutil.copyfile(folder / "neutral-clock.song.json", tmp_path / "neutral-clock.song.json")
     template = master.nodes.pop("plate")
     previous = "clips"
-    for name, child, tick, duration, path in (("first", document(), 6000, 1000, "a"),
+    first = document() if first is None else first
+    edited = document(name="neutral-two-group-edited") if edited is None else edited
+    for name, child, tick, duration, path in (("first", first, 6000, 1000, "a"),
                                              ("second", middle, 0, 1000, "b"),
-                                             ("edit", document(name="neutral-two-group-edited"), 0, 37000, "c"),
+                                             ("edit", edited, 0, 37000, "c"),
                                              ("again", None, 21000, 1000, "a")):
         filename = path + ".nwgraph"
         if child is not None:
@@ -349,3 +351,135 @@ def test_group_and_sampled_recipe_owners_cannot_cross_banks(retained_public_read
         result = subprocess.run([str(retained_public_reader), str(path), str(tmp_path / "unexpected.nwp"),
                                  "roundtrip"], capture_output=True, timeout=20)
         assert result.returncode == 3 and b"checksum" not in result.stderr.lower()
+
+
+@pytest.fixture(scope="module")
+def deformed_linked(tmp_path_factory):
+    first = document(name="neutral-group-deformation")
+    first.nodes["render"].params["duration_ticks"] = ["40000"]
+    edited = deepcopy(first)
+    value = json.loads(edited.nodes["mesh"].params["recipe"][0])
+    value["placements"][0]["steps"][0]["srt"][0] = 9 / 8
+    edited.nodes["mesh"].params["recipe"] = [json.dumps(value)]
+    return linked(tmp_path_factory.mktemp("deformed-linked"), document(), (1920, 1080),
+                  first=first, edited=edited)
+
+
+def test_production_reconstructs_deformed_fingerprints_across_ordinary_linked_banks(deformed_linked):
+    import nw06_retained_geometry_wire as geometry
+
+    source, film, lowered, model = deformed_linked
+    proof = nwp_retained.parse_ownership(model)
+    assert [bank.version for bank in proof.banks] == [6, 6, 6]
+    parameters = [p for p in model.parameters if p.type in geometry.TYPES]
+    assert [p.type for p in parameters] == [geometry.DEFORMED_TYPE] * 2 + [geometry.TYPE] * 2 + [geometry.DEFORMED_TYPE] * 2
+    groups, prototypes = distribution._verified_retained_fingerprints(
+        model.parameters, model.initialization, model.root_signatures)
+    assert not prototypes and len(groups) == 6
+    assert groups == recipe.fingerprint_entries(model.parameters, model.root_signatures, model.initialization)
+    # RGR2 retains the established fingerprint serialization. The recipe hash
+    # binds its magic/version; the separate shader descriptor binds its entry.
+    assert recipe.FINGERPRINT_KEY == "retained_geometry_recipes_v1"
+    shaders = {s.shader_id: s for s in model.shaders}
+    for entry, parameter in zip(groups, parameters, strict=True):
+        role, ordinal, owner = struct.unpack_from("<3I", parameter.value, 8)
+        assert (entry["role"], entry["ordinal"], entry["owner_table_id"], entry["resource_id"]) == (
+            role, ordinal, owner, parameter.parameter_id)
+        assert role == 3 and owner != abi.TABLE
+        shader = shaders[entry["shader_id"]]
+        assert (shader.entry_point, shader.family, shader.root_signature_id) == (
+            geometry.DEFORMED_ENTRY if parameter.type == geometry.DEFORMED_TYPE else "RetainedStaticGroupCS",
+            abi.V6_INIT, entry["root_id"])
+        assert set(entry) == {"owner_table_id", "role", "ordinal", "resource_id", "recipe_sha256", "shader_id",
+                              "root_id", "root_sha256", "root_bindings"}
+    first, _, changed, again = [model.frame[a:b] for a, b in proof.body_spans]
+    assert first == again and first != changed
+    delivery.check_raster_program(source, film, model, lowered)
+    raw = wire.encode_package(model)
+    assert wire.encode_package(wire.decode_package(raw, allow_dev=True)) == raw
+
+
+@pytest.mark.parametrize("case", [
+    "foreign-type", "v2-as-v1", "v1-header-as-v2", "producer-role", "foreign-ordinal", "foreign-owner",
+    "short-header", "missing", "mixed-bank", "duplicate-dispatch", "root-family", "pipeline", "draw-binding", "dispatch",
+])
+def test_production_rejects_deformed_type_owner_and_init_confusion(deformed_linked, case):
+    import nw06_retained_geometry_wire as geometry
+
+    model = deformed_linked[-1]
+    parameters, init, roots = list(model.parameters), list(model.initialization), list(model.root_signatures)
+    p = next(p for p in parameters if p.type == geometry.DEFORMED_TYPE)
+    entries = recipe.fingerprint_entries(parameters, roots, init)
+    entry = next(e for e in entries if e["resource_id"] == p.parameter_id)
+    dispatch = next(i for i, op in enumerate(init)
+                    if op.opcode == "init.dispatch" and op.operands[-1].value == entry["shader_id"])
+    changed = p
+    message = "range, root or pipeline differs"
+    if case == "foreign-type":
+        changed, message = replace(p, type="uint"), "inventory"
+    elif case == "v2-as-v1":
+        changed, message = replace(p, type=geometry.TYPE), "geometry recipe header"
+    elif case in ("v1-header-as-v2", "producer-role", "foreign-ordinal", "foreign-owner"):
+        data = bytearray(p.value)
+        if case == "v1-header-as-v2":
+            struct.pack_into("<2I", data, 0, geometry.MAGIC, geometry.VERSION)
+        else:
+            offset, value = {"producer-role": (8, 1), "foreign-ordinal": (12, 2), "foreign-owner": (16, 0xFFFF)}[case]
+            struct.pack_into("<I", data, offset, value)
+        changed = replace(p, value=bytes(data))
+        message = "RDL6 owner" if case == "foreign-owner" else "geometry recipe header"
+    elif case == "short-header":
+        changed, message = replace(p, value=p.value[:16], component_count=4), "truncated geometry recipe header"
+    elif case == "missing":
+        parameters.remove(p)
+        message = "inventory"
+    elif case == "mixed-bank":
+        # The donor is individually valid RGR1. A distinct legacy owner is
+        # allowed, while one RDL6 owner's two ordinals must share a version.
+        p = next(p for p in parameters if p.type == geometry.DEFORMED_TYPE and struct.unpack_from("<I", p.value, 12)[0] == 1)
+        donor = next(p for p in parameters if p.type == geometry.TYPE and struct.unpack_from("<I", p.value, 12)[0] == 1)
+        data = recipe.relocate(donor.value, {struct.unpack_from("<I", donor.value, 16)[0]: struct.unpack_from("<I", p.value, 16)[0]})
+        changed, message = replace(p, type=geometry.TYPE, value=data, component_count=len(data) // 4), "mixed static recipe versions"
+    elif case == "duplicate-dispatch":
+        init.insert(dispatch, init[dispatch])
+        message = "more than one dispatch"
+    elif case == "root-family":
+        roots = [replace(root, family=abi.V7_INIT) if root.root_signature_id == entry["root_id"] else root for root in roots]
+    elif case == "pipeline":
+        init = [replace(op, operands=(op.operands[0], replace(op.operands[1], value=0xFFFF)))
+                if op.opcode == "init.create_pipeline" and op.operands[0].value == entry["shader_id"] else op for op in init]
+    else:
+        index = dispatch - 2 if case == "draw-binding" else dispatch
+        args = list(init[index].operands)
+        position = -1 if case == "draw-binding" else 0
+        args[position] = replace(args[position], value=args[position].value + 1)
+        init[index] = replace(init[index], operands=tuple(args))
+    parameters = [changed if row == p else row for row in parameters]
+    with pytest.raises(ValueError, match=message):
+        distribution._verified_retained_fingerprints(parameters, init, roots)
+
+
+@pytest.mark.parametrize("mislabeled", [False, True])
+def test_production_rejects_deformed_payload_for_rdl7_owner(deformed_linked, mislabeled):
+    import nw06_retained_geometry_wire as geometry
+
+    model = standalone(document=document(name="neutral-ordered-surfaces"))
+    original = next(p for p in model.parameters if p.type == geometry.TYPE)
+    donor = next(p for p in deformed_linked[-1].parameters if p.type == geometry.DEFORMED_TYPE)
+    raw = recipe.relocate(donor.value, {struct.unpack_from("<I", donor.value, 16)[0]: abi.TABLE})
+    changed = replace(original, type=geometry.DEFORMED_TYPE, value=raw, component_count=len(raw) // 4)
+    parameters = [changed if p == original else p for p in model.parameters]
+    if mislabeled:
+        parameters = [replace(p, type=abi.V6_TABLE_TYPE) if p.type == abi.V7_TABLE_TYPE else p for p in parameters]
+    with pytest.raises(ValueError, match="grouped draw type/version differs" if mislabeled else "deformed geometry requires an RDL6 owner"):
+        distribution._verified_retained_fingerprints(parameters, model.initialization, model.root_signatures)
+
+
+def test_deformed_init_entry_is_bound_by_public_reader(deformed_linked):
+    import nw06_retained_geometry_wire as geometry
+
+    model = deformed_linked[-1]
+    shader = next(s for s in model.shaders if s.entry_point == geometry.DEFORMED_ENTRY)
+    changed = replace(model, shaders=[replace(s, entry_point="RetainedStaticGroupCS") if s == shader else s for s in model.shaders])
+    with pytest.raises(ValueError, match="shader|entry"):
+        nwp_retained.parse_ownership(changed)
