@@ -401,7 +401,10 @@ class RasterScene:
 
 
 def _admit_geometry(scene):
-    camrot = rotation(scene.camera["euler_radians"], False)
+    from nw06_raster_motion import view_radius
+
+    moving_camera = "look_at" in scene.camera
+    camrot = None if moving_camera else rotation(scene.camera["euler_radians"], False)
     ends = []
     for phase in (0.,1.):
         world = []
@@ -410,9 +413,13 @@ def _admit_geometry(scene):
                 p = transform_point(p, stage, phase)
                 if max(map(abs,p)) > 128: fail("scene", "intermediate position outside [-128,128]")
             world.append(p)
-            delta = mesh.sub(p, scene.camera["position"])
-            view = tuple(mesh.dot(delta,r) for r in camrot)
-            if max(map(abs,view)) > 128: fail("camera", "view position outside [-128,128]")
+            if moving_camera:
+                camera_radius = view_radius(scene.camera, p)
+                if camera_radius > 128: fail("camera", "tracked view position outside [-128,128]")
+            else:
+                delta = mesh.sub(p, scene.camera["position"])
+                view = tuple(mesh.dot(delta,r) for r in camrot)
+                if max(map(abs,view)) > 128: fail("camera", "view position outside [-128,128]")
             for pas in scene.passes:
                 if pas["coordinates"] == "camera_position":
                     translation = pas["uv_translation"]
@@ -422,8 +429,12 @@ def _admit_geometry(scene):
                         extrema += tuple((value / projection.Q, *translation[1:])
                                          for value in (track.start_q16, track.end_q16))
                     for shift in extrema:
-                        uv = transform_point(view, dict(scale=pas["uv_scale"], rotation_turns=pas["uv_rotation"], translation=shift), 0)
-                        if max(map(abs,uv)) > 1024: fail("UV", "position projection exceeds 1024")
+                        if moving_camera:
+                            uv_radius = camera_radius * max(map(abs, pas["uv_scale"])) * (1 + 2**-16) + math.hypot(*shift)
+                            if uv_radius > 1024: fail("UV", "position projection exceeds 1024")
+                        else:
+                            uv = transform_point(view, dict(scale=pas["uv_scale"], rotation_turns=pas["uv_rotation"], translation=shift), 0)
+                            if max(map(abs,uv)) > 1024: fail("UV", "position projection exceeds 1024")
         ends.append(world)
     points = [("light", scene.light), ("light_aux", scene.light_aux)]
     points.extend((port, light) for port, (kind, light) in zip(contract.LIGHT_PORTS, scene.ordered_lights)
@@ -520,12 +531,19 @@ def read(document):
     sg=source(render,"scene_aux" if grouped else "scene","nw.residency.generate_instances", "1.0.0" if grouped else None)
     affine=source(sg,"scene","nw.scene.affine", "1.0.0" if grouped else None)
     clock,stages=transforms(strict_json(values[affine.node_id]["transforms"],affine.node_id),duration,affine.node_id)
-    camera=values[source(render,"camera","nw.camera.fixed").node_id].copy()
-    camera["position"]=vector(camera["position"],3,-64,64,"camera.position")
-    camera["euler_radians"]=vector(camera["euler_radians"],3,-16*math.pi,16*math.pi,"camera.euler_radians")
-    camera["projection_scale"]=vector(camera["projection_scale"],2,.25,8,"camera.projection")
-    camera["near"]=f32(camera["near"],.0625,1,"camera.near");camera["far"]=f32(camera["far"],2,1024,"camera.far")
-    if camera["far"]<2*camera["near"]: fail("camera","far must be at least twice near")
+    camera_node = nodes[render.inputs["camera"][0]] if "camera" in render.inputs else None
+    if render.version == contract.ORDERED_LIGHT_VERSION and camera_node and camera_node.operator_id == "nw.camera.tracked":
+        from nw06_raster_motion import read_camera
+
+        tracked = source(render, "camera", "nw.camera.tracked", "2.0.0")
+        camera = read_camera(strict_json(values[tracked.node_id]["recipe"], tracked.node_id), duration, tracked.node_id)
+    else:
+        camera=values[source(render,"camera","nw.camera.fixed").node_id].copy()
+        camera["position"]=vector(camera["position"],3,-64,64,"camera.position")
+        camera["euler_radians"]=vector(camera["euler_radians"],3,-16*math.pi,16*math.pi,"camera.euler_radians")
+        camera["projection_scale"]=vector(camera["projection_scale"],2,.25,8,"camera.projection")
+        camera["near"]=f32(camera["near"],.0625,1,"camera.near");camera["far"]=f32(camera["far"],2,1024,"camera.far")
+        if camera["far"]<2*camera["near"]: fail("camera","far must be at least twice near")
     light,directional,light_aux,directional_pair,ordered_lights = _lights(render,nodes,values)
     textures, passes = _material_chain(render, "material_aux" if grouped else "material", source, values, duration, False)
     primary = None
@@ -867,6 +885,8 @@ def lower_program(document, extent=None):
                   ins("frame.dispatch",("u32",(w+7)//8),("u32",(h+7)//8),("u32",1),("shader_ref",output_shader))))
     tracks = tuple(p[projection.FIELD] for p in draw_scene.passes if projection.FIELD in p)
     windows = tuple(row for track in tracks for row in track.windows)
+    if "look_at" in scene.camera:
+        windows += scene.camera["look_at"].windows
     if primary and primary.motion:
         windows += primary.motion.windows
     return RasterLeafProgram(tuple(resources),parameters,tuple(roots),tuple(roles),tuple(init),tuple(frame),scene.duration,

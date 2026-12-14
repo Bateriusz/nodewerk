@@ -1935,6 +1935,8 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
             Port("out", LogicalType::SceneTable, Residency::Cpu), {}, false);
         register_recipe("nw.camera.tracked", "Tracked position and rotation curves",
             Port("out", LogicalType::Camera, Residency::Cpu), {}, true);
+        register_recipe("nw.camera.tracked", "Source-clock tracked eye and fixed look-at target",
+            Port("out", LogicalType::Camera, Residency::Cpu), {}, true, SemanticVersion{2, 0, 0});
         OperatorSchema schema = BaseOperator("nw.render.multipart", OperatorKind::GpuPass,
             "Unlit indexed parts and ordered masked output", RuntimeFrequencies(),
             Frequency::Frame, "nw.lower.hlsl.render");
@@ -5598,6 +5600,13 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
             }
             const NodeDefinition& source_node =
                 document.nodes[source_it->second];
+            if (source_node.operator_id == "nw.camera.tracked" && input.port == "camera" &&
+                ((ordered_light_raster && source_node.operator_version != SemanticVersion{2, 0, 0}) ||
+                 (!ordered_light_raster && source_node.operator_version == SemanticVersion{2, 0, 0}))) {
+                diagnostics.push_back(MakeDiagnostic(DiagnosticCode::PortTypeMismatch,
+                    "tracked look-at camera v2 requires the grouped raster v9 camera port", source));
+                continue;
+            }
             // The new sampled producer is owned only by the explicit RDL4
             // consumer. Logical texture/mesh types do not confer compatibility.
             bool sampled_pair = true;

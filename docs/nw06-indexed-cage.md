@@ -61,6 +61,13 @@ constant attenuation. The optional RGB filter uses the existing recipe-v2
 pre-add and ordered frame-local passes. Existing grouped versions retain
 their original admission, shader sources and package layout.
 
+V9 also accepts `nw.camera.tracked@2.0.0` for a moving eye and a fixed
+look-at target with world up. The camera recipe carries source clock and
+half-open occurrence windows, a nonuniform cubic position curve with
+Q16-phase keys, projection scale and clip planes. Packed cubic bounds
+reject an eye that may pass through the target or its world-up axis. The
+linked writer checks each occurrence's master-to-local clock origin.
+
 ## Neutral qualification
 
 The [portable tests](../tests/test_nw06_indexed_cage.py) exercise finite arithmetic, winding, separate fans and crease channels, ordinary source editing, the two readers, and program rejection controls. The dedicated [Windows focused selector](../tests/focused_windows_indexed_cage.py) uses the stock WARP reader for both direct scenes and linked re-entry. Its [recorded run](https://github.com/Bateriusz/nodewerk/actions/runs/49136365700/attempts/1) observed five Full HD frames, exact paired direct/linked images, a 131,072-byte upload ring and 29,680 changed cage pixels between shared and creased normals. The independent receiver authenticates the selected attempt and rebuilds the exact source payloads and shader programs. This scope covers the neutral Common renderer and package contract.

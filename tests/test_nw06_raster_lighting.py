@@ -580,6 +580,37 @@ def test_grouped_v9_rejects_gapped_duplicate_and_unowned_lights(native_helper, t
         assert result.returncode == 1 and reason in result.stdout + result.stderr
 
 
+def test_grouped_v9_tracks_look_at_with_source_clock_and_rejects_world_up(native_helper, tmp_path):
+    document = ordered_light_document()
+    recipe = {
+        "clock": {"numerator": 1, "denominator": 1, "samples_per_beat": 4800},
+        "windows": [{"local_begin": 0, "local_end": 4800, "master_begin": 0,
+                     "cut_begin_q16": 0, "cut_end_q16": 65536}],
+        "position": [[0, [0, 0, -6]], [32768, [1, .25, -5]], [65536, [2, .5, -4]]],
+        "target": [0, 0, 0], "projection_scale": [1.5, 2], "near": .03125, "far": 64,
+    }
+    node = document.nodes["camera"]
+    document.nodes["camera"] = replace(node, operator_id="nw.camera.tracked", version="2.0.0",
+                                       params={"recipe": [json.dumps(recipe)]})
+    path = tmp_path / "look-at.nwgraph"
+    path.write_text(compiler.emit_semantic_graph_text(document))
+    result = native(native_helper, "validate", path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert compiler.validate_graph_document(document) == []
+    scene = raster.read(document)
+    assert (scene.camera["near"], scene.camera["far"]) == (.03125, 64)
+    lowered = raster.lower_program(document)
+    assert lowered.projection_windows == scene.camera["look_at"].windows
+    vertices = [row.generated.hlsl for row in lowered.shaders if row.generated.entry_point == "RasterVS"]
+    assert len(vertices) == 2 and all("ViewPhaseQ16(min(Tick,4799u))" in source and
+                                      "cross(float3(0,1,0),forward)" in source
+                                      for source in vertices)
+    recipe["position"] = [[0, [0, -3, 0]], [65536, [0, -2, 0]]]
+    document.nodes["camera"].params["recipe"] = [json.dumps(recipe)]
+    with pytest.raises(ValueError, match="world-up axis or the target"):
+        raster.read(document)
+
+
 def test_grouped_v8_two_directionals_keep_existing_program_shape(native_helper, tmp_path):
     document = two_directional_document()
     path = tmp_path / "directionals.nwgraph"

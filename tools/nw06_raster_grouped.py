@@ -24,6 +24,7 @@ class Primary:
 
 
 def _indexed_bounds(cage, stages, camera, passes):
+    from nw06_raster_motion import camera_radius
     from nw06_raster_projection import FIELD
 
     q = indexed.Q
@@ -50,7 +51,8 @@ def _indexed_bounds(cage, stages, camera, passes):
                                        for endpoint in (track.start, track.end)))
         radius = scale_upper(scale_upper(radius, math.ceil(max(map(abs, scale)) * q)), matrix) + extent
         indexed.require(radius <= 128*q, "transformed geometry exceeds the bounded raster domain")
-    view = scale_upper(radius + norm(camera["position"]), matrix)
+    eye = math.ceil(camera_radius(camera) * q) if "look_at" in camera else norm(camera["position"])
+    view = scale_upper(radius + eye, matrix)
     indexed.require(view <= 128*q, "view position exceeds the bounded raster domain")
     coordinate_radius = {"uv0": cage.uv_radius, "camera_position": view, "camera_normal": 2*q,
                          "camera_reflection": 4*q}
@@ -179,7 +181,16 @@ def vertex_shader(scene, material, *, group=None):
 
     functions, moves = _position_shader(scene.primary if group is None else group)
     camera = scene.camera
-    view_rotation = _matrix(rotation(camera["euler_radians"], False))
+    if "look_at" in camera:
+        from nw06_raster_motion import camera_hlsl
+
+        camera_functions, basis = camera_hlsl(camera, scene.duration)
+        functions += camera_functions
+        moves += "\n    " + basis
+        eye_position, view_rotation = "eyePosition", "viewRotation"
+    else:
+        eye_position = v(camera["position"])
+        view_rotation = "transpose(" + _matrix(rotation(camera["euler_radians"], False)) + ")"
     near, far = camera["near"], camera["far"]
     uv = {"uv0": "float3(input.uv,0.0)", "camera_normal": "cameraNormal", "camera_position": "view",
           "camera_reflection": "(2.0*dot(viewEye,cameraNormal)*cameraNormal-viewEye)"}[material["coordinates"]]
@@ -238,10 +249,10 @@ RasterGroupVarying RasterVS(RasterVertex input){{
     precise float3 normal=mul(float4(input.normal,0),instance).xyz;
     {moves}
     normal=FiniteUnit(normal);
-    precise float3 view=mul(world-{v(camera['position'])},transpose({view_rotation}));
-    precise float3 cameraNormal=mul(normal,transpose({view_rotation}));
+    precise float3 view=mul(world-{eye_position},{view_rotation});
+    precise float3 cameraNormal=mul(normal,{view_rotation});
     precise float3 viewEye=FiniteUnit(-view);
-    precise float3 eye=FiniteUnit({v(camera['position'])}-world);
+    precise float3 eye=FiniteUnit({eye_position}-world);
     precise float3 color={v(material['emissive'])};
     precise float3 highlights=0.0;
     {chr(10).join(lights)}
