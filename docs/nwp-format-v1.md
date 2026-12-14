@@ -226,9 +226,11 @@ file and in `PASS_FAMILY_BINDINGS` sources before emission.
 The additive `init.create_graphics_pipeline_state` instruction takes a vertex
 shader, pixel shader, root signature, color resource, depth resource and uint32
 state. Its attachment pair is matching single-mip, single-slice RGBA8 UNORM and
-D32 textures. Bits 0–1 select replace (0) or ONE+ONE add (1); bits 2 and 3
-enable depth read and write, with write requiring read. Bits 4–5 select back
-(0), front (1) or no culling (2). All other states reject. Winding remains
+D32 textures. Bits 0–1 select replace (0) or ONE+ONE add (1). Surface root
+conventions `graphics.nw06.raster_surface.v3` and `.v4` also admit smooth
+blend (2), with RGB `ONE + INV_SRC_COLOR`. Bits 2 and 3 enable depth read
+and write, with write requiring read. Bits 4–5 select back (0), front (1)
+or no culling (2). All other states reject. Winding remains
 clockwise and the depth comparison is less/equal. The older graphics-pipeline
 instruction keeps its existing formats, state and buffer selection.
 
@@ -394,16 +396,18 @@ the legacy transient-binding scan.
 Mixed cue films retain the existing SDF bodies and global compositor/Present
 suffix. Their resource/root/shader sets are the exact union of shared records,
 validated old SDF records and the reached raster banks. Linked raster films
-accept exactly 1920×1080, 2560×1440 and 3840×2160. Every reached raster bank's
-dimensions must match the CFA1 atlas, master output and Present dimensions;
-its attachments, viewport bounds and exact dispatch remain fully validated.
-The exporter projects the canvas and authored-aspect viewport together without
-changing scene, camera, geometry, material or clock inputs. Independent delivery
-verification re-lowers the editable source and compares the complete frame,
-including the viewport. A smaller standalone package does not become a reduced
-linked-film contract. A raster-only cue film has no unused SDF prepared
-workspace. Legacy all-SDF and old NW-06 rules are unchanged when no new raster
-record or instruction is supplied.
+accept exactly 1920×1080, 2560×1440 and 3840×2160. Each reached bank's output
+extent must match the CFA1 atlas, master output and Present. Earlier raster
+banks use that extent for their scene attachments and validate the viewport
+against those attachments. An RPT6 bank uses the fixed scene and filter
+attachments below and projects its authored aspect in the output shader.
+The exporter projects the canvas without changing scene, camera, geometry,
+material or clock inputs. Independent delivery verification re-lowers the
+editable source and compares the complete frame, including the viewport.
+A smaller standalone package does not become a reduced linked-film contract.
+A raster-only cue film has no unused SDF prepared workspace. Legacy all-SDF
+and old NW-06 rules are unchanged when no new raster record or instruction is
+supplied.
 
 `raster_parts_v5` carries the `RPT5` generated indexed draw table. The
 16-byte header identifies table version 1, record count and table resource
@@ -425,6 +429,75 @@ readers verify all sizes and dispatches, distinct argument and transform
 roles, shared read-only bindings, ordered initialization, mesh switches,
 and the complete reached graph. Linked export relocates every typed resource,
 root and shader reference in the table along with the ordinary program.
+
+#### Ordered source raster ownership (RPT6)
+
+`raster_parts_v6` uses the existing 16-byte grouped header and 64-byte rows.
+The little-endian header is magic `0x36545052` (`RPT6`), version 1, count 16,
+and the owning table resource ID. Its initialization parameter is
+`nw.buffer.init.<table-resource-id>` with one component per uint32 and no
+timeline range or interpolation. The record is uploaded once before its
+argument generators run. Rows use the RPT5 fields. Each row covers its
+complete indexed mesh, with first vertex and first index both zero.
+
+Five ordered owners use four distinct mesh pairs. Owners 0 and 1 each use an
+uploaded indexed-cage pair. Owners 2 and 3 share a generated mesh, instance
+bank, and material image. Owner 4 uses a separate generated mesh and bank.
+Every row has a private graphics root and vertex/pixel shader roles. The
+fixed order and instance slices are:
+
+| Rows | Owner and material pass order | Argument slices | First instance / count |
+| --- | --- | --- | --- |
+| `4r` through `4r+3`, for ranks `r=0,1,2` | Owner 0 passes 0 and 1, then owner 1 passes 0 and 1 | `2r` for owner 0, `2r+1` for owner 1 | `r / 1` for each draw |
+| 12 and 13 | Owner 2 pass 0, then owner 3 pass 0 | 6 and 7 | `0 / 72` for each draw |
+| 14 and 15 | Owner 4 passes 0 and 1 | 8 | `0 / 1` for each draw |
+
+Each argument slice has its own 20-byte buffer. The nine initializer roles
+take the first row for their slice at ordinals `0, 2, 4, 6, 8, 10, 12, 13,
+14`. The bank-local owners use immutable instance banks in the order
+`0, 0, 1, 1, 2`, with `3, 72, 1` entries of 80 bytes respectively. Their
+ordered image bindings select indices `[0,1]`, `[2,3]`, `[4]`, `[4]`, and
+`[5,6]`. All seven packed images have separate storage and a complete INIT
+mip chain. Declared aliases are checked within the bank. Resource and root
+references relocate with the frame when linked.
+
+The literal pass families stay `compute.nw06.raster_init`,
+`graphics.nw06.raster_surface`, `compute.nw06.raster_spatial`, and
+`compute.nw06.raster_output`. The complete RPT6 bank uses these exact
+root conventions and bindings in register space zero:
+
+| Role | Root convention | Bindings in parameter order |
+| --- | --- | --- |
+| Generated mesh, instance, argument and image INIT | `compute.nw06.raster_init.v4` | Position UAVs at `u0`, `u1`, `u2`, and `u7` for the reached levels. Final mesh uses the last position UAV followed by vertices `u3` and indices `u4`. Instance banks use `u9`–`u11`, one table each. An argument writer binds table `t8` followed by its one `u17`–`u25` slice. Image and mip writers each bind their own `u32`–`u38` storage. |
+| Draw | `graphics.nw06.raster_surface.v4` | One clock DWORD at `b0`, material image `t0`, instance bank `t2`. |
+| Fixed filter | `compute.nw06.raster_spatial.v1` | Source `t0`, destination `u0`. |
+| Output | `compute.nw06.raster_output.v3` | One clock DWORD at `b0`, scene color `t0`, filtered color `t1`, shared output `u0`. |
+
+The table is an R32_UINT SRV at INIT slot 8. The two uploaded cage pairs
+use the typed cage payloads at slots 29 and 30 and are bound by
+`frame.set_indexed_mesh`. The reader verifies exact storage sizes, complete
+INIT roles and dependency order, and all 16 graphics bindings and indirect
+draws. Generated positions use 12-byte entries. Final meshes use 32-byte
+vertices and uint32 indices. Only the exact RPT6 ownership proof admits
+these conventions together.
+
+RPT6 scene attachments are a matching 1024×1024 single-mip RGBA8 UNORM
+`rtv_srv` color and D32 depth pair. The frame binds and clears that pair
+once and uses viewport/scissor `(0, 0, 1024, 1024)`. It then runs five
+`32×32×1` filter dispatches: one seed, three taps and one tint. Two
+256×256 RGBA8 UNORM `uav_srv` textures at spatial slots 0 and 1 alternate
+writes, beginning with scene color as input and finishing in slot 0. Each
+stage binds its exact source and distinct destination and issues its
+destination UAV barrier before dispatch.
+
+The output extent comes from the unique static uint32 `nw05.present.width`
+and `nw05.present.height` records. The shared R32_UINT output reserves
+16 bytes per pixel and the final dispatch is
+`(ceil(width/8), ceil(height/8), 1)`. It samples the complete fixed scene and
+filtered color through the authored-aspect rectangle, recombines them before
+any late color layers, and writes opaque black outside that rectangle. The
+linked CFA1 and Present equality check uses this output extent. The fixed
+scene and pool extents are checked separately in both readers.
 
 Retained RDL1, RDL2, RDL3 and RDL4 camera color and depth attachments obey the same exact master
 extent rule. Their producer-image and shadow attachments retain their separate

@@ -66,7 +66,7 @@ def _tokens(node, name):
 
 
 def _directional_numbers(raw, size, label):
-    # Match the native reader's finite numeric spellings for this new version.
+    # Match the native reader's finite numeric spellings for directional lights.
     # Only vectors split commas; a scalar such as "1," is not one number.
     # Quoted whitespace is retained, just as in ParseDouble/SplitCommaTokens.
     tokens = [part for token in raw for part in token.split(",") if part] if size > 1 else raw
@@ -90,7 +90,8 @@ def node_values(node):
         fail(node.node_id, "unsupported operator version")
     descriptor = contract.operator_spec(node)
     spec = descriptor[3]
-    if node.operator_id == "nw.light.directional" and node.version in ("2.0.0", "3.0.0", "4.0.0") and node.inputs:
+    directional = node.operator_id == "nw.light.directional" and node.version in ("2.0.0", "3.0.0", "4.0.0")
+    if directional and node.inputs:
         fail(node.node_id, f"directional v{node.version[0]} does not accept input ports")
     optional = contract.optional_parameters(node)
     object_exact(node.params, tuple(k for k in spec if k not in optional), node.node_id, optional)
@@ -114,7 +115,7 @@ def node_values(node):
             values[name] = packed if size != 1 else packed[0]
         else:
             size = int(typ[3:]) if typ.startswith("vec") else 1
-            if node.operator_id == "nw.light.directional" and node.version in ("2.0.0", "3.0.0"):
+            if directional:
                 packed = _directional_numbers(node.params[name], size, label)
             else:
                 if len(tokens) != size: fail(label, f"expected {size} components")

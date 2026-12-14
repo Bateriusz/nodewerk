@@ -122,6 +122,23 @@ def test_source_scene_editable_owners_and_versioned_ordinary_roles():
     assert scene.owners[2].transform.translation != scene.owners[3].transform.translation
     assert [row["normal_mode"] for row in scene.owners[0].materials] == ["unit", "source"]
     assert [row["normal_mode"] for row in scene.owners[1].materials] == ["unit", "unit"]
+    spelling = deepcopy(document)
+    spelling.nodes["light0"].params["amplitude"] = ["0x1p-1"]
+    assert raster.read(spelling).lights == scene.lights
+    spelling.nodes["light0"].params["amplitude"] = ["0.5,"]
+    with pytest.raises(ValueError, match=r"light0\.amplitude: expected native numeric spelling"):
+        raster.read(spelling)
+    spelling.nodes["light0"].params["amplitude"] = ["0x1p-1"]
+    spelling.nodes["light0"].params["mask"] = ["0x1p0"]
+    with pytest.raises(ValueError, match=r"light0\.mask: expected decimal integer"):
+        raster.read(spelling)
+    text = compiler.emit_semantic_graph_text(document)
+    line = "node light0 nw.light.directional@4.0.0 frequency=frame residency=cpu\n  param ambient 0 0 0\n  param amplitude "
+    assert text.count(line + "0.5\n") == 1
+    for token in (r'"\x30x1p-1"', '"0x1"p-1'):
+        parsed, issues = compiler.parse_graph_text(text.replace(line + "0.5\n", line + token + "\n"))
+        assert parsed is not None and not issues
+        assert raster.read(parsed).lights == scene.lights
     # The ordered directional nodes remain distinct typed data even when a
     # Studio edit gives the two local rows identical values.
     edited = deepcopy(document)
