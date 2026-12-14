@@ -697,6 +697,17 @@ selector. Charge the largest group plus eight per point light per shaded
 sample. The compiler bounds the entire shader before expanding the arrays.
 The opt-in change adds no player package sections or resources.
 
+Two or more live v4 slots can also share a constant postlight expression
+when they have the same rounded layout and packed colors. Both layers must
+have bit-identical endpoints, and each color component and each successive
+product must be positive and normal. The products must be exact in binary32.
+Matching zero-height slots can share the postlight expression. The compiler
+preserves the multiply and saturation order, and this specialization relies
+on the existing finite spatial weights for admitted Common hit positions.
+The original array expansion bounds, work charges and numerical checks still
+govern admission. `solid_surface_code_bytes` describes the emitted material
+source after specialization.
+
 Each `solid_surface_relief_bounds` row labels `normal_chord_upper` with
 `normal_chord_scope` of `same-input-resolved-pixel-bases-positive-depth`.
 It compares unit shading directions for the same consumed hit, geometric

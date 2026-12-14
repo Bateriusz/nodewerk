@@ -96,17 +96,34 @@ def check_neutral_layout(raw, source):
     _,_,scene,settings=legacy.parsed(raw)
     rows=settings["solid_surface"]["materials"]
     expected={}
+    postlight=[]
     for i,material in enumerate(scene["materials"]):
         row=rows[material["id"]]
-        course=row["postlight"]["course"]
+        post=row["postlight"]
+        course,wash=post["course"],post["wash"]
         profile=row["rounded_relief"]
         need(course["rows"]==course["columns"]==1 and
              course["row_step"]==course["column_step"]==[0,0],"unexpected neutral layout")
+        need(post["ground"]==[.25]*3 and course["low"]==course["high"]==wash["low"]==wash["high"]==[1]*3,
+             "wrong neutral postlight operands")
+        postlight.append(i)
         if profile["height"]:
             expected[i]=[(*axis,phase) for axis,phase in zip(course["axes"],course["phase"],strict=True)]
             expected[i].extend((profile["flat_half"],profile["inverse_edge"],
                                 profile["phase_offset"],(profile["height"],)))
     need(list(expected)==[i for i in range(16) if i!=4],"wrong live slot set")
+    need(postlight==list(range(16)),"wrong postlight slot set")
+    all_slots="||".join(f"slot=={i}u" for i in postlight)
+    need(source.count(f"bool hasPostlight(uint slot){{return {all_slots};}}") == 1,
+         "wrong postlight membership")
+    labels="\n".join(f"case {i}u:" for i in postlight)
+    _,found,switch=source.partition("float3 postlightFactor(uint slot,uint3 bits,uint stateBase,uint objectId){float3 f=1;switch(slot){\n")
+    ground="float3(asfloat(0x3e800000u),asfloat(0x3e800000u),asfloat(0x3e800000u))"
+    unit="float3(asfloat(0x3f800000u),asfloat(0x3f800000u),asfloat(0x3f800000u))"
+    want=(labels+" {\n"+f"    precise float3 product=(4.0*{ground}*{unit})*{unit};\n"
+          "    f=2.0*saturate(product);break;\n}\ndefault:break;}return f;}\n")
+    need(found and switch.startswith(want) and "[noinline] void postlight" not in source,
+         "wrong constant postlight dispatch or factor")
     need(re.findall(r"solidReliefNormal(\d+)\(",source)==["0","0"] and
          source.count("[noinline] void solidReliefNormal0(")==1 and
          source.count("float2 solidReliefGradient0(")==1,"wrong helper inventory")
@@ -130,7 +147,7 @@ def check_neutral_layout(raw, source):
     need(taps==[("0","-dx-dy"),("1","-dx+dy"),("2","dx-dy"),("3","dx+dy")],"wrong tap order")
     # Bind the complete ordinary program too, including arithmetic between
     # anchors, the stock scanner and the one-cell row and column literals.
-    need(digest(source.encode("ascii"))=="be7f07d32b3324a3f4b7ea1376536369be70e844abd656bbfd60f0d758f03d75",
+    need(digest(source.encode("ascii"))=="f7690dd2494632f9a95537ae8aa3afc3eedd8311ccde5b58a818943aae2cca39",
          "neutral ordinary shader source changed")
 
 
@@ -248,7 +265,7 @@ def build_lowerings(directory):
     primary,*rest=generated
     check_neutral_layout(raw,primary.hlsl)
     shader=replace(primary,hlsl=instrument(primary.hlsl))
-    need(shader.hlsl_sha256=="cb9f0aaa4fe503914226080f2872661356745788fa4b262a0b33c37444887489",
+    need(shader.hlsl_sha256=="d9297b6d07b78a1f99dbc4bdeeba34bde3c66015f9d0b99dd10fc664a2995731",
          "neutral diagnostic shader source changed")
     diagnostic=(*lowering[:5],[shader,*rest],lowering[6])
     return {ordinary:(document,program,atlas,lowering),strip:(document,program,atlas,diagnostic)}

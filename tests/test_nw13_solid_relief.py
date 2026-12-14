@@ -11,7 +11,8 @@ import pytest
 
 from test_nw13_solid_rounded_rect import ROOT, rounded
 from test_nw13_solid_postlight_graph import child, controls, mixed, packed
-from film_solid_postlight import RoundedRectArray
+from film_solid_postlight import RoundedRectArray, factor
+from film_wire_numeric import fp32
 import film_solid_relief as relief
 import film_solid_surface as surface
 import nw03_compiler as compiler
@@ -168,6 +169,132 @@ def _shared_layout(tmp_path):
     scene["objects"].append(dict(id="second", geometry="panel", material="reverse",
                                  transform=dict(position=[1, 1, 0], scale=[2,1,1])))
     return template, scene, settings
+
+
+def _constant_layers(row, ground=(.25,)*3, course=(1.,)*3, wash=(1.,)*3):
+    values = row["postlight"]
+    values["ground"] = list(ground)
+    for name, rgb in (("course", course), ("wash", wash)):
+        values[name].update(low=list(rgb), high=list(rgb))
+
+
+def test_constant_postlight_shares_only_the_selected_layout_and_colors(tmp_path, monkeypatch):
+    template, scene, settings = _shared_layout(tmp_path)
+    rows = settings["solid_surface"]["materials"]
+    for name in ("layered", "zero", "reverse", "horizontal"):
+        _constant_layers(rows[name])
+    for name in ("tinted", "tinted-peer"):
+        scene["materials"].append(dict(scene["materials"][2], id=name))
+        scene["objects"].append(dict(id=name, geometry="panel", material=name,
+                                    transform=dict(position=[-2, 1, 0])))
+        rows[name] = copy.deepcopy(rows["layered"])
+        _constant_layers(rows[name], (.125,.25,1.), (.25,.5,1.), (.5,1.,.75))
+    scene["materials"].append(scene["materials"].pop(3))
+    doc = child(tmp_path, "constant-colors", template, scene, settings)
+    root = doc.nodes["film"]
+    (_,_,_,model,_,_),_,report = film.admit_film(doc, root)
+    groups = surface._constant_postlight_groups(model)
+    material_ids = tuple(model.materials)
+    assert tuple(tuple(material_ids[i] for i, _ in group) for group in groups) == (
+        ("layered", "reverse", "zero"), ("tinted", "tinted-peer"))
+    assert model.film_portable_transforms["second"] != model.film_portable_transforms["reverse"]
+
+    for group, expected in zip(groups, ((2.,2.,2.), (.125,1.,2.)), strict=True):
+        for _, row in group:
+            for position in ((0.,0.,0.), (.25,.125,0.), (-31.,31.,1.)):
+                assert struct.pack("<3f", *factor(row.postlight, position)) == struct.pack("<3f", *expected)
+
+    stock_post = surface._postlight_shader(model)
+    chosen_post = surface._postlight_shader(model, constant_groups=groups)
+    dynamic_slots = tuple(str(material_ids.index(name)) for name in ("vertical", "horizontal"))
+    assert re.findall(r"\[noinline\] void postlight(\d+)\(.*?\n}", chosen_post, re.S) == list(dynamic_slots)
+    for slot in dynamic_slots:
+        helper = re.search(rf"\[noinline\] void postlight{slot}\(.*?\n}}", stock_post, re.S).group()
+        assert helper in chosen_post
+    for group in groups:
+        labels = "\n".join(f"case {i}u:" for i, _ in group)
+        assert labels + " {\n    precise float3 product=(4.0*" in chosen_post
+    assert chosen_post.count("f=2.0*saturate(product);break;") == 2
+    assert report["solid_surface_code_bytes"] == len(surface._shader_source(model) + chosen_post + "\n" +
+        relief.shader_source(relief.layout_groups(model), expand_arrays=True))
+    optimized = film.emit(doc, root, entry_point="CSMain")
+    with monkeypatch.context() as stock:
+        stock.setattr(surface, "_constant_postlight_groups", lambda scene: ())
+        baseline = film.emit(doc, root, entry_point="CSMain")
+        stock_report = film.admit_film(doc, root)[2]
+    assert baseline.count(stock_post) == 1
+    assert optimized == baseline.replace(stock_post, chosen_post)
+    assert report == dict(stock_report, solid_surface_code_bytes=report["solid_surface_code_bytes"])
+
+
+def test_constant_postlight_rejects_nonexact_inputs_and_insufficient_live_slots():
+    from types import SimpleNamespace
+    from film_solid_postlight import Layer, Recipe
+    course = _course()
+    wash = Layer(course.axes, course.phase, (1.,)*3, (1.,)*3)
+    recipe = Recipe((.25,)*3, course, wash, False)
+    exact_boundary = replace(recipe, ground=(2**-126,)*3,
+                             course=replace(course, low=(.25,)*3, high=(.25,)*3))
+    admitted = surface.Surface(None, None, recipe, _profile())
+    def groups(a, b):
+        scene = SimpleNamespace(materials=("a", "b"), film_solid_surfaces={"a":a, "b":b})
+        return surface._constant_postlight_groups(scene)
+    assert groups(admitted, admitted)
+    boundary = replace(admitted, postlight=exact_boundary)
+    assert groups(boundary, boundary)
+    for fallback in (
+        replace(recipe, course=replace(course, high=(1.,1.,1.-2**-24))),
+        replace(recipe, wash=replace(wash, high=(1.,1.,1.-2**-24))),
+        replace(recipe, ground=(0.,.25,.25)),
+        replace(recipe, ground=(-0.,.25,.25)),
+        replace(recipe, course=replace(course, low=(0.,)*3, high=(0.,)*3)),
+        replace(exact_boundary, wash=replace(wash, low=(.5,)*3, high=(.5,)*3)),
+        replace(recipe, ground=(fp32(.3),)*3, wash=replace(wash, low=(fp32(.7),)*3, high=(fp32(.7),)*3)),
+    ):
+        row = replace(admitted, postlight=fallback)
+        assert not groups(row, row)
+    zero = replace(admitted, relief=_profile(height=0))
+    legacy = replace(admitted, relief=None)
+    assert not groups(admitted, zero)
+    assert not groups(zero, zero)
+    assert not groups(legacy, legacy)
+
+
+def test_constant_postlight_keeps_original_pre_expansion_limits(tmp_path, monkeypatch):
+    import film_solid_postlight
+    import nwp_package
+
+    template, scene, settings = _shared_layout(tmp_path)
+    rows = settings["solid_surface"]["materials"]
+    for name in ("layered", "reverse", "zero"):
+        _constant_layers(rows[name])
+    doc = child(tmp_path, "constant-capacity", template, scene, settings)
+    root = doc.nodes["film"]
+    with monkeypatch.context() as stock:
+        stock.setattr(surface, "_constant_postlight_groups", lambda scene: ())
+        old_material = film.admit_film(doc, root)[2]["solid_surface_code_bytes"]
+        old_full = len(film.emit(doc, root, entry_point="CSMain"))
+    actual_material = film.admit_film(doc, root)[2]["solid_surface_code_bytes"]
+    actual = film.emit(doc, root, entry_point="CSMain")
+    assert actual_material < old_material < old_full and len(actual) < old_full
+    with monkeypatch.context() as cap:
+        cap.setattr(nwp_package, "MAX_BLOB_BYTES", old_full)
+        assert film.emit(doc, root, entry_point="CSMain") == actual
+        cap.setattr(film_solid_postlight, "canonical_offset", lambda *a: pytest.fail("unadmitted expansion"))
+        cap.setattr(nwp_package, "MAX_BLOB_BYTES", old_full-1)
+        with pytest.raises(ValueError, match="complete shader source bytes"):
+            film.emit(doc, root, entry_point="CSMain")
+        cap.setattr(nwp_package, "MAX_BLOB_BYTES", old_material)
+        assert film.admit_film(doc, root)[2]["solid_surface_code_bytes"] == actual_material
+        cap.setattr(nwp_package, "MAX_BLOB_BYTES", old_material-1)
+        with pytest.raises(ValueError, match="generated shader source bytes"):
+            film.admit_film(doc, root)
+    for name in ("layered", "reverse", "zero"):
+        rows[name]["postlight"]["course"].update(rows=10**30, columns=10**30)
+    huge = child(tmp_path, "constant-huge", template, scene, settings)
+    monkeypatch.setattr(film_solid_postlight, "canonical_offset", lambda *a: pytest.fail("unadmitted expansion"))
+    with pytest.raises(ValueError, match="generated shader source bytes"):
+        film.admit_film(huge, huge.nodes["film"])
 
 
 def test_shared_layout_exact_slot_bits_and_independent_object_inverse(tmp_path):
