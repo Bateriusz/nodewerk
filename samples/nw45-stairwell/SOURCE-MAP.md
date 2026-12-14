@@ -27,7 +27,7 @@ claim about final placement in every higher-level reference instance.
 | 17151 `sc.es03` ↔ `sc.es04`, then 17145 ↔ `sc.es05` | Centers X −47 and −63. `17144→17132→17126→17118→17109` places 17080 at (−48,15,0), `17137→17125→17124→17116→17108→17104` at (−64,20,0). Warm point 17117 range 10. | Two entered/photographed modules in the camera route with authored chamber dimensions and stock visual fields. |
 | 17138 `sc.es05` ↔ `sc.es06`; center X −79 | Visibility X[−79.5,−78.5], Y[21,38], Z[−8,8]. `17131→17122→17112→17106→17102→17096` places 17080 at (−80,25,0) before its eased bend. Live 17113 point is (−82,32,0), range 20. Unconnected lookalike 17100 is not used. | Local `(x+80,y−25,z)`; center ray clears and side ray hits source-aligned opening. Stock curved vault, independent timber treads, reveal perspective, and source-placed point with independent brightness/fill. |
 | 17133 `sc.es06` ↔ `sc.es07`; center X −95.5 | `17170→17168→17167→17165→17162→17158→17147→17139→17133` is a real input chain. Transform 17139 contributes (−95.5,30,0) to local portal X[−.5,.5], Y[−2,15], Z[−8,8]. Portal forwards its **input** 17127, not its linked es06 sector: the source [scene implementation](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genscene.cpp#L1370-L1455) registers the incoming transform and keeps linked sectors as visibility references. | Store-frame bounds X[−96,−95], Y[28,45], Z[−8,8], not a second transform for es06. The independently modeled solid threshold is at local X −15.5. |
-| Terminal chamber, `sc.es07` / 17127 | `17127→17123→17114→17107→17103` unites 17097, 17098 and 17099. For 17097, 17087→17089 constructs one slab, 17090 shifts Z+8, 17093 makes its half-turn pair, 17097 shifts X−7.5. For 17098, the `o.r1.end.leddar00` branch shifts X−.5 and uses its half-turn repeat with translation −15. For 17099, the reused `o.r1.wood.roof00` / 17057 shifts X−7.5. The scene and 17115 light inherit 17139. 17115's local (−12,7,1), range 16, becomes (−107.5,37,1) in the store, or (−27.5,12,1) in the authored child. | Center and jamb openings, two separated brick sides, paired stepped fixtures and a roof arch are independently drawable, ray-traced solids. Material, slab height/thickness, opening sizes and bright end wall are authored. The visible closure is a staging choice, not source topology evidence that other routes are closed. |
+| Terminal chamber, `sc.es07` / 17127 | `17127→17123→17114→17107→17103` unites 17097, 17098 and 17099. For 17097, 17087→17089 constructs one slab, 17090 shifts Z+8, 17093 makes its half-turn pair, 17097 shifts X−7.5. For 17098, the `o.r1.end.leddar00` branch shifts X−.5 and uses its half-turn repeat with translation −15. For 17099, the reused `o.r1.wood.roof00` / 17057 shifts X−7.5. The scene and 17115 light inherit 17139. 17115's local (−12,7,1), range 16, becomes (−107.5,37,1) in the store, or (−27.5,12,1) in the authored child. | Center and jamb openings, two separated brick sides, paired stepped fixtures and a roof arch are independently drawable, ray-traced solids. The opposed masonry pair uses the source-derived envelope below. Material, opening sizes and the bright end wall remain authored. The visible closure is a staging choice, not source topology evidence that other routes are closed. |
 | `wood.01` side branch, 14790 | The authored carrier connects `sc.en03`, `sc.es07`, and `sc.en03i` through three physically separate input placements under assembly 14827. See the exact transform below. | Three extra views of the transformed side threshold, independently placed fixed door frame, and selected Endlight basin/raised platform motif. Other areas, any branch-select behavior, and original engine/game logic remain outside scope. |
 
 ## Side coda source trace and relative placement
@@ -420,11 +420,27 @@ The nominal projected coordinates in child space are
 - U = 0.375 × (8.25 − (X + 23))
 - V = 0.375 × (19 − Y)
 
-At the authored center (−23, 5.73, −8) these give (3.09375, 4.97625).
+At the earlier authored center (−23, 5.73, −8) these gave (3.09375, 4.97625).
 Removing whole periods gives phase (0.09375, 0.97625) with local axes
 (−0.375, 0, 0) and (0, −0.375, 0). The earlier axes were (−0.88, 0, 0)
-and (0, −1.32, 0) with zero phase. The new placement follows the original
-inward plane over the common XY footprint X [−31, −15], Y [3, 11.85].
-The source face lies at Z −8.125 and reaches Y 19. The authored front
-lies at Z −7.76. The field extends beyond the overlap across the authored
-box. Side faces, bitmap filtering, dirt and lighting normals remain open.
+and (0, −1.32, 0) with zero phase. The earlier registration used the overlap X [−31, −15], Y [3, 11.85]
+on the prior inward plane at Z −7.76. Side-face mapping, bitmap filtering,
+dirt and lighting normals remain open.
+
+## Terminal masonry envelope
+
+The existing box `box_north_terminal_masonry` represents both `sc.es07`
+masonry slabs. Cube 17087 supplies the bottom-origin dimensions. The local
+translation, half-turn repeat and final mesh/scene placements yield the
+nominal inward Z planes at −8.125 and +8.125 in the authored child frame.
+The common box uses half extents (8, 8, 0.125) at centers (−23, 11, ±8.25).
+It spans X [−31, −15] and Y [3, 19], with authored scene Y maximum 19.
+The source trace above establishes the box envelope. Original mesh faces,
+vertex color, wood fixtures, vault and historic material passes remain
+separate source work.
+
+At the new north center the same formula gives unwrapped course coordinates
+(3.09375, 3). Local phase (0.09375, 0) preserves the registered world-space
+course. The south slab keeps its existing `brick` recipe. The geometry
+update changes hits on the two slabs without moving any other authored
+object, camera, cut or light. [Scoped source intake](https://github.com/Bateriusz/nodewerk/issues/114#issuecomment-7695054123)
