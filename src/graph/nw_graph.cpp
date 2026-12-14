@@ -2069,6 +2069,26 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
             schema.inputs.push_back(Port("model_" + std::to_string(i), LogicalType::SceneTable, Residency::Cpu));
         schema.params.push_back(RequiredParam(StringParam("instances", "")));
         schema.params.push_back(StringParam("screen_layers", ""));
+        registry.Register(schema);
+        schema.version = SemanticVersion{12, 0, 0};
+        schema.summary = "Finite live retained geometry, images, models and ordered lit instance batches";
+        schema.inputs.clear();
+        for (auto i = 0u; i < 4u; ++i)
+            schema.inputs.push_back(ResourcePort("geometry_" + std::to_string(i), LogicalType::MeshRecipe,
+                                                Residency::Logical, MeshDescriptor()));
+        for (auto i = 0u; i < 4u; ++i)
+            schema.inputs.push_back(ResourcePort("image_" + std::to_string(i), LogicalType::TextureRecipe,
+                                                Residency::Logical, TextureDescriptor()));
+        for (auto i = 0u; i < 8u; ++i)
+            schema.inputs.push_back(Port("model_" + std::to_string(i), LogicalType::SceneTable, Residency::Cpu));
+        schema.inputs.push_back(Port("scene_translation", LogicalType::SceneTable, Residency::Cpu));
+        schema.params = {
+            RequiredParam(IntParam("duration_ticks", 0, true, 1.0, 4294967294.0)),
+            RequiredParam(VectorParam("content_aspect", ParamType::Vec2)),
+            RequiredParam(StringParam("camera", "")), RequiredParam(StringParam("lights", "")),
+            RequiredParam(StringParam("grade", "")),
+            RequiredParam(EnumParam("output_view", "", {"receiver"})),
+            RequiredParam(StringParam("surface_program", "")), StringParam("screen_layers", "")};
         registry.Register(std::move(schema));
     }
 
@@ -5624,13 +5644,23 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
                 node.operator_version == SemanticVersion{10, 0, 0};
             const bool deformed = node.operator_id == "nw.render.retained_passes" &&
                 node.operator_version == SemanticVersion{11, 0, 0};
+            const bool composition = node.operator_id == "nw.render.retained_passes" &&
+                node.operator_version == SemanticVersion{12, 0, 0};
             const bool paired = surfaces || deformed || (node.operator_id == "nw.render.retained_passes" &&
                 node.operator_version == SemanticVersion{7, 0, 0});
-            const bool affine_renderer = paired || (node.operator_id == "nw.render.retained_passes" &&
+            const bool affine_renderer = composition || paired || (node.operator_id == "nw.render.retained_passes" &&
                 (node.operator_version == SemanticVersion{5, 0, 0} ||
                  node.operator_version == SemanticVersion{6, 0, 0}));
             bool motion_pair = true;
-            if (affine_renderer) {
+            if (composition) {
+                const bool geometry = input.port.starts_with("geometry_");
+                const bool image = input.port.starts_with("image_");
+                motion_pair = source_node.operator_id == (geometry ? "nw.mesh.assembly" :
+                    image ? "nw.texture.channels15" : "nw.scene.affine") && input.source_port == "out" &&
+                    (geometry ? source_node.operator_version == SemanticVersion{3, 0, 0} ||
+                                source_node.operator_version == SemanticVersion{5, 0, 0} :
+                                source_node.operator_version == SemanticVersion{2, 0, 0});
+            } else if (affine_renderer) {
                 const bool mesh = input.port == "mesh" || (paired && input.port == "mesh_aux");
                 const bool prototype = surfaces && (input.port == "body" || input.port == "shell");
                 const bool texture = input.port == "texture" || (paired && input.port == "texture_aux") ||
@@ -5645,12 +5675,12 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
                 source_node.operator_version == SemanticVersion{2, 0, 0}) {
                 motion_pair = motion_pair && affine_renderer && (input.port == "model_transform" ||
                     input.port == "scene_translation" || (paired && input.port == "model_transform_aux") ||
-                    (surfaces && input.port.size() == 7u && input.port.starts_with("model_") &&
+                    ((surfaces || composition) && input.port.size() == 7u && input.port.starts_with("model_") &&
                      input.port[6] >= '0' && input.port[6] <= '7'));
             }
             if (source_node.operator_id == "nw.mesh.assembly" &&
                 source_node.operator_version == SemanticVersion{3, 0, 0}) {
-                motion_pair = motion_pair && paired;
+                motion_pair = motion_pair && (paired || composition);
             }
             if (source_node.operator_id == "nw.mesh.assembly" &&
                 source_node.operator_version == SemanticVersion{4, 0, 0}) {
@@ -5658,7 +5688,8 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
             }
             if (source_node.operator_id == "nw.mesh.assembly" &&
                 source_node.operator_version == SemanticVersion{5, 0, 0}) {
-                motion_pair = motion_pair && deformed && (input.port == "mesh" || input.port == "mesh_aux");
+                motion_pair = motion_pair && ((deformed && (input.port == "mesh" || input.port == "mesh_aux")) ||
+                    (composition && input.port.starts_with("geometry_")));
             }
             if (!motion_pair) {
                 diagnostics.push_back(MakeDiagnostic(DiagnosticCode::PortTypeMismatch,
@@ -5847,6 +5878,8 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
             }
         }
         for (const auto& port : schema->inputs) {
+            if (schema->id == "nw.render.retained_passes" && schema->version == SemanticVersion{12, 0, 0} &&
+                port.id != "geometry_0" && port.id != "image_0" && port.id != "model_0") continue;
             // Legacy authored films can opt in to a distinct coda. The score endpoint
             // alone is sufficient for a normal full-length film.
             if (schema->id == "nw.film.compose" && port.id == "coda") continue;
@@ -5987,7 +6020,8 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
 
     const bool has_group_renderer = std::any_of(document.nodes.begin(), document.nodes.end(), [](const auto& node) {
         return node.operator_id == "nw.render.retained_passes" &&
-            (node.operator_version == SemanticVersion{7, 0, 0} || node.operator_version == SemanticVersion{10, 0, 0});
+            (node.operator_version == SemanticVersion{7, 0, 0} || node.operator_version == SemanticVersion{10, 0, 0} ||
+             node.operator_version == SemanticVersion{12, 0, 0});
     });
     if (!has_group_renderer) for (const auto& node : document.nodes) {
         if (node.operator_id != "nw.mesh.assembly" || node.operator_version != SemanticVersion{3, 0, 0}) continue;
@@ -6009,7 +6043,8 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
             "assembly v4 requires a closed retained renderer v10 source graph", source));
     }
     const bool has_deformed_renderer = std::any_of(document.nodes.begin(), document.nodes.end(), [](const auto& node) {
-        return node.operator_id == "nw.render.retained_passes" && node.operator_version == SemanticVersion{11, 0, 0};
+        return node.operator_id == "nw.render.retained_passes" &&
+            (node.operator_version == SemanticVersion{11, 0, 0} || node.operator_version == SemanticVersion{12, 0, 0});
     });
     if (!has_deformed_renderer) for (const auto& node : document.nodes) {
         if (node.operator_id != "nw.mesh.assembly" || node.operator_version != SemanticVersion{5, 0, 0}) continue;
@@ -6030,6 +6065,66 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
         source.operator_id = node.operator_id;
         diagnostics.push_back(MakeDiagnostic(DiagnosticCode::PortTypeMismatch,
             "affine v2 requires the closed retained renderer v5, v6 or v7 source graph", source));
+    }
+
+    // Source12 owns dense, live producer directories. JSON recipe and table
+    // semantics remain Python's; this native boundary checks exact graph roles.
+    for (const auto& render : document.nodes) {
+        if (render.operator_id != "nw.render.retained_passes" ||
+            render.operator_version != SemanticVersion{12, 0, 0}) continue;
+        bool valid = render.frequency == Frequency::Frame && render.residency == Residency::Gpu && !render.history;
+        std::set<std::string> owned{render.id};
+        auto input_node = [&](const NodeDefinition& consumer, std::string_view port,
+                              std::string_view output) -> const NodeDefinition* {
+            for (const auto& edge : consumer.inputs) if (edge.port == port && edge.source_port == output) {
+                const auto found = node_index.find(edge.source_node);
+                if (found != node_index.end()) return &document.nodes[found->second];
+            }
+            return nullptr;
+        };
+        auto claim = [&](const NodeDefinition* node, std::string_view kind, Residency residency, bool geometry) {
+            if (!node || !owned.insert(node->id).second) { valid = false; return; }
+            const bool version = geometry ? node->operator_version == SemanticVersion{3, 0, 0} ||
+                node->operator_version == SemanticVersion{5, 0, 0} : node->operator_version == SemanticVersion{2, 0, 0};
+            if (node->operator_id != kind || !version || node->frequency != Frequency::Initialization ||
+                node->residency != residency || node->history || !node->inputs.empty()) valid = false;
+        };
+        std::size_t expected_inputs = 0u;
+        for (const auto prefix : {"geometry_", "image_", "model_"}) {
+            const bool geometry = std::string_view(prefix) == "geometry_";
+            const bool model = std::string_view(prefix) == "model_";
+            bool missing = false;
+            std::size_t count = 0u;
+            for (auto i = 0u; i < (model ? 8u : 4u); ++i) {
+                const auto producer = input_node(render, prefix + std::to_string(i), "out");
+                if (!producer) { missing = true; continue; }
+                if (missing) valid = false;
+                claim(producer, geometry ? "nw.mesh.assembly" : model ? "nw.scene.affine" : "nw.texture.channels15",
+                      model ? Residency::Cpu : Residency::Logical, geometry);
+                ++count;
+            }
+            if (!count) valid = false;
+            expected_inputs += count;
+        }
+        const auto common = input_node(render, "scene_translation", "out");
+        if (common) { claim(common, "nw.scene.affine", Residency::Cpu, false); ++expected_inputs; }
+        if (render.inputs.size() != expected_inputs) valid = false;
+        std::size_t presents = 0u;
+        for (const auto& present : document.nodes) {
+            if (present.operator_id != "nw.render.present" || present.operator_version != SemanticVersion{1, 0, 0}) continue;
+            const auto image = input_node(present, "image", "image");
+            if (!image || image->id != render.id) continue;
+            ++presents;
+            if (!owned.insert(present.id).second || present.inputs.size() != 1u || present.history ||
+                !present.params.empty() || present.frequency != Frequency::Frame || present.residency != Residency::Gpu) valid = false;
+        }
+        if (!valid || presents != 1u || owned.size() != document.nodes.size()) {
+            DiagnosticSource source;
+            source.node_id = render.id;
+            source.operator_id = render.operator_id;
+            diagnostics.push_back(MakeDiagnostic(DiagnosticCode::PortTypeMismatch,
+                "retained source12 requires dense distinct owned geometry, image and model prefixes and one ordinary Present", source));
+        }
     }
 
     // Source v5/v6 keep RDL5 ownership. Source v7 adds the second group and

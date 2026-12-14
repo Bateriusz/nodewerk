@@ -56,6 +56,7 @@ HELPERS = (
     "nw06_retained_layout.py", "nwp_retained.py", "nwp_retained_v3.py", "nwp_retained_v4.py",
     "nw06_retained_geometry_wire.py", "nwp_retained_geometry_recipe.py",
     "nw06_retained_surface_layout.py", "nw06_retained_prototype.py", "nwp_retained_v7.py",
+    "nw06_retained_composition_layout.py", "nwp_retained_v8.py",
     "nw06_raster_mesh.py",
     "offline_shader_pack.py", "presentation_metrics.py", "validation_gpu_telemetry.py",
 )

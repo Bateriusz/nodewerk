@@ -4883,7 +4883,30 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
             const bool additive_retained = explicit_state && color_descriptor != nullptr &&
                 color_descriptor->pass_family == package::kRetainedSurfaceV7 &&
                 raster_state == static_cast<std::uint32_t>(package::RetainedState::Additive);
-            if (package::ValidRetainedState(raster_state) || sampled_retained || additive_retained) {
+            const bool composition_retained = explicit_state && color_descriptor != nullptr &&
+                color_descriptor->pass_family == package::kRetainedSurfaceV8 &&
+                package::ValidRetainedStateForFamily(raster_state, color_descriptor->pass_family);
+            if (composition_retained) {
+                using State = package::RetainedState;
+                const auto kind = static_cast<State>(raster_state);
+                const bool light = kind == State::LightBackV8;
+                const bool post = kind == State::PostBackV8 || kind == State::PostFrontV8;
+                const bool front = kind == State::BaseFrontV8 || kind == State::PostFrontV8;
+                desc.RasterizerState.CullMode = front ? D3D12_CULL_MODE_FRONT : D3D12_CULL_MODE_BACK;
+                desc.DepthStencilState.DepthEnable = TRUE;
+                desc.DepthStencilState.DepthWriteMask = light || post ? D3D12_DEPTH_WRITE_MASK_ZERO : D3D12_DEPTH_WRITE_MASK_ALL;
+                desc.DepthStencilState.DepthFunc = light || post ? D3D12_COMPARISON_FUNC_EQUAL : D3D12_COMPARISON_FUNC_LESS_EQUAL;
+                if (kind == State::ShadowBackV8) blend.RenderTargetWriteMask = 0u;
+                if (light || post) {
+                    blend.BlendEnable = TRUE;
+                    blend.SrcBlend = post ? D3D12_BLEND_DEST_COLOR : D3D12_BLEND_ONE;
+                    blend.DestBlend = post ? D3D12_BLEND_SRC_COLOR : D3D12_BLEND_ONE;
+                    blend.BlendOp = D3D12_BLEND_OP_ADD;
+                    blend.SrcBlendAlpha = D3D12_BLEND_ZERO;
+                    blend.DestBlendAlpha = D3D12_BLEND_ONE;
+                    blend.BlendOpAlpha = D3D12_BLEND_OP_ADD;
+                }
+            } else if (package::ValidRetainedState(raster_state) || sampled_retained || additive_retained) {
                 using State = package::RetainedState;
                 const auto kind = static_cast<State>(raster_state);
                 const bool equal = kind == State::Light || kind == State::Postlight;
@@ -5471,7 +5494,8 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                         if (!cage_type.empty()) return p.type == cage_type && p.parameter_id == resource_id &&
                             p.phase == "initialization" && p.component_count == upload_bytes / 4u;
                         if (raster_table) return package::IsRasterPartsType(p.type);
-                        if (retained_table) return p.type == (upload_target.pass_family == package::kRetainedInitV7
+                        if (retained_table) return p.type == (upload_target.pass_family == package::kRetainedInitV8
+                            ? package::kRetainedDrawsTypeV8 : upload_target.pass_family == package::kRetainedInitV7
                             ? package::kRetainedDrawsTypeV7 : upload_target.pass_family == package::kRetainedInitV6
                             ? package::kRetainedDrawsTypeV6 : upload_target.pass_family == package::kRetainedInitV5
                             ? package::kRetainedDrawsTypeV5 : upload_target.pass_family == package::kRetainedInitV4
@@ -8623,7 +8647,8 @@ ExitCode PackagePlayer::initialize(const package::Package& pkg) {
         std::uint64_t upload_ring = kFrameUploadAlignment;
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
         if (std::any_of(package_.parameters.begin(), package_.parameters.end(),
-                        [](const auto& p) { return p.type == package::kRasterCagePartsType || p.type == package::kRetainedDrawsTypeV7; })) {
+                        [](const auto& p) { return p.type == package::kRasterCagePartsType ||
+                            p.type == package::kRetainedDrawsTypeV7 || p.type == package::kRetainedDrawsTypeV8; })) {
             // Charge the actual aligned ring in every frame slot. A linked
             // peer or a history reset may be larger than either IA upload.
             upload_ring = MaximumInitialUploadBytes(package_);
