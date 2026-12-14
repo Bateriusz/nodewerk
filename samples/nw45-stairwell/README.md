@@ -90,16 +90,18 @@ contract. The R7 playback succeeded but the appearance was not accepted;
 this projection repair does not recreate the original procedural bitmap
 layers. See [R8 evidence and remaining material work](SOURCE-MAP.md#r8-material-projection-repair--stock-route-not-fidelity-approval).
 
-## North-wall course placement
+## Terminal masonry and north-wall course
 
-In `end-gallery.nwgraph`, only `north_terminal_masonry` uses the adjusted
-`brick_terminal_north` course. The [source mapping](SOURCE-MAP.md#north-wall-course-placement)
-sets both axes to −0.375 along local X and Y respectively, with phase
-(0.09375, 0.97625). At mid-row the horizontal pitch is now about 1.33
-child units and the row spacing about 0.89. The same six rounded patches
-still supply color. Bump remains zero. The source and authored walls differ
-in height and thickness, so this is a planar placement on the existing wall.
-The other seven brick receivers, lighting, camera paths and score are unchanged.
+`end-gallery.nwgraph` uses one editable box for both terminal masonry slabs.
+The [source mapping](SOURCE-MAP.md#terminal-masonry-envelope) records their
+shared dimensions, mirrored placement and nominal inward planes. The north
+slab keeps its registered six-cell course with axes −0.375 along local X
+and Y and phase (0.09375, 0) at its new center. The other brick recipes,
+lights, camera paths, master and score remain as authored. Earlier course
+and room observations refer to their original geometry and source identities.
+At the sampled camera positions, some rays that previously hit below the
+source slabs now see the background. The original roof, stepped fixtures
+and connected-room coverage along those rays still need comparison.
 
 ## R11 source-shaped north-wall bricks
 
