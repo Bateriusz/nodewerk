@@ -226,7 +226,8 @@ def observe(arm, reader, programs, preparation, started, work_end, hard_end):
     row.update(arm=arm, tick=tick, package_sha256=identity["sha256"], commands=commands,
                start_seconds=began-started, finish_seconds=finished-started,
                work_deadline_seconds=work_end-started, hard_deadline_seconds=hard_end-started)
-    row["within_deadline"] = (finished <= hard_end and row.get("work_seconds", math.inf) <= 50
+    cleanup_end = min(hard_end-started, row.get("work_finish_seconds", math.inf)+10)
+    row["within_deadline"] = (finished-started <= cleanup_end and row.get("work_seconds", math.inf) <= 50
                               and row.get("work_finish_seconds", math.inf) <= work_end-started
                               and began <= work_end <= hard_end)
     raw = (folder / "stdout.jsonl").read_bytes() if (folder / "stdout.jsonl").is_file() else b""
