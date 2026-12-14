@@ -26,7 +26,7 @@ def test_operator_schema_admits_v2_only_for_channels15():
     schema = json.loads((ROOT / "schemas/nw06-operator-contracts.schema.json").read_text())
     validate_instance(contracts, schema)
     colored = [row for row in contracts["operators"] if row["operator_id"] == "nw.texture.channels15"]
-    assert {row["operator_version"] for row in colored} == {"1.0.0", "2.0.0"}
+    assert {row["operator_version"] for row in colored} == {"1.0.0", "2.0.0", "3.0.0"}
     changed = deepcopy(contracts)
     other = next(row for row in changed["operators"] if row["operator_id"] == "nw.render.multipart")
     other["operator_version"] = "2.0.0"
