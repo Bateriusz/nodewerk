@@ -366,7 +366,7 @@ def evaluate(levels):
 def scale_words(scales):
     if type(scales) not in (tuple,list) or len(scales) != 2 or any(type(x) not in (int,float) for x in scales):
         raise ValueError('RSH1 two ordered positive scale controls')
-    if scales[0] not in tuple(2**i for i in range(10)) or not math.isfinite(scales[1]) or not 1 <= scales[1] <= 64:
+    if scales[0] not in tuple(2**i for i in range(10)) or not 1 <= scales[1] <= 64 or not math.isfinite(scales[1]):
         raise ValueError('RSH1 first scale power of two 1..512 and second scale 1..64 required')
     try: first,second = map(f32,scales)
     except (OverflowError,struct.error): raise ValueError('RSH1 finite binary32 scales') from None

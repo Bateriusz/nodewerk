@@ -65,7 +65,8 @@ def test_source14_native_boundary_rejects_foreign_or_missing_roles(native_helper
 
 
 @pytest.mark.parametrize('case', ('model', 'terms', 'caster', 'cull', 'lit', 'shared-image',
-                                  'small-shell', 'depth', 'fractional-first-scale', 'dot-count', 'dots-extra-key'))
+                                  'small-shell', 'depth', 'fractional-first-scale',
+                                  'oversized-positive-scale', 'oversized-negative-scale', 'dot-count', 'dots-extra-key'))
 def test_source14_rejects_invalid_material_model_and_finite_domains(case):
     document = shell_document()
     surface = program(document)
@@ -80,9 +81,11 @@ def test_source14_rejects_invalid_material_model_and_finite_domains(case):
         recipe = json.loads(document.nodes['model0'].params['transforms'][0])
         recipe['stages'][0]['terms'] = deepcopy(json.loads(document.nodes['model1'].params['transforms'][0])['stages'][0]['terms'])
         put(document.nodes['model0'], 'transforms', recipe)
-    elif case in ('small-shell', 'depth', 'fractional-first-scale'):
+    elif case in ('small-shell', 'depth', 'fractional-first-scale', 'oversized-positive-scale', 'oversized-negative-scale'):
         recipe = json.loads(document.nodes['shell'].params['recipe'][0])
         if case == 'depth': recipe['levels'] = 4
+        elif case.startswith('oversized-'):
+            recipe['position_scale'] = [256, 10**400 if case == 'oversized-positive-scale' else -(10**400)]
         else: recipe['position_scale'] = [1,1] if case == 'small-shell' else [255.999999,16]
         put(document.nodes['shell'], 'recipe', recipe)
     else:
@@ -90,7 +93,9 @@ def test_source14_rejects_invalid_material_model_and_finite_domains(case):
         if case == 'dot-count': recipe.update(width=1024, height=1024)
         else: recipe['dots']['branch'] = 0
         put(document.nodes['dots'], 'recipe', recipe)
-    with pytest.raises(ValueError): retained.read(document)
+    diagnostic = ('^RSH1 first scale power of two 1\\.\\.512 and second scale 1\\.\\.64 required$'
+                  if case.startswith('oversized-') else None)
+    with pytest.raises(ValueError, match=diagnostic): retained.read(document)
 
 
 def test_source14_analytic_separation_is_distinct_from_raster_depth():
